@@ -92,6 +92,7 @@ A group is a dashed frame with a label, not a new system. Example: a group `edge
 - Leave `layout` out of a new diagram. The editor places the blocks when it opens. A `layout` that puts blocks or group frames on top of each other is dropped by `hub_create_diagram` and `hub_update_diagram` (locked positions stay), and the result says `layoutDropped`. Blocks stacked on purpose (`z`) and text boxes do not count. Text that reads clean is saved as written, comments included.
 - `curve` defaults to `straight`. Set `curve elbow` for architecture and ER-ish maps (right-angle connectors). Set `curve curved` only when a flow should feel soft. One diagram-level line is enough.
 - Add `curve` on a single edge only when that edge should differ: `edge api > cache curve curved : "optional"`.
+- `spacing 56 72` gives layout more room between blocks and between rows; add it only when the person asks for a looser or tighter diagram.
 
 ## Shapes
 

@@ -46,9 +46,9 @@ Search filters by title; Recent or Name sorts. Blank is the first template. Open
 
 The editor (`components/diagrams/editor.tsx`, styles in `diagrams.css`) has one top bar: a *Diagrams* breadcrumb, the title (edit it in place), the save state, Share, **Canvas only**, **More actions** (Explain this diagram, Duplicate, Version history) and **Export** (PNG, SVG, PDF, JPG; Copy as image; Copy as Mermaid). On the canvas, controls float:
 
-- **The dock** (bottom centre): rectangle, rounded, diamond, circle and database in one click; **Add block** with every shape; **Text box**; **Lock**; **Reorganize** with a menu for Fit vertically and Fit horizontally. On a canvas narrower than 640 px the one-click shapes hide. A new block or text box lands in the middle of what the canvas shows (moved to the nearest clear spot), and the view stays where it is.
+- **The dock** (bottom centre): rectangle, rounded, diamond, circle and database in one click; **Add block** with every shape; **Text box**; **Lock**; **Reorganize** with a menu for Fit vertically, Fit horizontally, *Flow* (down, right, up, left: writes `direction` and reorganizes), *Lines* (straight, curved, elbow for every line drawn the usual way: writes `curve`) and *Spacing* (compact, normal, roomy: writes `spacing` and reorganizes). On a canvas narrower than 640 px the one-click shapes hide. A new block or text box lands in the middle of what the canvas shows (moved to the nearest clear spot), and the view stays where it is.
 - **Opening a diagram whose blocks have no stored position** (written as text, or a block an agent added): only those blocks are placed (`placeMissing` in `layout.ts`), each where layout would put it next to a block it is joined to, then into the nearest clear spot; every saved position stays. A diagram with no positions at all is laid out from scratch. The canvas shows "Arranging blocks…" until that is done (at most 6 seconds), then fades in fitted. The positions are saved with the next edit.
-- **Zoom** (bottom left; centred with the dock on a narrow canvas): out, the zoom level (click for 100%), in, and fit (`ZoomPill` in `canvas.tsx`).
+- **Zoom** (bottom left; centred with the dock on a narrow canvas): out, the zoom level (click for 100%), in, fit, and *Snap to grid* (`ZoomPill` in `canvas.tsx`). Snap to grid is kept per browser (`components/diagrams/grid.ts`): with it on, a dragged block or selection lands on the 18 px dot grid where no other block's edge is in reach, a resized one takes grid sizes, and an arrow key moves to the next grid line.
 - **The format bar** (top centre) while something is selected.
 - **Canvas only** puts the canvas in the browser's full screen with the title and save state at the top left and Export and Exit at the top right.
 
@@ -62,8 +62,8 @@ Every tool is a 32 px button (40 px on touch screens) with a tooltip that names 
 - **Add a text box** inserts a `text` statement.
 - **Add a block** inserts a `node` statement.
 - **Resize** a selected block or text box from its corners and sides. It cannot go smaller than its text needs: the label on at most three lines with its longest word unbroken, and about half the shape's default size (`minNodeSize` in `shapes.ts`; a circle stays round). The size is the block's `layout` width and height. Renaming keeps a size you chose unless the new text no longer fits.
-- **Alignment guides.** While you drag one block, its left, centre or right edge snaps to another block's (and its top, middle or bottom), within 6 screen pixels, and a red guide shows the match. While you resize, the edge you drag snaps the same way, and the width or height snaps to another block's, marked on both. Hold Alt to move or resize without snapping. Written for Ensemble (`components/diagrams/snap.ts`) after how Excalidraw (MIT) and draw.io (Apache-2.0) snap; React Flow's helper-lines example is a paid Pro example and is not used.
-- **The format bar** floats over the canvas while something is selected: text size (−/+), **B**, *I*, U for blocks, text boxes and line labels (also ⌘B / ⌘I / ⌘U, Ctrl on Windows and Linux); for blocks the shape (every shape), five quick colours (blue, green, amber, red, purple, each with a light and a dark version), *A* for the shape's own colour and a menu with all ten palette colours and any hex colour; for blocks and text boxes the text's place (left, centre, right; and for blocks top, middle, bottom) and *Bring to front* / *Send to back*; line width, arrowhead size, straight / curved / elbow, the line's colour (the same menu), the label's width (−/+ by 20 px, when the line has a label), solid / dashed / dotted, the arrowheads (at the end, at the start, both ends, none), *Auto sides* or *Fixed sides*, *Straighten* (removes bends and waypoints) and the label for lines; and align left, centre, right, top, middle, bottom, and space evenly (three or more) for several blocks. Every change is written to the text like any other canvas edit.
+- **Alignment guides.** While you drag a block, a selection of blocks or a group, the box around everything moving snaps its left, centre or right edge to another block's (and its top, middle or bottom), within 6 screen pixels, and a red guide shows the match. While you resize, the edge you drag snaps the same way, and the width or height snaps to another block's, marked on both. Hold Alt to move or resize without snapping. Written for Ensemble (`components/diagrams/snap.ts`) after how Excalidraw (MIT) and draw.io (Apache-2.0) snap; React Flow's helper-lines example is a paid Pro example and is not used.
+- **The format bar** floats over the canvas while something is selected: text size (−/+), **B**, *I*, U for blocks, text boxes and line labels (also ⌘B / ⌘I / ⌘U, Ctrl on Windows and Linux); for blocks the shape (every shape), five quick colours (blue, green, amber, red, purple, each with a light and a dark version), *A* for the shape's own colour and a menu with all ten palette colours and any hex colour; for blocks and text boxes the text's place (left, centre, right; and for blocks top, middle, bottom) and *Bring to front* / *Send to back*; line width, arrowhead size, straight / curved / elbow, the line's colour (the same menu), the label's width (−/+ by 20 px, when the line has a label), solid / dashed / dotted, the arrowheads (at the end, at the start, both ends, none), *Auto sides* or *Fixed sides*, *Straighten* (removes bends and waypoints) and the label for lines; and align left, centre, right, top, middle, bottom, same width and same height (as the first selected), and space evenly (three or more) for several blocks. With one block or text box selected, X, Y, W and H fields set its position and size exactly (Enter or leaving the field keeps a value; it never goes below what its text needs). *Group* puts the selection in a new group and opens its name for typing; with a group selected, the bar offers *Rename the group* and *Ungroup* (its members stay, one level up). Every change is written to the text like any other canvas edit.
 - **Line labels.** Double-click a line (or its label), or use the pen in the format bar, to type its label. Enter keeps it, Esc cancels. While typing, the label's pill is the one focus edge (accent border and a 1 px ring); the field inside draws none. A label longer than 160 px wraps onto more rows, at the same words on the canvas and in exports (`edgeLabelLines` in `layout.ts`). Select the line and drag its label to slide it along the line; that writes `at` (see [Lines](#lines)).
 - **A selected line's handles** (`components/diagrams/edge.tsx`): a filled dot at each end, its label, and its shape handles (see [Lines](#lines)). Drag an end onto another point of its block or onto another block to move it there; dropped inside a block away from its points, that end picks the side facing the other block. A line drawn from one block to another starts with both ends picking their sides (*Auto sides*), so it follows the blocks; a loop keeps the two points it was drawn between.
 - Lines are drawn by `edgeRoute` (`src/route.ts`), shared by the canvas and the SVG export, so a bent or thick line and its arrowhead look the same in both. Each end follows its block live while it is dragged or resized. The stroke stops under the arrowhead, so a thick line never pokes past the tip.
@@ -265,7 +265,9 @@ edge user > api
 edge api > db
 ```
 
-Deleting a group on the canvas keeps its members and moves them up to the parent.
+Deleting or ungrouping a group on the canvas keeps its members and moves them up to the parent.
+
+On the canvas, **Group** in the format bar puts the selected blocks, text boxes and groups in a new group inside the group they share (or at the top); its name opens for typing, and a double-click on any group's title renames it. Drag a block or text box into another group's frame to move it into that group; drag it out of its own group's frame to move it out (frames are measured as they were before the drag, so moving a block around inside its group keeps it there; Alt skips this). A group left with nothing in it goes away. In the text the block's line moves into the group's braces; comments elsewhere stay.
 
 On the canvas a frame is drawn around its members: 16 px at the sides and bottom, 40 px on top for the title, and at least as wide as the title. Drag a group by its title or its border to move it with everything inside it, as one undo step. Click the title to select the group; Lock and Delete then act on it.
 
@@ -297,6 +299,8 @@ layout
 `x` and `y` are the top-left of the block in CSS pixels. Reorganize rewrites this section.
 
 **Fit vertically** lays the diagram top to bottom with tighter spacing and writes `direction down`. **Fit horizontally** lays it left to right and writes `direction right`. Both leave locked blocks where they are. Reorganize keeps the direction the diagram already has.
+
+`spacing 56 72` sets the room layout leaves between blocks in a row and between rows (8 to 240 px; one number sets both). It wins over the fit presets. Without it Reorganize uses 32 and 40 (44 between rows when lines are elbows).
 
 `locked` on a block, a text box, a group, or a layout line means Reorganize, Fit vertically, and Fit horizontally will not move it. A locked group also holds every member that already has a position. The first time something has no position, layout assigns one. After that, the lock keeps it.
 
@@ -570,7 +574,7 @@ start > form
 
 ```text
 document   = { statement }
-statement  = title | direction | curve | node | edge | group | text | layout | comment | blank
+statement  = title | direction | curve | spacing | node | edge | group | text | layout | comment | blank
 
 comment    = "#" rest-of-line | "//" rest-of-line
 blank      = empty line
@@ -582,6 +586,7 @@ direction-name
            | "tb" | "td" | "bt" | "lr" | "rl"
            | "top-down" | "bottom-up" | "left-right" | "right-left"
 
+spacing    = "spacing" number [ number ]
 curve      = "curve" curve-name
 curve-name = "straight" | "curved" | "elbow"
 
@@ -646,7 +651,7 @@ Schema version is `1`. Do not author this by hand. It is the contract between th
 ```json
 {
   "version": 1,
-  "meta": { "title": "Login flow", "direction": "down", "curve": "straight" },
+  "meta": { "title": "Login flow", "direction": "down", "curve": "straight", "spacing": { "node": 32, "layer": 40 } },
   "nodes": {
     "start": { "label": "Start", "shape": "circle", "color": null, "group": null, "locked": false, "font": { "size": 16, "bold": true, "italic": false, "underline": false } },
     "db": { "label": "Users DB", "shape": "cylinder", "color": null, "group": "backend", "locked": false, "align": "left", "valign": "top", "z": 1 }
@@ -680,7 +685,7 @@ Schema version is `1`. Do not author this by hand. It is the contract between th
 }
 ```
 
-`font` (on nodes, texts and edges), `align` and `z` (nodes and texts), `valign` (nodes), and `width`, `head`, `bend`, `at`, `via`, `color` and `wrap` (edges) are optional; a document without them is plain text and default lines. `direction` is `down`, `up`, `left`, or `right`. `curve` is `straight`, `curved`, or `elbow`, on the diagram and on each line. A document saved before curves existed is read as `straight`. `line` is `solid`, `dashed` or `dotted`.
+`font` (on nodes, texts and edges), `align` and `z` (nodes and texts), `valign` (nodes), and `width`, `head`, `bend`, `at`, `via`, `color` and `wrap` (edges) are optional; a document without them is plain text and default lines. `meta.spacing` is optional. `direction` is `down`, `up`, `left`, or `right`. `curve` is `straight`, `curved`, or `elbow`, on the diagram and on each line. A document saved before curves existed is read as `straight`. `line` is `solid`, `dashed` or `dotted`.
 
 `color` is a palette name, a hex color, or `null`. `port` is one of the eight names, or `null`.
 
