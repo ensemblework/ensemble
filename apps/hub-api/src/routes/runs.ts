@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { basename } from "node:path";
 import type { FastifyInstance } from "fastify";
-import { MODULE_DENIED, moduleForPath, hasModule } from "@ensemble/shared-types";
+import { MODULE_DENIED, countsCredits, moduleForPath, hasModule } from "@ensemble/shared-types";
 import { appendLedger } from "../lib/ledger.js";
 import { estimateUsd, providerFor } from "../lib/pricing.js";
 import { loadSettings } from "../lib/settings.js";
@@ -325,7 +325,7 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
       tokensIn: number | null;
       tokensOut: number | null;
       estimatedUsd: number | null;
-      /** Ensemble credits an included call used; null for every other call. */
+      /** Credits the call used, for a provider that counts them (`countsCredits`); null for every other call. */
       credits: number | null;
       at: Date;
     };
@@ -346,7 +346,7 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
         tokensIn,
         tokensOut,
         estimatedUsd: included || ["claude-code", "codex", "copilot-cli", "cursor-agent", "copilot", "cursor", "ollama"].includes(provider) ? null : (num(row.estimatedUsd) ?? estimateUsd(model, tokensIn, tokensOut)),
-        credits: included ? num(row.credits) : null,
+        credits: countsCredits(provider) ? num(row.credits) : null,
         at,
       };
     };
@@ -362,7 +362,7 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
     const priced = (model: string, tokensIn: number | null, tokensOut: number | null, at: Date, title: string, purpose: string, givenProvider?: string | null, credits?: number | null): Call | null => {
       if (!model) return null;
       const provider = providerFor(model, credits != null ? "ensemble" : givenProvider);
-      return { title, purpose, provider, model, tokensIn, tokensOut, estimatedUsd: provider === "ensemble" || ["claude-code", "codex", "copilot-cli", "cursor-agent", "copilot", "cursor", "ollama"].includes(provider) ? null : estimateUsd(model, tokensIn, tokensOut), credits: provider === "ensemble" ? credits ?? null : null, at };
+      return { title, purpose, provider, model, tokensIn, tokensOut, estimatedUsd: provider === "ensemble" || ["claude-code", "codex", "copilot-cli", "cursor-agent", "copilot", "cursor", "ollama"].includes(provider) ? null : estimateUsd(model, tokensIn, tokensOut), credits: countsCredits(provider) ? credits ?? null : null, at };
     };
     const allCalls: Call[] = [
       ...recorded,

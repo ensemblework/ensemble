@@ -10,6 +10,18 @@ export const INCLUDED_LABEL = "Included with Ensemble";
 /** How an answer paid from included credits names where it came from (the assistant's reply footer). */
 export const INCLUDED_SOURCE = "Ensemble included";
 
+/**
+ * Providers that officially count use in credits of their own: Ensemble's included models and GitHub
+ * Copilot (premium requests). Claude, ChatGPT and Codex, Cursor and the rest have no credit number, so
+ * a usage row, chart or filter for them never shows credits.
+ */
+export const CREDIT_PROVIDERS: ReadonlySet<string> = new Set([INCLUDED_PROVIDER, "copilot", "copilot-cli"]);
+
+/** Whether a provider's usage is counted in credits. */
+export function countsCredits(provider: string): boolean {
+  return CREDIT_PROVIDERS.has(provider);
+}
+
 /** Monthly credits per account when ENSEMBLE_INCLUDED_MONTHLY_CREDITS is unset. */
 export const DEFAULT_MONTHLY_CREDITS = 20_000;
 
