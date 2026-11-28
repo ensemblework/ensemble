@@ -2,13 +2,19 @@
 
 import {
   ARROW_HEAD,
+  COLORS,
   FONT_LIMITS,
   LABEL_SIZE,
+  LABEL_WRAP_LIMITS,
   LINE_WIDTH,
   SWATCHES,
+  lineColor,
   paintFor,
   textStyle,
+  type Align,
   type AlignMode,
+  type ShapeId,
+  type VAlign,
   type Curve,
   type DiagramModel,
   type LineStyle,
@@ -20,20 +26,28 @@ import {
   AlignCenterVertical,
   AlignEndHorizontal,
   AlignEndVertical,
+  AlignCenter,
   AlignHorizontalDistributeCenter,
+  AlignLeft,
+  AlignRight,
   AlignStartHorizontal,
   AlignStartVertical,
   AlignVerticalDistributeCenter,
+  AlignVerticalJustifyCenter,
+  AlignVerticalJustifyEnd,
+  AlignVerticalJustifyStart,
   Bold,
+  BringToFront,
+  SendToBack,
   Italic,
   Minus,
   PenLine,
   Plus,
   Underline,
 } from "lucide-react";
-import type { ReactNode } from "react";
-import { useDiagramTheme } from "./glyph";
-import { ToolButton, ToolDivider, shortcutLabel } from "./toolbar";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { SHAPES, useDiagramTheme } from "./glyph";
+import { FloatMenu, ToolButton, ToolDivider, shortcutLabel } from "./toolbar";
 
 export type FormatAction =
   | { kind: "text"; patch: Partial<TextStyle> }
@@ -48,9 +62,14 @@ export type FormatAction =
         bend?: number;
         via?: Waypoint[] | null;
         arrow?: { start: "none" | "arrow"; end: "none" | "arrow" };
+        color?: string | null;
+        wrap?: number | null;
       };
     }
   | { kind: "ends"; fixed: boolean }
+  | { kind: "shape"; shape: ShapeId }
+  | { kind: "textAlign"; align?: Align; valign?: VAlign }
+  | { kind: "stack"; to: "front" | "back" }
   | { kind: "label" }
   | { kind: "align"; mode: AlignMode }
   | { kind: "distribute"; axis: "horizontal" | "vertical" };
@@ -76,6 +95,67 @@ function Stepper({ label, value, unit, onStep, min, max }: { label: string; valu
       <ToolButton label={`Bigger ${label.toLowerCase()}`} className="is-step" disabled={value >= max} onClick={() => onStep(1)}>
         <Plus size={13} aria-hidden />
       </ToolButton>
+    </span>
+  );
+}
+
+const HEX = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+
+/**
+ * Every palette colour, the shape's (or line's) own colour, and any hex colour, in a menu under
+ * one swatch button that shows the colour picked.
+ */
+function ColorMenu({ label, value, line, onPick }: { label: string; value: string | null; line?: boolean; onPick: (color: string | null) => void }) {
+  const theme = useDiagramTheme();
+  const [open, setOpen] = useState(false);
+  const [hex, setHex] = useState(value?.startsWith("#") ? value : "");
+  const anchor = useRef<HTMLSpanElement>(null);
+  useEffect(() => setHex(value?.startsWith("#") ? value : ""), [value]);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: PointerEvent) => {
+      if (!anchor.current?.contains(event.target as Node)) setOpen(false);
+    };
+    window.addEventListener("pointerdown", close);
+    return () => window.removeEventListener("pointerdown", close);
+  }, [open]);
+  const pick = (color: string | null) => {
+    onPick(color);
+    setOpen(false);
+  };
+  const shown = (color: string) => (line ? { background: lineColor(color, theme), borderColor: lineColor(color, theme) } : { background: paintFor("rectangle", color, theme).fill, borderColor: paintFor("rectangle", color, theme).stroke });
+  return (
+    <span className="dg-menu-anchor" ref={anchor}>
+      <ToolButton label={label} aria-haspopup="menu" aria-expanded={open} active={open} onClick={() => setOpen((current) => !current)}>
+        <span className={value ? "dg-swatch is-current" : "dg-swatch is-current is-auto"} style={value ? shown(value) : undefined} aria-hidden>
+          {value ? null : "A"}
+        </span>
+      </ToolButton>
+      {open ? (
+        <FloatMenu label={label} side="bottom" className="dg-color-menu">
+          <button type="button" role="menuitem" className="dg-swatch is-auto" aria-label={line ? "The usual line colour" : "Shape's own colour"} title={line ? "The usual line colour" : "Shape's own colour"} data-active={!value || undefined} onClick={() => pick(null)}>
+            A
+          </button>
+          {COLORS.map((name) => (
+            <button key={name} type="button" role="menuitem" className="dg-swatch" aria-label={name} title={name[0]!.toUpperCase() + name.slice(1)} data-active={value === name || undefined} style={shown(name)} onClick={() => pick(name)} />
+          ))}
+          <span className="dg-hex compound-field">
+            <input type="color" aria-label="Pick a colour" value={HEX.test(hex) && hex.length === 7 ? hex : "#336699"} onChange={(event) => pick(event.target.value)} />
+            <input
+              className="bg-transparent"
+              aria-label="Hex colour"
+              placeholder="#336699"
+              value={hex}
+              size={8}
+              onChange={(event) => setHex(event.target.value.trim())}
+              onKeyDown={(event) => {
+                event.stopPropagation();
+                if (event.key === "Enter" && HEX.test(hex)) pick(hex.toLowerCase());
+              }}
+            />
+          </span>
+        </FloatMenu>
+      ) : null}
     </span>
   );
 }
@@ -118,6 +198,14 @@ export function FormatBar({ model, nodes, edges, onAction }: { model: DiagramMod
   const width = line?.width ?? LINE_WIDTH.default;
   const head = line?.head ?? ARROW_HEAD.default;
   const color = blocks.length ? model.nodes[blocks[0]!]!.color : null;
+  const wrap = line?.wrap ?? LABEL_WRAP_LIMITS.default;
+  const shapes = new Set(blocks.map((id) => model.nodes[id]!.shape));
+  const shape = shapes.size === 1 ? [...shapes][0]! : null;
+  const alignOf = (id: string) => (model.nodes[id] ? model.nodes[id]!.align ?? "center" : model.texts[id]?.align ?? "left");
+  const aligns = new Set([...blocks, ...texts].map(alignOf));
+  const aligned = aligns.size === 1 ? [...aligns][0] : null;
+  const valigns = new Set(blocks.map((id) => model.nodes[id]!.valign ?? "middle"));
+  const vertical = valigns.size === 1 ? [...valigns][0] : null;
   const boxes = [...blocks, ...texts].filter((id) => model.layout[id]);
   return (
     <div className="dg-float dg-format" role="toolbar" aria-label="Format selection" onPointerDown={(event) => event.stopPropagation()}>
@@ -133,9 +221,55 @@ export function FormatBar({ model, nodes, edges, onAction }: { model: DiagramMod
           <Underline size={15} aria-hidden />
         </Button>
       </span>
+      {blocks.length || texts.length ? (
+        <>
+          <ToolDivider />
+          <span className="dg-group" role="group" aria-label="Text position">
+            <Button label="Text left" active={aligned === "left"} onClick={() => onAction({ kind: "textAlign", align: "left" })}>
+              <AlignLeft size={15} aria-hidden />
+            </Button>
+            <Button label="Text centred" active={aligned === "center"} onClick={() => onAction({ kind: "textAlign", align: "center" })}>
+              <AlignCenter size={15} aria-hidden />
+            </Button>
+            <Button label="Text right" active={aligned === "right"} onClick={() => onAction({ kind: "textAlign", align: "right" })}>
+              <AlignRight size={15} aria-hidden />
+            </Button>
+            {blocks.length && !texts.length ? (
+              <>
+                <Button label="Text at the top" active={vertical === "top"} onClick={() => onAction({ kind: "textAlign", valign: "top" })}>
+                  <AlignVerticalJustifyStart size={15} aria-hidden />
+                </Button>
+                <Button label="Text in the middle" active={vertical === "middle"} onClick={() => onAction({ kind: "textAlign", valign: "middle" })}>
+                  <AlignVerticalJustifyCenter size={15} aria-hidden />
+                </Button>
+                <Button label="Text at the bottom" active={vertical === "bottom"} onClick={() => onAction({ kind: "textAlign", valign: "bottom" })}>
+                  <AlignVerticalJustifyEnd size={15} aria-hidden />
+                </Button>
+              </>
+            ) : null}
+          </span>
+          <ToolDivider />
+          <span className="dg-group" role="group" aria-label="Stacking">
+            <Button label="Bring to front" onClick={() => onAction({ kind: "stack", to: "front" })}>
+              <BringToFront size={15} aria-hidden />
+            </Button>
+            <Button label="Send to back" onClick={() => onAction({ kind: "stack", to: "back" })}>
+              <SendToBack size={15} aria-hidden />
+            </Button>
+          </span>
+        </>
+      ) : null}
       {blocks.length ? (
         <>
           <ToolDivider />
+          <select className="dg-select" aria-label="Shape" value={shape ?? ""} onChange={(event) => onAction({ kind: "shape", shape: event.target.value as ShapeId })}>
+            {shape ? null : <option value="">Shapes</option>}
+            {SHAPES.map((item) => (
+              <option key={item.shape} value={item.shape}>
+                {item.label}
+              </option>
+            ))}
+          </select>
           <span className="dg-group dg-swatches" role="group" aria-label="Colour">
             <button
               type="button"
@@ -164,6 +298,7 @@ export function FormatBar({ model, nodes, edges, onAction }: { model: DiagramMod
                 />
               );
             })}
+            <ColorMenu label="More colours" value={color && !(SWATCHES as readonly string[]).includes(color) ? color : null} onPick={(picked) => onAction({ kind: "color", color: picked })} />
           </span>
         </>
       ) : null}
@@ -173,6 +308,17 @@ export function FormatBar({ model, nodes, edges, onAction }: { model: DiagramMod
           <span className="dg-group" role="group" aria-label="Line">
             <Stepper label="Line width" value={width} min={LINE_WIDTH.min} max={LINE_WIDTH.max} onStep={(delta) => onAction({ kind: "line", patch: { width: Math.min(LINE_WIDTH.max, Math.max(LINE_WIDTH.min, width + delta * 0.5)) } })} />
             <Stepper label="Arrowhead" value={head} min={ARROW_HEAD.min} max={ARROW_HEAD.max} onStep={(delta) => onAction({ kind: "line", patch: { head: Math.min(ARROW_HEAD.max, Math.max(ARROW_HEAD.min, head + delta * 2)) } })} />
+            <ColorMenu label="Line colour" line value={line.color ?? null} onPick={(picked) => onAction({ kind: "line", patch: { color: picked } })} />
+            {line.label ? (
+              <Stepper
+                label="Label width"
+                value={wrap}
+                unit="px"
+                min={LABEL_WRAP_LIMITS.min}
+                max={LABEL_WRAP_LIMITS.max}
+                onStep={(delta) => onAction({ kind: "line", patch: { wrap: Math.min(LABEL_WRAP_LIMITS.max, Math.max(LABEL_WRAP_LIMITS.min, wrap + delta * 20)) } })}
+              />
+            ) : null}
             <select
               className="dg-select"
               aria-label="Line shape"

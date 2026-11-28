@@ -42,22 +42,29 @@ function fontWords(font: TextStyle | undefined): string {
 export function printNode(id: string, node: DiagramNode, pad: string): string {
   const parts = [`${pad}node ${id} ${quote(node.label)} shape ${node.shape}`];
   if (node.color) parts.push(`color ${node.color}`);
+  if (node.align && node.align !== "center") parts.push(`align ${node.align}`);
+  if (node.valign && node.valign !== "middle") parts.push(`valign ${node.valign}`);
+  if (node.z) parts.push(`z ${node.z}`);
   if (node.locked) parts.push("locked");
   return parts.join(" ") + fontWords(node.font);
 }
 
 export function printText(id: string, text: DiagramText, pad: string): string {
-  return `${pad}text ${id} ${quote(text.text)}${text.locked ? " locked" : ""}${fontWords(text.font)}`;
+  const align = text.align && text.align !== "left" ? ` align ${text.align}` : "";
+  const z = text.z ? ` z ${text.z}` : "";
+  return `${pad}text ${id} ${quote(text.text)}${align}${z}${text.locked ? " locked" : ""}${fontWords(text.font)}`;
 }
 
 /** ` dotted width 2 head 14 bend -30 at 0.4 via 120 40, 120 200` for a line that is not drawn the default way. */
 function lookWords(edge: DiagramEdge): string {
   const words: string[] = [];
   if (edge.line === "dotted") words.push("dotted");
+  if (edge.color) words.push(`color ${edge.color}`);
   if (edge.width != null) words.push(`width ${num(edge.width)}`);
   if (edge.head != null) words.push(`head ${num(edge.head)}`);
   if (edge.bend) words.push(`bend ${num(edge.bend)}`);
   if (edge.at != null) words.push(`at ${num(edge.at)}`);
+  if (edge.wrap != null) words.push(`wrap ${num(edge.wrap)}`);
   if (edge.via?.length) words.push(`via ${edge.via.map((point) => `${num(point.x)} ${num(point.y)}`).join(", ")}`);
   return words.length ? ` ${words.join(" ")}` : "";
 }

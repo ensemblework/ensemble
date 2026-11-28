@@ -1256,3 +1256,42 @@
     transform: none;
   }
 }
+
+/* The swatch on a colour menu's button shows the colour picked; "A" is the shape's or line's own. */
+.dg-swatch.is-current {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+}
+.dg-color-menu {
+  display: grid;
+  grid-template-columns: repeat(6, 22px);
+  gap: 6px;
+  padding: 8px;
+}
+.dg-color-menu .dg-hex {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.dg-color-menu .dg-hex input[type="color"] {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.dg-color-menu .dg-hex input:not([type="color"]) {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  outline: none;
+  font-size: 12.5px;
+}

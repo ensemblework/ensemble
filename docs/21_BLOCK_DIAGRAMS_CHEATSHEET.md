@@ -27,8 +27,8 @@ title NAME
 direction down|up|left|right
 curve straight|curved|elbow
 
-node ID "Label" shape SHAPE [color COLOR] [locked] [font PX] [bold] [italic] [underline]
-edge ID > ID [: "label"] [curve straight|curved|elbow] [dotted] [width PX] [head PX] [bend PX] [at 0-1] [via X Y, X Y] [font PX] [bold]
+node ID "Label" shape SHAPE [color COLOR] [align left|right] [valign top|bottom] [z N] [locked] [font PX] [bold] [italic] [underline]
+edge ID > ID [: "label"] [curve straight|curved|elbow] [dotted] [color COLOR] [width PX] [head PX] [bend PX] [at 0-1] [wrap PX] [via X Y, X Y] [font PX] [bold]
 edge ID --> ID [: "label"]     dashed arrow
 edge ID -- ID                  line, no arrow
 edge ID .. ID                  dashed line
@@ -42,7 +42,7 @@ group ID "Label" {
   node ...
 }
 
-text ID "Words you can drag" [font PX] [bold] [italic] [underline]
+text ID "Words you can drag" [align center|right] [z N] [font PX] [bold] [italic] [underline]
 
 layout
   ID x y width height [locked]

@@ -20,8 +20,11 @@ import {
   removeItems,
   renameItem,
   resizeItem,
+  restack,
+  setAlign,
   setColor,
   setEdgeLook,
+  setShape,
   setTextStyle,
   setTitle,
   nodeSize,
@@ -50,7 +53,7 @@ import { DiagramFreshness, DiagramMoreMenu } from "./diagram-more";
 import { DiagramExportMenu, EXPORT_KINDS } from "./download-menu";
 import { FormatBar, type FormatAction } from "./format-bar";
 import { downloadDiagram, type DiagramExportKind } from "./export-image";
-import { ShapeGlyph } from "./glyph";
+import { SHAPES, ShapeGlyph } from "./glyph";
 import { layoutInBackground } from "./layout-client";
 import { EditHistory, afterSave, retryDelay, type StepKind } from "./history";
 import { FloatMenu, ToolButton, ToolDivider, shortcutLabel } from "./toolbar";
@@ -63,27 +66,7 @@ const DiagramCode = dynamic(() => import("./diagram-code").then((mod) => mod.Dia
   loading: () => <Skeleton className="h-full w-full" />,
 });
 
-const SHAPES: Array<{ shape: ShapeId; label: string }> = [
-  { shape: "rectangle", label: "Rectangle" },
-  { shape: "rounded", label: "Rounded" },
-  { shape: "diamond", label: "Diamond" },
-  { shape: "circle", label: "Circle" },
-  { shape: "ellipse", label: "Ellipse" },
-  { shape: "cylinder", label: "Database" },
-  { shape: "server", label: "Server" },
-  { shape: "triangle", label: "Triangle" },
-  { shape: "parallelogram", label: "Parallelogram" },
-  { shape: "document", label: "Document" },
-  { shape: "cloud", label: "Cloud" },
-  { shape: "actor", label: "Person" },
-  { shape: "hexagon", label: "Hexagon" },
-  { shape: "note", label: "Note" },
-  { shape: "trapezoid", label: "Trapezoid" },
-  { shape: "queue", label: "Queue" },
-  { shape: "subroutine", label: "Subroutine" },
-  { shape: "browser", label: "Web app" },
-  { shape: "delay", label: "Delay" },
-];
+
 
 /** One click from the dock. Every shape is in Add block. */
 const QUICK_SHAPES: ShapeId[] = ["rectangle", "rounded", "diamond", "circle", "cylinder"];
@@ -511,6 +494,9 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
       commit(next);
     }
     if (action.kind === "align") commit(alignItems(current, pick.nodes, action.mode));
+    if (action.kind === "shape") commit(setShape(current, pick.nodes, action.shape));
+    if (action.kind === "textAlign") commit(setAlign(current, pick.nodes, { align: action.align, valign: action.valign }));
+    if (action.kind === "stack") commit(restack(current, pick.nodes, action.to));
     if (action.kind === "distribute") commit(distributeItems(current, pick.nodes, action.axis));
   }
 

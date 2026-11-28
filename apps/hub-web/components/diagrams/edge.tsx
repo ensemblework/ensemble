@@ -1,9 +1,10 @@
 "use client";
 
 import { BaseEdge, EdgeLabelRenderer, useInternalNode, useReactFlow, useStore, useStoreApi, type Edge, type EdgeProps, type InternalNode } from "@xyflow/react";
-import { LABEL_SIZE, PORTS, bendFromPoint, drawLine, lineDash, moveRun, nearestAlong, portPoint, type DiagramEdge, type EdgeRoute, type LayoutBox, type PortName, type RouteHint, type ShapeId, type Waypoint } from "@ensemble/block-diagrams";
+import { LABEL_SIZE, PORTS, bendFromPoint, drawLine, lineColor, lineDash, moveRun, nearestAlong, portPoint, type DiagramEdge, type EdgeRoute, type LayoutBox, type PortName, type RouteHint, type ShapeId, type Waypoint } from "@ensemble/block-diagrams";
 import { edgeLabelLines, edgeLabelSize } from "@ensemble/block-diagrams/layout";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useDiagramTheme } from "./glyph";
 import { fontCss } from "./nodes";
 
 export type DiagramEdgeData = {
@@ -86,6 +87,7 @@ export function DiagramEdgeView({ id, source, target, selected, data }: EdgeProp
   const flow = useReactFlow();
   const store = useStoreApi();
   const zoom = useStore((state) => state.transform[2]);
+  const theme = useDiagramTheme();
   const [live, setLive] = useState<number | null>(null);
   const [liveAt, setLiveAt] = useState<number | null>(null);
   const [liveVia, setLiveVia] = useState<Waypoint[] | null | undefined>(undefined);
@@ -124,7 +126,7 @@ export function DiagramEdgeView({ id, source, target, selected, data }: EdgeProp
     ...(liveVia !== undefined ? { via: liveVia } : {}),
   });
   routeRef.current = { ends, points: route.points };
-  const color = selected ? "var(--accent)" : "var(--diagram-line)";
+  const color = selected ? "var(--accent)" : data.edge.color ? lineColor(data.edge.color, theme) : "var(--diagram-line)";
   const dash = lineDash(data.edge.line, route.width);
   const editable = selected && !data.readOnly && !data.editing;
   const toFlow = (point: { x: number; y: number }) => flow.screenToFlowPosition(point);
@@ -225,8 +227,8 @@ export function DiagramEdgeView({ id, source, target, selected, data }: EdgeProp
 
   const showPill = Boolean(label) || data.editing;
   const interactive = selected || data.editing;
-  const pill = label ? edgeLabelSize(label, data.edge.font) : null;
-  const rows = label ? edgeLabelLines(label, data.edge.font) : [];
+  const pill = label ? edgeLabelSize(label, data.edge.font, data.edge.wrap) : null;
+  const rows = label ? edgeLabelLines(label, data.edge.font, data.edge.wrap) : [];
   const near = (point: Waypoint) => Boolean(pill) && Math.hypot(point.x - route.label.x, point.y - route.label.y) < Math.max(pill!.w, pill!.h) / 2 + 8;
 
   // Shape handles, in diagram coordinates.

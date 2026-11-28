@@ -1,4 +1,4 @@
-import type { DiagramModel, LayoutBox, TextStyle } from "./model.js";
+import { LABEL_WRAP_LIMITS, type DiagramModel, type LayoutBox, type TextStyle } from "./model.js";
 import { drawLine, pointAlong, routeAll, routeHints, type RouteHint } from "./route.js";
 import type { Point } from "./shapes.js";
 import { LABEL_SIZE, labelMetrics, nodeSize, textSize, wrapWords } from "./shapes.js";
@@ -37,20 +37,20 @@ export function groupMinWidth(label: string): number {
   return Math.round(Math.max(44, label.trim().length * 6.6 + 18) + 20);
 }
 
-/** A line's label wraps at this width (the text, without the pill's padding). */
-export const LABEL_WRAP = 160;
+/** A line's label wraps at this width (the text, without the pill's padding), unless the line says `wrap`. */
+export const LABEL_WRAP = LABEL_WRAP_LIMITS.default;
 
-/** The rows a line's label is drawn on: wrapped at LABEL_WRAP, a long word kept whole. */
-export function edgeLabelLines(label: string, font?: Partial<TextStyle> | null): string[] {
+/** The rows a line's label is drawn on: wrapped at `wrap` px, a long word kept whole. */
+export function edgeLabelLines(label: string, font?: Partial<TextStyle> | null, wrap: number = LABEL_WRAP): string[] {
   const text = label.replace(/\s+/g, " ").trim();
   if (!text) return [];
-  return wrapWords(text, LABEL_WRAP, labelMetrics(font, LABEL_SIZE.edge).char);
+  return wrapWords(text, wrap, labelMetrics(font, LABEL_SIZE.edge).char);
 }
 
 /** The pill a line's label is drawn in: its rows, 7 px padding each side, a 1 px border. Layout reserves this much room. */
-export function edgeLabelSize(label: string, font?: Partial<TextStyle> | null): { w: number; h: number } {
+export function edgeLabelSize(label: string, font?: Partial<TextStyle> | null, wrap: number = LABEL_WRAP): { w: number; h: number } {
   const metrics = labelMetrics(font, LABEL_SIZE.edge);
-  const rows = edgeLabelLines(label, font);
+  const rows = edgeLabelLines(label, font, wrap);
   const longest = Math.max(1, ...rows.map((row) => row.length));
   return { w: Math.round(longest * metrics.char + 16), h: Math.round(metrics.line * Math.max(1, rows.length) + 5) };
 }
@@ -250,19 +250,22 @@ function separate(model: DiagramModel, layout: Record<string, LayoutBox>, tree: 
 }
 
 /**
- * Pairs of things that cover each other: two blocks or text boxes in the same group, or two
- * sibling group frames (a frame covering a block that is not in it shows up as its frame
- * covering the block's own frame, or the block). Frames are measured around their members.
+ * Pairs of things that cover each other by accident: two blocks in the same group, or two sibling
+ * group frames (a frame covering a block that is not in it shows up as its frame covering the
+ * block's own frame, or the block). Frames are measured around their members. A text box over a
+ * block, and a block given a stacking order (`z`), are on top on purpose and do not count.
  */
 export function layoutOverlaps(model: DiagramModel): Array<[string, string]> {
   const tree = treeOf(model);
   const layout: Record<string, LayoutBox> = { ...model.layout };
   fitAll(model, layout, tree);
   const found: Array<[string, string]> = [];
+  const meant = (id: string) => Boolean(model.texts[id] || model.nodes[id]?.z);
   const visit = (container: string | null) => {
     const units = childrenOf(tree, container).filter((id) => layout[id]);
     for (let i = 0; i < units.length; i += 1) {
       for (let j = i + 1; j < units.length; j += 1) {
+        if (meant(units[i]!) || meant(units[j]!)) continue;
         if (overlaps(layout[units[i]!]!, layout[units[j]!]!, -1)) found.push([units[i]!, units[j]!]);
       }
     }
@@ -355,7 +358,7 @@ export function labelSpots(
     if (!from || !to || !fromBox || !toBox) continue;
     const hint = hints[id];
     const { route } = drawLine(edge, { shape: from.shape, box: fromBox }, { shape: to.shape, box: toBox }, hint, { path: paths[id] });
-    const size = edgeLabelSize(edge.label, edge.font);
+    const size = edgeLabelSize(edge.label, edge.font, edge.wrap);
     const boxAt = (t: number) => {
       const at = pointAlong(route.points, t);
       return { x: at.x - size.w / 2, y: at.y - size.h / 2, w: size.w, h: size.h };
@@ -472,7 +475,7 @@ export async function layoutDiagram(model: DiagramModel, fit?: LayoutFit): Promi
     .filter(([, edge]) => working.nodes[edge.from.node] && working.nodes[edge.to.node] && edge.from.node !== edge.to.node)
     .map(([id, edge]) => {
       const label = edge.label.trim();
-      const size = label ? edgeLabelSize(label, edge.font) : null;
+      const size = label ? edgeLabelSize(label, edge.font, edge.wrap) : null;
       return {
         id: `edge:${id}`,
         sources: [edge.from.node],

@@ -140,6 +140,10 @@ function toFlow(model: DiagramModel, handlers: () => Handlers, markedId: string 
       } satisfies GroupNodeData,
     });
   }
+  // Stacking: React Flow's z for blocks (odd) and text boxes (even) runs 1 to 9, under line labels
+  // (10) and a selected block (1000+). Each `z` level the diagram uses gets its own step.
+  const levels = [...new Set([...Object.values(model.nodes), ...Object.values(model.texts)].map((item) => item.z ?? 0))].sort((a, b) => a - b);
+  const stack = (z: number | undefined, text: boolean) => Math.min(9, 1 + Math.min(levels.length - 1, levels.indexOf(z ?? 0)) * 2 + (text ? 1 : 0));
   for (const [id, node] of Object.entries(model.nodes)) {
     const size = place(id, nodeSize(node.shape, node.label, node.font));
     nodes.push({
@@ -148,13 +152,15 @@ function toFlow(model: DiagramModel, handlers: () => Handlers, markedId: string 
       position: { x: size.x, y: size.y },
       width: size.w,
       height: size.h,
-      zIndex: 1,
+      zIndex: stack(node.z, false),
       draggable: !readOnly && !isLocked(model, id),
       data: {
         label: node.label,
         shape: node.shape,
         color: node.color,
         font: node.font,
+        align: node.align,
+        valign: node.valign,
         locked: node.locked,
         held: isLocked(model, id),
         readOnly,
@@ -174,11 +180,12 @@ function toFlow(model: DiagramModel, handlers: () => Handlers, markedId: string 
       position: { x: size.x, y: size.y },
       width: size.w,
       height: size.h,
-      zIndex: 2,
+      zIndex: stack(text.z, true),
       draggable: !readOnly && !isLocked(model, id),
       data: {
         text: text.text,
         font: text.font,
+        align: text.align,
         locked: text.locked,
         held: isLocked(model, id),
         readOnly,
