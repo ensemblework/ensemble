@@ -47,6 +47,12 @@ Dates and times are picked in Ensemble's own fields (`components/date-time.tsx`:
 
 Values stay `YYYY-MM-DD`, `HH:MM` and `YYYY-MM-DDTHH:MM`. Used for a task's due date, new tasks, reminders, quiet hours, the morning brief, routines, assignments and imported meetings.
 
+#### Days and time zones
+
+Everything follows the time zone of the computer you use. Every Hub request carries the browser's zone (`X-Time-Zone`, `lib/api.ts`), and the API does that request's day maths in it (`dayZone` in `src/lib/clock.ts`): Today, the weekly recap. The Hub also keeps the account's zone in step with the browser's (`components/shell/notifier.tsx`, again when a tab comes back into view), for work done without a request: routines, the morning brief, reminders. Signup takes the browser's zone, and when the account's zone changes, routines set in the old zone move with it and their next run is worked out again (`followZone` in `src/routines/service.ts`). A browser that only reports UTC or an `Etc/` zone (privacy modes, remote desktops) is ignored: it never replaces a zone that is a place. Settings › Account shows the zone and has nothing to pick.
+
+A due date picked without a time is saved date-only, midnight UTC on that day (`dateOnlyDue` in `lib/format.ts`; the API's `parseDue`), and is the same day in every zone; so are a day from Linear or a meeting's action item. A due with a time falls on its date in the person's zone. A time that lands exactly on midnight UTC (17:00 in Arizona or Pacific summer time, 19:00 in New York in winter) is kept a second later, so it never reads as date-only (`timedDue`, `parseDue`). `dueDay` (`packages/shared-types/src/due-day.ts`) decides the day for Today (`GET /api/desk/live` returns `due` as that day), the Board's due labels and Focus, the weekly recap, the assistant's task, board, desk and recap tools and `hub_list_due`, and the Context Bridge's task answers, so they agree.
+
 #### Focused fields
 
 A focused field shows one edge, the outer one. A standalone field (`.field`) turns its own border accent.
@@ -310,7 +316,7 @@ Subcontrols depend on profile, local/hosted mode and permissions. `GET /api/sett
 
 If another place changed the same key differently, it returns 409 `SAVE_CONFLICT` with the saved value and this place's value. The dialog asks which to save; its retry uses the returned current copy, so a further clash asks again.
 
-Settings saves run in order and an unsaved draft stays in this tab, scoped to its settings owner (`components/save-conflict-host.tsx`, `app/(hub)/settings/page.tsx`, `lib/settings.ts`). `PUT /api/settings/modules` sets allowed modules. Time zone is detected automatically or picked from a searchable list; an explicit choice persists.
+Settings saves run in order and an unsaved draft stays in this tab, scoped to its settings owner (`components/save-conflict-host.tsx`, `app/(hub)/settings/page.tsx`, `lib/settings.ts`). `PUT /api/settings/modules` sets allowed modules. Time zone shows this computer's zone, which the Hub keeps as the account's ([Days and time zones](#days-and-time-zones)).
 
 #### Run profiles
 

@@ -8,7 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
-import { BoardColor, PageBoardColumns, PageBoardTiles, type PageBoardColumn, type PageBoardRecord } from "@ensemble/shared-types";
+import { BoardColor, PageBoardColumns, PageBoardTiles, dueDay, type PageBoardColumn, type PageBoardRecord } from "@ensemble/shared-types";
 import { assignBoardPage, createBoard, deleteBoard, ownedBoard, updateBoard, visibleBoardPages, boardDto, listBoards } from "../../pages/boards.js";
 import { TaskPageError } from "../../pages/store.js";
 import { hubUrl } from "../../bridge/text.js";
@@ -103,15 +103,15 @@ const itemSelect = {
 } satisfies Prisma.TaskPageSelect;
 type Item = Prisma.TaskPageGetPayload<{ select: typeof itemSelect }>;
 
-/** A card as the model reads it: a task (with its status) or a note, by the id other tools take. */
-function card(item: Item) {
+/** A card as the model reads it: a task (with its status) or a note, by the id other tools take. `zone`: the person's. */
+function card(item: Item, zone: string) {
   if (item.task) {
     return {
       kind: "task" as const,
       id: item.task.id,
       title: item.task.title || item.title || "Untitled",
       status: item.task.status,
-      ...(item.task.due ? { due: item.task.due.toISOString().slice(0, 10) } : {}),
+      ...(item.task.due ? { due: dueDay(item.task.due, zone) } : {}),
       // The usual values are left out to keep a long board readable: priority p1 (Medium), owner me.
       ...(item.task.priority !== "p1" ? { priority: item.task.priority } : {}),
       ...(item.task.owner !== "me" ? { owner: item.task.owner } : {}),
@@ -278,7 +278,7 @@ export const boardTools = [
             id: column.id,
             name: column.name,
             count: here.length,
-            cards: here.slice(input.offset, input.offset + limit).map(card),
+            cards: here.slice(input.offset, input.offset + limit).map((item) => card(item, ctx.settings.timezone)),
             ...(here.length > input.offset + limit ? { more: here.length - input.offset - limit } : {}),
           };
         });

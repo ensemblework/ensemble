@@ -52,7 +52,8 @@ export function isVisitor(accountId: string | null | undefined): boolean {
   return Boolean(accountId?.startsWith(VISITOR_PREFIX));
 }
 
-export type RequestScope = { spaceId: string; accountId: string; access: Access };
+/** `timeZone`: the zone of the browser that sent the request (`X-Time-Zone`), for that request's own day maths. */
+export type RequestScope = { spaceId: string; accountId: string; access: Access; timeZone?: string };
 
 const store = new AsyncLocalStorage<RequestScope>();
 

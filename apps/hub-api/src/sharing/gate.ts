@@ -1,3 +1,4 @@
+import { browserZone } from "../lib/clock.js";
 import type { FastifyReply, FastifyRequest, HookHandlerDoneFunction } from "fastify";
 import { prisma } from "../lib/prisma.js";
 import { runInScope, type RequestScope } from "./context.js";
@@ -16,7 +17,8 @@ export function scopeOf(request: FastifyRequest): RequestScope | undefined {
 
 export function scopeHook(request: FastifyRequest, _reply: FastifyReply, done: HookHandlerDoneFunction): void {
   if (!request.userId) return done();
-  const scope: RequestScope = { spaceId: request.userId, accountId: request.accountId ?? request.userId, access: request.access ?? { kind: "owner" } };
+  const timeZone = browserZone(request.headers["x-time-zone"]);
+  const scope: RequestScope = { spaceId: request.userId, accountId: request.accountId ?? request.userId, access: request.access ?? { kind: "owner" }, ...(timeZone ? { timeZone } : {}) };
   scopes.set(request, scope);
   runInScope(scope, () => done());
 }

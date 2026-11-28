@@ -1,4 +1,4 @@
-import { timeZoneName } from "@ensemble/shared-types";
+import { isVagueTimeZone } from "@ensemble/shared-types";
 
 /** The browser's own name for a zone, so two spellings of one place ("Asia/Kolkata", "Asia/Calcutta") compare equal. */
 export function sameTimeZone(a: string | null | undefined, b: string | null | undefined): boolean {
@@ -17,19 +17,6 @@ export function canonicalTimeZone(zone: string): string {
   }
 }
 
-/** Every IANA time zone this browser knows, plus UTC and this computer's, once each and sorted. Common legacy names are shown with their modern spelling. */
-export function timeZoneOptions(saved?: string | null): string[] {
-  const listed = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
-  const zones = new Map<string, string>();
-  for (const zone of [...listed, "UTC", Intl.DateTimeFormat().resolvedOptions().timeZone]) {
-    const key = canonicalTimeZone(zone);
-    if (!zones.has(key)) zones.set(key, key);
-  }
-  const named = saved ? timeZoneName(saved) : null;
-  if (named) zones.set(canonicalTimeZone(named), canonicalTimeZone(named));
-  return [...zones.values()].sort((a, b) => a.localeCompare(b));
-}
-
 /** "America/New York · GMT-4": the place, readable, and its offset right now. */
 export function timeZoneLabel(zone: string, at = new Date()): string {
   let offset = "";
@@ -40,4 +27,17 @@ export function timeZoneLabel(zone: string, at = new Date()): string {
   }
   const place = zone.replace(/_/g, " ");
   return offset ? `${place} · ${offset}` : place;
+}
+
+/**
+ * This computer's zone, as the browser names it, or null when it only says UTC or an `Etc/` zone (privacy
+ * modes, remote desktops): that never replaces a zone that is a place.
+ */
+export function browserTimeZone(): string | null {
+  try {
+    const zone = canonicalTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    return isVagueTimeZone(zone) ? null : zone;
+  } catch {
+    return null;
+  }
 }

@@ -179,9 +179,9 @@ export function itemKey(text: string): string {
   return createHash("sha1").update(normalisedName(text)).digest("hex").slice(0, 12);
 }
 
-/** A due date the vendor gave, as an instant. Date-only values are 17:00 UTC that day. */
+/** A due date the vendor gave. A day alone is date-only (midnight UTC, the same day in every zone); a time stays an instant. */
 export function dueDate(value: string | null | undefined): Date | null {
   if (!value) return null;
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T17:00:00Z`) : new Date(value);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00.000Z`) : new Date(value);
   return Number.isNaN(date.getTime()) ? null : date;
 }

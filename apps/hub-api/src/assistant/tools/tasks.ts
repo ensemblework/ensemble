@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Priority, TaskStatus } from "@ensemble/shared-types";
+import { Priority, TaskStatus, dueDay } from "@ensemble/shared-types";
 import { inferComplexity } from "../../lib/complexity.js";
 import { createTask, labelPriority, labelStatus, taskChangePreview, titlesMatch, updateTask } from "../../services/tasks.js";
 import { softDelete, trashTasks } from "../../services/records.js";
@@ -108,7 +108,7 @@ export const taskTools = [
         status: task.status,
         owner: task.owner,
         priority: task.priority,
-        ...(task.due ? { due: task.due.toISOString().slice(0, 10) } : {}),
+        ...(task.due ? { due: dueDay(task.due, ctx.settings.timezone) } : {}),
         ...(task.projectId ? { projectId: task.projectId } : {}),
         ...(task.labels.length ? { labels: task.labels } : {}),
       }));
@@ -178,9 +178,9 @@ export const taskTools = [
         return rows;
       });
       // Titles for the person; the ids stay in data, for links and later calls.
-      const listed = titleList(created.map((row) => ({ title: row.title, detail: row.due ? `due ${row.due.toISOString().slice(0, 10)}` : null })));
+      const listed = titleList(created.map((row) => ({ title: row.title, detail: row.due ? `due ${dueDay(row.due, ctx.settings.timezone)}` : null })));
       const summary = created.length === 1 ? `Added ${listed}.` : `Added ${created.length} tasks: ${listed}.`;
-      const tasks = created.map((row) => ({ id: row.id, title: row.title, projectId: row.projectId, ...(row.due ? { due: row.due.toISOString().slice(0, 10) } : {}) }));
+      const tasks = created.map((row) => ({ id: row.id, title: row.title, projectId: row.projectId, ...(row.due ? { due: dueDay(row.due, ctx.settings.timezone) } : {}) }));
       return toolOk(`${summary}${droppedNote(dropped)}`, { tasks }, {
         invalidate: ["tasks"],
         href: created[0] ? `/tasks/${created[0].id}` : undefined,

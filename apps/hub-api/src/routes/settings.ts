@@ -1,3 +1,4 @@
+import { followZone } from "../routines/service.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { loadSettings, saveSettings } from "../lib/settings.js";
@@ -56,6 +57,8 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
     const current = await loadSettings(app.prisma, request.userId);
     const patch = await checkCodeRootsPatch(current, body, request.userId);
     const settings = await saveSettings(app.prisma, request.userId, patch, saveBase(request));
+    // Settings are the account's own; so are the routines in its own space, which keep its zone.
+    if (settings.timezone !== current.timezone) await followZone(app.prisma, accountIdOf(request), current.timezone, settings.timezone);
     await mirrorSettings(app.prisma, request.userId);
     sseHub.publish(accountIdOf(request), { event: "settings.changed", to: accountIdOf(request), data: {} });
     return { settings };
