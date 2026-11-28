@@ -7,7 +7,7 @@ import { isListedArtifact } from "./artifacts.js";
 import { artifactOrigin } from "../context/artifacts.js";
 import { isGuestIn, visibleArtifacts } from "../sharing/context.js";
 import { ON_BOARD } from "../lib/node-tasks.js";
-import { dueDay } from "../context/retrieve.js";
+import { dueDay as zonedDueDay } from "../context/retrieve.js";
 
 const TASKS = 48;
 const MATTERS = 24;
@@ -234,6 +234,6 @@ export async function glanceCounts(db: PrismaClient, userId: string, today: stri
     db.task.count({ where: { userId, deletedAt: null, status: { in: [...OPEN] }, ...ON_BOARD } }),
     db.task.findMany({ where: { userId, deletedAt: null, status: { in: [...OPEN] }, due: { not: null, lt: before }, ...ON_BOARD }, select: { due: true }, take: 5000 }),
   ]);
-  const days = dated.map((row) => dueDay(row.due!, timeZone));
+  const days = dated.map((row) => zonedDueDay(row.due!, timeZone));
   return { open, dueToday: days.filter((day) => day === today).length, overdue: days.filter((day) => day < today).length };
 }
