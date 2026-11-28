@@ -1,4 +1,5 @@
 import { DEFAULT_SETTINGS, Settings, type Settings as SettingsType } from "@ensemble/shared-types";
+import { parseStoredSettings } from "./settings-parse.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { env } from "../config.js";
 import { isHosted } from "./hosted-access.js";
@@ -25,6 +26,16 @@ export function deepMerge(base: Plain, patch: Plain): Plain {
   return out;
 }
 
+/** The schema's stand-in address, shown and used only until the person picks one. */
+const PLACEHOLDER_EMAIL = DEFAULT_SETTINGS.email;
+
+/** The address the person signs in with: a space's own row carries a stand-in, so its account's. */
+async function signInEmail(prisma: PrismaClient | Prisma.TransactionClient, userId: string): Promise<string | null> {
+  const row = await prisma.user.findUnique({ where: { id: userId }, select: { email: true, ownerId: true } });
+  if (!row?.ownerId) return row?.email ?? null;
+  return (await prisma.user.findUnique({ where: { id: row.ownerId }, select: { email: true } }))?.email ?? null;
+}
+
 /**
  * Settings are never shared: in a space shared with you, the space's settings are your own
  * account's (keysFor), for both reads and writes.
@@ -32,8 +43,9 @@ export function deepMerge(base: Plain, patch: Plain): Plain {
 export async function loadSettings(prisma: PrismaClient | Prisma.TransactionClient, spaceOrUser: string): Promise<SettingsType> {
   const userId = keysFor(spaceOrUser);
   const row = await prisma.preference.findFirst({ where: { userId, key: KEY, deletedAt: null } });
-  const parsed = Settings.safeParse(row?.value ?? {});
-  const base = await withIncludedDefaults(prisma, userId, parsed.success ? parsed.data : DEFAULT_SETTINGS);
+  let base = await withIncludedDefaults(prisma, userId, parseStoredSettings(row?.value ?? {}));
+  // Confirmations go to the sign-in address until the person picks another.
+  if (base.email === PLACEHOLDER_EMAIL) base = { ...base, email: (await signInEmail(prisma, userId)) ?? base.email };
   if (!row) return { ...base, autonomy: env.ENSEMBLE_AUTONOMY_LEVEL, timezone: env.ENSEMBLE_TIMEZONE };
   const raw = row.value as Record<string, unknown> | null;
   return raw?.timezone && raw.timezoneMode === undefined ? { ...base, timezoneMode: "auto" } : base;

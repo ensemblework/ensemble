@@ -136,7 +136,7 @@ For an explanation of metrics, open **About usage**.
 To erase part of your data while keeping the account:
 
 1. Open **Settings → Data → Danger zone**.
-2. Choose **Context** or **Everything**.
+2. Choose **Context** or **Everything** (nothing is chosen until you pick).
 3. Type `delete people and app information` or `delete everything` exactly. Paste and drop are disabled.
 4. Review the final dialog and confirm. Active jobs block erasure with a 409.
 

@@ -140,7 +140,7 @@ test("unsafe, unknown and malformed changes are refused with the link instead", 
   const settings = await loadSettings(db, mira.id);
   assert.equal(settings.assistant.writePolicy, "immediate");
   assert.equal(settings.timezone, "Asia/Kolkata");
-  assert.equal(settings.email, "you@ensemble.local");
+  assert.equal(settings.email, (await db.user.findUniqueOrThrow({ where: { id: mira.id } })).email, "confirmations go to the sign-in address until another is picked");
 });
 
 test("a Features switch changes this space only; other spaces keep theirs", async () => {

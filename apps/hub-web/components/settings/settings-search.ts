@@ -1,5 +1,5 @@
 import { SETTINGS_MAP } from "@ensemble/shared-types";
-import { SETTINGS_DESTINATIONS } from "./navigation";
+import { SETTINGS_DESTINATIONS, type SettingsCondition } from "./navigation";
 import { SETTINGS_TABS, type SettingsDialog, type SettingsTab } from "./url-state";
 
 /** One result of the search at the top of the Settings nav. */
@@ -41,8 +41,8 @@ for (const entry of SETTINGS_MAP) {
 const TAB_LABEL = new Map(SETTINGS_TABS.map((tab) => [tab.id, tab.label]));
 const TAB_ORDER = new Map(SETTINGS_TABS.map((tab, index) => [tab.id, index]));
 
-const CANDIDATES: Array<SettingsHit & { keywords: string; ownerOnly?: boolean }> = [
-  ...SETTINGS_TABS.map((tab) => ({ key: `tab-${tab.id}`, label: tab.label, place: "Settings", about: tab.hint, tab: tab.id, keywords: tab.hint, ownerOnly: tab.id === "connections" || tab.id === "data" })),
+const CANDIDATES: Array<SettingsHit & { keywords: string; ownerOnly?: boolean; requires?: SettingsCondition }> = [
+  ...SETTINGS_TABS.map((tab) => ({ key: `tab-${tab.id}`, label: tab.label, place: "Settings", about: tab.hint, tab: tab.id, keywords: tab.hint, ownerOnly: tab.id === "data" })),
   ...SETTINGS_DESTINATIONS.map((row) => {
     const tab = TAB_LABEL.get(row.tab)!;
     const heading = row.heading && row.heading !== row.label && row.heading !== tab ? row.heading : null;
@@ -56,15 +56,19 @@ const CANDIDATES: Array<SettingsHit & { keywords: string; ownerOnly?: boolean }>
       dialog: row.dialog,
       keywords: row.keywords,
       ownerOnly: row.ownerOnly,
+      requires: row.requires,
     };
   }),
 ];
 
-/** The best places in Settings for a few words, best first. Tabs that are hidden here are left out. */
-export function searchSettings(query: string, options: { guest?: boolean; hidden?: readonly SettingsTab[]; limit?: number } = {}): SettingsHit[] {
+/**
+ * The best places in Settings for a few words, best first. Tabs that are hidden here are left out, and so
+ * are sections the page does not draw now (`missing`: the desktop app, watchers, imports, meeting automations).
+ */
+export function searchSettings(query: string, options: { guest?: boolean; hidden?: readonly SettingsTab[]; missing?: ReadonlySet<SettingsCondition>; limit?: number } = {}): SettingsHit[] {
   if (!normalize(query)) return [];
   const seen = new Set<string>();
-  return CANDIDATES.filter((row) => !(options.guest && row.ownerOnly) && !options.hidden?.includes(row.tab))
+  return CANDIDATES.filter((row) => !(options.guest && row.ownerOnly) && !options.hidden?.includes(row.tab) && !(row.requires && options.missing?.has(row.requires)))
     .map((row, index) => ({ row, index, score: settingsScore(query, row.label, row.place, row.keywords) }))
     .filter((hit) => hit.score > 0)
     .sort((a, b) => b.score - a.score || TAB_ORDER.get(a.row.tab)! - TAB_ORDER.get(b.row.tab)! || a.index - b.index)
@@ -75,5 +79,5 @@ export function searchSettings(query: string, options: { guest?: boolean; hidden
       return true;
     })
     .slice(0, options.limit ?? 8)
-    .map(({ row: { keywords: _keywords, ownerOnly: _ownerOnly, ...hit } }) => hit);
+    .map(({ row: { keywords: _keywords, ownerOnly: _ownerOnly, requires: _requires, ...hit } }) => hit);
 }

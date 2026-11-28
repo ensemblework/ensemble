@@ -245,13 +245,11 @@ export const SETTINGS_MAP: readonly SettingsMapEntry[] = [
   ...group("notifications", "Routines", [
     { id: "routines.enabled", label: "Routines", keywords: "routines schedule scheduled recurring assistant work", about: "Work the assistant does on a schedule; off, none run.", href: at("notifications", "jump-routines-run-my-routines") },
   ]),
-  ...group("notifications", "Quick capture", [
-    { id: "capture.shortcut", label: "Quick capture", keywords: "quick capture shortcut reminder anywhere", about: "The shortcut that captures a reminder from anywhere.", href: at("notifications", "jump-capture-quick-capture") },
-  ]),
 
   // ── Shortcuts ─────────────────────────────────────────────────────────────
   ...group("shortcuts", "Keyboard shortcuts", [
     { id: "shortcuts.keys", label: "Keyboard shortcuts", keywords: "keyboard shortcuts hotkeys key bindings remap chord", about: "See every key binding and change one.", href: at("shortcuts", "jump-shortcuts-keyboard-shortcuts") },
+    { id: "capture.shortcut", label: "Quick capture", keywords: "quick capture shortcut reminder anywhere", about: "The shortcut that captures a reminder from anywhere, listed with your other shortcuts.", href: at("shortcuts", "jump-shortcuts-keyboard-shortcuts") },
   ]),
 
   // ── Data ──────────────────────────────────────────────────────────────────

@@ -24,6 +24,8 @@ test("Danger zone requires a typed scope-specific phrase and a separate final co
   try {
     await act(async () => root.render(<QueryClientProvider client={client}><ToastProvider><DeleteDataSection settings={Settings.parse({})} /></ToastProvider></QueryClientProvider>));
     assert.match(host.textContent ?? "", /Danger zone/);
+    assert.equal(host.querySelectorAll('input[name="delete-scope"]:checked').length, 0, "nothing is chosen for the person");
+    assert.equal(button(/Delete selected data/).disabled, true, "the delete button waits for a choice");
     await act(async () => host.querySelector<HTMLInputElement>('input[value="everything"]')!.click());
     await act(async () => button(/Delete selected data/).click());
     const field = document.querySelector<HTMLInputElement>('[aria-label="Deletion confirmation phrase"]')!;

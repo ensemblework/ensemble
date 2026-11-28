@@ -17,12 +17,22 @@ import { EditorsSection } from "./setup";
 import { ToolCatalogSection } from "../agent/tools-picker";
 import { FailedJobsSection } from "./sections";
 import { navigateSettings, useSettingsLocation } from "./url-state";
+import { useSpaceAccess } from "@/lib/access";
 
 type Plain = Record<string, unknown>;
 
 export function ConnectionsTab({ settings, patch }: { settings: Settings; patch: (value: Plain) => void }) {
   const location = useSettingsLocation();
+  // In a space shared with you, the connected apps are the owner's; your own computers are yours.
+  const guest = useSpaceAccess().guest;
   const [importing, setImporting] = useState<{ source?: string } | null>(null);
+  if (guest) {
+    return (
+      <div id="devices" className="scroll-mt-6">
+        <DevicesSection />
+      </div>
+    );
+  }
   return (
     <>
       <div id="connections" className="scroll-mt-6">

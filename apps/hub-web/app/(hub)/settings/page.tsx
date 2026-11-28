@@ -55,10 +55,11 @@ export default function SettingsPage() {
   // In a space shared with you, connected apps and the space's data are the owner's.
   const access = useSpaceAccess();
   const platform = useClientPlatform();
-  const guestTabs: SettingsTab[] = [...(access.guest ? ["connections", "data"] as SettingsTab[] : []), ...(platform.mobile ? ["shortcuts"] as SettingsTab[] : [])];
+  // A guest keeps Connections for their own computers (the owner's apps are not shown there); Data is the owner's.
+  const guestTabs: SettingsTab[] = [...(access.guest ? ["data"] as SettingsTab[] : []), ...(platform.mobile ? ["shortcuts"] as SettingsTab[] : [])];
   useEffect(() => { if (platform.mobile && location.tab === "shortcuts") navigateSettings({ tab: "account" }); }, [platform.mobile, location.tab]);
   useEffect(() => {
-    if (access.guest && (location.tab === "connections" || location.tab === "data")) navigateSettings({ tab: "account" });
+    if (access.guest && location.tab === "data") navigateSettings({ tab: "account" });
   }, [access.guest, location.tab]);
   const [draft, setDraft] = useState<Settings | null>(null);
   const [saving, setSaving] = useState<"idle" | "saving" | "saved">("idle");
@@ -182,6 +183,30 @@ export default function SettingsPage() {
       followUps.forEach((id) => window.clearTimeout(id));
     };
   }, [draft, location.tab, location.anchor, jumps]);
+
+  // Typed changes that wait for Save: closing or reloading the page asks, and so does a link out of Settings.
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (hasUnsaved()) event.preventDefault();
+    };
+    const leave = (event: MouseEvent) => {
+      if (!hasUnsaved() || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+      if (!link || link.target === "_blank" || link.hasAttribute("download")) return;
+      const url = new URL(link.href, window.location.href);
+      if (url.origin !== window.location.origin || url.pathname === window.location.pathname) return;
+      event.preventDefault();
+      event.stopPropagation();
+      // Discarding clears the typed changes, so the same link then goes through.
+      void confirmLeaveSettings().then((go) => { if (go) link.click(); });
+    };
+    window.addEventListener("beforeunload", warn);
+    document.addEventListener("click", leave, true);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      document.removeEventListener("click", leave, true);
+    };
+  }, []);
 
   const selectTab = useCallback((tab: SettingsTab) => {
     const go = () => {

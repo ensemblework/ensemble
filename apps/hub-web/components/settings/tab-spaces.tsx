@@ -12,6 +12,7 @@ import { announceSpace, enterSpace, SPACE_ICONS, spaceInitial, switchSpace } fro
 import { SpaceIcon } from "../shell/space-switcher";
 import { useToast } from "../toast";
 import { Dialog, Popover, QueryError, SectionCard, SettingRow, Toggle, Skeleton } from "../ui";
+import { useSpaceAccess } from "@/lib/access";
 
 const templateName = (id: string | null) => TEMPLATE_CARDS.find((card) => card.id === id)?.name ?? null;
 
@@ -117,11 +118,14 @@ export function SpacesTab() {
   const source = from || others[0]?.id || "";
   const current = data?.spaces.find((row) => row.id === data.activeId);
 
+  // Copying and syncing replace another space's settings and model keys: asked first, never on one click.
+  const [replacing, setReplacing] = useState<"copy" | "sync" | null>(null);
+  const guest = useSpaceAccess().guest;
   const sync = useMutation({
     mutationFn: (on: boolean) => api.syncSpaceSettings(on),
     onMutate: (on) => client.setQueryData<SpacesPayload>(["spaces"], (old) => (old ? { ...old, account: { ...old.account, sync: on } } : old)),
-    onSuccess: (_result, on) => {
-      toast(on ? `Every space now uses ${current?.name ?? "this space"}'s settings.` : "Each space keeps its own settings from now on.", { tone: "ok" });
+    onSuccess: () => {
+      setReplacing(null);
       void client.invalidateQueries();
     },
     onError: (error) => {
@@ -132,7 +136,7 @@ export function SpacesTab() {
   const copy = useMutation({
     mutationFn: () => api.copySpaceSettings(source),
     onSuccess: () => {
-      toast(`Copied settings from ${data?.spaces.find((row) => row.id === source)?.name ?? "that space"}.`, { tone: "ok" });
+      setReplacing(null);
       void client.invalidateQueries();
     },
     onError: (error) => toast((error as Error).message, { tone: "error" }),
@@ -182,12 +186,12 @@ export function SpacesTab() {
         ))}
       </SectionCard>
 
-      <SectionCard title="Settings across spaces" info="Sync theme, models, keys, shortcuts and preferences. Connected apps, code folders and data stay separate.">
+      {guest ? null : <SectionCard title="Settings across spaces" info="Sync theme, models, keys, shortcuts and preferences. Connected apps, code folders and data stay separate.">
         <SettingRow
           title="Keep every space in sync"
           description={data?.account.sync ? "On. A change in any space is copied to the others." : `Turning this on copies ${current?.name ?? "this space"}'s settings to every other space.`}
         >
-          <Toggle checked={data?.account.sync === true} disabled={!data || sync.isPending} label="Keep every space in sync" onChange={(on) => sync.mutate(on)} />
+          <Toggle checked={data?.account.sync === true} disabled={!data || sync.isPending} label="Keep every space in sync" onChange={(on) => (on && others.length ? setReplacing("sync") : sync.mutate(on))} />
         </SettingRow>
         {!data?.account.sync && others.length ? (
           <SettingRow title="Copy settings into this space" description="A one-time copy. Later changes stay in their own space.">
@@ -197,13 +201,38 @@ export function SpacesTab() {
                   <option key={row.id} value={row.id}>{row.name}</option>
                 ))}
               </select>
-              <button type="button" className="btn" disabled={!source || copy.isPending} onClick={() => copy.mutate()}>
-                {copy.isPending ? "Copying…" : "Copy"}
+              <button type="button" className="btn" disabled={!source || copy.isPending} onClick={() => setReplacing("copy")}>
+                Copy
               </button>
             </div>
           </SettingRow>
         ) : null}
-      </SectionCard>
+      </SectionCard>}
+
+      <Dialog
+        open={replacing !== null}
+        onClose={() => setReplacing(null)}
+        title={replacing === "sync" ? `Use ${current?.name ?? "this space"}'s settings everywhere?` : `Replace ${current?.name ?? "this space"}'s settings?`}
+        width={460}
+      >
+        <p className="text-[13.5px] leading-5 text-muted" data-replace-spaces>
+          {replacing === "sync"
+            ? `${others.map((row) => row.name).join(", ")} ${others.length === 1 ? "gets" : "get"} ${current?.name ?? "this space"}'s theme, models, shortcuts and preferences, and ${others.length === 1 ? "its" : "their"} model keys are replaced. From then on a change in any space is copied to the others.`
+            : `${current?.name ?? "This space"} gets ${data?.spaces.find((row) => row.id === source)?.name ?? "that space"}'s theme, models, shortcuts and preferences, and its model keys are replaced.`}{" "}
+          Connected apps, code folders and data stay. This cannot be undone.
+        </p>
+        <div className="mt-4 flex justify-end gap-2">
+          <button type="button" className="btn-ghost" onClick={() => setReplacing(null)}>Cancel</button>
+          <button
+            type="button"
+            className="btn text-danger"
+            disabled={copy.isPending || sync.isPending}
+            onClick={() => (replacing === "sync" ? sync.mutate(true) : copy.mutate())}
+          >
+            {copy.isPending || sync.isPending ? "Replacing…" : replacing === "sync" ? "Keep in sync" : "Replace settings"}
+          </button>
+        </div>
+      </Dialog>
 
       <Dialog open={Boolean(doomed)} onClose={() => setDoomed(null)} title={`Delete ${doomed?.name ?? "space"}?`} width={440}>
         <p className="text-[13.5px] leading-5 text-muted">

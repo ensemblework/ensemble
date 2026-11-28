@@ -9,7 +9,7 @@ import { ToastProvider } from "../toast.js";
 import { Segmented } from "../ui.js";
 import { AppearanceSection } from "./appearance.js";
 import { NumberField } from "./number-field.js";
-import { IdentitySection, QuickCaptureSection, RemindersSection, TaskLimitsSection } from "./sections.js";
+import { IdentitySection, RemindersSection, TaskLimitsSection } from "./sections.js";
 import { SettingsTabs } from "./settings-tabs.js";
 import type { SettingsTab } from "./url-state.js";
 
@@ -187,13 +187,14 @@ test("desktop reminders only turn on when the browser allows notifications, and 
     const blocked = await render(<RemindersSection settings={Settings.parse({ desktopReminders: true })} patch={(value) => patches.push(value)} />);
     try {
       const toggle = blocked.host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Desktop reminders"]')!;
-      assert.equal(toggle.getAttribute("aria-checked"), "false", "on for the account, but this browser blocks it");
+      // On for the account but blocked here: the one switch shows it on and turns it off.
+      assert.equal(toggle.getAttribute("aria-checked"), "true", "on for the account, though this browser blocks it");
       assert.match(blocked.host.textContent ?? "", /blocking notifications/);
       assert.match(blocked.host.textContent ?? "", /Notifications to Allow/);
       assert.match(blocked.host.querySelector('[role="alert"]')?.textContent ?? "", /can't show them/);
-      assert.equal(toggle.disabled, true);
-      const off = Array.from(blocked.host.querySelectorAll("button")).find((button) => button.textContent === "Switch them off")!;
-      await act(async () => off.click());
+      assert.equal(toggle.disabled, false);
+      assert.equal(Array.from(blocked.host.querySelectorAll("button")).some((button) => button.textContent === "Switch them off"), false, "no second control for the same setting");
+      await act(async () => toggle.click());
       assert.equal(JSON.stringify(patches), JSON.stringify([{ desktopReminders: false }]));
       patches.length = 0;
     } finally {
@@ -225,15 +226,6 @@ test("desktop reminders only turn on when the browser allows notifications, and 
     }
   } finally {
     (globalThis as { Notification?: unknown }).Notification = original;
-  }
-});
-
-test("Quick capture talks to people, not about repository files", async () => {
-  const view = await render(<QuickCaptureSection />);
-  try {
-    assert.doesNotMatch(view.host.textContent ?? "", /docs\/|\.md\b/);
-  } finally {
-    await view.done();
   }
 });
 

@@ -6,7 +6,7 @@ import { useClientPlatform } from "@/lib/platform";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRightLeft, Check, ExternalLink, Globe, Link2, LogOut, Share2, Trash2, UserPlus, X } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ApiError, api, publicLinkUrl, type ShareKind, type SharingContact, type SharingOverview } from "@/lib/api";
 import { friendlyDateTime } from "@/lib/format";
 import { distinctInitials } from "@/lib/initials";
@@ -18,6 +18,7 @@ import { ContactLimitDialog } from "../sharing/sharing-limits";
 import { Meter, PersonPicker, ShareDialog } from "../sharing/share-dialog";
 import { confirmAction } from "@/components/ask-dialog";
 import { useToast } from "../toast";
+import { markUnsaved } from "./unsaved";
 import { Dialog, QueryError, SectionCard, SettingRow, SkeletonRows } from "../ui";
 import { markdownPlainText } from "@ensemble/shared-types";
 
@@ -159,6 +160,9 @@ function LimitsCard({ limits, caps }: { limits: SharingOverview["limits"]; caps:
   });
   const valid = fields.every((field) => Number.isInteger(Number(values[field.key])) && Number(values[field.key]) >= field.min && Number(values[field.key]) <= (caps[field.key] ?? Infinity));
   const changed = fields.some((field) => Number(values[field.key]) !== limits[field.key]);
+  // Typed limits wait for Save: leaving Settings with them asks first, as the profile form does.
+  useEffect(() => markUnsaved("sharing-limits", changed), [changed]);
+  useEffect(() => () => markUnsaved("sharing-limits", false), []);
   return (
     <SectionCard title="Limits" info="Your choice. Lowering a limit takes nobody and nothing away; it only stops new additions until fewer are in use. A Node room counts you and open requests to join; spaces count your own.">
       <div className="divide-y divide-[var(--line)]">

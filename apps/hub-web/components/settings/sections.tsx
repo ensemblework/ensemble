@@ -5,11 +5,11 @@ import { AlertTriangle, ChevronRight, RotateCcw, Trash2, X } from "lucide-react"
 import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Settings } from "@ensemble/shared-types";
-import { SHORTCUTS, SKILL_LEARNING_MIN_ITEMS, formatBinding, runLimits } from "@ensemble/shared-types";
+import { SKILL_LEARNING_MIN_ITEMS, runLimits } from "@ensemble/shared-types";
 import { api } from "@/lib/api";
 import { useHostCode, useModuleOn } from "@/lib/use-module";
-import { isApplePlatform } from "@/lib/platform";
 import { plural, relative } from "@/lib/format";
+import { useIncludedUsage } from "@/lib/included";
 import { useToast } from "../toast";
 import { TERMINAL_DESKTOP_BODY, TERMINAL_DESKTOP_TITLE, useDesktopShell } from "../code/terminal-desktop-note";
 import { currentTerminalAccess } from "../code/terminal-address";
@@ -107,10 +107,10 @@ export function TaskLimitsSection({ settings, patch }: Props) {
         <SettingRow title="Tasks that run at once" description="Tasks in the same project or folder wait their turn.">
           <NumberField label="Tasks that run at once" min={1} max={8} value={orchestration.maxConcurrentJobs} onChange={(maxConcurrentJobs) => set({ maxConcurrentJobs })} />
         </SettingRow>
-        <SettingRow title="Model turns per task" description="Empty: no limit. With one, a task stops there and keeps its progress." info="A coding agent (Claude Code) gets it as its own turn limit. You can set one for a single task when you assign it.">
+        <SettingRow title="Model turns per task" description="Empty: no limit." info="With a limit, a task stops there and keeps its progress. A coding agent (Claude Code) gets it as its own turn limit. You can set one for a single task when you assign it.">
           {limit("maxTurns", 5, 200, "turns")}
         </SettingRow>
-        <SettingRow title="Minutes per task" description="Empty: no limit. With one, a slower task stops; its work is kept." info="Time waiting for your answer on a card does not count.">
+        <SettingRow title="Minutes per task" description="Empty: no limit." info="With a limit, a slower task stops and its work is kept. Time waiting for your answer on a card does not count.">
           {limit("maxMinutes", 5, 480, "min")}
         </SettingRow>
       </div>
@@ -122,9 +122,12 @@ export function TaskLimitsSection({ settings, patch }: Props) {
 export function SandboxSection({ settings, patch }: Props) {
   const orchestration = settings.orchestration;
   const set: OrchestrationSet = (value) => patch({ orchestration: value });
+  // With a saved run profile, its own Sandbox and Internet switches decide: they are set there, in one place.
+  const profiles = settings.runProfiles.length > 0;
   return (
-    <SectionCard title="Sandbox and access" description="Defaults for new tasks; change them per task when you assign.">
+    <SectionCard title="Sandbox and access" description={profiles ? "Sandbox and internet are set in each run profile." : "Defaults for new tasks; change them per task when you assign."}>
       <div className="divide-y divide-[var(--line)]">
+        {profiles ? null : <>
         <SettingRow
           title="Sandbox by default"
           tag={<BetaTag />}
@@ -136,6 +139,7 @@ export function SandboxSection({ settings, patch }: Props) {
         <SettingRow title="Internet for agent commands" description="For cloning, installing packages and the web." info="The default for new tasks. Turn it off for tasks whose inputs you do not trust.">
           <Toggle label="Sandbox network" checked={orchestration.sandboxNetwork} onChange={(sandboxNetwork) => set({ sandboxNetwork })} />
         </SettingRow>
+        </>}
         <SettingRow
           title="Outside the Ensemble workspace"
           description="Your folders beyond the workspace."
@@ -145,7 +149,7 @@ export function SandboxSection({ settings, patch }: Props) {
             aria-label="Outside the Ensemble workspace"
             value={orchestration.outsideAccess}
             onChange={(event) => set({ outsideAccess: event.target.value as Settings["orchestration"]["outsideAccess"] })}
-            className="field w-36"
+            className="field w-32"
           >
             <option value="read">Read only</option>
             <option value="read-write">Read and write</option>
@@ -352,14 +356,11 @@ export function RemindersSection({ settings, patch }: Props) {
   // The setting is per account; whether this browser may show it is not. Off here unless both say yes.
   const on = settings.desktopReminders && permission === "granted";
   const blocked = permission === "denied" || permission === "unsupported";
+  // One switch turns reminders on and off; the header only tests them, or checks the device's permission again.
   const action =
-    permission === "granted" ? (
-      <button type="button" className="btn" onClick={() => (on ? test() : void enable())}>
-        {on ? "Send a test" : "Turn on and test"}
-      </button>
-    ) : permission === "default" ? (
-      <button type="button" className="btn" onClick={() => void enable()}>
-        Allow notifications
+    on ? (
+      <button type="button" className="btn" onClick={test}>
+        Send a test
       </button>
     ) : permission === "denied" ? (
       <button
@@ -383,17 +384,47 @@ export function RemindersSection({ settings, patch }: Props) {
       actions={action}
     >
       <SettingRow title="Show reminders as desktop notifications" description={notificationNote(permission)}>
-        <Toggle label="Desktop reminders" checked={on} disabled={blocked} onChange={(next) => (next ? void enable() : patch({ desktopReminders: false }))} />
+        {/* On for the account but refused by this device: still on here, so the same switch turns it off. */}
+        <Toggle label="Desktop reminders" checked={on || (settings.desktopReminders && blocked)} disabled={blocked && !settings.desktopReminders} onChange={(next) => (next ? void enable() : patch({ desktopReminders: false }))} />
       </SettingRow>
       {settings.desktopReminders && blocked ? (
         <p role="alert" className="mb-1 text-[12.5px] text-danger">
-          Reminders are switched on for your account, but this device can&apos;t show them.{" "}
-          <button type="button" className="font-medium underline underline-offset-2" onClick={() => patch({ desktopReminders: false })}>
-            Switch them off
-          </button>
+          Reminders are on for your account, but this device can&apos;t show them.
         </p>
       ) : null}
     </SectionCard>
+  );
+}
+
+/** Whether `prefix` can start a git branch name ("agent/", "ens-"): no spaces, `..`, `~^:?*[\\`, `@{`, or leading `-`/`/`. */
+export function branchPrefixProblem(prefix: string): string | null {
+  if (!prefix.trim()) return "Enter a prefix, such as agent/.";
+  if (/[\s~^:?*[\\]|\.\.|@\{|\/\/|^[-/.]|\.lock\/|\.$/.test(prefix) || /[\x00-\x1f\x7f]/.test(prefix)) return "Git cannot start a branch name with that.";
+  return null;
+}
+
+/** Saved when the field is left, and only when git accepts it as the start of a branch name. */
+function BranchPrefixField({ value, onSave }: { value: string; onSave: (value: string) => void }) {
+  const [text, setText] = useState(value);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => setText(value), [value]);
+  return (
+    <span className="inline-flex flex-col items-end gap-1">
+      <input
+        aria-label="Branch prefix"
+        aria-invalid={error ? true : undefined}
+        value={text}
+        onChange={(event) => { setText(event.target.value); setError(null); }}
+        onBlur={() => {
+          const next = text.trim();
+          const problem = branchPrefixProblem(next);
+          setError(problem);
+          if (!problem && next !== value) onSave(next);
+        }}
+        className="field w-32 font-mono text-[12.5px]"
+      />
+      {error ? <span role="alert" className="text-[12px] text-danger">{error}</span> : null}
+    </span>
   );
 }
 
@@ -451,7 +482,7 @@ export function TerminalSection({ settings, patch }: Props) {
             {terminal.roots.map((root) => (
               <div key={root} className="group flex items-center gap-2">
                 {root}
-                <button type="button" className="icon-btn h-6 w-6 shrink-0" onClick={() => patch({ terminal: { roots: terminal.roots.filter((value) => value !== root) } })}>
+                <button type="button" aria-label={`Remove ${root}`} className="icon-btn h-6 w-6 shrink-0" onClick={() => patch({ terminal: { roots: terminal.roots.filter((value) => value !== root) } })}>
                   <X size={11} />
                 </button>
               </div>
@@ -459,8 +490,8 @@ export function TerminalSection({ settings, patch }: Props) {
           </div>
           <div className="mt-2 flex gap-2">
             <input aria-label="Terminal folder" value={folder} onChange={(event) => setFolder(event.target.value)} placeholder="/Users/you/another-folder" className="field flex-1 font-mono text-[12.5px]" />
-            <button type="button" className="btn" disabled={!folder.trim()} onClick={() => void addFolder()}>
-              Allow folder
+            <button type="button" className="btn" data-testid="terminal-folder-add" disabled={!folder.trim()} onClick={() => void addFolder()}>
+              Add folder
             </button>
           </div>
           {folderError ? <p className="mt-1 text-[12px] text-danger">{folderError}</p> : null}
@@ -468,9 +499,9 @@ export function TerminalSection({ settings, patch }: Props) {
       ) : null}
       <div className="mt-3 divide-y divide-[var(--line)]">
         <SettingRow title="Branch prefix for agent work">
-          <input aria-label="Branch prefix" value={terminal.branchPrefix} onChange={(event) => patch({ terminal: { branchPrefix: event.target.value } })} className="field w-40 font-mono text-[12.5px]" />
+          <BranchPrefixField value={terminal.branchPrefix} onSave={(branchPrefix) => patch({ terminal: { branchPrefix } })} />
         </SettingRow>
-        <SettingRow title="Sign commits" description="Passes -S to git commit. Requires a signing key in your git config.">
+        <SettingRow title="Sign commits" description="Passes -S to git commit." info="Requires a signing key in your git config.">
           <Toggle label="Sign commits" checked={terminal.signCommits} onChange={(signCommits) => patch({ terminal: { signCommits } })} />
         </SettingRow>
       </div>
@@ -700,18 +731,21 @@ export function DeletedSection() {
 export function DeleteDataSection({ settings: _settings, children }: { settings: Settings; children?: ReactNode }) {
   const toast = useToast();
   const client = useQueryClient();
-  const [scope, setScope] = useState<"context" | "everything">("context");
+  // Nothing is chosen until the person picks what goes.
+  const [scope, setScope] = useState<"context" | "everything" | null>(null);
   const [confirm, setConfirm] = useState("");
   const [step, setStep] = useState<"type" | "review" | null>(null);
   const phrase = scope === "everything" ? "delete everything" : "delete people and app information";
   const label = scope === "everything" ? "Everything in this space" : "People and app information";
+  // Monthly credits are Ensemble's included models' own: said only where this server offers them.
+  const credited = Boolean(useIncludedUsage().data?.available);
   const remove = useMutation({
-    mutationFn: () => api.deleteMyData(scope, confirm),
+    mutationFn: () => api.deleteMyData(scope!, confirm),
     onMutate: () => client.cancelQueries(),
     onSuccess: () => {
       setStep(null);
       setConfirm("");
-      toast(scope === "context" ? "People and app information deleted." : "Workspace data deleted. Monthly credits are unchanged.");
+      toast(scope === "context" ? "People and app information deleted." : credited ? "Workspace data deleted. Monthly credits are unchanged." : "Workspace data deleted.");
       void client.resetQueries();
     },
   });
@@ -735,8 +769,8 @@ export function DeleteDataSection({ settings: _settings, children }: { settings:
           </label>)}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="flex items-center gap-1 text-[12px] text-muted">Stop active agent work first.<InfoTip text="Credits already used still count toward your monthly allowance." /></p>
-          <button type="button" className="btn border-danger/50 text-danger" onClick={() => { remove.reset(); setStep("type"); }}><Trash2 size={14} /> Delete selected data…</button>
+          <p className="flex items-center gap-1 text-[12px] text-muted">Stop active agent work first.{credited ? <InfoTip text="Credits already used still count toward your monthly allowance." /> : null}</p>
+          <button type="button" className="btn border-danger/50 text-danger" disabled={!scope} onClick={() => { remove.reset(); setStep("type"); }}><Trash2 size={14} /> Delete selected data…</button>
         </div>
       </div>
       {children}
@@ -745,7 +779,7 @@ export function DeleteDataSection({ settings: _settings, children }: { settings:
         <button type="button" className="btn" disabled={remove.isPending} onClick={close}>Cancel</button>
         {step === "type" ? <button type="button" className="btn border-danger/50 text-danger" disabled={confirm !== phrase} onClick={() => setStep("review")}>Review deletion</button> : <button type="button" className="btn border-danger bg-danger text-white" disabled={remove.isPending || confirm !== phrase} onClick={() => remove.mutate()}>{remove.isPending ? "Deleting…" : "Permanently delete"}</button>}
       </div>}>
-        <div className="flex items-start gap-3 rounded-lg border border-danger/30 bg-danger/5 p-3"><AlertTriangle size={20} className="mt-0.5 shrink-0 text-danger" /><div><p className="text-sm font-semibold">{label}</p><p className="mt-1 text-xs leading-5 text-muted">{scope === "everything" ? "Your workspace content and usage details will be removed permanently." : "Your saved people, files and imported app information will be removed permanently."} Monthly credit consumption will be retained.</p></div></div>
+        <div className="flex items-start gap-3 rounded-lg border border-danger/30 bg-danger/5 p-3"><AlertTriangle size={20} className="mt-0.5 shrink-0 text-danger" /><div><p className="text-sm font-semibold">{label}</p><p className="mt-1 text-xs leading-5 text-muted">{scope === "everything" ? "Your workspace content and usage details will be removed permanently." : "Your saved people, files and imported app information will be removed permanently."}{credited ? " Monthly credit consumption will be retained." : ""}</p></div></div>
         {step === "type" ? <label className="mt-4 block text-sm">Type <strong className="select-none font-mono">{phrase}</strong> to continue.
           <input aria-label="Deletion confirmation phrase" className="field mt-2 w-full" value={confirm} autoComplete="off" spellCheck={false} onChange={event => setConfirm(event.target.value)} onPaste={event => event.preventDefault()} onDrop={event => event.preventDefault()} />
           <span className="mt-2 block text-xs text-muted">Enter the phrase by hand. Pasting is disabled.</span>
@@ -796,28 +830,10 @@ export function NudgesSection({ settings, patch }: Props) {
           <Toggle label="Quiet nudges" checked={quiet} onChange={(enabled) => patch({ staleNudge: { enabled } })} />
         </SettingRow>
         <SettingRow title="Untouched for" description={quiet ? "How long an item sits before it asks." : "Turn on Ask when work goes quiet to use this."}>
-          <NumberField label="Days before a quiet nudge" min={1} max={180} unit="days" value={settings.staleNudge.untouchedDays} onChange={(untouchedDays) => patch({ staleNudge: { untouchedDays } })} />
+          <NumberField label="Days before a quiet nudge" min={1} max={180} unit="days" disabled={!quiet} value={settings.staleNudge.untouchedDays} onChange={(untouchedDays) => patch({ staleNudge: { untouchedDays } })} />
         </SettingRow>
       </div>
     </SectionCard>
   );
 }
 
-export function QuickCaptureSection() {
-  const capture = SHORTCUTS.find((binding) => binding.id === "capture");
-  const [apple, setApple] = useState(false);
-  useEffect(() => setApple(isApplePlatform()), []);
-  const chord = capture ? formatBinding(capture, apple) : "";
-  const other = capture ? formatBinding(capture, !apple) : "";
-  return (
-    <SectionCard
-      title="Quick capture"
-      description="Type a reminder from anywhere."
-      info="The Ensemble tab listens for the shortcut, and a small desktop companion does the same when Ensemble is in the background. Inside Ensemble you can also press C when you are not typing."
-    >
-      <SettingRow title="Shortcut on this computer" description={`On the other platform: ${other}`}>
-        <span className="kbd">{chord}</span>
-      </SettingRow>
-    </SectionCard>
-  );
-}
