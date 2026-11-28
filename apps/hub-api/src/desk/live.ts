@@ -164,7 +164,7 @@ export async function loadDeskLive(db: PrismaClient, userId: string, now = new D
     .sort((a, b) => a.days - b.days)
     .slice(0, 8);
 
-  const counts = await glanceCounts(db, userId, today, settings.timezone, now);
+  const counts = await glanceCounts(db, userId, today, zone, now);
 
   return {
     today,
