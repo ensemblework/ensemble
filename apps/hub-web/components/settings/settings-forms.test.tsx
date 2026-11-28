@@ -116,6 +116,8 @@ test("task limits: the old saved defaults show as no limit, a limit the owner ty
 });
 
 test("the email is saved only when it is an address, and the time zone is this computer's", async () => {
+  const zone = process.env.TZ;
+  process.env.TZ = "America/Los_Angeles";
   const patches: Array<Record<string, unknown>> = [];
   function Harness() {
     const [settings, setSettings] = useState(() => Settings.parse({ email: "mira@fieldnote.example", timezone: "Mars/Olympus_1" }));
@@ -145,13 +147,30 @@ test("the email is saved only when it is an address, and the time zone is this c
     assert.equal(view.host.querySelector("#settings-email-error"), null);
 
     // The zone is this computer's, whatever the account last saved: nothing to pick, nothing saved from here.
-    const zone = view.host.querySelector<HTMLElement>("#settings-timezone")!;
-    assert.equal(zone.textContent, timeZoneLabel(canonicalTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone)));
-    assert.doesNotMatch(zone.textContent ?? "", /Mars/);
+    const shown = view.host.querySelector<HTMLElement>("#settings-timezone")!;
+    assert.equal(shown.textContent, timeZoneLabel("America/Los_Angeles"));
+    assert.doesNotMatch(shown.textContent ?? "", /Mars/);
     assert.equal(view.host.querySelector("button#settings-timezone"), null);
     assert.equal(patches.some((patch) => "timezone" in (patch as Record<string, unknown>)), false);
   } finally {
     await view.done();
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+});
+
+test("a computer that only reports UTC shows the saved zone, which stays", async () => {
+  const zone = process.env.TZ;
+  process.env.TZ = "Etc/UTC";
+  const patches: Array<Record<string, unknown>> = [];
+  const view = await render(<IdentitySection settings={Settings.parse({ email: "mira@fieldnote.example", timezone: "Asia/Kolkata" })} patch={(value) => { patches.push(value); }} />);
+  try {
+    assert.equal(view.host.querySelector("#settings-timezone")?.textContent, timeZoneLabel("Asia/Kolkata"));
+    assert.equal(patches.length, 0);
+  } finally {
+    await view.done();
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
   }
 });
 
