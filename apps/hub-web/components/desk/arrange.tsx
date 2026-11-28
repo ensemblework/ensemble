@@ -168,6 +168,7 @@ export function useTileControls<S extends Arrangeable>({
   restoreHint,
   heights = true,
   resizable = true,
+  drawn,
 }: {
   shown: S[];
   hidden: string[];
@@ -180,6 +181,8 @@ export function useTileControls<S extends Arrangeable>({
   heights?: boolean;
   /** False where the grid places tiles by itself (the board overview on a tablet): they move and come off, but keep their size. */
   resizable?: boolean;
+  /** The tiles on screen, where some are left out (a recap tile with nothing that week): keyboard moves step over these only. */
+  drawn?: ReadonlySet<string>;
 }) {
   const toast = useToast();
   // The arrangement as it is now, for an Undo pressed after other changes.
@@ -383,11 +386,16 @@ export function useTileControls<S extends Arrangeable>({
   }
 
   function moveByKey(event: ReactKeyboardEvent<HTMLElement>, spec: S) {
-    const delta = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : 0;
+    let delta: number = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : 0;
     if (!delta) return;
     event.preventDefault();
     refocus.current = spec.key;
-    announce(moveAnnouncement(spec.title, shown.map((item) => item.key), spec.key, delta));
+    // Where some tiles are left out, a move steps past the next tile on screen and says its place among those.
+    const order = drawn ? shown.filter((item) => drawn.has(item.key)).map((item) => item.key) : shown.map((item) => item.key);
+    const target = order[order.indexOf(spec.key) + delta];
+    announce(moveAnnouncement(spec.title, order, spec.key, delta as -1 | 1));
+    if (!target) return;
+    delta = shown.findIndex((item) => item.key === target) - shown.findIndex((item) => item.key === spec.key);
     remember(event.currentTarget.closest("section")?.parentElement);
     void save(stepTile(arranged, spec.key, delta), `Moved ${spec.title}`);
   }
@@ -416,7 +424,8 @@ export function useTileControls<S extends Arrangeable>({
   /** A tile's size. Resizing previews in an outline, so this is always the saved size. */
   const sizeOf = (spec: S): TileSize => spec;
 
-  const controls = (spec: S): TileControls => ({
+  /** `stretched`: drawn wider than its saved width (it fills a row), so its width is not offered. */
+  const controls = (spec: S, { stretched = false }: { stretched?: boolean } = {}): TileControls => ({
     deskKey: spec.key,
     // data-dragging, data-drop and data-resizing are set on the tile directly during a gesture.
     attrs: {},
@@ -432,7 +441,7 @@ export function useTileControls<S extends Arrangeable>({
         <GripVertical size={12} />
       </button>
     ),
-    corner: fixed || !resizable ? undefined : (
+    corner: fixed || !resizable || stretched ? undefined : (
       <TileResize
         className="tresize"
         label={heights ? `Resize ${spec.title}, ${sizeOf(spec).c} columns by ${sizeOf(spec).r} rows. Use the arrow keys.` : `Resize ${spec.title}, ${sizeOf(spec).c} of 12 columns wide. Use the left and right arrow keys.`}
@@ -441,13 +450,14 @@ export function useTileControls<S extends Arrangeable>({
         onKeyDown={(event) => resizeByKey(event, spec)}
       />
     ),
-    options: fixed && !mobile ? undefined : (
+    // A guest's arrangement is the owner's: no menu at all, on a phone too.
+    options: access.guest ? undefined : (
       <TileOptions
         title={spec.title}
         size={sizeOf(spec)}
         limits={tileLimits(spec)}
         heights={heights}
-        onResize={fixed || !resizable ? undefined : (size) => {
+        onResize={fixed || !resizable || stretched ? undefined : (size) => {
           const next = resizeTile(arranged, spec.key, size);
           const saved = next.tiles.find((tile) => tile.key === spec.key);
           if (saved) announce(`${spec.title} is ${saved.c} columns by ${saved.r} rows.`);

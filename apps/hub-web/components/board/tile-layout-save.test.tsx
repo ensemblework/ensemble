@@ -333,3 +333,24 @@ test("moving or removing board overview tiles leaves them sharing the row until 
     assert.equal(view.conflicts(), 0);
   } finally { await view.done(); }
 });
+
+function DrawnDesk({ storageKey, defaults, drawn }: { storageKey: string; defaults: Spec[]; drawn: string[] }) {
+  const { layout, save } = useLayoutPreference(storageKey);
+  const shown = layout ? layout.tiles.map((tile) => ({ ...defaults.find((spec) => spec.key === tile.key)!, c: tile.c, r: tile.r })) : defaults;
+  const tiles = useTileControls({ shown, hidden: layout?.hidden ?? [], save, customized: Boolean(layout), restoreHint: "", drawn: new Set(drawn) });
+  return <div className="bento">{shown.filter((spec) => drawn.includes(spec.key)).map((spec) => <section key={spec.key} data-desk-key={spec.key}>{tiles.controls(spec).grip}</section>)}</div>;
+}
+
+test("arrow keys step past the tiles on screen only, and say the place among them", async () => {
+  const key = "desk.recap.layout.test";
+  const start = [{ key: "a", c: 6, r: 3 }, { key: "hidden-this-week", c: 6, r: 3 }, { key: "b", c: 6, r: 3 }];
+  const hub = fakeHub({ [key]: { v: 1, tiles: start, hidden: [] } });
+  const view = await mount(<DrawnDesk storageKey={key} defaults={start.map((tile) => ({ ...tile, title: tile.key.toUpperCase() }))} drawn={["a", "b"]} />, hub);
+  try {
+    const grip = view.host.querySelector<HTMLElement>('[data-desk-key="a"] .tgrip')!;
+    await act(async () => { grip.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
+    await wait(20);
+    assert.deepEqual((hub.store.get(key) as { tiles: Array<{ key: string }> }).tiles.map((tile) => tile.key), ["b", "hidden-this-week", "a"], "A swaps with B, the next tile on screen");
+    assert.equal(document.getElementById("desk-arrange-status")?.textContent?.trim(), "A moved to position 2 of 2.");
+  } finally { await view.done(); }
+});

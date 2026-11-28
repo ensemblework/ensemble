@@ -49,7 +49,7 @@ export function GlancePills({ live, sample = false }: { live: DeskLive; sample?:
   const day = isoDate(start);
   const calendar = useQuery({ queryKey: ["calendar-day", day], queryFn: () => api.calendar(start.toISOString(), end.toISOString()), enabled: !sample, staleTime: 60_000 });
   const counts = dayGlance(live);
-  const needs = sample ? 1 : (shell.data?.approvals ?? 0) + (shell.data?.decisions ?? 0) + (shell.data?.nodeApprovals ?? 0);
+  const needs = sample ? 1 : shell.data?.needsMe ?? (shell.data?.approvals ?? 0) + (shell.data?.decisions ?? 0) + (shell.data?.nodeApprovals ?? 0);
   const meetings = (calendar.data?.events ?? []).filter((event) => !event.allDay).length;
   const pills: Pill[] = [
     { key: "open", icon: CircleDot, n: counts.open, one: "open", many: "open", href: "/board" },

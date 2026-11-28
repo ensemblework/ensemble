@@ -29,7 +29,8 @@ import { InfoTip, MenuItem, Popover, QueryError, Skeleton } from "@/components/u
 import { useToast } from "@/components/toast";
 import { api, type RecapStats, type WeeklyRecap } from "@/lib/api";
 import { AgentBars, Ahead, Highlights, Projects, RecapTile, Record } from "./tiles";
-import { RECAP_LAYOUT_KEY, recapArrangement, recapPlace, type RecapTileSpec } from "./layout";
+import { RECAP_LAYOUT_KEY, closeRowGap, recapArrangement, recapPlaces, type RecapTileSpec } from "./layout";
+import type { DeskLayout } from "@/components/desk/layout";
 import { useLayoutPreference, useTileControls, type TileControls } from "@/components/desk/arrange";
 import "@/components/desk/desk.css";
 import { DailyChart, HeatScale, HeatStrip, SuccessRing, SurfaceDonut } from "./charts";
@@ -153,10 +154,29 @@ function isQuiet(data: WeeklyRecap) {
   return !s.completed && !s.created && !s.agentRuns && !s.activeMinutes && !s.meetings && !s.decisions && !s.pagesEdited && !data.done.length;
 }
 
+/** Whether a tile has something to show this week. A tile with nothing is left out (docs/02 §3.11). */
+function hasContent(key: RecapTileSpec["key"], data: WeeklyRecap): boolean {
+  const quiet = isQuiet(data);
+  if (quiet && !["ahead", "record"].includes(key)) return false;
+  switch (key) {
+    case "rhythm": return data.days.some((day) => day.completedByYou + day.completedByAgents + day.created + day.activeMinutes > 0);
+    case "highlights": return data.highlights.length > 0;
+    case "when":
+    case "time": return data.stats.activeMinutes > 0;
+    case "projects": return data.projects.length > 0;
+    case "agents": return data.agents.runs > 0;
+    case "ahead": return data.current || data.ahead.overdueTotal > 0;
+    case "record": return Boolean(data.done.length || data.decided.length || data.meetings.length);
+  }
+}
+
 /** The recap's tiles in the person's order and widths (`desk.recap.layout`), moved, resized and removed as on Today. */
-function useRecapTiles() {
-  const { layout: saved, save, ready, prefs } = useLayoutPreference(RECAP_LAYOUT_KEY);
+function useRecapTiles(data: WeeklyRecap) {
+  const { layout: saved, save: write, ready, prefs } = useLayoutPreference(RECAP_LAYOUT_KEY);
   const arranged = recapArrangement(prefs.data?.preferences.find((row) => row.key === RECAP_LAYOUT_KEY)?.value);
+  // A removed tile's columns go to its row neighbour (`closeRowGap`); every other argument passes through.
+  const save = ((next: DeskLayout | null, ...rest: unknown[]) =>
+    (write as (value: DeskLayout | null, ...more: unknown[]) => ReturnType<typeof write>)(next ? closeRowGap(arranged.shown, next) : next, ...rest)) as typeof write;
   const [phone, setPhone] = useState(false);
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
@@ -166,6 +186,8 @@ function useRecapTiles() {
     media.addEventListener("change", sync);
     return () => media.removeEventListener("change", sync);
   }, []);
+  const drawn = arranged.shown.filter((spec) => hasContent(spec.key, data));
+  const drawnKeys = new Set(drawn.map((spec) => spec.key));
   const tiles = useTileControls({
     shown: arranged.shown,
     hidden: arranged.hidden.map((spec) => spec.key),
@@ -173,22 +195,19 @@ function useRecapTiles() {
     customized: Boolean(saved),
     mobile: phone,
     heights: false,
-    restoreHint: "Turn it back on in Settings › Account.",
+    drawn: drawnKeys,
+    restoreHint: "Turn it back on in Settings › Account › Weekly recap.",
   });
   // Until the saved arrangement is known, a change would start from the default one.
-  return { shown: arranged.shown, customized: Boolean(saved), controls: ready ? tiles.controls : () => undefined };
+  return { drawn, places: recapPlaces(arranged.shown, drawnKeys, Boolean(saved)), controls: ready ? tiles.controls : () => undefined };
 }
 
 function Body({ data }: { data: WeeklyRecap }) {
   const quiet = isQuiet(data);
-  const showAhead = data.current || data.ahead.overdueTotal > 0;
-  const { shown, customized, controls } = useRecapTiles();
+  const { drawn, places, controls } = useRecapTiles(data);
   const tile = (spec: RecapTileSpec): ReactNode => {
-    const where = recapPlace(spec, shown, { customized, active: data.stats.activeMinutes > 0 });
-    const control = controls(spec);
-    const place = { c: where.c, md: where.md, control: control && !where.corner ? { ...control, corner: undefined } : control };
-    // A quiet week has nothing to chart; the plan and the record still show.
-    if (quiet && !["ahead", "record"].includes(spec.key)) return null;
+    const where = places.get(spec.key)!;
+    const place = { c: where.c, md: where.md, control: controls(spec, { stretched: !where.corner }) };
     switch (spec.key) {
       case "rhythm":
         return (
@@ -200,53 +219,43 @@ function Body({ data }: { data: WeeklyRecap }) {
       case "highlights":
         return <RecapTile {...place} title="Highlights" icon={Award}><Highlights rows={data.highlights} /></RecapTile>;
       case "when":
-        if (data.stats.activeMinutes) return <WhenYouWorked data={data} place={place} />;
-        return (
-          <RecapTile {...place} title="When you worked" icon={Clock3} className="recap-quiet-time" labelledBy="recap-no-time">
-            <p>
-              {data.current
-                ? "Fills in as you use Ensemble: when you were active, and where the time went."
-                : "No active time was recorded in Ensemble that week."}
-            </p>
-            <InfoTip label="About active time" text={ACTIVE_NOTE} />
-          </RecapTile>
-        );
+        return <WhenYouWorked data={data} place={place} />;
       case "time":
-        return data.stats.activeMinutes ? (
-          <RecapTile {...place} title="Where time went" icon={PieChart} right={<InfoTip label="About active time" text={ACTIVE_NOTE} />}>
+        return (
+          <RecapTile {...place} title="Where time went" icon={PieChart}>
             <SurfaceDonut surfaces={data.surfaces} />
           </RecapTile>
-        ) : null;
+        );
       case "projects":
         return (
-          <RecapTile {...place} title="Projects moved" icon={FolderKanban} meta={data.projects.length ? plural(data.projects.length, "project") : undefined}>
+          <RecapTile {...place} title="Projects moved" icon={FolderKanban} meta={plural(data.projects.length, "project")}>
             <Projects rows={data.projects} />
           </RecapTile>
         );
       case "agents":
         return (
-          <RecapTile {...place} title="Agent work" icon={AgentIcon} right={<Link href="/runs" className="recap-link">Runs</Link>}>
+          <RecapTile {...place} title="Agent work" icon={AgentIcon} right={<Link href="/runs" className="recap-link">Open Runs</Link>}>
             <AgentWork data={data} />
           </RecapTile>
         );
       case "ahead":
-        return showAhead ? (
+        return (
           <RecapTile {...place} title={data.current ? "Looking ahead" : "What this week left open"} icon={data.current ? CalendarClock : Flag}>
             <Ahead data={data} />
           </RecapTile>
-        ) : null;
+        );
       case "record":
-        return data.done.length || data.decided.length || data.meetings.length ? (
+        return (
           <RecapTile {...place} title="The week, item by item" icon={ListChecks}>
             <Record data={data} />
           </RecapTile>
-        ) : null;
+        );
     }
   };
   return (
     <div className="mt-6 space-y-3">
       {quiet ? <Quiet data={data} /> : <Kpis data={data} />}
-      <div className="recap-grid">{shown.map((spec) => <Fragment key={spec.key}>{tile(spec)}</Fragment>)}</div>
+      <div className="recap-grid">{drawn.map((spec) => <Fragment key={spec.key}>{tile(spec)}</Fragment>)}</div>
     </div>
   );
 }
@@ -258,16 +267,10 @@ function Quiet({ data }: { data: WeeklyRecap }) {
       <div className="min-w-0">
         <h2 id="recap-quiet-title">A quiet week</h2>
         <p>
-          {data.current
-            ? "Nothing has been finished or recorded yet. Pick one task to move forward today, and this page fills in as you go."
-            : "Nothing was finished or recorded that week."}
+          {data.current ? "Nothing finished or recorded yet." : "Nothing was finished or recorded that week."}
         </p>
       </div>
-      {data.current ? (
-        <Link href="/board" className="btn">Open the board</Link>
-      ) : (
-        <Link href="/recap" className="btn">Go to this week</Link>
-      )}
+      {data.current ? null : <Link href="/recap" className="btn">Go to this week</Link>}
     </section>
   );
 }
@@ -283,11 +286,12 @@ function Delta({ now, before, against, format = (value: number) => String(value)
   const diff = format(Math.abs(now - before));
   return (
     <>
-      <span className="recap-delta" data-tone={neutral ? "flat" : up ? "up" : "down"}>
-        <span aria-hidden>{up ? "▲" : "▼"}</span>
+      <span className="sr-only">{diff} {up ? "more" : less} than {against}</span>
+      <span className="recap-delta" data-tone={neutral ? "flat" : up ? "up" : "down"} aria-hidden>
+        <span>{up ? "▲" : "▼"}</span>
         {diff}
       </span>
-      <span><span className="sr-only">{up ? "more" : less} than</span><span aria-hidden>vs</span> {against}</span>
+      <span aria-hidden>vs {against}</span>
     </>
   );
 }
@@ -323,13 +327,13 @@ function Kpis({ data }: { data: WeeklyRecap }) {
   return (
     <div className="recap-kpis">
       <Kpi icon={CircleCheck} label="Tasks done" zero={!s.completed} value={s.completed} delta={delta("completed")}
-        sub={s.completed ? `${s.completed - s.completedByAgents} by you · ${s.completedByAgents} by agents` : "None finished yet"} />
+        sub={s.completed ? `${s.completed - s.completedByAgents} by you · ${s.completedByAgents} by agents` : data.current ? "None finished yet" : "None finished"} />
       <Kpi icon={ListPlus} label="Tasks added" zero={!s.created} value={s.created} delta={delta("created")}
         sub={net > 0 ? `Open work down by ${net}` : net < 0 ? `Open work up by ${-net}` : s.created ? "As many done as added" : "Nothing new"} />
       <Kpi icon={AgentIcon} label="Agent runs" zero={!s.agentRuns} value={s.agentRuns} delta={delta("agentRuns")}
         sub={s.agentRuns ? `${s.agentSucceeded} succeeded${data.agents.failed ? ` · ${data.agents.failed} failed` : ""}` : "No runs"} />
       <Kpi icon={Clock3} label="Active in Ensemble" zero={!s.activeMinutes} value={<ActiveValue minutes={s.activeMinutes} />} delta={delta("activeMinutes", shortDuration)}
-        sub={<>{activeDays ? `${plural(activeDays, "day")}, ~${shortDuration(s.activeMinutes / activeDays)} each` : "No screen time yet"}<InfoTip label="About active time" text={ACTIVE_NOTE} /></>} />
+        sub={<>{activeDays ? `${plural(activeDays, "day")}, ~${shortDuration(s.activeMinutes / activeDays)} each` : data.current ? "No screen time yet" : "No screen time that week"}<InfoTip label="About active time" text={ACTIVE_NOTE} /></>} />
       <Kpi icon={Scale} label="Decisions" zero={!s.decisions} value={s.decisions} delta={delta("decisions")}
         sub={s.meetings ? `${plural(s.meetings, "meeting")} with notes` : "Meetings and Needs me"} />
       <Kpi icon={FileText} label="Pages edited" zero={!s.pagesEdited} value={s.pagesEdited} delta={delta("pagesEdited")} sub="Pages and task notes" />
@@ -365,22 +369,16 @@ function WhenYouWorked({ data, place }: { data: WeeklyRecap; place: { c: number;
   const total = data.stats.activeMinutes;
   const peak = peakWindow(data.rhythm);
   const topDay = [...data.days].sort((a, b) => b.activeMinutes - a.activeMinutes)[0];
-  const summary = total
-    ? `${duration(total)} active in Ensemble.${peak ? ` Most active ${hourLabel(peak.from)} to ${hourLabel(peak.to)}.` : ""}${topDay?.activeMinutes ? ` Longest day: ${weekdayLong(topDay.date)}, ${duration(topDay.activeMinutes)}.` : ""}`
-    : "No active time recorded this week.";
+  const summary = `${duration(total)} active in Ensemble.${peak ? ` Most active ${hourLabel(peak.from)} to ${hourLabel(peak.to)}.` : ""}${topDay?.activeMinutes ? ` Longest day: ${weekdayLong(topDay.date)}, ${duration(topDay.activeMinutes)}.` : ""}`;
   return (
-    <RecapTile {...place} title="When you worked" icon={Clock3} meta={total ? duration(total) : undefined} right={<InfoTip label="About active time" text={ACTIVE_NOTE} />}>
+    <RecapTile {...place} title="When you worked" icon={Clock3} meta={duration(total)}>
       <HeatStrip rhythm={data.rhythm} days={data.days} summary={summary} />
       <div className="recap-tile-foot recap-heat-foot">
-        {total ? (
-          <div className="recap-chips">
-            {peak ? <span className="recap-chip">Peak hours <b>{hourLabel(peak.from)}–{hourLabel(peak.to)}</b></span> : null}
-            {topDay?.activeMinutes ? <span className="recap-chip">Longest day <b>{weekdayLong(topDay.date)}</b></span> : null}
-            <span className="recap-chip">Active days <b>{data.days.filter((day) => day.activeMinutes > 0).length}</b></span>
-          </div>
-        ) : (
-          <span>Active time fills in as you use Ensemble. It counts screen time, not hours worked.</span>
-        )}
+        <div className="recap-chips">
+          {peak ? <span className="recap-chip">Peak hours <b>{hourLabel(peak.from)}–{hourLabel(peak.to)}</b></span> : null}
+          {topDay?.activeMinutes ? <span className="recap-chip">Longest day <b>{weekdayLong(topDay.date)}</b></span> : null}
+          <span className="recap-chip">Active days <b>{data.days.filter((day) => day.activeMinutes > 0).length}</b></span>
+        </div>
         <HeatScale />
       </div>
     </RecapTile>
@@ -389,13 +387,6 @@ function WhenYouWorked({ data, place }: { data: WeeklyRecap; place: { c: number;
 
 function AgentWork({ data }: { data: WeeklyRecap }) {
   const { agents, stats } = data;
-  if (!agents.runs) {
-    return (
-      <p className="recap-empty-line">
-        No agent runs this week. Assign a task to an agent from its page and its runs show up here. <Link href="/board">Open the board</Link>
-      </p>
-    );
-  }
   return (
     <div className="recap-agents">
       <SuccessRing succeeded={agents.succeeded} runs={agents.runs} />

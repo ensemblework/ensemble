@@ -1588,6 +1588,8 @@ export const api = bindClient({
       decisions: number;
       /** Ensemble Node approval cards waiting for the signed-in person. */
       nodeApprovals?: number;
+      /** Everything Needs me holds (approvals, requests, waiting tasks, Node cards): the sidebar badge and Today's "need you". */
+      needsMe?: number;
       attention: number;
       canUndo: boolean;
       canRedo: boolean;

@@ -20,6 +20,8 @@ export interface WeeklyRecapInput {
   done: RecapLink[];
   decided: RecapLink[];
   slipped: RecapLink[];
+  /** Every slipped task, when `slipped` holds only the first of them. */
+  slippedTotal?: number;
   meetings: RecapMeeting[];
   /** Narrative, numbers, highlights and what is coming up. Omitted: only the lists. */
   summary?: RecapSummary;
@@ -63,6 +65,8 @@ export function renderWeeklyRecap(input: WeeklyRecapInput): string {
   const done = input.done.map((row) => (row.detail ? `${row.title} (${row.detail})` : row.title));
   const decided = input.decided.map((row) => row.title);
   const slipped = input.slipped.map((row) => (row.detail ? `${row.title}, due ${row.detail}` : row.title));
+  const more = (input.slippedTotal ?? 0) - input.slipped.length;
+  if (more > 0) slipped.push(`${more} more past due`);
   const meetings = input.meetings.map((row) => {
     const summary = row.summary.replace(/\s+/g, " ").trim();
     return summary ? `${row.title} (${row.when}): ${summary}` : `${row.title} (${row.when})`;
@@ -121,7 +125,7 @@ export interface RecapDay {
 }
 
 export interface RecapHighlight {
-  kind: "deliverable" | "project_done" | "priority" | "best_day" | "project_push" | "streak" | "first_run" | "clear" | "agents" | "decisions";
+  kind: "deliverable" | "project_done" | "priority" | "project_push" | "streak" | "first_run" | "clear" | "agents" | "decisions";
   title: string;
   detail: string;
   href?: string;
@@ -190,9 +194,10 @@ export function weekDates(start: string): string[] {
   return Array.from({ length: 7 }, (_, index) => new Date(Date.UTC(year!, month! - 1, day! + index)).toISOString().slice(0, 10));
 }
 
-export function agentName(provider: string | null | undefined, worker: string): string {
+/** An engine's name, else Ensemble's own agent: a worker id ("coder", "workspace") is not a name to show. */
+export function agentName(provider: string | null | undefined): string {
   if (provider && ENGINES[provider]) return ENGINES[provider]!;
-  return worker === "workspace" || worker === "research" ? "Ensemble agent" : worker;
+  return "Ensemble agent";
 }
 
 /** "45 min", "2 h", "6 h 20 min". */
@@ -205,7 +210,6 @@ export function formatMinutes(minutes: number): string {
 }
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
-const weekdayOf = (date: string) => WEEKDAY_NAMES[(new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7]!;
 
 /**
  * Days, hour-by-weekday screen time and screen time per surface for one week. A view counts
@@ -252,20 +256,39 @@ export function weekShape(input: {
       left -= chunk;
     }
   }
+  // One total, rounded once: the days and the areas are whole minutes that add up to it.
+  const totalMinutes = Math.round(days.reduce((sum, day) => sum + day.activeMs, 0) / 60_000);
+  const dayMinutes = apportion(days.map((day) => day.activeMs), totalMinutes);
   const ranked = [...surfaces.entries()].sort((a, b) => b[1] - a[1]);
-  const top = ranked.slice(0, 5).map(([surface, ms]) => ({ surface, minutes: Math.round(ms / 60_000) }));
-  const other = Math.round(ranked.slice(5).reduce((sum, [, ms]) => sum + ms, 0) / 60_000);
+  const parts = [...ranked.slice(0, 5), ["other", ranked.slice(5).reduce((sum, [, ms]) => sum + ms, 0)] as [string, number]];
+  const areaMinutes = apportion(parts.map(([, ms]) => ms), totalMinutes);
   return {
-    days: days.map(({ activeMs, ...day }) => ({ ...day, activeMinutes: Math.round(activeMs / 60_000) })),
+    days: days.map(({ activeMs: _ms, ...day }, index) => ({ ...day, activeMinutes: dayMinutes[index]! })),
     rhythm: hours.map((row) => row.map((ms) => Math.round(ms / 60_000))),
-    surfaces: [...top.filter((row) => row.minutes > 0), ...(other > 0 ? [{ surface: "other", minutes: other }] : [])],
+    surfaces: parts.map(([surface], index) => ({ surface, minutes: areaMinutes[index]! })).filter((row) => row.minutes > 0),
   };
+}
+
+/** Whole minutes for each share of `total`, largest remainders first, so they add up to it exactly. */
+export function apportion(ms: number[], total: number): number[] {
+  const sum = ms.reduce((acc, value) => acc + value, 0);
+  if (!sum || !total) return ms.map(() => 0);
+  const exact = ms.map((value) => (value / sum) * total);
+  const out = exact.map(Math.floor);
+  let left = total - out.reduce((acc, value) => acc + value, 0);
+  const order = exact.map((value, index) => ({ index, rest: value - Math.floor(value) })).sort((a, b) => b.rest - a.rest || a.index - b.index);
+  for (const { index } of order) {
+    if (left <= 0) break;
+    out[index]! += 1;
+    left -= 1;
+  }
+  return out;
 }
 
 export function agentSummary(runs: RunFact[]): RecapAgents {
   const byAgent = new Map<string, { runs: number; succeeded: number }>();
   for (const run of runs) {
-    const name = agentName(run.provider, run.worker);
+    const name = agentName(run.provider);
     const row = byAgent.get(name) ?? { runs: 0, succeeded: 0 };
     row.runs += 1;
     if (run.outcome === "success") row.succeeded += 1;
@@ -279,27 +302,21 @@ export function agentSummary(runs: RunFact[]): RecapAgents {
   };
 }
 
-/** The day with the most tasks done; with none done, the most screen time. Earliest wins a tie. */
-export function busiestDay(days: RecapDay[]): { date: string; completed: number; activeMinutes: number; by: "completed" | "active" } | null {
-  let best: RecapDay | null = null;
-  const done = (day: RecapDay) => day.completedByYou + day.completedByAgents;
-  for (const day of days) if (done(day) > 0 && (!best || done(day) > done(best))) best = day;
-  if (best) return { date: best.date, completed: done(best), activeMinutes: best.activeMinutes, by: "completed" };
-  for (const day of days) if (day.activeMinutes > 0 && (!best || day.activeMinutes > best.activeMinutes)) best = day;
-  return best ? { date: best.date, completed: 0, activeMinutes: best.activeMinutes, by: "active" } : null;
-}
-
 function comparison(now: number, before: number, against: string): string {
   if (now === before) return before ? `the same as ${against}` : "";
   if (!before) return `up from none ${against}`;
   return now > before ? `${now - before} more than ${against}` : `${before - now} fewer than ${against}`;
 }
 
-/** One or two plain sentences about the week. No model call. */
-export function recapNarrative(input: { stats: RecapStats; previous: RecapStats; days: RecapDay[]; current: boolean }): string {
+/**
+ * One or two plain sentences about the week. No model call. Facts a tile already shows (the busiest day,
+ * agent runs) are left to that tile. `delivered`: deliverables completed in the week.
+ */
+export function recapNarrative(input: { stats: RecapStats; previous: RecapStats; days: RecapDay[]; current: boolean; delivered?: number }): string {
   const { stats, previous, current } = input;
-  const against = current ? "this time last week" : "the week before";
-  const quiet = !stats.completed && !stats.created && !stats.agentRuns && !stats.activeMinutes && !stats.meetings && !stats.decisions && !stats.pagesEdited;
+  const delivered = input.delivered ?? 0;
+  const against = current ? "last week" : "the week before";
+  const quiet = !stats.completed && !stats.created && !stats.agentRuns && !stats.activeMinutes && !stats.meetings && !stats.decisions && !stats.pagesEdited && !delivered;
   if (quiet) return current ? "A quiet week so far: nothing has been finished or recorded yet." : "A quiet week: nothing was finished or recorded.";
   const sentences: string[] = [];
   if (stats.completed) {
@@ -310,12 +327,7 @@ export function recapNarrative(input: { stats: RecapStats; previous: RecapStats;
   } else if (stats.created) {
     sentences.push(`No tasks ${current ? "finished yet" : "were finished"}, and ${plural(stats.created, "new task was", "new tasks were")} added.`);
   }
-  if (stats.agentRuns && !stats.completedByAgents) {
-    sentences.push(`Agents ran ${plural(stats.agentRuns, "time")} for you${stats.agentSucceeded ? `, ${stats.agentSucceeded} successfully` : ""}.`);
-  }
-  const best = busiestDay(input.days);
-  if (best?.by === "completed" && stats.completed > 1) sentences.push(`${weekdayOf(best.date)} was your busiest day.`);
-  else if (best?.by === "active" && best.activeMinutes >= 5) sentences.push(`You were most active on ${weekdayOf(best.date)}.`);
+  if (delivered) sentences.push(`${plural(delivered, "deliverable")} ${current ? "delivered so far" : "delivered"}.`);
   if (!sentences.length && stats.activeMinutes) sentences.push(`You spent ${formatMinutes(stats.activeMinutes)} active in Ensemble.`);
   if (!sentences.length && stats.meetings) sentences.push(`${plural(stats.meetings, "meeting")} with notes.`);
   if (!sentences.length) sentences.push(`${plural(stats.decisions + stats.pagesEdited, "thing")} recorded this week.`);
@@ -348,12 +360,7 @@ export function recapHighlights(input: {
       href: `/tasks/${first.id}`,
     });
   }
-  const best = busiestDay(input.days);
-  if (best?.by === "completed" && best.completed >= 2) {
-    rows.push({ kind: "best_day", title: `${weekdayOf(best.date)} was your best day`, detail: `${plural(best.completed, "task")} done` });
-  } else if (best?.by === "active" && best.activeMinutes >= 15) {
-    rows.push({ kind: "best_day", title: `Most focused on ${weekdayOf(best.date)}`, detail: `${formatMinutes(best.activeMinutes)} active in Ensemble` });
-  }
+  // The busiest day is said once, under Daily rhythm.
   const push = input.projects.find((project) => project.completed >= 3);
   if (push) rows.push({ kind: "project_push", title: `Most progress on ${push.name}`, detail: `${plural(push.completed, "task")} done`, href: push.href });
   const elapsed = input.days.filter((day) => !day.future);
@@ -389,7 +396,7 @@ function deltaWords(now: number, before: number, against: string): string {
 /** The "At a glance" block of the Markdown export. */
 export function renderSummary(summary: RecapSummary): string {
   const { stats, previous } = summary;
-  const against = summary.current ? "this time last week" : "the week before";
+  const against = summary.current ? "last week" : "the week before";
   const split = stats.completed ? ` (${stats.completed - stats.completedByAgents} by you, ${stats.completedByAgents} by agents)` : "";
   const lines = [
     `- Done: ${plural(stats.completed, "task")}${split}${deltaWords(stats.completed, previous.completed, against)}`,

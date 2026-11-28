@@ -7,7 +7,7 @@ import { parseCapture } from "./capture.js";
 import { weekBounds } from "./dates.js";
 import { extractiveAnswer, meetingPhase, parseCrossMeetingQuestion, participantNames } from "./meetings.js";
 import { nudgeQuestion, nudgeReasons, pathToDone } from "./nudges.js";
-import { recapHighlights, recapNarrative, renderWeeklyRecap, slippedLinks, weekShape, type RecapStats } from "./recap.js";
+import { apportion, recapHighlights, recapNarrative, renderWeeklyRecap, slippedLinks, weekShape, type RecapStats } from "./recap.js";
 
 const WEDNESDAY: { date: string; weekday: string } = { date: "2026-09-30", weekday: "Wednesday" };
 
@@ -258,10 +258,12 @@ test("recap narrative compares with last week and highlights are deterministic",
   const week = stats({ completed: 9, completedByAgents: 2, agentRuns: 4, agentSucceeded: 4, activeMinutes: 30 });
   assert.equal(
     recapNarrative({ stats: week, previous: stats({ completed: 5 }), days, current: false }),
-    "You and your agents finished 9 tasks, 4 more than the week before; agents handled 2 of them. Wednesday was your busiest day.",
+    "You and your agents finished 9 tasks, 4 more than the week before; agents handled 2 of them.",
   );
-  assert.match(recapNarrative({ stats: stats({ completed: 2 }), previous: stats({ completed: 3 }), days, current: true }), /^You have finished 2 tasks, 1 fewer than this time last week\./);
+  assert.match(recapNarrative({ stats: stats({ completed: 2 }), previous: stats({ completed: 3 }), days, current: true }), /^You have finished 2 tasks, 1 fewer than last week\./);
   assert.match(recapNarrative({ stats: stats({}), previous: stats({ completed: 3 }), days, current: false }), /^A quiet week/);
+  assert.equal(recapNarrative({ stats: stats({}), previous: stats({}), days, current: false, delivered: 1 }), "1 deliverable delivered.", "a week with only a delivered milestone is not quiet");
+  assert.doesNotMatch(recapNarrative({ stats: week, previous: stats({}), days, current: true }), /busiest|Agents ran/, "the busiest day and agent runs are said by their own tiles");
   const at = (iso: string) => new Date(iso);
   const highlights = recapHighlights({
     days,
@@ -278,10 +280,10 @@ test("recap narrative compares with last week and highlights are deterministic",
     waiting: 0,
     decided: 1,
   });
-  assert.deepEqual(highlights.map((row) => row.kind), ["deliverable", "priority", "best_day", "project_push", "streak", "agents"]);
+  assert.deepEqual(highlights.map((row) => row.kind), ["deliverable", "priority", "project_push", "streak", "agents"]);
   assert.equal(highlights[1]!.title, "2 high-priority tasks done");
   assert.equal(highlights[1]!.href, "/tasks/a", "the earliest finished high-priority task leads");
-  assert.equal(highlights[4]!.title, "Active 4 of 7 days");
+  assert.equal(highlights[3]!.title, "Active 4 of 7 days");
   const markdown = renderWeeklyRecap({
     label: "26 Oct – 1 Nov",
     done: [],
@@ -329,4 +331,21 @@ test("shortcuts never bind OS or Super keys", () => {
   assert.equal(matchShortcut({ key: "w", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false }, true, false), null);
   assert.equal(eventMatchesChord({ key: "F4", metaKey: false, ctrlKey: false, altKey: true, shiftKey: false }, { key: "f4", alt: true }, false), true);
   assert.ok(shortcutProblems([{ id: "bad", label: "Quit", group: "x", scope: "global", whileTyping: false, mac: { key: "q", mod: true }, other: { key: "q", mod: true } }]).length);
+});
+
+test("active minutes add up: the days and the areas share one rounded total", () => {
+  assert.deepEqual(apportion([30_000, 30_000, 30_000], 2), [1, 1, 0]);
+  assert.deepEqual(apportion([0, 0], 0), [0, 0]);
+  // Three areas of 40 s and one of 90 s: rounding each alone gives 1 + 1 + 1 + 2 = 5, the total is 4.
+  const views = [
+    { at: new Date("2026-10-27T05:00:00Z"), durationMs: 40_000, surface: "today" },
+    { at: new Date("2026-10-27T06:00:00Z"), durationMs: 40_000, surface: "board" },
+    { at: new Date("2026-10-28T05:00:00Z"), durationMs: 40_000, surface: "pages" },
+    { at: new Date("2026-10-28T06:00:00Z"), durationMs: 90_000, surface: "code" },
+  ];
+  const shape = weekShape({ start: "2026-10-26", today: "2026-11-01", timeZone: "UTC", completed: [], created: [], views });
+  const days = shape.days.reduce((sum, day) => sum + day.activeMinutes, 0);
+  const areas = shape.surfaces.reduce((sum, row) => sum + row.minutes, 0);
+  assert.equal(days, 4);
+  assert.equal(areas, 4);
 });

@@ -127,7 +127,7 @@ function LiveAgents() {
   const shell = useQuery({ queryKey: ["shell"], queryFn: api.shell, staleTime: 30_000 });
   const on = hasModule(shell.data?.modules, "workspace");
   const state = useQuery({ queryKey: ["agent-state"], queryFn: api.agentState, enabled: on, staleTime: 15_000 });
-  const needs = (shell.data?.approvals ?? 0) + (shell.data?.decisions ?? 0) + (shell.data?.nodeApprovals ?? 0);
+  const needs = shell.data?.needsMe ?? (shell.data?.approvals ?? 0) + (shell.data?.decisions ?? 0) + (shell.data?.nodeApprovals ?? 0);
   if (shell.isSuccess && !on) return <TileEmpty icon={AgentIcon} label="Agents are switched off in this space." />;
   if (!state.data) return <TileEmpty icon={AgentIcon} label={state.isError ? "Agent activity could not load." : "Checking on your agents…"} />;
   return <AgentsView running={state.data.running} queued={state.data.queued} waiting={needs} paused={state.data.paused} />;
