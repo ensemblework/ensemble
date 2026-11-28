@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
+import type { WorkspaceJobStatus } from "@prisma/client";
 import { createHttpHarness } from "../test/http.js";
 
 const h = await createHttpHarness();
@@ -12,7 +13,7 @@ async function task(title: string, data: { repoId?: string } = {}) {
   return h.prisma.task.create({ data: { userId: user.id, title, createdBy: "me", ...data } });
 }
 
-async function job(taskId: string, status: string, data: Record<string, unknown> = {}) {
+async function job(taskId: string, status: WorkspaceJobStatus, data: Record<string, unknown> = {}) {
   const finished = ["succeeded", "failed", "cancelled", "interrupted", "blocked"].includes(status);
   return h.prisma.workspaceJob.create({
     data: { userId: user.id, taskId, status, kind: "code", executionMode: "native", model: "claude-sonnet-4-5", provider: "claude-code", startedAt: hoursAgo(1), finishedAt: finished ? hoursAgo(0.5) : null, ...data },
