@@ -51,7 +51,6 @@ import { currentScope, isGuestIn } from "../sharing/context.js";
 import { markdownPlainText } from "@ensemble/shared-types";
 import { pendingApprovalsWhere, waitingTaskIds } from "../lib/needs-me.js";
 import { INTERNAL_TASK } from "../lib/node-tasks.js";
-import { hubDecisionCount } from "../node/needs-me.js";
 import { MORNING_BRIEF_KEY } from "../routines/service.js";
 
 type Db = PrismaClient;
@@ -1137,7 +1136,8 @@ async function needsMeTotal(db: Db, userId: string, accountId: string): Promise<
   const blocked = await db.task.findMany({ where: { userId, deletedAt: null, status: "blocked", NOT: [INTERNAL_TASK] }, select: { id: true, status: true, updatedAt: true }, take: 500 });
   const [approvals, decisions, waiting, node] = await Promise.all([
     db.approval.count({ where: pendingApprovalsWhere(userId) }),
-    hubDecisionCount(db, userId),
+    // Loaded when used: node/needs-me reaches the assistant's tools, which load this module.
+    import("../node/needs-me.js").then(({ hubDecisionCount }) => hubDecisionCount(db, userId)),
     waitingTaskIds(db, userId, blocked),
     accountId === userId ? import("../node/routes.js").then(({ hubApprovalCount }) => hubApprovalCount(db, accountId)).catch(() => 0) : Promise.resolve(0),
   ]);
