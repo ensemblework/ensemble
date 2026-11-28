@@ -1,7 +1,7 @@
-import { dueLabel } from "@/lib/format";
 import type { TaskRecord } from "@/lib/api";
 import type { Role } from "../onboarding/roles";
 import { insightSize, type TileSize } from "@ensemble/shared-types/desk-layout";
+import { dueLabel } from "@/lib/format";
 
 export const INSIGHT_IDS = ["flow", "ideas", "ownership", "agent", "my-work", "attention", "stale", "deadlines", "done", "capacity"] as const;
 export type InsightId = (typeof INSIGHT_IDS)[number];
