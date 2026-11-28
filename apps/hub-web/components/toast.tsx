@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
-import { bindToast, TOAST_MS, type ToastOptions, type ToastTone } from "@/lib/toast-bus";
+import { ACTION_TOAST_MS, bindToast, TOAST_MS, type ToastOptions, type ToastTone } from "@/lib/toast-bus";
 
 type Toast = { id: number; text: string; tone: ToastTone; durationMs: number; action?: { label: string; run: () => void } };
 
@@ -19,7 +19,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const dismiss = useCallback((id: number) => setToasts((rows) => rows.filter((row) => row.id !== id)), []);
   const push = useCallback((text: string, options?: ToastOptions) => {
     const id = Date.now() + Math.random();
-    const next = { id, text, tone: options?.tone ?? "info", action: options?.action, durationMs: Math.max(1500, options?.durationMs ?? TOAST_MS) };
+    const next = { id, text, tone: options?.tone ?? "info", action: options?.action, durationMs: Math.max(1500, options?.durationMs ?? (options?.action ? ACTION_TOAST_MS : TOAST_MS)) };
     // At most two at once, newest last: the same notice again replaces the earlier one (its timer restarts),
     // and a third pushes out the oldest.
     setToasts((rows) => [...rows.filter((row) => row.text !== text || row.tone !== next.tone), next].slice(-MAX_TOASTS));

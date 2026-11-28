@@ -30,6 +30,7 @@ import { parseItemRef, type GraphKind } from "../context/graph/refs.js";
 import { rankedSearch, SEARCH_KINDS, type SearchKind } from "../context/graph/search.js";
 import { guardedSave, lockSave, saveBase } from "../lib/save-conflict.js";
 import { lockUserTransaction } from "../lib/user-lock.js";
+import { recordLayoutUndo } from "../lib/undo.js";
 import { noteProjectDeleted } from "../workspace/project-delete.js";
 
 const HOSTED_PREFERENCE_PREFIX = "hosted.";
@@ -527,22 +528,33 @@ export async function contextRoutes(app: FastifyInstance): Promise<void> {
     const owner = preferenceOwner(request, key);
     // Settings save through PATCH /api/settings, which checks what they hold (Code folders, for one).
     if (key === "hub.settings") return reply.code(400).send({ error: "Settings are saved from the Settings page, not as a preference." });
-    const body = z.object({ value: z.unknown() }).parse(request.body);
+    // `undo`: a label for the undo history (a tile layout change), so Ctrl/Cmd+Z puts the old value back.
+    const body = z.object({ value: z.unknown(), undo: z.string().trim().min(1).max(120).optional() }).parse(request.body);
+    let undoEntryId: string | null = null;
     const preference = await prisma.$transaction(async (tx) => {
       await lockUserTransaction(tx, owner);
       const current = await tx.preference.findUnique({ where: { userId_key: { userId: owner, key } } });
-      const changed = guardedSave({ value: current?.value ?? null }, body, saveBase(request));
+      const changed = guardedSave({ value: current?.value ?? null }, { value: body.value }, saveBase(request));
       // Nothing changed against the version the client edited (it chose the saved copy, or put a value back): keep what is stored.
       const value = changed.value !== undefined ? changed.value : current && !current.deletedAt ? current.value : body.value;
       if (value === undefined) throw Object.assign(new Error("Supply a value to save."), { statusCode: 400 });
-      return tx.preference.upsert({
+      const saved = await tx.preference.upsert({
         where: { userId_key: { userId: owner, key } },
         create: { userId: owner, key, value: value as never, source: "me", confidence: 1 },
         update: { value: value as never, source: "me", confidence: 1, deletedAt: null },
       });
+      // Only the space's own preferences have an undo history; a key kept on the account (ui.*) does not.
+      if (body.undo && owner === request.userId) {
+        // With no saved row before, undoing removes it again, which brings back the default.
+        const before = current ? { value: current.value, deletedAt: current.deletedAt } : { value: saved.value, deletedAt: saved.updatedAt };
+        const after = { value: saved.value, deletedAt: null };
+        const id = await recordLayoutUndo(tx, { userId: owner, key, rowId: saved.id, label: body.undo, before, after });
+        undoEntryId = id && id !== "grouped" ? id : null;
+      }
+      return saved;
     });
     if (key.startsWith("ui.") && key !== ONBOARDING_TOUR_KEY) await mirrorSettings(prisma, owner);
-    return { preference };
+    return { preference, undoEntryId };
   });
 
   app.delete("/api/preferences/:key", async (request, reply) => {

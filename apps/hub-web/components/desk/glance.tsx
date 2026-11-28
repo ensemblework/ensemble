@@ -53,8 +53,8 @@ export function GlancePills({ live, sample = false }: { live: DeskLive; sample?:
   const meetings = (calendar.data?.events ?? []).filter((event) => !event.allDay).length;
   const pills: Pill[] = [
     { key: "open", icon: CircleDot, n: counts.open, one: "open", many: "open", href: "/board" },
-    { key: "due", icon: CalendarClock, n: counts.dueToday, one: "due today", many: "due today", href: "/board" },
-    { key: "overdue", icon: TriangleAlert, n: counts.overdue, one: "overdue", many: "overdue", href: "/board", tone: "danger" },
+    { key: "due", icon: CalendarClock, n: counts.dueToday, one: "due today", many: "due today", href: "/board?due=today" },
+    { key: "overdue", icon: TriangleAlert, n: counts.overdue, one: "overdue", many: "overdue", href: "/board?due=overdue", tone: "danger" },
     ...(sample || shell.isSuccess ? [{ key: "needs", icon: Hand, n: needs, one: "needs you", many: "need you", href: "/needs-me", tone: "warn" as const }] : []),
     ...(agentsOn && agents.data ? [{ key: "agents", icon: AgentIcon, n: agents.data.running.length, one: "agent working", many: "agents working", href: "/runs", tone: "live" as const }] : []),
     ...(calendar.data && (calendar.data.sync.length || meetings) ? [{ key: "meetings", icon: CalendarDays, n: meetings, one: "meeting today", many: "meetings today", href: "/meetings" }] : []),

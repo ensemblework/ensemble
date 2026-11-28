@@ -1817,8 +1817,9 @@ export const api = bindClient({
   patchRepo: (id: string, data: Record<string, unknown>) => patch(`/api/repos/${id}`, data),
   deleteRepo: (id: string) => del<void>(`/api/repos/${id}`),
   preferences: () => get<{ preferences: PreferenceRecord[] }>("/api/preferences"),
-  putPreference: (key: string, value: unknown) =>
-    put<{ preference: PreferenceRecord }>(preferencePath(key), { value }),
+  /** `undo`: a label for the undo history (a tile layout change); the answer then names the entry. */
+  putPreference: (key: string, value: unknown, undo?: string) =>
+    put<{ preference: PreferenceRecord; undoEntryId?: string | null }>(preferencePath(key), undo ? { value, undo } : { value }),
   setModules: (id: string, on: boolean) => put<{ modules: string }>("/api/settings/modules", { id, on }),
   deletePreference: (key: string) => serialWrite(preferencePath(key), () => del(preferencePath(key))),
   /** `exclude: "uploads"` leaves out uploaded files; `before` is the previous page's `nextCursor`. */
@@ -2536,6 +2537,8 @@ export type OnboardingTemplateCard = {
 
 export type DeskLive = {
   today: string;
+  /** Today's header counts over every open task (absent from sample rows). */
+  counts?: { open: number; dueToday: number; overdue: number };
   pinnedTasks?: Array<{ id: string; title: string }>;
   tasks: Array<{
     id: string;
@@ -2557,6 +2560,8 @@ export type DeskLive = {
     rule: string | null;
     projectId: string | null;
     starter?: boolean;
+    /** A proposal put off with Later, until it returns. */
+    snoozed?: boolean;
   }>;
   deliverables: Array<{ id: string; title: string; due: string | null; status: string }>;
   people: Array<{ id: string; name: string; role: string | null; capacityHours: number | null; oneOnOneDays: number | null; lastInteraction: string | null }>;
