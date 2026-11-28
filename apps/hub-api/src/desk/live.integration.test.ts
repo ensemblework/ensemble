@@ -319,7 +319,7 @@ test("a tile adds work in its own state, and the header counts every open task",
   await saveSettings(prisma, owner.id, { timezone: "UTC" });
   const app = await appFor(owner.id);
   try {
-    for (const [title, status] of [["Stuck on keys", "blocked"], ["Wiring it", "in_progress"], ["Shipped it", "done"], ["Maybe later", "proposed"], ["Plain", undefined]] as const) {
+    for (const [title, status] of [["Stuck on keys", "blocked"], ["Wiring it", "in_progress"], ["Shipped it", "done"], ["Maybe later", "proposed"], ["Still proposed", "proposed"], ["Plain", undefined]] as const) {
       const added = await app.inject({ method: "POST", url: "/api/desk/entries", payload: { kind: "task", fields: { title, ...(status ? { status } : {}) } } });
       assert.equal(added.statusCode, 201, added.body);
     }
@@ -344,7 +344,7 @@ test("a tile adds work in its own state, and the header counts every open task",
     const today = new Date().toISOString().slice(0, 10);
     await prisma.task.createMany({ data: Array.from({ length: 60 }, (_, i) => ({ userId: owner.id, title: `Old ${i}`, status: "todo" as const, due: new Date(`${i < 5 ? "2020-01-0" + (i + 1) : today}T00:00:00.000Z`) })) });
     const body = (await app.inject({ method: "GET", url: "/api/desk/live" })).json() as { counts: { open: number; dueToday: number; overdue: number }; tasks: unknown[] };
-    assert.deepEqual(body.counts, { open: 63, dueToday: 55, overdue: 5 }, "the proposal put off with Later is not counted");
+    assert.deepEqual(body.counts, { open: 64, dueToday: 55, overdue: 5 }, "the proposal put off with Later is not counted; the one waiting is");
     assert.ok(body.tasks.length < 64);
   } finally {
     await app.close();

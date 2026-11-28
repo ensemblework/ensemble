@@ -231,7 +231,8 @@ export async function glanceCounts(db: PrismaClient, userId: string, today: stri
   // A day past today, so a due with a time late today in any zone is read; its day is then checked.
   const before = new Date(Date.parse(`${today}T00:00:00.000Z`) + 2 * 86_400_000);
   // A proposal put off with Later is not open work until it returns (the Proposed tile leaves it out too).
-  const waiting: Prisma.TaskWhereInput = { userId, deletedAt: null, status: { in: [...OPEN] }, AND: [ON_BOARD, { NOT: { status: "proposed", snoozedUntil: { gt: now } } }] };
+  // Written as OR: a NOT over a null snoozedUntil would be unknown in SQL and drop every proposal never put off.
+  const waiting: Prisma.TaskWhereInput = { userId, deletedAt: null, status: { in: [...OPEN] }, AND: [ON_BOARD, { OR: [{ status: { not: "proposed" } }, { snoozedUntil: null }, { snoozedUntil: { lte: now } }] }] };
   const [open, dated] = await Promise.all([
     db.task.count({ where: waiting }),
     db.task.findMany({ where: { ...waiting, due: { not: null, lt: before } }, select: { due: true }, take: 5000 }),
