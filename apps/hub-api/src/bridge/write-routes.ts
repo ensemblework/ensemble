@@ -13,6 +13,8 @@ import { bridgeAppsRejected, bridgeAuthRejected, bridgeWriteRejected } from "./a
 import { crossSpaceRefusal, defaultSpaceOf, spaceName } from "./spaces.js";
 import { hubUrl, isUuid } from "./text.js";
 import { maxFileBytes } from "../files/store.js";
+import { loadSettings } from "../lib/settings.js";
+import { dueDay } from "@ensemble/shared-types";
 
 const STATUSES: TaskStatus[] = ["proposed", "todo", "in_progress", "waiting_approval", "blocked", "done", "dropped"];
 
@@ -111,13 +113,14 @@ async function recordTitle(prisma: PrismaClient, userId: string, ref: ItemRef): 
   }
 }
 
-const taskOut = (task: { id: string; title: string; status: string; projectId: string | null; due: Date | null }) => ({
+/** `zone`: the person's, for the day a due with a time falls on. */
+const taskOut = (task: { id: string; title: string; status: string; projectId: string | null; due: Date | null }, zone: string) => ({
   id: task.id,
   ref: refOf("task", task.id),
   title: task.title,
   status: task.status,
   projectId: task.projectId,
-  due: task.due ? task.due.toISOString().slice(0, 10) : null,
+  due: dueDay(task.due, zone),
   url: hubUrl(`/tasks/${task.id}`),
 });
 
@@ -198,7 +201,7 @@ export async function bridgeWriteRoutes(app: FastifyInstance): Promise<void> {
       await appendLedger({ userId, actor: "agent", action: "bridge.task.create", taskId: task.id, payload: { title: task.title, status: task.status, key } });
       sseHub.publish(userId, { event: "task", data: { id: task.id, action: "create" } });
       return reply.code(201).send({
-        task: taskOut(task),
+        task: taskOut(task, (await loadSettings(prisma, userId)).timezone),
         message: `Added “${task.title}” as ${task.status === "proposed" ? "a proposed task: the person accepts or drops it in Ensemble" : "a to-do"}.`,
       });
     } catch (error) {
@@ -289,7 +292,7 @@ export async function bridgeWriteRoutes(app: FastifyInstance): Promise<void> {
       });
       sseHub.publish(userId, { event: "task", data: { id: existing.id, action: "update" } });
       const done = [status ? `moved to ${status}` : null, body.note ? "note added to its page" : null].filter(Boolean).join(", ");
-      return { task: taskOut(task), noted: Boolean(body.note), message: `“${task.title}”: ${done || "no change (already in that status)"}.` };
+      return { task: taskOut(task, (await loadSettings(prisma, userId)).timezone), noted: Boolean(body.note), message: `“${task.title}”: ${done || "no change (already in that status)"}.` };
     } catch (error) {
       return fail(reply, error);
     }

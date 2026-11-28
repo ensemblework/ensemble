@@ -4,6 +4,8 @@
  * shows follows the space's template (hub-web `components/desk/live-board.tsx` draws them); the
  * rows are written by desk/entries.ts, the same code as POST /api/desk/entries.
  */
+import { dueDay } from "@ensemble/shared-types";
+import { zonedParts } from "../../lib/clock.js";
 import { z, ZodError } from "zod";
 import { DESK_MARKET_ID, type TemplateDesk } from "@ensemble/shared-types/manifest";
 import { createDeskEntry, deleteDeskEntry } from "../../desk/entries.js";
@@ -109,7 +111,7 @@ async function itemsOf(ctx: ToolContext, kind: Kind, take: number): Promise<{ it
           title: row.title,
           detail: detail(
             row.status,
-            iso(row.due),
+            row.due ? dueDay(row.due, ctx.settings.timezone) : null,
             row.court,
             row.subject,
             kind === "time" && row.measure !== null ? `${Math.round(row.measure / 6) / 10} h` : null,
@@ -151,7 +153,7 @@ async function itemsOf(ctx: ToolContext, kind: Kind, take: number): Promise<{ it
     }
     case "deploy": {
       const [rows, total] = await Promise.all([db.deployEvent.findMany({ where: { userId }, orderBy: { at: "desc" }, take }), db.deployEvent.count({ where: { userId } })]);
-      return { total, items: rows.map((row) => ({ id: row.id, title: row.name, detail: detail(row.env, iso(row.at)) })) };
+      return { total, items: rows.map((row) => ({ id: row.id, title: row.name, detail: detail(row.env, zonedParts(ctx.settings.timezone, row.at).date) })) };
     }
     case "person": {
       const where = { userId, deletedAt: null };

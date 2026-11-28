@@ -1,5 +1,6 @@
 /** Timezone helpers. "Today" and reminder instants follow the user's zone, not the server. */
-import { DUE_YEAR_MAX, DUE_YEAR_MESSAGE, DUE_YEAR_MIN } from "@ensemble/shared-types";
+import { DUE_YEAR_MAX, DUE_YEAR_MESSAGE, DUE_YEAR_MIN, isDateOnlyDue, isVagueTimeZone, timeZoneName } from "@ensemble/shared-types";
+import { currentScope } from "../sharing/context.js";
 
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
@@ -13,6 +14,21 @@ export function isIsoDate(value: string): boolean {
 
 export function isHmTime(value: string): boolean {
   return TIME_RE.test(value);
+}
+
+/** The zone a browser sent (`X-Time-Zone`), if it names a real place: never UTC or an `Etc/` zone. */
+export function browserZone(header: string | string[] | undefined): string | undefined {
+  const value = Array.isArray(header) ? header[0] : header;
+  const zone = value && value.length <= 64 ? timeZoneName(value) : null;
+  return zone && !isVagueTimeZone(zone) ? zone : undefined;
+}
+
+/**
+ * The zone for day maths done for a request: the browser's own, else the account's. Background jobs
+ * (routines, reminders) have no request and use the account's zone, which the Hub keeps in step.
+ */
+export function dayZone(saved: string): string {
+  return currentScope()?.timeZone ?? saved;
 }
 
 export function zonedParts(timeZone: string, at = new Date()): { date: string; time: string; weekday: string } {
@@ -118,7 +134,10 @@ export function parseDue(value: string | null | undefined): Date | null | undefi
   if (leading && !isIsoDate(leading[1]!)) {
     throw Object.assign(new Error("due must be a real YYYY-MM-DD date."), { statusCode: 400 });
   }
-  const date = leading && value === leading[1] ? new Date(`${value}T00:00:00.000Z`) : new Date(value);
+  let date = leading && value === leading[1] ? new Date(`${value}T00:00:00.000Z`) : new Date(value);
+  // A time with a zone that falls on midnight UTC (17:00 in Pacific summer time, 19:00 in New York in winter) is
+  // still a timed due: a second later keeps it from reading as date-only. "T00:00:00Z" itself is the date-only form.
+  if (value !== leading?.[1] && isDateOnlyDue(date) && !/T00:00(?::00(?:\.0+)?)?(?:Z|[+-]00:?00)$/i.test(value)) date = new Date(date.getTime() + 1000);
   if (Number.isNaN(date.getTime())) {
     throw Object.assign(new Error("due must be YYYY-MM-DD or an ISO datetime."), { statusCode: 400 });
   }

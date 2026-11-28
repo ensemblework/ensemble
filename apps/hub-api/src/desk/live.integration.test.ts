@@ -7,6 +7,8 @@ import Fastify from "fastify";
 import { ZodError } from "zod";
 import "../config.js";
 import { saveSettings } from "../lib/settings.js";
+import { runInScope } from "../sharing/context.js";
+import { loadDeskLive } from "./live.js";
 import { prisma } from "../lib/prisma.js";
 import { coworkRoutes } from "../routes/cowork.js";
 import { deskRoutes } from "../routes/desk.js";
@@ -147,6 +149,34 @@ test("limitation, mocks, and hearings stay on the desk payload", async (t) => {
     await theirs.close();
     await cleanup(owner.id);
     await cleanup(other.id);
+  }
+});
+
+test("due days on Today follow the person's time zone, and a date-only due never shifts", async (t) => {
+  if (!(await databaseReady())) return t.skip("Postgres is not reachable");
+  const owner = await user("zone");
+  const app = await appFor(owner.id);
+  try {
+    // A date picked in Los Angeles at 17:00 is 01:00 UTC the next day; a date-only due is midnight UTC.
+    await prisma.task.createMany({
+      data: [
+        { userId: owner.id, title: "Evening due", status: "todo", due: new Date("2026-12-01T01:00:00.000Z") },
+        { userId: owner.id, title: "Date only", status: "todo", due: new Date("2026-11-30T00:00:00.000Z") },
+      ],
+    });
+    const dueOf = async (zone: string) => {
+      await saveSettings(prisma, owner.id, { timezone: zone, timezoneMode: "auto" });
+      const body = (await app.inject({ method: "GET", url: "/api/desk/live" })).json() as { tasks: Array<{ title: string; due: string | null }> };
+      return Object.fromEntries(body.tasks.map((row) => [row.title, row.due]));
+    };
+    assert.deepEqual(await dueOf("America/Los_Angeles"), { "Evening due": "2026-11-30", "Date only": "2026-11-30" });
+    assert.deepEqual(await dueOf("Asia/Kolkata"), { "Evening due": "2026-12-01", "Date only": "2026-11-30" });
+    // A browser in Los Angeles (X-Time-Zone) sees its own days while the account's zone is still Kolkata.
+    const seen = await runInScope({ spaceId: owner.id, accountId: owner.id, access: { kind: "owner" }, timeZone: "America/Los_Angeles" }, () => loadDeskLive(prisma, owner.id));
+    assert.equal(seen.tasks.find((row) => row.title === "Evening due")?.due, "2026-11-30");
+  } finally {
+    await app.close();
+    await cleanup(owner.id);
   }
 });
 
