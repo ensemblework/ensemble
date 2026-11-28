@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { emitToast, TOAST_MS } from "@/lib/toast-bus";
+import { ACTION_TOAST_MS, emitToast, TOAST_MS } from "@/lib/toast-bus";
 import { ToastProvider } from "./toast.js";
 
 (globalThis as { React?: typeof React }).React = React;
@@ -27,6 +27,10 @@ test("toasts close themselves; the bar runs for that long; pointing pauses both;
     assert.equal(toast()!.querySelector<HTMLElement>(".m-drain")!.style.animationDuration, "3000ms");
     act(() => toast()!.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]')!.click());
     assert.equal(toast(), null, "the close button clears it at once");
+    act(() => emitToast("Removed Checks.", { action: { label: "Undo", run: () => undefined } }));
+    assert.equal(toast()!.querySelector<HTMLElement>(".m-drain")!.style.animationDuration, `${ACTION_TOAST_MS}ms`, "an Undo stays long enough to reach");
+    assert.ok(ACTION_TOAST_MS > TOAST_MS);
+    act(() => toast()!.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]')!.click());
 
     act(() => emitToast("Saved.", { durationMs: 1500 }));
     await wait(1000);

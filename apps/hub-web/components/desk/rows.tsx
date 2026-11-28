@@ -18,7 +18,8 @@ export function rowsForSpan(r: number): number {
 
 /**
  * How many whole rows fit the list's box, times how many columns of `minCol` px fit across it.
- * A box that grows with its content (phones) keeps the first estimate.
+ * A box that grows with its content keeps the first estimate; a list row box on a phone fills the
+ * tile and grows past it (desk.css), so it draws the larger of the estimate and what fits.
  */
 export function useFitRows(estimate: number, rowH = ROW_H, minCol = 0, gap = 0) {
   // A callback ref: the list may mount after the first render (once its data arrives).

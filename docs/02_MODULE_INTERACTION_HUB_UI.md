@@ -133,6 +133,8 @@ Every tile surface draws the same resize corner (`TileResize` in `components/til
 
 Each tile's ⋯ menu (`TileOptions`) has Width and Height steps within the tile's limits (`tileLimits`) and Remove tile, which offers Undo; a removed tile comes back from Add a tile. On a phone the menu has only Remove tile. A shared space's guest gets none of these controls.
 
+Moves, resizes, removals and tiles placed from Add a tile are in the undo history: the layout is saved with a label (`undo` on `PUT /api/preferences/:key`, `components/desk/arrange.tsx`), so Ctrl/Cmd+Z or the top bar's Undo puts the last change back after the notice has gone, and Remove tile's own Undo undoes that entry.
+
 A layout change is drawn at once and saved in the background (`usePreferenceWrite` in `lib/preference-write.ts`); if the newest save fails, the layout goes back to what the Hub last saved (not to an earlier edit still unsaved) and says why. Saves to one preference go out one at a time, each with the copy the previous one saved as its `_base`, so quick moves and resizes by one person never ask which version to save (§5).
 
 The Diagrams tile (`components/desk/diagrams-tile.tsx`, key `diagrams`) shows the newest block diagrams, as many as its width holds, and links to `/diagrams`. With the Diagrams feature on, it joins the end of Today once there is a diagram, unless it was removed, and Add a tile offers it; it moves, resizes and is removed like any tile.
@@ -141,9 +143,13 @@ In the widget view's Edit layout (`components/widgets/edit-mode.tsx`) tiles glid
 
 Task `todayFocus` (`auto`, `keep` or `hidden`) controls whether a task appears in focus. Snooze saves a date/time, not another task status. Private reminders: §14.
 
-The native desk header (`components/desk/view.tsx`, `glance.tsx`) shows the date, a greeting and day-at-a-glance links: open, due today and overdue (from `/api/desk/live`), needs you (the Needs me count), agents working (`/api/agent/state`, workspace module on) and meetings today (a one-day `/api/calendar` read, shown once a calendar is connected).
+The native desk header (`components/desk/view.tsx`, `glance.tsx`) shows the date, a greeting and day-at-a-glance links: open, due today and overdue (`counts` in `/api/desk/live`, over every open task on the board; due today and overdue open the Board filtered with `?due=today` and `?due=overdue`), needs you (the Needs me count), agents working (`/api/agent/state`, workspace module on) and meetings today (a one-day `/api/calendar` read, shown once a calendar is connected).
 
-Every tile's empty state is `TileEmpty` (`components/desk/ui.tsx`): an icon, one line and one action. List tiles (`components/desk/rows.tsx`) draw only the whole rows the tile holds, each with status, a due or overdue chip and a High/Urgent chip, then View all N. View all and a tile's corner arrow open its full list (`tileHref` in `components/desk/live-board.tsx`): Repos, Reviews, Checks and Deploys their Context tab, which a link opens even when the tab is not pinned; a tile on its own tab has no View all. `/api/desk/live` task rows include `priority`.
+Every tile's empty state is `TileEmpty` (`components/desk/ui.tsx`): an icon, one line and one action. List tiles (`components/desk/rows.tsx`) draw only the whole rows the tile holds, each with status, a due or overdue chip and a High/Urgent chip, then View all N. View all and a tile's corner arrow open its full list (`tileHref` in `components/desk/live-board.tsx`): Repos, Reviews, Checks and Deploys their Context tab, which a link opens even when the tab is not pinned, and Done the Completed list (`/completed`); a tile on its own tab has no View all. `/api/desk/live` task rows include `priority` and `snoozed`.
+
+A tile's add starts the entry in that tile's state (`status` on `POST /api/desk/entries`): Blocked adds a blocked task, In progress one in progress, Done a finished one and Proposed a proposal. Repos adds nothing itself: repositories come from a connected GitHub, and an empty Repos tile offers Connect GitHub (Settings › Connections). Only task entries draw a stand-in row while saving. Reviews counts open reviews, soonest due first, each row a link with its due chip. Checks lists failing checks first as rows, with View all; a tile three rows tall or more also shows the figures. Issues leaves in-progress, blocked and proposed work to their own tiles while those are on Today. Proposed counts what waits, not proposals put off with Later; its keys (M, A, L, D, J, K, O, arrows) work only while focus is in the tile, and Enter, Space and the arrows on a button or link do what that control does.
+
+Tiles join Today on their own: Proposed while there are proposals (one put off with Later leaves it empty until it returns), Diagrams (below) and the tiles a starter tour places (`desk.added`, drawn as the matching live tile). Add a tile reads the same list (`useDrawnTiles`), so its count and "On your Today" marks match the screen, and it offers one tile of each set that shows the same thing (Blocked and Blockers, Checks, Tests and Last result, Deliverables and Milestone, Focus and Focus now).
 
 Add a tile also offers Focus now (the next three open tasks with Done and Undo), Your week (finished tasks per day, the streak and a link to `/recap`) and, for engineer and builder profiles, Agents at work (running and queued agent jobs, the Needs you count, a link to `/runs`) (`components/desk/now-tiles.tsx`).
 
@@ -719,7 +725,7 @@ The local browser regression `e2e/mobile-layout.mjs` covers 320, 390, 640, 768, 
 
 ### Read or dismiss a notice
 
-Notices (`components/toast.tsx`) appear bottom centre, at most two at a time (a third pushes out the oldest; the same notice again replaces the earlier one), and close after 3 seconds (`TOAST_MS` in `lib/toast-bus.ts`); the accent bar runs down over that time.
+Notices (`components/toast.tsx`) appear bottom centre, at most two at a time (a third pushes out the oldest; the same notice again replaces the earlier one), and close after 3 seconds, or 8 seconds when they carry an action such as Undo (`TOAST_MS`, `ACTION_TOAST_MS` in `lib/toast-bus.ts`); the accent bar runs down over that time.
 
 Pointing at or focusing a notice pauses it, so Undo stays reachable; × closes it at once. A caller can ask for longer only for instructions that need reading (the PDF print fallback). A notice is only for what the screen does not already show: something failed, an Undo, a consequence or limit worth knowing (a link stopped working, the result lands in the bell, a computer was asked to stop), or the result of a sync or import.
 

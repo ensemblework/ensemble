@@ -5,7 +5,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { api, type AgentState } from "@/lib/api";
-import { LiveProvider, useLive } from "./live";
+import { INVALIDATES, LiveProvider, useLive } from "./live";
 
 (globalThis as { React?: typeof React }).React = React;
 Object.defineProperty(globalThis, "CustomEvent", { configurable: true, value: window.CustomEvent });
@@ -80,4 +80,10 @@ test("lifecycle events reconcile activity without replacing another conversation
     api.agentState = oldState;
     Object.defineProperty(globalThis, "EventSource", { configurable: true, writable: true, value: oldEvents });
   }
+});
+
+test("a task changed anywhere, an undo or an assistant change refreshes Today's tiles", () => {
+  const has = (event: string, key: string) => (INVALIDATES[event] ?? []).some((row) => row[0] === key);
+  for (const event of ["task", "undo.changed", "assistant.acted"]) assert.equal(has(event, "desk-live"), true, event);
+  assert.equal(has("undo.changed", "preferences"), true, "an undone tile layout change shows at once");
 });

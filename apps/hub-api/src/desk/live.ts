@@ -7,6 +7,7 @@ import { isListedArtifact } from "./artifacts.js";
 import { artifactOrigin } from "../context/artifacts.js";
 import { isGuestIn, visibleArtifacts } from "../sharing/context.js";
 import { ON_BOARD } from "../lib/node-tasks.js";
+import { dueDay } from "../context/retrieve.js";
 
 const TASKS = 48;
 const MATTERS = 24;
@@ -158,8 +159,11 @@ export async function loadDeskLive(db: PrismaClient, userId: string, now = new D
     .sort((a, b) => a.days - b.days)
     .slice(0, 8);
 
+  const counts = await glanceCounts(db, userId, today, settings.timezone);
+
   return {
     today,
+    counts,
     pinnedTasks,
     tasks: merged.slice(0, TASKS).map((row) => ({
       id: row.id,
@@ -180,6 +184,8 @@ export async function loadDeskLive(db: PrismaClient, userId: string, now = new D
       rule: row.limitationRule,
       projectId: row.projectId,
       starter: row.sourceRef.startsWith("template:"),
+      // A proposal put off with Later returns then; until then it is not waiting on anyone.
+      snoozed: Boolean(row.snoozedUntil && row.snoozedUntil > now),
     })),
     deliverables: deliverables.map((row) => ({ id: row.id, title: row.title, due: iso(row.due), status: row.status })),
     people: people.map((row) => ({
@@ -215,4 +221,19 @@ export async function loadDeskLive(db: PrismaClient, userId: string, now = new D
     limitation,
     countdowns,
   };
+}
+
+/**
+ * Today's header counts over every open task on the board, not only the ones in the payload: open,
+ * due today and overdue, each due on its day in the person's zone.
+ */
+export async function glanceCounts(db: PrismaClient, userId: string, today: string, timeZone: string): Promise<{ open: number; dueToday: number; overdue: number }> {
+  // A day past today, so a due with a time late today in any zone is read; its day is then checked.
+  const before = new Date(Date.parse(`${today}T00:00:00.000Z`) + 2 * 86_400_000);
+  const [open, dated] = await Promise.all([
+    db.task.count({ where: { userId, deletedAt: null, status: { in: [...OPEN] }, ...ON_BOARD } }),
+    db.task.findMany({ where: { userId, deletedAt: null, status: { in: [...OPEN] }, due: { not: null, lt: before }, ...ON_BOARD }, select: { due: true }, take: 5000 }),
+  ]);
+  const days = dated.map((row) => dueDay(row.due!, timeZone));
+  return { open, dueToday: days.filter((day) => day === today).length, overdue: days.filter((day) => day < today).length };
 }

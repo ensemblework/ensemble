@@ -2,6 +2,8 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { placeCenteredPanel } from "@/lib/place-layer";
+import { DateInput } from "../date-time";
+import { Segmented } from "../ui";
 import { checkDeskFields, type DeskField } from "./form-check";
 
 /**
@@ -62,7 +64,7 @@ export function DeskAddForm({
 
   useEffect(() => {
     const node = formRef.current;
-    node?.querySelector<HTMLElement>("input, select, textarea")?.focus();
+    (node?.querySelector<HTMLElement>("input, select, textarea") ?? node?.querySelector<HTMLElement>(".dp-wrap button, [role=radio]"))?.focus();
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault();
@@ -129,22 +131,38 @@ export function DeskAddForm({
       {fields.map((field) => {
         const error = errors[field.key];
         const describedBy = error ? `${id}-${field.key}-error` : undefined;
+        const value = values[field.key] ?? "";
         const common = {
           name: field.key,
           className: "field",
           "aria-invalid": error ? true : undefined,
           "aria-describedby": describedBy,
           "aria-required": field.optional ? undefined : true,
-          value: values[field.key] ?? "",
+          value,
         } as const;
+        const problem = error ? <span id={describedBy} className="desk-field-error">{error}</span> : null;
+        // Dates and short choices use Ensemble's own controls; a longer list stays a select.
+        if (field.input === "date" || (field.input === "select" && (field.options?.length ?? 0) <= 3)) {
+          return (
+            <div key={field.key} className="col gap4" style={{ fontSize: 12, color: "var(--muted)" }}>
+              <span id={`${id}-${field.key}-label`}>{field.label}</span>
+              {field.input === "date" ? (
+                <DateInput label={field.label} value={value} min="1900-01-01" max="2200-12-31" invalid={Boolean(error)} describedBy={describedBy} onChange={(next) => set(field.key, next)} />
+              ) : (
+                <Segmented label={field.label} value={value} options={(field.options ?? []).map(([option, text]) => ({ id: option, label: text }))} onChange={(next) => set(field.key, next)} />
+              )}
+              {problem}
+            </div>
+          );
+        }
         return (
           <label key={field.key} className="col gap4" style={{ fontSize: 12, color: "var(--muted)" }}>
             {field.label}
             {field.input === "select" ? (
               <select {...common} onChange={(event) => set(field.key, event.target.value)}>
                 <option value="">Choose</option>
-                {field.options?.map(([value, label]) => (
-                  <option key={value} value={value}>{label}</option>
+                {field.options?.map(([option, text]) => (
+                  <option key={option} value={option}>{text}</option>
                 ))}
               </select>
             ) : (
@@ -152,12 +170,10 @@ export function DeskAddForm({
                 {...common}
                 type={field.input ?? "text"}
                 placeholder={field.placeholder}
-                min={field.input === "date" ? "1900-01-01" : undefined}
-                max={field.input === "date" ? "2200-12-31" : undefined}
                 onChange={(event) => set(field.key, event.target.value)}
               />
             )}
-            {error ? <span id={describedBy} className="desk-field-error">{error}</span> : null}
+            {problem}
           </label>
         );
       })}

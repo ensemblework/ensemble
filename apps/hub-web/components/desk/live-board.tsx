@@ -5,6 +5,8 @@ import { ProposalsWidget } from "../today/proposals-widget";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { readAdded } from "@/lib/desk-added";
 import {
   BookOpen,
   Boxes,
@@ -65,6 +67,10 @@ export type Spec = {
   stat?: (live: DeskLive) => { v: string; unit?: string; note?: string } | null;
   /** The header count when it is not the number of rows (attendance counts marks). */
   count?: (live: DeskLive) => number;
+  /** The state a task added from this tile starts in (Blocked adds a blocked task). Default to do. */
+  status?: "in_progress" | "blocked" | "done" | "proposed";
+  /** Nothing is added from the tile; empty, its action opens this page (Repos: connect GitHub). */
+  connectHref?: string;
 };
 
 const OPEN = new Set(["todo", "proposed", "in_progress", "blocked", "waiting_approval"]);
@@ -336,7 +342,7 @@ function specsFor(id: DeskId): Spec[] {
         fields: [{ key: "name", label: "Name" }, { key: "capacity", label: "Hours / week", input: "number", optional: true }, { key: "cadence", label: "1:1 every N days", input: "number", optional: true }],
         rows: (live) => live.people.map((row) => ({ id: row.id, title: row.name, meta: row.capacityHours != null ? `${row.capacityHours} h` : row.role ?? "" })),
       }),
-      task("blockers", "Blockers", Flag, 4, 4, "task", "Log a blocker", "What is stuck", (live) => live.tasks.filter((row) => row.status === "blocked").map((row) => ({ id: row.id, title: row.title }))),
+      task("blockers", "Blockers", Flag, 4, 4, "task", "Log a blocker", "Nothing blocked", (live) => live.tasks.filter((row) => row.status === "blocked").map((row) => ({ id: row.id, title: row.title })), { status: "blocked" }),
       tile({
         key: "ones", title: "1:1s", icon: Users, c: 6, r: 3, kind: "person", action: "Set a 1:1 cadence", ghost: "Overdue meetings show once a cadence is set",
         fields: [{ key: "name", label: "Name" }, { key: "cadence", label: "Every N days", input: "number" }],
@@ -357,22 +363,23 @@ function specsFor(id: DeskId): Spec[] {
   }
   if (id === "branch") {
     return [
-      task("reviews", "Reviews", GitPullRequest, 8, 4, "review", "Add a review", "Reviews waiting on you", (live) => ofType(live, "review").slice(0, 4).map((row) => ({ id: row.id, title: row.title, meta: "PR" })), { hero: true }),
-      tile({ key: "repos", title: "Repos", icon: GitPullRequest, c: 4, r: 2, kind: "review", action: "Name the work", ghost: "Linked repos show here", fields: [{ key: "title", label: "Review" }], rows: (live) => live.repos.map((row) => ({ id: row.id, title: row.fullName })) }),
+      // Open reviews only, soonest due first: the count is what still waits on you.
+      task("reviews", "Reviews", GitPullRequest, 8, 4, "review", "Add a review", "No reviews waiting", (live) => byUrgency(openTasks(live).filter((row) => row.taskType === "review")).map((row) => ({ id: row.id, title: row.title })), { hero: true }),
+      tile({ key: "repos", title: "Repos", icon: GitPullRequest, c: 4, r: 2, kind: "repo", action: "Connect GitHub", ghost: "No repositories linked", connectHref: "/settings?tab=connections&connector=github", fields: [], rows: (live) => live.repos.map((row) => ({ id: row.id, title: row.fullName })) }),
       tile({
-        key: "checks", title: "Checks", icon: Flag, c: 4, r: 2, kind: "test", action: "Add a check", ghost: "A failing check stays visible",
+        key: "checks", title: "Checks", icon: Flag, c: 4, r: 2, kind: "test", action: "Add a check", ghost: "No checks yet",
         fields: [{ key: "name", label: "Check" }, { key: "status", label: "Status", input: "select", options: [["fail", "Fail"], ["pass", "Pass"], ["unknown", "Unknown"]] }],
         rows: (live) => live.tests.map((row) => ({ id: row.id, title: row.name, meta: row.status })),
       }),
       tile({
-        key: "deploys", title: "Deploys", icon: Boxes, c: 6, r: 3, kind: "deploy", action: "Log a deploy", ghost: "What shipped",
+        key: "deploys", title: "Deploys", icon: Boxes, c: 6, r: 3, kind: "deploy", action: "Log a deploy", ghost: "No deploys yet",
         fields: [{ key: "name", label: "Name" }, { key: "env", label: "Env", optional: true, placeholder: "prod" }],
         rows: (live) => live.deploys.map((row) => ({ id: row.id, title: row.name, meta: row.env })),
       }),
-      task("issues", "Issues", ListTodo, 6, 3, "task", "Add an issue", "Open work", (live) => byUrgency(openTasks(live).filter((row) => row.taskType !== "review")).map((row) => ({ id: row.id, title: row.title }))),
-      task("wip", "In progress", Layers, 4, 2, "task", "Name the work in progress", "The cap stays honest", (live) => live.tasks.filter((row) => row.status === "in_progress").map((row) => ({ id: row.id, title: row.title }))),
-      task("blocked", "Blocked", Flag, 4, 2, "task", "Log a blocker", "What is stuck", (live) => live.tasks.filter((row) => row.status === "blocked").map((row) => ({ id: row.id, title: row.title }))),
-      task("done", "Done", Target, 4, 2, "task", "Add a note", "Finished this week", (live) => live.tasks.filter((row) => row.status === "done").map((row) => ({ id: row.id, title: row.title }))),
+      task("issues", "Issues", ListTodo, 6, 3, "task", "Add an issue", "No open issues", (live) => byUrgency(openTasks(live).filter((row) => row.taskType !== "review")).map((row) => ({ id: row.id, title: row.title }))),
+      task("wip", "In progress", Layers, 4, 2, "task", "Add work in progress", "No work in progress", (live) => live.tasks.filter((row) => row.status === "in_progress").map((row) => ({ id: row.id, title: row.title })), { status: "in_progress" }),
+      task("blocked", "Blocked", Flag, 4, 2, "task", "Log a blocker", "Nothing blocked", (live) => live.tasks.filter((row) => row.status === "blocked").map((row) => ({ id: row.id, title: row.title })), { status: "blocked" }),
+      task("done", "Done", Target, 4, 2, "task", "Add finished work", "Nothing finished yet", (live) => live.tasks.filter((row) => row.status === "done").map((row) => ({ id: row.id, title: row.title })), { status: "done" }),
     ];
   }
   if (id === "bench") {
@@ -401,11 +408,12 @@ function specsFor(id: DeskId): Spec[] {
     ];
   }
   return [
-    task("day", "Your day", CalendarClock, 8, 4, "task", "Add what needs you", "A decision or a review", (live) => byUrgency(openTasks(live)).slice(0, 4).map((row) => ({ id: row.id, title: row.title, meta: when(row.due, live.today) })), { hero: true }),
+    task("day", "Your day", CalendarClock, 8, 4, "task", "Add what needs you", "No open work", (live) => byUrgency(openTasks(live)).slice(0, 4).map((row) => ({ id: row.id, title: row.title, meta: when(row.due, live.today) })), { hero: true }),
     task("needs", "Needs you", Flag, 4, 2, "task", "Add a task", "Waiting on you", (live) => openTasks(live).slice(0, 2).map((row) => ({ id: row.id, title: row.title }))),
     tile({ key: "brief", title: "Reminders", icon: CalendarClock, c: 4, r: 2, kind: "deadline", action: "Add a reminder", ghost: "A date you should see", fields: [{ key: "title", label: "Reminder" }, { key: "day", label: "Date", input: "date", optional: true }], rows: (live) => live.reminders.map((row) => ({ id: row.id, title: row.title, meta: when(row.dueDate, live.today) })) }),
     task("focus", "Focus", ListTodo, 6, 3, "task", "Add what needs you", "Open work", (live) => byUrgency(openTasks(live)).map((row) => ({ id: row.id, title: row.title }))),
-    task("proposed", "Proposed", Layers, 6, 3, "task", "Add a proposal", "Not decided yet", (live) => live.tasks.filter((row) => row.status === "proposed").map((row) => ({ id: row.id, title: row.title }))),
+    // A proposal put off with Later is not waiting until it returns.
+    task("proposed", "Proposed", Layers, 6, 3, "task", "Add a proposal", "No proposals waiting", (live) => live.tasks.filter((row) => row.status === "proposed" && !row.snoozed).map((row) => ({ id: row.id, title: row.title })), { status: "proposed" }),
     tile({ key: "dels", title: "Deliverables", icon: Flag, c: 4, r: 3, kind: "deadline", action: "Name a deliverable", ghost: "So the date stays visible", fields: [{ key: "title", label: "Deliverable" }, { key: "day", label: "Due", input: "date", optional: true }], rows: (live) => live.deliverables.map((row) => ({ id: row.id, title: row.title, meta: when(row.due, live.today) })) }),
     tile({ key: "people", title: "People", icon: Users, c: 4, r: 3, kind: "person", action: "Add a person", ghost: "People on the work", fields: [{ key: "name", label: "Name" }], rows: (live) => live.people.map((row) => ({ id: row.id, title: row.name })) }),
     tile({ key: "reminders", title: "Dates", icon: CalendarClock, c: 4, r: 3, kind: "deadline", action: "Add a date", ghost: "Upcoming dates", fields: [{ key: "title", label: "Title" }, { key: "day", label: "Date", input: "date" }], rows: (live) => live.countdowns.map((row) => ({ id: row.id, title: row.title, meta: `${row.days}d` })).concat(live.reminders.map((row) => ({ id: row.id, title: row.title, meta: when(row.dueDate, live.today) }))) }),
@@ -627,13 +635,12 @@ const ADD_NOUN: Record<string, string> = {
   decisions: "decision",
   out: "person",
   reviews: "review",
-  repos: "review",
   checks: "check",
   deploys: "deploy",
   issues: "issue",
   wip: "task",
   blocked: "blocker",
-  done: "note",
+  done: "finished work",
   build: "milestone",
   parts: "part",
   tests: "test run",
@@ -665,7 +672,7 @@ const TILE_HREF: Record<string, string> = {
   issues: "/board",
   wip: "/board",
   blocked: "/board",
-  done: "/settings#completed",
+  done: "/completed",
   focus: "/board",
   day: "/board",
   needs: "/needs-me",
@@ -694,7 +701,7 @@ export function TileBody({ spec, live, preview = false, interactivePreview = fal
   if (spec.key === "diagrams") return <div className="visual-body"><DiagramStrip c={spec.c} preview={preview} /></div>;
   const rows = spec.rows(live);
   const stat = spec.stat?.(live) ?? null;
-  const hero = spec.hero ? liveHero({ specKey: spec.key, live, rows, stat }) : null;
+  const hero = spec.hero ? liveHero({ specKey: spec.key, live, rows, stat, preview }) : null;
   const visual = spec.key === "agenda" || hero ? null : tileVisual({ spec, live, preview, interactive: !preview || interactivePreview, footer, href: href === null ? undefined : href ?? tileHref(spec.key) ?? (live.tasks.some((task) => task.id === rows[0]?.id) ? "/board" : undefined) });
   return <>
     <div className="visual-body" data-live-count={rows.length} data-live-hero={hero ? spec.key : undefined} data-list={visual?.list ? "1" : undefined}>
@@ -722,7 +729,9 @@ function stubLive(live: DeskLive, kind: string, values: Record<string, string>):
   if (kind === "exam") {
     return { ...live, countdowns: [...live.countdowns, { id, title: "Exam", due: values.day || live.today, days: 0 }] };
   }
-  return { ...live, tasks: [{ id, title: values.title || values.name || kind, status: "todo", taskType: kind, due: values.day || null, startsAt: null, court: values.court || null, matterStage: null, orderDate: null, subject: values.subject || null, weight: null, wordCount: null, pipelineStage: null, measure: null, rule: null, projectId: null }, ...live.tasks] };
+  // Only task entries have a stand-in: a check, deploy or person never shows as an open task.
+  if (!BOARD_KINDS.has(kind)) return live;
+  return { ...live, tasks: [{ id, title: values.title || values.name || kind, status: values.status || "todo", taskType: kind, due: values.day || null, startsAt: null, court: values.court || null, matterStage: null, orderDate: null, subject: values.subject || null, weight: null, wordCount: null, pipelineStage: null, measure: null, rule: null, projectId: null }, ...live.tasks] };
 }
 
 /** Tiles that draw their own footer link. */
@@ -731,22 +740,51 @@ const OWN_FOOTER = new Set(["focus-now", "agents", "your-week"]);
 /** Desk entries saved as open tasks: they are on the board too, so the form and toast say so. */
 const BOARD_KINDS = new Set(["hearing", "matter", "filing", "draft", "task", "paper", "reading", "exam", "phase", "revision", "deadline", "review", "concept", "hold"]);
 
-export function LiveBoard({ deskId, live, mobile, plots, formKind = null }: { deskId: DeskId; live: DeskLive; mobile?: boolean; plots?: boolean; formKind?: string | null }) {
-  const toast = useToast();
-  const client = useQueryClient();
+/** Tiles the starter tours put on Today (`desk.added`), as the live tile each one is. Others are left out. */
+const ADDED_TILE: Partial<Record<string, string>> = { repos: "repos", "review-queue": "reviews", completed: "done", deliverables: "dels", people: "people", calendar: "agenda" };
+
+/**
+ * The tiles Today draws, in order: the person's arrangement, then tiles that join on their own (Proposed
+ * while proposals wait, Diagrams once there is a diagram, tiles a starter tour placed) unless removed.
+ * Add a tile reads the same list, so it never offers a tile that is already showing.
+ */
+export function useDrawnTiles(deskId: DeskId, live: DeskLive | undefined) {
   const layout = useDeskLayout(deskId);
-  const [form, setForm] = useState<Spec | null>(null);
-  const consumed = useRef<string | null>(null);
   const diagramsOn = useModuleOn("diagrams");
   const diagramCount = useDiagramCount();
-  // The Diagrams tile joins the end of the desk once there is a diagram, until the person removes it.
+  const prefs = useQuery({ queryKey: ["preferences"], queryFn: api.preferences, staleTime: 30_000 });
   const specs = layout.shown.filter((spec) => spec.key !== "diagrams" || diagramsOn);
+  const has = (key: string) => specs.some((spec) => spec.key === key);
   const proposals = specPool().get("proposed");
-  if (proposals && live.tasks.some((task) => task.status === "proposed") && !specs.some((spec) => spec.key === "proposed") && (!layout.customized || !layout.hidden.includes("proposed"))) {
+  // A proposal put off with Later keeps the tile in place; it shows as empty until the proposal returns.
+  if (proposals && live?.tasks.some((task) => task.status === "proposed") && !has("proposed") && (!layout.customized || !layout.hidden.includes("proposed"))) {
     specs.splice(Math.min(1, specs.length), 0, proposals);
   }
   const diagramSpec = specPool().get("diagrams");
-  if (diagramSpec && diagramCount && !specs.some((spec) => spec.key === "diagrams") && !layout.hidden.includes("diagrams")) specs.push(diagramSpec);
+  if (diagramSpec && diagramCount && !has("diagrams") && !layout.hidden.includes("diagrams")) specs.push(diagramSpec);
+  for (const id of readAdded(prefs.data?.preferences)) {
+    const key = ADDED_TILE[id];
+    const spec = key ? layout.defaults.find((row) => row.key === key) ?? specPool().get(key) : undefined;
+    if (spec && !has(spec.key) && !layout.hidden.includes(spec.key)) specs.push(spec);
+  }
+  return { layout, specs, diagramCount };
+}
+
+/** Statuses that have their own tile: when that tile is on Today, Issues leaves them to it. */
+const OWN_TILE: Partial<Record<string, string>> = { in_progress: "wip", blocked: "blocked", proposed: "proposed" };
+
+export function LiveBoard({ deskId, live, mobile, plots, formKind = null }: { deskId: DeskId; live: DeskLive; mobile?: boolean; plots?: boolean; formKind?: string | null }) {
+  const toast = useToast();
+  const client = useQueryClient();
+  const router = useRouter();
+  const [form, setForm] = useState<Spec | null>(null);
+  const consumed = useRef<string | null>(null);
+  const { layout, specs: drawn, diagramCount } = useDrawnTiles(deskId, live);
+  const onDesk = new Set(drawn.map((spec) => spec.key));
+  const specs = drawn.map((spec) => (spec.key === "issues" ? { ...spec, rows: (value: DeskLive) => spec.rows(value).filter((row) => {
+    const own = OWN_TILE[value.tasks.find((task) => task.id === row.id)?.status ?? ""];
+    return !own || !onDesk.has(own);
+  }) } : spec));
   const tiles = useTileControls({ shown: specs, hidden: layout.hidden, save: layout.save, customized: layout.customized, mobile, restoreHint: "Add it back from Add a tile." });
   useAssistantSurface("/today", { kind: "desk", tiles: specs.map(spec => ({ key: spec.key, title: spec.title, c: spec.c, r: spec.r })) });
 
@@ -759,7 +797,8 @@ export function LiveBoard({ deskId, live, mobile, plots, formKind = null }: { de
     setForm(spec);
   }, [formKind, layout.ready, specs, layout.defaults]);
 
-  async function save(spec: Spec, values: Record<string, string>) {
+  async function save(spec: Spec, entered: Record<string, string>) {
+    const values = spec.status ? { ...entered, status: spec.status } : entered;
     const snapshot = client.getQueryData<DeskLive>(["desk-live"]);
     if (snapshot) client.setQueryData(["desk-live"], stubLive(snapshot, spec.kind, values));
     let saved: Awaited<ReturnType<typeof api.deskAdd>>;
@@ -801,7 +840,7 @@ export function LiveBoard({ deskId, live, mobile, plots, formKind = null }: { de
             </Tile>
           );
         }
-        const footer = spec.key === "agenda" || OWN_FOOTER.has(spec.key) ? null : spec.derived ? <Link className="qadd" href="/board">Open your board →</Link> : (
+        const footer = spec.key === "agenda" || OWN_FOOTER.has(spec.key) ? null : spec.derived ? <Link className="qadd" href="/board">Open your board →</Link> : spec.connectHref ? null : (
           <button type="button" className="qadd" data-desk-add={spec.kind} onClick={() => setForm(spec)}>
             {quietAdd(spec)}
           </button>
@@ -820,12 +859,12 @@ export function LiveBoard({ deskId, live, mobile, plots, formKind = null }: { de
             options={control.options}
             corner={control.corner}
             meta={OWN_FOOTER.has(spec.key) ? undefined : spec.derived ? "Live" : filled ? String(spec.count?.(live) ?? (rows.length || 1)) : "Nothing yet"}
-            onAdd={filled && !spec.derived ? () => setForm(spec) : undefined}
+            onAdd={filled && !spec.derived && !spec.connectHref ? () => setForm(spec) : undefined}
             openHref={filled ? tileHref(spec.key) ?? (spec.derived ? "/board" : undefined) : undefined}
             ghost={
               filled
                 ? false
-                : { label: spec.ghost, sub: spec.sub, action: spec.action, kind: spec.kind, onAction: () => setForm(spec) }
+                : { label: spec.ghost, sub: spec.sub, action: spec.action, kind: spec.kind, onAction: spec.connectHref ? () => router.push(spec.connectHref!) : () => setForm(spec) }
             }
           >
             {filled ? (

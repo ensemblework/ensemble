@@ -96,3 +96,30 @@ test("a double Save sends one entry, and a failed save stays open with its messa
     assert.equal(view.host.querySelector("form"), null);
   } finally { await view.done(); }
 });
+
+test("dates are picked in Ensemble's own field and a short choice is a row of buttons, not the browser's controls", async () => {
+  const fields: DeskField[] = [
+    { key: "name", label: "Check" },
+    { key: "status", label: "Status", input: "select", options: [["fail", "Fail"], ["pass", "Pass"], ["unknown", "Unknown"]] },
+    { key: "day", label: "Date", input: "date", optional: true },
+  ];
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const sent: Array<Record<string, string>> = [];
+  try {
+    await act(async () => root.render(<DeskAddForm kind="test" title="Add check" fields={fields} onSubmit={async (values) => { sent.push(values); }} onClose={() => undefined} />));
+    assert.equal(host.querySelector('input[type="date"]'), null);
+    assert.equal(host.querySelector("select"), null);
+    assert.ok(host.querySelector(".dp-wrap"), "the date uses DateInput");
+    const radios = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+    assert.deepEqual(radios.map((radio) => radio.textContent), ["Fail", "Pass", "Unknown"]);
+    await type(host.querySelector<HTMLInputElement>('input[name="name"]')!, "console replay button");
+    await act(async () => radios[0]!.click());
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click(); await new Promise((resolve) => setTimeout(resolve, 20)); });
+    assert.deepEqual(sent, [{ name: "console replay button", status: "fail" }]);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

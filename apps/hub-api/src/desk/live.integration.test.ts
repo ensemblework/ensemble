@@ -150,6 +150,42 @@ test("limitation, mocks, and hearings stay on the desk payload", async (t) => {
   }
 });
 
+test("a tile adds work in its own state, and the header counts every open task", async (t) => {
+  if (!(await databaseReady())) return t.skip("Postgres is not reachable");
+  const owner = await user("states");
+  await saveSettings(prisma, owner.id, { timezone: "UTC" });
+  const app = await appFor(owner.id);
+  try {
+    for (const [title, status] of [["Stuck on keys", "blocked"], ["Wiring it", "in_progress"], ["Shipped it", "done"], ["Maybe later", "proposed"], ["Plain", undefined]] as const) {
+      const added = await app.inject({ method: "POST", url: "/api/desk/entries", payload: { kind: "task", fields: { title, ...(status ? { status } : {}) } } });
+      assert.equal(added.statusCode, 201, added.body);
+    }
+    const rows = await prisma.task.findMany({ where: { userId: owner.id }, select: { title: true, status: true, owner: true, completedAt: true } });
+    const by = Object.fromEntries(rows.map((row) => [row.title, row]));
+    assert.equal(by["Stuck on keys"]!.status, "blocked");
+    assert.equal(by["Wiring it"]!.status, "in_progress");
+    assert.equal(by["Shipped it"]!.status, "done");
+    assert.ok(by["Shipped it"]!.completedAt, "finished work is finished now");
+    assert.equal(by["Maybe later"]!.status, "proposed");
+    assert.equal(by["Maybe later"]!.owner, "unassigned");
+    assert.equal(by["Plain"]!.status, "todo");
+    const bad = await app.inject({ method: "POST", url: "/api/desk/entries", payload: { kind: "task", fields: { title: "x", status: "dropped" } } });
+    assert.equal(bad.statusCode, 400);
+
+    // More open tasks than the payload holds: the header still counts them all.
+    const today = new Date().toISOString().slice(0, 10);
+    await prisma.task.createMany({ data: Array.from({ length: 60 }, (_, i) => ({ userId: owner.id, title: `Old ${i}`, status: "todo" as const, due: new Date(`${i < 5 ? "2020-01-0" + (i + 1) : today}T00:00:00.000Z`) })) });
+    await prisma.task.updateMany({ where: { userId: owner.id, title: "Maybe later" }, data: { snoozedUntil: new Date(Date.now() + 86_400_000) } });
+    const body = (await app.inject({ method: "GET", url: "/api/desk/live" })).json() as { counts: { open: number; dueToday: number; overdue: number }; tasks: Array<{ title: string; snoozed?: boolean }> };
+    assert.deepEqual(body.counts, { open: 64, dueToday: 55, overdue: 5 });
+    assert.ok(body.tasks.length < 64);
+    assert.equal(body.tasks.find((row) => row.title === "Maybe later")?.snoozed, true);
+  } finally {
+    await app.close();
+    await cleanup(owner.id);
+  }
+});
+
 test("desk live stays inside its take caps when every list is overfilled", async (t) => {
   if (!(await databaseReady())) return t.skip("Postgres is not reachable");
   const owner = await user("caps");

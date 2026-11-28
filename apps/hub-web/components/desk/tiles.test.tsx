@@ -10,7 +10,7 @@ import { api } from "@/lib/api";
 import { sampleLive } from "../onboarding/sample";
 import { ROLES } from "../onboarding/roles";
 import { AddTileDialog } from "./add-tile";
-import { PreviewTiles, specPool, tileHref } from "./live-board";
+import { PreviewTiles, specPool, tileHref, TileBody } from "./live-board";
 import { deskRole, tileFitsRole } from "./tile-catalog";
 import { activeProjects, byUrgency, datedItems, dayGlance, dayLabel, doneByDay, doneStreak, focusQueue, isLate, mockScores, personLine, ratio, taskSegments, timeSegments, weekAhead } from "./tile-data";
 import { RowList, rowsForSpan, taskRow } from "./rows";
@@ -176,7 +176,8 @@ test("the live Today proposal inbox handles M/A/L/D and uses the saved default p
   client.setQueryData(["tasks"], { tasks: [task] });
   const host = document.createElement("div"); document.body.appendChild(host);
   const root = createRoot(host);
-  const press = async (key: string) => { await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); await new Promise((resolve) => setTimeout(resolve, 30)); }); };
+  const pressOn = async (target: Element, key: string) => { await act(async () => { target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); await new Promise((resolve) => setTimeout(resolve, 30)); }); };
+  const press = (key: string) => pressOn(host.querySelector("[data-proposal-open]")!, key);
   try {
     await act(async () => root.render(<QueryClientProvider client={client}><ProposalsWidget /></QueryClientProvider>));
     await press("m");
@@ -191,8 +192,12 @@ test("the live Today proposal inbox handles M/A/L/D and uses the saved default p
     assert.equal(assigned?.model, "claude-sonnet-5-5");
     assert.equal(assigned?.provider, "anthropic");
     assert.equal(assigned?.network, false);
-    const modal = document.createElement("div"); modal.dataset.modalLayer = "test"; document.body.appendChild(modal);
-    const count = calls.length; await press("m"); assert.equal(calls.length, count); modal.remove();
+    // Keys pressed elsewhere on Today belong to what has focus there: Enter on Add a tile adds a tile.
+    const outside = document.createElement("button"); document.body.appendChild(outside);
+    const count = calls.length;
+    for (const key of ["m", "a", "d", "l", "Enter", "ArrowDown"]) await pressOn(outside, key);
+    assert.equal(calls.length, count);
+    outside.remove();
   } finally { await act(async () => root.unmount()); client.clear(); host.remove(); globalThis.fetch = realFetch; }
 });
 
@@ -213,7 +218,7 @@ test("a room request's proposed task is answered with Accept or Decline, never M
   const root = createRoot(host);
   try {
     await act(async () => root.render(<QueryClientProvider client={client}><ProposalsWidget /></QueryClientProvider>));
-    await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true })); await new Promise((resolve) => setTimeout(resolve, 30)); });
+    await act(async () => { host.querySelector("[data-proposal-open]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true })); await new Promise((resolve) => setTimeout(resolve, 30)); });
     assert.ok(!calls.some((call) => call.path.startsWith("/api/tasks/")));
     const shared = [...host.querySelectorAll("button")].find((button) => button.textContent === "Accept · shared run")!;
     await act(async () => { shared.click(); await new Promise((resolve) => setTimeout(resolve, 30)); });
@@ -317,4 +322,36 @@ test("a tile's View all and corner arrow open its full list, never an unrelated 
     assert.doesNotMatch(tileHref(key) ?? "", /^\/(code|runs|metrics)\b/, key);
     assert.doesNotMatch(tileHref(key) ?? "", /view=widgets/, `${key}: never the old widgets view`);
   }
+});
+
+test("Today's branch tiles: Reviews counts open work, Checks puts failures first, Done opens the Completed list", () => {
+  const live = sampleLive("engineer", null, date);
+  const base = live.tasks[0]!;
+  live.today = "2026-10-11";
+  live.tasks = [
+    { ...base, id: "r1", title: "Review the retry helper", status: "done", taskType: "review", due: "2026-10-11" },
+    { ...base, id: "r2", title: "Review the replay state", status: "waiting_approval", taskType: "review", due: "2026-10-14" },
+    { ...base, id: "r3", title: "Review the dead letter", status: "waiting_approval", taskType: "review", due: "2026-10-11" },
+    { ...base, id: "p1", title: "Later proposal", status: "proposed", taskType: null, snoozed: true },
+    { ...base, id: "p2", title: "Waiting proposal", status: "proposed", taskType: null },
+  ];
+  live.tests = [
+    { id: "t1", name: "relay signer", build: "", status: "pass" },
+    { id: "t2", name: "retry budget", build: "", status: "pass" },
+    { id: "t3", name: "console replay button", build: "", status: "fail" },
+  ];
+  const pool = specPool();
+  const reviews = pool.get("reviews")!;
+  assert.deepEqual(reviews.rows(live).map((row) => row.id), ["r3", "r2"], "open reviews, soonest due first");
+  const hero = renderToStaticMarkup(<TileBody spec={reviews} live={live} preview />);
+  assert.match(hero, /data-live-hero="reviews"/);
+  assert.match(hero, />2</, "two open reviews wait");
+  assert.doesNotMatch(hero, />PR</);
+  assert.equal(pool.get("proposed")!.rows(live).map((row) => row.id).join(), "p2", "a proposal put off with Later is not counted");
+  const checks = renderToStaticMarkup(<TileVisuals spec={{ ...pool.get("checks")!, r: 2 }} live={live} preview />);
+  assert.ok(checks.indexOf("console replay button") < checks.indexOf("relay signer"), "the failing check comes first");
+  assert.match(checks, /Failed/);
+  assert.equal(tileHref("done"), "/completed");
+  assert.equal(pool.get("repos")!.connectHref, "/settings?tab=connections&connector=github", "repositories come from GitHub; the tile adds nothing itself");
+  for (const key of ["wip", "blocked", "done"]) assert.ok(pool.get(key)!.status, key);
 });

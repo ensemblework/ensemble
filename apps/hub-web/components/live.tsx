@@ -28,8 +28,9 @@ const LiveContext = createContext<LiveState>({ connected: false, dropped: false,
 export const useLive = () => useContext(LiveContext);
 
 /** Which cached queries each server event makes stale. */
-const INVALIDATES: Record<string, string[][]> = {
-  task: [["tasks"], ["task"], ["pages"], ["boards"], ["labels"], ["workspace"], ["graph"], ["entities"], ["task-jobs"], ["shell"], ["notifications"], ["code-threads"], ["code-thread"]],
+export const INVALIDATES: Record<string, string[][]> = {
+  // Today reads tasks through its own payload (`desk-live`), so a change anywhere refreshes its tiles too.
+  task: [["tasks"], ["task"], ["desk-live"], ["pages"], ["boards"], ["labels"], ["workspace"], ["graph"], ["entities"], ["task-jobs"], ["shell"], ["notifications"], ["code-threads"], ["code-thread"]],
   page: [["page"], ["pages"], ["boards"], ["labels"]],
   "settings.changed": [["settings"]],
   board: [["boards"], ["pages"], ["tasks"], ["labels"]],
@@ -51,11 +52,11 @@ const INVALIDATES: Record<string, string[][]> = {
   diagram: [["diagrams"]],
   context: [["people"], ["projects"], ["project"], ["repos"], ["graph"], ["entities"], ["artifacts"], ["desk-live"]],
   sync: [["connections"], ["calendar"], ["artifacts"], ["shell"]],
-  "assistant.acted": [["tasks"], ["labels"], ["projects"], ["deliverables"], ["reminders"], ["skills"], ["graph"], ["shell"]],
+  "assistant.acted": [["tasks"], ["desk-live"], ["labels"], ["projects"], ["deliverables"], ["reminders"], ["skills"], ["graph"], ["shell"]],
   documents: [["documents"]],
   "reminder.due": [["reminders"], ["shell"]],
   routine: [["routines"], ["morning-brief"], ["notifications"], ["assistant-messages"], ["assistant-chats"]],
-  "undo.changed": [["shell"], ["tasks"], ["assistant-messages"], ["ensemble-replies"]],
+  "undo.changed": [["shell"], ["tasks"], ["desk-live"], ["preferences"], ["assistant-messages"], ["ensemble-replies"]],
   // You did something that can be undone: the top bar's Undo label names it.
   "undo.recorded": [["shell"]],
 };

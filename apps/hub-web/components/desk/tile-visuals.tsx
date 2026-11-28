@@ -161,8 +161,16 @@ export function tileVisual({ spec, live, preview = false, interactive = true, fo
   if (["read", "reading", "affairs", "drafts"].includes(key)) return drawn(<Documents spec={spec} live={live} preview={preview} />);
   if (key === "cites") return drawn(<div className="visual-citations" data-visual="source-trail">{live.citations.slice(0, 4).map((r, i) => <div key={r.id}><span style={{ color: tone(i) }}>{String(i + 1).padStart(2, "0")}</span><section><strong>{r.fromTitle}</strong><small><ArrowRight size={12} />{r.toTitle}</small></section></div>)}</div>);
   if (["checks", "tests", "result"].includes(key)) {
-    const counts = ["pass", "fail", "unknown"].map((status, i) => ({ label: status === "pass" ? "Passed" : status === "fail" ? "Failed" : "Unknown", value: live.tests.filter((r) => r.status === status).length, color: tone([0, 3, 2][i]!) }));
-    return drawn(<><div className="visual-test-counts">{counts.map((s) => <div key={s.label}><strong className="num" style={{ color: s.color }}>{s.value}</strong><small>{s.label}</small></div>)}</div><div className="visual-checks">{live.tests.slice(0, 3).map((r) => <div key={r.id}><i style={{ background: r.status === "pass" ? tone(0) : r.status === "fail" ? tone(3) : tone(2) }} /><strong>{r.name}</strong><small>{r.status}</small></div>)}</div></>);
+    // The failing check is what the tile is for: failures first, as whole rows. A short tile has no room for the figures.
+    const LABEL: Record<string, string> = { pass: "Passed", fail: "Failed", unknown: "Unknown" };
+    const color = (status: string) => (status === "pass" ? tone(0) : status === "fail" ? tone(3) : tone(2));
+    const order = (status: string) => (status === "fail" ? 0 : status === "unknown" ? 1 : 2);
+    const sorted = [...live.tests].sort((a, b) => order(a.status) - order(b.status));
+    const tests = key === "result" ? sorted.slice(0, 2) : sorted;
+    const rows = tests.map((r) => plainRow({ id: r.id, title: r.name, meta: [key === "tests" ? r.build : null, LABEL[r.status] ?? r.status].filter(Boolean).join(" · ") }, "dot", color(r.status)));
+    const counts = ["fail", "pass", "unknown"].map((status) => ({ label: LABEL[status]!, value: live.tests.filter((r) => r.status === status).length, color: color(status) })).filter((row) => row.value || row.label !== "Unknown");
+    const list = <RowList rows={rows} estimate={rowsForSpan(spec.r) - (spec.r >= 3 ? 1 : 0)} href={href} footer={footer} preview={preview} label={spec.title} />;
+    return { node: spec.r >= 3 ? <><div className="visual-test-counts">{counts.map((s) => <div key={s.label}><strong className="num" style={{ color: s.color }}>{s.value}</strong><small>{s.label}</small></div>)}</div>{list}</> : list, list: true };
   }
   if (["syllabus", "revision", "concepts", "target"].includes(key)) {
     const type = key === "syllabus" ? "phase" : key === "concepts" ? "concept" : "revision";
