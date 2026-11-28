@@ -77,3 +77,45 @@ test("a browser that only says UTC (a privacy mode, a remote desktop) never repl
     else process.env.TZ = zone;
   }
 });
+
+test("a tab left open while the computer changes zones saves the new zone when it is shown again", async () => {
+  const zone = process.env.TZ;
+  const original = { settings: api.settings, saveSettings: api.saveSettings, shell: api.shell, reminders: api.reminders };
+  const visibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
+  const saved: unknown[] = [];
+  let stored = Settings.parse({ timezone: "Asia/Kolkata", timezoneMode: "auto" });
+  process.env.TZ = "Asia/Kolkata";
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+  Object.assign(api, {
+    settings: async () => ({ settings: stored }),
+    saveSettings: async (data: unknown) => {
+      saved.push(data);
+      stored = { ...stored, ...(data as object) };
+      return stored;
+    },
+    shell: async () => ({ space: null }),
+    reminders: async () => ({ reminders: [] }),
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><Notifier /></QueryClientProvider>));
+    await settle();
+    assert.deepEqual(saved, [], "the zones match on load");
+    process.env.TZ = "America/New_York";
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await settle();
+    assert.deepEqual(saved, [{ timezone: "America/New_York", timezoneMode: "auto" }]);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    client.clear();
+    Object.assign(api, original);
+    if (visibility) Object.defineProperty(document, "visibilityState", visibility);
+    else delete (document as { visibilityState?: unknown }).visibilityState;
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+});
