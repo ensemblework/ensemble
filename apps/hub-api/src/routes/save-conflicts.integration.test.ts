@@ -186,23 +186,28 @@ test("resizing tiles from the latest saved layout never conflicts, and either ch
   assert.deepEqual(reloaded.find((row) => row.key === "ui.example")?.value, { kept: true });
 });
 
-test("a tile layout change saved with an undo label goes back with Undo, and a first layout undoes to the default", async () => {
+test("tile layout changes go back with Undo: back-to-back moves are one entry and never push older actions out", async () => {
   const user = await h.asUser();
   const path = "/api/preferences/desk.layout.branch";
   const tile = (key: string, c = 4, r = 2) => ({ key, c, r });
-  const first = await user.inject({ method: "PUT", url: path, payload: { value: { v: 1, tiles: [tile("checks"), tile("issues")], hidden: [] }, undo: "Arranged Today" } });
-  assert.equal(first.statusCode, 200, first.body);
-  assert.ok(first.json().undoEntryId);
-  const removed = await user.inject({ method: "PUT", url: path, payload: { value: { v: 1, tiles: [tile("issues")], hidden: ["checks"] }, undo: "Removed Checks", _base: { value: first.json().preference.value } } });
-  assert.equal(removed.statusCode, 200, removed.body);
   const layout = async () => ((await user.inject({ url: "/api/preferences" })).json().preferences as Array<{ key: string; value: { tiles: Array<{ key: string }> } }>).find((row) => row.key === "desk.layout.branch")?.value;
-  // Ctrl/Cmd+Z (no entry id) takes the last change back first.
-  const undone = await user.inject({ method: "POST", url: "/api/undo", payload: {} });
-  assert.equal(undone.statusCode, 200, undone.body);
-  assert.equal(undone.json().label, "Removed Checks");
-  assert.deepEqual((await layout())?.tiles.map((row) => row.key), ["checks", "issues"]);
-  const again = await user.inject({ method: "POST", url: "/api/undo", payload: {} });
-  assert.equal(again.json().label, "Arranged Today");
+  const put = async (keys: string[], label: string) => {
+    const base = await layout();
+    const saved = await user.inject({ method: "PUT", url: path, payload: { value: { v: 1, tiles: keys.map((key) => tile(key)), hidden: [] }, undo: label, ...(base ? { _base: { value: base } } : {}) } });
+    assert.equal(saved.statusCode, 200, saved.body);
+    return saved.json();
+  };
+  const undo = async () => (await user.inject({ method: "POST", url: "/api/undo", payload: {} })).json();
+  assert.ok((await put(["checks", "issues", "done"], "Arranged Today")).undoEntryId);
+  const task = await user.inject({ method: "POST", url: "/api/tasks", payload: { title: "Write the rollout note" } });
+  assert.equal(task.statusCode, 201, task.body);
+  // Five arrow-key moves would fill the history; back to back they are one entry.
+  await put(["issues", "checks", "done"], "Moved Checks");
+  await put(["issues", "done", "checks"], "Moved Checks");
+  assert.equal((await undo()).label, "Moved Checks");
+  assert.deepEqual((await layout())?.tiles.map((row) => row.key), ["checks", "issues", "done"], "back to before the first move");
+  assert.match((await undo()).label, /Write the rollout note/, "the task added before the moves is still in the history");
+  assert.equal((await undo()).label, "Arranged Today");
   assert.equal(await layout(), undefined, "with no layout saved before, the desk is back to its default");
   const plain = await user.inject({ method: "PUT", url: path, payload: { value: { v: 1, tiles: [tile("issues")], hidden: [] } } });
   assert.equal(plain.json().undoEntryId, null, "a write without a label is not in the undo history");

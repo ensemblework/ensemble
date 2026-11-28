@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Ellipsis, GripVertical, Minus, Plus, X } from "lucide-react";
 import { useCallback, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { api } from "@/lib/api";
@@ -182,7 +182,9 @@ export function useTileControls<S extends Arrangeable>({
   resizable?: boolean;
 }) {
   const toast = useToast();
-  const client = useQueryClient();
+  // The arrangement as it is now, for an Undo pressed after other changes.
+  const latest = useRef({ shown, hidden });
+  latest.current = { shown, hidden };
   // A space shared with you keeps its owner's arrangement: no grips, no resizing, no hiding.
   const access = useSpaceAccess();
   const fixed = Boolean(mobile) || access.guest;
@@ -391,18 +393,25 @@ export function useTileControls<S extends Arrangeable>({
   }
 
   function hide(spec: S) {
-    const before = customized ? { v: 1 as const, tiles: shown.map((item) => ({ key: item.key, c: item.c, r: item.r })), hidden } : null;
+    const following = shown.slice(shown.findIndex((item) => item.key === spec.key) + 1).map((item) => item.key);
     remember(document.querySelector(`[data-desk-key="${CSS.escape(spec.key)}"]`)?.parentElement);
     // In the undo history, so Ctrl/Cmd+Z after the notice has gone still brings the tile back.
-    const entry = save(hideTile(arranged, spec.key), `Removed ${spec.title}`);
-    const putBack = () => save(before ?? showTile({ shown: shown.filter((item) => item.key !== spec.key), hidden }, spec));
+    void save(hideTile(arranged, spec.key), `Removed ${spec.title}`);
     toast(`Removed ${spec.title}. ${restoreHint}`, {
       action: {
         label: "Undo",
-        run: () => void entry.then((id) => (id ? api.undo(id).then(() => client.invalidateQueries({ queryKey: ["preferences"] })) : putBack())).catch((error: Error) => toast(error.message, { tone: "error" })),
+        // This tile only, into the layout as it is now (other tiles may have moved or gone since), where it was.
+        run: () => {
+          const now = latest.current;
+          if (now.shown.some((item) => item.key === spec.key)) return;
+          const back = showTile(now, spec);
+          const before = following.find((key) => back.tiles.some((tile) => tile.key === key)) ?? null;
+          void save(before ? moveTile({ shown: back.tiles, hidden: back.hidden }, spec.key, before) : back, `Brought back ${spec.title}`);
+        },
       },
     });
   }
+
 
   /** A tile's size. Resizing previews in an outline, so this is always the saved size. */
   const sizeOf = (spec: S): TileSize => spec;

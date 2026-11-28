@@ -60,14 +60,14 @@ export function ProposalsWidget() {
     setSelected(index);
     list.current?.querySelectorAll<HTMLButtonElement>("[data-proposal-open]")[index]?.focus();
   };
-  // Keys act only while focus is inside this tile. Enter, Space and the arrows on a button or link do
-  // what that control does; letters never fire from a text field.
+  // Keys act only while focus is inside this tile. Enter and Space on a button or link do what that control does;
+  // the arrows (and J, K) move between proposals from any of the tile's buttons; nothing fires from a text field.
   const onKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || busy || options || peek.peekId) return;
     const target = event.target as HTMLElement;
     if (target.closest("input, textarea, select, [contenteditable=true]")) return;
     const key = event.key.toLowerCase();
-    if (target.closest("button, a, [role=menuitem]") && ["enter", " ", "arrowdown", "arrowup"].includes(key)) return;
+    if (target.closest("button, a, [role=menuitem]") && ["enter", " "].includes(key)) return;
     const index = Math.min(selected, proposals.length - 1);
     const task = proposals[index];
     if (!task) return;

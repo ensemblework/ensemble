@@ -67,6 +67,8 @@ export function DeskAddForm({
     (node?.querySelector<HTMLElement>("input, select, textarea") ?? node?.querySelector<HTMLElement>(".dp-wrap button, [role=radio]"))?.focus();
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
+      // A picker open over the form (the date picker) closes first; the form and what was typed stay.
+      if (document.querySelector("[data-popover]")) return;
       event.preventDefault();
       event.stopPropagation();
       close.current();

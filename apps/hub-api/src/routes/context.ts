@@ -30,7 +30,7 @@ import { parseItemRef, type GraphKind } from "../context/graph/refs.js";
 import { rankedSearch, SEARCH_KINDS, type SearchKind } from "../context/graph/search.js";
 import { guardedSave, lockSave, saveBase } from "../lib/save-conflict.js";
 import { lockUserTransaction } from "../lib/user-lock.js";
-import { recordUndoInTransaction } from "../lib/undo.js";
+import { recordLayoutUndo } from "../lib/undo.js";
 import { noteProjectDeleted } from "../workspace/project-delete.js";
 
 const HOSTED_PREFERENCE_PREFIX = "hosted.";
@@ -548,15 +548,8 @@ export async function contextRoutes(app: FastifyInstance): Promise<void> {
         // With no saved row before, undoing removes it again, which brings back the default.
         const before = current ? { value: current.value, deletedAt: current.deletedAt } : { value: saved.value, deletedAt: saved.updatedAt };
         const after = { value: saved.value, deletedAt: null };
-        const id = await recordUndoInTransaction(tx, {
-          userId: owner,
-          label: body.undo,
-          kind: "update",
-          subject: `preference:${key}`,
-          forward: { op: "update", model: "preference", id: saved.id, before, after },
-          inverse: { op: "update", model: "preference", id: saved.id, before: after, after: before },
-        });
-        undoEntryId = id === "grouped" ? null : id;
+        const id = await recordLayoutUndo(tx, { userId: owner, key, rowId: saved.id, label: body.undo, before, after });
+        undoEntryId = id && id !== "grouped" ? id : null;
       }
       return saved;
     });

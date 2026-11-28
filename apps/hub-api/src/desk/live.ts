@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { loadSettings } from "../lib/settings.js";
 import { zonedParts } from "../lib/clock.js";
 import { isLimitationRule, limitationDue, daysBetween, type LimitationRule } from "./limitation.js";
@@ -159,7 +159,7 @@ export async function loadDeskLive(db: PrismaClient, userId: string, now = new D
     .sort((a, b) => a.days - b.days)
     .slice(0, 8);
 
-  const counts = await glanceCounts(db, userId, today, settings.timezone);
+  const counts = await glanceCounts(db, userId, today, settings.timezone, now);
 
   return {
     today,
@@ -227,12 +227,14 @@ export async function loadDeskLive(db: PrismaClient, userId: string, now = new D
  * Today's header counts over every open task on the board, not only the ones in the payload: open,
  * due today and overdue, each due on its day in the person's zone.
  */
-export async function glanceCounts(db: PrismaClient, userId: string, today: string, timeZone: string): Promise<{ open: number; dueToday: number; overdue: number }> {
+export async function glanceCounts(db: PrismaClient, userId: string, today: string, timeZone: string, now = new Date()): Promise<{ open: number; dueToday: number; overdue: number }> {
   // A day past today, so a due with a time late today in any zone is read; its day is then checked.
   const before = new Date(Date.parse(`${today}T00:00:00.000Z`) + 2 * 86_400_000);
+  // A proposal put off with Later is not open work until it returns (the Proposed tile leaves it out too).
+  const waiting: Prisma.TaskWhereInput = { userId, deletedAt: null, status: { in: [...OPEN] }, AND: [ON_BOARD, { NOT: { status: "proposed", snoozedUntil: { gt: now } } }] };
   const [open, dated] = await Promise.all([
-    db.task.count({ where: { userId, deletedAt: null, status: { in: [...OPEN] }, ...ON_BOARD } }),
-    db.task.findMany({ where: { userId, deletedAt: null, status: { in: [...OPEN] }, due: { not: null, lt: before }, ...ON_BOARD }, select: { due: true }, take: 5000 }),
+    db.task.count({ where: waiting }),
+    db.task.findMany({ where: { ...waiting, due: { not: null, lt: before } }, select: { due: true }, take: 5000 }),
   ]);
   const days = dated.map((row) => zonedDueDay(row.due!, timeZone));
   return { open, dueToday: days.filter((day) => day === today).length, overdue: days.filter((day) => day < today).length };

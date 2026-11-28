@@ -344,7 +344,7 @@ test("a tile adds work in its own state, and the header counts every open task",
     const today = new Date().toISOString().slice(0, 10);
     await prisma.task.createMany({ data: Array.from({ length: 60 }, (_, i) => ({ userId: owner.id, title: `Old ${i}`, status: "todo" as const, due: new Date(`${i < 5 ? "2020-01-0" + (i + 1) : today}T00:00:00.000Z`) })) });
     const body = (await app.inject({ method: "GET", url: "/api/desk/live" })).json() as { counts: { open: number; dueToday: number; overdue: number }; tasks: unknown[] };
-    assert.deepEqual(body.counts, { open: 64, dueToday: 55, overdue: 5 });
+    assert.deepEqual(body.counts, { open: 63, dueToday: 55, overdue: 5 }, "the proposal put off with Later is not counted");
     assert.ok(body.tasks.length < 64);
   } finally {
     await app.close();

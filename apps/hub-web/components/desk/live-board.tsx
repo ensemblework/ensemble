@@ -7,6 +7,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { readAdded } from "@/lib/desk-added";
+import { hasModule } from "@ensemble/shared-types/modules";
+import { WIDGET_REGISTRY } from "@ensemble/shared-types/widgets";
 import {
   BookOpen,
   Boxes,
@@ -753,6 +755,7 @@ export function useDrawnTiles(deskId: DeskId, live: DeskLive | undefined) {
   const diagramsOn = useModuleOn("diagrams");
   const diagramCount = useDiagramCount();
   const prefs = useQuery({ queryKey: ["preferences"], queryFn: api.preferences, staleTime: 30_000 });
+  const shell = useQuery({ queryKey: ["shell"], queryFn: api.shell, staleTime: 30_000 });
   const specs = layout.shown.filter((spec) => spec.key !== "diagrams" || diagramsOn);
   const has = (key: string) => specs.some((spec) => spec.key === key);
   const proposals = specPool().get("proposed");
@@ -763,6 +766,9 @@ export function useDrawnTiles(deskId: DeskId, live: DeskLive | undefined) {
   const diagramSpec = specPool().get("diagrams");
   if (diagramSpec && diagramCount && !has("diagrams") && !layout.hidden.includes("diagrams")) specs.push(diagramSpec);
   for (const id of readAdded(prefs.data?.preferences)) {
+    // A feature that is off (Code for the review queue) hides its tile and keeps the saved id.
+    const requires = WIDGET_REGISTRY[id].requires;
+    if (requires && !hasModule(shell.data?.modules, requires)) continue;
     const key = ADDED_TILE[id];
     const spec = key ? layout.defaults.find((row) => row.key === key) ?? specPool().get(key) : undefined;
     if (spec && !has(spec.key) && !layout.hidden.includes(spec.key)) specs.push(spec);

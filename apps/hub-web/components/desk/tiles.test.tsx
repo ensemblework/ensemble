@@ -201,6 +201,29 @@ test("the live Today proposal inbox handles M/A/L/D and uses the saved default p
   } finally { await act(async () => root.unmount()); client.clear(); host.remove(); globalThis.fetch = realFetch; }
 });
 
+test("the arrow keys move between proposals from any of the tile's buttons", async () => {
+  const tasks = [
+    { id: "p1", title: "First proposal", status: "proposed", snoozedUntil: null, rationale: "" },
+    { id: "p2", title: "Second proposal", status: "proposed", snoozedUntil: null, rationale: "" },
+  ] as TaskRecord[];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ tasks }), { headers: { "Content-Type": "application/json" } })) as typeof fetch;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: Infinity } } });
+  client.setQueryData(["tasks"], { tasks });
+  const host = document.createElement("div"); document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><ProposalsWidget /></QueryClientProvider>));
+    const [first, second] = [...host.querySelectorAll<HTMLButtonElement>("[data-proposal-open]")];
+    first!.focus();
+    await act(async () => { first!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); });
+    assert.equal(document.activeElement === second, true, "focus moves to the next proposal");
+    const me = [...host.querySelectorAll("button")].filter((button) => button.textContent?.startsWith("Me"))[1]!;
+    await act(async () => { me.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })); });
+    assert.equal(document.activeElement === first, true, "and back up from a decision button");
+  } finally { await act(async () => root.unmount()); client.clear(); host.remove(); globalThis.fetch = realFetch; }
+});
+
 test("a room request's proposed task is answered with Accept or Decline, never M/A/L/D", async () => {
   const task = { id: "requested", title: "Add the rate limiter", status: "proposed", snoozedUntil: null, rationale: "Ben asked for this in “Launch”.", peerRequestId: "r1", assigneeAccountId: null } as TaskRecord;
   const calls: Array<{ path: string; body: Record<string, unknown> }> = [];

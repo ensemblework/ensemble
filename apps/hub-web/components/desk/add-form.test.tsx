@@ -123,3 +123,26 @@ test("dates are picked in Ensemble's own field and a short choice is a row of bu
     host.remove();
   }
 });
+
+test("Escape in the date picker closes the picker only; the form and its title stay", async () => {
+  const fields: DeskField[] = [{ key: "title", label: "Title" }, { key: "day", label: "Date", input: "date", optional: true }];
+  let closed = 0;
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<DeskAddForm kind="task" title="Add finished work" fields={fields} onSubmit={async () => undefined} onClose={() => { closed++; }} />));
+    await type(host.querySelector<HTMLInputElement>('input[name="title"]')!, "Wrote the rollout note");
+    await act(async () => host.querySelector<HTMLButtonElement>(".dp-wrap button")!.click());
+    assert.equal(Boolean(document.querySelector("[data-popover]")), true, "the picker is open");
+    await act(async () => { document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    assert.equal(Boolean(document.querySelector("[data-popover]")), false, "the picker closed");
+    assert.equal(closed, 0, "the form did not");
+    assert.equal(host.querySelector<HTMLInputElement>('input[name="title"]')?.value, "Wrote the rollout note");
+    await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    assert.equal(closed, 1, "a second Escape closes the form");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
