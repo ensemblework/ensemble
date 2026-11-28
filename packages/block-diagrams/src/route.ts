@@ -1,4 +1,5 @@
-import { ARROW_HEAD, LINE_WIDTH, type Curve, type DiagramModel, type LayoutBox, type PortName, type ShapeId } from "./model.js";
+import { ARROW_HEAD, LINE_WIDTH, type Curve, type DiagramEdge, type DiagramModel, type LayoutBox, type PortName, type ShapeId } from "./model.js";
+import { DRAWING_STEPS, STUB, routeAround, simplify, type RouteBudget } from "./avoid.js";
 import { closestPorts, outlineSize, shapeGeometry, type Point } from "./shapes.js";
 
 /**
@@ -22,6 +23,10 @@ export interface RouteInput {
   lane?: number;
   /** A line from a block back to itself: a loop outside the block, between its two ports. */
   loop?: boolean;
+  /** Points the line passes through (`via`). */
+  via?: Point[] | null;
+  /** A route already found around the blocks (`routeAll`), ends included. Elbow lines only. */
+  path?: Point[] | null;
 }
 
 export interface EdgeRoute {
@@ -133,6 +138,88 @@ function arrowhead(tip: Point, direction: Point, head: number, width: number): s
   return `M ${pt(tip)} L ${pt(add(back, scale(side, half)))} L ${pt(add(back, scale(side, -half)))} Z`;
 }
 
+/**
+ * A right-angle path from `a` through every waypoint to `b`. It leaves `a` and enters `b` straight
+ * along their ports (with a short stub when the next point is behind the port), and turns once
+ * between two points that are not in line.
+ */
+export function orthoThrough(a: Point, aPort: PortName, via: Point[], b: Point, bPort: PortName): Point[] {
+  const out: Point[] = [a];
+  const ahead = (from: Point, port: PortName, point: Point) => (point.x - from.x) * DIRECTION[port].x + (point.y - from.y) * DIRECTION[port].y > 4;
+  const first = via[0] ?? b;
+  let cur = a;
+  let axis: "h" | "v" = horizontalAt(aPort, a, first) ? "h" : "v";
+  if (!ahead(a, aPort, first)) {
+    cur = add(a, scale(DIRECTION[aPort], STUB));
+    out.push(cur);
+    axis = axis === "h" ? "v" : "h";
+  }
+  const reach = (point: Point) => {
+    const sameX = Math.abs(point.x - cur.x) < 0.5;
+    const sameY = Math.abs(point.y - cur.y) < 0.5;
+    if (sameX || sameY) axis = sameX ? "h" : "v";
+    else out.push(axis === "h" ? { x: point.x, y: cur.y } : { x: cur.x, y: point.y });
+    out.push(point);
+    cur = point;
+  };
+  for (const point of via) reach(point);
+  // Into `b` along its port: the last run lies on the port's axis, the one before it across it.
+  const endAxis: "h" | "v" = horizontalAt(bPort, b, cur) ? "h" : "v";
+  if (ahead(b, bPort, cur)) {
+    const off = endAxis === "h" ? Math.abs(cur.y - b.y) : Math.abs(cur.x - b.x);
+    if (off >= 0.5) {
+      if (axis !== endAxis) out.push(endAxis === "h" ? { x: cur.x, y: b.y } : { x: b.x, y: cur.y });
+      else {
+        // Leaving along the same axis as the way in: a step half way across.
+        const mid = endAxis === "h" ? (cur.x + b.x) / 2 : (cur.y + b.y) / 2;
+        out.push(endAxis === "h" ? { x: mid, y: cur.y } : { x: cur.x, y: mid }, endAxis === "h" ? { x: mid, y: b.y } : { x: b.x, y: mid });
+      }
+    }
+  } else {
+    // Behind the port: round to a stub in front of it, so the line never runs through the block.
+    const stub = add(b, scale(DIRECTION[bPort], STUB));
+    if (axis !== endAxis) {
+      const mid = endAxis === "h" ? { x: cur.x, y: (cur.y + stub.y) / 2 } : { x: (cur.x + stub.x) / 2, y: cur.y };
+      out.push(mid);
+      cur = mid;
+      axis = endAxis;
+    }
+    reach(stub);
+  }
+  out.push(b);
+  return simplify(out);
+}
+
+/**
+ * Move one run of a right-angle line sideways to `to`, as a person drags it. A run attached to an
+ * end gets a short stub first, so the end still leaves its block straight. Returns the new corners
+ * (the `via` to save), the ends left out.
+ */
+export function moveRun(points: Point[], index: number, to: Point): Point[] {
+  const next = points.map((point) => ({ ...point }));
+  let at = index;
+  const stub = (from: Point, toward: Point) => add(from, scale(unit(sub(toward, from)), Math.min(STUB, length(sub(toward, from)) / 2)));
+  if (at === next.length - 2) {
+    const end = stub(next[at + 1]!, next[at]!);
+    next.splice(at + 1, 0, { ...end }, end);
+  }
+  if (at === 0) {
+    const start = stub(next[0]!, next[1]!);
+    next.splice(1, 0, start, { ...start });
+    at = 2;
+  }
+  const a = next[at]!;
+  const b = next[at + 1]!;
+  if (Math.abs(a.y - b.y) < 0.5) {
+    a.y = Math.round(to.y);
+    b.y = Math.round(to.y);
+  } else {
+    a.x = Math.round(to.x);
+    b.x = Math.round(to.x);
+  }
+  return simplify(next).slice(1, -1).map((point) => ({ x: r2(point.x), y: r2(point.y) }));
+}
+
 /** Lengths of a polyline's segments and their total. */
 function measure(points: Point[]): { lengths: number[]; total: number } {
   const lengths = points.slice(1).map((point, index) => length(sub(point, points[index]!)));
@@ -234,6 +321,29 @@ export function edgeRoute(input: RouteInput): EdgeRoute {
     return finish(`M ${pt(start)} C ${pt(c1)} ${pt(c2)} ${pt(end)}`, sampleCubic(a, c1, c2, b), handle, !input.loop);
   };
 
+  /** A curve through every point, leaving and entering along the ports. */
+  const smooth = (points: Point[]) => {
+    const segments: Array<[Point, Point, Point, Point]> = [];
+    for (let index = 0; index < points.length - 1; index += 1) {
+      const p1 = points[index]!;
+      const p2 = points[index + 1]!;
+      const reach = length(sub(p2, p1)) / 3;
+      const c1 = index === 0 ? add(p1, scale(DIRECTION[input.fromPort], reach)) : add(p1, scale(sub(p2, points[index - 1]!), 1 / 6));
+      const c2 = index === points.length - 2 ? add(p2, scale(DIRECTION[input.toPort], reach)) : sub(p2, scale(sub(points[index + 2]!, p1), 1 / 6));
+      segments.push([p1, c1, c2, p2]);
+    }
+    const first = unit(sub(segments[0]![1], a), unit(sub(b, a)));
+    const last = unit(sub(b, segments[segments.length - 1]![2]), unit(sub(b, a)));
+    if (startArrow) heads.push(arrowhead(a, scale(first, -1), head, width));
+    if (endArrow) heads.push(arrowhead(b, last, head, width));
+    const start = startArrow ? add(a, scale(first, pull)) : a;
+    const end = endArrow ? add(b, scale(last, -pull)) : b;
+    const d = `M ${pt(start)} ${segments.map(([, c1, c2, p2], index) => `C ${pt(c1)} ${pt(c2)} ${pt(index === segments.length - 1 ? end : p2)}`).join(" ")}`;
+    const sampled = segments.flatMap((segment, index) => sampleCubic(...segment, 12).slice(index ? 1 : 0));
+    return finish(d, sampled, points[1] ?? pointAlong(sampled, 0.5), true);
+  };
+  const via = !input.loop && input.via?.length ? input.via : null;
+
   if (input.loop) {
     // Out of one port and back into the other, around the outside of the block.
     const reach = 34 + Math.abs(lane) * 1.6 + Math.max(0, length(sub(b, a)) * 0.25);
@@ -243,9 +353,15 @@ export function edgeRoute(input: RouteInput): EdgeRoute {
   }
 
   if (input.curve === "elbow") {
+    if (via) {
+      const points = orthoThrough(a, input.fromPort, via, b, input.toPort);
+      return polyline(points, 8, pointAlong(points, 0.5), true);
+    }
+    if (input.path && input.path.length >= 2) return polyline(input.path, 8, pointAlong(input.path, 0.5), true);
     const route = elbowPoints({ ...input, from: a, to: b }, bend);
     return polyline(route.points, 8, route.label, route.bendable);
   }
+  if (via) return input.curve === "curved" ? smooth([a, ...via, b]) : polyline([a, ...via, b], 0, via[0]!, true);
 
   const n = normal(a, b);
   const middle = scale(add(a, b), 0.5);
@@ -303,13 +419,22 @@ function sideways(port: PortName, from: LayoutBox, toward: LayoutBox): PortName 
 export function edgeEnds(
   from: { shape: ShapeId; box: LayoutBox; port: PortName | null },
   to: { shape: ShapeId; box: LayoutBox; port: PortName | null },
-  options: { loop?: boolean; spread?: boolean } = {},
+  options: { loop?: boolean; spread?: boolean; toward?: { from: Point; to: Point } } = {},
 ): { from: Point; to: Point; fromPort: PortName; toPort: PortName } {
   const picked = options.loop ? { from: "n" as PortName, to: "e" as PortName } : closestPorts({ shape: from.shape, ...from.box }, { shape: to.shape, ...to.box });
-  const auto = options.spread && !options.loop ? sideways(picked.from, from.box, to.box) : picked.from;
+  // A line with waypoints leaves towards its first one and arrives from its last one.
+  const auto = options.toward ? facing(from.box, options.toward.from) : options.spread && !options.loop ? sideways(picked.from, from.box, to.box) : picked.from;
   const fromPort = from.port ?? auto;
-  const toPort = to.port ?? picked.to;
+  const toPort = to.port ?? (options.toward ? facing(to.box, options.toward.to) : picked.to);
   return { from: portPoint(from.shape, from.box, fromPort), to: portPoint(to.shape, to.box, toPort), fromPort, toPort };
+}
+
+/** The side of a box that faces a point. */
+function facing(box: LayoutBox, point: Point): PortName {
+  const dx = point.x - (box.x + box.w / 2);
+  const dy = point.y - (box.y + box.h / 2);
+  if (Math.abs(dy) / Math.max(1, box.h) >= Math.abs(dx) / Math.max(1, box.w)) return dy >= 0 ? "s" : "n";
+  return dx >= 0 ? "e" : "w";
 }
 
 /** Room between two lines that join the same two blocks. */
@@ -379,3 +504,100 @@ function edgeRank(id: string): number {
   const match = /^e(\d+)$/.exec(id);
   return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER;
 }
+
+type Placed = { shape: ShapeId; box: LayoutBox };
+
+/**
+ * One line as it is drawn: its ends (the ports it names, or picked) and its route, from the line,
+ * the two blocks and its hint. `extra` overrides what is being dragged (a bend, a label spot,
+ * waypoints) and passes a route found around the blocks.
+ */
+export function drawLine(
+  edge: DiagramEdge,
+  from: Placed,
+  to: Placed,
+  hint: RouteHint | undefined,
+  extra: { path?: Point[] | null; at?: number | null; bend?: number; via?: Point[] | null } = {},
+): { ends: ReturnType<typeof edgeEnds>; route: EdgeRoute } {
+  const via = extra.via !== undefined ? extra.via : edge.via ?? null;
+  const loop = hint?.loop ?? edge.from.node === edge.to.node;
+  const toward = via?.length && !loop ? { from: via[0]!, to: via[via.length - 1]! } : undefined;
+  const ends = edgeEnds({ shape: from.shape, box: from.box, port: edge.from.port }, { shape: to.shape, box: to.box, port: edge.to.port }, { loop, spread: hint?.spread, toward });
+  const route = edgeRoute({
+    ...ends,
+    curve: edge.curve,
+    bend: extra.bend ?? edge.bend,
+    width: edge.width,
+    head: edge.head,
+    arrows: edge.arrow,
+    at: extra.at !== undefined ? extra.at : edge.at,
+    lane: hint?.lane,
+    loop,
+    via,
+    path: extra.path,
+  });
+  return { ends, route };
+}
+
+/** The ports a line's ends are on now: the ones it names, or the ones picked for it. */
+export function currentPorts(model: DiagramModel, id: string): { from: PortName; to: PortName } | null {
+  const edge = model.edges[id];
+  const from = edge && model.nodes[edge.from.node];
+  const to = edge && model.nodes[edge.to.node];
+  const fromBox = edge && model.layout[edge.from.node];
+  const toBox = edge && model.layout[edge.to.node];
+  if (!edge || !from || !to || !fromBox || !toBox) return null;
+  const { ends } = drawLine(edge, { shape: from.shape, box: fromBox }, { shape: to.shape, box: toBox }, routeHints(model, model.layout)[id]);
+  return { from: ends.fromPort, to: ends.toPort };
+}
+
+/**
+ * Routes around the blocks for elbow lines that have no waypoints or bend of their own, one after
+ * another, so later lines keep off stretches earlier ones took. Lines a person shaped, straight
+ * and curved lines, and loops are drawn as they are.
+ */
+export function routeAll(model: DiagramModel, boxes: Record<string, LayoutBox>, hints: Record<string, RouteHint> = routeHints(model, boxes)): Record<string, Point[]> {
+  const obstacles = [...Object.keys(model.nodes), ...Object.keys(model.texts)].flatMap((id) => (boxes[id] ? [boxes[id]!] : []));
+  const jobs: Array<{ id: string; a: Point; aPort: PortName; b: Point; bPort: PortName }> = [];
+  const ids = Object.keys(model.edges).sort((a, b) => edgeRank(a) - edgeRank(b) || a.localeCompare(b));
+  for (const id of ids) {
+    const edge = model.edges[id]!;
+    const hint = hints[id];
+    if (edge.curve !== "elbow" || edge.via?.length || edge.bend || hint?.loop) continue;
+    const from = model.nodes[edge.from.node];
+    const to = model.nodes[edge.to.node];
+    const fromBox = boxes[edge.from.node];
+    const toBox = boxes[edge.to.node];
+    if (!from || !to || !fromBox || !toBox) continue;
+    const ends = edgeEnds({ shape: from.shape, box: fromBox, port: edge.from.port }, { shape: to.shape, box: toBox, port: edge.to.port }, { spread: hint?.spread });
+    const lane = hint?.lane ?? 0;
+    const a = lane ? add(ends.from, laneShift(ends.fromPort, lane, "from")) : ends.from;
+    const b = lane ? add(ends.to, laneShift(ends.toPort, lane, "to")) : ends.to;
+    jobs.push({ id, a, aPort: ends.fromPort, b, bPort: ends.toPort });
+  }
+  if (!jobs.length) return {};
+  // The same blocks in the same places give the same routes: a rename, a colour or a label edit
+  // does not route again.
+  const key = JSON.stringify([obstacles.map((box) => [r2(box.x), r2(box.y), r2(box.w), r2(box.h)]), jobs.map((job) => [job.id, r2(job.a.x), r2(job.a.y), job.aPort, r2(job.b.x), r2(job.b.y), job.bPort])]);
+  const cached = ROUTES.get(key);
+  if (cached) {
+    ROUTES.delete(key);
+    ROUTES.set(key, cached);
+    return cached;
+  }
+  const used = new Map<string, number>();
+  // One budget for the whole drawing: a crowded diagram falls back to plain elbows instead of stalling.
+  const budget: RouteBudget = { left: DRAWING_STEPS };
+  const paths: Record<string, Point[]> = {};
+  for (const job of jobs) {
+    if (budget.left <= 0) break;
+    const path = routeAround(job.a, job.aPort, job.b, job.bPort, obstacles, used, budget);
+    if (path) paths[job.id] = path;
+  }
+  ROUTES.set(key, paths);
+  if (ROUTES.size > 24) ROUTES.delete(ROUTES.keys().next().value!);
+  return paths;
+}
+
+/** Recent drawings' routes, by their blocks' positions and their lines' ends. */
+const ROUTES = new Map<string, Record<string, Point[]>>();

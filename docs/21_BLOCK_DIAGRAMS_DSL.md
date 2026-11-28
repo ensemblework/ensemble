@@ -63,9 +63,9 @@ Every tool is a 32 px button (40 px on touch screens) with a tooltip that names 
 - **Add a block** inserts a `node` statement.
 - **Resize** a selected block or text box from its corners and sides. It cannot go smaller than its text needs: the label on at most three lines with its longest word unbroken, and about half the shape's default size (`minNodeSize` in `shapes.ts`; a circle stays round). The size is the block's `layout` width and height. Renaming keeps a size you chose unless the new text no longer fits.
 - **Alignment guides.** While you drag one block, its left, centre or right edge snaps to another block's (and its top, middle or bottom), within 6 screen pixels, and a red guide shows the match. While you resize, the edge you drag snaps the same way, and the width or height snaps to another block's, marked on both. Hold Alt to move or resize without snapping. Written for Ensemble (`components/diagrams/snap.ts`) after how Excalidraw (MIT) and draw.io (Apache-2.0) snap; React Flow's helper-lines example is a paid Pro example and is not used.
-- **The format bar** floats over the canvas while something is selected: text size (−/+), **B**, *I*, U for blocks, text boxes and line labels (also ⌘B / ⌘I / ⌘U, Ctrl on Windows and Linux); five colours for blocks (blue, green, amber, red, purple, each with a light and a dark version) and *A* for the shape's own colour; line width, arrowhead size, straight / curved / elbow, dashed, *Straighten* and the label for lines; and align left, centre, right, top, middle, bottom, and space evenly (three or more) for several blocks. Every change is written to the text like any other canvas edit.
+- **The format bar** floats over the canvas while something is selected: text size (−/+), **B**, *I*, U for blocks, text boxes and line labels (also ⌘B / ⌘I / ⌘U, Ctrl on Windows and Linux); five colours for blocks (blue, green, amber, red, purple, each with a light and a dark version) and *A* for the shape's own colour; line width, arrowhead size, straight / curved / elbow, solid / dashed / dotted, the arrowheads (at the end, at the start, both ends, none), *Auto sides* or *Fixed sides*, *Straighten* (removes bends and waypoints) and the label for lines; and align left, centre, right, top, middle, bottom, and space evenly (three or more) for several blocks. Every change is written to the text like any other canvas edit.
 - **Line labels.** Double-click a line (or its label), or use the pen in the format bar, to type its label. Enter keeps it, Esc cancels. While typing, the label's pill is the one focus edge (accent border and a 1 px ring); the field inside draws none. A label longer than 160 px wraps onto more rows, at the same words on the canvas and in exports (`edgeLabelLines` in `layout.ts`). Select the line and drag its label to slide it along the line; that writes `at` (see [Lines](#lines)).
-- **Bend a line** by dragging the dot at its middle when it is selected (see [Lines](#lines)).
+- **A selected line's handles** (`components/diagrams/edge.tsx`): a filled dot at each end, its label, and its shape handles (see [Lines](#lines)). Drag an end onto another point of its block or onto another block to move it there; dropped inside a block away from its points, that end picks the side facing the other block. A line drawn from one block to another starts with both ends picking their sides (*Auto sides*), so it follows the blocks; a loop keeps the two points it was drawn between.
 - Lines are drawn by `edgeRoute` (`src/route.ts`), shared by the canvas and the SVG export, so a bent or thick line and its arrowhead look the same in both. Each end follows its block live while it is dragged or resized. The stroke stops under the arrowhead, so a thick line never pokes past the tip.
 - Export is PNG, JPG, PDF or SVG of the whole diagram, from the same geometry, in the editor or from the download menu on each row of the Diagrams list (`components/diagrams/download-menu.tsx`). Exports (`renderDiagramSvg` in `src/svg.ts`) draw frames, then lines, then blocks and text boxes, then line labels on top, as the canvas does, and leave lock marks out. *Settings › Data › Download this space* includes every diagram as PNG, SVG and source text.
 - `GET /api/diagrams/:id/svg` (`routes/diagrams.ts`) returns the same drawing: blocks without a saved position are placed with `placeMissing`, as in the editor. `theme=light|dark` (default light) picks the colours and `title=0` leaves the title out. Today's Diagrams tile asks for the viewer's theme without the title.
@@ -146,7 +146,7 @@ node db "Users DB" shape cylinder
 edge api.right > db.left : "query"
 ```
 
-The printer writes the short names (`api.e`, `db.w`). If you leave the port off, each end uses the side facing the other block: the bottom and top when the other block is more below (or above) than beside it, otherwise the right and left (`closestPorts` in `shapes.ts`). That choice is not written back until you drag a connector from a specific point. When two or more lines leave a diamond from the same point, the one most in line with it keeps that point and the others leave from the side point facing their block, so a decision's *yes* and *no* never share a point (`routeHints` in `route.ts`).
+The printer writes the short names (`api.e`, `db.w`). If you leave the port off, each end uses the side facing the other block: the bottom and top when the other block is more below (or above) than beside it, otherwise the right and left (`closestPorts` in `shapes.ts`). That choice is not written back until you drag an end onto a point (or pick *Fixed sides*, which pins both ends where they are drawn); *Auto sides* clears both. A line with waypoints uses the sides facing its first and last waypoint. When two or more lines leave a diamond from the same point, the one most in line with it keeps that point and the others leave from the side point facing their block, so a decision's *yes* and *no* never share a point (`routeHints` in `route.ts`).
 
 Rectangle points are the midpoints of the four sides and the four corners. Cylinder points sit on the top ellipse, the side of the body, and the bottom ellipse. A diamond's `ne` is the midpoint of the upper-right edge, not the corner of the bounding box. The other shapes follow the same rule: the point is on the stroke, not the box around it.
 
@@ -170,12 +170,14 @@ Rectangle points are the midpoints of the four sides and the four corners. Cylin
 | `edge a > b head 16` | a longer arrowhead, 6 to 40 px (default 10) |
 | `edge a > b bend 40` | the middle of the line pulled 40 px to the side (negative is the other side); a straight line then turns once at that point, a curve bulges, and on an elbow line the middle run moves 40 px |
 | `edge a > b : "yes" at 0.3` | the label 30% of the way along the line (0 is the start, 1 the end); without `at` it finds a clear spot near the middle |
+| `edge a > b dotted` | a dotted line (with any arrow: `edge a <> b dotted`) |
+| `edge a > b via 120 40, 120 200` | the line passes through these points (canvas px), in order; `bend` is ignored while it has any |
 | `edge a > a : "retry"` | a loop: out of the top of `a` and back into its right side, outside the block (`a.w > a.s` picks other points) |
 | `edge a > b : "yes" font 12 bold` | the label's size and emphasis (see [Text size and emphasis](#text-size-and-emphasis)) |
 
 A chain `edge a > b > c` is two lines. The label, if you add one, belongs to the last hop. A fan `edge a > b, c` is two lines that share the label.
 
-`curve` is `straight` (the default), `curved`, or `elbow`. Elbow is an orthogonal path: it leaves a port, turns at a right angle, and enters the other port. Put `curve` once at the top of the diagram, and again on a line only when that line should differ. The printer omits a line's curve when it matches the diagram.
+`curve` is `straight` (the default), `curved`, or `elbow`. Elbow is an orthogonal path: it leaves a port, turns at a right angle, and enters the other port. An elbow line with no waypoints and no bend goes around the blocks in its way (`routeAll` in `route.ts`, `routeAround` in `avoid.ts`): A* on a grid made of the lines just outside the blocks near its ends, with a cost for each turn and for running along a stretch an earlier line already uses, so lines that share an end fan out. The route is worked out when the line is drawn and never written to the text; while a block is dragged its lines turn the simple way and route again when it is dropped. Straight and curved lines go straight (or through their waypoints). Put `curve` once at the top of the diagram, and again on a line only when that line should differ. The printer omits a line's curve when it matches the diagram.
 
 ```udl
 title Curves
@@ -192,11 +194,11 @@ edge api > cache curve curved : "optional"
 
 **Several lines between two blocks.** A request and its answer, or a path and its retry, are separate lines: each keeps its own label and arrowheads, and they are drawn in their own lanes, 14 px apart, so they never sit on each other (`routeHints` in `route.ts`). Loops on one block nest outside each other. The canvas draws another line between joined blocks like any other; the assistant's `add_edge` adds a new line unless the same line (same way round, same label) is already there, which it then changes.
 
-`width`, `head`, `bend`, `at` and the text style come after the label (when the label is quoted) and are written by the printer in that order: `edge a > b : "calls" curve curved width 2 head 14 bend -30 at 0.4 font 12 italic`. In an unquoted label, words such as `bold` stay part of the label.
+`dotted`, `width`, `head`, `bend`, `at`, `via` and the text style come after the label (when the label is quoted) and are written by the printer in that order: `edge a > b : "calls" curve curved dotted width 2 head 14 bend -30 at 0.4 via 200 40 font 12 italic`. In an unquoted label, words such as `bold` stay part of the label.
 
 A bend moves with the blocks: it is a distance from the straight line between the two ends, so the line keeps its curve when either block is dragged.
 
-On the canvas, select a line and drag the dot at its middle to bend it; dragging it back near the straight line snaps it straight. Drag the label to slide it along the line. Nothing else changes a line's shape: layout and Reorganize never bend a line, and a label without `at` is placed where it is drawn, sliding along its line to the nearest spot clear of blocks, group titles and other labels (`labelSpots` in `layout.ts`), without writing anything to the text. A label whose line is not selected lets the pointer through to a block under it, so a label never stops a block from being dragged; click the line, or its label where no block is under it, to select it.
+On the canvas, select a line to see its shape handles. On a straight or curved line, drag the dot at its middle to bend it (dragging it back near the straight line snaps it straight); on a bent straight line, or one with waypoints, the small dots halfway along each run drag out a new waypoint, each waypoint (a square) drags to move, and a double-click removes it. On an elbow line every run has a bar that drags it sideways; the run that meets a block gets a short stub first, so the line still leaves the block straight. The middle run of a plain three-run elbow keeps its offset as `bend`, so it moves with the blocks; any other run writes its corners as `via`. Waypoints stay where they are when one block moves, move along when both of a line's blocks move together, and are dropped by Reorganize for lines whose blocks it moved. Drag the label to slide it along the line. Nothing else changes a line's shape: layout and Reorganize never bend a line, and a label without `at` is placed where it is drawn, sliding along its line to the nearest spot clear of blocks, group titles and other labels (`labelSpots` in `layout.ts`), without writing anything to the text. A label whose line is not selected lets the pointer through to a block under it, so a label never stops a block from being dragged; click the line, or its label where no block is under it, to select it.
 
 ## Text size and emphasis
 
@@ -585,7 +587,8 @@ node       = ( "node" | "block" ) id quoted-label { property }
 
 edge       = [ "edge" | "connect" | "link" ] endpoint { arrow endpoint } [ ":" label ] [ "curve" curve-name ] { line-look }
            | [ "edge" | "connect" | "link" ] endpoint arrow endpoint { "," endpoint } [ ":" label ] [ "curve" curve-name ] { line-look }
-line-look  = "width" number | "head" number | "bend" number | "at" number | text-style
+line-look  = "width" number | "head" number | "bend" number | "at" number | "dotted" | "via" point { "," point } | text-style
+point      = number number
 
 group      = "group" id [quoted-label] ["locked"] "{" { statement } "}"
            | "group" id [quoted-label] ["locked"] newline
@@ -656,7 +659,8 @@ Schema version is `1`. Do not author this by hand. It is the contract between th
       "width": 2,
       "head": 14,
       "bend": -30,
-      "at": 0.4
+      "at": 0.4,
+      "via": [{ "x": 120, "y": 40 }]
     }
   },
   "texts": {
@@ -668,7 +672,7 @@ Schema version is `1`. Do not author this by hand. It is the contract between th
 }
 ```
 
-`font` (on nodes, texts and edges), `width`, `head`, `bend` and `at` are optional; a document without them is plain text and default lines. `direction` is `down`, `up`, `left`, or `right`. `curve` is `straight`, `curved`, or `elbow`, on the diagram and on each line. A document saved before curves existed is read as `straight`. `line` is `solid` or `dashed`.
+`font` (on nodes, texts and edges), `width`, `head`, `bend`, `at` and `via` are optional; a document without them is plain text and default lines. `direction` is `down`, `up`, `left`, or `right`. `curve` is `straight`, `curved`, or `elbow`, on the diagram and on each line. A document saved before curves existed is read as `straight`. `line` is `solid`, `dashed` or `dotted`.
 
 `color` is a palette name, a hex color, or `null`. `port` is one of the eight names, or `null`.
 

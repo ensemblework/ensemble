@@ -66,6 +66,9 @@ function present(row: {
   };
 }
 
+/** Drawn SVGs by diagram id, version, theme and title, the most recent 200. */
+const svgCache = new Map<string, string>();
+
 export async function diagramRoutes(app: FastifyInstance): Promise<void> {
   declareModule(app, "diagrams");
   const db = app.prisma;
@@ -181,11 +184,18 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/diagrams/:id/svg", async (request, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     const query = z.object({ theme: z.enum(["light", "dark"]).default("light"), title: z.enum(["0", "1"]).default("1") }).parse(request.query ?? {});
-    const row = await db.blockDiagram.findFirst({ where: { id, userId: request.userId, deletedAt: null }, select: { document: true } });
+    const row = await db.blockDiagram.findFirst({ where: { id, userId: request.userId, deletedAt: null }, select: { document: true, version: true } });
     if (!row) return notFound(reply);
-    const saved = row.document as unknown as DiagramModel;
-    const model = await placeMissing(saved).catch(() => saved);
-    const svg = renderDiagramSvg(query.title === "0" ? { ...model, meta: { ...model.meta, title: "" } } : model, { theme: query.theme });
+    // Placing blocks and routing lines is the costly part, and a version never changes: draw it once.
+    const key = `${id}:${row.version}:${query.theme}:${query.title}`;
+    let svg = svgCache.get(key);
+    if (!svg) {
+      const saved = row.document as unknown as DiagramModel;
+      const model = await placeMissing(saved).catch(() => saved);
+      svg = renderDiagramSvg(query.title === "0" ? { ...model, meta: { ...model.meta, title: "" } } : model, { theme: query.theme });
+      svgCache.set(key, svg);
+      if (svgCache.size > 200) svgCache.delete(svgCache.keys().next().value!);
+    }
     return reply.type("image/svg+xml; charset=utf-8").send(svg);
   });
 

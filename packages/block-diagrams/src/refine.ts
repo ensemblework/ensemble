@@ -31,7 +31,12 @@ export type DiagramOp =
       label?: string;
       curve?: Curve;
       dashed?: boolean;
+      line?: "solid" | "dashed" | "dotted";
       arrows?: "end" | "start" | "both" | "none";
+      /** Let both ends pick the facing sides again. */
+      autoSides?: boolean;
+      /** Points the line passes through; an empty list removes them. */
+      via?: Array<{ x: number; y: number }>;
       width?: number | null;
       head?: number | null;
     }
@@ -172,10 +177,12 @@ function applyOp(model: DiagramModel, op: Exclude<DiagramOp, { op: "patch" }>): 
     return setEdgeLook(next, [id], {
       label: op.label,
       curve: op.curve,
-      line: op.dashed === undefined ? undefined : op.dashed ? "dashed" : "solid",
+      line: op.line ?? (op.dashed === undefined ? undefined : op.dashed ? "dashed" : "solid"),
       arrow,
       width: op.width,
       head: op.head,
+      ...(op.via ? { via: op.via } : {}),
+      ...(op.autoSides ? { ports: { from: null, to: null } } : {}),
     });
   }
   if (op.edge) {

@@ -8,6 +8,7 @@ import {
   addTextBox,
   alignItems,
   connectBlocks,
+  currentPorts,
   distributeItems,
   errorCount,
   looksLikeMermaid,
@@ -15,6 +16,7 @@ import {
   parseDiagram,
   patchDiagram,
   printDiagram,
+  reconnectEdge,
   removeItems,
   renameItem,
   resizeItem,
@@ -499,6 +501,15 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
     if (action.kind === "text") commit(setTextStyle(current, pick.nodes, pick.edges, action.patch));
     if (action.kind === "color") commit(setColor(current, pick.nodes, action.color));
     if (action.kind === "line") commit(setEdgeLook(current, pick.edges, action.patch));
+    if (action.kind === "ends") {
+      // Fixed: pin each end to the point it is drawn at now. Auto: let both pick the facing sides.
+      let next = current;
+      for (const edgeId of pick.edges) {
+        const ports = action.fixed ? currentPorts(current, edgeId) : { from: null, to: null };
+        if (ports) next = setEdgeLook(next, [edgeId], { ports });
+      }
+      commit(next);
+    }
     if (action.kind === "align") commit(alignItems(current, pick.nodes, action.mode));
     if (action.kind === "distribute") commit(distributeItems(current, pick.nodes, action.axis));
   }
@@ -986,6 +997,8 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
             onResize={(nodeId, box) => commit(resizeItem(model, nodeId, box))}
             onLabel={(edgeId, label) => commit(setEdgeLook(model, [edgeId], { label }))}
             onAt={(edgeId, at) => commit(setEdgeLook(model, [edgeId], { at }))}
+            onVia={(edgeId, via) => commit(setEdgeLook(model, [edgeId], { via }))}
+            onReconnect={(edgeId, end, target) => commit(reconnectEdge(model, edgeId, end, target))}
             onBend={(edgeId, bend) => commit(setEdgeLook(model, [edgeId], { bend }))}
             onConnect={(from: { node: string; port: PortName | null }, to: { node: string; port: PortName | null }) => {
               const next = connectBlocks(model, from, to);

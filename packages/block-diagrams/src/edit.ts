@@ -9,7 +9,9 @@ import {
   type Curve,
   type DiagramModel,
   type LayoutBox,
+  type LineStyle,
   type PortName,
+  type Waypoint,
   type ShapeId,
   type TextStyle,
 } from "./model.js";
@@ -98,7 +100,21 @@ export function moveItems(model: DiagramModel, moves: Array<{ id: string; x: num
     next.layout[id] = { ...current, x, y };
     moved = true;
   }
-  return moved ? refitGroups(next) : model;
+  if (!moved) return model;
+  // A line whose two blocks moved together keeps its shape: its waypoints move with them.
+  const shift = (id: string) => {
+    const before = model.layout[id];
+    const after = next.layout[id];
+    return before && after ? { x: after.x - before.x, y: after.y - before.y } : null;
+  };
+  for (const edge of Object.values(next.edges)) {
+    if (!edge.via?.length) continue;
+    const a = shift(edge.from.node);
+    const b = shift(edge.to.node);
+    if (!a || !b || a.x !== b.x || a.y !== b.y || (!a.x && !a.y)) continue;
+    edge.via = edge.via.map((point) => ({ x: point.x + a.x, y: point.y + a.y }));
+  }
+  return refitGroups(next);
 }
 
 /** The box of a block or text box that has no `layout` row: the size the canvas drew it at, or its natural size. */
@@ -206,13 +222,17 @@ export function setColor(model: DiagramModel, ids: string[], color: string | nul
 export interface EdgeLook {
   label?: string;
   curve?: Curve;
-  line?: "solid" | "dashed";
+  line?: LineStyle;
   arrow?: { start: "none" | "arrow"; end: "none" | "arrow" };
   width?: number | null;
   head?: number | null;
   bend?: number;
   /** Where the label sits along the line, 0 to 1. Null lets it find its own spot. */
   at?: number | null;
+  /** Points the line passes through. Null or empty removes them. */
+  via?: Waypoint[] | null;
+  /** The ports of both ends. Null lets the line pick the facing sides. */
+  ports?: { from: PortName | null; to: PortName | null };
 }
 
 /** Change lines: label, curve, dash, arrowheads, width, head size, bend, label spot. Null width or head is the default. */
@@ -246,6 +266,16 @@ export function setEdgeLook(model: DiagramModel, edgeIds: string[], look: EdgeLo
       if (look.at == null) delete edge.at;
       else edge.at = Math.min(1, Math.max(0, Math.round(look.at * 100) / 100));
     }
+    if (look.via !== undefined) {
+      if (look.via?.length) {
+        edge.via = look.via.map((point) => ({ x: Math.round(point.x), y: Math.round(point.y) }));
+        delete edge.bend;
+      } else delete edge.via;
+    }
+    if (look.ports) {
+      edge.from = { ...edge.from, port: look.ports.from };
+      edge.to = { ...edge.to, port: look.ports.to };
+    }
     changed = true;
   }
   return changed ? next : model;
@@ -265,6 +295,22 @@ export function setDiagramCurve(model: DiagramModel, curve: Curve): DiagramModel
     edge.curve = curve;
     delete edge.bend;
   }
+  return next;
+}
+
+/**
+ * Move one end of a line to another block or another point of the same block. A null port lets
+ * that end pick the side facing the other block.
+ */
+export function reconnectEdge(model: DiagramModel, id: string, end: "from" | "to", target: { node: string; port: PortName | null }): DiagramModel {
+  const edge = model.edges[id];
+  if (!edge || !model.nodes[target.node]) return model;
+  const current = edge[end];
+  if (current.node === target.node && current.port === target.port) return model;
+  const next = clone(model);
+  next.edges[id]![end] = { node: target.node, port: target.port };
+  // Waypoints drawn for the old end rarely suit the new one.
+  if (current.node !== target.node) delete next.edges[id]!.via;
   return next;
 }
 

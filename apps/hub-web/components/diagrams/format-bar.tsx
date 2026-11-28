@@ -11,7 +11,9 @@ import {
   type AlignMode,
   type Curve,
   type DiagramModel,
+  type LineStyle,
   type TextStyle,
+  type Waypoint,
 } from "@ensemble/block-diagrams";
 import {
   AlignCenterHorizontal,
@@ -36,7 +38,19 @@ import { ToolButton, ToolDivider, shortcutLabel } from "./toolbar";
 export type FormatAction =
   | { kind: "text"; patch: Partial<TextStyle> }
   | { kind: "color"; color: string | null }
-  | { kind: "line"; patch: { width?: number | null; head?: number | null; line?: "solid" | "dashed"; curve?: Curve; bend?: number } }
+  | {
+      kind: "line";
+      patch: {
+        width?: number | null;
+        head?: number | null;
+        line?: LineStyle;
+        curve?: Curve;
+        bend?: number;
+        via?: Waypoint[] | null;
+        arrow?: { start: "none" | "arrow"; end: "none" | "arrow" };
+      };
+    }
+  | { kind: "ends"; fixed: boolean }
   | { kind: "label" }
   | { kind: "align"; mode: AlignMode }
   | { kind: "distribute"; axis: "horizontal" | "vertical" };
@@ -64,6 +78,18 @@ function Stepper({ label, value, unit, onStep, min, max }: { label: string; valu
       </ToolButton>
     </span>
   );
+}
+
+const ARROWS = {
+  end: { start: "none", end: "arrow" },
+  start: { start: "arrow", end: "none" },
+  both: { start: "arrow", end: "arrow" },
+  none: { start: "none", end: "none" },
+} as const;
+
+function arrowValue(arrow: { start: "none" | "arrow"; end: "none" | "arrow" }): keyof typeof ARROWS {
+  if (arrow.start === "arrow") return arrow.end === "arrow" ? "both" : "start";
+  return arrow.end === "arrow" ? "end" : "none";
 }
 
 const FONT_STEPS = [8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 32, 40, 48];
@@ -157,13 +183,39 @@ export function FormatBar({ model, nodes, edges, onAction }: { model: DiagramMod
               <option value="curved">Curved</option>
               <option value="elbow">Elbow</option>
             </select>
-            <Button label="Dashed line" active={line.line === "dashed"} onClick={() => onAction({ kind: "line", patch: { line: line.line === "dashed" ? "solid" : "dashed" } })}>
-              <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
-                <path d="M2 8 H14" stroke="currentColor" strokeWidth="1.6" strokeDasharray="3 2.2" />
-              </svg>
-            </Button>
-            {line.bend ? (
-              <ToolButton label="Straighten" text tip={false} onClick={() => onAction({ kind: "line", patch: { bend: 0 } })}>
+            <select
+              className="dg-select"
+              aria-label="Line style"
+              value={line.line}
+              onChange={(event) => onAction({ kind: "line", patch: { line: event.target.value as LineStyle } })}
+            >
+              <option value="solid">Solid</option>
+              <option value="dashed">Dashed</option>
+              <option value="dotted">Dotted</option>
+            </select>
+            <select
+              className="dg-select"
+              aria-label="Arrowheads"
+              value={arrowValue(line.arrow)}
+              onChange={(event) => onAction({ kind: "line", patch: { arrow: ARROWS[event.target.value as keyof typeof ARROWS] } })}
+            >
+              <option value="end">Arrow at end</option>
+              <option value="start">Arrow at start</option>
+              <option value="both">Arrows both ends</option>
+              <option value="none">No arrows</option>
+            </select>
+            <select
+              className="dg-select"
+              aria-label="Line ends"
+              title="Auto: each end uses the side facing the other block. Fixed: each end stays on its point."
+              value={line.from.port || line.to.port ? "fixed" : "auto"}
+              onChange={(event) => onAction({ kind: "ends", fixed: event.target.value === "fixed" })}
+            >
+              <option value="auto">Auto sides</option>
+              <option value="fixed">Fixed sides</option>
+            </select>
+            {line.bend || line.via?.length ? (
+              <ToolButton label="Straighten" hint="Remove bends and points" text tip={false} onClick={() => onAction({ kind: "line", patch: { bend: 0, via: null } })}>
                 Straighten
               </ToolButton>
             ) : null}

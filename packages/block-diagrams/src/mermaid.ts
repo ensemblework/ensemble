@@ -39,7 +39,7 @@ export function toMermaid(model: DiagramModel): string {
   const lines = [`flowchart ${MERMAID_DIR[model.meta.direction] ?? "TD"}`];
   for (const [id, node] of Object.entries(model.nodes)) lines.push(`  ${mermaidLabel(id, node.label, node.shape)}`);
   for (const edge of Object.values(model.edges)) {
-    const arrow = edge.line === "dashed" ? "-.->" : "-->";
+    const arrow = edge.line === "solid" ? "-->" : "-.->";
     const label = edge.label ? `|${edge.label.replace(/\|/g, "/")}|` : "";
     lines.push(`  ${edge.from.node} ${arrow}${label} ${edge.to.node}`);
   }
