@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import dynamic from "next/dynamic";
 import { Component, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
@@ -14,6 +14,13 @@ import {
   workspaceSchema,
   emptyWorkspace,
   isWorkspace,
+  parseRef,
+  MAX_DATASETS,
+  MAX_H,
+  MAX_TILES,
+  MIN_H,
+  MIN_W,
+  GRID_COLS,
   type LinkChoice,
   type PackItem,
   type PoolDataset,
@@ -25,15 +32,16 @@ import { UploadDialog } from "@/components/plots/upload-dialog";
 import { ExportDialog } from "@/components/plots/export-dialog";
 import { FigureBesideToggle, FigureOutput, RunButton, useFigureBeside, useFigureRun } from "@/components/plots/figure-run";
 import { SplitHandle, useSplit } from "@/components/plots/split";
-import { plotTileMenu } from "@/components/plots/tile-menu";
+import { plotTileActions, plotTileMenu } from "@/components/plots/tile-menu";
+import { TileOptions } from "@/components/desk/arrange";
 import { openContextMenu } from "@/components/context-menu/menu-store";
 import { canvasSource } from "@/lib/plots/tile-code";
-import { InfoTip, InlineEdit, Popover } from "@/components/ui";
+import { InfoTip, InlineEdit, MenuItem, Popover } from "@/components/ui";
 import "./plots.css";
-import { BarChart3, Check, ChevronDown, Code2, Download, Eye, GripVertical, LayoutGrid, Link2, Maximize2, Plus, Trash2, Upload, X } from "lucide-react";
+import { BarChart3, Check, ChevronDown, Code2, Copy, Download, Eye, GripVertical, Image as ImageIcon, LayoutGrid, Link2, Maximize2, MessageSquarePlus, Plus, Upload, X } from "lucide-react";
 import Link from "next/link";
 import { readPlotTheme, seriesSwatchColor, usePlotTheme } from "@/lib/plots/theme";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { measureBoxes, perFrame, playFlip, type Box } from "@/lib/motion/drag";
 import { PLOTS_WORKSPACE_KEY, plotsWorkspaceOwner, readPlotsWorkspaceCache, writePlotsWorkspaceCache } from "@/lib/tab-session";
 import { useToast } from "@/components/toast";
@@ -65,6 +73,24 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
 const MAX_CANVAS_CODE = 100_000;
 const ROW = 78;
 const GUTTER = 12;
+
+type WorkspaceAnswer = Awaited<ReturnType<typeof api.plotWorkspace>>;
+
+/** A failed save, in words for the person rather than the validator's. */
+function saveFailure(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 400 || error.status === 422) return "This change could not be saved. Undo it and try again.";
+    if (error.status === 403) return "This plot space is view only, so changes are not saved.";
+    if (error.status === 404) return "This plot space is no longer on your account.";
+  }
+  return error instanceof Error ? error.message : "The canvas could not be saved.";
+}
+
+/** "loss", "loss and accuracy", "loss, accuracy and f1". */
+function listNames(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
 
 function packOf(tiles: WorkspaceTile[]) {
   return tiles.map((tile) => ({ id: tile.id, x: tile.col, y: tile.row, w: tile.w, h: tile.h }));
@@ -114,6 +140,8 @@ function PlotWorkspaceInner({ shared }: { shared?: SharedPlots }) {
     retry: 1,
     networkMode: "always",
     staleTime: 30_000,
+    // Another tab, device or the assistant may have changed the space since: read it again on return.
+    refetchOnMount: "always",
     placeholderData: () => (typeof window === "undefined" || spaceId ? undefined : readPlotsWorkspaceCache(window.sessionStorage, userId)),
   });
   const [config, setConfig] = useState<WorkspaceConfig | null>(null);
@@ -138,6 +166,18 @@ function PlotWorkspaceInner({ shared }: { shared?: SharedPlots }) {
   const hydrated = useRef(false);
   const fromServer = useRef(false);
   const savedSnapshot = useRef("");
+  /** The canvas as it is on screen, to tell a copy read from the server from edits not saved yet. */
+  const localSnapshot = useRef("");
+  localSnapshot.current = config ? JSON.stringify({ config, code }) : "";
+  /** The answer this tab's own save put in the query cache: already on screen, so not hydrated again. */
+  const ownAnswer = useRef<WorkspaceAnswer | null>(null);
+  const saving = useRef(0);
+  /** An edit waiting for the autosave timer. Leaving the canvas or the page sends it at once. */
+  const pending = useRef<{ body: { id: string; config: WorkspaceConfig; code: string }; snapshot: string } | null>(null);
+  const spaceKey = useRef(spaceId);
+  spaceKey.current = spaceId;
+  const loadedSpace = useRef<string | null>(null);
+  loadedSpace.current = workspaceId;
   const canvasRef = useRef<HTMLDivElement>(null);
   const tilesRef = useRef<WorkspaceTile[]>([]);
   const cellRef = useRef(80);
@@ -147,7 +187,7 @@ function PlotWorkspaceInner({ shared }: { shared?: SharedPlots }) {
     const owner = typeof window === "undefined" ? null : plotsWorkspaceOwner(window.sessionStorage);
     if (userId && owner && owner !== userId) {
       try {
-        sessionStorage.removeItem(PLOTS_WORKSPACE_KEY);
+        window.sessionStorage.removeItem(PLOTS_WORKSPACE_KEY);
       } catch {
         // private mode
       }
@@ -159,7 +199,10 @@ function PlotWorkspaceInner({ shared }: { shared?: SharedPlots }) {
     const row = workspace.data?.workspace;
     if (!row) return;
     if (workspace.isFetched) fromServer.current = true;
+    if (workspace.data === ownAnswer.current) return;
     if (hydrated.current && !workspace.isFetched) return;
+    // A copy read again from the server never replaces edits that are not saved yet, or one being saved.
+    if (hydrated.current && (saving.current > 0 || pending.current || localSnapshot.current !== savedSnapshot.current)) return;
     const parsed = workspaceSchema.safeParse(row.config);
     const nextConfig = parsed.success ? parsed.data : emptyWorkspace();
     const nextCode = row.code || "";
@@ -196,37 +239,83 @@ function PlotWorkspaceInner({ shared }: { shared?: SharedPlots }) {
     return () => observer.disconnect();
   }, [config]);
 
+  /** Saves one copy of the canvas, after any save still on its way, and keeps the query cache in step with it. */
+  const persist = (body: { id: string; config: WorkspaceConfig; code: string }, keepalive = false) => {
+    const key = ["plot-workspace", spaceKey.current] as const;
+    saving.current += 1;
+    saveFlight.current = saveFlight.current.then(async () => {
+      const saved = await api.savePlotWorkspace(body, { keepalive });
+      client.setQueryData<WorkspaceAnswer>(key, (current) => {
+        if (!current || current.workspace.id !== saved.workspace.id) return current;
+        const next = { workspace: { ...current.workspace, ...saved.workspace } };
+        ownAnswer.current = next;
+        if (!key[1]) writePlotsWorkspaceCache(window.sessionStorage, userId, next);
+        return next;
+      });
+    }).catch((error: unknown) => {
+      savedSnapshot.current = "";
+      toast(saveFailure(error), { tone: "error" });
+    }).finally(() => {
+      saving.current -= 1;
+    });
+  };
+
+  /** Sends the edit waiting for the timer now. `keepalive`: the page is going away. */
+  const flush = (keepalive = false) => {
+    const next = pending.current;
+    if (!next) return;
+    pending.current = null;
+    savedSnapshot.current = next.snapshot;
+    persist(next.body, keepalive && next.snapshot.length < 60_000);
+  };
+  const flushRef = useRef(flush);
+  flushRef.current = flush;
+
   useEffect(() => {
     if (!hydrated.current || !fromServer.current || !config || !workspaceId || switching || readOnly) return;
     const snapshot = JSON.stringify({ config, code });
-    if (snapshot === savedSnapshot.current) return;
-    const timer = window.setTimeout(() => {
-      savedSnapshot.current = snapshot;
-      saveFlight.current = saveFlight.current.then(async () => {
-        await api.savePlotWorkspace({ id: workspaceId, config, code });
-      }).catch((error: Error) => {
-        savedSnapshot.current = "";
-        toast(error.message, { tone: "error" });
-      });
-    }, 450);
+    if (snapshot === savedSnapshot.current) {
+      pending.current = null;
+      return;
+    }
+    pending.current = { body: { id: workspaceId, config, code }, snapshot };
+    const timer = window.setTimeout(() => flushRef.current(), 450);
     return () => window.clearTimeout(timer);
-  }, [config, code, workspaceId, switching, toast, readOnly]);
+  }, [config, code, workspaceId, switching, readOnly]);
+
+  // An edit made just before leaving the canvas, or closing the page, is still saved.
+  useEffect(() => {
+    const onHide = () => flushRef.current(true);
+    window.addEventListener("pagehide", onHide);
+    return () => {
+      window.removeEventListener("pagehide", onHide);
+      flushRef.current();
+    };
+  }, []);
 
   const openSpace = async (id?: string, create = false) => {
     if (switching) return;
     setSwitching(true);
     try {
+      // The space being left saves only what changed in it, so opening a space never reorders the list.
+      if (!readOnly) flush();
       await saveFlight.current;
-      if (workspaceId && config) await api.savePlotWorkspace({ id: workspaceId, config, code });
       const nextId = create ? (await api.createPlotSpace()).plot.id : id;
       hydrated.current = false;
       fromServer.current = false;
       savedSnapshot.current = "";
+      pending.current = null;
       setConfig(null);
       setWorkspaceId(null);
       setSelected(null);
       setFocus(null);
       setSpaceId(nextId);
+      if (nextId) {
+        const url = new URL(window.location.href);
+        url.searchParams.set("space", nextId);
+        url.searchParams.delete("tile");
+        window.history.replaceState(window.history.state, "", url);
+      }
       await client.invalidateQueries({ queryKey: ["plots"] });
       await client.invalidateQueries({ queryKey: ["entities"] });
     } catch (error) {
@@ -250,15 +339,27 @@ function PlotWorkspaceInner({ shared }: { shared?: SharedPlots }) {
     }
   }, [idsKey]);
 
-  const tables = useQuery({
-    queryKey: ["plot-workspace-tables", idsKey],
-    enabled: ids.length > 0,
-    queryFn: async () => {
-      const rows = await Promise.all(ids.map((id) => api.plotDataset(id, true)));
-      return rows.map((row) => row.dataset);
-    },
+  // Each table loads on its own: a slow or failed one does not hold back or hide the others.
+  const tables = useQueries({
+    queries: ids.map((id) => ({
+      queryKey: ["plot-dataset-table", id],
+      queryFn: async () => (await api.plotDataset(id, true)).dataset as PoolDataset,
+      staleTime: 60_000,
+      retry: (count: number, error: unknown) => !(error instanceof ApiError && error.status === 404) && count < 1,
+    })),
   });
-  const datasets = (tables.data ?? []) as PoolDataset[];
+  const tablesKey = tables.map((table) => `${table.status}:${table.dataUpdatedAt}`).join(",");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const datasets = useMemo(() => tables.flatMap((table) => (table.data ? [table.data] : [])), [tablesKey]);
+  const tablesLoading = tables.some((table) => table.isPending);
+  const failedTables = tables.flatMap((table, index) => (table.isError && !(table.error instanceof ApiError && table.error.status === 404) ? [index] : []));
+  // A table removed from the account (by the assistant, or in another tab) leaves the canvas instead of blocking its saves.
+  const missingKey = tables.flatMap((table, index) => (table.error instanceof ApiError && table.error.status === 404 ? [ids[index]!] : [])).join(",");
+  useEffect(() => {
+    if (!missingKey || readOnly) return;
+    const missing = new Set(missingKey.split(","));
+    setConfig((current) => (current ? { ...current, datasetIds: current.datasetIds.filter((id) => !missing.has(id)) } : current));
+  }, [missingKey, readOnly]);
   const groups = useMemo(() => duplicateGroups(datasets), [datasets]);
   const columns = useMemo(() => poolColumns(datasets, config?.links ?? {}), [datasets, config?.links]);
   const focused = config?.tiles.find((tile) => tile.id === focus) ?? null;
@@ -292,7 +393,6 @@ function PlotWorkspaceInner({ shared }: { shared?: SharedPlots }) {
     setSelected(null);
     setFocus(null);
     await Promise.all(previous.map((id) => api.deletePlotDataset(id).catch(() => undefined)));
-    await client.invalidateQueries({ queryKey: ["plot-workspace-tables"] });
   };
 
   const addTile = (
@@ -303,8 +403,12 @@ function PlotWorkspaceInner({ shared }: { shared?: SharedPlots }) {
     seedRef: string | null,
   ) => {
     const id = Math.random().toString(36).slice(2, 10);
+    const nameOf = (ref: string | null) => (ref ? columns.find((column) => column.id === ref)?.name ?? parseRef(ref).name : "");
+    // Named by what it shows ("loss and accuracy by step"), so two tiles of one chart type can be told apart.
+    const measures = listNames(yRefs.map(nameOf).filter(Boolean));
+    const named = choice.id === "confusion" || !measures ? choice.label : xRef ? `${measures} by ${nameOf(xRef)}` : measures;
     setConfig((current) => {
-      if (!current) return current;
+      if (!current || current.tiles.length >= MAX_TILES) return current;
       const packed = placeNew(packOf(current.tiles), id, 6, 4);
       const spot = packed.find((item) => item.id === id)!;
       const tile = tileSchema.parse({
@@ -321,7 +425,7 @@ function PlotWorkspaceInner({ shared }: { shared?: SharedPlots }) {
         yRefs,
         errorRef,
         seedRef,
-        title: choice.label,
+        title: named.slice(0, 120),
         annotations: choice.id === "reliability" ? [{ id: "diag", kind: "linear", m: 1, c: 0, label: "ideal", color: readPlotTheme().muted, style: "dashed" }] : [],
         series: yRefs.map(() => ({ y: "y", axis: "left" as const, ...(choice.error ? { errorKind: choice.error } : {}) })),
       });
@@ -473,6 +577,8 @@ function PlotWorkspaceInner({ shared }: { shared?: SharedPlots }) {
     return Math.max(max, (place.row + place.h) * ROW);
   }, 0) + 32);
   const showLinks = groups.length > 0 && !linksHidden;
+  const tilesFull = config.tiles.length >= MAX_TILES;
+  const tablesFull = config.datasetIds.length >= MAX_DATASETS;
 
   return (
     <div className="flex h-[calc(100dvh-4.5rem)] min-h-0 flex-col px-4 pb-4 pt-3" data-plot-canvas inert={switching}>
@@ -482,14 +588,14 @@ function PlotWorkspaceInner({ shared }: { shared?: SharedPlots }) {
             <h1 className="display pl-title">{title}</h1>
           ) : (
             <>
-              <InlineEdit value={title} onSave={(next) => {
+              {readOnly ? <h1 className="display pl-title">{title}</h1> : <InlineEdit value={title} onSave={(next) => {
                 if (!workspaceId) return;
                 void api.updatePlot(workspaceId, { title: next }).then(() => {
                   setTitle(next);
                   void client.invalidateQueries({ queryKey: ["plots"] });
                   void client.invalidateQueries({ queryKey: ["entities"] });
                 }).catch((error: Error) => toast(error.message, { tone: "error" }));
-              }} className="display pl-title" />
+              }} className="display pl-title" />}
               <Popover
                 width={260}
                 trigger={(open, toggle) => (
@@ -588,11 +694,17 @@ function PlotWorkspaceInner({ shared }: { shared?: SharedPlots }) {
             <button type="button" className="pl-seg-btn" aria-pressed={!codeOpen} aria-label="Canvas" title="The tiles" onClick={() => setCodeOpen(false)}><LayoutGrid size={14} aria-hidden /><span className="pl-label">Canvas</span></button>
             <button type="button" className="pl-seg-btn" aria-pressed={codeOpen} aria-label="Code" title="One script for the whole canvas" onClick={() => setCodeOpen(true)}><Code2 size={14} aria-hidden /><span className="pl-label">Code</span></button>
           </div>
-          {shared || readOnly ? null : <button type="button" className="pl-btn" aria-label="Upload" title="Add a table: a file, a link or a paste" onClick={() => setUploadOpen(true)} data-plot-upload><Upload size={15} aria-hidden /><span className="pl-label">Upload</span></button>}
-          {readOnly ? null : <button type="button" className="pl-btn" disabled={!columns.length} title={columns.length ? "Add a chart to the canvas" : "Upload a table first"} onClick={() => setAddOpen(true)} data-plot-add><Plus size={15} aria-hidden />Add tile</button>}
+          {shared || readOnly ? null : <button type="button" className="pl-btn" aria-label="Upload" disabled={tablesFull} title={tablesFull ? `A plot space holds ${MAX_DATASETS} tables` : "Add a table: a file, a link or a paste"} onClick={() => setUploadOpen(true)} data-plot-upload><Upload size={15} aria-hidden /><span className="pl-label">Upload</span></button>}
+          {readOnly ? null : <button type="button" className="pl-btn" disabled={!columns.length || tilesFull} title={tilesFull ? `A plot space holds ${MAX_TILES} tiles` : columns.length ? "Add a chart to the canvas" : "Upload a table first"} onClick={() => setAddOpen(true)} data-plot-add><Plus size={15} aria-hidden />Add tile</button>}
           <button type="button" className="btn-primary pl-primary" disabled={!config.tiles.length} title={config.tiles.length ? "One figure with every tile, for a paper" : "Add a tile first"} onClick={() => setExportOpen(true)} data-export-figure><Download size={15} aria-hidden />Export<span className="pl-wide"> figure</span></button>
         </div>
       </header>
+      {failedTables.length ? (
+        <p className="pl-load-error" role="alert" data-plot-tables-failed>
+          {failedTables.length === 1 ? "A table on this canvas did not load." : `${failedTables.length} tables on this canvas did not load.`}
+          <button type="button" className="pl-sample-clear" onClick={() => { for (const index of failedTables) void tables[index]?.refetch(); }}>Retry</button>
+        </p>
+      ) : null}
       {codeOpen ? (
         <div
           ref={codeRow}
@@ -643,7 +755,7 @@ function PlotWorkspaceInner({ shared }: { shared?: SharedPlots }) {
         <div ref={canvasRef} className="pl-canvas relative min-h-0 flex-1 overflow-auto" style={{ minHeight: height }} data-packing={preview ? "1" : undefined}>
           {/* Faint dots mark the grid tiles snap to. */}
           <div className="pl-grid relative" style={{ height, backgroundSize: `${cell}px ${ROW}px` }} data-stacked={stacked ? "1" : undefined}>
-            {shown.length === 0 && !readOnly ? (
+            {shown.length === 0 && !readOnly && (columns.length > 0 || ids.length === 0) ? (
               <div className="pl-empty" data-plot-empty>
                 {columns.length ? (
                   <button type="button" className="plot-empty-card" onClick={() => setAddOpen(true)}>
@@ -687,14 +799,16 @@ function PlotWorkspaceInner({ shared }: { shared?: SharedPlots }) {
                 links={config.links}
                 cell={cell}
                 selected={selected === tile.id}
+                readOnly={readOnly}
+                loading={tablesLoading ? "loading" : failedTables.length ? "failed" : null}
                 gesture={held?.id === tile.id ? held.mode : undefined}
                 onSelect={() => setSelected(tile.id)}
                 onOpen={() => setFocus(tile.id)}
-                menu={{ workspaceId, canvasTitle: title, readOnly }}
+                menu={{ workspaceId, canvasTitle: title, readOnly, canDuplicate: !tilesFull }}
                 onDuplicate={() => {
                   const id = Math.random().toString(36).slice(2, 10);
                   setConfig((current) => {
-                    if (!current) return current;
+                    if (!current || current.tiles.length >= MAX_TILES) return current;
                     const packed = placeNew(packOf(current.tiles), id, tile.w, tile.h);
                     const spot = packed.find((item) => item.id === id)!;
                     const copy = tileSchema.parse({ ...tile, id, col: spot.x, row: spot.y, title: tile.title ? `${tile.title} copy` : "" });
@@ -703,9 +817,13 @@ function PlotWorkspaceInner({ shared }: { shared?: SharedPlots }) {
                   setSelected(id);
                 }}
                 onDelete={() => {
+                  if (readOnly) return;
+                  const from = workspaceId;
                   setConfig((current) => (current ? { ...current, tiles: current.tiles.filter((item) => item.id !== tile.id) } : current));
                   if (selected === tile.id) setSelected(null);
                   toast(`Removed ${tile.title || "chart"}.`, { action: { label: "Undo", run: () => {
+                    // The tile goes back only to the space it came from.
+                    if (loadedSpace.current !== from) return;
                     setConfig((current) => {
                       if (!current || current.tiles.some((item) => item.id === tile.id)) return current;
                       const position = placeNew(packOf(current.tiles), tile.id, tile.w, tile.h).find((item) => item.id === tile.id)!;
@@ -715,7 +833,7 @@ function PlotWorkspaceInner({ shared }: { shared?: SharedPlots }) {
                 }}
                 onChange={(next) => setConfig((current) => (current ? { ...current, tiles: current.tiles.map((item) => (item.id === next.id ? next : item)) } : current))}
                 onLayout={layoutTiles}
-                onGesture={stacked ? () => undefined : gesture}
+                onGesture={stacked || readOnly ? () => undefined : gesture}
                 place={held?.id === tile.id ? held : places.get(tile.id)}
                 siblings={packOf(config.tiles)}
               />
@@ -734,18 +852,19 @@ function PlotWorkspaceInner({ shared }: { shared?: SharedPlots }) {
           datasets={datasets}
           links={config.links}
           workspaceId={workspaceId}
-          onChange={(next) => setConfig((current) => (current ? { ...current, tiles: current.tiles.map((item) => (item.id === next.id ? next : item)) } : current))}
+          readOnly={readOnly}
+          onChange={(next) => { if (!readOnly) setConfig((current) => (current ? { ...current, tiles: current.tiles.map((item) => (item.id === next.id ? next : item)) } : current)); }}
           onClose={() => setFocus(null)}
         />
       ) : null}
       <UploadDialog
         open={uploadOpen}
         existing={columns.map((column) => ({ name: column.name, type: column.type, source: column.source ?? "" }))}
+        tableNames={datasets.map((dataset) => dataset.name)}
         onClose={() => setUploadOpen(false)}
         onAccept={(dataset, links) => {
           setConfig((current) => (current ? { ...current, datasetIds: [...current.datasetIds, dataset.id], links: { ...current.links, ...links } } : current));
           setLinksHidden(false);
-          void client.invalidateQueries({ queryKey: ["plot-workspace-tables"] });
         }}
       />
       <AddTileDialog open={addOpen} columns={columns} onClose={() => setAddOpen(false)} onAdd={addTile} />
@@ -762,7 +881,7 @@ export function PlotWorkspace({ shared }: { shared?: SharedPlots } = {}) {
   );
 }
 
-function TileChart({ tile, datasets, links, onOpen }: { tile: WorkspaceTile; datasets: PoolDataset[]; links: WorkspaceConfig["links"]; onOpen: () => void }) {
+function TileChart({ tile, datasets, links, loading, onOpen }: { tile: WorkspaceTile; datasets: PoolDataset[]; links: WorkspaceConfig["links"]; loading: "loading" | "failed" | null; onOpen: () => void }) {
   // Place and size are not part of the chart: moving or resizing a tile must not rebuild it.
   const settings = JSON.stringify({ ...tile, code: null, col: 0, row: 0, w: 0, h: 0 });
   const view = useMemo(() => {
@@ -775,7 +894,12 @@ function TileChart({ tile, datasets, links, onOpen }: { tile: WorkspaceTile; dat
     }));
     return next;
   }, [settings, datasets, links]);
-  if (!view.frame.columns.length) return <p className="p-4 text-[13px] text-muted">Pick columns for this tile.</p>;
+  if (!view.frame.columns.length) {
+    // A table still loading, or one that failed, is not a tile without columns.
+    const waiting = loading && [tile.xRef, ...tile.yRefs].some((ref) => ref && !datasets.some((dataset) => dataset.id === parseRef(ref).datasetId));
+    if (waiting) return <p className="p-4 text-[13px] text-muted" data-plot-tile-state={loading}>{loading === "loading" ? "Loading the table…" : "The table did not load."}</p>;
+    return <p className="p-4 text-[13px] text-muted">Pick columns for this tile.</p>;
+  }
   const hidden = view.warnings.length;
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -806,6 +930,8 @@ function Tile({
   links,
   cell,
   selected,
+  readOnly,
+  loading,
   gesture,
   siblings,
   onSelect,
@@ -825,6 +951,9 @@ function Tile({
   links: WorkspaceConfig["links"];
   cell: number;
   selected: boolean;
+  /** The person can only view this space: no quick edit, moving, resizing or removing. */
+  readOnly: boolean;
+  loading: "loading" | "failed" | null;
   /** This tile is being moved or resized by the pointer. */
   gesture?: "move" | "resize";
   siblings: Array<{ id: string; x: number; y: number; w: number; h: number }>;
@@ -832,7 +961,7 @@ function Tile({
   onOpen: () => void;
   onDelete: () => void;
   onDuplicate: () => void;
-  menu: { workspaceId: string | null; canvasTitle: string; readOnly: boolean };
+  menu: { workspaceId: string | null; canvasTitle: string; readOnly: boolean; canDuplicate: boolean };
   onChange: (tile: WorkspaceTile) => void;
   onLayout: (packed: Array<{ id: string; x: number; y: number; w: number; h: number }>) => void;
   onGesture: (id: string, mode: "move" | "resize", event: React.PointerEvent) => void;
@@ -840,13 +969,15 @@ function Tile({
   const theme = usePlotTheme();
   const toast = useToast();
   const box = place ?? tile;
+  const name = tile.title || tile.chart;
+  const deps = { tile, datasets, links, theme, ...menu, open: onOpen, duplicate: onDuplicate, remove: onDelete, toast };
   return (
     <article
       data-cm-touch=""
       onContextMenu={(event) =>
         openContextMenu(event, () => {
           onSelect();
-          return plotTileMenu({ tile, datasets, links, theme, ...menu, open: onOpen, duplicate: onDuplicate, remove: onDelete, toast });
+          return plotTileMenu(deps);
         })
       }
       className={`plot-tile absolute flex flex-col overflow-hidden ${selected ? "is-selected" : ""}`}
@@ -869,6 +1000,7 @@ function Tile({
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget) return;
         if (event.key === "Enter") { event.preventDefault(); onOpen(); }
+        if (readOnly) return;
         if (event.key === "Delete" || event.key === "Backspace") {
           event.preventDefault();
           onDelete();
@@ -889,15 +1021,25 @@ function Tile({
       }}
     >
       <header className="pl-tile-head" onPointerDown={(event) => onGesture(tile.id, "move", event)}>
-        <GripVertical size={14} aria-hidden className="pl-grip" />
-        <span className="pl-tile-title" title={tile.title || tile.chart}>{tile.title || tile.chart}</span>
+        {readOnly ? null : <GripVertical size={14} aria-hidden className="pl-grip" />}
+        <span className="pl-tile-title" title={name}>{name}</span>
         {tile.code !== null ? <span className="pl-chip" title="Exports draw this tile's edited code" data-tile-code-edited><Code2 size={11} aria-hidden />Code</span> : null}
         <span className="tile-tools pl-tile-tools" onPointerDown={(event) => event.stopPropagation()}>
-          <button type="button" className="pl-icon-btn is-small" aria-label={`Open ${tile.title || tile.chart}`} title="Open (Enter)" onClick={onOpen}><Maximize2 size={14} aria-hidden /></button>
-          <button type="button" className="pl-icon-btn is-small is-danger" aria-label={`Delete ${tile.title || tile.chart}`} title="Delete" onClick={onDelete}><Trash2 size={14} aria-hidden /></button>
+          <button type="button" className="pl-icon-btn is-small" aria-label={`Open ${name}`} title="Open (Enter)" onClick={onOpen}><Maximize2 size={14} aria-hidden /></button>
+          <TileOptions
+            title={name}
+            size={{ c: tile.w, r: tile.h }}
+            limits={{ minC: MIN_W, maxC: GRID_COLS, minR: MIN_H, maxR: MAX_H }}
+            heights
+            width={248}
+            triggerClassName="pl-icon-btn is-small"
+            onResize={readOnly ? undefined : (size) => onLayout(resizeItem(siblings, tile.id, size.c, size.r))}
+            onRemove={readOnly ? undefined : onDelete}
+            extra={(close) => <TileActions deps={deps} close={close} />}
+          />
         </span>
       </header>
-      {selected ? (
+      {selected && !readOnly ? (
         <div className="pl-tweak" data-quick-tweak>
           <input className="pl-tweak-title" aria-label="Tile title" value={tile.title} onChange={(event) => onChange({ ...tile, title: event.target.value })} />
           <label className="pl-swatch" title="Series colour">
@@ -910,9 +1052,34 @@ function Tile({
         </div>
       ) : null}
       <div className="relative min-h-0 flex-1 overflow-hidden">
-        <TileChart tile={tile} datasets={datasets} links={links} onOpen={onOpen} />
+        <TileChart tile={tile} datasets={datasets} links={links} loading={loading} onOpen={onOpen} />
       </div>
-      <TileResize label="Resize tile" data-tile-resize className="tile-tools pl-resize" onPointerDown={(event) => { event.stopPropagation(); onGesture(tile.id, "resize", event); }} />
+      {readOnly ? null : <TileResize label="Resize tile" data-tile-resize className="tile-tools pl-resize" onPointerDown={(event) => { event.stopPropagation(); onGesture(tile.id, "resize", event); }} />}
     </article>
+  );
+}
+
+/** A tile's own actions in its ⋯ menu, between its size and Remove tile. Right-click holds the same and more. */
+function TileActions({ deps, close }: { deps: Parameters<typeof plotTileActions>[0] & { canDuplicate: boolean }; close: () => void }) {
+  const actions = plotTileActions(deps);
+  const run = (action: () => unknown) => () => {
+    close();
+    void action();
+  };
+  return (
+    <div data-plot-tile-actions>
+      <MenuItem onClick={run(deps.open)}><Maximize2 size={14} aria-hidden />Open</MenuItem>
+      <MenuItem onClick={run(actions.ask)}><MessageSquarePlus size={14} aria-hidden />Ask Ensemble</MenuItem>
+      <div className="flex items-center gap-1 px-2 py-1 text-[13px]" role="group" aria-label={`Download ${actions.title}`}>
+        <Download size={14} aria-hidden className="text-muted" />
+        <span className="flex-1">Download</span>
+        {(["png", "svg", "pdf"] as const).map((format) => (
+          <button key={format} type="button" className="rounded-md px-1.5 py-0.5 text-[12px] text-muted hover:bg-hover hover:text-ink disabled:opacity-40" disabled={!deps.workspaceId} onClick={run(actions.download(format))}>{format.toUpperCase()}</button>
+        ))}
+      </div>
+      <MenuItem onClick={run(actions.copyImage)} disabled={!actions.canCopyImage}><ImageIcon size={14} aria-hidden />Copy image</MenuItem>
+      <MenuItem onClick={run(actions.copyCode)}><Code2 size={14} aria-hidden />Copy code</MenuItem>
+      {deps.readOnly ? null : <MenuItem onClick={run(deps.duplicate)} disabled={!deps.canDuplicate}><Copy size={14} aria-hidden />Duplicate</MenuItem>}
+    </div>
   );
 }

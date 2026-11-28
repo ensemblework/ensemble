@@ -2,12 +2,12 @@
 
 import dynamic from "next/dynamic";
 import { useMemo, useRef, useId, useState } from "react";
-import { tileSchema, type Frame, type LinkChoice, type PlotConfig, type PoolColumn, type PoolDataset, type WorkspaceTile } from "@ensemble/shared-types";
+import { parseRef, sharesX, tileSchema, type Frame, type LinkChoice, type PlotConfig, type PoolColumn, type PoolDataset, type WorkspaceTile } from "@ensemble/shared-types";
 import { ChartView } from "@/components/plots/chart-view";
 import { FigureOutput, RunButton, useFigureRun } from "@/components/plots/figure-run";
 import { figureBytes } from "@/lib/plots/figure-file";
 import { ColumnSelect } from "@/components/plots/column-select";
-import { StyleTab } from "@/components/plots/studio";
+import { FilterFields, FieldSelect, LinesTab, StyleTab } from "@/components/plots/studio";
 import { useModalFocus } from "@/lib/modal-focus";
 import { ModalScope, Toggle } from "@/components/ui";
 import { renderPlot } from "@/lib/plots/render";
@@ -19,7 +19,11 @@ import { SplitHandle, useSplit } from "@/components/plots/split";
 
 const Code = dynamic(() => import("./code-pane").then((mod) => mod.PlotCodePane), { ssr: false });
 
-const TABS = ["Encode", "Style", "Code", "Export"] as const;
+const TABS = ["Encode", "Style", "Lines", "Code", "Export"] as const;
+/** A space the person can only view: its code can be read and the tile exported. */
+const VIEW_TABS = ["Code", "Export"] as const;
+/** Charts that draw each Y against an X, where rows sharing an X are combined and colour-by splits a series. */
+const BY_X = new Set<PlotConfig["chart"]>(["line", "area", "stacked-area", "bar", "stacked-bar", "stacked-bar-100", "bar-horizontal", "stacked-bar-horizontal", "step", "waterfall", "combo", "scatter"]);
 const PANEL_KEY = "ensemble.plots.sidePanelShare";
 
 export function FocusEditor({
@@ -31,6 +35,7 @@ export function FocusEditor({
   datasets,
   links,
   workspaceId,
+  readOnly = false,
   onChange,
   onClose,
 }: {
@@ -42,13 +47,15 @@ export function FocusEditor({
   datasets: PoolDataset[];
   links: Record<string, LinkChoice>;
   workspaceId: string | null;
+  readOnly?: boolean;
   onChange: (tile: WorkspaceTile) => void;
   onClose: () => void;
 }) {
   const toast = useToast();
   const ref = useRef<HTMLDivElement>(null);
   const modalId = useId();
-  const [tab, setTab] = useState<(typeof TABS)[number]>("Encode");
+  const tabs: ReadonlyArray<(typeof TABS)[number]> = readOnly ? VIEW_TABS : TABS;
+  const [tab, setTab] = useState<(typeof TABS)[number]>(tabs[0]!);
   const [closing, setClosing] = useState(false);
   const panelRow = useRef<HTMLDivElement>(null);
   const [panelShare, setPanelShare, panelDefault] = useSplit(PANEL_KEY, 0.32);
@@ -127,13 +134,13 @@ export function FocusEditor({
           <SplitHandle container={panelRow} value={panelShare} fallback={panelDefault} side="right" label="Panel width" onChange={setPanelShare} className="pl-split-edge" />
           <div className="pl-focus-head pl-focus-tabs" data-plot-tabs>
             <div role="tablist" aria-label="Chart settings" className="pl-tabs">
-              {TABS.map((name) => (
+              {tabs.map((name) => (
                 <button key={name} type="button" role="tab" aria-selected={tab === name} aria-controls={`${modalId}-panel`} tabIndex={tab === name ? 0 : -1} onKeyDown={(event) => {
                   const direction = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
                   if (!direction && event.key !== "Home" && event.key !== "End") return;
                   event.preventDefault();
-                  const next = event.key === "Home" ? 0 : event.key === "End" ? TABS.length - 1 : (TABS.indexOf(name) + direction + TABS.length) % TABS.length;
-                  setTab(TABS[next]!);
+                  const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (tabs.indexOf(name) + direction + tabs.length) % tabs.length;
+                  setTab(tabs[next]!);
                   event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("button")[next]?.focus();
                 }} className="pl-tab" onClick={() => setTab(name)}>{name}</button>
               ))}
@@ -143,13 +150,14 @@ export function FocusEditor({
             </button>
           </div>
           <div id={`${modalId}-panel`} role="tabpanel" aria-label={tab} className={`min-h-0 flex-1 ${tab === "Code" ? "flex flex-col overflow-hidden p-3" : "overflow-auto p-3"}`}>
-            {script.edited && (tab === "Encode" || tab === "Style") ? (
+            {script.edited && (tab === "Encode" || tab === "Style" || tab === "Lines") ? (
               <p className="pl-note mb-3" data-plot-code-note>
                 This tile&rsquo;s code is edited, so exports draw the code. Changes here show on the canvas only until you reset the code.
               </p>
             ) : null}
-            {tab === "Encode" ? <Encode columns={columns} tile={tile} warnings={warnings} onChange={onChange} /> : null}
+            {tab === "Encode" ? <Encode columns={columns} tile={tile} frame={frame} config={config} warnings={warnings} onChange={onChange} /> : null}
             {tab === "Style" ? <StyleTab config={config} update={apply} /> : null}
+            {tab === "Lines" ? <LinesTab config={config} update={apply} /> : null}
             {tab === "Code" ? (
               <div className="flex min-h-0 flex-1 flex-col gap-3" data-plot-code data-code-edited={script.edited ? "1" : "0"}>
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
@@ -159,6 +167,7 @@ export function FocusEditor({
                   <div className="min-h-0 flex-1">
                     <Code
                       value={script.code}
+                      readOnly={readOnly}
                       onChange={editCode}
                       onRun={runCode}
                       errorLine={figure.state.line}
@@ -166,7 +175,7 @@ export function FocusEditor({
                       actions={
                         <>
                           <RunButton running={figure.state.status === "running"} disabled={!workspaceId} onRun={runCode} />
-                          {script.edited ? <button type="button" className="btn px-2 py-0.5 text-[12px]" data-plot-code-reset onClick={() => onChange(tileSchema.parse({ ...tile, code: null }))}>Reset to generated</button> : null}
+                          {script.edited && !readOnly ? <button type="button" className="btn px-2 py-0.5 text-[12px]" data-plot-code-reset onClick={() => onChange(tileSchema.parse({ ...tile, code: null }))}>Reset to generated</button> : null}
                         </>
                       }
                     />
@@ -183,7 +192,7 @@ export function FocusEditor({
   );
 }
 
-function Encode({ columns, tile, warnings, onChange }: { columns: PoolColumn[]; tile: WorkspaceTile; warnings: string[]; onChange: (tile: WorkspaceTile) => void }) {
+function Encode({ columns, tile, frame, config, warnings, onChange }: { columns: PoolColumn[]; tile: WorkspaceTile; frame: Frame; config: PlotConfig; warnings: string[]; onChange: (tile: WorkspaceTile) => void }) {
   const set = (patch: Partial<WorkspaceTile>) => onChange(tileSchema.parse({ ...tile, ...patch }));
   const setY = (ids: string[]) => {
     const series = ids.map((ref) => {
@@ -193,6 +202,13 @@ function Encode({ columns, tile, warnings, onChange }: { columns: PoolColumn[]; 
     });
     set({ yRefs: ids, series });
   };
+  // Colour-by and the filter read the X column's table; a seed summary or a join draws its own table.
+  const xTable = tile.xRef && !tile.seedRef && !parseRef(tile.xRef).join ? parseRef(tile.xRef).datasetId : null;
+  const own = xTable ? columns.filter((column) => !parseRef(column.id).join && parseRef(column.id).datasetId === xTable) : [];
+  const names = own.map((column) => column.name);
+  const groups = own.filter((column) => column.type === "category" || column.type === "text").map((column) => column.name);
+  const byX = BY_X.has(tile.chart) && Boolean(xTable);
+  const merged = byX && sharesX(frame, config);
   return (
     <div className="space-y-3 text-[13px]" data-plot-encode>
       <ColumnSelect label="X axis" columns={columns} selected={tile.xRef ? [tile.xRef] : []} multiple={false} onChange={(ids) => set({ xRef: ids[0] ?? null })} />
@@ -209,6 +225,21 @@ function Encode({ columns, tile, warnings, onChange }: { columns: PoolColumn[]; 
           set({ series: tile.series.map((series, seriesIndex) => seriesIndex === index ? { ...series, axis } : series) });
         }}
       />
+      {byX && tile.chart !== "scatter" ? (
+        <div data-plot-agg>
+          <FieldSelect
+            label="Rows that share an X"
+            value={tile.agg === "none" ? "mean" : tile.agg}
+            options={[{ value: "mean", label: "Mean" }, { value: "median", label: "Median" }, { value: "sum", label: "Sum" }, { value: "count", label: "Count" }]}
+            onChange={(value) => set({ agg: value as WorkspaceTile["agg"] })}
+          />
+          {merged ? <p className="mt-1 text-[12px] text-muted" data-plot-merged>Several rows share an X, so each point combines them.</p> : null}
+        </div>
+      ) : null}
+      {byX && groups.length ? (
+        <FieldSelect label="Colour by" value={tile.colorBy ?? ""} options={[{ value: "", label: "None" }, ...groups.map((name) => ({ value: name, label: name }))]} onChange={(value) => set({ colorBy: value || null })} />
+      ) : null}
+      {byX ? <FilterFields config={tile} names={names} update={(patch) => set(patch)} /> : null}
       <div className="flex flex-wrap gap-3 text-[12px]" data-log-axes>
         <span className="flex items-center gap-2"><Toggle checked={tile.xLog} label="Log X" onChange={(value) => set({ xLog: value })} /> Log X</span>
         <span className="flex items-center gap-2"><Toggle checked={tile.yLogLeft} label="Log left" onChange={(value) => set({ yLogLeft: value })} /> Log left</span>

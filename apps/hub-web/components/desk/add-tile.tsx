@@ -29,7 +29,7 @@ const SHORTCUTS: Partial<Record<WidgetId, { href: string; action: string }>> = {
   people: { href: "/context?tab=people", action: "Open people" },
 };
 
-export function AddTileButton({ deskId, plots, startOpen = false }: { deskId: DeskId; plots: boolean; startOpen?: boolean }) {
+export function AddTileButton({ deskId, startOpen = false }: { deskId: DeskId; startOpen?: boolean }) {
   const [open, setOpen] = useState(startOpen);
   useEffect(() => {
     if (startOpen) setOpen(true);
@@ -45,12 +45,12 @@ export function AddTileButton({ deskId, plots, startOpen = false }: { deskId: De
         <Plus size={13} />
         Add a tile
       </button>
-      {open ? <AddTileDialog deskId={deskId} plots={plots} onClose={() => setOpen(false)} /> : null}
+      {open ? <AddTileDialog deskId={deskId} onClose={() => setOpen(false)} /> : null}
     </>
   );
 }
 
-export function AddTileDialog({ deskId, onClose }: { deskId: DeskId; plots?: boolean; onClose: () => void }) {
+export function AddTileDialog({ deskId, onClose }: { deskId: DeskId; onClose: () => void }) {
   const client = useQueryClient();
   const gallery = useRef<HTMLDivElement>(null);
   const [pane, setPane] = useState("browse");
@@ -70,7 +70,8 @@ export function AddTileDialog({ deskId, onClose }: { deskId: DeskId; plots?: boo
   const catalog = new Map(specPool());
   for (const spec of layout.defaults) catalog.set(spec.key, spec);
   const diagramsOn = useModuleOn("diagrams");
-  const candidates = [...catalog.values()].filter((spec) => tileFitsRole(spec.key, role) && (spec.key !== "diagrams" || diagramsOn));
+  const plotsOn = useModuleOn("plots");
+  const candidates = [...catalog.values()].filter((spec) => tileFitsRole(spec.key, role) && (spec.key !== "diagrams" || diagramsOn) && (spec.key !== "plots" || plotsOn));
   // Prefer the current desk's version when two keys draw the same content.
   const native = new Set(layout.defaults.map((s) => s.key));
   const all = candidates.filter((spec) => !candidates.some((other) => other.key !== spec.key && other.title === spec.title && (native.has(other.key) && !native.has(spec.key) || native.has(other.key) === native.has(spec.key) && candidates.indexOf(other) < candidates.indexOf(spec))));
@@ -127,6 +128,10 @@ export function AddTileDialog({ deskId, onClose }: { deskId: DeskId; plots?: boo
   </Dialog>;
 }
 
+/** Ids this strip can draw: a shortcut, a live list, or Completed. Saved plots is the Plots tile of the layout. */
+const FEEDS: WidgetId[] = ["calendar", "timetable", "deliverables", "assignment-countdown"];
+const drawable = (id: WidgetId) => id === "completed" || FEEDS.includes(id) || Boolean(SHORTCUTS[id]);
+
 /** Tiles the person placed. A module that is off hides its tiles and leaves the saved ids alone. */
 export function AddedTiles() {
   const client = useQueryClient();
@@ -134,7 +139,7 @@ export function AddedTiles() {
   const prefs = useQuery({ queryKey: ["preferences"], queryFn: api.preferences });
   const visible = readAdded(prefs.data?.preferences).filter((id) => {
     const requires = WIDGET_REGISTRY[id].requires;
-    return !requires || hasModule(shell.data?.modules, requires);
+    return drawable(id) && (!requires || hasModule(shell.data?.modules, requires));
   });
   const done = useQuery({
     queryKey: ["completed", "", "task"],
@@ -142,7 +147,7 @@ export function AddedTiles() {
     enabled: visible.includes("completed"),
     staleTime: 20_000,
   });
-  const feed = useQuery({ queryKey: ["widget-feed"], queryFn: api.widgetFeed, enabled: visible.some((id) => ["calendar", "timetable", "deliverables", "assignment-countdown"].includes(id)), staleTime: 20_000 });
+  const feed = useQuery({ queryKey: ["widget-feed"], queryFn: api.widgetFeed, enabled: visible.some((id) => FEEDS.includes(id)), staleTime: 20_000 });
   if (!visible.length) return null;
   return (
     <section data-desk-added className="col" style={{ gap: 10, marginTop: 12 }}>
@@ -177,7 +182,7 @@ export function AddedTiles() {
               ) : (
                 <div className="mt-2 space-y-2 text-[13px]">
                   {rows.length ? <ul className="space-y-1">{rows.slice(0, 4).map((row) => <li key={row.id}>{row.href ? <a href={row.href} className="break-words hover:underline">{row.title}</a> : <span className="break-words">{row.title}</span>}{row.date ? <span className="ml-2 text-[12px] text-muted">{new Date(row.date).toLocaleDateString()}</span> : null}</li>)}</ul>
-                    : <p className="text-muted">{feed.isLoading && ["calendar", "timetable", "deliverables", "assignment-countdown"].includes(id) ? "Loading…" : feed.isError && ["calendar", "timetable", "deliverables", "assignment-countdown"].includes(id) ? "Could not load this tile. Reopen Today to retry." : shortcut ? spec.empty ?? spec.blurb ?? "Open this area to get started." : "This shortcut is not available yet. Choose a live tile from Add a tile."}</p>}
+                    : <p className="text-muted">{feed.isLoading && FEEDS.includes(id) ? "Loading…" : feed.isError && FEEDS.includes(id) ? "Could not load this tile. Reopen Today to retry." : spec.empty ?? spec.blurb ?? "Open this area to get started."}</p>}
                   {shortcut ? <a href={shortcut.href} className="inline-flex text-accent hover:underline">{shortcut.action}</a> : null}
                 </div>
               )}

@@ -83,14 +83,17 @@ function SizeStep({ label, value, unit, min, max, onChange, title }: { label: "W
   );
 }
 
-/** A tile's ⋯ menu. Size steps are left out where tiles cannot be resized (a phone). */
-function TileOptions({ title, size, limits, heights, onResize, onRemove }: { title: string; size: TileSize; limits: TileLimits; heights: boolean; onResize?: (size: TileSize) => void; onRemove: () => void }) {
+/**
+ * A tile's ⋯ menu: Width, Height, then `extra` (a tab's own actions for the tile), then Remove tile. Size
+ * steps are left out where tiles cannot be resized (a phone, or a tile the person can only view).
+ */
+export function TileOptions({ title, size, limits, heights, onResize, onRemove, extra, triggerClassName, width = 236 }: { title: string; size: TileSize; limits: TileLimits; heights: boolean; onResize?: (size: TileSize) => void; onRemove?: () => void; extra?: (close: () => void) => ReactNode; triggerClassName?: string; width?: number }) {
   return (
     <Popover
       align="right"
-      width={236}
+      width={width}
       trigger={(open, toggle) => (
-        <button type="button" title="Tile options" aria-label={`Options for ${title}`} aria-haspopup="true" aria-expanded={open} onClick={toggle}>
+        <button type="button" className={triggerClassName} title="Tile options" aria-label={`Options for ${title}`} aria-haspopup="true" aria-expanded={open} onClick={toggle} data-tile-options>
           <Ellipsis size={13} />
         </button>
       )}
@@ -101,13 +104,17 @@ function TileOptions({ title, size, limits, heights, onResize, onRemove }: { tit
             <>
               <SizeStep label="Width" title={title} value={size.c} unit={`of ${GRID_COLUMNS}`} min={limits.minC} max={limits.maxC} onChange={(c) => onResize({ c, r: size.r })} />
               {heights ? <SizeStep label="Height" title={title} value={size.r} unit={size.r === 1 ? "row" : "rows"} min={limits.minR} max={limits.maxR} onChange={(r) => onResize({ c: size.c, r })} /> : null}
-              <div className="my-1 border-t border-[var(--line)]" />
+              {extra || onRemove ? <div className="my-1 border-t border-[var(--line)]" /> : null}
             </>
           ) : null}
-          <MenuItem onClick={() => { close(); onRemove(); }}>
-            <X size={14} aria-hidden />
-            Remove tile
-          </MenuItem>
+          {extra ? extra(close) : null}
+          {extra && onRemove ? <div className="my-1 border-t border-[var(--line)]" /> : null}
+          {onRemove ? (
+            <MenuItem onClick={() => { close(); onRemove(); }}>
+              <X size={14} aria-hidden />
+              Remove tile
+            </MenuItem>
+          ) : null}
         </div>
       )}
     </Popover>

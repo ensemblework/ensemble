@@ -4,7 +4,7 @@ import { loadActiveTemplateId, loadSampleNotice, loadTodayDesk } from "@/lib/ser
 import { TodayBody } from "./body";
 import { TodayDesktop } from "./desktop-page";
 
-export default async function TodayPage({ searchParams }: { searchParams: Promise<{ view?: string; plots?: string; panel?: string; apply?: string; add?: string; form?: string }> }) {
+export default async function TodayPage({ searchParams }: { searchParams: Promise<{ view?: string; apply?: string; add?: string; form?: string }> }) {
   if (desktopExport()) return <TodayDesktop />;
   const params = await searchParams;
   const widgets = params.view === "widgets";
@@ -21,8 +21,6 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
       nudges={desk.nudges}
       cues={desk.cues}
       samples={samples}
-      plots={params.plots === "1"}
-      panel={params.panel ?? null}
       apply={params.apply === "1"}
       add={params.add === "1"}
       form={params.form ?? null}

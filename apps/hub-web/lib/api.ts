@@ -2259,7 +2259,8 @@ export const api = bindClient({
   plot: (id: string) => get<{ plot: { id: string; title: string; datasetId: string | null; config: unknown; code: string }; spark: number[] }>(`/api/plots/${id}`),
   createPlot: (body?: { title?: string; datasetId?: string }) => post<{ plot: { id: string; title: string } }>("/api/plots", body ?? {}),
   createPlotSpace: () => post<{ plot: { id: string; title: string } }>("/api/plots", { title: "Untitled space", config: emptyWorkspace() }),
-  updatePlot: (id: string, body: { title?: string; datasetId?: string | null; config?: unknown; code?: string }) => patch<{ plot: { id: string } }>(`/api/plots/${id}`, body),
+  updatePlot: (id: string, body: { title?: string; datasetId?: string | null; config?: unknown; code?: string }, options: { keepalive?: boolean } = {}) =>
+    request<{ plot: { id: string } }>(`/api/plots/${id}`, { method: "PATCH", json: body, base: knownRecords.get(`/api/plots/${id}`), surviveNavigation: true, ...(options.keepalive ? { keepalive: true } : {}) }),
   duplicatePlot: (id: string) => post<{ plot: { id: string; title: string } }>(`/api/plots/${id}/duplicate`),
   deletePlot: (id: string) => del<void>(`/api/plots/${id}`),
   createPlotDataset: (body: Record<string, unknown>) =>
@@ -2278,8 +2279,9 @@ export const api = bindClient({
     get<{ code: string; datasets: Array<{ name: string; columns: string[]; rows: Array<Array<string | number | null>> }> }>(`/api/plots/${id}/render-input${qs({ accent })}`),
   plotWorkspace: (id?: string) =>
     get<{ workspace: { id: string; title: string; config: unknown; code: string; updatedAt: string } }>(`/api/plots/workspace${qs({ id })}`),
-  savePlotWorkspace: (body: { id?: string; config: unknown; code?: string; title?: string }) =>
-    request<{ workspace: { id: string; config: unknown; code: string } }>("/api/plots/workspace", { method: "PUT", json: body, base: body.id ? knownRecords.get(`/api/plots/${body.id}`) : undefined }),
+  /** Survives leaving the page it was made on; `keepalive` also survives closing the tab. */
+  savePlotWorkspace: (body: { id?: string; config: unknown; code?: string; title?: string }, options: { keepalive?: boolean } = {}) =>
+    request<{ workspace: { id: string; title: string; config: unknown; code: string; updatedAt: string } }>("/api/plots/workspace", { method: "PUT", json: body, base: body.id ? knownRecords.get(`/api/plots/${body.id}`) : undefined, surviveNavigation: true, ...(options.keepalive ? { keepalive: true } : {}) }),
   deletePlotDataset: (id: string) => del<void>(`/api/plots/datasets/${id}`),
   diagramFreshness: (id: string) => get<{ stale: boolean; reasons: string[] }>(`/api/diagrams/${id}/freshness`),
   layout: (surface: "today" | "context" | "board") =>

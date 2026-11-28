@@ -158,6 +158,7 @@
 /* One focus edge, on the field's own border (as .field does): no ring drawn a little way outside it. */
 .pl-input:focus-visible,
 .pl-select:focus-visible,
+.pl-search-input:focus-visible,
 .pl-tweak-title:focus-visible,
 .pl-textarea:focus-visible {
   outline: none !important;

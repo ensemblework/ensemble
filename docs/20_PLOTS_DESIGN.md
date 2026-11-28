@@ -2,7 +2,7 @@
 
 Create a 2D chart in **Plots** by adding a dataset, choosing a chart and mapping its columns. Adjust the figure, then export it for your paper or report. The defaults suit analysts, data scientists and ML researchers preparing publication figures; decoration that obscures values is left out.
 
-Plots is an optional module. It is off until the person enables it, and availability follows the profile/template and saved module settings. Desk plot slots use the `desk.plots` preference (`components/desk/view.tsx`).
+Plots is an optional module. It is off until the person enables it, and availability follows the profile/template and saved module settings. On a desk's Today it is the **Plots** tile of the layout (`components/desk/plots-tile.tsx`), offered in Add a tile while the module is on; it lists the newest plot spaces (opening `/plots?space=<id>`) and saved plots. A Plots tile placed before it was part of the layout (the old Saved plots starter, or the `desk.plots` preference) shows as this tile until removed.
 
 Where plot Python runs:
 
@@ -11,7 +11,7 @@ Where plot Python runs:
 
 ## 4. What the tab does
 
-Open `/plots` and choose **Enable** if the module is off. This adds Plots to the sidebar and command palette, a Saved plots tile on Today with a skippable tour, and the assistant’s plot tools. Turning Plots off hides these controls and keeps your data.
+Open `/plots` and choose **Enable** if the module is off. This adds Plots to the sidebar and command palette and the assistant’s plot tools, and asks once "Add a Plots tile to Today?" with **Add** and **Not now** (`components/features/tour.tsx`; Add places the tile with `placeDeskTile`, `components/desk/place-tile.ts`; without a desk nothing is asked). Turning Plots off hides these controls and keeps your data.
 
 ### Add data
 
@@ -46,7 +46,7 @@ CodeMirror in Python mode, lazy-loaded, with the Code tab's shared theme picker 
 **Figure beside code** (screens 1,024 px and wider; `useFigureBeside` in `figure-run.tsx`) and **Wrap lines** are kept per browser. A failure shows the message with its line ("Line 4: NameError: …", `scriptErrorLine` in `lib/plots/render.ts`) and marks that line (`components/plots/code-pane.tsx`). `plt.show()` and `save()` both capture the figure. The script is stored on the plot.
 ### Saved plots
 
-dataset id, config, style, annotations, optional code; autosave; duplicate. The space menu next to the plot space's title lists them under Saved plots, each opening in its own editor (`/plots/<id>`). An `@` mention renders a card that opens the plot. Ask search returns plots when the module is on.
+dataset id, config, style, annotations (the editor's Lines tab), optional code; autosave of real changes only (opening a plot saves nothing, so the list keeps its order; an edit waiting for the timer is sent on leaving); duplicate. The space menu next to the plot space's title lists them under Saved plots, each opening in its own editor (`/plots/<id>`). An `@` mention renders a card that opens the plot. Ask search returns plots when the module is on.
 
 Assistant tools create and edit plots like tasks (a write waits for Apply); `hub_import_dataset` makes a dataset from pasted CSV or from a CSV, TSV or `.xlsx` sheet in Files ([11](11_HOW_THE_ASSISTANT_WORKS.md)). Through the Context Bridge a key reads plots and, with changes allowed, makes and edits them (`ensemble_act`, [CONTEXT_BRIDGE §5.1](CONTEXT_BRIDGE.md#51-changes-in-ensemble)).
 
@@ -54,23 +54,25 @@ Plot and plot-space saves carry `_base`, the copy edited. `routes/plots.ts` lock
 
 ## 8. Tiled workspace
 
-The main surface is a **plot space**: a canvas of chart tiles (`components/plots/workspace.tsx`). An account can create, name and switch between several plot spaces; each is stored as a plot whose config has `kind: "workspace"` (routes in §9). Layout and tile config autosave, and switching saves the current space first.
+The main surface is a **plot space**: a canvas of chart tiles (`components/plots/workspace.tsx`). An account can create, name and switch between several plot spaces; each is stored as a plot whose config has `kind: "workspace"` (routes in §9). Layout and tile config autosave; an edit still waiting for the autosave timer is sent when you leave the canvas or close the page, and saves survive navigation. Each save's answer replaces the cached copy, so returning to the canvas shows the latest one; a copy read again from the server never replaces edits not yet saved. Switching sends the current space's unsaved edit (an unchanged space is not saved, so the list keeps its order) and puts the space in the URL (`?space=<id>`).
 
 Renaming patches only the title, so it cannot overwrite a queued layout save. `/plots/<space-id>` redirects to `/plots?space=<id>`. A plot space lives inside one Ensemble space ([28](28_ENSEMBLE_SPACES.md)); it organises charts and files and is not a context-isolation boundary. A saved single plot still opens in the studio.
 
 The top bar has the space's title (edit it in place) with the space switcher, a View only badge or Share, and on the right the **Shared columns** chip when names collide, a **Canvas / Code** switch, **Upload**, **Add tile** and **Export figure**, the one primary button.
 
-Below 640 CSS px the switch and Upload show only their icons. A tile's header has a grip and its title; Open and Delete show on hover, focus or selection.
+Below 640 CSS px the switch and Upload show only their icons. A tile's header has a grip and its title; Open and the ⋯ menu show on hover, focus or selection. The ⋯ menu is Today's tile menu (`TileOptions`, `components/desk/arrange.tsx`): Width and Height, the tile's own Open, Ask Ensemble, Download (PNG, SVG, PDF), Copy image, Copy code and Duplicate, then Remove tile.
 
-Right-clicking a tile gives Open, Ask Ensemble ▸ (Explain this chart, Suggest a clearer chart, Write a caption: the chart and its code go with the question), Attach to assistant, Download ▸ PNG / SVG / PDF, Copy image, Copy code, Copy title, Duplicate and Delete (`components/plots/tile-menu.ts`).
+Right-clicking a tile gives Open, Ask Ensemble ▸ (Explain this chart, Suggest a clearer chart, Write a caption: the chart and its code go with the question), Attach to assistant, Download ▸ PNG / SVG / PDF, Copy image, Copy code, Copy title, Duplicate and Remove tile (`components/plots/tile-menu.ts`; both menus run `plotTileActions`).
+
+A space you can only view has no quick edit, moving, resizing, Remove or Duplicate; its title is not editable, and its tile editor shows Code (read only) and Export.
 
 The open tile's editor has Close (×, or Esc) at the top right; its settings panel is dragged wider or narrower between a quarter and 60% of the editor (arrow keys too; double-click resets), and so is the code beside the figure in the canvas Code view (`components/plots/split.tsx`).
 
-The Add tile, Add data and Export figure dialogs share one dialog frame (`components/plots/plot-dialog.tsx`) with a title, a line under it and Close. Styles are in `components/plots/plots.css`.
+The Add tile, Add data and Export figure dialogs share one dialog frame (`components/plots/plot-dialog.tsx`) with a title, a line under it and Close; focus stays in the dialog (`useModalFocus`), so typing never moves it to Close. Styles are in `components/plots/plots.css`.
 
 ### Packing
 
-A **12-column grid with vertical compaction** (the Grafana rule; `packages/shared-types/src/plots-pack.ts`). Each tile stores `col`, `row`, `w`, `h`; minimum 3 × 3 so a tile cannot collapse into an unreadable sliver. A gutter separates tiles.
+A **12-column grid with vertical compaction** (the Grafana rule; `packages/shared-types/src/plots-pack.ts`). Each tile stores `col`, `row`, `w`, `h`; minimum 3 × 3 so a tile cannot collapse into an unreadable sliver, and at most 16 rows tall (`MAX_H`; moving and resizing stop there). A space holds 24 tiles and 24 tables: Add tile, Duplicate and Upload are disabled at the limit. A save that still fails says so in words, not the validator's. A gutter separates tiles.
 
 The chart is clipped to its tile, and a `ResizeObserver` calls `chart.resize()` (throttled to one animation frame) when the tile's size changes. A tile moved by its header lifts and follows the pointer exactly; a tile resized by its corner keeps its size while a dashed ghost shows the snapped size (columns × rows).
 
@@ -79,8 +81,8 @@ Either way the ghost marks the target cells, and the other tiles re-pack only wh
 Overlapping tiles are pushed down, then every tile moves up until it meets another tile or the top. The column is left alone, so a tile parked on the right stays there.
 
 - **Click** selects a tile and opens quick edit on it (title, series colour, line style).
-- **Double-click, Open or Enter** expands it into the focused editor: the chart plus encode, style, lines, code, export and axis side per series. Hover shows resize handles, Open and Delete.
-- **Keyboard**, with the tile focused: arrows move it one cell, Shift+arrows resize, Delete removes (with a toast Undo that puts it back in a free position), Enter opens. Controls inside a tile keep their normal keys. Escape closes the editor; a nested popover takes Escape first.
+- **Double-click, Open or Enter** expands it into the focused editor: the chart plus Encode, Style, Lines (horizontal and vertical lines, `y = mx + c`, bands), Code and Export, and axis side per series. For a chart drawn against an X, Encode also has **Rows that share an X** (Mean by default; Median, Sum, Count), with a line saying when rows are combined, **Colour by** (a category or text column of the X table) and one filter. Hover shows resize handles, Open and Delete.
+- **Keyboard**, with the tile focused: arrows move it one cell, Shift+arrows resize, Delete removes (with a toast Undo that puts it back in a free position, only in the space it came from), Enter opens. Controls inside a tile keep their normal keys. Escape closes the editor; a nested popover takes Escape first.
 - Below 768 CSS px the focused editor stacks the chart above a full-width scrolling settings panel, hides the width grip and keeps Back reachable (`components/plots/focus-editor.tsx`). Settings tabs use Left/Right, Home and End.
 
 ### Adding a tile
@@ -95,7 +97,9 @@ The **Add data** dialog takes a drop, a file from **Choose a file**, a public Sh
 
 Browser parsing, server parsing and fetching a link show a local activity indicator and the actual stage, without a percentage. The column summary appears as soon as the response arrives; no simulated scanning or minimum display time delays it.
 
-Review the file name, row count, columns and detected types on the next screen. Change a column type when needed. Choose **OK** to keep the dataset on the workspace, or **Cancel** to delete it.
+Review the file name, row count, columns and detected types on the next screen. Change a column type when needed. Choose **OK** to keep the dataset on the workspace, or **Cancel** to delete it; closing the dialog there (×, Esc, the backdrop) is Cancel too, and a table that arrives after the dialog closed is deleted. A paste is named `pasted`, or `pasted 2` when a table on the canvas has that name.
+
+Each table on a canvas loads on its own. While one loads, its tiles say so; one that fails shows a single line with **Retry**. A table no longer on the account (deleted by the assistant or in another tab) leaves the space: `GET` and `PUT /api/plots/workspace` keep only the account's live tables.
 
 ### Duplicate column names
 
@@ -122,7 +126,7 @@ Gallery entries, not a second chart engine:
 
 A training curve wants a step, a measure and an optional seed: per-seed rows are averaged and the sample standard deviation shaded. An ablation wants a mean and an error column.
 
-An empty space starts with **Upload a table**; there is no sample-data action. With a table and no tiles it offers **Add your first chart**. Add tile and Export figure wait until there is something to add or export. The space switcher is a menu beside the title (each space, then New space).
+A new tile is named by what it shows ("loss and accuracy by step"; a confusion matrix keeps its chart name). An empty space starts with **Upload a table**; there is no sample-data action. With a table and no tiles it offers **Add your first chart**. Add tile and Export figure wait until there is something to add or export. The space switcher is a menu beside the title (each space, then New space).
 
 In Add tile each slot names the column chosen for it, the columns list marks which slot each fills, and the slot rules are behind the information icon. On a phone (narrower than 640 CSS pixels) tiles stack at full width in reading order; their saved places do not change. An empty cell is left out of a box or violin plot rather than counted as zero, and a scatter always draws its points.
 
@@ -136,7 +140,8 @@ The script plots each tile's table, including a join, so the file matches the ca
 
 `load(name)` resolves every dataset on the workspace by its visible name (a repeated name is numbered, `runs 2`, as `render-input` numbers it). `save()` captures the figure. No file path is shown. Both Code panels have **Run** with the figure under the code or, with **Figure beside code**, beside it (§4 item 9). Scripts come from `apps/hub-web/lib/plots/tile-code.ts`.
 
-- **A tile's Code tab** (in the focused editor) shows the matplotlib that draws that tile from its settings: its series and marks (line, bar, scatter, area, step, box, violin, heatmap, histogram, pie), error bars or bands, seed mean and std, axis labels, title, colours, ticks and legend (`matplotlibSource` in `packages/shared-types/src/plots-matplotlib.ts`). It loads the tile's file by name; a tile joined across files has its rows written into the script. The run's figure fills the editor's preview, with a Chart / Code output switch.
+- **A tile that combines rows, filters or colours by a column** writes the table it draws (`drawnTable` in `plots-frame.ts`: the filter applied, rows sharing an X combined, one column per coloured series) into its script and its canvas panel, so every export matches the canvas.
+- **A tile's Code tab** (in the focused editor) shows the matplotlib that draws that tile from its settings: its series and marks (line, bar, scatter, area, step, box, violin, heatmap, histogram, pie), error bars or bands, seed mean and std, axis labels, title, colours, ticks and legend (`matplotlibSource` in `packages/shared-types/src/plots-matplotlib.ts`). It loads the tile's file by name; a tile joined across files has its rows written into the script. Its tick, line-label and X-order helpers (`short_number`, `label_line`, `order_rows`) come from the runtime's `ensemble_plots` module (`HELPER` in `worker.py`, with `apply_style`), so the script starts at the figure. The run's figure fills the editor's preview, with a Chart / Code output switch.
 - **Editing it** stores the text on the tile (`code`, up to 40,000 characters). From then on the tile's export and its Export figure panel draw that code; Encode and Style still change the canvas chart but not the code, and both tabs say so. The tile shows a small **Code** mark. **Reset to generated**, or typing the generated text back, clears the edit.
 - **The canvas Code view** (**Code** in the top bar's Canvas / Code switch) is a full-width editor that starts from every tile as one panel figure, with files loaded by name (rows written in only for a join or a seed summary); with no drawable tile it starts from the first file's first two columns. Edits are saved as the plot space's `code`; Reset to generated clears them.
 - **Export figure** with edited canvas code offers a choice, starting on **your edited canvas code** (the script as it is, with its own size and layout, so only DPI applies) or **the tiles**. A tile with edited code is drawn from its code either way: the panel is that script's figure, run with its style changes undone afterwards, and the dialog names those tiles. In PDF, SVG and EPS such a panel is a picture at the chosen DPI; the tile's own Export gives the vector file. A failure in a tile's code names the panel and its line.
@@ -153,7 +158,7 @@ Its bottom bar resizes the height (drag or arrow keys, 180 px minimum; Esc durin
 
 Removing it (or Backspace) changes only the document; the saved chart and its files remain. A page's Download draws it as a picture in every format that holds one ([32 §6](32_FILES.md#6-pages)).
 
-On screen, category labels on the x axis turn (32°) only when they would not fit side by side at the chart's measured width (`chartOption` with `width`, `lib/plots/option.ts`); the x title sits below them, clear of the zoom slider, and a still picture for a document (`print`) has no slider.
+On screen, category labels on the x axis turn (32°) only when they would not fit side by side at the chart's measured width (`chartOption` with `width`, `lib/plots/option.ts`); the x title sits below them, clear of the zoom slider, and a still picture for a document (`print`) has no slider. Tick, axis-title and legend text keep the Hub's 12 px minimum on screen (a still picture keeps the size chosen in Style). A Y axis with one measure is titled by it, including that measure split by Colour by ("loss · model a"); an axis shared by different measures has no title and the legend names them (`sharedMeasure`, used by the screen and the matplotlib export alike).
 
 ## 2. Data ingestion
 
@@ -334,11 +339,11 @@ Follows [CACHING.md](CACHING.md): keep caches small and drop them when the bytes
 
 ECharts and CodeMirror are dynamic imports from the studio and the code pane; the Plots list page does not import them. Loaders use `useDelayedFlag`, so a fast parse does not flash a spinner. The studio reserves its title, controls and figure area while its plot query loads, with Retry on failure.
 
-Inline plot cards reserve their saved height, or a 1.6 aspect ratio until the chart dimensions are known. Desk tiles do not import ECharts; the Saved plots tile is a list of links.
+Inline plot cards reserve their saved height, or a 1.6 aspect ratio until the chart dimensions are known. Desk tiles do not import ECharts; the Plots tile on Today is a list of links.
 
 ### 9. API
 
-`apps/hub-api/src/routes/plots.ts`. The routes are classed `shared` in `sharing/policy.ts`: members of a shared Ensemble space use them like other shared content, and one plot or plot space can be shared on its own (`plot`, `plot_space`; view reads, edit saves) ([29](29_SHARING.md)). Dataset ids in a workspace config are ownership-checked on create and save.
+`apps/hub-api/src/routes/plots.ts`. The routes are classed `shared` in `sharing/policy.ts`: members of a shared Ensemble space use them like other shared content, and one plot or plot space can be shared on its own (`plot`, `plot_space`; view reads, edit saves) ([29](29_SHARING.md)). Dataset ids in a workspace config are checked on create, read and save: an id that is not one of the account's live tables is dropped.
 
 | Method | Path | What |
 |---|---|---|

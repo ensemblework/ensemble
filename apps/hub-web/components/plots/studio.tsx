@@ -33,6 +33,7 @@ import { seriesSwatchColor } from "@/lib/plots/theme";
 import { useToast } from "@/components/toast";
 import { InfoTip, InlineEdit, Popover, Segmented, Skeleton, Toggle, cx } from "@/components/ui";
 import { LoadError } from "@/components/load-error";
+import { useSpaceAccess } from "@/lib/access";
 
 const CodePane = dynamic(() => import("./code-pane").then((mod) => mod.PlotCodePane), { ssr: false });
 
@@ -47,7 +48,7 @@ type Dataset = {
   rows: Array<Array<string | number | null>>;
 };
 
-const TABS = ["Data", "Encode", "Style", "Code", "Export"] as const;
+const TABS = ["Data", "Encode", "Style", "Lines", "Code", "Export"] as const;
 
 const CHART_LABEL: Record<(typeof CHART_TYPES)[number], string> = {
   line: "Line",
@@ -128,8 +129,12 @@ export function PlotStudio({ plotId }: { plotId: string }) {
     if (renderUrl) URL.revokeObjectURL(renderUrl);
   }, [renderUrl]);
   const [errorText, setErrorText] = useState("");
-  const saveTimer = useRef(0);
   const slow = useDelayedFlag(Boolean(busy));
+  const canEdit = useSpaceAccess().canEdit;
+  /** What the server has, so opening a plot (or an edit typed back) saves nothing. */
+  const saved = useRef("");
+  /** An edit waiting for the autosave timer. Leaving the plot or the page sends it at once. */
+  const pending = useRef<{ title: string; config: PlotConfig; code: string; snapshot: string } | null>(null);
 
   useEffect(() => {
     if (!plot.data) return;
@@ -138,7 +143,9 @@ export function PlotStudio({ plotId }: { plotId: string }) {
       router.replace(`/plots?space=${plotId}`);
       return;
     }
-    setConfig(plotConfigSchema.parse(plot.data.plot.config));
+    const loaded = plotConfigSchema.parse(plot.data.plot.config);
+    saved.current = JSON.stringify({ title: plot.data.plot.title, config: loaded, code: plot.data.plot.code });
+    setConfig(loaded);
     setTitle(plot.data.plot.title);
     setCode(plot.data.plot.code);
     if (plot.data.plot.datasetId) {
@@ -146,14 +153,42 @@ export function PlotStudio({ plotId }: { plotId: string }) {
     }
   }, [plot.data, plotId, router]);
 
+  const flush = (keepalive = false) => {
+    const next = pending.current;
+    if (!next) return;
+    pending.current = null;
+    saved.current = next.snapshot;
+    void api.updatePlot(plotId, { title: next.title, config: next.config, code: next.code }, { keepalive: keepalive && next.snapshot.length < 60_000 })
+      .then(() => client.invalidateQueries({ queryKey: ["plots"] }))
+      .catch((error: Error) => {
+        saved.current = "";
+        toast(error.message, { tone: "error" });
+      });
+  };
+  const flushRef = useRef(flush);
+  flushRef.current = flush;
+
   useEffect(() => {
-    if (!config || !plot.data || isWorkspace(plot.data.plot.config)) return;
-    window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => {
-      void api.updatePlot(plotId, { title, config, code }).then(() => client.invalidateQueries({ queryKey: ["plots"] })).catch((error: Error) => toast(error.message, { tone: "error" }));
-    }, 700);
-    return () => window.clearTimeout(saveTimer.current);
-  }, [config, title, code, plotId, client, plot.data, toast]);
+    if (!config || !plot.data || isWorkspace(plot.data.plot.config) || !canEdit) return;
+    const snapshot = JSON.stringify({ title, config, code });
+    if (snapshot === saved.current) {
+      pending.current = null;
+      return;
+    }
+    pending.current = { title, config, code, snapshot };
+    const timer = window.setTimeout(() => flushRef.current(), 700);
+    return () => window.clearTimeout(timer);
+  }, [config, title, code, plot.data, canEdit]);
+
+  // An edit made just before leaving the plot, or closing the page, is still saved.
+  useEffect(() => {
+    const onHide = () => flushRef.current(true);
+    window.addEventListener("pagehide", onHide);
+    return () => {
+      window.removeEventListener("pagehide", onHide);
+      flushRef.current();
+    };
+  }, []);
 
   const frame = useMemo(() => (dataset ? { columns: dataset.columns, rows: dataset.rows } : null), [dataset]);
 
@@ -317,6 +352,7 @@ export function PlotStudio({ plotId }: { plotId: string }) {
             {tab === "Data" && !dataset ? <p className="text-muted">Drop a file to see the columns.</p> : null}
             {tab === "Encode" && dataset ? <EncodeTab dataset={dataset} config={config} update={update} /> : null}
             {tab === "Style" ? <StyleTab config={config} update={update} /> : null}
+            {tab === "Lines" ? <LinesTab config={config} update={update} /> : null}
             {tab === "Export" && frame ? (
               <ExportTab
                 config={config}
@@ -401,7 +437,7 @@ function DropZone({
   );
 }
 
-function FieldSelect({ label, value, options, onChange, bare = false }: { label: string; value: string; options: Array<{ value: string; label: string }>; onChange: (value: string) => void; bare?: boolean }) {
+export function FieldSelect({ label, value, options, onChange, bare = false }: { label: string; value: string; options: Array<{ value: string; label: string }>; onChange: (value: string) => void; bare?: boolean }) {
   const current = options.find((option) => option.value === value)?.label ?? value;
   return (
     <div className={bare ? "shrink-0" : "block"}>
@@ -497,7 +533,7 @@ function EncodeTab({ dataset, config, update }: { dataset: Dataset; config: Plot
   );
 }
 
-function FilterFields({ config, names, update }: { config: PlotConfig; names: string[]; update: (patch: Partial<PlotConfig>) => void }) {
+export function FilterFields({ config, names, update }: { config: PlotConfig; names: string[]; update: (patch: Partial<PlotConfig>) => void }) {
   const filter = config.filter;
   return (
     <div className="space-y-1">

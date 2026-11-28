@@ -400,3 +400,25 @@ test("category labels turn only when the chart is too narrow for them, and print
   assert.equal((print.dataZoom as unknown[]).length, 0, "a picture has nothing to drag");
   assert.ok(((screen.grid as { bottom: number }).bottom) > ((print.grid as { bottom: number }).bottom), "the slider's room is only kept on screen");
 });
+
+test("tick and legend text keep 12 px on screen and the chosen size in a still picture", () => {
+  const config = { ...defaultPlotConfig(), chart: "line" as const, x: "step", series: [{ y: "loss", axis: "left" as const }] };
+  const frame = { columns: [{ name: "step", type: "number" as const }, { name: "loss", type: "number" as const }], rows: [[1, 0.9], [2, 0.7]] };
+  const screen = chartOption(frame, config, theme);
+  const y = (screen.yAxis as Array<{ axisLabel?: { fontSize?: number } }>)[0];
+  assert.equal(y?.axisLabel?.fontSize, 12);
+  assert.equal((screen.legend as { textStyle?: { fontSize?: number } }).textStyle?.fontSize, 12);
+  const still = chartOption(frame, { ...config, fontSize: 9 }, theme, { print: true });
+  assert.equal((still.yAxis as Array<{ axisLabel?: { fontSize?: number } }>)[0]?.axisLabel?.fontSize, 8);
+});
+
+test("an axis shared by two measures leaves its name to the legend; one measure split by colour keeps it", () => {
+  const frame = {
+    columns: [{ name: "step", type: "number" as const }, { name: "loss", type: "number" as const }, { name: "accuracy", type: "number" as const }, { name: "model", type: "category" as const }],
+    rows: [[1, 0.9, 0.5, "a"], [1, 0.8, 0.6, "b"], [2, 0.7, 0.7, "a"], [2, 0.6, 0.8, "b"]],
+  };
+  const two = chartOption(frame, { ...defaultPlotConfig(), chart: "line", x: "step", series: [{ y: "loss", axis: "left" }, { y: "accuracy", axis: "left" }] }, theme);
+  assert.equal((two.yAxis as Array<{ name?: string }>)[0]?.name, "");
+  const split = chartOption(frame, { ...defaultPlotConfig(), chart: "line", x: "step", colorBy: "model", series: [{ y: "loss", axis: "left" }] }, theme);
+  assert.equal((split.yAxis as Array<{ name?: string }>)[0]?.name, "loss");
+});
