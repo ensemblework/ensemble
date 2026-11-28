@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dueDay, isDateOnlyDue } from "./due-day.js";
+import { dueDay, isDateOnlyDue, isVagueTimeZone } from "./due-day.js";
 
 test("a date-only due keeps its date in every time zone", () => {
   const due = new Date("2026-11-30T00:00:00.000Z");
@@ -28,4 +28,9 @@ test("no due, or one that is not a date, has no day", () => {
   assert.equal(dueDay(undefined), null);
   assert.equal(dueDay(""), null);
   assert.equal(dueDay("soon"), null);
+});
+
+test("UTC and Etc zones say nothing about where the person is", () => {
+  for (const zone of ["UTC", "Etc/UTC", "Etc/GMT+5", "GMT", null]) assert.equal(isVagueTimeZone(zone), true, String(zone));
+  for (const zone of ["Asia/Kolkata", "America/Los_Angeles", "Europe/London"]) assert.equal(isVagueTimeZone(zone), false, zone);
 });

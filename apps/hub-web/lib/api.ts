@@ -1,3 +1,4 @@
+import { browserTimeZone } from "./time-zones";
 import type { SecretAnswer, SecretTarget } from "./node-secret";
 import type { McpOAuthConnections, McpOAuthConsent, McpOAuthDecision, ToolCatalog } from "@ensemble/shared-types";
 import type { LoginAnswer, LoginTarget } from "./node-login";
@@ -233,6 +234,13 @@ export function withShare<T>(share: string | null, fn: () => T): T {
   }
 }
 
+/** The browser's zone on every request (`X-Time-Zone`): the API does that request's day maths in it. */
+function zoneHeader(): Record<string, string> {
+  if (typeof window === "undefined") return {};
+  const zone = browserTimeZone();
+  return zone ? { "X-Time-Zone": zone } : {};
+}
+
 export async function request<T>(path: string, init?: RequestInit & { json?: unknown; surviveNavigation?: boolean; direct?: boolean; base?: SaveObject }): Promise<T> {
   const { json, base, signal: explicit, surviveNavigation, direct, ...rest } = init ?? {};
   const startedAt = ++requestClock;
@@ -246,6 +254,7 @@ export async function request<T>(path: string, init?: RequestInit & { json?: unk
       body: json === undefined ? rest.body : JSON.stringify(base && saveObject(json) ? { ...json, _base: base } : json),
       headers: {
         ...placeHeaders(),
+        ...zoneHeader(),
         ...(json !== undefined ? { "Content-Type": "application/json" } : {}),
         ...(openShare ? { [SHARE_HEADER]: openShare } : {}),
         ...(openLink ? { [LINK_HEADER]: openLink, [VISITOR_HEADER]: visitorId() } : {}),

@@ -7,6 +7,8 @@ import Fastify from "fastify";
 import { ZodError } from "zod";
 import "../config.js";
 import { saveSettings } from "../lib/settings.js";
+import { runInScope } from "../sharing/context.js";
+import { loadDeskLive } from "./live.js";
 import { prisma } from "../lib/prisma.js";
 import { coworkRoutes } from "../routes/cowork.js";
 import { deskRoutes } from "../routes/desk.js";
@@ -169,6 +171,9 @@ test("due days on Today follow the person's time zone, and a date-only due never
     };
     assert.deepEqual(await dueOf("America/Los_Angeles"), { "Evening due": "2026-11-30", "Date only": "2026-11-30" });
     assert.deepEqual(await dueOf("Asia/Kolkata"), { "Evening due": "2026-12-01", "Date only": "2026-11-30" });
+    // A browser in Los Angeles (X-Time-Zone) sees its own days while the account's zone is still Kolkata.
+    const seen = await runInScope({ spaceId: owner.id, accountId: owner.id, access: { kind: "owner" }, timeZone: "America/Los_Angeles" }, () => loadDeskLive(prisma, owner.id));
+    assert.equal(seen.tasks.find((row) => row.title === "Evening due")?.due, "2026-11-30");
   } finally {
     await app.close();
     await cleanup(owner.id);

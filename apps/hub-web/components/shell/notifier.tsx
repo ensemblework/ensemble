@@ -1,6 +1,6 @@
 "use client";
 
-import { canonicalTimeZone } from "@/lib/time-zones";
+import { browserTimeZone, canonicalTimeZone } from "@/lib/time-zones";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { api } from "@/lib/api";
@@ -19,16 +19,28 @@ export function Notifier() {
   const shown = useRef(new Set<string>());
 
   // Days, due dates, weeks and reminders follow this computer's time zone: the account's zone is kept in step with it.
+  // A browser that only says UTC (a privacy mode, a remote desktop) leaves the saved zone alone.
   const detectedZone = useRef<string | null>(null);
   useEffect(() => {
     const value = settings.data?.settings;
     if (!value) return;
-    const zone = canonicalTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    const zone = browserTimeZone();
+    if (!zone) return;
     if (zone === canonicalTimeZone(value.timezone) || detectedZone.current === zone) return;
     detectedZone.current = zone;
     // Today, the recap and every due label were read in the old zone: read them again.
     void api.saveSettings({ timezone: zone, timezoneMode: "auto" }).then(() => client.invalidateQueries()).catch(() => { detectedZone.current = null; });
   }, [settings.data]);
+  // A tab left open while the computer changed zones, or after another device saved its own: check again on return.
+  useEffect(() => {
+    const again = () => {
+      if (document.visibilityState !== "visible") return;
+      detectedZone.current = null;
+      void settings.refetch();
+    };
+    document.addEventListener("visibilitychange", again);
+    return () => document.removeEventListener("visibilitychange", again);
+  }, [settings.refetch]);
 
   useEffect(() => {
     const value = settings.data?.settings;

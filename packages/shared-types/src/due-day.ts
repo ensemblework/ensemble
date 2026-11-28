@@ -31,3 +31,12 @@ export function dueDay(due: Date | string | null | undefined, timeZone?: string)
   if (Number.isNaN(date.getTime())) return null;
   return isDateOnlyDue(date) ? date.toISOString().slice(0, 10) : dayIn(date, timeZone);
 }
+
+/**
+ * A zone that says nothing about where the person is: UTC or an `Etc/` zone, as privacy modes (Firefox,
+ * Tor, Brave) and remote desktops report. It never replaces a saved zone that is a place.
+ */
+export function isVagueTimeZone(zone: string | null | undefined): boolean {
+  if (!zone) return true;
+  return /^(UTC|GMT|UCT|Zulu|Universal|Greenwich)$/i.test(zone) || /^Etc\//i.test(zone);
+}

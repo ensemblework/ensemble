@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { loadSettings } from "../lib/settings.js";
 import { dueDay } from "@ensemble/shared-types";
-import { zonedParts } from "../lib/clock.js";
+import { dayZone, zonedParts } from "../lib/clock.js";
 import { isLimitationRule, limitationDue, daysBetween, type LimitationRule } from "./limitation.js";
 import { TASK_SELECT } from "./entries.js";
 import { isListedArtifact } from "./artifacts.js";
@@ -64,7 +64,7 @@ function fileHints(metadata: unknown): { format: string | null; fileType: string
 
 export async function loadDeskLive(db: PrismaClient, userId: string, now = new Date()) {
   const settings = await loadSettings(db, userId);
-  const zone = settings.timezone;
+  const zone = dayZone(settings.timezone);
   const today = zonedParts(zone, now).date;
   // The day a due falls on in the person's zone, so "today" and "overdue" match the Board and the assistant.
   const day = (value: Date | null) => dueDay(value, zone);

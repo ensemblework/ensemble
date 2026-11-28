@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dueDate, dueLabel, isoDate, plural, pluralWord } from "./format";
+import { dateOnlyDue, dueDate, dueLabel, isoDate, plural, pluralWord, timedDue } from "./format";
 
 test("plurals follow English endings instead of always adding an s", () => {
   assert.equal(plural(3, "class"), "3 classes");
@@ -40,4 +40,10 @@ test("a date-only due reads as its own day west of UTC, and a due with a time as
     if (zone === undefined) delete process.env.TZ;
     else process.env.TZ = zone;
   }
+});
+
+test("a chosen time on midnight UTC stays a timed due; a picked day is date-only", () => {
+  assert.equal(timedDue(new Date("2026-12-05T00:00:00.000Z")), "2026-12-05T00:00:01.000Z", "17:00 in Arizona on 4 Dec");
+  assert.equal(timedDue(new Date("2026-12-04T16:30:00.000Z")), "2026-12-04T16:30:00.000Z");
+  assert.equal(dateOnlyDue("2026-12-04"), "2026-12-04T00:00:00.000Z");
 });

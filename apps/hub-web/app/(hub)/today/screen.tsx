@@ -16,7 +16,7 @@ import { WorkCalendar } from "@/components/today/work-calendar";
 import { useToast } from "@/components/toast";
 import { PriorityTag, SkeletonRows, cx } from "@/components/ui";
 import { api, type TaskRecord, type TaskStatus } from "@/lib/api";
-import { dueLabel, startOfDay } from "@/lib/format";
+import { dueDate, dueLabel, startOfDay } from "@/lib/format";
 import { safeDate } from "@/lib/safe-date";
 import { PageErrorBoundary } from "@/components/page-error";
 
@@ -130,7 +130,8 @@ function isFocus(task: TaskRecord): boolean {
   if (task.todayFocus === "hidden") return false;
   if (task.todayFocus === "keep") return true;
   if (task.priority === "p0" || task.priority === "critical") return true;
-  return Boolean(task.due && startOfDay(new Date(task.due)) <= startOfDay());
+  const due = dueDate(task.due);
+  return Boolean(due && startOfDay(due) <= startOfDay());
 }
 
 function ProposedCard({

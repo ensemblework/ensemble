@@ -55,6 +55,14 @@ export function dateOnlyDue(day: string): string {
 }
 
 /**
+ * A due with a time the person chose. One that falls exactly on midnight UTC (17:00 in Arizona, or in
+ * Pacific summer time) is moved a second later, so it is never read as date-only.
+ */
+export function timedDue(at: Date): string {
+  return new Date(at.getTime() + (at.getTime() % 86_400_000 === 0 ? 1000 : 0)).toISOString();
+}
+
+/**
  * The day a task is due as a local date (noon), safe for any local date formatter. A date-only due keeps
  * its date in every zone; a due with a time falls on its date in this computer's zone (`dueDay`).
  */

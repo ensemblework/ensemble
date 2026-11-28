@@ -15,7 +15,7 @@ import { separateLists } from "../imports/markdown.js";
 import { markdownToNodes, pageMarkdown } from "../pages/markdown.js";
 import { isReadKind, readItem, searchHub } from "../bridge/service.js";
 import { hubUrl } from "../bridge/text.js";
-import { isIsoDate, zonedDateTimeToUtc, zonedParts } from "../lib/clock.js";
+import { dayZone, isIsoDate, zonedDateTimeToUtc, zonedParts } from "../lib/clock.js";
 import { loadSettings } from "../lib/settings.js";
 import { lastUndoId } from "../lib/undo.js";
 import { softDelete } from "../services/records.js";
@@ -831,7 +831,7 @@ const MAX_VIEWS = 20_000;
  */
 export async function weeklyRecap(db: Db, userId: string, anchor?: string, accountId = currentScope()?.accountId ?? userId) {
   const settings = await loadSettings(db, userId);
-  const timeZone = settings.timezone;
+  const timeZone = dayZone(settings.timezone);
   const now = new Date();
   const clock = zonedParts(timeZone, now);
   if (anchor && !isIsoDate(anchor)) throw fail(400, "Pick a real date.");

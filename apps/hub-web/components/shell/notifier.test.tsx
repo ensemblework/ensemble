@@ -47,3 +47,33 @@ test("the account's time zone follows this computer's, even one picked by hand b
     else process.env.TZ = zone;
   }
 });
+
+test("a browser that only says UTC (a privacy mode, a remote desktop) never replaces a saved zone that is a place", async () => {
+  const zone = process.env.TZ;
+  const original = { settings: api.settings, saveSettings: api.saveSettings, shell: api.shell, reminders: api.reminders };
+  const saved: unknown[] = [];
+  const stored = Settings.parse({ timezone: "Asia/Kolkata", timezoneMode: "auto" });
+  process.env.TZ = "Etc/UTC";
+  Object.assign(api, {
+    settings: async () => ({ settings: stored }),
+    saveSettings: async (data: unknown) => { saved.push(data); return stored; },
+    shell: async () => ({ space: null }),
+    reminders: async () => ({ reminders: [] }),
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><Notifier /></QueryClientProvider>));
+    await settle();
+    assert.deepEqual(saved, []);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    client.clear();
+    Object.assign(api, original);
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+});
