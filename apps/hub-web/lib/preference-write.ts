@@ -31,9 +31,10 @@ function writesFor(client: QueryClient, key: string): Writes {
 /**
  * Writes one preference the way a layout needs: drawn at once, sent in order (`api.putPreference`
  * queues writes to one key), and, if the newest write fails, put back to what the Hub last saved,
- * never to an earlier edit that is still unsaved. A failed save still throws.
+ * never to an earlier edit that is still unsaved. A failed save still throws. With `undo` (a label)
+ * the change is in the undo history; the entry's id comes back.
  */
-export async function writePreference(client: QueryClient, key: string, value: unknown): Promise<void> {
+export async function writePreference(client: QueryClient, key: string, value: unknown, undo?: string): Promise<string | null> {
   const writes = writesFor(client, key);
   const ticket = ++writes.latest;
   if (writes.pending++ === 0) writes.confirmed = { row: client.getQueryData<Preferences>(["preferences"])?.preferences.find((row) => row.key === key) };
@@ -45,11 +46,12 @@ export async function writePreference(client: QueryClient, key: string, value: u
     if (value === null) {
       await api.deletePreference(key);
       writes.confirmed = { row: undefined };
-    } else {
-      const { preference } = await api.putPreference(key, value);
-      writes.confirmed = { row: preference };
-      if (ticket === writes.latest) client.setQueryData<Preferences>(["preferences"], (old) => withPreference(old, key, preference.value, preference));
+      return null;
     }
+    const { preference, undoEntryId } = await api.putPreference(key, value, undo);
+    writes.confirmed = { row: preference };
+    if (ticket === writes.latest) client.setQueryData<Preferences>(["preferences"], (old) => withPreference(old, key, preference.value, preference));
+    return undoEntryId ?? null;
   } catch (error) {
     const row = writes.confirmed?.row;
     if (ticket === writes.latest && writes.confirmed) client.setQueryData<Preferences>(["preferences"], (old) => withPreference(old, key, row ? row.value : null, row));
@@ -62,5 +64,5 @@ export async function writePreference(client: QueryClient, key: string, value: u
 /** `writePreference` for one key from a component. */
 export function usePreferenceWrite(key: string) {
   const client = useQueryClient();
-  return useCallback((value: unknown) => writePreference(client, key, value), [client, key]);
+  return useCallback((value: unknown, undo?: string) => writePreference(client, key, value, undo), [client, key]);
 }

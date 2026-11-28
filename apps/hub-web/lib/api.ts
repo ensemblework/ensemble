@@ -1,3 +1,4 @@
+import { browserTimeZone } from "./time-zones";
 import type { SecretAnswer, SecretTarget } from "./node-secret";
 import type { McpOAuthConnections, McpOAuthConsent, McpOAuthDecision, ToolCatalog } from "@ensemble/shared-types";
 import type { LoginAnswer, LoginTarget } from "./node-login";
@@ -233,6 +234,13 @@ export function withShare<T>(share: string | null, fn: () => T): T {
   }
 }
 
+/** The browser's zone on every request (`X-Time-Zone`): the API does that request's day maths in it. */
+function zoneHeader(): Record<string, string> {
+  if (typeof window === "undefined") return {};
+  const zone = browserTimeZone();
+  return zone ? { "X-Time-Zone": zone } : {};
+}
+
 export async function request<T>(path: string, init?: RequestInit & { json?: unknown; surviveNavigation?: boolean; direct?: boolean; base?: SaveObject }): Promise<T> {
   const { json, base, signal: explicit, surviveNavigation, direct, ...rest } = init ?? {};
   const startedAt = ++requestClock;
@@ -246,6 +254,7 @@ export async function request<T>(path: string, init?: RequestInit & { json?: unk
       body: json === undefined ? rest.body : JSON.stringify(base && saveObject(json) ? { ...json, _base: base } : json),
       headers: {
         ...placeHeaders(),
+        ...zoneHeader(),
         ...(json !== undefined ? { "Content-Type": "application/json" } : {}),
         ...(openShare ? { [SHARE_HEADER]: openShare } : {}),
         ...(openLink ? { [LINK_HEADER]: openLink, [VISITOR_HEADER]: visitorId() } : {}),
@@ -1588,6 +1597,8 @@ export const api = bindClient({
       decisions: number;
       /** Ensemble Node approval cards waiting for the signed-in person. */
       nodeApprovals?: number;
+      /** Everything Needs me holds (approvals, requests, waiting tasks, Node cards): the sidebar badge and Today's "need you". */
+      needsMe?: number;
       attention: number;
       canUndo: boolean;
       canRedo: boolean;
@@ -1817,8 +1828,9 @@ export const api = bindClient({
   patchRepo: (id: string, data: Record<string, unknown>) => patch(`/api/repos/${id}`, data),
   deleteRepo: (id: string) => del<void>(`/api/repos/${id}`),
   preferences: () => get<{ preferences: PreferenceRecord[] }>("/api/preferences"),
-  putPreference: (key: string, value: unknown) =>
-    put<{ preference: PreferenceRecord }>(preferencePath(key), { value }),
+  /** `undo`: a label for the undo history (a tile layout change); the answer then names the entry. */
+  putPreference: (key: string, value: unknown, undo?: string) =>
+    put<{ preference: PreferenceRecord; undoEntryId?: string | null }>(preferencePath(key), undo ? { value, undo } : { value }),
   setModules: (id: string, on: boolean) => put<{ modules: string }>("/api/settings/modules", { id, on }),
   deletePreference: (key: string) => serialWrite(preferencePath(key), () => del(preferencePath(key))),
   /** `exclude: "uploads"` leaves out uploaded files; `before` is the previous page's `nextCursor`. */
@@ -2537,6 +2549,8 @@ export type OnboardingTemplateCard = {
 
 export type DeskLive = {
   today: string;
+  /** Today's header counts over every open task (absent from sample rows). */
+  counts?: { open: number; dueToday: number; overdue: number };
   pinnedTasks?: Array<{ id: string; title: string }>;
   tasks: Array<{
     id: string;
@@ -2558,6 +2572,8 @@ export type DeskLive = {
     rule: string | null;
     projectId: string | null;
     starter?: boolean;
+    /** A proposal put off with Later, until it returns. */
+    snoozed?: boolean;
   }>;
   deliverables: Array<{ id: string; title: string; due: string | null; status: string }>;
   people: Array<{ id: string; name: string; role: string | null; capacityHours: number | null; oneOnOneDays: number | null; lastInteraction: string | null }>;

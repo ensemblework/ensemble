@@ -500,6 +500,16 @@ test("Needs me removes status-only and ended approvals, and persists task dismis
   assert.equal((await user.inject({ method: "GET", url: "/api/approvals" })).json().approvals.length, 0);
 });
 
+test("the sidebar's Needs me count holds what Needs me lists, waiting tasks included", async () => {
+  const user = await harness.asUser();
+  await harness.prisma.task.create({ data: { userId: user.id, title: "Northwind clock skew", status: "blocked", owner: "me", createdBy: "me" } });
+  const shell = await user.inject({ method: "GET", url: "/api/shell" });
+  assert.equal(shell.statusCode, 200, shell.body);
+  assert.equal(shell.json().needsMe, 1, "the waiting task Needs me lists");
+  const waiting = await user.inject({ method: "GET", url: "/api/tasks?needsMe=true" });
+  assert.equal(waiting.json().tasks.length, shell.json().needsMe - shell.json().approvals - shell.json().decisions - (shell.json().nodeApprovals ?? 0));
+});
+
 test("a permission whose run is gone closes without answering the tool", async () => {
   const user = await harness.asUser();
   const decision = await harness.prisma.agentDecision.create({ data: { userId: user.id, source: "ensemble", event: "question", toolName: "fixture", title: "Orphan request", sessionId: MISSING_ID, detail: {}, expiresAt: new Date(Date.now() + 60_000) } });

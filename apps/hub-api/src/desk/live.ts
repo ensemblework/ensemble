@@ -1,12 +1,14 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { loadSettings } from "../lib/settings.js";
-import { zonedParts } from "../lib/clock.js";
+import { dueDay } from "@ensemble/shared-types";
+import { dayZone, zonedParts } from "../lib/clock.js";
 import { isLimitationRule, limitationDue, daysBetween, type LimitationRule } from "./limitation.js";
 import { TASK_SELECT } from "./entries.js";
 import { isListedArtifact } from "./artifacts.js";
 import { artifactOrigin } from "../context/artifacts.js";
 import { isGuestIn, visibleArtifacts } from "../sharing/context.js";
 import { ON_BOARD } from "../lib/node-tasks.js";
+import { dueDay as zonedDueDay } from "../context/retrieve.js";
 
 const TASKS = 48;
 const MATTERS = 24;
@@ -63,10 +65,14 @@ function fileHints(metadata: unknown): { format: string | null; fileType: string
 
 export async function loadDeskLive(db: PrismaClient, userId: string, now = new Date()) {
   const settings = await loadSettings(db, userId);
-  const today = zonedParts(settings.timezone, now).date;
+  const zone = dayZone(settings.timezone);
+  const today = zonedParts(zone, now).date;
+  // The day a due falls on in the person's zone, so "today" and "overdue" match the Board and the assistant.
+  const day = (value: Date | null) => dueDay(value, zone);
   const holidayFrom = new Date(now.getTime() - 400 * 86_400_000);
   const holidayTo = new Date(now.getTime() + 500 * 86_400_000);
-  const datedBefore = new Date(Date.parse(`${today}T00:00:00.000Z`) + 8 * 86_400_000);
+  // A day past next week, so a due with a time late on its last day in any zone is still in.
+  const datedBefore = new Date(Date.parse(`${today}T00:00:00.000Z`) + 9 * 86_400_000);
   const [recent, dated, matters, deliverables, people, meetings, artifacts, reminders, slots, holidays, present, absent, objectives, deploys, parts, tests, citations, grading, repos, projects, pinnedTasks] =
     await Promise.all([
       db.task.findMany({ where: { userId, deletedAt: null, ...ON_BOARD }, orderBy: { updatedAt: "desc" }, take: TASKS, select: TASK_SELECT }),
@@ -154,12 +160,15 @@ export async function loadDeskLive(db: PrismaClient, userId: string, now = new D
 
   const countdowns = merged
     .filter((row) => row.due && (row.taskType === "exam" || row.taskType === "phase" || row.taskType === "deadline"))
-    .map((row) => ({ id: row.id, title: row.title, due: iso(row.due)!, days: daysBetween(today, iso(row.due)!) }))
+    .map((row) => ({ id: row.id, title: row.title, due: day(row.due)!, days: daysBetween(today, day(row.due)!) }))
     .sort((a, b) => a.days - b.days)
     .slice(0, 8);
 
+  const counts = await glanceCounts(db, userId, today, zone, now);
+
   return {
     today,
+    counts,
     pinnedTasks,
     tasks: merged.slice(0, TASKS).map((row) => ({
       id: row.id,
@@ -167,7 +176,7 @@ export async function loadDeskLive(db: PrismaClient, userId: string, now = new D
       status: row.status,
       priority: row.priority,
       taskType: row.taskType,
-      due: iso(row.due),
+      due: day(row.due),
       startsAt: stamp(row.startsAt),
       court: row.court,
       matterStage: row.matterStage,
@@ -180,8 +189,10 @@ export async function loadDeskLive(db: PrismaClient, userId: string, now = new D
       rule: row.limitationRule,
       projectId: row.projectId,
       starter: row.sourceRef.startsWith("template:"),
+      // A proposal put off with Later returns then; until then it is not waiting on anyone.
+      snoozed: Boolean(row.snoozedUntil && row.snoozedUntil > now),
     })),
-    deliverables: deliverables.map((row) => ({ id: row.id, title: row.title, due: iso(row.due), status: row.status })),
+    deliverables: deliverables.map((row) => ({ id: row.id, title: row.title, due: day(row.due), status: row.status })),
     people: people.map((row) => ({
       id: row.id,
       name: row.name,
@@ -215,4 +226,22 @@ export async function loadDeskLive(db: PrismaClient, userId: string, now = new D
     limitation,
     countdowns,
   };
+}
+
+/**
+ * Today's header counts over every open task on the board, not only the ones in the payload: open,
+ * due today and overdue, each due on its day in the person's zone.
+ */
+export async function glanceCounts(db: PrismaClient, userId: string, today: string, timeZone: string, now = new Date()): Promise<{ open: number; dueToday: number; overdue: number }> {
+  // A day past today, so a due with a time late today in any zone is read; its day is then checked.
+  const before = new Date(Date.parse(`${today}T00:00:00.000Z`) + 2 * 86_400_000);
+  // A proposal put off with Later is not open work until it returns (the Proposed tile leaves it out too).
+  // Written as OR: a NOT over a null snoozedUntil would be unknown in SQL and drop every proposal never put off.
+  const waiting: Prisma.TaskWhereInput = { userId, deletedAt: null, status: { in: [...OPEN] }, AND: [ON_BOARD, { OR: [{ status: { not: "proposed" } }, { snoozedUntil: null }, { snoozedUntil: { lte: now } }] }] };
+  const [open, dated] = await Promise.all([
+    db.task.count({ where: waiting }),
+    db.task.findMany({ where: { ...waiting, due: { not: null, lt: before } }, select: { due: true }, take: 5000 }),
+  ]);
+  const days = dated.map((row) => zonedDueDay(row.due!, timeZone));
+  return { open, dueToday: days.filter((day) => day === today).length, overdue: days.filter((day) => day < today).length };
 }

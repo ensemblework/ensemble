@@ -76,7 +76,9 @@ export function byUrgency<T extends { due: string | null }>(rows: T[]): T[] {
 }
 
 /** The Today header's counts: open work, what is due today, and what is overdue. */
-export function dayGlance(live: Pick<DeskLive, "tasks" | "today">): { open: number; dueToday: number; overdue: number } {
+export function dayGlance(live: Pick<DeskLive, "tasks" | "today" | "counts">): { open: number; dueToday: number; overdue: number } {
+  // The server counts every open task; sample rows count what they hold.
+  if (live.counts) return live.counts;
   const open = live.tasks.filter((t) => OPEN.has(t.status));
   return {
     open: open.length,

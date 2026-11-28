@@ -141,12 +141,12 @@ async function zoneOf(db: Db, userId: string): Promise<string> {
   return validTimeZone(settings.timezone) ? settings.timezone : "UTC";
 }
 
-/** Called in the signup transaction, never by the scheduler or routine reads. */
-export async function createMorningRoutine(db: Prisma.TransactionClient, userId: string): Promise<void> {
+/** Called in the signup transaction, never by the scheduler or routine reads. `zone`: the browser's, at signup. */
+export async function createMorningRoutine(db: Prisma.TransactionClient, userId: string, zone?: string): Promise<void> {
   await db.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
   if (await db.preference.findUnique({ where: { userId_key: { userId, key: MORNING_BRIEF_MARKER } } })) return;
   const user = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { profession: true } });
-  const timezone = await zoneOf(db, userId);
+  const timezone = zone && validTimeZone(zone) ? zone : await zoneOf(db, userId);
   const tomorrow = addCalendarDays(zonedParts(timezone).date, 1);
   const cron = cronFor({ every: "day", time: "08:00" });
   await db.assistantRoutine.upsert({
@@ -155,6 +155,19 @@ export async function createMorningRoutine(db: Prisma.TransactionClient, userId:
     create: { userId, builtInKey: MORNING_BRIEF_KEY, title: "Morning brief", instruction: morningInstructions(user.profession), cron, timezone, nextRunAt: nextRoutineRun(cron, timezone, zonedDateTimeToUtc(tomorrow, "00:00", timezone)) },
   });
   await db.preference.create({ data: { userId, key: MORNING_BRIEF_MARKER, value: true, source: "system" } });
+}
+
+/**
+ * The account's zone changed (the Hub follows the computer's): routines set in the old zone move with it,
+ * and an active one's next run is worked out again. A routine set to another zone on purpose stays.
+ */
+export async function followZone(db: Db, userId: string, from: string, to: string): Promise<number> {
+  if (from === to || !validTimeZone(to)) return 0;
+  const rows = await db.assistantRoutine.findMany({ where: { userId, timezone: from }, select: { id: true, cron: true, status: true, nextRunAt: true } });
+  for (const row of rows) {
+    await db.assistantRoutine.update({ where: { id: row.id }, data: { timezone: to, nextRunAt: row.status === "active" ? nextRoutineRun(row.cron, to) : row.nextRunAt } });
+  }
+  return rows.length;
 }
 
 export async function morningBriefView(db: Db, userId: string) {

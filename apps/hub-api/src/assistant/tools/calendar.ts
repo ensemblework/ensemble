@@ -7,6 +7,7 @@ import { isGuestIn } from "../../sharing/context.js";
  */
 import { z } from "zod";
 import { addCalendarDays } from "../../cowork/dates.js";
+import { dueDay } from "@ensemble/shared-types";
 import { participantNames } from "../../cowork/meetings.js";
 import { weeklyRecap } from "../../cowork/service.js";
 import { zonedDateTimeToUtc, zonedParts } from "../../lib/clock.js";
@@ -143,8 +144,11 @@ export const calendarTools = [
       const today = zonedParts(ctx.settings.timezone).date;
       const from = today > recap.start ? today : recap.start;
       const until = addCalendarDays(recap.end, 7);
-      const dueFrom = new Date(`${from}T00:00:00.000Z`);
-      const dueUntil = new Date(`${until}T00:00:00.000Z`);
+      // Read a day wider on each side, then keep the dues whose day (in the person's zone) is in range.
+      const dueFrom = new Date(`${addCalendarDays(from, -1)}T00:00:00.000Z`);
+      const dueUntil = new Date(`${addCalendarDays(until, 1)}T00:00:00.000Z`);
+      const dayOf = (due: Date | null) => dueDay(due, ctx.settings.timezone)!;
+      const inRange = (due: Date | null) => dayOf(due) >= from && dayOf(due) < until;
       const [tasks, deliverables] = from < until
         ? await Promise.all([
             ctx.prisma.task.findMany({
@@ -162,8 +166,8 @@ export const calendarTools = [
           ])
         : [[], []];
       const upcoming = [
-        ...tasks.map((row) => ({ title: row.title, due: row.due!.toISOString().slice(0, 10), href: `/tasks/${row.id}` })),
-        ...deliverables.map((row) => ({ title: row.title, due: row.due!.toISOString().slice(0, 10), href: `/projects/${row.projectId}`, detail: "Deliverable" })),
+        ...tasks.filter((row) => inRange(row.due)).map((row) => ({ title: row.title, due: dayOf(row.due), href: `/tasks/${row.id}` })),
+        ...deliverables.filter((row) => inRange(row.due)).map((row) => ({ title: row.title, due: dayOf(row.due), href: `/projects/${row.projectId}`, detail: "Deliverable" })),
       ].sort((a, b) => a.due.localeCompare(b.due));
       const cap = <T,>(rows: T[], max: number) => ({ rows: rows.slice(0, max), more: Math.max(0, rows.length - max) });
       const done = cap(recap.done, 25);
