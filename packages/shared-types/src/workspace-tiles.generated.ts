@@ -361,6 +361,12 @@ export const WORKSPACE_TILES = {
           "title": "Diagrams",
           "c": 12,
           "r": 3
+        },
+        {
+          "key": "plots",
+          "title": "Plots",
+          "c": 4,
+          "r": 3
         }
       ]
     },
@@ -765,6 +771,12 @@ export const WORKSPACE_TILES = {
           "key": "diagrams",
           "title": "Diagrams",
           "c": 12,
+          "r": 3
+        },
+        {
+          "key": "plots",
+          "title": "Plots",
+          "c": 4,
           "r": 3
         }
       ]
@@ -1177,6 +1189,12 @@ export const WORKSPACE_TILES = {
           "title": "Diagrams",
           "c": 12,
           "r": 3
+        },
+        {
+          "key": "plots",
+          "title": "Plots",
+          "c": 4,
+          "r": 3
         }
       ]
     },
@@ -1570,6 +1588,12 @@ export const WORKSPACE_TILES = {
           "title": "Diagrams",
           "c": 12,
           "r": 3
+        },
+        {
+          "key": "plots",
+          "title": "Plots",
+          "c": 4,
+          "r": 3
         }
       ]
     },
@@ -1942,6 +1966,12 @@ export const WORKSPACE_TILES = {
           "key": "diagrams",
           "title": "Diagrams",
           "c": 12,
+          "r": 3
+        },
+        {
+          "key": "plots",
+          "title": "Plots",
+          "c": 4,
           "r": 3
         }
       ]
@@ -2330,6 +2360,12 @@ export const WORKSPACE_TILES = {
           "title": "Diagrams",
           "c": 12,
           "r": 3
+        },
+        {
+          "key": "plots",
+          "title": "Plots",
+          "c": 4,
+          "r": 3
         }
       ]
     },
@@ -2626,6 +2662,12 @@ export const WORKSPACE_TILES = {
           "key": "diagrams",
           "title": "Diagrams",
           "c": 12,
+          "r": 3
+        },
+        {
+          "key": "plots",
+          "title": "Plots",
+          "c": 4,
           "r": 3
         }
       ]
@@ -2990,6 +3032,12 @@ export const WORKSPACE_TILES = {
           "title": "Diagrams",
           "c": 12,
           "r": 3
+        },
+        {
+          "key": "plots",
+          "title": "Plots",
+          "c": 4,
+          "r": 3
         }
       ]
     },
@@ -3338,6 +3386,12 @@ export const WORKSPACE_TILES = {
           "key": "diagrams",
           "title": "Diagrams",
           "c": 12,
+          "r": 3
+        },
+        {
+          "key": "plots",
+          "title": "Plots",
+          "c": 4,
           "r": 3
         }
       ]
@@ -6992,6 +7046,12 @@ export const WORKSPACE_TILES = {
         "title": "Diagrams",
         "c": 12,
         "r": 3
+      },
+      {
+        "key": "plots",
+        "title": "Plots",
+        "c": 4,
+        "r": 3
       }
     ],
     "teacher": [
@@ -7268,6 +7328,12 @@ export const WORKSPACE_TILES = {
         "title": "Diagrams",
         "c": 12,
         "r": 3
+      },
+      {
+        "key": "plots",
+        "title": "Plots",
+        "c": 4,
+        "r": 3
       }
     ],
     "lawyer": [
@@ -7511,6 +7577,12 @@ export const WORKSPACE_TILES = {
         "key": "diagrams",
         "title": "Diagrams",
         "c": 12,
+        "r": 3
+      },
+      {
+        "key": "plots",
+        "title": "Plots",
+        "c": 4,
         "r": 3
       }
     ],
@@ -7770,6 +7842,12 @@ export const WORKSPACE_TILES = {
         "title": "Diagrams",
         "c": 12,
         "r": 3
+      },
+      {
+        "key": "plots",
+        "title": "Plots",
+        "c": 4,
+        "r": 3
       }
     ],
     "vibe": [
@@ -8014,6 +8092,12 @@ export const WORKSPACE_TILES = {
         "title": "Diagrams",
         "c": 12,
         "r": 3
+      },
+      {
+        "key": "plots",
+        "title": "Plots",
+        "c": 4,
+        "r": 3
       }
     ],
     "manager": [
@@ -8229,6 +8313,12 @@ export const WORKSPACE_TILES = {
         "key": "diagrams",
         "title": "Diagrams",
         "c": 12,
+        "r": 3
+      },
+      {
+        "key": "plots",
+        "title": "Plots",
+        "c": 4,
         "r": 3
       }
     ]
