@@ -1324,7 +1324,7 @@ export type UsageCall = {
   tokensIn: number | null;
   tokensOut: number | null;
   estimatedUsd: number | null;
-  /** Ensemble credits, for included models only (their estimatedUsd is null). */
+  /** Credits, for providers that count them (`countsCredits`); their estimatedUsd is null. */
   credits: number | null;
   at: string;
 };
@@ -1333,10 +1333,13 @@ export type MetricsSummary = {
   windowDays?: number;
   truncated?: boolean;
   reporting?: { calls: number; withInput: number; withOutput: number };
-  days: Array<{ day: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null }>;
-  byModel: Array<{ model: string; provider: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null }>;
-  byPurpose: Array<{ purpose: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null }>;
+  /** `unpriced`: calls on a priced provider whose model has no list price, left out of `estimatedUsd`. */
+  days: Array<{ day: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null; unpriced: number }>;
+  byModel: Array<{ model: string; provider: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null; unpriced: number }>;
+  byPurpose: Array<{ purpose: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null; unpriced: number }>;
+  /** The latest calls of the period; `recentTotal` counts them all. */
   recent: UsageCall[];
+  recentTotal?: number;
   providers: string[];
   baselines: Array<{
     kind: string;
@@ -2009,7 +2012,8 @@ export const api = bindClient({
   codeSwitchBranch: (repo: string, branch: string) => post<{ current: string }>("/api/code/branches/switch", { repo, branch }),
 
   // metrics
-  metrics: (provider = "all", days = 14) => get<MetricsSummary>(`/api/metrics/summary${qs({ provider, days })}`),
+  /** Days are counted in `tz`, this computer's zone by default. */
+  metrics: (provider = "all", days = 14, tz = Intl.DateTimeFormat().resolvedOptions().timeZone) => get<MetricsSummary>(`/api/metrics/summary${qs({ provider, days, tz })}`),
   /** This account's included credits this month. `available` is false when the server has no included models. */
   includedUsage: () => get<IncludedUsage>("/api/metrics/credits"),
   verifyLedger: () => post<{ ok: boolean; checked: number; brokenAt?: string }>("/api/ledger/verify"),

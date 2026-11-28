@@ -35,6 +35,43 @@ test("provider and date filters apply to calls, models, daily totals and purpose
   assert.equal((await user.inject({ method: "GET", url: "/api/metrics/summary?days=9999" })).statusCode, 400);
 });
 
+test("an agent run and a meeting pass are counted once, days follow the person's zone, and totals say what they leave out", async () => {
+  const user = await h.asUser();
+  const task = await h.prisma.task.create({ data: { userId: user.id, title: "Wire the replay button", createdBy: "me" } });
+  const run = await h.prisma.run.create({ data: { taskId: task.id, userId: user.id, worker: "agent" } });
+  const at = new Date();
+  // The agent turn's call, recorded with its run, and the run step that repeats it.
+  await h.prisma.metricEvent.create({ data: { userId: user.id, kind: "model.call", ts: at, runId: run.id, payload: { provider: "openai", model: "gpt-4.1-mini", purpose: "Agent coding", tokensIn: 1000, tokensOut: 100, title: task.title } } });
+  await h.prisma.runStep.create({ data: { runId: run.id, index: 0, title: "Result", model: "gpt-4.1-mini", tokensIn: 1000, tokensOut: 100, startedAt: at } });
+  // A meeting's suggestion pass, and the note it marked extracted a minute later.
+  await h.prisma.metricEvent.create({ data: { userId: user.id, kind: "model.call", ts: new Date(at.getTime() - 60_000), payload: { provider: "openai", model: "gpt-4.1-mini", purpose: "Meeting tasks", tokensIn: 400, tokensOut: 40, title: "Weekly sync" } } });
+  await h.prisma.meetingNote.create({ data: { userId: user.id, title: "Weekly sync", extractionModel: "gpt-4.1-mini", extractedAt: at, extraction: { tokensIn: 400, tokensOut: 40 } } });
+  // A model with no list price.
+  await h.prisma.metricEvent.create({ data: { userId: user.id, kind: "model.call", ts: at, payload: { provider: "openai", model: "brand-new-model", purpose: "Hub chat", tokensIn: 10, tokensOut: 1, title: "Unpriced" } } });
+  const summary = (await user.inject({ method: "GET", url: "/api/metrics/summary?tz=Asia%2FKolkata" })).json();
+  assert.equal(summary.recentTotal, 3, "agent turn, meeting pass and chat: each once");
+  assert.deepEqual(summary.byPurpose.map((row: { purpose: string }) => row.purpose).sort(), ["Agent coding", "Hub chat", "Meeting tasks"]);
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+  assert.equal(summary.days.at(-1).day, today, "the last day is today where the person is");
+  assert.equal(summary.days.reduce((sum: number, day: { calls: number }) => sum + day.calls, 0), 3);
+  const chat = summary.byPurpose.find((row: { purpose: string }) => row.purpose === "Hub chat");
+  assert.equal(chat.unpriced, 1);
+  assert.equal(chat.estimatedUsd, null);
+  const priced = summary.byPurpose.find((row: { purpose: string }) => row.purpose === "Agent coding");
+  assert.equal(priced.unpriced, 0);
+  assert.ok(priced.estimatedUsd > 0);
+  // A call at 19:30 UTC is the next day in India and the same day in Los Angeles.
+  const late = new Date();
+  late.setUTCHours(19, 30, 0, 0);
+  if (late > new Date()) late.setUTCDate(late.getUTCDate() - 1);
+  const other = await h.asUser();
+  await h.prisma.metricEvent.create({ data: { userId: other.id, kind: "model.call", ts: late, payload: { provider: "openai", model: "gpt-4.1-mini", purpose: "Hub chat", tokensIn: 1, tokensOut: 1, title: "Late call" } } });
+  const dayIn = async (zone: string) => (await other.inject({ method: "GET", url: `/api/metrics/summary?tz=${encodeURIComponent(zone)}` })).json().days.find((day: { calls: number }) => day.calls === 1)?.day;
+  assert.equal(await dayIn("Asia/Kolkata"), new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(late));
+  assert.equal(await dayIn("America/Los_Angeles"), new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(late));
+  assert.notEqual(await dayIn("Asia/Kolkata"), await dayIn("America/Los_Angeles"));
+});
+
 test("context erasure handles linked files and people repeatedly and rejects email confirmation", async () => {
   const user = await h.asUser();
   const person = await h.prisma.person.create({ data: { userId: user.id, name: "Mira Chen" } });

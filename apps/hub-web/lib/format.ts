@@ -167,11 +167,6 @@ export function bytes(size: number): string {
   return `${(size / 1024 / 1024).toFixed(1)} MiB`;
 }
 
-export function credits(value: number | null | undefined): string {
-  if (value === null || value === undefined) return "Unknown credits";
-  return `${Math.round(value * 10) / 10} credits`;
-}
-
 export function languageFor(path: string): string {
   const ext = path.split(".").pop()?.toLowerCase() ?? "";
   const map: Record<string, string> = {

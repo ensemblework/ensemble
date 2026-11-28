@@ -15,8 +15,8 @@ import { actorFor } from "../sharing/context.js";
 import { repairErasedUsage } from "../lib/workspace-data.js";
 import { parseCompletion, verifiedOf } from "../workspace/completion.js";
 import { pendingApprovalsWhere } from "../lib/needs-me.js";
+import { calendarDays, usageDays } from "../lib/usage-days.js";
 
-const DAY = 24 * 60 * 60 * 1000;
 
 const JOB_FACTS = {
   context: true,
@@ -92,6 +92,11 @@ type JobFactsRow = {
   startedAt: Date | null;
   finishedAt: Date | null;
 };
+
+/** How many of the period's calls Metrics lists under Most recent calls. */
+const RECENT_CALLS = 40;
+/** Calls on these are not priced in dollars: the person's AI plans, local models and Ensemble's included models. */
+const UNPRICED_PROVIDERS = new Set(["claude-code", "codex", "copilot-cli", "cursor-agent", "copilot", "cursor", "ollama", "ensemble"]);
 
 const ENGINES: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", "cursor-agent": "Cursor", "copilot-cli": "GitHub Copilot" };
 
@@ -277,14 +282,16 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/metrics/summary", async (request) => {
     const userId = request.userId;
     await repairErasedUsage(prisma, userId);
-    const query = z.object({ days: z.coerce.number().int().min(1).max(90).default(14), provider: z.string().max(100).optional() }).parse(request.query);
-    const since = new Date();
-    since.setUTCHours(0, 0, 0, 0);
-    since.setUTCDate(since.getUTCDate() - query.days + 1);
+    const query = z.object({ days: z.coerce.number().int().min(1).max(90).default(14), provider: z.string().max(100).optional(), tz: z.string().max(64).optional() }).parse(request.query);
+    // Days are the person's own calendar days, in the zone their computer is in.
+    const dayOf = usageDays(query.tz);
+    const dayKeys = calendarDays(dayOf(new Date()), query.days);
+    // The first day starts at most 14 hours before its UTC midnight (UTC+14).
+    const since = new Date(Date.parse(`${dayKeys[0]}T00:00:00Z`) - 14 * 3_600_000);
     const [steps, notes, usageEvents, baselines, events, approvals, runs, ledgerCount, waiting] = await Promise.all([
       prisma.runStep.findMany({
         where: { run: { userId }, startedAt: { gte: since } },
-        select: { title: true, model: true, credits: true, tokensIn: true, tokensOut: true, startedAt: true, run: { select: { task: { select: { title: true } }, workspaceJob: { select: { provider: true } } } } },
+        select: { title: true, model: true, credits: true, tokensIn: true, tokensOut: true, startedAt: true, run: { select: { id: true, task: { select: { title: true } }, workspaceJob: { select: { provider: true } } } } },
         orderBy: { startedAt: "desc" },
         take: 5000,
       }),
@@ -295,7 +302,7 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
       }),
       prisma.metricEvent.findMany({
         where: { userId, kind: "model.call", ts: { gte: since } },
-        select: { ts: true, payload: true },
+        select: { ts: true, payload: true, runId: true },
         orderBy: { ts: "desc" },
         take: 5000,
       }),
@@ -337,7 +344,6 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
       const tokensIn = num(row.tokensIn);
       const tokensOut = num(row.tokensOut);
       const provider = providerFor(model, typeof row.provider === "string" ? row.provider : null);
-      const included = provider === "ensemble";
       return {
         title: text(row.title, "Model call"),
         purpose: text(row.purpose, "Other"),
@@ -345,7 +351,7 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
         model,
         tokensIn,
         tokensOut,
-        estimatedUsd: included || ["claude-code", "codex", "copilot-cli", "cursor-agent", "copilot", "cursor", "ollama"].includes(provider) ? null : (num(row.estimatedUsd) ?? estimateUsd(model, tokensIn, tokensOut)),
+        estimatedUsd: UNPRICED_PROVIDERS.has(provider) ? null : (num(row.estimatedUsd) ?? estimateUsd(model, tokensIn, tokensOut)),
         credits: countsCredits(provider) ? num(row.credits) : null,
         at,
       };
@@ -359,20 +365,25 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
       coveredKeys.add(`${call.purpose}:${bucket + 1}`);
     }
     const covered = (at: Date, purpose: string) => coveredKeys.has(`${purpose}:${Math.floor(at.getTime() / 20_000)}`);
+    // An agent turn records its call with its run, and the run's steps repeat it: those steps are not counted again.
+    const runsWithCalls = new Set(usageEvents.flatMap((event) => (event.runId ? [event.runId] : [])));
+    // A meeting's suggestion pass records its calls as "Meeting tasks" just before the note is marked extracted.
+    const meetingCalls = recorded.filter((call) => call.purpose === "Meeting tasks").map((call) => call.at.getTime());
+    const extractionRecorded = (at: Date) => meetingCalls.some((time) => time <= at.getTime() + 120_000 && time >= at.getTime() - 600_000);
     const priced = (model: string, tokensIn: number | null, tokensOut: number | null, at: Date, title: string, purpose: string, givenProvider?: string | null, credits?: number | null): Call | null => {
       if (!model) return null;
       const provider = providerFor(model, credits != null ? "ensemble" : givenProvider);
-      return { title, purpose, provider, model, tokensIn, tokensOut, estimatedUsd: provider === "ensemble" || ["claude-code", "codex", "copilot-cli", "cursor-agent", "copilot", "cursor", "ollama"].includes(provider) ? null : estimateUsd(model, tokensIn, tokensOut), credits: countsCredits(provider) ? credits ?? null : null, at };
+      return { title, purpose, provider, model, tokensIn, tokensOut, estimatedUsd: UNPRICED_PROVIDERS.has(provider) ? null : estimateUsd(model, tokensIn, tokensOut), credits: countsCredits(provider) ? credits ?? null : null, at };
     };
     const allCalls: Call[] = [
       ...recorded,
       ...steps
         // External-engine Result carries the whole run; intermediate Message snapshots overlap it.
         .filter(step => !ENGINES[step.run.workspaceJob?.provider ?? ""] || step.title === "Result")
-        .filter((step) => !covered(step.startedAt ?? new Date(0), "Delegated tasks"))
+        .filter((step) => !runsWithCalls.has(step.run.id) && !covered(step.startedAt ?? new Date(0), "Delegated tasks"))
         .map((step) => priced(step.model ?? "", step.tokensIn, step.tokensOut, step.startedAt ?? new Date(0), step.run.task.title, "Delegated tasks", step.run.workspaceJob?.provider, step.credits)),
       ...notes
-        .filter((note) => !covered(note.extractedAt ?? new Date(0), "Meeting extraction"))
+        .filter((note) => !covered(note.extractedAt ?? new Date(0), "Meeting extraction") && !extractionRecorded(note.extractedAt ?? new Date(0)))
         .map((note) => {
           const extraction = (note.extraction ?? {}) as Record<string, unknown>;
           return priced(
@@ -388,37 +399,39 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
       .filter((call): call is Call => call != null)
       .sort((a, b) => b.at.getTime() - a.at.getTime());
 
-    const providers = [...new Set(allCalls.map(call => call.provider))].sort();
-    const calls = allCalls.filter(call => !query.provider || query.provider === "all" || call.provider === query.provider);
-    const days: Array<{ day: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null }> = [];
-    for (let i = query.days - 1; i >= 0; i -= 1) {
-      const day = new Date(Date.now() - i * DAY).toISOString().slice(0, 10);
-      days.push({ day, calls: 0, tokensIn: 0, tokensOut: 0, estimatedUsd: null, credits: null });
-    }
+    const inWindow = allCalls.filter((call) => dayOf(call.at) >= dayKeys[0]!);
+    const providers = [...new Set(inWindow.map(call => call.provider))].sort();
+    const calls = inWindow.filter(call => !query.provider || query.provider === "all" || call.provider === query.provider);
+    const days: Array<{ day: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null; unpriced: number }> = dayKeys.map((day) => ({ day, calls: 0, tokensIn: 0, tokensOut: 0, estimatedUsd: null, credits: null, unpriced: 0 }));
+    // A call on a priced provider whose model has no list price: its row's dollar total leaves it out.
+    const unpriced = (call: Call) => (call.estimatedUsd == null && !UNPRICED_PROVIDERS.has(call.provider) ? 1 : 0);
     // Keyed by provider too: the same model on an included deployment and on the person's own key are two rows.
-    const byModel = new Map<string, { model: string; provider: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null }>();
-    const byPurpose = new Map<string, { calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null }>();
+    const byModel = new Map<string, { model: string; provider: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null; unpriced: number }>();
+    const byPurpose = new Map<string, { calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null; unpriced: number }>();
     const addUsd = (current: number | null, next: number | null) => (next == null ? current : (current ?? 0) + next);
     for (const call of calls) {
-      const day = days.find((row) => row.day === call.at.toISOString().slice(0, 10));
+      const day = days.find((row) => row.day === dayOf(call.at));
       if (day) {
         day.calls += 1;
         day.tokensIn += call.tokensIn ?? 0;
         day.tokensOut += call.tokensOut ?? 0;
         day.estimatedUsd = addUsd(day.estimatedUsd, call.estimatedUsd);
         day.credits = addUsd(day.credits, call.credits);
+        day.unpriced += unpriced(call);
       }
       const modelKey = `${call.provider}:${call.model}`;
-      const model = byModel.get(modelKey) ?? { model: call.model, provider: call.provider, calls: 0, tokensIn: 0, tokensOut: 0, estimatedUsd: null, credits: null };
+      const model = byModel.get(modelKey) ?? { model: call.model, provider: call.provider, calls: 0, tokensIn: 0, tokensOut: 0, estimatedUsd: null, credits: null, unpriced: 0 };
       model.calls += 1;
+      model.unpriced += unpriced(call);
       model.tokensIn += call.tokensIn ?? 0;
       model.tokensOut += call.tokensOut ?? 0;
       model.estimatedUsd = addUsd(model.estimatedUsd, call.estimatedUsd);
       model.credits = addUsd(model.credits, call.credits);
       if (call.provider !== "unknown") model.provider = call.provider;
       byModel.set(modelKey, model);
-      const purpose = byPurpose.get(call.purpose) ?? { calls: 0, tokensIn: 0, tokensOut: 0, estimatedUsd: null, credits: null };
+      const purpose = byPurpose.get(call.purpose) ?? { calls: 0, tokensIn: 0, tokensOut: 0, estimatedUsd: null, credits: null, unpriced: 0 };
       purpose.calls += 1;
+      purpose.unpriced += unpriced(call);
       purpose.tokensIn += call.tokensIn ?? 0;
       purpose.tokensOut += call.tokensOut ?? 0;
       purpose.estimatedUsd = addUsd(purpose.estimatedUsd, call.estimatedUsd);
@@ -435,7 +448,9 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
       days,
       byModel: [...byModel.values()].sort((a, b) => b.calls - a.calls),
       byPurpose: [...byPurpose.entries()].map(([purpose, row]) => ({ purpose, ...row })),
-      recent: calls.slice(0, 40).map((call) => ({ ...call, at: call.at.toISOString() })),
+      recent: calls.slice(0, RECENT_CALLS).map((call) => ({ ...call, at: call.at.toISOString() })),
+      /** Every call in the period; `recent` holds the latest `RECENT_CALLS` of them. */
+      recentTotal: calls.length,
       providers,
       windowDays: query.days,
       truncated: steps.length === 5000 || notes.length === 5000 || usageEvents.length === 5000,
