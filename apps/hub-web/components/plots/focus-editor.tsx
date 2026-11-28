@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useMemo, useRef, useId, useState } from "react";
-import { parseRef, sharesX, tileSchema, type Frame, type LinkChoice, type PlotConfig, type PoolColumn, type PoolDataset, type WorkspaceTile } from "@ensemble/shared-types";
+import { parseRef, prepareSeries, sharesX, tileSchema, type Frame, type LinkChoice, type PlotConfig, type PoolColumn, type PoolDataset, type WorkspaceTile } from "@ensemble/shared-types";
 import { ChartView } from "@/components/plots/chart-view";
 import { FigureOutput, RunButton, useFigureRun } from "@/components/plots/figure-run";
 import { figureBytes } from "@/lib/plots/figure-file";
@@ -61,6 +61,16 @@ export function FocusEditor({
   const [panelShare, setPanelShare, panelDefault] = useSplit(PANEL_KEY, 0.32);
 
   const theme = usePlotTheme();
+  // A new reference line starts in the middle of what the chart draws, not off its scale.
+  const middle = useMemo(() => {
+    const drawn = prepareSeries(frame, config).series;
+    const ys = drawn.flatMap((series) => series.points.flatMap((point) => (typeof point.y === "number" ? [point.y] : [])));
+    const xs = drawn[0]?.points.map((point) => point.x) ?? [];
+    if (!ys.length) return null;
+    const low = Math.min(...ys);
+    const high = Math.max(...ys);
+    return { y: Number(((low + high) / 2).toPrecision(3)), x: xs[Math.floor(xs.length / 2)] ?? 0 };
+  }, [frame, config]);
   // Typing in the Code tab changes only `tile.code`, which does not change the generated script.
   const settings = JSON.stringify({ ...tile, code: null });
   const generated = useMemo(
@@ -157,7 +167,7 @@ export function FocusEditor({
             ) : null}
             {tab === "Encode" ? <Encode columns={columns} tile={tile} frame={frame} config={config} warnings={warnings} onChange={onChange} /> : null}
             {tab === "Style" ? <StyleTab config={config} update={apply} /> : null}
-            {tab === "Lines" ? <LinesTab config={config} update={apply} /> : null}
+            {tab === "Lines" ? <LinesTab config={config} update={apply} at={middle} /> : null}
             {tab === "Code" ? (
               <div className="flex min-h-0 flex-1 flex-col gap-3" data-plot-code data-code-edited={script.edited ? "1" : "0"}>
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">

@@ -1070,12 +1070,13 @@ function TileActions({ deps, close }: { deps: Parameters<typeof plotTileActions>
     <div data-plot-tile-actions>
       <MenuItem onClick={run(deps.open)}><Maximize2 size={14} aria-hidden />Open</MenuItem>
       <MenuItem onClick={run(actions.ask)}><MessageSquarePlus size={14} aria-hidden />Ask Ensemble</MenuItem>
-      <div className="flex items-center gap-1 px-2 py-1 text-[13px]" role="group" aria-label={`Download ${actions.title}`}>
-        <Download size={14} aria-hidden className="text-muted" />
-        <span className="flex-1">Download</span>
-        {(["png", "svg", "pdf"] as const).map((format) => (
-          <button key={format} type="button" className="rounded-md px-1.5 py-0.5 text-[12px] text-muted hover:bg-hover hover:text-ink disabled:opacity-40" disabled={!deps.workspaceId} onClick={run(actions.download(format))}>{format.toUpperCase()}</button>
-        ))}
+      <div className="flex items-center justify-between gap-2 px-2 py-1 text-[13px]" role="group" aria-label={`Download ${actions.title}`}>
+        <span className="flex items-center gap-2"><Download size={14} aria-hidden />Download</span>
+        <span className="flex gap-0.5">
+          {(["png", "svg", "pdf"] as const).map((format) => (
+            <button key={format} type="button" className="rounded-md px-1.5 py-0.5 text-[12px] text-muted hover:bg-hover hover:text-ink disabled:opacity-40" disabled={!deps.workspaceId} onClick={run(actions.download(format))}>{format.toUpperCase()}</button>
+          ))}
+        </span>
       </div>
       <MenuItem onClick={run(actions.copyImage)} disabled={!actions.canCopyImage}><ImageIcon size={14} aria-hidden />Copy image</MenuItem>
       <MenuItem onClick={run(actions.copyCode)}><Code2 size={14} aria-hidden />Copy code</MenuItem>

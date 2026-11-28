@@ -685,12 +685,13 @@ export function StyleTab({ config, update }: { config: PlotConfig; update: (patc
   );
 }
 
-export function LinesTab({ config, update }: { config: PlotConfig; update: (patch: Partial<PlotConfig>) => void }) {
+/** `at`: where a new line starts, inside the chart's own range (the middle of its Y and X values). */
+export function LinesTab({ config, update, at }: { config: PlotConfig; update: (patch: Partial<PlotConfig>) => void; at?: { x: number | string; y: number } | null }) {
   const add = (kind: PlotAnnotation["kind"]) => {
     const id = Math.random().toString(36).slice(2, 8);
     const next: PlotAnnotation =
-      kind === "hline" ? { id, kind, y: 10000, axis: "left", label: "Threshold", color: "#D55E00", style: "dashed" }
-      : kind === "vline" ? { id, kind, x: 0, label: "Mark", color: "#0072B2", style: "dashed" }
+      kind === "hline" ? { id, kind, y: at?.y ?? 10000, axis: "left", label: "Threshold", color: "#D55E00", style: "dashed" }
+      : kind === "vline" ? { id, kind, x: at?.x ?? 0, label: "Mark", color: "#0072B2", style: "dashed" }
       : kind === "linear" ? { id, kind, m: 1, c: 0, axis: "left", label: "y = x", color: "#009E73", style: "solid" }
       : { id, kind: "band", orientation: "horizontal", from: 0, to: 1, axis: "left", label: "Band", color: "#56B4E9" };
     update({ annotations: [...config.annotations, next] });
