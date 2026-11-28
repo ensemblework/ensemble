@@ -1,7 +1,5 @@
 import {
-  edgeBetween,
   emptyModel,
-  mergeEdgeInto,
   nextEdgeId,
   type DiagramModel,
   type Diagnostic,
@@ -212,12 +210,6 @@ function addLink(builder: Builder, from: MermaidNode, to: MermaidNode, token: st
     arrow: { start: style.start, end: style.end },
     curve: builder.model.meta.curve,
   };
-  // One line per pair of blocks: a repeated or reversed Mermaid link folds into the first.
-  const existing = edgeBetween(builder.model, from.id, to.id);
-  if (existing) {
-    mergeEdgeInto(builder.model.edges[existing]!, edge);
-    return;
-  }
   builder.model.edges[nextEdgeId(builder.model)] = edge;
 }
 

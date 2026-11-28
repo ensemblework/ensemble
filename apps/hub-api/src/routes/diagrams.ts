@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { STARTER_SOURCE, explainDiagram, looksLikeMermaid, parseDiagram, printDiagram, renderDiagramSvg, toMermaid, type DiagramModel } from "@ensemble/block-diagrams";
+import { placeMissing } from "@ensemble/block-diagrams/layout";
 import { rememberRevision } from "../diagrams/history.js";
 import { declareModule } from "../lib/module-gate.js";
 import { sseHub } from "../lib/sse.js";
@@ -175,11 +176,16 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(201).send({ diagram: present(created) });
   });
 
+  // The diagram as the editor draws it: blocks with no saved position are placed the way the
+  // editor places them, in the viewer's theme. `title=0` leaves the title out (a card shows it).
   app.get("/api/diagrams/:id/svg", async (request, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const query = z.object({ theme: z.enum(["light", "dark"]).default("light"), title: z.enum(["0", "1"]).default("1") }).parse(request.query ?? {});
     const row = await db.blockDiagram.findFirst({ where: { id, userId: request.userId, deletedAt: null }, select: { document: true } });
     if (!row) return notFound(reply);
-    const svg = renderDiagramSvg(row.document as unknown as DiagramModel, { theme: "dark" });
+    const saved = row.document as unknown as DiagramModel;
+    const model = await placeMissing(saved).catch(() => saved);
+    const svg = renderDiagramSvg(query.title === "0" ? { ...model, meta: { ...model.meta, title: "" } } : model, { theme: query.theme });
     return reply.type("image/svg+xml; charset=utf-8").send(svg);
   });
 

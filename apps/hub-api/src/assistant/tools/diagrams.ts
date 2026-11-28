@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { applyDiagramEdits, explainDiagram, parseDiagram, printDiagram, withoutOverlappingLayout, type DiagramModel, type DiagramOp } from "@ensemble/block-diagrams";
+import { applyDiagramEdits, explainDiagram, looksLikeMermaid, parseDiagram, patchDiagram, withoutOverlappingLayout, type DiagramModel, type DiagramOp } from "@ensemble/block-diagrams";
 import { rememberRevision } from "../../diagrams/history.js";
 import { defineTool, inTransaction, toolOk, type ToolContext } from "../types.js";
 
@@ -24,6 +24,14 @@ function diagnosticsOf(text: string) {
   const errors = diagnostics.filter((item) => item.severity === "error").length;
   const warnings = diagnostics.filter((item) => item.severity === "warning").length;
   return { parsed, diagnostics, errors, warnings, ok: errors === 0 && warnings === 0 };
+}
+
+/**
+ * The text to save for what the agent wrote: as written when it reads clean, so its comments, order
+ * and short forms stay. Mermaid becomes Ensemble text; a dropped layout loses only its rows.
+ */
+function writtenText(text: string, laid: { model: DiagramModel; dropped: boolean }): string {
+  return laid.dropped || looksLikeMermaid(text) ? patchDiagram(text, laid.model) : text;
 }
 
 /** A written `layout` that stacks blocks or group frames on top of each other is dropped (locked positions stay), so the editor lays the diagram out. */
@@ -148,7 +156,7 @@ export const diagramTools = [
         throw Object.assign(new Error("That diagram text still has problems. Call hub_validate_diagram and fix them first."), { statusCode: 400 });
       }
       const laid = tidyLayout(report.parsed.model);
-      const source = printDiagram(laid.model);
+      const source = writtenText(input.text, laid);
       const row = await inTransaction(ctx, async (tx) => {
         const created = await tx.blockDiagram.create({
           data: {
@@ -211,7 +219,7 @@ export const diagramTools = [
         throw Object.assign(new Error("That diagram text still has problems. Call hub_validate_diagram and fix them first."), { statusCode: 400 });
       }
       const laid = tidyLayout(report.parsed.model);
-      const source = printDiagram(laid.model);
+      const source = writtenText(next, laid);
       await rememberRevision(ctx.prisma, {
         id: current.id,
         userId: current.userId,

@@ -1803,20 +1803,28 @@ span.mention:not(.mention-off) {
 /* A line's label sits on the line. Selected, it (or the dot when there is none) drags to bend the line. */
 .diagram-edge-label {
   position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   pointer-events: all;
   border: 1px solid color-mix(in srgb, var(--diagram-line) 25%, transparent);
-  border-radius: 999px;
+  /* A pill on one row; long labels wrap (rows from edgeLabelLines, as in exports) into a rounded box. */
+  border-radius: 10px;
   background: var(--diagram-paper);
   padding: 1px 7px;
   color: var(--diagram-line);
   white-space: nowrap;
+  text-align: center;
   cursor: pointer;
+}
+.diagram-edge-row {
+  display: block;
 }
 .diagram-edge-label.is-selected {
   border-color: var(--accent);
   color: var(--ink);
 }
-.diagram-edge-label.can-bend,
+.diagram-edge-label.can-slide,
 .diagram-bend-handle {
   cursor: grab;
 }

@@ -140,6 +140,11 @@ export interface DiagramEdge {
    * line, or the middle run of an elbow. It moves with the blocks. 0 or absent is not bent.
    */
   bend?: number;
+  /**
+   * Where the label sits along the line, from 0 (the start) to 1 (the end). Absent: the label
+   * finds a clear spot near the middle when it is drawn; nothing is written back.
+   */
+  at?: number;
   font?: TextStyle;
 }
 
@@ -219,6 +224,7 @@ export const diagramModelSchema = z.object({
       width: z.number().nullable().optional(),
       head: z.number().nullable().optional(),
       bend: z.number().optional(),
+      at: z.number().min(0).max(1).optional(),
       font: TextStyleSchema.optional(),
     }),
   ),
@@ -292,26 +298,12 @@ export function nextEdgeId(model: DiagramModel): string {
   return `e${n}`;
 }
 
-/** The line already joining two blocks, in either direction. There is at most one per pair. */
+/** The first line joining two blocks, in either direction. Two blocks can have several. */
 export function edgeBetween(model: DiagramModel, a: string, b: string): string | null {
   for (const [id, edge] of Object.entries(model.edges)) {
     if ((edge.from.node === a && edge.to.node === b) || (edge.from.node === b && edge.to.node === a)) return id;
   }
   return null;
-}
-
-/**
- * Folds a second line between the same two blocks into the first: one connection per pair.
- * A line the other way round adds the arrowhead it points with, so `a > b` and `b > a` become
- * one two-way arrow. Different labels are kept, joined with " / ".
- */
-export function mergeEdgeInto(kept: DiagramEdge, extra: DiagramEdge): void {
-  const reversed = kept.from.node === extra.to.node && kept.to.node === extra.from.node && kept.from.node !== kept.to.node;
-  const atFrom = reversed ? extra.arrow.end : extra.arrow.start;
-  const atTo = reversed ? extra.arrow.start : extra.arrow.end;
-  if (atFrom === "arrow") kept.arrow.start = "arrow";
-  if (atTo === "arrow") kept.arrow.end = "arrow";
-  if (extra.label && extra.label !== kept.label) kept.label = kept.label ? `${kept.label} / ${extra.label}` : extra.label;
 }
 
 /** Case-insensitive id match, then case-insensitive label match. First label win. */
