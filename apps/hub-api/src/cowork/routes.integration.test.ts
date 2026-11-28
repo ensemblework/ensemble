@@ -467,3 +467,41 @@ test("weekly recap numbers: local days, the week before, and only this space", a
     await cleanup(other.id);
   }
 });
+
+test("weekly recap decisions are worded and linked, waiting matches Needs me, meetings read in the person's zone", async (t) => {
+  if (!(await databaseReady())) return t.skip("Postgres is not reachable");
+  const owner = await user("decided");
+  const app = await appFor(owner.id);
+  try {
+    await saveSettings(prisma, owner.id, { timezone: "America/Los_Angeles" });
+    const at = new Date("2026-01-14T18:00:00Z");
+    const task = await prisma.task.create({ data: { userId: owner.id, title: "Sign attempts", status: "in_progress", owner: "agent", createdBy: "me" } });
+    const run = await prisma.run.create({ data: { userId: owner.id, taskId: task.id, worker: "coder", startedAt: at } });
+    await prisma.approval.create({ data: { userId: owner.id, runId: run.id, taskId: task.id, kind: "open_pr", title: "Open a pull request for the attempt signature", preview: {}, decision: "rejected", decidedAt: at, stepIndex: 1 } });
+    // An editor's permission prompt is a tool approval, not a decision.
+    await prisma.agentDecision.create({ data: { userId: owner.id, source: "claude-code", event: "permission", toolName: "Bash", title: "Run the signer tests", status: "decided", decision: "deny", decidedAt: at, expiresAt: new Date("2026-01-15T00:00:00Z") } });
+    await prisma.agentDecision.create({ data: { userId: owner.id, source: "ensemble", event: "question", toolName: "Question", title: "Keep the old column names?", detail: { taskId: task.id }, status: "decided", decision: "allow", decidedAt: at, expiresAt: new Date("2026-01-15T00:00:00Z") } });
+    // 21:00 on Thursday 15 Jan in Los Angeles is Friday in UTC.
+    await prisma.meetingSession.create({
+      data: { userId: owner.id, title: "Planning", notes: "We decided to ship on Friday.", recap: "## Planning\n\n- We decided to ship on Friday.\n\nDecisions: ship on Friday; keep the flag", startedAt: new Date("2026-01-16T05:00:00Z") },
+    });
+    await prisma.task.create({ data: { userId: owner.id, title: "Northwind clock skew", status: "blocked", owner: "me", createdBy: "me" } });
+
+    const body = (await app.inject({ method: "GET", url: "/api/recap/week?date=2026-01-14" })).json();
+    const decided = body.decided.map((row: { title: string; href: string }) => `${row.title} → ${row.href}`);
+    assert.ok(decided.includes(`Rejected: Open a pull request for the attempt signature → /tasks/${task.id}`), decided.join(" | "));
+    assert.ok(decided.includes(`Answered: Keep the old column names? → /tasks/${task.id}`));
+    assert.equal(decided.some((row: string) => /signer tests|\(deny\)|\(rejected\)|needs-me/.test(row)), false);
+    assert.equal(body.stats.decisions, 3, "the meeting's one decision, read from its notes, and the two answers");
+    assert.equal(body.meetings[0].when, "15 Jan");
+    assert.doesNotMatch(body.meetings[0].summary, /##|^Planning/);
+    assert.doesNotMatch(body.markdown, /\(Done\)/);
+    assert.equal(body.ahead.waiting.count, 1, "the waiting task Needs me lists");
+  } finally {
+    await app.close();
+    await prisma.agentDecision.deleteMany({ where: { userId: owner.id } });
+    await prisma.approval.deleteMany({ where: { userId: owner.id } });
+    await prisma.run.deleteMany({ where: { userId: owner.id } });
+    await cleanup(owner.id);
+  }
+});

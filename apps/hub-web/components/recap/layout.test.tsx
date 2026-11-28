@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import { RECAP_LAYOUT_KEY, RECAP_TILES, recapArrangement, recapPlace } from "./layout";
+import { RECAP_LAYOUT_KEY, RECAP_TILES, recapArrangement, recapPlaces } from "./layout";
 import { RecapTilesSection } from "./settings-section";
 
 (globalThis as { React?: typeof React }).React = React;
@@ -64,21 +64,21 @@ test("Settings › Weekly recap switches tiles off and on, and Reset layout clea
   }
 });
 
-test("recap tiles keep the original tablet widths until arranged, and a week without active time leaves no gap", () => {
-  const place = (layout: unknown, key: string, active: boolean) => {
+test("recap tiles keep the original tablet widths until arranged, and a tile left out or removed leaves no hole", () => {
+  const places = (layout: unknown, without: string[] = []) => {
     const { layout: saved, shown } = recapArrangement(layout);
-    const where = recapPlace(shown.find((spec) => spec.key === key)!, shown, { customized: Boolean(saved), active });
-    return `${where.c}/${where.md ?? "full"}/${where.corner ? "corner" : "no corner"}`;
+    const drawn = shown.filter((spec) => !without.includes(spec.key));
+    const map = recapPlaces(drawn, Boolean(saved));
+    return drawn.map((spec) => { const where = map.get(spec.key)!; return `${spec.key}:${where.c}/${where.md ?? "full"}${where.corner ? "" : "/stretched"}`; }).join(" ");
   };
   // Default: Daily rhythm and Highlights full width on a tablet; the four middle tiles in pairs.
-  assert.equal(["rhythm", "highlights", "when", "time", "projects", "agents", "ahead", "record"].map((key) => place(undefined, key, true).split("/")[1]).join(","), "full,full,6,6,6,6,full,full");
+  assert.equal(places(undefined), "rhythm:8/full highlights:4/full when:7/6 time:5/6 projects:6/6 agents:6/6 ahead:12/full record:12/full");
   // Arranged by the person: any tile of 6 columns or fewer is half a row on a tablet.
-  const arranged = { v: 1, tiles: [{ key: "highlights", c: 4, r: 3 }, { key: "when", c: 8, r: 3 }], hidden: [] };
-  assert.equal(place(arranged, "highlights", true), "4/6/corner");
-  assert.equal(place(arranged, "when", true), "8/full/corner");
-  // No active time: When you worked takes Where time went's columns (full width by default) and draws no corner.
-  assert.equal(place(undefined, "when", false), "12/full/no corner");
-  assert.equal(place({ v: 1, tiles: [{ key: "when", c: 4, r: 3 }, { key: "time", c: 4, r: 3 }], hidden: [] }, "when", false), "8/full/no corner");
-  // With Where time went removed, the tile keeps its own width.
-  assert.equal(place({ v: 1, tiles: [], hidden: ["time"] }, "when", false), "7/full/corner");
+  assert.equal(places({ v: 1, tiles: [{ key: "highlights", c: 4, r: 3 }, { key: "when", c: 8, r: 3 }], hidden: [] }).split(" ").slice(0, 2).join(" "), "highlights:4/6 when:8/full");
+  // No active time this week: When you worked and Where time went are left out, nothing else moves.
+  assert.equal(places(undefined, ["when", "time"]), "rhythm:8/full highlights:4/full projects:6/6 agents:6/6 ahead:12/full record:12/full");
+  // Agent work removed: Projects moved takes the whole row, on a wide screen and on a tablet, and offers no width.
+  assert.equal(places({ v: 1, tiles: [], hidden: ["agents"] }).split(" ").find((row) => row.startsWith("projects")), "projects:12/full/stretched");
+  // Where time went left out: When you worked fills its row.
+  assert.equal(places(undefined, ["time"]).split(" ").find((row) => row.startsWith("when")), "when:12/6/stretched", "on a tablet it still pairs with Projects moved");
 });

@@ -10,7 +10,7 @@ import { matchExcerpt } from "../bridge/text.js";
 import { Prisma, type PrismaClient, type TaskStatus } from "@prisma/client";
 import { claimSlot } from "../jobs/claim.js";
 import { collapseEventRows, EVENT_ROW_SELECT } from "../calendar/read.js";
-import { PageDocument, moduleDenied, restoreMentionLinks } from "@ensemble/shared-types";
+import { PageDocument, markdownPlainText, moduleDenied, restoreMentionLinks } from "@ensemble/shared-types";
 import { separateLists } from "../imports/markdown.js";
 import { markdownToNodes, pageMarkdown } from "../pages/markdown.js";
 import { isReadKind, readItem, searchHub } from "../bridge/service.js";
@@ -37,6 +37,7 @@ import { nudgeQuestion, nudgeReasons, pathToDone, OPEN_STATUSES, type NudgeReaso
 import {
   agentSummary,
   clipSummary,
+  zonedClock,
   recapHighlights,
   recapNarrative,
   renderWeeklyRecap,
@@ -47,6 +48,9 @@ import {
   type RecapStats,
 } from "./recap.js";
 import { currentScope, isGuestIn } from "../sharing/context.js";
+import { pendingApprovalsWhere, waitingTaskIds } from "../lib/needs-me.js";
+import { INTERNAL_TASK } from "../lib/node-tasks.js";
+import { hubDecisionCount } from "../node/needs-me.js";
 import { MORNING_BRIEF_KEY } from "../routines/service.js";
 
 type Db = PrismaClient;
@@ -852,7 +856,6 @@ export async function weeklyRecap(db: Db, userId: string, anchor?: string, accou
   const dueUntil = addCalendarDays(bounds.end, 7);
   const both = { gte: prevStartUtc, lt: endUtc };
   const thisWeek = { gte: startUtc, lt: endUtc };
-  const guest = isGuestIn(userId);
   const [
     completedRows,
     agentDone,
@@ -871,8 +874,8 @@ export async function weeklyRecap(db: Db, userId: string, anchor?: string, accou
     pages,
     dueTasks,
     dueDeliverables,
-    waitingApprovals,
-    waitingDecisions,
+    waiting,
+    overdueCount,
   ] = await Promise.all([
     db.task.findMany({
       where: { userId, deletedAt: null, status: "done", completedAt: both },
@@ -904,13 +907,13 @@ export async function weeklyRecap(db: Db, userId: string, anchor?: string, accou
     }),
     db.approval.findMany({
       where: { userId, decidedAt: both, decision: { not: null } },
-      select: { id: true, title: true, decision: true, decidedAt: true },
+      select: { id: true, title: true, decision: true, decidedAt: true, taskId: true, runId: true },
       take: 200,
     }),
     db.agentDecision.findMany({
-      // The owner's own editors (Cursor, Claude Code…) are theirs alone; runs' questions are the space's.
-      where: { userId, decidedAt: both, decision: { not: null }, ...(guest ? { source: "ensemble" } : {}) },
-      select: { id: true, title: true, decision: true, decidedAt: true },
+      // Questions Ensemble's own runs asked. Permission prompts from the owner's editors (Cursor, Claude Code…) are tool approvals, not decisions.
+      where: { userId, decidedAt: both, decision: { not: null }, source: "ensemble" },
+      select: { id: true, title: true, event: true, decision: true, decidedAt: true, detail: true },
       take: 200,
     }),
     db.run.findMany({
@@ -943,8 +946,10 @@ export async function weeklyRecap(db: Db, userId: string, anchor?: string, accou
           take: 6,
         })
       : Promise.resolve([]),
-    db.approval.count({ where: { userId, decision: null } }),
-    db.agentDecision.count({ where: { userId, status: "pending", ...(guest ? { source: "ensemble" } : {}) } }),
+    // What Needs me holds now, by its own rules (expired approvals, ended runs and finished tasks are not waiting).
+    needsMeTotal(db, userId, accountId),
+    // Every open task past due, not only the rows read above.
+    db.task.count({ where: { userId, deletedAt: null, status: { in: [...OPEN_STATUSES] }, due: { lt: new Date(`${cutoff}T00:00:00.000Z`) } } }),
   ]);
 
   const inWeek = (at: Date | null | undefined) => Boolean(at && at >= startUtc && at < endUtc);
@@ -961,11 +966,11 @@ export async function weeklyRecap(db: Db, userId: string, anchor?: string, accou
   const completedWeek = completedFacts.filter((task) => inWeek(task.at));
   const completedBefore = completedFacts.filter((task) => inPrevious(task.at));
   const sessionsWeek = sessions.filter((session) => inWeek(session.startedAt));
-  // The recap is written from the notes, so the same decision can appear in both.
+  // Decisions come from the notes: the generated recap repeats them, with earlier meetings' too.
   const meetingDecisions = (rows: typeof sessions) =>
     rows.flatMap((session) => {
       const seen = new Set<string>();
-      return decisionLines(`${session.notes}\n${session.recap}`)
+      return decisionLines(session.notes)
         .filter((text) => {
           const key = text.toLowerCase().replace(/\s+/g, " ");
           if (seen.has(key)) return false;
@@ -980,23 +985,29 @@ export async function weeklyRecap(db: Db, userId: string, anchor?: string, accou
     new Set([...revisions.filter((row) => inRange(row.createdAt)).map((row) => row.pageId), ...pages.filter((row) => inRange(row.updatedAt)).map((row) => row.id)]).size;
 
   const done = [
-    ...completedWeek.map((task) => ({ title: task.title, href: `/tasks/${task.id}`, detail: "Done" })),
+    ...completedWeek.map((task) => ({ title: task.title, href: `/tasks/${task.id}` })),
     ...deliverables.map((row) => ({ title: row.title, href: `/projects/${row.projectId}`, detail: "Deliverable" })),
   ];
   const slipped = slippedLinks(overdue, cutoff, clock.date);
   const decided = [
     ...meetingDecisions(sessionsWeek),
-    ...approvals.filter((row) => inWeek(row.decidedAt)).map((row) => ({ title: `${row.title} (${row.decision})`, href: "/needs-me" })),
-    ...decisions.filter((row) => inWeek(row.decidedAt)).map((row) => ({ title: `${row.title} (${row.decision})`, href: "/needs-me" })),
+    ...approvals.filter((row) => inWeek(row.decidedAt)).map((row) => ({ title: `${APPROVAL_WORD[row.decision!] ?? "Answered"}: ${row.title}`, href: row.taskId ? `/tasks/${row.taskId}` : `/runs?run=${row.runId}` })),
+    ...decisions.filter((row) => inWeek(row.decidedAt)).map((row) => {
+      const taskId = (row.detail as { taskId?: unknown } | null)?.taskId;
+      const word = row.event === "question" ? "Answered" : row.decision === "deny" ? "Denied" : "Allowed";
+      return { title: `${word}: ${row.title}`, href: typeof taskId === "string" ? `/tasks/${taskId}` : "/runs" };
+    }),
   ];
   const decidedBefore =
     meetingDecisions(sessions.filter((session) => inPrevious(session.startedAt))).length +
     approvals.filter((row) => inPrevious(row.decidedAt)).length +
     decisions.filter((row) => inPrevious(row.decidedAt)).length;
+  const localDay = zonedClock(timeZone);
   const meetings = sessionsWeek.map((session) => ({
     title: session.title,
-    when: calendarLabel(session.startedAt.toISOString().slice(0, 10)),
-    summary: clipSummary(session.recap || session.notes),
+    // The day it started for the person, and its summary as plain text (no Markdown marks in the recap or the export).
+    when: calendarLabel(localDay(session.startedAt).date),
+    summary: clipSummary(markdownPlainText(session.recap || session.notes).replace(new RegExp(`^${escapeRegExp(session.title)}\\s*`), "")),
     href: `/meetings?session=${session.id}`,
   }));
 
@@ -1060,7 +1071,6 @@ export async function weeklyRecap(db: Db, userId: string, anchor?: string, accou
     return [{ id, name, href: `/projects/${id}`, completed: counts.completed, created: counts.created, open: open.get(id) ?? 0 }];
   });
 
-  const waiting = waitingApprovals + waitingDecisions;
   const dueSoon = [
     ...dueTasks.map((row) => ({ title: row.title, href: `/tasks/${row.id}`, due: row.due!.toISOString().slice(0, 10), ...(row.priority === "critical" || row.priority === "p0" ? { detail: "High priority" } : {}) })),
     ...dueDeliverables.map((row) => ({ title: row.title, href: `/projects/${row.projectId}`, due: row.due!.toISOString().slice(0, 10), detail: "Deliverable" })),
@@ -1079,7 +1089,7 @@ export async function weeklyRecap(db: Db, userId: string, anchor?: string, accou
     waiting,
     decided: decided.length,
   });
-  const narrative = recapNarrative({ stats, previous, days: shape.days, current });
+  const narrative = recapNarrative({ stats, previous, days: shape.days, current, delivered: deliverables.length });
   const summary = { narrative, stats, previous, current, highlights, dueSoon };
   const input = { label: bounds.label, done, decided, slipped, meetings };
   return {
@@ -1105,7 +1115,7 @@ export async function weeklyRecap(db: Db, userId: string, anchor?: string, accou
       dueNextWeek: dueSoon,
       dueRange: { from: dueFrom, until: addCalendarDays(dueUntil, -1) },
       overdue: slipped.slice(0, 8),
-      overdueTotal: slipped.length,
+      overdueTotal: Math.max(slipped.length, overdueCount),
       waiting: { count: waiting, href: "/needs-me" },
     },
     agents,
@@ -1113,3 +1123,22 @@ export async function weeklyRecap(db: Db, userId: string, anchor?: string, accou
 }
 
 export type { NudgeReason };
+
+const APPROVAL_WORD: Record<string, string> = { approved: "Approved", edited: "Approved with edits", rejected: "Rejected" };
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * What the Hub's Needs me holds now, by its own rules: open approvals (not expired, run not ended, task
+ * not finished), open requests, waiting tasks and, in the account's own space, Ensemble Node's cards.
+ */
+async function needsMeTotal(db: Db, userId: string, accountId: string): Promise<number> {
+  const blocked = await db.task.findMany({ where: { userId, deletedAt: null, status: "blocked", NOT: [INTERNAL_TASK] }, select: { id: true, status: true, updatedAt: true }, take: 500 });
+  const [approvals, decisions, waiting, node] = await Promise.all([
+    db.approval.count({ where: pendingApprovalsWhere(userId) }),
+    hubDecisionCount(db, userId),
+    waitingTaskIds(db, userId, blocked),
+    accountId === userId ? import("../node/routes.js").then(({ hubApprovalCount }) => hubApprovalCount(db, accountId)).catch(() => 0) : Promise.resolve(0),
+  ]);
+  return approvals + decisions + waiting.size + node;
+}

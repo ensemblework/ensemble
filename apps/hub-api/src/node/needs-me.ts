@@ -16,6 +16,8 @@ import { nodeWebOrigin } from "../lib/node-origin.js";
 import { loadSettings } from "../lib/settings.js";
 import { NODE_TOOL_DECISION } from "./device-tool-decisions.js";
 import { RUN_DECISION_CARD } from "./run-decisions.js";
+import { closeStaleRunDecisions } from "../lib/decisions.js";
+import { withoutWatchedThreads } from "../lib/code-watch.js";
 
 /** Card types a run raises for its agent (node/logins.ts `LOGIN_CARD`, evidence/held.ts `MEDIA_PREVIEW_CARD`). */
 const SESSION_CARD_TYPES = new Set(["login", "media_preview"]);
@@ -151,4 +153,12 @@ export async function decisionOrigins(prisma: PrismaClient, spaceId: string, row
     out.set(row.id, card && origin.node ? { ...origin, node: { ...origin.node, url: `${site}/r/${card.roomId}#m-${card.id}` } } : origin);
   }
   return out;
+}
+
+/** Requests the Hub's Needs me lists (`GET /api/decisions?surface=hub`): a node's own requests stay on Node. */
+export async function hubDecisionCount(prisma: PrismaClient, userId: string): Promise<number> {
+  await closeStaleRunDecisions(prisma, userId);
+  // A request past its time is closed on the next sweep: it no longer counts.
+  const rows = await prisma.agentDecision.findMany({ where: { userId, status: "pending", expiresAt: { gt: new Date() }, ...hubDecisionsWhere() }, select: { id: true, sessionId: true, detail: true }, take: 500 });
+  return (await withoutWatchedThreads(userId, await withoutHiddenNodeRequests(prisma, userId, rows))).length;
 }

@@ -30,13 +30,32 @@ export function recapArrangement(value: unknown): { layout: DeskLayout | null; s
 }
 
 /**
- * Where one tile goes this week: its columns on a wide screen, half a row on a tablet or not, and whether
- * its width corner shows. With no active time Where time went is not drawn, so When you worked takes its
- * columns too, and its corner is left out because that width is not its own.
+ * Where each tile drawn this week goes: its columns on a wide screen, half a row on a tablet or not, and
+ * whether its width corner shows. Tiles fill rows in order; the last tile of a row that a tile left out or
+ * removed would leave short takes the rest of the row, and then shows no corner (that width is not its own).
+ * On a tablet, half-row tiles pair up; an odd one out takes the whole row.
  */
-export function recapPlace(spec: RecapTileSpec, shown: RecapTileSpec[], week: { customized: boolean; active: boolean }): { c: number; md?: 6; corner: boolean } {
-  const half = (c: number) => (week.customized ? (c <= 6 ? (6 as const) : undefined) : spec.md);
-  const time = shown.find((tile) => tile.key === "time");
-  if (spec.key !== "when" || week.active || !time) return { c: spec.c, md: half(spec.c), corner: true };
-  return { c: Math.min(12, spec.c + time.c), md: undefined, corner: false };
+export function recapPlaces(drawn: RecapTileSpec[], customized: boolean): Map<string, { c: number; md?: 6; corner: boolean }> {
+  const widths = new Map(drawn.map((spec) => [spec.key, Math.min(12, spec.c)]));
+  let row: RecapTileSpec[] = [];
+  let used = 0;
+  const close = () => {
+    const last = row.at(-1);
+    if (last && used < 12) widths.set(last.key, widths.get(last.key)! + 12 - used);
+  };
+  for (const spec of drawn) {
+    const c = widths.get(spec.key)!;
+    if (used + c > 12) {
+      close();
+      row = [];
+      used = 0;
+    }
+    row.push(spec);
+    used += c;
+  }
+  close();
+  const half = (spec: RecapTileSpec) => (customized ? (spec.c <= 6 ? (6 as const) : undefined) : spec.md);
+  const halves = drawn.filter((spec) => half(spec));
+  const odd = halves.length % 2 ? halves.at(-1)!.key : null;
+  return new Map(drawn.map((spec) => [spec.key, { c: widths.get(spec.key)!, md: spec.key === odd ? undefined : half(spec), corner: widths.get(spec.key) === spec.c }]));
 }
