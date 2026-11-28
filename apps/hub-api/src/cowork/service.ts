@@ -10,7 +10,7 @@ import { matchExcerpt } from "../bridge/text.js";
 import { Prisma, type PrismaClient, type TaskStatus } from "@prisma/client";
 import { claimSlot } from "../jobs/claim.js";
 import { collapseEventRows, EVENT_ROW_SELECT } from "../calendar/read.js";
-import { PageDocument, markdownPlainText, moduleDenied, restoreMentionLinks } from "@ensemble/shared-types";
+import { PageDocument, moduleDenied, restoreMentionLinks } from "@ensemble/shared-types";
 import { separateLists } from "../imports/markdown.js";
 import { markdownToNodes, pageMarkdown } from "../pages/markdown.js";
 import { isReadKind, readItem, searchHub } from "../bridge/service.js";
@@ -48,6 +48,7 @@ import {
   type RecapStats,
 } from "./recap.js";
 import { currentScope, isGuestIn } from "../sharing/context.js";
+import { markdownPlainText } from "@ensemble/shared-types";
 import { pendingApprovalsWhere, waitingTaskIds } from "../lib/needs-me.js";
 import { INTERNAL_TASK } from "../lib/node-tasks.js";
 import { hubDecisionCount } from "../node/needs-me.js";
