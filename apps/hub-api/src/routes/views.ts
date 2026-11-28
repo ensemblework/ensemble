@@ -19,9 +19,7 @@ import { canUseHostCredentials, isHosted } from "../lib/hosted-access.js";
 import { defaultSpaceName } from "../spaces/store.js";
 import { accountIdOf, ownsOpenSpace } from "../lib/auth.js";
 import { displayName, initialsOf } from "../sharing/store.js";
-import { hubApprovalCount } from "../node/routes.js";
-import { hubDecisionCount } from "../node/needs-me.js";
-import { pendingApprovalsWhere } from "../lib/needs-me.js";
+import { needsMeCounts } from "../node/needs-me.js";
 
 async function countOrZero(query: Promise<number>): Promise<number> {
   try {
@@ -37,10 +35,10 @@ export async function viewRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/shell", async (request, reply) => {
     const userId = request.userId;
     const accountId = accountIdOf(request);
-    const [user, approvals, decisions, settings, sync, undo, members, recipients, hostCode, nodeApprovals, publicLinks] = await Promise.all([
+    const [user, needs, settings, sync, undo, members, recipients, hostCode, publicLinks] = await Promise.all([
       prisma.user.findUnique({ where: { id: userId } }),
-      countOrZero(prisma.approval.count({ where: pendingApprovalsWhere(userId) })),
-      countOrZero(hubDecisionCount(prisma, userId)),
+      // Ensemble Node's cards are the account's own: they count in its own space only (node/needs-me.ts).
+      needsMeCounts(prisma, userId, accountId),
       loadSettings(prisma, userId),
       prisma.syncState.findMany({ where: { userId } }),
       undoState(prisma, userId).catch(() => ({ canUndo: false, canRedo: false, undoLabel: null, redoLabel: null })),
@@ -48,9 +46,6 @@ export async function viewRoutes(app: FastifyInstance): Promise<void> {
       prisma.share.findMany({ where: { spaceId: userId }, distinct: ["recipientId"], select: { recipientId: true } }).catch(() => []),
       // The same check as `requireHostAccess` in front of `/api/code/*`.
       canUseHostCredentials(userId).catch(() => false),
-      // Ensemble Node's cards are the account's own: they count in its own space only, and only those its
-      // sessions raise, as `GET /api/node/approvals` lists them (node/needs-me.ts).
-      accountId === userId ? countOrZero(hubApprovalCount(prisma, accountId)) : 0,
       countOrZero(prisma.publicLink.count({ where: { spaceId: userId } })),
     ]);
     if (!user && request.authVia !== "bypass") return reply.code(401).send({ error: "Sign in." });
@@ -99,10 +94,12 @@ export async function viewRoutes(app: FastifyInstance): Promise<void> {
       via: request.authVia,
       ...(request.authVia === "desktop" ? { localOnly: localOnly() } : {}),
       verificationRequired: isHosted() && !account?.emailVerifiedAt,
-      approvals,
-      decisions,
+      approvals: needs.approvals,
+      decisions: needs.decisions,
+      /** Everything Needs me holds (approvals, requests, waiting tasks, Node cards): the sidebar badge and Today's "need you". */
+      needsMe: needs.total,
       /** Ensemble Node cards its sessions raise, waiting for this account (GET /api/node/approvals). */
-      nodeApprovals,
+      nodeApprovals: needs.nodeApprovals,
       attention: owner ? flags.filter(Boolean).length : 0,
       canUndo: undo.canUndo,
       canRedo: undo.canRedo,

@@ -29,33 +29,52 @@ export function recapArrangement(value: unknown): { layout: DeskLayout | null; s
   return { layout, shown, hidden: RECAP_TILES.filter((spec) => !on.has(spec.key)) };
 }
 
-/**
- * Where each tile drawn this week goes: its columns on a wide screen, half a row on a tablet or not, and
- * whether its width corner shows. Tiles fill rows in order; the last tile of a row that a tile left out or
- * removed would leave short takes the rest of the row, and then shows no corner (that width is not its own).
- * On a tablet, half-row tiles pair up; an odd one out takes the whole row.
- */
-export function recapPlaces(drawn: RecapTileSpec[], customized: boolean): Map<string, { c: number; md?: 6; corner: boolean }> {
-  const widths = new Map(drawn.map((spec) => [spec.key, Math.min(12, spec.c)]));
-  let row: RecapTileSpec[] = [];
-  let used = 0;
-  const close = () => {
-    const last = row.at(-1);
-    if (last && used < 12) widths.set(last.key, widths.get(last.key)! + 12 - used);
-  };
-  for (const spec of drawn) {
-    const c = widths.get(spec.key)!;
+/** The tiles in rows of 12 columns, in order, as the wide-screen grid lays them out. */
+function rows<T extends { c: number }>(tiles: T[]): T[][] {
+  const out: T[][] = [];
+  let used = 12;
+  for (const tile of tiles) {
+    const c = Math.min(12, tile.c);
     if (used + c > 12) {
-      close();
-      row = [];
+      out.push([]);
       used = 0;
     }
-    row.push(spec);
+    out.at(-1)!.push(tile);
     used += c;
   }
-  close();
+  return out;
+}
+
+/**
+ * Where each tile drawn this week goes: its columns on a wide screen, half a row on a tablet or not, and
+ * whether its width corner shows. Rows follow the person's arrangement (`shown`); a tile left out this
+ * week gives its columns to the last tile drawn in its row, which then shows no corner or width steps
+ * (that width is not its own). A short row the person made stays as it is. On a tablet, half-row tiles
+ * pair up; an odd one out takes the whole row.
+ */
+export function recapPlaces(shown: RecapTileSpec[], drawn: ReadonlySet<string>, customized: boolean): Map<string, { c: number; md?: 6; corner: boolean }> {
+  const widths = new Map(shown.map((spec) => [spec.key, Math.min(12, spec.c)]));
+  for (const row of rows(shown)) {
+    const heir = row.filter((spec) => drawn.has(spec.key)).at(-1);
+    const freed = row.filter((spec) => !drawn.has(spec.key)).reduce((sum, spec) => sum + widths.get(spec.key)!, 0);
+    if (heir && freed) widths.set(heir.key, Math.min(12, widths.get(heir.key)! + freed));
+  }
+  const on = shown.filter((spec) => drawn.has(spec.key));
   const half = (spec: RecapTileSpec) => (customized ? (spec.c <= 6 ? (6 as const) : undefined) : spec.md);
-  const halves = drawn.filter((spec) => half(spec));
+  const halves = on.filter((spec) => half(spec));
   const odd = halves.length % 2 ? halves.at(-1)!.key : null;
-  return new Map(drawn.map((spec) => [spec.key, { c: widths.get(spec.key)!, md: spec.key === odd ? undefined : half(spec), corner: widths.get(spec.key) === spec.c }]));
+  return new Map(on.map((spec) => [spec.key, { c: widths.get(spec.key)!, md: spec.key === odd ? undefined : half(spec), corner: widths.get(spec.key) === Math.min(12, spec.c) }]));
+}
+
+/**
+ * A tile just removed (in `next.hidden`, drawn in `shown` before): the last other tile of its row takes its
+ * columns in the saved layout, so the row stays full and that width is the tile's own to change.
+ */
+export function closeRowGap(shown: RecapTileSpec[], next: DeskLayout): DeskLayout {
+  const gone = shown.find((spec) => next.hidden.includes(spec.key) && !next.tiles.some((tile) => tile.key === spec.key));
+  if (!gone) return next;
+  const row = rows(shown).find((tiles) => tiles.some((spec) => spec.key === gone.key)) ?? [];
+  const heir = row.filter((spec) => spec.key !== gone.key).at(-1);
+  if (!heir) return next;
+  return { ...next, tiles: next.tiles.map((tile) => (tile.key === heir.key ? { ...tile, c: Math.min(12, tile.c + Math.min(12, gone.c)) } : tile)) };
 }

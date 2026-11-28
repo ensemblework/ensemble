@@ -18,6 +18,9 @@ import { NODE_TOOL_DECISION } from "./device-tool-decisions.js";
 import { RUN_DECISION_CARD } from "./run-decisions.js";
 import { closeStaleRunDecisions } from "../lib/decisions.js";
 import { withoutWatchedThreads } from "../lib/code-watch.js";
+import { pendingApprovalsWhere, waitingTaskIds } from "../lib/needs-me.js";
+import { ON_BOARD } from "../lib/node-tasks.js";
+import { isGuestIn } from "../sharing/context.js";
 
 /** Card types a run raises for its agent (node/logins.ts `LOGIN_CARD`, evidence/held.ts `MEDIA_PREVIEW_CARD`). */
 const SESSION_CARD_TYPES = new Set(["login", "media_preview"]);
@@ -155,10 +158,31 @@ export async function decisionOrigins(prisma: PrismaClient, spaceId: string, row
   return out;
 }
 
-/** Requests the Hub's Needs me lists (`GET /api/decisions?surface=hub`): a node's own requests stay on Node. */
+/**
+ * Requests the Hub's Needs me lists (`GET /api/decisions?surface=hub`): a node's own requests stay on Node,
+ * and someone a space is shared with sees its runs' questions, not the owner's own editors' prompts.
+ */
 export async function hubDecisionCount(prisma: PrismaClient, userId: string): Promise<number> {
   await closeStaleRunDecisions(prisma, userId);
   // A request past its time is closed on the next sweep: it no longer counts.
-  const rows = await prisma.agentDecision.findMany({ where: { userId, status: "pending", expiresAt: { gt: new Date() }, ...hubDecisionsWhere() }, select: { id: true, sessionId: true, detail: true }, take: 500 });
+  const rows = await prisma.agentDecision.findMany({ where: { userId, status: "pending", expiresAt: { gt: new Date() }, ...hubDecisionsWhere(), ...(isGuestIn(userId) ? { source: "ensemble" } : {}) }, select: { id: true, sessionId: true, detail: true }, take: 500 });
   return (await withoutWatchedThreads(userId, await withoutHiddenNodeRequests(prisma, userId, rows))).length;
+}
+
+/**
+ * What the Hub's Needs me holds, by its own rules: open approvals (not expired, run not ended, task not
+ * finished), open requests, waiting tasks and, in the account's own space, Ensemble Node's cards. One count
+ * for the sidebar badge, Today's "need you" and the weekly recap; a part that cannot be read counts 0.
+ */
+export async function needsMeCounts(db: PrismaClient, userId: string, accountId = userId): Promise<{ approvals: number; decisions: number; nodeApprovals: number; waitingTasks: number; total: number }> {
+  const safe = (work: Promise<number>) => work.catch(() => 0);
+  const blocked = await db.task.findMany({ where: { userId, deletedAt: null, status: "blocked", ...ON_BOARD }, select: { id: true, status: true, updatedAt: true }, take: 500 }).catch(() => []);
+  const [approvals, decisions, waitingTasks, nodeApprovals] = await Promise.all([
+    safe(db.approval.count({ where: pendingApprovalsWhere(userId) })),
+    safe(hubDecisionCount(db, userId)),
+    safe(waitingTaskIds(db, userId, blocked).then((ids) => ids.size)),
+    // Loaded when used: the Node routes load this module.
+    accountId === userId ? safe(import("./routes.js").then(({ hubApprovalCount }) => hubApprovalCount(db, accountId))) : Promise.resolve(0),
+  ]);
+  return { approvals, decisions, nodeApprovals, waitingTasks, total: approvals + decisions + nodeApprovals + waitingTasks };
 }

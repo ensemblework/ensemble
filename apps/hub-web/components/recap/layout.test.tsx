@@ -7,7 +7,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { createRequire } from "node:module";
 import type { WeeklyRecap } from "@/lib/api";
-import { RECAP_LAYOUT_KEY, RECAP_TILES, recapArrangement, recapPlaces } from "./layout";
+import { hideTile } from "@/components/desk/layout";
+import { RECAP_LAYOUT_KEY, RECAP_TILES, closeRowGap, recapArrangement, recapPlaces } from "./layout";
 import { RecapTilesSection } from "./settings-section";
 
 (globalThis as { React?: typeof React }).React = React;
@@ -74,9 +75,9 @@ test("Settings › Weekly recap switches tiles off and on, and Reset layout clea
 test("recap tiles keep the original tablet widths until arranged, and a tile left out or removed leaves no hole", () => {
   const places = (layout: unknown, without: string[] = []) => {
     const { layout: saved, shown } = recapArrangement(layout);
-    const drawn = shown.filter((spec) => !without.includes(spec.key));
-    const map = recapPlaces(drawn, Boolean(saved));
-    return drawn.map((spec) => { const where = map.get(spec.key)!; return `${spec.key}:${where.c}/${where.md ?? "full"}${where.corner ? "" : "/stretched"}`; }).join(" ");
+    const drawn = new Set(shown.map((spec) => spec.key).filter((key) => !without.includes(key)));
+    const map = recapPlaces(shown, drawn, Boolean(saved));
+    return shown.filter((spec) => drawn.has(spec.key)).map((spec) => { const where = map.get(spec.key)!; return `${spec.key}:${where.c}/${where.md ?? "full"}${where.corner ? "" : "/stretched"}`; }).join(" ");
   };
   // Default: Daily rhythm and Highlights full width on a tablet; the four middle tiles in pairs.
   assert.equal(places(undefined), "rhythm:8/full highlights:4/full when:7/6 time:5/6 projects:6/6 agents:6/6 ahead:12/full record:12/full");
@@ -84,10 +85,21 @@ test("recap tiles keep the original tablet widths until arranged, and a tile lef
   assert.equal(places({ v: 1, tiles: [{ key: "highlights", c: 4, r: 3 }, { key: "when", c: 8, r: 3 }], hidden: [] }).split(" ").slice(0, 2).join(" "), "highlights:4/6 when:8/full");
   // No active time this week: When you worked and Where time went are left out, nothing else moves.
   assert.equal(places(undefined, ["when", "time"]), "rhythm:8/full highlights:4/full projects:6/6 agents:6/6 ahead:12/full record:12/full");
-  // Agent work removed: Projects moved takes the whole row, on a wide screen and on a tablet, and offers no width.
-  assert.equal(places({ v: 1, tiles: [], hidden: ["agents"] }).split(" ").find((row) => row.startsWith("projects")), "projects:12/full/stretched");
-  // Where time went left out: When you worked fills its row.
-  assert.equal(places(undefined, ["time"]).split(" ").find((row) => row.startsWith("when")), "when:12/6/stretched", "on a tablet it still pairs with Projects moved");
+  // Agent work left out this week: Projects moved takes its columns and offers no width of its own.
+  assert.equal(places(undefined, ["agents"]).split(" ").find((row) => row.startsWith("projects")), "projects:12/full/stretched");
+  // A short row the person made stays as it is, and every tile in it keeps its own width.
+  const widened = places({ v: 1, tiles: [{ key: "rhythm", c: 8, r: 3 }, { key: "highlights", c: 5, r: 3 }, { key: "when", c: 7, r: 3 }, { key: "time", c: 5, r: 3 }], hidden: [] });
+  assert.equal(widened.split(" ").slice(0, 2).join(" "), "rhythm:8/full highlights:5/6");
+  assert.doesNotMatch(widened, /stretched/);
+});
+
+test("removing a recap tile gives its columns to its row neighbour in the saved layout", () => {
+  const { shown } = recapArrangement(undefined);
+  const next = closeRowGap(shown, hideTile({ shown, hidden: [] }, "agents"));
+  assert.equal(next.tiles.find((tile) => tile.key === "projects")?.c, 12, "Projects moved fills the row, as its own width");
+  assert.deepEqual(next.hidden, ["agents"]);
+  const last = closeRowGap(shown, hideTile({ shown, hidden: [] }, "ahead"));
+  assert.equal(last.tiles.find((tile) => tile.key === "record")?.c, 12, "a tile alone on its row leaves no gap to fill");
 });
 
 const zero = { completed: 0, completedByAgents: 0, created: 0, agentRuns: 0, agentSucceeded: 0, activeMinutes: 0, meetings: 0, decisions: 0, pagesEdited: 0 };
@@ -153,6 +165,7 @@ test("a past week leaves out tiles with nothing to show and reads in the past te
   }
 });
 
+// TanStack v5 keeps no placeholder data once the new week's request fails, so the error shows (guards finding 7).
 test("a failed change of week shows the error, not the previous week under the new address", async () => {
   const original = { weeklyRecap: api.weeklyRecap, preferences: api.preferences, shell: api.shell };
   Object.assign(api, {

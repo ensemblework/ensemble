@@ -49,8 +49,6 @@ import {
 } from "./recap.js";
 import { currentScope, isGuestIn } from "../sharing/context.js";
 import { markdownPlainText } from "@ensemble/shared-types";
-import { pendingApprovalsWhere, waitingTaskIds } from "../lib/needs-me.js";
-import { INTERNAL_TASK } from "../lib/node-tasks.js";
 import { MORNING_BRIEF_KEY } from "../routines/service.js";
 
 type Db = PrismaClient;
@@ -875,7 +873,6 @@ export async function weeklyRecap(db: Db, userId: string, anchor?: string, accou
     dueTasks,
     dueDeliverables,
     waiting,
-    overdueCount,
   ] = await Promise.all([
     db.task.findMany({
       where: { userId, deletedAt: null, status: "done", completedAt: both },
@@ -893,7 +890,8 @@ export async function weeklyRecap(db: Db, userId: string, anchor?: string, accou
       where: { userId, deletedAt: null, status: { in: [...OPEN_STATUSES] }, due: { lt: new Date(`${cutoff}T00:00:00.000Z`) } },
       orderBy: { due: "asc" },
       select: { id: true, title: true, status: true, due: true },
-      take: 100,
+      // Every open task past due, so the total is counted by the same day rule as the list (`slippedLinks`).
+      take: 5000,
     }),
     db.deliverable.findMany({
       where: { userId, deletedAt: null, status: "completed", completedAt: thisWeek },
@@ -911,8 +909,9 @@ export async function weeklyRecap(db: Db, userId: string, anchor?: string, accou
       take: 200,
     }),
     db.agentDecision.findMany({
-      // Questions Ensemble's own runs asked. Permission prompts from the owner's editors (Cursor, Claude Code…) are tool approvals, not decisions.
-      where: { userId, decidedAt: both, decision: { not: null }, source: "ensemble" },
+      // Questions Ensemble's own runs asked. Permission prompts are tool approvals, not decisions: the owner's editors'
+      // (Cursor, Claude Code…) and Ensemble Node's computer-tool cards (`NODE_TOOL_DECISION`, node/device-tool-decisions.ts).
+      where: { userId, decidedAt: both, decision: { not: null }, source: "ensemble", toolName: { not: COMPUTER_TOOLS } },
       select: { id: true, title: true, event: true, decision: true, decidedAt: true, detail: true },
       take: 200,
     }),
@@ -946,10 +945,9 @@ export async function weeklyRecap(db: Db, userId: string, anchor?: string, accou
           take: 6,
         })
       : Promise.resolve([]),
-    // What Needs me holds now, by its own rules (expired approvals, ended runs and finished tasks are not waiting).
-    needsMeTotal(db, userId, accountId),
-    // Every open task past due, not only the rows read above.
-    db.task.count({ where: { userId, deletedAt: null, status: { in: [...OPEN_STATUSES] }, due: { lt: new Date(`${cutoff}T00:00:00.000Z`) } } }),
+    // What Needs me holds now, by its own rules: the same count as the sidebar badge. Loaded when used:
+    // node/needs-me reaches the assistant's tools, which load this module.
+    import("../node/needs-me.js").then(({ needsMeCounts }) => needsMeCounts(db, userId, accountId)).then((counts) => counts.total).catch(() => 0),
   ]);
 
   const inWeek = (at: Date | null | undefined) => Boolean(at && at >= startUtc && at < endUtc);
@@ -994,7 +992,7 @@ export async function weeklyRecap(db: Db, userId: string, anchor?: string, accou
     ...approvals.filter((row) => inWeek(row.decidedAt)).map((row) => ({ title: `${APPROVAL_WORD[row.decision!] ?? "Answered"}: ${row.title}`, href: row.taskId ? `/tasks/${row.taskId}` : `/runs?run=${row.runId}` })),
     ...decisions.filter((row) => inWeek(row.decidedAt)).map((row) => {
       const taskId = (row.detail as { taskId?: unknown } | null)?.taskId;
-      const word = row.event === "question" ? "Answered" : row.decision === "deny" ? "Denied" : "Allowed";
+      const word = row.decision === "deny" ? "Declined" : row.event === "question" ? "Answered" : "Allowed";
       return { title: `${word}: ${row.title}`, href: typeof taskId === "string" ? `/tasks/${taskId}` : "/runs" };
     }),
   ];
@@ -1091,7 +1089,8 @@ export async function weeklyRecap(db: Db, userId: string, anchor?: string, accou
   });
   const narrative = recapNarrative({ stats, previous, days: shape.days, current, delivered: deliverables.length });
   const summary = { narrative, stats, previous, current, highlights, dueSoon };
-  const input = { label: bounds.label, done, decided, slipped, meetings };
+  // The list is sent up to 100; the total counts them all.
+  const input = { label: bounds.label, done, decided, slipped: slipped.slice(0, 100), slippedTotal: slipped.length, meetings };
   return {
     ...input,
     start: bounds.start,
@@ -1115,7 +1114,7 @@ export async function weeklyRecap(db: Db, userId: string, anchor?: string, accou
       dueNextWeek: dueSoon,
       dueRange: { from: dueFrom, until: addCalendarDays(dueUntil, -1) },
       overdue: slipped.slice(0, 8),
-      overdueTotal: Math.max(slipped.length, overdueCount),
+      overdueTotal: slipped.length,
       waiting: { count: waiting, href: "/needs-me" },
     },
     agents,
@@ -1126,20 +1125,8 @@ export type { NudgeReason };
 
 const APPROVAL_WORD: Record<string, string> = { approved: "Approved", edited: "Approved with edits", rejected: "Rejected" };
 
+/** Ensemble Node's computer-tool cards (`NODE_TOOL_DECISION`): tool approvals, kept out of the recap's decisions. */
+export const COMPUTER_TOOLS = "Computer tools";
+
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/**
- * What the Hub's Needs me holds now, by its own rules: open approvals (not expired, run not ended, task
- * not finished), open requests, waiting tasks and, in the account's own space, Ensemble Node's cards.
- */
-async function needsMeTotal(db: Db, userId: string, accountId: string): Promise<number> {
-  const blocked = await db.task.findMany({ where: { userId, deletedAt: null, status: "blocked", NOT: [INTERNAL_TASK] }, select: { id: true, status: true, updatedAt: true }, take: 500 });
-  const [approvals, decisions, waiting, node] = await Promise.all([
-    db.approval.count({ where: pendingApprovalsWhere(userId) }),
-    // Loaded when used: node/needs-me reaches the assistant's tools, which load this module.
-    import("../node/needs-me.js").then(({ hubDecisionCount }) => hubDecisionCount(db, userId)),
-    waitingTaskIds(db, userId, blocked),
-    accountId === userId ? import("../node/routes.js").then(({ hubApprovalCount }) => hubApprovalCount(db, accountId)).catch(() => 0) : Promise.resolve(0),
-  ]);
-  return approvals + decisions + waiting.size + node;
-}

@@ -18,6 +18,8 @@ export interface WeeklyRecapInput {
   done: RecapLink[];
   decided: RecapLink[];
   slipped: RecapLink[];
+  /** Every slipped task, when `slipped` holds only the first of them. */
+  slippedTotal?: number;
   meetings: RecapMeeting[];
   /** Narrative, numbers, highlights and what is coming up. Omitted: only the lists. */
   summary?: RecapSummary;
@@ -56,6 +58,8 @@ export function renderWeeklyRecap(input: WeeklyRecapInput): string {
   const done = input.done.map((row) => (row.detail ? `${row.title} (${row.detail})` : row.title));
   const decided = input.decided.map((row) => row.title);
   const slipped = input.slipped.map((row) => (row.detail ? `${row.title}, due ${row.detail}` : row.title));
+  const more = (input.slippedTotal ?? 0) - input.slipped.length;
+  if (more > 0) slipped.push(`${more} more past due`);
   const meetings = input.meetings.map((row) => {
     const summary = row.summary.replace(/\s+/g, " ").trim();
     return summary ? `${row.title} (${row.when}): ${summary}` : `${row.title} (${row.when})`;

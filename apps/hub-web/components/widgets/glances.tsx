@@ -71,7 +71,7 @@ export function WeekRecapLink() {
 
 export function NeedsMeCount() {
   const shell = useQuery({ queryKey: ["shell"], queryFn: api.shell, staleTime: 30_000 });
-  const count = (shell.data?.approvals ?? 0) + (shell.data?.decisions ?? 0);
+  const count = shell.data?.needsMe ?? (shell.data?.approvals ?? 0) + (shell.data?.decisions ?? 0);
   return (
     <Link href="/needs-me" className="flex items-baseline gap-2">
       <span className="display text-[28px] leading-none">{shell.data ? count : "-"}</span>

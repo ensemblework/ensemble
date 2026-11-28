@@ -29,7 +29,8 @@ import { InfoTip, MenuItem, Popover, QueryError, Skeleton } from "@/components/u
 import { useToast } from "@/components/toast";
 import { api, type RecapStats, type WeeklyRecap } from "@/lib/api";
 import { AgentBars, Ahead, Highlights, Projects, RecapTile, Record } from "./tiles";
-import { RECAP_LAYOUT_KEY, recapArrangement, recapPlaces, type RecapTileSpec } from "./layout";
+import { RECAP_LAYOUT_KEY, closeRowGap, recapArrangement, recapPlaces, type RecapTileSpec } from "./layout";
+import type { DeskLayout } from "@/components/desk/layout";
 import { useLayoutPreference, useTileControls, type TileControls } from "@/components/desk/arrange";
 import "@/components/desk/desk.css";
 import { DailyChart, HeatScale, HeatStrip, SuccessRing, SurfaceDonut } from "./charts";
@@ -47,9 +48,8 @@ export function RecapView({ date }: { date: string | null }) {
   const data = recap.data;
   return (
     <div className="recap page-read mx-auto max-w-[1200px] px-4 pb-24 pt-8 sm:px-8" aria-busy={recap.isFetching && recap.isPlaceholderData ? true : undefined}>
-      {data && !(recap.isError && recap.isPlaceholderData) ? <Header data={data} /> : <HeaderSkeleton />}
-      {/* A failed change of week must not leave the previous week on screen under the new address. */}
-      {recap.isError && (!data || recap.isPlaceholderData) ? (
+      {data ? <Header data={data} /> : <HeaderSkeleton />}
+      {recap.isError && !data ? (
         <QueryError error={recap.error as Error} retry={() => void recap.refetch()} />
       ) : !data ? (
         <BodySkeleton />
@@ -172,8 +172,11 @@ function hasContent(key: RecapTileSpec["key"], data: WeeklyRecap): boolean {
 
 /** The recap's tiles in the person's order and widths (`desk.recap.layout`), moved, resized and removed as on Today. */
 function useRecapTiles(data: WeeklyRecap) {
-  const { layout: saved, save, ready, prefs } = useLayoutPreference(RECAP_LAYOUT_KEY);
+  const { layout: saved, save: write, ready, prefs } = useLayoutPreference(RECAP_LAYOUT_KEY);
   const arranged = recapArrangement(prefs.data?.preferences.find((row) => row.key === RECAP_LAYOUT_KEY)?.value);
+  // A removed tile's columns go to its row neighbour (`closeRowGap`); every other argument passes through.
+  const save = ((next: DeskLayout | null, ...rest: unknown[]) =>
+    (write as (value: DeskLayout | null, ...more: unknown[]) => ReturnType<typeof write>)(next ? closeRowGap(arranged.shown, next) : next, ...rest)) as typeof write;
   const [phone, setPhone] = useState(false);
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
@@ -184,6 +187,7 @@ function useRecapTiles(data: WeeklyRecap) {
     return () => media.removeEventListener("change", sync);
   }, []);
   const drawn = arranged.shown.filter((spec) => hasContent(spec.key, data));
+  const drawnKeys = new Set(drawn.map((spec) => spec.key));
   const tiles = useTileControls({
     shown: arranged.shown,
     hidden: arranged.hidden.map((spec) => spec.key),
@@ -191,11 +195,11 @@ function useRecapTiles(data: WeeklyRecap) {
     customized: Boolean(saved),
     mobile: phone,
     heights: false,
-    drawn: new Set(drawn.map((spec) => spec.key)),
+    drawn: drawnKeys,
     restoreHint: "Turn it back on in Settings › Account › Weekly recap.",
   });
   // Until the saved arrangement is known, a change would start from the default one.
-  return { drawn, places: recapPlaces(drawn, Boolean(saved)), controls: ready ? tiles.controls : () => undefined };
+  return { drawn, places: recapPlaces(arranged.shown, drawnKeys, Boolean(saved)), controls: ready ? tiles.controls : () => undefined };
 }
 
 function Body({ data }: { data: WeeklyRecap }) {
