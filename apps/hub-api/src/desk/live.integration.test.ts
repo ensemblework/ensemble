@@ -335,14 +335,17 @@ test("a tile adds work in its own state, and the header counts every open task",
     const bad = await app.inject({ method: "POST", url: "/api/desk/entries", payload: { kind: "task", fields: { title: "x", status: "dropped" } } });
     assert.equal(bad.statusCode, 400);
 
+    await prisma.task.updateMany({ where: { userId: owner.id, title: "Maybe later" }, data: { snoozedUntil: new Date(Date.now() + 86_400_000) } });
+    const snoozed = (await app.inject({ method: "GET", url: "/api/desk/live" })).json() as { tasks: Array<{ title: string; snoozed?: boolean }> };
+    assert.equal(snoozed.tasks.find((row) => row.title === "Maybe later")?.snoozed, true);
+    assert.equal(snoozed.tasks.find((row) => row.title === "Plain")?.snoozed, false);
+
     // More open tasks than the payload holds: the header still counts them all.
     const today = new Date().toISOString().slice(0, 10);
     await prisma.task.createMany({ data: Array.from({ length: 60 }, (_, i) => ({ userId: owner.id, title: `Old ${i}`, status: "todo" as const, due: new Date(`${i < 5 ? "2020-01-0" + (i + 1) : today}T00:00:00.000Z`) })) });
-    await prisma.task.updateMany({ where: { userId: owner.id, title: "Maybe later" }, data: { snoozedUntil: new Date(Date.now() + 86_400_000) } });
-    const body = (await app.inject({ method: "GET", url: "/api/desk/live" })).json() as { counts: { open: number; dueToday: number; overdue: number }; tasks: Array<{ title: string; snoozed?: boolean }> };
+    const body = (await app.inject({ method: "GET", url: "/api/desk/live" })).json() as { counts: { open: number; dueToday: number; overdue: number }; tasks: unknown[] };
     assert.deepEqual(body.counts, { open: 64, dueToday: 55, overdue: 5 });
     assert.ok(body.tasks.length < 64);
-    assert.equal(body.tasks.find((row) => row.title === "Maybe later")?.snoozed, true);
   } finally {
     await app.close();
     await cleanup(owner.id);
