@@ -22,6 +22,7 @@ import {
   ListTree,
   MessageSquare,
   Pencil,
+  RotateCcw,
   ScrollText,
   Search,
   Server,
@@ -42,13 +43,13 @@ import { Spinner, Tag, Tabs, cx } from "@/components/ui";
 import { api, type RunDetail, type RunJob } from "@/lib/api";
 import { friendlyDateTime, plural } from "@/lib/format";
 import { useFullscreen } from "@/lib/fullscreen";
-import { useResizablePeek } from "../shell/peek";
+import { usePeek, useResizablePeek } from "../shell/peek";
 import { useModalFocus } from "@/lib/modal-focus";
 import { looksLikeId } from "@/lib/code-repos";
-import { duration, modelsSeen, readableTraceValue, sameModel, toolStats, traceEntries, usd, type TraceCall, type TraceEntry, type TraceKind } from "@/lib/run-trace";
+import { duration, modelsSeen, readableTraceValue, sameModel, toolStats, traceEntries, type TraceCall, type TraceEntry, type TraceKind } from "@/lib/run-trace";
 
 export { RUN_OUTCOME } from "@/lib/run-status";
-import { runPresentation } from "@/lib/run-status";
+import { runCostLabel, runPresentation } from "@/lib/run-status";
 import { TurnStates } from "@/components/code/turn-states";
 
 const LIVE = new Set(["queued", "claimed", "running", "stopping", "waiting_approval"]);
@@ -113,6 +114,7 @@ export function RunPreview({ runId, onClose }: { runId: string; onClose: () => v
 
 function RunSheet({ run, job, onClose, fullscreen, onFullscreen }: { run: RunDetail; job: RunJob | null; onClose: () => void; fullscreen: boolean; onFullscreen: React.MouseEventHandler<HTMLButtonElement> }) {
   const [tab, setTab] = useState<Tab>("result");
+  const peek = usePeek();
   const live = runIsLive(run, job);
   const outcome = runPresentation({ outcome: run.outcome, endedAt: run.endedAt, jobStatus: job?.status, verified: run.verified });
   // A run an older server never closed ends when its job did.
@@ -147,14 +149,24 @@ function RunSheet({ run, job, onClose, fullscreen, onFullscreen }: { run: RunDet
           {run.completion && !live ? <div className="mt-1.5"><TurnStates completion={run.completion} /></div> : null}
         </div>
         <button type="button" className="icon-btn shrink-0" aria-label={fullscreen ? "Exit full screen" : "Full screen"} onClick={onFullscreen}>{fullscreen ? <Minimize2 size={16}/> : <Maximize2 size={16}/>}</button>
-        <Link href={`/tasks/${taskId}`} className="btn shrink-0 gap-1.5 py-1 text-[12.5px]" title="Open the task page">
+        {run.canRetry && job ? <RunAgain runId={run.id} jobId={job.id} /> : null}
+        <button
+          type="button"
+          className="btn shrink-0 gap-1.5 py-1 text-[12.5px]"
+          title="Open the task"
+          onClick={() => {
+            onClose();
+            peek.open(taskId);
+          }}
+        >
           <SquareArrowOutUpRight size={13} /> Open task
-        </Link>
+        </button>
         <button type="button" className="icon-btn shrink-0" onClick={onClose} aria-label="Close" title="Close (Esc)">
           <X size={16} />
         </button>
       </div>
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-3 pb-10 pt-4 sm:px-5">
+      {/* Sizes inside follow the sheet's own width (it is half the screen beside the list), not the screen's. */}
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-3 pb-10 pt-4 [container-type:inline-size] sm:px-5">
         <Facts run={run} job={job} entries={entries} />
         {run.error ? (
           <div className="mt-3 flex gap-2 rounded-md border border-danger/35 bg-danger/[0.07] px-3 py-2 text-[13px]">
@@ -190,10 +202,9 @@ function Facts({ run, job, entries }: { run: RunDetail; job: RunJob | null; entr
   const tokensIn = job?.tokensIn ?? entries.reduce((sum, entry) => sum + (entry.tokensIn ?? 0), 0);
   const tokensOut = job?.tokensOut ?? entries.reduce((sum, entry) => sum + (entry.tokensOut ?? 0), 0);
   const calls = job?.toolCalls ?? entries.reduce((sum, entry) => sum + entry.calls.length, 0);
-  const credits = run.steps.reduce<number | null>((sum, step) => (sum === null || step.credits == null ? sum : sum + step.credits), 0);
   const folder = job?.folder?.split(/[\\/]+/).filter(Boolean).at(-1) ?? null;
   return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+    <div className="grid grid-cols-2 gap-2 [@container(min-width:600px)]:grid-cols-4">
       <Fact label="Harness" hint="What ran the model and its tools">
         {job ? job.engineName : "Ensemble"}
         {job?.engine === "ensemble" && job.provider ? <span className="text-muted"> · {job.provider}</span> : null}
@@ -241,7 +252,7 @@ function Facts({ run, job, entries }: { run: RunDetail; job: RunJob | null; entr
         {tokensIn || tokensOut ? `${tokensIn.toLocaleString()} / ${tokensOut.toLocaleString()}` : "Not reported"}
       </Fact>
       <Fact label="Cost" hint="An estimate: the harness's own, or from token counts and list prices">
-        {job?.costUsd != null ? usd(job.costUsd) : credits ? `${Math.round(credits * 10) / 10} credits` : "Not reported"}
+        {runCostLabel(run.cost) || "Not reported"}
       </Fact>
     </div>
   );
@@ -351,9 +362,9 @@ function StatusMark({ status, ok, active }: { status: string; ok?: boolean | nul
 }
 
 function Timeline({ entry }: { entry: TraceEntry }) {
-  if (entry.offset == null) return <div className="hidden w-24 shrink-0 sm:block" />;
+  if (entry.offset == null) return <div className="hidden w-24 shrink-0 [@container(min-width:520px)]:block" />;
   return (
-    <div className="relative hidden h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-raised sm:block" title="When it ran, within the whole run">
+    <div className="relative hidden h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-raised [@container(min-width:520px)]:block" title="When it ran, within the whole run">
       <div
         className={cx("absolute inset-y-0 rounded-full", entry.status === "failed" ? "bg-danger" : entry.kind === "thinking" ? "bg-[var(--tag-purple-fg)]" : "bg-accent")}
         style={{ left: `${entry.offset * 100}%`, width: `max(3px, ${(entry.width ?? 0) * 100}%)` }}
@@ -400,10 +411,10 @@ function TraceRow({ entry, defaultOpen, active }: { entry: TraceEntry; defaultOp
       >
         <ChevronRight size={12} className={cx("shrink-0 text-faint transition-transform", open && "rotate-90", !hasBody && "invisible")} />
         <Icon size={14} className={cx("shrink-0", entry.kind === "thinking" ? "text-[var(--tag-purple-fg)]" : "text-muted")} />
-        <span className={cx("shrink-0 text-[13px] font-medium", entry.kind === "tools" && "font-mono text-[12.5px]")}>{label}</span>
+        <span className={cx("min-w-0 max-w-[60%] shrink-0 truncate text-[13px] font-medium", entry.kind === "tools" && "font-mono text-[12.5px]")} title={label}>{label}</span>
         <span className="min-w-0 flex-1 truncate text-[12.5px] text-muted">{detail}</span>
-        {entry.model && entry.kind !== "tools" ? <span className="hidden shrink-0 font-mono text-[11px] text-faint md:inline">{entry.model}</span> : null}
-        {entry.tokensIn || entry.tokensOut ? <span className="hidden shrink-0 text-[11px] text-faint lg:inline">{((entry.tokensIn ?? 0) + (entry.tokensOut ?? 0)).toLocaleString()} tok</span> : null}
+        {entry.model && entry.kind !== "tools" ? <span className="hidden shrink-0 font-mono text-[11px] text-faint [@container(min-width:640px)]:inline">{entry.model}</span> : null}
+        {entry.tokensIn || entry.tokensOut ? <span className="hidden shrink-0 text-[11px] text-faint [@container(min-width:760px)]:inline">{((entry.tokensIn ?? 0) + (entry.tokensOut ?? 0)).toLocaleString()} tok</span> : null}
         <Timeline entry={entry} />
         <span className="w-14 shrink-0 text-right text-[11.5px] tabular-nums text-muted">{duration(entry.ms)}</span>
         {entry.kind === "tools" || entry.status === "failed" || entry.status === "running" ? <StatusMark active={active} status={entry.status} ok={single ? single.ok : undefined} /> : <span className="w-[14px] shrink-0" />}
@@ -441,7 +452,7 @@ function CallDetail({ call, many, active }: { call: TraceCall; many: boolean; ac
       {many ? (
         <div className="flex items-center gap-2 text-[12.5px]">
           <Icon size={12} className="text-faint" />
-          <span className="font-mono font-medium">{call.name}</span>
+          <span className="min-w-0 max-w-[60%] truncate font-mono font-medium" title={call.name}>{call.name}</span>
           {call.summary ? <span className="min-w-0 flex-1 truncate text-muted">{call.summary}</span> : <span className="flex-1" />}
           <span className="tabular-nums text-muted">{duration(call.ms)}</span>
           <StatusMark active={active} status={call.running ? "running" : "done"} ok={call.ok} />
@@ -543,7 +554,7 @@ function Files({ job }: { job: RunJob }) {
             )}
             <span className="w-12 shrink-0 text-right tabular-nums text-ok">+{file.added}</span>
             <span className="w-12 shrink-0 text-right tabular-nums text-danger">−{file.removed}</span>
-            <div className="hidden h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-raised sm:flex">
+            <div className="hidden h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-raised [@container(min-width:520px)]:flex">
               <div className="h-full bg-ok" style={{ width: `${(file.added / max) * 100}%` }} />
               <div className="h-full bg-danger" style={{ width: `${(file.removed / max) * 100}%` }} />
             </div>
@@ -565,6 +576,27 @@ function Files({ job }: { job: RunJob }) {
   );
 }
 
+
+/** Run again from the sheet: a new job with the same settings (`POST /api/agent/jobs/:id/retry`), shown in Up next. */
+function RunAgain({ runId, jobId }: { runId: string; jobId: string }) {
+  const client = useQueryClient();
+  const retry = useMutation({
+    mutationFn: () => api.retryJob(jobId),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["run", runId] });
+      void client.invalidateQueries({ queryKey: ["runs"] });
+      void client.invalidateQueries({ queryKey: ["workspace"] });
+    },
+  });
+  return (
+    <span className="inline-flex shrink-0 items-center gap-2">
+      {retry.error ? <span role="alert" className="text-[12px] text-danger">{retry.error.message}</span> : null}
+      <button type="button" className="btn gap-1.5 py-1 text-[12.5px]" disabled={retry.isPending || retry.isSuccess} onClick={() => retry.mutate()}>
+        <RotateCcw size={13} /> {retry.isSuccess ? "Queued" : "Run again"}
+      </button>
+    </span>
+  );
+}
 
 function firstLine(text: string): string {
   const line = text.split("\n").find((row) => row.trim()) ?? "";

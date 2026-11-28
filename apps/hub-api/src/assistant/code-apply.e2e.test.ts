@@ -27,7 +27,7 @@ test("Applying ensemble_start_agent starts a run in the launch folder under the 
     });
     assert.equal(applied.status, 200, `${JSON.stringify(applied.body)}\n${side.logs().slice(-4000)}`);
     assert.match(applied.body.summary ?? "", /Started Ensemble's agent on “Tidy the README”/);
-    const board = await side.api<{ queued: Array<{ title: string; folder: string; delivery: string; executionMode: string; networkAccess: boolean; instructions: string }>; running: unknown[]; stopped: unknown[]; completed: unknown[]; waiting: unknown[] }>("/api/workspace");
+    const board = await side.api<{ queued: Array<{ title: string; folder: string; delivery: string; executionMode: string; networkAccess: boolean; instructions: string }>; running: unknown[]; stopped: unknown[]; completed: unknown[]; waiting: unknown[] }>("/api/workspace?finished=1");
     const all = [...board.body.queued, ...(board.body.running as never[]), ...(board.body.stopped as never[]), ...(board.body.completed as never[]), ...(board.body.waiting as never[])] as Array<{ title: string; folder: string; delivery: string; executionMode: string; networkAccess: boolean; instructions: string }>;
     const run = all.find((row) => row.title === "Tidy the README");
     assert.ok(run, JSON.stringify(board.body));

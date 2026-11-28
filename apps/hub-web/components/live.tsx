@@ -44,8 +44,9 @@ const INVALIDATES: Record<string, string[][]> = {
   // A meeting's AI read, project or prep brief changed (connectors/meetings/ai.ts, cowork/prep.ts).
   meetings: [["meeting-note"], ["meetings-imported"], ["meeting-sessions"], ["meeting-session"], ["meeting-cues"], ["meeting-calendar"], ["graph"]],
   // A request answered or closed anywhere also leaves the bell's Needs me (hub-api notifications/needs.ts).
-  approval: [["approvals"], ["node-approvals"], ["shell"], ["notifications"]],
-  decision: [["decisions"], ["shell"], ["notifications"], ["code-thread"]],
+  // Runs' Needs you lane lists the same requests (hub-api GET /api/workspace).
+  approval: [["approvals"], ["node-approvals"], ["shell"], ["notifications"], ["workspace"], ["runs"], ["run"]],
+  decision: [["decisions"], ["shell"], ["notifications"], ["code-thread"], ["workspace"]],
   "sharing.changed": [["spaces"], ["sharing"], ["shared-with-me"], ["space-members"], ["item-shares"], ["notifications"]],
   notification: [["notifications"]],
   diagram: [["diagrams"]],

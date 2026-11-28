@@ -324,22 +324,25 @@ export async function stopEverything(app: FastifyInstance, userId: string, optio
       await app.prisma.workspaceJob.update({ where: { id: job.id }, data: { status: "stopping", cancelRequestedAt: new Date() } });
     }
   }
-  let cancelled = 0;
-  if (options.cancelQueued) {
-    const queued = await app.prisma.workspaceJob.findMany({ where: { userId, runnerAccountId: null, status: "queued" }, select: { id: true, deviceId: true } });
-    for (const job of queued) {
-      if (job.deviceId) askDeviceToStop(userId, { id: job.id, deviceId: job.deviceId });
-    }
-    const result = await app.prisma.workspaceJob.updateMany({
-      where: { userId, status: "queued" },
-      data: { status: "cancelled", finishedAt: new Date(), error: "Cancelled by Stop everything.", progress: "Cancelled" },
-    });
-    cancelled = result.count;
-  }
+  const cancelled = options.cancelQueued ? await cancelQueued(app, userId, "Cancelled by Stop everything.", { publish: false }) : 0;
   await appendLedger({ userId, actor: "me", action: options.pause ? "agent.pause" : "agent.stop_all", payload: { stopped: active.length, cancelled } });
   sseHub.publish(userId, { event: "workspace", data: { all: true } });
   sseHub.publish(userId, { event: "agent", data: { paused: options.pause } });
   return { stopped: active.length, cancelled };
+}
+
+/** Cancels every queued job of the person's space and tells the paired computers they were queued for. */
+export async function cancelQueued(app: FastifyInstance, userId: string, error: string, options: { publish?: boolean } = {}): Promise<number> {
+  const queued = await app.prisma.workspaceJob.findMany({ where: { userId, runnerAccountId: null, status: "queued" }, select: { id: true, deviceId: true } });
+  for (const job of queued) {
+    if (job.deviceId) askDeviceToStop(userId, { id: job.id, deviceId: job.deviceId });
+  }
+  const result = await app.prisma.workspaceJob.updateMany({
+    where: { userId, status: "queued" },
+    data: { status: "cancelled", finishedAt: new Date(), error, progress: "Cancelled" },
+  });
+  if (options.publish !== false && result.count) sseHub.publish(userId, { event: "workspace", data: { all: true } });
+  return result.count;
 }
 
 export async function resume(app: FastifyInstance, userId: string): Promise<void> {

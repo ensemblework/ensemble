@@ -10,7 +10,7 @@ The Hub separates an unfinished run from active execution (`apps/hub-web/lib/run
 
 Jobs sharing a project, repository, folder/device resource (a folder, or one inside or around it, including folders a running job started changing and the folder a continued run works in: [24](24_DESKTOP_SANDBOXING.md)) or unfinished continuation wait for each other, whatever their engine or model; unrelated work can pass (`queueConflict`).
 
-Each queued card in Up next and the activity panel says why it waits (`waitingFor` from `queueWaitReason`): the pause, "Same folder as “…”, which is running" (or repository, project, continues), or every slot in use. A run in its own git worktree of a shared folder (an Ensemble Node build in parallel) holds `worktree:<name>` instead of the folder's `label:` key, so it waits only for runs in that worktree (`worktreeKeys` in `workspace/assign.ts`).
+Each queued card in Up next and the activity panel says why it waits (`queueWait`): the pause, "Same folder as “…”, which is running" (or *waiting for you* when that job waits for the person; repository, project, continues), or every slot in use. The card shows the brief form (`waitingBrief`: *Paused*, *After: <task>*, *Waiting for a free slot*) with the sentence (`waitingFor`) in its tooltip. A run in its own git worktree of a shared folder (an Ensemble Node build in parallel) holds `worktree:<name>` instead of the folder's `label:` key, so it waits only for runs in that worktree (`worktreeKeys` in `workspace/assign.ts`).
 
 Ensemble Node's plan steps also take turns before their runs are made, through resource claims ([35 §8.15](35_ENSEMBLE_NODE.md#815-parallel-work-in-one-repository)).
 
@@ -42,7 +42,7 @@ Publishing resumes from the reviewed payload and approval instead of replanning.
 
 ## 6. Stop, interruption and retry
 
-Choose **Stop everything** in the top bar's activity panel to cancel active model and command activity and start nothing new until you choose **Resume** there (queued jobs keep their place; *Pause all* on Runs does the same). Choose **Stop** on a task to stop that task. `POST /api/agent/stop-all` also cancels queued jobs. Your partial files and the run evidence remain.
+Choose **Stop everything** in the top bar's activity panel to cancel active model and command activity and start nothing new until you choose **Resume** there (queued jobs keep their place). **Stop everything** on Runs does the same after asking. Choose **Stop** on a task to stop that task, and **Cancel queued** on Runs (`POST /api/agent/cancel-queued`) to cancel only the queue. `POST /api/agent/stop-all` also cancels queued jobs. A stopped, failed or interrupted run offers **Run again** in Runs history and its sheet (`POST /api/agent/jobs/:id/retry`). Your partial files and the run evidence remain.
 
 Stop always ends the run: a command is killed with everything in its session, including processes that moved to a process group of their own (`killGroup`, `sessionMembers` in `workspace/runner.ts`; on Windows its process tree, and not a process that starts a session of its own; what a run's end stops: [24 §6](24_DESKTOP_SANDBOXING.md#6-commands-and-processes)); a tool call still going 30 s after Stop is left behind (`untilStopped`, `STOP_GRACE_MS`); and a paired computer that keeps checking in without ending a stopped run for 3 minutes has the run ended on the web (`endUnconfirmedStops` in `devices/settle.ts`), its slot freed and its task back in To do, while the computer keeps being told to stop it.
 

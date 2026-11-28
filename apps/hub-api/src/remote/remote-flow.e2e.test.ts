@@ -39,7 +39,7 @@ type Card = {
 };
 
 async function cards(side: Sidecar): Promise<Card[]> {
-  const read = await side.api<{ queued: Card[]; running: Card[]; waiting: Card[]; stopped: Card[]; completed: Card[] }>("/api/workspace");
+  const read = await side.api<{ queued: Card[]; running: Card[]; waiting: Card[]; stopped: Card[]; completed: Card[] }>("/api/workspace?finished=1");
   assert.equal(read.status, 200, JSON.stringify(read.body));
   return [...read.body.queued, ...read.body.running, ...read.body.waiting, ...read.body.stopped, ...read.body.completed];
 }

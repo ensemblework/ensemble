@@ -1,3 +1,5 @@
+import { countsCredits } from "@ensemble/shared-types";
+
 /**
  * Published list prices, USD per 1 million tokens, [input, output].
  * A model that is not in this table has no dollar figure. Token counts still show.
@@ -23,6 +25,20 @@ const PER_MILLION: Record<string, [number, number]> = {
   "qwen-flash": [0.05, 0.4],
 };
 
+/** Providers paid through the person's own plan or computer: their usage has no dollar figure. */
+export const OWN_PLAN_PROVIDERS: ReadonlySet<string> = new Set(["claude-code", "codex", "copilot-cli", "cursor-agent", "copilot", "cursor", "ollama"]);
+
+/**
+ * The cost Metrics and Runs show for some usage: dollars only for a provider billed per token (the
+ * harness's own figure when it reported one, else an estimate from list prices), and credits only
+ * for a provider that counts them (`countsCredits`).
+ */
+export function shownCost(input: { provider: string; model: string; tokensIn: number | null; tokensOut: number | null; credits?: number | null; reportedUsd?: number | null }): { estimatedUsd: number | null; credits: number | null } {
+  const credits = countsCredits(input.provider) ? input.credits ?? null : null;
+  if (input.provider === "ensemble" || OWN_PLAN_PROVIDERS.has(input.provider)) return { estimatedUsd: null, credits };
+  return { estimatedUsd: input.reportedUsd ?? estimateUsd(input.model, input.tokensIn, input.tokensOut), credits };
+}
+
 /**
  * What a model.call metric records about cost. Included calls carry the Ensemble credits they
  * used and no dollar figure: people see credits for them, never dollars.
@@ -35,7 +51,7 @@ export function callCost(
   credits?: number | null,
 ): { estimatedUsd: number | null; credits?: number | null } {
   if (provider === "ensemble") return { estimatedUsd: null, credits: credits ?? null };
-  if (["claude-code", "codex", "copilot-cli", "cursor-agent", "copilot", "cursor", "ollama"].includes(provider ?? "")) return { estimatedUsd: null };
+  if (OWN_PLAN_PROVIDERS.has(provider ?? "")) return { estimatedUsd: null };
   return { estimatedUsd: estimateUsd(model, tokensIn, tokensOut) };
 }
 

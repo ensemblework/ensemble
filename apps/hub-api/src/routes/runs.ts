@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { basename } from "node:path";
 import type { FastifyInstance } from "fastify";
-import { MODULE_DENIED, countsCredits, moduleForPath, hasModule } from "@ensemble/shared-types";
+import { MODULE_DENIED, moduleForPath, hasModule } from "@ensemble/shared-types";
 import { appendLedger } from "../lib/ledger.js";
-import { estimateUsd, providerFor } from "../lib/pricing.js";
+import { providerFor, shownCost } from "../lib/pricing.js";
 import { loadSettings } from "../lib/settings.js";
 import { sseHub } from "../lib/sse.js";
 import { isHosted } from "../lib/hosted-access.js";
@@ -150,6 +150,30 @@ function median(values: number[]): number | null {
   return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
+/** A job still on the board: its run cannot be deleted, and Run again waits for it to end. */
+const LIVE_JOB = ["queued", "claimed", "running", "stopping", "waiting_approval"];
+/** A stopped job Run again can start again (`POST /api/agent/jobs/:id/retry`). */
+const RETRYABLE = ["interrupted", "failed", "cancelled", "blocked"];
+
+/**
+ * A run's cost as Metrics shows it (`shownCost`): credits the steps reported, only for a provider that
+ * counts them, and dollars only for a provider billed per token.
+ */
+function runCost(input: { provider: string | null; model: string | null; tokensIn: number; tokensOut: number; plannerCredits: number | null; steps: Array<{ credits: number | null }>; reportedUsd: number | null }): { costUsd: number | null; credits: number | null } {
+  // plannerCredits is 0 when the planner reported none.
+  const reported = [input.plannerCredits || null, ...input.steps.map((step) => step.credits)].filter((value): value is number => value != null);
+  const credits = reported.length ? reported.reduce((sum, value) => sum + value, 0) : null;
+  const provider = providerFor(input.model, credits != null ? "ensemble" : input.provider);
+  // No tokens reported is no estimate, not a cost of $0.
+  const reportedTokens = input.tokensIn + input.tokensOut > 0;
+  const cost = shownCost({ provider, model: input.model ?? "", tokensIn: reportedTokens ? input.tokensIn : null, tokensOut: reportedTokens ? input.tokensOut : null, credits, reportedUsd: input.reportedUsd });
+  return { costUsd: cost.estimatedUsd, credits: cost.credits };
+}
+
+function sum<K extends string>(rows: Array<Partial<Record<K, number | null>>>, key: K): number {
+  return rows.reduce((total, row) => total + (row[key] ?? 0), 0);
+}
+
 export async function runRoutes(app: FastifyInstance): Promise<void> {
   const { prisma } = app;
   app.addHook("preHandler", async (request, reply) => {
@@ -159,27 +183,31 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
 
   // ── runs ────────────────────────────────────────────────────────────────
 
+  /** Run history, newest first, a page at a time (`skip`, `take` up to 200). */
   app.get("/api/runs", async (request) => {
-    const { take } = z.object({ take: z.coerce.number().int().min(0).default(20) }).parse(request.query);
+    const { take, skip } = z.object({ take: z.coerce.number().int().min(0).default(20), skip: z.coerce.number().int().min(0).default(0) }).parse(request.query);
+    const userId = request.userId;
     const runs = await prisma.run.findMany({
-      where: { userId: request.userId, deletedAt: null },
-      orderBy: { startedAt: "desc" },
+      where: { userId, deletedAt: null },
+      orderBy: [{ startedAt: "desc" }, { id: "desc" }],
+      skip,
       take: Math.min(take, 200),
       include: {
         task: { select: { id: true, title: true } },
-        steps: { select: { model: true, credits: true, status: true } },
+        steps: { select: { model: true, credits: true, status: true, tokensIn: true, tokensOut: true } },
         workspaceJob: { select: JOB_FACTS },
+        approvals: { where: pendingApprovalsWhere(userId), select: { id: true } },
       },
     });
-    const total = await prisma.run.count({ where: { userId: request.userId, deletedAt: null } });
+    const [total, latest] = await Promise.all([
+      prisma.run.count({ where: { userId, deletedAt: null } }),
+      latestJobs(runs.map((run) => run.taskId), userId),
+    ]);
     return {
       total,
       runs: runs.map((run) => {
-        const credits = run.steps.reduce<number | null>(
-          (sum, step) => (sum === null || step.credits === null ? null : sum + step.credits),
-          run.plannerCredits,
-        );
         const job = run.workspaceJob ? jobFacts(run.workspaceJob) : null;
+        const model = job?.modelUsed ?? run.requestedModel ?? run.plannerModel ?? run.steps.find((step) => step.model)?.model ?? null;
         return {
           sourceRunId: job?.sourceRunId ?? null,
           id: run.id,
@@ -188,13 +216,14 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
           worker: run.worker,
           outcome: run.outcome,
           error: run.error,
-          model: job?.modelUsed ?? run.requestedModel ?? run.plannerModel ?? run.steps.find((step) => step.model)?.model ?? null,
-          credits,
-          costUsd: job?.costUsd ?? null,
+          model,
+          ...runCost({ provider: run.workspaceJob?.provider ?? null, model, tokensIn: job?.tokensIn ?? sum(run.steps, "tokensIn"), tokensOut: job?.tokensOut ?? sum(run.steps, "tokensOut"), plannerCredits: run.plannerCredits, steps: run.steps, reportedUsd: job?.costUsd ?? null }),
           engineName: job?.engineName ?? null,
           where: job?.where ?? null,
           deviceName: job?.deviceName ?? null,
+          jobId: job?.id ?? null,
           jobStatus: job?.status ?? null,
+          ...runActions(run, latest),
           // What Ensemble's runs of its checks showed (workspace/completion.ts): a finished run is not done work.
           verified: verifiedOf(parseCompletion(run.completion)?.checks),
           toolCalls: job?.toolCalls ?? null,
@@ -206,6 +235,31 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
       }),
     };
   });
+
+  /** The newest job of each task: only that one offers Run again, so an older stopped run never starts a second copy. */
+  async function latestJobs(taskIds: string[], userId: string): Promise<Map<string, string>> {
+    if (!taskIds.length) return new Map();
+    const rows = await prisma.workspaceJob.findMany({
+      where: { userId, taskId: { in: [...new Set(taskIds)] } },
+      orderBy: [{ createdAt: "desc" }, { sequence: "desc" }],
+      distinct: ["taskId"],
+      select: { id: true, taskId: true },
+    });
+    return new Map(rows.map((row) => [row.taskId, row.id]));
+  }
+
+  /**
+   * What a history row and the run sheet offer: Run again for the task's newest job once it stopped
+   * (and it is the caller's to run), and Delete unless the run is still going or waits for an approval.
+   */
+  function runActions(run: { taskId: string; endedAt: Date | null; approvals: Array<{ id: string }>; workspaceJob: { id: string; status: string; userId: string; runnerAccountId: string | null } | null }, latest: Map<string, string>): { canRetry: boolean; deletable: boolean } {
+    const job = run.workspaceJob;
+    const mine = job ? (job.runnerAccountId ?? null) === actorFor(job.userId) : false;
+    return {
+      canRetry: Boolean(job && mine && RETRYABLE.includes(job.status) && latest.get(run.taskId) === job.id),
+      deletable: !(job && LIVE_JOB.includes(job.status)) && !run.approvals.length,
+    };
+  }
 
   app.get("/api/runs/:id", async (request, reply) => {
     const { id } = request.params as { id: string };
@@ -220,7 +274,20 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
     });
     if (!run) return reply.code(404).send({ error: "Run not found." });
     const { workspaceJob, ...rest } = run;
-    return { run: { ...rest, sourceRunId: workspaceJob ? jobFacts(workspaceJob).sourceRunId : null, verified: verifiedOf(parseCompletion(run.completion)?.checks) }, job: workspaceJob ? jobFacts(workspaceJob) : null };
+    const job = workspaceJob ? jobFacts(workspaceJob) : null;
+    const model = job?.model ?? run.requestedModel ?? run.plannerModel ?? run.steps.find((step) => step.model)?.model ?? null;
+    const pending = await prisma.approval.findMany({ where: { ...pendingApprovalsWhere(request.userId), runId: run.id }, select: { id: true } });
+    const actions = runActions({ ...run, approvals: pending }, await latestJobs([run.taskId], request.userId));
+    return {
+      run: {
+        ...rest,
+        sourceRunId: job?.sourceRunId ?? null,
+        verified: verifiedOf(parseCompletion(run.completion)?.checks),
+        cost: runCost({ provider: workspaceJob?.provider ?? null, model: job?.modelUsed ?? model, tokensIn: job?.tokensIn ?? sum(run.steps, "tokensIn"), tokensOut: job?.tokensOut ?? sum(run.steps, "tokensOut"), plannerCredits: run.plannerCredits, steps: run.steps, reportedUsd: job?.costUsd ?? null }),
+        ...actions,
+      },
+      job,
+    };
   });
 
   app.post("/api/runs/:id/feedback", async (request, reply) => {
@@ -265,9 +332,20 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
     return { feedback, jobId };
   });
 
+  /** Hides a run from history; `POST /api/runs/:id/restore` brings it back (the Undo). A run still going or waiting for an approval stays. */
   app.delete("/api/runs/:id", async (request, reply) => {
     const { id } = request.params as { id: string };
-    const result = await prisma.run.updateMany({ where: { id, userId: request.userId, deletedAt: null }, data: { deletedAt: new Date() } });
+    const run = await prisma.run.findFirst({ where: { id, userId: request.userId, deletedAt: null }, select: { id: true, workspaceJob: { select: { status: true } } } });
+    if (!run) return reply.code(404).send({ error: "Run not found." });
+    if (run.workspaceJob && LIVE_JOB.includes(run.workspaceJob.status)) return reply.code(409).send({ error: "Stop this run before deleting it." });
+    if (await prisma.approval.count({ where: { ...pendingApprovalsWhere(request.userId), runId: id } })) return reply.code(409).send({ error: "This run waits for your approval. Answer it in Needs me first." });
+    await prisma.run.updateMany({ where: { id, userId: request.userId, deletedAt: null }, data: { deletedAt: new Date() } });
+    return reply.code(204).send();
+  });
+
+  app.post("/api/runs/:id/restore", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const result = await prisma.run.updateMany({ where: { id, userId: request.userId, deletedAt: { not: null } }, data: { deletedAt: null } });
     if (!result.count) return reply.code(404).send({ error: "Run not found." });
     return reply.code(204).send();
   });
@@ -337,7 +415,6 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
       const tokensIn = num(row.tokensIn);
       const tokensOut = num(row.tokensOut);
       const provider = providerFor(model, typeof row.provider === "string" ? row.provider : null);
-      const included = provider === "ensemble";
       return {
         title: text(row.title, "Model call"),
         purpose: text(row.purpose, "Other"),
@@ -345,8 +422,7 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
         model,
         tokensIn,
         tokensOut,
-        estimatedUsd: included || ["claude-code", "codex", "copilot-cli", "cursor-agent", "copilot", "cursor", "ollama"].includes(provider) ? null : (num(row.estimatedUsd) ?? estimateUsd(model, tokensIn, tokensOut)),
-        credits: countsCredits(provider) ? num(row.credits) : null,
+        ...shownCost({ provider, model, tokensIn, tokensOut, credits: num(row.credits), reportedUsd: num(row.estimatedUsd) }),
         at,
       };
     };
@@ -362,7 +438,7 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
     const priced = (model: string, tokensIn: number | null, tokensOut: number | null, at: Date, title: string, purpose: string, givenProvider?: string | null, credits?: number | null): Call | null => {
       if (!model) return null;
       const provider = providerFor(model, credits != null ? "ensemble" : givenProvider);
-      return { title, purpose, provider, model, tokensIn, tokensOut, estimatedUsd: provider === "ensemble" || ["claude-code", "codex", "copilot-cli", "cursor-agent", "copilot", "cursor", "ollama"].includes(provider) ? null : estimateUsd(model, tokensIn, tokensOut), credits: countsCredits(provider) ? credits ?? null : null, at };
+      return { title, purpose, provider, model, tokensIn, tokensOut, ...shownCost({ provider, model, tokensIn, tokensOut, credits }), at };
     };
     const allCalls: Call[] = [
       ...recorded,
