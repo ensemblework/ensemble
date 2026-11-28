@@ -9,6 +9,7 @@ import { figureBytes } from "@/lib/plots/figure-file";
 import { ColumnSelect } from "@/components/plots/column-select";
 import { FilterFields, FieldSelect, LinesTab, StyleTab } from "@/components/plots/studio";
 import { useModalFocus } from "@/lib/modal-focus";
+import { lineStart } from "@/lib/plots/line-start";
 import { ModalScope, Toggle } from "@/components/ui";
 import { renderPlot } from "@/lib/plots/render";
 import { storedTileCode, tileScript, tileSource } from "@/lib/plots/tile-code";
@@ -62,15 +63,7 @@ export function FocusEditor({
 
   const theme = usePlotTheme();
   // A new reference line starts in the middle of what the chart draws, not off its scale.
-  const middle = useMemo(() => {
-    const drawn = prepareSeries(frame, config).series;
-    const ys = drawn.flatMap((series) => series.points.flatMap((point) => (typeof point.y === "number" ? [point.y] : [])));
-    const xs = drawn[0]?.points.map((point) => point.x) ?? [];
-    if (!ys.length) return null;
-    const low = Math.min(...ys);
-    const high = Math.max(...ys);
-    return { y: Number(((low + high) / 2).toPrecision(3)), x: xs[Math.floor(xs.length / 2)] ?? 0 };
-  }, [frame, config]);
+  const middle = useMemo(() => lineStart(prepareSeries(frame, config).series), [frame, config]);
   // Typing in the Code tab changes only `tile.code`, which does not change the generated script.
   const settings = JSON.stringify({ ...tile, code: null });
   const generated = useMemo(

@@ -30,6 +30,8 @@ let knownSettings: Settings | null = null;
 const knownRecords = new Map<string, SaveObject>();
 const recordCollection = /^\/api\/(tasks|people|projects|repos|meetings\/sessions|deliverables|skills|plots|routines|comments)(?:\/([a-zA-Z0-9-]+))?$/;
 const preferencePath = (key: string) => `/api/preferences/${encodeURIComponent(key)}`;
+/** The largest body sent with `keepalive`, under the browsers' 64 KB limit with room for another small one. */
+export const KEEPALIVE_BYTES = 48_000;
 /** Request order, so a list read that started before a save finished cannot put the older copy back as the save base. */
 let requestClock = 0;
 const writtenAt = new Map<string, number>();
@@ -239,11 +241,15 @@ export async function request<T>(path: string, init?: RequestInit & { json?: unk
   const external = explicit ?? currentExternalSignal();
   const tracked = trackRequest(external, path, surviveNavigation);
   let response: Response;
+  const body = json === undefined ? rest.body : JSON.stringify(base && saveObject(json) ? { ...json, _base: base } : json);
+  // Browsers refuse a keepalive body over 64 KB (all such requests in flight together): a bigger one goes as a normal request.
+  const keepalive = Boolean(rest.keepalive) && typeof body === "string" && new Blob([body]).size <= KEEPALIVE_BYTES;
   try {
     response = await fetch(`${direct ? HUB_API : API}${path}`, {
       ...rest,
+      keepalive,
       signal: tracked.signal,
-      body: json === undefined ? rest.body : JSON.stringify(base && saveObject(json) ? { ...json, _base: base } : json),
+      body,
       headers: {
         ...placeHeaders(),
         ...(json !== undefined ? { "Content-Type": "application/json" } : {}),
@@ -2279,9 +2285,12 @@ export const api = bindClient({
     get<{ code: string; datasets: Array<{ name: string; columns: string[]; rows: Array<Array<string | number | null>> }> }>(`/api/plots/${id}/render-input${qs({ accent })}`),
   plotWorkspace: (id?: string) =>
     get<{ workspace: { id: string; title: string; config: unknown; code: string; updatedAt: string } }>(`/api/plots/workspace${qs({ id })}`),
-  /** Survives leaving the page it was made on; `keepalive` also survives closing the tab. */
-  savePlotWorkspace: (body: { id?: string; config: unknown; code?: string; title?: string }, options: { keepalive?: boolean } = {}) =>
-    request<{ workspace: { id: string; title: string; config: unknown; code: string; updatedAt: string } }>("/api/plots/workspace", { method: "PUT", json: body, base: body.id ? knownRecords.get(`/api/plots/${body.id}`) : undefined, surviveNavigation: true, ...(options.keepalive ? { keepalive: true } : {}) }),
+  /**
+   * Survives leaving the page it was made on; `keepalive` also survives closing the tab. `base`: the copy the
+   * edit was made on. Without it, the last copy this tab read, which a later read may have moved on.
+   */
+  savePlotWorkspace: (body: { id?: string; config: unknown; code?: string; title?: string }, options: { keepalive?: boolean; base?: SaveObject | null } = {}) =>
+    request<{ workspace: { id: string; title: string; config: unknown; code: string; updatedAt: string } }>("/api/plots/workspace", { method: "PUT", json: body, base: options.base ?? (body.id ? knownRecords.get(`/api/plots/${body.id}`) : undefined), surviveNavigation: true, ...(options.keepalive ? { keepalive: true } : {}) }),
   deletePlotDataset: (id: string) => del<void>(`/api/plots/datasets/${id}`),
   diagramFreshness: (id: string) => get<{ stale: boolean; reasons: string[] }>(`/api/diagrams/${id}/freshness`),
   layout: (surface: "today" | "context" | "board") =>

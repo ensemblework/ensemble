@@ -158,7 +158,7 @@ export function PlotStudio({ plotId }: { plotId: string }) {
     if (!next) return;
     pending.current = null;
     saved.current = next.snapshot;
-    void api.updatePlot(plotId, { title: next.title, config: next.config, code: next.code }, { keepalive: keepalive && next.snapshot.length < 60_000 })
+    void api.updatePlot(plotId, { title: next.title, config: next.config, code: next.code }, { keepalive })
       .then(() => client.invalidateQueries({ queryKey: ["plots"] }))
       .catch((error: Error) => {
         saved.current = "";

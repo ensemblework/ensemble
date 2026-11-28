@@ -48,10 +48,14 @@ export function FeatureTour() {
     return () => window.removeEventListener("ensemble:feature-tour", open);
   }, []);
 
+  // A feature with nothing this Today can place only needs a word that it is on; Plots without a desk needs none.
+  const nothing = Boolean(feature && featureCopy(feature).starters.length && !startersFor(feature, desk).length);
+  const shown = Boolean(feature && shell.data && !nothing);
+
   useEffect(() => {
     if (!feature || !shell.data) return;
-    if (!hasModule(shell.data.modules, feature)) setFeatureId(null);
-  }, [feature, shell.data]);
+    if (!hasModule(shell.data.modules, feature) || nothing) setFeatureId(null);
+  }, [feature, shell.data, nothing]);
 
   const close = () => {
     setFeatureId(null);
@@ -60,8 +64,9 @@ export function FeatureTour() {
     setError("");
   };
 
+  // Escape belongs to the dialog only while it is drawn.
   useEffect(() => {
-    if (!feature) return;
+    if (!shown) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -71,13 +76,11 @@ export function FeatureTour() {
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [feature]);
+  }, [shown]);
 
-  if (!feature || !shell.data) return null;
+  if (!feature || !shown) return null;
   const copy = featureCopy(feature);
   const starters = startersFor(feature, desk);
-  // A feature with nothing this Today can place only needs a word that it is on; Plots without a desk needs none.
-  if (!starters.length && copy.starters.length) return null;
   const current = starters[step];
   const next = () => {
     setError("");

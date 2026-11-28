@@ -16,7 +16,7 @@ const { PlotWorkspace } = load("./workspace") as typeof import("./workspace");
 const SPACE = "11111111-1111-4111-8111-111111111111";
 const tile = { id: "t1", col: 0, row: 0, w: 6, h: 4, chart: "line", title: "Loss by step", xRef: null, yRefs: [] };
 
-type Server = { config: { kind: "workspace"; tiles: unknown[]; datasetIds: string[] }; puts: Array<{ config: { tiles: unknown[] } }>; holdReads: boolean; role: "owner" | "viewer" };
+type Server = { config: { kind: "workspace"; tiles: unknown[]; datasetIds: string[] }; puts: Array<{ config: { tiles: unknown[] }; _base?: { config: { tiles: unknown[] }; updatedAt: string } }>; holdReads: boolean; role: "owner" | "viewer"; updatedAt?: string };
 
 /** A plots API in memory: the workspace, its saves, and reads that can be held to see what the cache shows. */
 function serve(server: Server): typeof fetch {
@@ -34,7 +34,7 @@ function serve(server: Server): typeof fetch {
     }
     if (url.pathname === "/api/plots/workspace") {
       if (server.holdReads) return new Promise<Response>(() => {});
-      return json({ workspace: { id: SPACE, title: "Plots", config: server.config, code: "", updatedAt: new Date().toISOString() } });
+      return json({ workspace: { id: SPACE, title: "Plots", config: server.config, code: "", updatedAt: server.updatedAt ?? new Date().toISOString() } });
     }
     return json({ shares: [], link: null });
   }) as typeof fetch;
@@ -93,6 +93,7 @@ test("a space the person can only view takes no edits and saves nothing", async 
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   try {
     const view = await mount(client);
+    for (let tries = 0; tries < 40 && !(view.host.textContent?.includes("View only") && view.host.querySelector("[data-plot-tile=t1]")); tries += 1) await settle();
     const article = view.host.querySelector<HTMLElement>("[data-plot-tile=t1]")!;
     assert.ok(view.host.textContent?.includes("View only"));
     await act(async () => article.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true })));
@@ -104,6 +105,38 @@ test("a space the person can only view takes no edits and saves nothing", async 
     view.host.remove();
     await settle(50);
     assert.equal(server.puts.length, 0);
+  } finally {
+    globalThis.fetch = original;
+    client.clear();
+  }
+});
+
+test("a save names the copy the canvas was drawn from, so another device's change read meanwhile ends in a conflict, not an overwrite", async () => {
+  const original = globalThis.fetch;
+  const second = { ...tile, id: "t2", col: 6, title: "Accuracy" };
+  const server: Server = { config: { kind: "workspace", tiles: [tile, second], datasetIds: [] }, puts: [], holdReads: false, role: "owner", updatedAt: "2026-11-28T10:00:00.000Z" };
+  globalThis.fetch = serve(server);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  window.sessionStorage.clear();
+  try {
+    const view = await mount(client);
+    for (let tries = 0; tries < 40 && !view.host.querySelector("[data-plot-tile=t2]"); tries += 1) await settle();
+    assert.ok(view.host.querySelector("[data-plot-tile=t2]"));
+    // Another device removes t2.
+    server.config = { kind: "workspace", tiles: [tile], datasetIds: [] };
+    server.updatedAt = "2026-11-28T10:05:00.000Z";
+    // Here, a tile is nudged and the space is read again before the edit is saved.
+    const first = view.host.querySelector<HTMLElement>("[data-plot-tile=t1]")!;
+    await act(async () => first.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", shiftKey: true, bubbles: true })));
+    await act(async () => { await client.refetchQueries({ queryKey: ["plot-workspace"] }); });
+    assert.ok(view.host.querySelector("[data-plot-tile=t2]"), "the read does not wipe the unsaved edit");
+    for (let tries = 0; tries < 40 && !server.puts.length; tries += 1) await settle();
+    const put = server.puts[0]!;
+    assert.equal(put.config.tiles.length, 2);
+    assert.equal(put._base?.updatedAt, "2026-11-28T10:00:00.000Z", "the base is the drawn copy, not the one read meanwhile");
+    assert.equal(put._base?.config.tiles.length, 2);
+    await act(async () => view.root.unmount());
+    view.host.remove();
   } finally {
     globalThis.fetch = original;
     client.clear();

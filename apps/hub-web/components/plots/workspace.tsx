@@ -171,6 +171,11 @@ function PlotWorkspaceInner({ shared }: { shared?: SharedPlots }) {
   localSnapshot.current = config ? JSON.stringify({ config, code }) : "";
   /** The answer this tab's own save put in the query cache: already on screen, so not hydrated again. */
   const ownAnswer = useRef<WorkspaceAnswer | null>(null);
+  /**
+   * The copy the canvas was drawn from, or this tab last saved: every save names it as its base, so a
+   * read skipped to keep unsaved edits (another device's change) ends in the conflict prompt, not an overwrite.
+   */
+  const drawnBase = useRef<WorkspaceAnswer["workspace"] | null>(null);
   const saving = useRef(0);
   /** An edit waiting for the autosave timer. Leaving the canvas or the page sends it at once. */
   const pending = useRef<{ body: { id: string; config: WorkspaceConfig; code: string }; snapshot: string } | null>(null);
@@ -211,6 +216,7 @@ function PlotWorkspaceInner({ shared }: { shared?: SharedPlots }) {
     setCode(nextCode);
     setWorkspaceId(row.id);
     setTitle(row.title);
+    drawnBase.current = row;
     hydrated.current = true;
     if (!workspace.isFetched || !workspace.data) return;
     writePlotsWorkspaceCache(window.sessionStorage, userId, workspace.data);
@@ -244,7 +250,9 @@ function PlotWorkspaceInner({ shared }: { shared?: SharedPlots }) {
     const key = ["plot-workspace", spaceKey.current] as const;
     saving.current += 1;
     saveFlight.current = saveFlight.current.then(async () => {
-      const saved = await api.savePlotWorkspace(body, { keepalive });
+      const base = drawnBase.current?.id === body.id ? drawnBase.current : null;
+      const saved = await api.savePlotWorkspace(body, { keepalive, base });
+      if (drawnBase.current?.id === saved.workspace.id) drawnBase.current = saved.workspace;
       client.setQueryData<WorkspaceAnswer>(key, (current) => {
         if (!current || current.workspace.id !== saved.workspace.id) return current;
         const next = { workspace: { ...current.workspace, ...saved.workspace } };
@@ -266,7 +274,7 @@ function PlotWorkspaceInner({ shared }: { shared?: SharedPlots }) {
     if (!next) return;
     pending.current = null;
     savedSnapshot.current = next.snapshot;
-    persist(next.body, keepalive && next.snapshot.length < 60_000);
+    persist(next.body, keepalive);
   };
   const flushRef = useRef(flush);
   flushRef.current = flush;
