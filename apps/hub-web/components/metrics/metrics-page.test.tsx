@@ -82,3 +82,47 @@ test("Metrics keeps its view in the address, says when loading failed, sends the
     window.history.replaceState(null, "", "/");
   }
 });
+
+test("Ensemble's credits card shows for all providers and for Ensemble's own models, not for another provider's credits", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    if (url.pathname === "/api/metrics/summary") return json({ ...summary, providers: ["ensemble", "copilot-cli", "google"] });
+    if (url.pathname === "/api/metrics/credits") {
+      return json({ available: true, models: [], period: "2026-11", resetsAt: "2026-12-01T00:00:00.000Z", limit: 20_000, used: 120, remaining: 19_880, paused: false, totals: { calls: 3, inputTokens: 1000, cachedTokens: 0, outputTokens: 100, inputCredits: 100, outputCredits: 20, credits: 120 }, byModel: [], byPurpose: [], days: [] });
+    }
+    return json({});
+  }) as typeof fetch;
+  window.history.replaceState(null, "", "/metrics?provider=copilot-cli");
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const card = () => host.querySelector('[data-testid="ensemble-credits"]');
+  const pick = async (provider: string) => {
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Provider"]')!;
+    await act(async () => {
+      select.value = provider;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    for (let tries = 0; tries < 20; tries += 1) await settle();
+  };
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><MetricsPage /></QueryClientProvider>));
+    for (let tries = 0; tries < 40 && !host.querySelector("[data-recent-limit]"); tries += 1) await settle();
+    assert.equal(card(), null, "GitHub Copilot counts its own credits: Ensemble's card stays away");
+    await pick("all");
+    assert.ok(card(), "all providers include Ensemble's credits");
+    await pick("ensemble");
+    assert.ok(card(), "Ensemble's own models show their credits");
+    await pick("google");
+    assert.equal(card(), null);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.fetch = original;
+    client.clear();
+    window.history.replaceState(null, "", "/");
+  }
+});

@@ -19,6 +19,15 @@ test("a missing price is named as such, and a partly priced total says so", () =
   assert.equal(spentText({ estimatedUsd: null, unpriced: 0 }, false), "No dollar cost");
 });
 
+test("a priced model whose calls came without token counts says so, not that it has no price", () => {
+  assert.equal(costText("openai", { estimatedUsd: null, unreported: 1 }), "Tokens not reported");
+  assert.equal(costText("openai", { estimatedUsd: null, unpriced: 1 }), "No price for this model");
+  assert.equal(costText("openai", { estimatedUsd: 0.02, unreported: 2 }), "$0.02 + 2 without tokens");
+  assert.equal(spentText({ estimatedUsd: null, unpriced: 0, unreported: 3 }, false), "Tokens not reported");
+  assert.equal(spentText({ estimatedUsd: 0.05, unpriced: 1, unreported: 2 }, false), "$0.05 + 1 unpriced + 2 without tokens");
+  assert.equal(spentText({ estimatedUsd: null, unpriced: 2, unreported: 1 }, false), "2 unpriced calls + 1 without tokens");
+});
+
 test("plans, local and included models are never priced; credits only where they count", () => {
   assert.equal(costText("claude-code", { estimatedUsd: null, credits: 4 }), "Your AI plan");
   assert.equal(costText("copilot-cli", { estimatedUsd: null, credits: 1 }), "1 credit");

@@ -1326,6 +1326,9 @@ export type UsageCall = {
   estimatedUsd: number | null;
   /** Credits, for providers that count them (`countsCredits`); their estimatedUsd is null. */
   credits: number | null;
+  /** 1 when the call has no dollar figure on a priced provider: no list price (`unpriced`) or no token counts (`unreported`). */
+  unpriced?: number;
+  unreported?: number;
   at: string;
 };
 
@@ -1333,10 +1336,13 @@ export type MetricsSummary = {
   windowDays?: number;
   truncated?: boolean;
   reporting?: { calls: number; withInput: number; withOutput: number };
-  /** `unpriced`: calls on a priced provider whose model has no list price, left out of `estimatedUsd`. */
-  days: Array<{ day: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null; unpriced: number }>;
-  byModel: Array<{ model: string; provider: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null; unpriced: number }>;
-  byPurpose: Array<{ purpose: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null; unpriced: number }>;
+  /**
+   * Calls on a priced provider left out of `estimatedUsd`: `unpriced`, its model has no list price;
+   * `unreported`, it has one but the provider sent no token counts.
+   */
+  days: Array<{ day: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null; unpriced: number; unreported?: number }>;
+  byModel: Array<{ model: string; provider: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null; unpriced: number; unreported?: number }>;
+  byPurpose: Array<{ purpose: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null; unpriced: number; unreported?: number }>;
   /** The latest calls of the period; `recentTotal` counts them all. */
   recent: UsageCall[];
   recentTotal?: number;

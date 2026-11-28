@@ -3,7 +3,7 @@ import { basename } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { MODULE_DENIED, countsCredits, moduleForPath, hasModule } from "@ensemble/shared-types";
 import { appendLedger } from "../lib/ledger.js";
-import { estimateUsd, providerFor } from "../lib/pricing.js";
+import { estimateUsd, hasPrice, providerFor } from "../lib/pricing.js";
 import { loadSettings } from "../lib/settings.js";
 import { sseHub } from "../lib/sse.js";
 import { isHosted } from "../lib/hosted-access.js";
@@ -283,8 +283,9 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
     const userId = request.userId;
     await repairErasedUsage(prisma, userId);
     const query = z.object({ days: z.coerce.number().int().min(1).max(90).default(14), provider: z.string().max(100).optional(), tz: z.string().max(64).optional() }).parse(request.query);
-    // Days are the person's own calendar days, in the zone their computer is in.
-    const dayOf = usageDays(query.tz);
+    // Days are the person's own calendar days, in the zone their computer is in. A caller that sends
+    // no zone (the assistant) gets the account's, which follows the browser.
+    const dayOf = usageDays(query.tz ?? (await loadSettings(prisma, userId)).timezone);
     const dayKeys = calendarDays(dayOf(new Date()), query.days);
     // The first day starts at most 14 hours before its UTC midnight (UTC+14).
     const since = new Date(Date.parse(`${dayKeys[0]}T00:00:00Z`) - 14 * 3_600_000);
@@ -367,9 +368,21 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
     const covered = (at: Date, purpose: string) => coveredKeys.has(`${purpose}:${Math.floor(at.getTime() / 20_000)}`);
     // An agent turn records its call with its run, and the run's steps repeat it: those steps are not counted again.
     const runsWithCalls = new Set(usageEvents.flatMap((event) => (event.runId ? [event.runId] : [])));
-    // A meeting's suggestion pass records its calls as "Meeting tasks" just before the note is marked extracted.
+    // A meeting's suggestion pass records its call as "Meeting tasks" just before it writes `extraction.ai`.
+    // Each recorded call stands for one note, and a note's pass is placed at `ai.at`: a later sync of the
+    // meeting moves `extractedAt` without a new call, so it is not counted again.
     const meetingCalls = recorded.filter((call) => call.purpose === "Meeting tasks").map((call) => call.at.getTime());
-    const extractionRecorded = (at: Date) => meetingCalls.some((time) => time <= at.getTime() + 120_000 && time >= at.getTime() - 600_000);
+    const matched = new Set<number>();
+    const extractionRecorded = (at: Date) => {
+      const index = meetingCalls.findIndex((time, i) => !matched.has(i) && time <= at.getTime() + 120_000 && time >= at.getTime() - 600_000);
+      if (index >= 0) matched.add(index);
+      return index >= 0;
+    };
+    const passAt = (note: { extractedAt: Date | null; extraction: unknown }) => {
+      const ai = ((note.extraction ?? {}) as { ai?: { at?: unknown } }).ai;
+      const at = typeof ai?.at === "string" ? new Date(ai.at) : null;
+      return at && Number.isFinite(at.getTime()) ? at : (note.extractedAt ?? new Date(0));
+    };
     const priced = (model: string, tokensIn: number | null, tokensOut: number | null, at: Date, title: string, purpose: string, givenProvider?: string | null, credits?: number | null): Call | null => {
       if (!model) return null;
       const provider = providerFor(model, credits != null ? "ensemble" : givenProvider);
@@ -383,14 +396,14 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
         .filter((step) => !runsWithCalls.has(step.run.id) && !covered(step.startedAt ?? new Date(0), "Delegated tasks"))
         .map((step) => priced(step.model ?? "", step.tokensIn, step.tokensOut, step.startedAt ?? new Date(0), step.run.task.title, "Delegated tasks", step.run.workspaceJob?.provider, step.credits)),
       ...notes
-        .filter((note) => !covered(note.extractedAt ?? new Date(0), "Meeting extraction") && !extractionRecorded(note.extractedAt ?? new Date(0)))
+        .filter((note) => !covered(passAt(note), "Meeting extraction") && !extractionRecorded(passAt(note)))
         .map((note) => {
           const extraction = (note.extraction ?? {}) as Record<string, unknown>;
           return priced(
             note.extractionModel ?? "",
             num(extraction.tokensIn),
             num(extraction.tokensOut),
-            note.extractedAt ?? new Date(0),
+            passAt(note),
             note.title,
             "Meeting extraction",
           );
@@ -402,12 +415,15 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
     const inWindow = allCalls.filter((call) => dayOf(call.at) >= dayKeys[0]!);
     const providers = [...new Set(inWindow.map(call => call.provider))].sort();
     const calls = inWindow.filter(call => !query.provider || query.provider === "all" || call.provider === query.provider);
-    const days: Array<{ day: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null; unpriced: number }> = dayKeys.map((day) => ({ day, calls: 0, tokensIn: 0, tokensOut: 0, estimatedUsd: null, credits: null, unpriced: 0 }));
-    // A call on a priced provider whose model has no list price: its row's dollar total leaves it out.
-    const unpriced = (call: Call) => (call.estimatedUsd == null && !UNPRICED_PROVIDERS.has(call.provider) ? 1 : 0);
+    const days: Array<{ day: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null; unpriced: number; unreported: number }> = dayKeys.map((day) => ({ day, calls: 0, tokensIn: 0, tokensOut: 0, estimatedUsd: null, credits: null, unpriced: 0, unreported: 0 }));
+    // A call on a priced provider with no dollar figure, left out of its row's total: its model has no
+    // list price (`unpriced`), or it has one and the provider sent no token counts (`unreported`).
+    const noDollars = (call: Call) => call.estimatedUsd == null && !UNPRICED_PROVIDERS.has(call.provider);
+    const unpriced = (call: Call) => (noDollars(call) && !hasPrice(call.model) ? 1 : 0);
+    const unreported = (call: Call) => (noDollars(call) && hasPrice(call.model) ? 1 : 0);
     // Keyed by provider too: the same model on an included deployment and on the person's own key are two rows.
-    const byModel = new Map<string, { model: string; provider: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null; unpriced: number }>();
-    const byPurpose = new Map<string, { calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null; unpriced: number }>();
+    const byModel = new Map<string, { model: string; provider: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null; unpriced: number; unreported: number }>();
+    const byPurpose = new Map<string, { calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null; unpriced: number; unreported: number }>();
     const addUsd = (current: number | null, next: number | null) => (next == null ? current : (current ?? 0) + next);
     for (const call of calls) {
       const day = days.find((row) => row.day === dayOf(call.at));
@@ -418,20 +434,23 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
         day.estimatedUsd = addUsd(day.estimatedUsd, call.estimatedUsd);
         day.credits = addUsd(day.credits, call.credits);
         day.unpriced += unpriced(call);
+        day.unreported += unreported(call);
       }
       const modelKey = `${call.provider}:${call.model}`;
-      const model = byModel.get(modelKey) ?? { model: call.model, provider: call.provider, calls: 0, tokensIn: 0, tokensOut: 0, estimatedUsd: null, credits: null, unpriced: 0 };
+      const model = byModel.get(modelKey) ?? { model: call.model, provider: call.provider, calls: 0, tokensIn: 0, tokensOut: 0, estimatedUsd: null, credits: null, unpriced: 0, unreported: 0 };
       model.calls += 1;
       model.unpriced += unpriced(call);
+      model.unreported += unreported(call);
       model.tokensIn += call.tokensIn ?? 0;
       model.tokensOut += call.tokensOut ?? 0;
       model.estimatedUsd = addUsd(model.estimatedUsd, call.estimatedUsd);
       model.credits = addUsd(model.credits, call.credits);
       if (call.provider !== "unknown") model.provider = call.provider;
       byModel.set(modelKey, model);
-      const purpose = byPurpose.get(call.purpose) ?? { calls: 0, tokensIn: 0, tokensOut: 0, estimatedUsd: null, credits: null, unpriced: 0 };
+      const purpose = byPurpose.get(call.purpose) ?? { calls: 0, tokensIn: 0, tokensOut: 0, estimatedUsd: null, credits: null, unpriced: 0, unreported: 0 };
       purpose.calls += 1;
       purpose.unpriced += unpriced(call);
+      purpose.unreported += unreported(call);
       purpose.tokensIn += call.tokensIn ?? 0;
       purpose.tokensOut += call.tokensOut ?? 0;
       purpose.estimatedUsd = addUsd(purpose.estimatedUsd, call.estimatedUsd);
@@ -448,7 +467,7 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
       days,
       byModel: [...byModel.values()].sort((a, b) => b.calls - a.calls),
       byPurpose: [...byPurpose.entries()].map(([purpose, row]) => ({ purpose, ...row })),
-      recent: calls.slice(0, RECENT_CALLS).map((call) => ({ ...call, at: call.at.toISOString() })),
+      recent: calls.slice(0, RECENT_CALLS).map((call) => ({ ...call, unpriced: unpriced(call), unreported: unreported(call), at: call.at.toISOString() })),
       /** Every call in the period; `recent` holds the latest `RECENT_CALLS` of them. */
       recentTotal: calls.length,
       providers,

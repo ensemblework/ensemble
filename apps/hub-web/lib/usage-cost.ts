@@ -11,19 +11,24 @@ export function money(value: number): string {
   return value < 0.01 ? `$${Number(value.toPrecision(2))}` : `$${value.toFixed(2)}`;
 }
 
-type Row = { estimatedUsd: number | null; credits?: number | null; unpriced?: number };
+/** `unpriced`: calls whose model has no list price; `unreported`: calls whose provider sent no token counts. */
+type Row = { estimatedUsd: number | null; credits?: number | null; unpriced?: number; unreported?: number };
 
 /**
- * What a total of several calls cost: dollars (saying how many calls had no price), credits when they are
- * shown, the unpriced calls alone, or "No dollar cost" (AI plans, local and included models).
+ * What a total of several calls cost: dollars (saying how many calls had no price or no token counts),
+ * credits when they are shown, the calls without a dollar figure alone, or "No dollar cost" (AI plans,
+ * local and included models).
  */
 export function spentText(row: Row, showCredits: boolean): string {
   const unpriced = row.unpriced ?? 0;
-  const usd = row.estimatedUsd == null ? null : `${money(row.estimatedUsd)}${unpriced ? ` + ${unpriced} unpriced` : ""}`;
+  const unreported = row.unreported ?? 0;
+  const left = `${unpriced ? ` + ${unpriced} unpriced` : ""}${unreported ? ` + ${unreported} without tokens` : ""}`;
+  const usd = row.estimatedUsd == null ? null : `${money(row.estimatedUsd)}${left}`;
   const credits = showCredits && row.credits != null ? creditAmount(row.credits) : null;
   const parts = [usd, credits].filter(Boolean);
   if (parts.length) return parts.join(" · ");
-  if (unpriced) return `${unpriced} unpriced ${unpriced === 1 ? "call" : "calls"}`;
+  if (unpriced) return `${unpriced} unpriced ${unpriced === 1 ? "call" : "calls"}${unreported ? ` + ${unreported} without tokens` : ""}`;
+  if (unreported) return "Tokens not reported";
   return "No dollar cost";
 }
 
@@ -33,6 +38,7 @@ export function costText(provider: string, row: Row): string {
   const credits = creditsFor(provider, row.credits);
   if (PLAN_PROVIDERS.has(provider)) return credits == null ? "Your AI plan" : creditAmount(credits);
   if (provider === "ensemble") return credits == null ? "Included" : creditAmount(credits);
-  if (row.estimatedUsd == null) return "No price for this model";
-  return spentText({ estimatedUsd: row.estimatedUsd, unpriced: row.unpriced }, false);
+  // A model with a list price whose calls came without token counts has a price, just nothing to apply it to.
+  if (row.estimatedUsd == null) return row.unreported && !row.unpriced ? "Tokens not reported" : "No price for this model";
+  return spentText({ estimatedUsd: row.estimatedUsd, unpriced: row.unpriced, unreported: row.unreported }, false);
 }

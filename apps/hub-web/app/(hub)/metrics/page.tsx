@@ -3,7 +3,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Info, RefreshCw, Search } from "lucide-react";
 import { useEffect, useState } from "react";
-import { INCLUDED_LABEL, INCLUDED_PROVIDER, countsCredits, includedModelName } from "@ensemble/shared-types";
+import { INCLUDED_LABEL, INCLUDED_PROVIDER, includedModelName } from "@ensemble/shared-types";
 import { PROVIDER_NAMES } from "@/components/connectors/provider-logo";
 import { IncludedCreditsCard, IncludedLocalOnly } from "@/components/metrics/included-credits";
 import { Empty, InfoTip, PageHeader, Skeleton, SkeletonRows, Spinner, cx } from "@/components/ui";
@@ -108,8 +108,9 @@ export default function MetricsPage() {
   const purposes = (data?.byPurpose ?? []).filter(row => row.calls > 0).sort((a, b) => b.calls - a.calls);
   // No credit measure, column or chart option unless a provider shown counts credits.
   const creditsOn = data ? creditsShown(provider, data.providers, data.days) : false;
-  // Ensemble's own credits stay, except while a provider without credits is picked.
-  const creditScope = provider === "all" || countsCredits(provider);
+  // Ensemble's own credits card: for all providers and for Ensemble's included models, not for another
+  // provider's credits (GitHub Copilot counts its own).
+  const creditScope = provider === "all" || provider === INCLUDED_PROVIDER;
   const figure = (value: number) => (data ? count(value) : failed ? "Not loaded" : "…");
   const retry = () => { void metrics.refetch(); void credits.refetch(); };
   return <div className="mx-auto max-w-[1200px] px-4 pb-24 pt-8 sm:px-8">
