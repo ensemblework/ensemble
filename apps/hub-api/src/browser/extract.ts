@@ -145,6 +145,11 @@ export function cleanLink(href: string | null | undefined, base?: string): strin
     const item = /\/itm\/(?:[^/]+\/)?(\d{6,})(?:[/?]|$)/.exec(url.pathname)?.[1];
     if (item) return `https://${host.replace(/^ebay/, "www.ebay")}/itm/${item}`;
   }
+  if (/(^|\.)flipkart\.com$/.test(host) && /\/p\/itm/.test(url.pathname)) {
+    // A product is its path and pid; the rest (lid, srno, iid, ssid, otracker…) tracks the search.
+    const pid = url.searchParams.get("pid");
+    return `https://www.flipkart.com${url.pathname}${pid ? `?pid=${encodeURIComponent(pid)}` : ""}`;
+  }
   if (/(^|\.)amazon\.[a-z.]+$/.test(host)) {
     // Sponsored results go through /sspa/click?…&url=/dp/…
     const inner = url.pathname.startsWith("/sspa/click") ? url.searchParams.get("url") : null;

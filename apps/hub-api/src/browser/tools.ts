@@ -12,7 +12,10 @@ import { HUMAN_CHECK_HINT } from "./human-check.js";
 import { dismissedNote } from "./hygiene.js";
 import { shopStores, shopSummary } from "./shop/index.js";
 import { BROWSER_TOOLS, inputSchema, type ToolSpec } from "./tool-specs.js";
-import { extractPage, fetchUrl, fileOnTab, setLocation, viewPage, type ExtractResult, type FetchResult, type ViewResult } from "./web.js";
+import { parseLeniently } from "../assistant/forgiving-input.js";
+import { findInSnapshot } from "./find.js";
+import { moneyClick, moneyClickMessage, unknownTargetMessage, unnamedOnPayment } from "./risky.js";
+import { extractPage, fetchUrl, fileOnTab, PageAnswered, readAnsweredPage, setLocation, viewPage, type ExtractResult, type FetchResult, type ViewResult } from "./web.js";
 
 export { BROWSER_TOOLS, inputSchema, type ToolSpec };
 
@@ -75,8 +78,35 @@ function fetchSummary(file: FetchResult): string {
   return `Downloaded ${file.name} (${file.mime}, ${size(file.size)}) from ${file.url}.`;
 }
 
+/** A tab that is gone, not this work's or paused keeps its own error; any other failure to read a target is null (refused). */
+const passTabErrors = (error: unknown): null => {
+  if (error instanceof BrowserError && ["not_found", "not_yours", "sensitive"].includes(error.code)) throw error;
+  return null;
+};
+
+/** Keys that press the focused control or submit its form. */
+const PRESSES = /(^|\+)(Enter|NumpadEnter|Return|Space| )$/i;
+
+/** The refusal for a click or key whose targets buy (or cannot be read: null), else null. */
+function refusedPress(labels: string[] | null, url: string): ToolCallResult | null {
+  if (labels === null || labels.some((label) => typeof label !== "string")) {
+    const unknown = unknownTargetMessage();
+    return { ok: false, error: { code: "refused", message: `${unknown.message} ${unknown.remedy}` } };
+  }
+  for (const label of labels) {
+    const money = moneyClick(label) ?? (unnamedOnPayment(label, url) ? "buy or pay" : null);
+    if (!money) continue;
+    const refusal = moneyClickMessage(money, label || "an unnamed button on a payment page");
+    return { ok: false, error: { code: "refused", message: `${refusal.message} ${refusal.remedy}` } };
+  }
+  return null;
+}
+
+/** Tools that only read a tab: a tab id that is gone means the one the work used last. Acting tools never guess. */
+const READS_TAB = new Set(["browser_snapshot", "browser_find", "browser_screenshot", "browser_extract", "browser_wait", "browser_console", "browser_network_errors", "browser_login_check"]);
+
 /** Tools that act on a page: a window one of its pages opens meanwhile is reported. */
-const OPENS = new Set(["browser_open", "browser_click", "browser_type", "browser_press", "browser_wait", "browser_view", "browser_extract", "browser_download", "browser_upload"]);
+const OPENS = new Set(["browser_open", "browser_click", "browser_type", "browser_press", "browser_wait", "browser_view", "browser_extract", "browser_download", "browser_upload", "browser_select_option"]);
 /** Actions after which a new window may take a moment to show up. */
 const STARTS_WINDOWS = new Set(["browser_click", "browser_press", "browser_type"]);
 
@@ -111,10 +141,24 @@ export async function runBrowserTool(broker: BrowserBroker, name: string, input:
 }
 
 async function runOne(broker: BrowserBroker, name: string, input: unknown, context: BrowserToolContext): Promise<ToolCallResult> {
+  const notes: string[] = [];
+  const done = await runCall(broker, name, input, context, notes);
+  if (!notes.length || !done.ok) return done;
+  const result = done.result && typeof done.result === "object" && !Array.isArray(done.result) ? { ...(done.result as Record<string, unknown>), inputRead: notes } : done.result;
+  return { ok: true, summary: `${notes.join(" ")}\n${done.summary}`, result };
+}
+
+async function runCall(broker: BrowserBroker, name: string, input: unknown, context: BrowserToolContext, out: string[]): Promise<ToolCallResult> {
   const spec = BROWSER_TOOLS.find((item) => item.name === name);
   if (!spec) return { ok: false, error: { code: "bad_input", message: `Unknown browser tool ${name}.` } };
   try {
-    const a = spec.input.parse(input ?? {}) as Record<string, unknown>;
+    // Read the way the agent plainly meant it (assistant/forgiving-input.ts); what changed is said with the result.
+    const readOnly = Boolean((spec as ToolSpec).readOnly);
+    const read = parseLeniently(spec.input, input ?? {}, { cutLong: readOnly, write: !readOnly });
+    if (!read.ok) return { ok: false, error: { code: "bad_input", message: read.message } };
+    const a = read.data as Record<string, unknown>;
+    const notes = out;
+    notes.push(...read.notes);
     const op = broker.operation(context.operation, {
       ...(context.evidenceDir ? { evidenceDir: context.evidenceDir } : {}),
       ...(context.uploadRoots ? { uploadRoots: context.uploadRoots } : {}),
@@ -122,6 +166,16 @@ async function runOne(broker: BrowserBroker, name: string, input: unknown, conte
       ...(context.maxVideoMs ? { maxVideoMs: context.maxVideoMs } : {}),
       ...(context.loopbackOnly ? { loopbackOnly: true } : {}),
     });
+    if (typeof a.tab === "string" && READS_TAB.has(spec.name)) {
+      const tabs = await op.tabs();
+      if (!tabs.some((item) => item.tab === a.tab)) {
+        const last = tabs.filter((item) => !item.sensitive).sort((x, y) => Date.parse(y.expiresAt) - Date.parse(x.expiresAt))[0];
+        if (last) {
+          notes.push(`There is no tab ${String(a.tab)}; this is ${last.tab}, the tab you used last (${last.title || last.url}).`);
+          a.tab = last.tab;
+        }
+      }
+    }
     // A page that wants the owner to sign in pauses its tab and asks them (logins/requests.ts); the result says so.
     const withLogin = async (done: { ok: true; summary: string; result: unknown }, tabId: string, input: { requested?: string; status?: number | null } = {}): Promise<ToolCallResult> => {
       const found = await checkForLogin(broker, context.operation, tabId, input);
@@ -159,21 +213,49 @@ async function runOne(broker: BrowserBroker, name: string, input: unknown, conte
         const snapshot = await op.snapshot(a.tab as string, { maxChars: a.maxChars as number | undefined, mode: a.mode as "interactive" | undefined });
         return withHumanCheck({ ok: true, summary: `${snapshot.title || snapshot.url}\n${snapshot.snapshot}`, result: snapshot }, snapshot.tab);
       }
+      case "browser_find": {
+        const snapshot = await op.snapshot(a.tab as string, { maxChars: 100_000 });
+        const found = findInSnapshot(snapshot.snapshot, a.query as string, (a.max as number | undefined) ?? 40);
+        const head = `${snapshot.title || snapshot.url} (tab ${snapshot.tab})`;
+        if (!found.total) return { ok: true, summary: `${head}\nNothing on the page contains “${a.query as string}”. Try fewer or other words, scroll, or take a browser_snapshot.`, result: { tab: snapshot.tab, url: snapshot.url, total: 0, lines: [] } };
+        return { ok: true, summary: `${head}\n${found.total} line${found.total === 1 ? "" : "s"} match “${a.query as string}”${found.total > found.lines.length ? ` (the first ${found.lines.length})` : ""}:\n${found.lines.join("\n")}`, result: { tab: snapshot.tab, url: snapshot.url, total: found.total, lines: found.lines } };
+      }
+      case "browser_select_option": {
+        const info = await op.selectOption(a.tab as string, a.ref as string, a.values as string[]);
+        return withLogin({ ok: true, summary: `Chose ${(info.selected ?? (a.values as string[])).map((value) => `“${value}”`).join(", ")} in ${a.ref as string}; the tab shows ${info.title || info.url}.`, result: info }, info.tab);
+      }
       case "browser_click": {
+        // Never a click that buys, pays, books, subscribes or fills a cart (risky.ts); one whose target cannot be named is not made either.
+        const target = await op.label(a.tab as string, a.ref as string).catch(passTabErrors);
+        const refused = refusedPress(target ? [target.label] : null, target?.url ?? "");
+        if (refused) return refused;
         const info = await op.click(a.tab as string, a.ref as string, { button: a.button as "left" | undefined, double: a.double as boolean | undefined });
         return withLogin({ ok: true, summary: `Clicked ${a.ref as string}; the tab shows ${info.title || info.url}.`, result: info }, info.tab);
       }
       case "browser_type": {
+        // Submitting presses Enter in the field: its form's submit controls are checked as a click on them would be.
+        if (a.submit) {
+          const targets = await op.enterTargets(a.tab as string, a.ref as string).catch(passTabErrors);
+          const refused = refusedPress(targets?.labels ?? null, targets?.url ?? "");
+          if (refused) return refused;
+        }
         const info = await op.type(a.tab as string, a.ref as string, a.text as string, { submit: a.submit as boolean | undefined, slowly: a.slowly as boolean | undefined });
         const typed = { ok: true as const, summary: `Typed into ${a.ref as string}.`, result: info };
         return a.submit ? withLogin(typed, info.tab) : typed;
       }
       case "browser_press": {
+        // Enter or Space presses what has focus, and Enter submits its form.
+        if (PRESSES.test(a.key as string)) {
+          const targets = await op.enterTargets(a.tab as string).catch(passTabErrors);
+          const refused = refusedPress(targets?.labels ?? null, targets?.url ?? "");
+          if (refused) return refused;
+        }
         const info = await op.press(a.tab as string, a.key as string);
         return withLogin({ ok: true, summary: `Pressed ${a.key as string}.`, result: info }, info.tab);
       }
       case "browser_wait": {
-        const waited = await op.wait(a.tab as string, { selector: a.selector as string | undefined, text: a.text as string | undefined, url: a.url as string | undefined, state: a.state as "visible" | undefined, timeoutMs: a.timeoutMs as number | undefined });
+        const gone = typeof a.textGone === "string" && a.textGone ? a.textGone : undefined;
+        const waited = await op.wait(a.tab as string, { selector: a.selector as string | undefined, text: gone ?? (a.text as string | undefined), url: a.url as string | undefined, state: gone ? "hidden" : (a.state as "visible" | undefined), timeoutMs: a.timeoutMs as number | undefined });
         return { ok: true, summary: `Done after ${waited.waitedMs} ms.`, result: waited };
       }
       case "browser_screenshot": {
@@ -230,8 +312,15 @@ async function runOne(broker: BrowserBroker, name: string, input: unknown, conte
         return view.tab && view.mode === "browser" && !view.humanCheck ? withLogin(done, view.tab, { requested: a.url as string, status: view.status ?? null }) : done;
       }
       case "browser_fetch": {
-        const fetched = await fetchUrl(broker, context.operation, { url: a.url as string, name: a.name as string | undefined, tab: a.tab as string | undefined });
-        return { ok: true, summary: fetchSummary(fetched), result: fetched };
+        try {
+          const fetched = await fetchUrl(broker, context.operation, { url: a.url as string, name: a.name as string | undefined, tab: a.tab as string | undefined });
+          return { ok: true, summary: fetchSummary(fetched), result: fetched };
+        } catch (error) {
+          // A web page where a file was expected: its text, so the call is not wasted.
+          if (!(error instanceof PageAnswered)) throw error;
+          const page = await readAnsweredPage(broker, error);
+          return { ok: true, summary: `${page.url} is a web page, not a file: its text follows (${page.title || "no title"}). ${page.note}\n${page.text || "(no readable text)"}`, result: page };
+        }
       }
       case "browser_extract": {
         if (Boolean(a.tab) === Boolean(a.url)) return { ok: false, error: { code: "bad_input", message: "Give a tab you have open, or a url to open (one of them)." } };

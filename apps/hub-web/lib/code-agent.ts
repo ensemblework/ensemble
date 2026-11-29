@@ -285,6 +285,28 @@ export function codeGreeting(name: string | null | undefined, now = new Date()):
   return GREETINGS[((day % GREETINGS.length) + GREETINGS.length) % GREETINGS.length]!(first ? `, ${first}` : "");
 }
 
+/**
+ * A message as the thread's history rail peeks at it: its first line of words, without mentions' handles,
+ * pasted code or extra space, cut at a word near `max` characters.
+ */
+export function promptPeek(text: string, max = 90): string {
+  const words = splitMentions(text)
+    .text.replace(/```[\s\S]*?(```|$)/g, " ")
+    .split("\n")
+    .map((line) => line.replace(/^\s*(?:[-*>]|\d+\.)\s+/, "").trim())
+    .find((line) => line.length > 0) ?? "";
+  const flat = words.replace(/\s+/g, " ").trim();
+  if (flat.length <= max) return flat;
+  const cut = flat.slice(0, max);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,.;:!?-]+$/, "")}…`;
+}
+
+/** A history bar's length for a message of `chars` characters: 6 px for a word, up to 30 px for a long one. */
+export function railBarWidth(chars: number): number {
+  return Math.round(6 + Math.min(1, Math.log10(Math.max(1, chars)) / 2.6) * 24);
+}
+
 /** "now", "5m", "3h", "2d", "3w": how long ago, as the sessions list shows it. */
 export function shortAgo(iso: string, now = Date.now()): string {
   const ms = now - Date.parse(iso);

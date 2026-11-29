@@ -239,6 +239,10 @@ test("the interactive snapshot keeps controls with refs, link targets, headings 
 
 /** One result card per store, in each store's markup as of October 2026. */
 const CARDS: Record<string, string> = {
+  // Flipkart's generated class names, as its grid showed them in November 2026.
+  flipkart: `<div class="nZIRY7"><div data-id="ACCH2RY2P3KYPGXW"><div class="RGLWAk" data-tkid="87d2"><a class="Dq3Xjr" href="/bmjking-ps5-slim-skin/p/itm72299aa1ce07b?pid=ACCH2RY2P3KYPGXW&amp;lid=LSTACCH2&amp;marketplace=FLIPKART&amp;q=ps5&amp;srno=s_1_2"><img alt="BMJKING PS5 Slim Skin"/></a><a class="pIpigb" title="BMJKING PS5 Slim Disc Console and Wireless Controller, Full Set Protective Skin" href="/bmjking-ps5-slim-skin/p/itm72299aa1ce07b?pid=ACCH2RY2P3KYPGXW&amp;lid=LSTACCH2">BMJKING PS5 Slim Disc Console and Wireless Controller, ...</a><a class="fb4uj3" href="/bmjking-ps5-slim-skin/p/itm72299aa1ce07b?pid=ACCH2RY2P3KYPGXW"><div class="QiMO5r"><div class="hZ3P6w">₹587</div><div class="kRYCnD">₹1,199</div><div class="HQe8jr"><span>51% off</span></div></div></a></div></div>
+    <div data-id="GMCH6S3SEBEHWBDW"><div class="RGLWAk"><a class="Dq3Xjr" href="/sony-ps5-console-disc-fortnite-bundle-slim-1-tb-yes/p/itma8f2dd1b539f1?pid=GMCH6S3SEBEHWBDW&amp;lid=LSTGMCH6&amp;otracker=search&amp;iid=87d2.GMCH6S3SEBEHWBDW.SEARCH"><img alt="SONY PS5 Console Disc"/></a><span class="fRrrYo">Currently unavailable</span><a class="pIpigb" title="SONY PS5 Console Disc - Fortnite Bundle (Slim) 1 TB with Yes" href="/sony-ps5-console-disc-fortnite-bundle-slim-1-tb-yes/p/itma8f2dd1b539f1?pid=GMCH6S3SEBEHWBDW&amp;lid=LSTGMCH6">SONY PS5 Console Disc - Fortnite Bundle (Slim) 1 TB wit...</a><a class="fb4uj3" href="/sony-ps5-console-disc-fortnite-bundle-slim-1-tb-yes/p/itma8f2dd1b539f1?pid=GMCH6S3SEBEHWBDW"><div class="QiMO5r"><div class="hZ3P6w">₹54,990</div></div></a></div></div></div>`,
+  croma: `<ul id="product-list-back" class="product-list" data-testid="product-list"><li class="product-item"><div id="275186" class="cp-product typ-plp plp-srp-typ" data-testid="product-id"><div class="product-info"><h3 class="product-title plp-prod-title"><a href="/sony-playstation-5-825gb-ssd-digital-edition-slim-gaming-console-white-/p/275186">SONY PlayStation 5 825GB SSD Digital Edition Slim Gaming Console (White)</a></h3><div class="price-rating-wrap plp-price-margin plp-prices"><div class="cp-price main-product-price pdp-cp-price"><div class="new-price plp-srp-new-price-cont"><span class="amount plp-srp-new-amount" data-testid="new-price">₹64,990</span></div><div class="tax-text">(Incl. all Taxes)</div></div><div class="cp-price discount-container"><span class="old-price"><span id="old-price" class="amount" data-testid="old-price">₹69,990</span></span><span class="dicount-value">(Save ₹5,000)</span></div></div><div><span>Standard Delivery by Wed, 2nd Dec</span></div></div></div></li></ul>`,
   amazon: `<div class="s-main-slot"><div data-component-type="s-search-result" class="AdHolder"><div data-cy="title-recipe"><a href="/sspa/click?url=%2FStand%2Fdp%2FB0CLV1YDYS"><h2 aria-label="PS5 Stand for Console"><span>PS5 Stand for Console</span></h2></a></div><span class="puis-sponsored-label-text">Sponsored</span><div data-cy="price-recipe"><span class="a-price"><span class="a-offscreen">$33.29</span></span></div></div>
     <div data-component-type="s-search-result"><div data-cy="title-recipe"><a href="/PlayStation-5/dp/B0CL61F39H/ref=sr_1_2?qid=1"><h2 aria-label="PlayStation 5 Disc Edition Console (slim)"><span>PlayStation 5 Disc Edition Console (slim)</span></h2></a></div>
       <div data-cy="price-recipe"><span class="a-price"><span class="a-offscreen">$648.99</span></span><span class="a-price a-text-price"><span class="a-offscreen">$699.99</span></span></div><div data-cy="delivery-recipe">FREE delivery Mon, Nov 2</div></div>
@@ -292,7 +296,20 @@ test("each store recipe reads its result cards: title, price, link without track
   assert.equal(read("bhphotovideo")[0]!.availability, "In Stock");
   const openBox = recipeOffers(parseHtml(`<div class="product-list-item"><a class="product-list-item-link" href="/p/1"><h3 class="product-title">PlayStation 5 Slim</h3></a><span>Open-box as low as $577.99</span><span>$649.99</span></div>`), recipeFor("bestbuy")!, "https://www.bestbuy.com");
   assert.equal(openBox[0]!.price, 649.99, "an open-box price is another offer's");
-  assert.equal(STORE_RECIPES.length, 9);
+  assert.equal(STORE_RECIPES.length, 11);
+  assert.deepEqual(
+    read("flipkart.com").map((offer) => [offer.title, offer.price, offer.currency, offer.url, offer.availability ?? null]),
+    [
+      ["BMJKING PS5 Slim Disc Console and Wireless Controller, Full Set Protective Skin", 587, "INR", "https://www.flipkart.com/bmjking-ps5-slim-skin/p/itm72299aa1ce07b?pid=ACCH2RY2P3KYPGXW", null],
+      ["SONY PS5 Console Disc - Fortnite Bundle (Slim) 1 TB with Yes", 54990, "INR", "https://www.flipkart.com/sony-ps5-console-disc-fortnite-bundle-slim-1-tb-yes/p/itma8f2dd1b539f1?pid=GMCH6S3SEBEHWBDW", "Currently unavailable"],
+    ],
+  );
+  const croma = read("Croma");
+  assert.deepEqual(
+    croma.map((offer) => [offer.title, offer.price, offer.currency, offer.url, offer.delivery]),
+    [["SONY PlayStation 5 825GB SSD Digital Edition Slim Gaming Console (White)", 64990, "INR", "https://www.croma.com/sony-playstation-5-825gb-ssd-digital-edition-slim-gaming-console-white-/p/275186", "Delivery by Wed, 2nd Dec"]],
+  );
+  assert.equal(`${recipeFor("croma")!.origin}${recipeFor("croma")!.search("ps5 slim")}`, "https://www.croma.com/searchB?q=ps5%20slim%3Arelevance&text=ps5%20slim");
 });
 
 test("stores by any name; Amazon of the place's country; an unknown shop is read generically; a name that is no site is refused", () => {
@@ -309,6 +326,7 @@ test("stores by any name; Amazon of the place's country; an unknown shop is read
   assert.deepEqual(storesFor(undefined, null).map((store) => store.recipe.id), ["amazon", "walmart", "target", "bestbuy", "costco"]);
   assert.deepEqual(storesFor(["amazon", "Amazon.com", "newegg"], null).map((store) => store.recipe.id), ["amazon", "newegg"]);
   assert.equal(storesFor(["amazon"], resolveLocation("India"))[0]!.recipe.origin, "https://www.amazon.in");
+  assert.deepEqual(storesFor(undefined, resolveLocation("India")).map((store) => store.recipe.origin), ["https://www.amazon.in", "https://www.flipkart.com", "https://www.croma.com"], "India's stores when none are named");
   assert.throws(() => storesFor(["not a store!"], null), /is not a store/);
 });
 
@@ -328,6 +346,9 @@ test("generic offers: JSON-LD first, else prices beside product links; ranked by
   const offer = (title: string, extra: Partial<Offer> = {}): Offer => ({ title, price: 1, priceText: "$1", currency: "USD", url: null, ...extra });
   const ranked = rankOffers([offer("PS5 Stand for Disc & Digital Console"), offer("Renewed PlayStation 5 Console"), offer("Garden hose"), offer("PlayStation®5 console – 1TB"), offer("PS5 Console", { sponsored: true })], "PS5 console", 3);
   assert.deepEqual(ranked.map((row) => row.title), ["PlayStation®5 console – 1TB", "PS5 Console", "Renewed PlayStation 5 Console"]);
+  // What Amazon.in and Flipkart list first for "PS5 Slim disc console": a stand and a skin kit that name the console.
+  const india = rankOffers([offer("Horizontal Stand Compatible with PS5 Slim Disc Edition Console"), offer("BMJKING PS5 Slim Disc Console and Wireless Controller, Full Set Protective Skin Gaming Accessory Kit"), offer("SONY PS5 Console Disc - Fortnite Bundle (Slim) 1 TB")], "PS5 Slim disc console", 3);
+  assert.equal(india[0]!.title, "SONY PS5 Console Disc - Fortnite Bundle (Slim) 1 TB");
   assert.ok(relevance(offer("Garden hose"), "PS5 console") <= 0);
   assert.equal(structuredOffers(parseHtml("<p>nothing</p>"), "https://x.example").length, 0);
 });

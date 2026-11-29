@@ -383,12 +383,42 @@ const UNOFFICIAL = /\bun-?official\b|\bre-?implement(?:ation|ations|ed|s)?\b|\bn
 /** A README that says it is the official code ("the official PyTorch implementation of …"). */
 const OFFICIAL = /\bofficial\s+(?:[\w-]+\s+){0,3}?(?:code|codebase|implementation|repository|repo|release)\b/i;
 
-/** What a README says about the paper: cites it (its arXiv id or title), names it, claims to be its official code, or says it is not. */
+/** A README's title and first paragraph, badges and images dropped: where it says what it is. */
+function readmeOpening(readme: string): string {
+  const lines = readme.replace(/\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)|!\[[^\]]*\]\([^)]*\)|<img\b[^>]*>/gi, " ").split(/\r?\n/);
+  const kept: string[] = [];
+  let paragraph = false;
+  for (const line of lines) {
+    const text = line.trim();
+    if (!text) {
+      if (paragraph) break;
+      continue;
+    }
+    if (/^(?:#{1,6}\s|<\/?(?:p|div|h\d|a|br)\b)/i.test(text)) {
+      if (paragraph) break;
+      kept.push(text);
+      continue;
+    }
+    kept.push(text);
+    paragraph = true;
+  }
+  return kept.join("\n").slice(0, 800);
+}
+
+/** A README speaking of itself as a port ("This is an unofficial …"), wherever it says so. */
+const SELF_UNOFFICIAL = /\bthis (?:is|repo(?:sitory)? is|project is|code(?:base)? is|implementation is)\s+(?:an?\s+|the\s+)?(?:un-?official|re-?implementation|port|third[- ]party)\b/i;
+
+/**
+ * What a README says about the paper: cites it (its arXiv id or title), names it, claims to be its official code, or
+ * says it is not: in its opening (badges and images dropped), where a README says what it is, or anywhere as
+ * "this is an unofficial …". An official README listing others' unofficial ports further down stays official.
+ */
 function readmeSays(readme: string, paper: Found, name: string | null) {
   const title = norm(paper.title);
   const cites = Boolean((paper.arxivId && readme.includes(paper.arxivId)) || (title.length > 20 && norm(readme).includes(title)));
   const names = Boolean(name && readme.toLowerCase().includes(name.toLowerCase()));
-  const unofficial = UNOFFICIAL.test(readme);
+  const opening = readmeOpening(readme);
+  const unofficial = UNOFFICIAL.test(opening) || SELF_UNOFFICIAL.test(readme);
   return { cites, names, unofficial, official: !unofficial && OFFICIAL.test(readme) };
 }
 
@@ -429,9 +459,10 @@ async function searchedRepos(paper: Found, signal: AbortSignal | undefined, note
 const pageText = (html: string) => decodeEntities(html.replace(/<a\b[^>]*\bhref="([^"]+)"[^>]*>[\s\S]*?<\/a>/gi, " $1 ").replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ");
 
 /**
- * A paper's official code, in order of trust: a link the paper gives as its code (release words beside it, in its
- * abstract, arXiv comment or arXiv page), or one it links whose README cites the paper (high); one it links
- * otherwise, which may be a benchmark (medium); the repository Hugging Face's paper page names (medium); a
+ * A paper's official code, in order of trust: a link the paper gives as its code (a code-release phrase beside it,
+ * in its abstract, arXiv comment or arXiv page), or one it links whose README cites the paper and says it is the
+ * official code (high); one it links otherwise, or whose README only cites the paper (medium); any README that
+ * calls itself unofficial is low; the repository Hugging Face's paper page names (medium); a
  * GitHub search on its name, judged by each README (`searchedRepos`). The chosen repository (high or medium) comes
  * with its licence and stars; `official` only at high. The rest are candidates.
  */
@@ -445,11 +476,15 @@ export async function paperCode(reference: string, options: { signal?: AbortSign
       return null;
     });
   const name = shortName(paper.title);
+  // A README that calls itself unofficial is never the paper's code, whatever links it; citing the paper is not enough for high.
   const judged = async (url: string, released: boolean, where: string): Promise<CodeRepo> => {
     const row = { fullName: repoOf(url), url };
-    if (released) return { ...row, confidence: "high", how: `The paper gives it as its code ${where}.` };
     const readme = await readmeOf(row.fullName, { signal });
-    if (readme && readmeSays(readme, paper, name).cites) return { ...row, confidence: "high", how: `The paper links it ${where}, and its README cites the paper.` };
+    const says = readme ? readmeSays(readme, paper, name) : null;
+    if (says?.unofficial) return { ...row, confidence: "low", how: `The paper links it ${where}, but its README calls itself unofficial (a port or a reimplementation), so it is not the paper's own code.` };
+    if (released) return { ...row, confidence: "high", how: `The paper gives it as its code ${where}.` };
+    if (says?.cites && says.official) return { ...row, confidence: "high", how: `The paper links it ${where}, and its README cites the paper and says it is the official code.` };
+    if (says?.cites) return { ...row, confidence: "medium", how: `The paper links it ${where}, and its README cites the paper, but nothing says it is the official code.` };
     return { ...row, confidence: "medium", how: `The paper links it ${where}, but not as its own code (it may be a benchmark, a dataset or a tool it uses).` };
   };
   const has = (level: Confidence) => candidates.some((row) => RANK[row.confidence] >= RANK[level]);

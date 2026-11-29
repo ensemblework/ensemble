@@ -88,8 +88,8 @@ export function recipeOffers(doc: HtmlElement, recipe: StoreRecipe, base: string
   const offers: Offer[] = [];
   const seen = new Set<string>();
   for (const card of outer.slice(0, 80)) {
-    const titleNode = first(card, recipe.title);
-    const title = short(titleNode ? (attr(titleNode, "aria-label") || attr(titleNode, "title") || textOf(titleNode)) : "", 200);
+    const titleNode = first(card, recipe.title) ?? first(card, recipe.titleFallback);
+    const title = short(titleNode ? (attr(titleNode, "aria-label") || attr(titleNode, "title") || attr(titleNode, "alt") || textOf(titleNode)) : "", 200);
     if (title.length < 3 || recipe.skipTitle?.test(title)) continue;
     const linkNode = first(card, recipe.link);
     const url = cleanLink(linkNode ? attr(linkNode, "href") : null, base);
@@ -97,12 +97,18 @@ export function recipeOffers(doc: HtmlElement, recipe: StoreRecipe, base: string
     if (seen.has(key)) continue;
     seen.add(key);
     const { price, priceText, currency } = priceOf(card, recipe);
-    const availability = short(textOf(first(card, recipe.availability)), 100);
+    const availability = short(textOf(first(card, recipe.availability)), 100) || stockPhrase(textOf(card));
     const delivery = short(textOf(first(card, recipe.delivery)) || deliveryPhrase(textOf(card)), 140);
     const sponsored = Boolean(recipe.sponsored && first(card, recipe.sponsored)) || /\bAdHolder\b/.test(card.attrs.class ?? "") || saysSponsored(card);
     offers.push({ title, price, priceText, currency, url, ...(availability ? { availability } : {}), ...(delivery ? { delivery } : {}), ...(sponsored ? { sponsored } : {}) });
   }
   return offers;
+}
+
+/** A card that says in its own words it cannot be bought now ("Currently unavailable", "Out of stock", "Sold out"). */
+function stockPhrase(text: string): string {
+  // Card text runs its parts together ("Currently unavailableSONY…"), so no word end is asked for.
+  return /\b(?:currently unavailable|out of stock|sold out|temporarily unavailable|coming soon|notify me)/i.exec(text)?.[0] ?? "";
 }
 
 /** How a card says it gets to the buyer, when the recipe has no place for it: "Shipping arrives Wed, Nov 4", "FREE delivery Nov 10". */
@@ -173,6 +179,8 @@ export function priceCardOffers(doc: HtmlElement, base: string): Offer[] {
 }
 
 const ACCESSORY = /\b(?:case|cover|covers|skin|stand|charger|charging|cable|controller|headset|earbuds|mount|sticker|decal|protector|bag|strap|adapter|replacement|compatible|fan|cooling|dock|grip|remote|gift card|games?|drive|faceplates?|plates|accessor(?:y|ies))\b/i;
+/** Words only an accessory has, whatever else its title names ("Protective Skin … Console … Accessory Kit"). */
+const ONLY_ACCESSORY = /\b(?:skins?|decals?|stickers?|protectors?|faceplates?|cradle|holder|stand|covers?|cases?|accessory kit|wall mount)\b/i;
 /** The thing itself, even when an accessory comes with it ("console with controller"). */
 const WHOLE = /\b(?:console|system|bundle|laptop|notebook|phone|smartphone|television|tv|tablet|camera|monitor)\b/i;
 
@@ -207,8 +215,8 @@ export function relevance(offer: Offer, query: string): number {
   score = wanted.length ? score / wanted.length : 0;
   // "Stand for PS5 Console", "Disc Drive for PlayStation 5": made for the thing, not the thing.
   const forms = wanted.flatMap((word) => [word, ...(SAME[word] ?? [])]).map((form) => form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const madeFor = new RegExp(`\\bfor\\b.{0,60}(?:${[...forms, "console", "system", "playstation", "xbox", "nintendo", "iphone", "ipad", "macbook", "laptop"].join("|")})`, "i").test(title);
-  if (ACCESSORY.test(title) && !ACCESSORY.test(query) && (madeFor || !WHOLE.test(title))) score -= 0.4;
+  const madeFor = new RegExp(`\\b(?:for|compatible with|fits)\\b.{0,60}(?:${[...forms, "console", "system", "playstation", "xbox", "nintendo", "iphone", "ipad", "macbook", "laptop"].join("|")})`, "i").test(title);
+  if (ACCESSORY.test(title) && !ACCESSORY.test(query) && (madeFor || !WHOLE.test(title) || ONLY_ACCESSORY.test(title))) score -= 0.4;
   if (/\b(?:renewed|refurbished|pre-?owned|used|open[- ]box)\b/.test(title) && !/\b(?:renewed|refurbished|pre-?owned|used|open[- ]box)\b/i.test(query)) score -= 0.2;
   if (offer.sponsored) score -= 0.15;
   if (offer.price === null) score -= 0.1;

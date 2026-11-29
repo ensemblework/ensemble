@@ -242,7 +242,7 @@ export async function collectEvidence(world: World, scope: Scope, ledger: Sessio
     usage.tokensOut += used.tokensOut;
     usage.credits += used.nanoAiu / 1e9;
     for (const model of used.models) models.add(model);
-    for (const name of used.tools) agentTools.push({ name, session: session.id });
+    used.tools.forEach((name, index) => agentTools.push({ name, session: session.id, ...(used.commands[index] ? { input: used.commands[index] } : {}) }));
   }
   const calls = await prisma.metricEvent.findMany({ where: { userId: owner, kind: "model.call", ts: { gte: scope.since } }, select: { payload: true } });
   for (const call of calls) {

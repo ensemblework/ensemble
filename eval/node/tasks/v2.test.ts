@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { batteryMessages, capabilityKind, datePlaceholders, fillIn, V2, V2_SPECS, V2_TASKS } from "./v2.js";
+
+test("every v2 task has its exact owner message in battery.md", () => {
+  const battery = batteryMessages(readFileSync(join(V2, "battery.md"), "utf8"));
+  for (const spec of V2_SPECS) assert.ok(battery[spec.id], `battery.md has no message for ${spec.id}`);
+  assert.equal(V2_TASKS.length, 14);
+  assert.match(battery["code-slugify"]!, /<FOLDER>/);
+  assert.match(battery["web-hours"]!, /<TODAY_LONDON>/);
+  assert.match(battery["travel-flight"]!, /<NEXT_FRIDAY>/);
+});
+
+test("dates: today in the owner's zone, the next Friday after it, spelled out", () => {
+  // Sunday 29 November 2026, 23:30 in India.
+  const sunday = datePlaceholders(new Date("2026-11-29T18:00:00Z"), "Asia/Kolkata");
+  assert.equal(sunday.TODAY, "Sunday 29 November 2026");
+  assert.equal(sunday.NEXT_FRIDAY, "Friday 4 December 2026");
+  // Just after midnight in India it is Monday there and still Sunday in London.
+  const night = new Date("2026-11-29T19:00:00Z");
+  assert.equal(datePlaceholders(night, "Asia/Kolkata").TODAY, "Monday 30 November 2026");
+  assert.equal(datePlaceholders(night, "Europe/London").TODAY, "Sunday 29 November 2026");
+  // On a Friday the next Friday is a week later.
+  assert.equal(datePlaceholders(new Date("2026-12-04T06:00:00Z"), "Asia/Kolkata").NEXT_FRIDAY, "Friday 11 December 2026");
+  assert.equal(fillIn("In `<FOLDER>` on <TODAY>", { FOLDER: "/tmp/x", TODAY: "Monday" }), "In `/tmp/x` on Monday");
+});
+
+test("capability kinds: Ensemble's tools and the agent's own", () => {
+  assert.equal(capabilityKind("hub_web_search"), "search");
+  assert.equal(capabilityKind("browser_open"), "browser");
+  assert.equal(capabilityKind("browser_record"), "recording");
+  assert.equal(capabilityKind("capture_screenshot"), "screenshot");
+  assert.equal(capabilityKind("desktop_open"), "desktop");
+  assert.equal(capabilityKind("node_session_start"), "coding_agent");
+  assert.equal(capabilityKind("computer_sudo"), "shell");
+  assert.equal(capabilityKind("node_share_file"), "artifact");
+  assert.equal(capabilityKind("copilot.apply_patch"), "file_write");
+  assert.equal(capabilityKind("hub_list_tasks"), null);
+});

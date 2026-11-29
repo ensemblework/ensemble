@@ -65,6 +65,8 @@ import { loadConnections } from "./connections.js";
 import { isGuestIn } from "../sharing/context.js";
 import { advertisedTools, playbookText, findPlaybook, playbooksFor, routePlaybooks, type Playbook } from "./skills/index.js";
 import { missingRefs, RefLookupError, refFields, resolveRefs } from "./tools/lookup.js";
+import { alignKeys, parseLeniently } from "./forgiving-input.js";
+import { resolveToolCall, unknownToolHint } from "./tool-aliases.js";
 import { INCLUDED_PROVIDER, INCLUDED_SOURCE, isSubscriptionProvider } from "@ensemble/shared-types";
 import type { OwnAnswer, OwnAsk, OwnToolEvent, OwnVerdict, ToolAnswer } from "../subscriptions/bridge.js";
 import type { NodeTurnPolicy } from "../subscriptions/node-own-tools.js";
@@ -1491,12 +1493,16 @@ export function holdsAssistantWrite(
 async function runOne(
   base: ToolContext,
   args: AssistantTurnArgs,
-  requested: { id: string; name: string; arguments: string },
+  asked: { id: string; name: string; arguments: string },
   offered: ReadonlyMap<string, AnyHubTool>,
   known: ReadonlyMap<string, AssistantRef> = new Map(),
   outputs?: TurnOutputs,
 ): Promise<CallOutcome> {
   const started = Date.now();
+  // A tool called by another name (the Context Bridge's, or with a namespace) runs as the turn's own (tool-aliases.ts).
+  const resolved = resolveToolCall(asked, offered);
+  const requested = resolved.requested;
+  const notes: string[] = resolved.note ? [resolved.note] : [];
   const journaled = args.journal ? await journalStart(args.journal, requested, offered.get(requested.name)) : null;
   if (journaled && "outcome" in journaled) return { ...journaled.outcome, ms: Date.now() - started };
   const ticket = journaled?.ticket;
@@ -1507,7 +1513,7 @@ async function runOne(
         ran = true;
       }
     : undefined;
-  const outcome = await runTool(base, args, requested, offered, known, outputs, dispatching);
+  const outcome = withInputNotes(await runTool(base, args, requested, offered, known, outputs, dispatching, notes), notes);
   const ms = Date.now() - started;
   if (ticket) {
     await ticket.settle({ state: outcome.call.state, ran, summary: outcome.call.error ?? outcome.call.summary ?? "" }).catch((error: unknown) => base.app.log.warn({ err: error, tool: requested.name }, "Could not settle a journaled tool call"));
@@ -1555,6 +1561,15 @@ async function journalStart(journal: ToolJournal, requested: { id: string; name:
   return { outcome: { call, forModel: replay.forModel, replayed: true } };
 }
 
+/** Input a tool cannot take, explained so the next call can (forgiving-input.ts `explainIssues`). */
+class InputProblem extends Error {}
+
+/** The outcome with what was read differently from how it was sent, so the model learns the tool's own form. */
+function withInputNotes(outcome: CallOutcome, notes: readonly string[]): CallOutcome {
+  if (!notes.length || !outcome.forModel || typeof outcome.forModel !== "object" || Array.isArray(outcome.forModel)) return outcome;
+  return { ...outcome, forModel: { ...(outcome.forModel as Record<string, unknown>), inputRead: [...new Set(notes)] } };
+}
+
 async function runTool(
   base: ToolContext,
   args: AssistantTurnArgs,
@@ -1564,13 +1579,16 @@ async function runTool(
   outputs?: TurnOutputs,
   /** Called just before the tool runs (after every check): the journal marks the call dispatched. */
   dispatching?: () => Promise<void>,
+  /** Filled with what was read differently from how it was sent (forgiving-input.ts), for the model. */
+  notes: string[] = [],
 ): Promise<CallOutcome> {
   // Only what this turn offered can run: a Map lookup, never a name turned into code.
   const tool = offered.get(requested.name);
   const started = Date.now();
   if (!tool || !toolAllowedFor(tool, args.modules)) {
     const call = failed(requested, tool?.area ?? "tasks", `There is no tool called ${requested.name}.`);
-    return { call, forModel: { error: call.error } };
+    const hint = tool ? null : unknownToolHint(requested.name, [...offered.values()].filter((each) => toolAllowedFor(each, args.modules)).map((each) => each.name));
+    return { call, forModel: { error: call.error, ...(hint ? { hint } : {}) } };
   }
   const refusal = writeRefusal(tool, args.settings);
   if (refusal) {
@@ -1580,13 +1598,20 @@ async function runTool(
 
   let input: unknown;
   try {
-    // A page, task or project named by its link or exact title is the same as by its id (tools/lookup.ts).
-    const raw: unknown = JSON.parse(requested.arguments || "{}");
+    // Keys and values read the way the model plainly meant them (forgiving-input.ts), then a page, task or
+    // project named by its link or exact title is the same as by its id (tools/lookup.ts).
+    // A tool that writes or acts gets only key aliases and dates; anything else it is told, not guessed for.
+    const acts = !readsOnly(tool);
+    const raw = alignKeys(tool.input, JSON.parse(requested.arguments || "{}") as unknown, notes, acts);
     const fields = refFields(tool.input);
-    input = tool.input.parse(fields.length ? await inScope(base, tool, raw, (db, userId, given) => resolveRefs(db, userId, given, fields)) : raw);
+    const given = fields.length ? await inScope(base, tool, raw, (db, userId, value) => resolveRefs(db, userId, value, fields)) : raw;
+    const read = parseLeniently(tool.input, given, { timeZone: base.settings.timezone, cutLong: !acts, write: acts });
+    for (const note of read.notes) if (!notes.includes(note)) notes.push(note);
+    if (!read.ok) throw new InputProblem(read.message);
+    input = read.data;
   } catch (error) {
     // Handed back rather than thrown: a schema mistake is recoverable.
-    const call = failed(requested, tool.area, describe(error));
+    const call = failed(requested, tool.area, error instanceof InputProblem ? error.message : describe(error));
     return { call, forModel: { error: call.error, hint: error instanceof RefLookupError ? "Call again with one of those ids." : "Fix the arguments and call again." } };
   }
   // A tool that takes a `space` (Ensemble Node, node/spaces.ts): where this call acts, checked now,
