@@ -134,7 +134,8 @@ export type Evidence = {
   /** Ensemble's tools the nodes called (assistant_messages.toolCalls). */
   tools: ToolCall[];
   /** The agent's own calls (its shell, files, web, and Ensemble's tools over MCP), from its session log when it keeps one. */
-  agentTools: Array<{ name: string; session: string }>;
+  /** `input`: a shell call's command, short (absent for other tools and in older evidence). */
+  agentTools: Array<{ name: string; session: string; input?: string }>;
   turns: Array<{ node: string; reason: string; status: string; error: string | null; receipts: unknown[]; startedAt: string; finishedAt: string | null; planStep?: string | null; id?: string; tokensIn?: number | null; tokensOut?: number | null }>;
   tasks: Array<{ id: string; title: string; notes: string; description: string; status: string; owner: string; due: string | null; startsAt: string | null; createdBy: string; createdAt: string; seeded: boolean }>;
   pages: Array<{ id: string; title: string; text: string; taskId: string | null; createdAt: string; seeded: boolean }>;

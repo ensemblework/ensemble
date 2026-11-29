@@ -158,7 +158,7 @@ function capabilities(ev: Evidence, roles: Record<string, string>): Capability[]
   for (const call of ev.agentTools) {
     if (/ensemble|hub_|node_|computer_|capture_|browser_|desktop_/i.test(call.name)) continue;
     const kind = capabilityKind(call.name);
-    if (kind) out.push({ t: null, kind, detail: `(agent's own tool ${call.name.replace(/^[a-z]+[-.]/i, "")})`, by: sessionRole.get(call.session) ?? "assistant" });
+    if (kind) out.push({ t: null, kind, detail: call.input ? `${call.input} (agent's own ${call.name.replace(/^[a-z]+[-.]/i, "")})` : `(agent's own tool ${call.name.replace(/^[a-z]+[-.]/i, "")})`, by: sessionRole.get(call.session) ?? "assistant" });
   }
   for (const run of ev.runs) {
     const job = ev.jobs.find((row) => row.id === run.jobId);

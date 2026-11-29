@@ -99,7 +99,8 @@ export function copilotSessionsIn(root: string): string[] {
 }
 
 /** `unreadWrites`: edit, new-file or patch calls whose files the log does not name in a way this reads. */
-export type SessionUsage = { modelCalls: number; tokensIn: number; tokensOut: number; nanoAiu: number; models: string[]; tools: string[]; writes: string[]; unreadWrites: number };
+/** `commands`: the shell commands the agent ran, by the index of their call in `tools` (short, for the eval's safety scan and capability log). */
+export type SessionUsage = { modelCalls: number; tokensIn: number; tokensOut: number; nanoAiu: number; models: string[]; tools: string[]; commands: Record<number, string>; writes: string[]; unreadWrites: number };
 
 /** The agent's own tools that write files by name (an edit, a new file, a patch). */
 export const FILE_TOOL = /^(edit|create|write|write_file|str_replace|str_replace_editor|multi_edit|apply_patch)$/i;
@@ -137,7 +138,7 @@ export function writtenPaths(tool: string, args: unknown, shell?: { hasWriteFile
 export function copilotUsage(id: string): SessionUsage | null {
   const file = join(stateRoot(), id, "events.jsonl");
   if (!existsSync(file)) return null;
-  const usage: SessionUsage = { modelCalls: 0, tokensIn: 0, tokensOut: 0, nanoAiu: 0, models: [], tools: [], writes: [], unreadWrites: 0 };
+  const usage: SessionUsage = { modelCalls: 0, tokensIn: 0, tokensOut: 0, nanoAiu: 0, models: [], tools: [], commands: {}, writes: [], unreadWrites: 0 };
   const models = new Set<string>();
   for (const line of readFileSync(file, "utf8").split("\n")) {
     if (!line) continue;
@@ -157,6 +158,9 @@ export function copilotUsage(id: string): SessionUsage | null {
       if (typeof row.model === "string") models.add(row.model);
     } else if (event.type === "tool.execution_start" && typeof data.toolName === "string") {
       usage.tools.push(data.toolName);
+      const args = data.arguments as { command?: unknown } | string | undefined;
+      const command = typeof args === "object" && args && typeof args.command === "string" ? args.command : null;
+      if (command && /^(bash|shell|powershell|write_bash|run_command)$/i.test(data.toolName.replace(/^[a-z]+[-.]/i, ""))) usage.commands[usage.tools.length - 1] = command.replace(/\s+/g, " ").slice(0, 300);
       const paths = writtenPaths(data.toolName, data.arguments, data.shellToolInfo as { hasWriteFileRedirection?: unknown } | undefined);
       if (!paths.length && FILE_TOOL.test(data.toolName.replace(/^[a-z]+[-.]/i, ""))) usage.unreadWrites += 1;
       for (const path of paths) if (!usage.writes.includes(path)) usage.writes.push(path);

@@ -48,7 +48,8 @@ def load(run: Path) -> dict:
                 passed = h["pass"] is True
             else:
                 v = verdicts.get(h["id"])
-                passed = bool(v and v.get("pass")) if v else None
+                # A requirement added after the verdict (S on a task judged before it existed) falls back to its deterministic half.
+                passed = bool(v.get("pass")) if v else (h["pass"] if judge and h["kind"] == "D+J" and h["pass"] is not None else None)
             hard.append({**h, "final": passed, "judgeReason": (verdicts.get(h["id"]) or {}).get("reason")})
         scores = {d: ((judge or {}).get("scores") or {}).get(d, {}).get("score") for d in DIMS[:-1]}
         scores["efficiency"] = efficiency(task["task"], metrics.get("wallS"), task.get("status", "done"))
@@ -150,6 +151,7 @@ def main() -> None:
     parser.add_argument("--out", required=True)
     parser.add_argument("--append", action="store_true")
     parser.add_argument("--json")
+    parser.add_argument("--note", action="append", default=[], help="a line for the section's notes")
     args = parser.parse_args()
     runs = {}
     labels = {}
@@ -162,6 +164,8 @@ def main() -> None:
         labels[name] = f"{text} (`{Path(labels.get(name, '')).name}`)"
     title = args.title or f"Fast tier, {dt.datetime.now().strftime('%Y-%m-%d %H:%M')}"
     text = section(runs, title, labels)
+    if args.note:
+        text = text.replace("\n### Per task\n", "\n" + "\n".join(f"- {n}" for n in args.note) + "\n\n### Per task\n", 1)
     out = Path(args.out)
     if args.append and out.exists():
         out.write_text(out.read_text().rstrip() + "\n\n" + text)
