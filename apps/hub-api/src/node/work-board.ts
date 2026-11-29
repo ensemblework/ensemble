@@ -5,6 +5,8 @@
  */
 import type { NodeAgent, PrismaClient } from "@prisma/client";
 import { truncateText } from "../lib/text.js";
+import { dayZoneOf } from "../lib/settings.js";
+import { dueDay } from "@ensemble/shared-types";
 import { sessionEventLine, sessionEvents } from "./session-queue.js";
 import { tasksWith } from "./task-assignment.js";
 import { labelStatus } from "../services/tasks.js";
@@ -77,9 +79,11 @@ export async function workBoard(prisma: PrismaClient, node: Pick<NodeAgent, "id"
     const spaces = await prisma.user.findMany({ where: { id: { in: [...new Set(tasks.map((task) => task.userId))].filter((id) => id !== node.userId) } }, select: { id: true, spaceName: true } });
     const spaceOf = new Map(spaces.map((row) => [row.id, row.spaceName?.trim() || "a shared space"]));
     lines.push("- Tasks your owner gave you (move them with hub_update_task as work goes):");
+    // Days in the owner's zone; a date-only due keeps its date.
+    const zone = await dayZoneOf(prisma, node.userId);
     for (const task of tasks) {
       const where = [task.assigneeRoomId ? "for your crew" : "", spaceOf.has(task.userId) ? `in “${spaceOf.get(task.userId)}”` : ""].filter(Boolean).join(", ");
-      lines.push(`  - [${truncateText(task.title.replace(/[[\]]/g, ""), 100)}](ensemble://task/${task.id}) ${labelStatus(task.status)}${task.due ? `, due ${task.due.toISOString().slice(0, 10)}` : ""}${where ? ` (${where})` : ""}`);
+      lines.push(`  - [${truncateText(task.title.replace(/[[\]]/g, ""), 100)}](ensemble://task/${task.id}) ${labelStatus(task.status)}${task.due ? `, due ${dueDay(task.due, zone)}` : ""}${where ? ` (${where})` : ""}`);
     }
   }
   // What your owner (from a session card) or the watchdog did to your sessions lately: never undo it unasked.

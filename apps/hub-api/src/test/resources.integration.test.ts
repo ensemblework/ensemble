@@ -1016,3 +1016,31 @@ test("generic preferences cannot reset internal daily job usage, including after
   assert.equal((await harness.prisma.preference.findUniqueOrThrow({ where: { userId_key: { userId: a.id, key: "erasable-normal-preference" } } })).deletedAt, null);
   await check(a, "DELETE", "/api/preferences/erasable-normal-preference", 204, "happy-path");
 });
+
+test("agents and nodes read a timed due on the person's day, and a date-only due on its own date", async () => {
+  const user = await harness.asUser();
+  const { saveSettings } = await import("../lib/settings.js");
+  await saveSettings(harness.prisma, user.id, { timezone: "America/Los_Angeles" });
+  // 03:00 UTC on 15 Jan is still the 14th in Los Angeles; a date-only due is the 15th everywhere.
+  const project = await harness.prisma.project.create({ data: { userId: user.id, name: "Relay" } });
+  const timed = await harness.prisma.task.create({ data: { userId: user.id, title: "Timed due", status: "todo", owner: "me", createdBy: "me", due: new Date("2026-01-15T03:00:00.000Z"), projectId: project.id } });
+  await harness.prisma.task.create({ data: { userId: user.id, title: "Date-only due", status: "todo", owner: "me", createdBy: "me", due: new Date("2026-01-15T00:00:00.000Z") } });
+  await harness.prisma.deliverable.create({ data: { userId: user.id, projectId: project.id, title: "Launch notes", due: new Date("2026-01-15T03:00:00.000Z") } });
+
+  const { loadSurfaceContext } = await import("../ensemble/surfaces.js");
+  const board = await loadSurfaceContext(harness.prisma, user.id, { surface: "board" });
+  assert.match(board.facts, /“Timed due”.* due 2026-01-14/);
+  assert.match(board.facts, /“Date-only due”.* due 2026-01-15/);
+
+  const { runChatTool } = await import("../workspace/engines/chat-tools.js");
+  const listed = await runChatTool({ prisma: harness.prisma, userId: user.id, taskId: timed.id, event: async () => undefined } as never, "ensemble_list_tasks", {});
+  assert.match(listed, /Timed due \[todo, due 2026-01-14\]/);
+  assert.match(listed, /Date-only due \[todo, due 2026-01-15\]/);
+
+  const { loadOpenPage } = await import("../assistant/state.js");
+  const open = await loadOpenPage(harness.prisma, user.id, { path: `/tasks/${timed.id}`, taskId: timed.id }, "America/Los_Angeles", "2026-01-14", "Wednesday");
+  assert.equal(open?.open?.due, "2026-01-14");
+
+  const { projectBrief } = await import("../workspace/agent-projects.js");
+  assert.match((await projectBrief(harness.prisma, user.id, project.id))?.brief ?? "", /Launch notes, due 2026-01-14/);
+});

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { timeZoneName as timeZoneNameOf } from "@ensemble/shared-types";
-import { browserZone, dayZone, isHmTime, isIsoDate, nextPacificMidnight, parseDue, retentionCatchUp, retentionDue, workWeekLine, zonedDateTimeToUtc, zonedParts } from "./clock.js";
+import { browserZone, dayZone, isHmTime, isIsoDate, nextPacificMidnight, parseDue, retentionCatchUp, retentionDue, todayLine, workWeekLine, zonedDateTimeToUtc, zonedParts } from "./clock.js";
 
 test("a due date that is not a real day is a client error", () => {
   assert.equal(parseDue("2026-09-29")?.toISOString(), "2026-09-29T00:00:00.000Z");
@@ -98,4 +98,10 @@ test("the browser's zone counts only when it names a place", () => {
   assert.equal(browserZone("asia/calcutta"), timeZoneNameOf("asia/calcutta"));
   for (const vague of ["UTC", "Etc/UTC", "Etc/GMT-5", "Mars/Olympus", "", undefined, "x".repeat(80)]) assert.equal(browserZone(vague), undefined, String(vague));
   assert.equal(dayZone("Asia/Kolkata"), "Asia/Kolkata", "no request: the account's zone");
+});
+
+test("a coding agent's brief says the person's day, not the UTC date", () => {
+  // 03:00 UTC on 15 Jan is the evening of the 14th in Los Angeles: tasks due on the 14th are due today, not overdue.
+  assert.equal(todayLine("America/Los_Angeles", new Date("2026-01-15T03:00:00.000Z")), "Today is 2026-01-14 (America/Los_Angeles).");
+  assert.equal(todayLine("Asia/Kolkata", new Date("2026-01-14T20:00:00.000Z")), "Today is 2026-01-15 (Asia/Kolkata).");
 });

@@ -25,6 +25,7 @@ import { AI_ACTIVITY_LIMITS, logAi } from "../lib/ai-activity.js";
 import { assistantEcho, askRuntime, toolResult, type ModelMessage } from "../lib/model-turn.js";
 import { callCost } from "../lib/pricing.js";
 import { loadSettings } from "../lib/settings.js";
+import { todayLine } from "../lib/clock.js";
 import { sseHub } from "../lib/sse.js";
 import { pageAgentText } from "../pages/agent-context.js";
 import { writeAgentBlock } from "../pages/markdown.js";
@@ -506,7 +507,7 @@ async function brief(app: FastifyInstance, ctx: JobContext, settings: Settings, 
       ? `## This continues an earlier task\n“${previous.task.title}” worked in this same folder and ended ${previous.status}.\n${previous.summary ?? ""}`
       : "",
     skills.length ? `## Skills picked for this task (follow them where they apply)\n${skills.map((skill) => `### ${skill.name}\n${skill.body.slice(0, 900)}`).join("\n\n")}` : "",
-    `Today is ${new Date().toISOString().slice(0, 10)} (${settings.timezone}).`,
+    todayLine(settings.timezone),
   ];
   return {
     text: parts.filter(Boolean).join("\n\n"),
