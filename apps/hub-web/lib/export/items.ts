@@ -2,6 +2,7 @@ import { isDateOnlyDue } from "@ensemble/shared-types";
 import type { PageRecord, MeetingSessionRecord, SkillRecord, StandalonePageRecord, TaskRecord } from "../api";
 import { PRIORITY, STATUS } from "../format";
 import { blocksFromMarkdown, blocksFromPage, type Block, type ExportDoc } from "./document";
+import { skillPreview } from "../skill-preview";
 
 function bodyBlocks(content: unknown, notes: string): Block[] {
   const fromPage = content ? blocksFromPage(content) : [];
@@ -56,6 +57,7 @@ export function skillDoc(skill: Pick<SkillRecord, "name" | "description" | "vers
       ["Status", skill.enabled ? "On" : "Off"],
       ...(skill.description ? ([["Description", skill.description]] as Array<[string, string]>) : []),
     ],
-    blocks: blocksFromMarkdown(skill.body),
+    // The instructions only: an old YAML block would print as a rule and a run-on line.
+    blocks: blocksFromMarkdown(skillPreview(skill.body).text),
   };
 }

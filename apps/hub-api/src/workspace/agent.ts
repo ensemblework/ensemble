@@ -466,6 +466,16 @@ function failureOf(failure: unknown): { kind: string; retryAfterSeconds?: number
   return { kind: parsed.kind, ...(parsed.retryAfterSeconds != null ? { retryAfterSeconds: parsed.retryAfterSeconds } : {}) };
 }
 
+/**
+ * The skills a task run's brief carries: only the ones picked for the task and still on (a skill
+ * turned off on the Skills page is never given), never one kept for other work (the morning brief).
+ */
+export async function taskSkills(db: Pick<PrismaClient, "skill">, userId: string, skillIds: string[]): Promise<Array<{ id: string; name: string; body: string; scope: Prisma.JsonValue }>> {
+  if (!skillIds.length) return [];
+  const rows = await db.skill.findMany({ where: { userId, deletedAt: null, enabled: true, id: { in: skillIds } }, select: { id: true, name: true, body: true, scope: true }, take: 6 });
+  return rows.filter((skill) => !purposeOf(skill.scope));
+}
+
 async function brief(app: FastifyInstance, ctx: JobContext, settings: Settings, files: AttachedFile[] = [], copies: EngineCopies | null = null, pictures?: ContentPart[]): Promise<{ text: string; skills: RunSkill[] }> {
   const task = await app.prisma.task.findFirst({
     where: { id: ctx.taskId },
@@ -473,11 +483,7 @@ async function brief(app: FastifyInstance, ctx: JobContext, settings: Settings, 
   });
   const doc = task?.page?.content ? PageDocument.parse(task.page.content) : null;
   const owner = await app.prisma.user.findUnique({ where: { id: ctx.userId }, select: { moduleSet: true } });
-  // Only the skills picked for this task: an enabled skill for other work (the morning brief) is not this task's.
-  const skills =
-    hasModule(owner?.moduleSet, "skills") && task?.skillIds.length
-      ? (await app.prisma.skill.findMany({ where: { userId: ctx.userId, deletedAt: null, id: { in: task.skillIds } }, select: { id: true, name: true, body: true, scope: true }, take: 6 })).filter((skill) => !purposeOf(skill.scope))
-      : [];
+  const skills = hasModule(owner?.moduleSet, "skills") && task?.skillIds.length ? await taskSkills(app.prisma, ctx.userId, task.skillIds) : [];
   const previous = ctx.job.continueFromJobId
     ? await app.prisma.workspaceJob.findUnique({ where: { id: ctx.job.continueFromJobId }, include: { task: { select: { title: true } } } })
     : null;

@@ -44,6 +44,7 @@ import { api, type RunDetail, type RunJob } from "@/lib/api";
 import { friendlyDateTime, plural } from "@/lib/format";
 import { useFullscreen } from "@/lib/fullscreen";
 import { usePeek, useResizablePeek } from "../shell/peek";
+import { useModuleOn } from "@/lib/use-module";
 import { useModalFocus } from "@/lib/modal-focus";
 import { looksLikeId } from "@/lib/code-repos";
 import { duration, modelsSeen, readableTraceValue, sameModel, toolStats, traceEntries, type TraceCall, type TraceEntry, type TraceKind } from "@/lib/run-trace";
@@ -168,6 +169,7 @@ function RunSheet({ run, job, onClose, fullscreen, onFullscreen }: { run: RunDet
       {/* Sizes inside follow the sheet's own width (it is half the screen beside the list), not the screen's. */}
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-3 pb-10 pt-4 [container-type:inline-size] sm:px-5">
         <Facts run={run} job={job} entries={entries} />
+        <RunSkills ids={run.skillIds ?? []} />
         {run.error ? (
           <div className="mt-3 flex gap-2 rounded-md border border-danger/35 bg-danger/[0.07] px-3 py-2 text-[13px]">
             <AlertTriangle size={14} className="mt-0.5 shrink-0 text-danger" />
@@ -182,6 +184,29 @@ function RunSheet({ run, job, onClose, fullscreen, onFullscreen }: { run: RunDet
         {tab === "files" ? job && (job.files.length || job.results.length) ? <Files job={job} /> : <p className="rounded-lg border border-dashed border-line p-6 text-center text-[13px] text-muted">{live ? "Files appear here as the run creates or changes them." : "This run did not create or change any files."}</p> : null}
       </div>
     </>
+  );
+}
+
+/** The skills the run was given, by name, each opening on the Skills page; the ones deleted since only counted. */
+function RunSkills({ ids }: { ids: string[] }) {
+  const skillsOn = useModuleOn("skills");
+  const skills = useQuery({ queryKey: ["skills"], queryFn: api.skills, enabled: skillsOn && ids.length > 0, staleTime: 60_000 });
+  if (!ids.length) return null;
+  const found = ids.flatMap((id) => {
+    const skill = skills.data?.skills.find((row) => row.id === id);
+    return skill ? [skill] : [];
+  });
+  const rest = ids.length - found.length;
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[12.5px]" data-testid="run-skills">
+      <span className="text-faint">Skills given</span>
+      {found.map((skill) => (
+        <Link key={skill.id} href={`/skills?skill=${skill.id}`} className="rounded-md bg-raised px-2 py-0.5 hover:text-accent">
+          {skill.name}
+        </Link>
+      ))}
+      {rest ? <span className="text-muted">{skills.data || !skillsOn ? plural(rest, found.length ? "other skill" : "skill") : ""}</span> : null}
+    </div>
   );
 }
 
