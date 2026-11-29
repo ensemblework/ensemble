@@ -118,7 +118,7 @@ test("a crew member on a plan step that works in files through a coding session 
   assert.equal(sessionStep({ ...crewStep, step: false }), false, "a member's conversation turn keeps them");
   assert.equal(sessionStep({ ...crewStep, files: false }), false, "research and other steps keep them");
   assert.equal(sessionStep({ ...crewStep, helper: true }), false);
-  const names = ["computer_run", "computer_run_output", "computer_git", "computer_files_write", "computer_files_delete", "computer_sudo", "terminal_open", "browser_open", "desktop_act", "capture_screenshot", "live_view", "web_task", "node_save_attachment", "node_computer_files", "node_session_send", "node_sessions", "node_step_report", "node_step_blocked", "node_share_file", "hub_read_page"];
+  const names = ["computer_run", "computer_run_output", "computer_git", "computer_files_write", "computer_files_delete", "computer_sudo", "terminal_open", "browser_open", "desktop_act", "capture_screenshot", "live_view", "web_task", "node_save_attachment", "node_helper", "node_delegate", "node_work_start", "secret_http", "node_computer_files", "node_session_send", "node_sessions", "node_step_report", "node_step_blocked", "node_share_file", "hub_read_page"];
   const kept = sessionStepTools(names.map((name) => ({ name })), true).map((tool) => tool.name);
   assert.deepEqual(kept, ["node_computer_files", "node_session_send", "node_sessions", "node_step_report", "node_step_blocked", "node_share_file", "hub_read_page"]);
   assert.equal(sessionStepTools(names.map((name) => ({ name })), false).length, names.length);
