@@ -94,10 +94,10 @@ test("a node on an AI plan drives the browser itself, and looks facts up with it
   const copilot = assembleNode(nodeFacts({ ownLoop: true, ownWeb: true })).tiers.stable;
   assert.doesNotMatch(copilot, /web_task/);
   assert.match(copilot, /drive the browser yourself \(browser_open/);
-  assert.match(copilot, /your own web search first \(or hub_web_search\), then read the source page itself/);
+  assert.match(copilot, /or your web search; one primary source, link it, stop/);
   const kimi = assembleNode(nodeFacts({ ownLoop: true, ownWeb: false })).tiers.stable;
   assert.doesNotMatch(kimi, /web_task/);
-  assert.match(kimi, /hub_web_search first/, "an agent whose own tools are refused in a turn uses Ensemble's search");
+  assert.match(kimi, /or hub_web_search;/, "an agent whose own tools are refused in a turn uses Ensemble's search");
   const helper = assembleNode(nodeFacts({ ownLoop: true, ownWeb: true, room: { title: "Auditor", kind: "task" }, helper: { parent: "ada", parentName: "Ada", grant: "computer" } })).tiers.stable;
   assert.match(helper, /several steps on a site: drive the browser yourself/);
   assert.doesNotMatch(helper, /web_task/);
