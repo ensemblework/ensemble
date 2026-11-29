@@ -17,6 +17,8 @@ export type StoreRecipe = {
   /** One result card. */
   card: string;
   title: string;
+  /** Where the title is when `title` finds none (Flipkart's list layout has no titled link). */
+  titleFallback?: string;
   /** Where a card's price is; the first price in its text counts. */
   price: string;
   /** A price split in two (B&H's "$349" and "99"). */
@@ -176,10 +178,38 @@ export const STORE_RECIPES: readonly StoreRecipe[] = [
     delivery: "[data-selenium='shipMessage']",
     noResults: /no results|\b0 results|we couldn.t find/i,
   },
+  {
+    // Its class names are generated and change; the product id on each card and the links to /p/ do not.
+    id: "flipkart",
+    name: "Flipkart",
+    origin: "https://www.flipkart.com",
+    search: (query) => `/search?q=${q(query)}`,
+    results: "div[data-id]",
+    card: "div[data-id]",
+    title: "a[title][href*='/p/']",
+    titleFallback: "a[href*='/p/'] img[alt]",
+    price: "[data-price]",
+    link: "a[title][href*='/p/'], a[href*='/p/']",
+    noResults: /sorry, no results found|no results found for/i,
+  },
+  {
+    id: "croma",
+    name: "Croma",
+    origin: "https://www.croma.com",
+    search: (query) => `/searchB?q=${q(query)}%3Arelevance&text=${q(query)}`,
+    results: "ul[data-testid='product-list'], ul.product-list, main",
+    card: "li.product-item",
+    title: "h3.product-title",
+    price: "[data-testid='new-price']",
+    link: "h3.product-title a[href], a[href*='/p/']",
+    noResults: /sorry,? (?:we )?(?:could not|couldn.t) find|no products? found/i,
+  },
 ];
 
 /** The stores searched when none are named. */
 export const DEFAULT_STORES = ["amazon", "walmart", "target", "bestbuy", "costco"] as const;
+/** The stores searched in India when none are named (Amazon is amazon.in there). */
+export const INDIA_STORES = ["amazon", "flipkart", "croma"] as const;
 
 const ALIASES: Record<string, string> = {
   amazoncom: "amazon",
@@ -197,6 +227,10 @@ const ALIASES: Record<string, string> = {
   bandh: "bhphotovideo",
   bandhphoto: "bhphotovideo",
   bhphotovideocom: "bhphotovideo",
+  flipkartcom: "flipkart",
+  fk: "flipkart",
+  cromacom: "croma",
+  chroma: "croma",
 };
 
 /** A store's recipe from what the work wrote ("Best Buy", "bestbuy.com", "B&H"); null for any other store. */

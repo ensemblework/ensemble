@@ -27,7 +27,7 @@ export function isCaptureTool(name: string): name is CaptureToolName {
 function describe(file: MediaFile): string {
   const size = file.width ? ` ${file.width}×${file.height}` : "";
   const length = file.durationMs ? `, ${(file.durationMs / 1000).toFixed(1)} s at ${file.fps} fps` : "";
-  return `Saved ${file.path}${size}${length}.${file.held ? ` Held for the owner to preview: ${file.reason}` : ""}${file.truncated ? " It reached the length limit." : ""}`;
+  return `Saved ${file.path}${size}${length}.${file.held ? ` Held for the owner to preview: ${file.reason}` : ""}${file.truncated ? " It reached the length limit." : ""}${file.note ? `\n${file.note}` : ""}`;
 }
 
 type Args = Record<string, unknown>;

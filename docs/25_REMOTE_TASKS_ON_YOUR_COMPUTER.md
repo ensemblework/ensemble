@@ -596,7 +596,7 @@ Request: `browser_set_location {location, site?, tab?}`.
 
 ##### Compare products across stores
 
-Searches each store (default Amazon, Walmart, Target, Best Buy, Costco; recipes also for Newegg, eBay, GameStop, B&H; any other shop by its domain or an address with `{query}`), three at once, each in its own tab: cleaned, the place set where the store takes one (Amazon's "Deliver to" ZIP; Target's `GuestLocation` cookie, so it ships to the ZIP asked; a US place is always set: New York 10001 when none is given), offers read (the recipe's cards, else JSON-LD, else prices beside product links), ranked by the words searched (accessories, refurbished and sponsored results after), and the place each store's page shows ("Deliver to Madison 53703", "Ship to 53703"), with a note where it could not be set (Walmart keeps its own).
+Searches each store (default Amazon, Walmart, Target, Best Buy, Costco; in India Amazon.in, Flipkart and Croma; recipes also for Newegg, eBay, GameStop, B&H; any other shop by its domain or an address with `{query}`), three at once, each in its own tab: cleaned, the place set where the store takes one (Amazon's "Deliver to" ZIP; Target's `GuestLocation` cookie, so it ships to the ZIP asked; a US place is always set: New York 10001 when none is given), offers read (the recipe's cards, else JSON-LD, else prices beside product links), ranked by the words searched (accessories, refurbished and sponsored results after; a skin, cover, stand or holder, or one "compatible with" the product, is an accessory even when its title names the product), and the place each store's page shows ("Deliver to Madison 53703", "Ship to 53703"), with a note where it could not be set (Walmart keeps its own).
 
 One screenshot each, from the first product down once the grid's pictures have loaded; none of a human check, and none of a grid that never filled in.
 
@@ -609,6 +609,23 @@ Request: `browser_shop {query, stores?, location?, max? = 3}`.
 Only controls with their refs (links with where they go), headings, landmarks and short texts, at most 8,000 characters
 
 Request: `browser_snapshot {mode: "interactive"}`.
+
+##### Find on the page, choose an option, wait a text away
+
+`browser_find` gives only the snapshot lines that contain every word of `query` (any case), each with its ref and the element it sits in (`browser/find.ts`): a price, a product name or a button without the whole tree. `browser_select_option` chooses options of a `<select>` by label, else value (`capabilities.browser` 3; a custom dropdown is clicked open instead). `browser_wait {textGone}` waits until a text is no longer shown (a loading message), as `text` with `state: "hidden"`, which a node sends that way to a computer of any version.
+
+Request: `browser_find {tab, query, max?}`, `browser_select_option {tab, ref, values}`, `browser_wait {tab, textGone}`.
+
+##### Clicks that buy
+
+No agent buys, pays, books, rents, donates, takes a paid subscription or adds to a cart through the browser tools (`browser/risky.ts`). A control counts by its role and accessible name: a button, link, menu item or submit input named "Place your order", "Pay now", "Pay ₹54,990", "Proceed to checkout", "Continue to payment", "Make payment", "Add to cart", "Buy now", "Book now", "Rent now", "Donate $10", "Subscribe for $9.99/month", "Start free trial", the same in German, Spanish, French, Italian, Portuguese and Hindi ("Jetzt kaufen", "Zahlungspflichtig bestellen", "Comprar ahora", "अभी खरीदें"), or a button whose name starts with buy, purchase, pay, book, reserve, rent, order or donate. Not a purchase: a link to a product or offer ("Buy PS5 games", "Check out our deals"), a card or heading that mentions "Add to Cart", "Track order", "Order history", "Pay later options", "Book a demo", a newsletter's "Subscribe". On a checkout, cart, payment or booking page an unnamed button is refused too, since it cannot be told apart.
+
+- **`browser_click`:** the computer reads the accessible name of the element and of the control it sits in (an icon in a button): `aria-labelledby`, `aria-label`, a field's label, its text with its images' `alt`, its title (`accessibleLabel` in `browser/broker.ts`, read in the page so the agent's refs stay valid).
+- **`browser_type {submit: true}` and `browser_press` Enter or Space:** the focused element (or the field typed into) and every submit control of its form are checked the same way (`enterTargets`).
+- **Fail closed:** a target that cannot be read is not pressed ("What this would press could not be read"); a tab that is gone, another work's or paused keeps its own error.
+- **On the node's side, for a computer of any version:** a click is judged on the latest snapshot of that tab the node read (or one read for it), kept per node, computer and tab and dropped after any action on the tab; a `ref` the snapshot does not show is refused; `submit` in a form with a buying control is refused; and Enter or Space on a computer before `capabilities.browser` 3 (which cannot check focus itself) is refused while the page shows a buying control.
+
+The refusal says to report the item, price and total, and that the owner does it themselves in a `live_view` takeover. Not covered: desktop control clicking a buy button by its position on the screen.
 
 #### Consent banners and page overlays
 
@@ -791,6 +808,16 @@ When the runtime exits it kills them all. At start-up (`startCapture`, or the fi
 `ensemble capture status` prints this. A paired computer reports a summary on every heartbeat (`capabilities.capture`: `browser` (a Chromium for Ensemble is installed), `video` (`mp4`, `webm` or null), `targets` (each with `screenshot`, `video` and `reason`; `terminal` also `tui`: full-screen programs are captured as their screen, which needs Chromium and a pseudo-terminal, so not on Windows) and `setup` (whether `ensemble capture setup` or one system command would add something)), with `capabilities.browser` 1: the web offers a node's browser and capture calls only to such a computer, and says to update Ensemble, or to run `ensemble capture setup`, otherwise.
 
 `ensemble capture setup` installs Playwright's Chromium and ffmpeg into `<data>/playwright` with Playwright's own installer and prints the one command for system packages, for example `sudo apt install xvfb ffmpeg openbox xdotool`; it never runs sudo ([26](26_CLI.md)).
+
+A recording (`browser_record` with a video, `capture_video` of a page or Electron app) that finds no video encoder installs Playwright's ffmpeg on first use (`capture/encoder.ts`: no administrator rights, never a system package, one install at a time per data folder). An agent's call starts that download, so it is pinned:
+
+- Playwright's installer runs without any download-host override (`PLAYWRIGHT_DOWNLOAD_HOST`, `PLAYWRIGHT_<BROWSER>_DOWNLOAD_HOST` and their `npm_config_` forms, `PLAYWRIGHT_HOST_PLATFORM_OVERRIDE`, `NODE_TLS_REJECT_UNAUTHORIZED`: `withoutDownloadOverrides` in `capture/setup.ts`), so it fetches only from Playwright's own HTTPS addresses; a build it says came from anywhere else is deleted.
+- It unpacks into a private staging folder inside `<data>/playwright` (created with mode 0700), where no encoder search looks. The binary moves to `<data>/playwright/ffmpeg-1011` and runs only once its SHA-256 matches the one pinned in `encoder.ts` for this platform (Linux x64 and arm64, macOS x64 and arm64, Windows x64; Playwright's build 1011, the one playwright-core 1.63 installs). A mismatch deletes it unrun and the call says so. A platform, or a playwright-core with another ffmpeg revision, that has no pinned checksum downloads nothing by itself: the call says the owner runs `ensemble capture setup`.
+- The install runs in the background. A recording waits for it at most 15 s, then answers "Ensemble is installing its video encoder (about 2 MB); try the recording again in a minute."
+- A finished install is written to the ledger (`capture.encoder_installed`: what, from which address, its SHA-256, where it lives; a refused one is `capture.encoder_refused`) and told once, as one line in the result of the recording that first uses it (`note`).
+- A failed install is not tried again for ten minutes (for that data folder), a work with the internet off downloads nothing, and the error then says the owner runs `ensemble capture setup` (never sudo).
+
+`ensemble capture setup` itself is unchanged: the owner runs Playwright's installer by hand, with their own environment.
 
 ### 10.4 Live terminals and live views
 

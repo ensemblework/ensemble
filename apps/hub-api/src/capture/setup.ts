@@ -27,14 +27,31 @@ export function installArgs(items: Array<"chromium" | "ffmpeg">, dryRun = false)
   return [playwrightCliPath(), "install", ...(dryRun ? ["--dry-run"] : []), ...items];
 }
 
+/** Playwright's download-host overrides, each also read as `npm_config_…` and `npm_package_config_…`. */
+const DOWNLOAD_HOST = /^(?:npm_config_|npm_package_config_)?playwright_(?:[a-z0-9]+_)?download_host$/i;
+/** Also changes what or how Playwright downloads: a test CDN, another platform's build, TLS checks off. */
+const DOWNLOAD_ALSO = new Set(["PW_TEST_CDN_THAT_SHOULD_WORK", "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE", "NODE_TLS_REJECT_UNAUTHORIZED"]);
+
+/**
+ * The environment for an install Ensemble starts by itself (capture/encoder.ts): without any download-host
+ * override, so Playwright fetches only from its own HTTPS addresses. `ensemble capture setup`, which the
+ * owner runs by hand, keeps their environment as it is.
+ */
+export function withoutDownloadOverrides(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([key]) => !DOWNLOAD_HOST.test(key) && !DOWNLOAD_ALSO.has(key.toUpperCase())));
+}
+
 /** Runs Playwright's installer with Ensemble's folder as its browsers path, passing its progress on. */
-export function runInstaller(items: Array<"chromium" | "ffmpeg">, options: { installDir: string; dryRun?: boolean; onOutput?: (line: string) => void; timeoutMs?: number }): Promise<{ code: number | null; output: string }> {
+export function runInstaller(
+  items: Array<"chromium" | "ffmpeg">,
+  options: { installDir: string; dryRun?: boolean; onOutput?: (line: string) => void; timeoutMs?: number; env?: NodeJS.ProcessEnv },
+): Promise<{ code: number | null; output: string }> {
   return new Promise((resolve) => {
     // Downloads are unpacked next to their destination rather than in a small /tmp.
     const tmp = join(options.installDir, ".download");
-    void mkdir(tmp, { recursive: true }).then(() => {
+    void mkdir(tmp, { recursive: true, mode: 0o700 }).then(() => {
       const child = spawn(process.execPath, installArgs(items, options.dryRun), {
-        env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: options.installDir, TMPDIR: tmp, TMP: tmp, TEMP: tmp },
+        env: { ...(options.env ?? process.env), PLAYWRIGHT_BROWSERS_PATH: options.installDir, TMPDIR: tmp, TMP: tmp, TEMP: tmp },
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
       });
@@ -55,7 +72,7 @@ export function runInstaller(items: Array<"chromium" | "ffmpeg">, options: { ins
         clearTimeout(timer);
         void rm(tmp, { recursive: true, force: true }).finally(() => resolve({ code, output }));
       });
-    });
+    }, (error: Error) => resolve({ code: null, output: error.message }));
   });
 }
 
