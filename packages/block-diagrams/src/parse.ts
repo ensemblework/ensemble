@@ -1036,7 +1036,8 @@ function parseStatement(ctx: Context, rawLine: string, lineNo: number): "reproce
       return;
     }
     // A row is an id and two numbers, so a block whose id is a keyword (`block 40 80`) stays a row.
-    const row = /^[A-Za-z_][A-Za-z0-9_-]*\s+-?\d/.test(trimmed);
+    // Without braces, `spacing 56 72` ends the rows unless a block is named spacing: spacing is often written last.
+    const row = /^[A-Za-z_][A-Za-z0-9_-]*\s+-?\d/.test(trimmed) && (ctx.layoutBrace || !/^spacing\s/i.test(trimmed) || Boolean(lookupId(ctx.model, "spacing")));
     if (!row && /^(title|direction|dir|curve|spacing|node|block|edge|connect|link|group|text|textbox|layout)\b/i.test(trimmed)) {
       ctx.inLayout = false;
       ctx.layoutBrace = false;
@@ -1141,8 +1142,8 @@ function parseBody(ctx: Context, trimmed: string, lineNo: number, indent: number
     ctx.model.meta.curve = curve;
     return;
   }
-  // Only with numbers after it: `spacing-svc > db` is a line between blocks, not spacing.
-  const spacingBody = /^spacing\s*:?\s*-?\d/i.test(trimmed) ? keyword(trimmed, ["spacing"]) : null;
+  // Only with a space or colon, then numbers: `spacing-2 > db` and `spacing-svc > db` are lines between blocks.
+  const spacingBody = /^spacing(?:\s+|\s*:\s*)-?\d/i.test(trimmed) ? keyword(trimmed, ["spacing"]) : null;
   if (spacingBody !== null) {
     statement.kind = "spacing";
     const values = spacingBody.trim().split(/\s+/).map((value) => Number(value.replace(/px$/i, "")));

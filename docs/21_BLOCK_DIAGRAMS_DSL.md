@@ -300,7 +300,7 @@ layout
 
 **Fit vertically** lays the diagram top to bottom with tighter spacing and writes `direction down`. **Fit horizontally** lays it left to right and writes `direction right`. Both leave locked blocks where they are. Reorganize keeps the direction the diagram already has.
 
-`spacing 56 72` sets the room layout leaves between blocks in a row and between rows (8 to 240 px; one number sets both). It wins over the fit presets. Without it Reorganize uses 32 and 40 (44 between rows when lines are elbows).
+`spacing 56 72` sets the room layout leaves between blocks in a row and between rows (8 to 240 px; one number sets both). It wins over the fit presets. Without it Reorganize uses 32 and 40 (44 between rows when lines are elbows). Written after a `layout` section without braces, it ends the rows, unless a block is named `spacing` (then the line is that block's row).
 
 `locked` on a block, a text box, a group, or a layout line means Reorganize, Fit vertically, and Fit horizontally will not move it. A locked group also holds every member that already has a position. The first time something has no position, layout assigns one. After that, the lock keeps it.
 

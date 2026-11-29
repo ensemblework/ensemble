@@ -90,3 +90,26 @@ test("an id that starts with spacing is still an id", () => {
   assert.equal(parsed.model.edges.e1!.from.node, "spacing-svc");
   assert.deepEqual(parsed.model.meta.spacing, { node: 40, layer: 40 });
 });
+
+test("the editor's id for a second Spacing block is an id, not spacing", () => {
+  const parsed = parseDiagram(`node spacing "Spacing"\nnode spacing-2 "Spacing"\nnode db "DB"\nspacing-2 > db\nspacing: 32 40\n`);
+  assert.deepEqual(parsed.diagnostics, []);
+  assert.equal(parsed.model.edges.e1!.from.node, "spacing-2");
+  assert.deepEqual(parsed.model.meta.spacing, { node: 32, layer: 40 });
+});
+
+test("spacing written after a layout section ends its rows, unless a block is named spacing", () => {
+  const text = `node a "A"\nnode b "B"\nlayout\na 40 80\nb 240 80\nspacing 56 72\n`;
+  const parsed = parseDiagram(text);
+  assert.deepEqual(parsed.diagnostics, []);
+  assert.deepEqual(parsed.model.meta.spacing, { node: 56, layer: 72 });
+  assert.deepEqual(Object.keys(parsed.model.layout), ["a", "b"]);
+  // What the editor prints keeps reading the same: spacing above the layout, a Spacing block's row inside it.
+  const named = parseDiagram(`node spacing "Spacing"\nnode b "B"\nlayout\nspacing 40 80\nb 240 80\n`);
+  assert.deepEqual(named.diagnostics, []);
+  assert.deepEqual(named.model.layout.spacing, { x: 40, y: 80, w: 160, h: 64 });
+  assert.equal(named.model.meta.spacing, undefined);
+  assert.ok(sameDiagram(parseDiagram(printDiagram(parsed.model)).model, parsed.model), "prints and reads back the same");
+  // Inside braces every line is a row.
+  assert.match(parseDiagram(`node a "A"\nlayout {\na 40 80\nspacing 56 72\n}\n`).diagnostics[0]!.message, /no block named “spacing”/);
+});
