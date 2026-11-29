@@ -61,6 +61,12 @@ export type Attempt = {
   decision?: Decision;
   /** What the watchdog did when it stopped moving (node/watchdog.ts): asked its worker once, then ended it. */
   stall?: { nudge?: string; block?: string };
+  /**
+   * An owner's change that reached this attempt while it worked (`amendSteps`): when; the run that carries it into the
+   * attempt's coding session (`steered`, its job id); when the attempt's result took it in (`taken`); and when the step
+   * started again with it because the result did not (`redone`, `redoAmended`).
+   */
+  amended?: { at: string; steered?: string | null; taken?: string | null; redone?: string | null };
   startedAt: string | null;
   endedAt: string | null;
 };
@@ -116,7 +122,7 @@ const HOLDING: ReadonlySet<StepOutcome> = new Set(["fail", "blocked", "unverifie
 export function draftOf(mission: MissionState, steps: StepState[]): Draft {
   return {
     mission: { ...mission },
-    steps: steps.map((step) => ({ ...step, after: [...step.after], attempts: step.attempts.map((row) => ({ ...row, ...(row.escalation ? { escalation: { ...row.escalation } } : {}), ...(row.stall ? { stall: { ...row.stall } } : {}) })) })),
+    steps: steps.map((step) => ({ ...step, after: [...step.after], attempts: step.attempts.map((row) => ({ ...row, ...(row.escalation ? { escalation: { ...row.escalation } } : {}), ...(row.stall ? { stall: { ...row.stall } } : {}), ...(row.amended ? { amended: { ...row.amended } } : {}) })) })),
     effects: [],
     dirty: new Set(),
     missionDirty: false,
@@ -594,3 +600,85 @@ export function missionEnded(status: string): boolean {
 
 /** Statuses of a mission that still goes on (its card shows Stop). */
 export const LIVE_MISSIONS = ["draft", "running", "replanning", "reporting"] as const;
+
+// ---------------------------------------------------------------------------------------------
+// Owner changes (docs/35 §6.4): a change the owner sends while a plan runs reaches the steps it touches
+
+/**
+ * An owner's change reaches the steps it names. A working step's current attempt is marked: its coding session
+ * is sent the change when it has one (`amendSteered`), and the step is done again with it once the attempt ends
+ * unless its result took the change in (`redoAmended`). A finished step (done or blocked) starts again now, as an
+ * amendment, so its checks run again after it. A waiting step needs nothing: its first packet carries the change.
+ * Stopped, skipped and replaced steps are left alone.
+ */
+export function amendSteps(draft: Draft, stepIds: readonly string[], at: string): { working: string[]; restarted: string[]; waiting: string[] } {
+  const working: string[] = [];
+  const restarted: string[] = [];
+  const waiting: string[] = [];
+  for (const id of new Set(stepIds)) {
+    const step = stepById(draft, id);
+    if (!step || step.supersededBy || step.status === "stopped" || step.status === "skipped") continue;
+    if (step.status === "waiting") {
+      waiting.push(step.id);
+      continue;
+    }
+    if (step.status === "working") {
+      const current = lastAttempt(step);
+      if (!current || current.n !== step.attempt) continue;
+      current.amended = { at, steered: null, taken: null, redone: null };
+      touch(draft, step);
+      working.push(step.id);
+      continue;
+    }
+    startAttempt(draft, step, "amend", at);
+    restarted.push(step.id);
+  }
+  return { working, restarted, waiting };
+}
+
+/** The change went into the working attempt's coding session, carried by the run `jobId`. False when the attempt moved on. */
+export function amendSteered(draft: Draft, stepId: string, attempt: number, jobId: string): boolean {
+  const step = stepById(draft, stepId);
+  const current = step && lastAttempt(step);
+  if (!step || !current || step.attempt !== attempt || current.n !== attempt || !current.amended || current.amended.taken || current.amended.redone) return false;
+  current.amended = { ...current.amended, steered: jobId };
+  touch(draft, step);
+  return true;
+}
+
+/**
+ * Whether a result ends an amended attempt with the change in it: it came from the run that carried the change (or one
+ * started after the change reached the attempt), or from a turn of its node that started after that.
+ */
+export function resultTakesChange(amended: NonNullable<Attempt["amended"]>, source: { jobId?: string | null; startedAt?: string | null }): boolean {
+  if (amended.steered && source.jobId && source.jobId === amended.steered) return true;
+  return Boolean(source.startedAt && source.startedAt >= amended.at);
+}
+
+/** Records that the attempt's result took the owner's change in, so it is not done again. */
+export function amendTaken(draft: Draft, stepId: string, attempt: number, at: string): boolean {
+  const step = stepById(draft, stepId);
+  const row = step?.attempts.find((item) => item.n === attempt);
+  if (!step || !row?.amended || row.amended.taken || row.amended.redone) return false;
+  row.amended = { ...row.amended, taken: at };
+  touch(draft, step);
+  return true;
+}
+
+/**
+ * A step whose attempt ended (done or blocked) while an owner's change was on its way to it, and whose result did
+ * not take it in, starts again as an amendment, once per change: a change never leaves a step ended on the old
+ * words, and never blocked because it arrived. Returns the steps that started again.
+ */
+export function redoAmended(draft: Draft, now: string): string[] {
+  const redone: string[] = [];
+  for (const step of draft.steps) {
+    if (step.supersededBy || (step.status !== "done" && step.status !== "blocked")) continue;
+    const last = lastAttempt(step);
+    if (!last?.amended || last.amended.taken || last.amended.redone || last.n !== step.attempt) continue;
+    last.amended = { ...last.amended, redone: now };
+    startAttempt(draft, step, "amend", now);
+    redone.push(step.id);
+  }
+  return redone;
+}

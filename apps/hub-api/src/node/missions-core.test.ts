@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  amendSteered,
+  amendSteps,
+  amendTaken,
   conclude,
   decide,
   draftOf,
@@ -9,7 +12,9 @@ import {
   heldBy,
   markDelivered,
   raiseConflicts,
+  redoAmended,
   replaceStep,
+  resultTakesChange,
   sameErrors,
   satisfied,
   settle,
@@ -359,4 +364,70 @@ test("re-plan turns count along a replacement: a replacement that gets stuck too
 test("a mission with no step done is never a success", () => {
   assert.equal(finalStatus([]), "stopped");
   assert.equal(finalStatus([step("s1", "research", [], { status: "done", outcome: "done" })]), "succeeded");
+});
+
+test("an owner's change: a working step is marked, a finished step it names redoes now, a waiting one needs nothing, a stopped one is left", () => {
+  const draft = mission([
+    step("b1", "build", [], { status: "done", outcome: "done", attempt: 1, attempts: [{ n: 1, reason: "first", outcome: "done", summary: "Built.", reportedAt: NOW, startedAt: NOW, endedAt: NOW }] }),
+    step("b2", "build", [], { status: "working", attempt: 1, attempts: [{ n: 1, reason: "first", outcome: "unknown", summary: null, startedAt: NOW, endedAt: null }] }),
+    step("v1", "verify", ["b2"], { verifies: "b2" }),
+    step("x1", "research", [], { status: "stopped", outcome: "unknown" }),
+  ]);
+  const reached = amendSteps(draft, ["b1", "b2", "v1", "x1", "nope"], "2026-11-01T10:05:00.000Z");
+  assert.deepEqual(reached, { working: ["b2"], restarted: ["b1"], waiting: ["v1"] });
+  assert.deepEqual(stepById(draft, "b2")!.attempts[0]!.amended, { at: "2026-11-01T10:05:00.000Z", steered: null, taken: null, redone: null });
+  const b1 = stepById(draft, "b1")!;
+  assert.equal(b1.status, "working");
+  assert.equal(b1.attempts.at(-1)!.reason, "amend", "a finished step named by the change is done again with it");
+  assert.deepEqual(effects(draft, "turn").map((row) => [row.stepId, row.reason]), [["b1", "amend"]]);
+  assert.equal(stepById(draft, "x1")!.status, "stopped");
+});
+
+test("a working step whose attempt ends without the change redoes with it once, even when it ended blocked; one that took it in does not", () => {
+  const working = () =>
+    mission([
+      step("b1", "build", [], { status: "working", attempts: [{ n: 1, reason: "first", outcome: "unknown", summary: null, startedAt: NOW, endedAt: null }] }),
+      step("v1", "verify", ["b1"], { verifies: "b1" }),
+    ], 3, true);
+
+  // Its session was not reached: the attempt ends blocked (the change would have needed the agent); it never stays blocked for it.
+  const blocked = working();
+  amendSteps(blocked, ["b1"], "2026-11-01T10:05:00.000Z");
+  finish(blocked, "b1", { status: "blocked", result: "Needs the new rules." }, "2026-11-01T10:06:00.000Z");
+  assert.deepEqual(redoAmended(blocked, "2026-11-01T10:06:00.000Z"), ["b1"]);
+  settle(blocked, "2026-11-01T10:06:00.000Z");
+  const b1 = stepById(blocked, "b1")!;
+  assert.equal(b1.status, "working");
+  assert.equal(b1.attempt, 2);
+  assert.equal(b1.attempts[0]!.amended!.redone, "2026-11-01T10:06:00.000Z");
+  assert.equal(effects(blocked, "replan").length, 0, "no re-plan: the step is working again");
+  assert.deepEqual(redoAmended(blocked, "2026-11-01T10:07:00.000Z"), [], "once per change");
+
+  // The change went into its session, and the run that carried it reported: it is in the result, so the step is done.
+  const steered = working();
+  amendSteps(steered, ["b1"], "2026-11-01T10:05:00.000Z");
+  assert.equal(amendSteered(steered, "b1", 1, "job-2"), true);
+  assert.equal(resultTakesChange(stepById(steered, "b1")!.attempts[0]!.amended!, { jobId: "job-1", startedAt: "2026-11-01T10:00:00.000Z" }), false, "the run before the change");
+  assert.equal(resultTakesChange(stepById(steered, "b1")!.attempts[0]!.amended!, { jobId: "job-2", startedAt: "2026-11-01T10:05:01.000Z" }), true);
+  assert.equal(resultTakesChange({ at: "2026-11-01T10:05:00.000Z" }, { startedAt: "2026-11-01T10:05:30.000Z" }), true, "a turn that began after the change");
+  assert.equal(amendTaken(steered, "b1", 1, "2026-11-01T10:08:00.000Z"), true);
+  finish(steered, "b1", { status: "done", result: "Done with ascending order.", report: { outcome: "done", summary: "Done with ascending order." } }, "2026-11-01T10:08:00.000Z");
+  assert.deepEqual(redoAmended(steered, "2026-11-01T10:08:00.000Z"), []);
+  settle(steered, "2026-11-01T10:08:00.000Z");
+  assert.equal(stepById(steered, "v1")!.status, "working", "its check starts on the result that has the change");
+
+  // Not reached and ended done: done again with the change, and its check waits for that.
+  const done = working();
+  amendSteps(done, ["b1"], "2026-11-01T10:05:00.000Z");
+  finish(done, "b1", { status: "done", result: "Done (old rules).", report: { outcome: "done", summary: "Done (old rules)." } }, "2026-11-01T10:06:00.000Z");
+  redoAmended(done, "2026-11-01T10:06:00.000Z");
+  settle(done, "2026-11-01T10:06:00.000Z");
+  assert.equal(stepById(done, "b1")!.attempts.at(-1)!.reason, "amend");
+  assert.equal(stepById(done, "v1")!.status, "waiting");
+  // A stopped step is never redone; a change marked after the attempt moved on is not steered.
+  const stopped = working();
+  amendSteps(stopped, ["b1"], "2026-11-01T10:05:00.000Z");
+  finish(stopped, "b1", { status: "stopped", result: "Stopped." }, "2026-11-01T10:06:00.000Z");
+  assert.deepEqual(redoAmended(stopped, "2026-11-01T10:06:00.000Z"), []);
+  assert.equal(amendSteered(stopped, "b1", 2, "job-3"), false);
 });
