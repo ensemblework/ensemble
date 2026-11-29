@@ -11,6 +11,7 @@ import { randomBytes } from "node:crypto";
 import type { LightMyRequestResponse } from "fastify";
 import { createHttpHarness, type HttpUser } from "../test/http.js";
 import type { RuntimeTurn } from "../lib/model-turn.js";
+import { crewAssign, crewPlan } from "../test/crew-plans.js";
 
 const h = await createHttpHarness();
 const { setAskRuntimeStreamForTests } = await import("../lib/model-turn.js");
@@ -122,6 +123,7 @@ async function crewOf(user: HttpUser, templates: string[]) {
 }
 
 const report = (outcome: "done" | "pass" | "fail" | "blocked", summary: string, extra: Record<string, unknown> = {}): Step => ({ calls: [{ name: "node_step_report", arguments: { outcome, summary, ...extra } }], then: "(no reply)" });
+/** node_delegate: for a node outside a crew (a crew's lead plans with node_plan or node_assign, ../test/crew-plans.ts). */
 const delegate = (to: string, brief: string, extra: Record<string, unknown> = {}): Call => ({ name: "node_delegate", arguments: { to, brief, ...extra } });
 const planCard = async (user: HttpUser, roomId: string) => (await read(user, roomId)).filter((row) => row.kind === "plan").at(-1)!;
 /** The owner's one-press card for a stuck step (docs/35 §6.4), answered: approve tries again, discard finishes without it. */
@@ -142,10 +144,12 @@ test("F1: a failed check never releases the next feature; the build is repaired,
     if (turn.slug === "manager" && turn.transcript.includes("two features")) {
       return {
         calls: [
-          delegate("builder", "Feature A: Markdown tables.", { kind: "build" }),
-          delegate("tester", "Test feature A.", { after: ["builder"], kind: "verify", verifies: "builder" }),
-          delegate("builder-2", "Feature B: expire Needs Me requests.", { after: ["tester"], kind: "build" }),
-          delegate("tester", "Test feature B.", { after: ["builder-2"], kind: "verify", verifies: "builder-2" }),
+          crewPlan([
+            { to: "builder", brief: "Feature A: Markdown tables.", kind: "build" },
+            { to: "tester", brief: "Test feature A.", after: ["builder"], kind: "verify", verifies: "builder" },
+            { to: "builder-2", brief: "Feature B: expire Needs Me requests.", after: ["tester"], kind: "build" },
+            { to: "tester", brief: "Test feature B.", after: ["builder-2"], kind: "verify", verifies: "builder-2" },
+          ]),
         ],
         then: "Planned: A, its test, then B and its test.",
       };
@@ -188,7 +192,7 @@ test("prose is not a result: the worker is asked once to report, then the step i
   const kofi = await person("Kofi");
   const { crew } = await crewOf(kofi, ["manager", "researcher", "docs-writer"]);
   script = (turn) => {
-    if (turn.slug === "manager" && turn.transcript.includes("look into it and write it up")) return { calls: [delegate("researcher", "Research it.", { kind: "research" }), delegate("docs", "Write it up.", { after: ["researcher"], kind: "write" })], then: "Planned." };
+    if (turn.slug === "manager" && turn.transcript.includes("look into it and write it up")) return { calls: [crewPlan([{ to: "researcher", brief: "Research it.", kind: "research" }, { to: "docs", brief: "Write it up.", after: ["researcher"], kind: "write" }])], then: "Planned." };
     if (turn.slug === "manager" && turn.transcript.includes("one re-plan turn")) return { text: "(no reply)" };
     if (turn.slug === "manager") return { text: "The research was not reported, so the write-up waits." };
     if (turn.slug === "researcher") return { text: "I looked around and it seems fine." };
@@ -214,7 +218,7 @@ test("a verification that passes with a skipped check is refused, and the tool a
   const { crew } = await crewOf(kofi, ["manager", "feature-engineer", "tester"]);
   let tries = 0;
   script = (turn) => {
-    if (turn.slug === "manager" && turn.transcript.includes("build it and check it")) return { calls: [delegate("builder", "Build.", { kind: "build" }), delegate("tester", "Check it.", { after: ["builder"], kind: "verify" })], then: "Planned." };
+    if (turn.slug === "manager" && turn.transcript.includes("build it and check it")) return { calls: [crewPlan([{ to: "builder", brief: "Build.", kind: "build" }, { to: "tester", brief: "Check it.", after: ["builder"], kind: "verify" }])], then: "Planned." };
     if (turn.slug === "manager") return { text: "Reported." };
     if (turn.slug === "builder") return report("done", "Built.", { subject: { commit: "abc1234" } });
     if (turn.slug === "tester") {
@@ -473,7 +477,7 @@ test("an outbox effect delivered twice starts one turn; a restart re-runs a turn
   const { crew } = await crewOf(kofi, ["manager", "researcher"]);
   let holdResearch = true;
   script = (turn) => {
-    if (turn.slug === "manager" && turn.transcript.includes("@manager research it")) return { calls: [delegate("researcher", "Research it.", { kind: "research" })], then: "Planned." };
+    if (turn.slug === "manager" && turn.transcript.includes("@manager research it")) return { calls: [crewPlan([{ to: "researcher", brief: "Research it.", kind: "research" }])], then: "Planned." };
     if (turn.slug === "researcher" && holdResearch) return { text: "(no reply)" };
     if (turn.slug === "researcher") return report("done", "Found it.");
     return { text: "Reported." };
@@ -535,7 +539,7 @@ test("cards of ended work close: an answer after the step ended changes nothing"
   const { ids, crew } = await crewOf(kofi, ["manager", "feature-engineer"]);
   await h.prisma.nodeAgent.update({ where: { id: ids[1] }, data: { autonomy: { computerWork: "ask" } } });
   script = (turn) => {
-    if (turn.slug === "manager" && turn.transcript.includes("build it")) return { calls: [delegate("builder", "Build it on the laptop.", { kind: "build" })], then: "Planned." };
+    if (turn.slug === "manager" && turn.transcript.includes("build it")) return { calls: [crewPlan([{ to: "builder", brief: "Build it on the laptop.", kind: "build" }])], then: "Planned." };
     if (turn.slug === "builder") return { calls: [{ name: "node_session_start", arguments: { title: "Build it", prompt: "Build it.", folder: "ensemble" } }], then: "(no reply)" };
     return { text: "Stopped." };
   };
@@ -558,7 +562,7 @@ test("a run from an earlier attempt of its step changes nothing when it ends lat
   await laptopFor(kofi);
   const { crew } = await crewOf(kofi, ["manager", "feature-engineer"]);
   script = (turn) => {
-    if (turn.slug === "manager" && turn.transcript.includes("build it")) return { calls: [delegate("builder", "Build it.", { kind: "build" })], then: "Planned." };
+    if (turn.slug === "manager" && turn.transcript.includes("build it")) return { calls: [crewPlan([{ to: "builder", brief: "Build it.", kind: "build" }])], then: "Planned." };
     if (turn.slug === "builder" && turn.transcript.includes("This run was for your plan step")) return report("done", "Built.");
     if (turn.slug === "builder") return { calls: [{ name: "node_session_start", arguments: { title: "Build it", prompt: "Build it.", folder: "ensemble" } }], then: "(no reply)" };
     return { text: "Reported." };
@@ -582,7 +586,7 @@ test("a worker's structured report ends its step directly, without a node turn",
   await laptopFor(kofi);
   const { crew } = await crewOf(kofi, ["manager", "feature-engineer"]);
   script = (turn) => {
-    if (turn.slug === "manager" && turn.transcript.includes("build it")) return { calls: [delegate("builder", "Build it.", { kind: "build" })], then: "Planned." };
+    if (turn.slug === "manager" && turn.transcript.includes("build it")) return { calls: [crewPlan([{ to: "builder", brief: "Build it.", kind: "build" }])], then: "Planned." };
     if (turn.slug === "builder") return { calls: [{ name: "node_session_start", arguments: { title: "Build it", prompt: "Build it.", folder: "ensemble" } }], then: "(no reply)" };
     if (turn.slug === "manager") return { text: "Built: commit def5678." };
     return { text: "unexpected" };
@@ -879,11 +883,11 @@ test("crews stay crews: work goes only to members; another node joins only on it
   const lead = await h.prisma.nodeAgent.findFirstOrThrow({ where: { userId: kofi.id, slug: "manager" } });
   const releaseNotes = { goal: "Release notes", requirements: [{ id: "r1", text: "Release notes for 0.6" }], constraints: {}, steps: [{ id: "s1", to: "assistant", kind: "write", requirementIds: ["r1"], brief: "Write the release notes." }], deferred: [] };
   script = (turn) => {
-    if (turn.slug === "manager" && turn.transcript.includes("hand it to the assistant")) return { calls: [delegate("assistant", "Write the release notes.")], then: "(no reply)" };
+    if (turn.slug === "manager" && turn.transcript.includes("hand it to the assistant")) return { calls: [crewAssign("assistant", "Write the release notes.")], then: "(no reply)" };
     if (turn.slug === "manager" && turn.transcript.includes("plan it")) return { calls: [planCall(releaseNotes)], then: "(no reply)" };
     if (turn.slug === "manager" && turn.transcript.includes("ask me to add")) return { calls: [{ name: "node_crew_add", arguments: { node: "assistant", reason: "It writes our release notes." } }], then: "(no reply)" };
     if (turn.slug === "manager" && turn.transcript.includes("ask about the researcher")) return { calls: [{ name: "node_crew_add", arguments: { node: "researcher", reason: "It could check the changelog." } }], then: "(no reply)" };
-    if (turn.slug === "manager" && turn.transcript.includes("joined this crew")) return { calls: [delegate("assistant", "Write the release notes.")], then: "Planned." };
+    if (turn.slug === "manager" && turn.transcript.includes("joined this crew")) return { calls: [crewAssign("assistant", "Write the release notes.")], then: "Planned." };
     if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) return { text: "The release notes are written." };
     if (turn.slug === "assistant" && turn.transcript.includes("Your step in")) return report("done", "Release notes written.");
     if (turn.slug === "researcher" && turn.transcript.includes("ask the builder")) return { calls: [delegate("builder", "Fix the build.")], then: "(no reply)" };
@@ -894,7 +898,8 @@ test("crews stay crews: work goes only to members; another node joins only on it
   // A delegation or a plan step for a node outside the crew is refused with what to do; nobody joins.
   await say(kofi, crew.id, "hand it to the assistant: the release notes");
   assert.match(seen.find((turn) => turn.slug === "manager")!.system, /Not in this crew \(node_crew_add asks your owner\): @assistant \(assistant\), @researcher \(researcher\)\./);
-  assert.match(await lastToolCalls(lead.id), /@assistant is not in this crew\. Give it to a member \(@builder\), make a temporary helper \(node_helper\), or ask your owner to add @assistant \(node_crew_add\)\./);
+  // Its lead coordinates: no helper of its own to suggest.
+  assert.match(await lastToolCalls(lead.id), /@assistant is not in this crew\. Give it to a member \(@builder\), or ask your owner to add @assistant \(node_crew_add\)\./);
   await say(kofi, crew.id, "plan it");
   assert.match(await lastToolCalls(lead.id), /The plan needs changes:[\s\S]*@assistant is not in this crew/);
   assert.deepEqual(await members(), ["builder", "manager"]);

@@ -14,6 +14,7 @@ import test, { after, afterEach } from "node:test";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { LightMyRequestResponse } from "fastify";
 import { createHttpHarness, type HttpUser } from "../test/http.js";
+import { crewPlan } from "../test/crew-plans.js";
 import type { RuntimeTurn } from "../lib/model-turn.js";
 
 const h = await createHttpHarness();
@@ -392,7 +393,7 @@ test("on its owner's plan, a crew step whose worker did the work and wrote nothi
   script = (turn) => {
     if (turn.slug === "manager" && /pay the rent|water the plants/.test(turn.transcript) && !turn.transcript.includes("nothing left to run")) {
       const title = turn.transcript.includes("pay the rent") ? "Pay the rent" : "Water the plants";
-      return { calls: [{ name: "node_delegate", arguments: { to: "builder", brief: `Add a task “${title}” to the owner's board.` } }], then: "Plan: @builder adds it." };
+      return { calls: [crewPlan([{ to: "builder", brief: `Add a task “${title}” to the owner's board.`, kind: "build" }])], then: "Plan: @builder adds it." };
     }
     return { text: "Done." };
   };
@@ -1023,10 +1024,12 @@ test("a crew works through one plan: only the lead answers, steps run in order a
     if (turn.slug === "manager" && turn.transcript.includes("divide the work")) {
       return {
         calls: [
-          { name: "node_delegate", arguments: { to: "builder", brief: "Make custom boards match the default board, and let the page bar resize with a minimum width. Work in the ensemble folder.", agent: "codex", model: "gpt-5.5-codex", effort: "Extra High", context: "long_context" } },
-          { name: "node_delegate", arguments: { to: "builder-2", brief: "Expire Needs Me requests when their task ends." } },
-          { name: "node_delegate", arguments: { to: "tester", brief: "Test all three changes.", after: ["builder", "builder-2"] } },
-          { name: "node_delegate", arguments: { to: "docs", brief: "Update the docs for what changed.", after: ["tester"] } },
+          crewPlan([
+            { to: "builder", brief: "Make custom boards match the default board, and let the page bar resize with a minimum width. Work in the ensemble folder.", kind: "build", run: { agent: "codex", model: "gpt-5.5-codex", effort: "Extra High", context: "long_context" } },
+            { to: "builder-2", brief: "Expire Needs Me requests when their task ends.", kind: "build" },
+            { to: "tester", brief: "Test all three changes.", after: ["builder", "builder-2"], kind: "verify" },
+            { to: "docs", brief: "Update the docs for what changed.", after: ["tester"], kind: "write" },
+          ]),
         ],
         then: "Plan: @builder and @builder-2 build, then @tester checks, then @docs. I'll report when it's done.",
       };
@@ -1043,7 +1046,8 @@ test("a crew works through one plan: only the lead answers, steps run in order a
 
   // Only the lead answered the owner; the builders started in parallel, nobody else woke.
   assert.equal(seen[0]!.slug, "manager");
-  assert.ok(seen[0]!.tools.includes("node_delegate"));
+  assert.ok(seen[0]!.tools.includes("node_plan") && seen[0]!.tools.includes("node_assign"), "a crew's lead plans and assigns");
+  assert.ok(!seen[0]!.tools.includes("node_delegate") && !seen[0]!.tools.includes("node_session_start") && !seen[0]!.tools.includes("computer_run"), "and coordinates: its members do the work");
   assert.deepEqual(seen.slice(1).map((row) => row.slug).sort(), ["builder", "builder-2"], "the testers and docs wait for their turn in the plan");
   const builderTurn = seen.find((row) => row.slug === "builder")!;
   assert.match(builderTurn.transcript, /Your step in @manager's plan \(step 1 of 4, build\)/);
@@ -1085,7 +1089,7 @@ test("stopping a crew stops its plan and the runs its steps started; a step whos
   const crew = json(await kofi.inject({ method: "POST", url: "/api/node/crews", payload: { title: "Team", nodeIds: ids, leadNodeId: ids[0] } })).room as { id: string };
   script = (turn) => {
     if (turn.slug === "manager" && turn.transcript.includes("build it")) {
-      return { calls: [{ name: "node_delegate", arguments: { to: "builder", brief: "Build it." } }, { name: "node_delegate", arguments: { to: "tester", brief: "Test it.", after: ["builder"] } }], then: "On it." };
+      return { calls: [crewPlan([{ to: "builder", brief: "Build it.", kind: "build" }, { to: "tester", brief: "Test it.", after: ["builder"], kind: "verify" }])], then: "On it." };
     }
     if (turn.slug === "builder") return { ...startCall("Build it", "Build it."), then: "(no reply)" };
     return { text: "unexpected" };
@@ -1113,7 +1117,7 @@ test("stopping a crew stops its plan and the runs its steps started; a step whos
     script = (turn) => {
       if (turn.slug === "manager" && turn.transcript.includes("one re-plan turn")) return { text: "(no reply)" };
       if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) return { text: "The build kept failing; it needs you." };
-      if (turn.slug === "manager" && turn.transcript.includes("try it again")) return { calls: [{ name: "node_delegate", arguments: { to: "builder", brief: "Build it again." } }], then: "Planned." };
+      if (turn.slug === "manager" && turn.transcript.includes("try it again")) return { calls: [crewPlan([{ to: "builder", brief: "Build it again.", kind: "build" }])], then: "Planned." };
       if (turn.slug === "builder") return { ...startCall("Build it again", "Build it again."), then: "(no reply)" };
       return { text: "unexpected" };
     };
@@ -1679,9 +1683,11 @@ test("steps that finish together start the next one once; a declined step card l
     if (turn.slug === "manager") {
       return {
         calls: [
-          { name: "node_delegate", arguments: { to: "builder", brief: "Part one." } },
-          { name: "node_delegate", arguments: { to: "builder-2", brief: "Part two." } },
-          { name: "node_delegate", arguments: { to: "tester", brief: "Test both.", after: ["builder", "builder-2"] } },
+          crewPlan([
+            { to: "builder", brief: "Part one.", kind: "build" },
+            { to: "builder-2", brief: "Part two.", kind: "build" },
+            { to: "tester", brief: "Test both.", after: ["builder", "builder-2"], kind: "verify" },
+          ]),
         ],
         then: "Planned.",
       };
@@ -1698,7 +1704,7 @@ test("steps that finish together start the next one once; a declined step card l
   script = (turn) => {
     if (turn.slug === "manager" && turn.transcript.includes("one re-plan turn")) return { text: "(no reply)" };
     if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) return { text: "The build was not run: you declined it." };
-    if (turn.slug === "manager") return { calls: [{ name: "node_delegate", arguments: { to: "builder", brief: "Build it on the laptop." } }], then: "Planned." };
+    if (turn.slug === "manager") return { calls: [crewPlan([{ to: "builder", brief: "Build it on the laptop.", kind: "build" }])], then: "Planned." };
     if (turn.slug === "builder" && turn.transcript.includes("declined")) return reportCall("blocked", "Nothing was run: my owner declined the build.", { blockedBy: "needs_owner" });
     if (turn.slug === "builder") return { ...startCall("Build it", "Build it."), then: "(no reply)" };
     return { text: "unexpected" };
@@ -1740,7 +1746,7 @@ test("a step whose turn fails after it started a run waits for that run instead 
   let docsCalls = 0;
   script = (turn) => {
     if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) return { text: "Docs updated." };
-    if (turn.slug === "manager") return { calls: [{ name: "node_delegate", arguments: { to: "docs", brief: "Update the README." } }], then: "Planned." };
+    if (turn.slug === "manager") return { calls: [crewPlan([{ to: "docs", brief: "Update the README.", kind: "write" }])], then: "Planned." };
     if (turn.slug === "docs" && turn.transcript.includes("This run was for your plan step")) return reportCall("done", "README updated.");
     // The first call starts a run; the model then fails on its final answer.
     if (turn.slug === "docs") return ++docsCalls === 1 ? startCall("Update the README", "Update the README.") : { rateLimited: true };
@@ -1766,7 +1772,7 @@ test("a step may keep its session going as long as its runs work", async () => {
   let session = "";
   script = (turn) => {
     if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) return { text: "Done in six rounds." };
-    if (turn.slug === "manager") return { calls: [{ name: "node_delegate", arguments: { to: "builder", brief: "Build it in rounds." } }], then: "Planned." };
+    if (turn.slug === "manager") return { calls: [crewPlan([{ to: "builder", brief: "Build it in rounds.", kind: "build" }])], then: "Planned." };
     if (turn.slug === "builder" && turn.transcript.includes("This run was for your plan step")) {
       const round = seen.filter((row) => row.slug === "builder" && row.transcript.includes("This run was for your plan step")).length;
       if (round < 6) return { ...sendCall(session, `Round ${round + 1}.`, "queue", `Round ${round + 1}`), then: "(no reply)" };

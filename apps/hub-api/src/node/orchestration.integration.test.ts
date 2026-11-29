@@ -15,6 +15,7 @@ import { randomBytes } from "node:crypto";
 import type { LightMyRequestResponse } from "fastify";
 import { createHttpHarness, type HttpUser } from "../test/http.js";
 import type { RuntimeTurn } from "../lib/model-turn.js";
+import { crewPlan } from "../test/crew-plans.js";
 
 const h = await createHttpHarness();
 const { setAskRuntimeStreamForTests } = await import("../lib/model-turn.js");
@@ -104,6 +105,11 @@ async function post(user: HttpUser, roomId: string, body: string) {
   const response = await user.inject({ method: "POST", url: `/api/node/rooms/${roomId}/messages`, payload: { body } });
   assert.equal(response.statusCode, 201, response.body);
   await settleTurns();
+}
+
+/** A node's own chat with its owner: there it delegates with node_delegate and makes helpers (a crew's lead coordinates in its crew). */
+async function dmOf(nodeId: string): Promise<{ id: string }> {
+  return (await h.prisma.nodeRoomMember.findFirstOrThrow({ where: { nodeId, room: { kind: "dm" } }, select: { roomId: true } }).then((row) => ({ id: row.roomId })));
 }
 
 async function read(user: HttpUser, roomId: string) {
@@ -239,7 +245,7 @@ test("report v2: a partial result is never done; its lead gets one re-plan turn,
   const { room } = await crew(kofi, ["manager", "researcher"]);
   let tries = 0;
   script = (turn) => {
-    if (turn.slug === "manager" && turn.transcript.includes("compare the vendors")) return { calls: [{ name: "node_delegate", arguments: { to: "researcher", brief: "Compare the three vendors.", kind: "research" } }], then: "Planned." };
+    if (turn.slug === "manager" && turn.transcript.includes("compare the vendors")) return { calls: [crewPlan([{ to: "researcher", brief: "Compare the three vendors.", kind: "research" }])], then: "Planned." };
     if (turn.slug === "manager" && turn.transcript.includes("one re-plan turn")) return { text: "(no reply)" };
     if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) return { text: "All three vendors compared." };
     if (turn.slug === "researcher") {
@@ -289,7 +295,7 @@ test("a child's result enters its lead once: a second report adds nothing, and o
   let release: () => void = () => undefined;
   const gate = new Promise<void>((resolve) => (release = resolve));
   script = (turn) => {
-    if (turn.slug === "manager" && turn.transcript.includes("find the sources")) return { calls: [{ name: "node_delegate", arguments: { to: "researcher", brief: "Find the sources.", kind: "research" } }], then: "Planned." };
+    if (turn.slug === "manager" && turn.transcript.includes("find the sources")) return { calls: [crewPlan([{ to: "researcher", brief: "Find the sources.", kind: "research" }])], then: "Planned." };
     if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) {
       if (turn.transcript.includes("@researcher-2")) return { text: "Both findings are in." };
       // The lead adds one more step and is still thinking when that step's result comes in.
@@ -450,7 +456,7 @@ test("the watchdog: a working step that stopped moving is asked once to report; 
   await laptopFor(mira);
   const { room } = await crew(mira, ["manager", "feature-engineer"]);
   script = (turn) => {
-    if (turn.slug === "manager" && turn.transcript.includes("build the export")) return { calls: [{ name: "node_delegate", arguments: { to: "builder", brief: "Build the export.", kind: "build" } }], then: "Planned." };
+    if (turn.slug === "manager" && turn.transcript.includes("build the export")) return { calls: [crewPlan([{ to: "builder", brief: "Build the export.", kind: "build" }])], then: "Planned." };
     if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) return { text: "The export is built." };
     if (turn.slug === "builder" && turn.transcript.includes("not reported yet")) return { calls: [reportCall({ outcome: "done", summary: "Built the export." })], then: "(no reply)" };
     if (turn.slug === "builder") return { calls: [{ name: "node_session_start", arguments: { title: "Build the export", prompt: "Build the export.", folder: "live-test" } }], then: "(no reply)" };
@@ -559,7 +565,9 @@ test("a review handed to an older computer gets the first report format, and its
 
 test("a review given to the builder is refused, also when node_delegate finds the work it checks from after", async () => {
   const mira = await person("Mira");
-  const { room } = await crew(mira, ["manager", "feature-engineer", "tester"]);
+  const { ids } = await crew(mira, ["manager", "feature-engineer", "tester"]);
+  // From the lead's own chat, where it delegates step by step.
+  const room = await dmOf(ids[0]!);
   script = (turn) => {
     if (turn.slug === "manager" && turn.transcript.includes("build the page")) {
       return {
@@ -580,7 +588,9 @@ test("a review given to the builder is refused, also when node_delegate finds th
 
 test("node_helper reviews only a step of this turn's plan: without one it is refused before a helper or a plan is made", async () => {
   const mira = await person("Mira");
-  const { ids, room } = await crew(mira, ["manager", "feature-engineer", "tester"]);
+  const { ids } = await crew(mira, ["manager", "feature-engineer", "tester"]);
+  // From the lead's own chat: in its crew it coordinates and makes no helpers.
+  const room = await dmOf(ids[0]!);
   script = (turn) => (turn.slug === "manager" && turn.transcript.includes("review the build") ? { calls: [{ name: "node_helper", arguments: { task: "Review the onboarding screen.", reviews: "@builder" } }], then: "(no reply)" } : { text: "(no reply)" });
   await post(mira, room.id, "@manager have a helper review the build");
   assert.match(toolResults.join("\n"), /no build or writing step of @builder in this turn's plan/);
@@ -596,7 +606,7 @@ test("only a report turn ends a plan and only a re-plan turn ends a re-plan: a s
   let release: () => void = () => undefined;
   const gate = new Promise<void>((resolve) => (release = resolve));
   script = (turn) => {
-    if (turn.slug === "manager" && turn.transcript.includes("find the sources")) return { calls: [{ name: "node_delegate", arguments: { to: "researcher", brief: "Find the sources.", kind: "research" } }], then: "Planned." };
+    if (turn.slug === "manager" && turn.transcript.includes("find the sources")) return { calls: [crewPlan([{ to: "researcher", brief: "Find the sources.", kind: "research" }])], then: "Planned." };
     if (turn.slug === "manager" && turn.transcript.includes("one re-plan turn")) return { text: "(no reply)" };
     if (turn.slug === "manager" && turn.transcript.includes("nothing left to run") && !turn.transcript.includes("@researcher-2")) {
       return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, add: [{ id: "more", to: "researcher-2", kind: "research", brief: "Search the archive too.", requirementIds: [] }] } }], then: "Asked for the archive.", holdAfter: gate };
@@ -634,7 +644,7 @@ test("a card answered during a re-plan turn: the plan waits for its report turn 
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => (release = resolve));
     script = (turn) => {
-      if (turn.slug === "manager" && turn.transcript.includes("find the sources")) return { calls: [{ name: "node_delegate", arguments: { to: "researcher", brief: "Find the sources.", kind: "research" } }], then: "Planned." };
+      if (turn.slug === "manager" && turn.transcript.includes("find the sources")) return { calls: [crewPlan([{ to: "researcher", brief: "Find the sources.", kind: "research" }])], then: "Planned." };
       if (turn.slug === "manager" && turn.transcript.includes("one re-plan turn")) return { text: "(no reply)", hold: gate };
       if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) return { text: "The archive was out of reach; nothing else to do." };
       if (turn.slug === "researcher") return { calls: [reportCall({ outcome: "blocked", summary: "No access to the archive.", blockedBy: "missing_access" })], then: "(no reply)" };
@@ -674,7 +684,7 @@ test("a re-plan turn that waits for its owner's answer goes on in the turn the a
   let ask: () => void = () => undefined;
   const asked = new Promise<void>((resolve) => (ask = resolve));
   script = (turn) => {
-    if (turn.slug === "manager" && turn.transcript.includes("find the sources")) return { calls: [{ name: "node_delegate", arguments: { to: "researcher", brief: "Find the sources.", kind: "research" } }], then: "Planned." };
+    if (turn.slug === "manager" && turn.transcript.includes("find the sources")) return { calls: [crewPlan([{ to: "researcher", brief: "Find the sources.", kind: "research" }])], then: "Planned." };
     // The re-plan turn asks its owner something: it parks after this call, and the answer wakes it.
     if (turn.slug === "manager" && turn.transcript.includes("one re-plan turn")) return { calls: [{ name: "node_overview", arguments: {} }], hold: asked };
     if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) return { text: "The archive was out of reach." };
@@ -714,7 +724,7 @@ test("a report turn dropped before it started does not leave the plan waiting: t
   let answered: () => void = () => undefined;
   const chat = new Promise<void>((resolve) => (answered = resolve));
   script = (turn) => {
-    if (turn.slug === "manager" && turn.transcript.includes("find the sources")) return { calls: [{ name: "node_delegate", arguments: { to: "researcher", brief: "Find the sources.", kind: "research" } }], then: "Planned." };
+    if (turn.slug === "manager" && turn.transcript.includes("find the sources")) return { calls: [crewPlan([{ to: "researcher", brief: "Find the sources.", kind: "research" }])], then: "Planned." };
     if (turn.slug === "manager" && turn.transcript.includes("how is it going")) return { text: "Still on it.", hold: chat };
     if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) return { text: "One source found." };
     if (turn.slug === "researcher") return { calls: [reportCall({ outcome: "done", summary: "One source: the archive index." })], then: "(no reply)", hold: research };
