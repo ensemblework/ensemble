@@ -86,6 +86,8 @@ export interface SearchHit {
   /** A news story's publisher, and its site when the link goes through Google News. */
   source?: string;
   site?: string;
+  /** A news story from a major outlet or aggregator (`MAJOR_NEWS`): listed first. */
+  major?: boolean;
 }
 
 /** How recent results must be: the past day, week or month. */
@@ -223,12 +225,26 @@ export async function webSearch(query: string, signal?: AbortSignal, options: { 
 }
 
 /** Stories of the time asked, newest first; undated ones last. */
+/** Major news outlets and aggregators, by site: their stories come first (an undated profile on a minor site does not lead the day's news). */
+const MAJOR_NEWS = /(?:^|\.)(?:reuters\.com|apnews\.com|bbc\.co\.uk|bbc\.com|bloomberg\.com|ft\.com|wsj\.com|nytimes\.com|washingtonpost\.com|theguardian\.com|cnbc\.com|cnn\.com|npr\.org|axios\.com|economist\.com|theverge\.com|techcrunch\.com|arstechnica\.com|wired\.com|engadget\.com|theregister\.com|zdnet\.com|cnet\.com|venturebeat\.com|theinformation\.com|semafor\.com|techmeme\.com|aljazeera\.com|thehindu\.com|livemint\.com|economictimes\.indiatimes\.com|hindustantimes\.com|indianexpress\.com|ndtv\.com|nikkei\.com|asia\.nikkei\.com|scmp\.com|politico\.com|theatlantic\.com|lemonde\.fr|spiegel\.de|dw\.com)$/i;
+const MAJOR_SOURCE = /^(?:reuters|associated press|ap news|bbc|bloomberg|financial times|the wall street journal|the new york times|the washington post|the guardian|cnbc|cnn|npr|axios|the economist|the verge|techcrunch|ars technica|wired|engadget|the register|zdnet|cnet|venturebeat|the information|semafor|techmeme|al jazeera|the hindu|mint|the economic times|hindustan times|the indian express|ndtv|nikkei asia|south china morning post|politico)\b/i;
+
+function majorOutlet(hit: SearchHit): boolean {
+  try {
+    if (MAJOR_NEWS.test(new URL(hit.site ?? hit.url).hostname)) return true;
+  } catch {
+    // A link that does not parse is judged by its publisher's name alone.
+  }
+  return Boolean(hit.source && MAJOR_SOURCE.test(hit.source.trim()));
+}
+
+/** Stories of the time asked: the major outlets first, then newest first; undated ones last. */
 function freshFirst(hits: SearchHit[], freshness: Freshness, limit: number): SearchHit[] {
   const since = Date.now() - FRESH_MS[freshness];
   return hits
     .filter((hit) => !hit.published || Date.parse(hit.published) >= since)
-    .map((hit, order) => ({ hit, order }))
-    .sort((a, b) => (b.hit.published ?? "").localeCompare(a.hit.published ?? "") || a.order - b.order)
+    .map((hit, order) => ({ hit: majorOutlet(hit) ? { ...hit, major: true } : hit, order }))
+    .sort((a, b) => Number(Boolean(b.hit.major)) - Number(Boolean(a.hit.major)) || (b.hit.published ?? "").localeCompare(a.hit.published ?? "") || a.order - b.order)
     .map((row) => row.hit)
     .slice(0, limit);
 }

@@ -135,3 +135,26 @@ test("the search says what freshness and news do, and refuses other time words",
   assert.equal(search.input.safeParse({ query: "tech", freshness: "year" }).success, false);
   assert.equal(search.input.safeParse({ query: "tech", freshness: "day", news: true }).success, true);
 });
+
+test("news puts the major outlets first (then newest), marks them, and asks for each story's date and source in the answer", async () => {
+  network = fakeNetwork([
+    {
+      at: "www.bing.com/news/search",
+      replies: [
+        BING_NEWS([
+          { title: "Local blog on chips", url: "https://chipblog.example/post", source: "Chip Blog", date: ago(1) },
+          { title: "Chip export rules tightened", url: "https://www.reuters.com/technology/chips", source: "Reuters", date: ago(5) },
+          { title: "Profile of a founder", url: "https://www.forbes.com.au/profile", source: "Forbes Australia", date: ago(2) },
+          { title: "New phone launch", url: "https://www.theverge.com/phones/launch", source: "The Verge", date: ago(3) },
+        ]),
+      ],
+    },
+  ]);
+  const result = await run({ query: "technology", news: true, freshness: "day" });
+  const data = result.data as { results: Array<{ url: string; major?: boolean }>; note?: string };
+  assert.deepEqual(
+    data.results.map((hit) => [new URL(hit.url).hostname, hit.major ?? false]),
+    [["www.theverge.com", true], ["www.reuters.com", true], ["chipblog.example", false], ["www.forbes.com.au", false]],
+  );
+  assert.match(data.note ?? "", /each story's date and source/);
+});

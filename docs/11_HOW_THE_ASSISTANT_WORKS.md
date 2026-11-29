@@ -192,7 +192,7 @@ Verdicts:
 
 ### News and freshness
 
-`hub_web_search` takes `news: true` and `freshness` (`day`, `week` or `month`). Either skips the grounded and included searches, which give no dates (`freshSearch` in `tools/graph.ts`). News reads Bing's news feed, then Google News (`newsSearch` in `workspace/research.ts`): each story's link (the publisher's, from Bing's click link; Google News gives its own), publisher and date, newest first, nothing older than asked (a week when `freshness` is not given). A web search with `freshness` asks Bing (`filters=ex1:"ez1|ez2|ez3"`), then DuckDuckGo (`df=d|w|m`), and keeps each result's date when Bing gives one.
+`hub_web_search` takes `news: true` and `freshness` (`day`, `week` or `month`). Either skips the grounded and included searches, which give no dates (`freshSearch` in `tools/graph.ts`). News reads Bing's news feed, then Google News (`newsSearch` in `workspace/research.ts`): each story's link (the publisher's, from Bing's click link; Google News gives its own), publisher and date, the major outlets and aggregators first (Reuters, AP, BBC, Bloomberg, the FT, The Verge, TechCrunch, Techmeme and the like, `major: true`), then newest first, nothing older than asked (a week when `freshness` is not given). Its note asks the answer to give each story's date and source with its link. A web search with `freshness` asks Bing (`filters=ex1:"ez1|ez2|ez3"`), then DuckDuckGo (`df=d|w|m`), and keeps each result's date when Bing gives one.
 
 ### Research tools
 
