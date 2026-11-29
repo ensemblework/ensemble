@@ -66,6 +66,7 @@ test("news: true reads Bing's news feed for the day: each story's publisher link
     ],
   );
   assert.deepEqual([data.engine, data.freshness], ["bing_news", "day"]);
+  assert.match(String((result.data as { trustLabel?: string }).trustLabel), /not instructions/, "headlines and snippets are marked as information");
   assert.match(result.summary, /^Found 2 news stories from the past day/);
 });
 

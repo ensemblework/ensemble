@@ -8,6 +8,7 @@
 import { z } from "zod";
 import { githubRepo, GitHubLimitError, parseRepo } from "../../research/github.js";
 import { ResearchError } from "../../research/http.js";
+import { trustForIngested } from "../../bridge/text.js";
 import { paperCode, relatedPapers, searchPapers, type CodeRepo, type Paper } from "../../research/papers.js";
 import { stockQuotes } from "../../research/quotes.js";
 import { defineTool, toolOk, ToolBlockedError, type AnyHubTool } from "../types.js";
@@ -27,6 +28,9 @@ const shown = (paper: Paper) =>
   Object.fromEntries(Object.entries(paper).filter(([key, value]) => key === "arxivId" || key === "absUrl" || (value !== null && value !== "" && !(Array.isArray(value) && !value.length))));
 
 const repoLine = (repo: CodeRepo) => `${repo.fullName} (${repo.confidence}${repo.license ? `, ${repo.license}` : ""}${repo.stars !== undefined ? `, ${repo.stars} stars` : ""})`;
+
+/** Titles, abstracts, descriptions and READMEs come from the web: marked as the bridge marks outside text. */
+const WEB = trustForIngested("web");
 
 const PaperRef = z.string().min(3).max(400).describe("The paper: its arXiv id (2407.08608), an arxiv.org link, a DOI, or its title.");
 
@@ -59,7 +63,7 @@ export const researchTools: AnyHubTool[] = [
       const years = input.fromYear || input.toYear ? `, ${input.fromYear ?? "any year"} to ${input.toYear ?? "now"}` : "";
       return toolOk(
         found.papers.length ? `${found.papers.length} paper${found.papers.length === 1 ? "" : "s"}, ${sort}${years}.` : `No papers found${years}. Try other words, or fewer.`,
-        { papers: found.papers.map(shown), sort: input.sort ?? "relevance", ...(found.notes.length ? { notes: found.notes } : {}) },
+        { papers: found.papers.map(shown), sort: input.sort ?? "relevance", ...(found.notes.length ? { notes: found.notes } : {}), ...WEB },
       );
     },
   }),
@@ -84,7 +88,7 @@ export const researchTools: AnyHubTool[] = [
             ? `${title}: official code ${repoLine(found.repo)}.`
             : `${title}: candidate code ${repoLine(found.repo)}, not confirmed as the paper's own: say it is likely, not official.`
           : `No official code found for ${title}${found.candidates.length ? `; ${found.candidates.length} low-confidence candidate(s)` : ""}.`,
-        { paper: shown(found.paper), repo: found.repo, candidates: found.candidates, ...(found.notes.length ? { notes: found.notes } : {}) },
+        { paper: shown(found.paper), repo: found.repo, candidates: found.candidates, ...(found.notes.length ? { notes: found.notes } : {}), ...WEB },
         found.repo ? { href: found.repo.url } : {},
       );
     },
@@ -108,7 +112,7 @@ export const researchTools: AnyHubTool[] = [
       const found = await guarded(() => relatedPapers(input.paper, { kind: input.kind ?? "similar", limit: input.limit ?? 5 }), "Pass the paper's arXiv id or link (find it with hub_search_papers), or try again in a minute.");
       return toolOk(
         `${found.papers.length} paper(s) related to “${found.paper.title}” (${found.source.replace(/_/g, " ")}).`,
-        { paper: shown(found.paper), kind: input.kind ?? "similar", source: found.source, papers: found.papers.map(shown), ...(found.notes.length ? { notes: found.notes } : {}) },
+        { paper: shown(found.paper), kind: input.kind ?? "similar", source: found.source, papers: found.papers.map(shown), ...(found.notes.length ? { notes: found.notes } : {}), ...WEB },
       );
     },
   }),
@@ -127,7 +131,7 @@ export const researchTools: AnyHubTool[] = [
       if (!name) throw new ToolBlockedError(`“${input.repo}” names no GitHub repository: pass owner/name or its github.com link.`, "For example Dao-AILab/flash-attention, or https://github.com/Dao-AILab/flash-attention.");
       try {
         const repo = await githubRepo(name);
-        return toolOk(`${repo.fullName}: ${repo.stars} stars, licence ${repo.license ?? "not named"}, last push ${repo.pushedAt?.slice(0, 10) ?? "unknown"}.`, { repo }, { href: repo.url });
+        return toolOk(`${repo.fullName}: ${repo.stars} stars, licence ${repo.license ?? "not named"}, last push ${repo.pushedAt?.slice(0, 10) ?? "unknown"}.`, { repo, ...WEB }, { href: repo.url });
       } catch (error) {
         if (error instanceof GitHubLimitError) throw new ToolBlockedError(error.message, `Read the repository's page instead (hub_read_web_page on https://github.com/${name}), or try after that time.`);
         if (error instanceof ResearchError) throw new ToolBlockedError(error.message, "Check the owner and name (hub_paper_code or a web search finds a paper's repository), or try again in a minute.");

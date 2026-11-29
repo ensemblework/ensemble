@@ -18,6 +18,7 @@ import { isGuestIn } from "../../sharing/context.js";
 import { zonedParts } from "../../lib/clock.js";
 import { dueDay } from "../../context/retrieve.js";
 import { noteProjectDeleted } from "../../workspace/project-delete.js";
+import { trustForIngested } from "../../bridge/text.js";
 
 /** Searches one Hub chat turn may make; then the model reads what it found or answers (web-research playbook). */
 export const WEB_SEARCHES_PER_TURN = 3;
@@ -382,11 +383,11 @@ async function freshSearch(
       const found = await newsSearch(query, { market, freshness: freshness ?? "week" });
       return toolOk(
         found.hits.length ? `Found ${found.hits.length} news stories from ${when}.` : `No news stories from ${when}. Try other words, or a longer time.`,
-        { results: found.hits, provider: "news", engine: found.engine, freshness: freshness ?? "week", ...(found.note ? { note: found.note } : {}) },
+        { results: found.hits, provider: "news", engine: found.engine, freshness: freshness ?? "week", ...(found.note ? { note: found.note } : {}), ...trustForIngested("web") },
       );
     }
     const { hits, engine } = await webSearchFrom(query, { market, freshness });
-    return toolOk(hits.length ? `Found ${hits.length} source(s) from ${when}.` : `The search found nothing from ${when}.`, { results: hits, provider: "fallback", engine, freshness });
+    return toolOk(hits.length ? `Found ${hits.length} source(s) from ${when}.` : `The search found nothing from ${when}.`, { results: hits, provider: "fallback", engine, freshness, ...trustForIngested("web") });
   } catch (error) {
     ctx.app.log.warn({ err: error }, news ? "news search unavailable" : "web search unavailable");
     return toolOk(`${news ? "News search" : "Web search"} is unavailable.`, { results: [], provider: "unavailable", error: "search unavailable" });

@@ -341,3 +341,10 @@ test("a DOI goes into Semantic Scholar's path encoded, so its characters cannot 
   assert.equal(first.pathname, "/graph/v1/paper/DOI:10.1000%2Fabc%3Fx%23y");
   assert.deepEqual([...first.searchParams.keys()], ["fields"]);
 });
+
+test("what the paper tools return from the web is marked as information, not instructions", async () => {
+  network = fakeNetwork([{ at: "export.arxiv.org/api/query", replies: [atomFeed([SPEC_2026])] }, { at: "api.semanticscholar.org", replies: [json({ data: [] })] }]);
+  const data = (await call("hub_search_papers", { query: "speculative decoding" })).data as { trust: string; trustLabel: string };
+  assert.equal(data.trust, "untrusted");
+  assert.match(data.trustLabel, /not instructions/);
+});
