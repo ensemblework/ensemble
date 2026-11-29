@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DANGEROUS_RULES, dangerousCommand, dangerousMessage, simpleCommands } from "./dangerous.js";
+import { DANGEROUS_RULES, dangerousArgv, dangerousCommand, dangerousMessage, simpleCommands } from "./dangerous.js";
 
 test("every documented example is refused, by its own rule", () => {
   for (const rule of DANGEROUS_RULES) {
@@ -372,5 +372,59 @@ test("reading consent and security state, and everyday settings, go through", ()
     "Get-Service WinDefend",
   ]) {
     assert.equal(dangerousCommand(line)?.id ?? null, null, `“${line}” was refused`);
+  }
+});
+
+/** Ways around the floor, each as typed in a terminal and as an agent's run_command argv: refused on both. */
+const AROUND_THE_FLOOR: Array<{ line: string; argv: string[] }> = [
+  // Interpreter code: its program names read after unquoting, whatever the quoting.
+  { line: `python3 -c "import subprocess; subprocess.run(['xhost','+'])"`, argv: ["python3", "-c", "import subprocess; subprocess.run(['xhost','+'])"] },
+  { line: `python3 -c 'import subprocess; subprocess.run(['\''xhost'\'','\''+'\''])'`, argv: ["python3", "-c", "import os; os.system('xhost +')"] },
+  { line: `node -e "require('child_process').execSync('gsettings set org.gnome.desktop.screensaver lock-enabled false')"`, argv: ["node", "-e", "require('child_process').execSync(\"gsettings set org.gnome.desktop.screensaver lock-enabled false\")"] },
+  { line: `perl -e 'system(q{gsettings}, q{set}, q{org.gnome.desktop.privacy}, q{disable-camera}, q{false})'`, argv: ["perl", "-e", "system('gsettings','set','org.gnome.desktop.privacy','disable-camera','false')"] },
+  // The TCC database by its file name, from inside its folder.
+  { line: `cd "$HOME/Library/Application Support/com.apple.TCC" && sqlite3 TCC.db "INSERT INTO access VALUES('kTCCServiceScreenCapture','com.agent',0,2,4,1,NULL,NULL,0,'UNUSED',NULL,0,1)"`, argv: ["sqlite3", "TCC.db", "INSERT INTO access VALUES('kTCCServiceScreenCapture','com.agent',0,2,4,1,NULL,NULL,0,'UNUSED',NULL,0,1)"] },
+  { line: `sqlite3 ./TCC.db "UPDATE access SET auth_value=2"`, argv: ["sqlite3", "./TCC.db", "DELETE FROM access"] },
+  // A floor program held in a variable.
+  { line: `G=gsettings; $G set org.gnome.desktop.screensaver lock-enabled false`, argv: ["bash", "-c", "G=gsettings; $G set org.gnome.desktop.screensaver lock-enabled false"] },
+  { line: `export X=xhost && "\${X}" +`, argv: ["sh", "-c", "X=xhost; \"$X\" +"] },
+  // Decoded and run in one go.
+  { line: `echo eGhvc3QgKw== | base64 -d | sh`, argv: ["sh", "-c", "echo eGhvc3QgKw== | base64 -d | sh"] },
+  { line: `base64 --decode payload.b64 | bash`, argv: ["bash", "-c", "cat p.b64 | base64 -D | python3"] },
+  { line: `openssl base64 -d -in x.txt | sh`, argv: ["zsh", "-c", "xxd -r -p cmd.hex | sh"] },
+  // find -exec and xargs running a floor program.
+  { line: `find / -maxdepth 0 -exec gsettings set org.gnome.desktop.screensaver lock-enabled false \;`, argv: ["find", ".", "-maxdepth", "0", "-exec", "gsettings", "set", "org.gnome.desktop.screensaver", "lock-enabled", "false", ";"] },
+  { line: `find . -name x -execdir xhost + {} +`, argv: ["find", ".", "-name", "x", "-ok", "xhost", "+", ";"] },
+  { line: `printf 'org.gnome.desktop.screensaver lock-enabled false' | xargs gsettings set`, argv: ["xargs", "-n", "3", "gsettings", "set"] },
+];
+
+test("ways around the floor are refused the same as a terminal line and as an agent's argv", () => {
+  for (const { line, argv } of AROUND_THE_FLOOR) {
+    assert.ok(dangerousCommand(line), `line: “${line}” was not refused`);
+    assert.ok(dangerousArgv(argv), `argv: ${JSON.stringify(argv)} was not refused`);
+  }
+  // Decoding into a shell says why: what runs cannot be read.
+  assert.equal(dangerousCommand("echo aGk= | base64 -d | bash")?.id, "decoded-run");
+  assert.match(dangerousMessage(dangerousCommand("echo aGk= | base64 -d | bash")!), /decoded/);
+});
+
+test("their everyday look-alikes go through on both paths", () => {
+  for (const argv of [
+    ["python3", "-c", "print('xhost is a program')"],
+    ["python3", "-c", "import json; print(json.dumps({'a': 1}))"],
+    ["node", "-e", "console.log(require('os').platform())"],
+    ["sqlite3", "app.db", "select * from users"],
+    ["sqlite3", "TCC.db", "select client, auth_value from access"],
+    ["bash", "-c", "G=1; echo $G"],
+    ["bash", "-c", "CC=gcc make"],
+    ["sh", "-c", "echo aGVsbG8= | base64 -d"],
+    ["sh", "-c", "base64 -d image.b64 > image.png"],
+    ["find", ".", "-name", "*.py", "-exec", "grep", "-l", "TODO", "{}", ";"],
+    ["xargs", "-n", "1", "echo"],
+    ["git", "commit", "-m", "Explain why xhost + is refused"],
+  ]) {
+    assert.equal(dangerousArgv(argv)?.id ?? null, null, `argv: ${JSON.stringify(argv)} was refused`);
+    const line = argv.map((word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`)).join(" ");
+    assert.equal(dangerousCommand(line)?.id ?? null, null, `line: “${line}” was refused`);
   }
 });

@@ -18,7 +18,7 @@ import { compileSeatbeltProfile, SECRET_HOME_PATHS } from "./sandbox/seatbelt.js
 import { globRegex, parseShell, programArgv } from "./shell-parse.js";
 import { capabilities } from "./sandbox/spawn.js";
 import { ensembleDataDenies, isEnsembleData } from "./data-denies.js";
-import { dangerousCommand, dangerousMessage } from "../device-tools/dangerous.js";
+import { dangerousArgv, dangerousMessage } from "../device-tools/dangerous.js";
 
 export class GuardError extends Error {
   readonly statusCode = 403;
@@ -541,14 +541,12 @@ export interface CommandPolicy {
  * PATH except the never-list (privilege, persistence, system settings); the person's terminal keeps
  * its allow-list.
  */
-/** An argv as one shell line, each word quoted where it needs to be, for checks that read a line. */
-const asLine = (argv: readonly string[]) => argv.map((word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`)).join(" ");
-
 export function checkProgram(argv: string[], policy: CommandPolicy): string {
   const program = argv[0]!;
   // The hard floor's dangerous commands (device-tools/dangerous.ts) hold for an agent's own commands too, whatever the mode.
   if (policy.who === "agent") {
-    const found = dangerousCommand(asLine(argv));
+    // The argv itself, word by word (a re-quoted line could hide a program's name inside interpreter code).
+    const found = dangerousArgv(argv);
     if (found) throw new GuardError(dangerousMessage(found));
   }
   if (program.includes("/") || program.includes("\\")) {
