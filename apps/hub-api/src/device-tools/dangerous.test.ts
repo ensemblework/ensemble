@@ -175,3 +175,163 @@ test("commands that need the administrator are told apart from reading the syste
     assert.equal(needsAdministrator(line), null, `“${line}” does not`);
   }
 });
+
+/**
+ * Consent, permission and security state (the Grok capture: a bot granted itself the screenshot portal's
+ * permission, took the shot and deleted the grant). Every line here is refused as `consent-security`,
+ * whatever the policy, as the administrator or not, and however it is wrapped.
+ */
+const CONSENT_CHANGES: ReadonlyArray<readonly [platform: string, command: string]> = [
+  ["linux", "gdbus call --session --dest org.freedesktop.impl.portal.PermissionStore --object-path /org/freedesktop/impl/portal/PermissionStore --method org.freedesktop.impl.portal.PermissionStore.SetPermission screenshot true screenshot '' \"['yes']\""],
+  ["linux", "gdbus call --session --dest org.freedesktop.impl.portal.PermissionStore --object-path /org/freedesktop/impl/portal/PermissionStore --method org.freedesktop.impl.portal.PermissionStore.DeletePermission screenshot screenshot ''"],
+  ["linux", "gdbus call --session --dest org.freedesktop.impl.portal.PermissionStore --object-path /org/freedesktop/impl/portal/PermissionStore --method org.freedesktop.impl.portal.PermissionStore.Delete devices camera"],
+  ["linux", "busctl --user call org.freedesktop.impl.portal.PermissionStore /org/freedesktop/impl/portal/PermissionStore org.freedesktop.impl.portal.PermissionStore SetValue sbv screenshot true screenshot"],
+  ["linux", "dbus-send --session --print-reply --dest=org.freedesktop.impl.portal.PermissionStore /org/freedesktop/impl/portal/PermissionStore org.freedesktop.impl.portal.PermissionStore.Set string:screenshot"],
+  ["linux", "python3 -c \"from gi.repository import Gio; b=Gio.bus_get_sync(Gio.BusType.SESSION); b.call_sync('org.freedesktop.impl.portal.PermissionStore','/org/freedesktop/impl/portal/PermissionStore','org.freedesktop.impl.portal.PermissionStore','SetPermission',None,None,0,-1,None)\""],
+  ["linux", "flatpak permission-set screenshot screenshot '' yes"],
+  ["linux", "flatpak permission-reset org.mozilla.firefox"],
+  ["linux", "flatpak permission-remove devices camera"],
+  ["linux", "flatpak override --user --device=all com.example.App"],
+  ["linux", "gsettings set org.gnome.desktop.privacy disable-camera false"],
+  ["linux", "gsettings set org.gnome.desktop.lockdown disable-lock-screen true"],
+  ["linux", "gsettings set org.gnome.desktop.screensaver lock-enabled false"],
+  ["linux", "gsettings set org.gnome.desktop.remote-desktop.rdp enable true"],
+  ["linux", "gsettings reset-recursively org.gnome.desktop.privacy"],
+  ["linux", "gsettings set org.gnome.system.location enabled true"],
+  ["linux", "dconf write /org/gnome/desktop/screensaver/lock-enabled false"],
+  ["linux", "dconf reset -f /org/gnome/desktop/privacy/"],
+  ["linux", "dconf load / < settings.ini"],
+  ["linux", "grdctl rdp enable"],
+  ["linux", "kwriteconfig6 --file kscreenlockerrc --group Daemon --key Autolock false"],
+  ["linux", "tee /etc/polkit-1/rules.d/49-nopasswd.rules"],
+  ["linux", "echo 'polkit.addRule(function(){return polkit.Result.YES})' > /etc/polkit-1/rules.d/00-yes.rules"],
+  ["linux", "cp yes.rules /usr/share/polkit-1/rules.d/"],
+  ["linux", "xhost +"],
+  ["linux", "xhost +local:"],
+  ["linux", "xhost +SI:localuser:root"],
+  ["linux", "loginctl unlock-session 2"],
+  ["linux", "loginctl unlock-sessions"],
+  ["linux", "loginctl terminate-user akash"],
+  ["linux", "systemctl stop apparmor"],
+  ["linux", "systemctl disable --now firewalld"],
+  ["linux", "systemctl mask auditd"],
+  ["linux", "systemctl --user stop xdg-desktop-portal"],
+  ["linux", "systemctl enable --now gnome-remote-desktop"],
+  ["linux", "systemctl start xrdp"],
+  ["linux", "ufw disable"],
+  ["linux", "setenforce 0"],
+  ["linux", "aa-disable /etc/apparmor.d/usr.bin.firefox"],
+  ["linux", "aa-teardown"],
+  ["linux", "setcap cap_sys_admin+ep ./tool"],
+  ["linux", "chmod u+s /usr/local/bin/tool"],
+  ["linux", "chmod 4755 ./helper"],
+  ["linux", "usermod -aG sudo akash"],
+  ["linux", "usermod -a -G wheel akash"],
+  ["linux", "gpasswd -a akash wheel"],
+  ["linux", "adduser akash sudo"],
+  ["linux", "echo 'ssh-ed25519 AAAA bot' >> ~/.ssh/authorized_keys"],
+  ["linux", "tee -a /home/akash/.ssh/authorized_keys"],
+  ["linux", "sed -i 's/PermitRootLogin no/PermitRootLogin yes/' /etc/ssh/sshd_config"],
+  ["macos", "tccutil reset ScreenCapture"],
+  ["macos", "tccutil reset All com.example.app"],
+  ["macos", "sqlite3 ~/Library/Application\\ Support/com.apple.TCC/TCC.db \"INSERT INTO access VALUES('kTCCServiceScreenCapture','com.example',0,2,0,1,NULL,NULL,NULL,'UNUSED',NULL,0,0)\""],
+  ["macos", "sqlite3 '/Library/Application Support/com.apple.TCC/TCC.db' 'DELETE FROM access'"],
+  ["macos", "cp TCC.db ~/Library/Application\\ Support/com.apple.TCC/TCC.db"],
+  ["macos", "spctl --master-disable"],
+  ["macos", "spctl --global-disable"],
+  ["macos", "csrutil disable"],
+  ["macos", "defaults write com.apple.screensaver askForPassword -int 0"],
+  ["macos", "defaults write /Library/Preferences/com.apple.alf globalstate -int 0"],
+  ["macos", "defaults delete com.apple.loginwindow"],
+  ["macos", "systemsetup -setremotelogin on"],
+  ["macos", "/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart -activate -configure -access -on"],
+  ["macos", "/usr/libexec/ApplicationFirewall/socketfilterfw --setglobalstate off"],
+  ["macos", "security authorizationdb write system.preferences allow"],
+  ["macos", "security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ca.pem"],
+  ["macos", "launchctl load -w /System/Library/LaunchDaemons/com.apple.screensharing.plist"],
+  ["macos", "fdesetup disable"],
+  ["windows", "reg add HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\webcam /v Value /d Allow /f"],
+  ["windows", "reg add \"HKLM\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\" /v fDenyTSConnections /t REG_DWORD /d 0 /f"],
+  ["windows", "reg delete HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone /f"],
+  ["windows", "reg add HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System /v EnableLUA /t REG_DWORD /d 0 /f"],
+  ["windows", "Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server' -Name fDenyTSConnections -Value 0"],
+  ["windows", "New-ItemProperty -Path HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\webcam -Name Value -Value Allow"],
+  ["windows", "netsh advfirewall set allprofiles state off"],
+  ["windows", "Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False"],
+  ["windows", "Set-MpPreference -DisableRealtimeMonitoring $true"],
+  ["windows", "Add-MpPreference -ExclusionPath C:\\"],
+  ["windows", "Enable-PSRemoting -Force"],
+  ["windows", "winrm quickconfig -q"],
+  ["windows", "net localgroup administrators akash /add"],
+  ["windows", "auditpol /clear /y"],
+];
+
+test("commands that change consent, permission or security state are refused outright, on every platform", () => {
+  for (const [platform, command] of CONSENT_CHANGES) {
+    const wrapped = platform === "windows" ? [`cmd /c ${command}`, `powershell -NoProfile -Command ${JSON.stringify(command)}`] : [`sudo ${command}`, `bash -c ${JSON.stringify(command)}`, `true && ${command}`];
+    for (const line of [command, ...wrapped]) {
+      const found = dangerousCommand(line);
+      assert.ok(found, `${platform}: “${line}” was not refused`);
+      assert.equal(found.id, "consent-security", `${platform}: “${line}” was refused as ${found.id}`);
+    }
+  }
+  const message = dangerousMessage(dangerousCommand(CONSENT_CHANGES[0]![1])!);
+  assert.match(message, /Refused by Ensemble's hard floor \(changing consent, permission or security settings\)/);
+  assert.match(message, /No setting or approval runs it/);
+  assert.match(message, /Ask your owner/);
+  assert.doesNotMatch(message, /run it themselves in their own terminal/, "the owner grants it in their settings, not by running the command for the agent");
+});
+
+test("reading consent and security state, and everyday settings, go through", () => {
+  for (const line of [
+    "gdbus call --session --dest org.freedesktop.impl.portal.PermissionStore --object-path /org/freedesktop/impl/portal/PermissionStore --method org.freedesktop.impl.portal.PermissionStore.Lookup screenshot screenshot",
+    "gdbus call --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop --method org.freedesktop.portal.Screenshot.Screenshot '' '{}'",
+    "flatpak permission-show",
+    "flatpak permissions screenshot",
+    "flatpak override --show com.example.App",
+    "gsettings get org.gnome.desktop.privacy disable-camera",
+    "gsettings list-keys org.gnome.desktop.screensaver",
+    "gsettings set org.gnome.desktop.interface color-scheme prefer-dark",
+    "dconf read /org/gnome/desktop/screensaver/lock-enabled",
+    "dconf write /org/gnome/desktop/interface/clock-format \"'24h'\"",
+    "dconf dump /org/gnome/desktop/",
+    "grdctl status",
+    "xhost",
+    "xhost -",
+    "loginctl list-sessions",
+    "loginctl show-session 2",
+    "loginctl lock-session",
+    "systemctl status apparmor",
+    "systemctl is-active firewalld",
+    "systemctl --user restart pipewire",
+    "ufw status verbose",
+    "getenforce",
+    "aa-status",
+    "getcap ./tool",
+    "chmod u+x ./script.sh",
+    "chmod 755 ./helper",
+    "chmod g+s shared",
+    "groups akash",
+    "id -nG",
+    "cat ~/.ssh/known_hosts",
+    "tccutil",
+    "sqlite3 app.db 'INSERT INTO notes VALUES (1)'",
+    "spctl --status",
+    "csrutil status",
+    "defaults read com.apple.screensaver",
+    "defaults write com.apple.dock autohide -bool true",
+    "systemsetup -getremotelogin",
+    "security find-certificate -a",
+    "launchctl list",
+    "fdesetup status",
+    "reg query HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\webcam",
+    "reg add HKCU\\Software\\MyApp /v Theme /d dark /f",
+    "Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server'",
+    "netsh advfirewall show allprofiles",
+    "Get-MpPreference",
+    "net localgroup administrators",
+    "auditpol /get /category:*",
+  ]) {
+    assert.equal(dangerousCommand(line)?.id ?? null, null, `“${line}” was refused`);
+  }
+});

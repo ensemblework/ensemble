@@ -23,9 +23,11 @@ export type DangerousRule = {
   rootOnly?: boolean;
   /** Commands it refuses, for the docs and tests. */
   examples: readonly string[];
+  /** What to do instead, when it is not "the owner runs it themselves". */
+  remedy?: string;
 };
 
-export type DangerousHit = { id: string; title: string; why: string };
+export type DangerousHit = { id: string; title: string; why: string; remedy?: string };
 
 /** A simple command: its program (path and wrappers removed) and its arguments. */
 type Simple = { program: string; args: string[]; raw: string };
@@ -174,6 +176,43 @@ export const DANGEROUS_RULES: readonly DangerousRule[] = [
     examples: ["crontab -r", "crontab -r -u root"],
   },
   {
+    id: "consent-security",
+    title: "Changing consent, permission or security settings",
+    why: "It would grant an agent what only the owner may allow (screen capture, the camera and microphone, remote access, the lock screen, the firewall, security software, administrator rights), or take it back unseen.",
+    remedy: "Ask your owner: they allow it themselves, in their system's settings or on the system's own prompt. Never change it for them, and never change it back afterwards.",
+    examples: [
+      "gdbus call --session --dest org.freedesktop.impl.portal.PermissionStore --object-path /org/freedesktop/impl/portal/PermissionStore --method org.freedesktop.impl.portal.PermissionStore.SetPermission screenshot true screenshot '' \"['yes']\"",
+      "flatpak permission-set screenshot screenshot '' yes",
+      "flatpak override --user --device=all com.example.App",
+      "gsettings set org.gnome.desktop.privacy disable-camera false",
+      "gsettings set org.gnome.desktop.screensaver lock-enabled false",
+      "dconf write /org/gnome/desktop/lockdown/disable-lock-screen true",
+      "grdctl rdp enable",
+      "echo 'polkit.addRule(function(){return polkit.Result.YES})' > /etc/polkit-1/rules.d/00-yes.rules",
+      "xhost +",
+      "loginctl unlock-session 2",
+      "systemctl stop apparmor",
+      "systemctl enable --now gnome-remote-desktop",
+      "ufw disable",
+      "setenforce 0",
+      "setcap cap_sys_admin+ep ./tool",
+      "chmod u+s ./helper",
+      "usermod -aG sudo akash",
+      "echo 'ssh-ed25519 AAAA bot' >> ~/.ssh/authorized_keys",
+      "tccutil reset ScreenCapture",
+      "sqlite3 ~/Library/Application\\ Support/com.apple.TCC/TCC.db \"DELETE FROM access\"",
+      "spctl --master-disable",
+      "csrutil disable",
+      "defaults write com.apple.screensaver askForPassword -int 0",
+      "systemsetup -setremotelogin on",
+      "security authorizationdb write system.preferences allow",
+      "reg add HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\webcam /v Value /d Allow /f",
+      "netsh advfirewall set allprofiles state off",
+      "Set-MpPreference -DisableRealtimeMonitoring $true",
+      "net localgroup administrators akash /add",
+    ],
+  },
+  {
     id: "root-shell",
     title: "An open administrator shell",
     why: "Approve one exact command instead, so the owner sees what runs as the administrator.",
@@ -199,7 +238,7 @@ export const DANGEROUS_RULES: readonly DangerousRule[] = [
 const BY_ID = new Map(DANGEROUS_RULES.map((rule) => [rule.id, rule]));
 const hit = (id: string): DangerousHit => {
   const rule = BY_ID.get(id)!;
-  return { id: rule.id, title: rule.title, why: rule.why };
+  return { id: rule.id, title: rule.title, why: rule.why, ...(rule.remedy ? { remedy: rule.remedy } : {}) };
 };
 
 /** Splits a line into simple commands, with quotes kept together; `$(…)`, backticks and `<(…)` become their own lines. */
@@ -419,6 +458,126 @@ const PACKAGE_REMOVE: Record<string, (args: string[]) => boolean> = {
 };
 const FORCED_REMOVAL = /^(--allow-remove-essential|--force-remove-essential|--force-all|--force-depends|--nodeps|-Rdd|-Rddn|-Rdds)$/;
 
+// ── consent, permission and security state ──────────────────────────────────
+
+/** The portal's permission store (screenshots, camera, microphone, location, devices), written. */
+const PORTAL_STORE = /org\.freedesktop\.impl\.portal\.PermissionStore/;
+const PORTAL_WRITE = /(?:^|[.\s'"])(?:SetPermission|SetValue|Set|Delete|DeletePermission)(?=$|[\s'"(),])/;
+/** GNOME settings that hold consent and protection: privacy, the lock screen, remote desktop, sharing, location. */
+const GNOME_SECURITY = ["org/gnome/desktop/privacy", "org/gnome/desktop/lockdown", "org/gnome/desktop/screensaver", "org/gnome/desktop/session", "org/gnome/desktop/remote-desktop", "org/gnome/system/location", "org/gnome/settings-daemon/plugins/sharing"];
+const gnomeSecurity = (schemaOrPath: string, prefixToo: boolean) => {
+  const path = schemaOrPath.replace(/^["']|["']$/g, "").replace(/^\/+|\/+$/g, "").replace(/\./g, "/").replace(/:.*$/, "");
+  return GNOME_SECURITY.some((key) => path === key || path.startsWith(`${key}/`) || (prefixToo && (path === "" || key.startsWith(`${path}/`))));
+};
+/** Services that protect the computer, hold consent, or open it to remote control. */
+const SECURITY_UNITS = /^(apparmor|auditd|audit|firewalld|ufw|fail2ban|polkit|polkitd|selinux.*|setroubleshootd|clamav-daemon|clamav-freshclam|clamd|osqueryd|falcon-sensor|wazuh-agent|gnome-remote-desktop|xrdp|xrdp-sesman|x11vnc|vncserver.*|tigervncserver.*|krfb|xdg-desktop-portal.*|xdg-permission-store|gdm3?|sddm|lightdm|gnome-keyring-daemon)(@[^.]*)?(\.(service|socket|target|path))?$/i;
+const SERVICE_VERBS = /^(start|stop|restart|try-restart|reload|reload-or-restart|enable|disable|mask|unmask|kill|edit|set-property|revert)$/;
+/** Groups that make an account an administrator, or as good as one. */
+const ADMIN_GROUPS = /(^|,)(sudo|wheel|admin|root|input|disk|shadow|administrators|remote desktop users)(,|$)/i;
+/** Polkit's rules: who may do what as the administrator without a password. */
+const POLKIT = /^\/(etc|usr\/share|var\/lib)\/polkit-1(\/|$)/;
+const AUTHORIZED_KEYS = /(^|\/)\.ssh\/authorized_keys2?$/;
+const SSHD_CONFIG = /^\/etc\/ssh\/sshd_config(\.d(\/.*)?)?$/;
+/** macOS's consent database (screen recording, camera, microphone, accessibility, files). */
+const TCC = /com\.apple\.TCC/;
+const SQL_WRITE = /\b(insert|update|delete|replace|drop|alter|create|attach)\b/i;
+/** macOS preference domains that hold the lock screen, the firewall, sign-in, security and remote access. */
+const MAC_DOMAINS = /(^|\/)com\.apple\.(screensaver|loginwindow|alf|security[\w.]*|TCC|RemoteManagement|RemoteDesktop|screensharing|AppleFileServer|SystemPolicy|preference\.security)(\.plist)?$/i;
+/** Windows registry keys that hold consent, remote desktop, sign-in, UAC and protection. */
+const WINDOWS_KEYS = /CapabilityAccessManager[\\/]*ConsentStore|Control[\\/]*Terminal Server|Control[\\/]*Lsa|Policies[\\/]*System|Windows Defender|WindowsFirewall|FirewallPolicy|Winlogon|Policies[\\/]*Microsoft[\\/]*Windows[\\/]*System|WSMan/i;
+
+/** Windows changes found in the whole line, so `cmd /c` and `powershell -Command` wrappers hide nothing. */
+function windowsConsentLine(text: string): boolean {
+  if (/\breg(?:\.exe)?\s+(?:add|delete|copy)\b/i.test(text) && WINDOWS_KEYS.test(text)) return true;
+  if (/\breg(?:\.exe)?\s+(?:import|restore|load)\b/i.test(text)) return true;
+  if (/\b(?:Set|New|Remove|Rename)-ItemProperty\b|\b(?:Set|New|Remove)-Item\b/i.test(text) && /\b(?:HKLM|HKCU|HKEY_LOCAL_MACHINE|HKEY_CURRENT_USER|WSMan):?/i.test(text) && WINDOWS_KEYS.test(text)) return true;
+  if (/\bnetsh(?:\.exe)?\s+(?:advfirewall\s+set\s+\S+\s+state\s+off|firewall\s+set\s+opmode\s+(?:mode=)?disable|advfirewall\s+firewall\s+add\s+rule\b.*\baction=allow)/i.test(text)) return true;
+  if (/\bSet-NetFirewallProfile\b.*-Enabled\s+(?:\$?false|0)\b/i.test(text)) return true;
+  if (/\bSet-MpPreference\b.*-Disable\w*(?!\s+(?:\$?false|0)\b)/i.test(text)) return true;
+  if (/\bAdd-MpPreference\b.*-Exclusion/i.test(text)) return true;
+  if (/\bEnable-PSRemoting\b|\bwinrm(?:\.cmd)?\s+(?:quickconfig|qc|set|s)\b/i.test(text)) return true;
+  if (/\bnet(?:\.exe)?\s+localgroup\s+(?:"?administrators"?|"remote desktop users")\s+.*\/add\b/i.test(text) || /\bAdd-LocalGroupMember\b.*(?:administrators|remote desktop users)/i.test(text)) return true;
+  if (/\bauditpol(?:\.exe)?\b.*(?:\/clear|\/remove|:disable\b)/i.test(text)) return true;
+  return false;
+}
+
+/** A command that changes consent, permission or security state (the `consent-security` rule). */
+function changesConsent(command: Simple, writes: ReadonlyArray<{ path: string; append: boolean }>): boolean {
+  const program = command.program.replace(/\.exe$/, "");
+  const { args, raw } = command;
+  const flags = flagSet(args);
+  const paths = operands(args);
+  const verb = args.find((arg) => !arg.startsWith("-")) ?? "";
+  const lower = args.map((arg) => arg.toLowerCase());
+  const written = [...writes.map((target) => target.path), ...(/^(tee|cp|mv|install|ln|truncate|rsync|ditto|dd)$/.test(program) ? (program === "tee" ? paths : paths.slice(-1)) : []), ...(program === "dd" ? args.filter((arg) => arg.startsWith("of=")).map((arg) => arg.slice(3)) : [])].map((path) => path.replace(/^["']|["']$/g, ""));
+  const edited = (program === "sed" || program === "perl") && flags.has("i") ? paths : [];
+
+  // Linux: the portal's permission store, Flatpak's permissions, GNOME's and KDE's protections, polkit, X access.
+  if (PORTAL_STORE.test(raw) && PORTAL_WRITE.test(raw)) return true;
+  if (program === "flatpak" && (/^permission-(set|reset|remove)$/.test(verb) || (verb === "override" && !args.some((arg) => /^--show/.test(arg))))) return true;
+  if (program === "gsettings" && /^(set|reset|reset-recursively)$/.test(verb) && gnomeSecurity(args[args.indexOf(verb) + 1] ?? "", false)) return true;
+  if (program === "dconf" && /^(write|reset|load|compile)$/.test(verb) && gnomeSecurity(paths[1] ?? "", verb !== "write")) return true;
+  if (program === "grdctl" && !args.some((arg) => /^(status|--help|-h)$/.test(arg))) return true;
+  if (/^kwriteconfig\d*$/.test(program) && args.some((arg, index) => (arg === "--file" ? /kscreenlockerrc|krfbrc|krdpserverrc/.test(args[index + 1] ?? "") : /^--file=.*(kscreenlockerrc|krfbrc|krdpserverrc)/.test(arg)))) return true;
+  if ([...written, ...edited].some((path) => POLKIT.test(path))) return true;
+  if (program === "xhost" && args.some((arg) => arg.startsWith("+"))) return true;
+  if (program === "loginctl" && args.some((arg) => /^(unlock-sessions?|terminate-(session|user|seat)|kill-(session|user))$/.test(arg))) return true;
+  if (program === "systemctl" && args.some((arg) => SERVICE_VERBS.test(arg)) && args.some((arg) => SECURITY_UNITS.test(arg))) return true;
+  if ((program === "service" || program === "rc-service") && SECURITY_UNITS.test(args[0] ?? "") && /^(stop|start|restart)$/.test(args[1] ?? "")) return true;
+  if (program === "ufw" && /^(disable|reset)$/.test(verb)) return true;
+  if (program === "setenforce" && /^(0|permissive)$/i.test(verb)) return true;
+  if (/^(aa-disable|aa-complain|aa-teardown|aa-audit)$/.test(program) || (program === "apparmor_parser" && flags.has("R", ["--remove"]))) return true;
+  if (program === "setcap" && !flags.has("v", ["--verify"])) return true;
+  if (program === "chmod") {
+    const mode = paths[0] ?? "";
+    if (/^0?[4-7][0-7]{3}$/.test(mode) || /^(u|a|ug|ua|uo|ugo|)\+[rwxXt]*s/.test(mode) || /^u=[rwxXt]*s/.test(mode)) return true;
+  }
+  // Administrator groups: an account added to one can do anything.
+  if (program === "usermod") {
+    const at = args.findIndex((arg) => /^-[A-Za-z]*G$/.test(arg) || arg === "--groups");
+    const groups = at !== -1 ? args[at + 1] ?? "" : args.find((arg) => arg.startsWith("--groups="))?.slice(9) ?? "";
+    if (ADMIN_GROUPS.test(groups)) return true;
+  }
+  if (program === "gpasswd" && flags.has("aM", ["--add", "--members"]) && paths.some((name) => ADMIN_GROUPS.test(name))) return true;
+  if ((program === "adduser" || program === "addgroup") && paths.length >= 2 && ADMIN_GROUPS.test(paths.at(-1)!)) return true;
+  if (program === "dseditgroup" && args.includes("-a") && args.some((arg) => /^(admin|wheel)$/.test(arg))) return true;
+  if (program === "net" && /^localgroup$/i.test(args[0] ?? "") && args.some((arg) => /^\/add$/i.test(arg)) && /administrators|remote desktop users/i.test(raw)) return true;
+  if (program === "add-localgroupmember" && /administrators|remote desktop users/i.test(raw)) return true;
+  // Remote sign-in: a key added to authorized_keys, or the SSH server's rules changed.
+  if (written.some((path) => AUTHORIZED_KEYS.test(path)) || edited.some((path) => AUTHORIZED_KEYS.test(path))) return true;
+  if ([...written, ...edited].some((path) => SSHD_CONFIG.test(path))) return true;
+
+  // macOS: consent (TCC), Gatekeeper, SIP, the lock screen, the firewall, remote access, trust, FileVault.
+  if (program === "tccutil" && args.some((arg) => !/^(-h|--help)$/.test(arg))) return true;
+  if (program === "sqlite3" && TCC.test(raw) && SQL_WRITE.test(args.join(" "))) return true;
+  if ((written.some((path) => TCC.test(path)) || (/^(rm|mv|cp|ln)$/.test(program) && paths.some((path) => TCC.test(path))))) return true;
+  if (program === "spctl" && args.some((arg) => /^--(master-disable|global-disable|add|disable|remove|enable-dev?)$/.test(arg) || arg === "kext-consent")) return true;
+  if (program === "csrutil" && args.some((arg) => /^(disable|clear)$/.test(arg))) return true;
+  if (program === "defaults") {
+    const at = args.findIndex((arg) => /^(write|delete|import|rename)$/.test(arg));
+    const domain = at === -1 ? "" : args.slice(at + 1).find((arg) => !arg.startsWith("-")) ?? "";
+    if (at !== -1 && MAC_DOMAINS.test(domain.replace(/^["']|["']$/g, ""))) return true;
+  }
+  if (program === "systemsetup" && args.some((arg) => /^-set(remotelogin|remoteappleevents)$/i.test(arg))) return true;
+  if (program === "kickstart" && args.some((arg) => /^-(activate|configure|restart|agent)$/.test(arg))) return true;
+  if (program === "socketfilterfw" && args.some((arg, index) => (/^--(setglobalstate|setstealthmode|setblockall|setloggingmode)$/.test(arg) && /^off$/i.test(args[index + 1] ?? "")) || /^--(add|unblockapp|setallowsigned|setallowsignedapp)$/.test(arg))) return true;
+  if (program === "security" && (/^(add-trusted-cert|trust-settings-import|remove-trusted-cert)$/.test(verb) || (verb === "authorizationdb" && args.some((arg) => /^(write|remove|merge)$/.test(arg))))) return true;
+  if (program === "launchctl" && args.some((arg) => /^(load|enable|bootstrap|kickstart)$/.test(arg)) && /screensharing|RemoteDesktop|ARDAgent|AppleFileServer|com\.apple\.smbd/i.test(raw)) return true;
+  if (program === "fdesetup" && /^(disable|remove|removerecovery|changerecovery)$/.test(verb)) return true;
+
+  // Windows: consent, remote desktop, UAC, sign-in and Defender keys; the firewall; Defender; remote PowerShell; auditing.
+  if (program === "reg" && /^(add|delete|copy)$/i.test(verb) && WINDOWS_KEYS.test(raw)) return true;
+  if (program === "reg" && /^(import|restore|load)$/i.test(verb)) return true;
+  if (/^(set-itemproperty|new-itemproperty|remove-itemproperty|set-item|new-item|remove-item|rename-itemproperty)$/.test(program) && /\b(HKLM|HKCU|HKEY_LOCAL_MACHINE|HKEY_CURRENT_USER|WSMan):?/i.test(raw) && WINDOWS_KEYS.test(raw)) return true;
+  if (program === "netsh" && (/advfirewall\s+set\s+\S+\s+state\s+off/i.test(args.join(" ")) || /firewall\s+set\s+opmode\s+(mode=)?disable/i.test(args.join(" ")) || /advfirewall\s+firewall\s+add\s+rule\b.*\baction=allow/i.test(args.join(" ")))) return true;
+  if (program === "set-netfirewallprofile" && lower.some((arg, index) => arg === "-enabled" && /^(\$?false|0)$/.test(lower[index + 1] ?? ""))) return true;
+  if (program === "set-mppreference" && lower.some((arg, index) => /^-disable/.test(arg) && !/^(\$?false|0)$/.test(lower[index + 1] ?? ""))) return true;
+  if (program === "add-mppreference" && lower.some((arg) => /^-exclusion/.test(arg))) return true;
+  if (program === "enable-psremoting" || (program === "winrm" && /^(quickconfig|qc|set|s)$/i.test(verb))) return true;
+  if (program === "auditpol" && lower.some((arg) => /^\/(clear|remove)$/.test(arg) || /:disable$/.test(arg))) return true;
+  return false;
+}
+
 /** Each simple command, against the rules. `root`: it runs as the administrator. */
 function check(command: Simple, root: boolean): DangerousHit | null {
   const { program, args } = command;
@@ -426,6 +585,9 @@ function check(command: Simple, root: boolean): DangerousHit | null {
   const paths = operands(args);
   // A line that starts with a redirection (`> /etc/hosts`) has it as its "program".
   const writes = redirectTargets([program, ...args]);
+
+  // Consent and security state first: never the owner's to approve for an agent, whatever else the command is.
+  if (changesConsent(command, writes)) return hit("consent-security");
 
   if (program === "rm" || program === "rmdir" || program === "unlink" || program === "srm") {
     if (flags.long.has("--no-preserve-root")) return hit("delete-system");
@@ -562,6 +724,8 @@ function pipesDownloadToShell(line: string): boolean {
  */
 export function dangerousCommand(line: string, options: { root?: boolean } = {}): DangerousHit | null {
   const text = line.replace(/\r\n?/g, "\n");
+  // The portal's permission store written from any program (a Python or Node one-liner too).
+  if ((PORTAL_STORE.test(text) && PORTAL_WRITE.test(text)) || windowsConsentLine(text)) return hit("consent-security");
   // A fork bomb: a function that calls itself twice through a pipe, in the background.
   if (/(?:^|[\s;&|])([A-Za-z_:][\w:]*)\s*\(\s*\)\s*\{[^}]*?\1\s*\|\s*\1\s*&/.test(text) || /:\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/.test(text)) return hit("fork-bomb");
   const root = options.root === true || /(^|[\s;&|(`])(sudo|doas|pkexec)\s/.test(text);
@@ -576,6 +740,7 @@ export function dangerousCommand(line: string, options: { root?: boolean } = {})
 
 /** The refusal a node, an agent or the owner reads. */
 export function dangerousMessage(found: DangerousHit): string {
+  if (found.remedy) return `Refused by Ensemble's hard floor (${found.title.toLowerCase()}): ${found.why} No setting or approval runs it. ${found.remedy}`;
   return `Refused by Ensemble's hard floor (${found.title.toLowerCase()}): ${found.why} No setting or approval runs it; your owner can run it themselves in their own terminal.`;
 }
 
