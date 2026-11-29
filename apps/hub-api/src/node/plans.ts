@@ -1384,7 +1384,8 @@ export async function revisePlan(
     const ids = new Map<string, string>();
     let position = rows.length;
     for (const step of change.add ?? []) ids.set(step.id, `s${++position}-${randomUUID().slice(0, 6)}`);
-    const resolve = (ref: string) => ids.get(ref) ?? rows.find((row) => row.id === ref)?.id ?? [...rows].reverse().find((row) => `@${row.handle}` === ref || row.handle === ref.replace(/^@/, ""))?.id;
+    // An existing step's id comes before a new step's label (node/plan-tools.ts resolves names the same way).
+    const resolve = (ref: string) => rows.find((row) => row.id === ref)?.id ?? ids.get(ref) ?? [...rows].reverse().find((row) => `@${row.handle}` === ref || row.handle === ref.replace(/^@/, ""))?.id;
     position = rows.length;
     for (const step of change.add ?? []) {
       const target = change.nodes?.get(step.to);

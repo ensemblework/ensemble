@@ -557,16 +557,22 @@ test("a lead may name a step by its short id, its member or words of its brief; 
   script = (turn) => {
     if (turn.slug !== "manager") return { text: "(no reply)" };
     if (turn.transcript.includes("ask the other builder")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, add: [{ id: "builder2b", to: "builder-2", kind: "build", brief: "Escape | in record titles in Markdown tables.", replaces: "swe1" }] } }], then: "Trying." };
+    if (turn.transcript.includes("redo the review")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, add: [{ id: "again", to: "builder-2", kind: "build", brief: "Escape | in record titles.", replaces: "review" }] } }], then: "Trying." };
     if (turn.transcript.includes("give it to the other builder")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, add: [{ id: "swe1b", to: "builder-2", kind: "build", brief: "Escape | in record titles in Markdown tables.", replaces: "builder" }] } }], then: "@builder-2 takes it." };
-    if (turn.transcript.includes("then check it")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, add: [{ id: "chk", to: "builder", kind: "review", requirementIds: ["R1"], brief: "Review the escaping.", after: ["s2"], verifies: "record titles" }] } }], then: "@builder reviews it." };
-    return { calls: [{ name: "node_assign", arguments: { to: "builder", deliverable: "Escape | in record titles in Markdown tables.", kind: "build", folder: "~/ensemble-workspace/live-test" } }], then: "@builder fixes it." };
+    if (turn.transcript.includes("then check it")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, add: [{ id: "chk", to: "builder", kind: "review", requirementIds: ["R1"], brief: "Review the escaping.", after: ["s2"], verifies: "in record titles" }] } }], then: "@builder reviews it." };
+    return { calls: [{ name: "node_assign", arguments: { to: "builder", deliverable: "Escape | in record titles in Markdown tables, ready for review.", kind: "build", folder: "~/ensemble-workspace/live-test" } }], then: "@builder fixes it." };
   };
   await post(mira, room.id, "@manager fix the tables");
   planId = (await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } })).id;
   const first = (await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: planId } })).id;
   // A name that fits no step: refused, with each step's id, short id, member, kind, state and brief.
   await post(mira, room.id, "@manager ask the other builder");
-  assert.match(toolResults.join("\n"), /“swe1” is not a step of this plan\.[\s\S]*The plan's steps \(use the id, the short id, or the member when it has one open step\):\\n- s1-[0-9a-f]{6} \(s1\): @builder, build, working: “Escape \| in record titles/);
+  assert.match(toolResults.join("\n"), /“swe1” is not a step of this plan\.[\s\S]*The plan's steps \(use the id, the short id, or the member when it has one unfinished step\):\\n- s1-[0-9a-f]{6} \(s1\): @builder, build, working: “Escape \| in record titles/);
+  // A word of the working build's brief never names the step a replacement stops.
+  toolResults.length = 0;
+  await post(mira, room.id, "@manager redo the review");
+  assert.match(toolResults.join("\n"), /“review” is not a step of this plan\.[\s\S]*The plan's steps/);
+  assert.equal((await loadPlan(h.prisma, planId))!.data.steps.length, 1, "nothing replaced");
   // The member that has the one open step, and a label of the lead's own for the new step.
   await post(mira, room.id, "@manager give it to the other builder");
   assert.match(toolResults.join("\n"), /1 replaced/);

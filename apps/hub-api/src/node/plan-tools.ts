@@ -22,7 +22,7 @@ import { activeHeuristics } from "./heuristics.js";
 import { roomSettings } from "./store.js";
 import { statusQuestion } from "./budget.js";
 import { changeRules, crewRulesOf, ownersWords, type StoredCrewRules } from "./crew-rules.js";
-import { resolveStep, stepList, type RefStep } from "./step-refs.js";
+import { resolveStep, stepById, stepList, type RefStep } from "./step-refs.js";
 
 /**
  * Tools that make or change a plan. A lead's turn that called one of them talks through the plan's card (its
@@ -221,7 +221,7 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
       description:
         "Change a plan you lead while it runs, in one call. When your owner changes what they asked for: amend (their message this turn answers is taken as written; in a turn they did not start, text: their words quoted exactly; steps: the step ids it touches, left out for every unfinished step): working steps get it in their session or redo with it, finished steps you name redo with it, and every packet carries it from now on; restate the rules it changes as constraints notes. " +
         "Also: new constraints (they apply to every step's next instructions; an empty string clears one; notes replace the list; parallel changes only steps that have not started), " +
-        "steps to add (after may name new step ids, existing step ids from the card, or @handle for that node's latest step; an integration step names its builds in integrates; replaces: the id of a step this one takes over, with another member, agent, model or brief; a working step is stopped first), waiting steps to cancel, requirements to add or defer with a reason, " +
+        "steps to add (after may name new step ids, existing step ids or short ids from the card, @handle for that node's latest step, or three or more words of a step's brief; an integration step names its builds in integrates; replaces: the id or short id of a step this one takes over, with another member, agent, model or brief; a working step is stopped first), waiting steps to cancel (by id), requirements to add or defer with a reason, " +
         "artifacts with a new hash or version (finished steps that used the old one hold a conflict), and resolve for conflicts: forward redoes the step with the new version, keep accepts its result as it is.",
       input: z
         .object({
@@ -236,7 +236,7 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
           amend: z
             .object({
               text: z.string().trim().min(1).max(4000).optional().describe("Only in a turn your owner did not start: their change, quoted exactly from their message. In a turn their message started, that message is taken as written."),
-              steps: z.array(z.string().trim().min(1).max(60)).max(30).optional().describe("Step ids (or @handle for that member's latest step) the change touches. Left out: every step not finished yet."),
+              steps: z.array(z.string().trim().min(1).max(60)).max(30).optional().describe("Step ids or short ids (or @handle when that member has one unfinished step) the change touches. Left out: every step not finished yet."),
             })
             .strict()
             .optional(),
@@ -261,27 +261,31 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
         // Validate the plan as it would be: existing steps (less those replaced or cancelled) plus the new ones.
         const existing = new Set(plan.data.steps.map((row) => row.id));
         const problems: string[] = [];
-        // Steps are named forgivingly (node/step-refs.ts): the id, its short id, the member's one open step, words of its brief.
-        // A new step's own label names it; a name that fits no step, or several, is refused with every step's references.
+        // Steps are named by their id, short id or member (node/step-refs.ts); after and verifies also by words of a brief.
+        // An existing step's id or short id comes before a new step's own label; a name that fits no step, or several, is
+        // refused with every step's references. Replacing, cancelling, resolving and amending a step name it exactly.
         const labels = new Set((input.add ?? []).map((step) => step.id));
+        const steps = plan.data.steps as RefStep[];
         let unknown = false;
-        const resolve = (ref: string, what: string, prefer: "open" | "latest" = "open"): string | null => {
-          if (labels.has(ref) && !existing.has(ref)) return ref;
-          const found = resolveStep(ref, plan.data.steps as RefStep[], { prefer });
+        const resolve = (ref: string, what: string, how: { prefer?: "open" | "latest"; destructive?: boolean } = {}): string | null => {
+          const byId = stepById(ref, steps);
+          if (!byId && labels.has(ref)) return ref;
+          const found = byId ?? resolveStep(ref, steps, how);
           if ("id" in found) return found.id;
           problems.push(`${what}: ${found.problem}`);
           unknown = true;
           return null;
         };
+        const exact = { destructive: true } as const;
         // A replacement takes the place of a stuck step: what it covers and checks, unless it says otherwise.
         const replaced = new Map<string, string>();
         const added = (input.add ?? []).map((step) => {
-          const oldId = step.replaces ? resolve(step.replaces, `Step “${step.id}” replaces “${step.replaces}”`) : null;
+          const oldId = step.replaces ? resolve(step.replaces, `Step “${step.id}” replaces “${step.replaces}”`, exact) : null;
           const old = oldId ? plan.data.steps.find((row) => row.id === oldId) : undefined;
           if (old?.supersededBy) problems.push(`Step “${old.id}” was already replaced by “${old.supersededBy}”.`);
           if (old) replaced.set(old.id, step.id);
-          const given = step.after.map((ref) => resolve(ref, `Step “${step.id}” comes after “${ref}”`, "latest")).filter((id): id is string => Boolean(id) && id !== old?.id);
-          const verifies = step.verifies ? resolve(step.verifies, `Step “${step.id}” checks “${step.verifies}”`, "latest") : null;
+          const given = step.after.map((ref) => resolve(ref, `Step “${step.id}” comes after “${ref}”`, { prefer: "latest" })).filter((id): id is string => Boolean(id) && id !== old?.id);
+          const verifies = step.verifies ? resolve(step.verifies, `Step “${step.id}” checks “${step.verifies}”`, { prefer: "latest" }) : null;
           return {
             ...step,
             ...(old ? { replaces: old.id } : {}),
@@ -289,10 +293,10 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
             requirementIds: step.requirementIds.length ? step.requirementIds : (old?.requirementIds ?? []),
             ...(old?.acceptanceIds?.length && !step.acceptanceIds ? { acceptanceIds: old.acceptanceIds } : {}),
             verifies: verifies ?? old?.verifies ?? undefined,
-            ...(step.integrates ? { integrates: step.integrates.map((ref) => resolve(ref, `Step “${step.id}” integrates “${ref}”`, "latest")).filter((id): id is string => Boolean(id)) } : {}),
+            ...(step.integrates ? { integrates: step.integrates.map((ref) => resolve(ref, `Step “${step.id}” integrates “${ref}”`, { prefer: "latest" })).filter((id): id is string => Boolean(id)) } : {}),
           };
         });
-        const cancel = (input.cancel ?? []).map((ref) => resolve(ref, `cancel names “${ref}”`)).filter((id): id is string => Boolean(id));
+        const cancel = (input.cancel ?? []).map((ref) => resolve(ref, `cancel names “${ref}”`, exact)).filter((id): id is string => Boolean(id));
         if (members) problems.push(...selfWorkProblems(added.map((step) => ({ id: step.id, kind: step.kind, worker: nodes.get(step.to)?.node.id ?? step.to })), node.id, members));
         // The owner's change: their words (as written, else the message this turn answers) and the steps it touches.
         // The owner's change: the message of theirs this turn answers, as written; in a turn they did not start, the words you quote.
@@ -302,10 +306,10 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
         // Asking how the work is going changes nothing: answer it.
         if (input.amend && scope.ownerMessage?.trim() && statusQuestion(scope.ownerMessage)) problems.push("Your owner asked how the work is going; that is not a change of plan. Answer them, and leave the plan as it is: amend only takes a change they asked for.");
         else if (input.amend && !asked) problems.push("amend needs your owner's words (text): this turn has no message of theirs to take them from. Quote the message in which they asked for the change.");
-        const amendSteps = (input.amend?.steps ?? []).map((ref) => resolve(ref, `amend names “${ref}”`)).filter((id): id is string => id !== null && existing.has(id));
+        const amendSteps = (input.amend?.steps ?? []).map((ref) => resolve(ref, `amend names “${ref}”`, exact)).filter((id): id is string => id !== null && existing.has(id));
         const settled: Array<{ step: string; how: "forward" | "keep" }> = [];
         for (const item of input.resolve ?? []) {
-          const id = resolve(item.step, `resolve names “${item.step}”`);
+          const id = resolve(item.step, `resolve names “${item.step}”`, exact);
           const target = id ? plan.data.steps.find((row) => row.id === id) : undefined;
           if (target && !openConflicts(target).length) problems.push(`Step “${target.id}” has no conflict to resolve.`);
           else if (target) settled.push({ step: target.id, how: item.how });
@@ -331,7 +335,7 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
             { briefMax: BRIEF_MAX, maxSteps: limits.maxSteps, maxRequirements: limits.maxRequirements },
           ),
         );
-        if (problems.length) throw new ToolBlockedError(`The revision needs changes:\n- ${problems.join("\n- ")}${unknown ? `\n${stepList(plan.data.steps as RefStep[])}` : ""}`, "Fix these and call node_plan_revise again.");
+        if (problems.length) throw new ToolBlockedError(`The revision needs changes:\n- ${problems.join("\n- ")}${unknown ? `\n${stepList(steps)}` : ""}`, "Fix these and call node_plan_revise again.");
         try {
           const result = await revisePlan(ctx.app, plan.mission.id, {
             add: added,
