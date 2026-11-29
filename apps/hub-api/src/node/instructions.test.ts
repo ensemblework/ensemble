@@ -7,10 +7,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { renderSection, sectionText, type SectionName } from "@ensemble/prompts";
-import { DEFAULT_CONTEXT_CONFIG } from "../context/config.js";
-import { assembleNode, NODE_BUDGETS, packetSections, type NodeFacts } from "./instructions.js";
-import { StepReport } from "./report.js";
-import { NODE_TEMPLATES } from "./templates.js";
+import type { NodeFacts } from "./instructions.js";
+
+// The modules below load the server's config, which wants a database address; these tests never use one.
+process.env.DATABASE_URL ??= "postgresql://localhost/unused";
+const { DEFAULT_CONTEXT_CONFIG } = await import("../context/config.js");
+const { assembleNode, NODE_BUDGETS, packetSections } = await import("./instructions.js");
+const { StepReport } = await import("./report.js");
+const { NODE_TEMPLATES } = await import("./templates.js");
 
 const charterOf = (id: string) => NODE_TEMPLATES.find((row) => row.id === id)!.charter;
 

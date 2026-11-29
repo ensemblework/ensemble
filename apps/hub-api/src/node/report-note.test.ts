@@ -7,8 +7,12 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compilePacket } from "./packet.js";
-import { replanNote, reportNote, stepNote, unverifiedSteps, type PlanData, type PlanStep } from "./plans.js";
+import type { PlanData, PlanStep } from "./plans.js";
+
+// node/plans.ts loads the server's config, which wants a database address; these tests never use one.
+process.env.DATABASE_URL ??= "postgresql://localhost/unused";
+const { compilePacket } = await import("./packet.js");
+const { replanNote, reportNote, stepNote, unverifiedSteps } = await import("./plans.js");
 
 function step(over: Partial<PlanStep> & Pick<PlanStep, "id" | "kind">): PlanStep {
   return {
