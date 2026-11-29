@@ -97,6 +97,7 @@ import { formatEntityText, linkedRefs, refLink, refsInText, type AssistantRef } 
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { Assembled } from "@ensemble/prompts";
 import type { Redis } from "ioredis";
+import { webSearchLimit } from "./tools/graph.js";
 
 /** Bodies handed back to the model, so one long note cannot eat the window. */
 export const MAX_TOOL_RESULT_CHARS = 6000;
@@ -1931,7 +1932,7 @@ function toolContext(args: AssistantTurnArgs): ToolContext {
     ...(args.code ? { code: args.code } : {}),
     ...(args.toolsOff?.length ? { toolsOff: args.toolsOff } : {}),
     // A node's turn may research at length; the Hub chat's searches are counted (graph.ts, hub_web_search).
-    ...(args.agentPersona === undefined && args.nodeInstructions === undefined ? { turn: { webSearches: 0 } } : {}),
+    ...(args.agentPersona === undefined && args.nodeInstructions === undefined ? { turn: { webSearches: 0, webSearchLimit: webSearchLimit(args.message) } } : {}),
     ...(isSubscriptionProvider(args.provider) ? { ownPlan: true } : {}),
   };
 }

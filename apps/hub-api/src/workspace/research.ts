@@ -7,9 +7,11 @@
  */
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import { researchFetch, researchGet, ResearchError, setResearchFetchForTests, xmlField } from "../research/http.js";
+import { researchFetch, researchGet, ResearchError, researchSeam, setResearchFetchForTests, xmlField } from "../research/http.js";
+import { keyedEngines, keyedFailure, keyedSearch, withSites, type KeyedEngine, type SearchFilters } from "../research/keyed-search.js";
 
 export { ResearchError };
+export type { SearchFilters };
 export { searchPapers, type Paper } from "../research/papers.js";
 
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36 Ensemble";
@@ -109,7 +111,7 @@ const SEARCH_TIMEOUT_MS = 15_000;
 
 const searchFetch: typeof fetch = (input, init) => researchFetch(input as string | URL, init);
 
-/** Tests answer the search requests themselves (the research tools' seam: research/http.ts). */
+/** Tests answer the search requests themselves (the research tools' seam: research/http.ts); nothing kept carries over. */
 export function setWebSearchFetchForTests(fn: typeof fetch | null): void {
   setResearchFetchForTests(fn);
 }
@@ -122,12 +124,36 @@ export function searchMarket(value: string | null | undefined): string | null {
   return found ? `${found[1]!.toLowerCase()}-${found[2]!.toUpperCase()}` : null;
 }
 
+const DAY_MS = 86_400_000;
+const epochDay = (day: string) => Math.floor(Date.parse(`${day}T00:00:00Z`) / DAY_MS);
+const todayIso = () => new Date().toISOString().slice(0, 10);
+
+/** A result on one of the sites asked (a subdomain counts), and not dated outside the days asked; an undated one is kept. */
+function fits(hit: SearchHit, filters: SearchFilters): boolean {
+  if (filters.sites?.length) {
+    let host = "";
+    try {
+      host = new URL(hit.site ?? hit.url).hostname.toLowerCase().replace(/^www\./, "");
+    } catch {
+      return false;
+    }
+    if (!filters.sites.some((site) => host === site || host.endsWith(`.${site}`))) return false;
+  }
+  if (hit.published && (filters.after || filters.before)) {
+    const day = hit.published.slice(0, 10);
+    if ((filters.after && day < filters.after) || (filters.before && day > filters.before)) return false;
+  }
+  return true;
+}
+
 /** Bing's RSS results (no key): titles, links and descriptions, without Bing's own links. */
-async function bingSearch(query: string, market: string | null, signal?: AbortSignal, freshness?: Freshness): Promise<SearchHit[]> {
+async function bingSearch(query: string, market: string | null, signal: AbortSignal | undefined, filters: SearchFilters): Promise<SearchHit[]> {
   const url = new URL("https://www.bing.com/search");
   url.searchParams.set("format", "rss");
-  url.searchParams.set("q", query);
-  if (freshness) url.searchParams.set("filters", BING_WEB[freshness]);
+  url.searchParams.set("q", withSites(query, filters.sites));
+  // A day range is Bing's ez5 filter, in days since 1970; else its past day, week or month.
+  if (filters.after || filters.before) url.searchParams.set("filters", `ex1:"ez5_${epochDay(filters.after ?? "1990-01-01")}_${epochDay(filters.before ?? todayIso())}"`);
+  else if (filters.freshness) url.searchParams.set("filters", BING_WEB[filters.freshness]);
   if (market) {
     url.searchParams.set("mkt", market);
     url.searchParams.set("setlang", market);
@@ -162,8 +188,10 @@ async function bingSearch(query: string, market: string | null, signal?: AbortSi
   return hits;
 }
 
-async function webSearchOnce(query: string, endpoint: string, signal?: AbortSignal, freshness?: Freshness): Promise<SearchHit[]> {
-  const body = new URLSearchParams({ q: query, kl: "wt-wt", ...(freshness ? { df: DUCK[freshness] } : {}) });
+async function webSearchOnce(query: string, endpoint: string, signal: AbortSignal | undefined, filters: SearchFilters): Promise<SearchHit[]> {
+  // DuckDuckGo takes a day range as from..to.
+  const df = filters.after || filters.before ? `${filters.after ?? "1990-01-01"}..${filters.before ?? todayIso()}` : filters.freshness ? DUCK[filters.freshness] : null;
+  const body = new URLSearchParams({ q: withSites(query, filters.sites), kl: "wt-wt", ...(df ? { df } : {}) });
   const response = await searchFetch(endpoint, {
     method: "POST",
     headers: { "User-Agent": UA, "Content-Type": "application/x-www-form-urlencoded" },
@@ -190,31 +218,84 @@ async function webSearchOnce(query: string, endpoint: string, signal?: AbortSign
   return hits;
 }
 
+/** A search's answer, kept a few minutes: the same search again (a retry, the next turn) asks no engine. */
+const KEEP_SEARCH_MS = 10 * 60_000;
+const KEEP_SEARCHES = 200;
+const keptSearches = new Map<string, { until: number; found: WebSearchFound }>();
+let keptSeam = -1;
+
+export type WebSearchFound = {
+  hits: SearchHit[];
+  engine: "bing" | "duckduckgo" | KeyedEngine;
+  /** Why a server's own search service did not answer (its name and status, never its key), when one was tried. */
+  failed?: string[];
+};
+
+/** Results of `more` that `hits` does not have yet, after them. */
+function merged(hits: SearchHit[], more: SearchHit[]): SearchHit[] {
+  const out = [...hits];
+  for (const hit of more) if (!out.some((row) => row.url === hit.url)) out.push(hit);
+  return out;
+}
+
 /**
- * A web search with no key, in order: Bing's RSS results (for a market such as en-US when given), then
- * DuckDuckGo's HTML page, each for the past day, week or month when `freshness` asks. Empty when both answered
- * with nothing; ResearchError when neither answered.
+ * A web search: the server's own search service first (Brave, Tavily or SearXNG, research/keyed-search.ts), then
+ * with no key Bing's RSS results (for a market such as en-US when given) and DuckDuckGo's HTML page, which is also
+ * asked when Bing finds fewer than 3. `sites` and a day range (`after`, `before`) or `freshness` go to each engine
+ * in its own terms and are checked again on what comes back. Empty when the engines answered with nothing;
+ * ResearchError when none answered.
  */
-export async function webSearchFrom(query: string, options: { signal?: AbortSignal; market?: string | null; freshness?: Freshness } = {}): Promise<{ hits: SearchHit[]; engine: "bing" | "duckduckgo" }> {
-  const { signal, freshness } = options;
+export async function webSearchFrom(query: string, options: { signal?: AbortSignal; market?: string | null } & SearchFilters = {}): Promise<WebSearchFound> {
+  const { signal } = options;
+  const market = searchMarket(options.market);
+  const filters: SearchFilters = { freshness: options.freshness, after: options.after, before: options.before, sites: options.sites };
+  const key = JSON.stringify({ query, market, ...filters });
+  if (keptSeam !== researchSeam()) {
+    keptSearches.clear();
+    keptSeam = researchSeam();
+  }
+  const kept = keptSearches.get(key);
+  if (kept && kept.until > Date.now()) return kept.found;
+  const keep = (found: WebSearchFound): WebSearchFound => {
+    if (found.hits.length) {
+      keptSearches.delete(key);
+      keptSearches.set(key, { until: Date.now() + KEEP_SEARCH_MS, found });
+      while (keptSearches.size > KEEP_SEARCHES) keptSearches.delete(keptSearches.keys().next().value!);
+    }
+    return found;
+  };
+  const failed: string[] = [];
+  const withFailures = (found: WebSearchFound): WebSearchFound => (failed.length ? { ...found, failed } : found);
   let answered = false;
+  for (const engine of keyedEngines()) {
+    try {
+      const hits = (await keyedSearch(engine, query, { ...filters, market, signal })).filter((hit) => fits(hit, filters));
+      if (hits.length) return keep(withFailures({ hits, engine }));
+      answered = true;
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      failed.push(keyedFailure(engine, error));
+    }
+  }
+  let found: SearchHit[] = [];
   try {
-    const hits = await bingSearch(query, searchMarket(options.market), signal, freshness);
-    if (hits.length) return { hits, engine: "bing" };
+    found = (await bingSearch(query, market, signal, filters)).filter((hit) => fits(hit, filters));
     answered = true;
+    if (found.length >= 3) return keep(withFailures({ hits: found, engine: "bing" }));
   } catch (error) {
     if (signal?.aborted) throw error;
   }
   for (const endpoint of ["https://html.duckduckgo.com/html/", "https://duckduckgo.com/html/"]) {
     try {
-      const hits = await webSearchOnce(query, endpoint, signal, freshness);
-      if (hits.length) return { hits, engine: "duckduckgo" };
+      const more = (await webSearchOnce(query, endpoint, signal, filters)).filter((hit) => fits(hit, filters));
       answered = true;
+      if (found.length || more.length) return keep(withFailures({ hits: merged(found, more).slice(0, 8), engine: found.length ? "bing" : "duckduckgo" }));
     } catch (error) {
       if (signal?.aborted) throw error;
     }
   }
-  if (answered) return { hits: [], engine: "bing" };
+  if (found.length) return keep(withFailures({ hits: found, engine: "bing" }));
+  if (answered) return withFailures({ hits: [], engine: "bing" });
   throw new ResearchError("Web search is unavailable.");
 }
 
@@ -223,8 +304,8 @@ export async function webSearch(query: string, signal?: AbortSignal, options: { 
 }
 
 /** Stories of the time asked, newest first; undated ones last. */
-function freshFirst(hits: SearchHit[], freshness: Freshness, limit: number): SearchHit[] {
-  const since = Date.now() - FRESH_MS[freshness];
+function freshFirst(hits: SearchHit[], freshness: Freshness | null, limit: number): SearchHit[] {
+  const since = freshness ? Date.now() - FRESH_MS[freshness] : -Infinity;
   return hits
     .filter((hit) => !hit.published || Date.parse(hit.published) >= since)
     .map((hit, order) => ({ hit, order }))
@@ -234,11 +315,12 @@ function freshFirst(hits: SearchHit[], freshness: Freshness, limit: number): Sea
 }
 
 /** Bing's news feed (no key): each story's publisher link (from Bing's click link), date and source. */
-async function bingNews(query: string, market: string | null, freshness: Freshness, signal?: AbortSignal): Promise<SearchHit[]> {
+async function bingNews(query: string, market: string | null, freshness: Freshness | null, signal?: AbortSignal): Promise<SearchHit[]> {
   const url = new URL("https://www.bing.com/news/search");
   url.searchParams.set("q", query);
   url.searchParams.set("format", "rss");
-  url.searchParams.set("qft", BING_NEWS[freshness]);
+  // A day range has no interval here: its days are checked on the stories.
+  if (freshness) url.searchParams.set("qft", BING_NEWS[freshness]);
   if (market) {
     url.searchParams.set("mkt", market);
     url.searchParams.set("setlang", market);
@@ -265,10 +347,15 @@ async function bingNews(query: string, market: string | null, freshness: Freshne
 }
 
 /** Google News's feed (no key): its links open the story through Google; the publisher's name and site come beside them. */
-async function googleNews(query: string, market: string | null, freshness: Freshness, signal?: AbortSignal): Promise<SearchHit[]> {
+async function googleNews(query: string, market: string | null, window: Freshness | { after?: string; before?: string }, signal?: AbortSignal): Promise<SearchHit[]> {
   const [language, country] = (market ?? "en-US").split("-") as [string, string];
   const url = new URL("https://news.google.com/rss/search");
-  url.searchParams.set("q", `${query} when:${GOOGLE_WHEN[freshness]}`);
+  // Google News takes a day range as after: and before: (before is exclusive, so the day after).
+  const range =
+    typeof window === "string"
+      ? `when:${GOOGLE_WHEN[window]}`
+      : [window.after ? `after:${window.after}` : "", window.before ? `before:${new Date(Date.parse(`${window.before}T00:00:00Z`) + DAY_MS).toISOString().slice(0, 10)}` : ""].filter(Boolean).join(" ");
+  url.searchParams.set("q", `${query} ${range}`.trim());
   url.searchParams.set("hl", `${language}-${country}`);
   url.searchParams.set("gl", country);
   url.searchParams.set("ceid", `${country}:${language}`);
@@ -289,36 +376,54 @@ async function googleNews(query: string, market: string | null, freshness: Fresh
 }
 
 /**
- * News stories (no key): Bing's news feed, then Google News, for the past day, week (the default) or month, each
- * with its link, publisher and date, newest first. ResearchError when neither answered.
+ * News stories: the server's own search service first (research/keyed-search.ts), then with no key Bing's news
+ * feed and Google News, for the past day, week (the default) or month, or a day range, and only from `sites` when
+ * given; each with its link, publisher and date, newest first. ResearchError when none answered.
  */
 export async function newsSearch(
   query: string,
-  options: { signal?: AbortSignal; market?: string | null; freshness?: Freshness; limit?: number } = {},
-): Promise<{ hits: SearchHit[]; engine: "bing_news" | "google_news"; note?: string }> {
+  options: { signal?: AbortSignal; market?: string | null; limit?: number } & SearchFilters = {},
+): Promise<{ hits: SearchHit[]; engine: "bing_news" | "google_news" | KeyedEngine; note?: string; failed?: string[] }> {
+  const ranged = Boolean(options.after || options.before);
   const freshness = options.freshness ?? "week";
   const market = searchMarket(options.market);
   const limit = options.limit ?? 10;
+  const filters: SearchFilters = { freshness: options.freshness, after: options.after, before: options.before, sites: options.sites };
+  // A day range is checked on each story's day; else the past day, week or month.
+  const keep = (hits: SearchHit[]) => freshFirst(hits.filter((hit) => fits(hit, filters)), ranged ? null : freshness, limit);
   const failures: string[] = [];
-  let answered: "bing_news" | "google_news" | null = null;
+  const failed: string[] = [];
+  const withFailures = <T extends object>(found: T) => (failed.length ? { ...found, failed } : found);
+  let answered: "bing_news" | "google_news" | KeyedEngine | null = null;
+  for (const engine of keyedEngines()) {
+    try {
+      const hits = keep(await keyedSearch(engine, query, { ...filters, freshness: ranged ? undefined : freshness, market, news: true, signal: options.signal }));
+      if (hits.length) return withFailures({ hits, engine });
+      answered ??= engine;
+    } catch (error) {
+      if (options.signal?.aborted) throw error;
+      failed.push(keyedFailure(engine, error));
+    }
+  }
+  const asked = withSites(query, options.sites);
   try {
-    const hits = freshFirst(await bingNews(query, market, freshness, options.signal), freshness, limit);
-    if (hits.length) return { hits, engine: "bing_news" };
-    answered = "bing_news";
+    const hits = keep(await bingNews(asked, market, ranged ? null : freshness, options.signal));
+    if (hits.length) return withFailures({ hits, engine: "bing_news" as const });
+    answered ??= "bing_news";
   } catch (error) {
     if (options.signal?.aborted) throw error;
     failures.push(error instanceof Error ? error.message : String(error));
   }
   try {
-    const hits = freshFirst(await googleNews(query, market, freshness, options.signal), freshness, limit);
-    if (hits.length) return { hits, engine: "google_news", note: "Google News links open each story through Google News; the publisher's site is beside each one." };
+    const hits = keep(await googleNews(asked, market, ranged ? { after: options.after, before: options.before } : freshness, options.signal));
+    if (hits.length) return withFailures({ hits, engine: "google_news" as const, note: "Google News links open each story through Google News; the publisher's site is beside each one." });
     answered ??= "google_news";
   } catch (error) {
     if (options.signal?.aborted) throw error;
     failures.push(error instanceof Error ? error.message : String(error));
   }
-  if (answered) return { hits: [], engine: answered };
-  throw new ResearchError(`News search is unavailable: ${failures.join(" ")}`);
+  if (answered) return withFailures({ hits: [], engine: answered });
+  throw new ResearchError(`News search is unavailable: ${[...failed, ...failures].join(" ")}`);
 }
 
 export async function fetchUrl(url: string, signal?: AbortSignal): Promise<{ url: string; title: string; text: string; truncated: boolean }> {

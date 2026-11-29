@@ -165,11 +165,25 @@ It has two kinds of scenario: actions (the expected tool runs, or waits for Appl
 
 It runs no page script and signs in nowhere; a page that needs either says so, and the `web-research` playbook sends that work to an Ensemble Node.
 
-The playbook's order: search, read the official source (directly by its address when results do not show it), answer with the links read. A Hub chat turn makes at most three searches (`WEB_SEARCHES_PER_TURN` in `tools/graph.ts`, counted on `ToolContext.turn`); the next asks for a page to be read or an answer instead, because a small model with poor results otherwise searches until its steps run out.
+The playbook's order: search, read the official source (directly by its address when results do not show it), answer with the links read. A Hub chat turn makes at most three searches for a quick question (`WEB_SEARCHES_PER_TURN` in `tools/graph.ts`, counted on `ToolContext.turn`) and eight for a research request: a message that asks for research, a comparison, sources, papers, the news, a briefing or several items (“5 biggest stories”, “3 papers”; `webSearchLimit`). The next search asks for a page to be read or an answer instead, because a small model with poor results otherwise searches until its steps run out.
 
 Node turns are not counted.
 
 **News and freshness.** `hub_web_search` takes `news: true` and `freshness` (`day`, `week` or `month`). Either skips the grounded and included searches, which give no dates (`freshSearch` in `tools/graph.ts`). News reads Bing's news feed, then Google News (`newsSearch` in `workspace/research.ts`): each story's link (the publisher's, from Bing's click link; Google News gives its own), publisher and date, newest first, nothing older than asked (a week when `freshness` is not given). A web search with `freshness` asks Bing (`filters=ex1:"ez1|ez2|ez3"`), then DuckDuckGo (`df=d|w|m`), and keeps each result's date when Bing gives one.
+
+**Days and sites.** `date_after` and `date_before` (`YYYY-MM-DD`, both inclusive) keep results published in those days: Bing gets them as its day range (`ex1:"ez5_<from>_<to>"`, days since 1970), DuckDuckGo as `df=<from>..<to>`, Google News as `after:` and `before:`; Bing News, which has no range, reads without its interval. `site` (a domain such as `nodejs.org`, a link on it, or up to 5) goes to each engine as `site:` terms (`(site:a OR site:b)` for several). Results are checked again on what comes back: a result dated outside the days asked, or not on one of the sites (a subdomain counts), is dropped; an undated one on the site is kept. A range that ends before it starts is refused before any search, with what to do. Any of them takes the same route as `freshness` (`freshSearch`).
+
+**Free search.** With no key, Bing's RSS results come first; when they hold fewer than three, DuckDuckGo is asked too and its other results are added (eight at most). The same search (query, market, days and sites) within 10 minutes is answered from what was kept (200 searches at most; empty answers are not kept).
+
+**The server's own search service.** An operator can give the server a search service that answers before the free search, for every `hub_web_search` (news too) that the grounded or included search does not answer, including turns on the person's own AI plan (`research/keyed-search.ts`), tried in this order:
+
+| Variable | Service | How the filters go |
+| --- | --- | --- |
+| `BRAVE_SEARCH_API_KEY` | Brave Search API, web (`/res/v1/web/search`) or news (`/res/v1/news/search`) | `site:` terms; `freshness=pd|pw|pm` or `<from>to<to>`; `country` from `market` |
+| `TAVILY_API_KEY` | Tavily `/search`, `topic` `general` or `news` | `include_domains`; `start_date`/`end_date` or `time_range` |
+| `SEARXNG_URL` | The operator's own SearXNG (`<url>/search?format=json`; `categories=news` for news) | `site:` terms; `time_range` (the smallest that holds the days, which are checked after) |
+
+A key goes only to its own service, in a request header (`X-Subscription-Token`, `Authorization: Bearer`), never in an address, a result, an error, a log or an agent's environment (`NOT_FOR_AGENTS` in `subscriptions/detect.ts`). A service that refuses its key, is over its limit or does not answer is skipped for that search: the free search answers, and the server logs which service and its status (“Brave Search refused its key (401)”), never the key.
 
 **Research tools** (`tools/research.ts`, on `research/`; read-only, no key, nothing runs on a paired computer):
 

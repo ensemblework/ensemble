@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { hasModule } from "@ensemble/shared-types";
-import { newsSearch, searchMarket, webSearchFrom } from "../../workspace/research.js";
+import { newsSearch, searchMarket, webSearchFrom, type SearchFilters } from "../../workspace/research.js";
 import { includedWebSearch } from "../../runtime/search.js";
 import { IncludedLimitError } from "../../included/errors.js";
 import {
@@ -20,8 +20,18 @@ import { dueDay } from "../../context/retrieve.js";
 import { noteProjectDeleted } from "../../workspace/project-delete.js";
 import { trustForIngested } from "../../bridge/text.js";
 
-/** Searches one Hub chat turn may make; then the model reads what it found or answers (web-research playbook). */
+/** Searches one Hub chat turn may make for a quick question; then the model reads what it found or answers (web-research playbook). */
 export const WEB_SEARCHES_PER_TURN = 3;
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** ...and for a research request: several things, sources, papers, the news, a comparison or a briefing. */
+export const RESEARCH_SEARCHES_PER_TURN = 8;
+const RESEARCH_ASK =
+  /\b(?:research|compare|comparison|versus|vs\.?|sources|papers?|studies|literature|survey|review of|pros and cons|deep[- ]dive|in[- ]depth|thorough(?:ly)?|brief(?:ing)?|overview|timeline|history of|news|stories|headlines|latest on|what'?s new|options for|alternatives)\b|\b(?:top|best|biggest|\d{1,2}|three|four|five|six|seven|eight|nine|ten)\s+(?:\w+\s+){0,3}(?:papers|stories|articles|tools|options|libraries|products|companies|sites|sources|repos|repositories|examples|ways|ideas|things)\b/i;
+
+/** How many searches a Hub chat turn may make: more when the person's message asks for research. */
+export function webSearchLimit(message: string): number {
+  return RESEARCH_ASK.test(message) ? RESEARCH_SEARCHES_PER_TURN : WEB_SEARCHES_PER_TURN;
+}
 const SEARCHES_USED =
   "That is the most searches one turn may make. Read the most promising page you already have with hub_read_web_page, or the official site directly (its address), or answer now with what you found and say what you could not verify.";
 
@@ -322,23 +332,33 @@ export const graphTools = [
       "Search the live web: facts, prices, news, comparisons. Returns sources (title, link, snippet) and, when it can, a short answer written from them. Cite the returned links. " +
       "news: true for news stories (today's news, the latest on a company or event): each with its publisher and published date, newest first. " +
       "freshness (day, week or month) keeps only results from that time, for anything that must be current; news without it covers the past week. " +
+      "date_after and date_before (YYYY-MM-DD) keep results published in those days; site keeps one site's results (nodejs.org) or a few. " +
       "If this returns nothing, say you could not verify it. Never invent a citation.",
     input: z.object({
       query: z.string().min(2).max(300),
       market: z.string().max(10).optional().describe("A market such as en-US (US stores and prices in dollars) or en-IN, when the results depend on the country."),
       news: z.boolean().optional().describe("true for news stories, with their dates."),
       freshness: z.enum(["day", "week", "month"]).optional().describe("Only results from the past day, week or month."),
+      date_after: z.string().regex(ISO_DAY).optional().describe("Only results published on or after this day, YYYY-MM-DD."),
+      date_before: z.string().regex(ISO_DAY).optional().describe("Only results published on or before this day, YYYY-MM-DD."),
+      site: z.union([z.string().min(3).max(200), z.array(z.string().min(3).max(200)).min(1).max(5)]).optional().describe("Only results from this site (a domain such as nodejs.org; its subdomains count), or up to 5 sites."),
     }),
     isWrite: false,
     risk: "low",
     async run(ctx, input) {
       // A small model with poor results searches again and again until its steps run out, and never reads a page.
-      if (ctx.turn && ++ctx.turn.webSearches > WEB_SEARCHES_PER_TURN) {
+      const sites = siteList(input.site);
+      if (sites === null) return toolOk("site must be a domain such as nodejs.org (or a link on it). Call again with one, or without site.", { results: [] });
+      if (input.date_after && input.date_before && input.date_before < input.date_after) {
+        return toolOk(`date_before (${input.date_before}) is before date_after (${input.date_after}): no day is in both. Call again with the range the right way round.`, { results: [] });
+      }
+      if (ctx.turn && ++ctx.turn.webSearches > (ctx.turn.webSearchLimit ?? WEB_SEARCHES_PER_TURN)) {
         return toolOk("No more searches in this turn.", { results: [], note: SEARCHES_USED });
       }
       const market = searchMarket(input.market);
-      // News and fresh results need dates and a time filter, which the grounded and included searches do not give: the feeds answer them.
-      if (input.news || input.freshness) return freshSearch(ctx, input.query, market, input.news === true, input.freshness);
+      const filters: SearchFilters = { freshness: input.freshness, after: input.date_after, before: input.date_before, ...(sites.length ? { sites } : {}) };
+      // News, fresh results, a day range and sites need what the grounded and included searches do not give: the engines and feeds answer them.
+      if (input.news || input.freshness || input.date_after || input.date_before || sites.length) return freshSearch(ctx, input.query, market, input.news === true, filters);
       const tier = ctx.settings.models[ctx.settings.assistant.defaultTier] ?? ctx.settings.models.medium;
       let note: string | undefined;
       if (GROUNDING.has(tier.provider)) {
@@ -357,7 +377,8 @@ export const graphTools = [
         else ctx.app.log.warn({ err: error }, "included web search unavailable");
       }
       try {
-        const { hits, engine } = await webSearchFrom(input.query, { market });
+        const { hits, engine, failed } = await webSearchFrom(input.query, { market });
+        if (failed?.length) ctx.app.log.warn({ failed }, "the server's own search service did not answer");
         return toolOk(hits.length ? `Found ${hits.length} source(s).${note ? ` ${note}` : ""}` : `The search returned nothing.${note ? ` ${note}` : ""}`, { results: hits, provider: "fallback", engine, ...(note ? { note } : {}) });
       } catch (error) {
         ctx.app.log.warn({ err: error }, "web search unavailable");
@@ -369,25 +390,50 @@ export const graphTools = [
 
 const FRESH_WORDS = { day: "the past day", week: "the past week", month: "the past month" } as const;
 
-/** hub_web_search with `news` or `freshness`: news feeds, or Bing and DuckDuckGo for that time (workspace/research.ts). */
-async function freshSearch(
-  ctx: { app: { log: { warn: (obj: unknown, msg?: string) => void } } },
-  query: string,
-  market: string | null,
-  news: boolean,
-  freshness: "day" | "week" | "month" | undefined,
-) {
-  const when = FRESH_WORDS[freshness ?? "week"];
+/** `site` as bare domains (nodejs.org from https://www.nodejs.org/en), or null when one is not a domain. */
+function siteList(site: string | string[] | undefined): string[] | null {
+  const out: string[] = [];
+  for (const raw of site === undefined ? [] : Array.isArray(site) ? site : [site]) {
+    let host = raw.trim().toLowerCase().replace(/^site:/, "");
+    try {
+      host = new URL(/^[a-z]+:\/\//.test(host) ? host : `https://${host}`).hostname;
+    } catch {
+      return null;
+    }
+    host = host.replace(/^www\./, "");
+    if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host)) return null;
+    if (!out.includes(host)) out.push(host);
+  }
+  return out;
+}
+
+/** What the results keep to, in words: "from the past day", "from nodejs.org", "on or after 2026-11-01". */
+function filterWords(filters: SearchFilters, news: boolean): string {
+  const parts: string[] = [];
+  if (filters.after && filters.before) parts.push(`from ${filters.after} to ${filters.before}`);
+  else if (filters.after) parts.push(`on or after ${filters.after}`);
+  else if (filters.before) parts.push(`on or before ${filters.before}`);
+  else if (filters.freshness || news) parts.push(`from ${FRESH_WORDS[filters.freshness ?? "week"]}`);
+  if (filters.sites?.length) parts.push(`from ${filters.sites.join(", ")}`);
+  return parts.join(", ");
+}
+
+/** hub_web_search with `news`, `freshness`, a day range or sites: the server's own search service or the free engines and news feeds (workspace/research.ts). */
+async function freshSearch(ctx: { app: { log: { warn: (obj: unknown, msg?: string) => void } } }, query: string, market: string | null, news: boolean, filters: SearchFilters) {
+  const words = filterWords(filters, news);
+  const shown = { ...(filters.freshness || news ? { freshness: filters.freshness ?? "week" } : {}), ...(filters.after ? { dateAfter: filters.after } : {}), ...(filters.before ? { dateBefore: filters.before } : {}), ...(filters.sites?.length ? { sites: filters.sites } : {}) };
   try {
     if (news) {
-      const found = await newsSearch(query, { market, freshness: freshness ?? "week" });
+      const found = await newsSearch(query, { market, ...filters, freshness: filters.freshness ?? (filters.after || filters.before ? undefined : "week") });
+      if (found.failed?.length) ctx.app.log.warn({ failed: found.failed }, "the server's own search service did not answer");
       return toolOk(
-        found.hits.length ? `Found ${found.hits.length} news stories from ${when}.` : `No news stories from ${when}. Try other words, or a longer time.`,
-        { results: found.hits, provider: "news", engine: found.engine, freshness: freshness ?? "week", ...(found.note ? { note: found.note } : {}), ...trustForIngested("web") },
+        found.hits.length ? `Found ${found.hits.length} news stories ${words}.` : `No news stories ${words}. Try other words, or a longer time.`,
+        { results: found.hits, provider: "news", engine: found.engine, ...shown, ...(found.note ? { note: found.note } : {}), ...trustForIngested("web") },
       );
     }
-    const { hits, engine } = await webSearchFrom(query, { market, freshness });
-    return toolOk(hits.length ? `Found ${hits.length} source(s) from ${when}.` : `The search found nothing from ${when}.`, { results: hits, provider: "fallback", engine, freshness, ...trustForIngested("web") });
+    const { hits, engine, failed } = await webSearchFrom(query, { market, ...filters });
+    if (failed?.length) ctx.app.log.warn({ failed }, "the server's own search service did not answer");
+    return toolOk(hits.length ? `Found ${hits.length} source(s) ${words}.` : `The search found nothing ${words}.`, { results: hits, provider: "fallback", engine, ...shown, ...trustForIngested("web") });
   } catch (error) {
     ctx.app.log.warn({ err: error }, news ? "news search unavailable" : "web search unavailable");
     return toolOk(`${news ? "News search" : "Web search"} is unavailable.`, { results: [], provider: "unavailable", error: "search unavailable" });
