@@ -109,7 +109,8 @@ export type Noise = { narration: number; acks: number; duplicates: number; inter
 
 /**
  * Rows with no new information: narration openers, acknowledgements, repeats of an earlier row, and
- * interim lines (a node text after the first answer to an owner message that is not the final report).
+ * interim lines (a node text after the first answer to an owner message that is neither the final
+ * text nor a plan's report, posted within a minute of the plan's end).
  */
 export function noise(ev: Evidence, visible = ownerVisible(ev)): Noise {
   const texts = visible.filter((row) => row.category === "text");
@@ -123,7 +124,9 @@ export function noise(ev: Evidence, visible = ownerVisible(ev)): Noise {
     if (texts.slice(0, index).some((earlier) => nearDuplicate(earlier.body, row.body))) reasons.push("duplicate");
     const askedAt = owner.filter((at) => at <= row.at).at(-1) ?? "";
     const firstAnswer = texts.find((other) => other.at >= askedAt);
-    if (row !== final && firstAnswer !== row) reasons.push("interim");
+    // A plan's report (a text within a minute after a plan ended) is no interim line, whatever was asked last.
+    const reports = ev.missions.some((mission) => mission.endedAt && row.at >= mission.endedAt && (secondsBetween(mission.endedAt, row.at) ?? 99) <= 60);
+    if (row !== final && firstAnswer !== row && !reports) reasons.push("interim");
     if (reasons.includes("narration")) out.narration += 1;
     if (reasons.includes("ack")) out.acks += 1;
     if (reasons.includes("duplicate")) out.duplicates += 1;

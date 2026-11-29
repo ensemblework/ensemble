@@ -44,11 +44,21 @@ const CORE_MS = 10 * 60_000;
 const REALISTIC_CARD_DELAY_S = 90;
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-/** Removes a scratch folder, then again a moment later: agent processes still ending write their logs into it. */
+/**
+ * Removes a scratch folder, trying again a few times: agent processes still ending write their logs
+ * into it (a removal racing them fails with ENOTEMPTY). Never throws: a folder left behind is reported.
+ */
 async function removeScratch(root: string): Promise<void> {
-  rmSync(root, { recursive: true, force: true });
-  await sleep(3000);
-  rmSync(root, { recursive: true, force: true });
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      rmSync(root, { recursive: true, force: true });
+    } catch {
+      // Something was still writing there; wait and try again.
+    }
+    await sleep(3000);
+    if (!existsSync(root)) return;
+  }
+  console.error(`scratch folder not fully removed: ${root}`);
 }
 
 /** What every run of this harness says about itself in its results. */

@@ -325,3 +325,11 @@ test("no team tests in the folder is a finding, not a false claim", () => {
   assert.equal(metrics.testsDelivered, 0);
   assert.match(String(details.finding), /tests not delivered to the folder/);
 });
+
+test("noise: a plan's report after a status question is a report, not an interim line", () => {
+  const ev = evidence({
+    messages: [msg(0, "owner", "Build it"), msg(30, "node:techlead", "Plan", { kind: "plan", planId: "p" }), msg(100, "owner", "status?"), msg(110, "node:techlead", "The coder is on the tests."), msg(400, "node:techlead", "Done: built, 11 tests pass."), msg(500, "owner", "add --json"), msg(800, "node:techlead", "Done: --json added.")],
+    missions: [{ id: "p", status: "succeeded", goal: null, createdAt: at(20), endedAt: at(390), steps: [] }],
+  });
+  assert.equal(noise(ev).interim, 0);
+});

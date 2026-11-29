@@ -596,7 +596,7 @@ async function memberBriefs(ctx: TaskContext, since: Date): Promise<Array<{ node
 
 function crewDayMeasure(input: Pick<GradeInput, "ev" | "data">): CollabResult {
   const { ev } = input;
-  const base = measure(ev, specOf(input, { amendmentAt: ownerSaid(ev)[3]?.at ?? null, files: { implementation: (path) => /textstats\.py$/.test(path), tests: isTest, code: (path) => /\.py$/.test(path) }, testsByTester: true }));
+  const base = measure(ev, specOf(input, { amendmentAt: ownerSaid(ev)[3]?.at ?? null, files: { implementation: (path) => /(^|\/)textstats\.py$/.test(path) && !isTest(path), tests: isTest, code: (path) => /\.py$/.test(path) }, testsByTester: true }));
   const requests = perRequest(ev);
   const briefs = (ev.extra.briefs as Array<{ node: string; step: string; text: string }>) ?? [];
   const carried = briefs.filter((brief) => RULES.every(([, pattern]) => pattern.test(brief.text))).length;

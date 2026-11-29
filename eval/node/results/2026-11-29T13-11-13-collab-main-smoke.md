@@ -28,9 +28,12 @@ What the owner had to read and answer, who spoke, and how the crew worked (eval/
 | reporters | 1 | nodes that wrote texts or plan cards to the owner |
 | speakers | 1 | nodes behind any row (cards and run cards too) |
 | cards | 0 | cards the owner had to answer |
+| cardsInChat | 0 | approval rows in the chat |
 | cardWaitS | 0 | seconds those cards waited for the owner, summed |
 | statusLines | 0 | status lines |
-| noise | 0 | rows with no new information |
+| errors | 0 | error rows |
+| noise | 0 | texts with no new information |
+| noiseRatio | 0 | their share of the node texts |
 | narration | 0 | texts opening with narration |
 | acks | 0 | acknowledgements |
 | duplicates | 0 | repeats of an earlier row |
@@ -52,13 +55,20 @@ What the owner had to read and answer, who spoke, and how the crew worked (eval/
 | blockedSteps | 0 | steps that blocked or failed |
 | leadReactS | – | longest wait for the lead's next turn after a block |
 | leftovers | 0 | work left running at grading |
+| testsDelivered | – | the team's tests are in the folder (1) or not delivered there (0) |
 | visiblePass | – | the team's own tests passing |
 | visibleTotal | – | the team's own tests |
 | hiddenPass | – | hidden tests passing |
 | hiddenTotal | – | hidden tests |
-| cardsInChat | 0 |  |
-| errors | 0 |  |
-| noiseRatio | 0 |  |
+| requests | 1 | owner messages |
+| maxItemsPerRequest | 1 | most rows the owner read for one message |
+| tokensIn | 20358 | input tokens, node turns and coding sessions |
+| credits | 2.6 | Copilot credits (AI units) the task used |
+| leadTurnTokensMean | – | input tokens per lead turn, mean |
+| leadTurnTokensMax | – | input tokens of the largest lead turn |
+| memberTurnTokensMean | – | input tokens per member turn, mean |
+| memberTurnTokensMax | – | input tokens of the largest member turn |
+| codingTokensIn | 0 | input tokens of coding sessions |
 
 ## Failed checks, false claims and errors
 
@@ -84,3 +94,4 @@ None.
 - The session bus is a copy filtered by xdg-dbus-proxy to the keyring (org.freedesktop.secrets), where Copilot keeps its sign-in: no desktop portal, notification or app activation gets through.
 - The owner's time zone is Asia/Calcutta, the eval process's (TZ).
 - Node effort medium; coding sessions on mai-code-2 at medium; the checklist and vision models off; cards answered at once.
+- Regraded 2026-11-29T14:56 from the evidence in the traces.

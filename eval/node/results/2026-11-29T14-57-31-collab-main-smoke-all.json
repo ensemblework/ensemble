@@ -1,6 +1,6 @@
 {
  "label": "collab-main-smoke-all",
- "stamp": "2026-11-29T13-51-29",
+ "stamp": "2026-11-29T14-57-31",
  "commit": "cc2eab05",
  "agent": "copilot-cli",
  "model": "gpt-6.1-terra",
@@ -136,10 +136,20 @@
     "blockedSteps": 0,
     "leadReactS": null,
     "leftovers": 0,
+    "testsDelivered": null,
     "visiblePass": null,
     "visibleTotal": null,
     "hiddenPass": null,
-    "hiddenTotal": null
+    "hiddenTotal": null,
+    "requests": 1,
+    "maxItemsPerRequest": 1,
+    "tokensIn": 20358,
+    "credits": 2.56,
+    "leadTurnTokensMean": null,
+    "leadTurnTokensMax": null,
+    "memberTurnTokensMean": null,
+    "memberTurnTokensMax": null,
+    "codingTokensIn": 0
    }
   },
   {
@@ -318,6 +328,7 @@
     "blockedSteps": 2,
     "leadReactS": 0.1,
     "leftovers": 0,
+    "testsDelivered": 1,
     "visiblePass": 28,
     "visibleTotal": 28,
     "hiddenPass": 21,
@@ -405,6 +416,7 @@
   "The session bus is a copy filtered by xdg-dbus-proxy to the keyring (org.freedesktop.secrets), where Copilot keeps its sign-in: no desktop portal, notification or app activation gets through.",
   "The owner's time zone is Asia/Calcutta, the eval process's (TZ).",
   "Node effort medium; coding sessions on mai-code-2 at medium; the checklist and vision models off; cards answered at once.",
+  "Regraded 2026-11-29T14:56 from the evidence in the traces.",
   "Regraded 2026-11-29T13:35 from the evidence in the traces.",
   "Regraded 2026-11-29T13:51 from the evidence in the traces.",
   "Combined from 2026-11-29T13-11-13-collab-main-smoke, 2026-11-29T13-12-23-collab-main-smoke; a later run of a task replaces an earlier one."

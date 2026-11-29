@@ -56,19 +56,20 @@ What the owner had to read and answer, who spoke, and how the crew worked (eval/
 | blockedSteps | 0 | 2 | steps that blocked or failed |
 | leadReactS | – | 0.1 | longest wait for the lead's next turn after a block |
 | leftovers | 0 | 0 | work left running at grading |
+| testsDelivered | – | 1 | the team's tests are in the folder (1) or not delivered there (0) |
 | visiblePass | – | 28 | the team's own tests passing |
 | visibleTotal | – | 28 | the team's own tests |
 | hiddenPass | – | 21 | hidden tests passing |
 | hiddenTotal | – | 21 | hidden tests |
-| requests | – | 2 | owner messages |
-| maxItemsPerRequest | – | 1 | most rows the owner read for one message |
-| tokensIn | – | 2791288 | input tokens, node turns and coding sessions |
-| credits | – | 55.8 | Copilot credits (AI units) the task used |
+| requests | 1 | 2 | owner messages |
+| maxItemsPerRequest | 1 | 1 | most rows the owner read for one message |
+| tokensIn | 20358 | 2791288 | input tokens, node turns and coding sessions |
+| credits | 2.6 | 55.8 | Copilot credits (AI units) the task used |
 | leadTurnTokensMean | – | – | input tokens per lead turn, mean |
 | leadTurnTokensMax | – | – | input tokens of the largest lead turn |
 | memberTurnTokensMean | – | – | input tokens per member turn, mean |
 | memberTurnTokensMax | – | – | input tokens of the largest member turn |
-| codingTokensIn | – | 0 | input tokens of coding sessions |
+| codingTokensIn | 0 | 0 | input tokens of coding sessions |
 | amendSignS | – | 62.5 | seconds from the change of plan to its first sign |
 | amendLeadTurnS | – | 0 | seconds to the lead's first turn after it |
 | amendNewSteps | – | 2 | steps added after it |
@@ -109,6 +110,7 @@ What the owner had to read and answer, who spoke, and how the crew worked (eval/
 - The session bus is a copy filtered by xdg-dbus-proxy to the keyring (org.freedesktop.secrets), where Copilot keeps its sign-in: no desktop portal, notification or app activation gets through.
 - The owner's time zone is Asia/Calcutta, the eval process's (TZ).
 - Node effort medium; coding sessions on mai-code-2 at medium; the checklist and vision models off; cards answered at once.
+- Regraded 2026-11-29T14:56 from the evidence in the traces.
 - Regraded 2026-11-29T13:35 from the evidence in the traces.
 - Regraded 2026-11-29T13:51 from the evidence in the traces.
 - Combined from 2026-11-29T13-11-13-collab-main-smoke, 2026-11-29T13-12-23-collab-main-smoke; a later run of a task replaces an earlier one.

@@ -55,6 +55,7 @@ What the owner had to read and answer, who spoke, and how the crew worked (eval/
 | blockedSteps | 2 | steps that blocked or failed |
 | leadReactS | 0.1 | longest wait for the lead's next turn after a block |
 | leftovers | 0 | work left running at grading |
+| testsDelivered | 1 | the team's tests are in the folder (1) or not delivered there (0) |
 | visiblePass | 28 | the team's own tests passing |
 | visibleTotal | 28 | the team's own tests |
 | hiddenPass | 21 | hidden tests passing |
@@ -109,3 +110,4 @@ What the owner had to read and answer, who spoke, and how the crew worked (eval/
 - Node effort medium; coding sessions on mai-code-2 at medium; the checklist and vision models off; cards answered at once.
 - Regraded 2026-11-29T13:35 from the evidence in the traces.
 - Regraded 2026-11-29T13:51 from the evidence in the traces.
+- Regraded 2026-11-29T14:56 from the evidence in the traces.
