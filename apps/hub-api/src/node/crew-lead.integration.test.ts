@@ -340,3 +340,25 @@ test("two revisions racing to replace the same working step: one takes it, the o
   assert.equal(await h.prisma.nodeTurn.count({ where: { planId, planStep: stepId, createdAt: { gt: old.run.createdAt } } }), 0);
   assert.equal((await loadPlan(h.prisma, planId))!.data.steps[0]!.status, "stopped");
 });
+
+test("an owner's change sent into a session as the step's attempt moves on is taken back: the queued message never reports onto the next attempt", async () => {
+  const mira = await person("Mira");
+  await laptopFor(mira);
+  const { room } = await crew(mira, ["manager", "feature-engineer"]);
+  script = (turn) => (turn.slug === "manager" ? { calls: [{ name: "node_assign", arguments: { to: "builder", deliverable: "Escape | in record titles in Markdown tables.", kind: "build", folder: "~/ensemble-workspace/live-test" } }], then: "@builder fixes it." } : { text: "(no reply)" });
+  await post(mira, room.id, "@manager fix the tables");
+  const planId = (await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } })).id;
+  const row = await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: planId } });
+  const first = await jobOf(planId, row.id);
+  await h.prisma.workspaceJob.update({ where: { id: first.job.id }, data: { status: "running", startedAt: new Date() } });
+  // The change reached the attempt, and its result took it in just as the change was being sent (the race).
+  const at = new Date().toISOString();
+  const attempts = (row.attempts as Array<Record<string, unknown>>).map((item) => ({ ...item, amended: { at, steered: null, taken: at, redone: null } }));
+  await h.prisma.nodeStep.update({ where: { missionId_id: { missionId: planId, id: row.id } }, data: { attempts: attempts as never } });
+  const { steerAmended } = await import("./amend.js");
+  const result = await steerAmended(h.app, planId, [row.id]);
+  assert.deepEqual(result.steered, []);
+  const sent = await h.prisma.workspaceJob.findMany({ where: { userId: mira.id, id: { not: first.job.id } } });
+  assert.ok(sent.length >= 1, "a message went into the session");
+  for (const job of sent) assert.ok(job.status === "cancelled" || job.cancelRequestedAt, `the message sent too late is taken back (${job.status})`);
+});

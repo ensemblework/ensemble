@@ -14,6 +14,16 @@ import { amendSteered } from "./missions-core.js";
 import { amendmentText, compilePacket } from "./packet.js";
 import { loadPlan, mutateMission, packetOrigin, stepProgress, storeStepPacket } from "./plans.js";
 import { SendInput, sendToSession } from "./sessions.js";
+import { stopJob } from "../workspace/worker.js";
+import { updateMessageData } from "./store.js";
+
+/** Stops a message sent into a session too late, and quiets its run card so its end wakes nobody. */
+async function takeBack(app: FastifyInstance, userId: string, jobId: string): Promise<void> {
+  const run = await app.prisma.nodeRun.findUnique({ where: { jobId }, select: { messageId: true } });
+  const card = run?.messageId ? await app.prisma.nodeMessage.findUnique({ where: { id: run.messageId } }) : null;
+  if (card) await updateMessageData(app.prisma, card, { quiet: "replaced" });
+  await stopJob(app, userId, jobId).catch((error: unknown) => app.log.warn({ err: error instanceof Error ? error.message : String(error), jobId }, "Could not take back an owner's change sent too late"));
+}
 
 /** Sends the owner's change into each working step's session; returns the steps it reached now and those done again later. */
 export async function steerAmended(app: FastifyInstance, planId: string, stepIds: readonly string[]): Promise<{ steered: string[]; later: string[] }> {
@@ -64,6 +74,10 @@ export async function steerAmended(app: FastifyInstance, planId: string, stepIds
       if (marked?.changed) {
         steered.push(id);
         await stepProgress(prisma, planId, id, "Your owner's change was sent into its session.");
+      } else if (jobId !== run.jobId) {
+        // The attempt moved on while the change was on its way (its run ended, it was redone or took the change):
+        // the message queued in the session is taken back, so it never reports onto the next attempt.
+        await takeBack(app, plan.mission.userId, jobId);
       }
     } catch (error) {
       app.log.warn({ err: error instanceof Error ? error.message : String(error), planId, stepId: id }, "Could not send the owner's change into a step's session; the step is done again with it when its attempt ends");
