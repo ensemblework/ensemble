@@ -425,3 +425,31 @@ test("a lead whose crew has no member that can take work may plan its own buildi
   const mission = await h.prisma.nodeMission.findFirstOrThrow({ where: { leadNodeId: ids[0]! }, include: { steps: true } });
   assert.deepEqual(mission.steps.map((row) => [row.handle, row.kind, row.executor]), [["manager", "write", "self"]]);
 });
+
+test("the owner asking how it is going mid-plan is never taken as a change of plan", async () => {
+  const mira = await person("Mira");
+  const { room } = await crew(mira, ["manager", "researcher"]);
+  const research = gate();
+  let planId = "";
+  script = (turn) => {
+    if (turn.slug === "researcher") return { calls: [{ name: "node_step_report", arguments: { outcome: "done", summary: "B 89, A 95, C 120." } }], then: "(no reply)", hold: research.opened };
+    // The lead wrongly passes the owner's question on as a change.
+    if (turn.slug === "manager" && turn.transcript.includes("how's it going")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, amend: {} } }], then: "Still comparing; about five minutes." };
+    if (turn.slug === "manager" && turn.transcript.includes("compare the vendors")) return { calls: [{ name: "node_assign", arguments: { to: "researcher", deliverable: "Compare the three vendors' prices." } }], then: "On it." };
+    return { text: "(no reply)" };
+  };
+  await post(mira, room.id, "@manager compare the vendors", { settle: false });
+  await until(() => seen.find((turn) => turn.slug === "researcher"), "the research step");
+  planId = (await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } })).id;
+  try {
+    await post(mira, room.id, "@manager how's it going?", { settle: false });
+    await until(() => toolResults.find((text) => text.includes("not a change")), "the amendment refused");
+  } finally {
+    research.open();
+    await settleTurns();
+  }
+  const plan = (await loadPlan(h.prisma, planId))!.data;
+  assert.deepEqual(plan.ownerWords?.changes ?? [], [], "no owner's change stored");
+  assert.deepEqual(plan.steps[0]!.attempts.map((row) => row.reason), ["first"], "nothing steered or redone");
+  assert.ok((await read(mira, room.id)).some((row) => row.kind === "text" && row.body.includes("Still comparing")), "the question got its answer");
+});

@@ -19,6 +19,7 @@ import { crewRoomFor, type NodeScope } from "./tools.js";
 import { crewAddTool, findCrew, memberHandles, notInCrew } from "./crew.js";
 import { activeHeuristics } from "./heuristics.js";
 import { roomSettings } from "./store.js";
+import { statusQuestion } from "./budget.js";
 
 /**
  * Tools that make or change a plan. A lead's turn that called one of them talks through the plan's card (its
@@ -247,7 +248,9 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
         // The owner's change: their words (as written, else the message this turn answers) and the steps it touches.
         // The owner's change: the message of theirs this turn answers, as written; in a turn they did not start, the words you quote.
         const amendText = input.amend ? (scope.ownerMessage?.trim() || input.amend.text?.trim() || "") : "";
-        if (input.amend && !amendText) problems.push("amend needs your owner's words (text): this turn has no message of theirs to take them from. Quote the message in which they asked for the change.");
+        // Asking how the work is going changes nothing: answer it.
+        if (input.amend && scope.ownerMessage?.trim() && statusQuestion(scope.ownerMessage)) problems.push("Your owner asked how the work is going; that is not a change of plan. Answer them, and leave the plan as it is: amend only takes a change they asked for.");
+        else if (input.amend && !amendText) problems.push("amend needs your owner's words (text): this turn has no message of theirs to take them from. Quote the message in which they asked for the change.");
         const amendSteps = (input.amend?.steps ?? []).map((ref) => {
           const id = resolve(ref);
           if (!existing.has(id)) problems.push(`amend names “${ref}”, which is not a step of this plan.`);
