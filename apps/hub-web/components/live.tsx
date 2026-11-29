@@ -51,14 +51,15 @@ export const INVALIDATES: Record<string, string[][]> = {
   "sharing.changed": [["spaces"], ["sharing"], ["shared-with-me"], ["space-members"], ["item-shares"], ["notifications"]],
   notification: [["notifications"]],
   diagram: [["diagrams"]],
-  context: [["people"], ["projects"], ["project"], ["repos"], ["graph"], ["entities"], ["artifacts"], ["desk-live"]],
+  context: [["people"], ["projects"], ["project"], ["repos"], ["graph"], ["entities"], ["artifacts"], ["desk-live"], ["widget-feed"], ["context-item"]],
   sync: [["connections"], ["calendar"], ["artifacts"], ["shell"]],
   "assistant.acted": [["tasks"], ["desk-live"], ["labels"], ["projects"], ["deliverables"], ["reminders"], ["skills"], ["graph"], ["shell"]],
   // A file added, edited, renamed or deleted anywhere (Files, the assistant, an editor key).
   documents: [["files"]],
   "reminder.due": [["reminders"], ["shell"]],
   routine: [["routines"], ["morning-brief"], ["notifications"], ["assistant-messages"], ["assistant-chats"]],
-  "undo.changed": [["shell"], ["tasks"], ["desk-live"], ["preferences"], ["assistant-messages"], ["ensemble-replies"]],
+  // An Undo can also bring back a person or project removed on Context.
+  "undo.changed": [["shell"], ["tasks"], ["desk-live"], ["preferences"], ["assistant-messages"], ["ensemble-replies"], ["people"], ["projects"], ["widget-feed"], ["graph"], ["context-item"]],
   // You did something that can be undone: the top bar's Undo label names it.
   "undo.recorded": [["shell"]],
 };

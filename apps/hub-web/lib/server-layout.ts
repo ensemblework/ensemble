@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { HUB_API, type BoardPayload, type MeetingCue } from "@/lib/api";
+import { HUB_API, type MeetingCue } from "@/lib/api";
 import { desktopExport } from "@/lib/desktop-export";
 import type { LayoutDocument, LayoutSurface } from "@ensemble/shared-types/widgets";
 import { ensembleCookieName } from "@ensemble/shared-types/cookie-site";
@@ -35,15 +35,6 @@ async function loadJson<T>(session: string, path: string): Promise<T | null> {
   } catch {
     return null;
   }
-}
-
-/** Server render uses the saved layout so the first paint already has the final grid. */
-export async function loadContextBoard(): Promise<BoardPayload | null> {
-  if (desktopExport()) return null;
-  const jar = await cookies();
-  const session = jar.get(SESSION_COOKIE)?.value;
-  if (!session) return null;
-  return loadJson<BoardPayload>(session, "/api/context/board");
 }
 
 export async function loadLayout(surface: LayoutSurface): Promise<LayoutPayload | null> {

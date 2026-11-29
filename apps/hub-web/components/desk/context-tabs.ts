@@ -16,12 +16,13 @@ export function selectedContextTabs(role: Role, value: unknown): string[] {
   const selected = Array.isArray(value) ? profile.optional.filter(label => value.includes(label)) : [];
   return [...profile.fixed.filter(label => label !== "Graph"), ...selected, "Graph"];
 }
-export function contextTabs(desk: DeskId, _learning = false): string[] { return selectedContextTabs(deskRole(desk), []); }
+/** The fixed tabs for this desk and signup profile: the same role the Context lens uses. */
+export function contextTabs(desk: DeskId, template?: string | null): string[] { return selectedContextTabs(deskRole(desk, template), []); }
 export const CONTEXT_DESCRIPTIONS: Record<string, string> = {
   Overview: "A view of the people and work you have added to Ensemble. Connections save files only when you ask.",
   People: "People you add, or real contacts found when you choose Sync people. Shops, newsletters and bots are filtered out.",
   Projects: "Your projects and the work linked to each one. Add a project to start connecting tasks, people and files.",
-  Repos: "Repositories you have added or explicitly asked Ensemble to find. Add a repository from Today or ask the assistant.",
+  Repos: "Repositories you add here, find with your connected GitHub, or ask the assistant to add.",
   Graph: "Explore connections between your people, projects and work. Optional tabs appear here while they are enabled.",
   Builds: "Milestones and completed builds you record. Add a milestone or log a build from Today.",
   Parts: "Parts and stock you record for your builds. Add a part from Today.",

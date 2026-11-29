@@ -122,14 +122,15 @@ function Timeline({ spec, live }: { spec: Spec; live: DeskLive }) {
   return <div className="visual-timeline" data-visual="date-agenda">{[...dated.map((r) => ({ ...r, meta: dayLabel(r.day, live.today) })), ...fallback.map((r) => ({ ...r, day: "" }))].slice(0, 5).map((r, i) => <div key={r.id}><span className="visual-date" style={{ color: r.day && r.day < live.today ? "var(--chart-rose)" : tone(i) }}>{r.meta || "Next"}</span><span className="visual-timeline-dot" style={{ background: tone(i) }} /><strong title={r.title}>{r.title}</strong></div>)}</div>;
 }
 
-type VisualProps = { spec: Spec; live: DeskLive; preview?: boolean; interactive?: boolean; footer?: ReactNode; href?: string };
+/** `expandable`: the list is on its own page, so the rows that do not fit open in place (Show all). */
+type VisualProps = { spec: Spec; live: DeskLive; preview?: boolean; interactive?: boolean; footer?: ReactNode; href?: string; expandable?: boolean; selected?: string };
 
 export function TileVisuals(props: VisualProps) {
   return <>{tileVisual(props).node}</>;
 }
 
 /** The tile's picture. `list` says it drew its own footer (the quiet add and "View all"), so the caller must not. */
-export function tileVisual({ spec, live, preview = false, interactive = true, footer, href }: VisualProps): { node: ReactNode; list: boolean } {
+export function tileVisual({ spec, live, preview = false, interactive = true, footer, href, expandable = false, selected }: VisualProps): { node: ReactNode; list: boolean } {
   const key = spec.key;
   const drawn = (node: ReactNode) => ({ node, list: false });
   if (key === "focus-now") return { node: <FocusNow live={live} preview={preview} />, list: true };
@@ -196,5 +197,5 @@ export function tileVisual({ spec, live, preview = false, interactive = true, fo
     if (task && !meetings) return { ...taskRow(task, live.today, preview, r.meta), title: r.title };
     return plainRow(r, meetings ? "person" : "dot", tone(i));
   });
-  return { node: <RowList rows={listRows} estimate={rowsForSpan(spec.r)} href={href} footer={footer} preview={preview} label={spec.title} />, list: true };
+  return { node: <RowList rows={listRows} estimate={rowsForSpan(spec.r)} href={href} footer={footer} preview={preview} label={spec.title} expandable={expandable} selected={selected} />, list: true };
 }

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { ArrowRight, Check } from "lucide-react";
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { DeskLive } from "@/lib/api";
 import { personInitials } from "@/lib/initials";
 import { dayLabel, isLate } from "./tile-data";
@@ -103,26 +103,41 @@ export function plainRow(row: { id: string; title: string; meta?: string }, kind
  * A list tile: light rows, as many whole rows as the tile holds, then "View all N" when some are left out.
  * `footer` is the tile's own quiet action (Add …), kept on the same line.
  */
-export function RowList({ rows, estimate, href, footer, preview = false, label }: { rows: ListRow[]; estimate: number; href?: string; footer?: ReactNode; preview?: boolean; label: string }) {
+export function RowList({ rows, estimate, href, footer, preview = false, label, expandable = false, selected }: { rows: ListRow[]; estimate: number; href?: string; footer?: ReactNode; preview?: boolean; label: string; expandable?: boolean; selected?: string }) {
   const { ref, count } = useFitRows(estimate);
-  const shown = rows.slice(0, count);
+  // On the list's own page there is nowhere to "View all": "Show all" lists the rest here, scrolling.
+  // A link to one row (`?repo=`) shows it, marked, even when it is below the fold.
+  const at = selected ? rows.findIndex((row) => row.id === selected) : -1;
+  const [all, setAll] = useState(false);
+  const open = all || (at >= 0 && at >= count);
+  const mark = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    mark.current?.scrollIntoView?.({ block: "nearest" });
+  }, [selected, open]);
+  const shown = open ? rows : rows.slice(0, count);
   const more = rows.length > shown.length;
   return (
     <div className="lwrap" data-visual="task-rows">
-      <div ref={ref} className="llist" role="list" aria-label={label}>
+      <div ref={ref} className="llist" role="list" aria-label={label} style={open ? { overflowY: "auto" } : undefined}>
         {shown.map((row) => {
           const body = <>{row.glyph}<span className="ltitle" title={row.title}>{row.title}</span>{row.label ? <span className="llabel">{row.label}</span> : null}{row.chips}</>;
+          const picked = row.id === selected;
           return row.href ? (
-            <Link key={row.id} role="listitem" className="lrow" href={row.href}>{body}</Link>
+            <Link key={row.id} role="listitem" className={picked ? "lrow is-selected" : "lrow"} href={row.href} aria-current={picked || undefined} ref={picked ? (node) => { mark.current = node; } : undefined}>{body}</Link>
           ) : (
-            <div key={row.id} role="listitem" className="lrow">{body}</div>
+            <div key={row.id} role="listitem" className={picked ? "lrow is-selected" : "lrow"} aria-current={picked || undefined} ref={picked ? (node) => { mark.current = node; } : undefined}>{body}</div>
           );
         })}
       </div>
-      {footer || (more && href && !preview) ? (
+      {footer || (more && (href || expandable) && !preview) ? (
         <div className="lfoot">
           {footer}
           {more && href && !preview ? <Link className="lmore" href={href}>View all {rows.length}<ArrowRight size={12} aria-hidden="true" /></Link> : null}
+          {more && !href && expandable && !preview ? (
+            <button type="button" className="lmore" onClick={() => setAll(true)}>
+              Show all {rows.length}
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>

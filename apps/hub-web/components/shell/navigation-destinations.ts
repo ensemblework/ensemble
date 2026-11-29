@@ -1,6 +1,8 @@
 import { CONNECTOR_CATALOG, CONNECTOR_CATEGORIES } from "@ensemble/shared-types";
 import { hasModule, moduleFitsProfile, moduleForPath } from "@ensemble/shared-types/modules";
-import { contextTabs, tabKey } from "../desk/context-tabs";
+import { PROFILE_CONTEXT, selectedContextTabs, tabKey } from "../desk/context-tabs";
+import { deskRole } from "../desk/tile-catalog";
+import type { Role } from "../onboarding/roles";
 import { deskIdFromTemplate } from "../desk/desks";
 import { SETTINGS_TABS } from "../settings/url-state";
 import { SETTINGS_DESTINATIONS, settingsDestinationHref } from "../settings/navigation";
@@ -39,7 +41,9 @@ export function navigationScore(query:string, label:string, hint:string, keyword
 
 export function navigationDestinations(query:string, options:{modules?:string|null; guest?:boolean; template?:string|null; boardLabel?:string; profile?:string|null}): NavigationDestination[] {
   const desk=deskIdFromTemplate(options.template) ?? "default";
-  const contextual=contextTabs(desk).map(label=>({href:`/context?tab=${tabKey(label)}`,label,hint:`Context › ${label}`,keywords:label==="People"?"contacts team directory":label==="Graph"?"relationships knowledge graph network":""}));
+  // The same role the Context lens works out: the signup profile, else the desk's.
+  const role=options.profile && options.profile in PROFILE_CONTEXT ? options.profile as Role : deskRole(desk);
+  const contextual=selectedContextTabs(role,[]).map(label=>({href:`/context?tab=${tabKey(label)}`,label,hint:`Context › ${label}`,keywords:label==="People"?"contacts team directory":label==="Graph"?"relationships knowledge graph network":""}));
   const sections=SETTINGS_TABS.map(tab=>({href:`/settings?tab=${tab.id}`,label:tab.label,hint:`Settings › ${tab.label}`,keywords:tab.hint,ownerOnly:tab.id==="connections"||tab.id==="data"}));
   const settings=SETTINGS_DESTINATIONS.map(row=>({href:settingsDestinationHref(row),label:row.label,hint:`Settings › ${SETTINGS_TABS.find(tab=>tab.id===row.tab)!.label}${row.heading === SETTINGS_TABS.find(tab=>tab.id===row.tab)!.label ? "" : ` › ${row.heading ?? row.section.replace(/-/g," ")}`}`,keywords:row.keywords,ownerOnly:row.ownerOnly}));
   const connectors: NavigationDestination[] = CONNECTOR_CATALOG.flatMap(entry=>[
