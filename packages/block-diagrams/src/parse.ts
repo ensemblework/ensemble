@@ -4,6 +4,7 @@ import {
   ALIGNS,
   LABEL_WRAP_LIMITS,
   LINE_WIDTH,
+  SPACING,
   VALIGNS,
   emptyModel,
   lookupId,
@@ -398,7 +399,7 @@ function readEndpoint(raw: string): Endpoint | null {
 export interface SourceStatement {
   /** 1-based. */
   line: number;
-  kind: "title" | "direction" | "curve" | "node" | "text" | "group" | "groupEnd" | "edge" | "layout" | "layoutRow" | "layoutEnd" | "other";
+  kind: "title" | "direction" | "curve" | "spacing" | "node" | "text" | "group" | "groupEnd" | "edge" | "layout" | "layoutRow" | "layoutEnd" | "other";
   /** The block, text box or group declared, the lines drawn (edge ids), or the id a layout row places. */
   ids: string[];
   indent: number;
@@ -1035,8 +1036,9 @@ function parseStatement(ctx: Context, rawLine: string, lineNo: number): "reproce
       return;
     }
     // A row is an id and two numbers, so a block whose id is a keyword (`block 40 80`) stays a row.
-    const row = /^[A-Za-z_][A-Za-z0-9_-]*\s+-?\d/.test(trimmed);
-    if (!row && /^(title|direction|dir|curve|node|block|edge|connect|link|group|text|textbox|layout)\b/i.test(trimmed)) {
+    // Without braces, `spacing 56 72` ends the rows unless a block is named spacing: spacing is often written last.
+    const row = /^[A-Za-z_][A-Za-z0-9_-]*\s+-?\d/.test(trimmed) && (ctx.layoutBrace || !/^spacing\s/i.test(trimmed) || Boolean(lookupId(ctx.model, "spacing")));
+    if (!row && /^(title|direction|dir|curve|spacing|node|block|edge|connect|link|group|text|textbox|layout)\b/i.test(trimmed)) {
       ctx.inLayout = false;
       ctx.layoutBrace = false;
       return "reprocess";
@@ -1138,6 +1140,22 @@ function parseBody(ctx: Context, trimmed: string, lineNo: number, indent: number
       return;
     }
     ctx.model.meta.curve = curve;
+    return;
+  }
+  // Only with a space or colon, then numbers: `spacing-2 > db` and `spacing-svc > db` are lines between blocks.
+  const spacingBody = /^spacing(?:\s+|\s*:\s*)-?\d/i.test(trimmed) ? keyword(trimmed, ["spacing"]) : null;
+  if (spacingBody !== null) {
+    statement.kind = "spacing";
+    const values = spacingBody.trim().split(/\s+/).map((value) => Number(value.replace(/px$/i, "")));
+    if (!values.length || values.some((value) => !Number.isFinite(value)) || values.length > 2) {
+      warn(ctx, lineNo, `Spacing is one or two numbers: between blocks, then between rows. Try: spacing 32 40`);
+      return;
+    }
+    const keep = (value: number) => Math.min(SPACING.max, Math.max(SPACING.min, Math.round(value)));
+    const node = keep(values[0]!);
+    const layer = keep(values[1] ?? values[0]!);
+    if (node !== values[0] || layer !== (values[1] ?? values[0])) report(ctx, "info", lineNo, `Spacing goes from ${SPACING.min} to ${SPACING.max}. I used ${node} ${layer}.`);
+    ctx.model.meta.spacing = { node, layer };
     return;
   }
   const groupBody = keyword(trimmed, ["group"]);

@@ -370,8 +370,8 @@ function specsFor(id: DeskId): Spec[] {
       task("reviews", "Reviews", GitPullRequest, 8, 4, "review", "Add a review", "No reviews waiting", (live) => byUrgency(openTasks(live).filter((row) => row.taskType === "review")).map((row) => ({ id: row.id, title: row.title })), { hero: true }),
       tile({ key: "repos", title: "Repos", icon: GitPullRequest, c: 4, r: 2, kind: "repo", action: "Connect GitHub", ghost: "No repositories linked", connectHref: "/settings?tab=connections&connector=github", fields: [], rows: (live) => live.repos.map((row) => ({ id: row.id, title: row.fullName })) }),
       tile({
-        key: "checks", title: "Checks", icon: Flag, c: 4, r: 2, kind: "test", action: "Add a check", ghost: "No checks yet",
-        fields: [{ key: "name", label: "Check" }, { key: "status", label: "Status", input: "select", options: [["fail", "Fail"], ["pass", "Pass"], ["unknown", "Unknown"]] }],
+        key: "checks", title: "Tests", icon: Flag, c: 4, r: 2, kind: "test", action: "Log a test run", ghost: "No tests yet",
+        fields: [{ key: "name", label: "Test" }, { key: "status", label: "Status", input: "select", options: [["fail", "Fail"], ["pass", "Pass"], ["unknown", "Unknown"]] }],
         rows: (live) => live.tests.map((row) => ({ id: row.id, title: row.name, meta: row.status })),
       }),
       tile({
@@ -639,7 +639,7 @@ const ADD_NOUN: Record<string, string> = {
   decisions: "decision",
   out: "person",
   reviews: "review",
-  checks: "check",
+  checks: "test run",
   deploys: "deploy",
   issues: "issue",
   wip: "task",
@@ -701,13 +701,13 @@ export function tileFilled(spec: Pick<Spec, "rows" | "stat">, live: DeskLive): b
  * A tile's content. `footer` is its quiet action; list tiles put it beside "View all", other tiles below the picture.
  * `href` overrides where "View all" goes; null leaves it out (the full list is the page already open).
  */
-export function TileBody({ spec, live, preview = false, interactivePreview = false, footer, href }: { spec: Spec; live: DeskLive; preview?: boolean; interactivePreview?: boolean; footer?: ReactNode; href?: string | null }) {
+export function TileBody({ spec, live, preview = false, interactivePreview = false, footer, href, selected }: { spec: Spec; live: DeskLive; preview?: boolean; interactivePreview?: boolean; footer?: ReactNode; href?: string | null; selected?: string }) {
   if (spec.key === "diagrams") return <div className="visual-body"><DiagramStrip c={spec.c} preview={preview} /></div>;
   if (spec.key === "plots") return <div className="visual-body"><PlotsStrip preview={preview} /></div>;
   const rows = spec.rows(live);
   const stat = spec.stat?.(live) ?? null;
   const hero = spec.hero ? liveHero({ specKey: spec.key, live, rows, stat, preview }) : null;
-  const visual = spec.key === "agenda" || hero ? null : tileVisual({ spec, live, preview, interactive: !preview || interactivePreview, footer, href: href === null ? undefined : href ?? tileHref(spec.key) ?? (live.tasks.some((task) => task.id === rows[0]?.id) ? "/board" : undefined) });
+  const visual = spec.key === "agenda" || hero ? null : tileVisual({ spec, live, preview, interactive: !preview || interactivePreview, footer, href: href === null ? undefined : href ?? tileHref(spec.key) ?? (live.tasks.some((task) => task.id === rows[0]?.id) ? "/board" : undefined), expandable: href === null, selected });
   return <>
     <div className="visual-body" data-live-count={rows.length} data-live-hero={hero ? spec.key : undefined} data-list={visual?.list ? "1" : undefined}>
       {spec.key === "agenda" ? <CalendarAgenda live={live} preview={preview} /> : hero || visual?.node}
@@ -946,7 +946,7 @@ const TAB_MATCH: Record<string, string[]> = {
   deploys: ["deploys", "done"],
   builds: ["build", "log"],
   parts: ["parts", "count"],
-  tests: ["tests", "result", "checks"],
+  tests: ["tests"],
   work: ["focus", "needs", "day", "proposed"],
   dates: ["reminders", "dels", "deadlines", "countdown"],
   artifacts: ["cites", "read", "filings"],
@@ -965,6 +965,7 @@ export function lensSections(id: DeskId, tab: string, live: DeskLive, extras: Re
   const all = boardSpecs(source[tab] ?? id, tab === "learning" ? new Set([...extras, "learning" as const]) : extras);
   const aliases: Record<string,string> = { filings: "artifacts", reading: "artifacts", workload: "load", objectives: "load", milestones: "builds" };
   const keys = TAB_MATCH[aliases[tab] ?? tab];
-  const specs = !keys ? all.slice(0, 4) : all.filter((spec) => keys.includes(spec.key));
-  return specs.slice(0, 4).map((spec) => ({ title: spec.title, kind: spec.kind, icon: spec.icon, rows: spec.rows(live).slice(0, 6), filled: tileFilled(spec, live), spec }));
+  // Repos leads its own tab; rows are not cut, so the tile counts them all.
+  const specs = !keys ? all.slice(0, 4) : all.filter((spec) => keys.includes(spec.key)).sort((a, b) => tab === "repos" ? Number(b.key === "repos") - Number(a.key === "repos") : 0);
+  return specs.slice(0, 4).map((spec) => ({ title: spec.title, kind: spec.kind, icon: spec.icon, rows: spec.rows(live), filled: tileFilled(spec, live), spec }));
 }

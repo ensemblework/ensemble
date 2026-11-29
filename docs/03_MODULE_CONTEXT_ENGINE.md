@@ -564,7 +564,7 @@ Writes publish scoped SSE invalidations for the affected UI data. The database i
 
 #### 4.6 Deletion and suppressions
 
-Soft deletion hides a record at once and keeps it recoverable in Trash. `context_suppressions` records natural identities so a later ingest does not recreate what the person removed; deleted people's identities also block re-creation by sync. Purge runs in `jobs/retention.ts`, separate from display windows.
+Soft deletion hides a record at once and keeps it recoverable in Trash. `context_suppressions` records natural identities so a later ingest does not recreate what the person removed; deleted people's identities also block re-creation by sync. Removing a person or project on Context records the removal and its suppression as one Undo step (`removeWithUndo` in `routes/context.ts`): Undo deletes that suppression so sync can find them again, and Redo writes it back (`lib/undo.ts`). Purge runs in `jobs/retention.ts`, separate from display windows.
 
 Removing a saved app Artifact (`DELETE /api/artifacts/:id`) records an artifact suppression; explicitly attaching the item again clears it and restores the row. Uploaded-file text follows its Document and is removed through the file operation, not by deleting its Artifact ([32 §11](32_FILES.md#11-connected-items-opened-explicitly)).
 

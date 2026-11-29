@@ -1890,6 +1890,21 @@ span.mention:not(.mention-off) {
   outline: none;
   text-align: center;
 }
+/* Typing a group's name: the title tab is the one focus edge. */
+.diagram-group-label.is-editing {
+  border-color: rgb(var(--accent-rgb));
+  box-shadow: 0 0 0 1px rgb(var(--accent-rgb));
+  pointer-events: all;
+}
+.diagram-group-input {
+  min-width: 3ch;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  outline: none;
+}
 .diagram-edge-input::placeholder {
   color: var(--faint);
 }
@@ -2768,12 +2783,10 @@ span.mention:not(.mention-off) {
 }
 /* Task priority is carried by its label; card surfaces stay neutral. */
 .graph-toolbar { container-type: inline-size; }
-.graph-zoom { display: none; }
+/* Zoom and fit live only here (the More menu does not repeat them), so they show at every width. */
+.graph-zoom { display: flex; }
 .graph-count-short { display: none; }
 .graph-kind-label { white-space: nowrap; }
-@container (min-width: 640px) {
-  .graph-zoom { display: flex; }
-}
 @container (max-width: 720px) {
   .graph-count-full { display: none; }
   .graph-count-short { display: inline; }

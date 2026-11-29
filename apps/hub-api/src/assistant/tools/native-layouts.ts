@@ -15,16 +15,21 @@ const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(valu
 export async function nativeLayout(ctx: ToolContext, surface: string, view?: "widgets" | "current", tabInput?: string): Promise<NativeLayout | null> {
   const onSurface = new URL(ctx.page?.path ?? "/", "https://ensemble.invalid").pathname === `/${surface}`;
   if (surface === "board" && view === "widgets") throw new Error("The Board uses its overview tiles. It has no alternate widgets view.");
-  if (view === "widgets" || (onSurface && (ctx.page?.surface?.kind === "widgets" || new URL(ctx.page!.path, "https://ensemble.invalid").searchParams.get("view") === "widgets"))) return null;
+  if (surface === "context" && view === "widgets") throw new Error("Context shows its tabs' tiles. It has no alternate widgets view.");
+  // Only Today keeps a widgets view; Context always arranges the tiles its tabs show.
+  if (surface === "today" && (view === "widgets" || (onSurface && (ctx.page?.surface?.kind === "widgets" || new URL(ctx.page!.path, "https://ensemble.invalid").searchParams.get("view") === "widgets")))) return null;
   const db = ctx.tx ?? ctx.prisma;
   const user = await db.user.findUnique({ where: { id: ctx.userId }, select: { activeTemplateId: true, onboardingTemplateId: true } });
   const desk = Object.entries(DESK_MARKET_ID).find(([, id]) => id === user?.activeTemplateId)?.[0] ?? (user?.activeTemplateId === "default" ? "default" : ["mkt.exam-sprint", "mkt.prelims-season"].includes(user?.activeTemplateId ?? "") ? "exam" : null);
-  if (surface !== "board" && !desk) return null;
+  if (surface === "today" && !desk) return null;
   const catalog = WORKSPACE_TILES as unknown as { desks: Record<string, { role: string; base: Tile[]; defaults: Tile[]; available: Tile[] }>; roles: Record<string, Tile[]>; contexts: Record<string, Record<string, Tile[]>>; extras: Array<{ id: string; tile: string }>; board: { key: string; max: number; defaults: Record<string, string[]>; available: Array<{ key: string; title: string; description: string }> } };
   const role = templateCard(user?.onboardingTemplateId ?? "")?.role ?? catalog.desks[desk ?? "default"]!.role;
+  // Context without a desk template shows the default desk's lens, as the screen does.
+  const lens = desk ?? "default";
   const tab = tabInput ?? (onSurface ? ctx.page?.surface?.tab ?? new URL(ctx.page!.path, "https://ensemble.invalid").searchParams.get("tab") : null) ?? "overview";
   if (!/^[a-z-]{1,40}$/.test(tab)) throw new Error("Choose a Context tab by its name.");
-  const key = surface === "board" ? catalog.board.key : surface === "today" ? `desk.layout.${desk}` : `desk.context.${desk}.${tab}`;
+  if (surface === "context" && !catalog.contexts[lens]?.[tab]) throw new Error(`The ${tab} tab has no tiles to arrange. Overview, Repos and added tabs do.`);
+  const key = surface === "board" ? catalog.board.key : surface === "today" ? `desk.layout.${desk}` : `desk.context.${lens}.${tab}`;
   const pref = await db.preference.findFirst({ where: { userId: ctx.userId, key, deletedAt: null }, select: { value: true } });
   const version = hash({ key, value: pref?.value ?? null, template: user?.activeTemplateId, onboarding: user?.onboardingTemplateId });
   const snapshot = onSurface ? ctx.page?.surface?.tiles : undefined;
@@ -44,10 +49,10 @@ export async function nativeLayout(ctx: ToolContext, surface: string, view?: "wi
     const raw: Board = { v: 1, tiles, collapsed: value?.collapsed === true, ...(typeof value?.wipCap === "number" ? { wipCap: value.wipCap } : {}), ...(sizes ? { sizes } : {}) };
     return { key, kind: "board", version, value: pref?.value ?? null, raw, shown: raw.tiles.map(id => ({ ...available.find(row => row.key === id)!, ...insightSize(sizes, id, raw.tiles.length) })), available, hidden: [], extras: [] };
   }
-  const definition = catalog.desks[desk!]!;
+  const definition = catalog.desks[lens]!;
   const extraPref = await db.preference.findFirst({ where: { userId: ctx.userId, key: "desk.extras", deletedAt: null }, select: { value: true } });
-  const extras = Array.isArray(extraPref?.value) ? extraPref!.value.filter((item): item is string => typeof item === "string") : desk === "exam" ? ["deadlines"] : desk === "classes" ? ["learning"] : [];
-  const defaults = surface === "context" ? catalog.contexts[desk!]?.[tab] ?? [] : [...definition.base, ...catalog.extras.filter(extra => extras.includes(extra.id)).flatMap(extra => (catalog.roles[role] ?? definition.available).filter(tile => tile.key === extra.tile && !definition.base.some(row => row.key === tile.key)))];
+  const extras = Array.isArray(extraPref?.value) ? extraPref!.value.filter((item): item is string => typeof item === "string") : lens === "exam" ? ["deadlines"] : lens === "classes" ? ["learning"] : [];
+  const defaults = surface === "context" ? catalog.contexts[lens]?.[tab] ?? [] : [...definition.base, ...catalog.extras.filter(extra => extras.includes(extra.id)).flatMap(extra => (catalog.roles[role] ?? definition.available).filter(tile => tile.key === extra.tile && !definition.base.some(row => row.key === tile.key)))];
   const available = surface === "context" ? defaults : [...new Map([...(catalog.roles[role] ?? definition.available), ...defaults].map(tile => [tile.key, tile])).values()];
   const raw = readLayout(pref?.value) ?? { v: 1 as const, tiles: defaults.map(({ key, c, r }) => ({ key, c, r })), hidden: [] };
   const nativeKeys = new Set(Object.values(catalog.desks).flatMap(row => row.base.map(tile => tile.key)));

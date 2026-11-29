@@ -88,6 +88,16 @@ test("Today, Board and Context layout edits retain unrelated tiles, reject stale
  const u = await h.asUser();
  for (const surface of ["today", "board", "context"] as const) {
   const read = (await run(u, "hub_read_layout", { surface })).data as any;
+  if (surface === "context") {
+   // Context shows every tile of its tab by default, so the edit hides one and keeps the rest.
+   const last = read.document.placements.at(-1);
+   const result = await run(u, "hub_edit_layout", { surface, version: read.version, edits: [{ action: "remove", type: last.type }] });
+   assert.deepEqual((result.data as any).document.placements, read.document.placements.slice(0, -1));
+   await assert.rejects(run(u, "hub_edit_layout", { surface, version: read.version, edits: [{ action: "remove", type: last.type }] }), /changed/);
+   await undoLast(h.prisma, u.id);
+   const restored = (await run(u, "hub_read_layout", { surface })).data as any; assert.deepEqual(restored.document, read.document);
+   continue;
+  }
   const available = read.available.find((row: any) => !read.document.placements.some((tile: any) => tile.type === row.type) && row.type !== "orbit"); assert.ok(available);
   const before = read.document.placements;
   const result = await run(u, "hub_edit_layout", { surface, version: read.version, edits: [{ action: "add", type: available.type, size: available.size }] });
@@ -99,6 +109,24 @@ test("Today, Board and Context layout edits retain unrelated tiles, reject stale
   await undoLast(h.prisma, u.id);
   const restored = (await run(u, "hub_read_layout", { surface })).data as any; assert.deepEqual(restored.document, read.document);
  }
+});
+
+test("Context layout tools arrange the tabs the screen shows, with or without a desk template", async () => {
+ const u = await h.asUser();
+ // No desk template: Context shows the default lens, and that is what the assistant reads.
+ const overview = (await run(u, "hub_read_layout", { surface: "context", tab: "overview" })).data as any;
+ assert.equal(overview.kind, "context");
+ assert.deepEqual(overview.document.placements.slice(0, 3).map((tile: any) => tile.type), ["people", "projects", "artifacts"]);
+ await assert.rejects(run(u, "hub_read_layout", { surface: "context", view: "widgets" }), /no alternate widgets view/);
+ await assert.rejects(run(u, "hub_read_layout", { surface: "context", tab: "people" }), /no tiles to arrange/);
+ assert.equal(await h.prisma.widgetLayout.count({ where: { userId: u.id, surface: "context" } }), 0);
+ // The Repos tab leads with Repos and can be arranged.
+ await h.prisma.user.update({ where: { id: u.id }, data: { activeTemplateId: "mkt.branch-desk" } });
+ const repos = (await run(u, "hub_read_layout", { surface: "context", tab: "repos" })).data as any;
+ assert.deepEqual(repos.document.placements.map((tile: any) => tile.type), ["section:repos", "section:reviews"]);
+ await run(u, "hub_edit_layout", { surface: "context", tab: "repos", version: repos.version, edits: [{ action: "update", type: "section:repos", c: 8, r: 4 }] });
+ const pref = await h.prisma.preference.findUniqueOrThrow({ where: { userId_key: { userId: u.id, key: "desk.context.branch.repos" } } });
+ assert.deepEqual((pref.value as any).tiles.find((tile: any) => tile.key === "section:repos"), { key: "section:repos", c: 8, r: 4 });
 });
 
 test("precise page edits preserve unrelated blocks, links and formatting and reject stale revision", async () => {

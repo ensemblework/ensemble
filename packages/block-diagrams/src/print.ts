@@ -24,6 +24,10 @@ function endpoint(id: string, port: PortName | null): string {
   return port ? `${id}.${port}` : id;
 }
 
+export function printSpacing(spacing: { node: number; layer: number }): string {
+  return `spacing ${num(spacing.node)} ${num(spacing.layer)}`;
+}
+
 export function printTitle(title: string): string {
   return `title ${title.trim()}`;
 }
@@ -120,6 +124,7 @@ export function printDiagram(model: DiagramModel): string {
   if (model.meta.title.trim()) lines.push(printTitle(model.meta.title));
   lines.push(`direction ${model.meta.direction}`);
   if (model.meta.curve !== "straight") lines.push(`curve ${model.meta.curve}`);
+  if (model.meta.spacing) lines.push(printSpacing(model.meta.spacing));
   lines.push("");
   for (const [id, node] of Object.entries(model.nodes)) {
     if (!node.group) lines.push(printNode(id, node, ""));

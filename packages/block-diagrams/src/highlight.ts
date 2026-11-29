@@ -13,6 +13,7 @@ export interface DiagramToken {
 const KEYWORDS = new Set([
   "title",
   "direction",
+  "spacing",
   "dir",
   "node",
   "block",

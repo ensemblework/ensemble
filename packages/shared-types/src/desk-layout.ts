@@ -36,6 +36,9 @@ export function clampSize(size: TileSize, limits: TileLimits): TileSize {
   };
 }
 
+/** Tiles saved under an older name: the Context Overview's "Checks" tile is now "Tests", like its tab. */
+const RENAMED: Record<string, string> = { "section:checks": "section:tests" };
+
 export function readLayout(value: unknown): DeskLayout | null {
   if (!value || typeof value !== "object") return null;
   const raw = value as { tiles?: unknown; hidden?: unknown; exact?: unknown };
@@ -44,12 +47,13 @@ export function readLayout(value: unknown): DeskLayout | null {
   const tiles: LayoutTile[] = [];
   for (const item of raw.tiles) {
     if (!item || typeof item !== "object") continue;
-    const { key, c, r } = item as Partial<LayoutTile>;
+    const { key: saved, c, r } = item as Partial<LayoutTile>;
+    const key = typeof saved === "string" ? RENAMED[saved] ?? saved : saved;
     if (typeof key !== "string" || !key || seen.has(key) || typeof c !== "number" || typeof r !== "number") continue;
     seen.add(key);
     tiles.push({ key, c, r });
   }
-  const hidden = Array.isArray(raw.hidden) ? raw.hidden.filter((key): key is string => typeof key === "string" && !seen.has(key)) : [];
+  const hidden = Array.isArray(raw.hidden) ? raw.hidden.filter((key): key is string => typeof key === "string").map((key) => RENAMED[key] ?? key).filter((key) => !seen.has(key)) : [];
   return { v: 1, tiles, hidden: [...new Set(hidden)], ...(raw.exact === true ? { exact: true as const } : {}) };
 }
 
