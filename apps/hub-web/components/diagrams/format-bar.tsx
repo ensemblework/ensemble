@@ -38,7 +38,11 @@ import {
   AlignVerticalJustifyStart,
   Bold,
   BringToFront,
+  Group,
   SendToBack,
+  StretchHorizontal,
+  StretchVertical,
+  Ungroup,
   Italic,
   Minus,
   PenLine,
@@ -70,6 +74,11 @@ export type FormatAction =
   | { kind: "shape"; shape: ShapeId }
   | { kind: "textAlign"; align?: Align; valign?: VAlign }
   | { kind: "stack"; to: "front" | "back" }
+  | { kind: "box"; id: string; box: { x: number; y: number; w: number; h: number } }
+  | { kind: "sameSize"; axis: "width" | "height" }
+  | { kind: "group" }
+  | { kind: "ungroup" }
+  | { kind: "renameGroup" }
   | { kind: "label" }
   | { kind: "align"; mode: AlignMode }
   | { kind: "distribute"; axis: "horizontal" | "vertical" };
@@ -160,6 +169,48 @@ function ColorMenu({ label, value, line, onPick }: { label: string; value: strin
   );
 }
 
+/**
+ * X, Y, width and height of one block or text box, in diagram px. A value is kept on Enter or
+ * when the field loses focus; the block never goes below what its text needs.
+ */
+function BoxFields({ id, box, onAction }: { id: string; box: { x: number; y: number; w: number; h: number }; onAction: (action: FormatAction) => void }) {
+  const [draft, setDraft] = useState(box);
+  useEffect(() => setDraft(box), [box.x, box.y, box.w, box.h]); // eslint-disable-line react-hooks/exhaustive-deps
+  const keep = (next: typeof box) => {
+    if (next.x === box.x && next.y === box.y && next.w === box.w && next.h === box.h) return;
+    onAction({ kind: "box", id, box: next });
+  };
+  const field = (key: "x" | "y" | "w" | "h", label: string) => (
+    <label className="dg-field compound-field" title={label}>
+      <span aria-hidden>{key === "w" ? "W" : key === "h" ? "H" : key.toUpperCase()}</span>
+      <input
+        className="bg-transparent"
+        inputMode="numeric"
+        aria-label={label}
+        value={String(draft[key])}
+        onChange={(event) => {
+          const value = Number(event.target.value);
+          setDraft((current) => ({ ...current, [key]: Number.isFinite(value) ? value : current[key] }));
+        }}
+        onBlur={() => keep(draft)}
+        onKeyDown={(event) => {
+          event.stopPropagation();
+          if (event.key === "Enter") keep(draft);
+          if (event.key === "Escape") setDraft(box);
+        }}
+      />
+    </label>
+  );
+  return (
+    <span className="dg-group dg-box" role="group" aria-label="Position and size">
+      {field("x", "Left edge (x)")}
+      {field("y", "Top edge (y)")}
+      {field("w", "Width")}
+      {field("h", "Height")}
+    </span>
+  );
+}
+
 const ARROWS = {
   end: { start: "none", end: "arrow" },
   start: { start: "arrow", end: "none" },
@@ -187,7 +238,24 @@ export function FormatBar({ model, nodes, edges, onAction }: { model: DiagramMod
   const blocks = nodes.filter((id) => model.nodes[id]);
   const texts = nodes.filter((id) => model.texts[id]);
   const lines = edges.filter((id) => model.edges[id]);
-  if (!blocks.length && !texts.length && !lines.length) return null;
+  const groups = nodes.filter((id) => model.groups[id]);
+  if (!blocks.length && !texts.length && !lines.length) {
+    if (!groups.length) return null;
+    return (
+      <div className="dg-float dg-format" role="toolbar" aria-label="Format selection" onPointerDown={(event) => event.stopPropagation()}>
+        <span className="dg-group" role="group" aria-label="Group">
+          {groups.length === 1 ? (
+            <Button label="Rename the group" onClick={() => onAction({ kind: "renameGroup" })}>
+              <PenLine size={15} aria-hidden />
+            </Button>
+          ) : null}
+          <Button label="Ungroup" onClick={() => onAction({ kind: "ungroup" })}>
+            <Ungroup size={15} aria-hidden />
+          </Button>
+        </span>
+      </div>
+    );
+  }
   const first = blocks[0] ? model.nodes[blocks[0]] : texts[0] ? model.texts[texts[0]] : model.edges[lines[0]!];
   const style = textStyle(first?.font);
   const base = blocks.length ? LABEL_SIZE.block : texts.length ? LABEL_SIZE.text : LABEL_SIZE.edge;
@@ -207,6 +275,8 @@ export function FormatBar({ model, nodes, edges, onAction }: { model: DiagramMod
   const valigns = new Set(blocks.map((id) => model.nodes[id]!.valign ?? "middle"));
   const vertical = valigns.size === 1 ? [...valigns][0] : null;
   const boxes = [...blocks, ...texts].filter((id) => model.layout[id]);
+  const single = boxes.length === 1 && blocks.length + texts.length === 1 && !lines.length ? boxes[0]! : null;
+  const singleBox = single ? model.layout[single]! : null;
   return (
     <div className="dg-float dg-format" role="toolbar" aria-label="Format selection" onPointerDown={(event) => event.stopPropagation()}>
       <span className="dg-group" role="group" aria-label="Text">
@@ -250,6 +320,9 @@ export function FormatBar({ model, nodes, edges, onAction }: { model: DiagramMod
           </span>
           <ToolDivider />
           <span className="dg-group" role="group" aria-label="Stacking">
+            <Button label="Group" onClick={() => onAction({ kind: "group" })}>
+              <Group size={15} aria-hidden />
+            </Button>
             <Button label="Bring to front" onClick={() => onAction({ kind: "stack", to: "front" })}>
               <BringToFront size={15} aria-hidden />
             </Button>
@@ -395,6 +468,12 @@ export function FormatBar({ model, nodes, edges, onAction }: { model: DiagramMod
             <Button label="Align bottom" onClick={() => onAction({ kind: "align", mode: "bottom" })}>
               <AlignEndHorizontal size={15} aria-hidden />
             </Button>
+            <Button label="Same width" onClick={() => onAction({ kind: "sameSize", axis: "width" })}>
+              <StretchHorizontal size={15} aria-hidden />
+            </Button>
+            <Button label="Same height" onClick={() => onAction({ kind: "sameSize", axis: "height" })}>
+              <StretchVertical size={15} aria-hidden />
+            </Button>
             {boxes.length >= 3 ? (
               <>
                 <Button label="Space evenly across" onClick={() => onAction({ kind: "distribute", axis: "horizontal" })}>
@@ -406,6 +485,12 @@ export function FormatBar({ model, nodes, edges, onAction }: { model: DiagramMod
               </>
             ) : null}
           </span>
+        </>
+      ) : null}
+      {single && singleBox ? (
+        <>
+          <ToolDivider />
+          <BoxFields id={single} box={singleBox} onAction={onAction} />
         </>
       ) : null}
     </div>

@@ -469,3 +469,120 @@ export function removeItems(model: DiagramModel, ids: string[]): DiagramModel {
   }
   return refitGroups(next);
 }
+
+/** What a group holds directly: blocks, text boxes and groups. */
+function holds(model: DiagramModel, id: string): boolean {
+  return Object.values(model.nodes).some((node) => node.group === id) || Object.values(model.texts).some((text) => text.group === id) || Object.values(model.groups).some((group) => group.parent === id);
+}
+
+/** Groups left with nothing in them go away (with their positions); their own group stays. */
+function dropEmptyGroups(model: DiagramModel, before: DiagramModel): void {
+  let removed = true;
+  while (removed) {
+    removed = false;
+    for (const id of Object.keys(model.groups)) {
+      if (holds(model, id) || !holds(before, id)) continue;
+      delete model.groups[id];
+      delete model.layout[id];
+      removed = true;
+    }
+  }
+}
+
+/**
+ * Put the selection in a new group around it, inside the group they all share (or at the top).
+ * Locked items, and items in a locked group, stay out. Returns the new group's id.
+ */
+export function createGroup(model: DiagramModel, ids: string[], label = "Group"): { model: DiagramModel; id: string | null } {
+  const chosen = new Set(ids.filter((id) => (model.nodes[id] || model.texts[id] || model.groups[id]) && !isLocked(model, id)));
+  // A group and something inside it: the group is enough.
+  for (const id of [...chosen]) {
+    if (model.groups[id]) for (const inside of groupContents(model, id)) chosen.delete(inside);
+  }
+  const items = [...chosen];
+  if (!items.length) return { model, id: null };
+  const parentOf = (id: string) => model.nodes[id]?.group ?? model.texts[id]?.group ?? model.groups[id]?.parent ?? null;
+  const parents = new Set(items.map(parentOf));
+  const parent = parents.size === 1 ? [...parents][0]! : null;
+  const next = clone(model);
+  const id = uniqueId([...Object.keys(next.nodes), ...Object.keys(next.groups), ...Object.keys(next.texts)], "group");
+  next.groups[id] = { label: label.trim() || "Group", parent, locked: false };
+  for (const item of items) {
+    if (next.nodes[item]) next.nodes[item]!.group = id;
+    else if (next.texts[item]) next.texts[item]!.group = id;
+    else if (next.groups[item]) next.groups[item]!.parent = id;
+  }
+  dropEmptyGroups(next, model);
+  return { model: refitGroups(next), id };
+}
+
+/**
+ * Move blocks and text boxes into a group, or out to the top (null). A group left empty goes
+ * away. Locked items stay where they are.
+ */
+export function setGroup(model: DiagramModel, ids: string[], group: string | null): DiagramModel {
+  if (group && !model.groups[group]) return model;
+  const next = clone(model);
+  let changed = false;
+  for (const id of ids) {
+    const item = next.nodes[id] ?? next.texts[id];
+    if (!item || item.group === group || isLocked(model, id)) continue;
+    item.group = group;
+    changed = true;
+  }
+  if (!changed) return model;
+  dropEmptyGroups(next, model);
+  return refitGroups(next);
+}
+
+/**
+ * The group a block dropped at `point` belongs in. Frames are measured as they were before the
+ * drag: inside its own group's frame it stays; anywhere else it joins the innermost unlocked group
+ * whose frame holds the point, or goes to the top of the diagram.
+ */
+export function groupAt(model: DiagramModel, point: { x: number; y: number }, current: string | null): string | null {
+  const frames = refitGroups(model).layout;
+  const holdsPoint = (id: string) => {
+    const box = frames[id];
+    return Boolean(box && point.x >= box.x && point.x <= box.x + box.w && point.y >= box.y && point.y <= box.y + box.h);
+  };
+  if (current && model.groups[current] && holdsPoint(current)) return current;
+  const depth = (id: string) => {
+    let level = 0;
+    let parent = model.groups[id]?.parent ?? null;
+    const seen = new Set([id]);
+    while (parent && !seen.has(parent)) {
+      seen.add(parent);
+      level += 1;
+      parent = model.groups[parent]?.parent ?? null;
+    }
+    return level;
+  };
+  let best: { id: string; depth: number } | null = null;
+  for (const id of Object.keys(model.groups)) {
+    if (isLocked(model, id) || !holdsPoint(id)) continue;
+    if (!best || depth(id) > best.depth) best = { id, depth: depth(id) };
+  }
+  return best?.id ?? null;
+}
+
+/** Give blocks and text boxes the width or height of the first one. None goes below what its text needs. */
+export function sameSize(model: DiagramModel, ids: string[], axis: "width" | "height"): DiagramModel {
+  const boxes = ids.filter((id) => model.layout[id] && (model.nodes[id] || model.texts[id]));
+  if (boxes.length < 2) return model;
+  const reference = model.layout[boxes[0]!]!;
+  let next = model;
+  for (const id of boxes.slice(1)) {
+    const box = next.layout[id]!;
+    next = resizeItem(next, id, axis === "width" ? { ...box, w: reference.w } : { ...box, h: reference.h });
+  }
+  return next;
+}
+
+/** The room layout leaves between blocks and between rows. Null goes back to the default. */
+export function setSpacing(model: DiagramModel, spacing: { node: number; layer: number } | null): DiagramModel {
+  const next = clone(model);
+  if (spacing) next.meta.spacing = { node: Math.round(spacing.node), layer: Math.round(spacing.layer) };
+  else delete next.meta.spacing;
+  return next;
+}
