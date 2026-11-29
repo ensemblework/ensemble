@@ -94,7 +94,7 @@ test("a node on an AI plan drives the browser itself, and looks facts up with it
   const copilot = assembleNode(nodeFacts({ ownLoop: true, ownWeb: true })).tiers.stable;
   assert.doesNotMatch(copilot, /web_task/);
   assert.match(copilot, /drive the browser yourself \(browser_open/);
-  assert.match(copilot, /or your web search; one primary source, link it, stop/);
+  assert.match(copilot, /or your web search; all items asked, one linked primary source each; stop/);
   const kimi = assembleNode(nodeFacts({ ownLoop: true, ownWeb: false })).tiers.stable;
   assert.doesNotMatch(kimi, /web_task/);
   assert.match(kimi, /or hub_web_search;/, "an agent whose own tools are refused in a turn uses Ensemble's search");
@@ -107,7 +107,7 @@ test("a node with its own tools does commands and files with them, only where th
   const { assembleNode } = await import("../node/instructions.js");
   const own = assembleNode(nodeFacts({ ownLoop: true, ownWeb: true, ownTools: true })).tiers.stable;
   assert.match(own, /your own shell and files, in your own folder unless your owner names one/);
-  assert.match(own, /computer_sudo \(your owner types their password on a card here; you never see it\)\. Download with your own shell first\./);
+  assert.match(own, /computer_sudo \(your owner types their password on a card; you never see it\)\. Download with your own shell first\./);
   assert.doesNotMatch(own, /computer_run or computer_files_write yourself|Download with computer_run first/);
   assert.equal(assembleNode(nodeFacts({ ownLoop: true, ownWeb: true, ownTools: true })).tiers.stable, own, "the same byte for byte for the same node and computer");
   const older = assembleNode(nodeFacts({ ownLoop: true, ownWeb: true, ownTools: false })).tiers.stable;
