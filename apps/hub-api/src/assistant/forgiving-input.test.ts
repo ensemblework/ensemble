@@ -1,0 +1,152 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { z } from "zod";
+import { BROWSER_TOOLS } from "../browser/tool-specs.js";
+import { StartInput } from "../node/sessions.js";
+import { closestOption, parseLeniently, readWhen } from "./forgiving-input.js";
+import { plainToolName, resolveToolCall, unknownToolHint } from "./tool-aliases.js";
+import { contextTools } from "./tools/context.js";
+import { meetingTools } from "./tools/meetings.js";
+
+const NOW = new Date("2026-11-29T12:00:00Z");
+const schemaOf = (tools: ReadonlyArray<{ name: string; input: z.ZodTypeAny }>, name: string) => tools.find((tool) => tool.name === name)!.input;
+
+// Each input below failed in production; the plain schema still refuses it, and the forgiving read takes it.
+
+test("browser_wait takes seconds as timeoutMs", () => {
+  const wait = (schemaOf(BROWSER_TOOLS, "browser_wait") as z.AnyZodObject).extend({ computer: z.string().optional() });
+  const sent = { tab: "t48", seconds: 10 };
+  assert.equal(wait.safeParse(sent).success, false);
+  const read = parseLeniently(wait, sent);
+  assert.ok(read.ok);
+  assert.deepEqual(read.data, { tab: "t48", timeoutMs: 10_000 });
+  assert.match(read.notes.join(" "), /seconds: 10 read as timeoutMs: 10000/);
+  // Milliseconds stay milliseconds; a "timeout" under ten minutes is seconds.
+  assert.deepEqual(parseLeniently(wait, { tab: "t1", timeout_ms: 2500 }).ok && parseLeniently(wait, { tab: "t1", timeout_ms: 2500 }), { ok: true, data: { tab: "t1", timeoutMs: 2500 }, notes: ["timeout_ms read as timeoutMs"] });
+  const timeout = parseLeniently(wait, { tab: "t1", timeout: 5 });
+  assert.ok(timeout.ok && timeout.data.timeoutMs === 5000);
+});
+
+test("hub_import_meeting_notes takes a date with an offset, without a zone, alone or in words", () => {
+  const input = schemaOf(meetingTools, "hub_import_meeting_notes");
+  const cases: Array<[string, string]> = [
+    ["2026-11-15T00:00:00+05:30", "2026-11-14T18:30:00.000Z"],
+    ["2026-11-15T00:00:00", "2026-11-14T18:30:00.000Z"],
+    ["2020-01-01T00:00:00", "2019-12-31T18:30:00.000Z"],
+    ["2026-11-15", "2026-11-14T18:30:00.000Z"],
+    ["7 days ago", "2026-11-21T18:30:00.000Z"],
+    ["last week", "2026-11-21T18:30:00.000Z"],
+    ["yesterday", "2026-11-27T18:30:00.000Z"],
+    ["Nov 15, 2026", "2026-11-14T18:30:00.000Z"],
+  ];
+  for (const [since, iso] of cases) {
+    const sent = { since, source: "granola", proposeTasks: false };
+    assert.equal(input.safeParse(sent).success, since === iso, since);
+    const read = parseLeniently(input, sent, { timeZone: "Asia/Kolkata", now: NOW });
+    assert.ok(read.ok, since);
+    assert.equal((read.data as { since: string }).since, iso, since);
+  }
+  const wrong = parseLeniently(input, { since: "whenever", source: "granola" }, { timeZone: "Asia/Kolkata", now: NOW });
+  assert.ok(!wrong.ok);
+  assert.match(wrong.message, /since: “whenever” is not a date this tool can read\. Give it as 2026-11-15/);
+});
+
+test("hub_search_context clamps a limit past its most", () => {
+  const input = schemaOf(contextTools, "hub_search_context");
+  assert.equal(input.safeParse({ limit: 50 }).success, false);
+  const read = parseLeniently(input, { limit: 50 });
+  assert.ok(read.ok);
+  assert.equal((read.data as { limit: number }).limit, 30);
+  assert.match(read.notes[0]!, /limit: 50 is above the most this tool takes, so 30/);
+});
+
+test("node_session_start reads copilot as copilot-cli, and a number in a string as a number", () => {
+  const sent = { title: "Fix it", prompt: "Fix the bug", agent: "copilot", newSession: "true" };
+  assert.equal(StartInput.safeParse(sent).success, false);
+  const read = parseLeniently(StartInput, sent);
+  assert.ok(read.ok);
+  assert.equal(read.data.agent, "copilot-cli");
+  assert.equal(read.data.newSession, true);
+  assert.equal(closestOption(["claude-code", "codex", "cursor-agent", "copilot-cli"], "Claude"), "claude-code");
+  assert.equal(closestOption(["claude-code", "codex", "cursor-agent", "copilot-cli"], "c"), null, "more than one fits: nothing is guessed");
+});
+
+test("browser_snapshot takes a tab by its number and a misspelt key", () => {
+  const snapshot = schemaOf(BROWSER_TOOLS, "browser_snapshot");
+  const read = parseLeniently(snapshot, { tab: "37", max_chars: "30000" });
+  assert.ok(read.ok);
+  assert.deepEqual(read.data, { tab: "t37", maxChars: 30_000 });
+});
+
+test("keys a tool does not take are left out and named", () => {
+  const strict = z.object({ url: z.string() }).strict();
+  const read = parseLeniently(strict, { url: "https://example.com", waitUntil: "networkidle" });
+  assert.ok(read.ok);
+  assert.deepEqual(read.data, { url: "https://example.com" });
+  assert.match(read.notes[0]!, /Left out waitUntil: not an input of this tool \(it takes url\)/);
+  const loose = parseLeniently(z.object({ query: z.string() }), { q: "llm", extra: 1 });
+  assert.ok(loose.ok);
+  assert.deepEqual(read.ok && loose.data, { query: "llm" });
+  assert.ok(loose.notes.some((note) => /q read as query/.test(note)) && loose.notes.some((note) => /Left out extra/.test(note)));
+});
+
+test("a long string is cut for a tool that only reads, and refused with its length for one that writes", () => {
+  const schema = z.object({ query: z.string().max(10), tags: z.array(z.string()).max(2) });
+  const reads = parseLeniently(schema, { query: "speculative decoding", tags: "a, b, c" }, { cutLong: true });
+  assert.ok(reads.ok);
+  assert.deepEqual(reads.data, { query: "speculativ", tags: ["a", "b"] });
+  const writes = parseLeniently(schema, { query: "speculative decoding", tags: ["a"] });
+  assert.ok(!writes.ok);
+  assert.equal(writes.message, "query: 20 characters, and at most 10 fit. Shorten it, or split it over several calls.");
+});
+
+test("values in other forms: one item for a list, null for an optional field, JSON for an object, a uuid in a link", () => {
+  const schema = z.object({ ids: z.array(z.string().uuid()), note: z.string().optional(), where: z.object({ x: z.number() }), id: z.string().uuid() });
+  const id = "6877f1e2-1e19-4746-94dc-d09fa3a164f0";
+  const read = parseLeniently(schema, { ids: id, note: null, where: '{"x": 1}', id: `https://app.ensemblework.com/diagrams/${id}` });
+  assert.ok(read.ok);
+  assert.deepEqual(read.data, { ids: [id], where: { x: 1 }, id });
+});
+
+test("readWhen reads natural and written dates in the person's zone", () => {
+  const at = (text: string, timeZone = "America/New_York") => readWhen(text, { timeZone, now: NOW });
+  assert.equal(at("2026-11-15 10:00")?.at.toISOString(), "2026-11-15T15:00:00.000Z");
+  assert.equal(at("today")?.day, "2026-11-29");
+  assert.equal(at("tomorrow")?.day, "2026-11-30");
+  assert.equal(at("in 3 days")?.day, "2026-12-02");
+  assert.equal(at("this month")?.day, "2026-11-01");
+  assert.equal(at("this week")?.day, "2026-11-23");
+  assert.equal(at("2 hours ago")?.at.toISOString(), "2026-11-29T10:00:00.000Z");
+  assert.equal(at("15 November 2026")?.day, "2026-11-15");
+  assert.equal(at("2026-11-15T10:00:00Z")?.at.toISOString(), "2026-11-15T10:00:00.000Z");
+  assert.equal(at("2026-11-15 10:00 +0530")?.at.toISOString(), "2026-11-15T04:30:00.000Z");
+  assert.equal(at("someday"), null);
+  // A YYYY-MM-DD field takes the date in the zone.
+  const due = z.object({ due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) });
+  const read = parseLeniently(due, { due: "tomorrow" }, { timeZone: "Asia/Kolkata", now: NOW });
+  assert.ok(read.ok && read.data.due === "2026-11-30");
+});
+
+test("the Context Bridge's tool names reach the turn's own tools", () => {
+  const offered = new Map([["hub_item_context", {}], ["hub_search_work", {}], ["hub_list_tasks", {}], ["hub_create_tasks", {}]]);
+  const read = resolveToolCall({ id: "1", name: "ensemble_read", arguments: JSON.stringify({ ref: "ensemble://project/1f71037c-c40f-4780-bf9d-1352541e3fc8" }) }, offered);
+  assert.equal(read.requested.name, "hub_item_context");
+  assert.deepEqual(JSON.parse(read.requested.arguments), { item: "ensemble://project/1f71037c-c40f-4780-bf9d-1352541e3fc8" });
+  assert.match(read.note!, /ensemble_read is the Context Bridge's name; here it is hub_item_context/);
+  const brief = resolveToolCall({ id: "2", name: "ensemble_brief", arguments: JSON.stringify({ task: "ensemble://task/4fd05c87-0000-4000-8000-000000000000" }) }, offered);
+  assert.equal(brief.requested.name, "hub_item_context");
+  // ensemble_brief without a task has nothing to run: the hint names what does it here.
+  const bare = resolveToolCall({ id: "3", name: "ensemble_brief", arguments: "{}" }, offered);
+  assert.equal(bare.requested.name, "ensemble_brief");
+  assert.match(unknownToolHint("ensemble_brief", offered.keys())!, /hub_item_context/);
+  const act = resolveToolCall({ id: "4", name: "ensemble_act", arguments: JSON.stringify({ action: "hub_list_tasks", input: { status: "todo" } }) }, offered);
+  assert.deepEqual([act.requested.name, JSON.parse(act.requested.arguments)], ["hub_list_tasks", { status: "todo" }]);
+  // Never a tool the turn does not offer.
+  const notOffered = resolveToolCall({ id: "5", name: "ensemble_act", arguments: JSON.stringify({ action: "hub_delete_task", input: {} }) }, offered);
+  assert.equal(notOffered.requested.name, "ensemble_act");
+  const create = resolveToolCall({ id: "6", name: "mcp__ensemble__ensemble_create_task", arguments: JSON.stringify({ title: "Write the brief" }) }, offered);
+  assert.deepEqual([create.requested.name, JSON.parse(create.requested.arguments)], ["hub_create_tasks", { tasks: [{ title: "Write the brief" }] }]);
+  assert.equal(resolveToolCall({ id: "7", name: "functions.hub_list_tasks", arguments: "{}" }, offered).requested.name, "hub_list_tasks");
+  assert.equal(plainToolName("Hub-List-Tasks"), "hub_list_tasks");
+  assert.match(unknownToolHint("hub_list_task_items", offered.keys())!, /hub_list_tasks/);
+});
