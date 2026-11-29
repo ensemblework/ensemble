@@ -54,6 +54,8 @@ import { settleSteers, steersHanded } from "./steering.js";
 import { activeHeuristics } from "./heuristics.js";
 import { botStreak } from "./router.js";
 import { independentRound } from "./groups.js";
+import { coordinates, leadWriteAreas, tierTools } from "./lead-tier.js";
+import { loadCrewBoard } from "./board.js";
 
 /** Turns that carry on work already under way: they keep every tool (node/skills.ts tiers apply to the others). */
 const CARRIES_ON = new Set(["approval", "run", "attention", "plan", "tool", "work"]);
@@ -414,22 +416,42 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
     if (row.userId === owner && row.authorKind === "human") return ` [attached ${names}${bound || fromNonOwner || work ? "" : "; onto the computer: node_save_attachment"}]`;
     return ` [attached ${names}, which you cannot open: they are in that person's Files]`;
   };
-  const board = work || fromNonOwner || bound ? "" : await workBoard(prisma, node, room.id);
+  // A crew lead with members coordinates (node/lead-tier.ts): its tools and its board follow from that.
+  const coordinating = coordinates({
+    roomKind: room.kind,
+    leadNodeIds: roomSettings(room).leadNodeIds,
+    memberNodeIds: members.map((row) => row.nodeId),
+    nodeId: node.id,
+    step: Boolean(step),
+    helper: Boolean(node.parentNodeId),
+    rules: activeHeuristics().crew,
+  });
+  // Its live plans in this room as a board (node/board.ts), in every turn it takes here while one is live; the work board leaves them out.
+  // A plan's own report or re-plan turn has that plan in full in its note: the board shows the room's other plans.
+  const crewBoard =
+    coordinating && !work && !fromNonOwner && !bound
+      ? await loadCrewBoard(prisma, node, room, { maxTokens: activeHeuristics().crew.boardTokens, except: leadPlan && turn.planId ? [turn.planId] : [] })
+      : null;
+  const board = work || fromNonOwner || bound ? "" : await workBoard(prisma, node, room.id, { leaveOut: crewBoard?.missions ?? [] });
   const shown = bound?.rows ?? transcriptRows;
   const line = (row: NodeMessage) => `[#${row.seq} ${who.label(row)}${row.visibleTo.length ? " · private" : ""}${replyMark(row, self.handle)}] ${truncateText(row.body, 4000)}${fileNote(row)}${fileQuoteContext(row.data)}`;
   // A node that was not called for a while gets a backlog: it is marked as context, apart from the message
   // it was called for, so it answers that one (a node once answered an old message instead of the new ask).
   const calledAt = trigger ? shown.findIndex((row) => row.id === trigger.id) : -1;
   const facts = work || room.kind === "dm" ? [] : await factsFor(app, { turn, room, members, self, trigger, lineage, ownerName, label: who.label });
-  const packet = packetSections({ work, note, room: room.title, lines: shown.map(line), calledAt, board, facts });
+  const packet = packetSections({ work, note, room: room.title, lines: shown.map(line), calledAt, board, facts, ...(crewBoard?.text ? { crewBoard: crewBoard.text } : {}) });
   const transcript = packetText(packet);
 
   const settings = await loadSettings(prisma, spaceId);
-  const turnSettings = node.parentNodeId
+  const ownersSettings = node.parentNodeId
     ? { ...settings, assistant: { ...settings.assistant, allowedWriteAreas: [], connectedAppWrites: false } }
     : fromNonOwner && settings.assistant.writePolicy === "immediate"
       ? { ...settings, assistant: { ...settings.assistant, writePolicy: "preview" as const } }
       : settings;
+  // A coordinating lead reads Ensemble and writes only on its owner's board (node/lead-tier.ts).
+  const turnSettings = coordinating
+    ? { ...ownersSettings, assistant: { ...ownersSettings.assistant, allowedWriteAreas: leadWriteAreas(ownersSettings.assistant.allowedWriteAreas, true), connectedAppWrites: false } }
+    : ownersSettings;
   // A crew's lead planning or reporting thinks with the lead model, unless its owner chose one (model.ts).
   const lead = !step && !node.parentNodeId && (Boolean(turn.planId && !turn.planStep) || (await leadsACrew(prisma, node))) ? leadChatModel(node) : null;
   const choice = lead?.pick ?? chatModelFor(node, settings);
@@ -486,7 +508,8 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   const calledFrom = trigger ? Math.max(0, transcriptRows.findIndex((row) => row.id === trigger.id)) : 0;
   const ownerWords = transcriptRows.slice(calledFrom).filter((row) => row.authorKind === "human" && row.userId === owner).map((row) => row.body).join("\n");
   const carriesOn = CARRIES_ON.has(turn.reason);
-  const offered = draftingTools(
+  // A coordinating lead's own set of node tools; node_assign only for it (node/lead-tier.ts).
+  const offered = tierTools(draftingTools(
     turn,
     nodeTools({
       prisma,
@@ -502,7 +525,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
       signal: deps.signal,
       ownerWords: ownerWords || step || fromNonOwner ? ownerWords : await ownerLastWords(prisma, room.id, owner, thread.where),
     }),
-  );
+  ), coordinating);
   // A conversation turn offers the advanced browser and capture tools only for that work (node/skills.ts).
   // On the owner's own AI plan the agent is the loop: web_task's sub-agent would spend Ensemble's model, so it drives the browser itself.
   const ownLoop = isSubscriptionProvider(choice.provider);
@@ -533,7 +556,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   // and only they read: the computer judges each call by the node's folder policy, and what that asks goes to the owner
   // on a card here (node/own-tool-asks.ts). Any other turn (room-bound, another person's, a disclosure draft) can carry
   // another person's instructions, which no check of a command's text can contain: it has Ensemble's tools only.
-  const ownTools = ownLoop && ownerOnly && !fromNonOwner && !bound && (!node.parentNodeId || helperGrant(node) === "computer");
+  const ownTools = ownLoop && ownerOnly && !fromNonOwner && !bound && !coordinating && (!node.parentNodeId || helperGrant(node) === "computer");
   // A turn other people can steer (their message, a room they read, a room-bound turn, a draft for someone else) runs on the
   // owner's plan with none of the owner's own MCP servers, or not at all (subscriptions/agents.ts `others`).
   const othersTurn = fromNonOwner || !ownerOnly || Boolean(bound);

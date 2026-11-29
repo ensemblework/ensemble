@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { compilePacket, conflictsOf, dispatchable, PACKET_FORMAT, PACKET_LIMIT, storedPacket } from "./packet.js";
+import { amendmentText, compilePacket, conflictsOf, contextLines, dispatchable, PACKET_FORMAT, PACKET_LIMIT, storedPacket } from "./packet.js";
 import type { PlanData, PlanStep } from "./plans.js";
 
 function step(over: Partial<PlanStep> & Pick<PlanStep, "id" | "kind">): PlanStep {
@@ -325,4 +325,58 @@ test("a packet for a computer that takes only the first report format leaves the
   assert.match(older.prompt, /outcome: done \(you built or wrote it\), pass or fail \(you checked something\), or blocked/);
   assert.match(older.prompt, /Report one check for every acceptance criterion listed, named with its id/);
   assert.notEqual(older.header.instructionVersion, current.header.instructionVersion);
+});
+
+test("a crew packet carries the worker's role, the owner's own words and the crew in one line; a change after it began is its owner's change, verbatim", () => {
+  const charter = "You check someone else's work against its acceptance criteria, independently.\n- Write tests from the spec and your owner's words, not from the code.";
+  const crew = { ...who, node: { ...who.node, handle: "tester", role: "tester", charter }, roster: ["@lead (lead)", "@coder (developer)", "@tester (tester)", "@reviewer (reviewer)"] };
+  const request = "Build graphkit. Roles: @tester writes tests from this spec (not from the code) and sends failures to the coder.";
+  const test1 = step({ id: "tester", kind: "build", requirementIds: ["R1"], brief: "Write tests/test_graph.py from the spec." });
+  const data = plan([test1], { ownerWords: { request, at: "t0", changes: [] } });
+  const first = compilePacket(data, test1, "first", crew);
+  assert.deepEqual(
+    first.sections.map((section) => section.name),
+    ["Goal", "Your part", "The owner's words", "Constraints", "Inputs", "Settings", "Who you are", "Your role", "Crew", "Report", "Task"],
+  );
+  assert.match(first.prompt, /## The owner's words\nWhat your owner asked, as written[^\n]*\n“Build graphkit\. Roles: @tester writes tests from this spec \(not from the code\)/);
+  assert.match(first.prompt, /## Your role\nYou check someone else's work/);
+  assert.match(first.prompt, /## Crew\n@lead \(lead\); @coder \(developer\); @tester \(tester\), you; @reviewer \(reviewer\)\. Your lead coordinates/);
+  assert.deepEqual(first.header.owner, { request, changes: [], base: 0 });
+  assert.equal(first.header.charter, charter);
+  assert.ok(first.prompt.length <= PACKET_LIMIT);
+
+  // The owner changes the rules while the step works: the next version names the change and quotes it.
+  const change = "Change of plan: every traversal must visit neighbours in ascending order.";
+  const amended = plan([test1], { ownerWords: { request, at: "t0", changes: [{ text: change, at: "t1", steps: [] }] } });
+  const second = compilePacket(amended, test1, "amend", { ...crew, previous: first.header });
+  assert.equal(second.header.packetVersion, 2);
+  assert.match(second.header.amendment!.changes.join("\n"), /Your owner changed what they asked for \(their words are under “Owner's change”\)/);
+  assert.deepEqual(second.header.owner, { request, changes: [change], base: 0 });
+  assert.match(second.prompt, /## Owner's change\nYour owner changed what they asked for after your part was first given\. Their words, as written:\n“Change of plan: every traversal must visit neighbours in ascending order\.”/);
+  assert.doesNotMatch(second.prompt.split("## The owner's words")[1]!, /Change of plan/, "the change is said once, as the owner's change");
+  const text = amendmentText(second.header);
+  assert.match(text, /^## Changes\nThis is version 2 of this task\. Since version 1:/);
+  assert.match(text, /## Owner's change\nYour owner changed what they asked for/);
+  assert.match(text, /“Change of plan: every traversal must visit neighbours in ascending order\.”/);
+  assert.match(text, /report_result/);
+  // A step that starts after the change has it among the owner's words from its first version.
+  const later = compilePacket(amended, step({ id: "reviewer", kind: "build", brief: "Review." }), "first", crew);
+  assert.match(later.prompt, /## The owner's words[\s\S]*Then they changed it:\n“Change of plan/);
+  assert.doesNotMatch(later.prompt, /## Owner's change/);
+  // A step's node gets the same in its update.
+  const lines = contextLines(second.header, "tester").join("\n");
+  assert.match(lines, /^Your role:\nYou check someone else's work/);
+  assert.match(lines, /Your owner's words:\nWhat your owner asked, as written/);
+  assert.match(lines, /Crew: @lead \(lead\); .*@tester \(tester\), you/);
+});
+
+test("a packet with the owner's words, a role and a crew still fits: they shrink before the step's own part", () => {
+  const long = { ...who, node: { ...who.node, charter: "c".repeat(1_000) }, roster: Array.from({ length: 8 }, (_, index) => `@member-${index} (developer)`) };
+  const build = step({ id: "builder", kind: "build", brief: "z".repeat(1_500) });
+  const before = Array.from({ length: 6 }, (_, index) => step({ id: `s${index}`, kind: "research", status: "done", outcome: "done", attempts: [{ n: 1, reason: "first", outcome: "done", summary: "y".repeat(1_500), startedAt: null, endedAt: null }] }));
+  const data = plan([...before, { ...build, after: before.map((row) => row.id) }], { ownerWords: { request: "r".repeat(4_000), at: "t", changes: [{ text: "q".repeat(2_000), at: "t", steps: [] }] } });
+  const packet = compilePacket(data, data.steps.at(-1)!, "first", long);
+  assert.ok(packet.prompt.length <= PACKET_LIMIT, String(packet.prompt.length));
+  assert.ok(packet.prompt.includes("z".repeat(1_500)), "the step's own part is kept whole");
+  assert.match(packet.prompt, /report_result/);
 });

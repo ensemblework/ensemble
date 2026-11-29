@@ -1,19 +1,42 @@
 /**
- * node_plan and node_plan_revise (ensemble-node docs/design B6; docs/35 §6.3-6.4): the lead proposes a
- * whole plan, with its requirements, acceptance criteria and their proof, constraints and artifacts, in
- * one call; code validates it before anything starts (every criterion that must pass is judged by a
- * verify or review step, and a review is never by the builder), and the errors come back to the lead to
- * fix in the same turn. A revision can also replace a stuck step, name a new version of an artifact, and
- * resolve the conflicts that raises.
+ * node_assign, node_plan and node_plan_revise (ensemble-node docs/design B6; docs/35 §6.3-6.4). node_assign
+ * gives one member one deliverable (optionally with a reviewer): a light plan of one step (two with the
+ * review). node_plan proposes a whole plan, with its requirements, acceptance criteria and their proof,
+ * constraints and artifacts, in one call; code validates it before anything starts (every criterion that
+ * must pass is judged by a verify or review step, a review is never by the builder, and a coordinating
+ * lead gives building, writing, checking and reviewing to members), and the errors come back to the lead
+ * to fix in the same turn. A revision can also replace a step (a working one is stopped first), carry an
+ * owner's change to the steps it touches (`amend`, node/amend.ts), name a new version of an artifact, and
+ * resolve the conflicts that raises. Every plan keeps the owner's own words it answers (node/owner-words.ts).
  */
 import { z } from "zod";
 import type { NodeAgent, NodeRoom, PrismaClient } from "@prisma/client";
 import { defineTool, toolOk, ToolBlockedError, type AnyHubTool } from "../assistant/types.js";
-import { createPlan, loadPlan, missionEnded, PlanError, planLimits, planVisibility, revisePlan, type PlanNode } from "./plans.js";
-import { ArtifactInput, BRIEF_MAX, Constraints, Deferral, mergeConstraints, PlanInput, RequirementInput, StepInput, validatePlan } from "./plan-contract.js";
+import { createPlan, kindFromRole, loadPlan, missionEnded, PlanError, planLimits, planVisibility, revisePlan, type PlanNode } from "./plans.js";
+import { ArtifactInput, assignmentPlan, BRIEF_MAX, Constraints, Deferral, mergeConstraints, PlanInput, RequirementInput, selfWorkProblems, StepInput, validatePlan } from "./plan-contract.js";
 import { openConflicts } from "./missions-core.js";
 import { crewRoomFor, type NodeScope } from "./tools.js";
 import { crewAddTool, findCrew, memberHandles, notInCrew } from "./crew.js";
+import { activeHeuristics } from "./heuristics.js";
+import { roomSettings } from "./store.js";
+
+/**
+ * Tools that make or change a plan. A lead's turn that called one of them talks through the plan's card (its
+ * reply opens the card, or is a note on it): the posting path (node/brain.ts) reads the turn's calls by these names.
+ */
+export const PLAN_TOOLS: ReadonlySet<string> = new Set(["node_assign", "node_plan", "node_plan_revise", "node_delegate"]);
+
+const Handle = z.string().min(1).max(60).transform((value) => value.trim().replace(/^@/, "").toLowerCase());
+
+/**
+ * The members a lead must give member work to (node/lead-tier.ts): the other nodes of the crew it leads in
+ * `room`, when it coordinates there (`crew.leadHands` read). Null: it may keep any step.
+ */
+async function coordinatedMembers(prisma: PrismaClient, room: NodeRoom | null, lead: NodeAgent): Promise<string[] | null> {
+  if (!room || room.kind !== "crew" || activeHeuristics().crew.leadHands !== "read" || !roomSettings(room).leadNodeIds.includes(lead.id)) return null;
+  const members = await memberHandles(prisma, room.id, lead.id);
+  return members.length ? members : null;
+}
 
 /** The owner's node for a handle: their own active, lasting nodes (and the lead itself, for its own steps). */
 async function nodeFor(prisma: PrismaClient, lead: NodeAgent, handle: string): Promise<NodeAgent> {
@@ -30,16 +53,60 @@ async function nodeFor(prisma: PrismaClient, lead: NodeAgent, handle: string): P
  * Sets each plan node's handle in `room` and names every node that is not a member of it (node/crew.ts),
  * so the lead fixes them all in one go. Without a crew yet, the lead's own steps are fine: one is made.
  */
-async function membersOf(prisma: PrismaClient, room: NodeRoom | null, lead: NodeAgent, targets: Iterable<PlanNode & { row: NodeAgent }>): Promise<string[]> {
+async function membersOf(prisma: PrismaClient, room: NodeRoom | null, lead: NodeAgent, targets: Iterable<PlanNode & { row: NodeAgent }>, options: { helpers?: boolean } = {}): Promise<string[]> {
   const members = room ? await prisma.nodeRoomMember.findMany({ where: { roomId: room.id, nodeId: { not: null } }, select: { nodeId: true, handle: true } }) : [];
   const others = room ? await memberHandles(prisma, room.id, lead.id) : [];
   const problems: string[] = [];
   for (const target of targets) {
     const member = members.find((row) => row.nodeId === target.node.id);
     if (member) target.handle = member.handle;
-    else if (target.node.id !== lead.id || room) problems.push(notInCrew(target.row.slug, room, others));
+    else if (target.node.id !== lead.id || room) problems.push(notInCrew(target.row.slug, room, others, options));
   }
   return problems;
+}
+
+/**
+ * Checks a whole plan and makes it (node_plan, node_assign): the nodes it names, the contract (node/plan-contract.ts),
+ * the crew's membership and, for a coordinating lead, that members do the member work. Problems come back to the
+ * lead in one tool error, with `fix`.
+ */
+async function proposePlan(scope: NodeScope, input: PlanInput, fix: string): Promise<{ planId: string }> {
+  const { prisma, node } = scope;
+  const handles = [...new Set(input.steps.map((step) => step.to))];
+  const nodes = new Map<string, PlanNode & { row: NodeAgent }>();
+  for (const handle of handles) {
+    const target = await nodeFor(prisma, node, handle);
+    nodes.set(handle, { node: target, handle: target.slug, row: target });
+  }
+  const found = scope.room.kind === "crew" ? scope.room : await findCrew(prisma, node);
+  const limits = planLimits();
+  const members = await coordinatedMembers(prisma, found, node);
+  const problems = [
+    ...(members ? selfWorkProblems(input.steps.map((step) => ({ id: step.id, kind: step.kind, worker: nodes.get(step.to)?.node.id ?? step.to })), node.id, members) : []),
+    ...validatePlan(
+      { requirements: input.requirements, deferred: input.deferred, constraints: input.constraints, steps: input.steps.map((step) => ({ ...step, worker: nodes.get(step.to)?.node.id ?? step.to })) },
+      { briefMax: BRIEF_MAX, maxSteps: limits.maxSteps, maxRequirements: limits.maxRequirements },
+    ),
+    // Only the crew's members get steps; the lead's own steps need no crew yet (one is made for them).
+    ...(found || [...nodes.values()].some((target) => target.node.id !== node.id) ? await membersOf(prisma, found, node, nodes.values(), { helpers: !members }) : []),
+  ];
+  if (problems.length) throw new ToolBlockedError(`The plan needs changes:\n- ${problems.join("\n- ")}`, fix);
+  const room = found ?? (await crewRoomFor(prisma, node));
+  if (!found) for (const target of nodes.values()) target.handle = (await prisma.nodeRoomMember.findFirstOrThrow({ where: { roomId: room.id, nodeId: target.node.id } })).handle;
+  const visibleTo = await planVisibility(prisma, node.userId, room, room.id === scope.room.id ? scope.privateTo : null);
+  try {
+    return await createPlan(prisma, { lead: node, turnId: scope.turnId, room, originRoomId: scope.room.id, originPrivate: Boolean(scope.privateTo), visibleTo, plan: input, nodes, ownerWords: scope.ownerWords ?? null });
+  } catch (error) {
+    if (error instanceof PlanError) throw new ToolBlockedError(error.message);
+    throw error;
+  }
+}
+
+/** The kind of work one assignment is, when the lead does not say: by the member's role, a build or writing when it works in a folder. */
+export function assignedKind(role: string | null | undefined, folder: string | undefined): "build" | "write" | "research" | "other" {
+  const kind = kindFromRole(role);
+  if (kind === "write" || kind === "research" || kind === "build") return kind;
+  return folder ? "build" : "other";
 }
 
 export function planTools(scope: NodeScope): AnyHubTool[] {
@@ -47,6 +114,42 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
   if (scope.plan?.planStep) return [];
   return [
     ...(scope.lineage.fromNonOwner || node.parentNodeId ? [] : [crewAddTool(scope, () => crewRoomFor(prisma, node))]),
+    defineTool({
+      name: "node_assign",
+      area: "tasks",
+      description:
+        "Give one member of your crew one deliverable, when the work needs that member's tools or session, an independent check, or more time than you should spend. One call, then end your turn: your reply opens its card in a line, and you are woken once with the result. " +
+        "to: the member's handle. deliverable: what to make or find, standing alone (the task or page, where, what for). done: what must be true when it is finished, one line each. kind: build (code), write (docs, pages), research or other (default: from the member's role, a build when it works in a folder). " +
+        "folder: where on the computer it works. reviewer: another member who must approve a build or writing before it counts. notes: rules and defaults you decided for it. Two or more members working in an order, or several deliverables: node_plan.",
+      input: z
+        .object({
+          to: Handle,
+          deliverable: z.string().trim().min(1).max(BRIEF_MAX),
+          done: z.array(z.string().trim().min(1).max(500)).max(10).optional(),
+          kind: z.enum(["build", "write", "research", "other"]).optional(),
+          folder: z.string().trim().min(1).max(300).optional(),
+          reviewer: Handle.optional(),
+          notes: z.array(z.string().trim().min(1).max(500)).max(12).optional(),
+        })
+        .strict(),
+      isWrite: false,
+      risk: "low",
+      async run(_ctx, input) {
+        if (scope.lineage.fromNonOwner) throw new ToolBlockedError("Only your owner can have work handed to their nodes.", "Answer the request yourself, or ask your owner.");
+        if (scope.plan) throw new ToolBlockedError("This plan is still open.", "Add a step to it with node_plan_revise.");
+        const target = await nodeFor(prisma, node, input.to);
+        if (target.id === node.id) throw new ToolBlockedError("node_assign gives work to a member, not to you.", "Name the member whose role fits; work you can do in a line or a lookup you do yourself.");
+        const reviewer = input.reviewer ? await nodeFor(prisma, node, input.reviewer) : null;
+        if (reviewer && (reviewer.id === target.id || reviewer.id === node.id)) throw new ToolBlockedError("A review is by another member than the one who does the work, and not by you.", "Name another member as reviewer, or leave reviewer out.");
+        const kind = input.kind ?? assignedKind(target.role, input.folder);
+        if (reviewer && kind !== "build" && kind !== "write") throw new ToolBlockedError("A reviewer checks a build or writing.", "Leave reviewer out for research or other work, or plan the check with node_plan.");
+        const made = await proposePlan(scope, assignmentPlan({ ...input, to: target.slug, kind, ...(reviewer ? { reviewer: reviewer.slug } : {}) }), "Fix these and call node_assign again.");
+        return toolOk(
+          `@${target.slug} has it${reviewer ? `, and @${reviewer.slug} reviews it` : ""}. It starts when your turn ends; your reply opens its card, so keep it to a line, and end your turn now: you are woken once with the result.`,
+          { planId: made.planId },
+        );
+      },
+    }),
     defineTool({
       name: "node_plan",
       area: "tasks",
@@ -65,46 +168,22 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
       async run(_ctx, input) {
         if (scope.lineage.fromNonOwner) throw new ToolBlockedError("Only your owner can have work handed to their nodes.", "Answer the request yourself, or ask your owner.");
         // In a plan's report turn the plan is still open: change it rather than starting a second one.
-        if (scope.plan) throw new ToolBlockedError("This plan is still open.", "Add or change its steps with node_plan_revise (or node_delegate for one more step).");
-        const handles = [...new Set(input.steps.map((step) => step.to))];
-        const nodes = new Map<string, PlanNode & { row: NodeAgent }>();
-        for (const handle of handles) {
-          const target = await nodeFor(prisma, node, handle);
-          nodes.set(handle, { node: target, handle: target.slug, row: target });
-        }
-        const found = scope.room.kind === "crew" ? scope.room : await findCrew(prisma, node);
-        const limits = planLimits();
-        const problems = [
-          ...validatePlan(
-            { requirements: input.requirements, deferred: input.deferred, constraints: input.constraints, steps: input.steps.map((step) => ({ ...step, worker: nodes.get(step.to)?.node.id ?? step.to })) },
-            { briefMax: BRIEF_MAX, maxSteps: limits.maxSteps, maxRequirements: limits.maxRequirements },
-          ),
-          // Only the crew's members get steps; the lead's own steps need no crew yet (one is made for them).
-          ...(found || [...nodes.values()].some((target) => target.node.id !== node.id) ? await membersOf(prisma, found, node, nodes.values()) : []),
-        ];
-        if (problems.length) throw new ToolBlockedError(`The plan needs changes:\n- ${problems.join("\n- ")}`, "Fix these and call node_plan again with the whole plan.");
-        const room = found ?? (await crewRoomFor(prisma, node));
-        if (!found) for (const target of nodes.values()) target.handle = (await prisma.nodeRoomMember.findFirstOrThrow({ where: { roomId: room.id, nodeId: target.node.id } })).handle;
-        const visibleTo = await planVisibility(prisma, node.userId, room, room.id === scope.room.id ? scope.privateTo : null);
-        try {
-          const made = await createPlan(prisma, { lead: node, turnId: scope.turnId, room, originRoomId: scope.room.id, originPrivate: Boolean(scope.privateTo), visibleTo, plan: input, nodes });
-          const covered = input.requirements.length - input.deferred.length;
-          return toolOk(
-            `The plan is ready: ${input.steps.length} steps${input.requirements.length ? ` covering ${covered} requirement${covered === 1 ? "" : "s"}${input.deferred.length ? ` (${input.deferred.length} deferred)` : ""}` : ""}. It starts when your turn ends; your reply opens it, so keep it to a line or two.`,
-            { planId: made.planId },
-          );
-        } catch (error) {
-          if (error instanceof PlanError) throw new ToolBlockedError(error.message);
-          throw error;
-        }
+        if (scope.plan) throw new ToolBlockedError("This plan is still open.", "Add or change its steps with node_plan_revise.");
+        const made = await proposePlan(scope, input, "Fix these and call node_plan again with the whole plan.");
+        const covered = input.requirements.length - input.deferred.length;
+        return toolOk(
+          `The plan is ready: ${input.steps.length} steps${input.requirements.length ? ` covering ${covered} requirement${covered === 1 ? "" : "s"}${input.deferred.length ? ` (${input.deferred.length} deferred)` : ""}` : ""}. It starts when your turn ends; your reply opens it, so keep it to a line or two, and end your turn now: you are woken with the results.`,
+          { planId: made.planId },
+        );
       },
     }),
     defineTool({
       name: "node_plan_revise",
       area: "tasks",
       description:
-        "Change a plan you lead while it runs, when your owner changes something or a step is stuck: new constraints (they apply to every step's next instructions; an empty string clears one; parallel changes only steps that have not started), " +
-        "steps to add (after may name new step ids, existing step ids from the card, or @handle for that node's latest step; an integration step names its builds in integrates; replaces: the id of a stuck step this one takes over, with another member, agent, model or brief), waiting steps to cancel, requirements to add or defer with a reason, " +
+        "Change a plan you lead while it runs, in one call. When your owner changes what they asked for: amend (text: their words as written, left out for the message you answer; steps: the step ids it touches, left out for every unfinished step): working steps get it in their session or redo with it, finished steps you name redo with it, and every packet carries it from now on; restate the rules it changes as constraints notes. " +
+        "Also: new constraints (they apply to every step's next instructions; an empty string clears one; notes replace the list; parallel changes only steps that have not started), " +
+        "steps to add (after may name new step ids, existing step ids from the card, or @handle for that node's latest step; an integration step names its builds in integrates; replaces: the id of a step this one takes over, with another member, agent, model or brief; a working step is stopped first), waiting steps to cancel, requirements to add or defer with a reason, " +
         "artifacts with a new hash or version (finished steps that used the old one hold a conflict), and resolve for conflicts: forward redoes the step with the new version, keep accepts its result as it is.",
       input: z
         .object({
@@ -116,6 +195,13 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
           defer: z.array(Deferral).max(20).optional(),
           artifacts: z.array(ArtifactInput).max(30).optional(),
           resolve: z.array(z.object({ step: z.string().max(60), how: z.enum(["forward", "keep"]) }).strict()).max(30).optional(),
+          amend: z
+            .object({
+              text: z.string().trim().min(1).max(4000).optional().describe("Your owner's change in their own words. Left out: the owner's message this turn answers."),
+              steps: z.array(z.string().trim().min(1).max(60)).max(30).optional().describe("Step ids (or @handle for that member's latest step) the change touches. Left out: every step not finished yet."),
+            })
+            .strict()
+            .optional(),
         })
         .strict(),
       isWrite: false,
@@ -130,7 +216,9 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
           const target = await nodeFor(prisma, node, handle);
           nodes.set(handle, { node: target, handle: target.slug, row: target });
         }
-        const outsiders = await membersOf(prisma, await prisma.nodeRoom.findUnique({ where: { id: plan.message.roomId } }), node, nodes.values());
+        const planRoom = await prisma.nodeRoom.findUnique({ where: { id: plan.message.roomId } });
+        const members = await coordinatedMembers(prisma, planRoom, node);
+        const outsiders = await membersOf(prisma, planRoom, node, nodes.values(), { helpers: !members });
         if (outsiders.length) throw new ToolBlockedError(`The revision needs changes:\n- ${outsiders.join("\n- ")}`, "Fix these and call node_plan_revise again.");
         // Validate the plan as it would be: existing steps (less those replaced or cancelled) plus the new ones.
         const latest = (ref: string) => [...plan.data.steps].reverse().find((row) => !row.supersededBy && (`@${row.handle}` === ref || row.handle === ref.replace(/^@/, "")))?.id;
@@ -143,7 +231,6 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
           const old = step.replaces ? plan.data.steps.find((row) => row.id === resolve(step.replaces!)) : undefined;
           if (step.replaces && !old) problems.push(`Step “${step.id}” replaces “${step.replaces}”, which is not a step of this plan.`);
           else if (old?.supersededBy) problems.push(`Step “${old.id}” was already replaced by “${old.supersededBy}”.`);
-          else if (old?.status === "working") problems.push(`Step “${old.id}” is still working: replace it once it has ended.`);
           if (old) replaced.set(old.id, step.id);
           const given = step.after.map(resolve).filter((id) => id !== old?.id);
           return {
@@ -155,6 +242,15 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
             verifies: step.verifies && !existing.has(step.verifies) ? (latest(step.verifies) ?? step.verifies) : (step.verifies ?? old?.verifies ?? undefined),
             ...(step.integrates ? { integrates: step.integrates.map((ref) => (input.add ?? []).some((row) => row.id === ref) ? ref : resolve(ref)) } : {}),
           };
+        });
+        if (members) problems.push(...selfWorkProblems(added.map((step) => ({ id: step.id, kind: step.kind, worker: nodes.get(step.to)?.node.id ?? step.to })), node.id, members));
+        // The owner's change: their words (as written, else the message this turn answers) and the steps it touches.
+        const amendText = input.amend ? (input.amend.text ?? scope.ownerWords ?? "").trim() : "";
+        if (input.amend && !amendText) problems.push("amend needs your owner's words (text): this turn has no message of theirs to take them from.");
+        const amendSteps = (input.amend?.steps ?? []).map((ref) => {
+          const id = resolve(ref);
+          if (!existing.has(id)) problems.push(`amend names “${ref}”, which is not a step of this plan.`);
+          return id;
         });
         for (const item of input.resolve ?? []) {
           const target = plan.data.steps.find((row) => row.id === resolve(item.step));
@@ -199,15 +295,24 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
             artifacts: input.artifacts,
             resolve: (input.resolve ?? []).map((item) => ({ step: resolve(item.step), how: item.how })),
             nodes,
+            ...(amendText ? { amend: { text: amendText, steps: amendSteps } } : {}),
           });
+          // Working steps hear the change now, in their own session; the others redo with it when their attempt ends.
+          // node/amend.ts reaches sessions and dispatch, which load this module: read it when it is needed.
+          const steering = result.amended?.working.length ? await (await import("./amend.js")).steerAmended(ctx.app, plan.mission.id, result.amended.working) : null;
           const parts = [
             `${result.added.length} step(s) added`,
             `${result.cancelled.length} cancelled`,
             ...(result.replaced.length ? [`${result.replaced.length} replaced`] : []),
             ...(result.conflicts.length ? [`${result.conflicts.length} finished step(s) now hold a conflict (${result.conflicts.join(", ")}): resolve them with forward or keep`] : []),
             ...(result.resolved.length ? [`${result.resolved.length} conflict(s) resolved`] : []),
+            ...(result.amended ? [`your owner's change reached ${amendedWords(result.amended, steering)}`] : []),
           ];
-          return toolOk(`Revision ${result.revision}: ${parts.join(", ")}. Running steps read the new constraints in their next instructions.`);
+          return toolOk(`Revision ${result.revision}: ${parts.join(", ")}. Running steps read the new constraints in their next instructions. End your turn now: your reply is a note on the plan's card, a line at most.`, {
+            planId: plan.mission.id,
+            revision: result.revision,
+            ...(result.amended ? { amended: { ...result.amended, steered: steering?.steered ?? [], later: steering?.later ?? [] } } : {}),
+          });
         } catch (error) {
           if (error instanceof PlanError) throw new ToolBlockedError(error.message);
           throw error;
@@ -215,4 +320,15 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
       },
     }),
   ];
+}
+
+/** Where an owner's change went, in words for the lead. */
+function amendedWords(amended: { restarted: string[]; waiting: string[] }, steering: { steered: string[]; later: string[] } | null): string {
+  const parts = [
+    steering?.steered.length ? `${steering.steered.length} working step(s), in their session` : "",
+    steering?.later.length ? `${steering.later.length} working step(s), which redo with it when their attempt ends` : "",
+    amended.restarted.length ? `${amended.restarted.length} finished step(s), redone with it now` : "",
+    amended.waiting.length ? `${amended.waiting.length} waiting step(s), whose task carries it` : "",
+  ].filter(Boolean);
+  return parts.length ? parts.join(", ") : "no unfinished step (every new task carries it)";
 }

@@ -33,6 +33,7 @@ function facts(over: Partial<NodeFacts> = {}): NodeFacts {
     computerFiles: false,
     computerWorkAsks: false,
     leadsHere: false,
+    coordinates: false,
     lead: "@manager",
     crewOutside: ["@researcher (researcher)"],
     crewTitle: "Software team",
@@ -53,7 +54,8 @@ function facts(over: Partial<NodeFacts> = {}): NodeFacts {
 const names = (input: NodeFacts) => new Set(assembleNode(input).sections.map((row) => row.name));
 
 type Row = { row: string; when: (f: NodeFacts) => boolean; sections: SectionName[] };
-const hands = (f: NodeFacts) => f.ownerOnly && !f.fromNonOwner;
+/** A crew lead that coordinates (with members) has no hands of its own (node/lead-tier.ts). */
+const hands = (f: NodeFacts) => f.ownerOnly && !f.fromNonOwner && !f.coordinates;
 const kind = (f: NodeFacts, ...kinds: string[]) => kinds.includes(f.room.kind);
 const factsRow = (f: NodeFacts, own: boolean, withHands: boolean) => hands(f) === withHands && f.ownWeb === own;
 
@@ -82,12 +84,13 @@ const ROWS: Row[] = [
   { row: "169 the browser on the owner's plan", when: (f) => hands(f) && f.ownLoop, sections: ["node/13-web-task-own-loop"] },
   { row: "171 live terminal", when: (f) => hands(f) && kind(f, "dm"), sections: ["node/14-live"] },
   { row: "172 CLI sign-in", when: (f) => hands(f) && kind(f, "dm"), sections: ["node/15-cli-sign-in"] },
-  { row: "173 papers", when: (f) => !f.fromNonOwner, sections: ["node/16-papers"] },
-  { row: "174 coding", when: () => true, sections: ["node/17-coding"] },
-  { row: "178 own work and helpers", when: (f) => !f.step && !f.fromNonOwner, sections: ["node/18-own-work"] },
-  { row: "180 routines and new nodes", when: (f) => !f.step && !f.fromNonOwner && f.ownerOnly, sections: ["node/19-create"] },
+  { row: "173 papers", when: (f) => !f.fromNonOwner && !f.coordinates, sections: ["node/16-papers"] },
+  { row: "174 coding", when: (f) => !f.coordinates, sections: ["node/17-coding"] },
+  { row: "178 own work and helpers", when: (f) => !f.step && !f.fromNonOwner && !f.coordinates, sections: ["node/18-own-work"] },
+  { row: "180 routines and new nodes", when: (f) => !f.step && !f.fromNonOwner && f.ownerOnly && !f.coordinates, sections: ["node/19-create"] },
   { row: "182 step", when: (f) => f.step, sections: ["node/20-step", "node/21-step-rules"] },
-  { row: "184 the lead plans", when: (f) => !f.step && f.leadsHere, sections: ["node/22-lead"] },
+  { row: "184 the lead coordinates", when: (f) => !f.step && f.leadsHere && Boolean(f.coordinates), sections: ["node/22-lead"] },
+  { row: "184 the lead plans with its own hands", when: (f) => !f.step && f.leadsHere && !f.coordinates, sections: ["node/22-lead-solo"] },
   { row: "186 delegate", when: (f) => !f.step && !f.fromNonOwner && kind(f, "dm", "room"), sections: ["node/23-delegate"] },
   { row: "187 crew add", when: (f) => !f.step && !f.fromNonOwner && (f.leadsHere || kind(f, "dm", "room")), sections: ["node/24-crew-add"] },
   { row: "190 a crew member", when: (f) => !f.step && kind(f, "crew") && !f.leadsHere, sections: ["node/25-crew-member"] },
@@ -103,11 +106,11 @@ const ROWS: Row[] = [
   { row: "204 work board", when: (f) => !f.step, sections: ["node/37-board"] },
   { row: "205 remember", when: () => true, sections: ["node/38-remember"] },
   { row: "206 computer files", when: (f) => f.computerFiles, sections: ["node/39-computer-files"] },
-  { row: "207 sessions, someone else's turn", when: (f) => f.fromNonOwner, sections: ["node/44-sessions-not-owner"] },
-  { row: "207 sessions", when: (f) => !f.fromNonOwner, sections: ["node/40-sessions"] },
-  { row: "207 sessions, outside a step", when: (f) => !f.fromNonOwner && !f.step, sections: ["node/41-sessions-said"] },
-  { row: "207 sessions, others read", when: (f) => !f.fromNonOwner && !f.ownerOnly, sections: ["node/42-sessions-others-read"] },
-  { row: "207 sessions, ask first", when: (f) => !f.fromNonOwner && f.ownerOnly && f.computerWorkAsks, sections: ["node/43-sessions-ask"] },
+  { row: "207 sessions, someone else's turn", when: (f) => f.fromNonOwner && !f.coordinates, sections: ["node/44-sessions-not-owner"] },
+  { row: "207 sessions", when: (f) => !f.fromNonOwner && !f.coordinates, sections: ["node/40-sessions"] },
+  { row: "207 sessions, outside a step", when: (f) => !f.fromNonOwner && !f.step && !f.coordinates, sections: ["node/41-sessions-said"] },
+  { row: "207 sessions, others read", when: (f) => !f.fromNonOwner && !f.ownerOnly && !f.coordinates, sections: ["node/42-sessions-others-read"] },
+  { row: "207 sessions, ask first", when: (f) => !f.fromNonOwner && f.ownerOnly && f.computerWorkAsks && !f.coordinates, sections: ["node/43-sessions-ask"] },
   { row: "208 no reply", when: () => true, sections: ["node/45-no-reply"] },
   { row: "209 skills", when: () => true, sections: ["node/56-skills"] },
   { row: "210 memories", when: () => true, sections: ["node/57-memories"] },
@@ -125,12 +128,14 @@ function* everyTurn(): Generator<NodeFacts> {
   for (const roomKind of ["dm", "crew", "task", "room"])
     for (const leadsHere of roomKind === "crew" ? [false, true] : [false])
       for (const step of [false, true])
-        for (const fromNonOwner of [false, true])
-          for (const ownerOnly of [false, true])
-            for (const loop of loops)
-              for (const computerFiles of [false, true])
-                for (const computerWorkAsks of [false, true])
-                  yield facts({ room: { title: "Launch", kind: roomKind }, leadsHere, step, fromNonOwner, ownerOnly, ...loop, computerFiles, computerWorkAsks });
+        // A lead coordinates in its crew's turns outside a step (node/lead-tier.ts `coordinates`).
+        for (const coordinates of leadsHere && !step ? [false, true] : [false])
+          for (const fromNonOwner of [false, true])
+            for (const ownerOnly of [false, true])
+              for (const loop of loops)
+                for (const computerFiles of [false, true])
+                  for (const computerWorkAsks of [false, true])
+                    yield facts({ room: { title: "Launch", kind: roomKind }, leadsHere, coordinates, step, fromNonOwner, ownerOnly, ...loop, computerFiles, computerWorkAsks });
 }
 
 test("every row of the routing table reaches the model under its condition, as its own section", () => {
@@ -143,7 +148,7 @@ test("every row of the routing table reaches the model under its condition, as i
     }
     for (const name of got) if (name.startsWith("node/6")) assert.fail(`${name} is a helper's section`);
   }
-  assert.equal(turns, 640);
+  assert.equal(turns, 704);
 });
 
 test("a helper's turn: its brief, its parent, its grant, and the agent's own browser on its owner's plan", () => {
@@ -233,15 +238,27 @@ test("a step's report uses node_step_report's own outcomes; the wider ones are f
 
 test("tiers within their budgets: a DM node, a crew lead, and forty long memories", (t) => {
   const dm = assembleNode(facts());
-  const lead = assembleNode(facts({ name: "Manager", slug: "manager", role: "manager", charter: charterOf("manager"), room: { title: "Software team", kind: "crew" }, leadsHere: true }));
+  const leadFacts = facts({ name: "Manager", slug: "manager", role: "manager", charter: charterOf("manager"), room: { title: "Software team", kind: "crew" }, leadsHere: true, coordinates: true });
+  const lead = assembleNode(leadFacts);
+  // On the owner's AI plan with the agent's own web search (the production crews' Copilot), and a lead whose crew has no member yet.
+  const leadOnPlan = assembleNode({ ...leadFacts, ownLoop: true, ownWeb: true });
+  const alone = assembleNode({ ...leadFacts, coordinates: false });
   const tokens = (text: string) => Math.ceil(text.length / 4);
   const constitution = dm.sections.filter((row) => row.name.startsWith("constitution/")).reduce((sum, row) => sum + row.tokens, 0);
-  t.diagnostic(`stable tier: a DM node ${tokens(dm.tiers.stable)} tokens (constitution ${constitution}), a crew lead ${tokens(lead.tiers.stable)}`);
+  const leadSection = lead.sections.find((row) => row.name === "node/22-lead")!.tokens;
+  t.diagnostic(`stable tier: a DM node ${tokens(dm.tiers.stable)} tokens (constitution ${constitution}), a crew lead ${tokens(lead.tiers.stable)} (its lead section ${leadSection}; on its owner's AI plan ${tokens(leadOnPlan.tiers.stable)}), a lead with no member yet ${tokens(alone.tiers.stable)}`);
   assert.ok(tokens(dm.tiers.stable) < 2_800, `a DM node's stable tier: ${tokens(dm.tiers.stable)} tokens`);
-  assert.ok(tokens(lead.tiers.stable) < 3_050, `a crew lead's stable tier: ${tokens(lead.tiers.stable)} tokens`);
-  assert.match(lead.tiers.stable, /node_plan, with this crew's members only/);
+  for (const [who, row] of [["a crew lead", lead], ["a crew lead on its owner's AI plan", leadOnPlan], ["a lead with no member yet", alone]] as const) {
+    assert.ok(tokens(row.tiers.stable) < 3_050, `${who}'s stable tier: ${tokens(row.tiers.stable)} tokens`);
+  }
+  // The lead coordinates: the ladder, the delegation recipe, asking by the cost of a wrong guess, amendments, the proof table and the report.
+  for (const words of [/Answer: the answer is in this chat/, /node_assign, then end your turn/, /node_plan, then end your turn/, /never check on members/, /cost of a wrong guess/, /those roles are the plan/, /constraints notes/, /node_plan_revise with amend/, /a recording only for a visible demonstration/, /final report in at most 5 lines/]) {
+    assert.match(lead.tiers.stable, words);
+  }
   assert.match(lead.tiers.stable, /Match each piece to the member whose role fits: code to a developer/, "the manager template's charter");
-  assert.doesNotMatch(lead.tiers.stable, /CLI sign-in/);
+  // Its own hands, coding sessions and own work are its members' now.
+  for (const words of [/node_session_start/, /computer_run/, /node_work_start/, /say in a line what you started/, /browser_view/, /CLI sign-in/]) assert.doesNotMatch(lead.tiers.stable, words);
+  assert.match(alone.tiers.stable, /node_plan, with this crew's members only/, "a lead with no member keeps the plan rules of a lead with its own hands");
 
   const memories = Array.from({ length: 40 }, (_, index) => `Memory ${index + 1}: ${"a preference worth keeping, ".repeat(17)}`.slice(0, 500));
   const full = assembleNode(facts({ memories }));

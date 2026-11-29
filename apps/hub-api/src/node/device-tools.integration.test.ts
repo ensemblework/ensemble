@@ -17,6 +17,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import test, { after, afterEach } from "node:test";
 import type { LightMyRequestResponse } from "fastify";
 import { createHttpHarness, type HttpUser } from "../test/http.js";
+import { crewPlan } from "../test/crew-plans.js";
 import type { RuntimeTurn } from "../lib/model-turn.js";
 
 // A call waits this long for its owner here; tests that let it run out set less.
@@ -431,7 +432,7 @@ test("two steps of one plan parked on one question: the answer wakes each with i
       if (turn.transcript.includes("Read the git status in app")) return { calls: [git("status")], then: "(no reply)" };
       if (turn.transcript.includes("Read the git log in app")) return { calls: [git("log")], then: "(no reply)" };
       if (turn.transcript.includes("look at app")) {
-        return { calls: [{ name: "node_delegate", arguments: { to: worker.node.slug, brief: "Read the git status in app.", kind: "research" } }, { name: "node_delegate", arguments: { to: worker.node.slug, brief: "Read the git log in app.", kind: "research" } }], then: "Planned." };
+        return { calls: [crewPlan([{ to: worker.node.slug, brief: "Read the git status in app.", kind: "research" }, { to: worker.node.slug, brief: "Read the git log in app.", kind: "research" }])], then: "Planned." };
       }
       return { text: "Both are read." };
     };
@@ -491,7 +492,7 @@ test("a plan step waiting for its owner stays working: it is not nudged or block
     script = (turn) => {
       if (turn.transcript.includes("Make this call again now")) return { calls: [gitStatus.calls[0]!, { name: "node_step_report", arguments: { outcome: "done", summary: "app has one change: src/app.ts." } }], then: "(no reply)" };
       if (turn.transcript.includes("Read git status in app")) return gitStatus;
-      if (turn.transcript.includes("check app")) return { calls: [{ name: "node_delegate", arguments: { to: worker.node.slug, brief: "Read git status in app and report it.", kind: "research" } }], then: "Planned." };
+      if (turn.transcript.includes("check app")) return { calls: [crewPlan([{ to: worker.node.slug, brief: "Read git status in app and report it.", kind: "research" }])], then: "Planned." };
       return { text: "app has one change." };
     };
     await say(mira, crewRoom.id, `@${json(lead).node.slug} check app`);

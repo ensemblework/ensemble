@@ -31,10 +31,12 @@ export async function memberHandles(prisma: Db, roomId: string, leadId: string):
   return rows.filter((row) => row.nodeId !== leadId).map((row) => row.handle);
 }
 
-/** What a lead is told when it gives work to a node outside its crew. */
-export function notInCrew(handle: string, room: Pick<NodeRoom, "kind"> | null, members: readonly string[]): string {
+/** What a lead is told when it gives work to a node outside its crew. `helpers: false`: a coordinating lead, which makes none (node/lead-tier.ts). */
+export function notInCrew(handle: string, room: Pick<NodeRoom, "kind"> | null, members: readonly string[], options: { helpers?: boolean } = {}): string {
   const where = !room ? "a crew with you" : room.kind === "crew" ? "this crew" : "this conversation";
-  const give = members.length ? `Give it to a member (${members.map((row) => `@${row}`).join(", ")}), make` : "Make";
+  const listed = members.map((row) => `@${row}`).join(", ");
+  if (options.helpers === false) return `@${handle} is not in ${where}. ${members.length ? `Give it to a member (${listed}), or ask` : "Ask"} your owner to add @${handle} (node_crew_add).`;
+  const give = members.length ? `Give it to a member (${listed}), make` : "Make";
   return `@${handle} is not in ${where}. ${give} a temporary helper (node_helper), or ask your owner to add @${handle} (node_crew_add).`;
 }
 
