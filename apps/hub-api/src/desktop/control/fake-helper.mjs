@@ -158,7 +158,8 @@ const methods = {
   "apps.launch": (params) => {
     const app = state.catalog.find((item) => item.id === params.id);
     if (!app) fail("target_not_found", "No such app.");
-    return { app: { id: app.id, name: app.name, running: { name: app.name, toolkit: "GTK", pid: 777, app_id: app.id, windows: [] } }, stages: { accepted: true, process: true, window: true, inspectable: true, focused: true }, waited_ms: 300 };
+    // `running`: the name its process goes by on the accessibility bus, when not the catalog's (gnome-control-center for Settings).
+    return { app: { id: app.id, name: app.name, running: { name: app.running ?? app.name, toolkit: "GTK", pid: app.pid ?? 777, app_id: app.running ? null : app.id, windows: [] } }, stages: { accepted: true, process: true, window: true, inspectable: true, focused: true }, waited_ms: 300 };
   },
   "apps.focus": () => ({ focused: true, via: "atspi" }),
   "record.start": (params) => {

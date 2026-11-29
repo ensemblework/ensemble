@@ -364,6 +364,11 @@ export class DesktopService {
   readonly lease: TakeoverLease;
   readonly controllers: Controllers;
   readonly ledger = new ObservationLedger();
+  /**
+   * Apps this service launched, by the process and the name the desktop shows them under (Settings runs as
+   * gnome-control-center): the catalog's id and name they were asked about under, so one app is one card.
+   */
+  private readonly launched = new Map<string, { id: string; name: string }>();
   private session: Session | null = null;
   private recording: RecordingState | null = null;
   private tail: Promise<void> = Promise.resolve();
@@ -1064,9 +1069,17 @@ export class DesktopService {
     });
   }
 
-  private gateApp(app: { name: string; app_id: string | null }): GateApp | null {
+  /**
+   * A sensitive app as the owner is asked about it: an app this service launched goes by the catalog's id
+   * and name it was asked about under at its launch (so Settings, then gnome-control-center, is one app),
+   * when the two are the same kind of sensitive app; any other by its own id or name.
+   */
+  private gateApp(app: { name: string; app_id: string | null; pid?: number | null }): GateApp | null {
     const category = sensitiveApp({ id: app.app_id, name: app.name });
-    return category ? { id: app.app_id ?? app.name.toLowerCase(), name: app.name, category } : null;
+    if (!category) return null;
+    const known = (app.pid ? this.launched.get(`pid:${app.pid}`) : undefined) ?? this.launched.get(`name:${app.name.trim().toLowerCase()}`);
+    if (known && sensitiveApp({ id: known.id, name: known.name }) === category) return { id: known.id, name: known.name, category };
+    return { id: app.app_id ?? app.name.toLowerCase(), name: app.name, category };
   }
 
   /**
@@ -1364,7 +1377,7 @@ export class DesktopService {
     if (screen) await this.ensureSession(deadline);
     const focus = await this.call<FocusInfo>("a11y.focus", { text: false, documents: true }, deadline, { maxMs: 8_000 });
     this.refuse(elementFloor({ name: tree.app.name, app_id: tree.app.id, toolkit: tree.app.toolkit }, tree.window, focus, this.options.env));
-    await this.gate(caller, this.gateApp({ name: tree.app.name, app_id: tree.app.id }), context.allowed);
+    await this.gate(caller, this.gateApp({ name: tree.app.name, app_id: tree.app.id, pid: tree.app.pid }), context.allowed);
     if (context.background) await this.waitWhileOwnerUses({ name: tree.app.name, pid: tree.app.pid }, context.idleMs, deadline);
     let text: string | null = null;
     let secret = false;
@@ -1463,6 +1476,11 @@ export class DesktopService {
       deadline,
       { effects: true, maxMs: Math.min(30_000, waitMs + 10_000) },
     );
+    const running = launched.app.running;
+    if (running && (running.app_id ?? "") !== exact.id) {
+      if (running.pid) this.launched.set(`pid:${running.pid}`, { id: exact.id, name: exact.name });
+      this.launched.set(`name:${running.name.trim().toLowerCase()}`, { id: exact.id, name: exact.name });
+    }
     let focused = Boolean(launched.stages.focused);
     let via: string | null = focused ? "launch" : front ? null : "background";
     if (front && !focused && launched.app.running && this.lease.holder === "agent") {

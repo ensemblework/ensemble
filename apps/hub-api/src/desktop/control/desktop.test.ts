@@ -391,6 +391,40 @@ test("the owner's pointer and keyboard, and a sensitive app, are each asked once
   assert.equal(rules.length, 2);
 });
 
+test("an app the node opened is one app however the desktop names it: Settings, then gnome-control-center, is asked about once per mission", { timeout: 40_000 }, async () => {
+  const owner = harness();
+  const agent = harness({ agent: "up" });
+  const { runNodeDesktop } = await import("./device.js");
+  const rules: Array<{ userId: string; source: string; toolName: string; pattern: string; decision: string; sessionId: string | null }> = [];
+  const match = (where: Record<string, unknown>) => (rule: (typeof rules)[number]) => Object.entries(where).every(([key, value]) => (rule as Record<string, unknown>)[key] === value);
+  const prisma = {
+    decisionRule: {
+      findFirst: async ({ where }: { where: Record<string, unknown> }) => rules.find(match(where)) ?? null,
+      findMany: async ({ where }: { where: Record<string, unknown> }) => rules.filter(match(where)),
+      create: async ({ data }: { data: (typeof rules)[number] }) => (rules.push(data), data),
+    },
+  };
+  await agent.set({
+    catalog: [{ id: "org.gnome.Settings", name: "Settings", exec: "gnome-control-center", running: "gnome-control-center", pid: 4242 }],
+    focus: { app: { name: "gnome-control-center", toolkit: "GTK", pid: 4242, app_id: null }, window: { index: 0, title: "Settings", role: "frame" }, shell: false, prompt: null, focused: { role: "push button", name: "System", editable: false }, documents: [] },
+  });
+  const screens = new Desktops(owner.service, () => agent.service);
+  const call = (name: string, input: Record<string, unknown>, grants: unknown[] = []) => runNodeDesktop({ prisma } as never, {} as never, { id: "q1", nodeId: "n1", nodeSlug: "helper", mission: "plan-1", attended: true, grants, tool: "desktop", name, input, operation: "node:n1:own", inlineImage: false } as never, screens);
+  const opening = await call("desktop_open", { app: "org.gnome.Settings", screen: "agent" });
+  assert.equal(opening.status, 428);
+  assert.deepEqual(opening.body.ask, { capability: "desktop", target: "org.gnome.Settings", label: "Settings", scope: "app", weak: false, screen: "agent" });
+  const opened = await call("desktop_open", { app: "org.gnome.Settings", screen: "agent" }, [{ id: "g1", scope: "mission", target: "org.gnome.Settings" }]);
+  assert.equal(opened.status, 200, JSON.stringify(opened.body));
+  const acted = await call("desktop_act", { screen: "agent", foreground: true, steps: [{ action: "type", text: "About" }] });
+  assert.equal(acted.status, 200, `no second card for the same app: ${JSON.stringify(acted.body.ask ?? acted.body)}`);
+  assert.equal(rules.length, 1);
+  // Another program with that kind of name is still asked about on its own.
+  await agent.set({ focus: { app: { name: "Terminal", toolkit: "GTK", pid: 66, app_id: "org.gnome.Ptyxis" }, window: { index: 0, title: "~", role: "frame" }, shell: false, prompt: null, focused: { role: "terminal", name: "", editable: true }, documents: [] } });
+  const terminal = await call("desktop_act", { screen: "agent", foreground: true, steps: [{ action: "type", text: "ls" }] });
+  assert.equal(terminal.status, 428);
+  assert.equal((terminal.body.ask as { target: string }).target, "org.gnome.Ptyxis");
+});
+
 test("a sensitive app on the agent screen is asked about as the node's own screen", { timeout: 40_000 }, async () => {
   const owner = harness();
   const agent = harness({ agent: "up" });
