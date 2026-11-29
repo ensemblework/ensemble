@@ -519,6 +519,32 @@ test("node_overview lists its owner's tasks, what is due and runs going on acros
   assert.equal(data.runs[0].space, "Fieldnote");
 });
 
+test("node_overview reads dues on its owner's day: a timed due last evening is overdue, one late on the last day is in", async () => {
+  const mira = await person("Mira West");
+  const { saveSettings } = await import("../lib/settings.js");
+  await saveSettings(h.prisma, mira.id, { timezone: "America/Los_Angeles" });
+  const { zonedDateTimeToUtc, zonedParts } = await import("../lib/clock.js");
+  const plus = (days: number) => { const at = new Date(`${zonedParts("America/Los_Angeles").date}T00:00:00.000Z`); at.setUTCDate(at.getUTCDate() + days); return at.toISOString().slice(0, 10); };
+  const today = plus(0);
+  const task = (title: string, due: Date) => h.prisma.task.create({ data: { userId: mira.id, title, owner: "me", status: "todo", due } });
+  // 20:00 in Los Angeles is the next day in UTC.
+  await task("Last evening", zonedDateTimeToUtc(plus(-1), "20:00", "America/Los_Angeles"));
+  await task("Today, date only", new Date(`${today}T00:00:00.000Z`));
+  await task("Late on the last day", zonedDateTimeToUtc(plus(7), "20:00", "America/Los_Angeles"));
+  const { room } = await createNode(mira);
+  let data: any = null;
+  script = (turn, step) => {
+    if (step === 0) return { calls: [{ name: "node_overview", arguments: {} }] };
+    data = turn.results[0].data;
+    return { text: "Here is what is due." };
+  };
+  await say(mira, room.id, "what's due?");
+  assert.equal(data.today, today);
+  assert.equal(data.dueUntil, plus(7));
+  const due = Object.fromEntries(data.due.map((row: { title: string; due: string; overdue?: boolean }) => [row.title, `${row.due}${row.overdue ? " overdue" : ""}`]));
+  assert.deepEqual(due, { "Last evening": `${plus(-1)} overdue`, "Today, date only": today, "Late on the last day": plus(7) });
+});
+
 test("the delegated identity carries the owner's current access through routes, and never passes browser-only gates", async () => {
   const akash = await person("Akash");
   const ben = await person("Ben Ito");
