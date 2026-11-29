@@ -1115,7 +1115,7 @@ test("stopping a crew stops its plan and the runs its steps started; a step whos
   resetHeuristicsCache();
   try {
     script = (turn) => {
-      if (turn.slug === "manager" && turn.transcript.includes("one re-plan turn")) return { text: "(no reply)" };
+      if (turn.slug === "manager" && turn.transcript.includes("your re-plan turn")) return { text: "(no reply)" };
       if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) return { text: "The build kept failing; it needs you." };
       if (turn.slug === "manager" && turn.transcript.includes("try it again")) return { calls: [crewPlan([{ to: "builder", brief: "Build it again.", kind: "build" }])], then: "Planned." };
       if (turn.slug === "builder") return { ...startCall("Build it again", "Build it again."), then: "(no reply)" };
@@ -1702,7 +1702,7 @@ test("steps that finish together start the next one once; a declined step card l
   await h.prisma.nodeAgent.update({ where: { id: ids[1] }, data: { autonomy: { computerWork: "ask" } } });
   seen.length = 0;
   script = (turn) => {
-    if (turn.slug === "manager" && turn.transcript.includes("one re-plan turn")) return { text: "(no reply)" };
+    if (turn.slug === "manager" && turn.transcript.includes("your re-plan turn")) return { text: "(no reply)" };
     if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) return { text: "The build was not run: you declined it." };
     if (turn.slug === "manager") return { calls: [crewPlan([{ to: "builder", brief: "Build it on the laptop.", kind: "build" }])], then: "Planned." };
     if (turn.slug === "builder" && turn.transcript.includes("declined")) return reportCall("blocked", "Nothing was run: my owner declined the build.", { blockedBy: "needs_owner" });

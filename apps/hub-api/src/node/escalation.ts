@@ -5,8 +5,9 @@
  * retries, replaces or reassigns the step, or asks its owner the one question only they can answer; what it
  * writes otherwise goes on the plan card as a note (node/budget.ts). A turn chain takes its steps when it
  * starts (`beginUnblockTurn`) and gives them back when it ends (`endUnblockTurn`, from node/queue.ts): the
- * ladder waits for it meanwhile, and an unblock turn that ran counts as the step's re-plan turn, so a step it
- * leaves goes to its owner's card once nothing else can run.
+ * ladder waits for it meanwhile. An unblock turn that ran is one of the lead's turns for that step and the steps that
+ * replaced it (`escalation.unblockTurns`): a step it leaves goes to its owner's card once nothing else can run, and a
+ * replacement or retry stuck again gets the lead's next turn until they are spent.
  */
 import type { FastifyInstance } from "fastify";
 import { truncateText } from "../lib/text.js";

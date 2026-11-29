@@ -144,7 +144,7 @@ test("F1: a step that blocks while another works wakes the lead at once; its wor
   script = (turn) => {
     if (turn.slug === "manager" && turn.transcript.includes("two parts")) return { calls: [crewSteps({ to: "builder", brief: "Part A." }, { to: "builder-2", brief: "Part B." })], then: "Plan: A and B side by side." };
     if (turn.slug === "manager" && turn.transcript.includes("ended stuck while other steps still work")) return { text: "Left @builder-2's step for now: it needs the deploy key." };
-    if (turn.slug === "manager" && turn.transcript.includes("one re-plan turn")) return { text: "A second turn for the same step." };
+    if (turn.slug === "manager" && turn.transcript.includes("your re-plan turn")) return { text: "A second turn for the same step." };
     if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) return { text: "A is in. B is not: it needs the deploy key." };
     if (turn.slug === "builder") return { ...report("done", "A is in."), wait: slowA.promise };
     if (turn.slug === "builder-2") return report("blocked", "No access to the repository: the deploy key is missing.");
@@ -166,7 +166,7 @@ test("F1: a step that blocks while another works wakes the lead at once; its wor
 
   slowA.release();
   await settleTurns();
-  assert.ok(!seen.some((row) => row.transcript.includes("one re-plan turn")), "its unblock turn was the lead's turn for that step: no second one");
+  assert.ok(!seen.some((row) => row.transcript.includes("your re-plan turn")), "its unblock turn was the lead's turn for that step: no second one");
   // Nothing else can run: the owner gets the one decision.
   const decision = (await read(ines, crew.id)).find((row) => row.kind === "approval" && row.data.type === "plan_decision");
   assert.ok(decision, "the owner's card for the stuck step");

@@ -1181,7 +1181,7 @@ export const reportTemplate = (otherwise = false): string[] => [
   "No step recap, no step ids, no tool, session or agent names, no praise, no “let me know”.",
 ];
 
-/** What the lead is told in its one re-plan turn: the stuck steps with why, and the rest of the plan. */
+/** What the lead is told in its re-plan turn: the stuck steps with why, and the rest of the plan. */
 export function replanNote(data: PlanData): string {
   const stuckRows = data.steps.filter((row) => {
     const last = row.attempts.at(-1);
@@ -1202,7 +1202,7 @@ export function replanNote(data: PlanData): string {
     return lines;
   };
   return [
-    `Some steps of your plan are stuck and nothing else can run. This is your one re-plan turn for them (@${data.leadHandle}'s plan, revision ${data.revision}):`,
+    `Some steps of your plan are stuck and nothing else can run. This is your re-plan turn for them (@${data.leadHandle}'s plan, revision ${data.revision}):`,
     ...stuckRows.flatMap((row) => [`- step ${row.id}: ${resultLine(data, row).slice(2)}`, ...why(row)]),
     "",
     "The rest of the plan:",

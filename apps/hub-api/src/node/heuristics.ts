@@ -18,7 +18,7 @@ const limit = (value: number) => z.number().int().min(1).max(1_000).default(valu
 
 export const NodeHeuristics = z.object({
   /** Change it with every change of the defaults; recorded on each decision. */
-  version: z.string().max(40).default("2026-11-29.2"),
+  version: z.string().max(40).default("2026-11-30.1"),
   router: z
     .object({
       /** Node messages in a row in a room (not a helper's room) after which a node's message wakes nobody. */
@@ -56,13 +56,18 @@ export const NodeHeuristics = z.object({
       maxStepFailures: limit(8),
     })
     .default({}),
-  /** The escalation ladder for a stuck step (node/missions-core.ts `settle`): re-plan turns of its lead before its owner gets a card. */
+  /** The escalation ladder for a stuck step (node/missions-core.ts `settle`): turns of its lead before its owner gets a card. */
   escalation: z
     .object({
-      /** Re-plan turns the lead gets for one step that is blocked, failed the same way twice, or holds a conflict (an unblock turn that ran counts as one). */
+      /** With `unblock` off: re-plan turns the lead gets for one step that is blocked, failed the same way twice, or holds a conflict, counted along the steps that replaced it. */
       replanTurns: z.number().int().min(0).max(20).default(1),
       /** A step that ends stuck while other steps still work wakes its lead at once, once per attempt (an `unblock` turn, node/escalation.ts). */
       unblock: z.boolean().default(true),
+      /**
+       * The lead's turns for one stuck step (unblock turns that ran and re-plan turns together), counted along the step and
+       * the steps that replaced it, before its owner gets the step's one card: a replacement or retry stuck again gets a second chance.
+       */
+      unblockTurns: z.number().int().min(0).max(20).default(2),
       /** How long the ladder waits for an unblock turn that started and never said it ended, before it takes the next rung anyway. */
       unblockMinutes: limit(30),
     })

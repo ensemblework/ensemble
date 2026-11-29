@@ -94,7 +94,7 @@ test("when work did not finish, the lead repairs it with node_plan_revise or rep
   assert.match(note, /Otherwise write your owner the final report/);
   const stuck = plan([step({ id: "coder", kind: "build", status: "blocked", outcome: "blocked", attempts: [{ n: 1, reason: "first", outcome: "blocked", summary: "No folder.", escalation: { replan: "t", why: "stuck" }, startedAt: null, endedAt: null }] })], { status: "replanning" });
   const replan = replanNote(stuck);
-  assert.match(replan, /This is your one re-plan turn/);
+  assert.match(replan, /This is your re-plan turn/);
   assert.match(replan, /\nThen reply exactly \(no reply\)\.$/);
   assert.doesNotMatch(replan, /one line for your owner/);
 });

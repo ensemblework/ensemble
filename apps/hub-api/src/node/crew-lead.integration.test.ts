@@ -273,7 +273,7 @@ test("a working step whose work could not hear the change is done again with it,
   // The change is the owner's own message as they wrote it, not the lead's rewording of it.
   assert.match(redo.transcript, /Your owner changed what they asked for after your part was first given\. Their words, as written:\n“@manager use monthly prices”/);
   assert.equal(plan.status, "succeeded");
-  assert.equal(seen.filter((turn) => turn.slug === "manager" && turn.transcript.includes("one re-plan turn")).length, 0, "no re-plan for a blocked step");
+  assert.equal(seen.filter((turn) => turn.slug === "manager" && turn.transcript.includes("your re-plan turn")).length, 0, "no re-plan for a blocked step");
 });
 
 test("a working step can be replaced: its run stops and the new step takes its place", async () => {
@@ -307,7 +307,7 @@ test("only the owner's own message is stored as their words: a turn they did not
   script = (turn) => {
     if (turn.slug === "researcher") return { calls: [{ name: "node_step_report", arguments: { outcome: "blocked", summary: "The vendors' sites are down.", blockedBy: "missing_access" } }], then: "(no reply)" };
     // The lead's re-plan turn (nobody wrote anything new) tries to pass a change on from the owner's earlier words.
-    if (turn.slug === "manager" && turn.transcript.includes("one re-plan turn")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, amend: {} } }], then: "(no reply)" };
+    if (turn.slug === "manager" && turn.transcript.includes("your re-plan turn")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, amend: {} } }], then: "(no reply)" };
     if (turn.slug === "manager" && turn.transcript.includes("compare the vendors")) return { calls: [{ name: "node_assign", arguments: { to: "researcher", deliverable: "Compare the three vendors' prices." } }], then: "On it." };
     return { text: "(no reply)" };
   };
