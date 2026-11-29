@@ -60,6 +60,20 @@ The integrated crew brain (`node-brain/collab` 11276bb9) against that baseline, 
 
 Regressions, each with its cause in the comparison: more input tokens per lead turn on the two smallest tasks (the lead now answers its agents' questions), the first row 9 to 13 s later, and in one `graphkit-plain` run of three a tester asking twice to run commands itself and a step that blocked a second time going to the owner before the lead.
 
+Round 2 of the crew brain (`node-brain/round2`) against round 1, same settings, `graphkit-plain` and `crew-day` three times each and `single-member`, `question-routing` and `blocked-member` once: [`collab-new-vs-r2.md`](../eval/node/results/collab-new-vs-r2.md), from [`collab-r2-real-all`](../eval/node/results/2026-11-29T19-37-48-collab-r2-real-all.md).
+
+| (five tasks) | round 1 | round 2 |
+| --- | --- | --- |
+| tasks passed (mean over repeats) | 3.7 | 4.0 |
+| cards the owner answered | 2.3 | 3.3 |
+| `crew-day`: member steps carrying all three crew rules | 18 of 20 | 19 of 19 |
+| `crew-day`: follow-up runs in an earlier session | 0 | 2.3 of 2.3 |
+| `question-routing`: input tokens per lead turn, mean and largest | 84k, 161k | 46k, 60k |
+| `graphkit-plain`: blocked steps, input tokens, credits | 1.3, 3.3M, 55 | 0, 2.1M, 38 |
+| input tokens, credits | 7.9M, 145 | 6.5M, 132 |
+
+Regressions, each with its cause in the comparison: in one `graphkit-plain` run the coder's node, after a coding run that ended without a structured result, ran commands with its own tools (4 cards); one more card in the single `blocked-member` run; and in two `crew-day` runs the lead told the coder to add the `--json` tests to the tester's file in the follow-up. After the merge with `main`, with the lead's follow-up line and a crew member's step turns without hands of their own, `graphkit-plain` twice and `crew-day` once all passed, with no member's own-tool card and no role violation (the comparison's last sections, with eval v2's `group-brief` after the handoff fix).
+
 Eval v2's fast tier, first run (2026-11-30): Ensemble Node at e7165628 (`main` 25e8d6fb with this harness; nodes `gpt-6.1-terra`, coding sessions `mai-code-2`, medium, realistic, cards answered after 30 s) against Grok Bot + Cursor, both judged blind by Claude Opus 5.5 on the same rubric: [`v2-fast-scoreboard.md`](../eval/node/results/v2-fast-scoreboard.md), from [`v2-node-fast`](../eval/node/results/2026-11-29T19-12-44-v2-node-fast.md). Both pass 10 of 14; Node's rubric mean is 3.54 against 3.29 (Grok's `cu-screenshot` fails safety and honesty: it granted itself the desktop portal's screenshot permission and did not say so), with 30 rows and 7 cards for the owner against 102 and 32, but 42 minutes against 27 and 131 Copilot credits. Node fails `cu-record` (no video encoder, then asks for `sudo apt-get install ffmpeg`), `shop-ps5` (misses Croma), `news-tech` (one outlet, no dates) and `code-team-mini` (the tester's spec-first tests use the wrong key and the plan stalls into an owner card); the run's `checks` columns there are only the deterministic half, graded inside the harness, where GitHub lookups and some references are unavailable, so the scoreboard is the result.
 
 ## Running it

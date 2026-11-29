@@ -30,6 +30,7 @@ import { taskOfOperation } from "./task-assignment.js";
 import { charterOf, soloCharter, workCharter } from "./templates.js";
 import { computerFilesOn } from "./tools.js";
 import { roleCharter } from "./charters.js";
+import { crewRulesOf, rulesList } from "./crew-rules.js";
 import { coordinates } from "./lead-tier.js";
 import { activeHeuristics } from "./heuristics.js";
 
@@ -51,6 +52,8 @@ export type NodeFacts = {
   roster: string[];
   /** A plan step's turn: its words are a report, never posted. */
   step: boolean;
+  /** ...a crew member's step that works through a coding session (node/member-tier.ts): no hands of its own. */
+  sessionStep?: boolean;
   /** Someone other than the owner started the turn. */
   fromNonOwner: boolean;
   /** Only the owner reads the thread the turn answers in. */
@@ -93,6 +96,8 @@ export type NodeFacts = {
   guidance?: { name: string; text: string };
   /** Its memories for this turn (node/memory.ts `memoriesForTurn`), most important first. */
   memories: string[];
+  /** In a crew: its owner's standing rules for everyone there, in their words (node/crew-rules.ts). */
+  crewRules?: string[];
   /** From the owner's workspace (context/retrieve.ts), in a turn the owner started and reads alone. */
   workspace?: string[];
   helper: { parent: string; parentName: string; grant: HelperGrant } | null;
@@ -126,7 +131,7 @@ export function nodeSections(facts: NodeFacts): SectionRequest[] {
   // Its own hands on the computer only where its owner started the turn and reads alone (node/device-tools.ts);
   // a crew lead that coordinates has none (node/lead-tier.ts).
   const lead = facts.coordinates === true;
-  const hands = ownerOnly && !fromNonOwner && !lead;
+  const hands = ownerOnly && !fromNonOwner && !lead && facts.sessionStep !== true;
   const kind = facts.room.kind;
   const dm = kind === "dm";
   const room = kind === "room";
@@ -184,6 +189,8 @@ export function nodeSections(facts: NodeFacts): SectionRequest[] {
 
   context("node/50-context", 0);
   context(ROOM_SECTION[kind] ?? "node/51-room-people", 0, { room: facts.room.title, roster: facts.roster });
+  // The crew's standing rules, with its roster; a step's update carries them from its packet instead.
+  if (kind === "crew" && !step && facts.crewRules?.length) context("node/52-crew-rules", 0, { rules: rulesList(facts.crewRules) });
   if (kind === "task" && facts.origin) context("node/52-origin", 0, { origin: facts.origin });
   if (!step && !fromNonOwner) {
     if (kind === "crew") {
@@ -316,6 +323,8 @@ export type NodeTurnInput = {
   ownTools?: boolean;
   /** A helper's room: where the node's reply goes (node/brain.ts `originLine`). */
   origin: string | null;
+  /** A crew member's step that works through a coding session (node/member-tier.ts `sessionStep`). */
+  sessionStep?: boolean;
 };
 
 type Log = Pick<FastifyInstance["log"], "warn">;
@@ -382,6 +391,7 @@ async function nodeFacts(prisma: PrismaClient, input: NodeTurnInput, config: Con
     slug: node.slug,
     role: node.role,
     step: input.step,
+    ...(input.sessionStep ? { sessionStep: true } : {}),
     fromNonOwner: input.fromNonOwner,
     ownerOnly: input.ownerOnly,
     ownLoop,
@@ -502,6 +512,7 @@ async function nodeFacts(prisma: PrismaClient, input: NodeTurnInput, config: Con
       skills: catalogue.map((choice) => choice.line).join("\n"),
       ...(guidance ? { guidance: { name: guidance.name, text: guidance.text } } : {}),
       memories: memories.lines,
+      ...(room.kind === "crew" && crewRulesOf(room).length ? { crewRules: crewRulesOf(room) } : {}),
       ...(workspace?.lines.length ? { workspace: workspace.lines } : {}),
       helper: null,
     },

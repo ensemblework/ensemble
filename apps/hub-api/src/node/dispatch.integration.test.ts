@@ -22,7 +22,7 @@ after(() => h.close());
 
 type Call = { name: string; arguments: Record<string, unknown> };
 type Step = { calls?: Call[]; text?: string; then?: string };
-type Seen = { slug: string; transcript: string };
+type Seen = { slug: string; transcript: string; tools: string[] };
 let script: (turn: Seen) => Step = () => ({ text: "ok" });
 const seen: Seen[] = [];
 
@@ -33,7 +33,7 @@ setAskRuntimeStreamForTests(async (args) => {
   const last = messages.filter((row) => row.role === "user").at(-1)?.content;
   const transcript = Array.isArray(last) ? last.map((part) => (part && typeof part === "object" && "text" in part ? String((part as { text: unknown }).text) : "")).join("\n") : String(last ?? "");
   const second = messages.at(-1)?.role === "tool";
-  const current: Seen = { slug, transcript };
+  const current: Seen = { slug, transcript, tools: ((args.chatTools ?? []) as Array<{ function: { name: string } }>).map((spec) => spec.function.name) };
   if (!second) seen.push(current);
   const step = script(current);
   const calls = second ? [] : (step.calls ?? []);
@@ -108,7 +108,7 @@ async function post(user: HttpUser, roomId: string, body: string) {
 
 /** The live run of a step: its node run and job. */
 async function runOf(planId: string, stepKind: "build" | "verify", index = 0) {
-  const step = await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: planId, kind: stepKind } });
+  const step = await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: planId, kind: stepKind, tests: null }, orderBy: { position: "asc" } });
   const runs = await h.prisma.nodeRun.findMany({ where: { planId, planStep: step.id }, orderBy: { createdAt: "asc" } });
   const run = runs[index];
   assert.ok(run, `run ${index} of the ${stepKind} step`);
@@ -243,7 +243,24 @@ test("a run that ends without its result is asked once in its session; then its 
   const turn = seen.find((row) => row.slug === "builder");
   assert.ok(turn, "then the builder node judges");
   assert.match(turn.transcript, /Your step \(build\), which Ensemble handed straight to the agent: Escape \| in record titles/);
+  // In a crew its work goes on in that session, or the step ends blocked for its lead: never its own hands on the computer.
+  assert.match(turn.transcript, /Go on in its coding session, never on the computer yourself/);
+  for (const name of ["computer_run", "computer_files_write", "computer_git", "terminal_open", "browser_open"]) assert.ok(!turn.tools.includes(name), `${name} is not offered`);
+  for (const name of ["node_session_send", "node_step_report", "node_step_blocked"]) assert.ok(turn.tools.includes(name), `${name} is offered`);
   assert.equal(await h.prisma.nodeRun.count({ where: { planId: mission.id } }), 3, "the build, the ask, and now the check");
+});
+
+test("a node's own run ending in its DM still wakes it with its hands, as before", async () => {
+  const mira = await person("Mira");
+  await laptopFor(mira);
+  const made = await createNode(mira, "feature-engineer");
+  script = (turn) => (turn.slug === made.node.slug && turn.transcript.includes("fix the readme") ? { calls: [{ name: "node_session_start", arguments: { title: "Fix the README", prompt: "Fix the typo in README.md.", folder: "live-test" } }], then: "Started." } : { text: "(no reply)" });
+  await post(mira, made.room.id, "fix the readme typo");
+  const run = await h.prisma.nodeRun.findFirstOrThrow({ where: { nodeId: made.node.id } });
+  await finish(run.jobId, null, "Fixed the typo.");
+  const woke = seen.filter((turn) => turn.slug === made.node.slug).at(-1)!;
+  assert.match(woke.transcript, /Tell whoever asked in one short message/);
+  assert.ok(woke.tools.includes("computer_run"), "a DM keeps its hands");
 });
 
 test("ask me before computer work: the packet waits on the owner's card; no job until they approve", async () => {
@@ -385,4 +402,135 @@ test("confirm before sending: a picture that does not show what was asked fails 
       else process.env[key] = before[key];
     }
   }
+});
+
+test("a small follow-up the lead assigns to the member who built the work goes on in that member's session; a check's never, and none past the window", async () => {
+  const { resetHeuristicsCache } = await import("./heuristics.js");
+  const mira = await person("Mira");
+  await laptopFor(mira);
+  const { room } = await crew(mira);
+  const followUp = { name: "node_assign", arguments: { to: "builder", deliverable: "Add a --json flag that prints the same numbers as JSON.", kind: "build", folder: "~/ensemble-workspace/live-test" } };
+  script = (turn) => {
+    if (turn.slug === "manager" && turn.transcript.includes("fix the tables")) return { calls: [{ name: "node_plan", arguments: PLAN }], then: "Building and checking it." };
+    if (turn.slug === "manager" && turn.transcript.includes("--json")) return { calls: [followUp], then: "@builder adds it." };
+    if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) return { text: "Done." };
+    return { text: "(no reply)" };
+  };
+  await post(mira, room.id, "Please fix the tables bug, then have it checked.");
+  const first = await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } });
+  const build = await runOf(first.id, "build");
+  await finish(build.job.id, { outcome: "done", summary: "Escaped pipes.", subject: { commit: "abc1234" } });
+  const check = await runOf(first.id, "verify");
+  await finish(check.job.id, { outcome: "pass", summary: "One cell.", checks: [{ id: "A1", name: "pipe title in one cell", verdict: "pass" }], subject: { commit: "abc1234" } });
+  assert.equal((await h.prisma.nodeMission.findUniqueOrThrow({ where: { id: first.id } })).status, "succeeded");
+
+  await post(mira, room.id, "@manager also add a --json flag");
+  const second = await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id, id: { not: first.id } } });
+  const more = await runOf(second.id, "build");
+  assert.equal(more.run.sessionId, build.run.sessionId, "the builder's session goes on with it");
+  assert.notEqual(more.run.sessionId, check.run.sessionId);
+  assert.match(more.job.instructions ?? "", /Add a --json flag/);
+  await finish(more.job.id, { outcome: "done", summary: "Added --json.", subject: { commit: "def5678" } });
+
+  // Past the window (or with it off) a follow-up starts afresh.
+  process.env.ENSEMBLE_NODE_HEURISTICS_CONFIG = JSON.stringify({ plans: { continueSessionHours: 0 } });
+  resetHeuristicsCache();
+  try {
+    await post(mira, room.id, "@manager and a --json test too");
+    const third = await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id, id: { notIn: [first.id, second.id] } } });
+    const fresh = await runOf(third.id, "build");
+    assert.notEqual(fresh.run.sessionId, build.run.sessionId);
+  } finally {
+    delete process.env.ENSEMBLE_NODE_HEURISTICS_CONFIG;
+    resetHeuristicsCache();
+  }
+});
+
+test("a tester's tests from the spec go straight to a coding session beside the build, not through the tester's own turn or the build's place in line", async () => {
+  const mira = await person("Mira");
+  await laptopFor(mira);
+  const { room } = await crew(mira);
+  const plan = {
+    ...PLAN,
+    steps: [
+      { id: "build", to: "builder", kind: "build", requirementIds: ["R1"], brief: "Escape | in record titles in Markdown tables." },
+      { id: "tests", to: "tester", kind: "build", tests: "spec", requirementIds: ["R1"], brief: "Write tests/test_tables.py from the spec, not from the code." },
+      { id: "check", to: "tester", kind: "verify", requirementIds: ["R1"], brief: "Run the tests against the build.", after: ["build", "tests"], verifies: "build" },
+    ],
+  };
+  // Tests marked from the spec that wait for the build are not: the plan is refused before anything starts.
+  const waiting = { ...plan, steps: plan.steps.map((row) => (row.id === "tests" ? { ...row, after: ["build"] } : row)) };
+  script = (turn) => (turn.slug === "manager" && turn.transcript.includes("once it is built") ? { calls: [{ name: "node_plan", arguments: waiting }], then: "Planning." } : { text: "(no reply)" });
+  await post(mira, room.id, "Please fix the tables bug; tests once it is built.");
+  assert.equal(await h.prisma.nodeMission.count({ where: { originRoomId: room.id } }), 0);
+  script = (turn) => (turn.slug === "manager" && turn.transcript.includes("fix the tables") ? { calls: [{ name: "node_plan", arguments: plan }], then: "Building; tests from the spec at the same time." } : { text: "(no reply)" });
+  await post(mira, room.id, "Please fix the tables bug; the tester writes tests from the spec.");
+  const mission = await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } });
+  const build = await runOf(mission.id, "build");
+  const testsStep = await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: mission.id, tests: "spec" } });
+  const testRuns = await h.prisma.nodeRun.findMany({ where: { planId: mission.id, planStep: testsStep.id } });
+  assert.equal(testRuns.length, 1, "the tests run in a coding session at once, while the build still runs");
+  assert.notEqual(testRuns[0]!.sessionId, build.run.sessionId);
+  const testsJob = await h.prisma.workspaceJob.findUniqueOrThrow({ where: { id: testRuns[0]!.jobId }, include: { task: { select: { description: true } } } });
+  assert.match([testsJob.task?.description, testsJob.instructions].join("\n"), /You write the tests only: @builder builds the code in step s1-[0-9a-f]{6} at the same time/);
+  assert.match(build.job.instructions ?? "", /The tests for this work are @tester's \(step s2-[0-9a-f]{6}\), written from the spec while you build\. Do not write or edit test files/);
+  assert.deepEqual(seen.map((turn) => turn.slug), ["manager", "manager"], "no turn of the tester's own: no computer cards of its own tools");
+  // Its tests fail against a build not finished yet: the step is done (its tests are written), and the check judges the build.
+  await finish(testsJob.id, { outcome: "done", summary: "Wrote tests/test_tables.py; 2 fail against the build so far.", checks: [{ name: "python3 -m unittest tests/test_tables.py", verdict: "fail", detail: "2 failures" }], subject: { commit: "t1" } });
+  const tests = await h.prisma.nodeStep.findUniqueOrThrow({ where: { missionId_id: { missionId: mission.id, id: testsStep.id } } });
+  assert.deepEqual([tests.status, tests.outcome], ["done", "done"]);
+  await finish(build.job.id, { outcome: "done", summary: "Escaped pipes.", subject: { commit: "abc1234" } });
+  const check = await runOf(mission.id, "verify");
+  assert.match(check.job.instructions ?? "", /independently, at commit abc1234/);
+});
+
+test("a follow-up build after a plan whose tester wrote the tests from the spec leaves those tests to the tester", async () => {
+  const mira = await person("Mira");
+  await laptopFor(mira);
+  const { room } = await crew(mira);
+  const plan = {
+    ...PLAN,
+    steps: [
+      { id: "build", to: "builder", kind: "build", requirementIds: ["R1"], brief: "Escape | in record titles in Markdown tables." },
+      { id: "tests", to: "tester", kind: "build", tests: "spec", requirementIds: ["R1"], brief: "Write tests/test_tables.py from the spec." },
+      { id: "check", to: "tester", kind: "verify", requirementIds: ["R1"], brief: "Run the tests against the build.", after: ["build", "tests"], verifies: "build" },
+    ],
+  };
+  script = (turn) => {
+    if (turn.slug === "manager" && turn.transcript.includes("fix the tables")) return { calls: [{ name: "node_plan", arguments: plan }], then: "Building; tests from the spec too." };
+    if (turn.slug === "manager" && turn.transcript.includes("--json")) return { calls: [{ name: "node_assign", arguments: { to: "builder", deliverable: "Add a --json flag.", kind: "build", folder: "~/ensemble-workspace/live-test" } }], then: "@builder adds it." };
+    if (turn.slug === "manager" && turn.transcript.includes("--csv")) return { calls: [{ name: "node_assign", arguments: { to: "builder", deliverable: "Add a --csv flag.", kind: "build", folder: "~/elsewhere/live-test" } }], then: "@builder adds it." };
+    if (turn.slug === "manager" && turn.transcript.includes("--yaml")) return { calls: [{ name: "node_assign", arguments: { to: "builder", deliverable: "Add a --yaml flag.", kind: "build", folder: "~/ensemble-workspace/live-test" } }], then: "@builder adds it." };
+    return { text: "Done." };
+  };
+  await post(mira, room.id, "Please fix the tables bug; the tester writes tests from the spec.");
+  const first = await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } });
+  const testsStep = await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: first.id, tests: "spec" } });
+  const build = await runOf(first.id, "build");
+  const testsRun = await h.prisma.nodeRun.findFirstOrThrow({ where: { planId: first.id, planStep: testsStep.id } });
+  await finish(testsRun.jobId, { outcome: "done", summary: "Wrote the tests.", subject: { commit: "t1" } });
+  await finish(build.job.id, { outcome: "done", summary: "Escaped pipes.", subject: { commit: "abc1234" } });
+  const check = await runOf(first.id, "verify");
+  await finish(check.job.id, { outcome: "pass", summary: "One cell.", checks: [{ id: "A1", name: "pipe title in one cell", verdict: "pass" }], subject: { commit: "abc1234" } });
+  await post(mira, room.id, "@manager also add a --json flag");
+  const second = await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id, id: { not: first.id } } });
+  const more = await runOf(second.id, "build");
+  assert.ok((more.job.instructions ?? "").includes(`The tests here are @tester's (step ${testsStep.id} of an earlier plan). Do not write or edit test files`), more.job.instructions ?? "");
+  await finish(more.job.id, { outcome: "done", summary: "Added --json.", subject: { commit: "def5678" } });
+
+  // Another folder of the same name is another project: its tests are not the tester's.
+  await post(mira, room.id, "@manager also add a --csv flag");
+  const third = await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id, id: { notIn: [first.id, second.id] } } });
+  const csv = await runOf(third.id, "build");
+  assert.doesNotMatch(csv.job.instructions ?? "", /The tests here are/);
+  await finish(csv.job.id, { outcome: "done", summary: "Added --csv.", subject: { commit: "0a1b2c3" } });
+
+  // The same folder on another computer is another checkout: nor are its tests.
+  const key = await h.asToken(mira, "device");
+  const desktop = await h.prisma.device.create({ data: { userId: mira.id, name: "Desktop", platform: "linux", tokenId: key.id, capabilities: { folders: ["live-test"], engines: ["claude-code", "codex"] }, lastSeenAt: new Date(Date.now() + 60_000) } });
+  await post(mira, room.id, "@manager also add a --yaml flag");
+  const fourth = await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id, id: { notIn: [first.id, second.id, third.id] } } });
+  const yaml = await runOf(fourth.id, "build");
+  assert.equal(yaml.job.deviceId, desktop.id, "it runs on the desktop");
+  assert.doesNotMatch(yaml.job.instructions ?? "", /The tests here are/);
 });

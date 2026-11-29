@@ -273,7 +273,7 @@ test("a working step whose work could not hear the change is done again with it,
   // The change is the owner's own message as they wrote it, not the lead's rewording of it.
   assert.match(redo.transcript, /Your owner changed what they asked for after your part was first given\. Their words, as written:\n“@manager use monthly prices”/);
   assert.equal(plan.status, "succeeded");
-  assert.equal(seen.filter((turn) => turn.slug === "manager" && turn.transcript.includes("one re-plan turn")).length, 0, "no re-plan for a blocked step");
+  assert.equal(seen.filter((turn) => turn.slug === "manager" && turn.transcript.includes("your re-plan turn")).length, 0, "no re-plan for a blocked step");
 });
 
 test("a working step can be replaced: its run stops and the new step takes its place", async () => {
@@ -307,7 +307,7 @@ test("only the owner's own message is stored as their words: a turn they did not
   script = (turn) => {
     if (turn.slug === "researcher") return { calls: [{ name: "node_step_report", arguments: { outcome: "blocked", summary: "The vendors' sites are down.", blockedBy: "missing_access" } }], then: "(no reply)" };
     // The lead's re-plan turn (nobody wrote anything new) tries to pass a change on from the owner's earlier words.
-    if (turn.slug === "manager" && turn.transcript.includes("one re-plan turn")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, amend: {} } }], then: "(no reply)" };
+    if (turn.slug === "manager" && turn.transcript.includes("your re-plan turn")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, amend: {} } }], then: "(no reply)" };
     if (turn.slug === "manager" && turn.transcript.includes("compare the vendors")) return { calls: [{ name: "node_assign", arguments: { to: "researcher", deliverable: "Compare the three vendors' prices." } }], then: "On it." };
     return { text: "(no reply)" };
   };
@@ -508,4 +508,199 @@ test("a report turn that adds work is not the final report: its words go on the 
   assert.ok(!texts.includes("Adding a check of the yearly prices."), "not posted as a report");
   assert.equal((await h.prisma.nodeMission.findUniqueOrThrow({ where: { id: planId } })).note !== null, true, "it is the card's note");
   assert.ok(texts.includes("Vendor B is cheapest, monthly and yearly."), "the final report came once the added work was done");
+});
+
+test("the owner's crew rules: the lead keeps them in their words, every member's task and turn carries them, and a working step hears new ones", async () => {
+  const mira = await person("Mira");
+  await laptopFor(mira);
+  const { room } = await crew(mira, ["manager", "feature-engineer"]);
+  script = (turn) => {
+    if (turn.slug !== "manager") return { text: "(no reply)" };
+    if (turn.transcript.includes("Rules for everyone")) return { calls: [{ name: "node_crew_rules", arguments: { action: "add", rules: ["keep commits small", "never push", "always use tabs"] } }], then: "Noted." };
+    if (turn.transcript.includes("tabs, then")) return { calls: [{ name: "node_crew_rules", arguments: { action: "add", rules: ["keep commits small", "never push"] } }], then: "Noted." };
+    if (turn.transcript.includes("Also for everyone")) return { calls: [{ name: "node_crew_rules", arguments: { action: "add", rules: ["run the tests before saying done"] } }], then: "Noted." };
+    if (turn.transcript.includes("fix the tables")) return { calls: [{ name: "node_assign", arguments: { to: "builder", deliverable: "Escape | in record titles in Markdown tables.", kind: "build", folder: "~/ensemble-workspace/live-test" } }], then: "@builder fixes it." };
+    return { text: "(no reply)" };
+  };
+  await post(mira, room.id, "@manager Rules for everyone in this crew from now on: keep commits small, never push.");
+  assert.match(toolResults.join("\n"), /These are not whole sentences of your owner's messages here, as written: “always use tabs”/, "only the owner's own words are kept");
+  await post(mira, room.id, "@manager no tabs, then");
+  const settings = (await h.prisma.nodeRoom.findUniqueOrThrow({ where: { id: room.id } })).settings as { crewRules?: { rules: string[] } };
+  assert.deepEqual(settings.crewRules?.rules, ["keep commits small", "never push"]);
+
+  await post(mira, room.id, "@manager fix the tables: titles with | break them.");
+  const planId = (await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } })).id;
+  const build = await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: planId } });
+  const first = await jobOf(planId, build.id);
+  assert.match(first.told, /## Crew rules\nYour owner's standing rules for everyone in this crew[^\n]*\n- “keep commits small”\n- “never push”/);
+  // A member's own turn in the crew has them too.
+  script = (turn) => (turn.slug === "builder" ? { text: "Here." } : turn.transcript.includes("Also for everyone") ? { calls: [{ name: "node_crew_rules", arguments: { action: "add", rules: ["run the tests before saying done"] } }], then: "Noted." } : { text: "(no reply)" });
+  await post(mira, room.id, "@builder are you there?");
+  assert.match(seen.find((turn) => turn.slug === "builder")!.system, /Your owner's standing rules for this crew, in their words[^\n]*\n- “keep commits small”\n- “never push”/);
+
+  // A new rule while the build works: its task's next version carries it, sent into its session.
+  await post(mira, room.id, "@manager Also for everyone: run the tests before saying done.");
+  assert.match(toolResults.join("\n"), /The unfinished steps of your live plan took them now/);
+  const step = await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: planId } });
+  const header = (step.packet as { header: { packetVersion: number; rules: string[] } }).header;
+  assert.equal(header.packetVersion, 2);
+  assert.deepEqual(header.rules, ["keep commits small", "never push", "run the tests before saying done"]);
+  const same = await jobOf(planId, build.id);
+  assert.match(same.told, /## Crew rules\n[^\n]*\n- “keep commits small”\n- “never push”\n- “run the tests before saying done”/);
+});
+
+test("node_crew_rules is offered only in a turn its owner's message started, and drops a rule only when that message asks for it", async () => {
+  const mira = await person("Mira");
+  await laptopFor(mira);
+  const { room } = await crew(mira, ["manager", "feature-engineer"]);
+  script = (turn) => {
+    if (turn.slug !== "manager") return { text: "(no reply)" };
+    if (turn.transcript.includes("nothing left to run")) return { text: "Titles with | stay in one cell now." };
+    if (turn.transcript.includes("Rules for everyone")) return { calls: [{ name: "node_crew_rules", arguments: { action: "add", rules: ["keep commits small", "never push"] } }], then: "Noted." };
+    if (turn.transcript.includes("one more rule")) return { calls: [{ name: "node_crew_rules", arguments: { action: "set", rules: ["keep commits small", "write a test for each bug"] } }], then: "Noted." };
+    if (turn.transcript.includes("tidy up")) return { calls: [{ name: "node_crew_rules", arguments: { action: "clear" } }], then: "Cleared." };
+    if (turn.transcript.includes("You may push now")) return { calls: [{ name: "node_crew_rules", arguments: { action: "set", rules: ["keep commits small"], asked: "You may push now." } }], then: "Noted." };
+    if (turn.transcript.includes("fix the tables")) return { calls: [{ name: "node_assign", arguments: { to: "builder", deliverable: "Escape | in record titles in Markdown tables.", kind: "build", folder: "~/ensemble-workspace/live-test" } }], then: "@builder fixes it." };
+    return { text: "(no reply)" };
+  };
+  const rules = async () => ((await h.prisma.nodeRoom.findUniqueOrThrow({ where: { id: room.id } })).settings as { crewRules?: { rules: string[] } }).crewRules?.rules;
+  await post(mira, room.id, "@manager Rules for everyone: keep commits small, never push.");
+  assert.deepEqual(await rules(), ["keep commits small", "never push"]);
+  // A set that leaves out a rule, or a clear, when the owner's message does not ask for it: refused.
+  await post(mira, room.id, "@manager one more rule: write a test for each bug.");
+  assert.match(toolResults.join("\n"), /This would drop “never push” from the crew's rules, and your owner's message here does not ask for it/);
+  await post(mira, room.id, "@manager tidy up the README please.");
+  assert.match(toolResults.join("\n"), /This would drop “keep commits small”, “never push” from the crew's rules/);
+  assert.deepEqual(await rules(), ["keep commits small", "never push"]);
+  // Asked for, in the owner's own sentence of this message: applied.
+  await post(mira, room.id, "@manager You may push now. The other rule stays.");
+  assert.deepEqual(await rules(), ["keep commits small"]);
+  assert.ok(seen.filter((turn) => turn.slug === "manager").every((turn) => turn.tools.includes("node_crew_rules")), "offered in each turn a message of the owner's started");
+
+  // The plan's report turn, which no message of the owner's started, is not offered it.
+  await post(mira, room.id, "@manager fix the tables");
+  const planId = (await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } })).id;
+  const build = await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: planId } });
+  await finishJob((await jobOf(planId, build.id)).job.id, { outcome: "done", summary: "Escaped | in titles.", subject: { commit: "abc1234" } });
+  const report = seen.find((turn) => turn.slug === "manager" && turn.transcript.includes("nothing left to run"));
+  assert.ok(report, "the report turn");
+  assert.ok(!report.tools.includes("node_crew_rules"));
+});
+
+test("one owner's message is one change: a rule and a redo in it both land, once, however long it is; the same words sent again land again", async () => {
+  const mira = await person("Mira");
+  await laptopFor(mira);
+  const { room } = await crew(mira, ["manager", "feature-engineer", "feature-engineer"]);
+  let planId = "";
+  let login = "";
+  const long = `@manager Keep commits small. ${"Some background on the login page. ".repeat(70)}Redo the login page.`;
+  script = (turn) => {
+    if (turn.slug !== "manager") return { text: "(no reply)" };
+    if (turn.transcript.includes("nothing left to run")) return { text: "Done." };
+    if (turn.transcript.includes("Some background")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, amend: { steps: [login] } } }, { name: "node_crew_rules", arguments: { action: "add", rules: ["Keep commits small"] } }], then: "Redoing it." };
+    if (turn.transcript.includes("never push; redo")) return { calls: [{ name: "node_crew_rules", arguments: { action: "add", rules: ["never push"] } }, { name: "node_plan_revise", arguments: { plan: planId, amend: { steps: [login] } } }], then: "Redoing it." };
+    if (turn.transcript.includes("Redo the login page")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, amend: { steps: [login] } } }], then: "Redoing it." };
+    return { calls: [{ name: "node_assign", arguments: { to: "builder", deliverable: "Build the login page.", kind: "build", folder: "~/ensemble-workspace/live-test", reviewer: "builder-2" } }], then: "@builder builds it." };
+  };
+  await post(mira, room.id, "@manager build the login page");
+  planId = (await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } })).id;
+  login = (await loadPlan(h.prisma, planId))!.data.steps[0]!.id;
+  await finishJob((await jobOf(planId, login)).job.id, { outcome: "done", summary: "Built the login page.", subject: { commit: "abc1234" } });
+  assert.equal((await loadPlan(h.prisma, planId))!.data.steps[1]!.status, "working", "the review works on it");
+
+  // A rule and a redo of a finished step in one message: the rule reaches the working review, and the login page is done again.
+  const both = "@manager never push; redo the login page.";
+  await post(mira, room.id, both);
+  let plan = (await loadPlan(h.prisma, planId))!.data;
+  assert.deepEqual(plan.steps[0]!.attempts.map((row) => row.reason), ["first", "amend"], "the login page is done again");
+  assert.ok(plan.steps[1]!.attempts.at(-1)!.amended, "the working review has the change");
+  assert.deepEqual(plan.ownerWords?.changes.map((row) => row.text), [both], "one change for the one message");
+
+  // The same words, sent again on purpose: a change each time.
+  const again = "@manager Redo the login page.";
+  await post(mira, room.id, again);
+  await post(mira, room.id, again);
+  plan = (await loadPlan(h.prisma, planId))!.data;
+  assert.deepEqual(plan.ownerWords?.changes.map((row) => row.text), [both, again, again]);
+  assert.equal(toolResults.filter((text) => text.includes("your owner's change reached")).length, 3);
+
+  // A message longer than a change is kept: the revision and the rule in it are still one change.
+  await post(mira, room.id, long);
+  plan = (await loadPlan(h.prisma, planId))!.data;
+  assert.equal(plan.ownerWords?.changes.length, 4);
+  assert.ok(long.startsWith(plan.ownerWords!.changes[3]!.text.slice(0, 1_000)));
+});
+
+test("a lead may name a step by its short id, its member or words of its brief; a name that fits none gets every step's references back", async () => {
+  const mira = await person("Mira");
+  await laptopFor(mira);
+  const { room } = await crew(mira, ["manager", "feature-engineer", "feature-engineer"]);
+  let planId = "";
+  script = (turn) => {
+    if (turn.slug !== "manager") return { text: "(no reply)" };
+    if (turn.transcript.includes("ask the other builder")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, add: [{ id: "builder2b", to: "builder-2", kind: "build", brief: "Escape | in record titles in Markdown tables.", replaces: "swe1" }] } }], then: "Trying." };
+    if (turn.transcript.includes("redo the review")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, add: [{ id: "again", to: "builder-2", kind: "build", brief: "Escape | in record titles.", replaces: "review" }] } }], then: "Trying." };
+    if (turn.transcript.includes("add one and drop it")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, add: [{ id: "extra", to: "builder-2", kind: "build", brief: "Escape \\ in record titles." }], cancel: ["extra"] } }], then: "Trying." };
+    if (turn.transcript.includes("give it to the other builder")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, add: [{ id: "swe1b", to: "builder-2", kind: "build", brief: "Escape | in record titles in Markdown tables.", replaces: "builder" }] } }], then: "@builder-2 takes it." };
+    if (turn.transcript.includes("then check it")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, add: [{ id: "chk", to: "builder", kind: "review", requirementIds: ["R1"], brief: "Review the escaping.", after: ["s2"], verifies: "in record titles" }] } }], then: "@builder reviews it." };
+    return { calls: [{ name: "node_assign", arguments: { to: "builder", deliverable: "Escape | in record titles in Markdown tables, ready for review.", kind: "build", folder: "~/ensemble-workspace/live-test" } }], then: "@builder fixes it." };
+  };
+  await post(mira, room.id, "@manager fix the tables");
+  planId = (await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } })).id;
+  const first = (await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: planId } })).id;
+  // A name that fits no step: refused, with each step's id, short id, member, kind, state and brief.
+  await post(mira, room.id, "@manager ask the other builder");
+  assert.match(toolResults.join("\n"), /“swe1” is not a step of this plan\.[\s\S]*The plan's steps \(use the id, the short id, or the member when it has one unfinished step\):\\n- s1-[0-9a-f]{6} \(s1\): @builder, build, working: “Escape \| in record titles/);
+  // A word of the working build's brief never names the step a replacement stops.
+  toolResults.length = 0;
+  await post(mira, room.id, "@manager redo the review");
+  assert.match(toolResults.join("\n"), /“review” is not a step of this plan\.[\s\S]*The plan's steps/);
+  assert.equal((await loadPlan(h.prisma, planId))!.data.steps.length, 1, "nothing replaced");
+  // A step the same revision adds is not one to cancel, replace, resolve or amend.
+  toolResults.length = 0;
+  await post(mira, room.id, "@manager add one and drop it");
+  assert.match(toolResults.join("\n"), /cancel names “extra”: “extra” is a step this revision adds, not a step of the plan\.[\s\S]*The plan's steps/);
+  assert.equal((await loadPlan(h.prisma, planId))!.data.steps.length, 1, "nothing added");
+  // The member that has the one open step, and a label of the lead's own for the new step.
+  await post(mira, room.id, "@manager give it to the other builder");
+  assert.match(toolResults.join("\n"), /1 replaced/);
+  let plan = (await loadPlan(h.prisma, planId))!.data;
+  assert.equal(plan.steps.find((row) => row.id === first)!.supersededBy, plan.steps[1]!.id);
+  assert.match(plan.steps[1]!.id, /^s2-[0-9a-f]{6}$/, "the lead's label is mapped to a stored id");
+  // A short id in after, words of a brief in verifies.
+  await post(mira, room.id, "@manager then check it");
+  plan = (await loadPlan(h.prisma, planId))!.data;
+  const check = plan.steps.find((row) => row.kind === "review")!;
+  assert.deepEqual([check.after, check.verifies], [[plan.steps[1]!.id], plan.steps[1]!.id]);
+});
+
+test("a writer's whole result reaches its reviewer, links and all, and the reviewer can read any step of the plan in full", async () => {
+  const mira = await person("Mira");
+  const { room } = await crew(mira, ["manager", "writer", "tester"]);
+  const links = ["https://example.org/one", "https://example.org/two", "https://example.org/three"];
+  const brief = `${"The brief, in about 150 words, plainly. ".repeat(38)}\nSources:\n${links.map((link, index) => `${index + 1}. ${link}`).join("\n")}`;
+  const plan = {
+    goal: "A 150-word brief with 3 checked sources",
+    requirements: [{ id: "R1", text: "The brief", acceptance: [{ id: "A1", text: "Every link opens and says what the brief says" }] }],
+    steps: [
+      { id: "write", to: "writer", kind: "write", requirementIds: ["R1"], brief: "Write the brief with 3 sources." },
+      { id: "review", to: "tester", kind: "review", requirementIds: ["R1"], brief: "Check every link.", after: ["write"], verifies: "write" },
+    ],
+  };
+  let writeId = "";
+  script = (turn) => {
+    if (turn.slug === "manager" && turn.transcript.includes("brief about")) return { calls: [{ name: "node_plan", arguments: plan }], then: "Writing, then a review." };
+    if (turn.slug === "writer") return { calls: [{ name: "node_step_report", arguments: { outcome: "done", summary: brief } }], then: "(no reply)" };
+    if (turn.slug === "tester" && turn.transcript.includes("Done before yours")) return { calls: [{ name: "node_step_result", arguments: { step: writeId } }], then: "(no reply)" };
+    return { text: "(no reply)" };
+  };
+  await post(mira, room.id, "@manager a brief about tide pools, 150 words, 3 checked sources", { settle: false });
+  const mission = await until(() => h.prisma.nodeMission.findFirst({ where: { originRoomId: room.id }, include: { steps: true } }), "the plan");
+  writeId = mission.steps.find((row) => row.kind === "write")!.id;
+  const reviewer = await until(() => seen.find((turn) => turn.slug === "tester" && turn.transcript.includes("Done before yours")), "the review");
+  for (const link of links) assert.ok(reviewer.transcript.includes(link), `${link} reaches the reviewer`);
+  await until(() => toolResults.find((row) => row.includes(`Step ${writeId} by @writer`)), "the reviewer's read");
+  const read = toolResults.find((row) => row.includes(`Step ${writeId} by @writer`))!;
+  assert.match(read, new RegExp(`${brief.trim().length} characters, sha256 [0-9a-f]{12}`));
+  assert.ok(read.includes("https://example.org/three"));
 });
