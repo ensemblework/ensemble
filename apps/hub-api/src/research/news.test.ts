@@ -135,3 +135,82 @@ test("the search says what freshness and news do, and refuses other time words",
   assert.equal(search.input.safeParse({ query: "tech", freshness: "year" }).success, false);
   assert.equal(search.input.safeParse({ query: "tech", freshness: "day", news: true }).success, true);
 });
+
+test("news puts the major outlets first (then newest), marks them, and asks for each story's date and source in the answer", async () => {
+  network = fakeNetwork([
+    {
+      at: "www.bing.com/news/search",
+      replies: [
+        BING_NEWS([
+          { title: "Local blog on chips", url: "https://chipblog.example/post", source: "Chip Blog", date: ago(1) },
+          { title: "Chip export rules tightened", url: "https://www.reuters.com/technology/chips", source: "Reuters", date: ago(5) },
+          { title: "Profile of a founder", url: "https://www.forbes.com.au/profile", source: "Forbes Australia", date: ago(2) },
+          { title: "New phone launch", url: "https://www.theverge.com/phones/launch", source: "The Verge", date: ago(3) },
+        ]),
+      ],
+    },
+  ]);
+  const result = await run({ query: "technology", news: true, freshness: "day" });
+  const data = result.data as { results: Array<{ url: string; major?: boolean }>; note?: string };
+  assert.deepEqual(
+    data.results.map((hit) => [new URL(hit.url).hostname, hit.major ?? false]),
+    [["www.theverge.com", true], ["www.reuters.com", true], ["chipblog.example", false], ["www.forbes.com.au", false]],
+  );
+  assert.match(data.note ?? "", /each story's date and source/);
+});
+
+test("the day's top or biggest stories on a topic come from Google News's top stories for it, in its order, before a word search's", async () => {
+  const feed = (items: Array<{ title: string; source: string; site: string; date: string }>) =>
+    text(
+      `<?xml version="1.0"?><rss version="2.0"><channel><title>Technology - Latest - Google News</title>${items
+        .map((item, index) => `<item><title>${item.title} - ${item.source}</title><link>https://news.google.com/rss/articles/top${index}?oc=5</link><pubDate>${item.date}</pubDate><source url="${item.site}">${item.source}</source></item>`)
+        .join("")}</channel></rss>`,
+      200,
+      "application/rss+xml",
+    );
+  network = fakeNetwork([
+    {
+      at: "news.google.com/rss/headlines/section/topic/TECHNOLOGY",
+      replies: [
+        feed([
+          { title: "Chipmaker unveils next-generation AI accelerator", source: "Reuters", site: "https://www.reuters.com", date: ago(3) },
+          { title: "Phone maker recalls a million batteries", source: "The Verge", site: "https://www.theverge.com", date: ago(5) },
+          { title: "Cloud outage hits banks and airlines", source: "Associated Press", site: "https://apnews.com", date: ago(8) },
+          { title: "Old story", source: "Example", site: "https://example.com", date: ago(60) },
+        ]),
+      ],
+    },
+    { at: "www.bing.com/news/search", replies: [BING_NEWS([{ title: "GM opens a technical office", url: "https://daxstreet.example/gm", source: "DAX Street", date: ago(2) }])] },
+  ]);
+  const result = await run({ query: "biggest tech news today", news: true, freshness: "day" });
+  const data = result.data as { results: Array<{ title: string; top?: boolean; source?: string }>; note?: string; engine: string };
+  assert.deepEqual(
+    data.results.map((hit) => [hit.source, hit.top ?? false]),
+    [["Reuters", true], ["The Verge", true], ["Associated Press", true], ["DAX Street", false]],
+    "Google's top stories first, in its order and within the day; then the word search",
+  );
+  assert.match(data.note ?? "", /Google News's top stories for technology/);
+  network.restore();
+
+  // A question about one thing is a word search only.
+  network = fakeNetwork([{ at: "www.bing.com/news/search", replies: [BING_NEWS([{ title: "Nvidia beats estimates", url: "https://www.reuters.com/nvidia", source: "Reuters", date: ago(2) }])] }]);
+  await run({ query: "Nvidia earnings news", news: true, freshness: "day" });
+  assert.equal(network.hits("news.google.com").length, 0);
+});
+
+test("a major outlet is its exact name or site; an aggregator or a brand's side section is not ranked as one", async () => {
+  network = fakeNetwork([
+    {
+      at: "www.bing.com/news/search",
+      replies: [
+        BING_NEWS([
+          { title: "Best headphones deals", url: "https://www.cnn.com/cnn-underscored/deals", source: "CNN Underscored", date: ago(1) },
+          { title: "Chip export rules", url: "https://www.techmeme.com/261130/p1", source: "Techmeme", date: ago(2) },
+          { title: "Chip export rules tightened", url: "https://www.reuters.com/technology/chips", source: "Reuters", date: ago(3) },
+        ]),
+      ],
+    },
+  ]);
+  const data = (await run({ query: "chip export rules", news: true, freshness: "day" })).data as { results: Array<{ source?: string; major?: boolean }> };
+  assert.deepEqual(data.results.map((hit) => [hit.source, hit.major ?? false]), [["Reuters", true], ["CNN Underscored", false], ["Techmeme", false]]);
+});
