@@ -346,7 +346,10 @@ const { chromium } = require(process.argv[2]);
 
 
 def playwright_path() -> str | None:
-    for root in (HERE.parent.parent.parent / "node_modules" / ".pnpm", Path("/home/akash/codes/ensemble/node_modules/.pnpm")):
+    """playwright-core: PLAYWRIGHT_CORE (its package folder), else the one this checkout installed."""
+    if os.environ.get("PLAYWRIGHT_CORE"):
+        return os.environ["PLAYWRIGHT_CORE"]
+    for root in (HERE.parent.parent.parent / "node_modules" / ".pnpm",):
         found = sorted(root.glob("playwright-core@*/node_modules/playwright-core")) if root.exists() else []
         if found:
             return str(found[-1])
