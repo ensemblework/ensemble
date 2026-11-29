@@ -12,6 +12,7 @@ import { randomBytes } from "node:crypto";
 import type { LightMyRequestResponse } from "fastify";
 import { createHttpHarness, type HttpUser } from "../test/http.js";
 import type { RuntimeTurn } from "../lib/model-turn.js";
+import { crewPlan } from "../test/crew-plans.js";
 
 const h = await createHttpHarness();
 const { setAskRuntimeStreamForTests } = await import("../lib/model-turn.js");
@@ -132,7 +133,8 @@ async function visible(user: HttpUser, roomId: string, after: string) {
 }
 
 const report = (outcome: "done" | "blocked", summary: string): Step => ({ calls: [{ name: "node_step_report", arguments: { outcome, summary } }], then: "(no reply)" });
-const delegate = (to: string, brief: string, extra: Record<string, unknown> = {}): Call => ({ name: "node_delegate", arguments: { to, brief, kind: "build", ...extra } });
+/** A crew lead hands work over with node_plan (its tier has no node_delegate, node/lead-tier.ts): one build step per entry unless a kind is given. */
+const crewSteps = (...steps: Array<{ to: string; brief: string; kind?: string }>): Call => crewPlan(steps.map((step) => ({ kind: "build", ...step })));
 const planCard = async (user: HttpUser, roomId: string) => (await read(user, roomId)).filter((row) => row.kind === "plan").at(-1)!;
 
 test("F1: a step that blocks while another works wakes the lead at once; its words go on the plan card, and the owner is asked only once nothing else runs", async () => {
@@ -140,7 +142,7 @@ test("F1: a step that blocks while another works wakes the lead at once; its wor
   const { crew } = await crewOf(ines, ["manager", "feature-engineer", "feature-engineer"]);
   const slowA = later();
   script = (turn) => {
-    if (turn.slug === "manager" && turn.transcript.includes("two parts")) return { calls: [delegate("builder", "Part A."), delegate("builder-2", "Part B.")], then: "Plan: A and B side by side." };
+    if (turn.slug === "manager" && turn.transcript.includes("two parts")) return { calls: [crewSteps({ to: "builder", brief: "Part A." }, { to: "builder-2", brief: "Part B." })], then: "Plan: A and B side by side." };
     if (turn.slug === "manager" && turn.transcript.includes("ended stuck while other steps still work")) return { text: "Left @builder-2's step for now: it needs the deploy key." };
     if (turn.slug === "manager" && turn.transcript.includes("one re-plan turn")) return { text: "A second turn for the same step." };
     if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) return { text: "A is in. B is not: it needs the deploy key." };
@@ -185,7 +187,7 @@ test("a lead turn that changes a live plan says so on the card; a direct answer 
   let planId = "";
   let buildStep = "";
   script = (turn) => {
-    if (turn.slug === "manager" && turn.transcript.includes("build the importer")) return { calls: [delegate("builder", "Build the importer.")], then: "Plan: @builder builds it." };
+    if (turn.slug === "manager" && turn.transcript.includes("build the importer")) return { calls: [crewSteps({ to: "builder", brief: "Build the importer." })], then: "Plan: @builder builds it." };
     if (turn.slug === "manager" && turn.transcript.includes("also test it")) {
       return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, add: [{ id: "t9", to: "tester", brief: "Test the importer.", kind: "verify", after: [buildStep], verifies: buildStep }] } }], then: "Added a test step after the build." };
     }
@@ -219,7 +221,7 @@ test("stop all counts plans, not nodes", async () => {
   const { crew } = await crewOf(ines, ["feature-engineer", "feature-engineer", "manager"], 2);
   const slow = later();
   script = (turn) => {
-    if (turn.slug === "manager" && turn.transcript.includes("two parts")) return { calls: [delegate("builder", "Part A."), delegate("builder-2", "Part B.")], then: "Plan: A and B." };
+    if (turn.slug === "manager" && turn.transcript.includes("two parts")) return { calls: [crewSteps({ to: "builder", brief: "Part A." }, { to: "builder-2", brief: "Part B." })], then: "Plan: A and B." };
     if (turn.slug === "builder" || turn.slug === "builder-2") return { ...report("done", "Done."), wait: slow.promise };
     return { text: "(no reply)" };
   };
@@ -244,7 +246,7 @@ test("a step whose model runs on an offline computer waits for it, says so on th
   const { ids, crew } = await crewOf(ines, ["manager", "feature-engineer"]);
   await h.prisma.nodeAgent.update({ where: { id: ids[1]! }, data: { provider: "copilot-cli", model: "gpt-6.1-terra" } });
   script = (turn) => {
-    if (turn.slug === "manager" && turn.transcript.includes("add the task")) return { calls: [delegate("builder", "Add a task “Renew the domain” to the owner's board.", { kind: "other" })], then: "Plan: @builder adds it." };
+    if (turn.slug === "manager" && turn.transcript.includes("add the task")) return { calls: [crewSteps({ to: "builder", brief: "Add a task “Renew the domain” to the owner's board.", kind: "other" })], then: "Plan: @builder adds it." };
     return { text: "Done: the task is on the board." };
   };
   const asked = await post(ines, crew.id, "@manager add the task");
@@ -298,7 +300,7 @@ test("past its longest wait, a step on an offline computer ends blocked with wor
   const { ids, crew } = await crewOf(ines, ["manager", "feature-engineer"]);
   await h.prisma.nodeAgent.update({ where: { id: ids[1]! }, data: { provider: "copilot-cli", model: "gpt-6.1-terra" } });
   script = (turn) => {
-    if (turn.slug === "manager" && turn.transcript.includes("add the task")) return { calls: [delegate("builder", "Add the task.", { kind: "other" })], then: "Plan: @builder adds it." };
+    if (turn.slug === "manager" && turn.transcript.includes("add the task")) return { calls: [crewSteps({ to: "builder", brief: "Add the task.", kind: "other" })], then: "Plan: @builder adds it." };
     return { text: "(no reply)" };
   };
   await post(ines, crew.id, "@manager add the task");
@@ -325,7 +327,7 @@ test("a plan step's question of fact goes to the lead, which takes the agent's s
   const slow = later();
   let decisionId = "";
   script = (turn) => {
-    if (turn.slug === "manager" && turn.transcript.includes("ship the fix")) return { calls: [delegate("builder", "Fix the login bug.")], then: "Plan: @builder fixes it." };
+    if (turn.slug === "manager" && turn.transcript.includes("ship the fix")) return { calls: [crewSteps({ to: "builder", brief: "Fix the login bug." })], then: "Plan: @builder fixes it." };
     if (turn.slug === "manager" && turn.transcript.includes("coding agent")) return { calls: [{ name: "node_answer_question", arguments: { decision: decisionId, answer: "vitest", quote: "vitest", source: "default" } }], then: "(no reply)" };
     if (turn.slug === "builder") return { ...report("done", "Fixed."), wait: slow.promise };
     return { text: "(no reply)" };
