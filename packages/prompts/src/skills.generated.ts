@@ -180,6 +180,17 @@ export const SKILLS = {
     body: "Stop repeating and look at the pattern.\n\n1. Write down what you tried, in order, and what each attempt showed. The same call with the same input gives the same result.\n2. Name the kind of failure: a missing fact, a missing sign-in or permission, a tool that cannot do this, a wrong approach, an outside service that is down, or a limit.\n3. Take the smallest step that changes something:\n   - a missing fact: look it up in Ensemble, or ask your owner one short question;\n   - a sign-in or a permission: ask your owner on a card (browser_login_needed, a secret request) and wait for it;\n   - a tool that cannot do it: take another route (a connected app's tools, the browser, the computer, a coding agent);\n   - a wrong approach: plan again from what you now know;\n   - a service that is down: say so, and when to try again.\n4. Two different approaches failed: stop and report. Say what you tried, what each showed, what you think the cause is, and the one decision or action that unblocks it.\n\nNever claim progress you did not make. Never repeat an action that may already have taken effect (a payment, a sent message, a booking) without checking first whether it did.",
     sha256: "ea01eabdfb56ef6770cb41efa6726bda201a43eadc4a7ebbf6e891e4692d270f",
   },
+  "travel": {
+    name: "travel",
+    description: "Use when your owner asks about flights for a route and a day, look only: fares, the cheapest or earliest flight, airlines, departure and arrival times.",
+    license: "FSL-1.1-MIT",
+    priority: "p1",
+    keywords: ["flight","flights","fare","fares","airfare","airfares","airline","airlines","one-way","one way","round trip","return flight","economy class","business class","departure","arrival","nonstop","non-stop","layover","airport","plane tickets","google flights","ixigo","skyscanner","kayak","makemytrip","cleartrip"],
+    tools: ["browser_flights"],
+    metadata: {"priority":"p1","keywords":"flight, flights, fare, fares, airfare, airfares, airline, airlines, one-way, one way, round trip, return flight, economy class, business class, departure, arrival, nonstop, non-stop, layover, airport, plane tickets, google flights, ixigo, skyscanner, kayak, makemytrip, cleartrip","tools":"browser_flights","source":"Ensemble."},
+    body: "- One call: browser_flights with from and to (airport codes or cities) and the day as YYYY-MM-DD (work out \"next Friday\" from today's date first); adults and cabin when asked. Never browser_shop for flights.\n- Reply with the options asked for, cheapest first: airline and flight number, departure and arrival times, stops, the price with its currency, and the site each came from with its link.\n- A site browser_flights skipped (a captcha, a sign-in wall, an error page, another route or day) gave nothing: never a fare, a link or a picture from it. If every site was skipped, say so plainly; never give a fare from memory.\n- Look only: never book, sign in, or enter names, contacts or payment details; the browser refuses \"Book\", \"Continue to payment\" and fare locks. If your owner wants to book, give them the site's link.",
+    sha256: "dde66aebf42f837b76aadbaa84010f727a5dab5ae2b525c53a3bca20967f23b0",
+  },
   "verify-before-done": {
     name: "verify-before-done",
     description: "Use when you are about to say work is done, fixed, sent, saved, delivered, booked or passing, before you report a step complete, and before you pass on what a helper, crew member or coding agent says it did.",
