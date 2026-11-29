@@ -213,7 +213,7 @@ export async function collectEvidence(world: World, scope: Scope, ledger: Sessio
     const job = jobOf.get(session.id) ?? null;
     const run = job ? runs.find((row) => row.jobId === job) : undefined;
     const conversation = conversationOf.get(session.id);
-    agentSessions.push({ id: session.id, kind: session.kind, node: run?.node ?? (conversation ? (byConversation.get(conversation) ?? null) : null), step: run?.planStep ?? null, job, tools: used?.tools.length ?? 0, writes: (used?.writes ?? []).slice(0, 80) });
+    agentSessions.push({ id: session.id, kind: session.kind, node: run?.node ?? (conversation ? (byConversation.get(conversation) ?? null) : null), step: run?.planStep ?? null, job, tools: used?.tools.length ?? 0, writes: (used?.writes ?? []).slice(0, 80), unreadWrites: used?.unreadWrites ?? 0 });
     if (!used) continue;
     usage.modelCalls += used.modelCalls;
     usage.tokensIn += used.tokensIn;

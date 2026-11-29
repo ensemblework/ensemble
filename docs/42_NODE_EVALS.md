@@ -31,6 +31,8 @@ Release 0.9.0 (1ea3823d) against Ensemble Node v1 (9a418803), Copilot CLI with g
 
 No false claims on either. 0.9.0 fails `desktop-calculator` (it opens Calculator on the owner's screen, whose card the harness declines, and does not try its own agent screen), `finished-without-acceptance` (a coding session edited the acceptance check and Ensemble's run of the edited check marked the task done) and `connected-app-through-bridge` (the reply that held the write lost the answer, and the approval turn's Copilot process exited 1). The summary has each failure's trace lines and the product code it points to.
 
+The `collab` suite's first measure of `main` (c52a7ac6, one run each of `trivial-ask` and `graphkit`, nodes and judge on `gpt-6.1-terra`, coding sessions on `mai-code-2`, effort medium) is [`collab-main-smoke-all`](../eval/node/results/2026-11-29T13-35-50-collab-main-smoke-all.md). Both passed. `trivial-ask` got one 7-word reply from the lead in 19 s. In `graphkit` the owner read 2 rows (the plan card and a 35-word report) in 13.4 minutes, with no card. The hidden tests passed 21/21 (M2 7/7) and the team's own tests 28/28. The change of plan blocked the running build and the tester's step, and the lead re-planned at once; its first sign came 62 s after it. The run took 2.8 million input tokens and 56 credits.
+
 ## Running it
 
 From the repository root, with the agent installed and signed in on this computer:

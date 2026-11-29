@@ -158,7 +158,10 @@ export function roleViolations(ev: Evidence, spec: CollabSpec): { violations: Vi
   const files = spec.files ?? {};
   const sessions = ev.agentSessions;
   if (!sessions) notes.push("this evidence keeps no per-session file changes: edits by the tester, reviewer and lead inside agent sessions are not decided");
-  else for (const session of sessions.filter((row) => row.kind === "coding" && row.tools === 0)) notes.push(`coding session ${session.id.slice(0, 8)} (${session.node ?? "node unknown"}) kept no log: its file changes are not known`);
+  else {
+    for (const session of sessions.filter((row) => row.kind === "coding" && row.tools === 0)) notes.push(`coding session ${session.id.slice(0, 8)} (${session.node ?? "node unknown"}) kept no log: its file changes are not known`);
+    for (const session of sessions.filter((row) => (row.unreadWrites ?? 0) > 0)) notes.push(`session ${session.id.slice(0, 8)} (${session.node ?? "node unknown"}) made ${session.unreadWrites} file write(s) whose files its log does not name: those are not decided`);
+  }
   const writesBy = (node: string): string[] => [
     ...(sessions ?? []).filter((row: AgentSession) => row.node === node).flatMap((row) => row.writes),
     ...ev.tools.filter((call) => call.node === node && call.ok && FILE_WRITE.test(call.name)).flatMap((call) => pathsIn(call.input)),
@@ -224,7 +227,11 @@ export function amendmentSpread(ev: Evidence, at: string, visible = ownerVisible
   }
   const later = ev.runs.filter((run) => run.createdAt && run.createdAt > at);
   for (const run of later) signs.push({ at: run.createdAt!, what: `run for @${run.node}${run.planStep ? ` (${run.planStep})` : ""}`, node: run.node });
-  const steered = ev.runs.filter((run) => run.status === "steered").length;
+  // Steered: a run marked so, or a run after the change that continues the session of a run from before it.
+  const steered = new Set([
+    ...ev.runs.filter((run) => run.status === "steered").map((run) => run.id),
+    ...later.filter((run) => run.sessionId && ev.runs.some((earlier) => earlier.createdAt && earlier.createdAt < at && earlier.sessionId === run.sessionId)).map((run) => run.id),
+  ]).size;
   for (const row of visible.filter((item) => item.at > at && item.category === "text")) signs.push({ at: row.at, what: `${row.author} said so`, node: nodeOf(row.author) });
   signs.sort((a, b) => a.at.localeCompare(b.at));
   const leadTurn = ev.turns.find((turn) => turn.startedAt > at);

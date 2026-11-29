@@ -183,7 +183,8 @@ export type PlanStep = {
   attempts?: Array<{ n: number; outcome: string | null; reason: string | null; startedAt: string | null; endedAt: string | null }>;
 };
 
-export type AgentSession = { id: string; kind: string; node: string | null; step: string | null; job: string | null; tools: number; writes: string[] };
+/** `unreadWrites`: file-writing calls whose files its log does not name readably (absent in older evidence). */
+export type AgentSession = { id: string; kind: string; node: string | null; step: string | null; job: string | null; tools: number; writes: string[]; unreadWrites?: number };
 
 /** A card the harness answered (or could not): `at` when it answered, `raisedAt` when the card appeared (absent in older files). */
 export type CardLog = { id: string; type: string; answer: string; answered: boolean; at: string; note?: string; raisedAt?: string };

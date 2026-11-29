@@ -138,6 +138,8 @@ test("role violations: the lead's own hands, a member speaking unasked, the test
   assert.deepEqual(notes, []);
   const older = roleViolations(evidence({ agentSessions: undefined }), SPEC);
   assert.match(older.notes[0] ?? "", /no per-session file changes/);
+  const unread = roleViolations(evidence({ agentSessions: [{ id: "abcdef123", kind: "coding", node: "tester", step: "s2", job: "j", tools: 4, writes: [], unreadWrites: 2 }] }), SPEC);
+  assert.match(unread.notes[0] ?? "", /2 file write\(s\) whose files its log does not name/);
   const silent = roleViolations(evidence({ agentSessions: [{ id: "abcdef123", kind: "coding", node: "tester", step: "s2", job: "j", tools: 0, writes: [] }] }), SPEC);
   assert.match(silent.notes[0] ?? "", /kept no log/);
 });
@@ -160,6 +162,7 @@ test("amendment spread: new steps, new attempts and runs after the change, the f
     runs: [
       { id: "r1", node: "coder", jobId: "j1", status: "succeeded", sessionId: "j1", planStep: "s1", prompt: "", createdAt: at(40) },
       { id: "r2", node: "coder", jobId: "j2", status: "steered", sessionId: "j1", planStep: "s1", prompt: "", createdAt: at(232) },
+      { id: "r3", node: "coder", jobId: "j3", status: "succeeded", sessionId: "j1", planStep: "s1", prompt: "", createdAt: at(240) },
     ],
     turns: [turn("techlead", 5), turn("techlead", 205)],
   });
@@ -167,8 +170,8 @@ test("amendment spread: new steps, new attempts and runs after the change, the f
   assert.equal(spread.signS, 30);
   assert.equal(spread.newSteps, 1);
   assert.equal(spread.newAttempts, 1);
-  assert.equal(spread.runsAfter, 1);
-  assert.equal(spread.steered, 1);
+  assert.equal(spread.runsAfter, 2);
+  assert.equal(spread.steered, 2);
   assert.equal(spread.unfinished, 1);
   assert.equal(spread.leadTurnS, 5);
   assert.deepEqual(spread.rolesReached.sort(), ["coder", "reviewer", "techlead"]);
@@ -251,4 +254,6 @@ test("writtenPaths: edits, new files, patches and shell redirections; reads writ
   assert.deepEqual(writtenPaths("bash", { command: "python3 -m unittest 2>&1 | tail -5" }, { hasWriteFileRedirection: false }), []);
   assert.deepEqual(writtenPaths("bash", { command: "sed -i 's/a/b/' tool.py && echo ok >> log.txt" }), ["log.txt", "tool.py"]);
   assert.deepEqual(writtenPaths("view", { path: "/w/a.py" }), []);
+  // Copilot logs apply_patch's argument as the bare patch text.
+  assert.deepEqual(writtenPaths("apply_patch", "*** Begin Patch\n*** Add File: graphkit/graph.py\n+x\n*** Update File: tests/test_graph.py\n*** End Patch"), ["graphkit/graph.py", "tests/test_graph.py"]);
 });

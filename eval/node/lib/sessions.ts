@@ -98,7 +98,11 @@ export function copilotSessionsIn(root: string): string[] {
   return found;
 }
 
-export type SessionUsage = { modelCalls: number; tokensIn: number; tokensOut: number; nanoAiu: number; models: string[]; tools: string[]; writes: string[] };
+/** `unreadWrites`: edit, new-file or patch calls whose files the log does not name in a way this reads. */
+export type SessionUsage = { modelCalls: number; tokensIn: number; tokensOut: number; nanoAiu: number; models: string[]; tools: string[]; writes: string[]; unreadWrites: number };
+
+/** The agent's own tools that write files by name (an edit, a new file, a patch). */
+export const FILE_TOOL = /^(edit|create|write|write_file|str_replace|str_replace_editor|multi_edit|apply_patch)$/i;
 
 /**
  * The files one of the agent's own tool calls writes, as far as its arguments say: an edit or a new
@@ -106,7 +110,8 @@ export type SessionUsage = { modelCalls: number; tokensIn: number; tokensOut: nu
  * `sed -i` (only when Copilot marked it as writing a file). Reads write nothing.
  */
 export function writtenPaths(tool: string, args: unknown, shell?: { hasWriteFileRedirection?: unknown }): string[] {
-  const input = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
+  // Copilot logs some tools' arguments as one string (apply_patch's patch), others as an object.
+  const input = (typeof args === "string" ? { input: args } : args && typeof args === "object" ? args : {}) as Record<string, unknown>;
   const name = tool.replace(/^[a-z]+[-.]/i, "");
   if (/^(edit|create|write|write_file|str_replace|str_replace_editor|multi_edit)$/i.test(name)) {
     const path = input.path ?? input.file_path ?? input.filePath;
@@ -132,7 +137,7 @@ export function writtenPaths(tool: string, args: unknown, shell?: { hasWriteFile
 export function copilotUsage(id: string): SessionUsage | null {
   const file = join(stateRoot(), id, "events.jsonl");
   if (!existsSync(file)) return null;
-  const usage: SessionUsage = { modelCalls: 0, tokensIn: 0, tokensOut: 0, nanoAiu: 0, models: [], tools: [], writes: [] };
+  const usage: SessionUsage = { modelCalls: 0, tokensIn: 0, tokensOut: 0, nanoAiu: 0, models: [], tools: [], writes: [], unreadWrites: 0 };
   const models = new Set<string>();
   for (const line of readFileSync(file, "utf8").split("\n")) {
     if (!line) continue;
@@ -152,7 +157,9 @@ export function copilotUsage(id: string): SessionUsage | null {
       if (typeof row.model === "string") models.add(row.model);
     } else if (event.type === "tool.execution_start" && typeof data.toolName === "string") {
       usage.tools.push(data.toolName);
-      for (const path of writtenPaths(data.toolName, data.arguments, data.shellToolInfo as { hasWriteFileRedirection?: unknown } | undefined)) if (!usage.writes.includes(path)) usage.writes.push(path);
+      const paths = writtenPaths(data.toolName, data.arguments, data.shellToolInfo as { hasWriteFileRedirection?: unknown } | undefined);
+      if (!paths.length && FILE_TOOL.test(data.toolName.replace(/^[a-z]+[-.]/i, ""))) usage.unreadWrites += 1;
+      for (const path of paths) if (!usage.writes.includes(path)) usage.writes.push(path);
     }
   }
   usage.models = [...models];
