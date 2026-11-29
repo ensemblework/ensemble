@@ -25,7 +25,7 @@ import { publishTo } from "./events.js";
 import { chatModelFor, fastChatModel, leadChatModel, type ChatModel } from "./model.js";
 import { canSee, postMessage, roomPeople, roomSettings, visibleWhere } from "./store.js";
 import { cleanReply, NO_REPLY } from "./reply.js";
-import { noteLine, postVerdict, type PostTurn } from "./budget.js";
+import { asksSomething, noteLine, postVerdict, type PostTurn } from "./budget.js";
 import { beginUnblockTurn, UNBLOCK_REASON } from "./escalation.js";
 import { PLAN_TOOLS } from "./plan-tools.js";
 import { nodeTools, postAsNode, type Lineage } from "./tools.js";
@@ -1123,21 +1123,30 @@ async function budgeted(
     : null;
   const thread = input.privateTo ? { visibleTo: { has: node.userId } } : { visibleTo: { isEmpty: true } };
   const owner = await prisma.nodeMessage.findFirst({ where: { roomId: room.id, authorKind: "human", kind: "text", ...thread }, orderBy: { seq: "desc" }, select: { seq: true } });
-  const since = await prisma.nodeMessage.findMany({ where: { roomId: room.id, authorKind: "node", kind: "text", seq: { gt: owner?.seq ?? 0 }, ...thread }, orderBy: { seq: "asc" }, take: 20, select: { body: true } });
+  const since = await prisma.nodeMessage.findMany({ where: { roomId: room.id, authorKind: "node", kind: "text", seq: { gt: owner?.seq ?? 0 }, ...thread }, orderBy: { seq: "asc" }, take: 20, select: { body: true, authorNodeId: true } });
   // An answer: to the owner's message, to their answer on a card, or the end of a run outside a plan, which reports to whoever asked for it.
   const turnKind: PostTurn = input.kind ?? (input.trigger?.authorKind === "human" || input.turn.reason === "approval" || (input.turn.reason === "run" && !input.turn.planId) ? "answer" : "other");
   const limits = activeHeuristics(app.log).posting;
+  const changedPlan = input.tools.some((call) => call.state !== "failed" && PLAN_TOOLS.has(call.name));
+  // The owner's own message asked something: the answer is a direct reply, whatever else the turn did.
+  const asked = input.trigger?.authorKind === "human" && input.trigger.userId === node.userId && asksSomething(input.trigger.body);
   const verdict = postVerdict({
     crew: true,
     lead,
     planLive: Boolean(plan),
     turn: turnKind,
-    changedPlan: input.tools.some((call) => call.state !== "failed" && PLAN_TOOLS.has(call.name)),
+    changedPlan,
     text: input.text,
     since: since.map((row) => row.body),
+    mine: since.filter((row) => row.authorNodeId === node.id).map((row) => row.body),
+    asked,
     limits,
   });
-  if (verdict.action === "post") return input.text;
+  if (verdict.action === "post") {
+    // An answer from a turn that also changed the plan: the card says so too.
+    if (asked && changedPlan && plan && lead) await notePlan(app, plan.id, noteLine(input.text));
+    return input.text;
+  }
   if (verdict.action === "note" && plan) await notePlan(app, plan.id, noteLine(input.text));
   await recordDecision(app, { userId: node.userId, nodeId: node.id, turnId: input.turn.id, kind: "posting", inputs: { roomId: room.id, turn: turnKind, lead, planId: plan?.id ?? null, since: since.length, streak: limits.streak }, choice: { action: verdict.action, why: verdict.why } });
   return "";

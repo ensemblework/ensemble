@@ -7,10 +7,11 @@
  * In a crew room, while a plan of its lead runs there, the lead talks through the plan card: a turn that
  * changed the plan (it called one of node/plan-tools.ts `PLAN_TOOLS`), a re-plan turn or an unblock turn
  * puts its words on the card as a note, and so does any other turn that is not a direct answer to the owner.
- * Only direct answers, an unblock turn's one question to the owner and the final report post. Everywhere in a
- * crew: the same words twice since the owner's last message are dropped, and after `streak` node texts in a
- * row with no owner message in between, the next folds into the card (or is dropped when no plan runs). The
- * final report and direct answers are never held back by the streak.
+ * Only direct answers (an answer to the owner's question posts even when the turn also changed the plan), an
+ * unblock turn's one question to the owner and the final report post. Everywhere in a crew: a node's same words
+ * twice since the owner's last message are dropped, and after `streak` node texts in a row with no owner message
+ * in between, the next folds into a live plan's card (with no plan it posts). The final report and direct answers
+ * are never held back by the streak.
  */
 
 /** What the turn was, for posting. */
@@ -45,6 +46,10 @@ export type PostInput = {
   text: string;
   /** Node texts posted in this conversation since the owner's last message there, oldest first. */
   since: readonly string[];
+  /** This node's own of them (another node's same words are not its repeat). Absent: all of `since`. */
+  mine?: readonly string[];
+  /** The owner's message that started the turn asks something: its answer is a direct reply, whatever else the turn did. */
+  asked?: boolean;
   limits: PostLimits;
 };
 
@@ -71,17 +76,35 @@ export function asksOwner(text: string): boolean {
 export function postVerdict(input: PostInput): PostVerdict {
   if (!input.crew) return { action: "post" };
   const text = normaliseText(input.text);
-  if (text && input.since.some((said) => normaliseText(said) === text)) return { action: "drop", why: "duplicate" };
-  if (input.turn === "report") return { action: "post" };
+  if (text && (input.mine ?? input.since).some((said) => normaliseText(said) === text)) return { action: "drop", why: "duplicate" };
+  // The report, unless it went on with the plan (then it is not the final one, and its words go on the card).
+  if (input.turn === "report") return input.lead && input.planLive && input.changedPlan ? { action: "note", why: "plan_changed" } : { action: "post" };
   if (input.lead && input.planLive) {
+    // Their question gets its answer, even when the turn also changed the plan (the change gets the card's note too).
+    if (input.turn === "answer" && input.asked) return { action: "post" };
     if (input.changedPlan) return { action: "note", why: "plan_changed" };
     if (input.turn === "replan") return { action: "note", why: "replan" };
     // An unblock turn posts only its one question for the owner, which a card cannot ask for it.
     if (input.turn === "unblock") return asksOwner(input.text) ? { action: "post" } : { action: "note", why: "unblock" };
     if (input.turn !== "answer") return { action: "note", why: "plan_live" };
   }
-  if (input.turn !== "answer" && input.since.length >= input.limits.streak) return input.planLive ? { action: "note", why: "streak" } : { action: "drop", why: "streak" };
+  // Past the streak a node's words fold into a live plan's card; with no plan to take them they still post.
+  if (input.turn !== "answer" && input.since.length >= input.limits.streak && input.planLive) return { action: "note", why: "streak" };
   return { action: "post" };
+}
+
+/** Whether the owner's message asks something: a question mark, or a question word first. */
+export function asksSomething(text: string): boolean {
+  return asksOwner(text) || /^\W*(?:how|what|when|where|why|who|which|is|are|was|were|do|does|did|can|could|will|would|should|any)\b/i.test(text.trim());
+}
+
+/**
+ * Whether the owner's message only asks how the work is going (no change in it): an amendment never takes it,
+ * whatever the lead does with it (node/plan-tools.ts node_plan_revise).
+ */
+export function statusQuestion(text: string): boolean {
+  const said = text.replace(/@[a-z0-9-]+/gi, " ").replace(/\s+/g, " ").trim();
+  return said.length <= 120 && /^\W*(?:(?:hi|hey|ok|so)[,!]?\s+)?(?:how(?:'?s| is| are)? (?:it|things|we|that|this|the \w+) (?:going|doing|coming(?: along)?)|how (?:long|far|much longer)|what(?:'?s| is) (?:the )?(?:status|progress|eta|update)|any (?:news|update|progress)|(?:status|update|progress)\b|where (?:are|is) (?:we|things|it)|is it (?:done|ready|finished)|are (?:you|we) (?:done|there)|still (?:working|going))/i.test(said) && !/\b(?:also|instead|change|add|use|make|switch|don't|do not|should be|must)\b/i.test(said);
 }
 
 /** The card's note: the reply's first paragraph on one line, at most `max` characters. */

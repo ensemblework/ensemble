@@ -34,9 +34,9 @@ test("the same words twice in one request are dropped, whatever the markup", () 
   assert.equal(normaliseText("  Plan's set:\n@swe-1 builds!  "), "plan s set @swe-1 builds");
 });
 
-test("at most two node texts in a row without the owner: the next folds into the card, or goes when there is none", () => {
+test("at most two node texts in a row without the owner: the next folds into a live plan's card, and posts when there is none", () => {
   assert.deepEqual(verdict({ turn: "other", since: ["Started the session."] }), { action: "post" });
-  assert.deepEqual(verdict({ turn: "other", since: ["Started the session.", "It finished."] }), { action: "drop", why: "streak" });
+  assert.deepEqual(verdict({ turn: "other", since: ["Started the session.", "It finished."] }), { action: "post" }, "no plan to fold into: it posts");
   assert.deepEqual(verdict({ lead: false, turn: "other", planLive: true, since: ["one", "two"] }), { action: "note", why: "streak" });
   // The owner's own message (or their answer to a card) always gets its answer.
   assert.deepEqual(verdict({ turn: "answer", since: ["one", "two", "three"] }), { action: "post" });
@@ -49,4 +49,27 @@ test("questions and the card's one-line note", () => {
   assert.equal(noteLine("Replaced @swe-1's step:\n- @swe-2 builds it now\n\nThe rest waits."), "Replaced @swe-1's step: @swe-2 builds it now");
   assert.equal(noteLine("x".repeat(300)).length, 240);
   assert.ok(noteLine("x".repeat(300)).endsWith("…"));
+});
+
+test("the owner always gets what they need: another node's same words, an answer to their question, and a lone node's streak", () => {
+  // (a) Duplicates are one node's own: @bob's "Done." for another request is not @alice's repeat.
+  assert.deepEqual(verdict({ text: "Done.", since: ["Done."], mine: [] }), { action: "post" });
+  assert.deepEqual(verdict({ text: "Done.", since: ["Done."], mine: ["Done."] }), { action: "drop", why: "duplicate" });
+  // (b) The owner asked a question and the lead also changed the plan: the answer posts (the change gets the card's note too).
+  assert.deepEqual(verdict({ planLive: true, changedPlan: true, turn: "answer", asked: true, text: "About ten minutes; I also moved the docs after the tests." }), { action: "post" });
+  assert.deepEqual(verdict({ planLive: true, changedPlan: true, turn: "answer", asked: false }), { action: "note", why: "plan_changed" }, "a change they asked for is taken in on the card");
+  // (c) With no plan to fold into, the streak never drops a node's words.
+  assert.deepEqual(verdict({ turn: "other", since: ["Started the session.", "It finished."] }), { action: "post" });
+  // A report turn that went on with the plan is not the final report: its words go on the card.
+  assert.deepEqual(verdict({ turn: "report", planLive: true, changedPlan: true }), { action: "note", why: "plan_changed" });
+});
+
+test("a status question is not a change of plan; a change is, even asked as a question", async () => {
+  const { asksSomething, statusQuestion } = await import("./budget.js");
+  for (const text of ["@manager how's it going?", "how long will it take?", "any update?", "What's the status?", "is it done yet?"]) {
+    assert.equal(statusQuestion(text), true, text);
+    assert.equal(asksSomething(text), true, text);
+  }
+  for (const text of ["@manager change of plan: titles may contain backslashes", "Can you also add a CLI?", "use monthly prices", "How is it going? Also switch to ascending order."]) assert.equal(statusQuestion(text), false, text);
+  assert.equal(asksSomething("use monthly prices"), false);
 });
