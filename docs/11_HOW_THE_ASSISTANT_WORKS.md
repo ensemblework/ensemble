@@ -169,6 +169,20 @@ The playbook's order: search, read the official source (directly by its address 
 
 Node turns are not counted.
 
+**News and freshness.** `hub_web_search` takes `news: true` and `freshness` (`day`, `week` or `month`). Either skips the grounded and included searches, which give no dates (`freshSearch` in `tools/graph.ts`). News reads Bing's news feed, then Google News (`newsSearch` in `workspace/research.ts`): each story's link (the publisher's, from Bing's click link; Google News gives its own), publisher and date, newest first, nothing older than asked (a week when `freshness` is not given). A web search with `freshness` asks Bing (`filters=ex1:"ez1|ez2|ez3"`), then DuckDuckGo (`df=d|w|m`), and keeps each result's date when Bing gives one.
+
+**Research tools** (`tools/research.ts`, on `research/`; read-only, no key, nothing runs on a paired computer):
+
+| Tool | Input | What it returns |
+| --- | --- | --- |
+| `hub_search_papers` | `query`, `fromYear?`, `toYear?`, `sort?` (`relevance` or `newest`), `limit?` (6, at most 10) | Papers from arXiv and Semantic Scholar, one row each (`research/papers.ts`): title, authors, date first posted, arXiv id and abs link, Semantic Scholar id, venue, citations, the start of the abstract, `codeLinks` (GitHub links in the paper's own abstract or arXiv comment). The years go into both searches (arXiv's `submittedDate:[…]`); `newest` asks arXiv with `sortBy=submittedDate&sortOrder=descending`. One service failing is a note; both failing is an error |
+| `hub_paper_code` | `paper`: an arXiv id or link, a DOI, or the title | The paper and its official repository with `how` and `confidence`: a link in the paper's abstract or comment, or on its arXiv page (high); Hugging Face's paper page (`githubRepo`, medium); a GitHub name search judged by each README (medium when it cites the paper's arXiv id or title, or names the paper from an author's own account; else low). `repo` is null when nothing reaches medium; low ones are `candidates`. The chosen repository comes with its licence and stars |
+| `hub_related_papers` | `paper`, `kind?` (`similar`, `cites`, `cited_by`), `limit?` | Semantic Scholar's recommendations, references or citations; when it will not answer, an arXiv search on the title's words, said so in `notes` |
+| `hub_github_repo` | `repo`: owner/name or a github.com link | Stars, description, default branch, last push, language, archived, and the licence's SPDX id (`license.spdx_id`; none or `NOASSERTION` is said plainly) (`research/github.ts`) |
+| `hub_stock_quote` | `symbols`: 1 to 10, Yahoo's (`NVDA`, `RELIANCE.NS`) or `EXCHANGE:TICKER` (`NSE:RELIANCE`) | Price, change and % change against the previous close, currency, exchange, the quote's time as ISO in the exchange's zone and whether the market is open, from Yahoo Finance's chart API (`research/quotes.ts`, adapted from Hermes Agent's MIT stocks client). Quotes only: it never trades and its description says no investment advice |
+
+Every link is one a service returned (an arXiv id becomes its abs page, a DOI its doi.org link). Requests go only to the services `research/http.ts` lists, over https, with a 15-second limit per try and one more try on a 5xx, a 429 or a time-out; an error says what to do next. GitHub without a sign-in allows 60 requests an hour from the server, and Semantic Scholar without a key is often busy; both say so. The `papers` playbook covers the paper tools; `web-research` covers stock quotes, news and freshness. Editors and agents through the bridge are told to use their own web tools.
+
 ## In the code
 
 hub-api owns the model loop, reads, writes and receipts. Built-in Markdown playbooks in `apps/hub-api/src/assistant/skills/*.md` guide the offered tools. Personal Skills are a separate library.
