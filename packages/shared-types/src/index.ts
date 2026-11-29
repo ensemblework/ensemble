@@ -24,6 +24,7 @@ export * from "./modules.js";
 export * from "./features.js";
 export * from "./plots.js";
 export * from "./plots-axis.js";
+export * from "./plots-extent.js";
 export * from "./plots-parse.js";
 export * from "./plots-frame.js";
 export * from "./plots-matplotlib.js";
