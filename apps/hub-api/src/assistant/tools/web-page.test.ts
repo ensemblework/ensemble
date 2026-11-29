@@ -8,10 +8,12 @@ import { after, test } from "node:test";
 import "../../runtime/test-env.js";
 
 const { fetchPublicFile, privateAddress, setSaveFileNetworkForTests } = await import("./save-file.js");
-const { readFetched, PAGE_TEXT_CHARS, webPageTools } = await import("./web-page.js");
+const { readFetched, PAGE_TEXT_CHARS, setWebArchiveForTests, webPageTools } = await import("./web-page.js");
 const { makePdf } = await import("../../files/testing.js");
 
 const SITE = "pages.example.test";
+const ARCHIVE = "archive.example.test";
+let flaky = 0;
 const INTRANET = "intranet.example.test";
 const PRODUCT = `<!doctype html><html><head><title>Kettle K2 | Shop</title>
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"Kettle K2","offers":{"@type":"Offer","price":"2499","priceCurrency":"INR","availability":"https://schema.org/InStock"}}</script>
@@ -30,6 +32,15 @@ const site = createServer((request, response) => {
   if (request.url === "/notes.txt") return send(200, "text/plain", "Plain notes: the meeting is on Tuesday.");
   if (request.url === "/paper.pdf") return send(200, "application/pdf", makePdf(["Attention is all you need"]));
   if (request.url === "/blocked") return send(403, "text/html", "<html><body>Access denied</body></html>");
+  if (request.url === "/shop-blocked") return send(403, "text/html", "<html><body>Access denied</body></html>");
+  if (request.url === "/flaky") return (flaky += 1) === 1 ? send(503, "text/html", "<html><body>Busy</body></html>") : send(200, "text/html", PRODUCT);
+  // The Internet Archive's two doors, as archive.org answers them.
+  if (request.url?.startsWith("/wayback/available?url=")) {
+    const asked = decodeURIComponent(request.url.slice("/wayback/available?url=".length));
+    const closest = asked.endsWith("/shop-blocked") ? { available: true, status: "200", timestamp: "20261002093000", url: `http://web.archive.org/web/20261002093000/${asked}` } : undefined;
+    return send(200, "application/json", JSON.stringify({ url: asked, archived_snapshots: closest ? { closest } : {} }));
+  }
+  if (request.url?.startsWith("/web/20261002093000id_/")) return send(200, "text/html", PRODUCT);
   if (request.url === "/to-intranet") {
     response.writeHead(302, { location: `http://${INTRANET}/admin` });
     return void response.end();
@@ -41,11 +52,14 @@ const WEB = `http://${SITE}:${(site.address() as { port: number }).port}`;
 
 // Only the test site's name reaches this computer; every other private address is refused as in production.
 setSaveFileNetworkForTests({
-  lookup: async (hostname) => (hostname === SITE ? ["127.0.0.1"] : hostname === INTRANET ? ["10.0.0.7"] : []),
-  allowAddress: (address, hostname) => (hostname === SITE && address === "127.0.0.1") || !privateAddress(address),
+  lookup: async (hostname) => (hostname === SITE || hostname === ARCHIVE ? ["127.0.0.1"] : hostname === INTRANET ? ["10.0.0.7"] : []),
+  allowAddress: (address, hostname) => ((hostname === SITE || hostname === ARCHIVE) && address === "127.0.0.1") || !privateAddress(address),
 });
+const ARCHIVE_URL = `http://${ARCHIVE}:${(site.address() as { port: number }).port}`;
+setWebArchiveForTests({ api: `${ARCHIVE_URL}/wayback/available`, web: `${ARCHIVE_URL}/web` });
 after(() => {
   setSaveFileNetworkForTests(null);
+  setWebArchiveForTests(null);
   site.close();
 });
 
@@ -102,4 +116,20 @@ test("a Hub chat turn has three web searches; the next one says to read a page o
   assert.equal(result.summary, "No more searches in this turn.");
   assert.match(String((result.data as { note: string }).note), /hub_read_web_page/);
   assert.equal(turn.webSearches, WEB_SEARCHES_PER_TURN + 1);
+});
+
+test("a busy server is asked again once; a site that refuses automated reads is read from the Internet Archive's copy, said as such", async () => {
+  const again = await read({ url: `${WEB}/flaky` });
+  assert.equal(again.summary, "Read “Kettle K2 | Shop”.");
+  assert.equal(flaky, 2);
+  const archived = await read({ url: `${WEB}/shop-blocked` });
+  const page = archived.data as { source: string; archivedAt: string; note: string; text: string; url: string };
+  assert.equal(page.source, "web-archive");
+  assert.equal(page.archivedAt, "2026-10-02");
+  assert.match(page.text, /# Kettle K2/);
+  assert.match(page.note, /refused automated reads \(403\).*Internet Archive's copy of 2026-10-02.*prices, hours and stock may have changed/);
+  assert.match(archived.summary, /Internet Archive's copy/);
+  // No copy: the refusal says what to do next.
+  await assert.rejects(read({ url: `${WEB}/blocked` }), (error: Error & { remedy?: string }) => /That page answered 403/.test(error.message) && /browser_extract/.test(error.remedy ?? ""));
+  await assert.rejects(read({ url: `${WEB}/gone` }), (error: Error & { remedy?: string }) => /That page answered 404/.test(error.message) && /hub_web_search/.test(error.remedy ?? ""));
 });
