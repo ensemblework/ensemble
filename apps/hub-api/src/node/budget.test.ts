@@ -5,17 +5,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { asksOwner, noteLine, normaliseText, postVerdict, type PostInput } from "./budget.js";
 
-const base: PostInput = { crew: true, lead: true, planLive: false, turn: "answer", tools: [], text: "The two easiest are #12 and #31.", since: [], limits: { streak: 2 } };
+const base: PostInput = { crew: true, lead: true, planLive: false, turn: "answer", changedPlan: false, text: "The two easiest are #12 and #31.", since: [], limits: { streak: 2 } };
 const verdict = (over: Partial<PostInput>) => postVerdict({ ...base, ...over });
 
 test("outside a crew every reply posts", () => {
-  assert.deepEqual(verdict({ crew: false, planLive: true, turn: "replan", tools: ["node_plan_revise"], since: ["a", "b", "c"] }), { action: "post" });
+  assert.deepEqual(verdict({ crew: false, planLive: true, turn: "replan", changedPlan: true, since: ["a", "b", "c"] }), { action: "post" });
 });
 
 test("while a plan runs, a lead turn that changed the plan, re-planned or unblocked says so on the card", () => {
-  for (const name of ["node_plan_revise", "node_assign", "node_plan", "node_delegate"]) {
-    assert.deepEqual(verdict({ planLive: true, tools: ["hub_read_page", name] }), { action: "note", why: "plan_changed" }, name);
-  }
+  assert.deepEqual(verdict({ planLive: true, changedPlan: true }), { action: "note", why: "plan_changed" }, "even when the owner's message started it");
   assert.deepEqual(verdict({ planLive: true, turn: "replan" }), { action: "note", why: "replan" });
   assert.deepEqual(verdict({ planLive: true, turn: "unblock", text: "Replaced @swe-1's step with @swe-2's." }), { action: "note", why: "unblock" });
   // A run's end, a routed question, a watchdog note: not an answer to the owner.

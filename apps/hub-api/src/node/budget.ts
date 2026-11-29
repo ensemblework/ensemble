@@ -5,7 +5,7 @@
  * node/heuristics.ts `posting`.
  *
  * In a crew room, while a plan of its lead runs there, the lead talks through the plan card: a turn that
- * changed the plan (node_plan, node_plan_revise, node_assign, node_delegate), a re-plan turn or an unblock turn
+ * changed the plan (it called one of node/plan-tools.ts `PLAN_TOOLS`), a re-plan turn or an unblock turn
  * puts its words on the card as a note, and so does any other turn that is not a direct answer to the owner.
  * Only direct answers, an unblock turn's one question to the owner and the final report post. Everywhere in a
  * crew: the same words twice since the owner's last message are dropped, and after `streak` node texts in a
@@ -15,7 +15,7 @@
 
 /** What the turn was, for posting. */
 export type PostTurn =
-  /** The owner's own message started it, or it carries on their answer to a card. */
+  /** The owner's own message started it, it carries on their answer to a card, or a run outside a plan ended (its result goes to whoever asked). */
   | "answer"
   /** The lead's report turn: the one final message of a plan. */
   | "report"
@@ -23,7 +23,7 @@ export type PostTurn =
   | "replan"
   /** The lead's turn for a step that ended blocked while others work (node/escalation.ts). */
   | "unblock"
-  /** Anything else: a run's end, a watchdog note, a question routed to the lead. */
+  /** Anything else: a plan step's run that ended, a watchdog note, a question routed to the lead. */
   | "other";
 
 export type PostLimits = {
@@ -39,8 +39,8 @@ export type PostInput = {
   /** A plan this lead runs in this conversation is live: its card can take the note. */
   planLive: boolean;
   turn: PostTurn;
-  /** Tool names the turn called successfully. */
-  tools: readonly string[];
+  /** The turn made or changed a plan: it called one of node/plan-tools.ts `PLAN_TOOLS`, and the call did not fail. */
+  changedPlan: boolean;
   /** The reply as it would be posted. */
   text: string;
   /** Node texts posted in this conversation since the owner's last message there, oldest first. */
@@ -50,9 +50,6 @@ export type PostInput = {
 
 export type PostVerdict = { action: "post" } | { action: "note"; why: PostWhy } | { action: "drop"; why: PostWhy };
 export type PostWhy = "plan_changed" | "replan" | "unblock" | "plan_live" | "duplicate" | "streak";
-
-/** Tools that change a live plan: a turn that called one says so on the plan card, not in the chat. */
-export const PLAN_TOOLS: ReadonlySet<string> = new Set(["node_plan", "node_plan_revise", "node_assign", "node_delegate"]);
 
 /** Text as compared for repeats: case, punctuation, markup and spacing do not matter; words do. */
 export function normaliseText(text: string): string {
@@ -77,7 +74,7 @@ export function postVerdict(input: PostInput): PostVerdict {
   if (text && input.since.some((said) => normaliseText(said) === text)) return { action: "drop", why: "duplicate" };
   if (input.turn === "report") return { action: "post" };
   if (input.lead && input.planLive) {
-    if (input.tools.some((name) => PLAN_TOOLS.has(name))) return { action: "note", why: "plan_changed" };
+    if (input.changedPlan) return { action: "note", why: "plan_changed" };
     if (input.turn === "replan") return { action: "note", why: "replan" };
     // An unblock turn posts only its one question for the owner, which a card cannot ask for it.
     if (input.turn === "unblock") return asksOwner(input.text) ? { action: "post" } : { action: "note", why: "unblock" };

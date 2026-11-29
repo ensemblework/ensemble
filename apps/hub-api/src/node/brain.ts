@@ -27,6 +27,7 @@ import { canSee, postMessage, roomPeople, roomSettings, visibleWhere } from "./s
 import { cleanReply, dropNarration, NO_REPLY } from "./reply.js";
 import { noteLine, postVerdict, type PostTurn } from "./budget.js";
 import { beginUnblockTurn, UNBLOCK_REASON } from "./escalation.js";
+import { PLAN_TOOLS } from "./plan-tools.js";
 import { nodeTools, postAsNode, type Lineage } from "./tools.js";
 import { codeBuiltLog, nodeInstructions, packetSections, packetText, type NodeInstructions } from "./instructions.js";
 import { recordMetric } from "../lib/metrics.js";
@@ -1091,14 +1092,15 @@ async function budgeted(
   const thread = input.privateTo ? { visibleTo: { has: node.userId } } : { visibleTo: { isEmpty: true } };
   const owner = await prisma.nodeMessage.findFirst({ where: { roomId: room.id, authorKind: "human", kind: "text", ...thread }, orderBy: { seq: "desc" }, select: { seq: true } });
   const since = await prisma.nodeMessage.findMany({ where: { roomId: room.id, authorKind: "node", kind: "text", seq: { gt: owner?.seq ?? 0 }, ...thread }, orderBy: { seq: "asc" }, take: 20, select: { body: true } });
-  const turnKind: PostTurn = input.kind ?? (input.trigger?.authorKind === "human" || input.turn.reason === "approval" ? "answer" : "other");
+  // An answer: to the owner's message, to their answer on a card, or the end of a run outside a plan, which reports to whoever asked for it.
+  const turnKind: PostTurn = input.kind ?? (input.trigger?.authorKind === "human" || input.turn.reason === "approval" || (input.turn.reason === "run" && !input.turn.planId) ? "answer" : "other");
   const limits = activeHeuristics(app.log).posting;
   const verdict = postVerdict({
     crew: true,
     lead,
     planLive: Boolean(plan),
     turn: turnKind,
-    tools: input.tools.filter((call) => call.state !== "failed").map((call) => call.name),
+    changedPlan: input.tools.some((call) => call.state !== "failed" && PLAN_TOOLS.has(call.name)),
     text: input.text,
     since: since.map((row) => row.body),
     limits,

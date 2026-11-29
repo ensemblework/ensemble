@@ -15,6 +15,12 @@ import { openConflicts } from "./missions-core.js";
 import { crewRoomFor, type NodeScope } from "./tools.js";
 import { crewAddTool, findCrew, memberHandles, notInCrew } from "./crew.js";
 
+/**
+ * Tools that make or change a plan. A lead's turn that called one of them talks through the plan's card (its
+ * reply opens the card, or is a note on it): the posting path (node/brain.ts) reads the turn's calls by these names.
+ */
+export const PLAN_TOOLS: ReadonlySet<string> = new Set(["node_assign", "node_plan", "node_plan_revise", "node_delegate"]);
+
 /** The owner's node for a handle: their own active, lasting nodes (and the lead itself, for its own steps). */
 async function nodeFor(prisma: PrismaClient, lead: NodeAgent, handle: string): Promise<NodeAgent> {
   const node = await prisma.nodeAgent.findFirst({ where: { userId: lead.userId, slug: handle, parentNodeId: null } });

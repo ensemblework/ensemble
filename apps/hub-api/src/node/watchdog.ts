@@ -397,12 +397,14 @@ async function claimMission(db: PrismaClient | Prisma.TransactionClient, mission
 
 /**
  * Whether a working step still has something of its own going on: an agent run, a card for its owner, a
- * running turn (or one queued less than `ms` ago), a start still in the outbox, or a place in line for its folder.
+ * running turn (or one queued less than `ms` ago, or one waiting for its computer), a start still in the outbox,
+ * or a place in line for its folder.
  */
 async function stepBusy(prisma: PrismaClient, missionId: string, step: Pick<NodeStep, "id">, now: number, ms: number): Promise<boolean> {
   if ((await stepRuns(prisma, missionId, step.id)).pending > 0) return true;
   if ((await stepCardsWaiting(prisma, missionId, step.id)) > 0) return true;
-  const turns = await prisma.nodeTurn.count({ where: { planId: missionId, planStep: step.id, OR: [{ status: "running" }, { status: "queued", createdAt: { gt: new Date(now - ms) } }] } });
+  // A turn waiting for its owner's offline computer is going on too (node/queue.ts `parkOffline` has its own limit).
+  const turns = await prisma.nodeTurn.count({ where: { planId: missionId, planStep: step.id, OR: [{ status: "running" }, { status: "queued", createdAt: { gt: new Date(now - ms) } }, { status: "queued", outcome: "offline" }] } });
   if (turns) return true;
   const starts = await prisma.nodeOutbox.count({ where: { missionId, deliveredAt: null, kind: "turn", payload: { path: ["stepId"], equals: step.id } } });
   if (starts) return true;
