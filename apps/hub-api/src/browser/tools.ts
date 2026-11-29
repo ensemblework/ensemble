@@ -14,7 +14,7 @@ import { shopStores, shopSummary } from "./shop/index.js";
 import { BROWSER_TOOLS, inputSchema, type ToolSpec } from "./tool-specs.js";
 import { parseLeniently } from "../assistant/forgiving-input.js";
 import { findInSnapshot } from "./find.js";
-import { moneyClick, moneyClickMessage, unknownTargetMessage, unnamedOnPayment } from "./risky.js";
+import { moneyClickAt, moneyClickMessage, unknownTargetMessage } from "./risky.js";
 import { extractPage, fetchUrl, fileOnTab, PageAnswered, readAnsweredPage, setLocation, viewPage, type ExtractResult, type FetchResult, type ViewResult } from "./web.js";
 
 export { BROWSER_TOOLS, inputSchema, type ToolSpec };
@@ -96,7 +96,7 @@ function refusedPress(labels: string[] | null, url: string): ToolCallResult | nu
     return { ok: false, error: { code: "refused", message: `${unknown.message} ${unknown.remedy}` } };
   }
   for (const label of labels) {
-    const money = moneyClick(label) ?? (unnamedOnPayment(label, url) ? "buy or pay" : null);
+    const money = moneyClickAt(label, url);
     if (!money) continue;
     const refusal = moneyClickMessage(money, label || "an unnamed button on a payment page");
     return { ok: false, error: { code: "refused", message: `${refusal.message} ${refusal.remedy}` } };
