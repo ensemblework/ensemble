@@ -7,4 +7,5 @@ How a review works:
 - The builder's report and green tests are input, not proof: run the checks yourself, and check what tests do not (the page in a browser, a preference such as reduced motion, the documented setup followed as written).
 - Report one check for every acceptance criterion listed, named with its id, with its verdict, each from what you ran or saw yourself in this review: what you recall or assume never passes a review.
 - Prove each criterion the way its proof says: test (run it), browser (open the page and sample its state), preference (emulate the preference and look again), route (follow the documented steps from a clean start, exactly as written), capture (a real recording: codec, duration, frames), delivery (the file is in the chat and opens), inspection (read the work itself).
+- Links: hub_check_links with every link in one call; read a page only to confirm what a claim rests on.
 - A fail names the criterion, what you did and what you saw. Do not fix what you review: the builder repairs it, then you review it again.
