@@ -289,7 +289,7 @@ export async function contextRoutes(app: FastifyInstance): Promise<void> {
       include: {
         repoLinks: { include: { repo: { select: { id: true, fullName: true } } } },
         people: { include: { person: { select: { id: true, name: true } } } },
-        _count: { select: { deliverables: { where: { deletedAt: null } }, tasks: { where: { deletedAt: null } } } },
+        _count: { select: { deliverables: { where: { deletedAt: null } }, tasks: { where: { deletedAt: null, ...ON_BOARD } } } },
       },
     });
     return {
@@ -316,7 +316,7 @@ export async function contextRoutes(app: FastifyInstance): Promise<void> {
         // Each row carries `role` (their role on this project) and `addedBy`.
         people: { include: { person: true }, orderBy: { createdAt: "asc" } },
         deliverables: { where: { deletedAt: null }, orderBy: { due: "asc" } },
-        tasks: { where: { deletedAt: null }, orderBy: { boardOrder: "asc" }, take: 50 },
+        tasks: { where: { deletedAt: null, ...ON_BOARD }, orderBy: { boardOrder: "asc" }, take: 50 },
         meetingNotes: { where: { deletedAt: null }, orderBy: { askedAt: "desc" }, take: 20 },
         meetingSessions: { where: { deletedAt: null }, orderBy: { startedAt: "desc" }, take: 30, select: { id: true, title: true, startedAt: true, status: true } },
       },
@@ -607,7 +607,7 @@ export async function contextRoutes(app: FastifyInstance): Promise<void> {
         include: {
           repoLinks: { include: { repo: { select: { id: true, fullName: true } } } },
           people: { include: { person: { select: { id: true, name: true } } } },
-          _count: { select: { deliverables: { where: { deletedAt: null } }, tasks: { where: { deletedAt: null } } } },
+          _count: { select: { deliverables: { where: { deletedAt: null } }, tasks: { where: { deletedAt: null, ...ON_BOARD } } } },
         },
         take: CARD_CAP,
       }),

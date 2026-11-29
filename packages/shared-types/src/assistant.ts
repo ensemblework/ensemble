@@ -173,6 +173,9 @@ export type IdeThemeFavourite = z.infer<typeof IdeThemeFavourite>;
 export const IdeThemeSettings = z.object({
   activeId: z.string().min(1).max(240).default("builtin:ensemble-default"),
   favourites: z.array(IdeThemeFavourite).max(3).default([]),
+  /** Code's interface font and code font (hub-web `lib/code-fonts.ts`); an unknown one reads as the default. */
+  font: z.string().max(40).default("geist"),
+  codeFont: z.string().max(40).default("system"),
 });
 export type IdeThemeSettings = z.infer<typeof IdeThemeSettings>;
 
@@ -595,6 +598,21 @@ export type TerminalSettingsShape = z.infer<typeof TerminalSettingsShape>;
  */
 export const CodeSettingsShape = z.object({
   roots: z.array(z.string()).default([]),
+  /**
+   * The Ensemble projects the Agents sidebar shows although no thread uses them yet (made or picked
+   * there), and the folder a project's new threads start in (null: a new folder in Ensemble's workspace).
+   * A project with threads shows without an entry here.
+   */
+  projects: z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        folder: z.string().max(1000).nullable().default(null),
+        deviceId: z.string().uuid().nullable().default(null),
+      }),
+    )
+    .max(200)
+    .default([]),
 });
 export type CodeSettingsShape = z.infer<typeof CodeSettingsShape>;
 

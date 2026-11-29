@@ -274,7 +274,7 @@ function ModelCall({ turn, number }: { turn: CodeTurn; number: number }) {
         <span className="flex items-center gap-1.5">
           {turn.provider && isCodeEngine(turn.provider) ? <ProviderLogo id={turn.provider} size={11} /> : null}
           <span className="truncate font-medium text-ink">{shortModel(turn.model) || agentLabel(turn)}</span>
-          {live ? <Spinner size={10} /> : failed ? <CircleAlert size={11} className="shrink-0 text-danger" aria-label="Failed" /> : null}
+          {live ? <span className="shrink-0 text-[11px] font-normal text-accent">Working</span> : failed ? <CircleAlert size={11} className="shrink-0 text-danger" aria-label="Failed" /> : null}
         </span>
         <span className="block truncate text-faint">{asked}</span>
         <span className="block text-[11px] tabular-nums text-muted">

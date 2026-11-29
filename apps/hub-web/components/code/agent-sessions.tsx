@@ -1,16 +1,17 @@
 "use client";
 
 /**
- * The agent's sessions on the left of Code's window (docs/16 §1), laid out as Orca's projects (MIT,
- * Copyright (c) 2026 Lovecast Inc.): New thread and a search on top, then the computer shown, pinned
- * threads, one project per folder (the repositories Code knows there and every folder a thread works in,
- * each with its threads under it), "No folder" for threads in a new workspace folder, the agent's
- * worktrees and the Bin. Each thread shows its state, agent, model and how long ago it worked.
- * Right-click a thread or a project for what fits it; double-click or F2 renames a thread.
+ * The agent's sessions on the left of Code's window (docs/16 §1), as Claude's and Cursor's: New thread and
+ * a search on top, the computer shown, pinned threads, then Projects (Ensemble's own projects made, picked
+ * or used here, each with its threads and the folder its new threads start in) and Folders (one per folder
+ * a thread works in, with its branch; the window's own folder while a thread there is not sent yet), "No
+ * folder", the agent's worktrees and the Bin. Each thread shows its state, agent, model and how long ago it
+ * worked; a running one turns Ensemble's open infinity. Right-click a thread, a project or a folder for what
+ * fits it; double-click or F2 renames a thread. At the foot: the theme and fonts, and the shortcuts.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isCodeEngine } from "@ensemble/shared-types";
-import { ChevronRight, CircleAlert, Clock, Copy, FolderGit2, FolderOpen, FolderPlus, GitBranch, Hand, House, PanelLeft, Pin, Plus, RotateCcw, Search, Settings2, Square, Trash2, X } from "lucide-react";
+import { ChevronRight, CircleAlert, Clock, Copy, ExternalLink, FolderGit2, FolderKanban, FolderOpen, FolderPlus, GitBranch, Hand, House, MoreHorizontal, PanelLeft, Pin, Plus, RotateCcw, Search, Square, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AgentActivityMark } from "../motion/agent-activity-mark";
@@ -18,28 +19,39 @@ import { copyText } from "@/components/context-menu/builders";
 import { openContextMenu } from "@/components/context-menu/menu-store";
 import { ProviderLogo } from "@/components/connectors/provider-logo";
 import { useToast } from "@/components/toast";
-import { SkeletonRows, cx } from "@/components/ui";
+import { Popover, SkeletonRows, cx } from "@/components/ui";
 import { AgentIcon } from "@/components/agent-icon";
-import { api, type CodeThread } from "@/lib/api";
-import { groupThreads, isLive, shortAgo, type ProjectFolder, type ThreadGroup } from "@/lib/code-agent";
+import { api, type AgentsProject, type CodeThread } from "@/lib/api";
+import { folderName, groupThreads, isLive, shortAgo, type ProjectFolder, type ThreadGroup } from "@/lib/code-agent";
 import { usePersistentState } from "@/lib/prefs";
-import { useKeyLabel } from "./quick-open";
+import { useKeyLabel, useLinkNavigate } from "./quick-open";
 import { refreshThreads, threadMenu, threadState, useCodeThreads, useDeleteThread, useRenameThread, useSeenThreads } from "./agent-actions";
+import { FolderPicker } from "./folder-picker";
+import { ShortcutsButton } from "./ide-chrome";
+import { ThemeControl } from "./ide-theme";
+import { ProjectPicker, type ProjectChoice } from "./project-picker";
 
-export type ThreadPlace = { deviceId: string | null; folder: string | null };
+/** Where a thread works, and the Ensemble project it is in. */
+export type ThreadPlace = { deviceId: string | null; folder: string | null; project?: { id: string; name: string } | null };
 
 /** An agent worktree (a run's checkout) the sessions list links to. */
 export type WorktreeLink = { path: string; name: string; branch: string | null; at: string | null; href: string };
 
 const SHOWN = 8;
 
+/** The Agents sidebar's projects, read again when a thread or a project changes. */
+export function useCodeProjects() {
+  return useQuery({ queryKey: ["code-projects"], queryFn: api.codeProjects, staleTime: 30_000 });
+}
+
 export function AgentSessions({
   selected,
   onVisibleSelected,
   current = null,
   machine = null,
+  machineName = "this computer",
   machineSwitch = null,
-  projects = [],
+  repos = [],
   worktrees = [],
   notice = null,
   loading = false,
@@ -48,55 +60,99 @@ export function AgentSessions({
   onOpenFolder,
   onBrowse = null,
   onHide,
-  footer = null,
   viewOnly,
 }: {
   selected: string | null;
   onVisibleSelected?: (id: string | null) => void;
-  /** The window's own folder: its project comes first and is marked. */
+  /** The window's own folder (or a new thread's, not sent yet): it shows, first and marked, with no thread yet. */
   current?: ThreadPlace | null;
   /** Only the threads on this machine (Code shows one at a time); null lists every thread. */
   machine?: { deviceId: string | null; online?: boolean } | null;
+  machineName?: string;
   /** The computer Code shows, and the switch to another. */
   machineSwitch?: ReactNode;
-  /** The repositories Code knows on that computer: each is a project even before a thread works there. */
-  projects?: ProjectFolder[];
+  /** The repositories Code knows on that computer: a folder's branch comes from them. */
+  repos?: ProjectFolder[];
   /** Run checkouts in Ensemble's workspace, folded under Agent worktrees. */
   worktrees?: WorktreeLink[];
-  /** In place of the projects: why there are none (no paired computer, the computer offline). */
+  /** In place of the list: why there are none (no paired computer, the computer offline). */
   notice?: ReactNode;
   loading?: boolean;
   onSelect: (thread: CodeThread) => void;
+  /** A new thread: in a place (a folder, a project), or null for a fresh one where the window is. */
   onNew: (place: ThreadPlace | null) => void;
-  /** Opens a project's window (its files and threads); a null folder opens Code's home. */
+  /** Opens a folder's window (its files and threads); a null folder opens Code's home. */
   onOpenFolder: (place: ThreadPlace) => void;
   /** Open a folder: the folder picker. */
   onBrowse?: (() => void) | null;
   onHide: () => void;
-  footer?: ReactNode;
   viewOnly: boolean;
 }) {
   const client = useQueryClient();
+  const toast = useToast();
   const label = useKeyLabel();
+  const navigate = useLinkNavigate();
   const threads = useCodeThreads();
+  const projects = useCodeProjects();
   const [pinned, setPinned] = usePersistentState<string[]>("ensemble.code.pinned", []);
   const [collapsed, setCollapsed] = usePersistentState<string[]>("ensemble.code.closedGroups", []);
   const [query, setQuery] = useState("");
   const [renaming, setRenaming] = useState<string | null>(null);
   const [more, setMore] = useState<string[]>([]);
+  const [folderFor, setFolderFor] = useState<ThreadGroup | null>(null);
   const { seen } = useSeenThreads();
   const rename = useRenameThread();
   const remove = useDeleteThread((id) => {
-    if (id === selected) onNew(current);
+    if (id === selected) onNew(null);
   });
+  const deviceId = machine?.deviceId ?? current?.deviceId ?? null;
 
   const all = useMemo(() => (threads.data?.threads ?? []).filter((row) => !machine || (row.place.deviceId ?? null) === (machine.deviceId ?? null)), [threads.data, machine?.deviceId]);
   const needle = query.trim().toLowerCase();
   const groups = useMemo(() => {
     const shown = needle ? all.filter((row) => row.title.toLowerCase().includes(needle)) : all;
-    const list = groupThreads(shown, new Set(pinned), { repos: needle ? [] : projects, deviceId: machine?.deviceId ?? current?.deviceId ?? null, current: current?.folder ?? null });
+    const list = groupThreads(shown, new Set(pinned), { projects: needle ? [] : projects.data?.projects ?? [], repos, deviceId, current: needle ? null : (current?.folder ?? null) });
     return needle ? list.filter((group) => group.threads.length) : list;
-  }, [all, pinned, needle, projects, machine?.deviceId, current?.deviceId, current?.folder]);
+  }, [all, pinned, needle, projects.data, repos, deviceId, current?.folder]);
+  const known = new Map((projects.data?.projects ?? []).map((row) => [row.id, row]));
+
+  const refreshProjects = () => {
+    void client.invalidateQueries({ queryKey: ["code-projects"] });
+    void client.invalidateQueries({ queryKey: ["projects"] });
+  };
+  /** A project chosen in the picker, in the sidebar from now on: a new Ensemble project, or one that exists. */
+  const keepProject = async (choice: ProjectChoice): Promise<AgentsProject> => {
+    const { project } = await api.addCodeProject("id" in choice ? { id: choice.id } : { name: choice.name });
+    refreshProjects();
+    return project;
+  };
+  const newInProject = (project: Pick<AgentsProject, "id" | "name" | "folder" | "deviceId">) =>
+    onNew({ deviceId, folder: project.folder && (project.deviceId ?? null) === deviceId ? project.folder : null, project: { id: project.id, name: project.name } });
+  const addProject = useMutation({
+    mutationFn: keepProject,
+    onSuccess: (project) => newInProject(project),
+    onError: (error: Error) => toast(error.message, { tone: "error" }),
+  });
+  const setFolder = useMutation({
+    mutationFn: ({ id, folder }: { id: string; folder: string | null }) => api.setCodeProjectFolder(id, { folder, deviceId: folder ? deviceId : null }),
+    onSuccess: refreshProjects,
+    onError: (error: Error) => toast(error.message, { tone: "error" }),
+  });
+  const removeProject = useMutation({
+    mutationFn: (id: string) => api.removeCodeProject(id),
+    onSuccess: refreshProjects,
+    onError: (error: Error) => toast(error.message, { tone: "error" }),
+  });
+  const moveThread = async (thread: CodeThread, choice: ProjectChoice | null) => {
+    try {
+      const projectId = choice ? ("id" in choice ? choice.id : (await keepProject(choice)).id) : null;
+      await api.patchTask(thread.id, { projectId });
+      refreshThreads(client, thread.id);
+      refreshProjects();
+    } catch (error) {
+      toast((error as Error).message, { tone: "error" });
+    }
+  };
 
   const togglePin = (id: string) => setPinned((list) => (list.includes(id) ? list.filter((row) => row !== id) : [id, ...list].slice(0, 50)));
   const toggleGroup = (key: string) => setCollapsed((list) => (list.includes(key) ? list.filter((row) => row !== key) : [...list, key]));
@@ -108,30 +164,139 @@ export function AgentSessions({
       pinned: pinned.includes(thread.id),
       togglePin: () => togglePin(thread.id),
       openFolder: thread.place.folder ? () => onOpenFolder({ deviceId: thread.place.deviceId, folder: thread.place.folder! }) : null,
-      newHere: () => onNew(thread.place),
+      newHere: () => onNew({ deviceId: thread.place.deviceId, folder: thread.place.folder, project: thread.project ?? null }),
+      project: viewOnly ? null : { current: thread.project?.id ?? null, pick: (choice) => moveThread(thread, choice) },
       remove: () => remove.mutate(thread.id),
       stop: thread.last ? () => void api.stopJob(thread.last!.id).finally(() => refreshThreads(client, thread.id)) : null,
       viewOnly,
     });
 
-  const groupMenu = (group: ThreadGroup) => ({
-    title: group.label,
-    sections: [
-      {
-        items: [
-          ...(group.kind !== "pinned" && !viewOnly ? [{ id: "new", label: group.folder ? "New thread in this project" : "New thread without a folder", icon: Plus, run: () => onNew({ deviceId: group.deviceId, folder: group.folder }) }] : []),
-          ...(group.folder ? [{ id: "open", label: "Open the project", icon: FolderOpen, run: () => onOpenFolder({ deviceId: group.deviceId, folder: group.folder! }) }] : []),
-          ...(group.folder ? [{ id: "copy", label: "Copy the folder's path", icon: Copy, run: () => copyText(group.folder!) }] : []),
+  const groupMenu = (group: ThreadGroup) => {
+    const project = group.projectId ? known.get(group.projectId) ?? null : null;
+    const fold = { items: [{ id: "fold", label: collapsed.includes(group.key) ? "Expand" : "Collapse", icon: ChevronRight, run: () => toggleGroup(group.key) }] };
+    if (group.kind === "project" && group.projectId) {
+      const id = group.projectId;
+      return {
+        title: group.label,
+        sections: [
+          {
+            items: [
+              ...(!viewOnly ? [{ id: "new", label: "New thread in this project", icon: Plus, run: () => newInProject({ id, name: group.label, folder: group.folder, deviceId }) }] : []),
+              ...(!viewOnly ? [{ id: "folder", label: group.folder ? "Change its folder" : "Choose a folder for it", icon: FolderOpen, run: () => setFolderFor(group) }] : []),
+              ...(!viewOnly && group.folder ? [{ id: "no-folder", label: "Start its threads without a folder", icon: House, run: () => setFolder.mutate({ id, folder: null }) }] : []),
+              ...(group.folder ? [{ id: "copy", label: "Copy the folder's path", icon: Copy, run: () => copyText(group.folder!) }] : []),
+              { id: "open-project", label: "Open the project", icon: ExternalLink, run: () => navigate.go(`/projects/${id}`) },
+            ],
+          },
+          fold,
+          ...(!viewOnly && project && project.threads === 0 ? [{ items: [{ id: "remove", label: "Remove from Agents", icon: X, run: () => removeProject.mutate(id) }] }] : []),
         ],
-      },
-      { items: [{ id: "fold", label: collapsed.includes(group.key) ? "Expand" : "Collapse", icon: ChevronRight, run: () => toggleGroup(group.key) }] },
-    ],
-  });
+      };
+    }
+    return {
+      title: group.label,
+      sections: [
+        {
+          items: [
+            ...(group.kind !== "pinned" && !viewOnly ? [{ id: "new", label: group.folder ? "New thread in this folder" : "New thread without a folder", icon: Plus, run: () => onNew({ deviceId: group.deviceId, folder: group.folder }) }] : []),
+            ...(group.folder ? [{ id: "open", label: "Open the folder", icon: FolderOpen, run: () => onOpenFolder({ deviceId: group.deviceId, folder: group.folder! }) }] : []),
+            ...(group.folder ? [{ id: "copy", label: "Copy the folder's path", icon: Copy, run: () => copyText(group.folder!) }] : []),
+          ],
+        },
+        fold,
+      ],
+    };
+  };
 
-  const isCurrent = (group: ThreadGroup) => Boolean(current) && group.kind !== "pinned" && (group.folder ?? null) === (current?.folder ?? null);
+  const isCurrent = (group: ThreadGroup) => Boolean(current?.folder) && group.kind === "folder" && group.folder === current?.folder;
+  const pinnedGroups = groups.filter((group) => group.kind === "pinned");
+  const projectGroups = groups.filter((group) => group.kind === "project");
+  const folderGroups = groups.filter((group) => group.kind === "folder" || group.kind === "chats");
+  const target = deviceId ? ({ kind: "device", deviceId } as const) : ({ kind: "local" } as const);
+
+  const renderGroup = (group: ThreadGroup) => {
+    const shut = collapsed.includes(group.key) && !needle && !group.threads.some((row) => row.id === selected);
+    const open = more.includes(group.key) || Boolean(needle);
+    const shown = open ? group.threads : group.threads.slice(0, SHOWN);
+    const Icon = group.kind === "pinned" ? Pin : group.kind === "project" ? FolderKanban : group.folder ? FolderGit2 : House;
+    const here = isCurrent(group);
+    const project = group.kind === "project";
+    const newPlace: ThreadPlace = project ? { deviceId, folder: group.folder, project: { id: group.projectId!, name: group.label } } : { deviceId: group.deviceId, folder: group.folder };
+    return (
+      <section key={group.key} className="code-project-group" aria-label={group.label} role="treeitem" aria-expanded={!shut} data-kind={group.kind}>
+        <div className="code-project" data-current={here || undefined} onContextMenu={group.kind === "pinned" ? undefined : (event) => openContextMenu(event, () => groupMenu(group))}>
+          <button type="button" className="code-project-fold" aria-label={shut ? `Expand ${group.label}` : `Collapse ${group.label}`} onClick={() => toggleGroup(group.key)}>
+            <ChevronRight size={12} className={cx("shrink-0 transition-transform", !shut && "rotate-90")} aria-hidden />
+          </button>
+          <button
+            type="button"
+            className="code-project-name"
+            title={project ? (group.folder ? `${group.label}: new threads start in ${group.folder}` : `${group.label}: new threads start in a new folder in Ensemble's workspace`) : (group.folder ?? (group.kind === "pinned" ? "Pinned threads" : "Threads that work in a new folder in Ensemble's workspace"))}
+            aria-current={here ? "true" : undefined}
+            onClick={() => (group.kind === "pinned" || project ? toggleGroup(group.key) : onOpenFolder({ deviceId: group.deviceId, folder: group.folder }))}
+          >
+            <Icon size={14} className="shrink-0" aria-hidden />
+            <span className="min-w-0 truncate">{group.label}</span>
+            {project && group.folder ? <span className="code-project-hint">{folderName(group.folder)}</span> : null}
+            {!project && group.branch ? (
+              <span className="code-project-branch">
+                <GitBranch size={10} aria-hidden /> <span className="truncate">{group.branch}</span>
+              </span>
+            ) : null}
+          </button>
+          {group.kind !== "pinned" ? (
+            <button type="button" className="code-project-add" title="More" aria-label={`More for ${group.label}`} onClick={(event) => openContextMenu(event, () => groupMenu(group))}>
+              <MoreHorizontal size={13} />
+            </button>
+          ) : null}
+          {group.kind !== "pinned" && !viewOnly ? (
+            <button type="button" className="code-project-add" title={project ? "New thread in this project" : group.folder ? "New thread in this folder" : "New thread without a folder"} aria-label={`New thread in ${group.label}`} onClick={() => onNew(newPlace)}>
+              <Plus size={13} />
+            </button>
+          ) : null}
+        </div>
+        {shut ? null : (
+          <ul role="group">
+            {shown.map((thread) => (
+              <li key={thread.id}>
+                {renaming === thread.id ? (
+                  <RenameRow
+                    title={thread.title}
+                    onDone={(title) => {
+                      setRenaming(null);
+                      if (title && title !== thread.title) rename.mutate({ id: thread.id, title });
+                    }}
+                  />
+                ) : (
+                  <SessionRow
+                    thread={thread}
+                    state={threadState(thread, seen, machine?.online)}
+                    selected={thread.id === selected}
+                    onVisible={thread.id === selected ? onVisibleSelected : undefined}
+                    onOpen={() => onSelect(thread)}
+                    onRename={viewOnly ? null : () => setRenaming(thread.id)}
+                    onDelete={viewOnly ? null : () => remove.mutate(thread.id)}
+                    onMenu={(event) => openContextMenu(event, () => rowMenu(thread))}
+                  />
+                )}
+              </li>
+            ))}
+            {group.threads.length > SHOWN && !needle ? (
+              <li>
+                <button type="button" className="agent-more" onClick={() => setMore((list) => (list.includes(group.key) ? list.filter((row) => row !== group.key) : [...list, group.key]))}>
+                  {open ? "Show fewer" : `Show ${group.threads.length - SHOWN} more`}
+                </button>
+              </li>
+            ) : null}
+            {project && !group.threads.length && !needle ? <li className="code-project-empty">No threads yet</li> : null}
+          </ul>
+        )}
+      </section>
+    );
+  };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="agent-sessions">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="agent-sessions">
       <div className="code-sessions-head">
         <AgentIcon size={15} className="shrink-0" aria-hidden />
         <span className="min-w-0 flex-1 truncate font-semibold">Agents</span>
@@ -141,7 +306,7 @@ export function AgentSessions({
       </div>
       <div className="space-y-1 px-2 pb-2">
         {viewOnly ? null : (
-          <button type="button" className={cx("code-new-thread", selected === null && "is-selected")} onClick={() => onNew(current)} data-testid="code-new-thread">
+          <button type="button" className={cx("code-new-thread", selected === null && "is-selected")} onClick={() => onNew(null)} data-testid="code-new-thread">
             <Plus size={15} aria-hidden />
             <span className="flex-1 text-left">New thread</span>
             <kbd className="code-kbd">{label("mod+alt+n")}</kbd>
@@ -156,17 +321,9 @@ export function AgentSessions({
             </button>
           ) : null}
         </label>
+        {machineSwitch}
       </div>
-      <div className="code-sessions-label">
-        <span className="flex-1">Projects</span>
-        {onBrowse && !viewOnly ? (
-          <button type="button" className="icon-btn h-6 w-6" title={`Open a folder (${label("mod+o")})`} aria-label="Open a folder" onClick={onBrowse}>
-            <FolderPlus size={13} />
-          </button>
-        ) : null}
-      </div>
-      {machineSwitch ? <div className="px-2 pb-1">{machineSwitch}</div> : null}
-      <div className="min-h-0 flex-1 overflow-y-auto pb-3" role="tree" aria-label="Threads">
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-3" role="tree" aria-label="Threads">
         {threads.isLoading || loading ? <div className="px-3 pt-1"><SkeletonRows count={5} rowClassName="h-5" className="space-y-2" /></div> : null}
         {threads.error ? (
           <div className="px-3 text-[12.5px] text-muted">
@@ -175,82 +332,66 @@ export function AgentSessions({
           </div>
         ) : null}
         {notice ? <div className="px-3 py-1 text-[12.5px] text-muted [overflow-wrap:anywhere]">{notice}</div> : null}
-        {threads.data && !groups.length && !loading ? <p className="px-3 py-1 text-[12.5px] text-muted">{needle ? "No thread matches." : "No threads yet. Start one above."}</p> : null}
-        {groups.map((group) => {
-          const shut = collapsed.includes(group.key) && !needle && !group.threads.some((row) => row.id === selected);
-          const open = more.includes(group.key) || Boolean(needle);
-          const shown = open ? group.threads : group.threads.slice(0, SHOWN);
-          const Icon = group.kind === "pinned" ? Pin : group.folder ? FolderGit2 : House;
-          const here = isCurrent(group);
-          return (
-            <section key={group.key} className="code-project-group" aria-label={group.label} role="treeitem" aria-expanded={!shut}>
-              <div className="code-project" data-current={here || undefined} onContextMenu={(event) => openContextMenu(event, () => groupMenu(group))}>
-                <button type="button" className="code-project-fold" aria-label={shut ? `Expand ${group.label}` : `Collapse ${group.label}`} onClick={() => toggleGroup(group.key)}>
-                  <ChevronRight size={12} className={cx("shrink-0 transition-transform", !shut && "rotate-90")} aria-hidden />
-                </button>
-                <button
-                  type="button"
-                  className="code-project-name"
-                  title={group.folder ?? (group.kind === "pinned" ? "Pinned threads" : "Threads that work in a new folder in Ensemble's workspace")}
-                  aria-current={here ? "true" : undefined}
-                  onClick={() => (group.kind === "pinned" ? toggleGroup(group.key) : onOpenFolder({ deviceId: group.deviceId, folder: group.folder }))}
-                >
-                  <Icon size={14} className="shrink-0" aria-hidden />
-                  <span className="min-w-0 truncate">{group.label}</span>
-                  {group.branch ? (
-                    <span className="code-project-branch">
-                      <GitBranch size={10} aria-hidden /> <span className="truncate">{group.branch}</span>
-                    </span>
-                  ) : null}
-                </button>
-                {group.kind !== "pinned" && !viewOnly ? (
-                  <button type="button" className="code-project-add" title={group.folder ? "New thread in this project" : "New thread without a folder"} aria-label={`New thread in ${group.label}`} onClick={() => onNew({ deviceId: group.deviceId, folder: group.folder })}>
+        {pinnedGroups.map(renderGroup)}
+        {projectGroups.length || (!viewOnly && !needle) ? (
+          <div className="code-sessions-label">
+            <span className="flex-1">Projects</span>
+            {viewOnly ? null : (
+              <Popover
+                width={300}
+                trigger={(isOpen, toggle) => (
+                  <button type="button" className="icon-btn h-6 w-6" aria-haspopup="dialog" aria-expanded={isOpen} title="New project, or one from Projects" aria-label="New project" onClick={toggle} data-testid="code-new-project">
                     <Plus size={13} />
                   </button>
-                ) : null}
-              </div>
-              {shut ? null : (
-                <ul role="group">
-                  {shown.map((thread) => (
-                    <li key={thread.id}>
-                      {renaming === thread.id ? (
-                        <RenameRow
-                          title={thread.title}
-                          onDone={(title) => {
-                            setRenaming(null);
-                            if (title && title !== thread.title) rename.mutate({ id: thread.id, title });
-                          }}
-                        />
-                      ) : (
-                        <SessionRow
-                          thread={thread}
-                          state={threadState(thread, seen, machine?.online)}
-                          selected={thread.id === selected}
-                          onVisible={thread.id === selected ? onVisibleSelected : undefined}
-                          onOpen={() => onSelect(thread)}
-                          onRename={viewOnly ? null : () => setRenaming(thread.id)}
-                          onDelete={viewOnly ? null : () => remove.mutate(thread.id)}
-                          onMenu={(event) => openContextMenu(event, () => rowMenu(thread))}
-                        />
-                      )}
-                    </li>
-                  ))}
-                  {group.threads.length > SHOWN && !needle ? (
-                    <li>
-                      <button type="button" className="agent-more" onClick={() => setMore((list) => (list.includes(group.key) ? list.filter((row) => row !== group.key) : [...list, group.key]))}>
-                        {open ? "Show fewer" : `Show ${group.threads.length - SHOWN} more`}
-                      </button>
-                    </li>
-                  ) : null}
-                </ul>
-              )}
-            </section>
-          );
-        })}
+                )}
+              >
+                {(close) => (
+                  <ProjectPicker
+                    busy={addProject.isPending}
+                    onPick={(choice) => {
+                      if (!choice) return;
+                      addProject.mutate(choice, { onSettled: close });
+                    }}
+                  />
+                )}
+              </Popover>
+            )}
+          </div>
+        ) : null}
+        {projectGroups.map(renderGroup)}
+        {folderGroups.length || (onBrowse && !viewOnly && !needle) ? (
+          <div className="code-sessions-label">
+            <span className="flex-1">Folders</span>
+            {onBrowse && !viewOnly ? (
+              <button type="button" className="icon-btn h-6 w-6" title={`Open a folder (${label("mod+o")})`} aria-label="Open a folder" onClick={onBrowse}>
+                <FolderPlus size={13} />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {folderGroups.map(renderGroup)}
+        {threads.data && !groups.length && !loading ? <p className="px-3 py-1 text-[12.5px] text-muted">{needle ? "No thread matches." : "No threads yet. Start one above."}</p> : null}
         {worktrees.length && !needle ? <Worktrees rows={worktrees} /> : null}
         {viewOnly ? null : <ThreadBin machine={machine} />}
       </div>
-      {footer ? <div className="code-sessions-foot">{footer}</div> : null}
+      <div className="code-sessions-foot">
+        <ThemeControl compact />
+        <ShortcutsButton />
+      </div>
+      <FolderPicker
+        open={folderFor !== null}
+        onClose={() => setFolderFor(null)}
+        target={target}
+        computerName={machineName}
+        title={folderFor ? `A folder for ${folderFor.label}` : "Pick a folder"}
+        action="Use folder"
+        fallback={repos.filter((row) => row.kind !== "run").map((row) => ({ path: row.path, name: row.name }))}
+        onPick={(picked) => {
+          if (folderFor?.projectId) setFolder.mutate({ id: folderFor.projectId, folder: picked.path });
+          setFolderFor(null);
+        }}
+      />
+      {navigate.link}
     </div>
   );
 }
@@ -288,15 +429,6 @@ function Worktrees({ rows }: { rows: WorktreeLink[] }) {
   );
 }
 
-/** The sessions list's foot: where Code's folders are set, or the computers paired. */
-export function SessionsFooter({ local }: { local: boolean }) {
-  return (
-    <Link href={local ? "/settings#terminal" : "/settings#devices"} className="code-sessions-link">
-      <Settings2 size={13} aria-hidden /> {local ? "Folders Code can use" : "Your computers"}
-    </Link>
-  );
-}
-
 /**
  * Deleted threads, kept 7 days (hub-api `CODE_THREAD_BIN_DAYS`), then gone for good on their own. Each
  * can come back as it was, or go now.
@@ -320,12 +452,16 @@ function ThreadBin({ machine }: { machine: { deviceId: string | null } | null })
   if (!rows.length) return null;
   return (
     <section className="code-project-group mt-2 border-t border-line pt-1" aria-label="Bin" data-testid="agent-bin">
-      <button type="button" className="code-project code-project-name w-full" aria-expanded={open} onClick={() => setOpen(!open)} title="Deleted threads stay here 7 days, then go for good">
-        <ChevronRight size={12} className={cx("shrink-0 text-faint transition-transform", open && "rotate-90")} aria-hidden />
-        <Trash2 size={14} className="shrink-0" aria-hidden />
-        <span className="min-w-0 flex-1 truncate text-left">Bin</span>
-        <span className="text-[11px] font-normal tabular-nums text-faint">{rows.length}</span>
-      </button>
+      <div className="code-project">
+        <button type="button" className="code-project-fold" aria-label={open ? "Collapse the Bin" : "Expand the Bin"} onClick={() => setOpen(!open)}>
+          <ChevronRight size={12} className={cx("shrink-0 transition-transform", open && "rotate-90")} aria-hidden />
+        </button>
+        <button type="button" className="code-project-name" aria-expanded={open} onClick={() => setOpen(!open)} title="Deleted threads stay here 7 days, then go for good">
+          <Trash2 size={14} className="shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1 truncate text-left">Bin</span>
+          <span className="pr-1 text-[11px] font-normal tabular-nums text-faint">{rows.length}</span>
+        </button>
+      </div>
       {open ? (
         <ul>
           {rows.map((thread) => (

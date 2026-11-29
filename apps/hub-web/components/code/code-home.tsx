@@ -9,13 +9,13 @@
  * time (`lib/code-home.ts`). `/code?job=<id>&file=<path>` opens a run's files read-only in a tab.
  */
 import { useQuery } from "@tanstack/react-query";
-import { FileCode2, FolderOpen, GitPullRequestArrow, Laptop, Lock, Plus, RefreshCw, TerminalSquare, X } from "lucide-react";
+import { FileCode2, FolderOpen, GitPullRequestArrow, Laptop, Lock, Plus, TerminalSquare, X } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { openContextMenu } from "@/components/context-menu/menu-store";
 import { desktopExport } from "@/lib/desktop-export";
 import { InlineError, ReviewItem } from "@/components/code/code-lists";
-import { CodeFrame, FONT_DEFAULT, FONT_MAX, FONT_MIN, FontSizeControl, OnlineDot, PanelAside, PanelHeader, SessionsAside, SideToggle, StatusItem, WindowControls, WorkTabs, useFullscreen, useIdeKeys, useIdeLayout, type PanelItem, type WorkTab } from "@/components/code/ide-chrome";
+import { CODE_SHORTCUTS_EVENT, CodeFrame, FONT_DEFAULT, FONT_MAX, FONT_MIN, FullscreenButton, OnlineDot, PanelAside, PanelHeader, SessionsAside, SideToggle, WorkTabs, useFullscreen, useIdeKeys, useIdeLayout, type PanelItem, type WorkTab } from "@/components/code/ide-chrome";
 import { THEME_PICKER_EVENT } from "@/components/code/ide-theme";
 import { QuickOpen, useKeyLabel, useLinkNavigate, type QuickList } from "@/components/code/quick-open";
 import { RunCode } from "@/components/code/run-code";
@@ -25,8 +25,7 @@ import { MenuItem, Popover, Segmented, SkeletonRows, Spinner, cx } from "@/compo
 import { useSpaceAccess } from "@/lib/access";
 import { api } from "@/lib/api";
 import { AgentIcon } from "@/components/agent-icon";
-import { AgentActivityMark } from "@/components/motion/agent-activity-mark";
-import { AgentSessions, SessionsFooter, type ThreadPlace } from "@/components/code/agent-sessions";
+import { AgentSessions, useCodeProjects, type ThreadPlace } from "@/components/code/agent-sessions";
 import { AgentView, type FolderChoice, type PlaceChoice } from "@/components/code/agent-view";
 import { SessionPanel } from "@/components/code/session-panel";
 import { agentHref, sessionsMinWidth, type IdeView } from "@/lib/code-agent";
@@ -88,7 +87,8 @@ export function CodeHome({
   // The threads open as tabs: their ids, "new" for one not started yet.
   const [homeTabs, setHomeTabs] = usePersistentState<string[]>("ensemble.code.homeThreadTabs", []);
   const threadList = useCodeThreads();
-  const [draft, setDraft] = usePersistentState<ThreadPlace | null>("ensemble.code.draftPlace", null);
+  // A new thread's place (folder, project) until its first message: not kept past a reload.
+  const [draft, setDraft] = useState<ThreadPlace | null>(initialPlace);
   const [terminals, setTerminals] = useState<string[]>([]);
   const [activeTerminal, setActiveTerminal] = useState<string | null>(null);
   const terminalCount = useRef(0);
@@ -96,7 +96,6 @@ export function CodeHome({
   useEffect(() => {
     setView("agent");
     if (initialThread) setHomeThread(initialThread === "new" ? null : initialThread);
-    if (initialPlace) setDraft(initialPlace);
     // The address names them once, when Code opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -147,7 +146,11 @@ export function CodeHome({
     .filter((repo) => repo.kind !== "run")
     .map((repo) => ({ deviceId: repo.place.target.kind === "device" ? repo.place.target.deviceId : null, path: repo.path, name: repoName(repo), branch: shortBranch(repo.branch) }));
   // A new thread starts on the machine shown; picking another one there shows that one.
-  const agentDraft: ThreadPlace = { deviceId: selectedId, folder: draft && (draft.deviceId ?? null) === selectedId ? draft.folder : null };
+  const codeProjects = useCodeProjects();
+  const drafted = draft && (draft.deviceId ?? null) === selectedId ? draft : null;
+  // A project named only by its id (`?project=`) takes its name from the sidebar's projects.
+  const draftProject = drafted?.project ? { id: drafted.project.id, name: drafted.project.name || codeProjects.data?.projects?.find((row) => row.id === drafted.project!.id)?.name || "Project" } : null;
+  const agentDraft: ThreadPlace = { deviceId: selectedId, folder: drafted?.folder ?? null, project: draftProject };
   const setAgentDraft = (place: ThreadPlace) => {
     setDraft(place);
     if ((place.deviceId ?? null) !== selectedId && place.deviceId) setComputerId(place.deviceId);
@@ -178,11 +181,10 @@ export function CodeHome({
   const threadTitles = new Map(threadRows.map((row) => [row.id, row]));
   const sessionsMin = sessionsMinWidth(threadRows.filter((row) => (row.place.deviceId ?? null) === selectedId).map((row) => row.title));
   const needs = home.reviews.filter((review) => !review.completedAt);
-  const running = home.runs.filter((job) => job.status === "running" || job.status === "claimed").length;
   const noComputer = home.mode === "computers" && home.devices.isSuccess && places.length === 0;
   const job = useQuery({ queryKey: ["job", jobId], queryFn: () => api.job(jobId!), enabled: Boolean(jobId) });
   const activeThread = homeThread ? threadTitles.get(homeThread) ?? null : null;
-  const activePlace: ThreadPlace = activeThread ? { deviceId: activeThread.place.deviceId, folder: activeThread.place.folder } : agentDraft;
+  const activePlace: ThreadPlace = activeThread ? { deviceId: activeThread.place.deviceId, folder: activeThread.place.folder, project: activeThread.project ?? null } : agentDraft;
 
   // Ctrl/⌘+O opens a folder, Ctrl/⌘+Alt+N a new thread.
   useEffect(() => {
@@ -237,7 +239,8 @@ export function CodeHome({
         { id: "sessions", label: layout.sessionsOpen ? "Hide the sessions" : "Show the sessions", keys: "mod+b", run: () => layout.setSessionsOpen(!layout.sessionsOpen) },
         { id: "side", label: layout.sideOpen ? "Hide the right panel" : "Show the right panel", keys: "mod+alt+b", run: () => layout.setSideOpen(!layout.sideOpen) },
         ...(canTerminal ? [{ id: "terminal", label: "New terminal", keys: "ctrl+`", run: openTerminal }] : []),
-        { id: "theme", label: "Color theme", run: () => window.dispatchEvent(new Event(THEME_PICKER_EVENT)) },
+        { id: "theme", label: "Theme and fonts", run: () => window.dispatchEvent(new Event(THEME_PICKER_EVENT)) },
+        { id: "shortcuts", label: "Keyboard shortcuts", keys: "?", run: () => window.dispatchEvent(new Event(CODE_SHORTCUTS_EVENT)) },
         { id: "bigger", label: "Bigger text", keys: "mod+shift+=", run: () => setFontSize(Math.min(FONT_MAX, fontSize + 1)) },
         { id: "smaller", label: "Smaller text", keys: "mod+shift+-", run: () => setFontSize(Math.max(FONT_MIN, fontSize - 1)) },
         { id: "reset-size", label: "Reset text size", keys: "mod+shift+0", run: () => setFontSize(FONT_DEFAULT) },
@@ -274,7 +277,7 @@ export function CodeHome({
       kind: "thread",
       title,
       hint: live ? `${title} · working` : title,
-      icon: live ? <AgentActivityMark size="micro" kind="infinity" /> : <AgentIcon size={13} className="text-muted" aria-hidden />,
+      icon: <AgentIcon size={13} className={live ? "text-accent" : "text-muted"} aria-hidden />,
       data: { "thread-tab": key },
       closeLabel: "Close the thread's tab",
       onClose: threadTabs.length > 1 || key !== NEW_THREAD ? () => closeThread(key) : undefined,
@@ -308,9 +311,10 @@ export function CodeHome({
         onVisibleSelected={setVisibleSession}
         viewOnly={viewOnly}
         machine={{ deviceId: selectedId, online: selected?.online }}
-        current={{ deviceId: selectedId, folder: null }}
+        current={{ deviceId: selectedId, folder: agentDraft.folder }}
+        machineName={selected?.name ?? "this computer"}
         machineSwitch={noComputer ? null : <MachineSwitcher places={places} current={selected} onPick={pickMachine} />}
-        projects={home.repos.map((repo) => ({ path: repo.path, name: repo.name, branch: shortBranch(repo.branch), at: repo.at, kind: repo.kind }))}
+        repos={home.repos.map((repo) => ({ path: repo.path, name: repo.name, branch: shortBranch(repo.branch), at: repo.at, kind: repo.kind }))}
         worktrees={home.repos.filter((repo) => repo.kind === "run").map((repo) => ({ path: repo.path, name: repo.name, branch: shortBranch(repo.branch), at: repo.at, href: repo.href }))}
         loading={home.mode === "loading" || (home.mode === "computers" && home.devices.isLoading) || home.reposLoading}
         notice={
@@ -327,16 +331,16 @@ export function CodeHome({
           else openThread(thread.id);
         }}
         onNew={(place) => {
-          if (place?.folder) navigate.go(agentHref(place, { thread: "new" }));
+          // A new thread in a folder starts in that folder's window; otherwise here, with its project if it has one.
+          if (place?.folder) navigate.go(agentHref(place, { thread: "new", project: place.project?.id ?? null }));
           else {
-            if (place) setAgentDraft(place);
+            setAgentDraft({ deviceId: place?.deviceId ?? selectedId, folder: null, project: place?.project ?? null });
             openThread(null);
           }
         }}
         onOpenFolder={(place) => (place.folder ? navigate.go(agentHref(place, {})) : openThread(homeThread))}
         onBrowse={selected?.usable ? () => setPicking(true) : null}
         onHide={() => layout.setSessionsOpen(false)}
-        footer={<SessionsFooter local={home.mode === "local"} />}
       />
     </SessionsAside>
   );
@@ -377,29 +381,6 @@ export function CodeHome({
       testId="code-home"
       sessions={sessions}
       panel={rightPanel}
-      status={
-        <>
-          {selected ? (
-            <button type="button" className="ide-status-place" data-offline={selected.online ? undefined : ""} title={places.length > 1 ? "Switch the computer in the sessions" : selected.online ? "Online" : "Offline"} onClick={() => layout.setSessionsOpen(true)}>
-              <PlaceLabel place={selected} />
-            </button>
-          ) : null}
-          {selected?.version ? <StatusItem className="max-sm:hidden" title={selected.target.kind === "local" ? "Ensemble's version" : "Ensemble's version on this computer"}>v{selected.version}</StatusItem> : null}
-          {home.mode !== "loading" && !noComputer ? (
-            <StatusItem icon={GitPullRequestArrow} title="Agent changes to review" onClick={() => showPanel("reviews")}>
-              {needs.length} to review
-            </StatusItem>
-          ) : null}
-          {running ? (
-            <StatusItem icon={RefreshCw} href="/runs" title="Code runs working now" className="max-sm:hidden">
-              {running} running
-            </StatusItem>
-          ) : null}
-          <div className="flex-1" />
-          <FontSizeControl fontSize={fontSize} setFontSize={setFontSize} />
-          <WindowControls full={full} setFull={setFull} />
-        </>
-      }
     >
       <div className="code-tabbar" data-testid="code-home-tabs">
         <SideToggle layout={layout} side="sessions" />
@@ -444,6 +425,7 @@ export function CodeHome({
             </span>
           ) : null}
         </div>
+        <FullscreenButton full={full} setFull={setFull} />
         <SideToggle layout={layout} side="panel" />
       </div>
 
@@ -457,9 +439,9 @@ export function CodeHome({
                 if (id && key === NEW_THREAD) {
                   keepTabs(threadTabs.map((row) => (row === key ? id : row)));
                   setHomeThread(id);
-                  // A thread that works in a folder lives in that folder's window, with its files beside it.
+                  // The next new thread starts afresh. One that works in a folder lives in that folder's window, with its files beside it.
+                  setDraft({ deviceId: agentDraft.deviceId, folder: null });
                   if (agentDraft.folder) {
-                    setDraft({ deviceId: agentDraft.deviceId, folder: null });
                     keepTabs(threadTabs.filter((row) => row !== key));
                     setHomeThread(null);
                     navigate.go(agentHref(agentDraft, { thread: id }));
@@ -510,17 +492,6 @@ export function CodeHome({
       ) : null}
       {navigate.link}
     </CodeFrame>
-  );
-}
-
-function PlaceLabel({ place }: { place: CodePlace | null }) {
-  if (!place) return null;
-  return (
-    <span className="flex min-w-0 items-center gap-1.5">
-      <Laptop size={11} className="shrink-0" />
-      <span className="max-w-[16rem] truncate">{place.name}</span>
-      <OnlineDot online={place.online} />
-    </span>
   );
 }
 

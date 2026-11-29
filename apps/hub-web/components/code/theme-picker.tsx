@@ -22,6 +22,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
 import { ModalScope, cx } from "../ui";
+import { MONO_FONTS, UI_FONTS, monoFont, uiFont } from "@/lib/code-fonts";
 
 type Row = {
   key: string;
@@ -48,6 +49,8 @@ export function ThemePicker({
   onPreview,
   onCommit,
   onFavourites,
+  fonts = null,
+  onFont,
   onClose,
 }: {
   anchor: DOMRect | null;
@@ -59,6 +62,9 @@ export function ThemePicker({
   onPreview: (theme: IdeTheme | null) => void;
   onCommit: (theme: IdeTheme) => void;
   onFavourites: (next: ThemeFavourite[]) => void;
+  /** Code's window: its interface and code fonts, picked under the themes. */
+  fonts?: { ui: string; mono: string } | null;
+  onFont?: (kind: "ui" | "mono", id: string) => void;
   onClose: () => void;
 }) {
   const modalOwner = useContext(ModalScope);
@@ -262,8 +268,15 @@ export function ThemePicker({
     setPending(next);
   };
 
-  const top = window.innerWidth < 768 ? 12 : anchor ? Math.max(12, Math.min(anchor.bottom + 8, window.innerHeight - 420)) : 64;
+  // Under its button, right-aligned (a tab row); from a button low on the left (the sessions' foot), above it and left-aligned.
+  const phone = window.innerWidth < 768;
+  const low = !phone && anchor !== null && anchor.top > window.innerHeight / 2;
+  const leftSide = !phone && anchor !== null && anchor.left < window.innerWidth / 2;
+  const top = phone ? 12 : anchor ? Math.max(12, Math.min(anchor.bottom + 8, window.innerHeight - 420)) : 64;
   const right = anchor ? Math.max(12, window.innerWidth - anchor.right) : 16;
+  const bottom = low ? Math.max(12, window.innerHeight - anchor!.top + 8) : 0;
+  const place = low ? { bottom, maxHeight: `min(36rem, calc(100dvh - ${bottom + 12}px))` } : { top, maxHeight: `min(36rem, calc(100dvh - ${top + 12}px))` };
+  const side = leftSide ? { left: Math.max(12, anchor!.left) } : { right };
   let lastSection = "";
 
   return createPortal(
@@ -274,7 +287,7 @@ export function ThemePicker({
       data-ide-theme-picker=""
       data-modal-owner={modalOwner ?? undefined}
       className={cx("pop-in fixed flex w-[min(22.5rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-xl border border-line-strong bg-panel text-ink shadow-pop", "z-[130]")}
-      style={{ top, right, maxHeight: `min(32rem, calc(100dvh - ${top + 12}px))` }}
+      style={{ ...place, ...side }}
     >
       <div className="border-b border-line p-2">
         {onImport && <div className="mb-2 flex items-center justify-between gap-2"><span className="text-[10px] text-muted">VS Code color themes</span><button type="button" className="btn text-[11px]" onClick={() => file.current?.click()}><Upload size={12} />Import theme</button><input ref={file} type="file" className="hidden" accept=".vsix,.json,.jsonc" aria-label="Import VS Code theme" onChange={async (event) => {
@@ -372,6 +385,34 @@ export function ThemePicker({
         </div>
       ) : null}
       {note ? <p className="border-t border-line px-3 py-2 text-[12.5px] text-muted">{note}</p> : null}
+      {fonts && onFont ? (
+        <div className="border-t border-line px-3 pb-2.5 pt-2" data-testid="code-fonts">
+          {([["ui", "Font", UI_FONTS], ["mono", "Code font", MONO_FONTS]] as const).map(([kind, title, list]) => (
+            <div key={kind} className="mt-1 first:mt-0" role="radiogroup" aria-label={title}>
+              <div className="pb-1 text-[11px] font-semibold uppercase tracking-wide text-faint">{title}</div>
+              <div className="flex flex-wrap gap-1">
+                {list.map((font) => {
+                  const on = (kind === "ui" ? uiFont(fonts.ui) : monoFont(fonts.mono)).id === font.id;
+                  return (
+                    <button
+                      key={font.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      className="code-font-chip"
+                      style={{ fontFamily: font.stack }}
+                      title={font.note ? `${font.label}, as in ${font.note}` : font.label}
+                      onClick={() => onFont(kind, font.id)}
+                    >
+                      {font.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : null}
       <details className="border-t border-line px-3 py-2 text-[12px] text-muted">
         <summary className="cursor-pointer">Licenses for included themes</summary>
         <ul className="mt-2 space-y-1">

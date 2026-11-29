@@ -185,63 +185,104 @@ export function folderName(path: string | null | undefined): string {
   return trimmed.split(/[\\/]/).pop() || trimmed || path;
 }
 
-/** A folder the sessions list shows as a project: a repository Code knows, a thread's folder, or both. */
+/** A repository Code knows on the computer shown: the sessions list takes a folder's branch from it. */
 export type ProjectFolder = { path: string; name: string; branch: string | null; at: string | null; kind: "folder" | "workspace" | "run" };
+
+/** An Ensemble project the Agents sidebar shows (`AgentsProject`): made, picked or used there. */
+export type SidebarProject = { id: string; name: string; folder: string | null; deviceId: string | null; at: string };
 
 export type ThreadGroup = {
   key: string;
-  kind: "pinned" | "project" | "chats";
+  kind: "pinned" | "project" | "folder" | "chats";
   label: string;
+  /** A folder group's folder; a project's folder for its new threads (null: a new workspace folder). */
   folder: string | null;
   deviceId: string | null;
   branch: string | null;
-  /** Its latest activity: its newest thread, else when the repository was last used. */
+  /** The Ensemble project of a project group. */
+  projectId: string | null;
+  /** Its latest activity: its newest thread, else when the project last changed. */
   at: string;
   threads: CodeThread[];
 };
 
 /**
- * The sessions list, as Orca's projects: pinned threads first, then one project per folder (the
- * repositories Code knows on the computer shown, and every folder a thread works in), the window's own
- * first and the rest by their latest activity, and last "No folder" for threads in a new workspace
- * folder. Agent worktrees (run checkouts) are projects only when a thread works in one. Threads newest first.
+ * The sessions list, as Claude's and Cursor's: pinned threads first; then the Ensemble projects made or
+ * used in Agents, each with its threads; then one group per folder a thread works in, with its branch;
+ * last "No folder". A thread in a project shows under the project, never under its folder. A folder with
+ * no thread shows only while it is `current` (the window's folder, a new thread there not sent yet).
+ * Projects and folders go by their latest activity, the current folder first; threads newest first.
  */
-export function groupThreads(threads: readonly CodeThread[], pinned: ReadonlySet<string>, options: { repos?: readonly ProjectFolder[]; deviceId?: string | null; current?: string | null } = {}): ThreadGroup[] {
+export function groupThreads(
+  threads: readonly CodeThread[],
+  pinned: ReadonlySet<string>,
+  options: { projects?: readonly SidebarProject[]; repos?: readonly ProjectFolder[]; deviceId?: string | null; current?: string | null } = {},
+): ThreadGroup[] {
   const newestFirst = (rows: CodeThread[]) => [...rows].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const deviceId = options.deviceId ?? null;
   const top = newestFirst(threads.filter((row) => pinned.has(row.id)));
   const projects = new Map<string, ThreadGroup>();
-  const project = (folder: string, device: string | null, repo?: ProjectFolder) => {
-    const key = placeKey({ deviceId: device, folder });
-    const found = projects.get(key);
+  const project = (id: string, name: string, known?: SidebarProject) => {
+    const found = projects.get(id);
     if (found) return found;
-    const made: ThreadGroup = { key, kind: "project", label: repo?.name || folderName(folder), folder, deviceId: device, branch: repo?.branch ?? null, at: repo?.at ?? "", threads: [] };
-    projects.set(key, made);
+    // A project's folder is on one computer: on another, its new threads start without one.
+    const folder = known?.folder && (known.deviceId ?? null) === deviceId ? known.folder : null;
+    const made: ThreadGroup = { key: `project:${id}`, kind: "project", label: name, folder, deviceId, branch: null, projectId: id, at: known?.at ?? "", threads: [] };
+    projects.set(id, made);
     return made;
   };
-  for (const repo of options.repos ?? []) if (repo.kind !== "run") project(repo.path, deviceId, repo);
+  for (const row of options.projects ?? []) project(row.id, row.name, row);
+  const folders = new Map<string, ThreadGroup>();
+  const folderGroup = (folder: string, device: string | null) => {
+    const key = placeKey({ deviceId: device, folder });
+    const found = folders.get(key);
+    if (found) return found;
+    const repo = options.repos?.find((row) => row.path === folder);
+    const made: ThreadGroup = { key, kind: "folder", label: repo?.name || folderName(folder), folder, deviceId: device, branch: repo?.branch ?? null, projectId: null, at: "", threads: [] };
+    folders.set(key, made);
+    return made;
+  };
   const chats: CodeThread[] = [];
   for (const thread of threads) {
     if (pinned.has(thread.id)) continue;
-    if (!thread.place.folder) {
-      chats.push(thread);
-      continue;
-    }
-    const repo = options.repos?.find((row) => row.path === thread.place.folder);
-    project(thread.place.folder, thread.place.deviceId ?? deviceId, repo).threads.push(thread);
+    if (thread.project) project(thread.project.id, thread.project.name).threads.push(thread);
+    else if (thread.place.folder) folderGroup(thread.place.folder, thread.place.deviceId ?? deviceId).threads.push(thread);
+    else chats.push(thread);
   }
-  const groups = [...projects.values()].map((group) => {
+  if (options.current) folderGroup(options.current, deviceId);
+  const settle = (group: ThreadGroup): ThreadGroup => {
     const rows = newestFirst(group.threads);
     const newest = rows[0]?.updatedAt ?? "";
     return { ...group, threads: rows, at: newest > group.at ? newest : group.at };
-  });
-  groups.sort((a, b) => (a.folder === options.current ? -1 : b.folder === options.current ? 1 : b.at.localeCompare(a.at) || a.label.localeCompare(b.label)));
+  };
+  const byActivity = (a: ThreadGroup, b: ThreadGroup) => b.at.localeCompare(a.at) || a.label.localeCompare(b.label);
+  const projectGroups = [...projects.values()].map(settle).sort(byActivity);
+  const folderGroups = [...folders.values()]
+    .map(settle)
+    .sort((a, b) => (a.folder === options.current ? -1 : b.folder === options.current ? 1 : byActivity(a, b)));
   const ordered = newestFirst(chats);
   return [
-    ...(top.length ? [{ key: "pinned", kind: "pinned" as const, label: "Pinned", folder: null, deviceId, branch: null, at: top[0]!.updatedAt, threads: top }] : []),
-    ...groups,
-    ...(ordered.length ? [{ key: placeKey({ deviceId, folder: null }), kind: "chats" as const, label: "No folder", folder: null, deviceId, branch: null, at: ordered[0]!.updatedAt, threads: ordered }] : []),
+    ...(top.length ? [{ key: "pinned", kind: "pinned" as const, label: "Pinned", folder: null, deviceId, branch: null, projectId: null, at: top[0]!.updatedAt, threads: top }] : []),
+    ...projectGroups,
+    ...folderGroups,
+    ...(ordered.length ? [{ key: placeKey({ deviceId, folder: null }), kind: "chats" as const, label: "No folder", folder: null, deviceId, branch: null, projectId: null, at: ordered[0]!.updatedAt, threads: ordered }] : []),
   ];
+}
+
+const GREETINGS = [
+  (name: string) => `What are we shipping today${name}?`,
+  (name: string) => `Ready to hack${name}?`,
+  (name: string) => `What should we build next${name}?`,
+  (name: string) => `Got a bug for me${name}?`,
+  (name: string) => `Let's write some code${name}.`,
+  (name: string) => `What's on the roadmap${name}?`,
+];
+
+/** A new thread's greeting, as Claude Code's: one short line about the work, with the person's first name; one a day. */
+export function codeGreeting(name: string | null | undefined, now = new Date()): string {
+  const first = (name ?? "").trim().split(/\s+/)[0] ?? "";
+  const day = Math.floor((now.getTime() - now.getTimezoneOffset() * 60_000) / 86_400_000);
+  return GREETINGS[((day % GREETINGS.length) + GREETINGS.length) % GREETINGS.length]!(first ? `, ${first}` : "");
 }
 
 /** "now", "5m", "3h", "2d", "3w": how long ago, as the sessions list shows it. */
@@ -270,11 +311,11 @@ export type IdeView = "editor" | "agent";
 
 /**
  * Where a thread (or a folder) opens: its folder in the IDE, or Code's home for a thread with no
- * folder. `thread` "new" starts a thread there.
+ * folder. `thread` "new" starts a thread there, in `project` when one is named.
  */
-export function agentHref(place: { deviceId: string | null; folder: string | null }, options: { thread?: string | null; view?: IdeView; file?: string } = {}): string {
+export function agentHref(place: { deviceId: string | null; folder: string | null }, options: { thread?: string | null; view?: IdeView; file?: string; project?: string | null } = {}): string {
   const view = options.view ?? "agent";
-  const params = new URLSearchParams({ ...(place.deviceId ? { device: place.deviceId } : {}), ...(place.folder ? { repo: place.folder } : {}), view, ...(options.thread ? { thread: options.thread } : {}), ...(options.file ? { file: options.file } : {}) });
+  const params = new URLSearchParams({ ...(place.deviceId ? { device: place.deviceId } : {}), ...(place.folder ? { repo: place.folder } : {}), view, ...(options.thread ? { thread: options.thread } : {}), ...(options.project ? { project: options.project } : {}), ...(options.file ? { file: options.file } : {}) });
   return place.folder ? `/code/review?${params.toString()}` : `/code?${params.toString()}`;
 }
 

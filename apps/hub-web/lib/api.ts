@@ -1088,10 +1088,18 @@ export type CodeThread = {
   turns: number;
   last: { id: string; status: AgentJob["status"]; engine: string | null; model: string } | null;
   place: CodeThreadPlace;
+  /** The Ensemble project the thread is in (Agents projects, hub-api routes/code-projects.ts). */
+  project?: { id: string; name: string } | null;
   /** In the Bin: when it was deleted and when it goes for good. */
   deletedAt?: string;
   purgeAt?: string;
 };
+
+/**
+ * A project of the Agents sidebar (`GET /api/agent/projects`): an Ensemble project made, picked or used
+ * there, the folder its new threads start in (null: a new folder in Ensemble's workspace) and its threads.
+ */
+export type AgentsProject = { id: string; name: string; folder: string | null; deviceId: string | null; threads: number; at: string };
 
 /** Where a turn's reply was kept (`POST /api/agent/threads/:id/save`): a page, a task's page, meeting notes or a deliverable. */
 export type KeptPage = { kind: "page" | "task" | "meeting" | "deliverable"; id: string; pageId: string | null; taskId: string | null; title: string; href: string };
@@ -1875,7 +1883,12 @@ export const api = bindClient({
   restoreCodeThread: (id: string) => post<{ ok: true }>(`/api/agent/threads/${id}/restore`),
   purgeCodeThread: (id: string) => del<void>(`/api/agent/threads/${id}`),
   /** A thread with no folder works in a new folder in that computer's Ensemble workspace. */
-  createCodeThread: (data: { folder: string | null; deviceId?: string; title: string; message?: string }) => post<{ thread: CodeThread }>("/api/agent/threads", data),
+  createCodeThread: (data: { folder: string | null; deviceId?: string; title: string; message?: string; projectId?: string | null }) => post<{ thread: CodeThread }>("/api/agent/threads", data),
+  codeProjects: () => get<{ projects: AgentsProject[] }>("/api/agent/projects"),
+  /** A new Ensemble project by its name, or one that exists by its id, into the Agents sidebar. */
+  addCodeProject: (data: ({ name: string } | { id: string }) & { folder?: string | null; deviceId?: string | null }) => post<{ project: AgentsProject }>("/api/agent/projects", data),
+  setCodeProjectFolder: (id: string, data: { folder: string | null; deviceId?: string | null }) => patch<{ project: AgentsProject }>(`/api/agent/projects/${id}`, data),
+  removeCodeProject: (id: string) => del<{ ok: true }>(`/api/agent/projects/${id}`),
   codeThread: (id: string) => get<{ thread: { id: string; title: string; place: CodeThreadPlace; toolsOff?: string[] }; turns: CodeTurn[]; asks?: AgentDecisionRecord[] }>(`/api/agent/threads/${id}`),
   /** The thread is open on screen (`open`) or closed: while open its requests are answered in it, not in Needs me. */
   watchCodeThread: (id: string, open = true) => post<void>(`/api/agent/threads/${id}/watch`, { open }),

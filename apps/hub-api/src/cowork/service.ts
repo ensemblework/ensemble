@@ -34,6 +34,7 @@ import {
   participantNames,
   type MeetingPhase,
 } from "./meetings.js";
+import { ON_BOARD } from "../lib/node-tasks.js";
 import { nudgeQuestion, nudgeReasons, pathToDone, OPEN_STATUSES, type NudgeReason } from "./nudges.js";
 import {
   agentSummary,
@@ -881,7 +882,7 @@ export async function weeklyRecap(db: Db, userId: string, anchor?: string, accou
       select: { taskId: true },
       take: 2000,
     }),
-    db.task.findMany({ where: { userId, deletedAt: null, createdAt: both }, select: { createdAt: true, projectId: true }, take: 4000 }),
+    db.task.findMany({ where: { userId, deletedAt: null, createdAt: both, ...ON_BOARD }, select: { createdAt: true, projectId: true }, take: 4000 }),
     db.task.findMany({
       where: { userId, deletedAt: null, status: { in: [...OPEN_STATUSES] }, due: { lt: dayEdge(addCalendarDays(cutoff, 1)) } },
       orderBy: { due: "asc" },
@@ -1053,7 +1054,7 @@ export async function weeklyRecap(db: Db, userId: string, anchor?: string, accou
   const [projectRows, openRows] = projectIds.length
     ? await Promise.all([
         db.project.findMany({ where: { userId, deletedAt: null, id: { in: projectIds } }, select: { id: true, name: true } }),
-        db.task.groupBy({ by: ["projectId"], where: { userId, deletedAt: null, status: { in: [...OPEN_STATUSES] }, projectId: { in: projectIds } }, _count: { _all: true } }),
+        db.task.groupBy({ by: ["projectId"], where: { userId, deletedAt: null, status: { in: [...OPEN_STATUSES] }, projectId: { in: projectIds }, ...ON_BOARD }, _count: { _all: true } }),
       ])
     : [[], []];
   const names = new Map(projectRows.map((row) => [row.id, row.name]));

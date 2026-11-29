@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { hasModule } from "@ensemble/shared-types";
+import { ON_BOARD } from "../../lib/node-tasks.js";
 import { defineTool, toolOk } from "../types.js";
 
 const CAP = 1_200;
@@ -71,7 +72,7 @@ export const diagramContextTools = [
         if (!project) throw Object.assign(new Error("That project is not on your account."), { statusCode: 404 });
         const [deliverables, tasks, links, notes] = await Promise.all([
           ctx.prisma.deliverable.findMany({ where: { projectId, userId, deletedAt: null }, take: 12, select: { id: true, title: true, notes: true } }),
-          ctx.prisma.task.findMany({ where: { projectId, userId, deletedAt: null }, take: 12, select: { id: true, title: true, description: true } }),
+          ctx.prisma.task.findMany({ where: { projectId, userId, deletedAt: null, ...ON_BOARD }, take: 12, select: { id: true, title: true, description: true } }),
           ctx.prisma.projectRepo.findMany({ where: { projectId }, select: { repoId: true } }),
           ctx.prisma.meetingNote.findMany({ where: { projectId, userId }, orderBy: { askedAt: "desc" }, take: 5, select: { id: true, title: true, answer: true, prompt: true } }),
         ]);
