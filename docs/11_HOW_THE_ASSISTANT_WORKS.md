@@ -165,6 +165,23 @@ It has two kinds of scenario: actions (the expected tool runs, or waits for Appl
 
 A busy or slow server (a time-out, 408, 5xx, a dropped connection) is asked once more, with 20 seconds. A page the site refuses (401, 403, 429, 451, 503), that is gone (404, 410) or that failed twice is read from the Internet Archive's latest copy when there is one, unless its link has a query, a fragment or a user name (it may be signed or private, so it never leaves Ensemble): the page's address goes to archive.org's availability API, and the copy is fetched without its toolbar (`id_`). The result says `source: "web-archive"` and `archivedAt`, and its note says prices, hours and stock may have changed. With no copy, the refusal says what to do next (another source, `hub_web_search` for a moved page, `browser_extract` on a node's browser).
 
+`hub_check_links {urls}` checks up to 20 links, five at a time, within 30 seconds for the whole batch (10 seconds a link at most, a busy server asked once more while time is left). A reviewer uses it before approving the links in a draft. Checking a link must not act on it:
+
+- **HEAD first.** Each link is asked with HEAD through `probePublicLink` (`tools/save-file.ts`), which keeps every guard of `fetchPublicFile` (http(s) only, each hop's address checked when it connects, at most 5 redirects). Only a server that refuses HEAD (405 or 501) gets a GET, and that reads at most 256 KB, then stops. So a title comes back only from such a server.
+- **One-time links are never opened.** A link that looks one-time is reported `not opened` ("looks like a one-time link") without a request (`oneTimeLink`). That covers a path that unsubscribes, confirms, verifies or activates, a magic sign-in, an invite to accept, a password reset, a JWT, a token-like query parameter (`token`, `code`, `key`, `signature`, ...), or a long random-looking string. A link that redirects to such a link is not followed there.
+
+Verdicts:
+
+- `works`: it answered, and nothing suggests it is the wrong page.
+- `maybe`: it answered, but perhaps not with the page meant (`linkDoubts`). Each case gets a note: it ends on another site (`www.` aside) or on the site's home page; it ends on a sign-in page (by its address, or a password field in what was read); the page is nearly empty (under 512 bytes); its title says not found; or the domain is parked (a parking service's host, or "this domain is for sale" in what was read).
+- `broken`: 404, 410 or another error status.
+- `refuses automated reads`: 401, 403, 429, 451 or 503. It may still work in a browser, so it is not called broken.
+- `did not answer`.
+- `not opened`: a one-time link.
+- `not checked`: a private address, not http(s), or the batch ran out of time.
+
+`finalUrl` names where a redirect ended, except when the redirect only added or removed a trailing slash.
+
 It runs no page script and signs in nowhere; a page that needs either says so, and the `web-research` playbook sends that work to an Ensemble Node.
 
 The playbook's order: search, read the official source (directly by its address when results do not show it), answer with the links read. A Hub chat turn makes at most three searches (`WEB_SEARCHES_PER_TURN` in `tools/graph.ts`, counted on `ToolContext.turn`); the next asks for a page to be read or an answer instead, because a small model with poor results otherwise searches until its steps run out.
