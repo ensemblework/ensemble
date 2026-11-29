@@ -25,7 +25,7 @@ import { truncateText } from "../lib/text.js";
 import { SELECT_API, LIVE_API, LOGIN_CHECKS_API, CodeAnswer, NODE_FILE_MAX_BYTES, NODE_FILES_API, NODE_TOOL_FOREGROUND_MS, NODE_TOOL_MAX_SECONDS, NODE_TOOL_WRITE_BYTES, NODE_TOOLS_OWN_FOLDER, NodeCaptureAnswer, NodeToolAsk, NodeToolRequest, WEB_TOOLS } from "../remote/contract.js";
 import { BROWSER_TOOLS } from "../browser/tool-specs.js";
 import { findInSnapshot } from "../browser/find.js";
-import { moneyClick, moneyClickMessage, refLabel } from "../browser/risky.js";
+import { moneyClick, moneyClickMessage, moneyInForm, moneyOnPage, refLabel, unknownTargetMessage, unnamedOnPayment } from "../browser/risky.js";
 import { CAPTURE_TOOLS } from "../capture/tool-specs.js";
 import { dangerousCommand, dangerousMessage, needsAdministrator } from "../device-tools/dangerous.js";
 import { grantUpload } from "../evidence/grants.js";
@@ -818,22 +818,26 @@ function sudoTool(scope: NodeScope): AnyHubTool {
  * tabs, apps and evidence last across its conversations and its background work.
  */
 /** The latest snapshot of each tab a node read, so a click's element is known without reading the page again. */
-const SNAPSHOTS = new Map<string, { text: string; at: number }>();
+const SNAPSHOTS = new Map<string, { text: string; url: string; at: number }>();
 const SNAPSHOT_MS = 20 * 60_000;
 
-function rememberSnapshot(key: string, text: string): void {
+function rememberSnapshot(key: string, text: string, url = ""): void {
   SNAPSHOTS.delete(key);
-  SNAPSHOTS.set(key, { text, at: Date.now() });
+  SNAPSHOTS.set(key, { text, url, at: Date.now() });
   for (const [old, entry] of SNAPSHOTS) {
     if (SNAPSHOTS.size <= 300 && Date.now() - entry.at < SNAPSHOT_MS) break;
     SNAPSHOTS.delete(old);
   }
 }
 
-function snapshotOf(key: string): string | null {
+function snapshotOf(key: string): { text: string; url: string } | null {
   const entry = SNAPSHOTS.get(key);
-  return entry && Date.now() - entry.at < SNAPSHOT_MS ? entry.text : null;
+  return entry && Date.now() - entry.at < SNAPSHOT_MS ? entry : null;
 }
+
+/** Tools that change what a tab shows: its snapshot is read again before the next click is judged. */
+const CHANGES_TAB = new Set(["browser_open", "browser_click", "browser_type", "browser_press", "browser_select_option", "browser_upload", "browser_view", "browser_login_needed", "browser_set_location", "browser_close"]);
+const PRESS_KEYS = /(^|\+)(Enter|NumpadEnter|Return|Space| )$/i;
 
 export function captureOperation(scope: Pick<NodeScope, "node">): string {
   return `node:${scope.node.id}:own`;
@@ -966,10 +970,23 @@ export function captureTools(scope: NodeScope): AnyHubTool[] {
     const answer = NodeCaptureAnswer.safeParse(done.body);
     const result = (answer.success ? answer.data.result : null) as { snapshot?: unknown; title?: unknown; url?: unknown } | null;
     if (!answer.success || !answer.data.ok || typeof result?.snapshot !== "string") throw new ToolBlockedError(answer.success && answer.data.error ? answer.data.error.message : `There is no tab ${tab} to read.`, "List the tabs with browser_tabs, or open one with browser_open.");
-    remember(computer, tab, result.snapshot);
-    return { text: result.snapshot, title: typeof result.title === "string" ? result.title : "", url: typeof result.url === "string" ? result.url : "" };
+    const url = typeof result.url === "string" ? result.url : "";
+    rememberSnapshot(keyOf(done.device.id, tab), result.snapshot, url);
+    return { text: result.snapshot, title: typeof result.title === "string" ? result.title : "", url };
   };
-  const remember = (computer: string | undefined, tab: string, text: string) => rememberSnapshot(`${node.id}|${computer ?? ""}|${tab}`, text);
+  /** The cache key: this node, the computer it resolved to (not the name given) and the tab. */
+  const keyOf = (deviceId: string, tab: string) => `${node.id}|${deviceId}|${tab}`;
+  /** The tab's latest snapshot this node read, or one read now; null when there is none to read. */
+  const pageOf = async (ctx: ToolContext, computer: string | undefined, deviceId: string, tab: string, raw: unknown): Promise<{ text: string; url: string } | ToolResult | null> =>
+    snapshotOf(keyOf(deviceId, tab)) ?? (await snapshotNow(ctx, computer, tab, raw).catch(() => null));
+  const unknownTarget = () => {
+    const refusal = unknownTargetMessage();
+    return new ToolBlockedError(refusal.message, refusal.remedy);
+  };
+  const moneyRefusal = (what: string, label: string) => {
+    const refusal = moneyClickMessage(what, label);
+    return new ToolBlockedError(refusal.message, refusal.remedy);
+  };
   return specs.map((spec) =>
     defineTool({
       name: spec.name,
@@ -997,26 +1014,41 @@ export function captureTools(scope: NodeScope): AnyHubTool[] {
           if (!found.total) return toolOk(`${head}\nNothing on the page contains “${String(input.query)}”. Try fewer or other words, scroll, or take a browser_snapshot.`, { total: 0 });
           return toolOk(`${head}\n${found.total} line${found.total === 1 ? "" : "s"} match “${String(input.query)}”${found.total > found.lines.length ? ` (the first ${found.lines.length})` : ""}:\n${found.lines.join("\n")}`, { total: found.total, lines: found.lines });
         }
-        // Never a click that buys, pays, books, subscribes or fills a cart (browser/risky.ts), on any computer.
-        if (spec.name === "browser_click" && typeof input.tab === "string" && typeof input.ref === "string") {
-          let label = refLabel(snapshotOf(`${node.id}|${computer ?? ""}|${input.tab}`) ?? "", input.ref);
-          if (!label) {
-            const page = await snapshotNow(ctx, computer, input.tab, raw).catch(() => null);
-            if (page && !("text" in page)) return page;
-            label = page ? refLabel(page.text, input.ref) : "";
+        // Never a click or key that buys, pays, books, subscribes or fills a cart (browser/risky.ts), judged here so it holds
+        // on a computer of any version; one whose target cannot be named is not made either.
+        const tab = typeof input.tab === "string" ? input.tab : null;
+        const presses = spec.name === "browser_press" && typeof input.key === "string" && PRESS_KEYS.test(input.key);
+        const submits = spec.name === "browser_type" && input.submit === true;
+        let device: Device | null = null;
+        if (tab && (spec.name === "browser_click" || presses || submits)) {
+          device = await toolComputer(prisma, node.userId, computer, { browser: spec.name });
+          const page = await pageOf(ctx, computer, device.id, tab, raw);
+          if (page && !("text" in page)) return page;
+          if (!page) throw unknownTarget();
+          if (spec.name === "browser_click") {
+            const label = typeof input.ref === "string" ? refLabel(page.text, input.ref) : "";
+            if (!label) throw unknownTarget();
+            const money = moneyClick(label) ?? (unnamedOnPayment(label, page.url) ? "buy or pay" : null);
+            if (money) throw moneyRefusal(money, label || "an unnamed button on a payment page");
           }
-          const money = moneyClick(label);
-          if (money) {
-            const refusal = moneyClickMessage(money, label);
-            throw new ToolBlockedError(refusal.message, refusal.remedy);
+          if (submits && typeof input.ref === "string") {
+            const inForm = moneyInForm(page.text, input.ref);
+            if (inForm) throw moneyRefusal(moneyClick(inForm)!, inForm);
+          }
+          // A computer before browser 3 does not check what has focus: any buy button on the page could be pressed.
+          const caps = (device.capabilities ?? {}) as { browser?: unknown };
+          if (presses && !(typeof caps.browser === "number" && caps.browser >= SELECT_API)) {
+            const onPage = moneyOnPage(page.text);
+            if (onPage) throw moneyRefusal(moneyClick(onPage)!, onPage);
           }
         }
         const operation = captureOperation(scope);
         const done = await send(ctx, computer, spec.name, input, raw);
         if (isResult(done)) return done;
+        if (tab && CHANGES_TAB.has(spec.name)) SNAPSHOTS.delete(keyOf(done.device.id, tab));
         const kept = await keepCaptures(ctx, scope, done, operation, DOCUMENTS.has(spec.name) ? "none" : "pictures", EXPECTS[spec.name]);
-        const snapshot = spec.name === "browser_snapshot" ? (kept.answer.result as { snapshot?: unknown } | undefined)?.snapshot : undefined;
-        if (typeof snapshot === "string" && typeof input.tab === "string") remember(computer, input.tab, snapshot);
+        const read = spec.name === "browser_snapshot" ? (kept.answer.result as { snapshot?: unknown; url?: unknown } | undefined) : undefined;
+        if (typeof read?.snapshot === "string" && tab) rememberSnapshot(keyOf(done.device.id, tab), read.snapshot, typeof read.url === "string" ? read.url : "");
         const { login } = kept.answer;
         // The tab waits for the owner to sign in (B11): one owner-only card; the turn parks and the node is woken when it ends.
         if (login) {

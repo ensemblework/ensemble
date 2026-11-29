@@ -14,7 +14,7 @@ import { shopStores, shopSummary } from "./shop/index.js";
 import { BROWSER_TOOLS, inputSchema, type ToolSpec } from "./tool-specs.js";
 import { parseLeniently } from "../assistant/forgiving-input.js";
 import { findInSnapshot } from "./find.js";
-import { moneyClick, moneyClickMessage } from "./risky.js";
+import { moneyClick, moneyClickMessage, unknownTargetMessage, unnamedOnPayment } from "./risky.js";
 import { extractPage, fetchUrl, fileOnTab, PageAnswered, readAnsweredPage, setLocation, viewPage, type ExtractResult, type FetchResult, type ViewResult } from "./web.js";
 
 export { BROWSER_TOOLS, inputSchema, type ToolSpec };
@@ -76,6 +76,30 @@ function extractSummary(page: ExtractResult): string {
 
 function fetchSummary(file: FetchResult): string {
   return `Downloaded ${file.name} (${file.mime}, ${size(file.size)}) from ${file.url}.`;
+}
+
+/** A tab that is gone, not this work's or paused keeps its own error; any other failure to read a target is null (refused). */
+const passTabErrors = (error: unknown): null => {
+  if (error instanceof BrowserError && ["not_found", "not_yours", "sensitive"].includes(error.code)) throw error;
+  return null;
+};
+
+/** Keys that press the focused control or submit its form. */
+const PRESSES = /(^|\+)(Enter|NumpadEnter|Return|Space| )$/i;
+
+/** The refusal for a click or key whose targets buy (or cannot be read: null), else null. */
+function refusedPress(labels: string[] | null, url: string): ToolCallResult | null {
+  if (labels === null || labels.some((label) => typeof label !== "string")) {
+    const unknown = unknownTargetMessage();
+    return { ok: false, error: { code: "refused", message: `${unknown.message} ${unknown.remedy}` } };
+  }
+  for (const label of labels) {
+    const money = moneyClick(label) ?? (unnamedOnPayment(label, url) ? "buy or pay" : null);
+    if (!money) continue;
+    const refusal = moneyClickMessage(money, label || "an unnamed button on a payment page");
+    return { ok: false, error: { code: "refused", message: `${refusal.message} ${refusal.remedy}` } };
+  }
+  return null;
 }
 
 /** Tools that only read a tab: a tab id that is gone means the one the work used last. Acting tools never guess. */
@@ -201,22 +225,31 @@ async function runCall(broker: BrowserBroker, name: string, input: unknown, cont
         return withLogin({ ok: true, summary: `Chose ${(info.selected ?? (a.values as string[])).map((value) => `“${value}”`).join(", ")} in ${a.ref as string}; the tab shows ${info.title || info.url}.`, result: info }, info.tab);
       }
       case "browser_click": {
-        // Never a click that buys, pays, books, subscribes or fills a cart (risky.ts).
-        const label = await op.label(a.tab as string, a.ref as string).catch(() => "");
-        const money = moneyClick(label);
-        if (money) {
-          const refusal = moneyClickMessage(money, label);
-          return { ok: false, error: { code: "refused", message: `${refusal.message} ${refusal.remedy}` } };
-        }
+        // Never a click that buys, pays, books, subscribes or fills a cart (risky.ts); one whose target cannot be named is not made either.
+        const target = await op.label(a.tab as string, a.ref as string).catch(passTabErrors);
+        const refused = refusedPress(target ? [target.label] : null, target?.url ?? "");
+        if (refused) return refused;
         const info = await op.click(a.tab as string, a.ref as string, { button: a.button as "left" | undefined, double: a.double as boolean | undefined });
         return withLogin({ ok: true, summary: `Clicked ${a.ref as string}; the tab shows ${info.title || info.url}.`, result: info }, info.tab);
       }
       case "browser_type": {
+        // Submitting presses Enter in the field: its form's submit controls are checked as a click on them would be.
+        if (a.submit) {
+          const targets = await op.enterTargets(a.tab as string, a.ref as string).catch(passTabErrors);
+          const refused = refusedPress(targets?.labels ?? null, targets?.url ?? "");
+          if (refused) return refused;
+        }
         const info = await op.type(a.tab as string, a.ref as string, a.text as string, { submit: a.submit as boolean | undefined, slowly: a.slowly as boolean | undefined });
         const typed = { ok: true as const, summary: `Typed into ${a.ref as string}.`, result: info };
         return a.submit ? withLogin(typed, info.tab) : typed;
       }
       case "browser_press": {
+        // Enter or Space presses what has focus, and Enter submits its form.
+        if (PRESSES.test(a.key as string)) {
+          const targets = await op.enterTargets(a.tab as string).catch(passTabErrors);
+          const refused = refusedPress(targets?.labels ?? null, targets?.url ?? "");
+          if (refused) return refused;
+        }
         const info = await op.press(a.tab as string, a.key as string);
         return withLogin({ ok: true, summary: `Pressed ${a.key as string}.`, result: info }, info.tab);
       }
