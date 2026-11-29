@@ -313,12 +313,33 @@ export async function busy(drive: Drive): Promise<string[]> {
     prisma.nodeRun.count({ where: { userId: owner, reportedAt: null } }),
     prisma.nodeMission.count({ where: { userId: owner, status: { in: ["running", "replanning", "reporting"] } } }),
   ]);
+  const cards = await cardsDue(drive);
   return [
     ...(turns ? [`turns ${turns}`] : []),
     ...(jobs ? [`runs ${jobs}`] : []),
     ...(runs ? [`unreported runs ${runs}`] : []),
     ...(missions ? [`missions ${missions}`] : []),
+    ...(cards ? [`cards waiting for the owner ${cards}`] : []),
   ];
+}
+
+/**
+ * Cards the owner (the harness) will still answer: pending, not yet handled, and of a kind it answers.
+ * With --card-delay a card raised as the work ends (a picture held for preview, say) waits out the
+ * delay; until it is answered the task is not quiet, or it would end with the card never seen.
+ */
+async function cardsDue(drive: Drive): Promise<number> {
+  const state = states.get(drive);
+  if (!state || state.holding || !state.answer || state.cardDelayMs === 0) return 0;
+  const prisma = drive.world.prisma;
+  const decisions = await prisma.agentDecision.findMany({ where: { userId: drive.owner.id, status: "pending" }, select: { id: true } });
+  const rooms = await ownerRooms(drive);
+  const cards = await prisma.nodeMessage.findMany({ where: { roomId: { in: rooms }, createdAt: { gte: new Date(drive.started) }, kind: "approval", data: { path: ["status"], equals: "pending" } }, select: { id: true, kind: true, data: true, createdAt: true } });
+  const answerable = cards.filter((card) => {
+    const plan = planCard(card);
+    return plan && !("skip" in plan);
+  });
+  return [...decisions, ...answerable].filter((row) => !state.handled.has(row.id)).length;
 }
 
 /**

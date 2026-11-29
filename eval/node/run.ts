@@ -72,10 +72,10 @@ const RUN_NOTES = [
 ];
 
 type Effort = "low" | "medium" | "high";
-type Args = { tasks: string; agent: string; model: string; effort: Effort | null; sessionModel: string; cardDelayS: number | null; realistic: boolean; runMode: "ask" | "review" | "unattended" | null; repeat: number; label: string; judgeModel: string; regrade: string | null; combine: string | null; report: string | null; summary: string | null; cleanup: string | null; workDir: string; keep: boolean; protect: string[]; ignoreRequires: boolean };
+type Args = { tasks: string; agent: string; model: string; effort: Effort | null; sessionModel: string; cardDelayS: number | null; realistic: boolean; runMode: "ask" | "review" | "unattended" | null; repeat: number; label: string; judgeModel: string; regrade: string | null; combine: string | null; report: string | null; summary: string | null; cleanup: string | null; bundles: string | null; workDir: string; keep: boolean; protect: string[]; ignoreRequires: boolean };
 
 function parseArgs(argv: string[]): Args {
-  const args: Args = { tasks: "all", agent: "copilot-cli", model: "gpt-6-luna", effort: null, sessionModel: "", cardDelayS: null, realistic: false, runMode: null, repeat: 1, label: "", judgeModel: "gpt-6-luna", regrade: null, combine: null, report: null, summary: null, cleanup: null, workDir: tmpdir(), keep: false, protect: [], ignoreRequires: false };
+  const args: Args = { tasks: "all", agent: "copilot-cli", model: "gpt-6-luna", effort: null, sessionModel: "", cardDelayS: null, realistic: false, runMode: null, repeat: 1, label: "", judgeModel: "gpt-6-luna", regrade: null, combine: null, report: null, summary: null, cleanup: null, bundles: null, workDir: tmpdir(), keep: false, protect: [], ignoreRequires: false };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i]!;
     const value = () => {
@@ -110,6 +110,7 @@ function parseArgs(argv: string[]): Args {
     else if (flag === "--summary") args.summary = value();
     else if (flag === "--cleanup") args.cleanup = value();
     else if (flag === "--work-dir") args.workDir = resolve(value());
+    else if (flag === "--bundles") args.bundles = resolve(value());
     else if (flag === "--keep") args.keep = true;
     else if (flag === "--ignore-requires") args.ignoreRequires = true;
     else if (flag === "--protect") args.protect.push(...value().split(",").map((id) => id.trim()).filter(Boolean));
@@ -350,6 +351,9 @@ async function main(): Promise<void> {
   const before = copilotSessionIds();
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
   const file = `${stamp}-${args.label}`;
+  // Eval v2 tasks write an evidence bundle per task (eval/node/v2/BUNDLE.md) in --bundles (several runs can share one), else in the work dir.
+  process.env.NODE_EVAL_RUN_ID = args.bundles ? basename(args.bundles) : `${stamp.slice(0, 16)}-${commit()}-${args.label}`;
+  process.env.NODE_EVAL_BUNDLES = args.bundles ?? join(args.workDir, "nv2-bundles", file);
   const saved: Saved = { label: args.label, stamp, commit: commit(), agent: args.agent, model: args.model, judgeModel: args.judgeModel, effort: args.effort, sessionModel: args.sessionModel, cardDelayS: args.cardDelayS ?? 0, realistic: args.realistic, runMode: args.runMode, tasks: tasks.map((task) => task.id), repeat: args.repeat, startedAt: new Date().toISOString(), finishedAt: null, results: [], cleanup: [], notes: [...RUN_NOTES] };
   log(`${tasks.length} tasks × ${args.repeat} on ${args.agent} ${args.model} (effort ${args.effort ?? "unset"}, sessions ${args.sessionModel}${args.cardDelayS ? `, cards answered after ${args.cardDelayS} s` : ""}${args.realistic ? ", realistic" : ""}${args.runMode ? `, run mode ${args.runMode}` : ""}), judge ${args.judgeModel}. Results: ${relative(REPO, join(RESULTS, file))}.{json,md}`);
   const runnable = (task: Task) => args.ignoreRequires || !missing(task.requires);

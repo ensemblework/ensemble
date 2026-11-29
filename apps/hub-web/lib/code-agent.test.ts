@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { agentHref, codeGreeting, commandOf, compactCount, elapsed, ensembleTool, groupThreads, linkedTasks, recordLinks, relativeIn, shortAgo, splitMentions, thought, threadTitle, toolKind, toolLine, toolOutput, toolPath, withMentions, workRows } from "./code-agent";
+import { agentHref, codeGreeting, commandOf, compactCount, promptPeek, railBarWidth, elapsed, ensembleTool, groupThreads, linkedTasks, recordLinks, relativeIn, shortAgo, splitMentions, thought, threadTitle, toolKind, toolLine, toolOutput, toolPath, withMentions, workRows } from "./code-agent";
 import type { CodeThread } from "./api";
 import type { TraceEntry } from "./run-trace";
 
@@ -122,6 +122,18 @@ test("a new thread greets the person by first name, one line a day", () => {
   assert.notEqual(codeGreeting("Mira Chen", new Date(2026, 10, 30, 9)), line, "another the next day");
   assert.doesNotMatch(codeGreeting(null, day), /,/, "no name, no comma");
   assert.doesNotMatch(codeGreeting("  ", day), /, [?.]/);
+});
+
+test("the history rail peeks at each message's first words and draws longer messages as longer bars", () => {
+  assert.equal(promptPeek("  Fix the invoice totals  \n\nthey round each line"), "Fix the invoice totals");
+  assert.equal(promptPeek("```ts\nconst a = 1;\n```\nExplain this"), "Explain this", "pasted code is not the peek");
+  assert.equal(promptPeek("- first point\n- second"), "first point");
+  const long = promptPeek("This is going to be slightly big task with a lot of asks, but lets start with a couple of ground rules first, we are working on the ensemble repo", 60);
+  assert.ok(long.length <= 61 && long.endsWith("…") && !long.includes(" …"), long);
+  assert.equal(promptPeek(withMentions("Do @task:Fix the export", [{ kind: "task", id: "5f1c2a7c-5b3c-4f4e-9a21-3d1c2b4a5e6f", label: "Fix the export" }])), "Do @task:Fix the export");
+  assert.equal(railBarWidth(1), 6);
+  assert.ok(railBarWidth(7) < railBarWidth(40) && railBarWidth(40) < railBarWidth(400) && railBarWidth(400) <= 30);
+  assert.equal(railBarWidth(100_000), 30);
 });
 
 test("a thread opens where it works: its folder in the editor's window, or Code's home with no folder", () => {

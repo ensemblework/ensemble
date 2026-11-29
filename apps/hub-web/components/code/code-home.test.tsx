@@ -87,6 +87,10 @@ test("Code's home is agent first: a new chat in the middle, only folders with th
     assert.equal(view.host.querySelectorAll('[aria-label="Hide the panel"], [aria-label="Show the panel"]').length, 1, "one button for the right panel");
     const foot = view.host.querySelector('[data-testid="code-sessions"] .code-sessions-foot')!;
     assert.deepEqual([...foot.querySelectorAll(".code-foot-tools button")].map((button) => button.getAttribute("aria-label")), ["Color theme", "Fonts", "Keyboard shortcuts"]);
+    // A popover opened in the window is drawn outside it, yet takes its colours (no Hub theme leaking in).
+    await act(async () => foot.querySelector<HTMLButtonElement>('[data-testid="code-fonts-button"]')!.click());
+    assert.ok(document.querySelector('[data-popover][data-code-layer] [data-testid="code-fonts"]'), "the fonts popover is a Code layer");
+    assert.match(document.getElementById("code-layer-theme")?.textContent ?? "", /^\[data-code-layer\]\{color-scheme:/);
   } finally {
     await view.done();
     fake.restore();
@@ -155,10 +159,12 @@ test("a thread needs no repository: a new one starts with No folder, and the fol
     assert.ok(agent, "the agent, without opening a repository");
     assert.match(agent.querySelector('[data-testid="agent-placebar"]')?.textContent ?? "", /No folder/);
     assert.ok(agent.querySelector('[data-testid="agent-empty"] h2')?.textContent, "a greeting over the box");
-    // What to try just over the box; where it works just under it, as Claude's.
+    // Where it works in a strip tucked over the box, as Codex's, with the project to pick; what to try over that.
     const composer = agent.querySelector('[data-testid="agent-composer"] .agent-composer')!;
-    assert.equal(composer.previousElementSibling?.getAttribute("data-testid"), "agent-suggestions");
-    assert.ok(composer.nextElementSibling?.matches(".agent-below") && composer.nextElementSibling.querySelector('[data-testid="agent-placebar"]'));
+    const strip = composer.previousElementSibling!;
+    assert.equal(strip.getAttribute("data-testid"), "agent-placebar");
+    assert.match(strip.querySelector('[data-testid="agent-project"]')?.textContent ?? "", /No project/);
+    assert.equal(strip.previousElementSibling?.getAttribute("data-testid"), "agent-suggestions");
     assert.doesNotMatch(agent.querySelector('[data-testid="agent-placebar"]')?.textContent ?? "", /This (Mac|server)/, "no computer chip: the sessions show the computer");
     assert.ok(view.host.querySelector('[data-testid="agent-sessions"]'), "its sessions on the left");
 
