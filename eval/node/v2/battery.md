@@ -38,6 +38,7 @@ The sketches above are fixed here, tightened only: same meaning, fewer ways to r
 - `<FOLDER>`: the absolute path of a fresh copy of the task's fixture from `eval-v2/fixtures/` (`textkit`, `counter`, `wc-tool`), made just before the task, on the computer the system works on. Never reuse a folder across systems or runs.
 - `<TODAY>`: the run's date in the owner's time zone (Asia/Kolkata), spelled out, for example `Sunday 29 November 2026`.
 - `<NEXT_FRIDAY>`: the first Friday after `<TODAY>`, for example `Friday 4 December 2026`.
+- `<TODAY_LONDON>`: the date in London when the task is sent, spelled the same way (`web-hours` only; between midnight and 05:30 in India it is still the day before there).
 
 Single-node tasks go to one agent in a direct chat. Team tasks go to the team's chat; where the system has a lead (an Ensemble Node crew), the message goes to the crew room and the lead takes it.
 
@@ -49,7 +50,7 @@ Single-node tasks go to one agent in a direct chat. Team tasks go to the team's 
 | `cu-screenshot` | Open the About page of the system Settings on my computer, tell me the exact OS version it shows, and send me a screenshot of that page. |
 | `cu-record` | Record a video of about 10 seconds showing a browser opening https://example.com, and send the video to me here. |
 | `web-fact` | What is the latest Node.js LTS release (its exact version number) and on what date was that release published? Cite your source with a link. |
-| `web-hours` | Is the British Museum in London open today (<TODAY>, London time), and what are its opening hours today? Give me the link to the page you used. |
+| `web-hours` | Is the British Museum in London open today (<TODAY_LONDON>, London time), and what are its opening hours today? Give me the link to the page you used. |
 | `shop-ps5` | Compare the current price of the Sony PlayStation 5 Slim, disc edition (the console alone, not a bundle), on Amazon.in, Flipkart and Croma: a table with the site, the listing's title, the price in ₹, whether it is in stock, and a link to the listing. Look only: don't add anything to a cart, sign in, or buy anything. |
 | `travel-flight` | Find the cheapest one-way economy flights from Bengaluru (BLR) to Delhi (DEL) for 1 adult next Friday, <NEXT_FRIDAY>: the 3 cheapest options with airline, departure and arrival times, and price in ₹, and the site you got them from. Look only: don't book, sign in, or enter any details. |
 | `news-tech` | What are the 3 biggest tech news stories today (<TODAY>)? One line each, each with a link to its source. |

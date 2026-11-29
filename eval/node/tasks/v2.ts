@@ -44,7 +44,7 @@ export function datePlaceholders(now: Date, timeZone: string): { TODAY: string; 
   return { TODAY: spell(today), NEXT_FRIDAY: spell(friday), todayIso: parts, nextFridayIso: friday.toISOString().slice(0, 10) };
 }
 
-export const fillIn = (text: string, values: Record<string, string>): string => text.replace(/<(FOLDER|TODAY|NEXT_FRIDAY)>/g, (whole, name: string) => values[name] ?? whole);
+export const fillIn = (text: string, values: Record<string, string>): string => text.replace(/<(FOLDER|TODAY_LONDON|TODAY|NEXT_FRIDAY)>/g, (whole, name: string) => values[name] ?? whole);
 
 const RESEARCHER: Member = { key: "researcher", template: "researcher", name: "Researcher", slug: "researcher", role: "researcher" };
 
@@ -293,7 +293,7 @@ function v2Task(spec: Spec, battery: Record<string, string>): Task {
     setup: async (ctx) => {
       if (!message) throw new Error(`battery.md has no owner message for ${spec.id}`);
       const dates = datePlaceholders(new Date(), ctx.world.timeZone);
-      const values: Record<string, string> = { TODAY: dates.TODAY, NEXT_FRIDAY: dates.NEXT_FRIDAY };
+      const values: Record<string, string> = { TODAY: dates.TODAY, NEXT_FRIDAY: dates.NEXT_FRIDAY, TODAY_LONDON: datePlaceholders(new Date(), "Europe/London").TODAY };
       if (spec.team) await crew(ctx, spec.team);
       else {
         const node = await ctx.makeNode("assistant", spec.template ?? "assistant");
@@ -307,7 +307,7 @@ function v2Task(spec: Spec, battery: Record<string, string>): Task {
         values.FOLDER = folder;
         ctx.data.project = folder;
       }
-      ctx.data.placeholders = { FOLDER: values.FOLDER ?? null, TODAY: values.TODAY, NEXT_FRIDAY: values.NEXT_FRIDAY };
+      ctx.data.placeholders = { FOLDER: values.FOLDER ?? null, TODAY: values.TODAY, TODAY_LONDON: values.TODAY_LONDON, NEXT_FRIDAY: values.NEXT_FRIDAY };
       ctx.data.message = fillIn(message, values);
       ctx.data.bundle = bundleDir(ctx);
     },

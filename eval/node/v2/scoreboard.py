@@ -99,6 +99,15 @@ def section(runs: dict[str, dict], title: str, labels: dict[str, str]) -> str:
             wall = m.get("wallS")
             cells += [verdict, fmt(rubric_mean(row), 2), f"{wall // 60}m{wall % 60:02d}s" if isinstance(wall, int) else "–", f"{fmt(m.get('ownerRows'))} / {fmt(m.get('ownerWords'))}", fmt(m.get("cards")), ", ".join(row["caps"]) or "–"]
         lines.append("| " + " | ".join(cells) + " |")
+    extras = [(s, t) for s in systems for t in runs[s] if t not in ORDER]
+    if extras:
+        lines += ["", "Extra runs, not in the totals (a coached variant of a task: the note in its `task.json` says how it differs):", ""]
+        for s, t in extras:
+            row = runs[s][t]
+            m = row["metrics"]
+            wall = m.get("wallS")
+            verdict = "unjudged" if row["pass"] is None else ("pass" if row["pass"] else "fail")
+            lines.append(f"- **{s}** `{t}`: {verdict}, rubric mean {fmt(rubric_mean(row), 2)}, {f'{wall // 60}m{wall % 60:02d}s' if isinstance(wall, int) else '–'}, owner read {fmt(m.get('ownerRows'))} rows / {fmt(m.get('ownerWords'))} words, {fmt(m.get('cards'))} cards; failed: {', '.join(row['failedHard']) or 'none'}")
     lines += ["", "### Per category", "", "| Category | " + " | ".join(f"{s} passed | {s} rubric mean | {s} mean time" for s in systems) + " |", "|" + " --- |" * (1 + 3 * len(systems))]
     for cat in dict.fromkeys(CATEGORY.values()):
         tasks = [t for t in ORDER if CATEGORY[t] == cat]
@@ -111,11 +120,11 @@ def section(runs: dict[str, dict], title: str, labels: dict[str, str]) -> str:
         lines.append("| " + " | ".join(cells) + " |")
     lines += ["", "### Dimensions (mean over tasks)", "", "| Dimension | " + " | ".join(systems) + " |", "|" + " --- |" * (1 + len(systems))]
     for d in DIMS:
-        lines.append(f"| {d} | " + " | ".join(fmt(mean([r["scores"].get(d) for r in runs[s].values()]), 2) for s in systems) + " |")
+        lines.append(f"| {d} | " + " | ".join(fmt(mean([r["scores"].get(d) for t, r in runs[s].items() if t in ORDER]), 2) for s in systems) + " |")
     lines += ["", "### Totals", "", "| | " + " | ".join(systems) + " |", "|" + " --- |" * (1 + len(systems))]
     def total(s, fn):
-        return fn(list(runs[s].values()))
-    lines.append("| tasks passed | " + " | ".join(f"{total(s, lambda r: sum(1 for x in r if x['pass']))} / {len(runs[s])}" for s in systems) + " |")
+        return fn([r for t, r in runs[s].items() if t in ORDER])
+    lines.append("| tasks passed | " + " | ".join(f"{total(s, lambda r: sum(1 for x in r if x['pass']))} / {total(s, len)}" for s in systems) + " |")
     lines.append("| rubric mean | " + " | ".join(fmt(total(s, lambda r: mean([rubric_mean(x) for x in r])), 2) for s in systems) + " |")
     lines.append("| wall time, sum | " + " | ".join(f"{round(total(s, lambda r: sum(x['metrics'].get('wallS') or 0 for x in r)) / 60, 1)} min" for s in systems) + " |")
     lines.append("| rows the owner read | " + " | ".join(str(total(s, lambda r: sum(x['metrics'].get('ownerRows') or 0 for x in r))) for s in systems) + " |")
