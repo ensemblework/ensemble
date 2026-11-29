@@ -73,6 +73,14 @@
       "source": "https://opencode.ai/favicon.svg",
       "asset": "opencode.svg (the frame and its lower block; the block at 45% so a one-colour mask keeps it)",
       "license": "CC0 canonical vendor symbol"
+    },
+    "grok": {
+      "source": "https://grok.com/images/favicon.svg",
+      "asset": "Two foreground paths from the official favicon, without its app tile"
+    },
+    "antigravity": {
+      "source": "https://antigravity.google/assets/image/brand/antigravity-icon__full-color.svg",
+      "asset": "Google Antigravity full-color product icon"
     }
   }
 }

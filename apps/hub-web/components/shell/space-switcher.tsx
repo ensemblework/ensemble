@@ -3,7 +3,7 @@
 /** @jsxImportSource react */
 
 import { useQuery } from "@tanstack/react-query";
-import { Check, ChevronsUpDown, Plus, Settings2, Share2, Users } from "lucide-react";
+import { Check, ChevronsUpDown, Layers, Plus, Settings2, Share2, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { TEMPLATE_CARDS } from "@ensemble/shared-types/manifest";
@@ -134,7 +134,7 @@ function SpaceMenu({ shell, onPick, close, onShare }: { shell: Shell | undefined
 }
 
 /** Top of the sidebar: the open space, and every other space one click away. */
-export function SpaceSwitcher() {
+export function SpaceSwitcher({ breadcrumb = false }: { breadcrumb?: boolean }) {
   const toast = useToast();
   const shell = useQuery({ queryKey: ["shell"], queryFn: api.shell, staleTime: 30_000 });
   const [switching, setSwitching] = useState(false);
@@ -162,12 +162,12 @@ export function SpaceSwitcher() {
       <Popover
         align="left"
         width={272}
-        className="space-switcher-wrap"
-        fill
+        className={breadcrumb ? "shelf-space-wrap" : "space-switcher-wrap"}
+        fill={!breadcrumb}
         trigger={(open, toggle) => (
           <button
             type="button"
-            className="space-switcher sidebar-brand"
+            className={breadcrumb ? "shelf-space-trigger" : "space-switcher sidebar-brand"}
             aria-label={label ? `Space: ${label}. Switch space` : "Switch space"}
             aria-haspopup="menu"
             aria-expanded={open}
@@ -175,7 +175,7 @@ export function SpaceSwitcher() {
             data-space-switcher
             onClick={toggle}
           >
-            {current ? <SpaceIcon space={current} /> : <span className="space-icon skeleton" style={{ width: 22, height: 22 }} />}
+            {breadcrumb ? <Layers size={16} aria-hidden className="shrink-0 text-muted" /> : current ? <SpaceIcon space={current} /> : <span className="space-icon skeleton" style={{ width: 22, height: 22 }} />}
             <span className="sidebar-label min-w-0 flex-1 truncate text-left text-[13.5px] font-semibold text-ink">
               {current ? spaceLabel(current) : ""}
               {current?.shared ? <span className="ml-1 font-normal text-faint">(shared)</span> : null}

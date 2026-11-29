@@ -58,7 +58,7 @@ import {
 import Link from "next/link";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
-import { ActivityBar, BottomPanel, FONT_MAX, FONT_MIN, FontSizeControl, OnlineDot, useFullscreen, PanelHeader, Sash, ScrollTabs, SidePanel, StatusBar, StatusItem, textScale, useIdeKeys, useIdeLayout, useLiveSize, type IdeLayout } from "@/components/code/ide-chrome";
+import { BottomPanel, FONT_MAX, FONT_MIN, FontSizeControl, OnlineDot, useFullscreen, PanelHeader, Sash, ScrollTabs, SidePanel, StatusBar, StatusItem, textScale, useIdeKeys, useIdeLayout, useLiveSize, type IdeLayout } from "@/components/code/ide-chrome";
 import { ThreadNameField, useCodePresence, useThreadTabActions } from "@/components/code/agent-actions";
 import { AgentView } from "@/components/code/agent-view";
 import { FolderPicker } from "@/components/code/folder-picker";
@@ -1048,7 +1048,8 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
       </div>
 
       <div className="relative flex min-h-0 min-w-0 flex-1">
-        <ActivityBar
+        <SidePanel
+          layout={layout} maxShare={panel === "agent" ? SESSIONS_MAX_SHARE : undefined} minWidth={panel === "agent" ? sessionsMinWidth((threadList.data?.threads ?? []).filter((row) => (row.place.deviceId ?? null) === here.deviceId).map((row) => row.title)) : undefined}
           items={[
             {
               id: "agent",
@@ -1081,9 +1082,7 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
             })),
           ]}
           bottom={viewOnly ? [] : [{ id: "terminal", icon: TerminalSquare, label: `Terminal (${label("ctrl+`")})`, active: terminal, onClick: () => setTerminal(!terminal) }]}
-        />
-
-        <SidePanel layout={layout} maxShare={panel === "agent" ? SESSIONS_MAX_SHARE : undefined} minWidth={panel === "agent" ? sessionsMinWidth((threadList.data?.threads ?? []).filter((row) => (row.place.deviceId ?? null) === here.deviceId).map((row) => row.title)) : undefined}>
+        >
           {panel === "agent" ? (
             <AgentSessions
               selected={threadId}

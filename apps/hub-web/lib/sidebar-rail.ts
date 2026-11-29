@@ -31,7 +31,7 @@ export function sidebarIsRail(): boolean {
  * toggle says (the rail rules in globals.css), so the toggle and the rail's Expand button are hidden then.
  */
 export function sidebarRailForced(root: HTMLElement = document.documentElement): boolean {
-  return root.dataset.sidebarAuto === "true" || root.dataset.pagesPanel === "left";
+  return root.dataset.sidebarAuto === "true" || root.dataset.pagesPanel === "left" || root.dataset.codePanel === "open";
 }
 
 /** CSS owns the width. React state stays out of the page tree so the toggle does not reconcile it. */

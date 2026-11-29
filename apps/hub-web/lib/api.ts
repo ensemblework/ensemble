@@ -1917,6 +1917,7 @@ export const api = bindClient({
     }>("/api/devices"),
   /** The person's AI subscriptions on their computers (docs/30 §8). */
   subscriptions: () => get<SubscriptionsView>("/api/subscriptions"),
+  shelfAgents: () => get<{ providers: SubscriptionProvider[] }>("/api/subscriptions?view=shelf"),
   checkSubscriptions: (deviceId: string) => post<{ sent?: boolean; agents?: SubscriptionAgent[] }>("/api/subscriptions/check", { deviceId }),
   signInSubscription: (deviceId: string, agent: SubscriptionProvider) => post<{ message: string }>("/api/subscriptions/sign-in", { deviceId, agent }),
   /** Installs the agent with the vendor's installer on a computer that has only its app, then signs in. */

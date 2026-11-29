@@ -4,7 +4,7 @@ Use the Hub to organize tasks, write pages, keep context and review agent work. 
 
 ## 2. Information architecture & navigation
 
-Choose a sidebar tab to open that area. The current tab’s icon uses your accent color, adapted to the light or dark theme; its label keeps the text color.
+Choose a sidebar tab to open that area. The current tab’s icon uses your accent and its label keeps the text color. The web shelf’s Agents shortcut keeps its provider marks in their own colors; selection shades the row.
 
 ### Use the right-click menu
 
@@ -73,23 +73,23 @@ Ctrl/Cmd+B, I, E and Shift+X wrap the selection in bold, italic, code and strike
 
 ### Open and collapse the sidebar
 
-`app/(hub)` holds the signed-in routes. `components/shell` provides the rail, phone navigation, space switcher, page tree, top-bar search and floating assistant. The top bar's sidebar button switches the sidebar between full and rail (on a phone it opens the navigation drawer).
+`app/(hub)` holds the signed-in routes. `components/shell` provides the rail, phone navigation, space switcher, Pages browser, search and floating assistant. The top bar's sidebar button switches the sidebar between full and rail (on a phone it opens the navigation drawer).
 
-With *Auto-collapse sidebar* on, or the Pages panel docked on the left, the sidebar stays a rail (with auto-collapse, pointing at it or focusing its controls opens it), so on a computer that button and the rail's Expand button are hidden (`sidebarRailForced` in `lib/sidebar-rail.ts`, rules in `app/globals.css`). `/` enters the sign-in/onboarding flow.
+With *Auto-collapse sidebar* on, the Pages panel docked on the left, or a Code navigator open on the web, the sidebar stays a rail (with auto-collapse, pointing at it or focusing its controls opens it), so on a computer that button and the rail's Expand button are hidden (`sidebarRailForced` in `lib/sidebar-rail.ts`, rules in `app/globals.css`). `/` enters the sign-in/onboarding flow.
 
 ### Search and jump
 
-Press **Cmd/Ctrl+K** or open the top bar’s **Search and jump** box to search your work (`components/shell/command-palette.tsx`): matches from your work come first under *Your work*, then *Go to* (views, settings, connectors) and *Actions*, each row with the sidebar's icon and, where one exists, its shortcut; ↑↓ move, Enter opens, Esc closes.
+Press **Cmd/Ctrl+K** or open **Search** on the web shelf (**Search and jump** in the bundled desktop top bar) to search your work (`components/shell/command-palette.tsx`): matches from your work come first under *Your work*, then *Go to* (views, settings, connectors) and *Actions*, each row with the sidebar's icon and, where one exists, its shortcut; ↑↓ move, Enter opens, Esc closes.
 
 Views and settings stay listed while your work is still being searched; Enter pressed then opens the selected row (or the only result) once the search finishes. With nothing typed it starts with *Recent*: the last five things opened from it in this space, kept in this browser (`ensemble.palette.recent`, `components/shell/palette-items.ts`).
 
-### Reorder sidebar tabs
+### Customize the web shelf
 
-Pages sits beneath Today and can collapse while keeping its add action.
+**Pages** and the board are fixed destinations, not lists. The Pages tree stays in its own browser. **All tools** lists existing destinations available to this profile and space. **Shared with you** appears when an item or space is shared with the account ([29](29_SHARING.md)). Settings stays at the foot of the shelf.
 
-Press and drag a tab from Board through Weekly recap to change its order (no handle; the tab follows the pointer, a line glides to where it lands, the tabs settle into the new order on release, Esc cancels; the sidebar does not render while the pointer moves); their right-click menu has Move up, Move down and Reset sidebar order for the keyboard and touch.
+Hover or focus a tool row to pin or unpin it. On touch, use **All tools › Edit pins**. Today, Needs me and Files start pinned. Drag pinned links or use the right-click menu’s **Move up** and **Move down**; the shelf can also be empty. Pins and their order are saved per account in this browser (`components/shell/sidebar.tsx`, `shelf-tools.tsx`, `lib/shelf-pins.ts`). Resizing, keyboard nudges and double-click reset use the sidebar’s existing width preference.
 
-The order is kept in this browser (`ensemble.sidebar.order`, `lib/sidebar-order.ts`); groups keep their gaps and a tab can move into another group.
+**Agents** opens Code’s agent view for owners whose profile and modules offer Code and the agent workspace. No signed-in subscription shows Relay; one shows Ensemble plus that provider; otherwise the two most-used providers flank Ensemble. **Code** opens the editor. The top-left Layers button switches spaces. The packaged desktop shell keeps its own sidebar and top-bar search.
 
 ### Resize the Pages panel
 
@@ -829,6 +829,7 @@ Pages and task documents keep their live step/rebase protocol (§13); boards, di
 | Keys | `GET/POST /api/tokens`, `PATCH /api/tokens/:id` (a Context Bridge key's switched-off tools, from a signed-in page), `DELETE /api/tokens/:id`; `routes/auth.ts` |
 | Assistant | `/api/assistant/tools`, `/conversations`, `/conversations/:id/messages`, `/turn`, `/apply`, `/conversations/:id/stop`, `PATCH /conversations/:id` (the chat's switched-off tools), `DELETE /conversations/:id` (also drops the chat's agent session on the person's computers); `GET /api/tools` (owner only), the Tools picker's catalog of connected apps and their tools ([Context Bridge §5.5](CONTEXT_BRIDGE.md#55-choosing-which-apps-an-agent-may-use)); `routes/assistant.ts`, `assistant/delete-chat.ts`, `assistant/tool-catalog.ts` |
 | Layouts | `/api/layouts/:surface`, `/api/layouts/:surface/reset`; `routes/layouts.ts` (native desks use preferences instead) |
+| Shelf subscriptions | `GET /api/subscriptions?view=shelf`: up to two signed-in provider IDs for the owner, ordered by finished agent jobs in this space over the past 30 days. `subscriptions/routes.ts` |
 | Workspace/agent | `/api/workspace` (the queue, the waiting jobs and the last 14 days' `stopped` and `completed`, which the CLI's live view lists; `?live=1` live jobs only, for Runs), `/api/agent/cancel-queued`, `/api/agent/assign`, `/api/agent/sessions` and job/control routes; `routes/agents.ts`, `job-files.ts`. The Code tab agent's threads: `/api/agent/threads`, `/api/agent/threads/:id`, `/api/agent/threads/:id/save` (keep a reply on a page, a task, meeting notes or a deliverable), `/api/agent/threads/:id/steer` (a message while a turn works), `/api/agent/threads/:id/fork` (a new thread from a turn, in a new session with a handoff record), `/api/agent/threads/:id/watch` (an open thread answers its own requests), `/api/agent/code-presence` (the Code tab is in front of the person, so a thread's turn does not notify), `/api/agent/threads?bin=1` and `/api/agent/threads/:id/restore` (the 7-day Bin; `DELETE /api/agent/threads/:id` deletes one for good); `routes/code-threads.ts` ([16 §9](16_CODE_TAB.md#9-the-agent)) |
 | Node session deletion | `DELETE /api/node/sessions/:id {confirmed:true}`: owner's browser only; stops work and requires native-agent deletion acknowledgement on the computer. Project files stay; [35 §8.9](35_ENSEMBLE_NODE.md#89-session-control-from-the-card). |
 | Code/terminal | `routes/code*.ts`, `terminal*.ts`; [16](16_CODE_TAB.md), [25](25_REMOTE_TASKS_ON_YOUR_COMPUTER.md) |
