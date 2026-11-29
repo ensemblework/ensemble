@@ -61,6 +61,7 @@ import { independentRound } from "./groups.js";
 import { coordinates, leadWriteAreas, tierTools } from "./lead-tier.js";
 import { workingNodes } from "./crew.js";
 import { loadCrewBoard } from "./board.js";
+import { QUESTION_HUB_TOOLS, QUESTION_NODE_TOOLS, questionTurn } from "./question-tier.js";
 
 /** Turns that carry on work already under way: they keep every tool (node/skills.ts tiers apply to the others). */
 const CARRIES_ON = new Set(["approval", "run", "attention", "plan", "tool", "work", "unblock"]);
@@ -448,13 +449,16 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
     helper: Boolean(node.parentNodeId),
     rules: activeHeuristics().crew,
   });
+  // A lead's turn that only answers its step's question (node/question-tier.ts): its note holds the question, what it may
+  // quote and that step's line on the board; no boards, no history, and only the answer and a few reads.
+  const question = questionTurn(turn);
   // Its live plans in this room as a board (node/board.ts), in every turn it takes here while one is live; the work board leaves them out.
   // A plan's own report or re-plan turn has that plan in full in its note: the board shows the room's other plans.
   const crewBoard =
-    coordinating && !work && !fromNonOwner && !bound
+    coordinating && !work && !fromNonOwner && !bound && !question
       ? await loadCrewBoard(prisma, node, room, { maxTokens: activeHeuristics().crew.boardTokens, except: leadPlan && turn.planId ? [turn.planId] : [] })
       : null;
-  const board = work || fromNonOwner || bound ? "" : await workBoard(prisma, node, room.id, { leaveOut: crewBoard?.missions ?? [] });
+  const board = work || fromNonOwner || bound || question ? "" : await workBoard(prisma, node, room.id, { leaveOut: crewBoard?.missions ?? [] });
   const shown = bound?.rows ?? transcriptRows;
   const line = (row: NodeMessage) => `[#${row.seq} ${who.label(row)}${row.visibleTo.length ? " · private" : ""}${replyMark(row, self.handle)}] ${truncateText(row.body, 4000)}${fileNote(row)}${fileQuoteContext(row.data)}`;
   // A node that was not called for a while gets a backlog: it is marked as context, apart from the message
@@ -500,16 +504,16 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
     }
   }
 
-  // A work turn keeps its own conversation per step (across its attempts), apart from the room's.
+  // A work turn keeps its own conversation per step (across its attempts), apart from the room's; a question turn has one of its own, with no history.
   const stepRecord = step ? await stepRow(prisma, step.planId, step.stepId) : null;
-  let conversationId = step ? (stepRecord?.conversationId ?? null) : thread.conversationId;
+  let conversationId = question ? null : step ? (stepRecord?.conversationId ?? null) : thread.conversationId;
   if (!conversationId || !(await prisma.assistantConversation.findFirst({ where: { id: conversationId, userId: spaceId }, select: { id: true } }))) {
     const conversation = await prisma.assistantConversation.create({
-      data: { userId: spaceId, accountId: null, startedOn: "node", title: truncateText(step ? `Node · ${node.name} · work` : `Node · ${node.name} · ${room.title}${turn.private ? " · private" : ""}`, 80) },
+      data: { userId: spaceId, accountId: null, startedOn: "node", title: truncateText(step ? `Node · ${node.name} · work` : question ? `Node · ${node.name} · a question` : `Node · ${node.name} · ${room.title}${turn.private ? " · private" : ""}`, 80) },
     });
     conversationId = conversation.id;
     if (step) await prisma.nodeStep.update({ where: { missionId_id: { missionId: step.planId, id: step.stepId } }, data: { conversationId } });
-    else await prisma.nodeRoomMember.update({ where: { id: self.id }, data: turn.private ? { privateConversationId: conversationId } : { conversationId } });
+    else if (!question) await prisma.nodeRoomMember.update({ where: { id: self.id }, data: turn.private ? { privateConversationId: conversationId } : { conversationId } });
   }
   const userRow = await prisma.assistantMessage.create({ data: { conversationId, userId: spaceId, role: "user", content: transcript } });
 
@@ -532,7 +536,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   const calledFrom = trigger ? Math.max(0, transcriptRows.findIndex((row) => row.id === trigger.id)) : 0;
   const ownerWords = transcriptRows.slice(calledFrom).filter((row) => row.authorKind === "human" && row.userId === owner).map((row) => row.body).join("\n");
   const carriesOn = CARRIES_ON.has(turn.reason);
-  // A coordinating lead's own set of node tools; node_assign only for it (node/lead-tier.ts).
+  // A coordinating lead's own set of node tools; node_assign only for it (node/lead-tier.ts). A question turn keeps only the answer and reads.
   const offered = tierTools(draftingTools(
     turn,
     nodeTools({
@@ -552,7 +556,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
       // Only the owner's own message that started this turn is ever stored as their words (plans, amendments).
       ownerMessage: trigger && trigger.authorKind === "human" && trigger.userId === owner && !fromNonOwner && !step ? ownerWords : "",
     }),
-  ), coordinating);
+  ), coordinating).filter((tool) => !question || QUESTION_NODE_TOOLS.has(tool.name));
   // A conversation turn offers the advanced browser and capture tools only for that work (node/skills.ts).
   // On the owner's own AI plan the agent is the loop: web_task's sub-agent would spend Ensemble's model, so it drives the browser itself.
   const ownLoop = isSubscriptionProvider(choice.provider);
@@ -583,7 +587,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   // and only they read: the computer judges each call by the node's folder policy, and what that asks goes to the owner
   // on a card here (node/own-tool-asks.ts). Any other turn (room-bound, another person's, a disclosure draft) can carry
   // another person's instructions, which no check of a command's text can contain: it has Ensemble's tools only.
-  const ownTools = ownLoop && ownerOnly && !fromNonOwner && !bound && !coordinating && (!node.parentNodeId || helperGrant(node) === "computer");
+  const ownTools = ownLoop && ownerOnly && !fromNonOwner && !bound && !coordinating && !question && (!node.parentNodeId || helperGrant(node) === "computer");
   // A turn other people can steer (their message, a room they read, a room-bound turn, a draft for someone else) runs on the
   // owner's plan with none of the owner's own MCP servers, or not at all (subscriptions/agents.ts `others`).
   const othersTurn = fromNonOwner || !ownerOnly || Boolean(bound);
@@ -727,8 +731,9 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
       conversationId: conversationId!,
       message: transcript,
       // Only where the owner's own words started it: a draft for someone else or a room-bound turn keeps the packet's routing.
-      ...(intent && !drafting && !bound && !fromNonOwner ? { routeBy: intent } : {}),
-      coreTools: NODE_CORE_TOOLS,
+      // A question turn routes no guides and keeps only a few reads of Ensemble's tools (node/question-tier.ts).
+      ...(question ? { routeBy: "", onlyTools: QUESTION_HUB_TOOLS } : intent && !drafting && !bound && !fromNonOwner ? { routeBy: intent } : {}),
+      coreTools: question ? QUESTION_HUB_TOOLS : NODE_CORE_TOOLS,
       messageId: userRow.id,
       journal,
       ...(steer ? { steer } : {}),

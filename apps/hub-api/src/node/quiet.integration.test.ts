@@ -23,7 +23,8 @@ after(() => h.close());
 
 type Call = { name: string; arguments: Record<string, unknown> };
 type Step = { calls?: Call[]; text?: string; then?: string; wait?: Promise<void> };
-type Seen = { slug: string; transcript: string };
+/** `tools`: the tools offered; `history`: the messages before this turn's own; `size`: characters of the prompt and the tool list. */
+type Seen = { slug: string; transcript: string; tools: string[]; history: number; size: number };
 let script: (turn: Seen) => Step = () => ({ text: "ok" });
 const seen: Seen[] = [];
 
@@ -34,7 +35,9 @@ setAskRuntimeStreamForTests(async (args) => {
   const last = messages.filter((row) => row.role === "user").at(-1)?.content;
   const transcript = Array.isArray(last) ? last.map((part) => (part && typeof part === "object" && "text" in part ? String((part as { text: unknown }).text) : "")).join("\n") : String(last ?? "");
   const second = messages.at(-1)?.role === "tool";
-  const current: Seen = { slug, transcript };
+  const chatTools = (args.chatTools ?? []) as Array<{ function: { name: string } }>;
+  const lastUser = messages.map((row) => row.role).lastIndexOf("user");
+  const current: Seen = { slug, transcript, tools: chatTools.map((spec) => spec.function.name), history: messages.slice(0, lastUser).filter((row) => row.role !== "system").length, size: JSON.stringify(messages).length + JSON.stringify(chatTools).length };
   if (!second) seen.push(current);
   const step = script(current);
   if (!second && step.wait) {
@@ -319,7 +322,7 @@ test("past its longest wait, a step on an offline computer ends blocked with wor
   assert.doesNotMatch(step.result, /none is online|Open Ensemble on it/);
 });
 
-test("a plan step's question of fact goes to the lead, which takes the agent's suggestion; its permission card carries the plan", async () => {
+test("a plan step's question of fact goes to the lead, which takes the agent's suggestion in a slim turn; its permission card carries the plan", async (t) => {
   const ines = await person("Ines");
   const key = await h.asToken(ines, "device");
   const laptop = await h.prisma.device.create({ data: { userId: ines.id, name: "Ines's laptop", platform: "linux", tokenId: key.id, lastSeenAt: new Date(), capabilities: { folders: ["app"], engines: ["copilot"] } as never } });
@@ -327,8 +330,9 @@ test("a plan step's question of fact goes to the lead, which takes the agent's s
   const slow = later();
   let decisionId = "";
   script = (turn) => {
-    if (turn.slug === "manager" && turn.transcript.includes("ship the fix")) return { calls: [crewSteps({ to: "builder", brief: "Fix the login bug." })], then: "Plan: @builder fixes it." };
+    // The question turn quotes the owner's words too: it is told apart by its question.
     if (turn.slug === "manager" && turn.transcript.includes("coding agent")) return { calls: [{ name: "node_answer_question", arguments: { decision: decisionId, answer: "vitest", quote: "vitest", source: "default" } }], then: "(no reply)" };
+    if (turn.slug === "manager" && turn.transcript.includes("ship the fix")) return { calls: [crewSteps({ to: "builder", brief: "Fix the login bug." })], then: "Plan: @builder fixes it." };
     if (turn.slug === "builder") return { ...report("done", "Fixed."), wait: slow.promise };
     return { text: "(no reply)" };
   };
@@ -347,6 +351,20 @@ test("a plan step's question of fact goes to the lead, which takes the agent's s
   assert.equal(question.statusCode, 201, question.body);
   decisionId = json(question).decisionId;
   await until(async () => (await h.prisma.agentDecision.findUnique({ where: { id: decisionId } }))?.status === "decided", "the lead's answer");
+  // The slim tier: the question and what the lead may quote, in a conversation of its own, with only the answer and a few reads.
+  const planning = seen.find((row) => row.slug === "manager" && row.transcript.includes("ship the fix"))!;
+  const asked = seen.find((row) => row.slug === "manager" && row.transcript.includes("coding agent"))!;
+  assert.match(asked.transcript, /asks: “Which test runner should I use\?” \(options: “vitest”, “jest”\); it suggests “vitest”/);
+  assert.match(asked.transcript, /Your owner's words \(source owner\):\n“@manager ship the fix”/);
+  assert.match(asked.transcript, /The step's brief \(source step\):\nFix the login bug\./);
+  assert.match(asked.transcript, /On the board:\n- s1-[0-9a-f]{6} build @builder: working/);
+  assert.doesNotMatch(asked.transcript, /The crew board|Your work board/, "no boards");
+  assert.equal(asked.history, 0, "no history of the crew's conversation");
+  assert.ok(asked.tools.includes("node_answer_question"));
+  assert.ok(asked.tools.every((name) => name === "node_answer_question" || name === "node_computer_files" || /^hub_(read|search)_/.test(name)), asked.tools.join(", "));
+  assert.ok(asked.tools.length <= 6, asked.tools.join(", "));
+  t.diagnostic(`question turn: ${asked.tools.length} tools, ${asked.size} characters; the lead's planning turn: ${planning.tools.length} tools, ${planning.size} characters`);
+  assert.ok(asked.size < planning.size / 2, `${asked.size} against ${planning.size}`);
   const answered = await h.prisma.agentDecision.findUniqueOrThrow({ where: { id: decisionId } });
   assert.equal(answered.reason, "vitest");
   assert.equal((answered.detail as { answeredBy?: { source?: string } }).answeredBy?.source, "default");
