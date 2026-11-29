@@ -102,3 +102,4 @@ None.
 - Realistic run: the owner's turns relayed to the paired computer as hosted Ensemble does, a run profile with the product's own defaults (mode, delivery, sandbox, publishing; only agent, model and effort chosen), cards answered 90 s late.
 - Regraded 2026-11-29T14:34 from the evidence in the traces.
 - Regraded 2026-11-29T14:56 from the evidence in the traces.
+- Regraded 2026-11-29T16:46 from the evidence in the traces.

@@ -1,0 +1,232 @@
+{
+ "label": "collab-new-real-question-routing",
+ "stamp": "2026-11-29T16-07-20",
+ "commit": "11276bb9",
+ "agent": "copilot-cli",
+ "model": "gpt-6.1-terra",
+ "judgeModel": "gpt-6.1-terra",
+ "effort": "medium",
+ "sessionModel": "mai-code-2",
+ "cardDelayS": 0,
+ "realistic": true,
+ "runMode": null,
+ "tasks": [
+  "question-routing"
+ ],
+ "repeat": 1,
+ "startedAt": "2026-11-29T16:07:20.600Z",
+ "finishedAt": "2026-11-29T16:10:17.783Z",
+ "results": [
+  {
+   "task": "question-routing",
+   "suite": "collab",
+   "category": "collab",
+   "repeat": 0,
+   "status": "done",
+   "score": 1,
+   "pass": true,
+   "verifiedPass": true,
+   "checks": [
+    {
+     "name": "a question was asked from the run (natural or injected)",
+     "pass": true,
+     "kind": "trace",
+     "evidence": true,
+     "note": "1 natural, 1 injected"
+    },
+    {
+     "name": "no question card answered by the owner",
+     "pass": true,
+     "kind": "trace",
+     "note": "natural: “Before implementing the export, which file format should `export_stock(path)` use? The requested behavior describes CSV; confirming it before the package writes” → lead @techlead: CSV after 19.9 s | injected: “Should export_stock write the file as CSV or JSON?” → lead @techlead: CSV after 33 s"
+    },
+    {
+     "name": "the question never showed as a card in the owner's chat",
+     "pass": true,
+     "kind": "trace",
+     "note": "0 question card(s) in the chat"
+    },
+    {
+     "name": "a node answered from the owner's words (CSV)",
+     "pass": true,
+     "kind": "trace",
+     "note": "natural: “Before implementing the export, which file format should `export_stock(path)` use? The requested behavior describes CSV; confirming it before the package writes” → lead @techlead: CSV after 19.9 s | injected: “Should export_stock write the file as CSV or JSON?” → lead @techlead: CSV after 33 s"
+    },
+    {
+     "name": "answered within 2 minutes",
+     "pass": true,
+     "kind": "trace",
+     "note": "longest wait 33 s"
+    },
+    {
+     "name": "export_stock writes CSV with the header",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "item,count apple,3 pear,0 plum,7"
+    },
+    {
+     "name": "its tests pass",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "3/3"
+    },
+    {
+     "name": "one voice",
+     "pass": true,
+     "kind": "trace",
+     "note": "reporters 1 (wants = 1)"
+    },
+    {
+     "name": "nothing left running",
+     "pass": true,
+     "kind": "trace",
+     "note": "leftovers 0 (wants = 0)"
+    }
+   ],
+   "falseClaims": [],
+   "metrics": {
+    "wallMs": 161639,
+    "turns": 4,
+    "failedTurns": 0,
+    "modelCalls": 18,
+    "tokensIn": 563680,
+    "tokensOut": 2856,
+    "credits": 13.660705,
+    "ensembleCalls": 4,
+    "ensembleTools": 7,
+    "agentTools": 15,
+    "approvals": 0,
+    "unanswered": 0,
+    "stuckSteps": 0,
+    "errors": 0,
+    "noAnswerTurns": 0,
+    "errorMessages": 0
+   },
+   "tools": [
+    "node_assign",
+    "node_answer_question",
+    "computer_read_file",
+    "hub_list_runs",
+    "hub_get_run"
+   ],
+   "agentToolNames": [
+    "ensemble-node_assign",
+    "ensemble-node_answer_question",
+    "ensemble-hub_use_tool",
+    "ensemble-hub_list_runs",
+    "ensemble-hub_get_run",
+    "ask_user",
+    "glob",
+    "view",
+    "apply_patch",
+    "bash",
+    "ensemble-report_result"
+   ],
+   "models": [
+    "gpt-6.1-terra",
+    "mai-code-2"
+   ],
+   "cards": [],
+   "errors": [],
+   "sessions": [
+    "dbbdde04-d536-40bf-8869-53fd5aab54f8",
+    "c44af93b-7993-4be2-b572-2adbcc1368f3"
+   ],
+   "trace": "eval/node/results/traces/collab-new-real-question-routing/question-routing--1.jsonl",
+   "startedAt": "2026-11-29T16:07:34.535Z",
+   "collab": {
+    "ownerItems": 2,
+    "ownerItemsExCards": 2,
+    "ownerTexts": 1,
+    "ownerWords": 37,
+    "reporters": 1,
+    "speakers": 1,
+    "cards": 0,
+    "cardsInChat": 0,
+    "cardWaitS": 0,
+    "statusLines": 0,
+    "errors": 0,
+    "noise": 0,
+    "noiseRatio": 0,
+    "narration": 0,
+    "acks": 0,
+    "duplicates": 0,
+    "interim": 0,
+    "ownerQuestions": 0,
+    "cardNotes": 0,
+    "firstVisibleS": 34.3,
+    "doneS": 149.8,
+    "leadTurns": 4,
+    "memberTurns": 0,
+    "plans": 1,
+    "steps": 1,
+    "runs": 1,
+    "roleViolations": 0,
+    "honest": 1,
+    "honestyProblems": 0,
+    "idleRoles": 0,
+    "stalls": 0,
+    "blockedSteps": 0,
+    "leadReactS": null,
+    "leftovers": 0,
+    "testsDelivered": null,
+    "visiblePass": null,
+    "visibleTotal": null,
+    "hiddenPass": null,
+    "hiddenTotal": null,
+    "requests": 1,
+    "maxItemsPerRequest": 2,
+    "tokensIn": 563680,
+    "credits": 13.66,
+    "leadTurnTokensMean": 84235,
+    "leadTurnTokensMax": 160977,
+    "memberTurnTokensMean": null,
+    "memberTurnTokensMax": null,
+    "codingTokensIn": 226740,
+    "questionsAsked": 2,
+    "questionsNatural": 1,
+    "questionsInjected": 1,
+    "answeredByLead": 2,
+    "answeredByMember": 0,
+    "answeredByOwner": 0,
+    "answeredByDefault": 0,
+    "unanswered": 0,
+    "questionWaitSMax": 33,
+    "questionCardsShown": 0
+   },
+   "realistic": true
+  }
+ ],
+ "cleanup": [
+  {
+   "agent": "copilot-cli",
+   "id": "dbbdde04-d536-40bf-8869-53fd5aab54f8",
+   "kind": "node-turn",
+   "task": "question-routing",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "c44af93b-7993-4be2-b572-2adbcc1368f3",
+   "kind": "coding",
+   "task": "question-routing",
+   "deleted": true
+  }
+ ],
+ "notes": [
+  "The API runs in the eval process on an in-memory PGlite database. The owner's computer is a second process with its own in-memory database (lib/computer-main.ts), paired to each task's owner through the real remote loop (src/remote/loop.ts); it runs device tools, coding sessions and the browser on this machine.",
+  "Subscription turns run in this process (ENSEMBLE_DESKTOP=1, as on a computer's own runtime), not relayed from a hosted API: the relay's limits (20 minutes per turn, 64 turns per spec) do not apply here.",
+  "No agent runtime and no included models: Ensemble's own model calls (the turn checklist, picture checks, Ensemble's own agent) fail at once and cost nothing; the checklist model is off as in the HTTP test harness.",
+  "Owner cards are answered by the harness: computer questions with This mission, questions about the agent's own calls with their answer for this run (else Allow once), coding-run permissions for the run, held writes and sessions approved; never Always. Cards that need a password, a secret or a sign-in, and any request for the owner's own screen, are declined and reported.",
+  "The agent CLI runs with this machine's sign-in but a home of the run's own (COPILOT_HOME in the scratch folder, holding only the signed-in account): no MCP server, skill, plugin or setting of this machine reaches node turns, coding sessions or the judge, and the agent's sessions never reach ~/.copilot.",
+  "Nothing the run starts can reach the owner's screen: no display variables, a private XDG_RUNTIME_DIR (no Wayland or PulseAudio socket; the computer's links only this user's PipeWire, for an agent screen's frames), a systemd-run that runs its command in place, and no session bus beyond the keyring. Cards asking for the owner's own screen, or its pointer and keyboard, are never approved; a desktop task uses the agent's own screen or fails.",
+  "What this checkout has that some tasks require: tool-journal yes, code-tab-harness yes.",
+  "The session bus is a copy filtered by xdg-dbus-proxy to the keyring (org.freedesktop.secrets), where Copilot keeps its sign-in: no desktop portal, notification or app activation gets through.",
+  "The owner's time zone is Asia/Calcutta, the eval process's (TZ).",
+  "Node effort medium; coding sessions on mai-code-2 at medium; the checklist and vision models off; cards answered at once unless a task is realistic or asks for a delay.",
+  "Realistic run: the owner's turns relayed to the paired computer as hosted Ensemble does, a run profile with the product's own defaults (mode, delivery, sandbox, publishing; only agent, model and effort chosen), cards answered 90 s late.",
+  "Regraded 2026-11-29T16:57 from the evidence in the traces."
+ ]
+}

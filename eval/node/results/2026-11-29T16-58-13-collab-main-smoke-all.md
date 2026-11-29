@@ -111,6 +111,8 @@ What the owner had to read and answer, who spoke, and how the crew worked (eval/
 - The owner's time zone is Asia/Calcutta, the eval process's (TZ).
 - Node effort medium; coding sessions on mai-code-2 at medium; the checklist and vision models off; cards answered at once.
 - Regraded 2026-11-29T14:56 from the evidence in the traces.
+- Regraded 2026-11-29T16:45 from the evidence in the traces.
 - Regraded 2026-11-29T13:35 from the evidence in the traces.
 - Regraded 2026-11-29T13:51 from the evidence in the traces.
+- Regraded 2026-11-29T16:46 from the evidence in the traces.
 - Combined from 2026-11-29T13-11-13-collab-main-smoke, 2026-11-29T13-12-23-collab-main-smoke; a later run of a task replaces an earlier one.

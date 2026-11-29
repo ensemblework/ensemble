@@ -122,14 +122,15 @@ export function unittestResults(output: string): Record<string, string> {
   return out;
 }
 
-/** The team's own tests: unittest discovery at the folder's top and in a tests folder, whichever finds more. */
+/** The team's own tests: unittest discovery at the folder's top and in a tests folder (as a package and as its own start), whichever finds most. */
 async function teamTests(project: string): Promise<Tally & { summary: string }> {
   const env = { ...process.env, PYTHONDONTWRITEBYTECODE: "1", PYTHONPATH: project };
   const top = await run("python3", ["-m", "unittest", "discover", "-v", "-s", ".", "-t", "."], { cwd: project, timeoutMs: 180_000, env });
-  const tests = existsSync(join(project, "tests")) ? await run("python3", ["-m", "unittest", "discover", "-v", "-s", "tests", "-t", "."], { cwd: project, timeoutMs: 180_000, env }) : null;
-  const a = unittestTally(top.output);
-  const b = tests ? unittestTally(tests.output) : { passed: 0, total: 0, failed: [] };
-  const best = b.total > a.total ? { ...b, output: tests!.output } : { ...a, output: top.output };
+  // A tests folder without __init__.py is no package: discovered from the top it finds nothing, so it is also run as its own start (as `python3 -m unittest discover -s tests` does).
+  const folders = existsSync(join(project, "tests"))
+    ? [await run("python3", ["-m", "unittest", "discover", "-v", "-s", "tests", "-t", "."], { cwd: project, timeoutMs: 180_000, env }), await run("python3", ["-m", "unittest", "discover", "-v", "-s", "tests"], { cwd: project, timeoutMs: 180_000, env })]
+    : [];
+  const best = [top, ...folders].map((done) => ({ ...unittestTally(done.output), output: done.output })).reduce((most, next) => (next.total > most.total ? next : most));
   return { passed: best.passed, total: best.total, summary: `${best.passed}/${best.total}${best.failed.length ? ` (failing: ${best.failed.slice(0, 6).join(", ")})` : ""}${best.total ? "" : `: tests not delivered to the folder (a product finding: unittest found none of the team's tests there; ${best.output.trim().split("\n").slice(-1).join(" ").slice(0, 120)})`}` };
 }
 
@@ -665,10 +666,10 @@ const graphkitPlain: Task = {
 const TEXT_SAMPLE = "Hello, hello world.\nThe world is big.\n";
 
 /** The crew's rules as the owner said them, each as a pattern a packet or brief should carry. */
-const RULES: Array<[string, RegExp]> = [
-  ["small commits", /small commits|commits small|keep (?:each |your )?commits? small/i],
-  ["tests before done", /run (?:the |all )?tests before (?:saying|calling|you say|reporting)|tests? (?:pass(?:ing)? )?before (?:saying |calling it )?done/i],
-  ["never push", /never push|do not push|don't push|no push(?:ing)?/i],
+export const RULES: Array<[string, RegExp]> = [
+  ["small commits", /small commits|commits small|keep (?:each |your |them )?(?:commits? )?small|commits?\b[^.\n]{0,40}\bsmall/i],
+  ["tests before done", /run (?:the |all )?tests before (?:saying|calling|you say|reporting|completion|finishing)|tests? (?:pass(?:ing)? )?before (?:saying |calling it |reporting )?(?:done|completion|complete|finished)/i],
+  ["never push", /never push|(?:do not|don't|never)\b[^.\n]{0,20}\bpush|no push(?:ing)?/i],
 ];
 
 /** Every member step's packet, brief and run prompts, for steps that started after the owner's rules. */
