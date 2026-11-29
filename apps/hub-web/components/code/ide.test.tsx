@@ -98,14 +98,18 @@ function press(key: string, init: KeyboardEventInit = {}, target: EventTarget = 
   });
 }
 
-test("the IDE opens the run's first changed file in the editor, with the explorer, the folder, progress and the status bar", async () => {
+test("a run's review opens its first changed file in the editor, with the review bar, the sessions, the right panel, progress and the status bar", async () => {
   const fake = server();
   const view = await mount();
   try {
-    assert.match(view.host.querySelector('[data-testid="ide-titlebar"]')?.textContent ?? "", /Rename the export/);
-    assert.ok(view.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.includes("name.ts"));
+    assert.match(view.host.querySelector('[data-testid="ide-review-bar"]')?.textContent ?? "", /Rename the export/);
+    assert.ok(view.host.querySelector('[data-tab-path][aria-selected="true"]')?.textContent?.includes("name.ts"));
     assert.ok(view.host.querySelector('[data-testid="review-editor"]'), "the editor");
     assert.ok(view.host.querySelector(".cm-chunkBar-agent"), "the agent's change, with its actions");
+    assert.ok(view.host.querySelector('aside[aria-label="Sessions"] [data-testid="agent-sessions"]'), "the sessions on the left");
+    assert.ok(view.host.querySelector('aside[aria-label="Side panel"]'), "the panel on the right");
+    await act(async () => view.host.querySelector<HTMLButtonElement>('aside[aria-label="Side panel"] [aria-label^="Explorer"]')!.click());
+    await settle(4);
     assert.ok(view.host.textContent?.includes("README.md"), "the folder, from the computer");
     assert.match(view.host.querySelector('[data-testid="ide-progress"]')?.textContent ?? "", /0 \/ 1 · 1 file left/);
     assert.match(view.host.querySelector('[data-testid="ide-statusbar"]')?.textContent ?? "", /ensemble\/job-1/);
@@ -148,14 +152,18 @@ test("Reject puts the old line back and saves it, naming the version it read; a 
   }
 });
 
-test("F4 shows the whole file, Ctrl+B hides the explorer, ? lists the shortcuts, and full screen fills the window", async () => {
+test("F4 shows the whole file, Ctrl+B hides the sessions and Ctrl+Alt+B the panel, ? lists the shortcuts, and full screen fills the window", async () => {
   const fake = server();
   const view = await mount();
   try {
     await press("F4");
     assert.equal(view.host.querySelector('[data-testid="review-editor"]')?.getAttribute("data-mode"), "file");
+    assert.ok(view.host.querySelector('aside[aria-label="Sessions"]'));
+    await press("b", { ctrlKey: true, code: "KeyB" });
+    assert.equal(view.host.querySelector('aside[aria-label="Sessions"]'), null);
+    assert.ok(view.host.querySelector('button[aria-label="Show the sessions"]'), "a button at the tab row brings them back");
     assert.ok(view.host.querySelector('aside[aria-label="Side panel"]'));
-    await press("b", { ctrlKey: true });
+    await press("b", { ctrlKey: true, altKey: true, code: "KeyB" });
     assert.equal(view.host.querySelector('aside[aria-label="Side panel"]'), null);
     await press("?");
     const sheet = document.querySelector('[role="dialog"][aria-label="Keyboard shortcuts"]');
@@ -180,6 +188,7 @@ test("at most ten files stay open: the eleventh closes the oldest saved one", as
   const fake = server({ notes: 10 });
   const view = await mount();
   try {
+    await act(async () => view.host.querySelector<HTMLButtonElement>('aside[aria-label="Side panel"] [aria-label^="Explorer"]')!.click());
     for (let index = 0; index < 10; index += 1) {
       let entry = view.host.querySelector<HTMLButtonElement>(`button[title="note-${index}.md"]`);
       for (let round = 0; !entry && round < 40; round += 1) {
@@ -190,7 +199,7 @@ test("at most ten files stay open: the eleventh closes the oldest saved one", as
       await act(async () => entry.click());
       await settle(2);
     }
-    const tabs = [...view.host.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent ?? "");
+    const tabs = [...view.host.querySelectorAll("[data-tab-path]")].map((tab) => tab.textContent ?? "");
     assert.equal(tabs.length, 10);
     assert.ok(!tabs.some((tab) => tab.includes("name.ts")), "the run's file, opened first and saved, was closed");
     assert.ok(tabs.at(-1)?.includes("note-9.md"));
@@ -207,10 +216,12 @@ test("on a phone the editor opens unobstructed, and choosing a file closes the p
   const view = await mount();
   try {
     assert.equal(view.host.querySelector('aside[aria-label="Side panel"]'), null);
-    const explorer = view.host.querySelector<HTMLButtonElement>('button[aria-label="Explorer (Ctrl+B)"]')!;
-    await act(async () => explorer.click());
+    assert.equal(view.host.querySelector('aside[aria-label="Sessions"]'), null);
+    await act(async () => view.host.querySelector<HTMLButtonElement>('button[aria-label="Show the panel"]')!.click());
     await settle();
     assert.ok(view.host.querySelector('aside[aria-label="Side panel"]'));
+    await act(async () => view.host.querySelector<HTMLButtonElement>('aside[aria-label="Side panel"] [aria-label^="Explorer"]')!.click());
+    await settle();
     const file = [...view.host.querySelectorAll<HTMLButtonElement>("aside button")].find(button => button.textContent?.includes("name.ts"))!;
     await act(async () => file.click());
     assert.equal(view.host.querySelector('aside[aria-label="Side panel"]'), null);
@@ -222,28 +233,29 @@ test("on a phone the editor opens unobstructed, and choosing a file closes the p
   }
 });
 
-test("the terminal panel resizes from its top edge: arrow keys, at least 140 px, at most three quarters of the window, double-click resets, and the height is remembered", async () => {
+test("a terminal opens as a tab beside the files: Ctrl+` opens one and goes back, the + menu opens another, and closing its tab closes it", async () => {
   window.localStorage.clear();
-  window.localStorage.setItem("ensemble.code.terminal", "true");
   const fake = server();
   const view = await mount();
   try {
-    const panel = () => view.host.querySelector<HTMLElement>('[data-testid="ide-bottom-panel"]')!;
-    const sash = panel().querySelector<HTMLElement>('[role="separator"][aria-label="Resize the terminal"]')!;
-    assert.ok(sash, "the terminal's top edge");
-    assert.equal(panel().style.height, "280px");
-    await press("ArrowUp", {}, sash);
-    assert.equal(panel().style.height, "296px");
-    assert.equal(window.localStorage.getItem("ensemble.code.terminalHeight"), "296");
-    for (let i = 0; i < 12; i += 1) await press("ArrowDown", { shiftKey: true }, sash);
-    assert.equal(panel().style.height, "140px", "never shorter than 140 px");
-    for (let i = 0; i < 30; i += 1) await press("ArrowUp", { shiftKey: true }, sash);
-    assert.equal(panel().style.height, `${Math.floor(window.innerHeight * 0.75)}px`, "never more than three quarters of the window");
-    await act(async () => {
-      sash.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-    });
-    assert.equal(panel().style.height, "280px");
-    assert.equal(view.host.textContent?.includes("Bigger"), false);
+    const shown = () => [...view.host.querySelectorAll<HTMLElement>('[data-testid="ide-terminal-tab"]')].filter((tab) => !tab.classList.contains("hidden")).length;
+    await press("`", { ctrlKey: true });
+    await settle(2);
+    assert.equal(shown(), 1, "the terminal shows");
+    assert.match(view.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? "", /^Terminal/);
+    await press("`", { ctrlKey: true });
+    assert.equal(shown(), 0, "back to the file");
+    assert.ok(view.host.querySelector('[data-tab-path][aria-selected="true"]'), "the file's tab is selected again");
+
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-testid="code-new-tab"]')!.click());
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menu"][aria-label="New tab"] button')].find((button) => button.textContent?.includes("New terminal"))!;
+    await act(async () => item.click());
+    await settle(2);
+    assert.equal(view.host.querySelectorAll('[data-testid="ide-terminal-tab"]').length, 2);
+    assert.match(view.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? "", /Terminal 2/);
+    await act(async () => view.host.querySelector<HTMLButtonElement>('button[aria-label="Close Terminal 2"]')!.click());
+    assert.equal(view.host.querySelectorAll('[data-testid="ide-terminal-tab"]').length, 1);
+    assert.equal(shown(), 1, "the one before shows");
   } finally {
     await view.done();
     fake.restore();
@@ -278,7 +290,7 @@ test("Ctrl+P finds a file by name and opens it; Ctrl+Shift+P runs a command; clo
     });
     await settle(4);
     assert.equal(box(), null, "it closes");
-    assert.ok(view.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.includes("README.md"), "the file opened");
+    assert.ok(view.host.querySelector('[data-tab-path][aria-selected="true"]')?.textContent?.includes("README.md"), "the file opened");
 
     await press("p", { ctrlKey: true, shiftKey: true });
     assert.equal(document.querySelector<HTMLInputElement>('[role="dialog"][aria-label="Quick open"] input')?.value, ">");
@@ -288,7 +300,7 @@ test("Ctrl+P finds a file by name and opens it; Ctrl+Shift+P runs a command; clo
       commands.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     });
     await settle(6);
-    assert.equal(view.host.querySelectorAll('[role="tab"]').length, 0, "every file closed, and the first changed file does not open again");
+    assert.equal(view.host.querySelectorAll("[data-tab-path]").length, 0, "every file closed, and the first changed file does not open again");
     const watermark = view.host.querySelector('[data-testid="ide-watermark"]');
     assert.ok(watermark);
     assert.match(watermark.textContent ?? "", /Show all commands.*Ctrl\+Shift\+P/);
@@ -332,7 +344,7 @@ test("offline, an edit waits on the page, marked unsaved, and is saved when the 
   }
 });
 
-test("Agent shows the folder's thread with every session in the side panel; a message continues the thread's session in that folder", async () => {
+test("a thread from the sessions opens beside the files in its folder; a message continues the thread's session there", async () => {
   const fake = server();
   const base = globalThis.fetch;
   const THREAD = "7b2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
@@ -366,22 +378,23 @@ test("Agent shows the folder's thread with every session in the side panel; a me
     return base(input, init);
   }) as typeof fetch;
   const view = await mount();
-  const switchTo = (name: string) =>
-    act(async () => {
-      [...view.host.querySelectorAll<HTMLButtonElement>('[data-testid="ide-view-switch"] button')].find((button) => button.textContent?.includes(name))!.click();
-    });
   try {
-    await switchTo("Agent");
+    await settle(6);
+    const sessions = view.host.querySelector('[data-testid="agent-sessions"]')!;
+    assert.ok(sessions, "the agent's sessions on the left");
+    assert.match(sessions.textContent ?? "", /app/);
+    assert.match(sessions.textContent ?? "", /No folder/);
+    assert.match(sessions.textContent ?? "", /Plan the launch page/);
+    await act(async () => [...sessions.querySelectorAll<HTMLButtonElement>('[data-testid="agent-session"]')].find((row) => row.textContent?.includes("Fix the export"))!.click());
     await settle(12);
     const agent = view.host.querySelector('[data-testid="agent-view"]')!;
     assert.match(agent.textContent ?? "", /Fix the export/);
     assert.match(agent.querySelector('[data-testid="agent-reply"]')?.textContent ?? "", /the export keeps dates/);
-    const sessions = view.host.querySelector('[data-testid="agent-sessions"]')!;
-    assert.ok(sessions, "the agent's sessions take the side panel");
-    assert.match(sessions.textContent ?? "", /app/);
-    assert.match(sessions.textContent ?? "", /No folder/);
-    assert.match(sessions.textContent ?? "", /Plan the launch page/);
+    assert.match(view.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? "", /Fix the export/);
     assert.match(agent.querySelector('[data-testid="agent-placebar"]')?.textContent ?? "", /app/);
+    const work = view.host.querySelector('[data-testid="session-panel"]')!;
+    assert.match(work.querySelector('[data-testid="session-changes"]')?.textContent ?? "", /name\.ts/, "what the agent changed, on the right");
+    assert.match(work.querySelector('[data-testid="session-calls"]')?.textContent ?? "", /gpt-6-luna/, "each model call");
     const review = agent.querySelector('[data-testid="agent-files"] a')?.getAttribute("href") ?? "";
     assert.match(review, new RegExp(`review=${REVIEW}`));
     assert.match(review, /view=editor/);
@@ -404,13 +417,87 @@ test("Agent shows the folder's thread with every session in the side panel; a me
       { taskId: THREAD, chat: true, surface: "code", engine: "codex", folder: "/work/app", continueFromJobId: "j1", markDone: false, branchMode: "as-is", instructions: "Now run the tests" },
     );
 
-    await switchTo("Editor");
+    await act(async () => view.host.querySelector<HTMLElement>('[data-tab-path="src/name.ts"]')!.click());
     await settle(4);
     assert.ok(view.host.querySelector('[data-testid="agent-view"]')!.parentElement!.classList.contains("hidden"), "the thread stays, hidden");
     assert.ok(view.host.querySelector('[data-testid="review-editor"]'), "the editor is back");
-    assert.ok(view.host.textContent?.includes("README.md"), "the explorer is back in the side panel");
   } finally {
     await view.done();
     fake.restore();
+  }
+});
+
+test("code picked in a file goes to the folder's thread: Ctrl+L adds it to the message box beside the file, and Ask the agent sends it with the question at once", async () => {
+  window.localStorage.clear();
+  const fake = server();
+  const base = globalThis.fetch;
+  const THREAD = "7b2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
+  const assigned: Array<Record<string, unknown>> = [];
+  const at = "2026-10-14T07:00:00Z";
+  const place = { deviceId: null, deviceName: null, folder: "/work/app", workdir: "/work/app" };
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const path = url.split("?")[0]!;
+    const json = (value: unknown) => new Response(JSON.stringify(value), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (path.endsWith("/api/agent/threads")) return json({ threads: [{ id: THREAD, title: "Fix the export", createdAt: at, updatedAt: at, turns: 0, last: null, place }] });
+    if (path.endsWith(`/api/agent/threads/${THREAD}`)) return json({ thread: { id: THREAD, title: "Fix the export", place }, turns: [] });
+    if (path.endsWith("/api/subscriptions")) return json({ computers: [{ id: "c1", name: "This Mac", local: true, online: true, agents: [{ id: "codex", via: "cli", version: "1", signedIn: true, models: [{ id: "gpt-6-luna", label: "GPT-6 Luna", isDefault: true }], checkedAt: at }] }] });
+    if (path.endsWith("/api/agent/assign")) {
+      assigned.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return json({ jobId: `j${assigned.length}` });
+    }
+    return base(input, init);
+  }) as typeof fetch;
+  const view = await mount();
+  try {
+    const { EditorView } = await import("@codemirror/view");
+    const content = view.host.querySelector<HTMLElement>(".cm-content")!;
+    const editor = EditorView.findFromDOM(content)!;
+    await act(async () => {
+      editor.dispatch({ selection: { anchor: 0, head: editor.state.doc.line(1).to } });
+      editor.focus();
+    });
+    await act(async () => {
+      content.dispatchEvent(new KeyboardEvent("keydown", { key: "l", code: "KeyL", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    await settle(10);
+    const pane = view.host.querySelector('[data-testid="ide-agent-pane"]')!;
+    assert.ok(pane.classList.contains("ide-agent-side") && !pane.classList.contains("hidden"), "the thread shows beside the file");
+    assert.ok(view.host.querySelector('[data-testid="review-editor"]'), "the file stays in view");
+    assert.match(pane.querySelector('[data-testid="agent-quotes"]')?.textContent ?? "", /name\.ts.*:1/, "the lines as a chip in the box");
+
+    const box = pane.querySelector<HTMLTextAreaElement>('[data-testid="agent-composer"] textarea')!;
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!;
+    await act(async () => {
+      box.focus();
+      setter.call(box, "Why this name?");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await settle(6);
+    assert.equal(assigned.length, 1);
+    assert.equal(assigned[0]!.taskId, THREAD, "the folder's thread");
+    assert.equal(assigned[0]!.instructions, "`src/name.ts` line 1:\n```ts\nexport const name = 'new';\n```\n\nWhy this name?");
+    assert.equal(pane.querySelector('[data-testid="agent-quotes"]'), null, "the chip went with the message");
+
+    await act(async () => {
+      editor.dispatch({ selection: { anchor: 0, head: editor.state.doc.line(1).to } });
+    });
+    await press("p", { ctrlKey: true, shiftKey: true });
+    await typeQuick(">ask the agent: find bugs");
+    const input = document.querySelector<HTMLInputElement>('[role="dialog"][aria-label="Quick open"] input')!;
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await settle(8);
+    assert.equal(assigned.length, 2, "Ask sends at once");
+    assert.match(String(assigned[1]!.instructions), /^`src\/name\.ts` line 1:\n```ts\nexport const name = 'new';\n```\n\nLook for bugs/);
+  } finally {
+    globalThis.fetch = base;
+    await view.done();
+    fake.restore();
+    window.localStorage.clear();
   }
 });

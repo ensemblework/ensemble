@@ -3,7 +3,8 @@
 /**
  * The Code tab's right-click menus, as an IDE's: the explorer's files and folders, the folder itself, the
  * editor's tabs and the editor. Beside VS Code's own (new, rename, delete, copy path, reveal, download)
- * they hand code to the assistant and turn it into a task.
+ * they hand code to the window's agent (Ask the agent, Add to chat; the assistant where there is none)
+ * and turn it into a task.
  */
 import {
   Clipboard,
@@ -25,8 +26,9 @@ import {
   ArrowUpRight,
   MessageSquarePlus,
   Paperclip,
+  Quote,
 } from "lucide-react";
-import { EnsembleIcon } from "@/components/agent-icon";
+import { AgentIcon, EnsembleIcon } from "@/components/agent-icon";
 import { copyText } from "@/components/context-menu/builders";
 import type { MenuAction, MenuSection, MenuSpec } from "@/components/context-menu/menu-store";
 import { api, type CodeDownload } from "@/lib/api";
@@ -62,6 +64,11 @@ export type CodeMenuContext = {
   refresh?: () => void;
   collapse?: () => void;
   reveal?: (path: string) => void;
+  /**
+   * The window's coding agent: code picked in a file goes into its message box, or with `ask` is sent at
+   * once. Without it, code goes to the assistant.
+   */
+  toAgent?: (path: string, picked: Picked, ask?: string) => void;
 };
 
 const MAX_ATTACH = 5800;
@@ -113,9 +120,16 @@ const attachmentFor = (ctx: CodeMenuContext, path: string, text: string, lines?:
 type Picked = { text: string; line: number; endLine: number };
 const linesOf = (selection?: Picked) => (selection ? (selection.line === selection.endLine ? `${selection.line}` : `${selection.line}-${selection.endLine}`) : undefined);
 
-/** Hands a file, or what is picked in it, to the assistant: with `prompt` it asks at once, without it the file is attached. */
+/**
+ * Hands a file, or what is picked in it, to the window's agent (or the assistant where there is none):
+ * with `prompt` it asks at once, without it the code goes into the message box.
+ */
 export async function askEnsemble(ctx: CodeMenuContext, path: string, prompt?: string, selection?: Picked): Promise<void> {
   const text = selection ? selection.text : await ctx.text(path);
+  if (ctx.toAgent) {
+    ctx.toAgent(path, selection ?? { text, line: 1, endLine: Math.max(1, text.split("\n").length) }, prompt);
+    return;
+  }
   attachToAssistant({ attachment: attachmentFor(ctx, path, text, linesOf(selection)), ...(prompt ? { prompt, send: true } : {}) });
 }
 
@@ -124,11 +138,12 @@ function codeAskItems(ctx: CodeMenuContext, path: string, selection?: Picked): M
   const lines = linesOf(selection);
   const load = async () => (selection ? selection.text : await ctx.text(path));
   const ask = (prompt?: string) => () => askEnsemble(ctx, path, prompt, selection);
+  const agent = Boolean(ctx.toAgent);
   return [
     {
       id: "ask",
-      label: "Ask Ensemble",
-      icon: EnsembleIcon,
+      label: agent ? "Ask the agent" : "Ask Ensemble",
+      icon: agent ? AgentIcon : EnsembleIcon,
       submenu: () => ({
         sections: [
           { items: CODE_ASKS.map((preset) => ({ id: `ask-${preset.id}`, label: preset.label, run: ask(preset.prompt) })) },
@@ -136,7 +151,9 @@ function codeAskItems(ctx: CodeMenuContext, path: string, selection?: Picked): M
         ],
       }),
     },
-    { id: "attach", label: selection ? "Attach selection to assistant" : "Attach file to assistant", icon: Paperclip, run: ask() },
+    agent
+      ? { id: "attach", label: selection ? "Add selection to chat" : "Add file to chat", icon: Quote, hint: selection ? "Ctrl+L" : undefined, run: ask() }
+      : { id: "attach", label: selection ? "Attach selection to assistant" : "Attach file to assistant", icon: Paperclip, run: ask() },
     {
       id: "code-task",
       label: selection ? "New task from selection" : "New task about this file",

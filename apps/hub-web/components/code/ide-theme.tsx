@@ -297,7 +297,8 @@ function useIdeApi(): IdeApi {
 /** Opens the theme picker of the window's Theme button (Code's command palette, "Color theme"). */
 export const THEME_PICKER_EVENT = "ensemble:code-theme-picker";
 
-export function ThemeControl() {
+/** The theme button and the starred themes beside it; `compact` for the status bar: the button alone, small. */
+export function ThemeControl({ compact = false }: { compact?: boolean }) {
   const controls = useIdeApi();
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -316,7 +317,7 @@ export function ThemeControl() {
   };
   return (
     <>
-      {controls.favourites.length ? (
+      {controls.favourites.length && !compact ? (
         <div role="group" aria-label="Starred themes" className="flex max-w-[18rem] overflow-hidden rounded-md border border-line">
           {controls.favourites.map((fav) => (
             <button
@@ -338,7 +339,7 @@ export function ThemeControl() {
       <button
         ref={button}
         type="button"
-        className={cx("icon-btn h-7 w-7", open && "bg-hover text-ink")}
+        className={cx("icon-btn", compact ? "h-5 w-5" : "h-7 w-7", open && "bg-hover text-ink")}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label="Theme"
@@ -351,7 +352,7 @@ export function ThemeControl() {
           }
         }}
       >
-        <Palette size={15} />
+        <Palette size={compact ? 12 : 15} />
       </button>
       {open ? (
         <ThemePicker

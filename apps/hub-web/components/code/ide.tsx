@@ -1,9 +1,11 @@
 "use client";
 
 /**
- * The Code tab's IDE (docs/16 §1): an activity bar (files, find in files, source control), the
- * explorer with the run's changes and the whole folder, editor tabs, the editor (Changes and File
- * views of one document), a terminal panel and a status bar. Full screen fills the window.
+ * A folder's window in the Code tab (docs/16 §1), agent first as Orca's (MIT, Copyright (c) 2026 Lovecast
+ * Inc.): the agent's sessions on the left, the threads, files and terminals as tabs in the middle (the
+ * editor shows Changes and File views of one document), and on the right the session's work, the
+ * explorer with the run's changes and the whole folder, find in files and source control. A status bar
+ * under them. Full screen fills the window.
  *
  * It works on this computer's Ensemble or, on Ensemble on the web, on a paired computer through it
  * (`lib/code-target.tsx`); nothing here knows which.
@@ -32,19 +34,17 @@ import {
   Files,
   FileText,
   Folder,
+  FolderGit2,
   FolderOpen,
   FolderPlus,
   GitBranch,
+  GitPullRequestArrow,
   HelpCircle,
   House,
-  Keyboard,
   Laptop,
   ListChecks,
   Lock,
-  Maximize2,
-  Minimize2,
   PanelLeft,
-  PanelRight,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -58,15 +58,19 @@ import {
 import Link from "next/link";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
-import { BottomPanel, FONT_MAX, FONT_MIN, FontSizeControl, OnlineDot, useFullscreen, PanelHeader, Sash, ScrollTabs, SidePanel, StatusBar, StatusItem, textScale, useIdeKeys, useIdeLayout, useLiveSize, type IdeLayout } from "@/components/code/ide-chrome";
+import { CodeFrame, FONT_MAX, FONT_MIN, FontSizeControl, OnlineDot, PanelAside, PanelHeader, Sash, SessionsAside, SideToggle, StatusItem, WindowControls, WorkTabs, useFullscreen, useIdeKeys, useIdeLayout, useLiveSize, type IdeLayout, type PanelItem, type WorkTab } from "@/components/code/ide-chrome";
 import { ThreadNameField, useCodePresence, useThreadTabActions } from "@/components/code/agent-actions";
-import { AgentView } from "@/components/code/agent-view";
+import { AgentView, type AgentQuote } from "@/components/code/agent-view";
 import { FolderPicker } from "@/components/code/folder-picker";
 import { BranchMenu } from "@/components/code/branch-menu";
-import { AgentSessions, type ThreadPlace } from "@/components/code/agent-sessions";
+import { AgentSessions, SessionsFooter, type ThreadPlace } from "@/components/code/agent-sessions";
+import { MachineSwitcher } from "@/components/code/machine-switcher";
+import { SessionPanel } from "@/components/code/session-panel";
+import { AgentActivityMark } from "@/components/motion/agent-activity-mark";
 import { agentHref, sessionsMinWidth, type IdeView } from "@/lib/code-agent";
+import { useCodeHome } from "@/lib/code-home";
 import { AgentIcon } from "@/components/agent-icon";
-import { IdeSpace, THEME_PICKER_EVENT, ThemeControl } from "@/components/code/ide-theme";
+import { IdeSpace, THEME_PICKER_EVENT } from "@/components/code/ide-theme";
 import type { ChunkCounts, ReviewEditorHandle, ReviewMode } from "@/components/code/review-editor";
 import { CommitPanel } from "@/components/code/commit-panel";
 import { SourceControl } from "@/components/code/source-control";
@@ -77,7 +81,7 @@ import { useSpaceAccess } from "@/lib/access";
 import { api, ApiError, type ChangedFile, type CodeCreated, type CodeTreeEntry, type CodeVersions } from "@/lib/api";
 import { useCodeApi, type Source } from "@/lib/code-target";
 import { openTab } from "@/lib/code-tabs";
-import { dateTime, languageFor } from "@/lib/format";
+import { languageFor } from "@/lib/format";
 import { looksLikeId, repoName, repoViews, shortBranch, viewFor } from "@/lib/code-repos";
 import { usePersistentState } from "@/lib/prefs";
 import { Fold } from "./code-lists";
@@ -119,8 +123,6 @@ const MAX_THREAD_TABS = 8;
 /** The tab of a thread not started yet. */
 const NEW_THREAD = "new";
 
-/** The agent's sessions panel never takes more than this share of the window (docs/16 §9). */
-const SESSIONS_MAX_SHARE = 0.3;
 /** The agent's pane beside the editor: its width when first shown, its narrowest, and the share of the window it may take. */
 const AGENT_SIDE_DEFAULT = 440;
 const AGENT_SIDE_MIN = 340;
@@ -128,7 +130,8 @@ const AGENT_SIDE_MAX_SHARE = 0.48;
 
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((row, index) => row === b[index]);
 
-type Panel = "files" | "search" | "scm" | "agent";
+type Panel = "session" | "files" | "search" | "scm";
+const PANELS: readonly Panel[] = ["session", "files", "search", "scm"];
 export type { IdeView };
 /** What the command palette asks of the explorer. */
 type ExplorerAsk = "new-file" | "new-folder" | "collapse";
@@ -178,7 +181,9 @@ function Ring({ done, total }: { done: number; total: number }) {
 const SHORTCUTS: Array<[string, string]> = [
   ["mod+p", "Go to file (type :12 after the name for a line)"],
   ["mod+shift+p / f1", "Show all commands"],
-  ["ctrl+alt+i", "Editor ↔ agent"],
+  ["ctrl+alt+i", "The thread ↔ the file"],
+  ["mod+alt+n", "New thread"],
+  ["mod+l", "Add the selection to the chat (in the editor)"],
   ["ctrl+g", "Go to line"],
   ["mod+shift+f", "Find in files (with the selection)"],
   ["mod+shift+e", "Explorer"],
@@ -196,8 +201,9 @@ const SHORTCUTS: Array<[string, string]> = [
   ["alt+1 / alt+9", "The first to eighth open file; 9 the last"],
   ["ctrl+pagedown / ctrl+pageup", "Next / previous open file"],
   ["mod+f", "Find and replace in the file"],
-  ["mod+b", "Show or hide the side panel"],
-  ["ctrl+`", "Terminal"],
+  ["mod+b", "Show or hide the sessions"],
+  ["mod+alt+b", "Show or hide the right panel"],
+  ["ctrl+`", "A terminal tab"],
   ["mod+shift+= / mod+shift+- / mod+shift+0", "Code text bigger / smaller / reset"],
   ["alt+shift+t", "Next starred theme"],
   ["escape", "Leave full screen"],
@@ -222,23 +228,30 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
   const knownRepos = useQuery({ queryKey: key === "local" ? ["code-repos"] : ["code-repos", key], queryFn: () => code.codeRepos(), enabled: false });
   const scm = useQuery({ queryKey: ["scm", key, info.data?.repo], queryFn: () => code.scm(info.data!.repo), enabled: Boolean(info.data?.repo) && !viewOnly, refetchInterval: 15_000, retry: false });
 
-  const [panel, setPanel] = usePersistentState<Panel>("ensemble.code.sidebarPanel", "files");
-  const [view, setViewState] = usePersistentState<IdeView>("ensemble.code.view", "editor");
+  const [panelPick, setPanel] = usePersistentState<string>("ensemble.code.sidebarPanel", "session");
+  const panel: Panel = PANELS.includes(panelPick as Panel) ? (panelPick as Panel) : "session";
+  const [view, setViewState] = usePersistentState<IdeView>("ensemble.code.view", "agent");
   const viewRef = useRef(view);
   viewRef.current = view;
-  // The agent's thread mounts the first time it is shown, then stays mounted (its draft and polling) while the editor shows.
+  // The agent's thread mounts the first time it is shown, then stays mounted (its draft and polling) while a file shows.
   const [agentMounted, setAgentMounted] = useState(false);
+  // Terminals open as tabs beside the threads and files; each keeps its output while another tab shows.
+  const [terminals, setTerminals] = useState<string[]>([]);
+  const [activeTerminal, setActiveTerminal] = useState<string | null>(null);
+  const [terminalShown, setTerminalShown] = useState(false);
+  const terminalCount = useRef(0);
   const setView = useCallback(
     (next: IdeView) => {
       setViewState(next);
+      setTerminalShown(false);
       if (next === "agent") setAgentMounted(true);
-      // The agent's sessions take the side panel with the agent, and give it back to the explorer after.
-      setPanel((current) => (next === "agent" ? "agent" : current === "agent" ? "files" : current));
     },
-    [setViewState, setPanel],
+    [setViewState],
   );
+  // Agent first: a folder opens on its thread; a review, or a file named in the address, on the editor.
   useEffect(() => {
-    if (initialView) setView(initialView);
+    setView(initialView ?? (source.review || initialFile ? "editor" : "agent"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialView, setView]);
   // Every thread tab closed: none comes back by itself until the agent is shown again.
   const [threadsClosed, setThreadsClosed] = useState(false);
@@ -252,11 +265,11 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || !event.ctrlKey || !event.altKey || event.shiftKey || event.metaKey || event.code !== "KeyI") return;
       event.preventDefault();
-      setView(view === "agent" ? "editor" : "agent");
+      setView(view === "agent" && !terminalShown ? "editor" : "agent");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [view, setView]);
+  }, [view, setView, terminalShown]);
   const navigate = useLinkNavigate();
   // The thread open for each folder, so coming back to a folder shows the thread it had.
   const [openThreads, setOpenThreads] = usePersistentState<Record<string, string | null>>("ensemble.code.threads", {});
@@ -300,9 +313,32 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
   const [quick, setQuick] = useState<{ text: string; nonce: number } | null>(null);
   const [visibleSession, setVisibleSession] = useState<string | null>(null);
   const openQuick = useCallback((text: string) => setQuick({ text, nonce: Date.now() }), []);
-  useIdeKeys(layout, openQuick);
+  const openTerminal = useCallback(() => {
+    if (viewOnly) return;
+    terminalCount.current += 1;
+    const id = `term-${terminalCount.current}`;
+    setTerminals((list) => [...list, id]);
+    setActiveTerminal(id);
+    setTerminalShown(true);
+  }, [viewOnly]);
+  const closeTerminal = (id: string) => {
+    const rest = terminals.filter((row) => row !== id);
+    setTerminals(rest);
+    if (activeTerminal !== id) return;
+    const next = rest[Math.max(0, terminals.indexOf(id) - 1)] ?? null;
+    setActiveTerminal(next);
+    if (!next) setTerminalShown(false);
+  };
+  /** Ctrl+`: back from the terminal, else to the open one, else a new one. */
+  const toggleTerminal = () => {
+    if (viewOnly) return;
+    if (terminalShown) setTerminalShown(false);
+    else if (activeTerminal) setTerminalShown(true);
+    else openTerminal();
+  };
+  useIdeKeys(layout, { quick: openQuick, terminal: toggleTerminal });
   const label = useKeyLabel();
-  const { sideOpen, setSideOpen, closeOverlay, fontSize, setFontSize, terminal, setTerminal } = layout;
+  const { sideOpen, setSideOpen, closeOverlay, fontSize, setFontSize } = layout;
   // Saving waits while this browser or the computer is offline, and resumes when both are back.
   const online = useOnline();
   const reachable = online && (target.kind !== "device" || computer?.online !== false);
@@ -427,6 +463,7 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
   const open = useCallback(
     (path: string, line?: number) => {
       if (viewRef.current !== "editor") setViewState("editor");
+      setTerminalShown(false);
       const next = openTab(tabs, path, active, (row) => Boolean(buffers.current.get(row)?.dirty) || saveState[row] === "saving");
       if ("refused" in next) {
         toast(next.refused, { tone: "error" });
@@ -620,6 +657,9 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
         else editor.current?.next();
       } else if (event.key === "Escape" && full && !inEditor(event.target)) {
         setFull(false);
+      } else if (mod && event.altKey && !event.shiftKey && physical === "n" && !viewOnly) {
+        event.preventDefault();
+        newThreadRef.current();
       } else if (event.key === "?" && !typing(event.target) && !inEditor(event.target)) {
         event.preventDefault();
         setHelp(!help);
@@ -680,8 +720,14 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
   });
   // A thread's tab carries its menu and rename; a deleted thread's tab closes (closeThread is set below).
   const closeThreadRef = useRef<(key: string) => void>(() => undefined);
+  const newThreadRef = useRef<() => void>(() => undefined);
   const threadTab = useThreadTabActions((key) => closeThreadRef.current(key));
   useCodePresence();
+  // The sessions list: this computer's repositories as projects, and the switch to another computer.
+  const home = useCodeHome(target.kind === "device" ? target.deviceId : null);
+  const [, setComputerId] = usePersistentState<string | null>("ensemble.code.computer", null);
+  // Code picked in a file and handed to a thread's message box (Add to chat), or sent at once (Ask).
+  const [quote, setQuote] = useState<{ key: string; quote: AgentQuote; ask?: string; nonce: number } | null>(null);
 
   if (info.isLoading) return <IdeLoading layout={layout} />;
   if (info.error || !info.data) {
@@ -724,16 +770,17 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
     preview: (path) => showPreview(path, true),
     reveal: (path) => {
       setPanel("files");
-      setSideOpen(true);
+      layout.showSide();
       setRevealInTree({ path, nonce: Date.now() });
     },
+    toAgent: (path, picked, ask) => quoteToAgent(path, picked, ask),
   };
   const canDecide = !viewOnly && isReview && Boolean(data.review) && !data.review?.completedAt;
   // The agent works in this folder on this computer; a thread elsewhere opens where it works.
   const here: ThreadPlace = { deviceId: target.kind === "device" ? target.deviceId : null, folder: data.repo };
   const isHere = (place: ThreadPlace) => (place.deviceId ?? null) === here.deviceId && place.folder === here.folder;
   const chosenThread = openThreads[placeKey];
-  const threadId = chosenThread === undefined ? (threadList.data?.threads.find((row) => isHere(row.place))?.id ?? null) : chosenThread;
+  const threadId = chosenThread === undefined ? (threadList.data?.threads?.find((row) => isHere(row.place))?.id ?? null) : chosenThread;
   const setThread = (id: string | null) => setOpenThreads((map) => ({ ...map, [placeKey]: id }));
   const activeThreadKey = threadId ?? NEW_THREAD;
   const agentShown = view === "agent" || split;
@@ -769,6 +816,21 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
     }
   };
   closeThreadRef.current = closeThread;
+  newThreadRef.current = () => openThread(null);
+  /**
+   * Code picked in a file goes to the thread in view here (a new one when none is), shown beside the
+   * file so its message box is in reach: added to the message (Add to chat), or sent at once with `ask`.
+   */
+  function quoteToAgent(path: string, picked: { text: string; line: number; endLine: number }, ask?: string) {
+    if (viewOnly) return;
+    const key = activeThreadKey;
+    setThreadsClosed(false);
+    setAgentMounted(true);
+    if (!threadTabs.includes(key)) setThreadTabs([...threadTabs, key]);
+    if (layout.phone) setView("agent");
+    else if (!split) setSplit(true);
+    setQuote({ key, quote: { path, line: picked.line, endLine: picked.endLine, text: picked.text }, ask, nonce: Date.now() });
+  }
   /** A new thread's first message made it: its tab keeps its place under its id. */
   const threadMade = (key: string, id: string) => {
     setThreadTabs(threadTabs.map((row) => (row === key ? id : row)));
@@ -799,23 +861,26 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
           { id: "reveal", label: "Reveal the file in the explorer", run: () => menuBase.reveal!(active) },
           { id: "copy-path", label: "Copy the file's path", run: () => void copyText(absolute(active)) },
           { id: "copy-relative", label: "Copy the file's relative path", run: () => void copyText(active) },
-          ...CODE_ASKS.map((ask) => ({ id: `ask-${ask.id}`, label: `Ask Ensemble: ${ask.label}${selection ? " (selection)" : ""}`, run: () => void askEnsemble(menuBase, active, ask.prompt, selection) })),
-          { id: "attach", label: selection ? "Attach the selection to the assistant" : "Attach the file to the assistant", run: () => void askEnsemble(menuBase, active, undefined, selection) },
+          ...CODE_ASKS.map((ask) => ({ id: `ask-${ask.id}`, label: `Ask the agent: ${ask.label}${selection ? " (selection)" : ""}`, run: () => void askEnsemble(menuBase, active, ask.prompt, selection) })),
+          { id: "attach", label: selection ? "Add the selection to the chat" : "Add the file to the chat", keys: selection ? "mod+l" : undefined, run: () => void askEnsemble(menuBase, active, undefined, selection) },
           { id: "download-file", label: "Download the file", run: () => void downloadFromCode(code, source, active, toast) },
         ]
       : [];
     return [
-      { id: "agent", label: view === "agent" ? "Show the editor" : "Code with the agent", keys: "ctrl+alt+i", run: () => setView(view === "agent" ? "editor" : "agent") },
-      ...(layout.phone ? [] : [{ id: "agent-side", label: split ? "Show the agent in place of the editor" : "Show the agent beside the editor", run: () => setSplit(!split) }]),
+      { id: "agent", label: view === "agent" && !terminalShown ? "Show the file" : "Show the thread", keys: "ctrl+alt+i", run: () => setView(view === "agent" && !terminalShown ? "editor" : "agent") },
+      ...(layout.phone ? [] : [{ id: "agent-side", label: split ? "Show the thread in place of the file" : "Show the thread beside the file", run: () => setSplit(!split) }]),
       { id: "open-folder", label: "Open a folder", keys: "mod+o", run: () => setPicking(true) },
-      { id: "agent-new", label: "New thread with the agent", run: () => openThread(null) },
+      { id: "agent-new", label: "New thread", keys: "mod+alt+n", run: () => openThread(null) },
       { id: "go-file", label: "Go to file", keys: "mod+p", run: () => openQuick("") },
       ...(active ? [{ id: "go-line", label: "Go to line", keys: "ctrl+g", run: () => openQuick(":") }] : []),
       { id: "find", label: "Find in files", keys: "mod+shift+f", run: findInFiles },
       { id: "explorer", label: "Show the explorer", keys: "mod+shift+e", run: () => showPanel("files") },
       ...(viewOnly ? [] : [{ id: "scm", label: "Show source control", keys: "ctrl+shift+g", run: () => showPanel("scm") }]),
-      { id: "side", label: sideOpen ? "Hide the side panel" : "Show the side panel", keys: "mod+b", run: () => setSideOpen(!sideOpen) },
-      ...(viewOnly ? [] : [{ id: "terminal", label: terminal ? "Hide the terminal" : "Show the terminal", keys: "ctrl+`", run: () => setTerminal(!terminal) }]),
+      { id: "session", label: "Show what the agent did", run: () => showPanel("session") },
+      { id: "sessions", label: layout.sessionsOpen ? "Hide the sessions" : "Show the sessions", keys: "mod+b", run: () => layout.setSessionsOpen(!layout.sessionsOpen) },
+      { id: "side", label: sideOpen ? "Hide the right panel" : "Show the right panel", keys: "mod+alt+b", run: () => setSideOpen(!sideOpen) },
+      ...(viewOnly ? [] : [{ id: "terminal", label: "New terminal", run: openTerminal }]),
+      ...(viewOnly || !terminals.length ? [] : [{ id: "terminal-toggle", label: terminalShown ? "Hide the terminal" : "Show the terminal", keys: "ctrl+`", run: toggleTerminal }]),
       ...fileCommands,
       ...(changed.length > 1 ? [
         { id: "next-file", label: "Next changed file", keys: "alt+arrowright", run: () => goFile(1) },
@@ -909,233 +974,357 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
     window.setTimeout(tick, 50);
   }
 
-  /**
-   * A row of tabs. Side by side, the editor's row has the files and the agent's its threads; otherwise
-   * one row has both, the threads first, and whichever is in view is selected.
-   */
-  const tabRow = (pane: "editor" | "agent") => {
-    const files = !split || pane === "editor";
-    const threads = !split || pane === "agent";
-    const threadSelected = split ? pane === "agent" : view === "agent";
-    return (
-      <div className="flex h-9 shrink-0 items-stretch border-b border-line bg-sidebar text-[12.5px]" data-testid={`ide-tabs-${pane}`}>
-        {pane === "editor" || !split ? (
-          <button type="button" className="icon-btn my-auto ml-1 mr-0.5 h-7 w-7 shrink-0" title={`Show or hide the side panel (${label("mod+b")})`} aria-label="Show or hide the side panel" onClick={() => setSideOpen(!sideOpen)}>
-            <PanelLeft size={14} />
-          </button>
-        ) : null}
-        <TabStrip
-          tabs={files ? tabs : []}
-          active={threadSelected && threads ? null : active}
-          saveState={saveState}
-          previews={previews}
-          editing={editingPaths}
-          closeLabel={label("alt+w")}
-          onOpen={(path) => open(path)}
-          onClose={close}
-          onMenu={(event, path) => openContextMenu(event, () => tabMenu(menuBase, path, tabs, closeMany))}
-          threads={threads ? agentTabs : []}
-          activeThread={threadSelected ? activeThreadKey : null}
-          onThread={(key) => openThread(key === NEW_THREAD ? null : key)}
-          onCloseThread={closeThread}
-          onThreadMenu={(event, key) =>
-            openContextMenu(event, () =>
-              threadTab.menu(
-                key,
-                [
-                  {
-                    items: [
-                      { id: "close", label: "Close", icon: X, run: () => closeThread(key) },
-                      ...(threadTabs.length > 1 ? [{ id: "close-others", label: "Close the other threads", icon: X, run: () => { setThreadTabs([key]); setThread(key === NEW_THREAD ? null : key); if (!split) setView("agent"); } }] : []),
-                      ...(layout.phone ? [] : [{ id: "side", label: split ? "Show it in place of the editor" : "Show it beside the editor", icon: split ? PanelLeft : PanelRight, run: () => { setSplit(!split); openThread(key === NEW_THREAD ? null : key); } }]),
-                    ],
-                  },
+  /** The tab row's tabs: the threads, the files and the terminals (side by side, the agent's row has the threads). */
+  const threadWorkTabs = (): WorkTab[] =>
+    agentTabs.map((thread) => ({
+      key: `thread:${thread.key}`,
+      kind: "thread",
+      title: thread.title,
+      hint: thread.live ? `${thread.title} · working` : thread.title,
+      icon: thread.live ? <AgentActivityMark size="micro" kind="infinity" /> : <AgentIcon size={13} className="text-muted" aria-hidden />,
+      data: { "thread-tab": thread.key },
+      closeLabel: "Close the thread's tab",
+      onClose: () => closeThread(thread.key),
+      onDoubleClick: thread.key === NEW_THREAD || viewOnly ? undefined : () => threadTab.startRename(thread.key),
+      renaming: threadTab.renaming === thread.key ? <ThreadNameField title={thread.title} onDone={(title) => threadTab.finishRename(thread.key, title)} /> : undefined,
+      onMenu: (event) =>
+        openContextMenu(event, () =>
+          threadTab.menu(
+            thread.key,
+            [
+              {
+                items: [
+                  { id: "close", label: "Close", icon: X, run: () => closeThread(thread.key) },
+                  ...(threadTabs.length > 1 ? [{ id: "close-others", label: "Close the other threads", icon: X, run: () => { setThreadTabs([thread.key]); setThread(thread.key === NEW_THREAD ? null : thread.key); if (!split) setView("agent"); } }] : []),
+                  ...(layout.phone ? [] : [{ id: "side", label: split ? "Show it in place of the file" : "Show it beside the file", icon: split ? PanelLeft : Columns2, run: () => { setSplit(!split); openThread(thread.key === NEW_THREAD ? null : thread.key); } }]),
                 ],
-                { viewOnly, openFolder: (place) => (isHere(place) ? setView("editor") : navigate.go(agentHref(place, { view: "editor" }))) },
-              ),
-            )
-          }
-          renamingThread={threadTab.renaming}
-          onStartRename={viewOnly ? undefined : threadTab.startRename}
-          onRenameThread={threadTab.finishRename}
-        />
-        {threads ? (
-          <button type="button" className="icon-btn my-auto h-7 w-7 shrink-0" title="New thread with the agent" aria-label="New thread with the agent" onClick={() => openThread(null)}>
-            <Plus size={14} />
-          </button>
-        ) : null}
-        <button
-          type="button"
-          className="icon-btn my-auto mr-1 h-7 w-7 shrink-0"
-          aria-pressed={split}
-          title={split ? "Show the agent in place of the editor" : "Show the agent beside the editor"}
-          aria-label={split ? "Show the agent in place of the editor" : "Show the agent beside the editor"}
-          onClick={() => {
-            if (!split) setThread(threadId);
-            setSplit(!split);
-            if (split) setView("agent");
-          }}
-          hidden={(pane === "editor" && split) || layout.phone}
-        >
-          {split ? <PanelLeft size={14} /> : <PanelRight size={14} />}
-        </button>
-      </div>
-    );
+              },
+            ],
+            { viewOnly, openFolder: (place) => (isHere(place) ? setView("editor") : navigate.go(agentHref(place, { view: "editor" }))) },
+          ),
+        ),
+    }));
+  const fileNames = new Map<string, number>();
+  for (const path of tabs) fileNames.set(nameOf(path), (fileNames.get(nameOf(path)) ?? 0) + 1);
+  const fileWorkTabs = (): WorkTab[] =>
+    tabs.map((path) => {
+      const state = saveState[path];
+      const dirty = state === "dirty" || state === "saving";
+      const name = nameOf(path);
+      const folder = folderOf(path);
+      const pending = progressOf(path);
+      return {
+        key: `file:${path}`,
+        kind: "file",
+        title: previews[path] ? `Preview ${name}` : name,
+        hint: dirty ? `${path} · unsaved` : path,
+        icon: previews[path] ? <Eye size={14} className="text-muted" /> : <FileIcon name={path} size={14} />,
+        dirty,
+        data: { "tab-path": path },
+        closeLabel: `Close (${label("alt+w")})`,
+        extra: (
+          <>
+            {(fileNames.get(name) ?? 0) > 1 && folder ? <span className="code-tab-folder">{folder.split("/").pop()}</span> : null}
+            {isReview && pending?.pending ? <span className="code-tab-diff" title={`${pending.pending} agent change${pending.pending === 1 ? "" : "s"} to decide`}>diff</span> : null}
+            {editingPaths.has(path) ? <AgentIcon size={11} className="shrink-0 text-accent" aria-label="The agent is editing this file" /> : null}
+          </>
+        ),
+        onClose: () => close(path),
+        onMenu: (event) => openContextMenu(event, () => tabMenu(menuBase, path, tabs, closeMany)),
+      };
+    });
+  const terminalWorkTabs = (): WorkTab[] =>
+    terminals.map((id) => {
+      const number = Number(id.split("-").pop());
+      return {
+        key: `term:${id}`,
+        kind: "terminal",
+        title: number > 1 ? `Terminal ${number}` : "Terminal",
+        hint: `A terminal in ${repoLabel || title} on ${placeName}`,
+        icon: <TerminalSquare size={14} className="text-muted" aria-hidden />,
+        closeLabel: "Close the terminal",
+        onClose: () => closeTerminal(id),
+      };
+    });
+  const selectTab = (key: string) => {
+    const [kind, ...rest] = key.split(":");
+    const id = rest.join(":");
+    if (kind === "thread") openThread(id === NEW_THREAD ? null : id);
+    else if (kind === "file") open(id);
+    else if (kind === "term") {
+      setActiveTerminal(id);
+      setTerminalShown(true);
+      if (!split) setViewState("editor");
+    }
   };
+  const fileKey = terminalShown && activeTerminal ? `term:${activeTerminal}` : active ? `file:${active}` : null;
+  const activeTabKey = split ? null : terminalShown && activeTerminal ? `term:${activeTerminal}` : view === "agent" ? `thread:${activeThreadKey}` : active ? `file:${active}` : null;
+  const newMenu = (
+    <Popover
+      width={240}
+      trigger={(open, toggle) => (
+        <button type="button" className="icon-btn my-auto h-7 w-7 shrink-0" aria-haspopup="menu" aria-expanded={open} title="New tab" aria-label="New tab" onClick={toggle} data-testid="code-new-tab">
+          <Plus size={14} />
+        </button>
+      )}
+    >
+      {(closeMenu) => (
+        <div className="py-1" role="menu" aria-label="New tab">
+          {viewOnly ? null : (
+            <MenuItem onClick={() => { openThread(null); closeMenu(); }}>
+              <span className="flex items-center gap-2"><AgentIcon size={13} /> <span className="flex-1">New thread</span><kbd className="code-kbd">{label("mod+alt+n")}</kbd></span>
+            </MenuItem>
+          )}
+          {viewOnly ? null : (
+            <MenuItem onClick={() => { openTerminal(); closeMenu(); }}>
+              <span className="flex items-center gap-2"><TerminalSquare size={13} /> <span className="flex-1">New terminal</span><kbd className="code-kbd">{label("ctrl+`")}</kbd></span>
+            </MenuItem>
+          )}
+          <MenuItem onClick={() => { closeMenu(); openQuick(""); }}>
+            <span className="flex items-center gap-2"><FileText size={13} /> <span className="flex-1">Open a file</span><kbd className="code-kbd">{label("mod+p")}</kbd></span>
+          </MenuItem>
+        </div>
+      )}
+    </Popover>
+  );
+  const splitButton = layout.phone ? null : (
+    <button
+      type="button"
+      className="icon-btn my-auto h-7 w-7 shrink-0"
+      aria-pressed={split}
+      title={split ? "Show the thread in place of the file" : "Show the thread beside the file"}
+      aria-label={split ? "Show the thread in place of the file" : "Show the thread beside the file"}
+      onClick={() => {
+        if (!split) setThread(threadId);
+        setSplit(!split);
+        if (split) setView("agent");
+      }}
+      data-testid="code-split"
+    >
+      <Columns2 size={14} />
+    </button>
+  );
+  const viewOnlyMark = viewOnly ? (
+    <span className="my-auto mr-1 flex shrink-0 items-center gap-1 rounded-md border border-line px-2 py-0.5 text-[12px] text-muted" title={`Accepting, rejecting, editing and pushing stay with ${access.owner ?? "the owner"}.`}>
+      <Lock size={12} /> View only
+    </span>
+  ) : null;
 
-  return (
-    <IdeSpace className={cx("flex min-h-0 min-w-0 flex-col overflow-hidden bg-bg", full ? "fixed inset-0 z-[70]" : "relative h-full")} root>
-      {/* Title bar */}
-      <div className="flex h-10 shrink-0 items-center gap-2 overflow-x-auto whitespace-nowrap border-b border-line px-2 text-[13px]" data-testid="ide-titlebar">
-        <Link href="/code" className="icon-btn" title="Back to Code" aria-label="Back to Code" data-ide-home><ArrowLeft size={15} /></Link>
-        <div role="group" aria-label="Editor or agent" className="ide-view-switch" data-testid="ide-view-switch">
-          <button type="button" aria-pressed={view === "editor" && !split} onClick={() => { setSplit(false); setView("editor"); }} title={`Editor (${label("ctrl+alt+i")})`}>
-            <Code2 size={13} aria-hidden /> Editor
-          </button>
-          <button type="button" aria-pressed={view === "agent" && !split} onClick={() => { setSplit(false); setView("agent"); }} title={`Agent (${label("ctrl+alt+i")})`}>
-            <AgentIcon size={13} aria-hidden /> Agent
-          </button>
-          {layout.phone ? null : (
-            <button type="button" aria-pressed={split} onClick={() => setSplit(!split)} title="The agent beside the editor" aria-label="The agent beside the editor">
-              <PanelRight size={13} aria-hidden /> Both
+  /** The run's review over the editor: its progress, and the decisions for all its changes at once. */
+  const reviewBar = isReview ? (
+    <div className="code-review-bar" data-testid="ide-review-bar">
+      <GitPullRequestArrow size={13} className="shrink-0 text-accent" aria-hidden />
+      <span className="min-w-0 truncate">
+        <span className="font-medium text-ink">{title}</span>
+        <span className="text-muted">{repoLabel && repoLabel !== title ? ` · ${repoLabel}` : ""}{data.model ? ` · ${data.model}` : ""}</span>
+      </span>
+      {totals ? (
+        <span className="shrink-0 tabular-nums text-muted" data-testid="ide-review-count">
+          {totals.total - totals.pending} / {totals.total} decided
+        </span>
+      ) : null}
+      <span className="flex-1" />
+      {!viewOnly && data.review && !data.review.completedAt ? (
+        confirmDiscard ? (
+          <>
+            <span className="text-muted max-md:hidden">Put the agent&apos;s files back as the run found them?</span>
+            <button type="button" className="btn h-7 text-danger" disabled={discard.isPending} onClick={() => discard.mutate()}>
+              {discard.isPending ? <Spinner size={12} /> : <Undo2 size={13} />} Yes, discard
+            </button>
+            <button type="button" className="btn-ghost h-7" onClick={() => setConfirmDiscard(false)}>Keep</button>
+          </>
+        ) : (
+          <>
+            <button type="button" className="btn h-7" onClick={() => setConfirmDiscard(true)}><Undo2 size={13} /> Discard all</button>
+            <button type="button" className="btn-primary h-7" disabled={accept.isPending} onClick={() => accept.mutate()}>
+              {accept.isPending ? <Spinner size={12} /> : <Check size={13} />} Accept all
+            </button>
+          </>
+        )
+      ) : null}
+      {data.review?.completedAt ? <span className="shrink-0 text-muted">Reviewed</span> : null}
+      {!viewOnly && data.review?.completedAt && data.review.canPush ? (
+        <button type="button" className="btn h-7" disabled={push.isPending} onClick={() => push.mutate()} title="Pushes this run's branch, fast-forward only, to the repository it was cloned from">
+          {push.isPending ? <Spinner size={12} /> : <Upload size={13} />} Push {data.branch}
+        </button>
+      ) : null}
+      {!viewOnly && !data.review ? (
+        <button type="button" className="btn h-7" onClick={() => complete.mutate()}><CheckCheck size={13} /> Mark reviewed</button>
+      ) : null}
+    </div>
+  ) : null;
+
+  const sessionsList = (
+    <SessionsAside layout={layout} minWidth={sessionsMinWidth((threadList.data?.threads ?? []).filter((row) => (row.place.deviceId ?? null) === here.deviceId).map((row) => row.title))}>
+      <AgentSessions
+        selected={threadId}
+        onVisibleSelected={setVisibleSession}
+        current={here}
+        machine={{ deviceId: here.deviceId, online: reachable }}
+        machineSwitch={home.states.length > 1 ? (
+          <MachineSwitcher
+            places={home.states.map((state) => state.place)}
+            current={home.states.find((state) => state.place.target.kind === target.kind && (target.kind !== "device" || (state.place.target.kind === "device" && state.place.target.deviceId === target.deviceId)))?.place ?? null}
+            onPick={(place) => {
+              if (place.target.kind !== "device" || place.target.deviceId === here.deviceId) return;
+              setComputerId(place.target.deviceId);
+              navigate.go("/code");
+            }}
+          />
+        ) : null}
+        projects={home.repos.map((repo) => ({ path: repo.path, name: repo.name, branch: shortBranch(repo.branch), at: repo.at, kind: repo.kind }))}
+        worktrees={home.repos.filter((repo) => repo.kind === "run").map((repo) => ({ path: repo.path, name: repo.name, branch: shortBranch(repo.branch), at: repo.at, href: repo.href }))}
+        viewOnly={viewOnly}
+        onSelect={(thread) => {
+          if (isHere(thread.place)) openThread(thread.id);
+          else navigate.go(agentHref(thread.place, { thread: thread.id }));
+        }}
+        onNew={(place) => {
+          if (!place || isHere(place)) openThread(null);
+          else navigate.go(agentHref(place, { thread: "new" }));
+        }}
+        onOpenFolder={(place) => (isHere(place) ? openThread(threadId) : navigate.go(agentHref(place, {})))}
+        onBrowse={() => setPicking(true)}
+        onHide={() => layout.setSessionsOpen(false)}
+        footer={<SessionsFooter local={target.kind === "local"} />}
+      />
+    </SessionsAside>
+  );
+
+  const panelItems: PanelItem[] = [
+    { id: "session", icon: AgentIcon, label: "What the agent did" },
+    { id: "files", icon: Files, label: `Explorer (${label("mod+shift+e")})` },
+    { id: "search", icon: Search, label: `Find in files (${label("mod+shift+f")})` },
+    ...(viewOnly ? [] : [{ id: "scm", icon: GitBranch, label: `Source control (${label("ctrl+shift+g")})` }]),
+    ...(viewOnly ? [] : [{ id: "terminal", icon: TerminalSquare, label: `New terminal (${label("ctrl+`")})`, action: openTerminal }]),
+  ];
+  const panelHeader = (
+    <div className="code-panel-project" title={data.repo}>
+      <FolderGit2 size={13} className="shrink-0 text-muted" aria-hidden />
+      <span className="min-w-0 truncate font-medium text-ink">{repoLabel || title}</span>
+      <span className="code-panel-branch-wrap">
+      {viewOnly || isReview ? (
+        <span className="code-panel-branch"><GitBranch size={11} aria-hidden /> <span className="truncate">{shortBranch(scm.data?.branch ?? data.branch)}</span></span>
+      ) : (
+        <BranchMenu
+          target={target}
+          repo={data.repo}
+          branch={shortBranch(scm.data?.branch ?? data.branch)}
+          align="left"
+          trigger={(open, toggle, current) => (
+            <button type="button" className="code-panel-branch is-button" aria-haspopup="dialog" aria-expanded={open} title="Switch branch, or start a new one" onClick={toggle} data-testid="ide-panel-branch">
+              <GitBranch size={11} aria-hidden /> <span className="truncate">{current ?? shortBranch(scm.data?.branch ?? data.branch)}</span>
             </button>
           )}
+        />
+      )}
+      </span>
+      {scm.data?.ahead ? <span className="shrink-0 text-[11px] text-muted" title="Commits to push">↑{scm.data.ahead}</span> : null}
+      {scm.data?.behind ? <span className="shrink-0 text-[11px] text-muted" title="Commits to pull">↓{scm.data.behind}</span> : null}
+    </div>
+  );
+  const rightPanel = (
+    <PanelAside layout={layout} items={panelItems} active={panel} onPick={(id) => setPanel(id)} header={panelHeader}>
+      {panel === "session" ? (
+        <SessionPanel threadId={threadId} place={here} onOpenFile={(path) => open(path)} />
+      ) : panel === "files" ? (
+        <Explorer
+          source={source}
+          changed={changed}
+          unreviewable={data.unreviewable}
+          review={Boolean(isReview)}
+          active={active}
+          progressOf={progressOf}
+          onOpen={open}
+          canCreate={!viewOnly}
+          menuBase={menuBase}
+          reveal={revealInTree}
+          onMoved={moved}
+          onRemoved={removed}
+          ask={explorerAsk}
+          onQuickOpen={() => openQuick("")}
+          folderName={repoLabel || title}
+        />
+      ) : panel === "search" ? (
+        <SearchPanel source={source} onOpen={open} ask={searchAsk} />
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <PanelHeader title="Source control" />
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <CommitPanel source={source} draftKey={source.review ?? `${target.kind === "device" ? `${target.deviceId}:` : ""}${data.repo}`} beforeCommit={saveAll} pending={progress.data?.pending ?? 0} />
+            <SourceControl repo={data.repo} onOpenFile={(path) => open(path)} beforeCommit={saveAll} commitForm={false} />
+          </div>
         </div>
-        <span className="truncate font-semibold">{title}</span>
-        <span className="truncate text-muted" title={data.repo}>
-          {repoLabel === title ? "" : `${repoLabel} · `}
-          {shortBranch(data.branch)}
-          {where ? ` · on ${where}` : ""}
-        </span>
-        <div className="flex-1" />
-        {viewOnly ? (
-          <span className="flex items-center gap-1 rounded-md border border-line px-2 py-0.5 text-[12px] text-muted" title={`Accepting, rejecting, editing and pushing stay with ${access.owner ?? "the owner"}.`}>
-            <Lock size={12} /> View only
-          </span>
-        ) : null}
-        {!viewOnly && isReview && data.review && !data.review.completedAt ? (
-          confirmDiscard ? (
-            <>
-              <span className="text-[12px] text-muted">Put the agent&apos;s files back as the run found them?</span>
-              <button type="button" className="btn text-danger" disabled={discard.isPending} onClick={() => discard.mutate()}>
-                {discard.isPending ? <Spinner size={12} /> : <Undo2 size={13} />} Yes, discard
-              </button>
-              <button type="button" className="btn-ghost" onClick={() => setConfirmDiscard(false)}>Keep</button>
-            </>
-          ) : (
-            <>
-              <button type="button" className="btn" onClick={() => setConfirmDiscard(true)}><Undo2 size={13} /> Discard all</button>
-              <button type="button" className="btn-primary" disabled={accept.isPending} onClick={() => accept.mutate()}>
-                {accept.isPending ? <Spinner size={12} /> : <Check size={13} />} Accept all
-              </button>
-            </>
-          )
-        ) : null}
-        {isReview && data.review?.completedAt ? <span className="text-[12px] text-muted">Reviewed</span> : null}
-        {!viewOnly && isReview && data.review?.completedAt && data.review.canPush ? (
-          <button type="button" className="btn" disabled={push.isPending} onClick={() => push.mutate()} title="Pushes this run's branch, fast-forward only, to the repository it was cloned from">
-            {push.isPending ? <Spinner size={12} /> : <Upload size={13} />} Push {data.branch}
-          </button>
-        ) : null}
-        {!viewOnly && isReview && !data.review ? (
-          <button type="button" className="btn" onClick={() => complete.mutate()}><CheckCheck size={13} /> Mark reviewed</button>
-        ) : null}
-        <ThemeControl />
-        <button type="button" className="icon-btn" title="Keyboard shortcuts (?)" onClick={() => setHelp(!help)}><Keyboard size={15} /></button>
-        <button type="button" className="icon-btn" title={full ? "Leave full screen (Esc)" : "Full screen"} aria-label={full ? "Leave full screen" : "Full screen"} onClick={() => setFull(!full)}>
-          {full ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-        </button>
-      </div>
+      )}
+    </PanelAside>
+  );
 
-      <div className="relative flex min-h-0 min-w-0 flex-1">
-        <SidePanel
-          layout={layout} maxShare={panel === "agent" ? SESSIONS_MAX_SHARE : undefined} minWidth={panel === "agent" ? sessionsMinWidth((threadList.data?.threads ?? []).filter((row) => (row.place.deviceId ?? null) === here.deviceId).map((row) => row.title)) : undefined}
-          items={[
-            {
-              id: "agent",
-              icon: AgentIcon,
-              label: `Agent (${label("ctrl+alt+i")})`,
-              active: view === "agent" && sideOpen && panel === "agent",
-              onClick: () => {
-                if (view !== "agent") {
-                  setView("agent");
-                  layout.showSide();
-                } else if (sideOpen && panel === "agent") setSideOpen(false);
-                else showPanel("agent");
-              },
-            },
-            ...(
-              [
-                ["files", Files, `Explorer (${label("mod+b")})`],
-                ["search", Search, `Find in files (${label("mod+shift+f")})`],
-                ...(viewOnly ? [] : [["scm", GitBranch, `Source control (${label("ctrl+shift+g")})`] as const]),
-              ] satisfies Array<readonly [Panel, typeof Files, string]>
-            ).map(([id, icon, name]) => ({
-              id,
-              icon,
-              label: name,
-              active: sideOpen && panel === id,
-              onClick: () => {
-                if (sideOpen && panel === id) setSideOpen(false);
-                else showPanel(id);
-              },
-            })),
-          ]}
-          bottom={viewOnly ? [] : [{ id: "terminal", icon: TerminalSquare, label: `Terminal (${label("ctrl+`")})`, active: terminal, onClick: () => setTerminal(!terminal) }]}
-        >
-          {panel === "agent" ? (
-            <AgentSessions
-              selected={threadId}
-              onVisibleSelected={setVisibleSession}
-              current={here}
-              machine={{ deviceId: here.deviceId, online: reachable }}
-              viewOnly={viewOnly}
-              onSelect={(thread) => {
-                if (isHere(thread.place)) openThread(thread.id);
-                else navigate.go(agentHref(thread.place, { thread: thread.id }));
-              }}
-              onNew={(place) => {
-                if (!place || isHere(place)) openThread(null);
-                else navigate.go(agentHref(place, { thread: "new" }));
-              }}
-              onOpenFolder={(place) => (isHere(place) ? setView("editor") : navigate.go(agentHref(place, { view: "editor" })))}
-            />
-          ) : panel === "files" ? (
-            <Explorer
-              source={source}
-              changed={changed}
-              unreviewable={data.unreviewable}
-              review={Boolean(isReview)}
-              active={active}
-              progressOf={progressOf}
-              onOpen={open}
-              canCreate={!viewOnly}
-              menuBase={menuBase}
-              reveal={revealInTree}
-              onMoved={moved}
-              onRemoved={removed}
-              ask={explorerAsk}
-              onQuickOpen={() => openQuick("")}
-              folderName={repoLabel || title}
-            />
-          ) : panel === "search" ? (
-            <SearchPanel source={source} onOpen={open} ask={searchAsk} />
-          ) : (
-            <div className="flex min-h-0 flex-1 flex-col">
-              <PanelHeader title="Source control" />
-              <div className="min-h-0 flex-1 overflow-y-auto">
-                <CommitPanel source={source} draftKey={source.review ?? `${target.kind === "device" ? `${target.deviceId}:` : ""}${data.repo}`} beforeCommit={saveAll} pending={progress.data?.pending ?? 0} />
-                <SourceControl repo={data.repo} onOpenFile={(path) => open(path)} beforeCommit={saveAll} commitForm={false} />
-              </div>
+  const editorShown = split || view === "editor" || terminalShown;
+  const agentPaneShown = split || (view === "agent" && !terminalShown);
+
+  return (
+    <CodeFrame
+      layout={layout}
+      full={full}
+      testId="ide-window"
+      sessions={sessionsList}
+      panel={rightPanel}
+      status={
+        <>
+          <PlaceIndicator name={placeName} online={reachable} browserOnline={online} folder={data.repo} onTerminal={viewOnly ? null : openTerminal} onHome={goHome} />
+          <StatusItem icon={GitBranch} title={scm.data?.branch ?? data.branch} onClick={viewOnly ? undefined : () => showPanel("scm")}>
+            <span data-testid="ide-branch">{shortBranch(scm.data?.branch ?? data.branch)}</span>
+          </StatusItem>
+          {scm.data?.ahead ? <StatusItem icon={ArrowUp} title="Commits to push">{scm.data.ahead}</StatusItem> : null}
+          {scm.data?.behind ? <StatusItem icon={ArrowDown} title="Commits to pull">{scm.data.behind}</StatusItem> : null}
+          {isReview && totals ? (
+            <StatusItem icon={ListChecks} title="Agent changes decided" onClick={() => showPanel("files")}>
+              <span data-testid="ide-progress">
+                {totals.total - totals.pending} / {totals.total} · {totals.filesLeft ? `${totals.filesLeft} file${totals.filesLeft === 1 ? "" : "s"} left` : "all decided"}
+              </span>
+            </StatusItem>
+          ) : null}
+          <div className="flex-1" />
+          {active && !terminalShown && (view === "editor" || split) ? (
+            <>
+              <StatusItem title={`Go to line (${label("ctrl+g")})`} onClick={() => openQuick(":")}>Ln {cursor.line}, Col {cursor.column}</StatusItem>
+              <span className="px-1.5">{languageFor(active)}</span>
+              <EolLabel source={source} path={active} />
+              <span className="px-1.5 max-md:hidden">UTF-8</span>
+            </>
+          ) : null}
+          {active ? (
+            <span className={cx("px-1.5", (activeState === "error" || activeState === "conflict") && "text-danger", flash?.path === active && activeState === "saved" && "text-ink")} data-testid="ide-save-state">
+              {activeState === "dirty" ? (reachable ? "• Unsaved" : "• Unsaved, offline") : activeState === "saving" ? "Saving…" : activeState === "error" ? "Not saved" : activeState === "conflict" ? "Changed on disk" : flash?.path === active ? flash.text : "Saved"}
+            </span>
+          ) : null}
+          <FontSizeControl fontSize={fontSize} setFontSize={setFontSize} />
+          <WindowControls full={full} setFull={setFull} onHelp={() => setHelp(!help)} />
+        </>
+      }
+    >
+      {split ? null : (
+        <div className="code-tabbar" data-testid="ide-tabs-editor">
+          <SideToggle layout={layout} side="sessions" />
+          <WorkTabs tabs={[...threadWorkTabs(), ...fileWorkTabs(), ...terminalWorkTabs()]} active={activeTabKey} onSelect={selectTab} />
+          {newMenu}
+          <span className="flex-1" />
+          {viewOnlyMark}
+          {splitButton}
+          <SideToggle layout={layout} side="panel" />
+        </div>
+      )}
+      <div className="flex min-h-0 min-w-0 flex-1">
+        <div className={cx("flex min-h-0 min-w-0 flex-1 flex-col", !editorShown && "hidden")} data-testid="ide-editor-pane">
+          {split ? (
+            <div className="code-tabbar" data-testid="ide-tabs-editor">
+              <SideToggle layout={layout} side="sessions" />
+              <WorkTabs tabs={[...fileWorkTabs(), ...terminalWorkTabs()]} active={fileKey} onSelect={selectTab} />
+              {newMenu}
+              <span className="flex-1" />
+              {viewOnlyMark}
             </div>
-          )}
-        </SidePanel>
-
-        {/* Editor column: the files and the agent's threads, as tabs; the agent may sit beside the editor. */}
-        <div className="flex min-w-0 flex-1 flex-col" style={textScale(fontSize)}>
-          <div className="flex min-h-0 min-w-0 flex-1">
-          <div className={cx("flex min-h-0 min-w-0 flex-1 flex-col", !split && view === "agent" && "hidden")}>
-          {tabRow("editor")}
+          ) : null}
 
           {!reachable ? (
             <div className="ide-notice" role="status" data-testid="ide-offline">
@@ -1146,171 +1335,140 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
             </div>
           ) : null}
 
-          {data.planted?.length ? (
-            <div className="shrink-0 border-b border-line bg-raised px-3 py-2 text-[12.5px]">
-              <div className="font-medium text-warn">These files can run later, outside the sandbox, when this folder is opened.</div>
-              <ul className="mt-1 space-y-0.5 text-muted">
-                {data.planted.map((hit) => (
-                  <li key={`${hit.kind}:${hit.path}`}><span className="font-mono text-ink">{hit.path}</span> · {hit.reason}</li>
-                ))}
-              </ul>
+          {terminals.map((id) => (
+            <div key={id} className={cx("flex min-h-0 flex-1 flex-col", !(terminalShown && activeTerminal === id) && "hidden")} data-testid="ide-terminal-tab">
+              <Terminal initialCwd={data.repo} target={target} fontSize={fontSize} onClose={() => closeTerminal(id)} />
             </div>
-          ) : null}
+          ))}
 
-          {active ? (
-            <FilePane
-              key={`${active}:${reloads[active] ?? 0}`}
-              path={active}
-              agentEditing={editingPaths.has(active)}
-              source={source}
-              review={Boolean(isReview)}
-              reviewId={data.review?.id ?? source.review ?? null}
-              mode={mode}
-              modeChosen={Boolean(modes[active])}
-              setMode={setMode}
-              viewOnly={viewOnly}
-              fontSize={fontSize}
-              reveal={reveal?.path === active ? reveal : null}
-              saveState={activeState}
-              buffers={buffers}
-              editorRef={editor}
-              Editor={ReviewEditor}
-              taskId={data.taskId}
-              changed={changed.find((row) => row.path === active) ?? null}
-              counts={counts[active] ?? null}
-              onCounts={(value) => setCounts((current) => ({ ...current, [active]: value }))}
-              onCursor={(line, column) => setCursor({ line, column })}
-              onChange={(text) => onChange(active, text)}
-              onSave={() => void save(active)}
-              onKeepMine={() => void save(active, true)}
-              onUseDisk={() => void reload(active)}
-              onChangedOnDisk={() => {
-                void reload(active);
-                setFlash({ path: active, text: "Updated from disk" });
-              }}
-              onReveal={(path) => menuBase.reveal!(path)}
-              onEdge={(direction) => goFile(direction)}
-              onAccepted={() => void client.invalidateQueries({ queryKey: ["code-progress", key, source] })}
-              preview={Boolean(previews[active])}
-              onPreview={() => showPreview(active)}
-              onEditorMenu={(event) => {
-                const handle = editor.current;
-                if (!handle) return;
-                openContextMenu(event, () => codeEditorMenu(menuBase, active, handle, viewOnly), { inFields: true });
-              }}
-            />
-          ) : (
-            <Watermark
-              message={changed.length ? "Pick a file in the explorer, or find one by name." : `No changes to review. Everything on disk matches ${isReview ? "the tree this run started from" : "the index"}.`}
-              rows={[
-                ["Show all commands", "mod+shift+p", () => openQuick(">")],
-                ["Go to file", "mod+p", () => openQuick("")],
-                ["Find in files", "mod+shift+f", findInFiles],
-                ...(viewOnly ? [] : [["Show or hide the terminal", "ctrl+`", () => setTerminal(!terminal)] as [string, string, () => void]]),
-                ["Show or hide the side panel", "mod+b", () => setSideOpen(!sideOpen)],
-              ]}
-            />
-          )}
+          <div className={cx("flex min-h-0 flex-1 flex-col", terminalShown && "hidden")}>
+            {reviewBar}
 
-          </div>
-          {agentMounted ? (
-            <div className={cx("flex min-h-0 min-w-0 flex-col", split ? "ide-agent-side" : "flex-1", !agentShown && "hidden")} style={split ? { width: agentSide } : undefined} data-testid="ide-agent-pane">
-              {split ? (
-                <Sash
-                  orientation="vertical"
-                  start
-                  value={agentSide}
-                  min={AGENT_SIDE_MIN}
-                  max={() => Math.max(AGENT_SIDE_MIN, Math.floor(window.innerWidth * AGENT_SIDE_MAX_SHARE))}
-                  reset={AGENT_SIDE_DEFAULT}
-                  onChange={changeSide}
-                  onBeyond={() => {
-                    // Wider than half the window: the agent takes it all, as the Agent view.
-                    setSplit(false);
-                    setView("agent");
-                  }}
-                  label="Resize the agent; drag past half the window for the Agent view"
-                />
-              ) : null}
-              {tabRow("agent")}
-              {threadTabs.map((key) => {
-                const shown = agentShown && key === activeThreadKey;
-                return (
-                  <div key={key} className={cx("flex min-h-0 flex-1 flex-col", !shown && "hidden")}>
-                    <AgentView
-                      threadId={key === NEW_THREAD ? null : key}
-                      onThread={(id) => (id && key === NEW_THREAD ? threadMade(key, id) : openThread(id))}
-                      draft={here}
-                      onDraft={null}
-                      places={[{ deviceId: here.deviceId, name: placeName, online: reachable }]}
-                      folders={[{ deviceId: here.deviceId, path: data.repo, name: repoLabel || title, branch: shortBranch(scm.data?.branch ?? data.branch) }]}
-                      viewOnly={viewOnly}
-                      visible={shown}
-                      sidebarOwnsMotion={visibleSession === key}
-                      onEditing={(paths) => setAgentEditing((current) => (sameList(current[key] ?? [], paths) ? current : { ...current, [key]: paths }))}
-                      onOpenFile={(place, path) => (isHere(place) ? open(path) : navigate.go(agentHref(place, { view: "editor", file: path })))}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-          ) : null}
-          </div>
+            {data.planted?.length ? (
+              <div className="shrink-0 border-b border-line bg-raised px-3 py-2 text-[12.5px]">
+                <div className="font-medium text-warn">These files can run later, outside the sandbox, when this folder is opened.</div>
+                <ul className="mt-1 space-y-0.5 text-muted">
+                  {data.planted.map((hit) => (
+                    <li key={`${hit.kind}:${hit.path}`}><span className="font-mono text-ink">{hit.path}</span> · {hit.reason}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
 
-          {terminal && !viewOnly ? (
-            <BottomPanel layout={layout}>
-              <Terminal initialCwd={data.repo} target={target} fontSize={fontSize} onClose={() => setTerminal(false)} />
-            </BottomPanel>
-          ) : null}
-        </div>
-      </div>
-
-      <StatusBar>
-        <PlaceIndicator
-          name={placeName}
-          online={reachable}
-          browserOnline={online}
-          folder={data.repo}
-          onTerminal={viewOnly ? null : () => setTerminal(true)}
-          onHome={goHome}
-        />
-        {viewOnly || isReview ? (
-          <StatusItem icon={GitBranch} title={scm.data?.branch ?? data.branch} onClick={viewOnly ? undefined : () => showPanel("scm")}>{shortBranch(scm.data?.branch ?? data.branch)}</StatusItem>
-        ) : (
-          <BranchMenu
-            target={target}
-            repo={data.repo}
-            branch={shortBranch(scm.data?.branch ?? data.branch)}
-            align="left"
-            trigger={(open, toggle, current) => (
-              <button type="button" className="flex h-full shrink-0 items-center gap-1 rounded-sm px-1.5 hover:bg-hover hover:text-ink" aria-haspopup="dialog" aria-expanded={open} title="Switch branch, or start a new one" onClick={toggle} data-testid="ide-branch">
-                <GitBranch size={11} className="shrink-0" /> {current ?? shortBranch(scm.data?.branch ?? data.branch)}
-              </button>
+            {active ? (
+              <FilePane
+                key={`${active}:${reloads[active] ?? 0}`}
+                path={active}
+                agentEditing={editingPaths.has(active)}
+                source={source}
+                review={Boolean(isReview)}
+                reviewId={data.review?.id ?? source.review ?? null}
+                mode={mode}
+                modeChosen={Boolean(modes[active])}
+                setMode={setMode}
+                viewOnly={viewOnly}
+                fontSize={fontSize}
+                reveal={reveal?.path === active ? reveal : null}
+                saveState={activeState}
+                buffers={buffers}
+                editorRef={editor}
+                Editor={ReviewEditor}
+                taskId={data.taskId}
+                changed={changed.find((row) => row.path === active) ?? null}
+                counts={counts[active] ?? null}
+                onCounts={(value) => setCounts((current) => ({ ...current, [active]: value }))}
+                onCursor={(line, column) => setCursor({ line, column })}
+                onChange={(text) => onChange(active, text)}
+                onSave={() => void save(active)}
+                onKeepMine={() => void save(active, true)}
+                onUseDisk={() => void reload(active)}
+                onChangedOnDisk={() => {
+                  void reload(active);
+                  setFlash({ path: active, text: "Updated from disk" });
+                }}
+                onReveal={(path) => menuBase.reveal!(path)}
+                onEdge={(direction) => goFile(direction)}
+                onAccepted={() => void client.invalidateQueries({ queryKey: ["code-progress", key, source] })}
+                preview={Boolean(previews[active])}
+                onPreview={() => showPreview(active)}
+                onQuote={viewOnly ? undefined : (picked, ask) => quoteToAgent(active, picked, ask)}
+                onEditorMenu={(event) => {
+                  const handle = editor.current;
+                  if (!handle) return;
+                  openContextMenu(event, () => codeEditorMenu(menuBase, active, handle, viewOnly), { inFields: true });
+                }}
+              />
+            ) : (
+              <Watermark
+                message={changed.length ? "Pick a file in the explorer, or find one by name." : `No changes to review. Everything on disk matches ${isReview ? "the tree this run started from" : "the index"}.`}
+                rows={[
+                  ...(viewOnly ? [] : [["New thread", "mod+alt+n", () => openThread(null)] as [string, string, () => void]]),
+                  ["Show all commands", "mod+shift+p", () => openQuick(">")],
+                  ["Go to file", "mod+p", () => openQuick("")],
+                  ["Find in files", "mod+shift+f", findInFiles],
+                  ...(viewOnly ? [] : [["New terminal", "ctrl+`", toggleTerminal] as [string, string, () => void]]),
+                  ["Show or hide the sessions", "mod+b", () => layout.setSessionsOpen(!layout.sessionsOpen)],
+                ]}
+              />
             )}
-          />
-        )}
-        {scm.data?.ahead ? <StatusItem icon={ArrowUp} title="Commits to push">{scm.data.ahead}</StatusItem> : null}
-        {scm.data?.behind ? <StatusItem icon={ArrowDown} title="Commits to pull">{scm.data.behind}</StatusItem> : null}
-        {isReview && totals ? (
-          <StatusItem icon={ListChecks} title="Agent changes decided" onClick={() => showPanel("files")}>
-            <span data-testid="ide-progress">
-              {totals.total - totals.pending} / {totals.total} · {totals.filesLeft ? `${totals.filesLeft} file${totals.filesLeft === 1 ? "" : "s"} left` : "all decided"}
-            </span>
-          </StatusItem>
+          </div>
+        </div>
+        {agentMounted ? (
+          <div className={cx("flex min-h-0 min-w-0 flex-col", split ? "ide-agent-side" : "flex-1", !agentPaneShown && "hidden")} style={split ? { width: agentSide } : undefined} data-testid="ide-agent-pane">
+            {split ? (
+              <Sash
+                orientation="vertical"
+                start
+                value={agentSide}
+                min={AGENT_SIDE_MIN}
+                max={() => Math.max(AGENT_SIDE_MIN, Math.floor(window.innerWidth * AGENT_SIDE_MAX_SHARE))}
+                reset={AGENT_SIDE_DEFAULT}
+                onChange={changeSide}
+                onBeyond={() => {
+                  // Wider than half the window: the thread takes it all.
+                  setSplit(false);
+                  setView("agent");
+                }}
+                label="Resize the thread; drag past half the window for the thread alone"
+              />
+            ) : null}
+            {split ? (
+              <div className="code-tabbar" data-testid="ide-tabs-agent">
+                <WorkTabs tabs={threadWorkTabs()} active={`thread:${activeThreadKey}`} onSelect={selectTab} label="Open threads" />
+                {viewOnly ? null : (
+                  <button type="button" className="icon-btn my-auto h-7 w-7 shrink-0" title={`New thread (${label("mod+alt+n")})`} aria-label="New thread" onClick={() => openThread(null)}>
+                    <Plus size={14} />
+                  </button>
+                )}
+                <span className="flex-1" />
+                {splitButton}
+                <SideToggle layout={layout} side="panel" />
+              </div>
+            ) : null}
+            {threadTabs.map((key) => {
+              const shown = agentPaneShown && key === activeThreadKey;
+              return (
+                <div key={key} className={cx("flex min-h-0 flex-1 flex-col", !shown && "hidden")}>
+                  <AgentView
+                    threadId={key === NEW_THREAD ? null : key}
+                    onThread={(id) => (id && key === NEW_THREAD ? threadMade(key, id) : openThread(id))}
+                    draft={here}
+                    onDraft={null}
+                    places={[{ deviceId: here.deviceId, name: placeName, online: reachable }]}
+                    folders={[{ deviceId: here.deviceId, path: data.repo, name: repoLabel || title, branch: shortBranch(scm.data?.branch ?? data.branch) }]}
+                    viewOnly={viewOnly}
+                    visible={shown}
+                    sidebarOwnsMotion={visibleSession === key}
+                    quote={quote?.key === key ? quote : null}
+                    onEditing={(paths) => setAgentEditing((current) => (sameList(current[key] ?? [], paths) ? current : { ...current, [key]: paths }))}
+                    onOpenFile={(place, path) => (isHere(place) ? open(path) : navigate.go(agentHref(place, { view: "editor", file: path })))}
+                  />
+                </div>
+              );
+            })}
+          </div>
         ) : null}
-        <div className="flex-1" />
-        {active ? <StatusItem title={`Go to line (${label("ctrl+g")})`} onClick={() => openQuick(":")}>Ln {cursor.line}, Col {cursor.column}</StatusItem> : null}
-        {active ? <span className="px-1.5">{languageFor(active)}</span> : null}
-        {active ? <EolLabel source={source} path={active} /> : null}
-        {active ? <span className="px-1.5 max-md:hidden">UTF-8</span> : null}
-        {active ? (
-          <span className={cx("px-1.5", (activeState === "error" || activeState === "conflict") && "text-danger", flash?.path === active && activeState === "saved" && "text-ink")} data-testid="ide-save-state">
-            {activeState === "dirty" ? (reachable ? "• Unsaved" : "• Unsaved, offline") : activeState === "saving" ? "Saving…" : activeState === "error" ? "Not saved" : activeState === "conflict" ? "Changed on disk" : flash?.path === active ? flash.text : "Saved"}
-          </span>
-        ) : null}
-        <FontSizeControl fontSize={fontSize} setFontSize={setFontSize} />
-        {data.model ? <span className="hidden px-1.5 lg:inline">agent · {data.model} · {data.createdAt ? dateTime(data.createdAt) : ""}</span> : null}
-      </StatusBar>
+      </div>
 
       {quick ? <QuickOpen key={quick.nonce} initial={quick.text} resolve={resolveQuick} onClose={() => setQuick(null)} /> : null}
       {help ? <ShortcutSheet onClose={() => setHelp(false)} /> : null}
@@ -1322,181 +1480,12 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
         fallback={repoViews(knownRepos.data).filter((repo) => repo.kind !== "run").map((repo) => ({ path: repo.path, name: repo.name }))}
         onPick={(folder) => {
           setPicking(false);
-          navigate.go(agentHref({ deviceId: here.deviceId, folder: folder.path }, { view: "editor" }));
+          navigate.go(agentHref({ deviceId: here.deviceId, folder: folder.path }, {}));
         }}
       />
+      <Link href="/code" hidden tabIndex={-1} aria-hidden data-ide-home />
       {navigate.link}
-    </IdeSpace>
-  );
-}
-
-/**
- * The open files, as VS Code's tabs: the whole tab opens its file, a middle click closes it, the close
- * button shows on hover and on the file in view, and an unsaved file shows a dot that turns into the
- * close button on hover. Two files with one name show their folder. The strip scrolls sideways with the
- * wheel and keeps the file in view on screen; arrow keys move between tabs.
- */
-function TabStrip({
-  tabs,
-  active,
-  saveState,
-  previews,
-  editing,
-  closeLabel,
-  onOpen,
-  onClose,
-  onMenu,
-  threads = [],
-  activeThread = null,
-  onThread,
-  onCloseThread,
-  onThreadMenu,
-  renamingThread = null,
-  onRenameThread,
-  onStartRename,
-}: {
-  tabs: string[];
-  active: string | null;
-  saveState: Record<string, SaveState>;
-  previews: Record<string, boolean>;
-  /** Files the agent is editing now. */
-  editing?: ReadonlySet<string>;
-  closeLabel: string;
-  onOpen: (path: string) => void;
-  onClose: (path: string) => void;
-  onMenu: (event: React.MouseEvent, path: string) => void;
-  /** The agent's threads open as tabs, before the files. */
-  threads?: Array<{ key: string; title: string; live: boolean }>;
-  activeThread?: string | null;
-  onThread?: (key: string) => void;
-  onCloseThread?: (key: string) => void;
-  onThreadMenu?: (event: React.MouseEvent, key: string) => void;
-  /** The thread whose name is being typed on its tab, and what to do with it. */
-  renamingThread?: string | null;
-  onRenameThread?: (key: string, title: string | null) => void;
-  onStartRename?: (key: string) => void;
-}) {
-  const strip = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    strip.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [active, tabs.length, activeThread, threads.length]);
-  const names = new Map<string, number>();
-  for (const path of tabs) names.set(nameOf(path), (names.get(nameOf(path)) ?? 0) + 1);
-  const focusTab = (path: string) => window.requestAnimationFrame(() => strip.current?.querySelector<HTMLElement>(`[data-tab-path="${CSS.escape(path)}"]`)?.focus());
-  return (
-    <ScrollTabs stripRef={strip} className="code-tab-strip" label="Open files">
-      {threads.map((thread) => {
-        const selected = thread.key === activeThread;
-        return (
-          <div
-            key={`thread:${thread.key}`}
-            role="tab"
-            aria-selected={selected}
-            tabIndex={selected ? 0 : -1}
-            title={thread.live ? `${thread.title} · working` : thread.title}
-            data-thread-tab={thread.key}
-            className="code-tab code-tab-agent"
-            onClick={() => {
-              if (!selected) onThread?.(thread.key);
-            }}
-            onMouseDown={(event) => {
-              if (event.button === 1) {
-                event.preventDefault();
-                onCloseThread?.(thread.key);
-              }
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                onThread?.(thread.key);
-              }
-            }}
-            onContextMenu={(event) => onThreadMenu?.(event, thread.key)}
-            onDoubleClick={() => thread.key !== NEW_THREAD && onStartRename?.(thread.key)}
-          >
-            <AgentIcon size={13} className={cx("shrink-0", thread.live ? "text-accent" : "text-muted")} aria-hidden />
-            {renamingThread === thread.key ? (
-              <ThreadNameField title={thread.title} onDone={(title) => onRenameThread?.(thread.key, title)} />
-            ) : (
-              <span className="min-w-0 max-w-[14rem] truncate">{thread.title}</span>
-            )}
-            <button
-              type="button"
-              className="code-tab-close"
-              tabIndex={-1}
-              aria-label={`Close ${thread.title}`}
-              title="Close the thread's tab"
-              onClick={(event) => {
-                event.stopPropagation();
-                onCloseThread?.(thread.key);
-              }}
-            >
-              <span className="code-tab-dot" aria-hidden />
-              <X size={13} className="code-tab-x" />
-            </button>
-          </div>
-        );
-      })}
-      {tabs.map((path, index) => {
-        const state = saveState[path];
-        const dirty = state === "dirty" || state === "saving";
-        const name = nameOf(path);
-        const folder = folderOf(path);
-        const selected = path === active;
-        return (
-          <div
-            key={path}
-            role="tab"
-            aria-selected={selected}
-            tabIndex={selected || (!active && index === 0) ? 0 : -1}
-            title={dirty ? `${path} · unsaved` : path}
-            data-tab-path={path}
-            data-dirty={dirty || undefined}
-            className="code-tab"
-            onClick={() => {
-              if (!selected) onOpen(path);
-            }}
-            onMouseDown={(event) => {
-              if (event.button === 1) {
-                event.preventDefault();
-                onClose(path);
-              }
-            }}
-            onKeyDown={(event) => {
-              const next = event.key === "ArrowRight" ? tabs[index + 1] : event.key === "ArrowLeft" ? tabs[index - 1] : event.key === "Home" ? tabs[0] : event.key === "End" ? tabs[tabs.length - 1] : undefined;
-              if (next) {
-                event.preventDefault();
-                onOpen(next);
-                focusTab(next);
-              } else if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                onOpen(path);
-              }
-            }}
-            onContextMenu={(event) => onMenu(event, path)}
-          >
-            {previews[path] ? <Eye size={14} className="shrink-0 text-muted" /> : <FileIcon name={path} size={14} />}
-            <span className="min-w-0 truncate">{previews[path] ? `Preview ${name}` : name}</span>
-            {(names.get(name) ?? 0) > 1 && folder ? <span className="code-tab-folder">{folder.split("/").pop()}</span> : null}
-            {editing?.has(path) ? <AgentIcon size={11} className="text-accent shrink-0" aria-label="The agent is editing this file" /> : null}
-            <button
-              type="button"
-              className="code-tab-close"
-              tabIndex={-1}
-              aria-label={`Close ${name}`}
-              title={dirty ? "Unsaved. It saves by itself; close it anyway" : `Close (${closeLabel})`}
-              onClick={(event) => {
-                event.stopPropagation();
-                onClose(path);
-              }}
-            >
-              <span className="code-tab-dot" aria-hidden />
-              <X size={13} className="code-tab-x" />
-            </button>
-          </div>
-        );
-      })}
-    </ScrollTabs>
+    </CodeFrame>
   );
 }
 
@@ -1542,21 +1531,20 @@ function IdeProgress({ label }: { label: string }) {
 function IdeLoading({ layout }: { layout: IdeLayout }) {
   return (
     <IdeSpace className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-bg" root>
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-2" data-testid="ide-loading">
-        <Link href="/code" className="icon-btn" title="Back to Code" aria-label="Back to Code"><ArrowLeft size={15} /></Link>
-        <span className="h-3 w-40 rounded bg-raised" aria-hidden />
-      </div>
-      <div className="flex min-h-0 flex-1">
-        <div className="w-11 shrink-0 border-r border-line bg-sidebar" />
-        {layout.sideOpen && !layout.phone ? (
-          <div className="shrink-0 border-r border-line bg-sidebar px-3 pt-12" style={{ width: Math.max(200, layout.width) }}>
-            <SkeletonRows count={7} rowClassName="h-[14px]" className="space-y-2" />
+      <div className="flex min-h-0 flex-1" data-testid="ide-loading">
+        {layout.sessionsOpen && !layout.phone ? (
+          <div className="code-sessions px-3 pt-14" style={{ width: Math.max(220, layout.sessionsWidth) }}>
+            <SkeletonRows count={7} rowClassName="h-[14px]" className="space-y-2.5" />
           </div>
         ) : null}
         <div className="flex min-w-0 flex-1 flex-col">
-          <div className="h-9 shrink-0 border-b border-line bg-sidebar" />
+          <div className="code-tabbar">
+            <Link href="/code" className="icon-btn my-auto ml-1 h-7 w-7" title="Back to Code" aria-label="Back to Code"><ArrowLeft size={14} /></Link>
+            <span className="my-auto ml-2 h-3 w-40 rounded bg-raised" aria-hidden />
+          </div>
           <IdeProgress label="Opening the folder" />
         </div>
+        {layout.sideOpen && !layout.phone ? <div className="code-panel" style={{ width: Math.max(220, layout.width) }} /> : null}
       </div>
       <div className="h-[22px] shrink-0 border-t border-line bg-sidebar" />
     </IdeSpace>
@@ -2292,6 +2280,8 @@ function FilePane(props: {
   /** Markdown, HTML, SVG and tables: rendered instead of the source. */
   preview: boolean;
   onPreview: () => void;
+  /** Code picked in the editor goes to the agent: added to the message, or asked about at once. */
+  onQuote?: (picked: { text: string; line: number; endLine: number }, ask?: string) => void;
   onEditorMenu: (event: React.MouseEvent) => void;
 }) {
   const { code, key } = useCodeApi();
@@ -2464,6 +2454,7 @@ function FilePane(props: {
             onSave={props.onSave}
             onEdge={props.onEdge}
             onCounts={props.onCounts}
+            onQuote={props.onQuote}
           />
         )}
       </div>

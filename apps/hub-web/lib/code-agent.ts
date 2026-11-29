@@ -185,27 +185,63 @@ export function folderName(path: string | null | undefined): string {
   return trimmed.split(/[\\/]/).pop() || trimmed || path;
 }
 
-export type ThreadGroup = { key: string; label: string; folder: string | null; deviceId: string | null; deviceName: string | null; pinned: boolean; threads: CodeThread[] };
+/** A folder the sessions list shows as a project: a repository Code knows, a thread's folder, or both. */
+export type ProjectFolder = { path: string; name: string; branch: string | null; at: string | null; kind: "folder" | "workspace" | "run" };
+
+export type ThreadGroup = {
+  key: string;
+  kind: "pinned" | "project" | "chats";
+  label: string;
+  folder: string | null;
+  deviceId: string | null;
+  branch: string | null;
+  /** Its latest activity: its newest thread, else when the repository was last used. */
+  at: string;
+  threads: CodeThread[];
+};
 
 /**
- * The sessions list: pinned threads first, then one group per folder (and computer, when there are
- * several), "No folder" for threads in a new workspace folder; each group and thread newest first.
+ * The sessions list, as Orca's projects: pinned threads first, then one project per folder (the
+ * repositories Code knows on the computer shown, and every folder a thread works in), the window's own
+ * first and the rest by their latest activity, and last "No folder" for threads in a new workspace
+ * folder. Agent worktrees (run checkouts) are projects only when a thread works in one. Threads newest first.
  */
-export function groupThreads(threads: readonly CodeThread[], pinned: ReadonlySet<string>, options: { computers: number } = { computers: 1 }): ThreadGroup[] {
-  const top = threads.filter((row) => pinned.has(row.id));
-  const groups = new Map<string, ThreadGroup>();
+export function groupThreads(threads: readonly CodeThread[], pinned: ReadonlySet<string>, options: { repos?: readonly ProjectFolder[]; deviceId?: string | null; current?: string | null } = {}): ThreadGroup[] {
+  const newestFirst = (rows: CodeThread[]) => [...rows].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const deviceId = options.deviceId ?? null;
+  const top = newestFirst(threads.filter((row) => pinned.has(row.id)));
+  const projects = new Map<string, ThreadGroup>();
+  const project = (folder: string, device: string | null, repo?: ProjectFolder) => {
+    const key = placeKey({ deviceId: device, folder });
+    const found = projects.get(key);
+    if (found) return found;
+    const made: ThreadGroup = { key, kind: "project", label: repo?.name || folderName(folder), folder, deviceId: device, branch: repo?.branch ?? null, at: repo?.at ?? "", threads: [] };
+    projects.set(key, made);
+    return made;
+  };
+  for (const repo of options.repos ?? []) if (repo.kind !== "run") project(repo.path, deviceId, repo);
+  const chats: CodeThread[] = [];
   for (const thread of threads) {
     if (pinned.has(thread.id)) continue;
-    const key = placeKey(thread.place);
-    const name = thread.place.folder ? folderName(thread.place.folder) : "No folder";
-    const where = options.computers > 1 && thread.place.deviceName ? ` · ${thread.place.deviceName}` : "";
-    const group = groups.get(key) ?? { key, label: `${name}${where}`, folder: thread.place.folder, deviceId: thread.place.deviceId, deviceName: thread.place.deviceName, pinned: false, threads: [] };
-    group.threads.push(thread);
-    groups.set(key, group);
+    if (!thread.place.folder) {
+      chats.push(thread);
+      continue;
+    }
+    const repo = options.repos?.find((row) => row.path === thread.place.folder);
+    project(thread.place.folder, thread.place.deviceId ?? deviceId, repo).threads.push(thread);
   }
-  const newest = (group: ThreadGroup) => group.threads[0]?.updatedAt ?? "";
-  const rest = [...groups.values()].map((group) => ({ ...group, threads: [...group.threads].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) })).sort((a, b) => newest(b).localeCompare(newest(a)));
-  return top.length ? [{ key: "pinned", label: "Pinned", folder: null, deviceId: null, deviceName: null, pinned: true, threads: top }, ...rest] : rest;
+  const groups = [...projects.values()].map((group) => {
+    const rows = newestFirst(group.threads);
+    const newest = rows[0]?.updatedAt ?? "";
+    return { ...group, threads: rows, at: newest > group.at ? newest : group.at };
+  });
+  groups.sort((a, b) => (a.folder === options.current ? -1 : b.folder === options.current ? 1 : b.at.localeCompare(a.at) || a.label.localeCompare(b.label)));
+  const ordered = newestFirst(chats);
+  return [
+    ...(top.length ? [{ key: "pinned", kind: "pinned" as const, label: "Pinned", folder: null, deviceId, branch: null, at: top[0]!.updatedAt, threads: top }] : []),
+    ...groups,
+    ...(ordered.length ? [{ key: placeKey({ deviceId, folder: null }), kind: "chats" as const, label: "No folder", folder: null, deviceId, branch: null, at: ordered[0]!.updatedAt, threads: ordered }] : []),
+  ];
 }
 
 /** "now", "5m", "3h", "2d", "3w": how long ago, as the sessions list shows it. */
@@ -547,8 +583,8 @@ export function inputLines(args: string): Array<[string, string]> {
     });
 }
 
-/** The narrowest the sessions panel may be dragged: wide enough for its longest names (up to 30 characters) beside the state, agent and time. */
+/** The narrowest the sessions list may be dragged: wide enough for its longest names (up to 30 characters) beside the state, agent, model and time. */
 export function sessionsMinWidth(titles: readonly string[]): number {
   const longest = titles.reduce((most, title) => Math.max(most, Math.min(title.trim().length, 30)), 0);
-  return Math.max(200, Math.min(320, Math.round(longest * 6.6) + 84));
+  return Math.max(220, Math.min(320, Math.round(longest * 6.6) + 110));
 }

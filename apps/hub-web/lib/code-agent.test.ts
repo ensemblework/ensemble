@@ -67,10 +67,21 @@ test("mentions go to the agent as handles its Ensemble tools open, and come back
   assert.deepEqual(linkedTasks([sent, withMentions("Again", [task])]), [{ id: task.id, label: "Fix the export" }]);
 });
 
-test("the sessions list puts pinned threads first, then one group per folder, with No folder for the rest", () => {
+test("the sessions list is Orca's projects: pinned first, the window's project, the rest by activity, repositories with no thread yet, then No folder", () => {
   const thread = (id: string, folder: string | null, updatedAt: string): CodeThread => ({ id, title: id, createdAt: updatedAt, updatedAt, turns: 1, last: null, place: { deviceId: null, deviceName: null, folder, workdir: null } });
-  const groups = groupThreads([thread("a", "/work/relay", "2026-11-01T00:00:00Z"), thread("b", null, "2026-11-03T00:00:00Z"), thread("c", "/work/relay", "2026-11-02T00:00:00Z"), thread("d", "/work/site", "2026-10-01T00:00:00Z")], new Set(["d"]));
-  assert.deepEqual(groups.map((group) => [group.label, group.threads.map((row) => row.id)]), [["Pinned", ["d"]], ["No folder", ["b"]], ["relay", ["c", "a"]]]);
+  const threads = [thread("a", "/work/relay", "2026-11-01T00:00:00Z"), thread("b", null, "2026-11-03T00:00:00Z"), thread("c", "/work/relay", "2026-11-02T00:00:00Z"), thread("d", "/work/site", "2026-10-01T00:00:00Z"), thread("e", "/work/docs", "2026-09-01T00:00:00Z")];
+  const repos = [
+    { path: "/work/relay", name: "relay", branch: "main", at: "2026-10-20T00:00:00Z", kind: "folder" as const },
+    { path: "/work/fresh", name: "fresh", branch: "dev", at: "2026-11-05T00:00:00Z", kind: "folder" as const },
+    { path: "/ws/runs/r1", name: "Run checkout", branch: "ensemble/r1", at: "2026-11-06T00:00:00Z", kind: "run" as const },
+  ];
+  const groups = groupThreads(threads, new Set(["d"]), { repos, current: "/work/docs" });
+  assert.deepEqual(
+    groups.map((group) => [group.kind, group.label, group.threads.map((row) => row.id)]),
+    [["pinned", "Pinned", ["d"]], ["project", "docs", ["e"]], ["project", "fresh", []], ["project", "relay", ["c", "a"]], ["chats", "No folder", ["b"]]],
+  );
+  assert.equal(groups.find((group) => group.label === "relay")?.branch, "main");
+  assert.equal(groups.some((group) => group.folder === "/ws/runs/r1"), false, "a run checkout with no thread is not a project");
   assert.equal(shortAgo("2026-11-01T00:00:00Z", Date.parse("2026-11-01T03:10:00Z")), "3h");
   assert.equal(shortAgo("2026-11-01T00:00:00Z", Date.parse("2026-11-03T00:00:00Z")), "2d");
 });
