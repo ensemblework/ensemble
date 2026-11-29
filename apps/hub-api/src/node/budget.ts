@@ -98,13 +98,26 @@ export function asksSomething(text: string): boolean {
   return asksOwner(text) || /^\W*(?:how|what|when|where|why|who|which|is|are|was|were|do|does|did|can|could|will|would|should|any)\b/i.test(text.trim());
 }
 
+/** How a question about progress opens: how is it going, how long, the status, any update, is it done. */
+const STATUS = /^(?:(?:hi|hey|ok|so)[,!]?\s+)?(?:how(?:'?s| is| are)? (?:it|things|we|that|this|the \w+) (?:going|doing|coming(?: along)?)|how (?:long|far|much longer)|what(?:'?s| is) (?:the )?(?:status|progress|eta|update)|any (?:news|update|progress)|(?:status|update|progress)\b|where (?:are|is) (?:we|things|it)|is it (?:done|ready|finished)|are (?:you|we) (?:done|there)|still (?:working|going))/i;
+/** What a status question never holds after its opening: another clause, or a change. */
+const NOT_STATUS = /\b(?:and|but|also|plus|then|if|need|needs|put|use|add|make|switch|change|instead|should|must|want|please|don'?t|do not|move|rename|remove|drop|fix|write|skip|keep)\b|[,;:]/i;
+
 /**
- * Whether the owner's message only asks how the work is going (no change in it): an amendment never takes it,
- * whatever the lead does with it (node/plan-tools.ts node_plan_revise).
+ * Whether the owner's message is nothing but a question about how the work is going: every sentence opens as one
+ * and goes on at most a few words with no further clause or change ("any update on the build?"). An amendment never
+ * takes such a message (node/plan-tools.ts node_plan_revise); "any update? we need dark mode too" is a change.
  */
 export function statusQuestion(text: string): boolean {
   const said = text.replace(/@[a-z0-9-]+/gi, " ").replace(/\s+/g, " ").trim();
-  return said.length <= 120 && /^\W*(?:(?:hi|hey|ok|so)[,!]?\s+)?(?:how(?:'?s| is| are)? (?:it|things|we|that|this|the \w+) (?:going|doing|coming(?: along)?)|how (?:long|far|much longer)|what(?:'?s| is) (?:the )?(?:status|progress|eta|update)|any (?:news|update|progress)|(?:status|update|progress)\b|where (?:are|is) (?:we|things|it)|is it (?:done|ready|finished)|are (?:you|we) (?:done|there)|still (?:working|going))/i.test(said) && !/\b(?:also|instead|change|add|use|make|switch|don't|do not|should be|must)\b/i.test(said);
+  if (!said || said.length > 120) return false;
+  const sentences = said.split(/(?<=[?.!])\s+/).map((sentence) => sentence.trim()).filter(Boolean);
+  return sentences.every((sentence) => {
+    const opening = STATUS.exec(sentence.replace(/^\W+/, ""));
+    if (!opening) return false;
+    const rest = sentence.replace(/^\W+/, "").slice(opening[0].length).replace(/[?.!]+$/, "").trim();
+    return rest.split(/\s+/).filter(Boolean).length <= 5 && !NOT_STATUS.test(rest);
+  });
 }
 
 /** The card's note: the reply's first paragraph on one line, at most `max` characters. */

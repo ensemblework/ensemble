@@ -73,3 +73,9 @@ test("a status question is not a change of plan; a change is, even asked as a qu
   for (const text of ["@manager change of plan: titles may contain backslashes", "Can you also add a CLI?", "use monthly prices", "How is it going? Also switch to ascending order."]) assert.equal(statusQuestion(text), false, text);
   assert.equal(asksSomething("use monthly prices"), false);
 });
+
+test("only a message that is nothing but a status question is one: a change after it is still a change", async () => {
+  const { statusQuestion } = await import("./budget.js");
+  for (const text of ["any update on the build?", "how's it going so far?", "@manager how long will it take? any update?"]) assert.equal(statusQuestion(text), true, text);
+  for (const text of ["any update? we need dark mode too", "how's it going? put the tests in jest", "how's it going and can you use jest", "is it done? if not, skip the docs"]) assert.equal(statusQuestion(text), false, text);
+});
