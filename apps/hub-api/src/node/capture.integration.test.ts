@@ -548,6 +548,12 @@ test("a desktop screenshot the owner's own message this turn asked for is sent w
     assert.deepEqual(both.map((item) => item.held).sort(), [false, true]);
     assert.match((await lastReply()).data.tools![1]!.summary ?? "", /Not sent without the preview: Only one screenshot per message of your owner goes without the preview/);
     assert.equal((await cards()).length, 1);
+    // The one release is the database's record, not this process's: a restart or another server finds it.
+    const { claimOwnerAsked } = await import("../evidence/held.js");
+    const asked = (await messages(mira, room.id)).filter((row) => row.authorNodeId === null && row.body.includes("twice")).at(-1)!;
+    const claims = await h.prisma.auditLedger.findMany({ where: { userId: mira.id, action: "evidence.owner_asked" } });
+    assert.ok(claims.some((row) => (row.payload as { ownerMessageId?: string }).ownerMessageId === asked.id), "kept in the ledger with the owner's message");
+    assert.equal(await claimOwnerAsked(h.prisma, mira.id, { ownerMessageId: asked.id, turnId: "another-turn", evidenceId: both[0]!.id, why: "again" }), false);
     script = (turn) => (/screenshot|Settings/.test(turn.transcript) ? { calls: [share], then: "Here it is." } : { text: "ok" });
 
     // The owner did not ask for a screenshot: held, on a card, and the node hears why.

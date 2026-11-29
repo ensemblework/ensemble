@@ -20,7 +20,8 @@ import type { Device, JobEvidence, NodeMessage } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { deviceOnline } from "../devices/constants.js";
 import { askDeviceFor } from "../devices/file-relay.js";
-import { appendLedger } from "../lib/ledger.js";
+import { appendLedger, appendLedgerInTransaction } from "../lib/ledger.js";
+import { lockUserTransaction } from "../lib/user-lock.js";
 import { CodeAnswer } from "../remote/contract.js";
 import { MAX_MEDIA, ownerMedia, type Media } from "../node/media.js";
 import { postMessage, roomPeople, updateMessageData, updateMessageDataIf } from "../node/store.js";
@@ -128,6 +129,22 @@ export async function settleHeld(app: App, accountId: string, ids: readonly stri
   for (const jobId of jobs) await refreshRunCard(app.prisma as never, jobId).catch(() => undefined);
   await settleCards(app, accountId, settled);
   return settled;
+}
+
+/**
+ * Claims the one screenshot an owner's message may send without the preview (desktop/control/owner-asked.ts):
+ * an `evidence.owner_asked` ledger entry for that message, made only when there is none yet, under the
+ * account's ledger lock, so neither a restart nor another server instance sends a second.
+ */
+export async function claimOwnerAsked(prisma: App["prisma"], accountId: string, claim: { ownerMessageId: string | null; turnId: string; evidenceId: string; why: string }): Promise<boolean> {
+  const key = claim.ownerMessageId ? `message:${claim.ownerMessageId}` : `turn:${claim.turnId}`;
+  return prisma.$transaction(async (tx) => {
+    await lockUserTransaction(tx, accountId);
+    const seen = await tx.auditLedger.findFirst({ where: { userId: accountId, action: "evidence.owner_asked", payload: { path: ["key"], equals: key } }, select: { id: true } });
+    if (seen) return false;
+    await appendLedgerInTransaction(tx, { userId: accountId, actor: "system", action: "evidence.owner_asked", payload: { key, ownerMessageId: claim.ownerMessageId, turnId: claim.turnId, evidenceId: claim.evidenceId, why: claim.why } });
+    return true;
+  });
 }
 
 const CARD_TYPE = "media_preview";

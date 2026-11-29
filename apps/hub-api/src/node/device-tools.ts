@@ -29,7 +29,7 @@ import { moneyClick, moneyClickAt, moneyClickMessage, moneyInForm, moneyOnPage, 
 import { CAPTURE_TOOLS } from "../capture/tool-specs.js";
 import { dangerousCommand, dangerousMessage, needsAdministrator } from "../device-tools/dangerous.js";
 import { grantUpload } from "../evidence/grants.js";
-import { postPreviewCard, settleHeld } from "../evidence/held.js";
+import { claimOwnerAsked, postPreviewCard, settleHeld } from "../evidence/held.js";
 import { ownerAskedFor, type OwnerAsked } from "../desktop/control/owner-asked.js";
 import { postLoginCard } from "./logins.js";
 import { replaceSignInRun } from "./device-codes.js";
@@ -882,20 +882,6 @@ const DOCUMENTS = new Set(["browser_fetch", "browser_download"]);
  * to share) comes with the node's reply by itself.
  */
 /** `expects`: what the call was meant to bring back (a screenshot, a file), so the node hears plainly when nothing will show. */
-/** The owner's messages that already released a screenshot without the preview, with when: one each. */
-const RELEASED_FOR = new Map<string, number>();
-
-/** Whether `key` (an owner's message and the capture's kind) may release one now; it may not again. */
-function releaseOnce(key: string): boolean {
-  if (RELEASED_FOR.has(key)) return false;
-  RELEASED_FOR.set(key, Date.now());
-  for (const [old, at] of RELEASED_FOR) {
-    if (RELEASED_FOR.size <= 1_000 && Date.now() - at < 86_400_000) break;
-    RELEASED_FOR.delete(old);
-  }
-  return true;
-}
-
 export async function keepCaptures(ctx: ToolContext, scope: NodeScope, done: Called, operation: string, show: "pictures" | "all" | "none", expects?: string) {
   const { prisma, node } = scope;
   const parsed = NodeCaptureAnswer.safeParse(done.body);
@@ -909,7 +895,8 @@ export async function keepCaptures(ctx: ToolContext, scope: NodeScope, done: Cal
   const released = new Set<string>();
   if (candidates.length) {
     const ownerMessageId = (await prisma.nodeTurn.findUnique({ where: { id: scope.turnId }, select: { triggerMessageId: true } }).catch(() => null))?.triggerMessageId ?? null;
-    const first = releaseOnce(`${ownerMessageId ?? scope.turnId}:screenshot`) ? candidates[0] : undefined;
+    // One per owner message, claimed in the ledger (`claimOwnerAsked`): the database's record, not this process's.
+    const first = (await claimOwnerAsked(prisma, node.userId, { ownerMessageId, turnId: scope.turnId, evidenceId: candidates[0]!.id, why: decided.get(candidates[0]!.id)!.why }).catch(() => false)) ? candidates[0] : undefined;
     for (const item of candidates) if (item !== first) decided.set(item.id, { release: false, why: "Only one screenshot per message of your owner goes without the preview; this one waits for it." });
     if (first) {
       const settled = await settleHeld(ctx.app, node.userId, [first.id], "approve", { why: decided.get(first.id)!.why, ownerMessageId });
