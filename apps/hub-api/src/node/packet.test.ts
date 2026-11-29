@@ -541,10 +541,86 @@ test("a check's packet carries the result of the work it checks up to the report
   const brief = `${"Sentence of the brief. ".repeat(70)} https://example.org/three`;
   const writer = step({ id: "w1", handle: "writer", kind: "write", status: "done", outcome: "done", result: brief, attempts: [{ n: 1, reason: "first", outcome: "done", summary: brief, startedAt: null, endedAt: null }] });
   const review = step({ id: "r1", handle: "reviewer", kind: "review", verifies: "w1", after: ["w1"] });
+  const check = step({ id: "c1", handle: "checker", kind: "verify", verifies: "w1", after: ["w1"] });
+  const checked = compilePacket(plan([writer, check]), check, "first", who);
+  assert.ok(checked.prompt.includes("https://example.org/three"), "the work under check is whole when its report rules leave the room");
+  // A review's report rules are longer: the result it judges goes down to its start, size and hash before they would be cut.
   const packet = compilePacket(plan([writer, review]), review, "first", who);
-  assert.ok(packet.prompt.includes("https://example.org/three"), "the work under review is never cut");
+  assert.ok(packet.prompt.length <= PACKET_LIMIT, String(packet.prompt.length));
+  assert.ok(packet.prompt.includes(reportOf("review", 2)), "the report rules are whole");
+  assert.match(packet.prompt, /- @writer \(write, done\): \d+ characters in all, sha256 [0-9a-f]{12}; your node reads it whole with node_step_result \{step: "w1"\}\. It begins: Sentence of the brief\. /);
   const long = `${"y".repeat(3_000)} TAIL`;
-  const big = compilePacket(plan([{ ...writer, result: long, attempts: [{ ...writer.attempts[0]!, summary: long }] }, review]), review, "first", who);
+  const big = compilePacket(plan([{ ...writer, result: long, attempts: [{ ...writer.attempts[0]!, summary: long }] }, check]), check, "first", who);
   assert.match(big.prompt, /3005 characters in all, sha256 [0-9a-f]{12}/);
   assert.ok(big.prompt.length <= PACKET_LIMIT);
+});
+
+/** A packet as full as a crew makes it: the most rules, the longest owner's words, a charter, a roster and long results before it. */
+function fullest(kind: PlanStep["kind"], reason: "first" | "repair" | "retest" | "amend", reports: 1 | 2, summary: string) {
+  const rules = Array.from({ length: 6 }, (_, index) => `Rule ${index + 1}: ${"keep the work small and checked before it is reported done ".repeat(2).trim()}.`);
+  const crewWho = { ...who, reports, crewRules: rules, ownerWordsChars: 6_000, node: { ...who.node, charter: "c".repeat(1_000) }, roster: Array.from({ length: 8 }, (_, index) => `@member-${index} (developer)`) };
+  const before = Array.from({ length: 4 }, (_, index) =>
+    step({ id: `e${index}`, kind: "research", status: "done", outcome: "done", result: "y".repeat(2_000), attempts: [{ n: 1, reason: "first", outcome: "done", summary: "y".repeat(2_000), startedAt: null, endedAt: null }] }),
+  );
+  const builder = step({
+    id: "builder",
+    kind: "build",
+    status: "done",
+    outcome: "done",
+    result: summary,
+    attempts: [{ n: 1, reason: "first", outcome: "done", summary, candidate: { commit: "4ea13ef" }, checks: [{ id: "A1", name: "unit tests", verdict: "fail", detail: "d".repeat(400), rerun: { command: "pnpm test", expects: "exit_0" } }], startedAt: null, endedAt: null }],
+  });
+  const checking = kind === "verify" || kind === "review";
+  const attempts: PlanStep["attempts"] = [
+    { n: 1, reason: "first", outcome: reason === "retest" ? "fail" : "done", summary: "s".repeat(2_000), checks: [{ id: "A1", name: "unit tests", verdict: "fail", detail: "d".repeat(400) }], candidate: { commit: "4ea13ef" }, startedAt: null, endedAt: null },
+    { n: 2, reason, outcome: "unknown", summary: null, ...(reason === "repair" ? { forVerify: "checker" } : {}), startedAt: null, endedAt: null },
+  ];
+  const own = step({ id: "worker", kind, requirementIds: ["R1"], brief: "z".repeat(1_500), after: [...before.map((row) => row.id), "builder"], ...(checking ? { verifies: "builder" } : {}), attempt: 2, attempts });
+  const checker = step({ id: "checker", kind: "verify", verifies: "worker", after: ["worker"], status: "done", outcome: "fail", attempts: [{ n: 1, reason: "first", outcome: "fail", summary: "f".repeat(2_000), checks: [{ id: "A1", name: "unit tests", verdict: "fail", detail: "d".repeat(400) }], candidate: { commit: "4ea13ef" }, startedAt: null, endedAt: null }] });
+  const words = { request: "o".repeat(4_000), at: "2026-11-01T10:00:00.000Z", changes: [{ text: "q".repeat(2_000), at: "2026-11-01T10:05:00.000Z", steps: [] }] };
+  const data = plan([...before, builder, own, checker], { ownerWords: words });
+  const first = compilePacket(plan([...before, builder, own, checker], { ownerWords: { ...words, changes: [] } }), own, "first", crewWho);
+  return { data, own, rules, packet: compilePacket(data, own, reason, { ...crewWho, previous: first.header }) };
+}
+
+/** The Report section a packet of this kind and report format carries, as a small packet has it. */
+function reportOf(kind: PlanStep["kind"], reports: 1 | 2): string {
+  const own = step({ id: "worker", kind });
+  return compilePacket(plan([own]), own, "first", { ...who, reports }).sections.find((section) => section.name === "Report")!.text.trim();
+}
+
+test("a review of a long build result with the crew's rules keeps its report rules: the judged result and the rules shrink first", () => {
+  const rules = Array.from({ length: 6 }, (_, index) => `Rule ${index + 1}: keep each change small and run the whole test suite before you report that the work is done.`);
+  const crew = { ...who, crewRules: rules, roster: ["@lead (lead)", "@builder (developer)", "@tester (tester)", "@reviewer (reviewer)"] };
+  for (const length of [1_800, 2_600, 5_000]) {
+    const summary = `${"The builder did this and that. ".repeat(Math.ceil(length / 31)).slice(0, length - 4)} END`;
+    const builder = step({ id: "builder", kind: "build", status: "done", outcome: "done", result: summary, attempts: [{ n: 1, reason: "first", outcome: "done", summary, candidate: { commit: "4ea13ef" }, startedAt: null, endedAt: null }] });
+    const review = step({ id: "reviewer", kind: "review", verifies: "builder", after: ["builder"], requirementIds: ["R1"], brief: "Review the table escaping against the acceptance criteria." });
+    const packet = compilePacket(plan([builder, review]), review, "first", crew);
+    assert.ok(packet.prompt.length <= PACKET_LIMIT, String(packet.prompt.length));
+    assert.match(packet.prompt, /report_result/, `a ${length}-character result`);
+    assert.ok(packet.prompt.includes(reportOf("review", 2)), "the report rules are whole");
+    assert.match(packet.prompt, /## Crew rules\n/, "the rules stay, shortened when they must");
+    for (const [index] of rules.entries()) assert.match(packet.prompt, new RegExp(`Rule ${index + 1}: keep each change small`));
+    assert.match(packet.prompt, /- A1 \(must pass\): A title containing \| stays in one cell\n- A2 \(must pass\): Links in neighbouring cells still work/, "the criteria it judges stay");
+    assert.match(
+      packet.prompt,
+      new RegExp(`\\n- @builder \\(build, done\\) \\[commit 4ea13ef\\]: ${summary.length} characters in all, sha256 [0-9a-f]{12}; your node reads it whole with node_step_result \\{step: "builder"\\}\\. It begins: The builder did this`),
+      "the work it judges stays, with its size, hash and where to read it whole first",
+    );
+  }
+});
+
+test("every packet kind keeps its report rules at the cap, in both report formats", () => {
+  for (const kind of ["build", "verify", "review", "write", "research", "other"] as const) {
+    for (const reason of ["first", "repair", "retest", "amend"] as const) {
+      for (const reports of [1, 2] as const) {
+        const { packet } = fullest(kind, reason, reports, "b".repeat(5_000));
+        const where = `${kind} ${reason} format ${reports}`;
+        assert.ok(packet.prompt.length <= PACKET_LIMIT, `${where}: ${packet.prompt.length}`);
+        assert.ok(packet.prompt.includes(reportOf(kind, reports)), `${where}: the report rules are whole`);
+        assert.match(packet.prompt, /\n\n## Task\n```json ensemble-task\n/, `${where}: the header block ends it`);
+      }
+    }
+  }
 });

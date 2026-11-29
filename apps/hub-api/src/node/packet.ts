@@ -347,7 +347,8 @@ function partSection(data: PlanData, step: PlanStep, reason: AttemptReason, earl
 
 /**
  * How much of an earlier step's result a later step gets whole: a step's update (`note`) and a task packet (`packet`;
- * a report's summary is at most 2,000 characters). The result of the work a check or review judges is never cut below it.
+ * a report's summary is at most 2,000 characters). The result of the work a check or review judges goes below it only to
+ * leave its report rules room (`compilePacket`).
  */
 export const HANDOFF = { note: 4_000, packet: 2_000 } as const;
 
@@ -362,14 +363,36 @@ export function handoff(text: string, max: number, where: string): string {
   return `${whole.slice(0, Math.max(200, max - tail.length)).trimEnd()}${tail}`;
 }
 
-/** The input line of the work a check or review judges: kept whole, and kept when the packet must shrink. */
-function judgedLine(data: PlanData, step: PlanStep): string | null {
+/** How much of the judged work's result a packet keeps when it must shrink further (`compilePacket`). */
+const JUDGED_SHORT = 800;
+
+/**
+ * The input line of the work a check or review judges: whole up to HANDOFF.packet, and never dropped when the packet
+ * must shrink. A longer one, or one shortened to `JUDGED_SHORT` for the report rules' room, says its size and hash and
+ * where its node reads it whole (node_step_result) before its start, so a cut at the end only shortens the start.
+ */
+function judgedLine(data: PlanData, step: PlanStep, short = false): string | null {
   const row = CHECKING_KINDS.has(step.kind) ? data.steps.find((candidate) => candidate.id === step.verifies) : undefined;
   if (!row) return null;
   const done = row.attempts.filter((attempt) => attempt.outcome === "done" || attempt.outcome === "pass").at(-1);
   const where = candidateLine(done?.candidate);
   const summary = done?.summary ?? row.result;
-  return `- @${row.handle} (${row.kind}, ${row.outcome}): ${summary ? handoff(oneLine(summary), HANDOFF.packet, `step ${row.id}'s whole result is kept with the plan`) : "no report"}${where ? ` [${where}]` : ""}`;
+  const head = `- @${row.handle} (${row.kind}, ${row.outcome})`;
+  const whole = summary ? oneLine(summary) : "";
+  const max = short ? JUDGED_SHORT : HANDOFF.packet;
+  if (whole.length <= max) return `${head}: ${whole || "no report"}${where ? ` [${where}]` : ""}`;
+  return `${head}${where ? ` [${where}]` : ""}: ${whole.length} characters in all, sha256 ${sha256(whole).slice(0, 12)}; your node reads it whole with node_step_result {step: "${row.id}"}. It begins: ${whole.slice(0, max).trimEnd()} …`;
+}
+
+/** The crew's rules at their shortest: each rule's first sentence (the whole rule when it is one short sentence), and where they are whole. */
+function shortRulesText(rules: readonly string[] | undefined, planUrl: string | null | undefined): string {
+  if (!rules?.length) return "";
+  const firsts = rules.map((rule) => {
+    const first = firstLine(rule);
+    return rule.length <= 100 && first.length >= oneLine(rule).length - 1 ? rule : `${truncateText(first, 80).trimEnd()}…`;
+  });
+  if (firsts.every((rule, index) => rule === rules[index])) return crewRulesText(rules);
+  return `${crewRulesText(firsts)}\n(Each rule's start, to fit; they are whole with the plan${planUrl ? `: ${planUrl}` : ""}.)`;
 }
 
 function inputLines(data: PlanData, step: PlanStep, who: PacketWho): string[] {
@@ -733,8 +756,9 @@ function ownerOf(data: Pick<PlanData, "ownerWords">, who: PacketWho): Pick<Packe
 /**
  * Compiles a step's packet: its header (versioned after `who.previous`, with the amendment computed from
  * it, and hashed) and its prompt. The prompt stays within PACKET_LIMIT: what came before shrinks first
- * (it is linked), then the step's own part; the changes, constraints, settings, report rules and header
- * are never cut.
+ * (it is linked), then the crew line, the role, the owner's words, the result of the work a check judges (to
+ * its start, size and hash), the step's own part and the crew rules (to each one's start); anything still over
+ * is cut from the end of the body before the report rules. The report rules and the header are never cut.
  */
 export function compilePacket(data: PlanData, step: PlanStep, reason: AttemptReason, who: PacketWho): Packet {
   const constraints = [renderConstraints(data.constraints, { agentSettings: false }), ...placeLines(data, step, who.place)].filter(Boolean).join("\n");
@@ -785,11 +809,18 @@ export function compilePacket(data: PlanData, step: PlanStep, reason: AttemptRea
     section.text = keep && section.text.length > keep ? truncateText(section.text, Math.max(keep, section.text.length - (body.length - room) - 20)) : keep ? section.text : "";
     body = render(sections);
   }
-  if (body.length > room) {
-    part.text = truncateText(part.text, Math.max(500, part.text.length - (body.length - room) - 20)) + " …";
+  // Then the result of the work a check or review judges, to its start, size and hash (its node reads it whole).
+  if (body.length > room && judged) {
+    const short = judgedLine(data, step, true)!;
+    inputs.text = inputs.text.split("\n").map((line) => (line === judged ? short : line)).join("\n");
     body = render(sections);
   }
-  // Last, the owner's words and change to their shortest: the changes, constraints, crew rules and report rules are never cut.
+  if (body.length > room) {
+    const cut = truncateText(part.text, Math.max(500, part.text.length - (body.length - room) - 20));
+    if (cut.length < part.text.length) part.text = `${cut} …`;
+    body = render(sections);
+  }
+  // Then the owner's words and change to their shortest, and the crew rules to each one's start.
   for (const [name, keep] of [["The owner's words", 200], ["Owner's change", 300]] as const) {
     if (body.length <= room) break;
     const section = sections.find((row) => row.name === name)!;
@@ -797,7 +828,18 @@ export function compilePacket(data: PlanData, step: PlanStep, reason: AttemptRea
     section.text = truncateText(section.text, Math.max(keep, section.text.length - (body.length - room) - 20));
     body = render(sections);
   }
-  body = truncateText(body, room);
+  const rules = sections.find((row) => row.name === "Crew rules")!;
+  if (body.length > room && rules.text) {
+    rules.text = shortRulesText(base.rules, who.planUrl);
+    body = render(sections);
+  }
+  // Last, what is still over is cut from the end of everything before the report rules, which are never cut.
+  if (body.length > room) {
+    const report = sections.find((row) => row.name === "Report")!;
+    const rest = render(sections.filter((row) => row !== report));
+    const tail = `\n\n## Report\n${report.text.trim()}`;
+    body = `${truncateText(rest, Math.max(0, room - tail.length - 2)).trimEnd()} …${tail}`;
+  }
   const header: PacketHeader = { ...base, hash: sha256(`${canonical(base)}\n${body}`) };
   const task = { name: "Task" as const, text: embedded(header) };
   return { title: packetTitle(step, reason), prompt: `${body}\n\n## Task\n${task.text}`, sections: [...sections.filter((section) => section.text.trim()), task], header };
