@@ -1,5 +1,6 @@
 import { convertTheme } from "./convert.js";
 import {
+  ENSEMBLE_APP_ID,
   ENSEMBLE_DEFAULT_ID,
   type IdeTheme,
   type ThemeKind,
@@ -15,14 +16,30 @@ export type BuiltinMeta = {
   license: "MIT";
   attribution: string;
   sourceUrl: string;
-  /** Shown instead of Light/Dark when the theme follows the rest of Ensemble. */
+  /** Shown instead of Light/Dark when the theme follows the app's light or dark mode. */
   badge?: string;
   file?: string;
 };
 
+/**
+ * The default. It carries no palette: Code's window paints it in neutral greys, light or dark with the
+ * app (hub-web `components/code/code.css`); anywhere else it keeps the app's colors.
+ */
 export const ensembleDefaultTheme: IdeTheme = {
   id: ENSEMBLE_DEFAULT_ID,
-  label: "Ensemble Default",
+  label: "Neutral",
+  publisher: "Ensemble",
+  uiTheme: "vs-dark",
+  kind: "dark",
+  cssVars: {},
+  editor: null,
+  tokens: [],
+};
+
+/** Ensemble's own app colors in Code's window too. */
+export const ensembleAppTheme: IdeTheme = {
+  id: ENSEMBLE_APP_ID,
+  label: "Ensemble app colors",
   publisher: "Ensemble",
   uiTheme: "vs-dark",
   kind: "dark",
@@ -40,13 +57,24 @@ export const ensembleDefaultTheme: IdeTheme = {
 export const BUILTINS: BuiltinMeta[] = [
   {
     id: ENSEMBLE_DEFAULT_ID,
-    label: "Ensemble Default",
+    label: "Neutral",
     publisher: "Ensemble",
     kind: "dark",
     uiTheme: "vs-dark",
     license: "MIT",
     badge: "Default",
-    attribution: "Ensemble's own colors. The code editor keeps CodeMirror's One Dark palette (MIT).",
+    attribution: "Neutral greys after Orca's interface (Copyright (c) 2026 Lovecast Inc., MIT), light or dark with the app. The dark code editor keeps CodeMirror's One Dark palette (MIT).",
+    sourceUrl: "https://github.com/stablyai/orca",
+  },
+  {
+    id: ENSEMBLE_APP_ID,
+    label: "Ensemble app colors",
+    publisher: "Ensemble",
+    kind: "dark",
+    uiTheme: "vs-dark",
+    license: "MIT",
+    badge: "App colors",
+    attribution: "Ensemble's own colors, light or dark with the app. The dark code editor keeps CodeMirror's One Dark palette (MIT).",
     sourceUrl: "https://github.com/codemirror/theme-one-dark",
   },
   {
@@ -194,6 +222,7 @@ export function builtinMeta(id: string): BuiltinMeta | undefined {
 
 export async function loadBuiltinTheme(id: string): Promise<IdeTheme | null> {
   if (id === ENSEMBLE_DEFAULT_ID) return ensembleDefaultTheme;
+  if (id === ENSEMBLE_APP_ID) return ensembleAppTheme;
   const cached = memory.get(id);
   if (cached) return cached;
   const meta = builtinMeta(id);

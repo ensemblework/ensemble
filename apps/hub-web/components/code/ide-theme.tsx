@@ -16,6 +16,7 @@ import { isCycleFavouriteThemesShortcut, type AppearanceSettings } from "@ensemb
 import { Palette } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { accentChoice, resolveAccent } from "@/lib/accent";
+import { DEFAULT_MONO_FONT, DEFAULT_UI_FONT, monoFont, uiFont } from "@/lib/code-fonts";
 import { api as hub } from "@/lib/api";
 import { useToast } from "../toast";
 import { cx } from "../ui";
@@ -23,6 +24,10 @@ import { IdeThemeContext } from "./ide-theme-context";
 import { ThemePicker } from "./theme-picker";
 
 const STORE_KEY = "ensemble.ideTheme";
+/** The fonts picked on this device, shown before the account's settings load. */
+const FONTS_KEY = "ensemble.code.fonts";
+
+export type CodeFonts = { ui: string; mono: string };
 
 type Store = {
   activeId: string;
@@ -41,6 +46,13 @@ type IdeApi = {
   commit: (theme: IdeTheme) => void;
   setFavourites: (next: ThemeFavourite[]) => void;
   applyId: (id: string) => Promise<void>;
+  /** Code's window only: its interface and code fonts. */
+  fonts: CodeFonts | null;
+  setFont: (kind: keyof CodeFonts, id: string) => void;
+  /** The theme window, under (or over) the button that opened it; one per space. */
+  picking: boolean;
+  openPicker: (anchor: DOMRect | null) => void;
+  closePicker: () => void;
 };
 
 const ApiContext = createContext<IdeApi | null>(null);
@@ -119,6 +131,13 @@ export function IdeSpace({ className, children, diagram = false, root = false }:
   const [favourites, setFavouritesState] = useState<ThemeFavourite[]>([]);
   const [imported, setImported] = useState<IdeTheme[]>([]);
   const [preview, setPreview] = useState<IdeTheme | null>(null);
+  const [pickedFonts, setPickedFonts] = useState<CodeFonts | null>(null);
+  const [picker, setPicker] = useState<{ anchor: DOMRect | null } | null>(null);
+  const openPicker = useCallback((anchor: DOMRect | null) => setPicker({ anchor }), []);
+  const closePicker = useCallback(() => {
+    setPreview(null);
+    setPicker(null);
+  }, []);
   const store = useRef<Store>(emptyStore());
   const localChange = useRef(false);
   const committedRef = useRef(committed);
@@ -192,6 +211,32 @@ export function IdeSpace({ className, children, diagram = false, root = false }:
     },
     [persist],
   );
+
+  const savedIde = settings.data?.settings.ideTheme;
+  const fonts: CodeFonts = pickedFonts ?? { ui: savedIde?.font ?? DEFAULT_UI_FONT, mono: savedIde?.codeFont ?? DEFAULT_MONO_FONT };
+  const setFont = useCallback(
+    (kind: keyof CodeFonts, id: string) => {
+      setPickedFonts((current) => {
+        const next = { ...(current ?? { ui: savedIde?.font ?? DEFAULT_UI_FONT, mono: savedIde?.codeFont ?? DEFAULT_MONO_FONT }), [kind]: id };
+        window.localStorage.setItem(FONTS_KEY, JSON.stringify(next));
+        return next;
+      });
+      void hub
+        .saveSettings({ ideTheme: kind === "ui" ? { font: id } : { codeFont: id } })
+        .then((saved) => client.setQueryData(["settings"], (current: { settings: unknown } | undefined) => (current ? { ...current, settings: saved.settings } : current)))
+        .catch(() => toast("Saved on this device. Ensemble couldn't reach its server, so another browser may not see it yet."));
+    },
+    [client, savedIde?.codeFont, savedIde?.font, toast],
+  );
+  useEffect(() => {
+    if (!root) return;
+    try {
+      const raw = JSON.parse(window.localStorage.getItem(FONTS_KEY) ?? "null") as Partial<CodeFonts> | null;
+      if (raw && typeof raw.ui === "string" && typeof raw.mono === "string") setPickedFonts({ ui: raw.ui, mono: raw.mono });
+    } catch {
+      // A damaged entry reads as no choice.
+    }
+  }, [root]);
 
   useEffect(() => {
     store.current = readStore();
@@ -272,17 +317,45 @@ export function IdeSpace({ className, children, diagram = false, root = false }:
     setImported(next);
   }, []);
 
+  // Code's palette opens the theme window whether or not its button is on screen (the sessions may be hidden).
+  useEffect(() => {
+    if (!root) return;
+    const show = () => openPicker(document.querySelector<HTMLElement>("[data-ide-theme-button]")?.getBoundingClientRect() ?? null);
+    window.addEventListener(THEME_PICKER_EVENT, show);
+    return () => window.removeEventListener(THEME_PICKER_EVENT, show);
+  }, [root, openPicker]);
+
   const controls = useMemo<IdeApi>(
-    () => ({ shown, committed, favourites, imported, remember, setPreview, commit, setFavourites, applyId }),
-    [shown, committed, favourites, imported, remember, commit, setFavourites, applyId],
+    () => ({ shown, committed, favourites, imported, remember, setPreview, commit, setFavourites, applyId, fonts: root ? fonts : null, setFont, picking: picker !== null, openPicker, closePicker }),
+    [shown, committed, favourites, imported, remember, commit, setFavourites, applyId, root, fonts, setFont, picker, openPicker, closePicker],
   );
+  const fontStyle = root ? ({ "--code-ui-font": uiFont(fonts.ui).stack, "--code-mono-font": monoFont(fonts.mono).stack } as CSSProperties) : null;
 
   return (
     <ApiContext.Provider value={controls}>
       <IdeThemeContext.Provider value={shown}>
-        <div className={cx("ide-space", className)} style={surfaceStyle(shown, settings.data?.settings.appearance ?? null)} data-ide-theme={shown.id} data-ide-kind={shown.kind} {...(diagram ? { "data-diagram-editor": "" } : {})} {...(root ? { "data-ide-root": "" } : {})}>
+        <div className={cx("ide-space", className)} style={{ ...surfaceStyle(shown, settings.data?.settings.appearance ?? null), ...fontStyle }} data-ide-theme={shown.id} data-ide-kind={shown.kind} {...(diagram ? { "data-diagram-editor": "" } : {})} {...(root ? { "data-ide-root": "" } : {})}>
           {children}
         </div>
+        {picker ? (
+          <ThemePicker
+            anchor={picker.anchor}
+            committed={committed}
+            favourites={favourites}
+            catalog={BUILTINS}
+            imported={imported}
+            onImport={remember}
+            onPreview={setPreview}
+            onCommit={(theme) => {
+              commit(theme);
+              setPicker(null);
+            }}
+            onFavourites={setFavourites}
+            fonts={root ? fonts : null}
+            onFont={setFont}
+            onClose={closePicker}
+          />
+        ) : null}
       </IdeThemeContext.Provider>
     </ApiContext.Provider>
   );
@@ -297,26 +370,13 @@ function useIdeApi(): IdeApi {
 /** Opens the theme picker of the window's Theme button (Code's command palette, "Color theme"). */
 export const THEME_PICKER_EVENT = "ensemble:code-theme-picker";
 
-export function ThemeControl() {
+/** The theme button and the starred themes beside it; `compact`: the button alone (the foot of Code's sessions). */
+export function ThemeControl({ compact = false }: { compact?: boolean }) {
   const controls = useIdeApi();
   const button = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
-  const [anchor, setAnchor] = useState<DOMRect | null>(null);
-  useEffect(() => {
-    const show = () => {
-      setAnchor(button.current?.getBoundingClientRect() ?? null);
-      setOpen(true);
-    };
-    window.addEventListener(THEME_PICKER_EVENT, show);
-    return () => window.removeEventListener(THEME_PICKER_EVENT, show);
-  }, []);
-  const close = () => {
-    controls.setPreview(null);
-    setOpen(false);
-  };
   return (
     <>
-      {controls.favourites.length ? (
+      {controls.favourites.length && !compact ? (
         <div role="group" aria-label="Starred themes" className="flex max-w-[18rem] overflow-hidden rounded-md border border-line">
           {controls.favourites.map((fav) => (
             <button
@@ -338,38 +398,16 @@ export function ThemeControl() {
       <button
         ref={button}
         type="button"
-        className={cx("icon-btn h-7 w-7", open && "bg-hover text-ink")}
+        className={cx("icon-btn h-7 w-7", controls.picking && "bg-hover text-ink")}
         aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-label="Theme"
-        title="Choose a theme. Alt+Shift+T switches starred themes."
-        onClick={() => {
-          if (open) close();
-          else {
-            setAnchor(button.current?.getBoundingClientRect() ?? null);
-            setOpen(true);
-          }
-        }}
+        aria-expanded={controls.picking}
+        aria-label={controls.fonts ? "Theme and fonts" : "Theme"}
+        title={`${controls.fonts ? "Theme and fonts" : "Theme"}. Alt+Shift+T switches starred themes.`}
+        data-ide-theme-button=""
+        onClick={() => (controls.picking ? controls.closePicker() : controls.openPicker(button.current?.getBoundingClientRect() ?? null))}
       >
         <Palette size={15} />
       </button>
-      {open ? (
-        <ThemePicker
-          anchor={anchor}
-          committed={controls.committed}
-          favourites={controls.favourites}
-          catalog={BUILTINS}
-          imported={controls.imported}
-          onImport={controls.remember}
-          onPreview={controls.setPreview}
-          onCommit={(theme) => {
-            controls.commit(theme);
-            setOpen(false);
-          }}
-          onFavourites={controls.setFavourites}
-          onClose={close}
-        />
-      ) : null}
     </>
   );
 }

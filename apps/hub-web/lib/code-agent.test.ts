@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { agentHref, commandOf, compactCount, elapsed, ensembleTool, groupThreads, linkedTasks, recordLinks, relativeIn, shortAgo, splitMentions, thought, threadTitle, toolKind, toolLine, toolOutput, toolPath, withMentions, workRows } from "./code-agent";
+import { agentHref, codeGreeting, commandOf, compactCount, elapsed, ensembleTool, groupThreads, linkedTasks, recordLinks, relativeIn, shortAgo, splitMentions, thought, threadTitle, toolKind, toolLine, toolOutput, toolPath, withMentions, workRows } from "./code-agent";
 import type { CodeThread } from "./api";
 import type { TraceEntry } from "./run-trace";
 
@@ -67,17 +67,67 @@ test("mentions go to the agent as handles its Ensemble tools open, and come back
   assert.deepEqual(linkedTasks([sent, withMentions("Again", [task])]), [{ id: task.id, label: "Fix the export" }]);
 });
 
-test("the sessions list puts pinned threads first, then one group per folder, with No folder for the rest", () => {
-  const thread = (id: string, folder: string | null, updatedAt: string): CodeThread => ({ id, title: id, createdAt: updatedAt, updatedAt, turns: 1, last: null, place: { deviceId: null, deviceName: null, folder, workdir: null } });
-  const groups = groupThreads([thread("a", "/work/relay", "2026-11-01T00:00:00Z"), thread("b", null, "2026-11-03T00:00:00Z"), thread("c", "/work/relay", "2026-11-02T00:00:00Z"), thread("d", "/work/site", "2026-10-01T00:00:00Z")], new Set(["d"]));
-  assert.deepEqual(groups.map((group) => [group.label, group.threads.map((row) => row.id)]), [["Pinned", ["d"]], ["No folder", ["b"]], ["relay", ["c", "a"]]]);
+test("the sessions list: pinned, Ensemble projects, folders that have threads (and the window's own), then No folder", () => {
+  const thread = (id: string, folder: string | null, updatedAt: string, project: { id: string; name: string } | null = null): CodeThread => ({ id, title: id, createdAt: updatedAt, updatedAt, turns: 1, last: null, place: { deviceId: null, deviceName: null, folder, workdir: null }, project });
+  const billing = { id: "p-billing", name: "Billing" };
+  const threads = [
+    thread("a", "/work/relay", "2026-11-01T00:00:00Z"),
+    thread("b", null, "2026-11-03T00:00:00Z"),
+    thread("c", "/work/relay", "2026-11-02T00:00:00Z"),
+    thread("d", "/work/site", "2026-10-01T00:00:00Z"),
+    thread("e", "/work/docs", "2026-09-01T00:00:00Z"),
+    // In a project on the same folder as a and c: under the project, never under relay.
+    thread("f", "/work/relay", "2026-11-04T00:00:00Z", billing),
+    thread("g", null, "2026-08-01T00:00:00Z", billing),
+  ];
+  const repos = [
+    { path: "/work/relay", name: "relay", branch: "main", at: "2026-10-20T00:00:00Z", kind: "folder" as const },
+    { path: "/work/fresh", name: "fresh", branch: "dev", at: "2026-11-05T00:00:00Z", kind: "folder" as const },
+    { path: "/ws/runs/r1", name: "Run checkout", branch: "ensemble/r1", at: "2026-11-06T00:00:00Z", kind: "run" as const },
+  ];
+  const projects = [
+    { id: "p-billing", name: "Billing", folder: "/work/relay", deviceId: null, at: "2026-07-01T00:00:00Z" },
+    { id: "p-new", name: "Launch", folder: "/work/launch", deviceId: "other-computer", at: "2026-11-10T00:00:00Z" },
+  ];
+  const groups = groupThreads(threads, new Set(["d"]), { projects, repos, current: "/work/docs" });
+  assert.deepEqual(
+    groups.map((group) => [group.kind, group.label, group.threads.map((row) => row.id)]),
+    [
+      ["pinned", "Pinned", ["d"]],
+      ["project", "Launch", []],
+      ["project", "Billing", ["f", "g"]],
+      ["folder", "docs", ["e"]],
+      ["folder", "relay", ["c", "a"]],
+      ["chats", "No folder", ["b"]],
+    ],
+  );
+  assert.equal(groups.find((group) => group.label === "relay")?.branch, "main");
+  assert.equal(groups.find((group) => group.label === "Billing")?.folder, "/work/relay");
+  assert.equal(groups.find((group) => group.label === "Launch")?.folder, null, "a project's folder on another computer is not offered here");
+  assert.equal(groups.some((group) => group.folder === "/work/fresh"), false, "a repository with no thread is not listed");
+  assert.equal(groups.some((group) => group.folder === "/ws/runs/r1"), false, "a run checkout with no thread is not listed");
+  // The window's folder shows with no thread yet; without it, it is gone.
+  assert.deepEqual(groupThreads([], new Set(), { current: "/work/new" }).map((group) => [group.kind, group.label, group.threads.length]), [["folder", "new", 0]]);
+  assert.deepEqual(groupThreads([], new Set(), {}), []);
   assert.equal(shortAgo("2026-11-01T00:00:00Z", Date.parse("2026-11-01T03:10:00Z")), "3h");
   assert.equal(shortAgo("2026-11-01T00:00:00Z", Date.parse("2026-11-03T00:00:00Z")), "2d");
+});
+
+test("a new thread greets the person by first name, one line a day", () => {
+  const day = new Date(2026, 10, 29, 9);
+  const line = codeGreeting("Mira Chen", day);
+  assert.match(line, /, Mira[?.]$/);
+  assert.doesNotMatch(line, /Chen/);
+  assert.equal(codeGreeting("Mira Chen", new Date(2026, 10, 29, 22)), line, "the same all day");
+  assert.notEqual(codeGreeting("Mira Chen", new Date(2026, 10, 30, 9)), line, "another the next day");
+  assert.doesNotMatch(codeGreeting(null, day), /,/, "no name, no comma");
+  assert.doesNotMatch(codeGreeting("  ", day), /, [?.]/);
 });
 
 test("a thread opens where it works: its folder in the editor's window, or Code's home with no folder", () => {
   assert.equal(agentHref({ deviceId: "dev", folder: "/work/relay" }, { thread: "t1" }), "/code/review?device=dev&repo=%2Fwork%2Frelay&view=agent&thread=t1");
   assert.equal(agentHref({ deviceId: null, folder: null }, { thread: "new" }), "/code?view=agent&thread=new");
+  assert.equal(agentHref({ deviceId: null, folder: "/work/relay" }, { thread: "new", project: "p1" }), "/code/review?repo=%2Fwork%2Frelay&view=agent&thread=new&project=p1");
   assert.equal(agentHref({ deviceId: null, folder: "/work/relay" }, { view: "editor", file: "src/a.ts" }), "/code/review?repo=%2Fwork%2Frelay&view=editor&file=src%2Fa.ts");
 });
 

@@ -7,9 +7,9 @@ import { json } from "@codemirror/lang-json";
 import { markdown } from "@codemirror/lang-markdown";
 import { python } from "@codemirror/lang-python";
 import { oneDark } from "@codemirror/theme-one-dark";
-import CodeMirror, { EditorView, type Extension, type ViewUpdate } from "@uiw/react-codemirror";
+import CodeMirror, { EditorView, Prec, type Extension, type ViewUpdate } from "@uiw/react-codemirror";
 import { useMemo } from "react";
-import { useIdeTheme } from "@/components/code/ide-theme-context";
+import { useAppMode, useIdeTheme } from "@/components/code/ide-theme-context";
 import { codeMirrorTheme } from "@/components/code/codemirror-theme";
 import { remeasureOnFontLoad } from "@/lib/editor-font";
 
@@ -22,12 +22,20 @@ export function languageExtension(path: string): Extension[] {
   return [];
 }
 
-/** Ensemble Default blends the editor into the app. A chosen theme paints its own surface. */
-export const blend = EditorView.theme({
+/** A theme with no palette (Neutral, Ensemble app colors) blends the editor into the window. A chosen theme paints its own surface. */
+const blendStyle = {
   "&": { backgroundColor: "transparent", fontSize: "12.5px", height: "100%" },
   ".cm-gutters": { backgroundColor: "transparent", borderRight: "1px solid var(--line)" },
   ".cm-scroller, .cm-content, .cm-gutters": { fontFamily: "var(--font-mono)" },
-});
+};
+export const blend = EditorView.theme(blendStyle);
+/** The same on a light page, where One Dark's colours would not read: the editor's own light highlighting. */
+const blendLight = EditorView.theme(blendStyle, { dark: false });
+
+/** The editor's look for a theme with no palette of its own, in the app's light or dark mode. The blend outranks One Dark's own surface. */
+export function plainEditorTheme(mode: "light" | "dark"): Extension[] {
+  return mode === "light" ? [Prec.high(blendLight)] : [Prec.high(blend), oneDark];
+}
 export const typeface = EditorView.theme({
   "&": { fontSize: "12.5px", height: "100%" },
   ".cm-scroller, .cm-content, .cm-gutters": { fontFamily: "var(--font-mono)" },
@@ -49,11 +57,12 @@ export function FileEditor({
   readOnly?: boolean;
 }) {
   const ide = useIdeTheme();
+  const mode = useAppMode();
   const custom = useMemo(() => (ide?.editor ? codeMirrorTheme(ide) : null), [ide]);
   const extensions = useMemo(
     () => [
       ...languageExtension(path),
-      ...(custom ?? [blend]),
+      ...(custom ?? (mode === "light" ? [Prec.high(blendLight)] : [Prec.high(blend)])),
       ...(custom ? [typeface] : []),
       remeasureOnFontLoad,
       EditorView.lineWrapping,
@@ -68,13 +77,13 @@ export function FileEditor({
         },
       }),
     ],
-    [path, onSave, custom],
+    [path, onSave, custom, mode],
   );
   return (
     <CodeMirror
       value={value}
       height="100%"
-      theme={custom ? "none" : oneDark}
+      theme={custom ? "none" : mode === "light" ? "light" : oneDark}
       extensions={extensions}
       readOnly={readOnly}
       editable={!readOnly}

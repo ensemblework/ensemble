@@ -7,7 +7,7 @@
  * (an agent block that says where it came from, hub-api pages/agent-output.ts).
  */
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { CheckSquare, Copy, ExternalLink, FilePlus2, FileText, Flag, FolderOpen, GitFork, Link2, NotebookPen, Pencil, Pin, PinOff, Plus, Search, Square, Trash2, Users } from "lucide-react";
+import { CheckSquare, Copy, ExternalLink, FilePlus2, FileText, Flag, FolderKanban, FolderOpen, GitFork, Link2, NotebookPen, Pencil, Pin, PinOff, Plus, Search, Square, Trash2, Users } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { copyText } from "@/components/context-menu/builders";
 import type { MenuSpec } from "@/components/context-menu/menu-store";
@@ -16,6 +16,7 @@ import { Spinner, cx } from "@/components/ui";
 import { api, type CodeThread, type KeepTarget } from "@/lib/api";
 import { usePersistentState } from "@/lib/prefs";
 import { isLive, shortAgo } from "@/lib/code-agent";
+import { ProjectPicker, type ProjectChoice } from "./project-picker";
 
 /** Every thread, kept fresh while one works. */
 export function useCodeThreads() {
@@ -243,6 +244,8 @@ export type ThreadMenuDeps = {
   openFolder: (() => void) | null;
   /** Starts a new thread where this one works. */
   newHere: (() => void) | null;
+  /** Moves the thread into an Ensemble project (a new one, or one that exists), or out of its project. */
+  project?: { current: string | null; pick: (choice: ProjectChoice | null) => Promise<void> } | null;
   remove: (() => void) | null;
   stop: (() => void) | null;
   viewOnly: boolean;
@@ -265,7 +268,27 @@ export function threadMenu(thread: CodeThread, deps: ThreadMenuDeps): MenuSpec {
       {
         items: [
           ...(deps.openFolder ? [{ id: "folder", label: "Open the folder in the editor", icon: FolderOpen, run: deps.openFolder }] : []),
-          ...(deps.newHere && !deps.viewOnly ? [{ id: "new-here", label: thread.place.folder ? "New thread in this folder" : "New thread without a folder", icon: Plus, run: deps.newHere }] : []),
+          ...(deps.newHere && !deps.viewOnly ? [{ id: "new-here", label: thread.project ? "New thread in this project" : thread.place.folder ? "New thread in this folder" : "New thread without a folder", icon: Plus, run: deps.newHere }] : []),
+          ...(deps.project && !deps.viewOnly
+            ? [{
+                id: "project",
+                label: thread.project ? "Move to another project" : "Move to a project",
+                icon: FolderKanban,
+                submenu: () => ({
+                  width: 300,
+                  render: (close: () => void) => (
+                    <ProjectPicker
+                      current={deps.project!.current}
+                      none={deps.project!.current ? "Take it out of the project" : null}
+                      onPick={(choice) => {
+                        close();
+                        void deps.project!.pick(choice);
+                      }}
+                    />
+                  ),
+                }),
+              }]
+            : []),
         ],
       },
       {

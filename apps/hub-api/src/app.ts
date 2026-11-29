@@ -50,6 +50,7 @@ import { systemRoutes } from "./routes/system.js";
 import { codeRoutes } from "./routes/code.js";
 import { agentRoutes } from "./routes/agents.js";
 import { codeThreadRoutes } from "./routes/code-threads.js";
+import { codeProjectRoutes } from "./routes/code-projects.js";
 import { engineRoutes } from "./routes/engine.js";
 import { handoffRoutes } from "./routes/handoffs.js";
 import { runSecretRoutes } from "./routes/run-secrets.js";
@@ -335,6 +336,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
     codeRoutes,
     agentRoutes,
     codeThreadRoutes,
+    codeProjectRoutes,
     engineRoutes,
     handoffRoutes,
     runSecretRoutes,

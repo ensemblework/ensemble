@@ -69,6 +69,8 @@ ensemble/
 ├── design/                Generated brand outputs: brand/ (mark, icon, loader, gallery) and icons/
 │                          (app and UI icons), written by scripts/build-ensemble-brand.mjs
 ├── docs/                  Current guides; index in docs/README.md
+├── .agents/skills/        Coding agents' UI/UX skills (Copilot cloud, Codex); sources pinned in skills-lock.json,
+│                          restore with `npx skills install`, refresh with `npx skills update`
 ├── .github/               workflows/ (ci, deploy, desktop, cli-release), actions/vercel-deploy,
 │                          agents/, skills/ (block-diagrams, ensemble-context), copilot-instructions.md
 ├── data/import/           Git-ignored local import drop zone

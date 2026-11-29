@@ -4,7 +4,7 @@ import test from "node:test";
 import { BUILTINS, loadBuiltinTheme } from "./builtins.js";
 import { convertTheme, resolveThemeDocument, sanitizeIdeTheme } from "./convert.js";
 import { parseJsonc } from "./jsonc.js";
-import { ENSEMBLE_DEFAULT_ID } from "./types.js";
+import { ENSEMBLE_APP_ID, ENSEMBLE_DEFAULT_ID } from "./types.js";
 
 const fixture = (name: string) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url), "utf8");
 const themeFile = (name: string) => readFileSync(new URL(`../themes/${name}`, import.meta.url), "utf8");
@@ -79,13 +79,13 @@ test("bundled Dracula keeps its background and function color", () => {
 });
 
 test("every bundled theme converts, including the light one", async () => {
-  assert.equal(BUILTINS.length, 12);
+  assert.equal(BUILTINS.length, 13);
   for (const meta of BUILTINS) {
     const theme = await loadBuiltinTheme(meta.id);
     assert.ok(theme, meta.id);
     assert.equal(theme.kind, meta.kind);
     assert.equal(theme.label, meta.label);
-    if (meta.id === ENSEMBLE_DEFAULT_ID) {
+    if (meta.id === ENSEMBLE_DEFAULT_ID || meta.id === ENSEMBLE_APP_ID) {
       assert.equal(theme.editor, null);
       assert.deepEqual(theme.cssVars, {});
       continue;

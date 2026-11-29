@@ -36,14 +36,14 @@ Web agent requests use three treatments from `packages/brand/web-activity/`. The
 | Treatment | Where it appears | Working motion |
 |---|---|---|
 | Open infinity | Code thread sidebar (20 × 18 px), activity pill (24 px), minimized assistant (32 px) | One moving opening covers 28% of the figure-eight's path, including the space reclaimed by the rounded ends. A lap takes about 1.9 s. |
-| Loop exchange | Waiting for the first reply in the Hub, inline Ask, comments and docs helper; a Code turn thinking before output | Two loops exchange places inside a 38 × 23 px slot. |
-| Open weave | A live assistant reply or tools, focused assigned-task and run detail, meeting reads and preparation | The two strands open into a traveling wave beside the text, in the same 38 × 23 px slot. |
+| Loop exchange | Waiting for the first reply in the Hub, inline Ask, comments and docs helper | Two loops exchange places inside a 38 × 23 px slot. |
+| Open weave | A live assistant reply or tools, a Code turn at work (thinking, tools and writing), focused assigned-task and run detail, meeting reads and preparation | The two strands open into a traveling wave beside the text, in the same 38 × 23 px slot. |
 
 `AgentActivityMark` (`apps/hub-web/components/motion/agent-activity-mark.tsx`) takes the current kind or no activity. A short wait can finish without drawing a loader. A sustained request stays in its working shape until the underlying state changes, without periodic returns to idle. Finishing or stopping folds the current pose back into the logo. Restarting during that return preserves the current position and velocity. Labels, replies, errors and controls do not wait for the return. Visible moving marks share a frame clock capped at 30 fps; idle marks need no clock.
 
 AI-only loading marks wait 350 ms before appearing. Ordinary controls use `LocalSpinner` (minimum 14 px) and a 250 ms delay. Structural skeletons and IDE loading strips also wait 250 ms. Results are never held to finish an animation. Route feedback follows Suspense loading boundaries, including the general Hub fallback, rather than a click-triggered global logo.
 
-Queued, starting, stopping, paused, cancelled, failed, offline and needs-human states stay still. Run queues and dashboard lists keep static status cues. Code gives the visible running thread row the motion; when the selected row is out of view, its turn header takes over. Saved replies are still. Status text carries meaning; elapsed seconds and graphic frames are not live announcements. Only measured bytes or items have percentages.
+Queued, starting, stopping, paused, cancelled, failed, offline and needs-human states stay still. Run queues and dashboard lists keep static status cues. Code gives the visible running thread row the motion; when the selected row is out of view, its turn header takes over. Code's thread tabs stay still (the agent's mark, in the accent while it works). Saved replies are still. Status text carries meaning; elapsed seconds and graphic frames are not live announcements. Only measured bytes or items have percentages.
 
 Choose **Settings → Appearance → Reduce motion** to keep marks still. This setting is independent of the OS preference. Either the OS preference or `data-reduce-motion` suppresses frame scheduling. There is no motion-style picker; the settings schema maps old `minimal-quiet` and `minimal-dot` values to `expressive`. The native startup screen follows the OS preference only.
 

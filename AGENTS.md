@@ -84,6 +84,7 @@ New docs go in `docs/` and get a row in [`docs/README.md`](docs/README.md). Plan
 | `packaging/` | CLI release metadata: Homebrew, Scoop, winget, nfpm, AUR |
 | `infra/` | Local docker-compose (Postgres + Redis) and `deploy/` for a VM |
 | `docs/` | Design and operating docs; start at `docs/README.md` |
+| `.agents/skills` | UI/UX skills for coding agents (Copilot cloud, Codex); sources in `skills-lock.json`, refresh with `npx skills update` |
 | `eval/node` | Ensemble Node task suite, harness and results ([`docs/42`](docs/42_NODE_EVALS.md)) |
 
 Details: [`docs/17_REPOSITORY_STRUCTURE.md`](docs/17_REPOSITORY_STRUCTURE.md).
