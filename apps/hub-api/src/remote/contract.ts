@@ -989,10 +989,13 @@ export type NodeToolRequest = z.infer<typeof NodeToolRequest>;
  * `capabilities.browser`: this computer answers a node's browser and capture tools (`node.tool.request`,
  * protocol 7). 2: the web tools too (`WEB_TOOLS`), focused screenshots, interactive snapshots and page hygiene.
  * 3: `browser_select_option`, `browser_find` and `textGone` on the computer itself, and its own buy/book click check.
+ * 4: `browser_flights`, and `browser_shop` refuses flights.
  */
-export const BROWSER_API = 3;
+export const BROWSER_API = 4;
 /** The `capabilities.browser` from which a computer chooses dropdown options. */
 export const SELECT_API = 3;
+/** The `capabilities.browser` from which a computer looks up flights (`browser_flights`). */
+export const FLIGHTS_API = 4;
 
 /** The browser tools a computer has from `capabilities.browser` 2 on. */
 export const WEB_TOOLS: readonly string[] = ["browser_view", "browser_fetch", "browser_extract", "browser_set_location", "browser_shop"];
