@@ -43,7 +43,7 @@ The `collab` suite's baseline on `main` (c52a7ac6), realistic (`--realistic`: tu
 | `crew-day` | fail | 10 (2) | 168 | 2 | yes | 1 / 0 | 3.7M | 80.4 |
 | `offline-blip` | pass | 3 (1) | 52 | 1 | no | 0 / 0 | 0.55M | 14.0 |
 
-Every card in these runs was the lead asking to run commands on the computer itself (and, in `blocked-member`, the members too, and a stuck step's decision). In every crew task the lead called `computer_run` itself. The plan ended `partially_completed` (a step skipped or replaced) while the report said "Done … Nothing remains" in `graphkit-plain` and `offline-blip`. `single-member` added a tester step the owner did not ask for. In `crew-day` only 5 of 8 member steps carried all three of the owner's crew rules, and the coder wrote the tests the owner gave to the tester. One voice held everywhere: only the lead wrote to the owner.
+Every card in these runs was the lead asking to run commands on the computer itself (and, in `blocked-member`, the members too, and a stuck step's decision). In every task with a build except `question-routing` the lead called `computer_run` itself. The plan ended `partially_completed` (a step skipped or replaced) while the report said "Done … Nothing remains" in `graphkit-plain` and `offline-blip`. `single-member` added a tester step the owner did not ask for. In `crew-day` only 5 of 8 member steps carried all three of the owner's crew rules, and the coder wrote the tests the owner gave to the tester. One voice held everywhere: only the lead wrote to the owner.
 
 ## Running it
 
