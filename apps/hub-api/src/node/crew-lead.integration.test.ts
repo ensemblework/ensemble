@@ -362,3 +362,15 @@ test("an owner's change sent into a session as the step's attempt moves on is ta
   assert.ok(sent.length >= 1, "a message went into the session");
   for (const job of sent) assert.ok(job.status === "cancelled" || job.cancelRequestedAt, `the message sent too late is taken back (${job.status})`);
 });
+
+test("a lead whose only member is paused does not coordinate: it keeps a solo node's tools and rules, and can still get the work done", async () => {
+  const mira = await person("Mira");
+  const { ids, room } = await crew(mira, ["manager", "researcher"]);
+  await h.prisma.nodeAgent.update({ where: { id: ids[1]! }, data: { status: "paused" } });
+  script = (turn) => (turn.slug === "manager" ? { text: "I can look that up myself." } : { text: "(no reply)" });
+  await post(mira, room.id, "@manager what do the three vendors charge?");
+  const lead = seen.find((turn) => turn.slug === "manager")!;
+  assert.ok(!lead.tools.includes("node_assign"), "nobody to assign to");
+  assert.ok(lead.tools.includes("node_delegate") || lead.tools.includes("node_session_start") || lead.tools.includes("node_work_start"), `its own hands: ${lead.tools.join(", ")}`);
+  assert.doesNotMatch(lead.system, /You lead this crew and are its one voice/);
+});

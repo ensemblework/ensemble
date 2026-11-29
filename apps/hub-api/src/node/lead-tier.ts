@@ -40,7 +40,7 @@ export type LeadSituation = {
   roomKind: string;
   /** The room's leads (node/store.ts roomSettings). */
   leadNodeIds: readonly string[];
-  /** Node members of the room, the lead included. */
+  /** Node members of the room that can take work (active, not helpers: node/crew.ts `workingNodes`), the lead included. */
   memberNodeIds: ReadonlyArray<string | null>;
   nodeId: string;
   /** A plan step's turn, or a helper's: never a lead's. */

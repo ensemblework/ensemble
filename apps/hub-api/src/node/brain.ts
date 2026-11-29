@@ -58,6 +58,7 @@ import { activeHeuristics } from "./heuristics.js";
 import { botStreak } from "./router.js";
 import { independentRound } from "./groups.js";
 import { coordinates, leadWriteAreas, tierTools } from "./lead-tier.js";
+import { workingNodes } from "./crew.js";
 import { loadCrewBoard } from "./board.js";
 
 /** Turns that carry on work already under way: they keep every tool (node/skills.ts tiers apply to the others). */
@@ -433,11 +434,11 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
     if (row.userId === owner && row.authorKind === "human") return ` [attached ${names}${bound || fromNonOwner || work ? "" : "; onto the computer: node_save_attachment"}]`;
     return ` [attached ${names}, which you cannot open: they are in that person's Files]`;
   };
-  // A crew lead with members coordinates (node/lead-tier.ts): its tools and its board follow from that.
+  // A crew lead with members that can take work coordinates (node/lead-tier.ts): its tools and its board follow from that.
   const coordinating = coordinates({
     roomKind: room.kind,
     leadNodeIds: roomSettings(room).leadNodeIds,
-    memberNodeIds: members.map((row) => row.nodeId),
+    memberNodeIds: room.kind === "crew" ? [node.id, ...(await workingNodes(prisma, members.map((row) => row.nodeId)))] : [],
     nodeId: node.id,
     step: Boolean(step),
     helper: Boolean(node.parentNodeId),

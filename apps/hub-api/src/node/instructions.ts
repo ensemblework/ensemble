@@ -463,7 +463,9 @@ async function nodeFacts(prisma: PrismaClient, input: NodeTurnInput, config: Con
   const personName = new Map(people.map((row) => [row.id, row.name?.trim() || row.email.split("@")[0]!]));
   const { responsibilities: duties, leadNodeIds } = roomSettings(room);
   const leadsHere = room.kind === "crew" && leadNodeIds.includes(node.id);
-  const leading = coordinates({ roomKind: room.kind, leadNodeIds, memberNodeIds: members.map((row) => row.nodeId), nodeId: node.id, step, helper: false, rules: activeHeuristics().crew });
+  // Members that can take work: a lead whose members are all paused works by itself.
+  const working = members.flatMap((row) => (row.nodeId && (row.nodeId === node.id || (nodeById.get(row.nodeId)?.status === "active" && !nodeById.get(row.nodeId)?.parentNodeId)) ? [row.nodeId] : []));
+  const leading = coordinates({ roomKind: room.kind, leadNodeIds, memberNodeIds: working, nodeId: node.id, step, helper: false, rules: activeHeuristics().crew });
   const leadHandle = members.find((row) => row.nodeId && leadNodeIds.includes(row.nodeId))?.handle;
   // In a crew each member's line says what it does, what it runs on and what it is doing now.
   const busy = room.kind === "crew" ? await workloads(prisma, members.flatMap((row) => (row.nodeId && row.nodeId !== node.id ? [row.nodeId] : []))) : new Map<string, string[]>();
