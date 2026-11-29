@@ -470,7 +470,7 @@ No background graph crawler, nightly relationship inference or embedding ranker 
 
 ## Control automatic context work
 
-**Automations.** `settings.automations` (`packages/shared-types/src/assistant.ts`, Settings › Assistant › Automations) holds a switch for each thing Ensemble does on its own, and a model tier for those that call a model: `meetings` (one switch and one tier, Medium by default, for task proposals after a meeting, §4.3, and the brief before a recurring one, §7, with `minutesBefore`; settings saved before it read `meetingTasks` and `meetingPrep` into it), `fileSummaries` (`context/enrich-documents.ts`, made from the file itself, [32 §4](32_FILES.md#4-keeping-the-server-light); off, a queued file is marked `skipped`), `reviewNotices` (a `review` notification when an agent's work waits for review, `workspace/review-notice.ts`) and `skillLearning` (learning personal skills from completed work before it moves to Trash, [04](04_MODULE_SKILL_FORGE.md); its tier defaults to High).
+**Automations.** `settings.automations` (`packages/shared-types/src/assistant.ts`, Settings › Assistant › Automations) holds a switch for each thing Ensemble does on its own, and a model tier for those that call a model: `meetings` (one switch and one tier, Medium by default, for task proposals after a meeting, §4.3, and the brief before a recurring one, §7, with `minutesBefore`; settings saved before it read `meetingTasks` and `meetingPrep` into it), `fileSummaries` (`context/enrich-documents.ts`, made from the file itself, [32 §9](32_FILES.md#9-keeping-the-server-light); off, a queued file is marked `skipped`), `reviewNotices` (a `review` notification when an agent's work waits for review, `workspace/review-notice.ts`) and `skillLearning` (learning personal skills from completed work before it moves to Trash, [04](04_MODULE_SKILL_FORGE.md); its tier defaults to High).
 
 All default on. A switch only stops the automatic run: Suggest tasks, Prepare and the assistant still work when asked. The prompts are listed in Settings › Prompts (`prompts/registry.ts`: `meeting.tasks`, `meeting.prep`).
 
@@ -566,7 +566,7 @@ Writes publish scoped SSE invalidations for the affected UI data. The database i
 
 Soft deletion hides a record at once and keeps it recoverable in Trash. `context_suppressions` records natural identities so a later ingest does not recreate what the person removed; deleted people's identities also block re-creation by sync. Purge runs in `jobs/retention.ts`, separate from display windows.
 
-Removing a saved app Artifact (`DELETE /api/artifacts/:id`) records an artifact suppression; explicitly attaching the item again clears it and restores the row. Uploaded-file text follows its Document and is removed through the file operation, not by deleting its Artifact ([32 §11](32_FILES.md#11-connected-items-opened-explicitly)).
+Removing a saved app Artifact (`DELETE /api/artifacts/:id`) records an artifact suppression; explicitly attaching the item again clears it and restores the row. Uploaded-file text follows its Document and is removed through the file operation, not by deleting its Artifact ([32 §7](32_FILES.md#7-items-from-connected-apps)).
 
 Each write path applies its own suppression check: `connectors/ingest.ts`, `context/artifacts.ts`, `people/identity.ts` and the relevant import writer.
 

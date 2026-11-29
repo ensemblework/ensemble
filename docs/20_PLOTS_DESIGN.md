@@ -156,7 +156,7 @@ An inline `@ensemble` request can use a dataset mention to create a saved plot a
 
 Its bottom bar resizes the height (drag or arrow keys, 180 px minimum; Esc during a drag puts it back); the height is saved on the mention, and the card renders once, on release (`components/editor/embed-resize.ts`).
 
-Removing it (or Backspace) changes only the document; the saved chart and its files remain. A page's Download draws it as a picture in every format that holds one ([32 §6](32_FILES.md#6-pages)).
+Removing it (or Backspace) changes only the document; the saved chart and its files remain. A page's Download draws it as a picture in every format that holds one ([32 §4](32_FILES.md#4-pages)).
 
 On screen, category labels on the x axis turn (32°) only when they would not fit side by side at the chart's measured width (`chartOption` with `width`, `lib/plots/option.ts`); the x title sits below them, clear of the zoom slider, and a still picture for a document (`print`) has no slider. Tick, axis-title and legend text keep the Hub's 12 px minimum on screen (a still picture keeps the size chosen in Style). A Y axis with one measure is titled by it, including that measure split by Colour by ("loss · model a"); an axis shared by different measures has no title and the legend names them (`sharedMeasure`, used by the screen and the matplotlib export alike).
 

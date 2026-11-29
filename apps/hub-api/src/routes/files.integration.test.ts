@@ -274,10 +274,14 @@ test("files become pages: Markdown, code and CSV on the server, PDF from the bro
   const made = await ok<{ pageId: string }>(mira.inject({ method: "POST", url: `/api/documents/${notes.id}/page`, payload: {} }), 201);
   claim("POST /api/documents/:id/page", "happy-path");
   const page = await ok<Page>(mira.inject({ method: "GET", url: `/api/pages/${made.pageId}` }));
-  assert.equal(page.title, "Visit notes");
+  assert.equal(page.title, "Fieldnote visit", "the document's own first heading names the page");
   assert.deepEqual(page.content.content.map((node) => node.type), ["heading", "bulletList"]);
   assert.deepEqual(page.sourceFile, { id: notes.id, filename: "Visit notes.md", format: "md", hasStyle: false });
   assert.equal((await db.taskPage.findUniqueOrThrow({ where: { id: made.pageId } })).sourceFileId, notes.id);
+  // The file's record lists the pages made from it, so Make a page can offer them before making another.
+  const withPages = await ok<{ file: { id: string }; pages: Array<{ id: string; title: string }> }>(mira.inject({ method: "GET", url: `/api/documents/${notes.id}` }));
+  assert.deepEqual(withPages.pages, [{ id: made.pageId, title: "Fieldnote visit" }]);
+  assert.deepEqual((await ok<{ pages: unknown[] }>(mira.inject({ method: "GET", url: `/api/documents/${(await uploaded(mira, "Empty notes.md", "plain words\n")).id}` }))).pages, []);
 
   const code = await uploaded(mira, "sync.py", "print('Fieldnote')\n");
   const codePage = await ok<{ pageId: string }>(mira.inject({ method: "POST", url: `/api/documents/${code.id}/page`, payload: { title: "Sync script" } }), 201);
@@ -287,7 +291,9 @@ test("files become pages: Markdown, code and CSV on the server, PDF from the bro
 
   const csv = await uploaded(mira, "people.csv", "name,team\nMira Chen,Research\n");
   const csvPage = await ok<{ pageId: string }>(mira.inject({ method: "POST", url: `/api/documents/${csv.id}/page` }), 201);
-  assert.equal((await ok<Page>(mira.inject({ method: "GET", url: `/api/pages/${csvPage.pageId}` }))).content.content[0]!.type, "table");
+  const csvDoc = await ok<Page>(mira.inject({ method: "GET", url: `/api/pages/${csvPage.pageId}` }));
+  assert.equal(csvDoc.content.content[0]!.type, "table");
+  assert.equal(csvDoc.title, "people", "with no heading, the file name names the page");
 
   const pdf = await uploaded(mira, "Fieldnote brief.pdf", makePdf(["Mira Chen at Fieldnote"]));
   assert.equal(pdf.textStatus, "queued");

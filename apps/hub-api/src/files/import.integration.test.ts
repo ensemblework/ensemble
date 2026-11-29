@@ -152,6 +152,7 @@ test("a Drive file comes in once; bringing it in again returns the same file", a
 
   const first = await call(mira, "POST", "/api/documents/import", "happy-path", { source: "google_workspace", kind: "file", id: "1DocFieldnote01" });
   assert.equal(first.statusCode, 201, first.body);
+  assert.equal(first.json<{ existing: boolean }>().existing, false);
   const file = first.json<{ file: FileRecord }>().file;
   assert.equal(file.filename, "Field guide.md");
   assert.equal(file.textStatus, "ready");
@@ -169,6 +170,7 @@ test("a Drive file comes in once; bringing it in again returns the same file", a
   const again = await call(mira, "POST", "/api/documents/import", "happy-path", { source: "google_workspace", kind: "file", id: "1DocFieldnote01" });
   assert.equal(again.statusCode, 200, again.body);
   assert.equal(again.json<{ file: FileRecord }>().file.id, file.id);
+  assert.equal(again.json<{ existing: boolean }>().existing, true, "the reply says it was already in Files");
   assert.equal(calls.length, before, "the kept file is returned without downloading again");
   assert.equal(await harness.prisma.document.count({ where: { userId: mira.id } }), 1);
 

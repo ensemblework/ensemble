@@ -192,7 +192,7 @@ The two import tools take `source`, `kind` and `id` from an `apps_search` hit. E
 
 ### 2.3 Attach items to a task or project
 
-**From your apps** on a task or project page opens a picker: choose an app (or all), search, attach. Ensemble reads the item once and keeps up to 20,000 characters as an `Artifact` on the task or project (`metadata.via = "app-item"`) with a link back. **Refresh** reads it again; **Remove** unlinks it. Attached items also appear in Files → From your apps; removing one there takes it off every task and project, and attaching it again brings it back ([32 §11](32_FILES.md#11-connected-items-opened-explicitly)).
+**From your apps** on a task or project page opens a picker: choose an app (or all), search, attach. Ensemble reads the item once and keeps up to 20,000 characters as an `Artifact` on the task or project (`metadata.via = "app-item"`) with a link back. **Refresh** reads it again; **Remove** unlinks it. Attached items also appear in Files → From your apps; removing one there takes it off every task and project, and attaching it again brings it back ([32 §7](32_FILES.md#7-items-from-connected-apps)).
 
 Readers of attached text:
 
@@ -213,7 +213,7 @@ Code: `apps/hub-api/src/connectors/items/` (`index.ts`, one file per app in `sou
 
 Imports from Notion, Linear, Jira, Trello, Asana, Todoist, ClickUp, monday.com, GitHub and spreadsheets ([27](27_IMPORTS.md)) open from the Board (**Import**), Pages (**Import from Notion**) and Settings. Trello lists and Jira statuses map to Ensemble columns in the review step.
 
-Files (a PDF in Drive, an email attachment, a deck in OneDrive, Dropbox or Box) come into Files with **Add from your apps**, which explains per app what is connected and which permission is missing, then downloads through the person's connection; Gmail and Outlook attachments are items of kind `attachment` ([32 §5](32_FILES.md#5-bringing-files-in-from-apps)). Files home lists only stored documents.
+Files (a PDF in Drive, an email attachment, a deck in OneDrive, Dropbox or Box) come into Files with **Add from your apps**, which explains per app what is connected and which permission is missing, then downloads through the person's connection; Gmail and Outlook attachments are items of kind `attachment` ([32 §3](32_FILES.md#3-bringing-files-in-from-apps)). Files home lists only stored documents.
 
 ### 2.6 People
 

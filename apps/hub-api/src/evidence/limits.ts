@@ -1,5 +1,5 @@
 /**
- * The rules every attached file meets, on the computer and again on the server (docs/32 §7): which
+ * The rules every attached file meets, on the computer and again on the server (docs/32 §5): which
  * names are never attached (keys, certificates, `.env` files, shell histories), how large a file may
  * be, and what a file really is, sniffed from its bytes rather than taken from its name. Active formats
  * (HTML, SVG, XML, JavaScript) are served only as downloads, inside a sandbox.

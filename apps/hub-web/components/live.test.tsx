@@ -87,3 +87,8 @@ test("a task changed anywhere, an undo or an assistant change refreshes Today's 
   for (const event of ["task", "undo.changed", "assistant.acted"]) assert.equal(has(event, "desk-live"), true, event);
   assert.equal(has("undo.changed", "preferences"), true, "an undone tile layout change shows at once");
 });
+
+test("a file added, edited or moved to Trash anywhere refreshes Files and the open file", () => {
+  // Every Files query starts with "files": the list, one file's record and its bytes by hash.
+  assert.deepEqual(INVALIDATES.documents, [["files"]]);
+});

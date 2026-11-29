@@ -6,6 +6,7 @@ export const FILE_QUERY = {
   list: (q = "") => ["files", q] as const,
   one: (id: string) => ["files", "one", id] as const,
   original: (id: string, sha: string) => ["files", "original", id, sha] as const,
+  thumb: (id: string, sha: string) => ["files", "thumb", id, sha] as const,
   sources: ["files", "import-sources"] as const,
   all: ["files"] as const,
 };
@@ -22,7 +23,8 @@ export function toBase64(bytes: Uint8Array): string {
 
 export const filesApi = {
   list: (q = "") => get<{ files: FileRecord[]; usage: FileUsage }>(`/api/documents${q ? `?q=${encode(q)}` : ""}`),
-  get: (id: string) => get<{ file: FileRecord }>(`/api/documents/${encode(id)}`),
+  /** The file, and the newest pages made from it (`pages`, up to five). */
+  get: (id: string) => get<{ file: FileRecord; pages?: Array<{ id: string; title: string }> }>(`/api/documents/${encode(id)}`),
   /**
    * Uploads a file the person chose or dropped. With `onProgress`, reports 0–1 as it reads and sends.
    * `signal` stops it with an AbortError; the server may have saved the file already.
@@ -66,13 +68,25 @@ export const filesApi = {
   downloadUrl: (id: string) => `${API}/api/documents/${encode(id)}/original`,
   exportToGoogleDrive: (id: string) => post<{ file: { id: string; name: string; link: string } }>(`/api/documents/${encode(id)}/google-drive`, {}),
   text: (id: string, offset = 0) => get<{ text: string; offset: number; total: number; nextOffset?: number }>(`/api/documents/${encode(id)}/text?offset=${offset}`),
-  /** Replaces the file's bytes: a saved CSV, or an .xls made into an .xlsx (then filename and mediaType change too). */
-  replace: (id: string, input: { bytes: Uint8Array; filename?: string; mediaType?: string }) =>
-    put<{ file: FileRecord }>(`/api/documents/${encode(id)}/content`, {
+  /**
+   * Replaces the file's bytes: a saved CSV, a new version uploaded over it, or an .xls made into an .xlsx (then filename and
+   * mediaType change too). `expectedSha256` refuses (409) when the file changed since it was read; `onProgress` and `signal` as for upload.
+   */
+  replace: (
+    id: string,
+    input: { bytes: Uint8Array; filename?: string; mediaType?: string; expectedSha256?: string },
+    options: { onProgress?: (fraction: number) => void; signal?: AbortSignal } = {},
+  ) => {
+    const path = `/api/documents/${encode(id)}/content`;
+    const body = {
       dataBase64: toBase64(input.bytes),
       ...(input.filename ? { filename: input.filename } : {}),
       ...(input.mediaType ? { mediaType: input.mediaType } : {}),
-    }),
+      ...(input.expectedSha256 ? { expectedSha256: input.expectedSha256 } : {}),
+    };
+    if (!options.onProgress || typeof XMLHttpRequest === "undefined") return options.signal ? request<{ file: FileRecord }>(path, { method: "PUT", json: body, signal: options.signal }) : put<{ file: FileRecord }>(path, body);
+    return sendWithProgress<{ file: FileRecord }>(path, body, options.onProgress, options.signal, "PUT");
+  },
   /** Cell edits saved into the original .xlsx, keeping its formatting. */
   saveCells: (id: string, patch: SheetPatch) => post<{ file: FileRecord }>(`/api/documents/${encode(id)}/cells`, patch),
   /** Makes a page from the file. PDF and Word send the converted content and the formatting to keep; text and code are converted on the server. */
@@ -81,19 +95,19 @@ export const filesApi = {
   style: (id: string) => get<{ style: FileStyleProfile | null }>(`/api/documents/${encode(id)}/style`),
   remove: (id: string) => del<void>(`/api/documents/${encode(id)}`),
   importSources: () => get<{ sources: FileImportSource[] }>("/api/documents/import-sources"),
-  /** Brings a file in from a connected app (an app-items search hit of kind "file" or "attachment"). */
-  importFromApp: (ref: { source: string; kind: string; id: string }) => post<{ file: FileRecord }>("/api/documents/import", ref),
+  /** Brings a file in from a connected app (an app-items search hit of kind "file" or "attachment"). `existing`: it was already in Files. */
+  importFromApp: (ref: { source: string; kind: string; id: string }) => post<{ file: FileRecord; existing?: boolean }>("/api/documents/import", ref),
   /** What the Google Picker needs. `accessToken` is null until Google Drive access is approved. */
   googlePicker: () => get<{ apiKey: string; appId: string; accessToken: string | null; origin: string }>("/api/connectors/google/picker"),
 };
 
-/** A JSON POST over XMLHttpRequest, which (unlike fetch) reports upload progress. Errors read like `request`'s. */
-function sendWithProgress<T>(path: string, body: unknown, onProgress: (fraction: number) => void, signal?: AbortSignal): Promise<T> {
+/** A JSON POST or PUT over XMLHttpRequest, which (unlike fetch) reports upload progress. Errors read like `request`'s. */
+function sendWithProgress<T>(path: string, body: unknown, onProgress: (fraction: number) => void, signal?: AbortSignal, method: "POST" | "PUT" = "POST"): Promise<T> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     const stop = () => xhr.abort();
     const settle = () => signal?.removeEventListener("abort", stop);
-    xhr.open("POST", `${API}${path}`);
+    xhr.open(method, `${API}${path}`);
     xhr.withCredentials = true;
     xhr.setRequestHeader("Content-Type", "application/json");
     // Like `request`: on a shared page or public link the server decides with the share header.

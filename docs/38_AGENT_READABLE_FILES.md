@@ -125,13 +125,13 @@ A computer whose Ensemble is older (`assistantTurns` 1) is not sent the files; t
 
 ### 4. Ensemble's extracted text is not sent to models: implementation reference
 
-Files extracts text from PDFs with a text layer, Word, PowerPoint, spreadsheets, CSV, Markdown and code ([32 §7](32_FILES.md)) for search, previews and page conversion in the Hub. Ensemble does not give that text to the models and agents it runs: `EXTRACTED_TEXT_TO_MODELS` in `files/extracted-text-policy.ts` is off. The disabled paths are:
+Files extracts text from PDFs with a text layer, Word, PowerPoint, spreadsheets, CSV, Markdown and code ([32 §5](32_FILES.md)) for search, previews and page conversion in the Hub. Ensemble does not give that text to the models and agents it runs: `EXTRACTED_TEXT_TO_MODELS` in `files/extracted-text-policy.ts` is off. The disabled paths are:
 
 - the start of each attached file's text in chat, Ensemble Node and task briefs, and in the assistant's open-page context and a paired computer's task brief (`filesSection`);
 - Ensemble's text sent with a file to a person's own agent (`TurnFile.text`, `notGiven` in `subscriptions/turn-files.ts`), and to a computer too old to receive files (`runSubscriptionTurn` `fallback`);
 - the read tools: `hub_read_file` (`assistant/tools/files.ts`), `read_attachment` (`workspace/tools.ts`), and uploaded files in `hub_search_context` and `hub_read_context` (`assistant/tools/context.ts`).
 
-A file's **summary** is not that text: a model made it from the file itself when the file was added ([32 §4](32_FILES.md#4-keeping-the-server-light)). Models are given it wherever files are listed for them (`hub_list_files`, the files section of a brief or message), to tell which file is which without opening it, and a file's name and summary are searchable everywhere (`context/graph/search.ts`).
+A file's **summary** is not that text: a model made it from the file itself when the file was added ([32 §9](32_FILES.md#9-keeping-the-server-light)). Models are given it wherever files are listed for them (`hub_list_files`, the files section of a brief or message), to tell which file is which without opening it, and a file's name and summary are searchable everywhere (`context/graph/search.ts`).
 
 The Context Bridge is the person's own key reading their Files: `ensemble_read` gives a file's details and summary, and `ensemble_get_file` gives Ensemble's text of it when asked and the file itself (`bridge/files.ts`, [CONTEXT_BRIDGE §5](CONTEXT_BRIDGE.md#5-tools-and-resources)).
 

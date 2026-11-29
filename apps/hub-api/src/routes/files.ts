@@ -13,7 +13,7 @@ import { sseHub } from "../lib/sse.js";
 import { createStandalonePage } from "../pages/store.js";
 import { assertOwned } from "../services/records.js";
 import { configureFileText, fileTextRunning, patchWorkbook, queueFileText } from "../files/extract.js";
-import { pageFromFile, pageTitle, serverPageFormat } from "../files/page.js";
+import { firstHeading, pageFromFile, pageTitle, serverPageFormat } from "../files/page.js";
 import { ORIGINAL_SELECT, originalBytes } from "../files/originals.js";
 import { sendOriginal } from "../files/serve.js";
 import { assertNewPageImages, assertPageImage } from "../files/page-image.js";
@@ -164,7 +164,9 @@ export async function fileRoutes(app: FastifyInstance): Promise<void> {
     const row = await prisma.document.findFirst({ where: owned(id, request.userId), select: FILE_SELECT });
     if (!row) return notFound(reply);
     resume([row]);
-    return { file: fileRecord(row) };
+    // Pages already made from it, so Make a page can offer them before making another.
+    const pages = await prisma.taskPage.findMany({ where: { userId: request.userId, deletedAt: null, sourceFileId: id }, orderBy: { createdAt: "desc" }, take: 5, select: { id: true, title: true } });
+    return { file: fileRecord(row), pages };
   });
 
   app.get("/api/documents/:id/original", async (request, reply) => {
@@ -240,7 +242,8 @@ export async function fileRoutes(app: FastifyInstance): Promise<void> {
       if (body.style.source !== format.ext) return reply.code(400).send({ error: `This formatting was read from a ${body.style.source.toUpperCase()} file, not this one.` });
       await prisma.document.update({ where: { id }, data: { style: body.style as unknown as Prisma.InputJsonValue } });
     }
-    const page = await createStandalonePage(prisma, request.userId, { title: body.title?.trim() || pageTitle(row.filename), content, sourceFileId: id });
+    // The document's own heading names the page; the file name only when it has none.
+    const page = await createStandalonePage(prisma, request.userId, { title: body.title?.trim() || firstHeading(content) || pageTitle(row.filename), content, sourceFileId: id });
     await appendLedger({ userId: request.userId, actor: "me", action: "document.page", payload: { id, pageId: page.id, filename: row.filename } });
     sseHub.publish(request.userId, { event: "page", data: { id: page.id, action: "create" } });
     if (body.style) sseHub.publish(request.userId, { event: "documents", data: { id } });

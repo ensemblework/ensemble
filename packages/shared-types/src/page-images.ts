@@ -2,7 +2,7 @@
  * Images in pages: the one size limit, the formats a page shows, the node's attributes, and a
  * header reader that needs no image library. The editor checks a file with it before sending,
  * and hub-api checks every page-image upload with it again (`files/page-image.ts`).
- * Docs: docs/32_FILES.md §6.
+ * Docs: docs/32_FILES.md §4.
  */
 import { fileExtension } from "./files.js";
 

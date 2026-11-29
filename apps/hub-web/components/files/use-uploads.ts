@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useRef, useState } from "react";
 import { fileTypeProblem, type FileRecord, type FileUsage } from "@ensemble/shared-types";
 import { FILE_QUERY, filesApi, formatBytes } from "@/lib/api-files";
+import { isRequestCancelled } from "@/lib/fetch-cancel";
 import { emitToast } from "@/lib/toast-bus";
 import { invalidateFileLists } from "./use-file";
 
@@ -13,7 +14,7 @@ export type UploadItem = {
   size: number;
   /** 0–1 */
   progress: number;
-  state: "waiting" | "uploading" | "done" | "failed";
+  state: "waiting" | "uploading" | "done" | "failed" | "cancelled";
   error?: string;
   file?: FileRecord;
 };
@@ -124,13 +125,19 @@ async function sha256(file: File): Promise<string | null> {
   }
 }
 
-/** Uploads one file at a time with progress, and refreshes the file lists when done. A file already in Files waits for a choice. */
+const cancelled = (error: unknown) => isRequestCancelled(error);
+
+/**
+ * Uploads one file at a time with progress, and refreshes the file lists when done. A file already in Files waits for a choice.
+ * Each row says how it went, so there is no toast for it; `cancel` stops one that is waiting or sending.
+ */
 export function useFileUploads() {
   const client = useQueryClient();
   const [items, setItems] = useState<UploadItem[]>([]);
   const [review, setReview] = useState<{ duplicates: Duplicate[]; fresh: File[] } | null>(null);
   const queue = useRef<Promise<void>>(Promise.resolve());
   const counter = useRef(0);
+  const stops = useRef(new Map<string, AbortController>());
 
   const update = (key: string, patch: Partial<UploadItem>) => setItems((rows) => rows.map((row) => (row.key === key ? { ...row, ...patch } : row)));
   const showRefused = useCallback((refused: Refused[]) => {
@@ -142,36 +149,34 @@ export function useFileUploads() {
   const send = useCallback(
     (files: File[], replacing: Array<{ file: File; match: FileRecord }> = []): void => {
       const usage = client.getQueryData<{ usage: FileUsage }>(FILE_QUERY.list(""))?.usage;
-      const { accepted, refused, problem } = checkUploads(files, usage);
-      if (problem) emitToast(problem, { tone: "error" });
+      const { accepted, refused } = checkUploads(files, usage);
       showRefused(refused);
       if (!accepted.length && !replacing.length) return;
       const batch = [
         ...accepted.map((file) => ({ file, match: null as FileRecord | null, key: `upload-${++counter.current}` })),
         ...replacing.map(({ file, match }) => ({ file, match, key: `upload-${++counter.current}` })),
       ];
-      setItems((rows) => [...rows.filter((row) => row.state !== "done"), ...batch.map(({ file, key }) => ({ key, name: file.name, size: file.size, progress: 0, state: "waiting" as const }))]);
+      for (const { key } of batch) stops.current.set(key, new AbortController());
+      setItems((rows) => [...rows.filter((row) => row.state !== "done" && row.state !== "cancelled"), ...batch.map(({ file, key }) => ({ key, name: file.name, size: file.size, progress: 0, state: "waiting" as const }))]);
       queue.current = queue.current.then(async () => {
-        let done = 0;
-        let replaced = 0;
         for (const { file, match, key } of batch) {
+          const stop = stops.current.get(key);
+          if (!stop || stop.signal.aborted) continue;
           update(key, { state: "uploading" });
+          const onProgress = (fraction: number) => update(key, { progress: fraction });
           try {
             const result = match
-              ? await filesApi.replace(match.id, { bytes: new Uint8Array(await file.arrayBuffer()), filename: file.name, mediaType: file.type || undefined })
-              : await filesApi.upload(file, { onProgress: (fraction) => update(key, { progress: fraction }) });
+              ? await filesApi.replace(match.id, { bytes: new Uint8Array(await file.arrayBuffer()), filename: file.name, mediaType: file.type || undefined }, { onProgress, signal: stop.signal })
+              : await filesApi.upload(file, { onProgress, signal: stop.signal });
             update(key, { state: "done", progress: 1, file: result.file });
-            if (match) replaced += 1;
-            else done += 1;
           } catch (error) {
-            const message = error instanceof Error ? error.message : "The upload failed.";
-            update(key, { state: "failed", error: message });
-            emitToast(`${file.name}: ${message}`, { tone: "error" });
+            if (cancelled(error)) update(key, { state: "cancelled" });
+            else update(key, { state: "failed", error: error instanceof Error ? error.message : "The upload failed." });
+          } finally {
+            stops.current.delete(key);
           }
         }
         await invalidateFileLists(client);
-        const said = [done ? (done === 1 ? "Uploaded 1 file." : `Uploaded ${done} files.`) : "", replaced ? (replaced === 1 ? "Replaced 1 file." : `Replaced ${replaced} files.`) : ""].filter(Boolean).join(" ");
-        if (said) emitToast(said, { tone: "ok" });
       });
     },
     [client, showRefused],
@@ -183,8 +188,6 @@ export function useFileUploads() {
         const reason = fileRefusal(file);
         return reason ? [{ file, reason }] : [];
       });
-      const said = refusedSentence(refused);
-      if (said) emitToast(said, { tone: "error" });
       showRefused(refused);
       const files = picked.filter((file) => !refused.some((row) => row.file === file));
       if (!files.length) return;
@@ -197,19 +200,20 @@ export function useFileUploads() {
         const inBatch = duplicates.filter((row) => !row.match);
         if (inBatch.length) emitToast(inBatch.length === 1 ? `${inBatch[0]!.item.name} was picked twice, so it is added once.` : `${inBatch.length} files were picked twice, so each is added once.`);
         const known = duplicates.flatMap((row) => (row.match ? [{ file: row.item.file, match: row.match, same: row.same }] : []));
-        if (known.length) setReview({ duplicates: known, fresh: fresh.map((row) => row.file) });
+        // Files dropped while the question is open join it, rather than replacing the first batch.
+        if (known.length) setReview((open) => (open ? { duplicates: [...open.duplicates, ...known], fresh: [...open.fresh, ...fresh.map((row) => row.file)] } : { duplicates: known, fresh: fresh.map((row) => row.file) }));
         else send(fresh.map((row) => row.file));
       })();
     },
     [client, send, showRefused],
   );
 
-  /** The choice for every file in the review: skip them, add them as new files, or put a new version's bytes into the file with its name. */
+  /** The choice for every file in the review: skip them, add them as new files, or put a new version's bytes into the file with its name. Closing the question skips them; the other files still upload. */
   const resolve = useCallback(
-    (choice: DuplicateChoice | "cancel"): void => {
+    (choice: DuplicateChoice): void => {
       const current = review;
       setReview(null);
-      if (!current || choice === "cancel") return;
+      if (!current) return;
       const { duplicates, fresh } = current;
       if (choice === "keep") return send([...fresh, ...duplicates.map((row) => row.file)]);
       const replacing = choice === "replace" ? duplicates.filter((row) => row.same === "name") : [];
@@ -221,5 +225,11 @@ export function useFileUploads() {
   );
 
   const dismiss = useCallback((key: string) => setItems((rows) => rows.filter((row) => row.key !== key)), []);
-  return { items, start, dismiss, review, resolve };
+  /** Stops a file that is waiting or sending. One the server already saved stays in Files. */
+  const cancel = useCallback((key: string) => {
+    stops.current.get(key)?.abort();
+    setItems((rows) => rows.map((row) => (row.key === key && row.state === "waiting" ? { ...row, state: "cancelled" } : row)));
+  }, []);
+  const busy = items.some((row) => row.state === "waiting" || row.state === "uploading");
+  return { items, start, dismiss, cancel, busy, review, resolve };
 }

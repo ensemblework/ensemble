@@ -20,6 +20,7 @@ import { SearchQuery } from "@/components/motion/search-query";
 import { HighlightMatch, searchHitHref } from "./search-match";
 import { GROUP_TITLE, PALETTE_GROUPS, actionIcon, destinationIcon, hitKind, readRecents, rememberRecent, shortcutKeys, type PaletteGroup, type PaletteRecent } from "./palette-items";
 import { cx } from "../ui";
+import { confirmLeave } from "@/lib/leave-guard";
 import { markdownPlainText } from "@ensemble/shared-types";
 
 const ACTIONS: Array<{ id: string; label: string; hint: string; run: () => void }> = [
@@ -53,7 +54,9 @@ const storage = () => {
 };
 
 export function CommandPalette({ open, onClose, initialQuery = "" }: { open: boolean; onClose: () => void; initialQuery?: string }) {
-  const router = useRouter();
+  const nextRouter = useRouter();
+  // Leaving unsaved spreadsheet edits or running uploads asks first (lib/leave-guard.ts).
+  const router = useMemo(() => ({ ...nextRouter, push: (...args: Parameters<typeof nextRouter.push>) => { if (confirmLeave()) nextRouter.push(...args); } }), [nextRouter]);
   const dialog = useRef<HTMLDivElement>(null);
   useModalFocus(dialog, open, onClose);
   const input = useRef<HTMLInputElement>(null);

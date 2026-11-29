@@ -13,7 +13,7 @@ import { checkUploads, fileRefusal, findDuplicates } from "./use-uploads.js";
 
 Object.defineProperty(globalThis, "self", { configurable: true, value: window });
 
-type Call = { method: string; url: URL; body: unknown };
+type Call = { method: string; url: URL; body: unknown; signal?: AbortSignal | null };
 
 const MB = 1024 * 1024;
 
@@ -52,13 +52,13 @@ const FILES = [
 
 async function mount(node: React.ReactNode, handle: (call: Call) => unknown, queries: { retry?: number | false; retryDelay?: number } = { retry: false }) {
   const calls: Call[] = [];
-  const toasts: Array<{ text: string; tone?: string }> = [];
-  bindToast((text, options) => void toasts.push({ text, tone: options?.tone }));
+  const toasts: Array<{ text: string; tone?: string; action?: { label: string; run: () => void } }> = [];
+  bindToast((text, options) => void toasts.push({ text, tone: options?.tone, action: options?.action }));
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const call = { method: init?.method ?? "GET", url: new URL(String(input), "http://localhost"), body: init?.body ? JSON.parse(String(init.body)) : null };
+    const call = { method: init?.method ?? "GET", url: new URL(String(input), "http://localhost"), body: init?.body ? JSON.parse(String(init.body)) : null, signal: init?.signal };
     calls.push(call);
-    const answer = handle(call);
+    const answer = await handle(call);
     if (answer instanceof Response) return answer;
     if (answer !== undefined) return json(answer);
     return json({ error: `not mocked: ${call.method} ${call.url.pathname}` }, 404);
@@ -147,12 +147,16 @@ test("the list shows each file with its kind, size and source, and hosted usage 
   }
 });
 
-test("each file in the list can be deleted, after the same question the file's screen asks", async () => {
+test("each file in the list can be moved to Trash, after the same question the file's screen asks, with Undo", async () => {
   let listed = FILES;
   const view = await mount(<FilesScreen />, (call) => {
     if (call.url.pathname === "/api/documents/f2" && call.method === "DELETE") {
       listed = listed.filter((file) => file.id !== "f2");
       return new Response(null, { status: 204 });
+    }
+    if (call.url.pathname === "/api/deleted/restore") {
+      listed = FILES;
+      return { restored: 1 };
     }
     if (call.url.pathname === "/api/documents") return { files: listed, usage: HOSTED };
     return undefined;
@@ -161,19 +165,24 @@ test("each file in the list can be deleted, after the same question the file's s
     await waitFor(() => Boolean(document.querySelector('[data-file-row="f2"]')), "the files");
     await click(button(/^Delete Budget\.xlsx$/));
     const dialog = document.querySelector('[role="dialog"]')!;
-    assert.match(dialog.textContent ?? "", /Delete this file\?/);
-    assert.match(dialog.textContent ?? "", /Budget\.xlsx will be deleted from Ensemble/);
+    assert.match(dialog.textContent ?? "", /Move this file to Trash\?/);
+    assert.match(dialog.textContent ?? "", /Moves Budget\.xlsx to Trash\./);
     await click(Array.from(dialog.querySelectorAll("button")).find((node) => (node.textContent ?? "").trim() === "Keep it")!);
     assert.equal(document.querySelector('[role="dialog"]'), null);
     assert.ok(!view.calls.some((call) => call.method === "DELETE"), "Keep it deletes nothing");
 
     await click(button(/^List$/));
     await click(button(/^Delete Budget\.xlsx$/));
-    await click(Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((node) => (node.textContent ?? "").trim() === "Delete")!);
-    await waitFor(() => view.toasts.some((toast) => toast.text === "Deleted Budget.xlsx."), "the toast");
+    await click(Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((node) => (node.textContent ?? "").trim() === "Move to Trash")!);
+    await waitFor(() => view.toasts.some((toast) => toast.text === "Moved Budget.xlsx to Trash."), "the toast");
     await waitFor(() => !document.querySelector('[data-file-row="f2"]'), "the refreshed list");
     assert.equal(document.querySelectorAll("[data-file-row]").length, 2);
     assert.equal(document.querySelector('[role="dialog"]'), null);
+    const undo = view.toasts.find((toast) => toast.text === "Moved Budget.xlsx to Trash.")!.action!;
+    assert.equal(undo.label, "Undo");
+    await act(async () => undo.run());
+    await waitFor(() => Boolean(document.querySelector('[data-file-row="f2"]')), "the file back from Trash");
+    assert.deepEqual(view.calls.find((call) => call.url.pathname === "/api/deleted/restore")?.body, { kind: "document", id: "f2" });
   } finally {
     await view.done();
   }
@@ -191,6 +200,14 @@ test("someone who can only view a shared space sees no delete buttons, and the s
       await new Promise((resolve) => setTimeout(resolve, 40));
     });
     assert.ok(!Array.from(document.querySelectorAll("button")).some((node) => /^Delete /.test(node.getAttribute("aria-label") ?? "")));
+    assert.ok(!Array.from(document.querySelectorAll("button")).some((node) => /^(Upload|Add from your apps)$/.test((node.textContent ?? "").trim())), "nothing to add with view-only access");
+    await act(async () => {
+      const drop = new window.Event("dragenter", { bubbles: true, cancelable: true }) as unknown as DragEvent;
+      Object.defineProperty(drop, "dataTransfer", { value: { types: ["Files"], files: [] } });
+      window.dispatchEvent(drop);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    assert.equal(document.querySelector('[data-testid="file-drop-overlay"]'), null, "dropping files is off too");
     assert.ok(document.querySelector('[aria-label="Search files"]')?.classList.contains("search-line"));
   } finally {
     await view.done();
@@ -225,17 +242,17 @@ test("an upload sends the file, shows it as uploaded, and refreshes the list", a
   try {
     await waitFor(() => Boolean(document.querySelector("[data-file-row]")), "the files");
     await choose([new File(["Planting dates"], "Plan.txt", { type: "text/plain" })]);
-    await waitFor(() => view.toasts.some((toast) => toast.text === "Uploaded 1 file."), "the upload to finish");
+    await waitFor(() => document.querySelector("[data-upload-state]")?.getAttribute("data-upload-state") === "done", "the upload to finish");
     const post = view.calls.find((call) => call.method === "POST")!;
     assert.deepEqual(post.body, { filename: "Plan.txt", mediaType: "text/plain", dataBase64: Buffer.from("Planting dates").toString("base64") });
-    assert.equal(document.querySelector("[data-upload-state]")?.getAttribute("data-upload-state"), "done");
     await waitFor(() => Boolean(document.querySelector('[data-file-row="f9"]')), "the new file in the list");
+    assert.deepEqual(view.toasts, [], "the row says it uploaded; no toast repeats it");
   } finally {
     await view.done();
   }
 });
 
-test("the server's cap message is shown as it is, and files over the size limit never leave the browser", async () => {
+test("the server's cap message is shown on the row as it is, and files over the size limit never leave the browser", async () => {
   const view = await mount(<FilesScreen />, (call) => {
     if (call.url.pathname !== "/api/documents") return undefined;
     if (call.method === "POST") return json({ error: "Hosted accounts keep up to 10 files. Delete one to add another." }, 413);
@@ -244,15 +261,15 @@ test("the server's cap message is shown as it is, and files over the size limit 
   try {
     await waitFor(() => Boolean(document.querySelector("[data-file-row]")), "the files");
     await choose([new File(["x"], "Notes.md", { type: "text/markdown" })]);
-    await waitFor(() => view.toasts.some((toast) => toast.tone === "error"), "the error");
-    assert.deepEqual(view.toasts.at(-1), { text: "Notes.md: Hosted accounts keep up to 10 files. Delete one to add another.", tone: "error" });
-    assert.equal(document.querySelector("[data-upload-state]")?.getAttribute("data-upload-state"), "failed");
+    await waitFor(() => document.querySelector("[data-upload-state]")?.getAttribute("data-upload-state") === "failed", "the error");
+    assert.match(document.querySelector('[data-upload-state="failed"]')?.textContent ?? "", /Notes\.md.*Hosted accounts keep up to 10 files\. Delete one to add another\./);
     const before = view.calls.filter((call) => call.method === "POST").length;
     const big = new File(["x"], "Scan.pdf", { type: "application/pdf" });
     Object.defineProperty(big, "size", { value: 30 * MB });
     await choose([big]);
     assert.equal(view.calls.filter((call) => call.method === "POST").length, before, "nothing was sent");
-    assert.match(view.toasts.at(-1)!.text, /Scan\.pdf is 30 MB\. Each file can be up to 25 MB here\./);
+    await waitFor(() => /Scan\.pdf.*Over 25 MB, the most one file can be here\./.test(text()), "the refused row");
+    assert.deepEqual(view.toasts, [], "each row says what happened; no toast repeats it");
   } finally {
     await view.done();
   }
@@ -319,7 +336,7 @@ test("uploading a file that is already in Files asks first: Skip sends nothing, 
     await choose([new File(["New notes"], "Field notes.txt", { type: "text/plain" })]);
     await waitFor(() => Boolean(document.querySelector('[data-duplicate="name"]')), "the same-name question");
     await click(button(/^Replace$/));
-    await waitFor(() => view.toasts.some((toast) => toast.text === "Replaced 1 file."), "the replacement");
+    await waitFor(() => view.calls.some((call) => call.method === "PUT") && document.querySelector("[data-upload-state]")?.getAttribute("data-upload-state") === "done", "the replacement");
     const put = view.calls.find((call) => call.method === "PUT")!;
     assert.deepEqual(put.body, { dataBase64: Buffer.from("New notes").toString("base64"), filename: "Field notes.txt", mediaType: "text/plain" });
     assert.ok(!view.calls.some((call) => call.method === "POST"), "a replacement is not a new file");
@@ -455,7 +472,7 @@ test("empty files and programs are refused before sending, each with its reason 
   try {
     await waitFor(() => Boolean(document.querySelector("[data-file-row]")), "the files");
     await choose([new File([], "Blank.txt"), new File(["MZ"], "setup.exe"), new File(["01"], "firmware.bin"), new File(["# Plan"], "Plan.md", { type: "text/markdown" })]);
-    await waitFor(() => view.toasts.some((toast) => toast.tone === "ok"), "the upload");
+    await waitFor(() => Boolean(document.querySelector('[data-upload-state="done"]')), "the upload");
     const posts = view.calls.filter((call) => call.method === "POST");
     assert.deepEqual(posts.map((call) => (call.body as { filename: string }).filename), ["Plan.md"], "only the file with something in it was sent");
     const failed = Array.from(document.querySelectorAll('[data-upload-state="failed"]'), (row) => row.textContent ?? "");
@@ -463,7 +480,7 @@ test("empty files and programs are refused before sending, each with its reason 
     assert.match(failed[0]!, /Blank\.txt.*empty/);
     assert.match(failed[1]!, /setup\.exe.*\.exe files are programs/);
     assert.match(failed[2]!, /firmware\.bin.*\.bin files are programs/);
-    assert.match(view.toasts.find((toast) => toast.tone === "error")!.text, /3 files were not uploaded/);
+    assert.deepEqual(view.toasts, [], "the rows say why; no toast repeats them");
   } finally {
     await view.done();
   }
@@ -477,4 +494,89 @@ test("a file is refused when empty or a program; other formats, shown or not, ar
   const { accepted, refused } = checkUploads([new File([], "a.txt"), new File(["b"], "b.txt")], HOSTED);
   assert.deepEqual(accepted.map((file) => file.name), ["b.txt"]);
   assert.deepEqual(refused.map((row) => row.file.name), ["a.txt"]);
+});
+
+test("closing the duplicate question skips the copy and still uploads the rest; files dropped meanwhile join it", async () => {
+  const sha = createHash("sha256").update("Planting dates").digest("hex");
+  const listed = [record("f7", "Plan.txt", { kind: "text", mediaType: "text/plain", byteSize: 14, sha256: sha }), ...FILES];
+  const view = await mount(<FilesScreen />, (call) => {
+    if (call.url.pathname !== "/api/documents") return undefined;
+    if (call.method === "POST") return json({ file: record(`n-${(call.body as { filename: string }).filename}`, (call.body as { filename: string }).filename, { kind: "text" }) }, 201);
+    return { files: listed, usage: { ...HOSTED, count: 4 } };
+  });
+  try {
+    await waitFor(() => Boolean(document.querySelector('[data-file-row="f7"]')), "the files");
+    await choose([new File(["Planting dates"], "Plan copy.txt", { type: "text/plain" }), new File(["Seeds"], "Seeds.txt", { type: "text/plain" })]);
+    await waitFor(() => Boolean(document.querySelector('[data-testid="file-duplicates"]')), "the duplicate question");
+    // A second drop while the question is open joins it instead of replacing the first batch.
+    await choose([new File(["Planting dates"], "Plan again.txt", { type: "text/plain" }), new File(["Soil"], "Soil.txt", { type: "text/plain" })]);
+    await waitFor(() => document.querySelectorAll("[data-duplicate]").length === 2, "both copies in the question");
+    await act(async () => {
+      document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await waitFor(() => view.calls.filter((call) => call.method === "POST").length === 2, "the other files to upload");
+    assert.deepEqual(view.calls.filter((call) => call.method === "POST").map((call) => (call.body as { filename: string }).filename).sort(), ["Seeds.txt", "Soil.txt"]);
+    assert.match(view.toasts.at(-1)?.text ?? "", /Skipped 2 files already in Files\./);
+  } finally {
+    await view.done();
+  }
+});
+
+test("an upload can be cancelled while it waits or sends, and leaving the screen meanwhile asks first", async () => {
+  let release: (() => void) | null = null;
+  const view = await mount(<FilesScreen />, (call) => {
+    if (call.url.pathname !== "/api/documents") return undefined;
+    if (call.method === "POST") {
+      // The first upload hangs until cancelled; nothing else is sent.
+      return new Promise((resolve, reject) => {
+        release = () => resolve(json({ file: record("f9", "Big.txt", { kind: "text" }) }, 201));
+        call.signal?.addEventListener("abort", () => reject(new DOMException("The upload was cancelled.", "AbortError")));
+      });
+    }
+    return { files: FILES, usage: HOSTED };
+  });
+  const realConfirm = window.confirm;
+  const asked: string[] = [];
+  window.confirm = (question?: string) => {
+    asked.push(question ?? "");
+    return false;
+  };
+  try {
+    await waitFor(() => Boolean(document.querySelector("[data-file-row]")), "the files");
+    await choose([new File(["big"], "Big.txt", { type: "text/plain" }), new File(["small"], "Small.txt", { type: "text/plain" })]);
+    await waitFor(() => Boolean(document.querySelector('[data-upload-state="uploading"]')), "the first upload to start");
+    const link = document.createElement("a");
+    link.href = "/today";
+    document.body.appendChild(link);
+    await click(link);
+    link.remove();
+    assert.deepEqual(asked, ["Files are still uploading. Leave this screen anyway?"]);
+    await click(button(/^Cancel Small\.txt$/));
+    assert.match(document.querySelector('[data-upload-state="cancelled"]')?.textContent ?? "", /Small\.txt.*Cancelled/);
+    await click(button(/^Cancel Big\.txt$/));
+    await waitFor(() => document.querySelectorAll('[data-upload-state="cancelled"]').length === 2, "both cancelled");
+    assert.equal(view.calls.filter((call) => call.method === "POST").length, 1, "the waiting file is never sent");
+    assert.ok(release, "the first upload was sent");
+  } finally {
+    window.confirm = realConfirm;
+    await view.done();
+  }
+});
+
+test("Add from your apps lists apps this server has not set up on one line, with the explanation once", async () => {
+  const unset = (id: string, name: string): FileImportSource => ({ id, itemSource: id, connector: id, name, logo: id, kind: "file", state: "not_set_up", message: `${name} is not set up on this Ensemble server yet.`, steps: ["Ask whoever runs your Ensemble.", "Then connect."], action: { label: `Open ${name}`, href: `/settings?tab=connections&connector=${id}` } });
+  const view = await mount(<ImportFromApps open onClose={() => undefined} />, (call) => {
+    if (call.url.pathname === "/api/documents/import-sources") return { sources: [SOURCES[0]!, unset("box", "Box"), unset("onedrive", "OneDrive")] };
+    return undefined;
+  });
+  try {
+    await waitFor(() => Boolean(document.querySelector("[data-import-unset]")), "the sources");
+    assert.equal(document.querySelectorAll("[data-import-source]").length, 1, "only the app that can be used has a row");
+    assert.match(document.querySelector("[data-import-unset]")?.textContent ?? "", /^Not set up on this server: Box, OneDrive/);
+    assert.ok(!/is not set up on this Ensemble server yet/.test(text()), "the explanation is not repeated per app");
+    assert.ok(document.querySelector('[data-import-unset] [aria-label="About apps that are not set up"]'));
+  } finally {
+    await view.done();
+  }
 });

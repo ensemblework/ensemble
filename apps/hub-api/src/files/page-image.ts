@@ -3,7 +3,7 @@
  * file in `attrs.fileId`. This holds what the server enforces for them, whatever the client did:
  * the 2 MiB limit, the format and size read from the bytes (`checkPageImage` in shared-types), and
  * on page writes, no new `data:` image over the limit and no new image of a file that could not be
- * one. Docs: docs/32_FILES.md §6.
+ * one. Docs: docs/32_FILES.md §4.
  */
 import {
   PAGE_IMAGE_MAX_BYTES,

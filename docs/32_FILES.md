@@ -4,6 +4,8 @@ Keep original documents in **Files**, preview supported formats, and attach them
 
 Open a file to preview it, download the original, attach it to a page or use the supported edit and conversion actions. Files that cannot be previewed still show their details and a download action.
 
+Files keeps itself current: a file added, edited or moved to Trash anywhere (another tab, the assistant, an editor) shows here without reopening the screen. The grid draws 60 files at a time, with **Show more** for the rest. **Move to Trash** offers Undo, and the file can also be restored from Trash. With view-only access to a shared space, files can be opened and downloaded, without Upload, Add from your apps, dropping files, Make a page, Attach, Move to Trash or spreadsheet editing.
+
 ## 1. What each kind of file can do
 
 | File | Preview and actions |
@@ -14,7 +16,7 @@ Open a file to preview it, download the original, attach it to a page or use the
 | Excel (.xlsx, .xlsm), CSV and TSV | Grid with sheets where applicable; supported cell and row edits |
 | Older spreadsheets (.xls, .ods, .numbers) | Preview; choose **Make an editable .xlsx copy** before editing |
 | Images | Preview common formats; SVG stays an image rather than active page content |
-| Text and code | Read, make precise text edits, or convert to a page |
+| Text and code | Read or convert to a page; the assistant can make exact text edits |
 | Audio and video | Use the browser's player |
 | Other documents | Read details and download; follow the format suggestion when preview is unavailable |
 
@@ -24,11 +26,15 @@ Choose **Present** on a slide deck to start at the selected slide. Hidden PowerP
 
 Other supported viewers offer **Full screen** with their current zoom and unsaved edits. Esc or the close button returns to the file. If browser fullscreen is unavailable, the viewer uses an in-page layer.
 
+### Edit a spreadsheet
+
+Choose **Edit**, change cells, then **Save**. Saving keeps your sheet, selection and scroll. If a newer version was saved after you opened the file (in another tab, or by the assistant), Save says so and keeps your edits: **Reload** shows the newer version, and **Keep mine** saves yours over it. In an .xlsx, Keep mine writes the cells you changed into the newer version; rows you added or deleted need a reload and doing again. While there are unsaved edits, closing the tab, Back, links and the command palette ask first, and Make a page, Attach and Move to Trash wait.
+
 ### Read a Word document
 
 Narrow previews default to **Reading view**, where text flows in one column. Choose **Page view** for the original page geometry, Fit width and zoom. This changes only the preview, not the file or its exports.
 
-## 3. Limits
+## 2. Limits
 
 | Limit | Hosted account | Desktop or local server |
 | --- | --- | --- |
@@ -39,11 +45,13 @@ Narrow previews default to **Reading view**, where text flows in one column. Cho
 
 Removed files do not count toward the account allowance. Empty files, programs and raw binaries are refused. A refused upload stays in the upload list with its reason. A server-wide storage limit can also prevent uploads.
 
+Each upload has its own row with progress (new versions too) and **Cancel**. Leaving the screen or closing the tab while files are uploading asks first.
+
 ### Skip or replace duplicates
 
-When a picked file matches existing content or a name, choose **Skip**, **Keep both**, or **Replace** where the name matches different content. An exact copy is skipped. Replace keeps the existing file identity, so attached pages show its new content. Picking the same file twice in one batch adds it once.
+When a picked file matches existing content or a name, choose **Skip**, **Keep both**, or **Replace** where the name matches different content. An exact copy is skipped. Replace keeps the existing file identity, so attached pages show its new content. Picking the same file twice in one batch adds it once. Closing the question skips the matches and still uploads the other files; files dropped while it is open join it.
 
-## 5. Bringing files in from apps
+## 3. Bringing files in from apps
 
 Open **Files → Add from your apps**, or use `/file` on a page. Choose the source and file, then import it. Connecting an app or running Sync people does not bring files in by itself.
 
@@ -56,11 +64,13 @@ Open **Files → Add from your apps**, or use `/file` on a page. Choose the sour
 | Dropbox | Files, with Paper as Markdown |
 | Box | Files |
 
-The picker shows whether each source is ready, needs permission, is disconnected or needs operator setup. Follow its steps to the relevant connection setting. Google Drive access may cover only files created or picked through Ensemble; use **Pick from Google Drive** or request the broader search permission when offered.
+The picker shows whether each source is ready, needs permission or is disconnected, and follow its steps to the relevant connection setting. Apps this server has not set up share one line; its ⓘ says that whoever runs the server registers each app once. Google Drive access may cover only files created or picked through Ensemble; use **Pick from Google Drive** or request the broader search permission when offered.
 
-Imports use your own connection and accept files up to 25 MB. Importing the same item again returns the stored copy. If Google cannot export a large file directly, Ensemble uses its download link where available or explains how to download and upload it yourself.
+Imports use your own connection and accept files up to 25 MB. Importing the same item again returns the stored copy and says it is already in Files. If Google cannot export a large file directly, Ensemble uses its download link where available or explains how to download and upload it yourself.
 
-## 6. Pages
+## 4. Pages
+
+**Make a page** (or **Convert to a page** for PDF and Word) names the page after the document's first heading, or the file name when it has none. On a file that already has pages, it lists them with **Open page** and makes another only when asked.
 
 To attach a file to a page, type `@` and its name, use `/file`, or drop or paste the file. It appears as a resizable preview card. Choose **Open** for the full viewer. Removing the card leaves the original in Files.
 
@@ -90,7 +100,7 @@ A page converted from PDF or Word offers **Export back** under **With the origin
 
 When PDF's standard fonts cannot draw the text, browser Download opens the web-page version for printing. An assistant's server-generated PDF instead refuses those characters; use Word.
 
-## 7. Agents, the assistant and editors
+## 5. Agents, the assistant and editors
 
 Attach files to the task page, project page, message or task tags. Agents receive originals, including the source file behind a converted page. The selected model or agent decides what it can read; Ensemble does not run OCR. See [Agents and attachments](38_AGENT_READABLE_FILES.md) for delivery and format limits.
 
@@ -106,18 +116,19 @@ Evidence allows up to **100 files per run**, each at most **100 MB**. Credential
 
 With `ensemble evidence off`, only the description reaches the web. A held capture stays on the computer until its owner previews and releases or discards it. Released evidence shown in a message follows that message's audience; held previews remain owner-only.
 
-## 9. Limitations
+## 6. Limitations
 
 - Scanned PDFs have no searchable extracted text. Models receive the original and may read the scan themselves.
 - Spreadsheet edits are refused when saving would lose charts, pivots, slicers, macros, controls, comments or workbook links. Workbooks over 15 MB cannot be edited here; a save accepts at most 20,000 cell changes.
 - Sheets over 50,000 rows show their first 50,000 rows and cannot be edited. New rows append at the end. Typing into a formula cell saves the typed value; dependent values refresh when Excel opens the file.
 - **Make an editable .xlsx copy** replaces the stored older-format spreadsheet. Values, formulas and sheets transfer, but some formatting, charts and pictures may not.
 - Legacy Word and PowerPoint files, Apple Keynote and other unsupported formats need conversion for preview.
-- Audio and video can play, but Ensemble does not understand their content or redesign slides.
+- Audio and video play as they stream, but Ensemble does not understand their content or redesign slides.
+- Picture thumbnails in the grid are made small in your browser, which still reads each picture once; the list itself comes whole.
 
 File summaries are requested once when the file is first read, using the **Summarize files** model setting. Editing the file does not request a new summary. Summaries are at most 250 words and help search and agents identify the right file.
 
-## 11. Items from connected apps
+## 7. Items from connected apps
 
 Files lists uploaded and explicitly imported documents only. Items Ensemble keeps from connected apps (messages, events, transcripts, issues, items attached to tasks and projects) have no page of their own: in Context's Artifacts tile, the graph, related records and search, one opens at its source in a new tab, and one with no source address shows as text.
 
@@ -133,6 +144,8 @@ Code: `apps/hub-api/src/files/` (store, originals, extract and its worker, offic
 
 ### 1. What each kind of file can do: implementation reference
 
+The web screens (`components/files/`): the server's `documents` event refreshes every `["files", …]` query (`components/live.tsx`). The list draws `PAGE` (60) files at a time; grid pictures go through `useFileThumb` (`use-file.ts`), which reads the original once and keeps a copy redrawn to 480 px, not the original. Audio and video play from `GET /api/documents/:id/original` with byte ranges (`StreamedMedia`), and load the bytes instead on a shared page or public link, which need the share header. A preview keeps the version on screen until a new version's bytes arrive, so a save does not remount the viewer (`file-preview.tsx`). The sheet viewer edits the version it opened, sends its `sha256` as `expectedSha256`, and on 409 offers Reload or Keep mine. Unsaved sheet edits and running uploads register with `lib/leave-guard.ts`, which asks on closing, Back, links and the command palette. `useSpaceAccess().canEdit` hides every write action for view-only access. Uploads (`use-uploads.ts`) each have an `AbortController` for Cancel; rows carry the outcome, so there is no toast for it.
+
 The table is `FILE_FORMATS` in `packages/shared-types/src/files.ts`. The format comes from the file name, never from the media type a browser or app claimed.
 
 | Kind | Formats | Preview | Edit | Becomes a page | Agents read |
@@ -147,7 +160,7 @@ The table is `FILE_FORMATS` in `packages/shared-types/src/files.ts`. The format 
 | Text | txt, md, log, tex | Text | Assistant exact text replacements | Server: Markdown keeps its structure and equations; a LaTeX document (any `.tex`, or a `.txt` whose first line opens one) its headings, lists, emphasis and equations ([02 §13](02_MODULE_INTERACTION_HUB_UI.md#paste-markdown-equations-and-latex)); other text as paragraphs | The text |
 | Code | json, yaml, toml, xml, html, css, js/ts, py, java, go, rust, sql, shell and more | Code with line numbers | Assistant exact text replacements | Server: one code block in its language | The text |
 | Audio, video | mp3, wav, m4a, ogg, flac, mp4, mov, webm | The browser's own player | None | None | No text |
-| Not previewable | doc, odt, rtf, ppt, odp, key, heic, tiff, anything else except programs and raw binaries (refused, §3) | Details, how to make it previewable, Download | None | None | No (a warning says which format to save as) |
+| Not previewable | doc, odt, rtf, ppt, odp, key, heic, tiff, anything else except programs and raw binaries (refused, §2) | Details, how to make it previewable, Download | None | None | No (a warning says which format to save as) |
 
 Every file, previewable or not, can be attached to pages and downloaded.
 
@@ -166,26 +179,7 @@ Slides in a viewer under 640 px wide fill its width at the top with the slides i
 
 **Word reading view** (`components/files/viewers/docx-viewer.tsx`) is the default when the preview pane is narrower than 600 px: text flows in one column at a readable size with normal paragraph and bullet spacing. **Page view** keeps the original geometry with Fit width and zoom, scaled by a transform on the page wrapper with browser text inflation off inside the sandboxed iframe. Reading view affects only the preview, never the stored file or exports. Cards on pages and tasks use page view.
 
-## 2. Where files live
-
-- **Original bytes** are a `context_documents` row (`Document`): `original` (bytea; PGlite on desktop) or `blobKey` when the blob store is on (below), plus `filename`, `format`, `mediaType` (from the format table), `byteSize`, `sha256`, `pageCount`, `warnings`, `source` (the app it came from) and `style` (formatting read from a PDF that became a page).
-- **Text for agents and search** is one file `Artifact` per document (`externalId = file:<documentId>`), up to 400,000 characters, secret-redacted (`redact`).
-- **Pages made from a file** keep the link in `task_pages.source_file_id`; page reads return `sourceFile: { id, filename, format, hasStyle }`.
-- **Attachments in pages** are mention nodes `{ type: "mention", attrs: { kind: "file", id, label, height } }`. They render as preview cards; `pageText` shows them to agents as `[file: <name> (id <id>)]`.
-- **Images in pages** are `image` nodes whose `attrs.fileId` names the file ([§6](#images-in-pages)).
-
-**Blob storage.** By default the bytes sit on the row. With `ENSEMBLE_FILE_STORAGE=azure-blob`, `AZURE_STORAGE_CONNECTION_STRING` and optionally `AZURE_STORAGE_CONTAINER` (default `ensemble-files`), the server's blob store is on (`lib/blob-store.ts`, shared with plot tables, [20 §2](20_PLOTS_DESIGN.md#2-data-ingestion)):
-
-- Every new or replaced original goes to the Azure Blob container as `documents/<userId>/<documentId>/<sha256>`; the row keeps only `blobKey` with `original` null (migration `20261021090000_document_blob_originals`; a check constraint requires one of the two). Rows that hold their bytes in `original` still read.
-- Evidence a run's agent attached ([§7](#evidence-from-agent-runs)) goes there too, as `evidence/<userId>/<jobId>/<evidenceId>`.
-- Every read (download, preview, text extraction, page conversion, cell and text edits, assistant tools) goes through `originalBytes` in `files/originals.ts`.
-- A replaced version, a purged file or a deleted account leaves a blob no row uses; the scheduler's hourly sweep (`jobs/blob-sweep.ts`, `sweepOrphanOriginals`, and `sweepOrphanEvidence` for evidence) deletes those once they are an hour old.
-- Unreachable storage answers 503 "File storage is not reachable right now. Try again in a minute." and saves no row; text extraction stays queued and runs again when Files is listed.
-- Production refuses to start with an unknown `ENSEMBLE_FILE_STORAGE` or without the connection string (`lib/production.ts`).
-
-The hosted site uses blob storage; the desktop app and local servers keep the default.
-
-### 3. Limits: implementation reference
+### 2. Limits: implementation reference
 
 | | Hosted (ensemblework.com) | Desktop and local servers |
 |---|---|---|
@@ -194,7 +188,7 @@ The hosted site uses blob storage; the desktop app and local servers keep the de
 | One file | 25 MB | 100 MB |
 
 - Removed files do not count.
-- An image shown in a page can be up to 2 MB (2,097,152 bytes) whatever the plan ([§6](#images-in-pages)); larger images can still be kept as files.
+- An image shown in a page can be up to 2 MB (2,097,152 bytes) whatever the plan ([§4](#images-in-pages)); larger images can still be kept as files.
 - Every upload and import refuses an empty file (400 "This file is empty, so there is nothing to keep.") and programs and raw binaries (415; `.exe`, `.msi`, `.dll`, `.bin`, `.dmg`, `.pkg`, `.apk`, `.jar`, `.iso` and the rest of `fileTypeProblem` in `packages/shared-types/src/files.ts`). A replacement cannot rename a file to one of them (`assertNewFile` in `files/store.ts`). An import from Gmail or Outlook keeps `.bin`, the name mail apps give attachments they cannot type (`ATT00001.bin`). `.com` and `.app` are not refused, because a name ending in a domain ("Invoice from acme.com") reads as one. Other formats Ensemble cannot show, such as `.zip`, are kept. Copies of files already kept (a paired computer's task attachments) are not checked again.
 - The file travels as base64 inside JSON, so a request is about 4/3 of the file. `POST /api/documents` and `PUT /api/documents/:id/content` accept a body that fits the one-file limit (`uploadLimit()` in `routes/files.ts`); a larger one is refused from its `Content-Length` before it is read, with 413 and the same "Files can be up to … MB" message.
 - The Hub's `/api` rewrite passes bodies through Next.js, which cuts them off past `experimental.middlewareClientMaxBodySize` (10 MB unless set) and leaves the API waiting; `apps/hub-web/next.config.ts` sets it to 140 MB, above the largest body the API reads.
@@ -207,16 +201,7 @@ The hosted site uses blob storage; the desktop app and local servers keep the de
 
 When any match, nothing is sent until the person chooses, for all of them (`DuplicateDialog` in `files-screen.tsx`): **Skip** (default), **Keep both** (upload as new files), or, when a name matches with different content, **Replace**, which puts the new bytes into the existing file (`PUT /api/documents/:id/content`) so pages it is attached to show the new version. An exact copy is skipped. Long names on cards wrap to two lines and are shortened in the middle, keeping the extension; the full name is the tooltip.
 
-## 4. Keeping the server light
-
-Previews, PDF and Word conversion, export back, and reading old spreadsheet formats run in the browser. The server stores bytes, reads text for agents, saves spreadsheet cell edits and makes pages from text:
-
-- PDF, .docx, .pptx and .xlsx text is read once per upload in a worker thread with a 256 MB memory limit and a 30-second time limit, two at a time (`files/extract.ts`, `extract-worker.ts`). .xlsx text uses a streaming reader (`files/xlsx-text.ts`). Text, code and CSV are read when saved.
-- Cell edits load the workbook in a worker with a 512 MB memory limit. A workbook over 15 MB is refused (413), as is one the worker cannot finish ("too large or complex to edit here"); one save takes at most 20,000 cell changes.
-- Images, audio and video are never parsed.
-- A summary is requested once, when the text is first read; edits do not request another. It is made from the file itself (`context/summary-model.ts`): the tier Settings › Assistant › Automations › Summarize files names gets the file as it gets a file attached in chat ([38](38_AGENT_READABLE_FILES.md)), an image or file part for a model with a key or an included model, inside the agent's message for the person's own AI plan (a one-off turn that leaves no session). Pictures, scanned PDFs and slides without text are summarized too; audio, video and unknown formats are not (`summarizedWithoutText` in `files/extract.ts`). A PDF with no text layer (a scan) also goes as pictures of its first 3 pages (`pdfPagePictures`, drawn by pdfjs in the extract worker, the longer side at most 1,600 pixels) to every AI plan but Claude Code, which sees a PDF's pages itself (Codex, which takes no PDFs, gets only the pictures), and to a model with a key that cannot take it as a PDF but reads pictures. Where the pages cannot be drawn (no canvas in that build, a damaged PDF), the summary goes on without them. Ensemble's text of the file stands in only where the file cannot go: larger than one request carries (32 MB), refused by the provider, a kind the agent's message has no place for (Office files on every AI plan, PDFs on Codex), or a reply saying the file could not be opened (`couldNotOpen`); with no text either, the summary fails and keeps the reason. A summary is at most 250 words (`SUMMARY_WORDS`, `capSummary` in `context/summarize.ts`), cut at the last whole sentence; the prompt asks for at most four sentences, so most are 20 to 80 words. Models see each file's summary wherever files are listed for them (`hub_list_files`, the files section of a brief or message, `filesSection` in `files/attached.ts`), and a file is found by words in its summary.
-
-### 5. Bringing files in from apps: implementation reference
+### 3. Bringing files in from apps: implementation reference
 
 Connecting an app or running Sync people adds no file or artifact. Files arrive only through an upload, an app import/attach/save, or an assistant action the person asked for.
 
@@ -231,13 +216,13 @@ Connecting an app or running Sync people adds no file or artifact. Files arrive 
 | Dropbox | Any file (Paper as Markdown) | Dropbox connected |
 | Box | Any file | Box connected |
 
-Each state comes with one plain sentence, short numbered steps and a button to the right place in Settings → Connections: *ready*, *needs permission* (connected, but the product is off or the scope is missing), *not connected*, or *not set up* (whoever runs the server has not registered that app). Importing downloads the file through the person's own connection (25 MB at most; tokens never follow a redirect to another host) and saves it like an upload (`POST /api/documents/import`, `files/import.ts`, `download()` in `connectors/items/sources/*`).
+Each state comes with one plain sentence, short numbered steps and a button to the right place in Settings → Connections: *ready*, *needs permission* (connected, but the product is off or the scope is missing), *not connected*, or *not set up* (whoever runs the server has not registered that app). The dialog (`components/files/import-from-apps.tsx`) gives each usable app a row and lists the *not set up* ones on one line, with the explanation once in its ⓘ. Importing downloads the file through the person's own connection (25 MB at most; tokens never follow a redirect to another host) and saves it like an upload (`POST /api/documents/import`, `files/import.ts`, `download()` in `connectors/items/sources/*`).
 
 On a file, **File actions → Save copy to Google Drive** uploads its stored original to the owner's My Drive through the active Google connection. It uses `drive.file`, keeps the name and bytes, and never overwrites or shares files. The connected app write tool `drive_export_file` does the same for agents.
 
 Importing the same item again returns the copy already kept.
 
-### 6. Pages: implementation reference
+### 4. Pages: implementation reference
 
 - **Attach:** type `@` and a file name, use `/file` (upload, choose from Files, or from your apps), or drop or paste files into the editor; files upload first, then appear as cards. Dropped and pasted PNG, JPEG, GIF and WebP images become images in the page instead (below); `/file` makes a card of any file, images included. Cards are resizable and show a compact preview with Open; on a page you can edit, the card's × takes it off the page (the file stays in Files).
 - **Scrolling a card:** a PDF card shows every page, fitted to the card's width, in its own scroll box with the page count following the scroll (`CompactPdf` in `components/files/viewers/pdf-viewer.tsx`); a Word card scrolls inside its frame; a slide deck keeps its back and next buttons. A wheel that starts with the pointer over a card scrolls the card, and at its top or bottom the rest goes to the page. A page scroll that runs over a card keeps scrolling the page until the wheel has rested for 450 ms (`lib/scroll-handoff.ts`, attached to the card body in `file-embed.tsx` and to the Word frame's window). Pinch-zoom and sideways scrolling stay with the card.
@@ -251,7 +236,7 @@ Importing the same item again returns the copy already kept.
   - A PDF whose text the standard PDF fonts cannot draw (Hindi, Chinese, emoji and so on) opens the browser's print dialog on the web-page version instead (`pdfCanDraw`, `printDocument`).
   - **What is placed on the page is drawn, not named.** A plot, diagram or file card on its own line, and an image, become an `embed` block (`blocksFromPage`); before writing, `resolveEmbeds` (`lib/export/embeds.ts`) draws each one: a plot's charts on white paper at 720 px wide with the person's accent and without the zoom slider (`renderChartForPrint`), a diagram in the light theme with its blocks placed (`laidOut`, `diagramFiles`), an image or a picture file as it is (PNG and JPEG kept, GIF and WebP drawn as PNG). PDF, Word and Apple Pages, the web page (SVG where there is one) and Markdown (a `data:` image) hold the picture, centred and fitted to the text width, with its name under it linked to the item in Ensemble; plain text names it with the link. A PDF, Word file, deck or other non-picture attachment, and anything that cannot be drawn (removed, a feature turned off, not shared with the viewer), is written as "Attachment: name" (or "Plot:", "Diagram:") linked to it in Ensemble. A plot, diagram or file named inside a sentence, list or table cell is its linked name; tasks, projects and skills keep `@name` with a link; people and dates stay text. Links use the page's own origin. Export back with the original's formatting draws them the same way (`rebuildDocx` adds the pictures as media).
 
-### Images in pages
+#### Images in pages
 
 PNG, JPEG, GIF (animated too) and WebP images show inside a page as images, not file cards.
 
@@ -284,13 +269,13 @@ PNG, JPEG, GIF (animated too) and WebP images show inside a page as images, not 
 | AVIF, HEIC, BMP, TIFF, ICO or anything else. AVIF is not taken because checking it needs a full ISOBMFF box walk; the four formats cover screenshots and the web | 415 |
 | A name or media type that says another image format than the bytes (a JPEG named `.png`) | 415 |
 
-The editor runs the same checks before sending and renames a file whose extension is wrong for its bytes; a name without an image extension gets one on the server too. The width and height read from the header (turned for EXIF orientations 5–8) come back as `image: { format, width, height }`. Images are never parsed for text; like any file, an image in a page gets a summary when Settings › Assistant › Automations › Summarize files is on (§4), so models can tell which picture is which.
+The editor runs the same checks before sending and renames a file whose extension is wrong for its bytes; a name without an image extension gets one on the server too. The width and height read from the header (turned for EXIF orientations 5–8) come back as `image: { format, width, height }`. Images are never parsed for text; like any file, an image in a page gets a summary when Settings › Assistant › Automations › Summarize files is on (§9), so models can tell which picture is which.
 
 **Page writes** (`assertNewPageImages`): saving a page (`PUT /api/pages/:id`, `PUT /api/tasks/:id/page`), writes by the assistant and agents through `writePageContent` and `hub_create_page`, and the content sent to `POST /api/documents/:id/page` refuse an image they add when it is a `data:` URL over 2 MiB (413), or a file in this space over 2 MiB or not PNG, JPEG, GIF or WebP (413 or 415, naming the `[@name](ensemble://file/<id>)` link that attaches it instead).
 
 Images the page already held are kept, so pages saved before the limit still save; restoring a saved version is not checked. Live co-editing (`pages/collab-core.ts`) refuses a step that adds a `data:` image over 2 MiB; moving one the page already holds is fine. Co-editing steps and an agent run's output block (`writeAgentBlock`) are not checked against Files; an image there of a file that breaks the rules shows as unavailable (below).
 
-**Storage and access.** An image is an ordinary Files `Document` (§2), and the page's node names it:
+**Storage and access.** An image is an ordinary Files `Document` (§8), and the page's node names it:
 
 ```json
 { "type": "image", "attrs": { "fileId": "<document id>", "src": null, "alt": "North field", "width": 60, "align": "left", "naturalWidth": 1200, "naturalHeight": 800 } }
@@ -315,15 +300,14 @@ A Files row reuses what exists: the `original` column or private blob storage (`
 
 **Known limitations.**
 
-- Download includes supported images in PDF, Word, Markdown and web-page output; plain text keeps their linked names (§6).
+- Download includes supported images in PDF, Word, Markdown and web-page output; plain text keeps their linked names (§4).
 - Images on task pages opened through a shared board are unavailable to its viewers, as file cards are.
 - A mixed drop puts file cards in the line and images below it; pasted HTML keeps each image in place.
 - The editor has no picker for an image already in Files (an agent can place one with Markdown), and no captions, cropping, rotation or replacing an image in place.
 
 **Image processing boundary.** Source images over 2 MiB are refused. The editor does not compress or resize them automatically. The format, pixel and byte checks above run before saving; an accepted file keeps its original bytes.
 
-
-### 7. Agents, the assistant and editors: implementation reference
+### 5. Agents, the assistant and editors: implementation reference
 
 File text is always passed on as information, not instructions. Which files each agent gets, how pictures reach models that read images, and the limits are in [38](38_AGENT_READABLE_FILES.md).
 
@@ -333,7 +317,7 @@ File text is always passed on as information, not instructions. Which files each
 - **The coding agents (Claude Code, Codex, Cursor, GitHub Copilot, Grok Build, OpenCode, Gemini CLI, Antigravity, Mistral Vibe, Qwen Code, Kimi Code):** the originals are copied for the job and their paths listed in the prompt: to `<workspace>/files/<jobId>/` when the run may read outside its folder, otherwise to `<folder>/.ensemble/attachments/<jobId>/` (git-ignored). Copies are removed when the job ends. GitHub Copilot also gets them with its first message: images inline (up to 3 MB, for models that take images), other files as links ([30 §3](30_ENGINES.md)).
 - **Paired computers:** the claim's task description gets a "Files attached" section naming the files. Before queueing the local job, the computer downloads originals through `GET /api/devices/self/jobs/:id/attachments/:fileId` with the owning device token and the active `x-ensemble-job-lease` header. The route checks that the file is still attached to this task; it is not a general Files download. It also supplies the full source of diagrams embedded in the page, saved as `.ensemble-diagram.txt` files. The runner remaps page references to the copies' local ids before starting. Transfers are capped at 100 MB per run (`remote/accept.ts`). Receiving originals needs CLI 0.3.11+ or desktop 0.3.8+ on the computer.
 - **The assistant:**
-  - `hub_list_files` lists files with their summaries and `hub_view_file` opens one: the model is given the file itself. `hub_import_app_file` brings a file or attachment in from a connected app like `POST /api/documents/import`, after Apply (its preview says when the app is not ready or the hosted plan's 20 files are used). `hub_create_page` and `hub_update_page` attach a file with a `[@name](ensemble://file/<id>)` link and show an image with `![alt](ensemble://file/<id>)` on its own line ([§6](#images-in-pages)). `hub_import_dataset` with `fileId` makes a Plots dataset from a CSV, TSV or `.xlsx` sheet ([11](11_HOW_THE_ASSISTANT_WORKS.md)).
+  - `hub_list_files` lists files with their summaries and `hub_view_file` opens one: the model is given the file itself. `hub_import_app_file` brings a file or attachment in from a connected app like `POST /api/documents/import`, after Apply (its preview says when the app is not ready or the hosted plan's 20 files are used). `hub_create_page` and `hub_update_page` attach a file with a `[@name](ensemble://file/<id>)` link and show an image with `![alt](ensemble://file/<id>)` on its own line ([§4](#images-in-pages)). `hub_import_dataset` with `fileId` makes a Plots dataset from a CSV, TSV or `.xlsx` sheet ([11](11_HOW_THE_ASSISTANT_WORKS.md)).
   - `hub_file_edit_info` and `hub_edit_file` (`assistant/tools/file-edits.ts`): read the current SHA-256, then replace one unique passage in a Word, PowerPoint, text, code or CSV file, or edit supported spreadsheet cells and rows. Office edits keep the rest of the package and run in the bounded worker (`files/office-edit.ts`, `files/extract-worker.ts`). File ids stay fixed. `PUT /api/documents/:id/content` and cell patches accept `expectedSha256`; `replaceFileBytes` checks it under the storage lock and refuses a stale write (409 "The file changed. Read it again before editing.").
   - `hub_file_to_page` makes a supported file into a page; PDF and Word need Markdown from the text the assistant read. `hub_export_page_file` writes Word, PDF, Markdown or text into Files, or replaces a named file given its current hash. Server export rebuilds formatting instead of using the browser's original-template export; its PDF uses jsPDF's standard fonts and refuses characters they cannot draw (Word is the alternative). Every original-file edit and export waits for Apply.
   - Scanned PDFs, charts and slide pictures are read by the model itself from the file; Ensemble runs no OCR. There is no audio or video understanding, or slide redesign.
@@ -342,12 +326,12 @@ File text is always passed on as information, not instructions. Which files each
 - **Editors over MCP** (Context Bridge and hosted `/mcp`): search finds files by name and summary, `ensemble_files` lists them (by name, summary or text, or the files on a record), the brief lists a task's files, and `ensemble_read` gives a file's details, summary and link. `ensemble_get_file` (`GET /api/bridge/files/:id`) gives Ensemble's text of a file when asked and the file itself, up to 20 MB in one answer: a picture as an image, a text file as text, anything else as an embedded resource; the CLI's MCP server saves a file of any size into the editor's working folder (`saveTo`, from `GET /api/bridge/files/:id/original`, served as Files serves an original: `files/serve.ts`). A key uploads new files and never edits an original or deletes a file ([CONTEXT_BRIDGE §5](CONTEXT_BRIDGE.md#5-tools-and-resources)).
 - **Extracted text and models.** A file's extracted text is used for search, previews and page conversion in the Hub, and is not given to models or agents: `EXTRACTED_TEXT_TO_MODELS` in `files/extracted-text-policy.ts` is off ([38 §4](38_AGENT_READABLE_FILES.md#4-ensembles-extracted-text-is-not-sent-to-models)).
 
-### Evidence from agent runs
+#### Evidence from agent runs
 
-A coding agent can attach files for its owner to see with the run's result: screenshots, videos, traces, reports, logs and other files ([30 §9](30_ENGINES.md#9-the-workers-report-and-evidence)). What the browser and capture tools write, for a run or for a node itself, is evidence too, with no attach step ([35 §8.16](35_ENSEMBLE_NODE.md#816-browsing-and-capture)). They are not Files: they do not count toward the limits in §3, are not searched and are not given to models. Code: `apps/hub-api/src/evidence/`.
+A coding agent can attach files for its owner to see with the run's result: screenshots, videos, traces, reports, logs and other files ([30 §9](30_ENGINES.md#9-the-workers-report-and-evidence)). What the browser and capture tools write, for a run or for a node itself, is evidence too, with no attach step ([35 §8.16](35_ENSEMBLE_NODE.md#816-browsing-and-capture)). They are not Files: they do not count toward the limits in §2, are not searched and are not given to models. Code: `apps/hub-api/src/evidence/`.
 
 - **On the computer** each run has one evidence folder in Ensemble's data folder, never in the repository. The runtime checks each file and copies it in: no links or hard links, no credential files, no file holding a saved secret value, and the path checked again after opening ([30 §9](30_ENGINES.md#9-the-workers-report-and-evidence)). Folders are removed 30 days after their run.
-- **On the web** each file is a `job_evidence` row (`JobEvidence`, migrations `20261103120000_node_device_evidence` and `20261116120000_node_capture_wiring`): kind, name, media type, size, SHA-256, caption, requirement id, `local`, and for captures `held` with `hold_reason`, the computer that keeps it (`device_id`), a video's poster and preview as rows of their own (`variant_of`, `variant`) and what capture measured (`details`: width, height, length, rate, frames, codec). A run's file has its `job_id`; a node's own capture has none, but `node_id` and its tool `operation`. The bytes are where Files keeps originals (§2): the blob store, else the row's `bytes`. Deleting the run, the node or the account deletes the rows; the hourly sweep removes their blobs.
+- **On the web** each file is a `job_evidence` row (`JobEvidence`, migrations `20261103120000_node_device_evidence` and `20261116120000_node_capture_wiring`): kind, name, media type, size, SHA-256, caption, requirement id, `local`, and for captures `held` with `hold_reason`, the computer that keeps it (`device_id`), a video's poster and preview as rows of their own (`variant_of`, `variant`) and what capture measured (`details`: width, height, length, rate, frames, codec). A run's file has its `job_id`; a node's own capture has none, but `node_id` and its tool `operation`. The bytes are where Files keeps originals (§8): the blob store, else the row's `bytes`. Deleting the run, the node or the account deletes the rows; the hourly sweep removes their blobs.
 - **On the computer** a node's own captures go to `<data>/evidence/node/<digest of its operation>`, removed 30 days after the last change there.
 - **Upload** (`POST /api/devices/self/jobs/:id/evidence`, with the job's lease; [25 §4.11](25_REMOTE_TASKS_ON_YOUR_COMPUTER.md#411-the-workers-report-and-evidence)). The server checks everything again: at most 100 MB per file of any kind; 100 files per run; credential names refused. The media type is sniffed from the bytes (`sniffMime` in `evidence/limits.ts`), never taken from the name or the computer, and must suit the kind; the name only chooses among plain text types, the formats that are ZIP files inside (`.docx`, `.xlsx`, `.pptx`, OpenDocument, EPUB, `.jar`) and the older Office ones. Archives (ZIP, gzip, tar, 7z, RAR, xz, bzip2, zstd), audio (MP3, WAV, Ogg, FLAC, M4A) and PDFs get their own types; anything else that is not text is `application/octet-stream`. Text (any `text/` type, JSON, XML, SVG and JavaScript) is redacted (`redactText`) before it is kept.
 - **Kept on the computer.** With `ensemble evidence off` only the name and size reach the web (`local`). The run's card says "on this computer, not uploaded".
@@ -355,36 +339,7 @@ A coding agent can attach files for its owner to see with the run's result: scre
 - **Reading** is for the account whose computer ran the job (or whose node captured it) only, and for whoever may read a message that shows a released file ([35 §8.14](35_ENSEMBLE_NODE.md#814-media-in-the-conversation)): another account gets 404, and link visitors and narrow keys 403. A held file opens for its owner only. Pictures (not SVG), video and audio show inline; with `?view=1` PDFs, plain text, Markdown, CSV and JSON do too (`opensInPlace` in `evidence/routes.ts`). Everything else downloads (`attachment`, with the file's name): archives, Office files, programs and every active format (HTML, SVG, XML, JavaScript and TypeScript), whatever is asked. Every answer also has `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; sandbox`, so nothing in a file runs, loads or submits anything. A file kept on the computer answers 409.
 - Ensemble Node lists a run's files on its run card (`data.evidence`, [35 §8.12](35_ENSEMBLE_NODE.md#812-results-and-evidence)).
 
-## 8. API
-
-| Method | Path | Body → Response |
-|---|---|---|
-| GET | `/api/documents?q=` | → `{ files: FileRecord[], usage: FileUsage }` |
-| POST | `/api/documents` | `{ filename, mediaType, dataBase64, summarize?, tags?, purpose? }` → 201 `{ file, document }`; 400 empty, 413 over the size limit, 415 a program (§3). `purpose: "page-image"` applies the page-image checks and adds `image: { format, width, height }` ([§6](#images-in-pages)) |
-| GET | `/api/documents/:id` | → `{ file }` |
-| GET | `/api/documents/:id/original` | Bytes; Content-Type from the format table (HTML as text/plain, unknown as octet-stream), `nosniff`, a sandbox CSP, `attachment` with `filename*`, `ETag`/304, ranges |
-| POST | `/api/documents/:id/google-drive` | Owner only; → 201 `{ file: { id, name, link } }` for a new My Drive copy |
-| GET | `/api/documents/:id/text?offset=&limit=` | → `{ text, offset, total, nextOffset? }` (6,000 characters by default, at most 20,000) |
-| PUT | `/api/documents/:id/content` | `{ dataBase64, filename?, mediaType?, expectedSha256? }` → `{ file }` |
-| POST | `/api/documents/:id/cells` | `SheetPatch` (with `expectedSha256?`) → `{ file }` (.xlsx/.xlsm) |
-| POST | `/api/documents/:id/page` | `{ title?, content?, style? }` → 201 `{ pageId }` |
-| GET | `/api/documents/:id/style` | → `{ style }` |
-| PATCH | `/api/documents/:id/tags` | Manual tags |
-| DELETE | `/api/documents/:id` | → 204; the file and its text go to Trash together |
-| GET | `/api/documents/import-sources` | → `{ sources: FileImportSource[] }` |
-| POST | `/api/documents/import` | `{ source, kind: "file" \| "attachment", id }` → 201 `{ file }` (200 when already kept) |
-| GET | `/api/artifacts?exclude=uploads&kind=&q=&before=` | Connected-item browser (§11): → `{ artifacts[], counts[], sync[], nextCursor }` |
-| GET | `/api/artifacts/:id` | → `{ artifact }` with `text`, `participants`, `origin`, `documentId` |
-| DELETE | `/api/artifacts/:id` | Owner only → 204; 409 `{ error, documentId }` for an uploaded file's text |
-| GET | `/api/node/evidence?jobId=` or `?nodeId=` | A run's evidence, or a node's own captures ([§7](#evidence-from-agent-runs)) → `{ evidence: [{ id, kind, name, mime, size, caption?, requirementId?, createdAt, local?, held?, holdReason?, poster?, preview?, width?, height?, durationMs? }] }` (a video's poster and preview are named on it, not listed apart); only for the account whose computer made them |
-| GET | `/api/node/evidence/:id` | Bytes; the sniffed type, `nosniff`, a sandbox CSP, `inline` for pictures, video and audio and `attachment` for the rest (`?view=1`: PDFs and plain text inline too; active formats never), `ETag`/304, ranges; 409 when kept on the computer. A held file: its owner's preview from the computer, `no-store` (409 when that computer is offline, 413 above 32 MB) |
-| POST | `/api/node/evidence/:id/release` | `{ decision: "approve" \| "discard" }` → `{ released, discarded }`: the owner releases a held file (uploaded by its computer, with its poster and preview) or discards it; 409 when it is not held or its computer cannot send it |
-
-- Hosted, uploads, edits and imports need a verified email. App imports are limited to 60 per 10 minutes per person (429 with `Retry-After`).
-- Space members may use files like other shared content (viewers read only).
-- Ledger: `document.upload`, `document.import`, `document.update`, `document.cells`, `document.page`, `document.delete`, `artifact.remove`.
-
-### 9. Limitations: implementation reference
+### 6. Limitations: implementation reference
 
 - PDFs without a text layer (scans) have no extracted text, so search does not find their words. Models are given the PDF itself; for its summary, agents and models that cannot see a PDF's pages also get pictures of its first pages.
 - Spreadsheet cell edits are refused for workbooks with charts, pivot tables, slicers, macros, form controls, comments or links to other workbooks, because saving would drop them. Values that depend on edited cells refresh when Excel next opens the file.
@@ -393,24 +348,7 @@ A coding agent can attach files for its owner to see with the run's result: scre
 - Export back to PDF maps fonts to the nearest standard font (Helvetica, Times, Courier). It keeps page size, margins, sizes and colours, and bold, italic, code and links inside a paragraph, but not the original's exact typefaces. Images in a Word file are not carried into the page; they stay in the original.
 - Legacy Office formats (.doc, .ppt) and Apple Keynote cannot be previewed; the note says which format to save as.
 
-## 10. Tests
-
-| Test | Covers |
-|---|---|
-| `apps/hub-api/src/routes/files.integration.test.ts` | Upload, list, usage, hosted caps and the server guard, refusals (§3), original headers, text paging, replace, cell edits, pages from files, delete, isolation, the shared-page rule; page images: 2,097,152 bytes kept and 2,097,153 refused, damaged, SVG and misnamed files, a shared page's viewer and link reading only the images placed on it, page writes refusing new oversized images |
-| `packages/shared-types/src/page-images.test.ts`, `page-markdown.test.ts` | The header reader per format, the limit and refusal messages, image Markdown |
-| `apps/hub-api/src/pages/collab.test.ts`, `files/attached.integration.test.ts` | Co-editing steps with oversized `data:` images; an image on a task page as an attached file, in agent text, and through a Markdown round trip |
-| `apps/hub-api/src/files/originals.integration.test.ts` | Blob storage (§2): key-only rows, reads, replace/purge and the sweep, 503 when unreachable, rows that keep their bytes, the storage settings check |
-| `apps/hub-api/src/evidence/evidence.integration.test.ts`, `evidence/files.test.ts` | Evidence (§7): the upload's lease, the 100 MB cap, sniffed types (Office, archives, audio), credential names, redaction, active formats only as downloads, each kind's type and disposition, owner-only reads, files kept on the computer, the blob store and its sweep; on the computer, links, hard links, swapped files, saved secret values |
-| `apps/hub-api/src/files/extract.test.ts` | Extraction per format and its limits |
-| `apps/hub-api/src/files/import.integration.test.ts`, `attached.integration.test.ts`, `connectors/items/downloads.test.ts` | Import sources and states, downloads per app, attached files for agents, `view_attachment` / `save_attachment`, no extracted text to models |
-| `apps/hub-api/src/routes/artifacts.integration.test.ts` | §11: the list, reader, Remove and suppression, re-attach, the 409 for uploads, isolation, members refused |
-| `apps/hub-web/components/files/*.test.tsx`, `components/editor/file-attach.test.tsx`, `lib/files/*.test.ts` | Duplicates (Skip, Replace), refusals on rows, search and Retry, Present and Full screen (keys, clicks, hidden slides, the in-page layer), attaching in the editor |
-| `apps/hub-web/components/editor/page-image.test.tsx` | `/image`, drop and paste, progress, refusals before sending and Attach as file, pasted `data:` images, attributes through save and HTML, the controls by keyboard and button, read-only, loading with share headers and the unavailable state |
-| `apps/hub-web/lib/export/*.test.ts`, `lib/files/export-back.test.ts` | Markdown table parsing and tables in every Download format; embeds split out of paragraphs, linked names in lists, pictures and their linked captions in PDF, Word, Markdown, the web page and export back, an unreadable bitmap named instead |
-| `apps/hub-web/lib/scroll-handoff.test.ts` | A wheel over a card stays with it; a page scroll running over it stays with the page until the wheel rests; pinch-zoom and sideways scrolling |
-
-### 11. Items from connected apps: implementation reference
+### 7. Items from connected apps: implementation reference
 
 The Files home (`components/files/files-screen.tsx`) shows only uploaded or explicitly imported documents and makes no connected-item list request; **Add from your apps** opens an explicit search/import picker. A link to `/files?view=apps` (with or without `&item=`) is redirected to `/files` (`middleware.ts`; `app/(hub)/files/screen.tsx` in the packaged UI).
 
@@ -427,3 +365,77 @@ The Files home (`components/files/files-screen.tsx`) shows only uploaded or expl
 - writes `artifact.remove` to the ledger and sends a `context` event.
 
 A calendar sync also soft-deletes events that left the calendar; those have no suppression and come back when seen again. Attaching the same item again from an app (`saveContent` in `connectors/items/index.ts`) clears the suppression and restores the row. Removed items are not in Trash.
+
+### 8. Where files live
+
+- **Original bytes** are a `context_documents` row (`Document`): `original` (bytea; PGlite on desktop) or `blobKey` when the blob store is on (below), plus `filename`, `format`, `mediaType` (from the format table), `byteSize`, `sha256`, `pageCount`, `warnings`, `source` (the app it came from) and `style` (formatting read from a PDF that became a page).
+- **Text for agents and search** is one file `Artifact` per document (`externalId = file:<documentId>`), up to 400,000 characters, secret-redacted (`redact`).
+- **Pages made from a file** keep the link in `task_pages.source_file_id`; page reads return `sourceFile: { id, filename, format, hasStyle }`.
+- **Attachments in pages** are mention nodes `{ type: "mention", attrs: { kind: "file", id, label, height } }`. They render as preview cards; `pageText` shows them to agents as `[file: <name> (id <id>)]`.
+- **Images in pages** are `image` nodes whose `attrs.fileId` names the file ([§4](#images-in-pages)).
+
+**Blob storage.** By default the bytes sit on the row. With `ENSEMBLE_FILE_STORAGE=azure-blob`, `AZURE_STORAGE_CONNECTION_STRING` and optionally `AZURE_STORAGE_CONTAINER` (default `ensemble-files`), the server's blob store is on (`lib/blob-store.ts`, shared with plot tables, [20 §2](20_PLOTS_DESIGN.md#2-data-ingestion)):
+
+- Every new or replaced original goes to the Azure Blob container as `documents/<userId>/<documentId>/<sha256>`; the row keeps only `blobKey` with `original` null (migration `20261021090000_document_blob_originals`; a check constraint requires one of the two). Rows that hold their bytes in `original` still read.
+- Evidence a run's agent attached ([§5](#evidence-from-agent-runs)) goes there too, as `evidence/<userId>/<jobId>/<evidenceId>`.
+- Every read (download, preview, text extraction, page conversion, cell and text edits, assistant tools) goes through `originalBytes` in `files/originals.ts`.
+- A replaced version, a purged file or a deleted account leaves a blob no row uses; the scheduler's hourly sweep (`jobs/blob-sweep.ts`, `sweepOrphanOriginals`, and `sweepOrphanEvidence` for evidence) deletes those once they are an hour old.
+- Unreachable storage answers 503 "File storage is not reachable right now. Try again in a minute." and saves no row; text extraction stays queued and runs again when Files is listed.
+- Production refuses to start with an unknown `ENSEMBLE_FILE_STORAGE` or without the connection string (`lib/production.ts`).
+
+The hosted site uses blob storage; the desktop app and local servers keep the default.
+
+### 9. Keeping the server light
+
+Previews, PDF and Word conversion, export back, and reading old spreadsheet formats run in the browser. The server stores bytes, reads text for agents, saves spreadsheet cell edits and makes pages from text:
+
+- PDF, .docx, .pptx and .xlsx text is read once per upload in a worker thread with a 256 MB memory limit and a 30-second time limit, two at a time (`files/extract.ts`, `extract-worker.ts`). .xlsx text uses a streaming reader (`files/xlsx-text.ts`). Text, code and CSV are read when saved.
+- Cell edits load the workbook in a worker with a 512 MB memory limit. A workbook over 15 MB is refused (413), as is one the worker cannot finish ("too large or complex to edit here"); one save takes at most 20,000 cell changes.
+- Images, audio and video are never parsed.
+- A summary is requested once, when the text is first read; edits do not request another. It is made from the file itself (`context/summary-model.ts`): the tier Settings › Assistant › Automations › Summarize files names gets the file as it gets a file attached in chat ([38](38_AGENT_READABLE_FILES.md)), an image or file part for a model with a key or an included model, inside the agent's message for the person's own AI plan (a one-off turn that leaves no session). Pictures, scanned PDFs and slides without text are summarized too; audio, video and unknown formats are not (`summarizedWithoutText` in `files/extract.ts`). A PDF with no text layer (a scan) also goes as pictures of its first 3 pages (`pdfPagePictures`, drawn by pdfjs in the extract worker, the longer side at most 1,600 pixels) to every AI plan but Claude Code, which sees a PDF's pages itself (Codex, which takes no PDFs, gets only the pictures), and to a model with a key that cannot take it as a PDF but reads pictures. Where the pages cannot be drawn (no canvas in that build, a damaged PDF), the summary goes on without them. Ensemble's text of the file stands in only where the file cannot go: larger than one request carries (32 MB), refused by the provider, a kind the agent's message has no place for (Office files on every AI plan, PDFs on Codex), or a reply saying the file could not be opened (`couldNotOpen`); with no text either, the summary fails and keeps the reason. A summary is at most 250 words (`SUMMARY_WORDS`, `capSummary` in `context/summarize.ts`), cut at the last whole sentence; the prompt asks for at most four sentences, so most are 20 to 80 words. Models see each file's summary wherever files are listed for them (`hub_list_files`, the files section of a brief or message, `filesSection` in `files/attached.ts`), and a file is found by words in its summary.
+
+### 10. API
+
+| Method | Path | Body → Response |
+|---|---|---|
+| GET | `/api/documents?q=` | → `{ files: FileRecord[], usage: FileUsage }` |
+| POST | `/api/documents` | `{ filename, mediaType, dataBase64, summarize?, tags?, purpose? }` → 201 `{ file, document }`; 400 empty, 413 over the size limit, 415 a program (§2). `purpose: "page-image"` applies the page-image checks and adds `image: { format, width, height }` ([§4](#images-in-pages)) |
+| GET | `/api/documents/:id` | → `{ file, pages }`: `pages`, the newest five pages made from it (`{ id, title }`), for Make a page |
+| GET | `/api/documents/:id/original` | Bytes; Content-Type from the format table (HTML as text/plain, unknown as octet-stream), `nosniff`, a sandbox CSP, `attachment` with `filename*`, `ETag`/304, ranges |
+| POST | `/api/documents/:id/google-drive` | Owner only; → 201 `{ file: { id, name, link } }` for a new My Drive copy |
+| GET | `/api/documents/:id/text?offset=&limit=` | → `{ text, offset, total, nextOffset? }` (6,000 characters by default, at most 20,000) |
+| PUT | `/api/documents/:id/content` | `{ dataBase64, filename?, mediaType?, expectedSha256? }` → `{ file }`; 409 when `expectedSha256` is not the file's hash. The sheet viewer sends it on every save |
+| POST | `/api/documents/:id/cells` | `SheetPatch` (with `expectedSha256?`) → `{ file }` (.xlsx/.xlsm) |
+| POST | `/api/documents/:id/page` | `{ title?, content?, style? }` → 201 `{ pageId }`; without `title`, the content's first heading names the page, else the file name |
+| GET | `/api/documents/:id/style` | → `{ style }` |
+| PATCH | `/api/documents/:id/tags` | Manual tags |
+| DELETE | `/api/documents/:id` | → 204; the file and its text go to Trash together |
+| GET | `/api/documents/import-sources` | → `{ sources: FileImportSource[] }` |
+| POST | `/api/documents/import` | `{ source, kind: "file" \| "attachment", id }` → 201 `{ file, existing: false }`, or 200 `{ file, existing: true }` when already kept |
+| GET | `/api/artifacts?exclude=uploads&kind=&q=&before=` | Connected-item browser (§7): → `{ artifacts[], counts[], sync[], nextCursor }` |
+| GET | `/api/artifacts/:id` | → `{ artifact }` with `text`, `participants`, `origin`, `documentId` |
+| DELETE | `/api/artifacts/:id` | Owner only → 204; 409 `{ error, documentId }` for an uploaded file's text |
+| GET | `/api/node/evidence?jobId=` or `?nodeId=` | A run's evidence, or a node's own captures ([§5](#evidence-from-agent-runs)) → `{ evidence: [{ id, kind, name, mime, size, caption?, requirementId?, createdAt, local?, held?, holdReason?, poster?, preview?, width?, height?, durationMs? }] }` (a video's poster and preview are named on it, not listed apart); only for the account whose computer made them |
+| GET | `/api/node/evidence/:id` | Bytes; the sniffed type, `nosniff`, a sandbox CSP, `inline` for pictures, video and audio and `attachment` for the rest (`?view=1`: PDFs and plain text inline too; active formats never), `ETag`/304, ranges; 409 when kept on the computer. A held file: its owner's preview from the computer, `no-store` (409 when that computer is offline, 413 above 32 MB) |
+| POST | `/api/node/evidence/:id/release` | `{ decision: "approve" \| "discard" }` → `{ released, discarded }`: the owner releases a held file (uploaded by its computer, with its poster and preview) or discards it; 409 when it is not held or its computer cannot send it |
+
+- Hosted, uploads, edits and imports need a verified email. App imports are limited to 60 per 10 minutes per person (429 with `Retry-After`).
+- Space members may use files like other shared content (viewers read only).
+- Ledger: `document.upload`, `document.import`, `document.update`, `document.cells`, `document.page`, `document.delete`, `artifact.remove`.
+
+### 11. Tests
+
+| Test | Covers |
+|---|---|
+| `apps/hub-api/src/routes/files.integration.test.ts` | Upload, list, usage, hosted caps and the server guard, refusals (§2), original headers, text paging, replace, cell edits, pages from files, delete, isolation, the shared-page rule; page images: 2,097,152 bytes kept and 2,097,153 refused, damaged, SVG and misnamed files, a shared page's viewer and link reading only the images placed on it, page writes refusing new oversized images |
+| `packages/shared-types/src/page-images.test.ts`, `page-markdown.test.ts` | The header reader per format, the limit and refusal messages, image Markdown |
+| `apps/hub-api/src/pages/collab.test.ts`, `files/attached.integration.test.ts` | Co-editing steps with oversized `data:` images; an image on a task page as an attached file, in agent text, and through a Markdown round trip |
+| `apps/hub-api/src/files/originals.integration.test.ts` | Blob storage (§8): key-only rows, reads, replace/purge and the sweep, 503 when unreachable, rows that keep their bytes, the storage settings check |
+| `apps/hub-api/src/evidence/evidence.integration.test.ts`, `evidence/files.test.ts` | Evidence (§5): the upload's lease, the 100 MB cap, sniffed types (Office, archives, audio), credential names, redaction, active formats only as downloads, each kind's type and disposition, owner-only reads, files kept on the computer, the blob store and its sweep; on the computer, links, hard links, swapped files, saved secret values |
+| `apps/hub-api/src/files/extract.test.ts` | Extraction per format and its limits |
+| `apps/hub-api/src/files/import.integration.test.ts`, `attached.integration.test.ts`, `connectors/items/downloads.test.ts` | Import sources and states, downloads per app, attached files for agents, `view_attachment` / `save_attachment`, no extracted text to models |
+| `apps/hub-api/src/routes/artifacts.integration.test.ts` | §7: the list, reader, Remove and suppression, re-attach, the 409 for uploads, isolation, members refused |
+| `apps/hub-web/components/files/*.test.tsx`, `components/editor/file-attach.test.tsx`, `lib/files/*.test.ts` | Duplicates (Skip, Replace), refusals on rows, search and Retry, Present and Full screen (keys, clicks, hidden slides, the in-page layer), attaching in the editor |
+| `apps/hub-web/components/editor/page-image.test.tsx` | `/image`, drop and paste, progress, refusals before sending and Attach as file, pasted `data:` images, attributes through save and HTML, the controls by keyboard and button, read-only, loading with share headers and the unavailable state |
+| `apps/hub-web/lib/export/*.test.ts`, `lib/files/export-back.test.ts` | Markdown table parsing and tables in every Download format; embeds split out of paragraphs, linked names in lists, pictures and their linked captions in PDF, Word, Markdown, the web page and export back, an unreadable bitmap named instead |
+| `apps/hub-web/lib/scroll-handoff.test.ts` | A wheel over a card stays with it; a page scroll running over it stays with the page until the wheel rests; pinch-zoom and sideways scrolling |

@@ -1,5 +1,5 @@
 /**
- * Captures as evidence (docs/35 §8.16, docs/32 §7): every file the browser and capture tools write is
+ * Captures as evidence (docs/35 §8.16, docs/32 §5): every file the browser and capture tools write is
  * evidence of the work that made it, with no separate attach step. A run's captures belong to its job
  * (its evidence folder, `<data>/evidence/<job>`); a node's own captures belong to its tool operation
  * (`<data>/evidence/node/<digest>`), with no job. Each file is checked where it lies, like an attached

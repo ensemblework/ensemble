@@ -1,5 +1,5 @@
 /**
- * The model call behind a file's summary (docs/32 §4, docs/38 §1). The file itself goes to the model or
+ * The model call behind a file's summary (docs/32 §9, docs/38 §1). The file itself goes to the model or
  * agent of the tier Settings › Assistant › Automations › Summarize files names, in that model's own input
  * form, as a file attached in chat does: a model with a key or an included model gets it as an image or
  * file part (files/model-input.ts); the person's own AI plan gets it inside its agent's message

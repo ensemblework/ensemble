@@ -54,7 +54,8 @@ export const INVALIDATES: Record<string, string[][]> = {
   context: [["people"], ["projects"], ["project"], ["repos"], ["graph"], ["entities"], ["artifacts"], ["desk-live"]],
   sync: [["connections"], ["calendar"], ["artifacts"], ["shell"]],
   "assistant.acted": [["tasks"], ["desk-live"], ["labels"], ["projects"], ["deliverables"], ["reminders"], ["skills"], ["graph"], ["shell"]],
-  documents: [["documents"]],
+  // A file added, edited, renamed or deleted anywhere (Files, the assistant, an editor key).
+  documents: [["files"]],
   "reminder.due": [["reminders"], ["shell"]],
   routine: [["routines"], ["morning-brief"], ["notifications"], ["assistant-messages"], ["assistant-chats"]],
   "undo.changed": [["shell"], ["tasks"], ["desk-live"], ["preferences"], ["assistant-messages"], ["ensemble-replies"]],
