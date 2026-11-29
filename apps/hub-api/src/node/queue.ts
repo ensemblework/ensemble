@@ -718,19 +718,22 @@ async function computerBack(prisma: PrismaClient, ownerId: string): Promise<bool
 }
 
 /**
- * How long a turn has waited for its computer: since the wait began, the end of the first try of its chain that
- * found the computer offline after its last try that did not. A chain that ran for 40 minutes before the computer
- * went to sleep has waited only since then.
+ * How long a turn has waited for its computer: since the wait began, when the first try of its chain that found the
+ * computer offline (after its last try that did not) ended, or a waiting row was parked. A turn that queued or ran
+ * for 40 minutes before the computer went to sleep has waited only since then; the first park waits from now.
  */
-async function offlineFor(prisma: PrismaClient, turn: Pick<NodeTurn, "id" | "originTurnId" | "createdAt">): Promise<number> {
+async function offlineFor(prisma: PrismaClient, turn: Pick<NodeTurn, "id" | "originTurnId">): Promise<number> {
   const chain = turn.originTurnId ?? turn.id;
-  const rows = await prisma.nodeTurn.findMany({ where: { OR: [{ id: chain }, { originTurnId: chain }] }, orderBy: { createdAt: "desc" }, take: 500, select: { outcome: true, createdAt: true, finishedAt: true } });
-  let since = turn.createdAt.getTime();
+  const rows = await prisma.nodeTurn.findMany({ where: { OR: [{ id: chain }, { originTurnId: chain }] }, orderBy: { createdAt: "desc" }, take: 500, select: { outcome: true, status: true, createdAt: true, finishedAt: true } });
+  const now = Date.now();
+  let since = now;
   for (const row of rows) {
     if (row.outcome !== "offline") break;
-    since = Math.min(since, (row.finishedAt ?? row.createdAt).getTime());
+    // A try that found it offline counts from when it ended; a row parked to wait, from when it was parked.
+    const began = row.status === "queued" ? row.createdAt : row.finishedAt;
+    if (began) since = Math.min(since, began.getTime());
   }
-  return Date.now() - since;
+  return now - since;
 }
 
 /** What its owner is told when a turn gave up waiting for their computer (never the raw error). */

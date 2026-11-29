@@ -509,3 +509,14 @@ test("a push asked about by an older computer as a folder question still gets Al
   const local = await askOwner(h.app, ines.id, { ...base, capability: "run" as const, deviceId: "laptop-2" }, "Run: npm test", false);
   assert.ok((local.row.detail as { options: string[] }).options.length > 1);
 });
+
+test("a turn that queued for 35 minutes and then finds the computer offline starts its wait then", async () => {
+  process.env.ENSEMBLE_NODE_HEURISTICS_CONFIG = JSON.stringify({ offline: { checkSeconds: 5, waitMinutes: 30 } });
+  resetHeuristicsCache();
+  const { parkOffline } = await import("./queue.js");
+  const { owner, ids, crew } = await offlineCrew("Quinn");
+  // It waited in line for 35 minutes, ran just now, and its computer was off: its first try ends offline now.
+  const turn = await h.prisma.nodeTurn.create({ data: { userId: owner.id, nodeId: ids[1]!, roomId: crew.id, reason: "run", note: "Your agent run ended.", status: "failed", outcome: "offline", createdAt: new Date(Date.now() - 35 * 60_000), finishedAt: new Date() } });
+  assert.equal(await parkOffline(h.app, turn, "Quinn's laptop"), true, "it waits, rather than giving up at once");
+  assert.ok(await h.prisma.nodeTurn.findFirst({ where: { originTurnId: turn.id, status: "queued", outcome: "offline" } }));
+});
