@@ -71,7 +71,7 @@ const ROWS: Row[] = [
   { row: "157 the helper's room", when: (f) => kind(f, "task"), sections: ["node/27-task-room", "node/52-origin"] },
   { row: "160 crew outside", when: (f) => !f.step && !f.fromNonOwner && kind(f, "crew") && f.leadsHere, sections: ["node/53-crew-outside"] },
   { row: "160 crew mates", when: (f) => !f.step && !f.fromNonOwner && kind(f, "dm", "room"), sections: ["node/53-crew-mates", "node/53-crew-others"] },
-  { row: "161 helpers", when: () => true, sections: ["node/54-helpers"] },
+  { row: "161 helpers", when: (f) => !f.coordinates, sections: ["node/54-helpers"] },
   { row: "162 rooms", when: () => true, sections: ["node/55-rooms"] },
   { row: "165 facts", when: (f) => factsRow(f, false, false), sections: ["node/10-facts"] },
   { row: "166 facts with hands", when: (f) => factsRow(f, false, true), sections: ["node/10-facts-hands"] },
@@ -315,4 +315,10 @@ test("the turn packet: new messages, a backlog apart from the message to answer,
   assert.equal(assembleNode(facts(), packetSections({ work: false, note: null, room: "Launch", lines, calledAt: -1, board: "" })).tiers.volatile, `Room “Launch”. New messages since your last turn:\n${lines.join("\n")}`);
   assert.equal(assembleNode(facts({ step: true }), packetSections({ work: true, note: "Your step in @manager's plan.", room: "Launch", lines: [], calledAt: -1, board: "" })).tiers.volatile, "Your step in @manager's plan.");
   assert.equal(assembleNode(facts({ step: true }), packetSections({ work: true, note: null, room: "Launch", lines: [], calledAt: -1, board: "" })).tiers.volatile, renderSection("node/83-packet-continue"));
+});
+
+test("a coordinating lead is not pointed at tools it does not have: its old helpers are not offered as a way to hand work over", () => {
+  const lead = facts({ name: "Manager", slug: "manager", role: "manager", charter: charterOf("manager"), room: { title: "Software team", kind: "crew" }, leadsHere: true, coordinates: true, helpers: ["@manager-aide"] });
+  assert.ok(!names(lead).has("node/54-helpers"), "node_delegate reaches helpers, and a coordinating lead has no node_delegate");
+  assert.ok(names({ ...lead, coordinates: false }).has("node/54-helpers"), "a lead with its own hands keeps them");
 });

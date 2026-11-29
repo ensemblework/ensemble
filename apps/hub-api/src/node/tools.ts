@@ -53,6 +53,8 @@ export type NodeScope = {
   plan: PlanLink | null;
   /** The turn's own signal: it ends when the turn is stopped, merged or parked (web_task stops with it). */
   signal?: AbortSignal;
+  /** A crew lead that coordinates (node/lead-tier.ts): tool texts point it at its members, never at sessions or its own hands. */
+  coordinating?: boolean;
   /** What the owner wrote (this turn's new messages, or their last ones in this thread when it carries on work): web_task acts on a site by their words. */
   ownerWords?: string;
   /**
@@ -168,7 +170,7 @@ function computerFilesTool(scope: NodeScope): AnyHubTool {
     description:
       "Look at files on your owner's paired computer, inside the folders it shares with Ensemble. action folders: the folders you may use. " +
       "list: a folder's contents (path: a subfolder). read: a text file (path). search: lines containing `query` in a git folder. " +
-      "Read-only; files of keys and secrets are never shown. For anything outside these folders, or to change files, have a coding agent do it (node_session_start or node_session_send).",
+      `Read-only; files of keys and secrets are never shown. ${scope.coordinating ? "Anything outside these folders, and every change to files, is a member's work: give it with node_assign or node_plan." : "For anything outside these folders, or to change files, have a coding agent do it (node_session_start or node_session_send)."}`,
     input: z.object({
       action: z.enum(["folders", "list", "read", "search"]),
       computer: z.string().max(120).optional().describe("The computer's name, when your owner has more than one."),

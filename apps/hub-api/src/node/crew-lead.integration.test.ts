@@ -28,6 +28,8 @@ type Seen = { slug: string; transcript: string; system: string; tools: string[] 
 let script: (turn: Seen) => Step = () => ({ text: "ok" });
 const seen: Seen[] = [];
 const toolResults: string[] = [];
+/** The latest description each tool was offered with. */
+const described = new Map<string, string>();
 
 setAskRuntimeStreamForTests(async (args) => {
   const messages = args.messages as Array<{ role?: string; content?: unknown }>;
@@ -37,6 +39,7 @@ setAskRuntimeStreamForTests(async (args) => {
   const transcript = Array.isArray(last) ? last.map((part) => (part && typeof part === "object" && "text" in part ? String((part as { text: unknown }).text) : "")).join("\n") : String(last ?? "");
   const second = messages.at(-1)?.role === "tool";
   const current: Seen = { slug, transcript, system, tools: ((args.chatTools ?? []) as Array<{ function: { name: string } }>).map((spec) => spec.function.name) };
+  for (const spec of (args.chatTools ?? []) as Array<{ function: { name: string; description?: string } }>) described.set(spec.function.name, spec.function.description ?? "");
   if (!second) seen.push(current);
   else toolResults.push(String(messages.at(-1)?.content ?? ""));
   const step = script(current);
@@ -373,4 +376,22 @@ test("a lead whose only member is paused does not coordinate: it keeps a solo no
   assert.ok(!lead.tools.includes("node_assign"), "nobody to assign to");
   assert.ok(lead.tools.includes("node_delegate") || lead.tools.includes("node_session_start") || lead.tools.includes("node_work_start"), `its own hands: ${lead.tools.join(", ")}`);
   assert.doesNotMatch(lead.system, /You lead this crew and are its one voice/);
+});
+
+test("a coordinating lead's own earlier run ends: it reports and hands what is left to a member; no tool text points it at sessions", async () => {
+  const mira = await person("Mira");
+  await laptopFor(mira);
+  const { ids, room } = await crew(mira, ["manager", "feature-engineer"]);
+  await h.prisma.nodeAgent.update({ where: { id: ids[0]! }, data: { autonomy: { computerFiles: true } } });
+  script = (turn) => (turn.slug === "manager" ? { text: "The migration finished; @builder can take the follow-up." } : { text: "(no reply)" });
+  const { enqueueTurn } = await import("./queue.js");
+  // A run it started on its own before the crew had members ends now.
+  await enqueueTurn(h.app, { nodeId: ids[0]!, roomId: room.id, reason: "run", note: "Your agent run ended (succeeded): Migrated the database." });
+  await settleTurns();
+  const lead = seen.find((turn) => turn.slug === "manager")!;
+  assert.ok(!lead.tools.includes("node_session_send") && !lead.tools.includes("node_session_start"), "no sessions in any of its turns");
+  assert.match(lead.transcript, /You lead this crew now: report this run's result[^\n]*node_assign/);
+  assert.ok(lead.tools.includes("node_computer_files"));
+  assert.doesNotMatch(described.get("node_computer_files") ?? "", /node_session_start|node_session_send/);
+  assert.match(described.get("node_computer_files") ?? "", /a member/);
 });

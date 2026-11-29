@@ -64,6 +64,9 @@ import { loadCrewBoard } from "./board.js";
 /** Turns that carry on work already under way: they keep every tool (node/skills.ts tiers apply to the others). */
 const CARRIES_ON = new Set(["approval", "run", "attention", "plan", "tool", "work", "unblock"]);
 
+/** What a coordinating lead is told when an agent run of its own ends (one it started before its crew had members). */
+const LEAD_RUN_NOTE = "You lead this crew now: report this run's result in one short message. Anything more it needs is a member's work: give it with node_assign; you no longer drive coding sessions yourself.";
+
 /** The owner's last words in this thread, for a turn that carries on without new ones. */
 async function ownerLastWords(prisma: PrismaClient, roomId: string, owner: string, where: Record<string, unknown>): Promise<string> {
   const rows = await prisma.nodeMessage.findMany({ where: { roomId, authorKind: "human", userId: owner, kind: "text", ...where }, orderBy: { seq: "desc" }, take: 3, select: { body: true } });
@@ -457,7 +460,9 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   // it was called for, so it answers that one (a node once answered an old message instead of the new ask).
   const calledAt = trigger ? shown.findIndex((row) => row.id === trigger.id) : -1;
   const facts = work || room.kind === "dm" ? [] : await factsFor(app, { turn, room, members, self, trigger, lineage, ownerName, label: who.label });
-  const packet = packetSections({ work, note, room: room.title, lines: shown.map(line), calledAt, board, facts, ...(crewBoard?.text ? { crewBoard: crewBoard.text } : {}) });
+  // A run it started before it led members ends: it has no sessions now, so it reports and hands what is left on.
+  const turnNote = coordinating && turn.reason === "run" && !turn.planId && note ? `${note}\n\n${LEAD_RUN_NOTE}` : note;
+  const packet = packetSections({ work, note: turnNote, room: room.title, lines: shown.map(line), calledAt, board, facts, ...(crewBoard?.text ? { crewBoard: crewBoard.text } : {}) });
   const transcript = packetText(packet);
 
   const settings = await loadSettings(prisma, spaceId);
@@ -542,6 +547,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
       plan: turn.planId ? { planId: turn.planId, planStep: turn.planStep } : null,
       signal: deps.signal,
       ownerWords: ownerWords || step || fromNonOwner ? ownerWords : await ownerLastWords(prisma, room.id, owner, thread.where),
+      coordinating,
       // Only the owner's own message that started this turn is ever stored as their words (plans, amendments).
       ownerMessage: trigger && trigger.authorKind === "human" && trigger.userId === owner && !fromNonOwner && !step ? ownerWords : "",
     }),

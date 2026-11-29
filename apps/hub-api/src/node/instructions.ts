@@ -193,7 +193,8 @@ export function nodeSections(facts: NodeFacts): SectionRequest[] {
       if (facts.crewOthers.length) context(facts.crewTitle ? "node/53-crew-others" : "node/53-crew-others-no-crew", 2, { nodes: facts.crewOthers.join(", ") });
     }
   }
-  if (facts.helpers.length) context("node/54-helpers", 2, { helpers: facts.helpers.join(", ") });
+  // node_delegate reaches helpers; a coordinating lead has none of its own work and gives it to members instead.
+  if (facts.helpers.length && facts.coordinates !== true) context("node/54-helpers", 2, { helpers: facts.helpers.join(", ") });
   if (facts.rooms.length > 1) context("node/55-rooms", 3, { rooms: facts.rooms.join("; ") });
   if (facts.skills) context("node/56-skills", 1, { skills: facts.skills });
   context("node/57-memories", 4, { memories: facts.memories.map((memory) => `- ${memory}`) }, "memories");
