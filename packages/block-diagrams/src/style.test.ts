@@ -39,21 +39,21 @@ test("text size and emphasis, line width, arrowhead and bend read, print and rea
   assert.match(clamped.diagnostics[0]!.message, /Text sizes go from 8 to 48/);
 });
 
-test("two blocks have one line between them: repeats fold into the first, reversed ones make it two-way", () => {
-  const parsed = parseDiagram(`node a "A"\nnode b "B"\n\nedge a > b : "asks"\nedge a > b\nedge b > a : "answers"\n`);
-  assert.equal(Object.keys(parsed.model.edges).length, 1);
-  const edge = parsed.model.edges.e1!;
-  assert.deepEqual(edge.arrow, { start: "arrow", end: "arrow" });
-  assert.equal(edge.label, "asks / answers");
-  assert.deepEqual(parsed.diagnostics.map((item) => [item.line, item.severity]), [[5, "info"], [6, "info"]]);
-  const fix = parsed.diagnostics[0]!.fixes![0]!;
-  assert.equal(fix.title, "Remove this line");
+test("two blocks can have several lines between them, each kept as written", () => {
   const source = `node a "A"\nnode b "B"\n\nedge a > b : "asks"\nedge a > b\nedge b > a : "answers"\n`;
-  assert.equal(source.slice(fix.from, fix.to), "edge a > b\n");
-  assert.equal(printDiagram(parsed.model).match(/^edge /gm)?.length, 1);
-  assert.equal(connectBlocks(parsed.model, { node: "b", port: null }, { node: "a", port: null }), null, "the canvas does not draw a second one");
+  const parsed = parseDiagram(source);
+  assert.equal(Object.keys(parsed.model.edges).length, 3);
+  assert.deepEqual(parsed.model.edges.e3!.arrow, { start: "none", end: "arrow" });
+  assert.equal(parsed.model.edges.e3!.label, "answers");
+  assert.deepEqual(parsed.diagnostics, []);
+  assert.equal(printDiagram(parsed.model).match(/^edge /gm)?.length, 3);
+  const again = connectBlocks(parsed.model, { node: "b", port: null }, { node: "a", port: null });
+  assert.equal(Object.keys(again!.edges).length, 4, "the canvas draws another one");
+  const loop = connectBlocks(parsed.model, { node: "a", port: "n" }, { node: "a", port: "e" });
+  assert.equal(loop!.edges.e4!.from.node, "a");
+  assert.equal(loop!.edges.e4!.to.node, "a");
   const mermaid = parseDiagram("flowchart LR\n  A --> B\n  A --> B\n  B --> A\n");
-  assert.equal(Object.keys(mermaid.model.edges).length, 1);
+  assert.equal(Object.keys(mermaid.model.edges).length, 3);
 });
 
 test("a block resizes down only as far as its text allows, keeps its size on rename, and grows when the text needs it", () => {

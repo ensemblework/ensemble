@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { applyDiagramEdits, explainDiagram, parseDiagram, printDiagram, withoutOverlappingLayout, type DiagramModel, type DiagramOp } from "@ensemble/block-diagrams";
+import { applyDiagramEdits, explainDiagram, looksLikeMermaid, parseDiagram, patchDiagram, withoutOverlappingLayout, type DiagramModel, type DiagramOp } from "@ensemble/block-diagrams";
 import { rememberRevision } from "../../diagrams/history.js";
 import { defineTool, inTransaction, toolOk, type ToolContext } from "../types.js";
 
@@ -24,6 +24,14 @@ function diagnosticsOf(text: string) {
   const errors = diagnostics.filter((item) => item.severity === "error").length;
   const warnings = diagnostics.filter((item) => item.severity === "warning").length;
   return { parsed, diagnostics, errors, warnings, ok: errors === 0 && warnings === 0 };
+}
+
+/**
+ * The text to save for what the agent wrote: as written when it reads clean, so its comments, order
+ * and short forms stay. Mermaid becomes Ensemble text; a dropped layout loses only its rows.
+ */
+function writtenText(text: string, laid: { model: DiagramModel; dropped: boolean }): string {
+  return laid.dropped || looksLikeMermaid(text) ? patchDiagram(text, laid.model) : text;
 }
 
 /** A written `layout` that stacks blocks or group frames on top of each other is dropped (locked positions stay), so the editor lays the diagram out. */
@@ -148,7 +156,7 @@ export const diagramTools = [
         throw Object.assign(new Error("That diagram text still has problems. Call hub_validate_diagram and fix them first."), { statusCode: 400 });
       }
       const laid = tidyLayout(report.parsed.model);
-      const source = printDiagram(laid.model);
+      const source = writtenText(input.text, laid);
       const row = await inTransaction(ctx, async (tx) => {
         const created = await tx.blockDiagram.create({
           data: {
@@ -211,7 +219,7 @@ export const diagramTools = [
         throw Object.assign(new Error("That diagram text still has problems. Call hub_validate_diagram and fix them first."), { statusCode: 400 });
       }
       const laid = tidyLayout(report.parsed.model);
-      const source = printDiagram(laid.model);
+      const source = writtenText(next, laid);
       await rememberRevision(ctx.prisma, {
         id: current.id,
         userId: current.userId,
@@ -238,7 +246,7 @@ export const diagramTools = [
     name: "hub_edit_diagram",
     area: "context",
     description:
-      "Refine a diagram with a few semantic edits: add_node, remove_node, rename_node, add_edge, remove_edge, move_to_group, set_node (shape and colour), set_curve, set_edge (an arrow's label, curve, dashed, arrows, width, head; by id or from/to), or patch (one unique find/replace). Two blocks have one arrow between them: add_edge on a joined pair changes that arrow. Keeps ids, locks, and layout. Re-validates. A locked block cannot be removed or moved. A write waits for Apply.",
+      "Refine a diagram with a few semantic edits: add_node, remove_node, rename_node, add_edge, remove_edge, move_to_group, set_node (shape, colour, align, valign), set_curve, set_edge (an arrow's label, curve, line style, arrows, width, head, lineColor, wrap, autoSides, via waypoints; by id or from/to), or patch (one unique find/replace). Two blocks can have several arrows: add_edge adds one unless the same arrow (same way round, same label) is there, which it then changes; set_edge by from/to needs the id when several join them. set_curve moves the arrows drawn the old default way. Keeps ids, locks, layout and the text's comments. Re-validates. A locked block cannot be removed or moved. A write waits for Apply.",
     input: z.object({
       diagramId: z.string().uuid(),
       ops: z
@@ -255,6 +263,17 @@ export const diagramTools = [
             curve: z.enum(["straight", "curved", "elbow"]).optional(),
             edge: z.string().min(1).max(80).optional(),
             dashed: z.boolean().optional().describe("set_edge: dashed or solid line."),
+            line: z.enum(["solid", "dashed", "dotted"]).optional().describe("set_edge: the line's style."),
+            lineColor: z.string().max(40).nullable().optional().describe("set_edge: the line's colour, a palette name or hex; null is the usual colour."),
+            wrap: z.number().min(40).max(480).nullable().optional().describe("set_edge: how wide the label may get before it wraps, px; null is 160."),
+            align: z.enum(["left", "center", "right"]).optional().describe("set_node: the label across the block."),
+            valign: z.enum(["top", "middle", "bottom"]).optional().describe("set_node: the label down the block."),
+            autoSides: z.boolean().optional().describe("set_edge: true lets both ends pick the sides facing each other again."),
+            via: z
+              .array(z.object({ x: z.number(), y: z.number() }))
+              .max(20)
+              .optional()
+              .describe("set_edge: points (canvas px) the arrow passes through, in order; [] removes them. Only when the person asks to route an arrow a certain way."),
             arrows: z.enum(["end", "start", "both", "none"]).optional().describe("set_edge: which ends have an arrowhead."),
             width: z.number().min(0.5).max(8).nullable().optional().describe("set_edge: line width in px; null is the default."),
             head: z.number().min(6).max(40).nullable().optional().describe("set_edge: arrowhead length in px; null is the default."),

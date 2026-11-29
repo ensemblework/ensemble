@@ -143,7 +143,7 @@ Moves, resizes, removals and tiles placed from Add a tile are in the undo histor
 
 A layout change is drawn at once and saved in the background (`usePreferenceWrite` in `lib/preference-write.ts`); if the newest save fails, the layout goes back to what the Hub last saved (not to an earlier edit still unsaved) and says why. Saves to one preference go out one at a time, each with the copy the previous one saved as its `_base`, so quick moves and resizes by one person never ask which version to save (§5).
 
-The Diagrams tile (`components/desk/diagrams-tile.tsx`, key `diagrams`) shows the newest block diagrams, as many as its width holds, and links to `/diagrams`. With the Diagrams feature on, it joins the end of Today once there is a diagram, unless it was removed, and Add a tile offers it; it moves, resizes and is removed like any tile.
+The Diagrams tile (`components/desk/diagrams-tile.tsx`, key `diagrams`) shows the newest block diagrams, as many as its width holds, drawn by `GET /api/diagrams/:id/svg` in the viewer's theme the way the editor lays them out ([21](21_BLOCK_DIAGRAMS_DSL.md#editor)), and links to `/diagrams`. With the Diagrams feature on, it joins the end of Today once there is a diagram, unless it was removed, and Add a tile offers it; it moves, resizes and is removed like any tile.
 
 In the widget view's Edit layout (`components/widgets/edit-mode.tsx`) tiles glide after a drop, an arrow key or a size change, and their contents do not render while one is dragged.
 
