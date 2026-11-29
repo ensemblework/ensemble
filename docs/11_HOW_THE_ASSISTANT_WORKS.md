@@ -165,6 +165,14 @@ It has two kinds of scenario: actions (the expected tool runs, or waits for Appl
 
 A busy or slow server (a time-out, 408, 5xx, a dropped connection) is asked once more, with 20 seconds. A page the site refuses (401, 403, 429, 451, 503), that is gone (404, 410) or that failed twice is read from the Internet Archive's latest copy when there is one, unless its link has a query, a fragment or a user name (it may be signed or private, so it never leaves Ensemble): the page's address goes to archive.org's availability API, and the copy is fetched without its toolbar (`id_`). The result says `source: "web-archive"` and `archivedAt`, and its note says prices, hours and stock may have changed. With no copy, the refusal says what to do next (another source, `hub_web_search` for a moved page, `browser_extract` on a node's browser).
 
+It runs no page script and signs in nowhere; a page that needs either says so, and the `web-research` playbook sends that work to an Ensemble Node.
+
+The playbook's order: search, read the official source (directly by its address when results do not show it), answer with the links read. A Hub chat turn makes at most three searches (`WEB_SEARCHES_PER_TURN` in `tools/graph.ts`, counted on `ToolContext.turn`); the next asks for a page to be read or an answer instead, because a small model with poor results otherwise searches until its steps run out.
+
+Node turns are not counted.
+
+### Checking links
+
 `hub_check_links {urls}` checks up to 20 links, five at a time, within 30 seconds for the whole batch (10 seconds a link at most, a busy server asked once more while time is left). A reviewer uses it before approving the links in a draft. Checking a link must not act on it:
 
 - **HEAD first.** Each link is asked with HEAD through `probePublicLink` (`tools/save-file.ts`), which keeps every guard of `fetchPublicFile` (http(s) only, each hop's address checked when it connects, at most 5 redirects). Only a server that refuses HEAD (405 or 501) gets a GET, and that reads at most 256 KB, then stops. So a title comes back only from such a server.
@@ -182,15 +190,13 @@ Verdicts:
 
 `finalUrl` names where a redirect ended, except when the redirect only added or removed a trailing slash.
 
-It runs no page script and signs in nowhere; a page that needs either says so, and the `web-research` playbook sends that work to an Ensemble Node.
+### News and freshness
 
-The playbook's order: search, read the official source (directly by its address when results do not show it), answer with the links read. A Hub chat turn makes at most three searches (`WEB_SEARCHES_PER_TURN` in `tools/graph.ts`, counted on `ToolContext.turn`); the next asks for a page to be read or an answer instead, because a small model with poor results otherwise searches until its steps run out.
+`hub_web_search` takes `news: true` and `freshness` (`day`, `week` or `month`). Either skips the grounded and included searches, which give no dates (`freshSearch` in `tools/graph.ts`). News reads Bing's news feed, then Google News (`newsSearch` in `workspace/research.ts`): each story's link (the publisher's, from Bing's click link; Google News gives its own), publisher and date, newest first, nothing older than asked (a week when `freshness` is not given). A web search with `freshness` asks Bing (`filters=ex1:"ez1|ez2|ez3"`), then DuckDuckGo (`df=d|w|m`), and keeps each result's date when Bing gives one.
 
-Node turns are not counted.
+### Research tools
 
-**News and freshness.** `hub_web_search` takes `news: true` and `freshness` (`day`, `week` or `month`). Either skips the grounded and included searches, which give no dates (`freshSearch` in `tools/graph.ts`). News reads Bing's news feed, then Google News (`newsSearch` in `workspace/research.ts`): each story's link (the publisher's, from Bing's click link; Google News gives its own), publisher and date, newest first, nothing older than asked (a week when `freshness` is not given). A web search with `freshness` asks Bing (`filters=ex1:"ez1|ez2|ez3"`), then DuckDuckGo (`df=d|w|m`), and keeps each result's date when Bing gives one.
-
-**Research tools** (`tools/research.ts`, on `research/`; read-only, no key, nothing runs on a paired computer):
+The research tools (`tools/research.ts`, on `research/`; read-only, no key, nothing runs on a paired computer):
 
 | Tool | Input | What it returns |
 | --- | --- | --- |
