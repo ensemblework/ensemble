@@ -167,16 +167,20 @@ export async function loadCrewBoard(
   room: Pick<NodeRoom, "id">,
   options: { now?: number; maxTokens: number; except?: readonly string[] },
 ): Promise<{ text: string; missions: string[] }> {
-  const missions = await prisma.nodeMission.findMany({
+  // Its live plans whose card is in this room, newest first: filtered by room before the six are taken.
+  const live = await prisma.nodeMission.findMany({
     where: { leadNodeId: lead.id, userId: lead.userId, kind: "plan", status: { in: LIVE }, ...(options.except?.length ? { id: { notIn: [...options.except] } } : {}) },
+    select: { id: true },
+  });
+  if (!live.length) return { text: "", missions: [] };
+  const cards = await prisma.nodeMessage.findMany({ where: { id: { in: live.map((row) => row.id) }, roomId: room.id, kind: "plan" }, select: { id: true } });
+  if (!cards.length) return { text: "", missions: [] };
+  const here = await prisma.nodeMission.findMany({
+    where: { id: { in: cards.map((card) => card.id) } },
     include: { steps: { orderBy: { position: "asc" } } },
     orderBy: { createdAt: "desc" },
     take: 6,
   });
-  if (!missions.length) return { text: "", missions: [] };
-  const cards = await prisma.nodeMessage.findMany({ where: { id: { in: missions.map((row) => row.id) }, roomId: room.id }, select: { id: true } });
-  const here = missions.filter((row) => cards.some((card) => card.id === row.id));
-  if (!here.length) return { text: "", missions: [] };
   const members = await prisma.nodeRoomMember.findMany({ where: { roomId: room.id, nodeId: { not: null } }, select: { nodeId: true } });
   const crew = members.map((row) => row.nodeId!).filter(Boolean);
   const visible = { roomId: room.id, authorKind: "node", authorNodeId: { in: crew }, OR: [{ visibleTo: { isEmpty: true } }, { visibleTo: { has: lead.userId } }] };

@@ -395,3 +395,21 @@ test("a coordinating lead's own earlier run ends: it reports and hands what is l
   assert.doesNotMatch(described.get("node_computer_files") ?? "", /node_session_start|node_session_send/);
   assert.match(described.get("node_computer_files") ?? "", /a member/);
 });
+
+test("the crew board shows this room's live plans, however many the lead runs in its other crews", async () => {
+  const mira = await person("Mira");
+  const { ids, room } = await crew(mira, ["manager", "researcher"]);
+  const elsewhere = await crew(mira, ["researcher"]);
+  const { postMessage } = await import("./store.js");
+  const { loadCrewBoard } = await import("./board.js");
+  const lead = await h.prisma.nodeAgent.findUniqueOrThrow({ where: { id: ids[0]! } });
+  const planIn = async (roomId: string, goal: string) => {
+    const { message } = await postMessage(h.prisma, { roomId, userId: mira.id, authorKind: "node", authorNodeId: lead.id, kind: "plan", body: goal, data: {} });
+    await h.prisma.nodeMission.create({ data: { id: message.id, userId: mira.id, leadNodeId: lead.id, originRoomId: roomId, status: "running", goal } });
+  };
+  await planIn(room.id, "Compare the vendors");
+  for (let index = 0; index < 7; index += 1) await planIn(elsewhere.room.id, `Other crew's plan ${index + 1}`);
+  const board = await loadCrewBoard(h.prisma, lead, room, { maxTokens: 600 });
+  assert.match(board.text, /Compare the vendors/);
+  assert.doesNotMatch(board.text, /Other crew's plan/);
+});
