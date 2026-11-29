@@ -55,14 +55,15 @@ export class SessionLedger {
 }
 
 /** A node's conversation sessions on this computer (turn-sessions.ts), with the ones they replaced. */
-export function turnSessions(stateDir: string): Array<{ agent: string; id: string; folder: string | null }> {
+export function turnSessions(stateDir: string): Array<{ agent: string; id: string; folder: string | null; key: string }> {
   const file = join(stateDir, "assistant-sessions.json");
   if (!existsSync(file)) return [];
   try {
     const store = JSON.parse(readFileSync(file, "utf8")) as Record<string, { agent?: string; id?: string; retired?: string[]; folder?: string; dir?: string }>;
     return Object.entries(store).flatMap(([key, entry]) => {
       const folder = entry.folder ?? join(stateDir, "assistant", entry.dir ?? key);
-      return [entry.id, ...(entry.retired ?? [])].filter((id): id is string => Boolean(id)).map((id) => ({ agent: entry.agent ?? "copilot-cli", id, folder }));
+      // The key is the conversation the session belongs to (turn-sessions.ts), which names its node.
+      return [entry.id, ...(entry.retired ?? [])].filter((id): id is string => Boolean(id)).map((id) => ({ agent: entry.agent ?? "copilot-cli", id, folder, key }));
     });
   } catch {
     return [];
@@ -70,7 +71,7 @@ export function turnSessions(stateDir: string): Array<{ agent: string; id: strin
 }
 
 /** Coding sessions the runs on this computer started (an `engine` event names each). */
-export async function codingSessions(prisma: World["prisma"]): Promise<Array<{ agent: string; id: string; folder: string | null }>> {
+export async function codingSessions(prisma: World["prisma"]): Promise<Array<{ agent: string; id: string; folder: string | null; jobId: string }>> {
   const events = await prisma.workspaceEvent.findMany({ where: { kind: "engine" }, select: { jobId: true, data: true } });
   if (!events.length) return [];
   const jobs = await prisma.workspaceJob.findMany({ where: { id: { in: [...new Set(events.map((row) => row.jobId))] } }, select: { id: true, provider: true, externalRoot: true, repoPath: true } });
@@ -78,7 +79,7 @@ export async function codingSessions(prisma: World["prisma"]): Promise<Array<{ a
     const session = (event.data as { session?: unknown } | null)?.session;
     const job = jobs.find((row) => row.id === event.jobId);
     if (typeof session !== "string" || !job?.provider) return [];
-    return [{ agent: job.provider, id: session, folder: job.externalRoot ?? (job.repoPath || null) }];
+    return [{ agent: job.provider, id: session, folder: job.externalRoot ?? (job.repoPath || null), jobId: job.id }];
   });
 }
 
@@ -97,13 +98,41 @@ export function copilotSessionsIn(root: string): string[] {
   return found;
 }
 
-export type SessionUsage = { modelCalls: number; tokensIn: number; tokensOut: number; nanoAiu: number; models: string[]; tools: string[] };
+export type SessionUsage = { modelCalls: number; tokensIn: number; tokensOut: number; nanoAiu: number; models: string[]; tools: string[]; writes: string[] };
 
-/** What a Copilot session's own log records: each model call with its tokens, and each tool the agent called. */
+/**
+ * The files one of the agent's own tool calls writes, as far as its arguments say: an edit or a new
+ * file names its path, a patch its files, a shell command the targets of its redirections, `tee` and
+ * `sed -i` (only when Copilot marked it as writing a file). Reads write nothing.
+ */
+export function writtenPaths(tool: string, args: unknown, shell?: { hasWriteFileRedirection?: unknown }): string[] {
+  const input = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
+  const name = tool.replace(/^[a-z]+[-.]/i, "");
+  if (/^(edit|create|write|write_file|str_replace|str_replace_editor|multi_edit)$/i.test(name)) {
+    const path = input.path ?? input.file_path ?? input.filePath;
+    return typeof path === "string" ? [path] : [];
+  }
+  if (/^apply_patch$/i.test(name)) {
+    const text = typeof input.input === "string" ? input.input : typeof input.patch === "string" ? input.patch : JSON.stringify(input);
+    return [...text.matchAll(/\*\*\* (?:Add|Update|Delete) File: ([^\n\\"]+)/g)].map((match) => match[1]!.trim());
+  }
+  if (/^(bash|shell|powershell)$/i.test(name) && typeof input.command === "string" && shell?.hasWriteFileRedirection !== false) {
+    const command = input.command;
+    const found = [
+      ...[...command.matchAll(/(?:^|[^>&0-9<])>>?\s*([^\s;|&<>()'"]+)/g)].map((match) => match[1]!),
+      ...[...command.matchAll(/\btee\s+(?:-a\s+)?([^\s;|&<>()'"]+)/g)].map((match) => match[1]!),
+      ...[...command.matchAll(/\bsed\s+-i(?:\S*)?\s+(?:'[^']*'|"[^"]*"|\S+)\s+([^\s;|&<>()'"]+)/g)].map((match) => match[1]!),
+    ];
+    return [...new Set(found.filter((path) => !/^\/dev\//.test(path) && !/^&?\d$/.test(path)))];
+  }
+  return [];
+}
+
+/** What a Copilot session's own log records: each model call with its tokens, each tool the agent called, and the files those calls wrote. */
 export function copilotUsage(id: string): SessionUsage | null {
   const file = join(stateRoot(), id, "events.jsonl");
   if (!existsSync(file)) return null;
-  const usage: SessionUsage = { modelCalls: 0, tokensIn: 0, tokensOut: 0, nanoAiu: 0, models: [], tools: [] };
+  const usage: SessionUsage = { modelCalls: 0, tokensIn: 0, tokensOut: 0, nanoAiu: 0, models: [], tools: [], writes: [] };
   const models = new Set<string>();
   for (const line of readFileSync(file, "utf8").split("\n")) {
     if (!line) continue;
@@ -123,6 +152,7 @@ export function copilotUsage(id: string): SessionUsage | null {
       if (typeof row.model === "string") models.add(row.model);
     } else if (event.type === "tool.execution_start" && typeof data.toolName === "string") {
       usage.tools.push(data.toolName);
+      for (const path of writtenPaths(data.toolName, data.arguments, data.shellToolInfo as { hasWriteFileRedirection?: unknown } | undefined)) if (!usage.writes.includes(path)) usage.writes.push(path);
     }
   }
   usage.models = [...models];
