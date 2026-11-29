@@ -309,7 +309,7 @@ test("past its longest wait, a step on an offline computer ends blocked with wor
   await settleTurns();
   // It has waited its longest: the next try gives up.
   const first = parked.originTurnId ?? parked.id;
-  await h.prisma.nodeTurn.update({ where: { id: first }, data: { createdAt: new Date(Date.now() - 2 * 60_000) } });
+  await h.prisma.nodeTurn.update({ where: { id: first }, data: { createdAt: new Date(Date.now() - 2 * 60_000), finishedAt: new Date(Date.now() - 2 * 60_000) } });
   await h.prisma.nodeTurn.update({ where: { id: parked.id }, data: { runAfter: new Date() } });
   await recoverTurns(h.app);
   await until(async () => (await planCard(ines, crew.id)).data.steps[0].status === "blocked", "the step blocked");
@@ -360,4 +360,77 @@ test("a plan step's question of fact goes to the lead, which takes the agent's s
   assert.equal(card.planId, mission.id);
   slow.release();
   await h.prisma.workspaceJob.update({ where: { id: job.id }, data: { status: "cancelled" } });
+});
+
+/** A paired laptop that is off (seen three hours ago), and a crew whose builder thinks on Copilot there. */
+async function offlineCrew(name: string, templates = ["manager", "feature-engineer"], onLaptop: number[] = [1]) {
+  const owner = await person(name);
+  const key = await h.asToken(owner, "device");
+  await h.prisma.device.create({ data: { userId: owner.id, name: `${name}'s laptop`, platform: "linux", appVersion: "cli-0.9.0", tokenId: key.id, lastSeenAt: new Date(Date.now() - 3 * 3600_000), capabilities: { assistantTurns: 6, agents: [] } } });
+  const made = await crewOf(owner, templates);
+  for (const index of onLaptop) await h.prisma.nodeAgent.update({ where: { id: made.ids[index]! }, data: { provider: "copilot-cli", model: "gpt-6.1-terra" } });
+  return { owner, ...made };
+}
+
+test("a computer that goes to sleep 40 minutes into a step's turn is waited for from then, not from when the turn began", async () => {
+  process.env.ENSEMBLE_NODE_HEURISTICS_CONFIG = JSON.stringify({ offline: { checkSeconds: 5, waitMinutes: 30 } });
+  resetHeuristicsCache();
+  const { owner, ids, crew } = await offlineCrew("Oona");
+  script = (turn) => (turn.slug === "manager" && turn.transcript.includes("add the task") ? { calls: [crewSteps({ to: "builder", brief: "Add the task.", kind: "other" })], then: "Plan: @builder adds it." } : { text: "(no reply)" });
+  await post(owner, crew.id, "@manager add the task");
+  const parked = await until(() => h.prisma.nodeTurn.findFirst({ where: { nodeId: ids[1]!, status: "queued", outcome: "offline" } }), "the step's turn waiting");
+  abortAllTurns();
+  await settleTurns();
+  // The turn chain began 40 minutes ago; the computer went away just now.
+  await h.prisma.nodeTurn.update({ where: { id: parked.originTurnId ?? parked.id }, data: { createdAt: new Date(Date.now() - 40 * 60_000) } });
+  await h.prisma.nodeTurn.update({ where: { id: parked.id }, data: { runAfter: new Date() } });
+  await recoverTurns(h.app);
+  await until(() => h.prisma.nodeTurn.findFirst({ where: { nodeId: ids[1]!, status: "queued", outcome: "offline", runAfter: { gt: new Date() } } }), "the turn still waiting");
+  assert.equal((await planCard(owner, crew.id)).data.steps[0].status, "working", "not given up");
+});
+
+test("a run's end that gives up on an offline computer tells its owner, and a report that gives up is not a silent end of the plan", async () => {
+  process.env.ENSEMBLE_NODE_HEURISTICS_CONFIG = JSON.stringify({ offline: { checkSeconds: 5, waitMinutes: 1 } });
+  resetHeuristicsCache();
+  const { owner, ids, crew } = await offlineCrew("Pia", ["manager", "feature-engineer"], []);
+  const giveUp = async (nodeId: string) => {
+    const parked = await until(() => h.prisma.nodeTurn.findFirst({ where: { nodeId, status: "queued", outcome: "offline" } }), "a turn waiting for the computer");
+    abortAllTurns();
+    await settleTurns();
+    const long = new Date(Date.now() - 2 * 60_000);
+    await h.prisma.nodeTurn.updateMany({ where: { OR: [{ id: parked.originTurnId ?? parked.id }, { originTurnId: parked.originTurnId ?? parked.id }] }, data: { createdAt: long, finishedAt: long } });
+    await h.prisma.nodeTurn.update({ where: { id: parked.id }, data: { runAfter: new Date() } });
+    await recoverTurns(h.app);
+    await settleTurns();
+  };
+  // A run outside a plan ended while the node's computer was off.
+  await h.prisma.nodeAgent.update({ where: { id: ids[1]! }, data: { provider: "copilot-cli", model: "gpt-6.1-terra" } });
+  const { enqueueTurn } = await import("./queue.js");
+  await enqueueTurn(h.app, { nodeId: ids[1]!, roomId: crew.id, reason: "run", note: "Your agent run ended (succeeded): Renamed the setting." });
+  await giveUp(ids[1]!);
+  const notices = (await read(owner, crew.id)).filter((row) => row.kind === "error" && row.authorNodeId === ids[1]);
+  assert.equal(notices.length, 1, "its owner hears it");
+  assert.match(notices[0]!.body, /Pia's laptop was offline for 2 minutes/);
+  assert.match(notices[0]!.body, /Ask @builder again once Pia's laptop is back/);
+
+  // The plan's work is done, and its lead's report waits for the computer, then gives up.
+  await h.prisma.nodeAgent.update({ where: { id: ids[1]! }, data: { provider: null, model: null } });
+  script = (turn) => {
+    if (turn.slug === "manager" && turn.transcript.includes("add the task")) return { calls: [crewSteps({ to: "builder", brief: "Add the task.", kind: "other" })], then: "Plan: @builder adds it." };
+    if (turn.slug === "builder") return report("done", "Added the task.");
+    return { text: "(no reply)" };
+  };
+  const slow = later();
+  const original = script;
+  script = (turn) => (turn.slug === "builder" ? { ...report("done", "Added the task."), wait: slow.promise } : original(turn));
+  await post(owner, crew.id, "@manager add the task");
+  await until(() => seen.find((row) => row.slug === "builder"), "the step");
+  await h.prisma.nodeAgent.update({ where: { id: ids[0]! }, data: { provider: "copilot-cli", model: "gpt-6.1-terra" } });
+  slow.release();
+  await giveUp(ids[0]!);
+  const mission = await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: crew.id } });
+  assert.equal(mission.status, "reporting", "the plan waits for its report; it did not end without one");
+  assert.equal(mission.note, null, "the card no longer says it waits for the computer");
+  const said = (await read(owner, crew.id)).filter((row) => row.kind === "error" && row.authorNodeId === ids[0]);
+  assert.match(said.at(-1)?.body ?? "", /could not write the plan's report: Pia's laptop was offline/);
 });
