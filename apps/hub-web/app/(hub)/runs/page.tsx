@@ -13,7 +13,8 @@ import { RunPreview, RunWhere } from "@/components/runs/run-preview";
 import { RunQueue } from "@/components/runs/run-queue";
 import { Empty, PageHeader, QueryError, Tag } from "@/components/ui";
 import { api, type RunSummary } from "@/lib/api";
-import { credits, plural, shortDate } from "@/lib/format";
+import { plural, shortDate } from "@/lib/format";
+import { creditAmount } from "@/lib/included";
 import { duration, usd } from "@/lib/run-trace";
 import { useModuleOn } from "@/lib/use-module";
 
@@ -38,7 +39,7 @@ function RunRow({ run, onOpen }: { run: RunSummary; onOpen: () => void }) {
   });
   const outcome = runPresentation(run);
   const took = run.endedAt ? duration(Date.parse(run.endedAt) - Date.parse(run.startedAt)) : "";
-  const cost = run.costUsd != null ? usd(run.costUsd) : run.credits ? `${credits(run.credits)} (est.)` : "";
+  const cost = run.costUsd != null ? usd(run.costUsd) : run.credits ? creditAmount(run.credits) : "";
   return (
     <div className="border-b border-line">
       <div

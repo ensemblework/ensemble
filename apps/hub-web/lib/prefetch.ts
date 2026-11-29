@@ -85,7 +85,7 @@ function jobsFor(client: QueryClient, href: string): Array<[unknown[], () => Pro
                   : href === "/diagrams"
                     ? [[["diagrams"], api.diagrams]]
                   : href === "/metrics"
-                    ? [[["metrics"], api.metrics]]
+                    ? [[["metrics", "all", 14], () => api.metrics("all", 14)]]
                     : href === "/meetings"
                       ? [[["meeting-sessions"], api.meetingSessions]]
                       : href === "/recap"
