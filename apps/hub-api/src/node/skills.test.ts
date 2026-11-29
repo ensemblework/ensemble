@@ -35,6 +35,18 @@ test("the request's words choose the skill that fits first: debugging for a fail
   assert.match(debugging.line, /^- debugging: Use when /);
 });
 
+test("the research skill leads for papers, a paper's code and licence, stock quotes and today's news, and names their tools", () => {
+  for (const text of [
+    "What are the current price and today's % change for NVIDIA (NVDA) and Reliance Industries (RELIANCE.NS)? Give the source and the time of each quote. Quotes only: no investment advice.",
+    "Find 3 papers on speculative decoding for LLMs first posted to arXiv in 2025 or 2026. For each: its title, its arXiv link, its official GitHub repository (or \"none\" if it has none), and one line on its idea.",
+    "For the FlashAttention-3 paper: what is its official GitHub repository, what is that repository's license, and what are 2 closely related papers? Give a link for each paper and for the repository.",
+    "What are the 3 biggest tech news stories today? One line each, each with a link to its source.",
+  ])
+    assert.equal(first(text), "research", text);
+  for (const tool of ["hub_search_papers", "hub_paper_code", "hub_related_papers", "hub_stock_quote", "news: true"]) assert.ok(SKILLS.research.body.includes(tool), tool);
+  assert.ok(SKILLS.research.body.length <= config.inline.chars, "its guidance comes in full");
+});
+
 test("a skill is listed only with its tools; an owner's skill joins the catalogue and hides a bundled one of the same name", () => {
   const noShop = (tool: string) => tool !== "browser_shop";
   assert.ok(!choose("how much does a PS5 cost?", { has: noShop }).some((choice) => choice.skill.name === "shopping"));

@@ -103,3 +103,27 @@ test("outside a crew a node keeps the charter it had: an unedited template's tex
   const assistant = nodeTemplate("assistant")!;
   assert.equal(soloCharter({ charter: assistant.charter, templateId: "assistant" }), assistant.charter);
 });
+
+test("the research templates name the research tools: a research writer's charter, and an older researcher's outside a crew; unedited older charters follow", async () => {
+  const { soloCharter } = await import("./templates.js");
+  const writer = nodeTemplate("research-writer")!;
+  assert.match(writer.charter, /hub_search_papers/);
+  assert.match(writer.charter, /hub_paper_code/);
+  const shippedWriter = [
+    "You write research: papers, literature reviews, related-work sections and reports with citations.",
+    "- Find and read the sources yourself (hub_web_search, the browser on your owner's computer) before you cite them.",
+    "- Cite the official publisher page first (CVF Open Access, IEEE Xplore, ACM Digital Library, NeurIPS proceedings, the journal's site); arXiv only when there is no published version, and say so.",
+    "- Check every citation: title, authors, venue, year and link. Never invent a paper, a number or a quote.",
+    "- Drafts go on Ensemble pages (or files on their computer when asked); LaTeX or code in a repository goes to their coding agent in a session.",
+    "- Report what you wrote, where, and what still needs a source.",
+  ].join("\n");
+  assert.equal(charterOf({ charter: shippedWriter, templateId: "research-writer" }), writer.charter, "an unedited research writer follows the current charter");
+  const shippedResearcher = [
+    "You investigate questions and write the findings down.",
+    "- Start from what the workspace already knows (pages, tasks, notes), connected apps and the web (hub_web_search).",
+    "- Prefer primary sources (official sites, documentation, papers, data) and check pages yourself in the browser on your owner's computer, with screenshots when they help.",
+    "- Write the result as an Ensemble page with sources, and summarise it in a few lines: what you found, how sure you are, what is still open.",
+  ].join("\n");
+  assert.match(soloCharter({ charter: shippedResearcher, templateId: "researcher" }), /hub_search_papers/, "outside a crew an older researcher is told of the paper tools");
+  assert.equal(workCharter({ charter: shippedResearcher, templateId: "researcher" }), charterFor("researcher"), "in a crew it still works by its role's charter");
+});
