@@ -416,3 +416,19 @@ test("however many of the owner's words a packet may carry, the owner's change s
   assert.match(change, /“q{200}/, "the owner's change is still there, shortened");
   assert.ok(amendmentText(second.header).includes("q".repeat(200)));
 });
+
+test("a packet stored before changes carried their times does not announce the changes it already had", () => {
+  const crew = { ...who, node: { ...who.node, handle: "tester", role: "tester" }, roster: ["@lead (lead)", "@tester (tester)"] };
+  const test1 = step({ id: "tester", kind: "build", requirementIds: ["R1"], brief: "Write the tests." });
+  const at = (n: number) => `2026-11-01T10:0${n}:00.000Z`;
+  const first = compilePacket(plan([test1], { ownerWords: { request: "Build graphkit.", at: at(0), changes: [{ text: "Ascending order.", at: at(1), steps: [] }] } }), test1, "first", crew);
+  // As stored before: the changes and how many it had, no times.
+  const { times: _times, seen: _seen, ...older } = first.header.owner!;
+  const previous = { ...first.header, owner: older };
+  const same = compilePacket(plan([test1], { ownerWords: { request: "Build graphkit.", at: at(0), changes: [{ text: "Ascending order.", at: at(1), steps: [] }] } }), test1, "retry", { ...crew, previous });
+  assert.doesNotMatch(same.prompt, /## Owner's change/, "nothing new");
+  const later = compilePacket(plan([test1], { ownerWords: { request: "Build graphkit.", at: at(0), changes: [{ text: "Ascending order.", at: at(1), steps: [] }, { text: "Add a CLI.", at: at(2), steps: [] }] } }), test1, "amend", { ...crew, previous });
+  const change = later.sections.find((section) => section.name === "Owner's change")!.text;
+  assert.match(change, /“Add a CLI\.”/);
+  assert.doesNotMatch(change, /Ascending order/);
+});

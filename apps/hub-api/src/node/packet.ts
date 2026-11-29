@@ -16,7 +16,7 @@ import type { AttemptReason, Conflict } from "./missions-core.js";
 import { integrationPart, placeLines, sameCandidate, type Place } from "./parallel.js";
 import type { PlanData, PlanStep } from "./plans.js";
 import { candidateKey, CHECKING_KINDS, type Candidate, type Check } from "./report.js";
-import { boundedWords, newestChange } from "./owner-words.js";
+import { boundedWords, newestChange, type OwnerWords } from "./owner-words.js";
 
 /** The longest prompt a session call takes (StartInput and SendInput in node/sessions.ts). */
 export const PACKET_LIMIT = 6000;
@@ -610,6 +610,16 @@ function headerOf(data: PlanData, step: PlanStep, reason: AttemptReason, who: Pa
 /** How long the role's charter may be in a packet. */
 const ROLE_CHARS = 1_000;
 
+/**
+ * For a previous version stored before changes carried their times: the newest change it already had, by its words
+ * (a cut text by its start). None it had: none was seen (a change made since is the owner's change).
+ */
+function seenBefore(words: OwnerWords, previous: NonNullable<PacketHeader["owner"]> | undefined): string | null {
+  const had = (previous?.changes ?? []).map((text) => text.replace(/…$/, ""));
+  const known = words.changes.filter((change) => had.some((text) => text && change.text.startsWith(text)));
+  return known.length ? newestChange({ changes: known }) : null;
+}
+
 /** The owner's words for the header: bounded, with the changes the step's first version had (`base`). */
 function ownerOf(data: Pick<PlanData, "ownerWords">, who: PacketWho): Pick<PacketHeader, "owner"> | Record<string, never> {
   const words = data.ownerWords;
@@ -617,7 +627,7 @@ function ownerOf(data: Pick<PlanData, "ownerWords">, who: PacketWho): Pick<Packe
   const bounded = boundedWords(words, who.ownerWordsChars ?? 1_500);
   // The first version has every change so far as its owner's words; a later one keeps when the newest of those was sent.
   const previous = who.previous?.owner;
-  const seen = !who.previous ? newestChange(words) : previous?.seen !== undefined ? previous.seen : previous?.times?.length ? (previous.times[Math.min(previous.base, previous.times.length) - 1] ?? null) : null;
+  const seen = !who.previous ? newestChange(words) : previous?.seen !== undefined ? previous.seen : previous?.times?.length ? (previous.times[Math.min(previous.base, previous.times.length) - 1] ?? null) : seenBefore(words, previous);
   const base = bounded.times.filter((at) => seen !== null && at <= seen).length;
   return { owner: { request: bounded.request, changes: bounded.changes, base, times: bounded.times, seen } };
 }
