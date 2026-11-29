@@ -14,7 +14,8 @@ test("a reply that tells the crew to start, delegating nothing, goes back", () =
   const text = "Done. I assigned both auto-format tasks to @swe-2.\n\n@swe-1 @swe-2 — start work on your assigned tasks now.";
   const problems = replyProblems(text, [call("hub_update_task", { isWrite: true }), call("hub_update_task", { isWrite: true })]);
   assert.equal(problems.length, 1);
-  assert.match(problems[0]!, /a message in the chat starts nothing: hand the work over with node_delegate/);
+  assert.match(problems[0]!, /a message in the chat starts nothing: hand the work over with its tool: node_assign or node_plan for a crew's members, node_delegate elsewhere/);
+  assert.deepEqual(replyProblems(text, [call("node_assign")]), [], "a coordinating lead hands work over with node_assign");
   assert.deepEqual(replyProblems(text, [call("hub_update_task", { isWrite: true }), call("node_delegate")]), []);
 });
 

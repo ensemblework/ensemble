@@ -23,7 +23,7 @@ const NOTES = /^(?:ok(?:ay)?|now|so),?\s+(?:now\s+)?(?:i|we)\s+(?:need|must|shou
 /** What a reply may promise after its turn, once a tool started the work. */
 const LATER = /\b(?:report back|let you know|update you|keep you posted|notify you|follow up|check back|hear back|tell you when)\b/i;
 /** Tools that hand work over to someone (a node, a session, background work). */
-const HANDS_OVER = /^(?:node_delegate|node_plan|node_plan_revise|node_session_start|node_session_send|node_work_start|node_helper|node_post)$/;
+const HANDS_OVER = /^(?:node_assign|node_delegate|node_plan|node_plan_revise|node_session_start|node_session_send|node_work_start|node_helper|node_post)$/;
 
 const acting = (row: Row) => row.call.state === "ok" && (row.call.isWrite === true || /^(?:node_|computer_|browser_|hub_(?:create|update|delete|move|save|stop|assign|add|set|remove|complete))/.test(row.call.name) && !/(?:_list|_get|_search|_read|_view|_snapshot|_sessions|_tabs)\b/.test(row.call.name));
 
@@ -38,7 +38,7 @@ export function replyProblems(text: string, calls: readonly Row[], round = 0): s
   if (promise) problems.push(`your reply promises “${promise.slice(0, 120)}”, but your turn ends with it: do that now with your tools, or say it was not done`);
   const directive = sentences.find((s) => DIRECTIVE.test(s));
   if (directive && !acted.some((row) => HANDS_OVER.test(row.call.name))) {
-    problems.push(`your reply tells someone to start (“${directive.slice(0, 120)}”), but a message in the chat starts nothing: hand the work over with node_delegate (or node_plan, or a session tool)`);
+    problems.push(`your reply tells someone to start (“${directive.slice(0, 120)}”), but a message in the chat starts nothing: hand the work over with its tool: node_assign or node_plan for a crew's members, node_delegate elsewhere, or a session tool`);
   }
   const claim = sentences.find((s) => CLAIM.test(s));
   if (claim && !acted.length) problems.push(`your reply says “${claim.slice(0, 120)}”, but no tool call in this turn did that`);

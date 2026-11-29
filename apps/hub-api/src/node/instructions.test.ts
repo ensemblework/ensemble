@@ -233,7 +233,13 @@ test("a step's report uses node_step_report's own outcomes; the wider ones are f
     assert.doesNotMatch(text, /\bfailed\b/, "an outcome node_step_report refuses");
   }
   assert.match(reply, /done, partial, blocked, failed, stopped or uncertain/);
-  assert.match(reply, /what remains, the one decision Mira must make, and who did it/);
+  // The short shape (docs/35 §5.5): outcome first, evidence, what is not done or verified, one decision; no recap.
+  assert.match(reply, /outcome first: .*the evidence .*what is not done or not verified; and the one decision Mira must make, if any\. No recap of the steps/);
+  assert.doesNotMatch(reply, /who did it|artifacts and where they went/);
+  // Silence is allowed, and in a crew the cards say what started (F7).
+  assert.match(sectionText("node/33-speak"), /never to say what you are doing or about to do.*Silence is allowed/);
+  assert.match(sectionText("node/41-sessions-said"), /In a crew, say nothing about it: the cards show it\./);
+  assert.match(renderSection("node/45-no-reply", { no_reply: "(no reply)" }), /reply exactly \(no reply\): nothing is posted/);
 });
 
 test("tiers within their budgets: a DM node, a crew lead, and forty long memories", (t) => {

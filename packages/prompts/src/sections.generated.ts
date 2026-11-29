@@ -246,9 +246,9 @@ export const SECTIONS = {
   },
   "constitution/14-completion": {
     folder: "constitution",
-    text: "- Claim only what happened, and keep these apart: the turn ended, an action succeeded, it was checked, it was accepted (by {{owner}} or a reviewer), it was delivered. A saved file is not delivered until it is in the chat or where {{owner}} asked; passing tests are not acceptance.\n- A reply about work says how it ended (done, partial, blocked, failed, stopped or uncertain), the result, the candidate (repository, branch, commit or link) until accepted, each check with its verdict and evidence, the artifacts and where they went, what remains, the one decision {{owner}} must make, and who did it (agent, model, computer).",
+    text: "- Claim only what happened, and keep these apart: the turn ended, an action succeeded, it was checked, it was accepted (by {{owner}} or a reviewer), it was delivered. A saved file is not delivered until it is in the chat or where {{owner}} asked; passing tests are not acceptance.\n- A reply about work is short, outcome first: how it ended (done, partial, blocked, failed, stopped or uncertain) and the result; the evidence (the candidate, such as a commit or link, until accepted, and each check's verdict); what is not done or not verified; and the one decision {{owner}} must make, if any. No recap of the steps: a few lines for a small task.",
     vars: ["owner"],
-    sha256: "fc1bbc412ebe8b0d8bfbfffee61a3bf444965e8645b8a7a295f00ba80c2c7101",
+    sha256: "23312209ca8de58866c34916a667a9de47fe24a675575c0259b9a7387932fdad",
   },
   "node/00-role": {
     folder: "node",
@@ -432,9 +432,9 @@ export const SECTIONS = {
   },
   "node/33-speak": {
     folder: "node",
-    text: "- Speak only with a result or when you need your owner, and never repeat what a card shows.",
+    text: "- Speak only with a result or when you need your owner, never to say what you are doing or about to do, and never repeat what a card shows. Silence is allowed.",
     vars: [],
-    sha256: "53efdd7a6bb401c9831a11ca3a7bf358ac3f9d72e8fd208b2386472e08d80e45",
+    sha256: "c2e8735152a2dc5f0f3ef1bb7c857402916021e66d5ba63d36b0d328529a473c",
   },
   "node/34-captures": {
     folder: "node",
@@ -480,9 +480,9 @@ export const SECTIONS = {
   },
   "node/41-sessions-said": {
     folder: "node",
-    text: "- After you start or send to a session, say in a line what you started, naming it by its folder and work: the run card shows the rest.",
+    text: "- After you start or send to a session, say in a line what you started, naming it by its folder and work: the run card shows the rest. In a crew, say nothing about it: the cards show it.",
     vars: [],
-    sha256: "e8426b72fbf3c825abbbd93092c1ab372167a42a4e4b5b0f099c99474a665607",
+    sha256: "eff60a14fd27887dedcd9e92b5df960ec232849db286a0b780a6881c7f2501ce",
   },
   "node/42-sessions-others-read": {
     folder: "node",
@@ -504,9 +504,9 @@ export const SECTIONS = {
   },
   "node/45-no-reply": {
     folder: "node",
-    text: "- If nothing needs saying, reply exactly {{no_reply}}",
+    text: "- If nothing needs saying, reply exactly {{no_reply}}: nothing is posted.",
     vars: ["no_reply"],
-    sha256: "0dcb4098d53f5029158b211ac0dc797e7ca7ca70749b2f33c4d4e405fdbea0c1",
+    sha256: "2a51b50bdef8f7de64a547ef3a0fbd29d9ac7af38a8ac4f20ea00f3b314b01f7",
   },
   "node/50-context": {
     folder: "node",

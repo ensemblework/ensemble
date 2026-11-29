@@ -9,7 +9,7 @@ import { ASSISTANT_RELAY_API, ASSISTANT_TURN_FILES, ASSISTANT_TURN_FOLLOW_UPS, A
 import { deviceOnline } from "../devices/constants.js";
 import { logAi } from "../lib/ai-activity.js";
 import { prisma as defaultPrisma } from "../lib/prisma.js";
-import { AGENT_EXIT, RuntimeError } from "../lib/runtime-error.js";
+import { AGENT_EXIT, ComputerOffline, RuntimeError } from "../lib/runtime-error.js";
 import { loadSettings as computerSettings } from "../remote/store.js";
 import { currentScope, keysFor } from "../sharing/context.js";
 import { AgentTurnError, OWN_WEB_AGENTS, PARK_STOP, runAgentTurn, type AgentTurnResult, type AgentTurnSpec } from "./agents.js";
@@ -77,7 +77,7 @@ export async function pickComputer(prisma: Prismaish, userId: string, agent: Sub
   const online = devices.filter((device) => deviceOnline(device.lastSeenAt));
   if (!online.length) {
     const last = devices[0]!;
-    throw new RuntimeError(`${label} runs on your computer, and none is online. ${last.name} was last seen ${since(last.lastSeenAt)}. Open Ensemble on it (the desktop app, or \`ensemble\` in a terminal), then try again.`, 503);
+    throw new ComputerOffline(`${label} runs on your computer, and none is online. ${last.name} was last seen ${since(last.lastSeenAt)}. Open Ensemble on it (the desktop app, or \`ensemble\` in a terminal), then try again.`, last.name);
   }
   const ordered = preferred ? [...online.filter((device) => device.id === preferred), ...online.filter((device) => device.id !== preferred)] : online;
   const able = ordered.filter((device) => computerAgents(device).turns >= ASSISTANT_TURNS_MIN);

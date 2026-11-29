@@ -214,7 +214,7 @@ async function followRun(app: FastifyInstance, run: NodeRun, job: JobView | null
       planStep ? `Your step (${planStep.kind}), which Ensemble handed straight to the agent: ${truncateText(planStep.brief.replace(/\s+/g, " "), 800)}` : "",
       step
         ? "This run was for your plan step. If the step is finished, report it with node_step_report (outcome, summary, commit, checks). If it needs one more change, send your session the next message (node_session_send) and reply (no reply). If it cannot be done, report it blocked."
-        : "Report the result to whoever asked (mention them if it was another node), and say what is next.",
+        : "Tell whoever asked in one short message (mention them if it was another node): the outcome first, then what is next only if something is. No recap; with nothing new for them, reply exactly (no reply).",
     ].filter(Boolean).join("\n"),
     private: (shown as Prisma.JsonObject).private === true,
     ...(step ?? {}),

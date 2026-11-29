@@ -24,16 +24,19 @@ import { persistAssistantText, safePublicError, truncateText } from "../lib/text
 import { publishTo } from "./events.js";
 import { chatModelFor, fastChatModel, leadChatModel, type ChatModel } from "./model.js";
 import { canSee, postMessage, roomPeople, roomSettings, visibleWhere } from "./store.js";
-import { cleanReply, NO_REPLY } from "./reply.js";
+import { cleanReply, dropNarration, NO_REPLY } from "./reply.js";
+import { noteLine, postVerdict, type PostTurn } from "./budget.js";
+import { beginUnblockTurn, UNBLOCK_REASON } from "./escalation.js";
+import { PLAN_TOOLS } from "./plan-tools.js";
 import { nodeTools, postAsNode, type Lineage } from "./tools.js";
 import { codeBuiltLog, nodeInstructions, packetSections, packetText, type NodeInstructions } from "./instructions.js";
 import { recordMetric } from "../lib/metrics.js";
 import { helperFolders, helperGrant } from "./helpers.js";
-import { AGENT_EXIT, RuntimeError } from "../lib/runtime-error.js";
+import { AGENT_EXIT, COMPUTER_OFFLINE, ComputerOffline, RuntimeError } from "../lib/runtime-error.js";
 import { addReceipt, allowSteering, closeSteering, CUT_OFF_NOTE, markActed, mayRetry, parkedFor, parkIfAsked, takeOffers, type CutOff, type DispatchOutcome } from "./queue.js";
 import { missionOf, modeFor } from "./device-tools.js";
 import { ownToolAsker } from "./own-tool-asks.js";
-import { afterReport, beginPlanTurn, currentPlan, finishStep, nudgeStep, startPlan, stepCardsWaiting, stepLive, stepPending, stepProgress, stepRow, stepRuns, stopPlans } from "./plans.js";
+import { afterReport, beginPlanTurn, currentPlan, finishStep, notePlan, nudgeStep, startPlan, stepCardsWaiting, stepLive, stepPending, stepProgress, stepRow, stepRuns, stopPlans } from "./plans.js";
 import { actsOnTheWorld, workBoard } from "./work-board.js";
 import { nodeSpaceGateway } from "./spaces.js";
 import { MAX_MEDIA, missionMedia, peekTurnMedia, takeTurnMedia, type Media } from "./media.js";
@@ -46,7 +49,7 @@ import { checkDelivery, deliveredWith, heldCaptures } from "./delivery-claims.js
 import { taskReplyData } from "./task-assignment.js";
 import type { OwnToolEvent } from "../subscriptions/bridge.js";
 import type { NodeTurnPolicy } from "../subscriptions/node-own-tools.js";
-import { saveTrace, setPlacement, TurnTrace } from "./trace.js";
+import { recordDecision, saveTrace, setPlacement, TurnTrace } from "./trace.js";
 import { inTurn } from "./turn-context.js";
 import { turnJournal, uncertainCallsOf } from "./journal.js";
 import { TurnCutOff, type OpenOwnCall } from "../subscriptions/relay.js";
@@ -58,7 +61,7 @@ import { coordinates, leadWriteAreas, tierTools } from "./lead-tier.js";
 import { loadCrewBoard } from "./board.js";
 
 /** Turns that carry on work already under way: they keep every tool (node/skills.ts tiers apply to the others). */
-const CARRIES_ON = new Set(["approval", "run", "attention", "plan", "tool", "work"]);
+const CARRIES_ON = new Set(["approval", "run", "attention", "plan", "tool", "work", "unblock"]);
 
 /** The owner's last words in this thread, for a turn that carries on without new ones. */
 async function ownerLastWords(prisma: PrismaClient, roomId: string, owner: string, where: Record<string, unknown>): Promise<string> {
@@ -80,6 +83,14 @@ function checklistModel(node: NodeAgent, settings: Parameters<typeof fastChatMod
   return "error" in own || isSubscriptionProvider(own.provider) ? null : own;
 }
 
+/**
+ * Turns that wait for their owner's computer when it is offline, rather than fail: a plan's turns (a step's, its
+ * lead's report, re-plan or unblock turn) and work nobody is watching live (a run's end, a watchdog note).
+ */
+function waitsForComputer(turn: Pick<NodeTurn, "planId" | "reason">): boolean {
+  return Boolean(turn.planId) || turn.reason === "run" || turn.reason === "attention" || turn.reason === UNBLOCK_REASON;
+}
+
 /** Whether this turn already made a plan (then it is not run again from the start). */
 async function madePlan(prisma: FastifyInstance["prisma"], nodeId: string, turnId: string): Promise<boolean> {
   return Boolean(await currentPlan(prisma, nodeId, turnId, null));
@@ -96,13 +107,16 @@ export const NODE_CORE_TOOLS = ["hub_list_pages", "hub_read_page", "hub_create_p
 /** coalesced: a newer message from the owner came before this turn acted; the next turn answers both. */
 /** parked: the turn waits for its owner's answer on a card; it ended without a reply, and the answer wakes the node. */
 /** cancelled: its owner stopped it (Stop, a pause, a plan's Stop) while it ran. */
+/** offline: its model runs on its owner's paired computer and none can take it now (`computer`); node/queue.ts parks it until one is back. */
 /**
  * `interrupted`: the computer running the owner's agent was cut off (subscriptions/relay.ts `TurnCutOff`), or the agent
  * exited (`AGENT_EXIT`), after the turn started acting; node/queue.ts resumes it with `resume`. `requeue`: cut off before it did anything; it runs again as it was.
  */
 export type TurnOutcome = {
-  status: "done" | "failed" | "skipped" | "retry" | "coalesced" | "parked" | "cancelled" | "interrupted" | "requeue";
+  status: "done" | "failed" | "skipped" | "retry" | "coalesced" | "parked" | "cancelled" | "interrupted" | "requeue" | "offline";
   model?: string;
+  /** `offline`: the computer the turn waits for. */
+  computer?: string;
   credits?: number | null;
   error?: string;
   /** `attempt`: the resumed turn's, when it counts as a try again (an agent that exited is tried once more). */
@@ -387,10 +401,13 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   // carries on that work (an answer to its card) takes its place and keeps its own note. One resumed after it was cut
   // off also keeps what may already have run (node/queue.ts `resumeTurn`), ahead of the plan's update.
   const planTurn = turn.reason === "plan";
-  const leadPlan = turn.planId && !turn.planStep ? await beginPlanTurn(app, turn.planId, turn.id, { carry: planTurn }) : undefined;
+  // A lead's unblock turn (node/escalation.ts) takes the stuck steps it is for, as its plan is now; never the plan's report or re-plan.
+  const unblock = turn.reason === UNBLOCK_REASON && turn.planId && !turn.planStep ? await beginUnblockTurn(app, turn.planId, turn.originTurnId ?? turn.id) : undefined;
+  if (unblock === null) return { status: "skipped" };
+  const leadPlan = turn.planId && !turn.planStep && !unblock ? await beginPlanTurn(app, turn.planId, turn.id, { carry: planTurn }) : undefined;
   if (leadPlan === null && planTurn) return { status: "skipped" };
-  const resumed = leadPlan && planTurn && turn.note?.startsWith(CUT_OFF_NOTE) ? turn.note : null;
-  const note = planTurn ? ([resumed, leadPlan?.note].filter(Boolean).join("\n\n") || turn.note) : turn.note;
+  const resumed = (leadPlan && planTurn) || unblock ? (turn.note?.startsWith(CUT_OFF_NOTE) ? turn.note : null) : null;
+  const note = unblock ? [resumed, unblock.note].filter(Boolean).join("\n\n") : planTurn ? ([resumed, leadPlan?.note].filter(Boolean).join("\n\n") || turn.note) : turn.note;
   const privateTo = thread.privateTo;
   const lineage: Lineage = {
     rootMessageId: trigger ? (trigger.rootMessageId ?? (trigger.authorKind === "human" ? trigger.id : null)) : null,
@@ -899,6 +916,13 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   if (failure) {
     const error = failure;
     const aborted = deps.signal?.aborted || (error instanceof Error && error.name === "AbortError");
+    if (!aborted && !toolsRan && error instanceof RuntimeError && error.kind === COMPUTER_OFFLINE && waitsForComputer(turn) && !(await madePlan(prisma, node.id, turn.id))) {
+      // Its model runs on its owner's computer, and none can take it now: it waits for one (node/queue.ts `parkOffline`),
+      // its step showing so on the plan card. Nothing happened, so this try leaves no trace and the owner reads no error.
+      await prisma.assistantMessage.delete({ where: { id: userRow.id } }).catch(() => undefined);
+      trace.error = error.message;
+      return { status: "offline", error: error.message, computer: error instanceof ComputerOffline ? error.computer : "your computer" };
+    }
     if (!aborted && error instanceof RuntimeError && error.kind === AGENT_EXIT && turn.attempt === 0) {
       // The owner's agent exited with nothing said, or crashed: tried again once. Without a call that may have run (the
       // tool journal's, the agent's own that act) or a plan it made, it starts again and the journal answers its settled
@@ -995,7 +1019,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   if (step) {
     // A step reports with node_step_report. A reply in prose is not a result: the worker is asked once
     // to report, then the attempt ends unverified. Runs or cards still to come back wake it again.
-    const report = cleanReply(result.content, true);
+    const report = cleanReply(ownLoop ? dropNarration(result.content) : result.content, true);
     const said = report && report !== NO_REPLY ? report : "";
     if (await stepLive(prisma, step.planId, step.stepId)) {
       const runs = await stepRuns(prisma, step.planId, step.stepId);
@@ -1023,12 +1047,16 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
 
   // In its helper's room a node's reply goes to its owner, where it made the helper.
   const { room: replyRoom, privateTo: replyPrivateTo, ownerReads } = await replyTarget();
-  const text = cleanReply(result.content, ownerReads);
+  // On the owner's AI plan the reply is the agent's last message (subscriptions/copilot-output.ts); a computer with an older
+  // Ensemble joins every message of the turn, so the narration before the answer is taken out here too.
+  const replied = cleanReply(ownLoop ? dropNarration(result.content) : result.content, ownerReads);
   const scope = { prisma, node, lineage, dispatch: deps.dispatch };
   // A plan this turn made opens with this reply, as one card, when it is in the same conversation.
   const made = turn.planId ? null : await currentPlan(prisma, node.id, turn.id, null);
   const opensPlan = Boolean(made && made.data.status === "draft" && made.message.roomId === replyRoom.id && made.message.visibleTo.join() === (replyPrivateTo ?? []).join());
-  if (made && made.data.status === "draft") await startPlan(app, made.message.id, opensPlan && text !== NO_REPLY ? text : null);
+  if (made && made.data.status === "draft") await startPlan(app, made.message.id, opensPlan && replied !== NO_REPLY ? replied : null);
+  // The crew's posting budget (node/budget.ts): while a plan runs, its lead talks through the plan card.
+  const text = replied && replied !== NO_REPLY && !opensPlan ? await budgeted(app, { node, turn, trigger, room: replyRoom, privateTo: replyPrivateTo, kind: leadPlan?.kind ?? (unblock ? "unblock" : undefined), made: made?.message.id ?? null, text: replied, tools: result.toolCalls }) : replied;
   // Files shown with the reply: what the node chose (node_show), and a plan's checked media in its report.
   // Only where only the owner reads, like tool chips: sharing them with others is the owner's own act.
   const media: Media[] = takeTurnMedia(turn.id);
@@ -1061,6 +1089,49 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   // The lead's report turn: the plan is done, unless it added steps (they start now).
   if (turn.planId && !turn.planStep) await afterReport(app, turn.planId, turn.id);
   return { status: "done", model: result.model, credits: result.credits };
+}
+
+/**
+ * What reaches the chat of a turn's reply in a crew (node/budget.ts): the reply itself, or nothing when it went
+ * on the plan card as its note or was dropped (the reply stays in the node's conversation and trace either way).
+ */
+async function budgeted(
+  app: FastifyInstance,
+  input: { node: NodeAgent; turn: NodeTurn; trigger: NodeMessage | null; room: NodeRoom; privateTo: string[] | null; kind: "report" | "replan" | "unblock" | undefined; made: string | null; text: string; tools: AssistantToolCall[] },
+): Promise<string> {
+  const { node, room } = input;
+  if (room.kind !== "crew") return input.text;
+  const prisma = app.prisma;
+  const lead = roomSettings(room).leadNodeIds.includes(node.id);
+  // The plan its card can take a note: this turn's own (a plan turn, or one it made), else the latest this lead runs here.
+  const live = { status: { in: ["running", "replanning", "reporting"] } };
+  const plan = lead
+    ? await prisma.nodeMission.findFirst({
+        where: { leadNodeId: node.id, ...live, OR: [{ id: { in: [input.turn.planId, input.made].filter((id): id is string => Boolean(id)) } }, { originRoomId: room.id, originPrivate: Boolean(input.privateTo) }] },
+        orderBy: { createdAt: "desc" },
+        select: { id: true },
+      })
+    : null;
+  const thread = input.privateTo ? { visibleTo: { has: node.userId } } : { visibleTo: { isEmpty: true } };
+  const owner = await prisma.nodeMessage.findFirst({ where: { roomId: room.id, authorKind: "human", kind: "text", ...thread }, orderBy: { seq: "desc" }, select: { seq: true } });
+  const since = await prisma.nodeMessage.findMany({ where: { roomId: room.id, authorKind: "node", kind: "text", seq: { gt: owner?.seq ?? 0 }, ...thread }, orderBy: { seq: "asc" }, take: 20, select: { body: true } });
+  // An answer: to the owner's message, to their answer on a card, or the end of a run outside a plan, which reports to whoever asked for it.
+  const turnKind: PostTurn = input.kind ?? (input.trigger?.authorKind === "human" || input.turn.reason === "approval" || (input.turn.reason === "run" && !input.turn.planId) ? "answer" : "other");
+  const limits = activeHeuristics(app.log).posting;
+  const verdict = postVerdict({
+    crew: true,
+    lead,
+    planLive: Boolean(plan),
+    turn: turnKind,
+    changedPlan: input.tools.some((call) => call.state !== "failed" && PLAN_TOOLS.has(call.name)),
+    text: input.text,
+    since: since.map((row) => row.body),
+    limits,
+  });
+  if (verdict.action === "post") return input.text;
+  if (verdict.action === "note" && plan) await notePlan(app, plan.id, noteLine(input.text));
+  await recordDecision(app, { userId: node.userId, nodeId: node.id, turnId: input.turn.id, kind: "posting", inputs: { roomId: room.id, turn: turnKind, lead, planId: plan?.id ?? null, since: since.length, streak: limits.streak }, choice: { action: verdict.action, why: verdict.why } });
+  return "";
 }
 
 /** One owner-only card with the writes a turn held for approval. */

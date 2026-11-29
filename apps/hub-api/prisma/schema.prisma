@@ -3441,6 +3441,8 @@ model NodeMission {
   /// The owner's own words the mission answers (node/plans.ts `OwnerWords`): { request, at, changes: [{ text, at, steps }] },
   /// the request verbatim and each change they sent while it ran; every task packet carries them.
   ownerWords    Json       @default("{}") @map("owner_words")
+  /// The lead's latest one-line note on the plan card (node/plans.ts notePlan, node/budget.ts): { text, at }. The newest replaces the one before.
+  note          Json?
   createdAt     DateTime   @default(now()) @map("created_at")
   updatedAt     DateTime   @updatedAt @map("updated_at")
   endedAt       DateTime?  @map("ended_at")

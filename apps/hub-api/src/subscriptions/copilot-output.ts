@@ -1,10 +1,16 @@
 import { copilotEventFromSubAgent } from "../workspace/engines/sub-agents.js";
 import type { OwnToolLog } from "./own-tools.js";
 
-/** Consume only events emitted by the Copilot process Ensemble started for this turn. */
+/**
+ * Consume only events emitted by the Copilot process Ensemble started for this turn. The reply is the agent's
+ * last message (the last one with words, when the last is empty): what it wrote before a tool call ("Reading
+ * the pages…") is commentary, streamed live for the working row and never part of the reply.
+ */
 export function copilotOutput(model: string | null, onDelta: (text: string) => void, tools?: OwnToolLog) {
   const result = { text: "", model, tokensIn: null as number | null, tokensOut: null as number | null, costUsd: null };
   let streamed = "";
+  /** Whether a message of the turn's own was streamed or ended yet: the next one starts apart from it on the live row. */
+  let spoke = false;
   const valid = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
   return {
     result,
@@ -27,13 +33,19 @@ export function copilotOutput(model: string | null, onDelta: (text: string) => v
         if (valid(data.outputTokens)) result.tokensOut = (result.tokensOut ?? 0) + data.outputTokens;
         // Copilot's cost field is not USD or Ensemble credits. Do not reinterpret it as either.
       } else if (event.type === "assistant.message_delta" && typeof data.deltaContent === "string" && !sub) {
-        if (!streamed && result.text) onDelta("\n\n");
+        if (!streamed && spoke) onDelta("\n\n");
         streamed += data.deltaContent;
+        spoke = true;
         onDelta(data.deltaContent);
       } else if (event.type === "assistant.message" && typeof data.content === "string" && !sub) {
         const rest = data.content.startsWith(streamed) ? data.content.slice(streamed.length) : streamed ? "" : data.content;
-        if (rest) { if (!streamed && result.text) onDelta("\n\n"); onDelta(rest); }
-        result.text += (result.text ? "\n\n" : "") + data.content;
+        if (rest) {
+          if (!streamed && spoke) onDelta("\n\n");
+          onDelta(rest);
+          spoke = true;
+        }
+        const whole = data.content.trim() ? data.content : streamed;
+        if (whole.trim()) result.text = whole;
         streamed = "";
       }
     },
@@ -59,6 +71,7 @@ export function copilotOutput(model: string | null, onDelta: (text: string) => v
       if (!result.model && models.length === 1) result.model = models[0]![0];
       return { totals: { in: tokensIn, out: tokensOut }, applied: true };
     },
-    finish() { result.text = (result.text + (result.text && streamed ? "\n\n" : "") + streamed).trim(); return result; },
+    // Words streamed after the last whole message (a turn cut off mid-message) are its last message.
+    finish() { result.text = (streamed.trim() ? streamed : result.text).trim(); return result; },
   };
 }
