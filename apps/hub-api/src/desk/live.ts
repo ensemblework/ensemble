@@ -136,7 +136,8 @@ export async function loadDeskLive(db: PrismaClient, userId: string, now = new D
       db.testResult.findMany({ where: { userId }, take: 12 }),
       db.citationLink.findMany({ where: { userId }, take: 16 }),
       db.gradingRow.findMany({ where: { userId }, take: 12 }),
-      db.repo.findMany({ where: { userId, deletedAt: null }, orderBy: { fullName: "asc" }, take: 12, select: { id: true, fullName: true } }),
+      // Every repository: the Repos tab lists them all (Show all), and its count is the real one.
+      db.repo.findMany({ where: { userId, deletedAt: null }, orderBy: { fullName: "asc" }, take: 500, select: { id: true, fullName: true } }),
       db.project.findMany({ where: { userId, deletedAt: null }, orderBy: { name: "asc" }, take: 12, select: { id: true, name: true } }),
       db.task.findMany({
         where: { userId, deletedAt: null, todayFocus: "keep", status: { in: [...OPEN] }, OR: [{ snoozedUntil: null }, { snoozedUntil: { lte: now } }], ...ON_BOARD },

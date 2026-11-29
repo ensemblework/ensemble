@@ -644,36 +644,6 @@ export type RepoRecord = {
 
 export type PreferenceRecord = { id: string; key: string; value: unknown; source: string; confidence: number; evidence: string[] };
 
-export type BoardCard = {
-  id: string;
-  lane: "people" | "projects" | "repos" | "meetings" | "artifacts";
-  kind: "people" | "project" | "repo" | "meeting" | "artifact";
-  title: string;
-  subtitle: string | null;
-  meta: string | null;
-  initials: string;
-  chips: string[];
-  projectIds: string[];
-  personIds: string[];
-  repoIds: string[];
-  artifactKind: string | null;
-  progress: { done: number; total: number } | null;
-  members: string[];
-  language: string | null;
-  day: string | null;
-  month: string | null;
-  activity: Array<{ id: string; title: string; when: string }>;
-  href?: string | null;
-};
-
-export type BoardPayload = {
-  view: "board" | "grid" | "list" | "graph";
-  group: "kind" | "project";
-  groups: Record<string, string[]>;
-  kinds?: Array<BoardCard["lane"]> | null;
-  lanes: Array<{ id: BoardCard["lane"]; label: string; cards: BoardCard[] }>;
-};
-
 /** Which app an item came from. `app` is a BrandLogo key; null when only a label is known. */
 export type ArtifactOrigin = { app: string | null; label: string };
 
@@ -1832,18 +1802,15 @@ export const api = bindClient({
 
   // context
   entities: () => get<{ entities: Entity[] }>("/api/entities"),
-  contextBoard: () => get<BoardPayload>("/api/context/board"),
-  saveContextOrder: (body: Pick<BoardPayload, "view" | "group" | "groups"> & { lanes: Record<string, string[]> }) =>
-    put<{ ok: boolean }>("/api/context/order", body),
   people: () => get<{ people: PersonRecord[] }>("/api/people"),
   createPerson: (data: { name: string; email?: string; role?: string; relationship?: string }) => post("/api/people", data),
   patchPerson: (id: string, data: Record<string, unknown>) => patch(`/api/people/${id}`, data),
-  deletePerson: (id: string) => del(`/api/people/${id}`),
+  deletePerson: (id: string) => del<{ undoEntryId?: string | null }>(`/api/people/${id}`),
   projects: () => get<{ projects: ProjectRecord[] }>("/api/projects"),
   project: (id: string) => get<{ project: ProjectDetail }>(`/api/projects/${id}`),
   createProject: (data: { name?: string; summary?: string } = {}) => post<{ project: { id: string; name: string } }>("/api/projects", data),
   patchProject: (id: string, data: Record<string, unknown>, base?: SaveObject) => patch<{ ok: boolean; project: { content: PageDocument | null; notes: string } }>(`/api/projects/${id}`, data, base),
-  deleteProject: (id: string) => del(`/api/projects/${id}`),
+  deleteProject: (id: string) => del<{ undoEntryId?: string | null }>(`/api/projects/${id}`),
   repos: () => get<{ repos: RepoRecord[] }>("/api/repos"),
   addRepo: (fullName: string) => post("/api/repos", { fullName }),
   patchRepo: (id: string, data: Record<string, unknown>) => patch(`/api/repos/${id}`, data),
@@ -2437,6 +2404,7 @@ export const api = bindClient({
       artifacts: Array<{ id: string; title: string; projectId: string | null; ts: string }>;
       meetings: Array<{ id: string; title: string; personIds: string[]; projectId: string | null; updatedAt: string }>;
       projects: Array<{ id: string; name: string; done: number; total: number }>;
+      projectTotal?: number;
       events: Array<{ id: string; title: string; start: string }>;
       pages: Array<{ taskId: string; title: string; projectId: string | null; lines: string[] }>;
     }>("/api/widgets/feed"),

@@ -2783,12 +2783,10 @@ span.mention:not(.mention-off) {
 }
 /* Task priority is carried by its label; card surfaces stay neutral. */
 .graph-toolbar { container-type: inline-size; }
-.graph-zoom { display: none; }
+/* Zoom and fit live only here (the More menu does not repeat them), so they show at every width. */
+.graph-zoom { display: flex; }
 .graph-count-short { display: none; }
 .graph-kind-label { white-space: nowrap; }
-@container (min-width: 640px) {
-  .graph-zoom { display: flex; }
-}
 @container (max-width: 720px) {
   .graph-count-full { display: none; }
   .graph-count-short { display: inline; }

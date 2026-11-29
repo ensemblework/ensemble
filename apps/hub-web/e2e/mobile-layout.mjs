@@ -120,9 +120,11 @@ try {
       if (tab === "people") await page.locator("[data-person-card]").first().waitFor();
     }
     await snap(page, `hub-context-${width}`);
+    // The old board, grid and list views are gone: an old link lands on Context's tabs.
     await page.goto(`${WEB}/context?view=list`);
-    await page.locator("[data-context-view=list]").waitFor();
-    await fits(page, `Context list ${width}`, "#main-content");
+    await page.locator("[data-context-lens]").waitFor();
+    if (await page.locator("[data-context-view]").count()) throw new Error(`Context ${width}: ?view=list still opens the old surface`);
+    await fits(page, `Context old link ${width}`, "#main-content");
 
     await page.goto(`${WEB}/code?job=${fixture.jobId}`);
     await page.locator("[data-testid=run-code] .cm-editor").waitFor();

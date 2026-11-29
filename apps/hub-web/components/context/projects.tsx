@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Trash2 } from "lucide-react";
+import { Plus } from "lucide-react";
 import { usePeek } from "@/components/shell/peek";
 import { api, type ProjectRecord } from "@/lib/api";
 import { plural } from "@/lib/format";
@@ -10,28 +10,30 @@ import { Spinner, Tag } from "../ui";
 import { LoadError } from "../load-error";
 import { markNewProject, UNTITLED_PROJECT } from "../project/new-project";
 import { markdownPlainText } from "@ensemble/shared-types";
+import { FilterChip, namesLabel } from "./filter-chip";
+import { CardMenu } from "./card-menu";
 
 function ProjectCard({ project }: { project: ProjectRecord }) {
   const client = useQueryClient();
   const toast = useToast();
   const peek = usePeek();
+  const refresh = () => {
+    void client.invalidateQueries({ queryKey: ["projects"] });
+    void client.invalidateQueries({ queryKey: ["widget-feed"] });
+    void client.invalidateQueries({ queryKey: ["graph"] });
+  };
   const remove = useMutation({
     mutationFn: () => api.deleteProject(project.id),
-    onSuccess: () => {
-      toast(`Deleted ${project.name}. Restore it from Settings → Deleted items.`);
-      void client.invalidateQueries({ queryKey: ["projects"] });
+    onSuccess: (result) => {
+      const entry = result?.undoEntryId;
+      toast(`Deleted ${project.name}.`, entry ? { action: { label: "Undo", run: () => void api.undo(entry).then(refresh, (error: Error) => toast(error.message, { tone: "error" })) } } : undefined);
+      refresh();
     },
+    onError: (error) => toast((error as Error).message, { tone: "error" }),
   });
   return (
     <div className="tile lift group relative flex flex-col rounded-xl bg-panel p-4 text-[13px]">
-      <button
-        type="button"
-        className="icon-btn absolute right-2 top-2 h-6 w-6 opacity-0 group-hover:opacity-100"
-        title="Delete project"
-        onClick={() => remove.mutate()}
-      >
-        <Trash2 size={13} />
-      </button>
+      <CardMenu name={project.name} removeLabel="Delete project" disabled={remove.isPending} onRemove={() => remove.mutate()} />
       <button type="button" title={project.name} className="flex min-w-0 items-center gap-2 pr-6 text-left text-[15px] font-semibold leading-5 hover:underline" onClick={() => peek.open(project.id, "project")}>
         <span className={project.name === UNTITLED_PROJECT ? "min-w-0 truncate text-muted" : "min-w-0 truncate"} data-project-name>{project.name}</span>
         {project.status === "done" ? <Tag tone="green">done</Tag> : null}
@@ -57,7 +59,7 @@ function ProjectCard({ project }: { project: ProjectRecord }) {
 }
 
 /** New project works like New page: it is created at once, untitled, and opens with its name focused. */
-export function ProjectsTab({ ids = "" }: { ids?: string }) {
+export function ProjectsTab({ ids = "", onClearIds }: { ids?: string; onClearIds?: () => void }) {
   const client = useQueryClient();
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   const toast = useToast();
@@ -73,9 +75,11 @@ export function ProjectsTab({ ids = "" }: { ids?: string }) {
   });
   const allow = ids ? new Set(ids.split(",").filter(Boolean)) : null;
   const list = (projects.data?.projects ?? []).filter((project) => !allow || allow.has(project.id));
+  const linked = allow ? list.map((project) => project.name) : [];
   const newButton = <button type="button" className="btn" disabled={create.isPending} aria-busy={create.isPending || undefined} onClick={(event) => { if (event.detail < 2) create.mutate(); }}><Plus size={13} /> New project</button>;
   return (
     <div>
+      {allow && onClearIds ? <FilterChip label={linked.length ? `Showing ${namesLabel(linked)}` : "Showing projects from a link"} onClear={onClearIds} /> : null}
       <div className="mb-4 flex items-center justify-between">
         <span className="text-[13px] font-semibold">{plural(list.length, "project")}</span>
         {newButton}

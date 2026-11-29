@@ -604,6 +604,7 @@ body[data-desk-moving="1"], body[data-desk-moving="1"] * { cursor: grabbing !imp
 .desk .llist { flex: 1 1 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; margin: 0 -8px; }
 /* 34px: ROW_H in rows.tsx. */
 .desk .lrow { position: relative; flex: 0 0 34px; height: 34px; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0 8px; border-radius: 6px; font-size: 13px; color: var(--ink); transition: background-color var(--dur-fast) var(--ease); }
+.desk .lrow.is-selected { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 2px 0 0 var(--accent); }
 .desk .lrow + .lrow::before { content: ""; position: absolute; left: 8px; right: 8px; top: 0; height: 1px; background: var(--line); transition: opacity var(--dur-fast) var(--ease); }
 .desk a.lrow:hover { background: var(--hover); }
 .desk a.lrow:hover::before, .desk a.lrow:hover + .lrow::before { opacity: 0; }
