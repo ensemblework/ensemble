@@ -3,11 +3,15 @@
 /** @jsxImportSource react */
 
 import { Plus, Save, Trash2, Undo2, Pencil, FileSpreadsheet } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FILE_FORMATS, type FileRecord } from "@ensemble/shared-types";
-import { filesApi } from "@/lib/api-files";
+import { useSpaceAccess } from "@/lib/access";
+import { ApiError } from "@/lib/api";
+import { FILE_QUERY, filesApi } from "@/lib/api-files";
+import { useLeaveGuard } from "@/lib/leave-guard";
 import { baseName } from "@/lib/files/formats";
-import { buildSheetPatch, cellText, columnName, looksLikeHeader, parseCellInput, readDelimited, readWorkbook, toDelimited, type CellValue, type SheetData, type WorkingRow } from "@/lib/files/sheet";
+import { buildSheetPatch, cellText, columnName, looksLikeHeader, looksNumeric, parseCellInput, readDelimited, readWorkbook, toDelimited, type CellValue, type SheetData, type WorkingRow } from "@/lib/files/sheet";
 import { emitToast } from "@/lib/toast-bus";
 import { Dialog, Spinner, cx } from "../../ui";
 import { useFileSaved } from "../use-file";
@@ -23,11 +27,13 @@ type Book = { sheets: SheetData[]; delimited?: { separator: string; bom: boolean
 type Mode = "cells" | "text" | "copy" | "readonly";
 type Cell = { r: number; c: number };
 
-function useBook(bytes: ArrayBuffer, ext: string): { book: Book | null; error: string | null } {
+/** The workbook in `bytes`; null bytes read nothing. */
+function useBook(bytes: ArrayBuffer | null, ext: string): { book: Book | null; error: string | null } {
   const [state, setState] = useState<{ book: Book | null; error: string | null }>({ book: null, error: null });
   useEffect(() => {
+    if (!bytes) return;
     let live = true;
-    setState({ book: null, error: null });
+    // The previous book stays on screen while new bytes are read, so a save does not flash a spinner.
     const done = (book: Book) => live && setState({ book, error: null });
     const fail = () => live && setState({ book: null, error: "This spreadsheet could not be read. It may be damaged or password-protected." });
     if (ext === "csv" || ext === "tsv") {
@@ -53,31 +59,6 @@ function useBook(bytes: ArrayBuffer, ext: string): { book: Book | null; error: s
     };
   }, [bytes, ext]);
   return state;
-}
-
-/** Asks before leaving with unsaved edits: closing the tab, and links inside the app. */
-function useLeaveGuard(active: boolean) {
-  useEffect(() => {
-    if (!active) return;
-    const beforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    const click = (event: MouseEvent) => {
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      const link = (event.target as Element | null)?.closest?.("a[href]");
-      if (!link || link.getAttribute("target") === "_blank" || link.hasAttribute("download")) return;
-      if (window.confirm("You have unsaved changes in this spreadsheet. Leave without saving them?")) return;
-      event.preventDefault();
-      event.stopPropagation();
-    };
-    window.addEventListener("beforeunload", beforeUnload);
-    document.addEventListener("click", click, true);
-    return () => {
-      window.removeEventListener("beforeunload", beforeUnload);
-      document.removeEventListener("click", click, true);
-    };
-  }, [active]);
 }
 
 function startRows(sheet: SheetData): WorkingRow[] {
@@ -275,7 +256,7 @@ function Grid({ sheet, rows, header, limit, editable, textValues, selected, onSe
                       }}
                       className={cx(
                         "truncate border-b border-r border-line px-2",
-                        typeof cell.value === "number" ? "text-right tabular-nums" : "text-left",
+                        looksNumeric(cell.value) ? "text-right tabular-nums" : "text-left",
                         isHeader ? "bg-hover font-semibold text-ink" : "text-ink/90",
                         active && "shadow-[inset_0_0_0_2px_var(--accent)]",
                       )}
@@ -299,7 +280,11 @@ function Grid({ sheet, rows, header, limit, editable, textValues, selected, onSe
  * saved into the same file on the server, which keeps their formatting; CSV and TSV are
  * saved as text; older formats can be turned into an editable .xlsx.
  */
-export default function SheetViewer({ file, format, bytes, compact }: ViewerProps) {
+export default function SheetViewer({ file: latestFile, format, bytes: latestBytes, compact }: ViewerProps) {
+  // The version being edited. A newer one (saved elsewhere, or by the assistant) waits while there are
+  // unsaved edits; a save then says the file changed instead of writing over it.
+  const [base, setBase] = useState({ file: latestFile, bytes: latestBytes });
+  const { file, bytes } = base;
   const { book, error } = useBook(bytes, format.ext);
   const mode: Mode = format.edit === "cells" ? "cells" : format.edit === "text" ? "text" : ["xls", "ods", "numbers"].includes(format.ext) ? "copy" : "readonly";
   const [active, setActive] = useState(0);
@@ -309,14 +294,26 @@ export default function SheetViewer({ file, format, bytes, compact }: ViewerProp
   const [changed, setChanged] = useState(false);
   const [saving, setSaving] = useState(false);
   const [copying, setCopying] = useState<"ask" | "busy" | null>(null);
+  const [conflict, setConflict] = useState(false);
+  // View-only access to a shared space: the sheet shows, with nothing to edit.
+  const access = useSpaceAccess();
+  const client = useQueryClient();
   const saved = useFileSaved();
-  useLeaveGuard(changed);
+  useLeaveGuard(`sheet:${latestFile.id}`, changed ? "You have unsaved changes in this spreadsheet. Leave without saving them?" : null);
+  // A new version has a new hash; the same file with its text or summary finished does not.
+  const newer = latestFile.sha256 !== file.sha256;
 
   useEffect(() => {
+    if (changed) return;
+    if (latestFile.sha256 === base.file.sha256) {
+      if (latestFile !== base.file) setBase({ file: latestFile, bytes: base.bytes });
+      return;
+    }
+    setBase({ file: latestFile, bytes: latestBytes });
     setDraft({});
-    setChanged(false);
-    setEditing(false);
-  }, [bytes]);
+  }, [latestBytes, latestFile, base, changed]);
+  // After a refused save of an .xlsx: the newer version, read to see whether Keep mine can place the cells.
+  const newerBook = useBook(mode === "cells" && conflict && newer ? latestBytes : null, format.ext);
 
   const sheet = book?.sheets[Math.min(active, (book?.sheets.length ?? 1) - 1)];
   const header = useMemo(() => (sheet ? looksLikeHeader(sheet.rows) : false), [sheet]);
@@ -330,7 +327,7 @@ export default function SheetViewer({ file, format, bytes, compact }: ViewerProp
   }
 
   const tooBig = book.sheets.some((entry) => entry.truncated);
-  const canEdit = (mode === "cells" || mode === "text") && !tooBig && !compact;
+  const canEdit = (mode === "cells" || mode === "text") && !tooBig && !compact && access.canEdit;
   const rows = draft[active] ?? null;
   const change = (cell: Cell, value: CellValue) => {
     const working = draft[active] ?? startRows(sheet);
@@ -362,19 +359,31 @@ export default function SheetViewer({ file, format, bytes, compact }: ViewerProp
     setChanged(false);
     setEditing(false);
   };
-  const save = async () => {
+  // Rows added or deleted are placed by their numbers in the version opened: they cannot go onto a newer one.
+  const reshaped = Object.entries(draft).some(([index, working]) => working.length !== book.sheets[Number(index)]?.rows.length || working.some((row) => row.origin === null));
+  // Keep mine writes cells by row number: when the newer version has rows added or removed, those numbers point elsewhere.
+  const shifted = Boolean(newerBook.book) && book.sheets.some((entry, index) => {
+    if (!draft[index]) return false;
+    const other = newerBook.book!.sheets.find((row) => row.name === entry.name);
+    return !other || other.rows.length !== entry.rows.length;
+  });
+  const checking = mode === "cells" && conflict && !reshaped && !newerBook.book;
+  /** `over`: save over a newer version anyway (Keep mine). */
+  const save = async (over = false) => {
     setSaving(true);
+    setConflict(false);
+    const expectedSha256 = over ? undefined : file.sha256;
     try {
       let result: { file: FileRecord } | null = null;
       if (mode === "cells") {
         const patch = buildSheetPatch(
           book.sheets.flatMap((entry, index) => (draft[index] ? [{ name: entry.name, original: originalValues(entry), rows: draft[index]! }] : [])),
         );
-        if (patch.sheets.length) result = await filesApi.saveCells(file.id, patch);
+        if (patch.sheets.length) result = await filesApi.saveCells(file.id, { ...patch, ...(expectedSha256 ? { expectedSha256 } : {}) });
       } else if (book.delimited) {
         const values = (draft[0] ?? startRows(book.sheets[0]!)).map((row) => row.values);
         const text = toDelimited(values, book.delimited.separator, book.delimited.newline);
-        result = await filesApi.replace(file.id, { bytes: new TextEncoder().encode(book.delimited.bom ? `\uFEFF${text}` : text) });
+        result = await filesApi.replace(file.id, { bytes: new TextEncoder().encode(book.delimited.bom ? `\uFEFF${text}` : text), expectedSha256 });
       }
       setChanged(false);
       setEditing(false);
@@ -384,10 +393,20 @@ export default function SheetViewer({ file, format, bytes, compact }: ViewerProp
         emitToast(`Saved ${result.file.filename}.`, { tone: "ok" });
       }
     } catch (caught) {
-      emitToast(caught instanceof Error ? caught.message : "Could not save the spreadsheet.", { tone: "error" });
+      if (caught instanceof ApiError && caught.status === 409) {
+        // Someone saved a newer version: the edits stay until the person chooses.
+        setConflict(true);
+        void client.invalidateQueries({ queryKey: FILE_QUERY.one(file.id) });
+      } else emitToast(caught instanceof Error ? caught.message : "Could not save the spreadsheet.", { tone: "error" });
     } finally {
       setSaving(false);
     }
+  };
+  /** Drops the edits and shows the newest version. */
+  const reload = () => {
+    setConflict(false);
+    discard();
+    void client.invalidateQueries({ queryKey: FILE_QUERY.one(file.id) });
   };
   const makeCopy = async () => {
     setCopying("busy");
@@ -395,7 +414,7 @@ export default function SheetViewer({ file, format, bytes, compact }: ViewerProp
       const XLSX = await import("xlsx");
       const workbook = XLSX.read(new Uint8Array(bytes), { type: "array", cellFormula: true, cellStyles: true, cellNF: true });
       const out = new Uint8Array(XLSX.write(workbook, { type: "array", bookType: "xlsx" }) as ArrayBuffer);
-      const result = await filesApi.replace(file.id, { bytes: out, filename: `${baseName(file.filename)}.xlsx`, mediaType: XLSX_TYPE });
+      const result = await filesApi.replace(file.id, { bytes: out, filename: `${baseName(file.filename)}.xlsx`, mediaType: XLSX_TYPE, expectedSha256: file.sha256 });
       saved(result.file);
       emitToast(`${result.file.filename} is ready to edit.`, { tone: "ok" });
       setCopying(null);
@@ -448,7 +467,7 @@ export default function SheetViewer({ file, format, bytes, compact }: ViewerProp
         </span>
         {editing ? (
           <span className="flex flex-wrap items-center gap-1">
-            {changed ? <span className="px-1 text-warn">Unsaved changes</span> : null}
+            {changed ? <span className="px-1 text-warn">{newer ? "Unsaved changes · a newer version was saved" : "Unsaved changes"}</span> : null}
             <button type="button" className="btn-ghost" onClick={addRow}>
               <Plus size={13} aria-hidden /> Add row
             </button>
@@ -466,7 +485,7 @@ export default function SheetViewer({ file, format, bytes, compact }: ViewerProp
           <button type="button" className="btn" onClick={() => setEditing(true)}>
             <Pencil size={13} aria-hidden /> Edit
           </button>
-        ) : mode === "copy" ? (
+        ) : mode === "copy" && access.canEdit ? (
           <button type="button" className="btn" onClick={() => setCopying("ask")}>
             <FileSpreadsheet size={13} aria-hidden /> Make an editable .xlsx copy
           </button>
@@ -507,6 +526,31 @@ export default function SheetViewer({ file, format, bytes, compact }: ViewerProp
           ))}
         </div>
       ) : null}
+      <Dialog open={conflict} onClose={() => setConflict(false)} title={`${file.filename} changed`} width={460}>
+        <div className="space-y-3 text-[13px] leading-5" data-sheet-conflict>
+          <p>A newer version was saved after you opened it. Your edits are still here.</p>
+          {mode === "cells" && reshaped ? (
+            <p className="text-muted">Rows you added or deleted cannot be placed on the newer version: reload, then make them again.</p>
+          ) : mode === "cells" && shifted ? (
+            <p className="text-muted">The newer version has rows added or removed, so your cells would land in the wrong rows: reload, then make your edits again.</p>
+          ) : (
+            <p className="text-muted">{mode === "cells" ? (checking ? "Checking the newer version…" : "Keep mine writes the cells you changed into the newer version.") : "Keep mine saves your version over the newer one."}</p>
+          )}
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" className="btn-ghost" onClick={() => setConflict(false)}>
+              Cancel
+            </button>
+            <button type="button" className="btn" onClick={reload}>
+              Reload
+            </button>
+            {mode === "cells" && (reshaped || shifted) ? null : (
+              <button type="button" className="btn-primary" disabled={saving || checking} onClick={() => void save(true)}>
+                {saving ? <Spinner size={12} /> : null} Keep mine
+              </button>
+            )}
+          </div>
+        </div>
+      </Dialog>
       <Dialog open={copying !== null} onClose={() => setCopying(null)} title="Make an editable copy" width={460}>
         <div className="space-y-3 text-[13px] leading-5">
           <p>

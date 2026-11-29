@@ -11,18 +11,21 @@ import { FILE_QUERY, filesApi, formatBytes } from "@/lib/api-files";
 import { FILE_ACCEPT } from "@/lib/files/formats";
 import { useSpaceAccess } from "@/lib/access";
 import { relative } from "@/lib/format";
+import { useLeaveGuard } from "@/lib/leave-guard";
 import { BrandLogo, brandName } from "../connectors/brand-logo";
 import { LoadError } from "../load-error";
 import { Dialog, Empty, PageHeader, SkeletonRows, cx } from "../ui";
 import { DeleteFileDialog } from "./delete-file";
 import { FileIcon } from "./file-icon";
 import { ImportFromApps } from "./import-from-apps";
-import { useBlobUrl, useFileBytes } from "./use-file";
+import { useBlobUrl, useFileThumb } from "./use-file";
 import { useFileUploads, type Duplicate, type DuplicateChoice, type UploadItem } from "./use-uploads";
 
 const KIND_ORDER: FileKind[] = ["pdf", "document", "slides", "sheet", "image", "text", "code", "audio", "video", "other"];
 const THUMB_MAX = 4 * 1024 * 1024;
 const VIEW_KEY = "ensemble.files.view";
+/** Files drawn at a time; Show more adds the next ones. */
+const PAGE = 60;
 
 export function usageLine(usage: FileUsage): string | null {
   if (usage.maxCount === null) return null;
@@ -74,8 +77,8 @@ function ImageThumb({ file }: { file: FileRecord }) {
     return () => observer.disconnect();
   }, []);
   const format = fileFormat(file.filename);
-  const bytes = useFileBytes(file, seen);
-  const url = useBlobUrl(bytes.data, format.mime);
+  const thumb = useFileThumb(file, format.mime, seen);
+  const url = useBlobUrl(thumb.data, thumb.data?.type || format.mime);
   return (
     <span ref={ref} className="flex h-full w-full items-center justify-center overflow-hidden">
       {url ? <img src={url} alt="" className="h-full w-full object-cover" draggable={false} /> : <FileIcon kind="image" size={40} />}
@@ -167,7 +170,7 @@ function FileLine({ file, onRemove }: { file: FileRecord; onRemove?: () => void 
   );
 }
 
-export function Uploads({ items, onDismiss }: { items: UploadItem[]; onDismiss: (key: string) => void }) {
+export function Uploads({ items, onDismiss, onCancel }: { items: UploadItem[]; onDismiss: (key: string) => void; onCancel: (key: string) => void }) {
   if (!items.length) return null;
   return (
     <ul className="mb-4 space-y-1.5 rounded-xl border border-line bg-panel p-3 text-[12.5px]" aria-label="Uploads" data-testid="file-uploads">
@@ -184,6 +187,8 @@ export function Uploads({ items, onDismiss }: { items: UploadItem[]; onDismiss: 
             <span className="flex flex-1 items-center gap-1 text-muted">
               <CheckCircle2 size={13} className="text-ok" aria-hidden /> Uploaded
             </span>
+          ) : item.state === "cancelled" ? (
+            <span className="flex-1 text-muted">Cancelled</span>
           ) : (
             <span className="flex flex-1 items-center gap-2">
               <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-line" role="progressbar" aria-label={`Uploading ${item.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(item.progress * 100)}>
@@ -193,12 +198,14 @@ export function Uploads({ items, onDismiss }: { items: UploadItem[]; onDismiss: 
             </span>
           )}
           <span className="w-16 text-right text-faint">{formatBytes(item.size)}</span>
-          {item.state === "done" || item.state === "failed" ? (
+          {item.state === "done" || item.state === "failed" || item.state === "cancelled" ? (
             <button type="button" className="icon-btn" aria-label={`Dismiss ${item.name}`} onClick={() => onDismiss(item.key)}>
               <X size={13} />
             </button>
           ) : (
-            <span className="w-7" />
+            <button type="button" className="icon-btn" aria-label={`Cancel ${item.name}`} title="Cancel" onClick={() => onCancel(item.key)}>
+              <X size={13} />
+            </button>
           )}
         </li>
       ))}
@@ -207,12 +214,12 @@ export function Uploads({ items, onDismiss }: { items: UploadItem[]; onDismiss: 
 }
 
 /** Files picked again that are already in Files: skip them, keep both, or put the new version in the old one's place. */
-export function DuplicateDialog({ duplicates, onChoose }: { duplicates: Duplicate[] | null; onChoose: (choice: DuplicateChoice | "cancel") => void }) {
+export function DuplicateDialog({ duplicates, onChoose }: { duplicates: Duplicate[] | null; onChoose: (choice: DuplicateChoice) => void }) {
   const rows = duplicates ?? [];
   const versions = rows.filter((row) => row.same === "name").length;
   const title = rows.length === 1 ? `You already have ${shortFileName(rows[0]!.match.filename, 40)}` : `${rows.length} of these are already in Files`;
   return (
-    <Dialog open={duplicates !== null} onClose={() => onChoose("cancel")} title={title} width={480}>
+    <Dialog open={duplicates !== null} onClose={() => onChoose("skip")} title={title} width={480}>
       <div className="space-y-3 text-[13px] leading-5" data-testid="file-duplicates">
         <ul className="max-h-48 space-y-1.5 overflow-y-auto">
           {rows.map((row, index) => (
@@ -247,14 +254,28 @@ export function DuplicateDialog({ duplicates, onChoose }: { duplicates: Duplicat
   );
 }
 
-/** Drag files anywhere on the screen to upload them. */
-function useDropAnywhere(onFiles: (files: File[]) => void): boolean {
+/** Drag files anywhere on the screen to upload them. Off (`enabled` false) for view-only access. */
+function useDropAnywhere(onFiles: (files: File[]) => void, enabled: boolean): boolean {
   const [over, setOver] = useState(false);
   const handler = useRef(onFiles);
   handler.current = onFiles;
   useEffect(() => {
-    let depth = 0;
     const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
+    if (!enabled) {
+      // Nothing to add with view-only access, but a dropped file must not open in place of Ensemble.
+      const block = (event: DragEvent) => {
+        if (!hasFiles(event)) return;
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = "none";
+      };
+      window.addEventListener("dragover", block);
+      window.addEventListener("drop", block);
+      return () => {
+        window.removeEventListener("dragover", block);
+        window.removeEventListener("drop", block);
+      };
+    }
+    let depth = 0;
     const enter = (event: DragEvent) => {
       if (!hasFiles(event)) return;
       event.preventDefault();
@@ -289,7 +310,7 @@ function useDropAnywhere(onFiles: (files: File[]) => void): boolean {
       window.removeEventListener("dragleave", leave);
       window.removeEventListener("drop", drop);
     };
-  }, []);
+  }, [enabled]);
   return over;
 }
 
@@ -311,11 +332,15 @@ function YourFiles() {
   // The empty search holds the account's usage, which uploads check before sending, and every kind of file kept.
   const everything = useQuery({ queryKey: FILE_QUERY.list(""), queryFn: () => filesApi.list(""), enabled: Boolean(q) });
   const [kind, setKind] = useState<FileKind | "all">("all");
+  const [limit, setLimit] = useState(PAGE);
+  useEffect(() => setLimit(PAGE), [q, kind]);
   const [view, setView] = useState<"grid" | "list">("grid");
   const [importing, setImporting] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const uploads = useFileUploads();
-  const dropping = useDropAnywhere(uploads.start);
+  const dropping = useDropAnywhere(uploads.start, canEdit);
+  // Leaving while files are still sending: the uploads would stop showing, so it asks first.
+  useLeaveGuard("files:uploads", uploads.busy ? "Files are still uploading. Leave this screen anyway?" : null);
 
   useEffect(() => {
     try {
@@ -355,6 +380,7 @@ function YourFiles() {
         title="Files"
         description="Preview, edit and attach your documents, slides and pictures."
         actions={
+          canEdit ? (
           <>
             <button type="button" className="btn" onClick={() => setImporting(true)}>
               <Plug size={13} aria-hidden /> Add from your apps
@@ -376,11 +402,12 @@ function YourFiles() {
               }}
             />
           </>
+          ) : null
         }
       />
-      <div id="files-panel" role="tabpanel" aria-label="Your files">
+      <div id="files-panel">
         {usage ? <UsageMeter usage={usage} /> : null}
-        <Uploads items={uploads.items} onDismiss={uploads.dismiss} />
+        <Uploads items={uploads.items} onDismiss={uploads.dismiss} onCancel={uploads.cancel} />
 
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <label className="flex h-9 min-w-0 flex-[1_1_16rem] items-center gap-2 rounded-lg border border-line bg-panel px-2.5 focus-within:border-line-strong">
@@ -429,7 +456,7 @@ function YourFiles() {
                   kind === value ? "border-accent bg-accent-soft font-medium text-ink" : "border-line text-muted hover:text-ink",
                 )}
               >
-                {value === "all" ? "All" : FILE_KIND_LABEL[value]}
+                {value === "all" ? "All" : value === "other" ? "Other" : FILE_KIND_LABEL[value]}
               </button>
             ))}
           </div>
@@ -443,7 +470,7 @@ function YourFiles() {
           q ? (
             <p className="text-[13.5px] text-muted">No files match “{q}”.</p>
           ) : (
-            <Empty title="No files yet">Upload a file, drop files anywhere on this screen, or add them from your apps.</Empty>
+            <Empty title="No files yet">{canEdit ? "Upload a file, drop files anywhere on this screen, or add them from your apps." : null}</Empty>
           )
         ) : !shown.length ? (
           <p className="text-[13.5px] text-muted" data-testid="files-no-kind">
@@ -454,17 +481,24 @@ function YourFiles() {
           </p>
         ) : view === "grid" ? (
           <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" aria-label="Files">
-            {shown.map((file) => (
+            {shown.slice(0, limit).map((file) => (
               <FileCard key={file.id} file={file} onRemove={canEdit ? () => setRemoving(file) : undefined} />
             ))}
           </ul>
         ) : (
           <ul className="space-y-0.5" aria-label="Files">
-            {shown.map((file) => (
+            {shown.slice(0, limit).map((file) => (
               <FileLine key={file.id} file={file} onRemove={canEdit ? () => setRemoving(file) : undefined} />
             ))}
           </ul>
         )}
+        {shown.length > limit ? (
+          <div className="mt-4 flex justify-center">
+            <button type="button" className="btn" onClick={() => setLimit((count) => count + PAGE)} data-testid="files-more">
+              Show more ({(shown.length - limit).toLocaleString()} more)
+            </button>
+          </div>
+        ) : null}
 
         {dropping ? (
           <div className="pointer-events-none fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-6" data-testid="file-drop-overlay">

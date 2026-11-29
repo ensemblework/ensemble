@@ -1,5 +1,5 @@
 /**
- * Evidence on the computer (docs/32 §7): each run has one evidence folder in Ensemble's data folder,
+ * Evidence on the computer (docs/32 §5): each run has one evidence folder in Ensemble's data folder,
  * never in the repository. A file the worker attaches is read here once, by descriptor, and copied in:
  * no link is followed, only a regular file with one name is read, the path is checked again after it
  * is opened (so a file swapped between the check and the read is caught), and key, certificate,

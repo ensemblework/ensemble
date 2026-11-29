@@ -5,7 +5,8 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { api, type AgentState } from "@/lib/api";
-import { INVALIDATES, LiveProvider, useLive } from "./live";
+import { fileListOrRecord } from "@/lib/api-files";
+import { INVALIDATES, LiveProvider, refreshActedKey, useLive } from "./live";
 
 (globalThis as { React?: typeof React }).React = React;
 Object.defineProperty(globalThis, "CustomEvent", { configurable: true, value: window.CustomEvent });
@@ -86,4 +87,26 @@ test("a task changed anywhere, an undo or an assistant change refreshes Today's 
   const has = (event: string, key: string) => (INVALIDATES[event] ?? []).some((row) => row[0] === key);
   for (const event of ["task", "undo.changed", "assistant.acted"]) assert.equal(has(event, "desk-live"), true, event);
   assert.equal(has("undo.changed", "preferences"), true, "an undone tile layout change shows at once");
+});
+
+test("a file added, edited or moved to Trash anywhere refreshes the file lists and records, never bytes or thumbnails", () => {
+  assert.equal(INVALIDATES.documents, undefined, "a prefix would reach every file's bytes too");
+  for (const key of [["files", ""], ["files", "budget"], ["files", "one", "f1"]]) assert.equal(fileListOrRecord(key), true, JSON.stringify(key));
+  for (const key of [["files", "original", "f1", "sha"], ["files", "thumb", "f1", "sha"], ["files", "import-sources"], ["pages"]]) assert.equal(fileListOrRecord(key), false, JSON.stringify(key));
+});
+
+test("an assistant or editor change that names files refreshes lists and records, never originals or thumbnails", async () => {
+  const client = new QueryClient();
+  const keys = [["files", ""], ["files", "one", "f1"], ["files", "original", "f1", "sha"], ["files", "thumb", "f1", "sha"], ["pages"]];
+  for (const key of keys) client.setQueryData(key, { ok: true });
+  refreshActedKey(client, "files");
+  refreshActedKey(client, "pages");
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const stale = (key: unknown[]) => client.getQueryState(key)?.isInvalidated ?? false;
+  assert.equal(stale(["files", ""]), true);
+  assert.equal(stale(["files", "one", "f1"]), true);
+  assert.equal(stale(["files", "original", "f1", "sha"]), false, "an original is cached by hash");
+  assert.equal(stale(["files", "thumb", "f1", "sha"]), false, "a thumbnail is cached by hash");
+  assert.equal(stale(["pages"]), true, "other keys refresh as before");
+  client.clear();
 });

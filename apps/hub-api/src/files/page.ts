@@ -85,6 +85,14 @@ export function pageFromFile(filename: string, bytes: Uint8Array): PageDocument 
   return { type: "doc", content: nodes.length ? nodes : [{ type: "paragraph" }] };
 }
 
+/** The text of the document's first heading ("Retry budget"), or null when it has none. */
+export function firstHeading(content: PageDocument | null | undefined): string | null {
+  const text = (node: PageNode): string => (typeof node.text === "string" ? node.text : (node.content ?? []).map(text).join(""));
+  const heading = (content?.content ?? []).find((node) => node.type === "heading");
+  const title = heading ? text(heading).replace(/\s+/g, " ").trim() : "";
+  return title ? title.slice(0, 200) : null;
+}
+
 /** Page title from a file name: "Q3 field notes.md" → "Q3 field notes". */
 export function pageTitle(filename: string): string {
   const dot = filename.lastIndexOf(".");

@@ -84,7 +84,7 @@ The space owner's limits apply, whoever adds the person (an Ensemble Node room's
 
 **Context is shared, the owner's inbox is not.** Members see the space's people, projects, repos, meeting notes, documents and work artifacts (files, pull requests, issues, commits, transcripts).
 
-Mail, chat and channel messages and calendar events synced by the owner's apps (`PRIVATE_ARTIFACT_KINDS` in `sharing/context.ts`), and connector sync state, are left out of every list, search, graph and assistant answer a member reaches. Tasks proposed from those messages stay visible. Members read Files → From your apps (`GET /api/artifacts`, `/api/artifacts/:id`); only the owner removes an item.
+Mail, chat and channel messages and calendar events synced by the owner's apps (`PRIVATE_ARTIFACT_KINDS` in `sharing/context.ts`), and connector sync state, are left out of every list, search, graph and assistant answer a member reaches. Tasks proposed from those messages stay visible. Members read the kept app items (`GET /api/artifacts`, `/api/artifacts/:id`); only the owner removes one.
 
 **Trash.** Items in Trash are unavailable to members, recipients and link visitors (`resourceTitle` in `sharing/store.ts` and `pages/store.ts` check `deletedAt`). Restore brings the item back with its shares and links.
 
@@ -197,7 +197,7 @@ Open the same page or task page to write together. Everyone edits one live docum
 
 | Code | Cause |
 |---|---|
-| 400 `COLLAB_REJECTED` | U+0000 or a lone surrogate (half an emoji) in parsed text or attribute values; an unknown mention kind; blocks nested over 48 deep; a `data:` image over 2 MiB the page did not already hold ([32 §6](32_FILES.md#images-in-pages)) |
+| 400 `COLLAB_REJECTED` | U+0000 or a lone surrogate (half an emoji) in parsed text or attribute values; an unknown mention kind; blocks nested over 48 deep; a `data:` image over 2 MiB the page did not already hold ([32 §4](32_FILES.md#images-in-pages)) |
 | 413 `COLLAB_TOO_LARGE` | a step over 1 MB; over 1,000 steps; growing the page past 4,200,000 positions or 8,000,000 characters of JSON (at least what a 4 MiB page save holds) |
 
 Only growth past a limit is refused, so an oversized page can still be shortened. A refusal names the step (`step`): if no other steps arrived since, the editor drops it, moves later typing past it (`without`), sends the rest and says what was removed; otherwise it asks again. A body-limit 413 counts the same for one step; with several, the editor then sends one step per request.

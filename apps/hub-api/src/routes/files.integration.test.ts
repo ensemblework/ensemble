@@ -274,10 +274,14 @@ test("files become pages: Markdown, code and CSV on the server, PDF from the bro
   const made = await ok<{ pageId: string }>(mira.inject({ method: "POST", url: `/api/documents/${notes.id}/page`, payload: {} }), 201);
   claim("POST /api/documents/:id/page", "happy-path");
   const page = await ok<Page>(mira.inject({ method: "GET", url: `/api/pages/${made.pageId}` }));
-  assert.equal(page.title, "Visit notes");
+  assert.equal(page.title, "Fieldnote visit", "the document's own first heading names the page");
   assert.deepEqual(page.content.content.map((node) => node.type), ["heading", "bulletList"]);
   assert.deepEqual(page.sourceFile, { id: notes.id, filename: "Visit notes.md", format: "md", hasStyle: false });
   assert.equal((await db.taskPage.findUniqueOrThrow({ where: { id: made.pageId } })).sourceFileId, notes.id);
+  // The file's record lists the pages made from it, so Make a page can offer them before making another.
+  const withPages = await ok<{ file: { id: string }; pages: Array<{ id: string; title: string }> }>(mira.inject({ method: "GET", url: `/api/documents/${notes.id}` }));
+  assert.deepEqual(withPages.pages, [{ id: made.pageId, title: "Fieldnote visit" }]);
+  assert.deepEqual((await ok<{ pages: unknown[] }>(mira.inject({ method: "GET", url: `/api/documents/${(await uploaded(mira, "Empty notes.md", "plain words\n")).id}` }))).pages, []);
 
   const code = await uploaded(mira, "sync.py", "print('Fieldnote')\n");
   const codePage = await ok<{ pageId: string }>(mira.inject({ method: "POST", url: `/api/documents/${code.id}/page`, payload: { title: "Sync script" } }), 201);
@@ -287,7 +291,9 @@ test("files become pages: Markdown, code and CSV on the server, PDF from the bro
 
   const csv = await uploaded(mira, "people.csv", "name,team\nMira Chen,Research\n");
   const csvPage = await ok<{ pageId: string }>(mira.inject({ method: "POST", url: `/api/documents/${csv.id}/page` }), 201);
-  assert.equal((await ok<Page>(mira.inject({ method: "GET", url: `/api/pages/${csvPage.pageId}` }))).content.content[0]!.type, "table");
+  const csvDoc = await ok<Page>(mira.inject({ method: "GET", url: `/api/pages/${csvPage.pageId}` }));
+  assert.equal(csvDoc.content.content[0]!.type, "table");
+  assert.equal(csvDoc.title, "people", "with no heading, the file name names the page");
 
   const pdf = await uploaded(mira, "Fieldnote brief.pdf", makePdf(["Mira Chen at Fieldnote"]));
   assert.equal(pdf.textStatus, "queued");
@@ -373,7 +379,12 @@ test("a shared page or public link opens the files placed on it, read-only, and 
   const share = { "x-ensemble-share": shares.shares[0]!.id };
   const asCara = (request: InjectOptions) => cara.inject({ ...request, headers: { ...(request.headers as Record<string, string>), ...share } });
 
-  assert.equal((await ok<{ file: FileRecord }>(asCara({ method: "GET", url: `/api/documents/${placed.id}` }))).file.filename, "Placed brief.md");
+  // The owner's other pages made from the file stay theirs: a share or link opens the file, not that list.
+  const mine = await ok<{ pageId: string }>(owner.inject({ method: "POST", url: `/api/documents/${placed.id}/page`, payload: {} }), 201);
+  assert.deepEqual((await ok<{ pages: Array<{ id: string }> }>(owner.inject({ method: "GET", url: `/api/documents/${placed.id}` }))).pages.map((row) => row.id), [mine.pageId]);
+  const opened = await ok<{ file: FileRecord; pages?: unknown }>(asCara({ method: "GET", url: `/api/documents/${placed.id}` }));
+  assert.equal(opened.file.filename, "Placed brief.md");
+  assert.equal("pages" in opened, false, "no page ids or titles through a share");
   assert.equal((await asCara({ method: "GET", url: `/api/documents/${placed.id}/original` })).body, "# Placed");
   assert.equal((await ok<{ text: string }>(asCara({ method: "GET", url: `/api/documents/${placed.id}/text` }))).text, "# Placed");
   for (const url of [`/api/documents/${elsewhere.id}`, `/api/documents/${elsewhere.id}/original`, `/api/documents/${placed.id}/style`, "/api/documents"]) {
@@ -387,6 +398,9 @@ test("a shared page or public link opens the files placed on it, read-only, and 
   const link = await ok<{ link: { token: string } }>(owner.inject({ method: "POST", url: "/api/links", payload: { kind: "page", resourceId: page.page.id, role: "view" } }), 201);
   const anon = (url: string) => harness.app.inject({ method: "GET", url, headers: { "x-ensemble-link": link.link.token, "x-ensemble-visitor": "visitor-files-123" } });
   assert.equal((await anon(`/api/documents/${placed.id}/original`)).body, "# Placed");
+  const linked = await anon(`/api/documents/${placed.id}`);
+  assert.equal(linked.statusCode, 200);
+  assert.equal("pages" in linked.json(), false, "no page ids or titles through a public link");
   assert.equal((await anon(`/api/documents/${elsewhere.id}/original`)).statusCode, 403);
 
   await ok(owner.inject({ method: "PUT", url: `/api/pages/${page.page.id}`, payload: { revision: 2, content: { type: "doc", content: [{ type: "paragraph" }] } } }));

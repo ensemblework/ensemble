@@ -32,6 +32,6 @@ export async function fileImportRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(429).send({ error: LIMIT.error });
     }
     const { file, existing } = await importFromApp(app.prisma, request.userId, ref);
-    return reply.code(existing ? 200 : 201).send({ file });
+    return reply.code(existing ? 200 : 201).send({ file, existing });
   });
 }

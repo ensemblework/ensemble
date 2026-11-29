@@ -1,12 +1,13 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useState } from "react";
 import { HUB_API, api } from "@/lib/api";
 import { loadFailureKind } from "@/lib/load-failure";
 import { isSilentCancellation } from "@/lib/fetch-cancel";
 import { LIVE_OPENED_EVENT, LIVE_REOPENED_EVENT, PAGE_STEPS_EVENT, eventSourceInit, eventsStreamUrl } from "@/lib/events";
-import { invalidateSoon } from "@/lib/invalidate";
+import { invalidateSoon, invalidateWhereSoon } from "@/lib/invalidate";
+import { fileListOrRecord } from "@/lib/api-files";
 import { notify, notifyDecision } from "@/lib/notify";
 import { presenceStore } from "@/lib/presence";
 import { consumeFlash, flash } from "@/lib/flash";
@@ -28,6 +29,13 @@ const LiveContext = createContext<LiveState>({ connected: false, dropped: false,
 export const useLive = () => useContext(LiveContext);
 
 /** Which cached queries each server event makes stale. */
+/** What an assistant or editor change names. File tools name "files": refresh the file lists and records only,
+ * never every original and thumbnail (those are cached by hash). */
+export function refreshActedKey(client: QueryClient, key: string): void {
+  if (key === "files" || key === "documents") invalidateWhereSoon(client, key, fileListOrRecord);
+  else invalidateSoon(client, [key]);
+}
+
 export const INVALIDATES: Record<string, string[][]> = {
   // Today reads tasks through its own payload (`desk-live`), so a change anywhere refreshes its tiles too.
   task: [["tasks"], ["task"], ["desk-live"], ["pages"], ["boards"], ["labels"], ["workspace"], ["graph"], ["entities"], ["task-jobs"], ["shell"], ["notifications"], ["code-threads"], ["code-thread"]],
@@ -54,7 +62,6 @@ export const INVALIDATES: Record<string, string[][]> = {
   context: [["people"], ["projects"], ["project"], ["repos"], ["graph"], ["entities"], ["artifacts"], ["desk-live"], ["widget-feed"], ["context-item"]],
   sync: [["connections"], ["calendar"], ["artifacts"], ["shell"]],
   "assistant.acted": [["tasks"], ["desk-live"], ["labels"], ["projects"], ["deliverables"], ["reminders"], ["skills"], ["graph"], ["shell"]],
-  documents: [["documents"]],
   "reminder.due": [["reminders"], ["shell"]],
   routine: [["routines"], ["morning-brief"], ["notifications"], ["assistant-messages"], ["assistant-chats"]],
   // An Undo can also bring back a person or project removed on Context.
@@ -153,11 +160,14 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
           for (const queryKey of keys) invalidateSoon(client, queryKey);
         });
       }
+      // A file added, edited or moved to Trash anywhere (Files, the assistant, an editor key): the lists and
+      // records refresh; an open file loads new bytes only when its record has a new hash.
+      source.addEventListener("documents", () => invalidateWhereSoon(client, "documents", fileListOrRecord));
       // A tool also names what it changed (pages, diagrams, plots, meetings…); the list above covers the usual ones.
       source.addEventListener("assistant.acted", (event) => {
         try {
           const data = JSON.parse((event as MessageEvent<string>).data) as { keys?: unknown; appearance?: unknown };
-          for (const key of Array.isArray(data.keys) ? data.keys : []) if (typeof key === "string") invalidateSoon(client, [key]);
+          for (const key of Array.isArray(data.keys) ? data.keys : []) if (typeof key === "string") refreshActedKey(client, key);
           if (data.appearance) { const patch = AppearanceSettings.partial().strict().safeParse(data.appearance); if (patch.success) publishAppearance({ ...readAppearance(), ...patch.data }); }
         } catch {
           // ignore malformed frames

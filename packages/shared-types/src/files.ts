@@ -222,6 +222,8 @@ export interface FileStyleProfile {
 
 /** Cell edits for an .xlsx/.xlsm file, applied to the original so its formatting and other cells stay. Rows and columns are 1-based. */
 export interface SheetPatch {
+  /** The file's hash when it was opened: a save over a newer version is refused (409). */
+  expectedSha256?: string;
   sheets: Array<{
     name: string;
     set?: Array<{ row: number; col: number; value: string | number | boolean | null }>;

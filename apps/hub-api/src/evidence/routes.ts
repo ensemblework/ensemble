@@ -1,5 +1,5 @@
 /**
- * Evidence routes (docs/25 §4.11, docs/32 §7). A paired computer uploads a file its run's worker
+ * Evidence routes (docs/25 §4.11, docs/32 §5). A paired computer uploads a file its run's worker
  * attached, with the job's lease like progress and complete; the server checks it again (its size,
  * the type sniffed from the bytes, credential names), redacts text, keeps the bytes where Files keeps
  * uploads and lists it on the run's card. Only the account whose computer ran the job reads it back:

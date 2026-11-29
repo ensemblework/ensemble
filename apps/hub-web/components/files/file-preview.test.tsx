@@ -56,6 +56,7 @@ async function mount(node: React.ReactNode, files: Record<string, { file: FileRe
       return match[2] ? new Response(entry.bytes.slice().buffer as ArrayBuffer, { status: 200 }) : new Response(JSON.stringify({ file: entry.file }), { status: 200 });
     }
     const answer = onWrite?.(call);
+    if (answer instanceof Response) return answer;
     if (answer !== undefined) return new Response(JSON.stringify(answer), { status: 200 });
     return new Response(JSON.stringify({ error: `not mocked: ${call.method} ${call.url.pathname}` }), { status: 404 });
   }) as typeof fetch;
@@ -70,6 +71,7 @@ async function mount(node: React.ReactNode, files: Record<string, { file: FileRe
   return {
     calls,
     toasts,
+    client,
     done: async () => {
       await act(async () => root.unmount());
       host.remove();
@@ -160,6 +162,7 @@ test("editing a CSV and saving writes the text back in place", async () => {
     await click(button(/^Save$/));
     await waitFor(() => saved !== null, "the save");
     assert.equal(saved, "Name,Hours\nMira,14\nSam,8\nLee\n");
+    assert.equal((view.calls.find((call) => call.method === "PUT")!.body as { expectedSha256?: string }).expectedSha256, "sha-c2", "the save names the version it edited");
     await waitFor(() => view.toasts.includes("Saved Hours.csv."), "the saved toast");
   } finally {
     await view.done();
@@ -195,7 +198,7 @@ test("Excel edits are saved as a cell patch so the file keeps its formatting", a
     await key(document.querySelector<HTMLInputElement>("[data-sheet-grid] input")!, "Enter");
     await click(button(/^Save$/));
     await waitFor(() => patch !== null, "the patch");
-    assert.deepEqual(patch, { sheets: [{ name: "Budget", set: [{ row: 2, col: 2, value: 15 }], deleteRows: [3] }] });
+    assert.deepEqual(patch, { expectedSha256: "sha-x1", sheets: [{ name: "Budget", set: [{ row: 2, col: 2, value: 15 }], deleteRows: [3] }] });
   } finally {
     await view.done();
   }
@@ -222,6 +225,122 @@ test("code shows with line numbers and its language; formats Ensemble cannot sho
     assert.match(details.textContent ?? "", /Word 97–2003 document · 51 KB/);
     assert.match(details.textContent ?? "", /save it as \.docx to preview it here/);
     assert.ok(!view.calls.some((call) => call.url.pathname === "/api/documents/d1/original"), "no bytes are fetched for a details card");
+  } finally {
+    await view.done();
+  }
+});
+
+const selectedCell = () => document.querySelector('[aria-label="Selected cell"]')?.textContent;
+
+async function editCell(row: number, col: number, value: string) {
+  await fire(cell(row, col), new MouseEvent("mousedown", { bubbles: true }));
+  await key(document.querySelector("[data-sheet-grid]")!, value[0]!);
+  await typeInto(document.querySelector<HTMLInputElement>("[data-sheet-grid] input")!, value);
+  await key(document.querySelector<HTMLInputElement>("[data-sheet-grid] input")!, "Enter");
+}
+
+test("saving a sheet keeps your place: the same viewer, cell and sheet, with no spinner while the new version loads", async () => {
+  const files = { c3: { file: record("c3", "Hours.csv"), bytes: new TextEncoder().encode(CSV) } };
+  const view = await mount(<FilePreview fileId="c3" />, files, (call) => {
+    if (call.method !== "PUT") return undefined;
+    const bytes = Buffer.from((call.body as { dataBase64: string }).dataBase64, "base64");
+    files.c3 = { file: record("c3", "Hours.csv", { sha256: "sha-c3-v2" }), bytes: new Uint8Array(bytes) };
+    return { file: files.c3.file };
+  });
+  try {
+    await waitFor(() => Boolean(document.querySelector("[data-sheet-viewer]")), "the sheet");
+    const viewer = document.querySelector("[data-sheet-viewer]");
+    await click(button(/^Edit$/));
+    await editCell(5, 1, "99");
+    assert.equal(selectedCell(), "B7");
+    await click(button(/^Save$/));
+    await waitFor(() => view.calls.some((call) => call.url.pathname === "/api/documents/c3/original" && view.calls.indexOf(call) > view.calls.findIndex((c) => c.method === "PUT")), "the new version");
+    await waitFor(() => cell(5, 1).textContent === "99" && !document.querySelector('[role="status"][aria-label="Loading preview"]'), "the saved value");
+    assert.equal(document.querySelector("[data-sheet-viewer]"), viewer, "the viewer was not remounted");
+    assert.equal(selectedCell(), "B7", "the selection stays where it was");
+  } finally {
+    await view.done();
+  }
+});
+
+test("a save over a newer version keeps the edits and offers Reload or Keep mine", async () => {
+  let refuse = true;
+  const bodies: Array<{ dataBase64: string; expectedSha256?: string }> = [];
+  const view = await mount(<FilePreview fileId="c4" />, { c4: { file: record("c4", "Hours.csv"), bytes: new TextEncoder().encode("Name,Hours\nMira,12\n") } }, (call) => {
+    if (call.method !== "PUT") return undefined;
+    bodies.push(call.body as { dataBase64: string; expectedSha256?: string });
+    if (refuse) return new Response(JSON.stringify({ error: "The file changed. Read it again before editing." }), { status: 409 });
+    return { file: record("c4", "Hours.csv", { sha256: "sha-c4-mine" }) };
+  });
+  try {
+    await waitFor(() => Boolean(document.querySelector("[data-sheet-viewer]")), "the sheet");
+    await click(button(/^Edit$/));
+    await editCell(1, 1, "20");
+    await click(button(/^Save$/));
+    await waitFor(() => Boolean(document.querySelector("[data-sheet-conflict]")), "the conflict");
+    assert.equal(bodies[0]!.expectedSha256, "sha-c4");
+    assert.match(document.querySelector('[role="dialog"]')?.textContent ?? "", /Hours\.csv changed.*Your edits are still here.*Keep mine saves your version over the newer one/);
+    assert.equal(cell(1, 1).textContent, "20", "the edit is still in the grid");
+    assert.ok(!view.toasts.some((toast) => /changed/.test(toast)), "the dialog says it; no error toast");
+    refuse = false;
+    await click(button(/^Keep mine$/));
+    await waitFor(() => bodies.length === 2, "the second save");
+    assert.equal(bodies[1]!.expectedSha256, undefined, "Keep mine saves over the newer version");
+    assert.equal(Buffer.from(bodies[1]!.dataBase64, "base64").toString("utf8"), "Name,Hours\nMira,20\n");
+  } finally {
+    await view.done();
+  }
+});
+
+test("a newer version saved elsewhere waits while there are unsaved edits, and shows once they are discarded", async () => {
+  const files = { c5: { file: record("c5", "Hours.csv"), bytes: new TextEncoder().encode("Name,Hours\nMira,12\n") } };
+  const view = await mount(<FilePreview fileId="c5" />, files);
+  try {
+    await waitFor(() => Boolean(document.querySelector("[data-sheet-viewer]")), "the sheet");
+    await click(button(/^Edit$/));
+    await editCell(1, 1, "20");
+    // The file's text or summary finishing changes the record, not the version: no notice.
+    await act(async () => {
+      view.client.setQueryData(["files", "one", "c5"], { file: { ...files.c5.file, summary: "Hours per person." } });
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+    assert.ok(!/a newer version was saved/.test(text()), "the same hash is the same version");
+    // Someone else saves: the record and its bytes change, as the documents event refetches them.
+    files.c5 = { file: record("c5", "Hours.csv", { sha256: "sha-c5-theirs" }), bytes: new TextEncoder().encode("Name,Hours\nMira,31\n") };
+    await act(async () => {
+      view.client.setQueryData(["files", "one", "c5"], { file: files.c5.file });
+    });
+    await waitFor(() => /a newer version was saved/.test(text()), "the notice");
+    assert.equal(cell(1, 1).textContent, "20", "the edit is kept");
+    await click(button(/^Discard$/));
+    await waitFor(() => cell(1, 1).textContent === "31", "the newer version");
+  } finally {
+    await view.done();
+  }
+});
+
+test("Keep mine on an .xlsx is refused when the newer version has rows added or removed", async () => {
+  const workbook = (rows: Array<Array<string | number>>) => {
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), "Budget");
+    return new Uint8Array(XLSX.write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer);
+  };
+  const type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  const files = { x2: { file: record("x2", "Budget.xlsx", { mediaType: type }), bytes: workbook([["Item", "Cost"], ["Seeds", 12], ["Soil", 30]]) } };
+  const view = await mount(<FilePreview fileId="x2" />, files, (call) => {
+    if (call.method !== "POST" || call.url.pathname !== "/api/documents/x2/cells") return undefined;
+    // Someone inserted a row and saved first.
+    files.x2 = { file: record("x2", "Budget.xlsx", { mediaType: type, sha256: "sha-x2-theirs" }), bytes: workbook([["Item", "Cost"], ["Pots", 8], ["Seeds", 12], ["Soil", 30]]) };
+    return new Response(JSON.stringify({ error: "The file changed. Read it again before editing." }), { status: 409 });
+  });
+  try {
+    await waitFor(() => Boolean(document.querySelector("[data-sheet-viewer]")), "the workbook");
+    await click(button(/^Edit$/));
+    await editCell(1, 1, "15");
+    await click(button(/^Save$/));
+    await waitFor(() => /rows added or removed, so your cells would land in the wrong rows/.test(document.querySelector("[data-sheet-conflict]")?.textContent ?? ""), "the refusal");
+    assert.equal(Array.from(document.querySelectorAll("[data-sheet-conflict] button")).some((node) => node.textContent?.trim() === "Keep mine"), false);
+    assert.ok(button(/^Reload$/));
   } finally {
     await view.done();
   }

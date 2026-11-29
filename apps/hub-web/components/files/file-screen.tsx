@@ -14,9 +14,10 @@ import { FILE_QUERY, filesApi, formatBytes } from "@/lib/api-files";
 import { pageWay, viewerFor, type ViewerKind } from "@/lib/files/formats";
 import { relative } from "@/lib/format";
 import { useFullscreen } from "@/lib/fullscreen";
+import { useLeaveHeld } from "@/lib/leave-guard";
 import { BrandLogo, brandName } from "../connectors/brand-logo";
 import { useToast } from "../toast";
-import { InfoTip, MenuItem, Popover, Spinner, cx } from "../ui";
+import { Dialog, InfoTip, MenuItem, Popover, Spinner, cx } from "../ui";
 import { AttachToPage } from "./attach-to-page";
 import { FileIcon } from "./file-icon";
 import { FilePreview } from "./file-preview";
@@ -41,12 +42,17 @@ export function FileScreen({ id }: { id: string }) {
   const router = useRouter();
   const client = useQueryClient();
   const toast = useToast();
-  const { guest } = useSpaceAccess();
+  const { guest, canEdit } = useSpaceAccess();
+  // Unsaved spreadsheet edits: actions that open another page wait until they are saved or discarded.
+  const held = useLeaveHeld();
+  const waitTitle = held ? "Save or discard your changes first" : undefined;
   const record = useFileRecord(id);
   const [converting, setConverting] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [attaching, setAttaching] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  // Make a page on a file that already has pages: those first, and another only when asked.
+  const [madeBefore, setMadeBefore] = useState(false);
   const [toolbarSlot, setToolbarSlot] = useState<HTMLElement | null>(null);
   const screen = useFullscreen();
   const [canPresent, setCanPresent] = useState(false);
@@ -55,6 +61,7 @@ export function FileScreen({ id }: { id: string }) {
     [screen.active, screen.layer, screen.exit, screen.toggleNative],
   );
   const file = record.data?.file;
+  const pages = record.data?.pages ?? [];
 
   if (record.error) {
     const missing = record.error instanceof ApiError && (record.error.status === 404 || record.error.status === 410);
@@ -83,7 +90,12 @@ export function FileScreen({ id }: { id: string }) {
   const show = viewer === "pptx" ? "present" : FULL_SCREEN.has(viewer) ? "full" : null;
   const full = show === "full" && screen.active;
 
-  const convert = async () => {
+  const convert = async (again = false) => {
+    if (pages.length && !again) {
+      setMadeBefore(true);
+      return;
+    }
+    setMadeBefore(false);
     setConverting("Getting ready…");
     try {
       const { convertToPage } = await import("@/lib/files/convert");
@@ -168,14 +180,14 @@ export function FileScreen({ id }: { id: string }) {
               <span className="sm:hidden"><Spinner size={12} /></span>
             </span>
           ) : null}
-          {way ? (
+          {way && canEdit ? (
             <button
               type="button"
               className="btn h-8 px-2.5 max-sm:hidden"
-              disabled={Boolean(converting)}
+              disabled={Boolean(converting) || held}
               onClick={() => void convert()}
               aria-label={keepsFormatting ? "Convert to a page" : "Make a page"}
-              title={keepsFormatting ? "Edit it as a page. Exporting back keeps the original's formatting." : "Make a page from the file's text."}
+              title={waitTitle ?? (keepsFormatting ? "Edit it as a page. Exporting back keeps the original's formatting." : "Make a page from the file's text.")}
             >
               {converting ? <Spinner size={12} /> : <FilePlus2 size={14} aria-hidden />}
               <span className="max-lg:hidden">{keepsFormatting ? "Convert to a page" : "Make a page"}</span>
@@ -198,12 +210,16 @@ export function FileScreen({ id }: { id: string }) {
             </button>
           ) : null}
           <DownloadButton file={file} iconOnly className="max-sm:hidden" />
-          <button type="button" className="icon-btn max-sm:hidden" aria-label="Attach to a page" title="Attach to a page…" onClick={() => setAttaching(true)}>
-            <Paperclip size={15} aria-hidden />
-          </button>
-          <button type="button" className="icon-btn hover:text-danger max-sm:hidden" aria-label={`Delete ${file.filename}`} title="Delete" onClick={() => setDeleting(true)}>
-            <Trash2 size={15} />
-          </button>
+          {canEdit ? (
+            <>
+              <button type="button" className="icon-btn max-sm:hidden" aria-label="Attach to a page" title={waitTitle ?? "Attach to a page…"} disabled={held} onClick={() => setAttaching(true)}>
+                <Paperclip size={15} aria-hidden />
+              </button>
+              <button type="button" className="icon-btn hover:text-danger max-sm:hidden" aria-label={`Delete ${file.filename}`} title={waitTitle ?? "Move to Trash"} disabled={held} onClick={() => setDeleting(true)}>
+                <Trash2 size={15} />
+              </button>
+            </>
+          ) : null}
           <Popover
             align="right"
             width={220}
@@ -222,20 +238,24 @@ export function FileScreen({ id }: { id: string }) {
                   </MenuItem>
                 ) : null}
                 <div className="sm:hidden">
-                  {way ? (
-                    <MenuItem disabled={Boolean(converting)} onClick={() => { close(); void convert(); }}>
+                  {way && canEdit ? (
+                    <MenuItem disabled={Boolean(converting) || held} onClick={() => { close(); void convert(); }}>
                       <FilePlus2 size={14} aria-hidden /> {keepsFormatting ? "Convert to a page" : "Make a page"}
                     </MenuItem>
                   ) : null}
                   <MenuItem onClick={() => { close(); void downloadFile(file).catch((error: unknown) => toast(error instanceof Error ? error.message : "Could not download the file.", { tone: "error" })); }}>
                     <Download size={14} aria-hidden /> Download
                   </MenuItem>
-                  <MenuItem onClick={() => { close(); setAttaching(true); }}>
-                    <Paperclip size={14} aria-hidden /> Attach to a page
-                  </MenuItem>
-                  <MenuItem onClick={() => { close(); setDeleting(true); }}>
-                    <Trash2 size={14} aria-hidden /> Delete
-                  </MenuItem>
+                  {canEdit ? (
+                    <>
+                      <MenuItem disabled={held} onClick={() => { close(); setAttaching(true); }}>
+                        <Paperclip size={14} aria-hidden /> Attach to a page
+                      </MenuItem>
+                      <MenuItem disabled={held} onClick={() => { close(); setDeleting(true); }}>
+                        <Trash2 size={14} aria-hidden /> Move to Trash
+                      </MenuItem>
+                    </>
+                  ) : null}
                 </div>
               </>
             )}
@@ -271,6 +291,28 @@ export function FileScreen({ id }: { id: string }) {
       </div>
       <AttachToPage file={file} open={attaching} onClose={() => setAttaching(false)} onOpen={(href) => router.push(href)} />
       <DeleteFileDialog file={deleting ? file : null} onClose={() => setDeleting(false)} onDeleted={() => router.push("/files")} />
+      <Dialog open={madeBefore} onClose={() => setMadeBefore(false)} title={pages.length === 1 ? "You made a page from this file" : "You made pages from this file"} width={440}>
+        <div className="space-y-3 text-[13px] leading-5" data-made-pages>
+          <ul className="space-y-1.5">
+            {pages.map((page) => (
+              <li key={page.id} className="flex items-center justify-between gap-3">
+                <span className="min-w-0 truncate font-medium">{page.title || "Untitled"}</span>
+                <Link href={`/pages/${page.id}`} className="btn shrink-0" onClick={() => setMadeBefore(false)}>
+                  Open page
+                </Link>
+              </li>
+            ))}
+          </ul>
+          <div className="flex justify-end gap-2">
+            <button type="button" className="btn-ghost" onClick={() => setMadeBefore(false)}>
+              Cancel
+            </button>
+            <button type="button" className="btn" onClick={() => void convert(true)}>
+              <FilePlus2 size={13} aria-hidden /> {keepsFormatting ? "Convert again" : "Make another page"}
+            </button>
+          </div>
+        </div>
+      </Dialog>
     </div>
   );
 }
