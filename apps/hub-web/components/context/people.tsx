@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Clock3, Plus, Search, Trash2, Users } from "lucide-react";
+import { Clock3, Plus, Search, Users } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiError, api, type PersonRecord } from "@/lib/api";
 import { plural, shortDate } from "@/lib/format";
@@ -11,6 +11,8 @@ import { AddPeopleFromApps } from "../app-items/people-from-apps";
 import { LoadError } from "../load-error";
 import { emailProblem, findSamePerson } from "./person-match";
 import { usePeek } from "../shell/peek";
+import { FilterChip, namesLabel } from "./filter-chip";
+import { CardMenu } from "./card-menu";
 
 function PersonCard({ person, focused = false }: { person: PersonRecord; focused?: boolean }) {
   const client = useQueryClient();
@@ -25,12 +27,19 @@ function PersonCard({ person, focused = false }: { person: PersonRecord; focused
     onSuccess: () => client.invalidateQueries({ queryKey: ["people"] }),
     onError: (error) => toast((error as Error).message, { tone: "error" }),
   });
+  const refresh = () => {
+    void client.invalidateQueries({ queryKey: ["people"] });
+    void client.invalidateQueries({ queryKey: ["widget-feed"] });
+    void client.invalidateQueries({ queryKey: ["graph"] });
+  };
   const remove = useMutation({
     mutationFn: () => api.deletePerson(person.id),
-    onSuccess: () => {
-      toast(`Removed ${person.name}. They will not come back on the next sync.`);
-      void client.invalidateQueries({ queryKey: ["people"] });
+    onSuccess: (result) => {
+      const entry = result?.undoEntryId;
+      toast(`Removed ${person.name}. Sync will not add them back.`, entry ? { action: { label: "Undo", run: () => void api.undo(entry).then(refresh, (error: Error) => toast(error.message, { tone: "error" })) } } : undefined);
+      refresh();
     },
+    onError: (error) => toast((error as Error).message, { tone: "error" }),
   });
   return (
     <div
@@ -38,16 +47,7 @@ function PersonCard({ person, focused = false }: { person: PersonRecord; focused
       data-person-card={person.id}
       className={`tile lift group relative flex flex-col rounded-xl bg-panel p-4 text-[13px]${focused ? " ring-2 ring-accent" : ""}`}
     >
-      {person.derived ? null : (
-        <button
-          type="button"
-          className="icon-btn absolute right-2 top-2 h-6 w-6 opacity-0 group-hover:opacity-100"
-          title="Remove person"
-          onClick={() => remove.mutate()}
-        >
-          <Trash2 size={13} />
-        </button>
-      )}
+      {person.derived ? null : <CardMenu name={person.name} removeLabel="Remove person" disabled={remove.isPending} onRemove={() => remove.mutate()} />}
       <div className="flex items-start gap-2.5 pr-6">
         <div className="min-w-0">
           <div className="truncate text-[15px] font-semibold leading-5" title={person.name}>{person.name}</div>
@@ -66,9 +66,13 @@ function PersonCard({ person, focused = false }: { person: PersonRecord; focused
         )}
       </div>
       {person.derived ? null : (
-        <div className="mt-1 flex min-w-0 items-center gap-1 text-[12.5px] text-muted" title="How they relate to you. Agents read this when they work on tasks with them.">
-          <span className="shrink-0 text-faint">To you:</span>
-          <InlineEdit className="min-w-0 truncate" value={person.relationship ?? ""} placeholder="my manager, a client…" onSave={(relationship) => save.mutate({ relationship: relationship || null })} />
+        // Empty, it is an invitation, not a value: shown on hover or focus (always on a touch screen).
+        <div
+          className={`mt-1 flex min-w-0 items-center gap-1 text-[12.5px] text-muted${person.relationship ? "" : " opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100"}`}
+          title="How they relate to you. Agents read this when they work on tasks with them."
+        >
+          {person.relationship ? <span className="shrink-0 text-faint">To you:</span> : null}
+          <InlineEdit className="min-w-0 truncate" value={person.relationship ?? ""} placeholder="Add how they relate to you" onSave={(relationship) => save.mutate({ relationship: relationship || null })} />
         </div>
       )}
       <div className="mt-2 truncate text-[12px] text-muted">
@@ -100,7 +104,7 @@ function PersonCard({ person, focused = false }: { person: PersonRecord; focused
   );
 }
 
-export function PeopleTab({ initialSearch, who = "" }: { initialSearch: string; who?: string }) {
+export function PeopleTab({ initialSearch, who = "", onClearWho }: { initialSearch: string; who?: string; onClearWho?: () => void }) {
   const client = useQueryClient();
   const people = useQuery({ queryKey: ["people"], queryFn: api.people });
   const [search, setSearch] = useState(initialSearch);
@@ -169,14 +173,18 @@ export function PeopleTab({ initialSearch, who = "" }: { initialSearch: string; 
     setSearch(person.email ?? person.name);
     setFocusId(person.id);
   };
-  const wanted = who ? new Set(who.split(",").filter(Boolean)) : null;
+  // `who` (today's people, or one person from a link): ids, or names in any case.
+  const wanted = who ? new Set(who.split(",").map((value) => value.trim().toLowerCase()).filter(Boolean)) : null;
+  const onLink = (person: PersonRecord) => Boolean(wanted && (wanted.has(person.id.toLowerCase()) || wanted.has(person.name.toLowerCase())));
   const list = all.filter((person) => {
-    if (wanted && !wanted.has(person.id) && !wanted.has(person.name)) return false;
+    if (wanted && !onLink(person)) return false;
     return `${person.name} ${person.email ?? ""} ${person.team ?? ""}`.toLowerCase().includes(search.toLowerCase());
   });
+  const linked = wanted ? all.filter(onLink).map((person) => person.name) : [];
   const emailErrorId = `${formId}-email-error`;
   return (
     <div>
+      {wanted && onClearWho ? <FilterChip label={linked.length ? `Showing ${namesLabel(linked)}` : "Showing people from a link"} onClear={onClearWho} /> : null}
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <span className="text-[13px] font-semibold">{plural(list.length, "person", "people")}</span>
         <div className="flex items-center gap-1.5 rounded-md border border-line bg-panel px-2 py-1">
@@ -200,7 +208,7 @@ export function PeopleTab({ initialSearch, who = "" }: { initialSearch: string; 
       ) : people.isError && !people.data ? (
         <LoadError error={people.error} onRetry={() => void people.refetch()} retrying={people.isFetching} what="your people" />
       ) : list.length === 0 ? (
-        wanted ? (
+        wanted && !search.trim() ? (
           <Empty>No one on today's work.</Empty>
         ) : all.length > 0 ? (
           <div className="empty-state flex flex-col items-start gap-3" data-people-no-match>

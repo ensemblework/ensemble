@@ -243,6 +243,8 @@ function patchesFromCall(kind: UndoKind, forward: UndoOp): UndoPatch[] {
     if (model === "watcher") {
       return [{ model, id, kind: "create", fields: { status: { before: "cancelled", after: "active" } }, version: null }];
     }
+    // A suppression has no Trash: undo deletes it and redo writes the same row back.
+    if (model === "contextSuppression") return [{ model, id, kind: "create", fields: { row: { before: null, after: encodeSnapshot(data) } }, version: null }];
     return [{ model, id, kind: "create", fields: { deletedAt: { before: null, after: null } }, version: versionOf(data) }];
   }
   if (forward.op === "update") {
@@ -447,6 +449,7 @@ async function loadRow(db: Db, patch: UndoPatch): Promise<Record<string, unknown
 }
 
 function mismatch(patch: UndoPatch, row: Record<string, unknown> | null, direction: "undo" | "redo"): string | null {
+  if (patch.kind === "create" && patch.model === "contextSuppression") return direction === "undo" ? (row ? null : "missing") : row ? "exists" : null;
   if (!row) return "missing";
   if (patch.kind === "create" && patch.model === "watcher") {
     const status = String(row.status ?? "");
@@ -480,6 +483,11 @@ async function applyPatch(db: Db, userId: string, patch: UndoPatch, direction: "
         where: { id: patch.id },
         data: direction === "undo" ? { status: "cancelled", cancelledAt: now } : { status: "active", cancelledAt: null },
       });
+      return;
+    }
+    if (patch.model === "contextSuppression") {
+      if (direction === "undo") await db.contextSuppression.deleteMany({ where: { id: patch.id, userId } });
+      else await db.contextSuppression.create({ data: decodeValue(patch.fields.row?.after) as Prisma.ContextSuppressionUncheckedCreateInput });
       return;
     }
     if (!TRASHABLE.has(patch.model)) throw new UndoConflict(patch.id);

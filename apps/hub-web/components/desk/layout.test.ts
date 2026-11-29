@@ -127,3 +127,10 @@ test("a keyboard move says where the tile went", () => {
   assert.equal(moveAnnouncement("This week", keys, "week", -1), "This week is already first.");
   assert.equal(moveAnnouncement("Reading", keys, "reading", 1), "Reading is already last.");
 });
+
+test("a saved Context Overview keeps the Checks tile under its new name, Tests", () => {
+  const moved = readLayout({ v: 1, tiles: [{ key: "section:checks", c: 6, r: 3 }, { key: "people", c: 4, r: 4 }], hidden: [] });
+  assert.deepEqual(moved?.tiles.map((tile) => [tile.key, tile.c]), [["section:tests", 6], ["people", 4]]);
+  const hidden = readLayout({ v: 1, tiles: [{ key: "people", c: 4, r: 4 }], hidden: ["section:checks"] });
+  assert.deepEqual(hidden?.hidden, ["section:tests"], "a hidden tile stays hidden");
+});

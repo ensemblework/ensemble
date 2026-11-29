@@ -61,7 +61,7 @@ test("without an email, the same name is the same person; other people's lists d
 test("someone removed can be added again with the same address", async () => {
   const mira = await harness.asUser();
   const first = await add(mira, { name: "Tomás Reyes", email: "tomas@fieldnote.example" });
-  assert.equal((await mira.inject({ method: "DELETE", url: `/api/people/${first.body.person!.id}` })).statusCode, 204);
+  assert.equal((await mira.inject({ method: "DELETE", url: `/api/people/${first.body.person!.id}` })).statusCode, 200);
   const again = await add(mira, { name: "Tomás Reyes", email: "tomas@fieldnote.example" });
   assert.equal(again.status, 201);
   assert.notEqual(again.body.person?.id, first.body.person!.id);
@@ -83,4 +83,24 @@ test("desk live says what a file is and where it came from", async () => {
   const doc = rows.find((row) => row.title === "Q3 plan");
   assert.deepEqual({ source: upload?.source, format: upload?.format, fileType: upload?.fileType }, { source: "Your files", format: "pdf", fileType: null });
   assert.deepEqual({ source: doc?.source, format: doc?.format, fileType: doc?.fileType }, { source: "Google Drive", format: null, fileType: "Google Doc" });
+});
+
+test("removing a person is one Undo step that also lets sync find them again", async () => {
+  const mira = await harness.asUser();
+  const first = await add(mira, { name: "Ines Duarte", email: "ines@fieldnote.example" });
+  const id = first.body.person!.id;
+  const removed = await mira.inject({ method: "DELETE", url: `/api/people/${id}` });
+  assert.equal(removed.statusCode, 200);
+  const entryId = (removed.json() as { undoEntryId?: string }).undoEntryId;
+  assert.ok(entryId, "the toast gets an Undo");
+  assert.ok((await db.person.findUnique({ where: { id } }))?.deletedAt);
+  assert.equal(await db.contextSuppression.count({ where: { userId: mira.id, kind: "person" } }), 1, "sync will not add them back");
+  const undone = await mira.inject({ method: "POST", url: "/api/undo", payload: { entryId } });
+  assert.equal(undone.statusCode, 200, undone.body);
+  assert.equal((await db.person.findUnique({ where: { id } }))?.deletedAt, null, "back on Context");
+  assert.equal(await db.contextSuppression.count({ where: { userId: mira.id, kind: "person" } }), 0, "and sync may find them again");
+  const redone = await mira.inject({ method: "POST", url: "/api/redo", payload: { entryId } });
+  assert.equal(redone.statusCode, 200, redone.body);
+  assert.ok((await db.person.findUnique({ where: { id } }))?.deletedAt, "Redo removes them again");
+  assert.equal(await db.contextSuppression.count({ where: { userId: mira.id, kind: "person", key: "ines@fieldnote.example" } }), 1, "and keeps sync from adding them back");
 });

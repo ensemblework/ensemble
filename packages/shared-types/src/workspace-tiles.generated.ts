@@ -231,7 +231,7 @@ export const WORKSPACE_TILES = {
         },
         {
           "key": "checks",
-          "title": "Checks",
+          "title": "Tests",
           "c": 4,
           "r": 2
         },
@@ -2648,7 +2648,7 @@ export const WORKSPACE_TILES = {
         },
         {
           "key": "checks",
-          "title": "Checks",
+          "title": "Tests",
           "c": 4,
           "r": 2
         },
@@ -2699,7 +2699,7 @@ export const WORKSPACE_TILES = {
         },
         {
           "key": "checks",
-          "title": "Checks",
+          "title": "Tests",
           "c": 4,
           "r": 2
         },
@@ -2860,7 +2860,7 @@ export const WORKSPACE_TILES = {
         },
         {
           "key": "checks",
-          "title": "Checks",
+          "title": "Tests",
           "c": 4,
           "r": 2
         },
@@ -3389,6 +3389,20 @@ export const WORKSPACE_TILES = {
           "r": 3
         }
       ],
+      "repos": [
+        {
+          "key": "section:repos",
+          "title": "Repos",
+          "c": 4,
+          "r": 3
+        },
+        {
+          "key": "section:reviews",
+          "title": "Reviews",
+          "c": 4,
+          "r": 3
+        }
+      ],
       "builds": [
         {
           "key": "section:next milestone",
@@ -3421,12 +3435,6 @@ export const WORKSPACE_TILES = {
         {
           "key": "section:tests",
           "title": "Tests",
-          "c": 4,
-          "r": 3
-        },
-        {
-          "key": "section:last result",
-          "title": "Last result",
           "c": 4,
           "r": 3
         }
@@ -3761,6 +3769,20 @@ export const WORKSPACE_TILES = {
           "r": 3
         }
       ],
+      "repos": [
+        {
+          "key": "section:repos",
+          "title": "Repos",
+          "c": 4,
+          "r": 3
+        },
+        {
+          "key": "section:reviews",
+          "title": "Reviews",
+          "c": 4,
+          "r": 3
+        }
+      ],
       "builds": [
         {
           "key": "section:next milestone",
@@ -3793,12 +3815,6 @@ export const WORKSPACE_TILES = {
         {
           "key": "section:tests",
           "title": "Tests",
-          "c": 4,
-          "r": 3
-        },
-        {
-          "key": "section:last result",
-          "title": "Last result",
           "c": 4,
           "r": 3
         }
@@ -4133,6 +4149,20 @@ export const WORKSPACE_TILES = {
           "r": 3
         }
       ],
+      "repos": [
+        {
+          "key": "section:repos",
+          "title": "Repos",
+          "c": 4,
+          "r": 3
+        },
+        {
+          "key": "section:reviews",
+          "title": "Reviews",
+          "c": 4,
+          "r": 3
+        }
+      ],
       "builds": [
         {
           "key": "section:next milestone",
@@ -4165,12 +4195,6 @@ export const WORKSPACE_TILES = {
         {
           "key": "section:tests",
           "title": "Tests",
-          "c": 4,
-          "r": 3
-        },
-        {
-          "key": "section:last result",
-          "title": "Last result",
           "c": 4,
           "r": 3
         }
@@ -4505,6 +4529,20 @@ export const WORKSPACE_TILES = {
           "r": 3
         }
       ],
+      "repos": [
+        {
+          "key": "section:repos",
+          "title": "Repos",
+          "c": 4,
+          "r": 3
+        },
+        {
+          "key": "section:reviews",
+          "title": "Reviews",
+          "c": 4,
+          "r": 3
+        }
+      ],
       "builds": [
         {
           "key": "section:next milestone",
@@ -4537,12 +4575,6 @@ export const WORKSPACE_TILES = {
         {
           "key": "section:tests",
           "title": "Tests",
-          "c": 4,
-          "r": 3
-        },
-        {
-          "key": "section:last result",
-          "title": "Last result",
           "c": 4,
           "r": 3
         }
@@ -4877,6 +4909,20 @@ export const WORKSPACE_TILES = {
           "r": 3
         }
       ],
+      "repos": [
+        {
+          "key": "section:repos",
+          "title": "Repos",
+          "c": 4,
+          "r": 3
+        },
+        {
+          "key": "section:reviews",
+          "title": "Reviews",
+          "c": 4,
+          "r": 3
+        }
+      ],
       "builds": [
         {
           "key": "section:next milestone",
@@ -4909,12 +4955,6 @@ export const WORKSPACE_TILES = {
         {
           "key": "section:tests",
           "title": "Tests",
-          "c": 4,
-          "r": 3
-        },
-        {
-          "key": "section:last result",
-          "title": "Last result",
           "c": 4,
           "r": 3
         }
@@ -5249,6 +5289,20 @@ export const WORKSPACE_TILES = {
           "r": 3
         }
       ],
+      "repos": [
+        {
+          "key": "section:repos",
+          "title": "Repos",
+          "c": 4,
+          "r": 3
+        },
+        {
+          "key": "section:reviews",
+          "title": "Reviews",
+          "c": 4,
+          "r": 3
+        }
+      ],
       "builds": [
         {
           "key": "section:next milestone",
@@ -5281,12 +5335,6 @@ export const WORKSPACE_TILES = {
         {
           "key": "section:tests",
           "title": "Tests",
-          "c": 4,
-          "r": 3
-        },
-        {
-          "key": "section:last result",
-          "title": "Last result",
           "c": 4,
           "r": 3
         }
@@ -5621,6 +5669,20 @@ export const WORKSPACE_TILES = {
           "r": 3
         }
       ],
+      "repos": [
+        {
+          "key": "section:repos",
+          "title": "Repos",
+          "c": 4,
+          "r": 3
+        },
+        {
+          "key": "section:reviews",
+          "title": "Reviews",
+          "c": 4,
+          "r": 3
+        }
+      ],
       "builds": [
         {
           "key": "section:next milestone",
@@ -5653,12 +5715,6 @@ export const WORKSPACE_TILES = {
         {
           "key": "section:tests",
           "title": "Tests",
-          "c": 4,
-          "r": 3
-        },
-        {
-          "key": "section:last result",
-          "title": "Last result",
           "c": 4,
           "r": 3
         }
@@ -5981,14 +6037,28 @@ export const WORKSPACE_TILES = {
           "r": 3
         },
         {
-          "key": "section:checks",
-          "title": "Checks",
+          "key": "section:tests",
+          "title": "Tests",
           "c": 4,
           "r": 3
         },
         {
           "key": "section:deploys",
           "title": "Deploys",
+          "c": 4,
+          "r": 3
+        }
+      ],
+      "repos": [
+        {
+          "key": "section:repos",
+          "title": "Repos",
+          "c": 4,
+          "r": 3
+        },
+        {
+          "key": "section:reviews",
+          "title": "Reviews",
           "c": 4,
           "r": 3
         }
@@ -6025,12 +6095,6 @@ export const WORKSPACE_TILES = {
         {
           "key": "section:tests",
           "title": "Tests",
-          "c": 4,
-          "r": 3
-        },
-        {
-          "key": "section:last result",
-          "title": "Last result",
           "c": 4,
           "r": 3
         }
@@ -6365,6 +6429,20 @@ export const WORKSPACE_TILES = {
           "r": 3
         }
       ],
+      "repos": [
+        {
+          "key": "section:repos",
+          "title": "Repos",
+          "c": 4,
+          "r": 3
+        },
+        {
+          "key": "section:reviews",
+          "title": "Reviews",
+          "c": 4,
+          "r": 3
+        }
+      ],
       "builds": [
         {
           "key": "section:next milestone",
@@ -6397,12 +6475,6 @@ export const WORKSPACE_TILES = {
         {
           "key": "section:tests",
           "title": "Tests",
-          "c": 4,
-          "r": 3
-        },
-        {
-          "key": "section:last result",
-          "title": "Last result",
           "c": 4,
           "r": 3
         }
@@ -7640,7 +7712,7 @@ export const WORKSPACE_TILES = {
       },
       {
         "key": "checks",
-        "title": "Checks",
+        "title": "Tests",
         "c": 4,
         "r": 2
       },

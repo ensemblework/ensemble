@@ -2,7 +2,7 @@
 import { useAssistantSurface } from "@/lib/assistant-surface";
 import { InfoTip, Skeleton } from "@/components/ui";
 
-import { Fragment, useEffect, useRef } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
@@ -44,8 +44,9 @@ import { CiteGraph } from "./widgets/research";
 import "./desk.css";
 import { selectedContextTabs, CONTEXT_DESCRIPTIONS, PROFILE_CONTEXT, tabKey } from "./context-tabs";
 import { deskRole } from "./tile-catalog";
-import { CustomizeContext, MockServices, mockServices, AssignmentsPanel } from "./context-customize";
+import { AddRepositoryDialog, CustomizeContext, MockServices, mockServices, AssignmentsPanel } from "./context-customize";
 import { contextTabHref, useLensTab } from "./lens-tab";
+import { FilterChip } from "@/components/context/filter-chip";
 import { ARTIFACT_KIND_LABEL, artifactLine } from "./artifact-label";
 import { LoadError } from "@/components/load-error";
 import { useLayoutPreference, useTileControls, type Arrangeable, type TileControls } from "./arrange";
@@ -217,11 +218,12 @@ function Literature({ state }: { state: State }) {
 }
 
 
-export function ContextLens({ deskId, state, initialTab = null, search = "", who = "", ids = "" }: { deskId: DeskId; state: State; initialTab?: string | null; search?: string; who?: string; ids?: string }) {
+export function ContextLens({ deskId, state, initialTab = null, search = "", who = "", ids = "", repo = "" }: { deskId: DeskId; state: State; initialTab?: string | null; search?: string; who?: string; ids?: string; repo?: string }) {
   const desk = DESKS[deskId];
   const prefs = useQuery({ queryKey: ["preferences"], queryFn: api.preferences, staleTime: 30_000 });
   const extras = resolveExtras(deskId, prefs.data?.preferences.find((row) => row.key === "desk.extras")?.value);
   const router = useRouter();
+  const access = useSpaceAccess();
   const shell = useQuery({ queryKey: ["shell"], queryFn: api.shell, staleTime: 30_000 });
   const role = deskRole(deskId, shell.data?.onboardingTemplateId);
   const pinned = selectedContextTabs(role, prefs.data?.preferences.find(row => row.key === `context.tabs.${role}`)?.value);
@@ -230,6 +232,19 @@ export function ContextLens({ deskId, state, initialTab = null, search = "", who
   const tabs = linked ? [...pinned.slice(0, -1), linked, pinned.at(-1)!] : pinned;
   const mocks = mockServices(prefs.data?.preferences.find(row => row.key === "context.mock-services")?.value);
   const [active, choose] = useLensTab(tabs, initialTab);
+  // Drop parameters a link brought (a filter, or a tab this profile does not have) from the address.
+  const clearParams = (...keys: string[]) => {
+    const next = new URLSearchParams(window.location.search);
+    for (const key of keys) next.delete(key);
+    const query = next.toString();
+    router.replace(query ? `/context?${query}` : "/context", { scroll: false });
+  };
+  const known = new Set([...PROFILE_CONTEXT[role].fixed, ...PROFILE_CONTEXT[role].optional].map(tabKey));
+  const unknownTab = Boolean(initialTab) && shell.isSuccess && !known.has(initialTab!);
+  useEffect(() => {
+    if (unknownTab) clearParams("tab");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unknownTab]);
   // On a phone the tab strip scrolls sideways: keep the open tab in view (a link can open the last one).
   const tabStrip = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -243,7 +258,15 @@ export function ContextLens({ deskId, state, initialTab = null, search = "", who
   const rich = state === "populated" && (deskId === "chambers" || deskId === "literature") && active === "Overview";
   const live = useQuery({ queryKey: ["desk-live"], queryFn: api.deskLive, enabled: state !== "populated", staleTime: 15_000 });
   const graphExtras = tabs.filter(label => !["Overview","People","Projects","Graph","Repos","Mocks"].includes(label)).flatMap(label => lensSections(deskId, tabKey(label), live.data ?? emptyLive(), extras).flatMap(section => section.rows.map(row => ({ id: row.id, kind: `context-${tabKey(label)}`, label: row.title, sub: label }))));
-  const sections = state === "populated" || shared ? [] : lensSections(deskId, tabKey(active), live.data ?? emptyLive(), extras);
+  const repoSearch = tabKey(active) === "repos" ? search.trim().toLowerCase() : "";
+  // `repo=` carries the repository's id (graph and bridge links) or its owner/name.
+  const repoRow = repo ? live.data?.repos.find((row) => row.id === repo || row.fullName.toLowerCase() === repo.toLowerCase())?.id ?? repo : "";
+  const sections = (state === "populated" || shared ? [] : lensSections(deskId, tabKey(active), live.data ?? emptyLive(), extras)).map((section) => {
+    // ?search= on Repos (a repository mention) lists the repositories that match it.
+    if (!repoSearch || section.spec.key !== "repos") return section;
+    const rows = (value: DeskLive) => section.spec.rows(value).filter((row) => row.title.toLowerCase().includes(repoSearch));
+    return { ...section, rows: section.rows.filter((row) => row.title.toLowerCase().includes(repoSearch)), spec: { ...section.spec, rows } };
+  });
   return (
     <div className="desk page" style={accentVars(desk.accent)} data-context-lens={deskId} data-sample={state === "populated" ? "1" : undefined}>
       <div className="phead" style={{ marginBottom: 14 }}>
@@ -281,15 +304,16 @@ export function ContextLens({ deskId, state, initialTab = null, search = "", who
             {label}
           </button>
         ))}
-      </div><InfoTip label={`About ${active}`} text={CONTEXT_DESCRIPTIONS[active]} /><CustomizeContext role={role} tabs={tabs} ready={prefs.isSuccess && shell.isSuccess}/></div>
+      </div><InfoTip label={`About ${active}`} text={CONTEXT_DESCRIPTIONS[active]} /><CustomizeContext role={role} tabs={pinned} ready={prefs.isSuccess && shell.isSuccess}/></div>
       {tabKey(active) === "people" ? (
-        <div data-lens-panel="people"><PeopleTab key={`${search}|${who}`} initialSearch={search} who={who} /></div>
+        <div data-lens-panel="people"><PeopleTab key={`${search}|${who}`} initialSearch={search} who={who} onClearWho={() => clearParams("who")} /></div>
       ) : tabKey(active) === "projects" ? (
-        <div data-lens-panel="projects"><ProjectsTab ids={ids} /></div>
+        <div data-lens-panel="projects"><ProjectsTab ids={ids} onClearIds={() => clearParams("ids")} /></div>
       ) : tabKey(active) === "graph" ? (
         <div data-lens-panel="graph" data-lens-graph style={{ height: "min(72vh, 720px)" }}><GraphTab contextTabs={tabs} contextNodes={graphExtras} mockServices={tabs.includes("Mocks") ? mocks : []} /></div>
       ) : (
       <div className="bento" data-lens-panel={tabKey(active)}>
+        {repoSearch ? <div className="col-span-full"><FilterChip label={`Repositories matching “${search.trim()}”`} onClear={() => clearParams("search")} /></div> : null}
         {active === "Assignments" && role === "student" ? <AssignmentsPanel rows={live.data?.tasks ?? []}/> : null}
         {active === "Mocks" && role === "engineer" ? <MockServices rows={mocks}/> : null}
         {rich && deskId === "chambers" ? <Chambers state={state} /> : null}
@@ -309,6 +333,8 @@ export function ContextLens({ deskId, state, initialTab = null, search = "", who
               onPeople={() => choose("People")}
               onTab={choose}
               onSection={(kind) => router.push(`/today?form=${encodeURIComponent(kind)}`)}
+              selected={tabKey(active) === "repos" ? repoRow : ""}
+              canAddRepo={access.canEdit}
             />
           )
         ) : null}
@@ -395,12 +421,18 @@ function LivePeople({ people, onOpen, onPerson, size, control }: { people: UseQu
   );
 }
 
-function LiveProjects({ projects, ready, size, control, onAll, onNew }: { projects: FeedProject[]; ready: boolean; onAll: () => void; onNew: () => void } & Placed) {
+/**
+ * Projects still in motion, then the finished ones: the count and "View all" are every project,
+ * the same set and number as the Projects tab.
+ */
+function LiveProjects({ projects, total, ready, size, control, onAll, onNew }: { projects: FeedProject[]; total: number; ready: boolean; onAll: () => void; onNew: () => void } & Placed) {
   const peek = usePeek();
   const fit = useFitRows(fitEstimate(size.r, 46), 46, 260, 8);
-  const shown = projects.slice(0, fit.count);
+  const active = activeProjects(projects);
+  const ordered = [...active, ...projects.filter((project) => !active.includes(project))];
+  const shown = ordered.slice(0, fit.count);
   return (
-    <Tile title="Projects" icon={FolderKanban} c={size.c} r={size.r} {...control} meta={ready ? String(projects.length) : undefined} onAdd={onNew}>
+    <Tile title="Projects" icon={FolderKanban} c={size.c} r={size.r} {...control} meta={ready ? String(total) : undefined} onAdd={onNew}>
       {!ready ? <TileLoading /> : (
         <div className="lwrap">
           <div ref={fit.ref} className="project-list" data-lens-projects style={{ gridTemplateColumns: `repeat(${fit.cols}, minmax(0, 1fr))` }}>
@@ -418,7 +450,7 @@ function LiveProjects({ projects, ready, size, control, onAll, onNew }: { projec
               );
             })}
           </div>
-          {projects.length > shown.length ? <MoreLink count={projects.length} onClick={onAll} label={`View all ${projects.length} projects`} /> : null}
+          {total > shown.length ? <MoreLink count={total} onClick={onAll} label={`View all ${total} projects`} /> : null}
         </div>
       )}
     </Tile>
@@ -479,13 +511,13 @@ function GetStarted({ items }: { items: Starter[] }) {
 }
 
 /** What the first step for an empty Overview section says. */
-const START_LABEL: Record<string, string> = { repos: "Add a repo", reviews: "Add a review", checks: "Add a check", deploys: "Log a deploy" };
+const START_LABEL: Record<string, string> = { repos: "Add a repo", reviews: "Add a review", checks: "Log a test run", deploys: "Log a deploy" };
 
 /**
  * The live tiles of one Context tab, arranged by the person: moved, resized, hidden.
  * Saved per desk and tab as `desk.context.<desk>.<tab>`. On Overview, empty tiles fold into Get started.
  */
-function ArrangedLens({ deskId, tab, tabs, sections, live, ready, onPeople, onTab, onSection }: { deskId: DeskId; tab: string; tabs: string[]; sections: Section[]; live: DeskLive | undefined; ready: boolean; onPeople: () => void; onTab: (label: string) => void; onSection: (kind: string) => void }) {
+function ArrangedLens({ deskId, tab, tabs, sections, live, ready, onPeople, onTab, onSection, selected = "", canAddRepo = false }: { deskId: DeskId; tab: string; tabs: string[]; sections: Section[]; live: DeskLive | undefined; ready: boolean; onPeople: () => void; onTab: (label: string) => void; onSection: (kind: string) => void; selected?: string; canAddRepo?: boolean }) {
   // Today is the space owner's own: someone it is shared with is not sent there.
   const guest = useSpaceAccess().guest;
   const router = useRouter();
@@ -493,6 +525,7 @@ function ArrangedLens({ deskId, tab, tabs, sections, live, ready, onPeople, onTa
   const toast = useToast();
   const peek = usePeek();
   const overview = tab === "overview";
+  const [addingRepo, setAddingRepo] = useState(false);
   const defaults: Arrangeable[] = [
     ...(overview ? [{ key: "people", title: "People", c: 4, r: 4 }, { key: "projects", title: "Projects", c: 8, r: 4 }, { key: "artifacts", title: "Artifacts", c: 8, r: 4 }] : []),
     ...sections.map((section) => ({ key: `section:${section.title.toLowerCase()}`, title: section.title, c: section.rows.length > 3 ? 6 : 4, r: 3 })),
@@ -509,7 +542,7 @@ function ArrangedLens({ deskId, tab, tabs, sections, live, ready, onPeople, onTa
   const people = useQuery({ queryKey: ["people"], queryFn: api.people, staleTime: 15_000, enabled: showsPeople });
   const showsProjects = shown.some((spec) => spec.key === "projects");
   const feed = useQuery({ queryKey: ["widget-feed"], queryFn: api.widgetFeed, staleTime: 30_000, enabled: showsProjects });
-  const projects = activeProjects(feed.data?.projects ?? []);
+  const projects = feed.data?.projects ?? [];
   const artifacts = (live?.artifacts ?? []).filter((row) => row.kind in ARTIFACT_KIND_LABEL && row.title.trim());
   const createProject = useMutation({
     mutationFn: () => api.createProject(),
@@ -556,18 +589,21 @@ function ArrangedLens({ deskId, tab, tabs, sections, live, ready, onPeople, onTa
         const size = tiles.sizeOf(spec);
         const control = tiles.controls(spec);
         if (spec.key === "people") return <LivePeople key={spec.key} people={people} onOpen={onPeople} onPerson={openPerson} size={size} control={control} />;
-        if (spec.key === "projects") return <LiveProjects key={spec.key} projects={projects} ready={feed.isSuccess} size={size} control={control} onAll={() => (hasTab("Projects") ? onTab("Projects") : router.push("/context?tab=projects"))} onNew={newProject} />;
+        if (spec.key === "projects") return <LiveProjects key={spec.key} projects={projects} total={Math.max(projects.length, feed.data?.projectTotal ?? 0)} ready={feed.isSuccess} size={size} control={control} onAll={() => (hasTab("Projects") ? onTab("Projects") : router.push("/context?tab=projects"))} onNew={newProject} />;
         if (spec.key === "artifacts") return <LiveArtifacts key={spec.key} rows={artifacts} ready={ready} size={size} control={control} />;
         const section = byKey.get(spec.key);
         if (!section) return null;
         const count = live && section.filled ? (section.spec.count?.(live) ?? section.rows.length) : 0;
+        // Repositories are added here: Today's Repos tile adds a review.
+        const addsRepo = canAddRepo && section.spec.key === "repos";
         return (
-          <Tile key={spec.key} title={section.title} icon={section.icon} c={size.c} r={size.r} {...control} meta={count ? String(count) : undefined} ghost={!ready || section.filled ? false : { label: `Nothing in ${section.title.toLowerCase()} yet`, ...(guest ? {} : { action: "Add it on Today", kind: section.kind, onAction: () => onSection(section.kind) }) }}>
-            {!ready ? <TileLoading /> : section.filled && live ? <TileBody spec={{ ...section.spec, c: size.c, r: size.r, hero: false }} live={live} href={tileHref(section.spec.key) === contextTabHref(tab) ? null : undefined} /> : null}
+          <Tile key={spec.key} title={section.title} icon={section.icon} c={size.c} r={size.r} {...control} meta={count ? String(count) : undefined} onAdd={addsRepo && section.filled ? () => setAddingRepo(true) : undefined} ghost={!ready || section.filled ? false : { label: `Nothing in ${section.title.toLowerCase()} yet`, ...(addsRepo ? { action: "Add repository", kind: section.kind, onAction: () => setAddingRepo(true) } : guest ? {} : { action: "Add it on Today", kind: section.kind, onAction: () => onSection(section.kind) }) }}>
+            {!ready ? <TileLoading /> : section.filled && live ? <TileBody spec={{ ...section.spec, c: size.c, r: size.r, hero: false }} live={live} href={tileHref(section.spec.key) === contextTabHref(tab) ? null : undefined} selected={selected || undefined} /> : null}
           </Tile>
         );
       })}
       {starters.length ? <GetStarted items={starters} /> : null}
+      {canAddRepo ? <AddRepositoryDialog open={addingRepo} onClose={() => setAddingRepo(false)} /> : null}
       {hidden.length || customized ? (
         <div className="lens-hidden" style={{ gridColumn: "1 / -1" }} data-lens-hidden>
           {hidden.length ? <span>Hidden:</span> : null}
