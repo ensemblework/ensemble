@@ -51,7 +51,7 @@ def get_json(url: str, tries: int = 3, headers: list[str] | None = None):
         if status == 200:
             return json.loads(body)
         last = f"HTTP {status}"
-        time.sleep(2 * (attempt + 1))
+        time.sleep(3 * (attempt + 1))
     raise RuntimeError(f"{url}: {last}")
 
 
@@ -105,7 +105,7 @@ def yahoo_quote(symbol: str) -> dict:
     data = None
     for host in ("query1", "query2"):
         try:
-            data = get_json(f"https://{host}.finance.yahoo.com/v8/finance/chart/{symbol}?range=5d&interval=1d", tries=3)
+            data = get_json(f"https://{host}.finance.yahoo.com/v8/finance/chart/{symbol}?range=5d&interval=1d", tries=5)
             break
         except Exception:  # noqa: BLE001
             continue

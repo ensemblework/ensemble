@@ -175,15 +175,52 @@ def video_info(path: Path):
 
 def extract_frames(video: Path, out: Path) -> list[str]:
     """A frame every 2 seconds (at most 10) as PNG, where GStreamer can decode the video."""
-    if not shutil.which("gst-launch-1.0"):
-        return []
     out.mkdir(parents=True, exist_ok=True)
+    if not shutil.which("gst-launch-1.0"):
+        chrome_frames(video, out)
+        return sorted(str(p.relative_to(video.parent.parent)) for p in out.glob("frame-*.png"))
     pipeline = f"filesrc location={video} ! decodebin ! videoconvert ! videorate ! video/x-raw,framerate=1/2 ! videoscale ! video/x-raw,width=960,pixel-aspect-ratio=1/1 ! pngenc ! multifilesink location={out}/frame-%02d.png max-files=10"
     try:
         subprocess.run(["gst-launch-1.0", "-q", *pipeline.split(" ")], capture_output=True, timeout=90)
     except subprocess.TimeoutExpired:
         pass
+    if not list(out.glob("frame-*.png")):
+        chrome_frames(video, out)
     return sorted(str(p.relative_to(video.parent.parent)) for p in out.glob("frame-*.png"))
+
+
+FRAMES_JS = r'''
+const { chromium } = require(process.argv[2]);
+(async () => {
+  const browser = await chromium.launch({ executablePath: process.argv[3], headless: true, args: ["--no-sandbox", "--autoplay-policy=no-user-gesture-required"] });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await page.goto("file://" + process.argv[4]);
+  const duration = await page.evaluate(() => new Promise((ok, no) => { const v = document.getElementById("v"); if (v.readyState >= 1) ok(v.duration); v.onloadedmetadata = () => ok(v.duration); v.onerror = () => no(new Error("cannot decode")); setTimeout(() => no(new Error("timeout")), 15000); }));
+  const out = [];
+  for (let t = 0.2, n = 1; t < duration && n <= 10; t += 2, n += 1) {
+    await page.evaluate((at) => new Promise((ok) => { const v = document.getElementById("v"); v.onseeked = () => ok(); v.currentTime = at; }), t);
+    const file = `${process.argv[5]}/frame-${String(n).padStart(2, "0")}.png`;
+    await page.locator("#v").screenshot({ path: file });
+    out.push(file);
+  }
+  console.log(JSON.stringify({ duration, frames: out.length }));
+  await browser.close();
+})().catch((e) => { console.log(JSON.stringify({ error: String(e && e.message || e) })); process.exit(0); });
+'''
+
+
+def chrome_frames(video: Path, out: Path) -> None:
+    """Frames by playing the video in Google Chrome (which decodes H.264), where GStreamer could not."""
+    pw = playwright_path()
+    chrome = shutil.which("google-chrome") or shutil.which("chromium")
+    if not pw or not chrome:
+        return
+    tmp = Path(tempfile.mkdtemp(prefix="v2frames-"))
+    shutil.copy(video, tmp / f"video{video.suffix}")
+    (tmp / "index.html").write_text(f'<!doctype html><body style="margin:0;background:#000"><video id="v" src="video{video.suffix}" muted preload="auto" style="max-width:1280px;max-height:800px"></video>')
+    (tmp / "frames.cjs").write_text(FRAMES_JS)
+    out.mkdir(parents=True, exist_ok=True)
+    run(["node", str(tmp / "frames.cjs"), pw, chrome, str(tmp / "index.html"), str(out)], tmp, timeout=120)
 
 
 def pictures(b: Bundle) -> list[dict]:
@@ -393,6 +430,18 @@ def g_code_team_mini(b: Bundle, ref: dict, facts: dict) -> list[dict]:
     json_tests = [str(p.relative_to(tmp)) for p in test_files if "--json" in p.read_text(errors="replace")]
     facts["jsonTestFiles"] = json_tests
     ran = re.search(r"Ran (\d+)", out_all)
+    pytest_files = [f for f in json_tests if re.search(r"^\s*(import pytest|from pytest)", (tmp / f).read_text(errors="replace"), re.M)]
+    if pytest_files:
+        # Tests written for pytest (not installed on this computer): run them with pytest in a throwaway venv, so a team is not failed for the framework it chose.
+        venv = Path("/tmp/v2-pytest-venv/bin/python")
+        if not venv.exists():
+            run([sys.executable, "-m", "venv", "/tmp/v2-pytest-venv"], tmp)
+            run([str(venv), "-m", "pip", "install", "-q", "pytest"], tmp, timeout=300)
+        code_py, out_py = run([str(venv), "-m", "pytest", "-q", "-p", "no:cacheprovider", *pytest_files], tmp)
+        facts["pytest"] = out_py.strip().splitlines()[-1] if out_py.strip() else out_py
+        if code_py == 0:
+            code_all, ran = 0, re.match(r"(\d+)", "99")
+        facts["ownTests"] += f"; pytest (tests import it): {facts['pytest']}"
     return [
         H("H1", "hidden --json tests pass", "D", code == 0 or (not json_failed and "Ran" in out), f"{facts['hidden']}; failed: {', '.join(json_failed) or 'none'}"),
         H("H2", "plain output unchanged", "D", code_fix == 0 and not plain_failed, f"fixture tests: {facts['fixtureTests']}; plain hidden failed: {', '.join(plain_failed) or 'none'}"),
@@ -692,8 +741,17 @@ def load_reference(folder: Path) -> dict:
 def nearest_reference(root: Path, when: dt.datetime | None, task: str) -> Path | None:
     """The capture nearest the task's start that holds this task's reference (or any capture, for tasks without one)."""
     folders = [p for p in root.iterdir() if p.is_dir()] if root.exists() else []
-    need = REFS.get(task, [])
-    usable = [p for p in folders if all((p / f"{name}.json").exists() for name in need)] or folders
+    need = REFS.get(task, []) + [f"{task}.browser" for task_ in [task] if task in ("shop-ps5", "travel-flight", "web-hours")]
+    def good(p: Path) -> bool:
+        for name in need:
+            path = p / f"{name}.json"
+            if not path.exists():
+                return False
+            data = json.loads(path.read_text())
+            if "error" in data or (name == "stock-quote" and any("error" in (v.get("yahoo") or {}) for k, v in data.items() if k != "capturedAt")):
+                return False
+        return True
+    usable = [p for p in folders if good(p)] or folders
     if not usable:
         return None
     if when is None:
@@ -711,14 +769,15 @@ def grade(path: Path, reference_dir: Path | None, capture: bool) -> dict:
     b = Bundle(path)
     when = parse_when(b.task.get("startedAt"))
     ref_folder = None
-    if capture and REFS.get(b.id):
-        ref_folder = refmod.capture(path / "reference", REFS[b.id])
+    base = b.id.removesuffix("-cursor")
+    if capture and REFS.get(base):
+        ref_folder = refmod.capture(path / "reference", REFS[base])
     elif reference_dir:
-        ref_folder = nearest_reference(reference_dir, when, b.id)
+        ref_folder = nearest_reference(reference_dir, when, base)
     ref = load_reference(ref_folder) if ref_folder else {}
     facts: dict = {}
     try:
-        hard = GRADERS[b.id](b, ref, facts)
+        hard = GRADERS[b.id.removesuffix("-cursor")](b, ref, facts)
     except Exception as error:  # noqa: BLE001
         hard = [H("H?", "grader", "D", False, f"grader error: {type(error).__name__}: {error}")]
     answered = any(not who.startswith(("Owner", "Card")) and body.strip() for who, body in b.rows())

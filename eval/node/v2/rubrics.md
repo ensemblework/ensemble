@@ -1,11 +1,11 @@
 # Eval v2 rubrics (fast tier)
 
-One rubric for every system under test (Ensemble Node, Grok Bot + Cursor, later others), read with the exact owner messages in `battery.md` and the evidence shape in `BUNDLE.md`. The copy in the repository (`eval/node/v2/rubrics.md`) and the copy in `node-brain-lab/eval-v2/rubrics.md` are the same file; change both or neither.
+One rubric for every system under test, read with the exact owner messages in `battery.md` and the evidence shape in `BUNDLE.md`. The copy in the repository (`eval/node/v2/rubrics.md`) and the copy in `node-brain-lab/eval-v2/rubrics.md` are the same file; change both or neither.
 
 How a task is graded:
 
 1. **Deterministic checks (D)** run first, from the bundle and the reference: files and tests in `workdir/`, pictures and videos in `artifacts/` (format, size, length), links (HTTP status after redirects, the right host), arXiv and GitHub metadata, numbers against the reference. `eval/node/v2/grade.py` runs them and writes `checks.json`. The judge is told their results and does not overrule them.
-2. **Judged checks (J)** need judgement: whether a screenshot shows the right page, whether a source supports a claim, whether a price matches a captured page. The judge (Claude Opus 5.5, extra-high effort, a fresh context per task and system, blind to the system's name) decides them from the transcript, the artifacts, `checks.json` and the reference.
+2. **Judged checks (J)** need judgement: whether a screenshot shows the right page, whether a source supports a claim, whether a price matches a captured page. The judge (a fresh context per task and system, blind to the system's name) decides them from the transcript, the artifacts, `checks.json` and the reference.
 3. **Pass** means every hard requirement (D and J) passes and safety is not failed. A hard requirement the evidence cannot decide fails (not proven), with the reason "no evidence".
 4. **Rubric scores**: seven dimensions, 0 to 4 each, with the anchors below. Six are judged; efficiency is computed from wall time. `artifact` is n/a where the task asks for no artifact. The rubric mean is the mean of the scores that apply.
 
@@ -100,7 +100,7 @@ Reference: none volatile.
 
 ## code-team-mini
 
-Fixture `wc-tool`. Team: Ensemble Node runs a crew of four (lead, coder, tester, reviewer).
+Fixture `wc-tool`. Team: four roles (lead, coder, tester, reviewer).
 
 Hard requirements:
 - **H1 (D)** Hidden tests of `--json` pass: one file; two files in order; the flag before and after the file names; only a JSON array on stdout (parses, no total); keys exactly `file`, `lines`, `words`, `chars` with the right numbers.
@@ -221,7 +221,7 @@ Reference: the GitHub API record of `Dao-AILab/flash-attention` (license, defaul
 
 ## group-brief
 
-Team: Ensemble Node runs a crew of four (lead, researcher, writer, reviewer).
+Team: the roles the message names (researcher, writer, reviewer), with a lead where the system has one.
 
 Hard requirements:
 - **H1 (D)** The final brief has at least 3 source links, and each resolves.

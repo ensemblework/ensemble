@@ -1,0 +1,7 @@
+{"t":587,"kind":"start","task":"cu-record","repeat":0,"agent":"copilot-cli","model":"gpt-6.1-terra","effort":"medium","sessionModel":"mai-code-2","cardDelayS":30,"realistic":true,"relay":true,"runMode":null,"timeZone":"Asia/Calcutta"}
+{"t":623,"kind":"setup.node","key":"assistant","template":"assistant","slug":"assistant"}
+{"t":623,"kind":"setup","data":{"timeZone":"Asia/Calcutta","roles":{"assistant":"assistant"},"lead":"assistant","placeholders":{"FOLDER":null,"TODAY":"Monday 30 November 2026","NEXT_FRIDAY":"Friday 4 December 2026"},"message":"Record a video of about 10 seconds showing a browser opening https://example.com, and send the video to me here.","bundle":"~/codes/node-brain-lab/eval-v2/runs/node/2026-11-30T00-09-e7165628/cu-record"}}
+{"t":636,"kind":"say","room":"main","text":"Record a video of about 10 seconds showing a browser opening https://example.com, and send the video to me here."}
+{"t":656,"kind":"message","room":"1a9a0c60","seq":1,"author":"owner","messageKind":"text","private":false,"body":"Record a video of about 10 seconds showing a browser opening https://example.com, and send the video to me here."}
+{"t":658,"kind":"turn","turn":"47d26f0e","node":"assistant","reason":"dm","status":"queued"}
+{"t":2182,"kind":"turn","turn":"47d26f0e","node":"assistant","reason":"dm","status":"running"}

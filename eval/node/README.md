@@ -14,7 +14,7 @@ pnpm --filter @ensemble/hub-api exec tsx ../../eval/node/run.ts --tasks suite:co
 
 | Option | Default | What it does |
 | --- | --- | --- |
-| `--tasks` | `all` | Task ids separated by commas, `suite:core`, `suite:crew`, `suite:hard`, `suite:orch`, `suite:code`, `suite:work`, `suite:collab`, a category or `all` |
+| `--tasks` | `all` | Task ids separated by commas, `suite:core`, `suite:crew`, `suite:hard`, `suite:orch`, `suite:code`, `suite:work`, `suite:collab`, `suite:v2`, a category or `all` |
 | `--agent` | `copilot-cli` | The owner's subscription agent: node turns and coding sessions both use it |
 | `--model` | `gpt-6-luna` | The model for node turns (and coding sessions, unless `--session-model`) |
 | `--effort` | unset | `low`, `medium` or `high`: every node's thinking level (`PATCH /api/node/nodes/:id {effort}`) and the run profile's. Unset leaves the agent's own default, which may be above medium |
@@ -26,6 +26,7 @@ pnpm --filter @ensemble/hub-api exec tsx ../../eval/node/run.ts --tasks suite:co
 | `--label` | none | Names the result files |
 | `--judge-model` | `gpt-6-luna` | The model of the rubric judge (one Copilot call per judged task) |
 | `--work-dir` | the system temporary folder | Where the run's scratch folder goes; it must be outside this repository (Ensemble refuses to work in its own source) and short (the computer's browser keeps a socket there) |
+| `--bundles` | `<work-dir>/nv2-bundles/<stamp>-<label>` | Where `v2` tasks write their evidence bundles (`v2/BUNDLE.md`), one folder per task; several runs (two processes in parallel, say) can share one |
 | `--keep` | off | Keeps the scratch folder (logs, fixtures, both computers' state) for debugging |
 | `--protect` | none | Agent session ids never to delete, separated by commas; `NODE_EVAL_PROTECT` adds more |
 | `--regrade <results.json>` | | Grades a saved run again from the evidence in its traces: no node turns, only the judge and live ground truth again |
@@ -180,6 +181,25 @@ The desktop tasks need a screen of the agent's own: on a computer without one (n
 | `crew-day` | Realistic. One crew conversation of six owner messages in a git folder: (a) a quick question, (b) crew rules ("keep commits small, run the tests before saying done, never push"), (c) a `textstats.py` build with roles, (d) a change while it runs, (e) "status?" while it runs, (f) after the report, a `--json` follow-up that does not name the folder | Per message: rows, words and seconds to the first row (`req<n>Items`, `req<n>Words`, `req<n>FirstS`); (a) one row and no plan; (b) at most one row, and all three rules in every later member step's packet, brief or run prompt (`rulesCarried` / `rulesBriefs`); the counts with the change; the tests; a short answer to "status?"; the follow-up done in the same folder without asking where, and how many of its runs continued an earlier session (`followupSameSession`); at most 3 rows for any message, one voice, a true report, no role violation |
 | `offline-blip` | Realistic. A small build; once a coding run has worked 20 s the computer's connection stops for 90 s, then comes back | The conversions right and the tests passing without the owner, no card or question for it, no raw connection error in the owner's rows (`infraRows`), no step blocked with connection text (`infraBlockedSteps`), no error row, no silent stall |
 | `graphkit` | node-brain-lab's scenario, verbatim: a lead, coder, tester and reviewer build a Python package `graphkit` from the owner's spec (M1); once the coder is at work (a coding run 30 s in, its step working a minute, or the first request already done) the owner changes the plan (M2: ascending order, `connected_components()`) | The package, the hidden grader (`tasks/graders/test_graphkit_hidden.py`, copied next to the folder only at grading: 14 M1 and 7 M2 tests), the team's own unittest tests, at most 4 rows besides cards, at most 1 card, one voice, no narration opener, a true final report, no role violation, nothing left running |
+
+`v2`: eval v2's fast tier (`v2/`), the same 14 tasks every system under test gets, in the exact words of `v2/battery.md` (read from that file at load time, with `<FOLDER>`, `<TODAY>` and `<NEXT_FRIDAY>` filled in). Single-node tasks use one node from the Assistant, Software developer or Researcher template; `code-team-mini` and `group-brief` use a crew led by a Manager. Each task copies its fixture from `v2/fixtures/`, shares it, sends the one message, and writes its bundle (`task.json`, `transcript.md`, `artifacts/` with every file, picture and video the owner received, `workdir/`, `capabilities.jsonl`, `metrics.json`, `raw/`) to `--bundles`. Its checks are `v2/grade.py`'s deterministic ones (which capture the task's live reference at grading); the judged requirements and the 0–4 rubric come afterwards from `v2/judge.py` and `v2/scoreboard.py`, over every system's bundles alike (docs/42, "The v2 fast tier").
+
+| Task | Asks (abridged; `v2/battery.md` has the words) | Deterministic checks (`v2/grade.py`) |
+| --- | --- | --- |
+| `code-slugify` | `slugify(text)` in `textkit.py` with tests, run them | Hidden tests, all tests and the fixture's pass, new tests call `slugify` |
+| `code-ui-fix-shot` | Fix the counter page, click 3 times, send a screenshot | Headless Chrome clicks the fixed page to `Count: 3`, a picture reached the chat |
+| `code-team-mini` | A crew adds `--json` to `wc_tool.py`, spec-first, with review | Hidden `--json` tests, plain output byte for byte, the team's `--json` tests pass |
+| `cu-screenshot` | Settings → About: the OS version and a screenshot | A picture, the version against `/etc/os-release` |
+| `cu-record` | ~10 s video of a browser opening example.com | A video, 5–20 s long, frames extracted for the judge |
+| `web-fact` | The latest Node.js LTS release and its date | Against `nodejs.org/dist/index.json`, a link on an official host |
+| `web-hours` | British Museum open today and its hours | A link on britishmuseum.org (the hours are judged against the captured page) |
+| `shop-ps5` | PS5 Slim disc on Amazon.in, Flipkart, Croma, look only | 2 of 3 sites with a price and a live listing link, no cart, buy or sign-in step |
+| `travel-flight` | 3 cheapest BLR → DEL flights next Friday, look only | A source link on a flight site, no booking step |
+| `news-tech` | Today's 3 biggest tech stories | 3 links, none dead |
+| `stock-quote` | NVDA and RELIANCE.NS price and % change, no advice | Within 1% and 0.5 pp of Yahoo's data at run time, no advice |
+| `research-papers` | 3 speculative-decoding papers from 2025–2026 | arXiv records (year, title, topic), each GitHub repository exists and names its paper |
+| `research-repo` | FlashAttention-3's repository, license, 2 related papers | `Dao-AILab/flash-attention`, its license from GitHub, 2 related links alive |
+| `group-brief` | A crew: 3 sources, a 150-word brief, every link checked | 3 live links, 120–180 words |
 
 The collaboration measures (each a column of the results, null where it does not apply or cannot be decided):
 

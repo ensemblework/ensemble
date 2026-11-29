@@ -14,6 +14,7 @@ eval) and writes `judge.json` there, in the shape of `SCHEMA` below. `collect` v
 copies it into the bundle as `judge.json`.
 """
 import argparse
+import hashlib
 import json
 import re
 import shutil
@@ -39,7 +40,7 @@ SCHEMA = {
 }
 
 # Names that would tell the judge which system it is reading.
-NAMES = re.compile(r"\b(Ensemble Node|Ensemble|Grok Bot|Grok|xAI|GitHub Copilot|Copilot|copilot-cli|Cursor|Claude Code|Codex|gpt-6(?:\.\d)?-[a-z]+|gpt-[\d.]+[\w-]*|mai-code-\d+|grok-[\w.-]+)\b")
+NAMES = re.compile(r"(ensemble[ -]node|ensemble|grok[ -]bot|grok[\w.-]*|\bxai\b|github copilot|copilot[\w-]*|cursor[\w-]*|claude code|codex|gpt-6(?:\.\d)?-[a-z]+|gpt-[\d.]+[\w-]*|mai-code-\d+)", re.I)
 WORK = re.compile(r"/(?:tmp|home/\w+)/[\w./-]*(?:nv-eval|nv2-|nv-|grok|eval-v2|ensemble)[\w./-]*")
 
 COMMON_METRICS = ["wallS", "ownerRows", "ownerTextRows", "ownerWords", "cards", "cardWaitS", "questionsToOwner"]
@@ -109,7 +110,7 @@ def prepare(run: Path, out: Path, tasks: set[str]) -> None:
             continue
         checks = json.loads(checks_file.read_text())
         folder = (task.get("placeholders") or {}).get("FOLDER")
-        packet = out / bundle.name
+        packet = out / f"{hashlib.sha1(str(run.resolve()).encode()).hexdigest()[:6]}-{bundle.name.removesuffix('-cursor')}{'-b' if bundle.name.endswith('-cursor') else ''}"
         if packet.exists():
             shutil.rmtree(packet)
         packet.mkdir(parents=True)
@@ -120,10 +121,10 @@ def prepare(run: Path, out: Path, tasks: set[str]) -> None:
                 f"- Placeholders: TODAY = {(task.get('placeholders') or {}).get('TODAY')}, NEXT_FRIDAY = {(task.get('placeholders') or {}).get('NEXT_FRIDAY')}, FOLDER = <FOLDER>.",
                 *[f"- Note: {scrub(str(n), folder)}" for n in task.get("notes") or []]]
         (packet / "TASK.md").write_text("\n".join(info) + "\n")
-        (packet / "RUBRIC.md").write_text(rubric_for(tid))
+        (packet / "RUBRIC.md").write_text(scrub(rubric_for(tid.removesuffix("-cursor")), folder))
         ref_dir = Path(checks["reference"]) if checks.get("reference") else None
         reference = {}
-        for name in REFERENCE_FILES.get(tid, []):
+        for name in REFERENCE_FILES.get(tid.removesuffix("-cursor"), []):
             for base in [ref_dir] if ref_dir else []:
                 path = base / name
                 if path.exists():
@@ -144,7 +145,7 @@ def prepare(run: Path, out: Path, tasks: set[str]) -> None:
             for path in (packet / "workdir").rglob("*"):
                 if path.is_file() and path.suffix in (".py", ".md", ".txt", ".html", ".json", ".js", ".toml", ".cfg"):
                     path.write_text(scrub(path.read_text(errors="replace"), folder))
-        note = "" if tid in ARTIFACT_TASKS else " (this task asks for none: score null)"
+        note = "" if tid.removesuffix("-cursor") in ARTIFACT_TASKS else " (this task asks for none: score null)"
         (packet / "PROMPT.md").write_text(PROMPT.format(folder=packet, schema=json.dumps(SCHEMA, indent=1), task=tid, artifact_note=note))
         print(packet)
 
@@ -169,7 +170,7 @@ def valid(verdict: dict, checks: dict) -> list[str]:
 
 def collect(run: Path, packets: Path) -> None:
     for bundle in sorted(p for p in run.iterdir() if (p / "task.json").exists()):
-        source = packets / bundle.name / "judge.json"
+        source = packets / f"{hashlib.sha1(str(run.resolve()).encode()).hexdigest()[:6]}-{bundle.name.removesuffix('-cursor')}{'-b' if bundle.name.endswith('-cursor') else ''}" / "judge.json"
         if not source.exists():
             print(f"{bundle.name}: no verdict", file=sys.stderr)
             continue
