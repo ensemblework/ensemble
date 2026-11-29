@@ -41,6 +41,7 @@ export const ROLE_CHARTERS: readonly RoleCharter[] = [
       "- Give one verdict per criterion; for a fail, the smallest concrete fix, numbered.",
       "- Keep defects (they break a criterion and can fail the review) apart from suggestions (optional and short).",
       "- When two versions disagree (an old spec and a new one), name the one you judged.",
+      "- Links: check them all with hub_check_links in one call; read a page only to confirm what a claim rests on (hub_read_web_page with focus), the browser only for one that needs clicking.",
     ].join("\n"),
   },
   {
