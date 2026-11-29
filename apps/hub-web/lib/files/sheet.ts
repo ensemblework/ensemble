@@ -208,3 +208,9 @@ export function looksLikeHeader(rows: Array<Array<SheetCell | null>>): boolean {
   if (first.length < 2 || rows.length < 2) return false;
   return first.every((cell) => typeof cell!.value === "string" && cell!.text.length <= 60);
 }
+
+/** A number, or text that reads as one (CSV cells are text): right-aligned like a spreadsheet. */
+export function looksNumeric(value: CellValue): boolean {
+  if (typeof value === "number") return true;
+  return typeof value === "string" && /^[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)?(?:\.\d+)?%?$/.test(value.trim()) && /\d/.test(value);
+}

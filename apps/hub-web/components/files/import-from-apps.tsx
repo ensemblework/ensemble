@@ -11,7 +11,7 @@ import { FILE_QUERY, filesApi } from "@/lib/api-files";
 import { emitToast } from "@/lib/toast-bus";
 import { AppItemPicker, problemText } from "../app-items/app-item-picker";
 import { BrandLogo } from "../connectors/brand-logo";
-import { Dialog, SkeletonRows, Spinner, Tag, cx } from "../ui";
+import { Dialog, InfoTip, SkeletonRows, Spinner, Tag, cx } from "../ui";
 import { PICKER_UNAVAILABLE, pickFromGoogleDrive } from "./google-picker";
 import { invalidateFileLists } from "./use-file";
 
@@ -69,16 +69,22 @@ function SourceRow({ source, onChoose, onClose }: { source: FileImportSource; on
       if (!ids.length) return;
       emitToast(ids.length === 1 ? "Adding the file from Google Drive…" : `Adding ${ids.length} files from Google Drive…`);
       let added = 0;
+      let had = 0;
       for (const id of ids) {
         try {
-          await filesApi.importFromApp({ source: "google_workspace", kind: "file", id });
-          added += 1;
+          const { existing } = await filesApi.importFromApp({ source: "google_workspace", kind: "file", id });
+          if (existing) had += 1;
+          else added += 1;
         } catch (error) {
           emitToast(problemText(error), { tone: "error" });
         }
       }
       await invalidateFileLists(client);
-      if (added) emitToast(added === 1 ? "Added 1 file from Google Drive." : `Added ${added} files from Google Drive.`, { tone: "ok" });
+      const said = [
+        added ? (added === 1 ? "Added 1 file from Google Drive." : `Added ${added} files from Google Drive.`) : "",
+        had ? (had === 1 ? "1 was already in Files." : `${had} were already in Files.`) : "",
+      ].filter(Boolean).join(" ");
+      if (said) emitToast(said, { tone: added ? "ok" : "info" });
     } catch (error) {
       emitToast(error instanceof Error && error.message ? error.message : PICKER_UNAVAILABLE, { tone: "error" });
     } finally {
@@ -123,12 +129,15 @@ export function ImportFromApps({ open, onClose }: { open: boolean; onClose: () =
   const sources = useQuery({ queryKey: FILE_QUERY.sources, queryFn: filesApi.importSources, enabled: open, staleTime: 30_000, retry: false });
 
   const add = async (item: AppItem) => {
-    const { file } = await filesApi.importFromApp({ source: item.source, kind: item.kind, id: item.id });
+    const { file, existing } = await filesApi.importFromApp({ source: item.source, kind: item.kind, id: item.id });
     void invalidateFileLists(client);
-    emitToast(`Added ${file.filename} to Files.`, { tone: "ok" });
+    emitToast(existing ? `${file.filename} is already in Files.` : `Added ${file.filename} to Files.`, { tone: existing ? "info" : "ok" });
   };
 
-  const list = sources.data?.sources ?? [];
+  // Apps this server has not registered yet: nobody can use them, so they share one line instead of a row each.
+  const all = sources.data?.sources ?? [];
+  const list = all.filter((source) => source.state !== "not_set_up");
+  const unset = all.filter((source) => source.state === "not_set_up");
   return (
     <>
       <Dialog open={open && !choosing} onClose={onClose} title="Add from your apps" width={620}>
@@ -140,14 +149,27 @@ export function ImportFromApps({ open, onClose }: { open: boolean; onClose: () =
             <p role="alert" className="mt-3 text-danger">
               {problemText(sources.error)}
             </p>
-          ) : !list.length ? (
-            <p className="mt-3 text-muted">No apps can send files here yet.</p>
           ) : (
-            <ul className={cx("mt-1 divide-y divide-[var(--line)]")}>
-              {list.map((source) => (
-                <SourceRow key={source.id} source={source} onChoose={() => setChoosing(source)} onClose={onClose} />
-              ))}
-            </ul>
+            <>
+              {list.length ? (
+                <ul className={cx("mt-1 divide-y divide-[var(--line)]")}>
+                  {list.map((source) => (
+                    <SourceRow key={source.id} source={source} onChoose={() => setChoosing(source)} onClose={onClose} />
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-3 text-muted">No apps can send files here yet.</p>
+              )}
+              {unset.length ? (
+                <p className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-line pt-3 text-muted" data-import-unset>
+                  Not set up on this server: {unset.map((source) => source.name).join(", ")}
+                  <InfoTip
+                    label="About apps that are not set up"
+                    text="Whoever runs this Ensemble server registers each app once in Settings → Connections. After that, everyone connects with their own account and the app shows here."
+                  />
+                </p>
+              ) : null}
+            </>
           )}
         </div>
       </Dialog>

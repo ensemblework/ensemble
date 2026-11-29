@@ -1,5 +1,5 @@
 /**
- * Evidence on the web (docs/32 §7): the bytes a computer uploaded for a run, in the same blob store
+ * Evidence on the web (docs/32 §5): the bytes a computer uploaded for a run, in the same blob store
  * Files uses (lib/blob-store.ts, keys evidence/<userId>/<jobId>/<id>), or on the row when this server
  * keeps uploads in the database. The run's card in Ensemble Node lists them (`data.evidence`).
  */

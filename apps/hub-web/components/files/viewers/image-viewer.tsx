@@ -4,11 +4,10 @@
 
 import { Minus, Plus, Scan } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { stepZoom } from "@/lib/files/zoom";
 import { useBlobUrl } from "../use-file";
 import { Toolbar, ViewerNote, type ViewerProps } from "./shared";
 import "./image-viewer.css";
-
-const STEPS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4];
 
 /** Pictures, SVG included, as an <img> from a blob URL: an SVG shown this way cannot run scripts. */
 export default function ImageViewer({ file, format, bytes, compact }: ViewerProps) {
@@ -44,11 +43,7 @@ export default function ImageViewer({ file, format, bytes, compact }: ViewerProp
     />
   ) : null;
   if (compact) return <Stage url={url} look={look} fit compact>{image}</Stage>;
-  const step = (direction: 1 | -1) => {
-    const current = zoom === "fit" ? 1 : zoom;
-    const next = direction > 0 ? STEPS.find((value) => value > current + 0.001) : [...STEPS].reverse().find((value) => value < current - 0.001);
-    setZoom(next ?? current);
-  };
+  const step = (direction: 1 | -1) => setZoom(stepZoom(zoom, shown, direction));
   return (
     <div className="flex h-full min-h-0 flex-col">
       <Toolbar>

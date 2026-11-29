@@ -18,6 +18,7 @@ import { publishDeviceFrame } from "../devices/revoke-notify.js";
 import { ownDevice } from "../devices/routes.js";
 import { runtimeInstanceOf } from "../remote/contract.js";
 import { appendLedger } from "../lib/ledger.js";
+import { accountIdOf, ownsOpenSpace } from "../lib/auth.js";
 import { loadSettings } from "../lib/settings.js";
 import { appPresence, detectAgents } from "./detect.js";
 import { finishTurn, heard, liveTurn, pickTurn, relayedCall, spoke, streamInto, turnFor } from "./relay.js";
@@ -108,7 +109,19 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
     return { ok: true as const, device };
   }
 
-  app.get("/api/subscriptions", async (request) => {
+  app.get<{ Querystring: { view?: string } }>("/api/subscriptions", async (request, reply) => {
+    if (request.query.view === "shelf") {
+      if (!ownsOpenSpace(request)) return reply.code(403).send({ error: "Owner access required." });
+      const devices = await prisma.device.findMany({ where: { userId: { in: deviceOwners(request.userId) }, revokedAt: null }, select: { capabilities: true } });
+      const signedIn = [...new Set(devices.flatMap(device => computerAgents(device).agents.filter(agent => agent.signedIn === true).map(agent => agent.id)))];
+      if (signedIn.length < 2) return { providers: signedIn };
+      const usage = await prisma.workspaceJob.groupBy({ by: ["provider"], _count: { _all: true }, where: {
+        userId: request.userId, OR: [{ runnerAccountId: null }, { runnerAccountId: accountIdOf(request) }],
+        provider: { in: signedIn }, finishedAt: { gte: new Date(Date.now() - 30 * 86_400_000) }, startedAt: { not: null },
+      } });
+      const counts = new Map(usage.map(row => [row.provider, row._count._all]));
+      return { providers: signedIn.sort((a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0) || a.localeCompare(b)).slice(0, 2) };
+    }
     const settings = await loadSettings(prisma, request.userId);
     if (isDesktopRuntime()) {
       const agents = await detectAgents();

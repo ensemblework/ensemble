@@ -127,6 +127,9 @@ An agent can start sub-agents while it works. Their tool calls show in the run's
 
 ## 8. Your AI subscriptions for the assistant
 
+The web shelf reads `GET /api/subscriptions?view=shelf` (`src/subscriptions/routes.ts`). It deduplicates signed-in agents last reported by the owner’s non-revoked computers, then ranks them by that owner’s finished workspace jobs in the open space over 30 days. Ties use provider ID. The response holds at most two IDs, not account details or model listings.
+
+
 Use an AI plan for the assistant, Ask Ensemble or routines without adding an API key. The plan's agent does the model work on your computer. Those calls do not spend Ensemble's included credits.
 
 1. Open **Settings → Assistant → Models → Your AI subscriptions**.

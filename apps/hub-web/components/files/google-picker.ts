@@ -61,7 +61,7 @@ function loadPicker(): Promise<PickerNamespace> {
   return loading;
 }
 
-export const PICKER_UNAVAILABLE = "Google Drive's file picker could not load. Check your internet connection and try again, or use Choose files instead.";
+export const PICKER_UNAVAILABLE = "Google Drive's file picker could not load. Check your internet connection and try again, or use Search available files instead.";
 
 /** Opens Google's own file picker over the page. Resolves with the picked file ids, or none when closed. */
 export async function pickFromGoogleDrive(config: { apiKey: string; appId: string; accessToken: string; origin: string }): Promise<string[]> {

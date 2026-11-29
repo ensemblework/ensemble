@@ -4,7 +4,7 @@
  * pasted HTML). `width` is a percentage of the page column (null: the image's own size, capped to
  * the column), `align` places it, and `naturalWidth`/`naturalHeight` reserve its shape while it
  * loads. All of it lives in node attributes, so it saves, undoes and co-edits like any change.
- * Docs: docs/32_FILES.md §6, docs/02.
+ * Docs: docs/32_FILES.md §4, docs/02.
  */
 import { Node, mergeAttributes, type Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";

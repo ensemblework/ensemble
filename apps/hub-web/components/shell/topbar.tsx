@@ -17,6 +17,8 @@ import { AccountMenu } from "./account-menu";
 import { AskBar } from "./ask-bar";
 import { NotificationBell } from "./notification-bell";
 import { SharedBadge, SpacePeople } from "../sharing/people";
+import { desktopExport } from "@/lib/desktop-export";
+import { SpaceSwitcher } from "./space-switcher";
 
 const TITLES: Array<[string, string]> = [
   ["/today", "Today"],
@@ -85,7 +87,7 @@ function useSidebarExpanded(drawerOpen: boolean): boolean {
     read();
     media.addEventListener("change", read);
     const observer = new MutationObserver(read);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-sidebar", "data-sidebar-auto", "data-pages-panel"] });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-sidebar", "data-sidebar-auto", "data-pages-panel", "data-code-panel"] });
     return () => {
       media.removeEventListener("change", read);
       observer.disconnect();
@@ -112,6 +114,13 @@ export function TopBar({ onToggleSidebar, drawerOpen = false }: { onToggleSideba
   // Connected apps are the owner's: someone a space is shared with does not fetch them.
   const guest = Boolean(shell.data?.space?.shared);
   const title = TITLES.find(([prefix]) => pathname.startsWith(prefix))?.[1] ?? "Ensemble";
+  const webShelf = !desktopExport();
+  const pageId = pathname.match(/^\/pages\/([^/]+)$/)?.[1];
+  const taskId = pathname.match(/^\/tasks\/([^/]+)$/)?.[1];
+  // Subscribe to the editor's cached title without issuing a second content request.
+  const page = useQuery({ queryKey: ["standalone-page", pageId], queryFn: () => api.standalonePage(pageId!), enabled: false });
+  const task = useQuery({ queryKey: ["task", taskId], queryFn: () => api.task(taskId!), enabled: false });
+  const itemTitle = pageId ? page.data?.title : taskId ? task.data?.task.title : undefined;
 
   const fetchNow = useMutation({
     mutationFn: api.fetchNow,
@@ -147,18 +156,18 @@ export function TopBar({ onToggleSidebar, drawerOpen = false }: { onToggleSideba
   }, [undo, redo]);
 
   return (
-    <header className="topbar relative grid h-11 shrink-0 grid-cols-[minmax(max-content,1fr)_minmax(0,560px)_minmax(max-content,1fr)] items-center gap-3 border-b border-line px-3 max-md:grid-cols-[auto_minmax(0,1fr)_auto]">
+    <header className={cx("topbar relative grid h-11 shrink-0 items-center gap-3 border-b border-line px-3", webShelf ? "grid-cols-[minmax(0,1fr)_auto]" : "grid-cols-[minmax(max-content,1fr)_minmax(0,560px)_minmax(max-content,1fr)] max-md:grid-cols-[auto_minmax(0,1fr)_auto]")}>
       <div className="flex min-w-0 items-center gap-2">
         <button type="button" className="topbar-sidebar-toggle icon-btn" onClick={onToggleSidebar} aria-label="Toggle sidebar" aria-expanded={sidebarExpanded}>
           <Menu size={16} />
         </button>
-        <HomeLogoLink size={24} wordmark={false} className="md:hidden" />
-        <div className="hidden min-w-0 truncate text-[13.5px] font-medium sm:block">{title}</div>
+        {webShelf ? <><SpaceSwitcher breadcrumb /><span aria-hidden className="hidden text-faint sm:block">/</span></> : <HomeLogoLink size={24} wordmark={false} className="md:hidden" />}
+        <div className="hidden min-w-0 truncate text-[13.5px] font-medium sm:block">{title}{webShelf && itemTitle ? <> <span aria-hidden className="px-1 text-faint">›</span> {itemTitle}</> : null}</div>
         <SharedBadge />
       </div>
-      <div className="flex min-w-0 justify-center">
+      {!webShelf && <div className="flex min-w-0 justify-center">
         <AskBar />
-      </div>
+      </div>}
       <div className="flex min-w-0 items-center justify-end gap-1">
       <SpacePeople />
       <NotificationBell />
