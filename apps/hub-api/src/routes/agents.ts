@@ -12,7 +12,6 @@ import { git } from "../lib/git.js";
 import { appendLedger } from "../lib/ledger.js";
 import { loadSettings } from "../lib/settings.js";
 import { OCCUPIED, queueWait } from "../workspace/queue-policy.js";
-import { pendingApprovalsWhere } from "../lib/needs-me.js";
 import { canUseHostCredentials, requireHostAccess } from "../lib/hosted-access.js";
 import { deviceOnline, serverRunnerEnabled } from "../devices/constants.js";
 import { currentDevice, currentDevices } from "../devices/successor.js";
@@ -226,7 +225,7 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
     const finished = live !== "1";
     const host = await canUseHostCredentials(userId);
     const since = new Date(Date.now() - 14 * 86_400_000);
-    const [jobs, settings, paused, approvals] = await Promise.all([
+    const [jobs, settings, paused] = await Promise.all([
       prisma.workspaceJob.findMany({
         where: finished ? { userId, OR: [{ finishedAt: null }, { finishedAt: { gte: since } }] } : { userId, status: { in: [...LIVE_JOB] } },
         orderBy: { sequence: "asc" },
@@ -235,26 +234,17 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
       }),
       loadSettings(prisma, userId),
       isPaused(app.redis, userId),
-      // The runs Needs me lists as waiting for an approval (lib/needs-me.ts).
-      prisma.approval.findMany({
-        where: pendingApprovalsWhere(userId),
-        orderBy: { requestedAt: "asc" },
-        include: { run: { select: { taskId: true, task: { select: { title: true } } } } },
-      }),
     ]);
     await onCurrentDevices(prisma, jobs);
     const waitingJobs = jobs.filter((job) => job.status === "waiting_approval");
-    // The question a waiting job asks (its permission request), or the approval its run waits for.
+    // The question a waiting job asks (its permission request). Approval-table rows are not listed: Needs me no longer shows them (docs/02 §3.3).
     const questions = waitingJobs.length
       ? await prisma.agentDecision.findMany({ where: { userId, status: "pending", sessionId: { in: waitingJobs.map((job) => job.id) } }, orderBy: { requestedAt: "asc" }, select: { id: true, title: true, sessionId: true } })
       : [];
     const requestOf = (job: (typeof jobs)[number]): WaitingRequest | null => {
       const question = questions.find((row) => row.sessionId === job.id);
-      if (question) return { kind: "question", id: question.id, text: question.title };
-      const approval = job.runId ? approvals.find((row) => row.runId === job.runId) : undefined;
-      return approval ? { kind: "approval", id: approval.id, text: approval.title } : null;
+      return question ? { kind: "question", id: question.id, text: question.title } : null;
     };
-    const onBoard = new Set(waitingJobs.flatMap((job) => (job.runId ? [job.runId] : [])));
     const queued = jobs.filter((job) => job.status === "queued");
     const recent = (statuses: string[]) =>
       jobs
@@ -273,10 +263,6 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
       queued: queued.map((job, index) => ({ ...card(job, index + 1, { paths: host }), ...queueWaitOf(job, jobs, settings.orchestration.maxConcurrentJobs, paused) })),
       running: jobs.filter((job) => job.status === "running" || job.status === "stopping" || job.status === "claimed").map((job) => card(job, undefined, { paths: host })),
       waiting: waitingJobs.map((job) => ({ ...card(job, undefined, { paths: host }), request: requestOf(job) })),
-      // Runs waiting for an approval with no waiting job on the board (Ensemble's own runs): Needs you lists them too.
-      requests: approvals
-        .filter((row) => !onBoard.has(row.runId))
-        .map((row) => ({ id: row.id, kind: "approval" as const, runId: row.runId, taskId: row.run.taskId, title: row.run.task.title, text: row.title, requestedAt: row.requestedAt.toISOString() })),
       ...(finished ? { stopped: recent(["interrupted", "blocked", "failed", "cancelled"]), completed: recent(["succeeded"]) } : {}),
     };
   });
@@ -569,7 +555,7 @@ function queueWaitOf(job: QueuedRow, jobs: QueuedRow[], limit: number, paused: b
 }
 
 /** What a waiting job asks the person: a permission or question (an agent decision), or an approval its run waits for. */
-type WaitingRequest = { kind: "question" | "approval"; id: string; text: string };
+type WaitingRequest = { kind: "question"; id: string; text: string };
 
 /** The switch, and per tool whether it is on this computer and how many folders Ensemble marked in it. */
 function sharingReport(state: SharedTrustState) {

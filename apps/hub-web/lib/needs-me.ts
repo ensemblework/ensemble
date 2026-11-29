@@ -111,25 +111,33 @@ export function fieldLabel(key: string): string {
   return text ? text[0]!.toUpperCase() + text.slice(1) : key;
 }
 
-/** A value on one line, or a short summary of a list or an object. */
+const flat = (value: unknown) => value === null || ["string", "number", "boolean", "undefined"].includes(typeof value);
+
+/**
+ * A value on one line. A list of plain values is joined and an object of plain values reads "Key: value";
+ * anything nested deeper shows as compact JSON, so the person sees everything they are asked to allow.
+ */
 function fieldValue(raw: unknown): string | null {
   if (raw === null || raw === undefined || raw === "") return null;
   if (typeof raw === "string") return raw;
   if (typeof raw === "number" || typeof raw === "boolean") return raw === true ? "Yes" : raw === false ? "No" : String(raw);
   if (Array.isArray(raw)) {
+    if (!raw.length) return null;
+    if (!raw.every(flat)) return JSON.stringify(raw);
     const items = raw.map(fieldValue).filter((item): item is string => Boolean(item));
     return items.length ? items.join(", ") : null;
   }
   if (typeof raw === "object") {
-    const entries = Object.entries(raw as Record<string, unknown>)
-      .map(([key, value]) => {
-        const shown = typeof value === "object" && value !== null ? null : fieldValue(value);
-        return shown ? `${fieldLabel(key)}: ${shown}` : null;
-      })
-      .filter(Boolean);
-    return entries.length ? entries.join(" · ") : null;
+    const entries = Object.entries(raw as Record<string, unknown>);
+    if (!entries.length) return null;
+    if (!entries.every(([, value]) => flat(value))) return JSON.stringify(raw);
+    const shown = entries.map(([key, value]) => {
+      const text = fieldValue(value);
+      return text ? `${fieldLabel(key)}: ${text}` : null;
+    }).filter(Boolean);
+    return shown.length ? shown.join(" · ") : null;
   }
-  return null;
+  return String(raw);
 }
 
 export type Field = { label: string; value: string };

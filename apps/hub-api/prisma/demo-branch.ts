@@ -513,10 +513,12 @@ async function main() {
       userId,
       taskId: tasks.get(pack.reviewRun.taskRef)!,
       worker: "coder",
-      outcome: "waiting_approval",
+      // Finished: the review is the person's (the task waits for it), not a request in Needs me.
+      outcome: "success",
       requestedModel: "gemini-2.5-pro",
       result: "Signing now happens once. The retry loop only forwards the stored signature.",
       startedAt: hoursAgo(3),
+      endedAt: hoursAgo(2.2),
     },
   });
   await prisma.runStep.create({

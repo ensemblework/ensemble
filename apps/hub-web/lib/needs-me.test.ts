@@ -32,12 +32,27 @@ test("a tool's input reads as labelled lines, not JSON", () => {
     { label: "Draft", value: "No" },
     { label: "Labels", value: "bug, relay" },
   ]);
-  assert.deepEqual(inputFields({ file_path: "/src/a.ts", maxResults: 5, options: { recursive: true, deep: { no: 1 } } }), [
+  assert.deepEqual(inputFields({ file_path: "/src/a.ts", maxResults: 5, options: { recursive: true, depth: 2 } }), [
     { label: "File", value: "/src/a.ts" },
     { label: "Max results", value: "5" },
-    { label: "Options", value: "Recursive: Yes" },
+    { label: "Options", value: "Recursive: Yes · Depth: 2" },
   ]);
   assert.deepEqual(inputFields(undefined), []);
+});
+
+test("nothing a request would write is hidden: a value nested deeper shows as compact JSON", () => {
+  // A Notion page: what the person allows includes the title inside the properties.
+  const notion = { parent: { database_id: "db-1" }, properties: { Name: { title: [{ text: { content: "Q3 plan" } }] } }, children: [{ paragraph: { text: "Draft" } }] };
+  assert.deepEqual(inputFields(notion), [
+    { label: "Parent", value: "Database id: db-1" },
+    { label: "Properties", value: '{"Name":{"title":[{"text":{"content":"Q3 plan"}}]}}' },
+    { label: "Children", value: '[{"paragraph":{"text":"Draft"}}]' },
+  ]);
+  assert.deepEqual(inputFields({ mixed: { flag: true, inner: { keep: "me" } }, list: [1, { two: 2 }] }), [
+    { label: "Mixed", value: '{"flag":true,"inner":{"keep":"me"}}' },
+    { label: "List", value: '[1,{"two":2}]' },
+  ]);
+  for (const field of inputFields(notion)) assert.ok(field.value.length > 0);
 });
 
 test("the time left is short enough for a phone", () => {

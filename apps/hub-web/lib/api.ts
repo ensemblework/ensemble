@@ -837,7 +837,7 @@ export type AgentJob = {
   /** The same, in a few words for the queue card ("After: <task>"). */
   waitingBrief?: string | null;
   /** A waiting job only: what it asks the person, answered in Needs me. */
-  request?: { kind: "question" | "approval"; id: string; text: string } | null;
+  request?: { kind: "question"; id: string; text: string } | null;
   executionMode: "sandbox" | "native";
   delivery: "local" | "commit" | "push";
   useCredentials: boolean;
@@ -937,11 +937,7 @@ export type WorkspaceBoard = {
   queued: AgentJob[];
   running: AgentJob[];
   waiting: AgentJob[];
-  /** Runs waiting for an approval with no waiting job on the board (Needs me lists them too). */
-  requests: WaitingRunRequest[];
 };
-
-export type WaitingRunRequest = { id: string; kind: "approval"; runId: string; taskId: string; title: string; text: string; requestedAt: string };
 
 /** What the agent's commands run inside on this computer. */
 export type SandboxCaps = {

@@ -6,7 +6,7 @@ import { describeGraph, fitBudget, personNodeId } from "./graph-facts.js";
 import { shortestPath } from "./graph-path.js";
 import type { WatcherScope } from "./watchers.js";
 import { ON_BOARD } from "../lib/node-tasks.js";
-import { pendingApprovalsWhere, waitingTaskIds } from "../lib/needs-me.js";
+import { waitingTaskIds } from "../lib/needs-me.js";
 
 export const SURFACE_IDS = ["page", "comment", "board", "today", "needs_me", "graph", "code", "deliverable", "trash", "completed"] as const;
 export type SurfaceId = (typeof SURFACE_IDS)[number];
@@ -121,27 +121,17 @@ export async function loadSurfaceContext(prisma: PrismaClient, userId: string, r
             take: (request.anchorKey ?? "").startsWith("widget:") ? 8 : 12,
           })
         : [];
-    const approvals =
-      request.surface === "needs_me"
-        ? await prisma.approval.findMany({
-            where: pendingApprovalsWhere(userId),
-            select: { id: true, title: true, kind: true },
-            take: 12,
-          })
-        : [];
     base.hiddenIds = hiddenRequested(requested, tasks.map((task) => task.id));
     base.entities = [
       ...tasks.map((task) => ({ id: task.id, kind: "task", label: task.title })),
       ...reminders.map((row) => ({ id: row.id, kind: "reminder", label: row.title })),
-      ...approvals.map((row) => ({ id: row.id, kind: "approval", label: row.title })),
     ];
     base.scopes = tasks.map((task) => ({ kind: "task" as const, id: task.id, title: task.title }));
     const lines = [
       clock ? workWeekLine(clock.date, clock.weekday) : "",
-      request.surface === "today" ? "Today: open tasks, reminders, and what is due. Use the calendar above when you name a weekday." : "Needs me: approvals and blocked tasks.",
+      request.surface === "today" ? "Today: open tasks, reminders, and what is due. Use the calendar above when you name a weekday." : "Needs me: waiting tasks.",
       ...tasks.filter((task) => !task.due || task.due <= end || request.surface === "needs_me").map(taskLine),
       ...reminders.map((row) => `reminder ${row.id} “${row.title}” on ${row.dueDate}${row.dueTime ? ` at ${row.dueTime}` : ""}`),
-      ...approvals.map((row) => `approval ${row.id} “${row.title}” kind ${row.kind}`),
       note(base.hiddenIds),
     ];
     return { ...base, facts: clip(lines.filter(Boolean).join("\n")) };

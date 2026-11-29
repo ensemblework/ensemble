@@ -502,7 +502,8 @@ test("Needs me removes status-only and ended approvals, and persists task dismis
   assert.equal("approvals" in counted, false);
   const { loadSurfaceContext } = await import("../ensemble/surfaces.js");
   const context = await loadSurfaceContext(harness.prisma, user.id, { surface: "needs_me" });
-  assert.deepEqual(context.entities.map(row => row.id), [activeApproval.id], "inline context matches the visible queue");
+  assert.deepEqual(context.entities.map(row => row.id), [], "inline context matches the visible queue: no Approval-table rows, and the waiting task was removed");
+  assert.doesNotMatch(context.facts, /approval/i);
   const { listDecisions } = await import("../bridge/service.js");
   const bridge = await listDecisions(harness.prisma, user.id, { limit: 20 });
   assert.deepEqual(bridge.needsMe.approvals.map(row => row.id), [activeApproval.id], "bridge reads exclude ended and expired approvals too");

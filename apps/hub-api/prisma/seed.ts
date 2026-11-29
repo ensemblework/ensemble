@@ -303,10 +303,12 @@ async function main(): Promise<void> {
       worker: "drafter",
       skillIds: [emailSkill.id],
       cursor: 1,
-      outcome: "waiting_approval",
+      // Finished with the draft: nothing waits on an answer in Needs me.
+      outcome: "success",
       requestedModel: "gemini-3.5-flash-lite",
       plannerModel: "gemini-3.5-flash-lite",
       result: "Draft is ready. Nothing has been sent.",
+      endedAt: daysFromNow(0),
     },
   });
   await prisma.runStep.create({
@@ -314,9 +316,9 @@ async function main(): Promise<void> {
       runId: replyRun.id,
       index: 0,
       title: "Draft the reply",
-      status: "needs_approval",
+      status: "done",
       model: "gemini-3.5-flash-lite",
-      output: "Drafted. Waiting for approval before anything is sent.",
+      output: "Drafted. Nothing has been sent.",
       startedAt: daysFromNow(0),
     },
   });
