@@ -143,6 +143,27 @@ test("unsafe, unknown and malformed changes are refused with the link instead", 
   assert.equal(settings.email, (await db.user.findUniqueOrThrow({ where: { id: mira.id } })).email, "confirmations go to the sign-in address until another is picked");
 });
 
+test("the sign-in address shows in place of a confirmation email never chosen, and saving something else never stores it", async () => {
+  const sam = await harness.asUser();
+  const signIn = (await db.user.findUniqueOrThrow({ where: { id: sam.id } })).email;
+  const stored = async () => ((await db.preference.findFirst({ where: { userId: sam.id, key: "hub.settings", deletedAt: null } }))?.value as { email?: string } | undefined)?.email;
+  const shown = (await sam.inject({ method: "GET", url: "/api/settings" })).json().settings;
+  assert.equal(shown.email, signIn);
+  // A save of another setting, made from the screen's view, does not write the address.
+  const saved = await sam.inject({ method: "PATCH", url: "/api/settings", payload: { pageWidth: 60, _base: shown } });
+  assert.equal(saved.statusCode, 200, saved.body);
+  assert.equal(saved.json().settings.email, signIn, "the reply still shows it");
+  assert.notEqual(await stored(), signIn, "nothing chosen, nothing stored");
+  // So a new sign-in address is the one shown from then on.
+  await db.user.update({ where: { id: sam.id }, data: { email: `new-${signIn}` } });
+  const after = (await sam.inject({ method: "GET", url: "/api/settings" })).json().settings;
+  assert.equal(after.email, `new-${signIn}`);
+  // Choosing an address stores it; the screen's base (with the shown address) is not a conflict.
+  const chosen = await sam.inject({ method: "PATCH", url: "/api/settings", payload: { email: "alerts@example.test", _base: after } });
+  assert.equal(chosen.statusCode, 200, chosen.body);
+  assert.equal(await stored(), "alerts@example.test");
+});
+
 test("a Features switch changes this space only; other spaces keep theirs", async () => {
   const text = await preview("hub_update_settings", ctx(mira.id), { changes: [{ key: "features.plots", value: "off" }] });
   assert.match(text, /Plots feature: true → false/);

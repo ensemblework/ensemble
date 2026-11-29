@@ -36,27 +36,37 @@ async function signInEmail(prisma: PrismaClient | Prisma.TransactionClient, user
   return (await prisma.user.findUnique({ where: { id: row.ownerId }, select: { email: true } }))?.email ?? null;
 }
 
+/** Confirmations go to the sign-in address until the person picks another: filled in when read, never stored. */
+async function withSignInEmail(prisma: PrismaClient | Prisma.TransactionClient, userId: string, settings: SettingsType): Promise<SettingsType> {
+  return settings.email === PLACEHOLDER_EMAIL ? { ...settings, email: (await signInEmail(prisma, userId)) ?? settings.email } : settings;
+}
+
+/** The settings as stored, with defaults for what is missing. */
+async function storedSettings(prisma: PrismaClient | Prisma.TransactionClient, userId: string): Promise<SettingsType> {
+  const row = await prisma.preference.findFirst({ where: { userId, key: KEY, deletedAt: null } });
+  const base = await withIncludedDefaults(prisma, userId, parseStoredSettings(row?.value ?? {}));
+  if (!row) return { ...base, autonomy: env.ENSEMBLE_AUTONOMY_LEVEL, timezone: env.ENSEMBLE_TIMEZONE };
+  const raw = row.value as Record<string, unknown> | null;
+  return raw?.timezone && raw.timezoneMode === undefined ? { ...base, timezoneMode: "auto" } : base;
+}
+
 /**
  * Settings are never shared: in a space shared with you, the space's settings are your own
  * account's (keysFor), for both reads and writes.
  */
 export async function loadSettings(prisma: PrismaClient | Prisma.TransactionClient, spaceOrUser: string): Promise<SettingsType> {
   const userId = keysFor(spaceOrUser);
-  const row = await prisma.preference.findFirst({ where: { userId, key: KEY, deletedAt: null } });
-  let base = await withIncludedDefaults(prisma, userId, parseStoredSettings(row?.value ?? {}));
-  // Confirmations go to the sign-in address until the person picks another.
-  if (base.email === PLACEHOLDER_EMAIL) base = { ...base, email: (await signInEmail(prisma, userId)) ?? base.email };
-  if (!row) return { ...base, autonomy: env.ENSEMBLE_AUTONOMY_LEVEL, timezone: env.ENSEMBLE_TIMEZONE };
-  const raw = row.value as Record<string, unknown> | null;
-  return raw?.timezone && raw.timezoneMode === undefined ? { ...base, timezoneMode: "auto" } : base;
+  return withSignInEmail(prisma, userId, await storedSettings(prisma, userId));
 }
 
 export async function saveSettings(prisma: PrismaClient | Prisma.TransactionClient, spaceOrUser: string, patch: unknown, base?: Plain): Promise<SettingsType> {
   const userId = keysFor(spaceOrUser);
   const write = async (db: PrismaClient | Prisma.TransactionClient) => {
-    const current = await loadSettings(db, userId);
-    const changed = guardedSave(current, isPlain(patch) ? patch : {}, base);
-    const next = Settings.parse(deepMerge(current, changed));
+    // The save builds on what is stored; conflicts are judged against what the screen was shown,
+    // which has the sign-in address in place of an email never chosen.
+    const stored = await storedSettings(db, userId);
+    const changed = guardedSave(await withSignInEmail(db, userId, stored), isPlain(patch) ? patch : {}, base);
+    const next = Settings.parse(deepMerge(stored, changed));
     checkConnectorLimit(next.connections);
     await db.preference.upsert({
       where: { userId_key: { userId, key: KEY } },
@@ -65,7 +75,7 @@ export async function saveSettings(prisma: PrismaClient | Prisma.TransactionClie
     });
     // Saved with the sandbox beta's defaults (or a choice made since): never switched off at startup.
     await markSandboxBeta(db, userId);
-    return next;
+    return withSignInEmail(db, userId, next);
   };
   if (isHosted()) return withHostedUserLock(prisma, userId, write, isPlain(patch) && "connections" in patch);
   if ("$transaction" in prisma) return prisma.$transaction(async (tx) => {
