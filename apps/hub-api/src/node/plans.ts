@@ -1432,7 +1432,8 @@ export async function revisePlan(
     revision = updated.revision;
   });
   // A working step that a new one replaces stops once the revision is in: its turn, its runs (their ends wake nobody); then the replacement takes its place.
-  const working = replacing.size ? await app.prisma.nodeStep.findMany({ where: { missionId: planId, id: { in: [...replacing.values()] }, status: "working" }, select: { id: true } }) : [];
+  // Every claimed step's turns and runs stop, also one the rules already ended stopped (missions-core rewireReplaced).
+  const working = replacing.size ? await app.prisma.nodeStep.findMany({ where: { missionId: planId, id: { in: [...replacing.values()] }, status: { in: ["working", "stopped"] } }, select: { id: true } }) : [];
   if (working.length) await haltSteps(app, planId, working.map((row) => row.id));
   await mutateMission({ prisma: app.prisma, app }, planId, (draft, mission, { rows }) => {
     const now = new Date().toISOString();

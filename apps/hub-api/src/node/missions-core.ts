@@ -249,6 +249,8 @@ export type Finish = {
 export function finish(draft: Draft, stepId: string, input: Finish, now: string): boolean {
   const step = stepById(draft, stepId);
   if (!step || ENDED.has(step.status)) return false;
+  // A step its lead replaced takes no result but its stop: what it did is no longer the plan's.
+  if (step.supersededBy && input.status !== "stopped") return false;
   if (input.attempt !== undefined && input.attempt !== step.attempt) return false;
   const current = lastAttempt(step);
   if (current && current.n === step.attempt && current.reportedAt) return false;
@@ -328,6 +330,7 @@ function judge(draft: Draft, step: StepState, attempt: Attempt, repair: "judgeme
  */
 export function settle(draft: Draft, now: string, rules: Rules = DEFAULT_RULES): void {
   if (draft.mission.status !== "running") return;
+  rewireReplaced(draft, now);
   const judgement: string[] = [];
   for (let round = 0; round < 50; round += 1) {
     let moved = false;
@@ -556,6 +559,21 @@ export function decide(draft: Draft, stepId: string, decision: Decision): boolea
   if (decision.how === "retry") startAttempt(draft, step, "retry", decision.at);
   else if (decision.how === "forward") startAttempt(draft, step, "amend", decision.at);
   return true;
+}
+
+/**
+ * A step a revision claimed for its replacement (`supersededBy`, set in the revision's own transaction) whose
+ * replacement was not wired in yet (the process stopped between the two): it ends stopped and its place goes to the
+ * replacement, so nothing waits for it. Normally the revision does this itself right after (node/plans.ts).
+ */
+function rewireReplaced(draft: Draft, now: string): void {
+  for (const old of draft.steps) {
+    if (!old.supersededBy || !stepById(draft, old.supersededBy)) continue;
+    const pending = old.status === "working" || old.status === "waiting" || draft.steps.some((row) => !row.supersededBy && row.id !== old.supersededBy && (row.after.includes(old.id) || row.verifies === old.id));
+    if (!pending) continue;
+    if (old.status === "working") finish(draft, old.id, { status: "stopped", result: `Replaced by step ${old.supersededBy}.` }, now);
+    replaceStep(draft, old.id, old.supersededBy, now);
+  }
 }
 
 /**

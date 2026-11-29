@@ -633,3 +633,16 @@ test("spec-first tests and the build run side by side; a failing check sends the
   assert.equal(stepById(draft, "b1")!.attempts.at(-1)!.reason, "repair");
   assert.equal(stepById(draft, "t1")!.status, "done", "the tests are not reopened");
 });
+
+test("a step claimed for replacement takes no more results, and the rules finish the replacement's wiring if it was cut off", () => {
+  const draft = mission([step("b1", "build", [], { status: "working", attempts: [{ n: 1, reason: "first", outcome: "unknown", summary: null, startedAt: NOW, endedAt: null }] }), step("v1", "verify", ["b1"], { verifies: "b1" }), step("d1", "write", ["b1"]), step("b2", "build")], 3, true);
+  // The revision claimed b1 for b2 in its own transaction; the process stopped before it rewired the plan.
+  stepById(draft, "b1")!.supersededBy = "b2";
+  assert.equal(finish(draft, "b1", { status: "done", result: "Built (old brief).", report: built("c-old") }, NOW), false, "a late report on the replaced step is stale");
+  settle(draft, LATER);
+  const b1 = stepById(draft, "b1")!;
+  assert.equal(b1.status, "stopped");
+  assert.deepEqual(stepById(draft, "d1")!.after, ["b2"], "what waited for b1 waits for b2");
+  assert.equal(stepById(draft, "v1")!.verifies, "b2");
+  assert.equal(stepById(draft, "b2")!.status, "working", "the replacement starts");
+});
