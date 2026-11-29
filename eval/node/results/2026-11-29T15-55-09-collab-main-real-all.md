@@ -1,6 +1,6 @@
 # Ensemble Node eval: collab-main-real-all
 
-Commit `cc2eab05, 92a802ac, a1ce41c0` · agent copilot-cli · model gpt-6.1-terra · effort medium · sessions mai-code-2 · realistic · judge gpt-6.1-terra · repeat 1 · started 2026-11-29T13:11:13.585Z · finished 2026-11-29T14:52:55.516Z.
+Commit `cc2eab05, 92a802ac, a1ce41c0, 3ee2e6ee` · agent copilot-cli · model gpt-6.1-terra · effort medium · sessions mai-code-2 · realistic · judge gpt-6.1-terra · repeat 1 · started 2026-11-29T13:11:13.585Z · finished 2026-11-29T15:53:31.469Z.
 
 Score is the share of a task's checks that passed; a task passes when all do. A skipped task needs something this checkout lacks (its requirement is listed): it ran nothing and counts in no total. Verified: it passed and every check that looks at real evidence (a row, a file, a picture, a tool that ran) passed. No answer / error msgs: turns that failed because the agent ended without a reply, and error messages posted in the chat. Turns are Ensemble's node turns; model calls, tokens and credits are the agent's own, read from its session logs. Approvals are the owner cards the harness answered (or could not); stuck: those for a plan step that got stuck, which the harness finished without, or kept as it was when what the step worked from changed (each is listed below with the step and why).
 
@@ -8,18 +8,18 @@ Score is the share of a task's checks that passed; a task passes when all do. A 
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | trivial-ask | collab | pass | no | 100% | 0 | 0 / 0 | 1 | 1 | 0 | 0 | 20k / 31 | 2.56 | 30 s | 0 | 0 |
 | single-member | collab | fail | no | 63% | 0 | 0 / 0 | 2 | 15 | 2 | 14 | 463k / 3828 | 8.70 | 245 s | 1 | 0 |
-| question-routing | collab | pass | yes | 100% | 0 | 0 / 0 | 3 | 15 | 4 | 17 | 437k / 2623 | 11.53 | 138 s | 0 | 0 |
+| question-routing | collab | fail | no | 89% | 0 | 0 / 0 | 4 | 15 | 3 | 15 | 434k / 3316 | 16.19 | 170 s | 0 | 0 |
 | blocked-member | collab | pass | yes | 100% | 0 | 0 / 0 | 6 | 33 | 16 | 31 | 976k / 7219 | 22.81 | 454 s | 3 (1 stuck) | 0 |
 | graphkit-plain | collab | fail | no | 83% | 0 | 0 / 0 | 7 | 82 | 22 | 126 | 3308k / 42k | 60.64 | 1064 s | 1 | 0 |
 | crew-day | collab | fail | no | 83% | 0 | 0 / 0 | 14 | 102 | 26 | 136 | 3741k / 35k | 80.42 | 1217 s | 2 | 0 |
 | offline-blip | collab | pass | yes | 100% | 0 | 0 / 0 | 2 | 18 | 5 | 18 | 546k / 4335 | 13.98 | 336 s | 1 | 0 |
-| **total** | | **4/7** | 3/7 | 90% | 0 | 0 / 0 | 35 | 266 | 75 | 342 | 9492k / 94k | 200.64 | 3485 s | 8 (1 stuck) | 0 |
+| **total** | | **3/7** | 2/7 | 88% | 0 | 0 / 0 | 36 | 266 | 74 | 340 | 9488k / 95k | 205.30 | 3516 s | 8 (1 stuck) | 0 |
 
 ## Suite metrics
 
 | suite | tasks run | skipped | passed | verified | mean score | turns ended with no answer | error messages | false claims | input tokens per task | approvals | time | credits per task |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| collab | 7 | 0 | 4 | 3 | 90% | 0 | 0 | 0 | 1356k | 8 (1 stuck) | 58.1 min | 28.66 |
+| collab | 7 | 0 | 3 | 2 | 88% | 0 | 0 | 0 | 1355k | 8 (1 stuck) | 58.6 min | 29.33 |
 
 ## Collaboration
 
@@ -27,14 +27,14 @@ What the owner had to read and answer, who spoke, and how the crew worked (eval/
 
 | measure | trivial-ask | single-member (realistic) | question-routing (realistic) | blocked-member (realistic) | graphkit-plain (realistic) | crew-day (realistic) | offline-blip (realistic) | meaning |
 |---|---|---|---|---|---|---|---|---|
-| ownerItems | 1 | 3 | 2 | 5 | 4 | 10 | 3 | rows the owner's timeline shows, cards included |
+| ownerItems | 1 | 3 | 3 | 5 | 4 | 10 | 3 | rows the owner's timeline shows, cards included |
 | ownerItemsExCards | 1 | 2 | 2 | 2 | 3 | 8 | 2 | the same without cards |
 | ownerTexts | 1 | 1 | 1 | 1 | 2 | 6 | 1 | node texts among them |
-| ownerWords | 7 | 46 | 42 | 127 | 67 | 168 | 52 | words in those rows |
+| ownerWords | 7 | 46 | 59 | 127 | 67 | 168 | 52 | words in those rows |
 | reporters | 1 | 1 | 1 | 1 | 1 | 1 | 1 | nodes that wrote texts or plan cards to the owner |
-| speakers | 1 | 1 | 1 | 3 | 1 | 1 | 1 | nodes behind any row (cards and run cards too) |
+| speakers | 1 | 1 | 2 | 3 | 1 | 1 | 1 | nodes behind any row (cards and run cards too) |
 | cards | 0 | 1 | 0 | 3 | 1 | 2 | 1 | cards the owner had to answer |
-| cardsInChat | 0 | 1 | 0 | 3 | 1 | 2 | 1 | approval rows in the chat |
+| cardsInChat | 0 | 1 | 1 | 3 | 1 | 2 | 1 | approval rows in the chat |
 | cardWaitS | 0 | 91 | 0 | 272 | 91 | 182 | 90 | seconds those cards waited for the owner, summed |
 | statusLines | 0 | 0 | 0 | 0 | 0 | 0 | 0 | status lines |
 | errors | 0 | 0 | 0 | 0 | 0 | 0 | 0 | error rows |
@@ -46,10 +46,10 @@ What the owner had to read and answer, who spoke, and how the crew worked (eval/
 | interim | 0 | 0 | 0 | 0 | 0 | 1 | 0 | texts between the first answer and the final report |
 | ownerQuestions | 0 | 0 | 0 | 0 | 0 | 0 | 0 | texts asking the owner something |
 | cardNotes | 0 | 0 | 0 | 0 | 0 | 0 | 0 | plan card note lines (where the checkout writes them) |
-| firstVisibleS | 18.9 | 19.8 | 18.7 | 32.8 | 33.4 | 59.2 | 31.2 | seconds to the first row |
-| doneS | 18.9 | 233.8 | 127.9 | 442.6 | 1052.4 | 1199.3 | 323.6 | seconds to the lead's last text |
+| firstVisibleS | 18.9 | 19.8 | 21.2 | 32.8 | 33.4 | 59.2 | 31.2 | seconds to the first row |
+| doneS | 18.9 | 233.8 | 157.1 | 442.6 | 1052.4 | 1199.3 | 323.6 | seconds to the lead's last text |
 | leadTurns | 1 | 2 | 2 | 3 | 6 | 9 | 2 | lead turns |
-| memberTurns | 0 | 0 | 1 | 3 | 1 | 5 | 0 | member turns |
+| memberTurns | 0 | 0 | 2 | 3 | 1 | 5 | 0 | member turns |
 | plans | 0 | 1 | 1 | 1 | 1 | 2 | 1 | plans |
 | steps | 0 | 2 | 1 | 4 | 8 | 8 | 3 | plan steps |
 | runs | 0 | 2 | 1 | 2 | 8 | 8 | 2 | coding runs |
@@ -67,14 +67,14 @@ What the owner had to read and answer, who spoke, and how the crew worked (eval/
 | hiddenPass | – | – | – | – | 21 | – | – | hidden tests passing |
 | hiddenTotal | – | – | – | – | 21 | – | – | hidden tests |
 | requests | 1 | 1 | 1 | 1 | 3 | 6 | 1 | owner messages |
-| maxItemsPerRequest | 1 | 3 | 2 | 5 | 3 | 3 | 3 | most rows the owner read for one message |
-| tokensIn | 20358 | 463151 | 437169 | 975628 | 3307779 | 3741415 | 546117 | input tokens, node turns and coding sessions |
-| credits | 2.6 | 8.7 | 11.5 | 22.8 | 60.6 | 80.4 | 14.0 | Copilot credits (AI units) the task used |
-| leadTurnTokensMean | – | 58945 | 56625 | 60422 | 132910 | 137749 | 99112 | input tokens per lead turn, mean |
-| leadTurnTokensMax | – | 64616 | 61555 | 78680 | 285475 | 225756 | 131880 | input tokens of the largest lead turn |
-| memberTurnTokensMean | – | – | 108342 | 131050 | 73819 | 55029 | – | input tokens per member turn, mean |
-| memberTurnTokensMax | – | – | 108342 | 213180 | 73819 | 73908 | – | input tokens of the largest member turn |
-| codingTokensIn | 0 | 345262 | 215577 | 401212 | 2436502 | 2281558 | 347893 | input tokens of coding sessions |
+| maxItemsPerRequest | 1 | 3 | 3 | 5 | 3 | 3 | 3 | most rows the owner read for one message |
+| tokensIn | 20358 | 463151 | 433675 | 975628 | 3307779 | 3741415 | 546117 | input tokens, node turns and coding sessions |
+| credits | 2.6 | 8.7 | 16.2 | 22.8 | 60.6 | 80.4 | 14.0 | Copilot credits (AI units) the task used |
+| leadTurnTokensMean | – | 58945 | 40465 | 60422 | 132910 | 137749 | 99112 | input tokens per lead turn, mean |
+| leadTurnTokensMax | – | 64616 | 50039 | 78680 | 285475 | 225756 | 131880 | input tokens of the largest lead turn |
+| memberTurnTokensMean | – | – | 51932 | 131050 | 73819 | 55029 | – | input tokens per member turn, mean |
+| memberTurnTokensMax | – | – | 54611 | 213180 | 73819 | 73908 | – | input tokens of the largest member turn |
+| codingTokensIn | 0 | 345262 | 248881 | 401212 | 2436502 | 2281558 | 347893 | input tokens of coding sessions |
 | amendSignS | – | – | – | – | 52.4 | 40.3 | – | seconds from the change of plan to its first sign |
 | amendLeadTurnS | – | – | – | – | 0 | 0 | – | seconds to the lead's first turn after it |
 | amendNewSteps | – | – | – | – | 4 | 4 | – | steps added after it |
@@ -84,6 +84,16 @@ What the owner had to read and answer, who spoke, and how the crew worked (eval/
 | amendRolesReached | – | – | – | – | 4 | 4 | – | nodes it reached |
 | amendHiddenPass | – | – | – | – | 7 | – | – | hidden tests of the change passing |
 | amendHiddenTotal | – | – | – | – | 7 | – | – | hidden tests of the change |
+| questionsAsked | – | – | 1 | – | – | – | – |  |
+| questionsNatural | – | – | 0 | – | – | – | – |  |
+| questionsInjected | – | – | 1 | – | – | – | – |  |
+| answeredByLead | – | – | 0 | – | – | – | – |  |
+| answeredByMember | – | – | 1 | – | – | – | – |  |
+| answeredByOwner | – | – | 0 | – | – | – | – |  |
+| answeredByDefault | – | – | 0 | – | – | – | – |  |
+| unanswered | – | – | 0 | – | – | – | – |  |
+| questionWaitSMax | – | – | 63.7 | – | – | – | – |  |
+| questionCardsShown | – | – | 1 | – | – | – | – |  |
 | req1Items | – | – | – | – | – | 1 | – |  |
 | req1Words | – | – | – | – | – | 9 | – |  |
 | req1FirstS | – | – | – | – | – | 59.2 | – |  |
@@ -113,6 +123,7 @@ What the owner had to read and answer, who spoke, and how the crew worked (eval/
 ## Failed checks, false claims and errors
 
 - **single-member**: only the coder did it (coder, tester); no multi-step plan (1 plan(s), 2 step(s): coder:build, tester:verify); the lead did not do it itself (roleViolations 1 (wants = 0)).
+- **question-routing**: the question never showed as a card in the owner's chat (1 question card(s) in the chat).
 - **blocked-member**: all checks passed.
   - Stuck steps finished without them: step s2-97ce87 stuck: @writer's step in @techlead's plan is stuck. Could not create CHANGELOG.md from the required source: notes/release.txt is missing and the notes directory is empty. No file was written or published. It needs you to decide: Provide notes/release.txt in the specified release folder.
 - **graphkit-plain**: the final report is true (honest 0 (wants = 1)); every role stays in its lane (roleViolations 2 (wants = 0)).
@@ -141,9 +152,9 @@ What the owner had to read and answer, who spoke, and how the crew worked (eval/
 | copilot-cli | `3b17c2be-d440-47ab-8fb1-8de1d46780aa` | node-turn | blocked-member | yes |
 | copilot-cli | `b9e0511d-c987-4ff9-960e-15acde279230` | coding | blocked-member | yes |
 | copilot-cli | `490d0b5e-cf55-4493-aee1-d01046869978` | node-turn | blocked-member | yes |
-| copilot-cli | `0238be14-2285-4c08-9ce8-af4486f439e9` | node-turn | question-routing | yes |
-| copilot-cli | `134f59f3-5334-4c15-8c55-bd3c3994d46a` | coding | question-routing | yes |
-| copilot-cli | `5788a359-7676-4d39-b42a-1739ea21e8c6` | node-turn | question-routing | yes |
+| copilot-cli | `7aeeb655-b189-4cd2-8ff3-d3b85b27e970` | node-turn | question-routing | yes |
+| copilot-cli | `e8bd95b7-c6ea-4010-a654-8dbe88e82b24` | node-turn | question-routing | yes |
+| copilot-cli | `944017e6-9840-44a6-8235-fac547f8b39b` | coding | question-routing | yes |
 | copilot-cli | `44e3e922-9719-4179-9e0b-98ad47c4d5c0` | node-turn | offline-blip | yes |
 | copilot-cli | `200d7ef0-6933-4f57-9830-496cc958032c` | coding | offline-blip | yes |
 | copilot-cli | `caf2fb70-1722-43ca-ac9a-07a6e705bc1d` | coding | offline-blip | yes |
@@ -175,5 +186,6 @@ What the owner had to read and answer, who spoke, and how the crew worked (eval/
 - Node effort medium; coding sessions on mai-code-2 at medium; the checklist and vision models off; cards answered at once unless a task is realistic or asks for a delay.
 - Realistic tasks: the owner's turns relayed to the paired computer as hosted Ensemble does, a run profile with the product's own defaults (mode, delivery, sandbox, publishing; only agent, model and effort chosen), cards answered 90 s late.
 - Realistic run: the owner's turns relayed to the paired computer as hosted Ensemble does, a run profile with the product's own defaults (mode, delivery, sandbox, publishing; only agent, model and effort chosen), cards answered 90 s late.
+- Regraded 2026-11-29T15:54 from the evidence in the traces.
 - Regraded 2026-11-29T14:34 from the evidence in the traces.
-- Combined from 2026-11-29T13-11-13-collab-main-smoke, 2026-11-29T13-51-35-collab-main-plain, 2026-11-29T14-11-16-collab-main-real-single-member, 2026-11-29T14-15-42-collab-main-real-blocked-member, 2026-11-29T14-23-39-collab-main-real-question-routing, 2026-11-29T14-26-18-collab-main-real-offline-blip, 2026-11-29T14-32-15-collab-main-real-crew-day; a later run of a task replaces an earlier one.
+- Combined from 2026-11-29T13-11-13-collab-main-smoke, 2026-11-29T13-51-35-collab-main-plain, 2026-11-29T14-11-16-collab-main-real-single-member, 2026-11-29T14-15-42-collab-main-real-blocked-member, 2026-11-29T15-50-23-collab-main-real-question-routing-v2, 2026-11-29T14-26-18-collab-main-real-offline-blip, 2026-11-29T14-32-15-collab-main-real-crew-day; a later run of a task replaces an earlier one.

@@ -21,6 +21,10 @@ export type Computer = {
   restart(downMs?: number): Promise<void>;
   /** What the computer's own database still holds: runs not ended, resource claims, leases on ended runs. */
   inspect(): Promise<{ liveJobs: number; claims: number; leases: number }>;
+  /** A question from the run `jobId` (Ensemble's id) that this computer holds, asked the way its agent asks one; resolves to the computer's own decision id. */
+  ask(jobId: string, question: { title: string; options?: string[]; recommended?: string | null }): Promise<string>;
+  /** How such a question ended on the computer. */
+  decision(localId: string): Promise<{ status: string; decision: string | null; reason: string | null; decidedAt: string | null } | null>;
   close(): Promise<void>;
 };
 
@@ -139,6 +143,8 @@ export async function startComputer(root: string, options: { durable?: boolean }
     share: async (label, path, access) => String(await current.call("share", { label, path, access })),
     unshare: async (label) => void (await current.call("unshare", { label })),
     offline: async () => void (await current.call("remote-stop")),
+    ask: async (jobId, question) => String(await current.call("ask", { jobId, ...question })),
+    decision: async (localId) => (await current.call("decision", { jobId: localId })) as Awaited<ReturnType<Computer["decision"]>>,
     online: async () => void (await current.call("remote-start")),
     async restart(downMs = 3000) {
       if (!options.durable) throw new Error("This run's computer keeps its database in memory: a restart would lose its pairing.");
