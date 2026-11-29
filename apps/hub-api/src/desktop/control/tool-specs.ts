@@ -19,7 +19,7 @@ const screen = z
   .optional()
   .describe("agent: your own private screen, which nobody sees unless they watch it. owner: your owner's real screen, only for an app or session already open there or when they ask to watch. Your own screen is the default for any work that does not need your owner's open windows, \"on my computer\" too. Without it, an app you open goes on agent; other calls stay where you last worked, else agent. A Mac or Windows PC has no agent screen: there it is always owner.");
 
-const share = z.boolean().optional().describe("true: also send this picture to your owner in this chat, held for them to preview first. Use it whenever they want to see the screen.");
+const share = z.boolean().optional().describe("true: also send this picture to your owner in this chat, held for them to preview first unless their message asked for exactly it (the result says which). Use it whenever they want to see the screen.");
 
 export const STEP_ACTIONS = ["click", "double_click", "right_click", "move", "drag", "scroll", "type", "key", "press", "set_text", "select", "toggle", "focus", "wait", "open"] as const;
 export type StepAction = (typeof STEP_ACTIONS)[number];
@@ -167,7 +167,7 @@ export const DESKTOP_TOOLS = [
   {
     name: "desktop_record",
     description:
-      "Record a screen as a video for your owner: start, then save (or discard). One recording at a time per screen; it stops by itself at maxSec (default 120, at most 600). A saved video is held for your owner to preview before it is shown or sent. start answers in seconds; save can take up to a minute.",
+      "Record a screen as a video for your owner: start, then save (or discard). One recording at a time per screen; it stops by itself at maxSec (default 120, at most 600). A saved video is held for your owner to preview before it is shown or sent, unless their message asked for exactly this recording (the result says which). start answers in seconds; save can take up to a minute.",
     input: z
       .object({
         action: z.enum(["start", "save", "discard"]),

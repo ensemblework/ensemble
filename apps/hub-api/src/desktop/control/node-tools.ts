@@ -7,7 +7,8 @@
  * as a picture with the tool's result on Ensemble's API, or (on the owner's own subscription) through
  * the line images.ts turns into one on the computer. The owner sees a screenshot only when the node
  * shares it (desktop_observe or desktop_zoom with `share`), and a saved recording: both are evidence,
- * held for the owner's preview on a card in this chat.
+ * held for the owner's preview on a card in this chat, unless the owner's own message that started this
+ * turn asked for exactly that capture and the computer flagged nothing (`keepCaptures`, owner-asked.ts).
  */
 import { z } from "zod";
 import type { Device } from "@prisma/client";
