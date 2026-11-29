@@ -4,7 +4,7 @@ Open **Runs** to track and review work assigned from a task, deliverable, Today,
 
 Hosted accounts see their own job board. Running in host folders or checkouts is operator-only; other verified users target their own paired computer ([25](25_REMOTE_TASKS_ON_YOUR_COMPUTER.md)). `GET /api/workspace` can return a null host root or unavailable host sandbox without hiding device jobs. A failed query shows Retry and device guidance.
 
-`components/runs/run-queue.tsx` keeps the `workspace` query and live invalidations, Assign task, Pause all/Resume, sharing and limits. Queue and history retain separate feature/API permissions. The slot count includes waiting jobs; its information popover explains the one-hour, one-extra-slot rule in [05 §4](05_MODULE_TASK_ORCHESTRATOR.md#4-queue-slots-and-limits).
+`components/runs/run-queue.tsx` keeps the `workspace` query and live invalidations, Assign task, Stop everything/Resume, sharing and limits ([02 §3.4](02_MODULE_INTERACTION_HUB_UI.md#34-runs-agent-timeline--trace)). Queue and history retain separate feature/API permissions. The slot count includes waiting jobs; its information popover explains the one-hour, one-extra-slot rule in [05 §4](05_MODULE_TASK_ORCHESTRATOR.md#4-queue-slots-and-limits).
 
 ## 1. Assigning
 

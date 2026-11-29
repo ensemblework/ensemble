@@ -6,7 +6,7 @@ import { ArrowUpRight, ChevronRight, Code2, FileText, GitBranch, GitPullRequest,
 import { useRunnerName } from "@/lib/runner";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { api, type AgentJob, type JobEvent } from "@/lib/api";
+import { api, type AgentJob, type JobEvent, type WaitingRunRequest } from "@/lib/api";
 import { interruptedLabel, pullRequestNumber, rerunAssignInput } from "@/lib/device-copy";
 import { runPullRequest, runPullRequestLabel } from "@/lib/pull-request";
 import { plural, relative } from "@/lib/format";
@@ -88,6 +88,7 @@ function StopButton({ job, compact }: { job: AgentJob; compact?: boolean }) {
       void client.invalidateQueries({ queryKey: ["agent-state"] });
       void client.invalidateQueries({ queryKey: ["task-jobs"] });
     },
+    onError: (error) => toast((error as Error).message, { tone: "error" }),
   });
   return (
     <button
@@ -155,30 +156,74 @@ function RunnerLock({ job, compact }: { job: AgentJob; compact?: boolean }) {
   );
 }
 
+/** The card's focus edge: the title is the card's button, and the whole card shows its focus. */
+const CARD_FOCUS = "has-[[data-job-open]:focus-visible]:border-[rgb(var(--accent-rgb))] has-[[data-job-open]:focus-visible]:shadow-[0_0_0_1px_rgb(var(--accent-rgb))]";
+
+/** Opens the task: the card's title, a real button for the keyboard; a click anywhere on the card does the same. */
+function CardTitle({ taskId, title, kind }: { taskId: string; title: string; kind: "code" | "research" }) {
+  const peek = usePeek();
+  const Icon = kind === "code" ? Code2 : FileText;
+  return (
+    <button
+      type="button"
+      data-job-open
+      className="flex min-w-0 flex-1 items-start gap-1.5 text-left outline-none focus-visible:outline-none"
+      onClick={(event) => {
+        event.stopPropagation();
+        peek.open(taskId);
+      }}
+    >
+      <Icon size={13} className="mt-0.5 shrink-0 text-faint" aria-hidden />
+      <span className="min-w-0 flex-1 text-[13.5px] font-semibold leading-5">{title}</span>
+    </button>
+  );
+}
+
+/** What a waiting card offers: the request in Needs me, and the run's trace (`/runs?run=`) when run history is on. */
+function RequestActions({ runId, children }: { runId: string | null; children?: React.ReactNode }) {
+  const historyOn = useModuleOn("runs");
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 pt-0.5" onClick={(event) => event.stopPropagation()}>
+      <Link href="/needs-me" className="btn py-0.5 text-[12px]" title="Answer in Needs me">
+        Answer <ArrowUpRight size={12} aria-hidden />
+      </Link>
+      {runId && historyOn ? (
+        <Link href={`/runs?run=${runId}`} scroll={false} className="btn-ghost px-1.5 py-0.5 text-[12px]" title="Every step and tool call so far">
+          Trace
+        </Link>
+      ) : null}
+      <div className="flex-1" />
+      {children}
+    </div>
+  );
+}
+
 export function JobCard({ job }: { job: AgentJob }) {
   const peek = usePeek();
+  const historyOn = useModuleOn("runs");
   const live = job.status === "claimed" || job.status === "running" || job.status === "stopping" || job.status === "waiting_approval";
+  const waiting = job.status === "waiting_approval";
   const showProgress = useDelayedFlag(Boolean(live && job.progress));
   const elapsed = useElapsed(job.startedAt, live, job.finishedAt);
   const state = jobTone(job);
-  const Icon = job.kind === "code" ? Code2 : FileText;
+  const question = waiting ? (job.request?.text ?? job.progress) : null;
+  const control = job.yours === false ? <RunnerLock job={job} compact /> : job.status === "queued" || live ? <StopButton job={job} compact /> : !job.deviceId && RETRYABLE.has(job.status) ? <RunAgainButton job={job} compact /> : null;
   return (
     <div
-      role="button"
       onClick={() => peek.open(job.taskId)}
       data-active={peek.peekId === job.taskId || undefined}
-      className={cx("tile min-w-0 cursor-pointer space-y-1.5 rounded-md bg-panel px-3 py-2.5 text-[12.5px] [overflow-wrap:anywhere]", job.status === "failed" && "m-tool")}
-      data-motion-slot={job.status === "waiting_approval" ? "needs.waiting" : job.status === "failed" ? "state.error" : job.status === "running" || job.status === "queued" ? "run.progress" : undefined}
-      data-state={job.status === "waiting_approval" ? "waiting" : job.status === "failed" ? "error" : job.status === "queued" ? "queued" : job.status === "running" ? "running" : "done"}
+      data-job-card={job.id}
+      className={cx("tile min-w-0 cursor-pointer space-y-1.5 rounded-md bg-panel px-3 py-2.5 text-[12.5px] [overflow-wrap:anywhere]", CARD_FOCUS, job.status === "failed" && "m-tool")}
+      data-motion-slot={waiting ? "needs.waiting" : job.status === "failed" ? "state.error" : job.status === "running" || job.status === "queued" ? "run.progress" : undefined}
+      data-state={waiting ? "waiting" : job.status === "failed" ? "error" : job.status === "queued" ? "queued" : job.status === "running" ? "running" : "done"}
     >
       <div className="flex items-start gap-1.5">
-        <Icon size={13} className="mt-0.5 shrink-0 text-faint" />
-        <span className="min-w-0 flex-1 text-[13.5px] font-semibold leading-5">{job.title}</span>
-        {job.position ? <span className="shrink-0 rounded bg-raised px-1.5 text-[11px] text-muted">#{job.position}</span> : null}
+        <CardTitle taskId={job.taskId} title={job.title} kind={job.kind} />
+        {job.position ? <span className="shrink-0 rounded bg-raised px-1.5 text-[11px] text-muted" title="Place in the queue">#{job.position}</span> : null}
       </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Tag tone={state.tone} className="shrink-0">{JOB_STATE[job.status].label}</Tag>
-        {job.deviceName ? <span className="min-w-0 max-w-[12rem] truncate text-[11.5px] text-muted" title={state.label}>{job.deviceName}</span> : null}
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <Tag tone={state.tone} className="min-w-0 max-w-full shrink truncate">{state.label}</Tag>
+        {job.deviceName && !state.label.includes(job.deviceName) ? <span className="min-w-0 max-w-[12rem] truncate text-[11.5px] text-muted">{job.deviceName}</span> : null}
         <RunnerTag job={job} />
         {job.resume ? <span title={`Carried on by itself: ${job.resume.reason}`}><Tag tone="orange">{`resumed ${job.resume.attempt}/${job.resume.of}`}</Tag></span> : null}
         <PriorityTag priority={job.priority} />
@@ -187,32 +232,71 @@ export function JobCard({ job }: { job: AgentJob }) {
             <span title={job.deviceId ? (job.executionMode === "sandbox" ? "macOS sandbox" : `Runs unconfined on ${job.deviceName || "this computer"}`) : job.executionMode === "sandbox" ? "Sandboxed where this computer has an OS sandbox (macOS)" : "Runs unconfined on this computer"}>
               {job.executionMode === "sandbox" ? <ShieldCheck size={13} className="text-ok" /> : <ShieldAlert size={13} className="text-warn" />}
             </span>
-            <span className="text-muted">{DELIVERY[job.delivery]}</span>
+            {job.delivery !== "local" ? <span className="text-muted">{DELIVERY[job.delivery]}</span> : null}
             {job.useCredentials ? <Lock size={12} className="text-warn" /> : null}
           </>
         ) : null}
       </div>
-      {showProgress && job.progress ? (
+      {question ? (
+        <div className="line-clamp-2 text-[12.5px] leading-[18px] text-ink" title={question} data-testid="job-question">
+          {question}
+        </div>
+      ) : showProgress && job.progress ? (
         <div className="flex items-center gap-1.5 text-muted">
           <span className="min-w-0 flex-1 truncate">{job.progress}</span>
         </div>
       ) : null}
-      {job.status === "queued" && job.waitingFor ? (
-        <div className="text-[12px] leading-[17px] text-muted" data-testid="job-waiting-for">
-          {job.waitingFor}
+      {job.status === "queued" && (job.waitingBrief || job.waitingFor) ? (
+        <div className="truncate text-[12px] leading-[17px] text-muted" title={job.waitingFor ?? undefined} data-testid="job-waiting-for">
+          {job.waitingBrief ?? job.waitingFor}
         </div>
       ) : null}
       {job.error ? <div className="line-clamp-2 text-danger" title={job.error}>{job.error}</div> : null}
       <JobResults job={job} />
       {job.status === "interrupted" && job.deviceId && !job.deviceRevoked && job.yours !== false ? <RunAgain job={job} /> : null}
+      {waiting ? <RequestActions runId={job.runId ?? null}>{control}</RequestActions> : null}
       <div className="flex items-center justify-between gap-2 pt-0.5 text-[11.5px] text-faint">
-        <span className="truncate">
+        <span className="min-w-0 truncate">
           <ModelLogo model={job.model} /> {job.model}
           {job.turns ? ` · ${plural(job.turns, "turn")} · ${plural(job.toolCalls, "tool")}` : ""}
           {live && elapsed ? ` · ${elapsed}` : job.finishedAt ? ` · ${relative(job.finishedAt)}` : ""}
         </span>
-        {job.yours === false ? <RunnerLock job={job} compact /> : job.status === "queued" || live ? <StopButton job={job} compact /> : !job.deviceId && RETRYABLE.has(job.status) ? <RunAgainButton job={job} compact /> : null}
+        {waiting ? null : (
+          <span className="flex shrink-0 items-center gap-1" onClick={(event) => event.stopPropagation()}>
+            {live && job.runId && historyOn ? (
+              <Link href={`/runs?run=${job.runId}`} scroll={false} className="btn-ghost px-1.5 py-0 text-[12px]" title="Every step and tool call so far">
+                Trace
+              </Link>
+            ) : null}
+            {control}
+          </span>
+        )}
       </div>
+    </div>
+  );
+}
+
+/** A run waiting for an approval, with no job on the board (Ensemble's own runs): the same card as a waiting job. */
+export function RunRequestCard({ request }: { request: WaitingRunRequest }) {
+  const peek = usePeek();
+  return (
+    <div
+      onClick={() => peek.open(request.taskId)}
+      data-active={peek.peekId === request.taskId || undefined}
+      data-request-card={request.id}
+      className={cx("tile min-w-0 cursor-pointer space-y-1.5 rounded-md bg-panel px-3 py-2.5 text-[12.5px] [overflow-wrap:anywhere]", CARD_FOCUS)}
+      data-motion-slot="needs.waiting"
+      data-state="waiting"
+    >
+      <CardTitle taskId={request.taskId} title={request.title} kind="research" />
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Tag tone="orange">Needs you</Tag>
+        <span className="text-[11.5px] text-faint">{relative(request.requestedAt)}</span>
+      </div>
+      <div className="line-clamp-2 text-[12.5px] leading-[18px] text-ink" title={request.text} data-testid="job-question">
+        {request.text}
+      </div>
+      <RequestActions runId={request.runId} />
     </div>
   );
 }
@@ -220,6 +304,7 @@ export function JobCard({ job }: { job: AgentJob }) {
 /** The latest agent attempt for a task, live, on the task page. */
 export function TaskAgentPanel({ taskId }: { taskId: string }) {
   const workspaceOn = useModuleOn("workspace");
+  const historyOn = useModuleOn("runs");
   const jobs = useQuery({
     queryKey: ["task-jobs", taskId],
     queryFn: () => api.taskJobs(taskId),
@@ -293,7 +378,7 @@ export function TaskAgentPanel({ taskId }: { taskId: string }) {
       ) : null}
       <JobResults job={job} events={detail.data?.events} />
       {job.status === "interrupted" && job.deviceId && !job.deviceRevoked ? <RunAgain job={job} /> : null}
-      {job.runId ? (
+      {job.runId && historyOn ? (
         <Link href={`/runs?run=${job.runId}`} className="mt-1.5 inline-flex items-center gap-1 text-[12px] text-muted hover:text-ink" title="Every step and tool call, with timings" data-job-trace>
           What it did <ArrowUpRight size={12} />
         </Link>

@@ -1,0 +1,111 @@
+import "../ui-test-dom.js";
+import assert from "node:assert/strict";
+import test from "node:test";
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { api, type RunSummary } from "@/lib/api";
+import { ToastProvider } from "../toast.js";
+import { RunRow } from "./run-row.js";
+
+(globalThis as { React?: typeof React }).React = React;
+// next/link schedules its prefetch with self.requestIdleCallback.
+Object.defineProperty(globalThis, "self", { configurable: true, value: window });
+
+const at = (hour: number) => new Date(2026, 9, 20, hour, 5).toISOString();
+const base: RunSummary = {
+  id: "run-1", taskId: "task-1", title: "Review the attempt signature change", worker: "workspace", outcome: "cancelled", error: null,
+  model: "gemini-2.5-pro", credits: null, costUsd: null, engineName: "Ensemble agent", where: "local", deviceName: null,
+  jobId: "job-1", jobStatus: "cancelled", canRetry: true, deletable: true, startedAt: at(21), endedAt: at(23), stepCount: 2, toolCalls: 0,
+};
+
+async function render(run: RunSummary) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  let opened = 0;
+  await act(async () => root.render(<QueryClientProvider client={client}><ToastProvider><RunRow run={run} onOpen={() => (opened += 1)} /></ToastProvider></QueryClientProvider>));
+  return {
+    host,
+    opened: () => opened,
+    button: (text: RegExp) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => text.test((button.textContent ?? "").trim()) || text.test(button.getAttribute("aria-label") ?? "")),
+    async done() {
+      await act(async () => root.unmount());
+      host.remove();
+      client.clear();
+    },
+  };
+}
+
+test("a stopped run whose task can run again offers Run again on its row", async () => {
+  const calls: string[] = [];
+  const original = api.retryJob;
+  api.retryJob = async (id: string) => {
+    calls.push(id);
+    return { jobId: "job-2" };
+  };
+  const view = await render(base);
+  try {
+    assert.match(view.host.textContent ?? "", /20 Oct, 9:05 pm/, "the start time tells two runs of one task apart");
+    const again = view.button(/^Run again$/)!;
+    await act(async () => again.click());
+    assert.deepEqual(calls, ["job-1"]);
+    assert.equal(view.opened(), 0, "Run again does not open the sheet");
+    assert.match(again.textContent ?? "", /Queued/);
+    assert.equal(again.disabled, true);
+  } finally {
+    api.retryJob = original;
+    await view.done();
+  }
+});
+
+test("Delete shows on touch screens, offers Undo, and is not offered for a run still going", async () => {
+  const deleted: string[] = [];
+  const restored: string[] = [];
+  const originals = { deleteRun: api.deleteRun, restoreRun: api.restoreRun };
+  api.deleteRun = (async (id: string) => { deleted.push(id); }) as typeof api.deleteRun;
+  api.restoreRun = async (id: string) => { restored.push(id); };
+  const view = await render(base);
+  try {
+    const trash = view.button(/Delete run/)!;
+    assert.match(trash.className, /\[@media\(hover:hover\)\]:opacity-0/, "hidden until hover only where there is hover");
+    assert.doesNotMatch(trash.className, /(^|\s)sm:opacity-0/);
+    await act(async () => trash.click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+    assert.deepEqual(deleted, ["run-1"]);
+    const undo = view.button(/^Undo$/)!;
+    assert.ok(undo, "the notice offers Undo");
+    await act(async () => undo.click());
+    assert.deepEqual(restored, ["run-1"]);
+  } finally {
+    Object.assign(api, originals);
+    await view.done();
+  }
+
+  const live = await render({ ...base, id: "run-2", jobStatus: "running", outcome: null, endedAt: null, canRetry: false, deletable: false });
+  try {
+    assert.equal(live.button(/Delete run/), undefined);
+    assert.equal(live.button(/^Run again$/), undefined);
+  } finally {
+    await live.done();
+  }
+});
+
+test("the row shows the server's cost: dollars or credits, never both, nothing for a plan", async () => {
+  for (const [cost, shown] of [[{ costUsd: 0.42, credits: null }, /\$0\.42/], [{ costUsd: null, credits: 3.5 }, /3\.5 credits/]] as const) {
+    const view = await render({ ...base, ...cost });
+    try {
+      assert.match(view.host.textContent ?? "", shown);
+      assert.doesNotMatch(view.host.textContent ?? "", /est\./);
+    } finally {
+      await view.done();
+    }
+  }
+  const plan = await render(base);
+  try {
+    assert.doesNotMatch(plan.host.textContent ?? "", /\$|credits/);
+  } finally {
+    await plan.done();
+  }
+});
