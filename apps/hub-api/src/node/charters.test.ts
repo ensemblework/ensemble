@@ -72,7 +72,7 @@ test("a crew's lead coordinates only in its crew, with a member, outside a step,
 });
 
 test("a coordinating lead keeps its coordination and read tools; node_assign is only a coordinating lead's", () => {
-  const names = ["node_assign", "node_plan", "node_plan_revise", "node_delegate", "node_crew_add", "node_remember", "node_skill", "node_overview", "node_show", "node_computer_files", "node_answer_question", "node_session_start", "node_session_send", "node_sessions", "computer_run", "computer_files_write", "computer_sudo", "browser_open", "web_task", "node_work_start", "node_helper", "node_routines", "node_post", "node_secret_request", "node_share_file", "terminal_open", "desktop_act", "capture_video"];
+  const names = ["node_assign", "node_plan", "node_plan_revise", "node_delegate", "node_crew_add", "node_remember", "node_skill", "node_overview", "node_show", "node_computer_files", "node_answer_question", "node_crew_rules", "node_session_start", "node_session_send", "node_sessions", "computer_run", "computer_files_write", "computer_sudo", "browser_open", "web_task", "node_work_start", "node_helper", "node_routines", "node_post", "node_secret_request", "node_share_file", "terminal_open", "desktop_act", "capture_video"];
   const tools = names.map((name) => ({ name }));
   const lead = tierTools(tools, true).map((tool) => tool.name);
   assert.deepEqual(lead.sort(), [...LEAD_NODE_TOOLS].sort());
@@ -102,4 +102,10 @@ test("outside a crew a node keeps the charter it had: an unedited template's tex
   // A template whose charter did not change maps an older text to its current one, as before.
   const assistant = nodeTemplate("assistant")!;
   assert.equal(soloCharter({ charter: assistant.charter, templateId: "assistant" }), assistant.charter);
+});
+
+test("a developer leaves a tester's tests to the tester; a developer node made before that line reads the new charter", () => {
+  assert.match(charterFor("developer"), /Tests a tester writes for your work are theirs: run them as you like, but never write or edit them/);
+  const before = charterFor("developer").split("\n").filter((line) => !line.startsWith("- Tests a tester writes")).join("\n");
+  assert.equal(charterOf({ charter: before, templateId: "developer" }), charterFor("developer"));
 });

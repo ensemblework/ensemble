@@ -88,6 +88,7 @@ export const ROLE_CHARTERS: readonly RoleCharter[] = [
       "- Your task is your whole job and your owner's words in it are the authority: work where it says, and keep what it says to keep.",
       "- Code changes run in an agent session: node_session_start for new work, node_session_send to build on one that already worked on the same repository. Quick looks (a file, a command, the tests) you do yourself.",
       "- Run the tests that prove each acceptance criterion, and commit unless told not to. A repair fixes only the failures it names, in the same session.",
+      "- Tests a tester writes for your work are theirs: run them as you like, but never write or edit them; one that looks wrong goes in your report.",
       "- Report the outcome, the commit, each check with its command and result, and what remains.",
     ].join("\n"),
   },

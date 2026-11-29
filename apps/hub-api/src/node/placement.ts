@@ -11,6 +11,7 @@ import { claimPort, claimResource, claimsOf, stepHolder, type ClaimKind } from "
 import type { AttemptReason } from "./missions-core.js";
 import { parallelMode, workplaceOf, worktreeName, type Place, type Workplace } from "./parallel.js";
 import { kickMissions, type PlanData, type PlanLink, type PlanStep } from "./plans.js";
+import { specTests } from "./packet.js";
 import type { MissionSpec } from "../remote/contract.js";
 
 /** The computer and folder label a step works in. */
@@ -39,7 +40,9 @@ async function waitWords(prisma: PrismaClient, data: PlanData, holder: ResourceC
 /**
  * Takes the step's place for this attempt: its workplace (waiting in line when another step has it),
  * the branch of its worktree, and a port when the mission builds in parallel. Serial work takes the
- * checkout only, so two steps never change one folder at once.
+ * checkout only, so two steps never change one folder at once; a tester's tests from the spec (node/packet.ts
+ * `specTests`) are the one exception: they add only their own test files, beside the build they are written for,
+ * and the check after both takes the checkout to run them.
  */
 export async function placeStep(app: FastifyInstance, input: { userId: string; data: PlanData; step: PlanStep; reason: AttemptReason; located: Located | null }): Promise<Placed> {
   const { data, step, located } = input;
@@ -48,6 +51,7 @@ export async function placeStep(app: FastifyInstance, input: { userId: string; d
   const holder = stepHolder(data.missionId, step.id);
   const own = { userId: input.userId, holder, missionId: data.missionId, stepId: step.id };
   let workplace: Workplace = workplaceOf(data, step.id);
+  if (workplace.kind === "checkout" && specTests(data).has(step.id)) return { wait: null, place: null };
   let note: string | null = null;
   const old = parallelMode(data.constraints) !== "serial" && !deviceWorktrees(located.capabilities);
   if (workplace.kind === "worktree" && old) {

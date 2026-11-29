@@ -57,7 +57,7 @@ import {
 } from "./missions-core.js";
 import { CHECKING_KINDS, parseReport, STEP_KINDS, withStrength, type StepKind, type StepOutcome } from "./report.js";
 import { renderConstraints, type ArtifactInput, type Constraints, type PlanInput, type ProofKind, type StepInput } from "./plan-contract.js";
-import { conflictsOf, contextLines, reviewPart, storedPacket, versionLines, type MissionArtifact, type PacketHeader, type StoredPacket } from "./packet.js";
+import { conflictsOf, contextLines, reviewPart, storedPacket, testsLine, versionLines, type MissionArtifact, type PacketHeader, type StoredPacket } from "./packet.js";
 import { ownerWordsOf, requestWords, withChange, type OwnerWords } from "./owner-words.js";
 import { weakestStrength } from "./board.js";
 import { activeHeuristics } from "./heuristics.js";
@@ -1034,6 +1034,7 @@ export function stepNote(data: PlanData, step: PlanStep, reason: Attempt["reason
       checksLine(failed) ? `Failing checks:\n${checksLine(failed)}` : "",
       failed?.candidate?.commit ? `Tested commit: ${failed.candidate.commit}.` : "",
       "Fix only this, in the same agent session as before (node_session_send to your session), and keep everything else as it is. Then report with node_step_report: what changed, with the new commit in subject.",
+      testsLine(data, step, reason),
       `Your original step, for reference: ${step.brief}`,
     );
   } else if (step.kind === "review") {
@@ -1048,7 +1049,7 @@ export function stepNote(data: PlanData, step: PlanStep, reason: Attempt["reason
   } else {
     if (reason === "amend") lines.push(`Attempt ${step.attempt} of your step: what it works from changed, so do it again with the new version (the changes are above).`);
     if (reason === "retry") lines.push(`Attempt ${step.attempt} of your step: it was stuck, and it is to be tried again.`);
-    lines.push(`Your step in @${data.leadHandle}'s plan (${stepTitle(data, step)}, ${step.kind}):`, step.brief);
+    lines.push(`Your step in @${data.leadHandle}'s plan (${stepTitle(data, step)}, ${step.kind}):`, step.brief, testsLine(data, step, reason));
     const covers = data.requirements.filter((row) => step.requirementIds.includes(row.id));
     if (covers.length) {
       lines.push(

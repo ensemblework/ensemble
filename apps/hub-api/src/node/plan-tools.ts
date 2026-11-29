@@ -8,9 +8,10 @@
  * to fix in the same turn. A revision can also replace a step (a working one is stopped first), carry an
  * owner's change to the steps it touches (`amend`, node/amend.ts), name a new version of an artifact, and
  * resolve the conflicts that raises. Every plan keeps the owner's own words it answers (node/owner-words.ts).
+ * node_crew_rules keeps the owner's standing rules for the whole crew (node/crew-rules.ts) on the crew room.
  */
 import { z } from "zod";
-import type { NodeAgent, NodeRoom, PrismaClient } from "@prisma/client";
+import { Prisma, type NodeAgent, type NodeRoom, type PrismaClient } from "@prisma/client";
 import { defineTool, toolOk, ToolBlockedError, type AnyHubTool } from "../assistant/types.js";
 import { createPlan, kindFromRole, loadPlan, missionEnded, PlanError, planLimits, planVisibility, revisePlan, type PlanNode } from "./plans.js";
 import { ArtifactInput, assignmentPlan, BRIEF_MAX, Constraints, Deferral, mergeConstraints, PlanInput, RequirementInput, selfWorkProblems, StepInput, validatePlan } from "./plan-contract.js";
@@ -20,6 +21,7 @@ import { crewAddTool, findCrew, memberHandles, notInCrew } from "./crew.js";
 import { activeHeuristics } from "./heuristics.js";
 import { roomSettings } from "./store.js";
 import { statusQuestion } from "./budget.js";
+import { changeRules, crewRulesOf, ownersWords, type StoredCrewRules } from "./crew-rules.js";
 
 /**
  * Tools that make or change a plan. A lead's turn that called one of them talks through the plan's card (its
@@ -115,6 +117,7 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
   if (scope.plan?.planStep) return [];
   return [
     ...(scope.lineage.fromNonOwner || node.parentNodeId ? [] : [crewAddTool(scope, () => crewRoomFor(prisma, node))]),
+    ...(scope.lineage.fromNonOwner || node.parentNodeId || scope.room.kind !== "crew" || !roomSettings(scope.room).leadNodeIds.includes(node.id) ? [] : [crewRulesTool(scope)]),
     defineTool({
       name: "node_assign",
       area: "tasks",
@@ -247,10 +250,12 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
         if (members) problems.push(...selfWorkProblems(added.map((step) => ({ id: step.id, kind: step.kind, worker: nodes.get(step.to)?.node.id ?? step.to })), node.id, members));
         // The owner's change: their words (as written, else the message this turn answers) and the steps it touches.
         // The owner's change: the message of theirs this turn answers, as written; in a turn they did not start, the words you quote.
-        const amendText = input.amend ? (scope.ownerMessage?.trim() || input.amend.text?.trim() || "") : "";
+        const asked = input.amend ? (scope.ownerMessage?.trim() || input.amend.text?.trim() || "") : "";
+        // Already the plan's newest change (node_crew_rules passed the same words on in this turn): not taken twice.
+        const amendText = asked && plan.data.ownerWords?.changes.at(-1)?.text === asked.slice(0, 2_000) ? "" : asked;
         // Asking how the work is going changes nothing: answer it.
         if (input.amend && scope.ownerMessage?.trim() && statusQuestion(scope.ownerMessage)) problems.push("Your owner asked how the work is going; that is not a change of plan. Answer them, and leave the plan as it is: amend only takes a change they asked for.");
-        else if (input.amend && !amendText) problems.push("amend needs your owner's words (text): this turn has no message of theirs to take them from. Quote the message in which they asked for the change.");
+        else if (input.amend && !asked) problems.push("amend needs your owner's words (text): this turn has no message of theirs to take them from. Quote the message in which they asked for the change.");
         const amendSteps = (input.amend?.steps ?? []).map((ref) => {
           const id = resolve(ref);
           if (!existing.has(id)) problems.push(`amend names “${ref}”, which is not a step of this plan.`);
@@ -335,4 +340,98 @@ function amendedWords(amended: { restarted: string[]; waiting: string[] }, steer
     amended.waiting.length ? `${amended.waiting.length} waiting step(s), whose task carries it` : "",
   ].filter(Boolean);
   return parts.length ? parts.join(", ") : "no unfinished step (every new task carries it)";
+}
+
+/** How many of the owner's latest messages in the crew a rule may be quoted from. */
+const RULE_SOURCES = 40;
+
+/**
+ * node_crew_rules: the lead keeps its owner's standing rules for the whole crew (node/crew-rules.ts) on the crew room,
+ * each copied from one of the owner's own messages there. From then on every packet and step update of the crew's
+ * plans and every turn of its members in the crew carries them; the unfinished steps of the lead's live plans in the
+ * room take new rules now, as an owner's change (node/plans.ts revisePlan `amend`, node/amend.ts).
+ */
+function crewRulesTool(scope: NodeScope): AnyHubTool {
+  const { prisma, node } = scope;
+  return defineTool({
+    name: "node_crew_rules",
+    area: "tasks",
+    description:
+      "Keep your owner's standing rules for everyone in this crew (\"keep commits small\", \"never push\"): every member's task, step update and turn here carries them from now on, and the unfinished steps of your live plans get them now. " +
+      "rules: each one copied exactly from your owner's own message, one rule per item. action: add (to the rules there are), set (replace them all), clear (none). Only rules your owner set for the crew to keep, never a one-off instruction or anyone else's words.",
+    input: z
+      .object({
+        action: z.enum(["add", "set", "clear"]),
+        rules: z.array(z.string().trim().min(1).max(600)).max(20).optional(),
+      })
+      .strict(),
+    isWrite: false,
+    risk: "low",
+    async run(ctx, input) {
+      if (scope.lineage.fromNonOwner) throw new ToolBlockedError("Only your owner sets the rules of their crew.");
+      const given = input.rules ?? [];
+      if (input.action !== "clear" && !given.length) throw new ToolBlockedError("Name the rules: each one copied from your owner's message.", "Or use action clear to drop them all.");
+      const said = await prisma.nodeMessage.findMany({ where: { roomId: scope.room.id, authorKind: "human", userId: node.userId, kind: "text" }, orderBy: { seq: "desc" }, take: RULE_SOURCES, select: { body: true } });
+      const sources = [scope.ownerMessage ?? "", ...said.map((row) => row.body)].filter((text) => text.trim());
+      const unsaid = given.filter((rule) => !ownersWords(rule, sources));
+      if (unsaid.length) {
+        throw new ToolBlockedError(
+          `These are not your owner's words, as written in their messages here: ${unsaid.map((rule) => `“${rule.slice(0, 120)}”`).join(", ")}.`,
+          "Copy each rule exactly from your owner's message (a rule of two words or more), or leave it out.",
+        );
+      }
+      let saved: string[] = [];
+      let before: string[] = [];
+      let problems: string[] = [];
+      await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM node_rooms WHERE id = ${scope.room.id} FOR UPDATE`;
+        const fresh = await tx.nodeRoom.findUnique({ where: { id: scope.room.id } });
+        if (!fresh) return;
+        before = crewRulesOf(fresh);
+        const next = changeRules(before, input.action, given);
+        problems = next.problems;
+        if (problems.length) return;
+        saved = next.rules;
+        const stored: StoredCrewRules = { rules: saved, at: new Date().toISOString() };
+        await tx.nodeRoom.update({ where: { id: fresh.id }, data: { settings: { ...roomSettings(fresh), crewRules: stored } as Prisma.InputJsonValue } });
+      });
+      if (problems.length) throw new ToolBlockedError(`The crew's rules need changes:\n- ${problems.join("\n- ")}`, "Fix these and call node_crew_rules again.");
+      const fresh = saved.filter((rule) => !before.includes(rule));
+      const reached = fresh.length ? await rulesToLivePlans(ctx.app, scope, fresh) : [];
+      const live = reached.length ? ` The unfinished steps of your live plan${reached.length === 1 ? "" : "s"} took them now, as your owner's change: no node_plan_revise amend is needed for them.` : "";
+      return toolOk(
+        saved.length ? `The crew's rules (${saved.length}): ${saved.map((rule) => `“${rule}”`).join("; ")}. Every task and step from now on carries them.${live} Reply to your owner in one line at most.` : "The crew has no rules now.",
+        { rules: saved, plans: reached },
+      );
+    },
+  });
+}
+
+/**
+ * New rules reach the lead's live plans in this crew: each plan's unfinished steps (waiting and working) take them as an
+ * owner's change, through the same path as node_plan_revise `amend` (a working step's session hears them, or it is done
+ * again with them; a waiting step's first packet carries them). The change's words are the owner's message that started
+ * this turn, as written, else the new rules, quoted. Returns the plans it reached.
+ */
+async function rulesToLivePlans(app: Parameters<typeof revisePlan>[0], scope: NodeScope, rules: readonly string[]): Promise<string[]> {
+  const { prisma, node } = scope;
+  const live = await prisma.nodeMission.findMany({ where: { leadNodeId: node.id, userId: node.userId, kind: "plan", status: { in: ["running", "replanning"] } }, select: { id: true } });
+  const cards = live.length ? await prisma.nodeMessage.findMany({ where: { id: { in: live.map((row) => row.id) }, roomId: scope.room.id, kind: "plan" }, select: { id: true } }) : [];
+  const text = scope.ownerMessage?.trim() || rules.map((rule) => `“${rule}”`).join("; ");
+  const reached: string[] = [];
+  for (const card of cards) {
+    const plan = await loadPlan(prisma, card.id);
+    if (!plan || missionEnded(plan.mission.status)) continue;
+    const steps = plan.data.steps.filter((row) => !row.supersededBy && (row.status === "waiting" || row.status === "working")).map((row) => row.id);
+    // Taken already: this turn passed the same words on with node_plan_revise amend.
+    if (!steps.length || plan.data.ownerWords?.changes.at(-1)?.text === text) continue;
+    try {
+      const result = await revisePlan(app, plan.mission.id, { amend: { text, steps } });
+      if (result.amended?.working.length) await (await import("./amend.js")).steerAmended(app, plan.mission.id, result.amended.working);
+      reached.push(plan.mission.id);
+    } catch (error) {
+      if (!(error instanceof PlanError)) throw error;
+    }
+  }
+  return reached;
 }

@@ -6,7 +6,8 @@
  * judgement is needed: the run reported blocked, or still reported nothing after being asked once; the
  * step is not work in files; or the hand-over itself failed.
  *
- * Same line of work continues the same session (a repair, a builder's next feature in serial work); a
+ * Same line of work continues the same session (a repair, a builder's next feature in serial work, a member's first
+ * build in a new plan in the folder its session worked in a few hours ago: a follow-up, `recentSession`); a
  * check runs in a session of its own, and so does each build that works apart in its own worktree (B13).
  * Before it starts, a step takes its place on the computer (node/placement.ts): the folder's checkout,
  * or its worktree; when another step has it, the step waits in line and is handed over when it frees.
@@ -27,6 +28,7 @@ import { packetOrigin, stepProgress, storeStepPacket, type PlanData, type PlanSt
 import { CHECKING_KINDS, reportFormatOf } from "./report.js";
 import { workCharter } from "./templates.js";
 import { roleCharter } from "./charters.js";
+import { crewRulesOf } from "./crew-rules.js";
 import { activeHeuristics } from "./heuristics.js";
 import { computerWorkAsks, holdForOwner, nodeRunProfile, ownerContext, SendInput, sendToSession, StartInput, startSession, type SessionCall, type SessionEnv, type Started } from "./sessions.js";
 import { updateMessageData } from "./store.js";
@@ -107,6 +109,39 @@ async function sessionFor(prisma: PrismaClient, data: PlanData, step: PlanStep, 
   return session && !(await liveInSession(prisma, session)) ? session : null;
 }
 
+/**
+ * A follow-up: the member's latest coding session from an earlier piece of work, in the folder (and on the computer) this
+ * step works in, that ran within `plans.continueSessionHours` and has nothing queued or running. Only for a member's first
+ * build or writing in this plan (any earlier step of its here has its own line of work, `sessionFor`), in serial work;
+ * never a session of a check or a review. Null: a new session.
+ */
+async function recentSession(prisma: PrismaClient, data: PlanData, step: PlanStep, reason: AttemptReason, located: Located): Promise<string | null> {
+  const hours = activeHeuristics().plans.continueSessionHours;
+  if (!hours || reason !== "first" || CHECKING_KINDS.has(step.kind) || parallelMode(data.constraints) !== "serial") return null;
+  if (await prisma.nodeRun.count({ where: { planId: data.missionId, nodeId: step.nodeId } })) return null;
+  const runs = await prisma.nodeRun.findMany({
+    where: { nodeId: step.nodeId, sessionId: { not: null }, createdAt: { gte: new Date(Date.now() - hours * 3_600_000) }, NOT: { planId: data.missionId } },
+    orderBy: { createdAt: "desc" },
+    take: 20,
+    select: { sessionId: true, planId: true, planStep: true },
+  });
+  const tried = new Set<string>();
+  for (const run of runs) {
+    const session = run.sessionId!;
+    if (tried.has(session)) continue;
+    tried.add(session);
+    if (run.planId && run.planStep) {
+      const before = await prisma.nodeStep.findUnique({ where: { missionId_id: { missionId: run.planId, id: run.planStep } }, select: { kind: true } });
+      if (before && CHECKING_KINDS.has(before.kind)) continue;
+    }
+    const where = await sessionPlace(prisma, session);
+    if (!where || where.deviceId !== located.deviceId || where.label !== located.label) continue;
+    if (await liveInSession(prisma, session)) continue;
+    return session;
+  }
+  return null;
+}
+
 /** This attempt was already handed over (a redelivered outbox row): a run or a held card made since it started. */
 async function alreadyDispatched(prisma: PrismaClient, data: PlanData, step: PlanStep): Promise<boolean> {
   const since = step.attempts.find((row) => row.n === step.attempt)?.startedAt;
@@ -142,27 +177,31 @@ export async function envFor(app: FastifyInstance, node: NodeAgent, roomId: stri
   };
 }
 
-/** Who a packet speaks for and to: the owner, the step's node (its role and charter give the header's role version), and where the plan is. */
+/**
+ * Who a packet speaks for and to: the owner, the step's node (its role and charter give the header's role version),
+ * where the plan is, its crew and the crew's standing rules (node/crew-rules.ts).
+ */
 export async function packetWho(prisma: PrismaClient, data: PlanData, step: Pick<PlanStep, "nodeId">): Promise<PacketWho | null> {
   const node = await prisma.nodeAgent.findUnique({ where: { id: step.nodeId } });
   if (!node) return null;
   const owner = await prisma.user.findUnique({ where: { id: node.userId }, select: { name: true } });
   const origin = nodeWebOrigin();
+  const card = await prisma.nodeMessage.findUnique({ where: { id: data.missionId }, select: { room: { select: { id: true, kind: true, settings: true } } } });
+  const rules = card?.room.kind === "crew" ? crewRulesOf(card.room) : [];
   return {
     ownerName: owner?.name || "your owner",
     // Its charter, or its role's when it has none (node/charters.ts): "Your role" in the packet.
     node: { name: node.name, handle: node.slug, role: node.role, templateId: node.templateId, charter: workCharter(node) },
     planUrl: origin ? `${origin}/r/${data.originRoomId}` : null,
-    roster: await crewLine(prisma, data.missionId, data.leadNodeId),
+    roster: card ? await crewLine(prisma, card.room.id, data.leadNodeId) : [],
     ownerWordsChars: activeHeuristics().crew.ownerWordsChars,
+    ...(rules.length ? { crewRules: rules } : {}),
   };
 }
 
 /** The crew of the plan's room, one item per node: "@handle (role)", its lead first. */
-async function crewLine(prisma: PrismaClient, planId: string, leadNodeId: string): Promise<string[]> {
-  const card = await prisma.nodeMessage.findUnique({ where: { id: planId }, select: { roomId: true } });
-  if (!card) return [];
-  const members = await prisma.nodeRoomMember.findMany({ where: { roomId: card.roomId, nodeId: { not: null } }, orderBy: { joinedAt: "asc" }, select: { nodeId: true, handle: true } });
+async function crewLine(prisma: PrismaClient, roomId: string, leadNodeId: string): Promise<string[]> {
+  const members = await prisma.nodeRoomMember.findMany({ where: { roomId, nodeId: { not: null } }, orderBy: { joinedAt: "asc" }, select: { nodeId: true, handle: true } });
   const nodes = await prisma.nodeAgent.findMany({ where: { id: { in: members.map((row) => row.nodeId!) } }, select: { id: true, role: true, slug: true } });
   const roleOf = (id: string) => {
     const row = nodes.find((candidate) => candidate.id === id);
@@ -215,7 +254,7 @@ export async function dispatchStep(app: FastifyInstance, data: PlanData, step: P
     const found = await placeFor(prisma, node.userId, { ...constraints, folder: profileFolder.label, computer: constraints.computer ?? profile.deviceId });
     return "why" in found ? found : { place: named, located: found.located };
   };
-  const continuing = await sessionFor(prisma, data, step, reason);
+  let continuing = await sessionFor(prisma, data, step, reason);
   let place: Place = {};
   let located: Located | null = null;
   if (!continuing) {
@@ -223,6 +262,8 @@ export async function dispatchStep(app: FastifyInstance, data: PlanData, step: P
     if ("why" in found) return { done: false, why: found.why };
     place = found.place;
     located = found.located;
+    // A follow-up to what this member did here a short while ago goes on in that session (it knows the work).
+    continuing = located ? await recentSession(prisma, data, step, reason, located) : null;
   } else if (constraints.folder) {
     located = await sessionPlace(prisma, continuing);
   }

@@ -30,6 +30,7 @@ import { taskOfOperation } from "./task-assignment.js";
 import { charterOf, soloCharter, workCharter } from "./templates.js";
 import { computerFilesOn } from "./tools.js";
 import { roleCharter } from "./charters.js";
+import { crewRulesOf, rulesList } from "./crew-rules.js";
 import { coordinates } from "./lead-tier.js";
 import { activeHeuristics } from "./heuristics.js";
 
@@ -93,6 +94,8 @@ export type NodeFacts = {
   guidance?: { name: string; text: string };
   /** Its memories for this turn (node/memory.ts `memoriesForTurn`), most important first. */
   memories: string[];
+  /** In a crew: its owner's standing rules for everyone there, in their words (node/crew-rules.ts). */
+  crewRules?: string[];
   /** From the owner's workspace (context/retrieve.ts), in a turn the owner started and reads alone. */
   workspace?: string[];
   helper: { parent: string; parentName: string; grant: HelperGrant } | null;
@@ -184,6 +187,8 @@ export function nodeSections(facts: NodeFacts): SectionRequest[] {
 
   context("node/50-context", 0);
   context(ROOM_SECTION[kind] ?? "node/51-room-people", 0, { room: facts.room.title, roster: facts.roster });
+  // The crew's standing rules, with its roster; a step's update carries them from its packet instead.
+  if (kind === "crew" && !step && facts.crewRules?.length) context("node/52-crew-rules", 0, { rules: rulesList(facts.crewRules) });
   if (kind === "task" && facts.origin) context("node/52-origin", 0, { origin: facts.origin });
   if (!step && !fromNonOwner) {
     if (kind === "crew") {
@@ -502,6 +507,7 @@ async function nodeFacts(prisma: PrismaClient, input: NodeTurnInput, config: Con
       skills: catalogue.map((choice) => choice.line).join("\n"),
       ...(guidance ? { guidance: { name: guidance.name, text: guidance.text } } : {}),
       memories: memories.lines,
+      ...(room.kind === "crew" && crewRulesOf(room).length ? { crewRules: crewRulesOf(room) } : {}),
       ...(workspace?.lines.length ? { workspace: workspace.lines } : {}),
       helper: null,
     },

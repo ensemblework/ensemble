@@ -386,3 +386,71 @@ test("confirm before sending: a picture that does not show what was asked fails 
     }
   }
 });
+
+test("a small follow-up the lead assigns to the member who built the work goes on in that member's session; a check's never, and none past the window", async () => {
+  const { resetHeuristicsCache } = await import("./heuristics.js");
+  const mira = await person("Mira");
+  await laptopFor(mira);
+  const { room } = await crew(mira);
+  const followUp = { name: "node_assign", arguments: { to: "builder", deliverable: "Add a --json flag that prints the same numbers as JSON.", kind: "build", folder: "~/ensemble-workspace/live-test" } };
+  script = (turn) => {
+    if (turn.slug === "manager" && turn.transcript.includes("fix the tables")) return { calls: [{ name: "node_plan", arguments: PLAN }], then: "Building and checking it." };
+    if (turn.slug === "manager" && turn.transcript.includes("--json")) return { calls: [followUp], then: "@builder adds it." };
+    if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) return { text: "Done." };
+    return { text: "(no reply)" };
+  };
+  await post(mira, room.id, "Please fix the tables bug, then have it checked.");
+  const first = await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } });
+  const build = await runOf(first.id, "build");
+  await finish(build.job.id, { outcome: "done", summary: "Escaped pipes.", subject: { commit: "abc1234" } });
+  const check = await runOf(first.id, "verify");
+  await finish(check.job.id, { outcome: "pass", summary: "One cell.", checks: [{ id: "A1", name: "pipe title in one cell", verdict: "pass" }], subject: { commit: "abc1234" } });
+  assert.equal((await h.prisma.nodeMission.findUniqueOrThrow({ where: { id: first.id } })).status, "succeeded");
+
+  await post(mira, room.id, "@manager also add a --json flag");
+  const second = await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id, id: { not: first.id } } });
+  const more = await runOf(second.id, "build");
+  assert.equal(more.run.sessionId, build.run.sessionId, "the builder's session goes on with it");
+  assert.notEqual(more.run.sessionId, check.run.sessionId);
+  assert.match(more.job.instructions ?? "", /Add a --json flag/);
+  await finish(more.job.id, { outcome: "done", summary: "Added --json.", subject: { commit: "def5678" } });
+
+  // Past the window (or with it off) a follow-up starts afresh.
+  process.env.ENSEMBLE_NODE_HEURISTICS_CONFIG = JSON.stringify({ plans: { continueSessionHours: 0 } });
+  resetHeuristicsCache();
+  try {
+    await post(mira, room.id, "@manager and a --json test too");
+    const third = await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id, id: { notIn: [first.id, second.id] } } });
+    const fresh = await runOf(third.id, "build");
+    assert.notEqual(fresh.run.sessionId, build.run.sessionId);
+  } finally {
+    delete process.env.ENSEMBLE_NODE_HEURISTICS_CONFIG;
+    resetHeuristicsCache();
+  }
+});
+
+test("a tester's tests from the spec go straight to a coding session beside the build, not through the tester's own turn or the build's place in line", async () => {
+  const mira = await person("Mira");
+  await laptopFor(mira);
+  const { room } = await crew(mira);
+  const plan = {
+    ...PLAN,
+    steps: [
+      { id: "build", to: "builder", kind: "build", requirementIds: ["R1"], brief: "Escape | in record titles in Markdown tables." },
+      { id: "tests", to: "tester", kind: "other", requirementIds: ["R1"], brief: "Write tests/test_tables.py from the spec, not from the code." },
+      { id: "check", to: "tester", kind: "verify", requirementIds: ["R1"], brief: "Run the tests against the build.", after: ["build", "tests"], verifies: "build" },
+    ],
+  };
+  script = (turn) => (turn.slug === "manager" && turn.transcript.includes("fix the tables") ? { calls: [{ name: "node_plan", arguments: plan }], then: "Building; tests from the spec at the same time." } : { text: "(no reply)" });
+  await post(mira, room.id, "Please fix the tables bug; the tester writes tests from the spec.");
+  const mission = await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } });
+  const build = await runOf(mission.id, "build");
+  const testsStep = await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: mission.id, kind: "other" } });
+  const testRuns = await h.prisma.nodeRun.findMany({ where: { planId: mission.id, planStep: testsStep.id } });
+  assert.equal(testRuns.length, 1, "the tests run in a coding session at once, while the build still runs");
+  assert.notEqual(testRuns[0]!.sessionId, build.run.sessionId);
+  const testsJob = await h.prisma.workspaceJob.findUniqueOrThrow({ where: { id: testRuns[0]!.jobId }, include: { task: { select: { description: true } } } });
+  assert.match([testsJob.task?.description, testsJob.instructions].join("\n"), /You write the tests only: @builder builds the code in step s1-[0-9a-f]{6} at the same time/);
+  assert.match(build.job.instructions ?? "", /The tests for this work are @tester's \(step s2-[0-9a-f]{6}\), written from the spec while you build\. Do not write or edit test files/);
+  assert.deepEqual(seen.map((turn) => turn.slug), ["manager"], "no turn of the tester's own: no computer cards of its own tools");
+});

@@ -54,6 +54,12 @@ export const NodeHeuristics = z.object({
       maxRequirements: limit(60),
       /** Failed agent runs one attempt of a step may have; then its node reports instead of starting another (node/sessions.ts). */
       maxStepFailures: limit(8),
+      /**
+       * A member's first build or writing in a new plan continues its latest coding session in the same folder on the same
+       * computer when that session ran within this many hours and nothing runs in it now (a follow-up to work it just did,
+       * node/dispatch.ts `recentSession`). 0: always a new session.
+       */
+      continueSessionHours: z.number().int().min(0).max(168).default(6),
     })
     .default({}),
   /** The escalation ladder for a stuck step (node/missions-core.ts `settle`): turns of its lead before its owner gets a card. */

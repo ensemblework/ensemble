@@ -17,6 +17,7 @@ import { integrationPart, placeLines, sameCandidate, type Place } from "./parall
 import type { PlanData, PlanStep } from "./plans.js";
 import { candidateKey, CHECKING_KINDS, type Candidate, type Check } from "./report.js";
 import { boundedWords, newestChange, type OwnerWords } from "./owner-words.js";
+import { crewRulesText, sameRules } from "./crew-rules.js";
 
 /** The longest prompt a session call takes (StartInput and SendInput in node/sessions.ts). */
 export const PACKET_LIMIT = 6000;
@@ -70,6 +71,8 @@ export type PacketHeader = {
   /** The worker's charter (node/templates.ts workCharter), and the crew in one line each. */
   charter?: string | null;
   crew?: string[];
+  /** The crew's standing rules, in its owner's words (node/crew-rules.ts); absent when it has none. */
+  rules?: string[];
   /** SHA-256 of the header without it and the body. */
   hash: string;
 };
@@ -103,9 +106,11 @@ export type PacketWho = {
   roster?: string[];
   /** Characters of the owner's words the packet carries (node/heuristics.ts `crew.ownerWordsChars`). */
   ownerWordsChars?: number;
+  /** The crew's standing rules, in its owner's words (node/crew-rules.ts `crewRulesOf`). */
+  crewRules?: readonly string[];
 };
 
-export type SectionName = "Changes" | "Owner's change" | "Goal" | "Your part" | "The owner's words" | "Constraints" | "Inputs" | "Settings" | "Who you are" | "Your role" | "Crew" | "Report" | "Task";
+export type SectionName = "Changes" | "Owner's change" | "Goal" | "Your part" | "The owner's words" | "Crew rules" | "Constraints" | "Inputs" | "Settings" | "Who you are" | "Your role" | "Crew" | "Report" | "Task";
 export type Packet = { title: string; prompt: string; sections: Array<{ name: SectionName; text: string }>; header: PacketHeader };
 
 const KIND_WORD: Record<string, string> = { build: "Build", verify: "Check", review: "Review", write: "Write", research: "Research", other: "Work" };
@@ -118,13 +123,36 @@ function located(data: Pick<PlanData, "constraints">): boolean {
 }
 
 /**
- * Steps code hands straight to a coding agent: building, checking what was built, and writing files,
- * where the mission or the worker's profile names the place. Research, other work, the node's own work and a
- * nudge are turns of their node.
+ * Tests written from the spec while the build goes on, known from the plan's shape alone (never from anyone's words):
+ * a step of a member that checks work in this plan (it has a verify or review step), which a check of a build comes
+ * after, and which is neither that build, a step of its builder, a check nor research. Each maps to the build its
+ * tests are for. The build's packet leaves the tests to their author; the tests run in a coding session.
  */
-export function dispatchable(data: Pick<PlanData, "contract" | "constraints" | "steps">, step: Pick<PlanStep, "kind" | "executor" | "verifies">, reason: AttemptReason, profilePlace = false): boolean {
+export function specTests(data: Pick<PlanData, "steps">): Map<string, string> {
+  const live = data.steps.filter((row) => !row.supersededBy);
+  const checkers = new Set(live.filter((row) => CHECKING_KINDS.has(row.kind)).map((row) => row.nodeId));
+  const found = new Map<string, string>();
+  for (const check of live.filter((row) => CHECKING_KINDS.has(row.kind) && row.verifies)) {
+    const build = live.find((row) => row.id === check.verifies);
+    if (!build || build.kind !== "build") continue;
+    for (const id of check.after) {
+      const tests = live.find((row) => row.id === id);
+      if (!tests || tests.id === build.id || found.has(tests.id) || CHECKING_KINDS.has(tests.kind) || tests.kind === "research" || tests.nodeId === build.nodeId || !checkers.has(tests.nodeId)) continue;
+      found.set(tests.id, build.id);
+    }
+  }
+  return found;
+}
+
+/**
+ * Steps code hands straight to a coding agent: building, checking what was built, writing files and a tester's
+ * tests from the spec (`specTests`), where the mission or the worker's profile names the place. Research, other
+ * work, the node's own work and a nudge are turns of their node.
+ */
+export function dispatchable(data: Pick<PlanData, "contract" | "constraints" | "steps">, step: Pick<PlanStep, "id" | "kind" | "executor" | "verifies">, reason: AttemptReason, profilePlace = false): boolean {
   if (data.contract < 3 || reason === "nudge" || step.executor !== "node" || (!profilePlace && !located(data))) return false;
   if (step.kind === "build" || step.kind === "write") return true;
+  if (specTests(data).has(step.id)) return true;
   if (CHECKING_KINDS.has(step.kind)) {
     const target = data.steps.find((row) => row.id === step.verifies);
     return !target || target.kind === "build" || target.kind === "write";
@@ -244,9 +272,26 @@ export function reviewPart(data: PlanData, step: PlanStep, reason: AttemptReason
     .join("\n");
 }
 
+/**
+ * Who owns the tests of spec-first work (`specTests`), for the build's packet and its node's update: the builder runs
+ * them and never writes or edits them; the tester writes tests only. Empty for any other step.
+ */
+export function testsLine(data: Pick<PlanData, "steps">, step: Pick<PlanStep, "id">, reason: AttemptReason): string {
+  const tests = specTests(data);
+  const handle = (id: string) => data.steps.find((row) => row.id === id)?.handle ?? "the tester";
+  const built = tests.get(step.id);
+  if (built) return `You write the tests only: @${handle(built)} builds the code in step ${built} at the same time. Do not write or change its code; the check after both runs your tests against it.`;
+  const mine = [...tests].filter(([, build]) => build === step.id).map(([id]) => id);
+  if (!mine.length) return "";
+  const whose = mine.map((id) => `@${handle(id)}'s (step ${id})`).join(" and ");
+  if (reason === "repair") return `The tests are ${whose}: make them pass by fixing the code, and do not edit them.`;
+  return `The tests for this work are ${whose}, written from the spec while you build. Do not write or edit test files; run them if you like, and say in your report if one looks wrong.`;
+}
+
 function partSection(data: PlanData, step: PlanStep, reason: AttemptReason): string {
   const current = step.attempts.find((row) => row.n === step.attempt);
   const covers = coverLines(data, step);
+  const tests = testsLine(data, step, reason);
   if (step.kind === "review" && reason !== "repair") return reviewPart(data, step, reason);
   if (reason === "repair") {
     const verify = data.steps.find((row) => row.id === current?.forVerify);
@@ -257,6 +302,7 @@ function partSection(data: PlanData, step: PlanStep, reason: AttemptReason): str
       failed?.summary ? `The ${verify?.kind === "review" ? "reviewer" : "checker"} reported: ${truncateText(oneLine(failed.summary), 1200)}` : "",
       checkLines(failed?.checks).length ? `Failing checks:\n${checkLines(failed?.checks).join("\n")}` : "",
       tested ? `Tested: ${tested}.` : "",
+      tests,
       `Your part as first given, for reference: ${truncateText(oneLine(step.brief), 900)}`,
     ]
       .filter(Boolean)
@@ -276,6 +322,7 @@ function partSection(data: PlanData, step: PlanStep, reason: AttemptReason): str
       .join("\n");
   }
   const lines = [truncateText(step.brief.trim(), 1500)];
+  if (tests) lines.push(`\n${tests}`);
   if (step.integrates?.length) lines.push(`\n${integrationPart(data, step)}`);
   if (covers.length) lines.push(`\nIt covers:\n${covers.join("\n")}`);
   if (step.kind === "verify") {
@@ -357,11 +404,15 @@ function crewSection(header: Pick<PacketHeader, "crew">, handle: string): string
   return `${crew.map((item) => (item.startsWith(`@${handle} `) || item === `@${handle}` ? `${item}, you` : item)).join("; ")}. Your lead coordinates; ask it, not your owner, unless only your owner can decide.`;
 }
 
+/** Whether this version's crew rules are new to the step (its amendment says they changed). */
+const rulesChanged = (header: Pick<PacketHeader, "amendment">) => Boolean(header.amendment?.changes.some((line) => line.startsWith(RULES_CHANGED)));
+
 /** The text a working step's coding session is sent when its owner changes something (node/amend.ts): what changed, then their words. */
 export function amendmentText(header: PacketHeader): string {
   return render([
     { name: "Changes", text: changesSection(header) },
     { name: "Owner's change", text: ownerChangeSection(header) },
+    { name: "Crew rules", text: rulesChanged(header) ? crewRulesText(header.rules) : "" },
     { name: "Report", text: "Finish as before: report_result with what you did and how you checked it." },
   ]);
 }
@@ -530,8 +581,13 @@ export function amendmentBetween(previous: PacketHeader, next: Omit<PacketHeader
   const said = next.owner?.times && (heardAt !== null || !heard) ? heard + next.owner.times.filter((at) => heardAt === null || at > heardAt).length : (next.owner?.changes.length ?? 0);
   if (said > heard) changes.push(`Your owner changed what they asked for (${said - heard === 1 ? "their words are" : `${said - heard} changes, in their words, are`} under “Owner's change”).`);
   else if (next.owner?.request) keeps.push("your owner's words");
+  if (!sameRules(previous.rules, next.rules)) changes.push(next.rules?.length ? `${RULES_CHANGED} (they are under “Crew rules”).` : `${RULES_CLEARED}.`);
+  else if (next.rules?.length) keeps.push("the crew rules");
   return { changes, keeps };
 }
+
+const RULES_CHANGED = "Your owner's crew rules changed";
+const RULES_CLEARED = "Your owner's crew rules were cleared";
 
 function render(sections: Array<{ name: SectionName; text: string }>): string {
   return sections
@@ -604,6 +660,8 @@ function headerOf(data: PlanData, step: PlanStep, reason: AttemptReason, who: Pa
     ...ownerOf(data, who),
     ...(who.node.charter?.trim() ? { charter: truncateText(who.node.charter.trim(), ROLE_CHARS) } : {}),
     ...(who.roster && who.roster.length > 1 ? { crew: who.roster.slice(0, 12).map((item) => truncateText(oneLine(item), 120)) } : {}),
+    // Only when the crew has rules: a packet without them hashes as it always did.
+    ...(who.crewRules?.length ? { rules: [...who.crewRules] } : {}),
   };
 }
 
@@ -651,6 +709,7 @@ export function compilePacket(data: PlanData, step: PlanStep, reason: AttemptRea
     { name: "Goal", text: goalSection(data, step) },
     { name: "Your part", text: partSection(data, step, reason) },
     { name: "The owner's words", text: ownerWordsSection(base) },
+    { name: "Crew rules", text: crewRulesText(base.rules) },
     { name: "Constraints", text: constraints || "None beyond your part." },
     { name: "Inputs", text: inputLines(data, step, who).join("\n") },
     { name: "Settings", text: settingsSection(who) },
@@ -687,7 +746,7 @@ export function compilePacket(data: PlanData, step: PlanStep, reason: AttemptRea
     part.text = truncateText(part.text, Math.max(500, part.text.length - (body.length - room) - 20)) + " …";
     body = render(sections);
   }
-  // Last, the owner's words and change to their shortest: the changes, constraints and report rules are never cut.
+  // Last, the owner's words and change to their shortest: the changes, constraints, crew rules and report rules are never cut.
   for (const [name, keep] of [["The owner's words", 200], ["Owner's change", 300]] as const) {
     if (body.length <= room) break;
     const section = sections.find((row) => row.name === name)!;
@@ -714,12 +773,13 @@ export function versionLines(header: PacketHeader): string[] {
 }
 
 /**
- * What a step's node is told about its role, its owner's words and its crew, at the end of its step's update
+ * What a step's node is told about its role, its owner's words, the crew's rules and its crew, at the end of its step's update
  * (node/plans.ts stepNote), from the attempt's packet.
  */
 export function contextLines(header: PacketHeader | null, handle: string): string[] {
   if (!header) return [];
   const words = ownerWordsSection(header);
   const crew = crewSection(header, handle);
-  return [header.charter ? `Your role:\n${header.charter}` : "", words ? `Your owner's words:\n${words}` : "", crew ? `Crew: ${crew}` : ""].filter(Boolean);
+  const rules = crewRulesText(header.rules);
+  return [header.charter ? `Your role:\n${header.charter}` : "", words ? `Your owner's words:\n${words}` : "", rules ? `Crew rules:\n${rules}` : "", crew ? `Crew: ${crew}` : ""].filter(Boolean);
 }

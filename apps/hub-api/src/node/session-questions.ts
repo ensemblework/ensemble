@@ -22,6 +22,7 @@ import { sseHub } from "../lib/sse.js";
 import { truncateText } from "../lib/text.js";
 import { recordSessionEvent, refreshSessionCards } from "./session-queue.js";
 import type { SessionToolScope } from "./sessions.js";
+import { crewRulesOf } from "./crew-rules.js";
 
 export const QUOTE_SOURCES = ["owner", "mission", "step", "constraints", "default"] as const;
 export type QuoteSource = (typeof QUOTE_SOURCES)[number];
@@ -109,17 +110,19 @@ function constraintLines(value: unknown, prefix = ""): string[] {
 
 /**
  * What a node may quote for a run: its owner's own messages that started the work (the run's and the
- * session's first run's, and the plan's), the mission's goal and requirements, the step's brief and the
- * mission's constraints. A node's own words to its agent are not a source.
+ * session's first run's, and the plan's) and, for a plan of a crew, the crew's standing rules in the owner's
+ * words (node/crew-rules.ts), the mission's goal and requirements, the step's brief and the mission's
+ * constraints. A node's own words to its agent are not a source.
  */
 export async function quoteSources(prisma: PrismaClient, run: Pick<NodeRun, "userId" | "messageId" | "sessionId" | "jobId" | "planId" | "planStep">): Promise<Record<QuoteSource, string[]>> {
   const out: Record<QuoteSource, string[]> = { owner: [], mission: [], step: [], constraints: [], default: [] };
   const first = run.sessionId ? await prisma.nodeRun.findFirst({ where: { userId: run.userId, OR: [{ sessionId: run.sessionId }, { jobId: run.sessionId }] }, orderBy: { createdAt: "asc" }, select: { messageId: true } }) : null;
   const cardIds = [...new Set([run.messageId, first?.messageId, run.planId].filter((id): id is string => Boolean(id)))];
-  const cards = cardIds.length ? await prisma.nodeMessage.findMany({ where: { id: { in: cardIds } }, select: { rootMessageId: true, kind: true, data: true } }) : [];
+  const cards = cardIds.length ? await prisma.nodeMessage.findMany({ where: { id: { in: cardIds } }, select: { id: true, rootMessageId: true, kind: true, data: true, room: { select: { kind: true, settings: true } } } }) : [];
   const roots = [...new Set(cards.map((card) => card.rootMessageId).filter((id): id is string => Boolean(id)))];
   const asked = roots.length ? await prisma.nodeMessage.findMany({ where: { id: { in: roots }, authorKind: "human", userId: run.userId }, select: { body: true } }) : [];
-  out.owner = asked.map((row) => row.body).filter((body) => body.trim());
+  const planRoom = cards.find((card) => card.id === run.planId && card.kind === "plan")?.room;
+  out.owner = [...asked.map((row) => row.body), ...(planRoom?.kind === "crew" ? crewRulesOf(planRoom) : [])].filter((body) => body.trim());
   if (run.planId) {
     const mission = await prisma.nodeMission.findUnique({ where: { id: run.planId }, select: { goal: true, requirements: true, constraints: true } });
     const card = cards.find((row) => row.kind === "plan");

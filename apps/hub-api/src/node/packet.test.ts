@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { amendmentText, compilePacket, conflictsOf, contextLines, dispatchable, PACKET_FORMAT, PACKET_LIMIT, storedPacket } from "./packet.js";
+import { amendmentText, compilePacket, conflictsOf, contextLines, dispatchable, PACKET_FORMAT, PACKET_LIMIT, specTests, storedPacket } from "./packet.js";
 import type { PlanData, PlanStep } from "./plans.js";
 
 function step(over: Partial<PlanStep> & Pick<PlanStep, "id" | "kind">): PlanStep {
@@ -431,4 +431,94 @@ test("a packet stored before changes carried their times does not announce the c
   const change = later.sections.find((section) => section.name === "Owner's change")!.text;
   assert.match(change, /“Add a CLI\.”/);
   assert.doesNotMatch(change, /Ascending order/);
+});
+
+test("a crew's standing rules ride in every packet as the owner wrote them; a packet without any hashes as it did", () => {
+  const rules = ["keep commits small", "run the tests before saying done", "never push"];
+  const crew = { ...who, node: { ...who.node, handle: "coder", role: "developer" }, roster: ["@lead (lead)", "@coder (developer)"] };
+  const build = step({ id: "coder", kind: "build", requirementIds: ["R1"], brief: "Build textstats.py." });
+  const data = plan([build], { ownerWords: { request: "In the textstats folder, build textstats.py.", at: "t0", changes: [] } });
+  const plain = compilePacket(data, build, "first", crew);
+  assert.equal("rules" in plain.header, false, "no rules: the header has no field for them");
+  assert.equal(compilePacket(data, build, "first", { ...crew, crewRules: [] }).header.hash, plain.header.hash, "an empty list changes nothing");
+  const ruled = compilePacket(data, build, "first", { ...crew, crewRules: rules });
+  assert.deepEqual(ruled.header.rules, rules);
+  assert.deepEqual(
+    ruled.sections.map((section) => section.name),
+    ["Goal", "Your part", "The owner's words", "Crew rules", "Constraints", "Inputs", "Settings", "Who you are", "Crew", "Report", "Task"],
+  );
+  assert.match(ruled.prompt, /## Crew rules\nYour owner's standing rules for everyone in this crew, in their words[^\n]*\n- “keep commits small”\n- “run the tests before saying done”\n- “never push”/);
+  assert.equal(compilePacket(data, build, "first", { ...crew, crewRules: [...rules] }).header.hash, ruled.header.hash, "the same rules hash the same");
+  assert.notEqual(ruled.header.hash, plain.header.hash);
+  assert.notEqual(compilePacket(data, build, "first", { ...crew, crewRules: rules.slice(0, 2) }).header.hash, ruled.header.hash);
+  // The step's node gets them in its update too.
+  assert.match(contextLines(ruled.header, "coder").join("\n"), /Crew rules:\nYour owner's standing rules[^\n]*\n- “keep commits small”/);
+  // New rules while the step works: its next version says so, and the text sent into its session carries them.
+  const amended = step({ ...build, attempt: 2, attempts: [...build.attempts, { n: 2, reason: "amend", outcome: "unknown", summary: null, startedAt: null, endedAt: null }] });
+  const second = compilePacket(data, amended, "amend", { ...crew, crewRules: [...rules, "write a test for each bug"], previous: ruled.header });
+  assert.match(second.header.amendment!.changes.join("\n"), /Your owner's crew rules changed \(they are under “Crew rules”\)/);
+  assert.match(amendmentText(second.header), /## Crew rules\n[^\n]*\n- “keep commits small”[\s\S]*- “write a test for each bug”/);
+  const same = compilePacket(data, amended, "amend", { ...crew, crewRules: rules, previous: ruled.header });
+  assert.match(same.header.amendment!.keeps.join("; "), /the crew rules/);
+  assert.doesNotMatch(amendmentText(same.header), /## Crew rules/, "rules that did not change are not sent again");
+  const cleared = compilePacket(data, amended, "amend", { ...crew, previous: ruled.header });
+  assert.match(cleared.header.amendment!.changes.join("\n"), /Your owner's crew rules were cleared/);
+});
+
+test("a packet with the most crew rules, a long part and the owner's words still fits, rules and report whole", () => {
+  const rules = Array.from({ length: 4 }, (_, index) => `rule ${index}: ${"r".repeat(280)}`);
+  const long = { ...who, crewRules: rules, node: { ...who.node, charter: "c".repeat(1_000) }, roster: Array.from({ length: 8 }, (_, index) => `@member-${index} (developer)`) };
+  const build = step({ id: "builder", kind: "build", brief: "z".repeat(1_500) });
+  const data = plan([build], { ownerWords: { request: "o".repeat(4_000), at: "t", changes: [{ text: "q".repeat(2_000), at: "t", steps: [] }] } });
+  const packet = compilePacket(data, build, "first", long);
+  assert.ok(packet.prompt.length <= PACKET_LIMIT, String(packet.prompt.length));
+  for (const rule of rules) assert.ok(packet.prompt.includes(rule), "every rule is whole");
+  assert.match(packet.prompt, /report_result/);
+});
+
+/** graphkit as the owner set the roles: @coder builds, @tester writes tests from the spec at the same time, then runs them against the build. */
+function specFirst(over: { tests?: Partial<PlanStep>; build?: Partial<PlanStep> } = {}) {
+  const build = step({ id: "s1", handle: "coder", nodeId: "coder", kind: "build", requirementIds: ["R1"], brief: "Implement graphkit in graphkit/.", ...over.build });
+  const tests = step({ id: "s2", handle: "tester", nodeId: "tester", kind: "other", requirementIds: ["R1"], brief: "Write tests/test_graph.py from the spec, not from the code.", ...over.tests });
+  const check = step({ id: "s3", handle: "tester", nodeId: "tester", kind: "verify", verifies: "s1", after: ["s1", "s2"], requirementIds: ["R1"], status: "waiting" });
+  return { build, tests, check, data: plan([build, tests, check]) };
+}
+
+test("spec-first tests are the tester's: known from the plan's shape, the build's packet says so, and the tests go straight to a coding agent", () => {
+  const { build, tests, check, data } = specFirst();
+  assert.deepEqual([...specTests(data)], [["s2", "s1"]], "a step of a member that checks, which the build's check comes after");
+  assert.equal(dispatchable(data, tests, "first"), true, "the tests run in a coding session, as the build does");
+  assert.equal(dispatchable(plan([build, tests, check], { constraints: {} }), tests, "first"), false, "with no folder its node decides where");
+  assert.equal(dispatchable(data, check, "first"), true);
+  const coder = compilePacket(data, build, "first", { ...who, node: { ...who.node, handle: "coder" } });
+  assert.match(coder.prompt, /The tests for this work are @tester's \(step s2\), written from the spec while you build\. Do not write or edit test files; run them if you like, and say in your report if one looks wrong\./);
+  const tester = compilePacket(data, tests, "first", { ...who, node: { ...who.node, handle: "tester" } });
+  assert.match(tester.prompt, /You write the tests only: @coder builds the code in step s1 at the same time\. Do not write or change its code; the check after both runs your tests against it\./);
+  assert.doesNotMatch(tester.prompt, /The tests for this work are/);
+  // The same tests as a build step of the tester's are found the same way.
+  assert.deepEqual([...specTests(specFirst({ tests: { kind: "build" } }).data)], [["s2", "s1"]]);
+});
+
+test("a repair of the build still gets the failing tests, and leaves them to the tester", () => {
+  const failed = { n: 1, reason: "first" as const, outcome: "fail" as const, summary: "bfs order wrong.", checks: [{ id: "A1", name: "test_bfs_order", verdict: "fail" as const, detail: "expected [1, 2, 3]" }], candidate: { commit: "c1" }, startedAt: null, endedAt: null };
+  const { tests, data: base } = specFirst({
+    build: { attempt: 2, attempts: [{ n: 1, reason: "first", outcome: "done", summary: "Built.", candidate: { commit: "c1" }, startedAt: null, endedAt: null }, { n: 2, reason: "repair", outcome: "unknown", summary: null, forVerify: "s3", startedAt: null, endedAt: null }] },
+  });
+  const data = { ...base, steps: base.steps.map((row) => (row.id === "s3" ? { ...row, status: "done" as const, outcome: "fail" as const, attempts: [failed] } : row)) };
+  const repair = compilePacket(data, data.steps[0]!, "repair", who);
+  assert.match(repair.prompt, /- FAIL A1 test_bfs_order: expected \[1, 2, 3\]/);
+  assert.match(repair.prompt, /The tests are @tester's \(step s2\): make them pass by fixing the code, and do not edit them\./);
+  assert.ok(tests);
+});
+
+test("other steps a check comes after are not tests: the builder's own, research, or a member that checks nothing", () => {
+  const build = step({ id: "b1", handle: "coder", nodeId: "coder", kind: "build" });
+  const docs = step({ id: "w1", handle: "writer", nodeId: "writer", kind: "write" });
+  const notes = step({ id: "r1", handle: "tester", nodeId: "tester", kind: "research" });
+  const own = step({ id: "b2", handle: "coder", nodeId: "coder", kind: "other" });
+  const check = step({ id: "v1", handle: "tester", nodeId: "tester", kind: "verify", verifies: "b1", after: ["b1", "w1", "r1", "b2"] });
+  const data = plan([build, docs, notes, own, check]);
+  assert.deepEqual([...specTests(data)], []);
+  assert.equal(dispatchable(data, notes, "first"), false);
+  assert.doesNotMatch(compilePacket(data, build, "first", who).prompt, /The tests for this work are/);
 });

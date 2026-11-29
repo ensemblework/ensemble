@@ -509,3 +509,42 @@ test("a report turn that adds work is not the final report: its words go on the 
   assert.equal((await h.prisma.nodeMission.findUniqueOrThrow({ where: { id: planId } })).note !== null, true, "it is the card's note");
   assert.ok(texts.includes("Vendor B is cheapest, monthly and yearly."), "the final report came once the added work was done");
 });
+
+test("the owner's crew rules: the lead keeps them in their words, every member's task and turn carries them, and a working step hears new ones", async () => {
+  const mira = await person("Mira");
+  await laptopFor(mira);
+  const { room } = await crew(mira, ["manager", "feature-engineer"]);
+  script = (turn) => {
+    if (turn.slug !== "manager") return { text: "(no reply)" };
+    if (turn.transcript.includes("Rules for everyone")) return { calls: [{ name: "node_crew_rules", arguments: { action: "add", rules: ["keep commits small", "never push", "always use tabs"] } }], then: "Noted." };
+    if (turn.transcript.includes("tabs, then")) return { calls: [{ name: "node_crew_rules", arguments: { action: "add", rules: ["keep commits small", "never push"] } }], then: "Noted." };
+    if (turn.transcript.includes("Also for everyone")) return { calls: [{ name: "node_crew_rules", arguments: { action: "add", rules: ["run the tests before saying done"] } }], then: "Noted." };
+    if (turn.transcript.includes("fix the tables")) return { calls: [{ name: "node_assign", arguments: { to: "builder", deliverable: "Escape | in record titles in Markdown tables.", kind: "build", folder: "~/ensemble-workspace/live-test" } }], then: "@builder fixes it." };
+    return { text: "(no reply)" };
+  };
+  await post(mira, room.id, "@manager Rules for everyone in this crew from now on: keep commits small, never push.");
+  assert.match(toolResults.join("\n"), /These are not your owner's words, as written in their messages here: “always use tabs”/, "only the owner's own words are kept");
+  await post(mira, room.id, "@manager no tabs, then");
+  const settings = (await h.prisma.nodeRoom.findUniqueOrThrow({ where: { id: room.id } })).settings as { crewRules?: { rules: string[] } };
+  assert.deepEqual(settings.crewRules?.rules, ["keep commits small", "never push"]);
+
+  await post(mira, room.id, "@manager fix the tables: titles with | break them.");
+  const planId = (await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } })).id;
+  const build = await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: planId } });
+  const first = await jobOf(planId, build.id);
+  assert.match(first.told, /## Crew rules\nYour owner's standing rules for everyone in this crew[^\n]*\n- “keep commits small”\n- “never push”/);
+  // A member's own turn in the crew has them too.
+  script = (turn) => (turn.slug === "builder" ? { text: "Here." } : turn.transcript.includes("Also for everyone") ? { calls: [{ name: "node_crew_rules", arguments: { action: "add", rules: ["run the tests before saying done"] } }], then: "Noted." } : { text: "(no reply)" });
+  await post(mira, room.id, "@builder are you there?");
+  assert.match(seen.find((turn) => turn.slug === "builder")!.system, /Your owner's standing rules for this crew, in their words[^\n]*\n- “keep commits small”\n- “never push”/);
+
+  // A new rule while the build works: its task's next version carries it, sent into its session.
+  await post(mira, room.id, "@manager Also for everyone: run the tests before saying done.");
+  assert.match(toolResults.join("\n"), /The unfinished steps of your live plan took them now/);
+  const step = await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: planId } });
+  const header = (step.packet as { header: { packetVersion: number; rules: string[] } }).header;
+  assert.equal(header.packetVersion, 2);
+  assert.deepEqual(header.rules, ["keep commits small", "never push", "run the tests before saying done"]);
+  const same = await jobOf(planId, build.id);
+  assert.match(same.told, /## Crew rules\n[^\n]*\n- “keep commits small”\n- “never push”\n- “run the tests before saying done”/);
+});
