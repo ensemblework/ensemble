@@ -104,3 +104,25 @@ test("removing a person is one Undo step that also lets sync find them again", a
   assert.ok((await db.person.findUnique({ where: { id } }))?.deletedAt, "Redo removes them again");
   assert.equal(await db.contextSuppression.count({ where: { userId: mira.id, kind: "person", key: "ines@fieldnote.example" } }), 1, "and keeps sync from adding them back");
 });
+
+test("Undo lets sync find someone again even when an earlier removal left the block", async () => {
+  const mira = await harness.asUser();
+  const first = await add(mira, { name: "Samir Shah", email: "samir@fieldnote.example" });
+  const id = first.body.person!.id;
+  const blocked = () => db.contextSuppression.count({ where: { userId: mira.id, kind: "person", key: "samir@fieldnote.example" } });
+  assert.equal((await mira.inject({ method: "DELETE", url: `/api/people/${id}` })).statusCode, 200);
+  // Back from Trash: the person returns, the block stays.
+  assert.equal((await mira.inject({ method: "POST", url: "/api/deleted/restore", payload: { kind: "person", id } })).statusCode, 200);
+  assert.equal((await db.person.findUnique({ where: { id } }))?.deletedAt, null);
+  assert.equal(await blocked(), 1);
+  const again = await mira.inject({ method: "DELETE", url: `/api/people/${id}` });
+  const entryId = (again.json() as { undoEntryId?: string }).undoEntryId;
+  assert.ok(entryId);
+  const undone = await mira.inject({ method: "POST", url: "/api/undo", payload: { entryId } });
+  assert.equal(undone.statusCode, 200, undone.body);
+  assert.equal((await db.person.findUnique({ where: { id } }))?.deletedAt, null, "back on Context");
+  assert.equal(await blocked(), 0, "and sync no longer skips them");
+  const redone = await mira.inject({ method: "POST", url: "/api/redo", payload: { entryId } });
+  assert.equal(redone.statusCode, 200, redone.body);
+  assert.equal(await blocked(), 1, "Redo keeps sync from adding them back");
+});

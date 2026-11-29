@@ -1286,7 +1286,8 @@ async function removeWithUndo(
     href: input.href,
     forward: [
       { op: "update", model: input.model, id: input.record.id, before: input.record as unknown as Record<string, unknown>, after: removed },
-      ...(existing ? [] : [{ op: "create" as const, model: "contextSuppression" as const, id: suppression.id, data: suppression as unknown as Record<string, unknown> }]),
+      // Also one left from an earlier removal (the record came back from Trash): Undo lets sync find it again either way.
+      { op: "create" as const, model: "contextSuppression" as const, id: suppression.id, data: suppression as unknown as Record<string, unknown> },
     ],
   });
   return id === "grouped" ? null : id;

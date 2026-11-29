@@ -334,7 +334,7 @@ export function ContextLens({ deskId, state, initialTab = null, search = "", who
               onTab={choose}
               onSection={(kind) => router.push(`/today?form=${encodeURIComponent(kind)}`)}
               selected={tabKey(active) === "repos" ? repoRow : ""}
-              canAddRepo={access.canEdit}
+              canAddRepo={access.ready && access.role === "owner"}
             />
           )
         ) : null}
@@ -594,7 +594,7 @@ function ArrangedLens({ deskId, tab, tabs, sections, live, ready, onPeople, onTa
         const section = byKey.get(spec.key);
         if (!section) return null;
         const count = live && section.filled ? (section.spec.count?.(live) ?? section.rows.length) : 0;
-        // Repositories are added here: Today's Repos tile adds a review.
+        // Repositories are added here (Today's Repos tile adds a review), by the space's owner only: `POST /api/repos` is the owner's.
         const addsRepo = canAddRepo && section.spec.key === "repos";
         return (
           <Tile key={spec.key} title={section.title} icon={section.icon} c={size.c} r={size.r} {...control} meta={count ? String(count) : undefined} onAdd={addsRepo && section.filled ? () => setAddingRepo(true) : undefined} ghost={!ready || section.filled ? false : { label: `Nothing in ${section.title.toLowerCase()} yet`, ...(addsRepo ? { action: "Add repository", kind: section.kind, onAction: () => setAddingRepo(true) } : guest ? {} : { action: "Add it on Today", kind: section.kind, onAction: () => onSection(section.kind) }) }}>
