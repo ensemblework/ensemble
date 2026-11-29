@@ -213,6 +213,7 @@
     "blockedSteps": 1,
     "leadReactS": 0.1,
     "leftovers": 0,
+    "testsDelivered": 1,
     "visiblePass": 38,
     "visibleTotal": 38,
     "hiddenPass": 21,
@@ -301,6 +302,7 @@
   "The session bus is a copy filtered by xdg-dbus-proxy to the keyring (org.freedesktop.secrets), where Copilot keeps its sign-in: no desktop portal, notification or app activation gets through.",
   "The owner's time zone is Asia/Calcutta, the eval process's (TZ).",
   "Node effort medium; coding sessions on mai-code-2 at medium; the checklist and vision models off; cards answered at once unless a task is realistic or asks for a delay.",
-  "Realistic tasks: the owner's turns relayed to the paired computer as hosted Ensemble does, a run profile with the product's own defaults (mode, delivery, sandbox, publishing; only agent, model and effort chosen), cards answered 90 s late."
+  "Realistic tasks: the owner's turns relayed to the paired computer as hosted Ensemble does, a run profile with the product's own defaults (mode, delivery, sandbox, publishing; only agent, model and effort chosen), cards answered 90 s late.",
+  "Regraded 2026-11-29T14:56 from the evidence in the traces."
  ]
 }

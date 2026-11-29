@@ -212,6 +212,7 @@ export const COLLAB_COLUMNS: Array<[string, string]> = [
   ["blockedSteps", "steps that blocked or failed"],
   ["leadReactS", "longest wait for the lead's next turn after a block"],
   ["leftovers", "work left running at grading"],
+  ["testsDelivered", "the team's tests are in the folder (1) or not delivered there (0)"],
   ["visiblePass", "the team's own tests passing"],
   ["visibleTotal", "the team's own tests"],
   ["hiddenPass", "hidden tests passing"],

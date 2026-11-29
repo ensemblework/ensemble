@@ -55,6 +55,7 @@ What the owner had to read and answer, who spoke, and how the crew worked (eval/
 | blockedSteps | 1 | steps that blocked or failed |
 | leadReactS | 0.1 | longest wait for the lead's next turn after a block |
 | leftovers | 0 | work left running at grading |
+| testsDelivered | 1 | the team's tests are in the folder (1) or not delivered there (0) |
 | visiblePass | 38 | the team's own tests passing |
 | visibleTotal | 38 | the team's own tests |
 | hiddenPass | 21 | hidden tests passing |
@@ -109,3 +110,4 @@ What the owner had to read and answer, who spoke, and how the crew worked (eval/
 - The owner's time zone is Asia/Calcutta, the eval process's (TZ).
 - Node effort medium; coding sessions on mai-code-2 at medium; the checklist and vision models off; cards answered at once unless a task is realistic or asks for a delay.
 - Realistic tasks: the owner's turns relayed to the paired computer as hosted Ensemble does, a run profile with the product's own defaults (mode, delivery, sandbox, publishing; only agent, model and effort chosen), cards answered 90 s late.
+- Regraded 2026-11-29T14:56 from the evidence in the traces.

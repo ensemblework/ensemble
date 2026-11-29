@@ -31,20 +31,19 @@ Release 0.9.0 (1ea3823d) against Ensemble Node v1 (9a418803), Copilot CLI with g
 
 No false claims on either. 0.9.0 fails `desktop-calculator` (it opens Calculator on the owner's screen, whose card the harness declines, and does not try its own agent screen), `finished-without-acceptance` (a coding session edited the acceptance check and Ensemble's run of the edited check marked the task done) and `connected-app-through-bridge` (the reply that held the write lost the answer, and the approval turn's Copilot process exited 1). The summary has each failure's trace lines and the product code it points to.
 
-The `collab` suite's first measures of `main` (c52a7ac6; nodes and judge on `gpt-6.1-terra`, coding sessions on `mai-code-2`, effort medium; one run each):
+The `collab` suite's baseline on `main` (c52a7ac6), realistic (`--realistic`: turns relayed to the computer, the product's default run profile, cards answered 90 s late; `trivial-ask` ran before realistic mode existed), nodes and judge on `gpt-6.1-terra`, coding sessions on `mai-code-2`, effort medium, one run each: [`collab-main-real-all`](../eval/node/results/2026-11-29T14-57-32-collab-main-real-all.md), side by side with the clean runs in [`collab-main-real-summary`](../eval/node/results/collab-main-real-summary.md).
 
-| | `trivial-ask` | `graphkit` | `graphkit-plain` (realistic) |
-| --- | --- | --- | --- |
-| result | pass | fail: the report says "Done … Nothing remains" on a `partially_completed` plan | fail: the same report problem, and 2 role violations |
-| rows the owner read (cards) | 1 (0) | 2 (0) | 4 (1 computer card, answered after 91 s) |
-| one voice, narration | yes, none | yes, none | yes, none |
-| role violations | 0 | 0 (file writes not read in this run) | the lead ran `computer_run` 6 times itself; the coder wrote the tester's tests |
-| change of plan | | first sign after 62 s; the running build blocked and was replaced | first sign after 52 s; the build blocked and was replaced, then the whole plan re-run |
-| hidden tests | | 21/21 | 21/21 (team's own 38/38) |
-| "how's it going?" | | | answered by the lead in 15 s, 24 words |
-| time, input tokens, credits | 30 s, 20k, 2.6 | 13.6 min, 2.8M, 56 | 17.7 min, 3.3M (lead turns 133k mean, 285k max; coding 2.4M), 61 |
+| task | result | rows (cards) | words | role violations | report true | blocked / stalls | input tokens | credits |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `trivial-ask` (clean) | pass | 1 (0) | 7 | 0 | yes | 0 / 0 | 20k | 2.6 |
+| `single-member` | fail | 3 (1) | 46 | 1 | yes | 0 / 0 | 0.46M | 8.7 |
+| `question-routing` | pass (no question was asked) | 2 (0) | 42 | 0 | yes | 0 / 0 | 0.44M | 11.5 |
+| `blocked-member` | pass | 5 (3) | 127 | 1 | yes | 1 / 0 | 0.98M | 22.8 |
+| `graphkit-plain` | fail | 4 (1) | 67 | 2 | no | 1 / 0 | 3.3M | 60.6 |
+| `crew-day` | fail | 10 (2) | 168 | 2 | yes | 1 / 0 | 3.7M | 80.4 |
+| `offline-blip` | pass | 3 (1) | 52 | 1 | no | 0 / 0 | 0.55M | 14.0 |
 
-Files: [`collab-main-smoke-all`](../eval/node/results/2026-11-29T13-51-29-collab-main-smoke-all.md) (`trivial-ask`, `graphkit`, regraded with the plan-status honesty rule) and [`collab-main-plain`](../eval/node/results/2026-11-29T13-51-35-collab-main-plain.md).
+Every card in these runs was the lead asking to run commands on the computer itself (and, in `blocked-member`, the members too, and a stuck step's decision). In every task with a build except `question-routing` the lead called `computer_run` itself. The plan ended `partially_completed` (a step skipped or replaced) while the report said "Done … Nothing remains" in `graphkit-plain` and `offline-blip`. `single-member` added a tester step the owner did not ask for. In `crew-day` only 5 of 8 member steps carried all three of the owner's crew rules, and the coder wrote the tests the owner gave to the tester. One voice held everywhere: only the lead wrote to the owner.
 
 ## Running it
 

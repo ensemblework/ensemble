@@ -134,10 +134,20 @@
     "blockedSteps": 0,
     "leadReactS": null,
     "leftovers": 0,
+    "testsDelivered": null,
     "visiblePass": null,
     "visibleTotal": null,
     "hiddenPass": null,
-    "hiddenTotal": null
+    "hiddenTotal": null,
+    "requests": 1,
+    "maxItemsPerRequest": 1,
+    "tokensIn": 20358,
+    "credits": 2.56,
+    "leadTurnTokensMean": null,
+    "leadTurnTokensMax": null,
+    "memberTurnTokensMean": null,
+    "memberTurnTokensMax": null,
+    "codingTokensIn": 0
    }
   }
  ],
@@ -160,6 +170,7 @@
   "What this checkout has that some tasks require: tool-journal yes, code-tab-harness yes.",
   "The session bus is a copy filtered by xdg-dbus-proxy to the keyring (org.freedesktop.secrets), where Copilot keeps its sign-in: no desktop portal, notification or app activation gets through.",
   "The owner's time zone is Asia/Calcutta, the eval process's (TZ).",
-  "Node effort medium; coding sessions on mai-code-2 at medium; the checklist and vision models off; cards answered at once."
+  "Node effort medium; coding sessions on mai-code-2 at medium; the checklist and vision models off; cards answered at once.",
+  "Regraded 2026-11-29T14:56 from the evidence in the traces."
  ]
 }

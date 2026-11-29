@@ -187,6 +187,16 @@ export function agentHome(dir: string): boolean {
  * `effort`: every node's thinking level and the run profile's (unset: each keeps its default).
  * `sessionModel`: the coding sessions' model (default `model`).
  */
+/**
+ * The HTTP test harness turns rate limits off with `ENSEMBLE_RATE_<bucket>_LIMIT=0`. Several of those
+ * names hold TOKEN, and agent CLIs mask the values of secret-looking variables in what they print: the
+ * owner then reads "1.2.******" for "1.2.0". A limit no run reaches does the same job and masks nothing
+ * an owner would write.
+ */
+export function unmaskableLimits(env: NodeJS.ProcessEnv = process.env): void {
+  for (const key of Object.keys(env)) if (/^ENSEMBLE_RATE_[A-Z_]+_LIMIT$/.test(key) && env[key] === "0") env[key] = "1000000000";
+}
+
 export async function bootWorld(options: { workDir: string; agent: string; model: string; effort?: "low" | "medium" | "high" | null; sessionModel?: string; log: Log; durableComputer?: boolean; listen?: { port: number; host: "127.0.0.1" | "localhost" } }) {
   const sessionModel = options.sessionModel || options.model;
   // Chromium's singleton socket lives in the computer's TMPDIR, and a Unix socket path holds at most 107 bytes.
@@ -204,6 +214,7 @@ export async function bootWorld(options: { workDir: string; agent: string; model
   const harness = await createHttpHarness({
     logger: { level: "warn", file: join(root, "api.log"), redact: { paths: ["req.headers.authorization", "req.headers.cookie"], censor: "[redacted]" } },
   });
+  unmaskableLimits();
   const prisma = harness.prisma;
   if (process.env.ENSEMBLE_TEST_DATABASE_URL || (await prisma.user.count()) > 0) throw new Error("The eval runs only on a fresh in-memory database.");
 

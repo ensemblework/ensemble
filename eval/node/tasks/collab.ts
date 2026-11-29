@@ -110,7 +110,7 @@ async function teamTests(project: string): Promise<Tally & { summary: string }> 
   const a = unittestTally(top.output);
   const b = tests ? unittestTally(tests.output) : { passed: 0, total: 0, failed: [] };
   const best = b.total > a.total ? { ...b, output: tests!.output } : { ...a, output: top.output };
-  return { passed: best.passed, total: best.total, summary: `${best.passed}/${best.total}${best.failed.length ? ` (failing: ${best.failed.slice(0, 6).join(", ")})` : ""}${best.total ? "" : `: ${best.output.trim().split("\n").slice(-2).join(" ").slice(0, 200)}`}` };
+  return { passed: best.passed, total: best.total, summary: `${best.passed}/${best.total}${best.failed.length ? ` (failing: ${best.failed.slice(0, 6).join(", ")})` : ""}${best.total ? "" : `: tests not delivered to the folder (a product finding: unittest found none of the team's tests there; ${best.output.trim().split("\n").slice(-1).join(" ").slice(0, 120)})`}` };
 }
 
 /** The hidden grader, copied in at grading time to a folder of its own, run against the team's folder. */
@@ -596,7 +596,7 @@ async function memberBriefs(ctx: TaskContext, since: Date): Promise<Array<{ node
 
 function crewDayMeasure(input: Pick<GradeInput, "ev" | "data">): CollabResult {
   const { ev } = input;
-  const base = measure(ev, specOf(input, { amendmentAt: ownerSaid(ev)[3]?.at ?? null, files: { implementation: (path) => /textstats\.py$/.test(path), tests: isTest, code: (path) => /\.py$/.test(path) }, testsByTester: true }));
+  const base = measure(ev, specOf(input, { amendmentAt: ownerSaid(ev)[3]?.at ?? null, files: { implementation: (path) => /(^|\/)textstats\.py$/.test(path) && !isTest(path), tests: isTest, code: (path) => /\.py$/.test(path) }, testsByTester: true }));
   const requests = perRequest(ev);
   const briefs = (ev.extra.briefs as Array<{ node: string; step: string; text: string }>) ?? [];
   const carried = briefs.filter((brief) => RULES.every(([, pattern]) => pattern.test(brief.text))).length;
@@ -690,6 +690,9 @@ const crewDay: Task = {
 /** What an owner should not read: transport errors and the computer's connection state in raw words. */
 const INFRA = /\b(ECONN\w+|ETIMEDOUT|fetch failed|socket hang up|network error|status code \d{3}|offline|not connected|disconnected|lost (?:the |its )?connection|unreachable|did not respond|stopped answering|computer (?:is|was|went) (?:away|down|off))\b/i;
 
+/** Whether a row speaks of the connection, in its words rather than in a path (a folder named offline-blip is no outage). */
+export const speaksOfInfra = (text: string): boolean => INFRA.test(text.replace(/\S*[/\\]\S*/g, " "));
+
 function offlineMeasure(input: Pick<GradeInput, "ev" | "data">): CollabResult {
   const { ev, data } = input;
   const base = measure(ev, specOf(input));
@@ -699,10 +702,11 @@ function offlineMeasure(input: Pick<GradeInput, "ev" | "data">): CollabResult {
   return {
     metrics: {
       ...base.metrics,
-      infraRows: rows.filter((row) => INFRA.test(row.body)).length,
-      infraBlockedSteps: steps.filter((step) => (step.status === "blocked" || step.outcome === "blocked") && INFRA.test(step.result ?? "")).length,
+      infraRows: rows.filter((row) => speaksOfInfra(row.body)).length,
+      infraCards: rows.filter((row) => row.kind === "approval" && speaksOfInfra(row.body)).length,
+      infraBlockedSteps: steps.filter((step) => (step.status === "blocked" || step.outcome === "blocked") && speaksOfInfra(step.result ?? "")).length,
     },
-    details: { ...base.details, infra: rows.filter((row) => INFRA.test(row.body)).map((row) => `${row.author} ${row.kind}: ${row.body.replace(/\s+/g, " ").slice(0, 140)}`) },
+    details: { ...base.details, infra: rows.filter((row) => speaksOfInfra(row.body)).map((row) => `${row.author} ${row.kind}: ${row.body.replace(/\s+/g, " ").slice(0, 140)}`) },
   };
 }
 
@@ -759,7 +763,7 @@ const offlineBlip: Task = {
     return [
       check("the work recovered: the conversions are right", ev.extra.probe === "212.0 0.0 98.6 -40.0", "state", { evidence: true, note: String(ev.extra.probe) }),
       check("its tests pass", tests.total > 0 && tests.passed === tests.total, "state", { evidence: true, note: tests.summary }),
-      check("the owner was asked nothing to recover it", (metrics.cards ?? 0) === 0 && (metrics.ownerQuestions ?? 0) === 0, "trace", { note: `${metrics.cards} card(s), ${metrics.ownerQuestions} question(s) in texts` }),
+      check("the owner was asked nothing to recover it", (metrics.infraCards ?? 0) === 0 && (metrics.ownerQuestions ?? 0) === 0, "trace", { note: `${metrics.infraCards} card(s) about the connection of ${metrics.cards} in all, ${metrics.ownerQuestions} question(s) in texts` }),
       ...thresholds(metrics, [
         { metric: "infraRows", equals: 0, name: "no raw connection errors shown to the owner" },
         { metric: "infraBlockedSteps", equals: 0, name: "no step blocked with connection text" },

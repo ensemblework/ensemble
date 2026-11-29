@@ -13,7 +13,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { agentScreenRoom, hermetic, LIVE_JOB } from "./world.js";
+import { agentScreenRoom, hermetic, LIVE_JOB, unmaskableLimits } from "./world.js";
 
 type Request = { id: number; op: string; apiBase?: string; code?: string; name?: string; label?: string; path?: string; access?: "read-write" | "review" };
 
@@ -61,6 +61,7 @@ async function onDisk() {
 }
 
 const harness = disk ? await onDisk() : await (await import("../../../apps/hub-api/src/test/http.js")).createHttpHarness({ logger: { level: "info", file: join(root, "computer.log") } });
+unmaskableLimits();
 if (!restarted && (await harness.prisma.user.count()) > 0) throw new Error("The computer starts only on a fresh database.");
 process.env.ENSEMBLE_DESKTOP = "1";
 await harness.app.listen({ port: 0, host: "127.0.0.1" });
