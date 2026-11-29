@@ -57,8 +57,8 @@ import {
 } from "./missions-core.js";
 import { CHECKING_KINDS, parseReport, STEP_KINDS, withStrength, type StepKind, type StepOutcome } from "./report.js";
 import { renderConstraints, type ArtifactInput, type Constraints, type PlanInput, type ProofKind, type StepInput } from "./plan-contract.js";
-import { conflictsOf, contextLines, reviewPart, storedPacket, versionLines, type MissionArtifact, type PacketHeader, type StoredPacket } from "./packet.js";
-import { ownerWordsOf, requestWords, withChange, type OwnerWords } from "./owner-words.js";
+import { conflictsOf, contextLines, handoff, HANDOFF, reviewPart, specTests, storedPacket, testsLine, versionLines, type MissionArtifact, type PacketHeader, type StoredPacket } from "./packet.js";
+import { OWNER_WORDS_STORED, ownerWordsOf, requestWords, withChange, type OwnerWords } from "./owner-words.js";
 import { weakestStrength } from "./board.js";
 import { activeHeuristics } from "./heuristics.js";
 import { missionOriginFor } from "./peer-requests.js";
@@ -103,6 +103,8 @@ export type PlanStep = {
   packetVersion?: number;
   /** An integration step: the builds whose worktrees or snapshots it brings into the folder (B13). */
   integrates?: string[];
+  /** spec: a tester's tests written from the spec while the build goes on, as the lead marked it (node/packet.ts `specTests`). */
+  tests?: "spec";
   requirementIds: string[];
   status: StepStatus;
   held: boolean;
@@ -204,6 +206,7 @@ function stepState(row: NodeStep): StepState {
     after: [...row.after],
     verifies: row.verifies,
     requirementIds: [...row.requirementIds],
+    ...(row.tests === "spec" ? { tests: "spec" as const } : {}),
     status: row.status as StepStatus,
     outcome: row.outcome as StepOutcome,
     attempt: row.attempt,
@@ -263,8 +266,9 @@ function storedDeferred(mission: Pick<NodeMission, "deferred">): PlanData["defer
 }
 
 /**
- * The requirement ledger (B6): each requested deliverable's state, derived from the steps that cover it.
- * Accepted needs every covering step done or passed, and a passing check when it has acceptance criteria.
+ * The requirement ledger (B6): each requested deliverable's state, derived from the steps that cover it (a step a
+ * revision replaced does not count; its replacement does). Accepted needs every covering step done or passed, and a
+ * passing check when it has acceptance criteria that must pass.
  */
 export function ledger(requirements: Requirement[], deferred: PlanData["deferred"], steps: StepState[], ended: boolean): Requirement[] {
   const deferredIds = new Set(deferred.map((row) => row.requirementId));
@@ -273,7 +277,7 @@ export function ledger(requirements: Requirement[], deferred: PlanData["deferred
     if (deferredIds.has(requirement.id)) return { ...requirement, status: "deferred" };
     const covering = steps.filter((step) => !step.supersededBy && step.requirementIds.includes(requirement.id));
     const met = covering.length > 0 && covering.every((step) => satisfied(step));
-    const checked = !requirement.acceptance?.length || covering.some((step) => CHECKING_KINDS.has(step.kind) && step.outcome === "pass");
+    const checked = !requirement.acceptance?.some((item) => item.mandatory !== false) || covering.some((step) => CHECKING_KINDS.has(step.kind) && step.outcome === "pass");
     let status: RequirementStatus;
     if (met && checked) status = "accepted";
     else if (ended) status = "failed";
@@ -328,6 +332,7 @@ function project(mission: NodeMission, rows: NodeStep[], leadHandle: string): Pl
         ...(row.supersededBy ? { supersededBy: row.supersededBy } : {}),
         ...(row.packetVersion ? { packetVersion: row.packetVersion } : {}),
         ...(integratesOf(row).length ? { integrates: integratesOf(row) } : {}),
+        ...(row.tests === "spec" ? { tests: "spec" as const } : {}),
         requirementIds: step.requirementIds,
         status: step.status,
         held: Boolean(holder),
@@ -687,7 +692,9 @@ export async function finishStep(app: FastifyInstance, planId: string, stepId: s
     const criteria = row ? judgedBy(mission, row) : { mandatory: [], judged: [] };
     // A reviewer whose computer takes only the first report format was never asked for strength: the checks it ran in its review count as judged now.
     const report = outcome.report && row?.kind === "review" && header?.reportVersion === 1 ? withStrength(outcome.report, "A") : outcome.report;
-    ended = finish(draft, stepId, { ...outcome, ...(report ? { report } : {}), mandatory: criteria.mandatory, judged: row?.kind === "review" ? criteria.judged : [], conflicts }, now);
+    // A tester's tests from the spec are done once written: failing against the build is for the check after both to judge.
+    const tests = specTests(draft).has(stepId);
+    ended = finish(draft, stepId, { ...outcome, ...(report ? { report } : {}), mandatory: criteria.mandatory, judged: row?.kind === "review" ? criteria.judged : [], conflicts, ...(tests ? { tests } : {}) }, now);
     return ended ? undefined : false;
   });
   return ended;
@@ -1008,6 +1015,12 @@ function resultLine(data: PlanData, row: PlanStep): string {
   return `- @${row.handle} (${row.kind}, ${row.status}${outcome}${held}): ${truncateText((row.result ?? row.progress ?? "no report").replace(/\s+/g, " "), 1200)}`;
 }
 
+/** An earlier step's result as a later step's update carries it: whole, or its start with where to read it all (`handoff`). */
+function handoffLine(row: PlanStep): string {
+  const outcome = row.outcome !== "unknown" && row.outcome !== row.status ? `, ${row.outcome}` : "";
+  return `- @${row.handle} (${row.kind}, ${row.status}${outcome}): ${handoff(row.result ?? row.progress ?? "no report", HANDOFF.note, `read it whole with node_step_result {step: "${row.id}"} before you judge or build on it`)}`;
+}
+
 function checksLine(attempt: Attempt | undefined): string {
   const checks = attempt?.checks ?? [];
   return checks.map((check) => `  - ${check.verdict.toUpperCase()} ${check.name}${check.detail ? `: ${truncateText(check.detail.replace(/\s+/g, " "), 400)}` : ""}`).join("\n");
@@ -1034,6 +1047,7 @@ export function stepNote(data: PlanData, step: PlanStep, reason: Attempt["reason
       checksLine(failed) ? `Failing checks:\n${checksLine(failed)}` : "",
       failed?.candidate?.commit ? `Tested commit: ${failed.candidate.commit}.` : "",
       "Fix only this, in the same agent session as before (node_session_send to your session), and keep everything else as it is. Then report with node_step_report: what changed, with the new commit in subject.",
+      testsLine(data, step, reason, header?.testsBy ?? []),
       `Your original step, for reference: ${step.brief}`,
     );
   } else if (step.kind === "review") {
@@ -1048,7 +1062,7 @@ export function stepNote(data: PlanData, step: PlanStep, reason: Attempt["reason
   } else {
     if (reason === "amend") lines.push(`Attempt ${step.attempt} of your step: what it works from changed, so do it again with the new version (the changes are above).`);
     if (reason === "retry") lines.push(`Attempt ${step.attempt} of your step: it was stuck, and it is to be tried again.`);
-    lines.push(`Your step in @${data.leadHandle}'s plan (${stepTitle(data, step)}, ${step.kind}):`, step.brief);
+    lines.push(`Your step in @${data.leadHandle}'s plan (${stepTitle(data, step)}, ${step.kind}):`, step.brief, testsLine(data, step, reason, header?.testsBy ?? []));
     const covers = data.requirements.filter((row) => step.requirementIds.includes(row.id));
     if (covers.length) {
       lines.push(
@@ -1067,7 +1081,10 @@ export function stepNote(data: PlanData, step: PlanStep, reason: Attempt["reason
   const rules = renderConstraints(data.constraints);
   if (rules) lines.push(`\nConstraints from your owner (they apply to this step and override anything else):\n${rules}`);
   if (run) lines.push(`Agent runs for this step use ${run}. These settings are already applied when you start or continue a session; do not check them.`);
-  if (before.length && reason === "first") lines.push(`\nDone before yours:\n${before.map((row) => resultLine(data, row)).join("\n")}`);
+  if (before.length && reason === "first") lines.push(`\nDone before yours:\n${before.map(handoffLine).join("\n")}`);
+  // The work a check or review judges, as its worker reported it, whole (or where to read it all): never cut, retests included.
+  const checked = CHECKING_KINDS.has(step.kind) ? data.steps.find((row) => row.id === step.verifies) : undefined;
+  if (checked && !(reason === "first" && before.some((row) => row.id === checked.id))) lines.push(`\nThe work you check, as @${checked.handle} reported it:\n${handoffLine(checked)}`);
   // Who it is in this crew, the owner's own words and the crew, from the attempt's packet (node/packet.ts).
   const context = contextLines(header, step.handle);
   if (context.length) lines.push("", ...context);
@@ -1181,7 +1198,7 @@ export const reportTemplate = (otherwise = false): string[] => [
   "No step recap, no step ids, no tool, session or agent names, no praise, no “let me know”.",
 ];
 
-/** What the lead is told in its one re-plan turn: the stuck steps with why, and the rest of the plan. */
+/** What the lead is told in its re-plan turn: the stuck steps with why, and the rest of the plan. */
 export function replanNote(data: PlanData): string {
   const stuckRows = data.steps.filter((row) => {
     const last = row.attempts.at(-1);
@@ -1202,7 +1219,7 @@ export function replanNote(data: PlanData): string {
     return lines;
   };
   return [
-    `Some steps of your plan are stuck and nothing else can run. This is your one re-plan turn for them (@${data.leadHandle}'s plan, revision ${data.revision}):`,
+    `Some steps of your plan are stuck and nothing else can run. This is your re-plan turn for them (@${data.leadHandle}'s plan, revision ${data.revision}):`,
     ...stuckRows.flatMap((row) => [`- step ${row.id}: ${resultLine(data, row).slice(2)}`, ...why(row)]),
     "",
     "The rest of the plan:",
@@ -1305,6 +1322,7 @@ export async function createPlan(
           integrates: (step.integrates ?? []).map((id) => ids.get(id)!).filter(Boolean),
           requirementIds: step.requirementIds,
           acceptanceIds: step.acceptanceIds ?? [],
+          ...(step.tests ? { tests: step.tests } : {}),
           ...(run ? { run: run as Prisma.InputJsonValue } : {}),
         },
       });
@@ -1331,11 +1349,21 @@ export type Revision = {
    * now on, and the steps it touches (empty: every step not finished yet). Working steps have it sent into their
    * session or are done again with it; finished steps named here are done again with it (missions-core.ts `amendSteps`).
    */
-  amend?: { text: string; steps: string[] };
+  amend?: OwnerAmend;
 };
 
-/** What an owner's change reached (`Revision.amend`). */
-export type Amended = { working: string[]; restarted: string[]; waiting: string[] };
+/**
+ * An owner's change for revisePlan. `source`: where its words come from (`OwnerChange.source`); a change from the same
+ * source is the same change: it is kept once, and reaches only the steps it had not reached yet. `quoted`: the lead
+ * quoted the words in a turn the owner did not start; a quote of a change already kept is that change.
+ */
+export type OwnerAmend = { text: string; steps: string[]; source?: string; quoted?: boolean };
+
+/** What an owner's change reached (`Revision.amend`). `already`: steps the same change had reached before. */
+export type Amended = { working: string[]; restarted: string[]; waiting: string[]; already?: string[] };
+
+/** Two texts of a change are the same words (a stored change is cut at OWNER_WORDS_STORED.change). */
+const sameWords = (a: string, b: string) => a.trim().slice(0, OWNER_WORDS_STORED.change).replace(/\s+/g, " ") === b.trim().slice(0, OWNER_WORDS_STORED.change).replace(/\s+/g, " ");
 
 /**
  * Revises a running plan (node_plan_revise): new constraints apply to every step's next note; added
@@ -1358,6 +1386,9 @@ export async function revisePlan(
   let changedRefs: string[] = [];
   let revision = 0;
   let amended: Amended | null = null;
+  /** The steps the owner's change reaches now, and those the same change had reached before. */
+  let reach: string[] | null = null;
+  let already: string[] = [];
   const card = await app.prisma.nodeMessage.findUnique({ where: { id: planId }, select: { roomId: true } });
   const lead = (await app.prisma.nodeMission.findUnique({ where: { id: planId }, select: { leadNodeId: true } }))?.leadNodeId;
   if (card) await assertInRoom(app.prisma, card.roomId, [...(change.nodes?.values() ?? [])].map((row) => row.node).filter((row) => row.id !== lead));
@@ -1371,7 +1402,8 @@ export async function revisePlan(
     const ids = new Map<string, string>();
     let position = rows.length;
     for (const step of change.add ?? []) ids.set(step.id, `s${++position}-${randomUUID().slice(0, 6)}`);
-    const resolve = (ref: string) => ids.get(ref) ?? rows.find((row) => row.id === ref)?.id ?? [...rows].reverse().find((row) => `@${row.handle}` === ref || row.handle === ref.replace(/^@/, ""))?.id;
+    // An existing step's id comes before a new step's label (node/plan-tools.ts resolves names the same way).
+    const resolve = (ref: string) => rows.find((row) => row.id === ref)?.id ?? ids.get(ref) ?? [...rows].reverse().find((row) => `@${row.handle}` === ref || row.handle === ref.replace(/^@/, ""))?.id;
     position = rows.length;
     for (const step of change.add ?? []) {
       const target = change.nodes?.get(step.to);
@@ -1404,6 +1436,7 @@ export async function revisePlan(
           integrates: (step.integrates ?? []).map((ref) => resolve(ref)).filter((id): id is string => Boolean(id)),
           requirementIds: step.requirementIds.length ? step.requirementIds : (old?.requirementIds ?? []),
           acceptanceIds: step.acceptanceIds ?? old?.acceptanceIds ?? [],
+          ...(step.tests ? { tests: step.tests } : {}),
           ...(run ? { run: run as Prisma.InputJsonValue } : {}),
         },
       });
@@ -1416,8 +1449,25 @@ export async function revisePlan(
     const deferred = [...storedDeferred(mission), ...(change.defer ?? [])];
     const registered = registerArtifacts(artifactsOf(mission), change.artifacts ?? [], new Date().toISOString());
     changedRefs = registered.changed;
-    // The owner's change, in their words, joins what every packet carries from now on.
-    const words = change.amend?.text.trim() ? withChange(ownerWordsOf(mission), { text: change.amend.text, at: new Date().toISOString(), steps: change.amend.steps }) : null;
+    // The owner's change, in their words, joins what every packet carries from now on: once per message. The same message
+    // passed on again (a crew rule and a revision in one turn) reaches only the steps it had not reached.
+    let words: OwnerWords | null = null;
+    if (change.amend?.text.trim()) {
+      const amend = change.amend;
+      const said = ownerWordsOf(mission);
+      const replaced = new Set(replacing.values());
+      const touched = amend.steps.length ? amend.steps : rows.filter((row) => !row.supersededBy && !replaced.has(row.id) && (row.status === "waiting" || row.status === "working")).map((row) => row.id);
+      const prior = said.changes.findIndex((row) => (amend.source && row.source === amend.source) || (amend.quoted && sameWords(row.text, amend.text)));
+      if (prior < 0) {
+        words = withChange(said, { text: amend.text, at: new Date().toISOString(), steps: touched, ...(amend.source ? { source: amend.source } : {}) });
+        reach = touched;
+      } else {
+        const had = said.changes[prior]!;
+        reach = touched.filter((id) => !had.steps.includes(id));
+        already = touched.filter((id) => had.steps.includes(id));
+        if (reach.length) words = { ...said, changes: said.changes.map((row, index) => (index === prior ? { ...row, steps: [...row.steps, ...reach!] } : row)) };
+      }
+    }
     const updated = await tx.nodeMission.update({
       where: { id: planId },
       data: {
@@ -1442,10 +1492,7 @@ export async function revisePlan(
       if (stepById(draft, old)?.status === "working") finish(draft, old, { status: "stopped", result: `Replaced by step ${next}.` }, now);
       if (replaceStep(draft, old, next, now)) replaced.push(old);
     }
-    if (change.amend?.text.trim()) {
-      const touched = change.amend.steps.length ? change.amend.steps : draft.steps.filter((row) => !row.supersededBy && (row.status === "waiting" || row.status === "working")).map((row) => row.id);
-      amended = amendSteps(draft, touched.filter((id) => !added.includes(id)), now);
-    }
+    if (reach) amended = { ...amendSteps(draft, reach.filter((id) => !added.includes(id)), now), ...(already.length ? { already } : {}) };
     // Finished steps whose packet named an artifact that now has a new version hold a conflict until it is resolved.
     if (changedRefs.length) {
       for (const row of rows) {

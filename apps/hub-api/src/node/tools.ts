@@ -3,6 +3,7 @@
  * Talking in rooms is what a node is for, so these never wait for Apply; what they post still
  * follows the room's rules (private threads stay private, shared rooms ask the owner first).
  */
+import { createHash } from "node:crypto";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { NodeAgent, NodeMessage, NodeRoom, PrismaClient } from "@prisma/client";
@@ -22,6 +23,7 @@ import { webTaskTool } from "./web-task.js";
 import { addNode, addPerson, freeRoomTitle, mentionsFor, postMessage, roomPeople } from "./store.js";
 import { crewMember, findCrew, notInCrew } from "./crew.js";
 import { acceptanceFor, addStep, finishStep, kindFromRole, loadPlan, PlanError, planVisibility, startPlan, stepPending, stopPlans, type PlanLink } from "./plans.js";
+import { specTests } from "./packet.js";
 import { enqueueTurn, type DispatchOutcome } from "./queue.js";
 import { planTools } from "./plan-tools.js";
 import { BLOCKED_BY, STEP_KINDS, StepReport, verdictOf } from "./report.js";
@@ -31,6 +33,7 @@ import { attachToTurn, MAX_MEDIA, ownerMedia } from "./media.js";
 import { peerRequestTool } from "./peer-requests.js";
 import { KEY_CHARS, MEMORY_CHARS, MEMORY_INPUT_CHARS, MEMORY_SCOPES, MemoryRefused, rememberLong } from "./memory.js";
 import { skillTool } from "./skills.js";
+import { researchTools } from "../assistant/tools/research.js";
 
 export type Lineage = { rootMessageId: string | null; botDepth: number; fromNonOwner: boolean };
 
@@ -62,6 +65,8 @@ export type NodeScope = {
    * report, re-plan or unblock turn, a run's end, a routine). Only these are stored as the owner's words of a plan.
    */
   ownerMessage?: string;
+  /** The id of the owner's message that started this turn, with `ownerMessage`: one message is one change of a plan. */
+  ownerMessageId?: string;
 };
 
 /** Whether the owner let this node read files on their paired computers (off unless they turned it on). */
@@ -330,7 +335,9 @@ export function nodeTools(scope: NodeScope): AnyHubTool[] {
       const row = await prisma.nodeStep.findUnique({ where: { missionId_id: { missionId: step.planId, id: step.stepId } }, select: { kind: true, status: true } });
       if (!row || !["waiting", "working"].includes(row.status)) throw new ToolBlockedError("This step has already ended.");
       const criteria = await acceptanceFor(prisma, step.planId, step.stepId);
-      const verdict = verdictOf(row.kind, input, criteria.mandatory, criteria.judged);
+      // A tester's tests from the spec: failing against the build is the check's to judge (node/packet.ts specTests).
+      const plan = await loadPlan(prisma, step.planId);
+      const verdict = verdictOf(row.kind, input, criteria.mandatory, criteria.judged, { tests: Boolean(plan && specTests(plan.data).has(step.stepId)) });
       // A report that contradicts its own checks goes back to the worker to fix, rather than being guessed at.
       if (verdict.problem && input.outcome !== "blocked") throw new ToolBlockedError(verdict.problem, "Report again: name each check with its verdict, and choose the outcome they support.");
       // The turn that reports: a result from a turn that began after an owner's change reached the step has it in (missions-core.ts).
@@ -373,6 +380,29 @@ export function nodeTools(scope: NodeScope): AnyHubTool[] {
           return report(ctx, { outcome: "blocked", summary: input.reason, ...(input.blockedBy ? { blockedBy: input.blockedBy } : {}) });
         },
       }),
+      // A helper reports on its node's delegation; the plan's other steps are its node's to read.
+      ...(node.parentNodeId ? [] : [defineTool({
+        name: "node_step_result",
+        area: "tasks",
+        description:
+          "Read another step of your plan in full: the result its worker reported (whole, never cut), its outcome and what it built or tested on. Use it when your update shows only the start of a result you must judge or build on.",
+        input: z.object({ step: z.string().min(1).max(60).describe("The step's id, as your update names it.") }).strict(),
+        isWrite: false,
+        readOnly: true,
+        risk: "low",
+        async run(_ctx, input) {
+          const plan = await loadPlan(prisma, step.planId);
+          const row = plan?.data.steps.find((candidate) => candidate.id === input.step.trim());
+          if (!plan || !row) throw new ToolBlockedError(`There is no step “${input.step}” in your plan.`, `Its steps: ${(plan?.data.steps ?? []).map((candidate) => candidate.id).join(", ")}.`);
+          const text = row.result ?? row.progress ?? "";
+          const done = row.attempts.filter((attempt) => attempt.outcome === "done" || attempt.outcome === "pass").at(-1);
+          const sha = createHash("sha256").update(text.trim()).digest("hex").slice(0, 12);
+          return toolOk(
+            [`Step ${row.id} by @${row.handle} (${row.kind}, ${row.status}, ${row.outcome}), ${text.trim().length} characters, sha256 ${sha}:`, text.trim() || "(no result yet)", done?.candidate?.commit ? `Commit: ${done.candidate.commit}.` : ""].filter(Boolean).join("\n"),
+            { step: row.id, sha256: sha },
+          );
+        },
+      })]),
       ...(node.parentNodeId ? [] : [remember, skill]),
     ];
   }
@@ -398,6 +428,9 @@ export function nodeTools(scope: NodeScope): AnyHubTool[] {
     ...own,
     show,
     skill,
+    // Ensemble's research tools as the node's own, so its conversation turns tier them (the `research` tier, context/config.ts):
+    // shown when the words are about papers, a paper's code or stock quotes, otherwise named by hub_use_tool.
+    ...researchTools,
     ...helperTools({ ...scope, dispatch: async (message) => void (await scope.dispatch(message)) }),
     ...planTools(scope),
     ...routineTools(scope),

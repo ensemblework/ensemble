@@ -168,7 +168,13 @@ export function heldForLead(row: Pick<AgentDecision, "detail">): HeldForLead | n
 async function askLead(app: FastifyInstance, row: AgentDecision): Promise<boolean> {
   const prisma = app.prisma;
   // Loaded here: the queue reaches the whole node module, which the run and decision routes that load this file must not.
-  const [{ queueTurn }, { answersQuestions, questionRefusal }] = await Promise.all([import("./queue.js"), import("./session-questions.js")]);
+  const [{ queueTurn }, { answersQuestions, questionRefusal }, { questionNote, questionOperation }, { loadPlan }, { crewRulesOf }] = await Promise.all([
+    import("./queue.js"),
+    import("./session-questions.js"),
+    import("./question-tier.js"),
+    import("./plans.js"),
+    import("./crew-rules.js"),
+  ]);
   if (row.source !== "ensemble" || !row.sessionId || row.event !== "question" || row.status !== "pending" || questionRefusal(row) || heldForLead(row)) return false;
   const detail = record(row.detail);
   const run = await prisma.nodeRun.findUnique({ where: { jobId: text(detail.jobId) ?? row.sessionId }, select: { userId: true, planId: true, planStep: true, nodeId: true } });
@@ -177,15 +183,18 @@ async function askLead(app: FastifyInstance, row: AgentDecision): Promise<boolea
   if (!mission || mission.kind !== "plan" || !["running", "replanning", "reporting"].includes(mission.status)) return false;
   const lead = await prisma.nodeAgent.findUnique({ where: { id: mission.leadNodeId }, select: { status: true, autonomy: true } });
   if (!lead || lead.status !== "active" || !answersQuestions(lead)) return false;
-  const step = await prisma.nodeStep.findUnique({ where: { missionId_id: { missionId: run.planId, id: run.planStep } }, select: { handle: true, kind: true } });
-  const options = strings(detail.options);
-  const suggested = text(detail.recommended);
-  const note = [
-    `@${step?.handle ?? "a member"}'s coding agent (step ${run.planStep} of your plan${step ? `, ${step.kind}` : ""}) asks: “${truncateText(row.title, 400)}”${options.length ? ` (options: ${options.map((option) => `“${option}”`).join(", ")})` : ""}${suggested ? `; it suggests “${suggested}”` : ""}. It waits for the answer (question ${row.id}).`,
-    `Answer it with node_answer_question when your owner's words, the plan's goal or requirements, the step's brief or the plan's constraints state the answer (quote those words exactly and name the source)${suggested ? ", or take the agent's own suggestion (source default) when nothing there says otherwise" : ""}.`,
-    "If only your owner can decide it (a sign-in, money, a secret, a matter of taste, something that cannot be undone), leave it: they get it as a card when your turn ends. Then reply exactly (no reply).",
-  ].join(" ");
-  const turnId = await queueTurn(app, { nodeId: mission.leadNodeId, roomId: mission.originRoomId, reason: "attention", note, private: mission.originPrivate, operationId: `question:${row.id}` });
+  // The lead's slim question turn (node/question-tier.ts): the question and what it may quote, in a conversation of its own.
+  const plan = await loadPlan(prisma, run.planId);
+  const step = plan?.data.steps.find((candidate) => candidate.id === run.planStep);
+  if (!plan || !step) return false;
+  const room = await prisma.nodeRoom.findUnique({ where: { id: plan.message.roomId }, select: { kind: true, settings: true } });
+  const note = questionNote({
+    data: plan.data,
+    step,
+    question: { id: row.id, title: row.title, options: strings(detail.options), recommended: text(detail.recommended) },
+    rules: room?.kind === "crew" ? crewRulesOf(room) : [],
+  });
+  const turnId = await queueTurn(app, { nodeId: mission.leadNodeId, roomId: mission.originRoomId, reason: "attention", note, private: mission.originPrivate, operationId: questionOperation(row.id) });
   if (!turnId) return false;
   const held: HeldForLead = { nodeId: mission.leadNodeId, turnId, at: new Date().toISOString() };
   // Only while nobody answered meanwhile; an answer already given needs no card either.

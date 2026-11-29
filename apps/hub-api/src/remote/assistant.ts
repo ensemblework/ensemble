@@ -19,10 +19,11 @@ import { AgentTurnError, PARK_STOP, runAgentTurn, type AgentTurnResult, type Age
 import { OwnAnswerShape, type OwnAnswer, type OwnToolEvent, type ToolAnswer } from "../subscriptions/bridge.js";
 import { TURN_FILES_MAX, TurnFileShape } from "../subscriptions/turn-files.js";
 import { SESSION_KEY } from "../subscriptions/turn-sessions.js";
+import { COMPUTER_TURNS_AT_ONCE } from "../subscriptions/turn-slots.js";
 import { noAnswer, RemoteError, type HostedClient } from "./client.js";
 
-/** Turns at once on one computer; more are refused with a reason. */
-export const MAX_TURNS_AT_ONCE = 3;
+/** Turns at once on one computer; one more is refused as `busy`, and the web hands it over again once one ends (subscriptions/turn-slots.ts). */
+export const MAX_TURNS_AT_ONCE = COMPUTER_TURNS_AT_ONCE;
 const FLUSH_MS = 200;
 /** While one of the agent's own calls runs (a long build), the web hears from the turn this often: a call that runs is not silence. */
 const KEEPALIVE_MS = 60_000;
@@ -157,7 +158,7 @@ export async function answerAssistantTurn(client: HostedClient, data: unknown, r
   const stopping = closing.signal;
   const end = async (body: unknown, until = Date.now() + retry.doneForMs) => persist(() => client.assistantDone(id, body), Math.max(0, until - Date.now()), stopping);
   if (running.size >= MAX_TURNS_AT_ONCE) {
-    await end({ error: { problem: "failed", message: `This computer is already answering ${MAX_TURNS_AT_ONCE} assistant messages. Try again in a moment.` } }).catch(() => undefined);
+    await end({ error: { problem: "busy", message: `This computer is already answering ${MAX_TURNS_AT_ONCE} assistant messages. Try again in a moment.` } }).catch(() => undefined);
     return;
   }
   const controller = new AbortController();

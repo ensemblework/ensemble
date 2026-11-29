@@ -5,7 +5,7 @@
  * carries it as its client id.
  *
  * Kinds: turn (a step's attempt starts: straight to a coding agent, or a turn of its node), report (the
- * lead's report turn), replan (the lead's one re-plan turn for stuck steps), unblock (the lead's turn for a
+ * lead's report turn), replan (the lead's re-plan turn for stuck steps), unblock (the lead's turn for a
  * step that ended stuck while others still work, node/escalation.ts), decide (the owner's card for a stuck
  * step), expire_cards, and wake (an agent run ended: its node's turn, written with the run's
  * reportedAt so the end is taken once).
@@ -164,7 +164,7 @@ async function deliverReport(app: FastifyInstance, row: NodeOutbox, data: PlanDa
   if (!reported) await endPlan(app, data.missionId);
 }
 
-/** The lead's one re-plan turn for stuck steps. A lead that cannot take it (paused or gone) skips the rung: its owner is asked. */
+/** The lead's re-plan turn for stuck steps. A lead that cannot take it (paused or gone) skips the rung: its owner is asked. */
 async function deliverReplan(app: FastifyInstance, row: NodeOutbox, data: PlanData): Promise<void> {
   if (data.status !== "replanning") return;
   const queued = await enqueueTurn(app, {

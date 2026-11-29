@@ -18,6 +18,8 @@ import { AGENT_EXIT, ComputerOffline, RuntimeError } from "../lib/runtime-error.
 import { currentScope, runInScope } from "../sharing/context.js";
 import type { AgentTurnResult, AgentTurnSpec } from "./agents.js";
 import type { OwnAnswer, OwnAsk, OwnToolEvent, ToolAnswer } from "./bridge.js";
+import { busyRefusal, COMPUTER_TURNS_AT_ONCE, SlotTimeout, TurnSlots, waitingLine, type TurnPriority } from "./turn-slots.js";
+import { activeHeuristics } from "../node/heuristics.js";
 
 /** The computer's request a relayed tool call came on: whether its answer reached the computer. */
 const relayedRequest = new AsyncLocalStorage<{ received: () => boolean }>();
@@ -55,12 +57,52 @@ export const PARK_GRACE_MS = 2_000;
  * this long: the turns it took were cut off (its process ended, or its computer lost its connection).
  */
 const PRESENCE_MS = 90_000;
-const timing = { presenceMs: PRESENCE_MS };
+/**
+ * How long a turn the computer refused as one too many waits before it is handed over again: the first wait, doubled
+ * after each refusal up to the longest.
+ */
+const BUSY_RETRY_MS = 5_000;
+const BUSY_RETRY_MAX_MS = 60_000;
+const timing: { presenceMs: number; busyRetryMs: number; busyMaxMs: number; slotWaitMs: number | null } = { presenceMs: PRESENCE_MS, busyRetryMs: BUSY_RETRY_MS, busyMaxMs: BUSY_RETRY_MAX_MS, slotWaitMs: null };
 
-/** Tests shorten the grace before a silent runtime's turns are cut off; null puts the shipped value back. */
-export function setRelayTimingForTests(value: { presenceMs?: number } | null): void {
+/** Tests shorten the grace before a silent runtime's turns are cut off, and the waits for a busy computer; null puts the shipped values back. */
+export function setRelayTimingForTests(value: { presenceMs?: number; busyRetryMs?: number; busyMaxMs?: number; slotWaitMs?: number } | null): void {
   timing.presenceMs = value?.presenceMs ?? PRESENCE_MS;
+  timing.busyRetryMs = value?.busyRetryMs ?? BUSY_RETRY_MS;
+  timing.busyMaxMs = value?.busyMaxMs ?? BUSY_RETRY_MAX_MS;
+  timing.slotWaitMs = value?.slotWaitMs ?? null;
 }
+
+/** How long a turn waits for its busy computer at most: as long as a node's turn waits for an offline one (`offline.waitMinutes`). */
+export function computerWaitMs(): number {
+  return timing.slotWaitMs ?? activeHeuristics().offline.waitMinutes * 60_000;
+}
+
+/**
+ * What a turn holds on this server while it waits for its computer (node/queue.ts): it gives that place back while it
+ * waits, so a busy computer never holds up another computer's turns, and takes it again before it runs. `priority`: a
+ * conversation's turn goes before work turns waiting for the same computer.
+ */
+export type ComputerWait = { give: () => void; take: () => Promise<void>; priority: TurnPriority };
+const computerWait = new AsyncLocalStorage<ComputerWait>();
+
+/** Runs `run` (a node's turn) with what it holds on this server, for the computer turns it starts (`runOnComputer`). */
+export function withComputerWait<T>(hooks: ComputerWait, run: () => Promise<T>): Promise<T> {
+  return computerWait.run(hooks, run);
+}
+
+/** `kind` of a turn whose computer stayed busy with other turns for its longest wait (`computerWaitMs`). */
+export const COMPUTER_BUSY = "computer_busy";
+
+/** The computer refused the turn: it was answering as many as it takes (an older computer says so in words). */
+export class ComputerBusy extends RuntimeError {
+  constructor(message: string) {
+    super(message, 503, false, COMPUTER_BUSY);
+  }
+}
+
+/** The turns each computer runs now, and those waiting for one of them to end (subscriptions/turn-slots.ts). */
+const slots = new TurnSlots(COMPUTER_TURNS_AT_ONCE);
 
 /** One of the agent's own calls (its shell, files, web) that started on the computer and never said it ended. */
 export type OpenOwnCall = { name: string; summary: string; acts: boolean };
@@ -188,6 +230,7 @@ export function finishTurn(turn: Live, body: { result?: AgentTurnResult; error?:
 
 export function errorFromComputer(problem: string | undefined, message: string | undefined): Error {
   const text = (message ?? "").trim().slice(0, 600) || "The agent on your computer stopped without saying why.";
+  if (busyRefusal(problem, message)) return new ComputerBusy(text);
   if (problem === "limit") return new RuntimeError(text, 429);
   if (problem === "signed_out" || problem === "not_installed") return new RuntimeError(text, 409);
   if (problem === "exited") return new RuntimeError(text, 502, false, AGENT_EXIT);
@@ -228,7 +271,7 @@ export function relayedCall(turn: Live, callId: string | undefined, name: string
   return { answer: entry.answer, delivered: () => (entry.received = true) };
 }
 
-export function runOnComputer(input: {
+type ComputerTurn = {
   device: { id: string; name: string };
   spec: AgentTurnSpec;
   call: (name: string, input: unknown) => Promise<ToolAnswer>;
@@ -242,7 +285,91 @@ export function runOnComputer(input: {
   onPark?: () => void;
   /** Whether the node's turn parked: its stop then keeps the agent's session on the computer. */
   parked?: () => boolean;
-}): Promise<AgentTurnResult> {
+};
+
+function stopWait(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(new DOMException("Stopped", "AbortError"));
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", stopped);
+      resolve();
+    };
+    const stopped = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Stopped", "AbortError"));
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", stopped, { once: true });
+  });
+}
+
+/**
+ * A turn on the person's paired computer. The computer answers `COMPUTER_TURNS_AT_ONCE` turns at once: one more waits
+ * here, says so in the turn's status line, and is handed over when one of them ends (a conversation's turn before work
+ * turns, `TurnPriority`). A node's turn gives its place on this server back while it waits (`withComputerWait`). A turn
+ * the computer refuses anyway (turns the web did not count) keeps its place in line and goes again after 5 seconds,
+ * then twice as long after each refusal, up to a minute. Past `computerWaitMs` it ends with an error; it never asks the
+ * person to send their message again sooner.
+ */
+export async function runOnComputer(input: ComputerTurn): Promise<AgentTurnResult> {
+  const waitMs = computerWaitMs();
+  const deadline = Date.now() + waitMs;
+  const hooks = computerWait.getStore();
+  const waiting = waitingLine(input.device.name);
+  const timedOut = () => new ComputerBusy(`${input.device.name} was answering other messages for ${Math.max(1, Math.round(waitMs / 60_000))} minutes, so this one could not start. Send it again once one of them has ended.`);
+  let said = false;
+  let gave = false;
+  /** It waits for its computer: it says so once, and gives its place on this server back. */
+  const wait = () => {
+    if (!said) {
+      said = true;
+      input.onStatus?.(waiting);
+    }
+    if (hooks && !gave) {
+      gave = true;
+      hooks.give();
+    }
+  };
+  /** Its wait is over: it takes its place on this server again before it runs. */
+  const back = async () => {
+    if (!gave) return;
+    gave = false;
+    await hooks!.take();
+  };
+  let release: () => void;
+  try {
+    release = await slots.take(input.device.id, input.signal, deadline, wait, hooks?.priority ?? "talk");
+  } catch (error) {
+    await back();
+    if (error instanceof SlotTimeout) throw timedOut();
+    throw error;
+  }
+  try {
+    await back();
+    let delay = 0;
+    for (;;) {
+      try {
+        return await runOnce(input);
+      } catch (error) {
+        if (!(error instanceof ComputerBusy) || input.signal.aborted) throw error;
+        if (Date.now() >= deadline) throw timedOut();
+      }
+      // Refused anyway: it keeps its computer's slot, so the turns behind it stay behind it, and waits longer each time.
+      delay = delay ? Math.min(delay * 2, timing.busyMaxMs) : timing.busyRetryMs;
+      wait();
+      try {
+        await stopWait(Math.min(delay, Math.max(0, deadline - Date.now())), input.signal);
+      } finally {
+        await back();
+      }
+    }
+  } finally {
+    release();
+  }
+}
+
+function runOnce(input: ComputerTurn): Promise<AgentTurnResult> {
   const id = randomUUID();
   // Tool calls, asks and file reads arrive on the computer's own requests; they run as the person who asked, in their space.
   const scope = currentScope();
@@ -340,6 +467,11 @@ export function runOnComputer(input: {
     }
     publishDeviceFrame(input.device.id, "assistant.turn", { id });
   });
+}
+
+/** Tests: the turns handed to a computer and not ended, oldest first. */
+export function liveTurnIdsForTests(deviceId: string): string[] {
+  return [...live.values()].filter((turn) => turn.deviceId === deviceId).map((turn) => turn.id);
 }
 
 export function liveTurnCountForTests(): number {

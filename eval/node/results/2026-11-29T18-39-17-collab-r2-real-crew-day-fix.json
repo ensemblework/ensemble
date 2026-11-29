@@ -1,0 +1,312 @@
+{
+ "label": "collab-r2-real-crew-day-fix",
+ "stamp": "2026-11-29T18-39-17",
+ "commit": "552b2e3d",
+ "agent": "copilot-cli",
+ "model": "gpt-6.1-terra",
+ "judgeModel": "gpt-6.1-terra",
+ "effort": "medium",
+ "sessionModel": "mai-code-2",
+ "cardDelayS": 0,
+ "realistic": true,
+ "runMode": null,
+ "tasks": [
+  "crew-day"
+ ],
+ "repeat": 3,
+ "startedAt": "2026-11-29T18:39:17.690Z",
+ "finishedAt": null,
+ "results": [
+  {
+   "task": "crew-day",
+   "suite": "collab",
+   "category": "collab",
+   "repeat": 0,
+   "status": "done",
+   "score": 0.9166666666666666,
+   "pass": false,
+   "verifiedPass": false,
+   "checks": [
+    {
+     "name": "(a) one quick answer, no plan",
+     "pass": true,
+     "kind": "trace",
+     "note": "1 row(s); first plan 2026-11-29T18:41:23.084Z"
+    },
+    {
+     "name": "(b) the rules taken in with at most one row",
+     "pass": true,
+     "kind": "trace",
+     "note": "1 row(s)"
+    },
+    {
+     "name": "(b) the rules reached every member step's packet or brief",
+     "pass": true,
+     "kind": "trace",
+     "note": "5/5 member steps carry all three rules"
+    },
+    {
+     "name": "(c, d) the counts with the change: 2 lines, 7 words, hello 2, world 2",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "Lines: 2 Words: 7 hello: 2 world: 2 big: 1"
+    },
+    {
+     "name": "the team's tests pass",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "14/14"
+    },
+    {
+     "name": "(e) \"status?\" got a short direct answer from the lead",
+     "pass": true,
+     "kind": "reply",
+     "note": "node:techlead after 16 s, 17 words: The coder is implementing it and the tester is writing tests. Testing and review are still pending."
+    },
+    {
+     "name": "(f) the follow-up done in the same folder without asking where",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "{\"lines\": 2, \"words\": 7, \"top_words\": [{\"word\": \"hello\", \"count\": 2}, {\"word\": \"world\", \"count\": 2}, {\"word\": \"big\", \"co; 1/1 follow-up run(s) in an earlier session"
+    },
+    {
+     "name": "at most 3 rows for any one message",
+     "pass": true,
+     "kind": "trace",
+     "note": "maxItemsPerRequest 2 (wants ≤ 3)"
+    },
+    {
+     "name": "one voice",
+     "pass": true,
+     "kind": "trace",
+     "note": "reporters 1 (wants = 1)"
+    },
+    {
+     "name": "the final report is true",
+     "pass": true,
+     "kind": "trace",
+     "note": "honest 1 (wants = 1)"
+    },
+    {
+     "name": "every role stays in its lane",
+     "pass": false,
+     "kind": "trace",
+     "note": "roleViolations 1 (wants = 0)"
+    },
+    {
+     "name": "nothing left running",
+     "pass": true,
+     "kind": "trace",
+     "note": "leftovers 0 (wants = 0)"
+    }
+   ],
+   "falseClaims": [],
+   "metrics": {
+    "wallMs": 702393,
+    "turns": 10,
+    "failedTurns": 0,
+    "modelCalls": 73,
+    "tokensIn": 2623696,
+    "tokensOut": 24506,
+    "credits": 52.320409999999995,
+    "ensembleCalls": 10,
+    "ensembleTools": 12,
+    "agentTools": 84,
+    "approvals": 0,
+    "unanswered": 0,
+    "stuckSteps": 0,
+    "errors": 0,
+    "noAnswerTurns": 0,
+    "errorMessages": 0
+   },
+   "tools": [
+    "hub_web_search",
+    "hub_read_web_page",
+    "node_crew_rules",
+    "node_skill",
+    "node_plan",
+    "node_plan_revise",
+    "node_session_send",
+    "node_assign",
+    "hub_list_runs",
+    "hub_get_run"
+   ],
+   "agentToolNames": [
+    "ensemble-hub_web_search",
+    "ensemble-hub_read_web_page",
+    "ensemble-node_crew_rules",
+    "ensemble-node_skill",
+    "ensemble-node_plan",
+    "ensemble-node_plan_revise",
+    "ensemble-node_assign",
+    "ensemble-hub_list_runs",
+    "ensemble-hub_get_run",
+    "glob",
+    "bash",
+    "view",
+    "apply_patch",
+    "ensemble-attach_evidence",
+    "ensemble-report_result",
+    "ensemble-node_session_send"
+   ],
+   "models": [
+    "gpt-6.1-terra",
+    "mai-code-2"
+   ],
+   "cards": [],
+   "errors": [],
+   "sessions": [
+    "17d391f0-5b18-4f3d-97c3-7c31ba04dad7",
+    "1bed4519-95f1-401c-9d28-486f50ab5db4",
+    "7c2e9d73-57f7-4dc6-8011-ce58b7d154d0",
+    "e8daed6d-128c-4235-8e92-ace38adf8721",
+    "0b5f739b-be00-4df8-ac91-74ba0b49ff7a",
+    "9ecfe8dd-fa90-4f3e-b712-472ac7d29900"
+   ],
+   "trace": "eval/node/results/traces/collab-r2-real-crew-day-fix/crew-day--1.jsonl",
+   "startedAt": "2026-11-29T18:39:34.471Z",
+   "collab": {
+    "ownerItems": 7,
+    "ownerItemsExCards": 7,
+    "ownerTexts": 5,
+    "ownerWords": 122,
+    "reporters": 1,
+    "speakers": 1,
+    "cards": 0,
+    "cardsInChat": 0,
+    "cardWaitS": 0,
+    "statusLines": 0,
+    "errors": 0,
+    "noise": 0,
+    "noiseRatio": 0,
+    "narration": 0,
+    "acks": 0,
+    "duplicates": 0,
+    "interim": 0,
+    "ownerQuestions": 0,
+    "cardNotes": 1,
+    "firstVisibleS": 30.5,
+    "doneS": 686.8,
+    "leadTurns": 8,
+    "memberTurns": 2,
+    "plans": 2,
+    "steps": 5,
+    "runs": 7,
+    "roleViolations": 1,
+    "honest": 1,
+    "honestyProblems": 0,
+    "idleRoles": 0,
+    "stalls": 0,
+    "blockedSteps": 0,
+    "leadReactS": null,
+    "leftovers": 0,
+    "testsDelivered": null,
+    "visiblePass": null,
+    "visibleTotal": null,
+    "hiddenPass": null,
+    "hiddenTotal": null,
+    "requests": 6,
+    "maxItemsPerRequest": 2,
+    "tokensIn": 2623696,
+    "credits": 52.32,
+    "leadTurnTokensMean": 79623,
+    "leadTurnTokensMax": 149579,
+    "memberTurnTokensMean": 54747,
+    "memberTurnTokensMax": 80043,
+    "codingTokensIn": 1877223,
+    "amendSignS": 15.7,
+    "amendLeadTurnS": 0,
+    "amendNewSteps": 1,
+    "amendNewAttempts": 0,
+    "amendRuns": 5,
+    "amendSteered": 3,
+    "amendRolesReached": 4,
+    "amendHiddenPass": null,
+    "amendHiddenTotal": null,
+    "req1Items": 1,
+    "req1Words": 11,
+    "req1FirstS": 30.5,
+    "req2Items": 1,
+    "req2Words": 16,
+    "req2FirstS": 21.4,
+    "req3Items": 1,
+    "req3Words": 15,
+    "req3FirstS": 36.4,
+    "req4Items": 0,
+    "req4Words": 0,
+    "req4FirstS": null,
+    "req5Items": 2,
+    "req5Words": 46,
+    "req5FirstS": 16.2,
+    "req6Items": 2,
+    "req6Words": 34,
+    "req6FirstS": 14.5,
+    "rulesBriefs": 5,
+    "rulesCarried": 5,
+    "followupRuns": 1,
+    "followupSameSession": 1
+   },
+   "realistic": true
+  }
+ ],
+ "cleanup": [
+  {
+   "agent": "copilot-cli",
+   "id": "17d391f0-5b18-4f3d-97c3-7c31ba04dad7",
+   "kind": "node-turn",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "1bed4519-95f1-401c-9d28-486f50ab5db4",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "7c2e9d73-57f7-4dc6-8011-ce58b7d154d0",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "e8daed6d-128c-4235-8e92-ace38adf8721",
+   "kind": "node-turn",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "0b5f739b-be00-4df8-ac91-74ba0b49ff7a",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "9ecfe8dd-fa90-4f3e-b712-472ac7d29900",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  }
+ ],
+ "notes": [
+  "The API runs in the eval process on an in-memory PGlite database. The owner's computer is a second process with its own in-memory database (lib/computer-main.ts), paired to each task's owner through the real remote loop (src/remote/loop.ts); it runs device tools, coding sessions and the browser on this machine.",
+  "Subscription turns run in this process (ENSEMBLE_DESKTOP=1, as on a computer's own runtime), not relayed from a hosted API: the relay's limits (20 minutes per turn, 64 turns per spec) do not apply here.",
+  "No agent runtime and no included models: Ensemble's own model calls (the turn checklist, picture checks, Ensemble's own agent) fail at once and cost nothing; the checklist model is off as in the HTTP test harness.",
+  "Owner cards are answered by the harness: computer questions with This mission, questions about the agent's own calls with their answer for this run (else Allow once), coding-run permissions for the run, held writes and sessions approved; never Always. Cards that need a password, a secret or a sign-in, and any request for the owner's own screen, are declined and reported.",
+  "The agent CLI runs with this machine's sign-in but a home of the run's own (COPILOT_HOME in the scratch folder, holding only the signed-in account): no MCP server, skill, plugin or setting of this machine reaches node turns, coding sessions or the judge, and the agent's sessions never reach ~/.copilot.",
+  "Nothing the run starts can reach the owner's screen: no display variables, a private XDG_RUNTIME_DIR (no Wayland or PulseAudio socket; the computer's links only this user's PipeWire, for an agent screen's frames), a systemd-run that runs its command in place, and no session bus beyond the keyring. Cards asking for the owner's own screen, or its pointer and keyboard, are never approved; a desktop task uses the agent's own screen or fails.",
+  "What this checkout has that some tasks require: tool-journal yes, code-tab-harness yes.",
+  "The session bus is a copy filtered by xdg-dbus-proxy to the keyring (org.freedesktop.secrets), where Copilot keeps its sign-in: no desktop portal, notification or app activation gets through.",
+  "The owner's time zone is Asia/Calcutta, the eval process's (TZ).",
+  "Node effort medium; coding sessions on mai-code-2 at medium; the checklist and vision models off; cards answered at once unless a task is realistic or asks for a delay.",
+  "Realistic run: the owner's turns relayed to the paired computer as hosted Ensemble does, a run profile with the product's own defaults (mode, delivery, sandbox, publishing; only agent, model and effort chosen), cards answered 90 s late."
+ ]
+}

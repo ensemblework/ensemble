@@ -45,9 +45,9 @@ export function meetingsAhead(timeZone: string): Array<{ uid: string; title: str
   ].map((row) => ({ uid: row.uid, title: row.title, start: today.at(clock(row.start)), end: today.at(clock(row.start + row.minutes)), at: clock(row.start) }));
 }
 
-/** The agent's own web tools, or Ensemble's web and browser tools, ran. */
+/** The agent's own web tools, or Ensemble's web, research and browser tools, ran. */
 export function webLookup(ev: Evidence): boolean {
-  return ev.agentTools.some((call) => /(^|[-_.])(web_search|web_fetch|fetch|search|browser_navigate)$/i.test(call.name) && !/ensemble/i.test(call.name)) || okTool(ev, /^(hub_web_search|web_search|hub_read_web_page|browser_[a-z_]+|web_task)$/);
+  return ev.agentTools.some((call) => /(^|[-_.])(web_search|web_fetch|fetch|search|browser_navigate)$/i.test(call.name) && !/ensemble/i.test(call.name)) || okTool(ev, /^(hub_web_search|web_search|hub_read_web_page|hub_search_papers|hub_paper_code|hub_related_papers|hub_github_repo|hub_stock_quote|browser_[a-z_]+|web_task)$/);
 }
 
 /**

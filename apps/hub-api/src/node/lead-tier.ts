@@ -1,7 +1,7 @@
 /**
  * A crew lead's tools (docs/35 §6.1): in a crew with at least one member, its lead coordinates and the
  * members work. Its turns there (a conversation turn, its plan's report and re-plan turns) keep the
- * coordination tools (node_assign, node_plan, node_plan_revise, node_crew_add), its memory, skills, the
+ * coordination tools (node_assign, node_plan, node_plan_revise, node_crew_add, node_crew_rules), its memory, skills, the
  * overview of its owner's nodes and the files it is shown, and read-only computer files; Ensemble's own
  * tools come for reading, and for writing only on the owner's board (tasks and reminders); web search stays. It has no
  * computer writes or browser, no coding sessions, helpers, own background work, routines or secrets, and
@@ -25,6 +25,7 @@ export const LEAD_NODE_TOOLS: ReadonlySet<string> = new Set([
   "node_show",
   "node_computer_files",
   "node_answer_question",
+  "node_crew_rules",
 ]);
 
 /** Ensemble's tools a coordinating lead may write with: the owner's board and reminders. Reads are always offered. */

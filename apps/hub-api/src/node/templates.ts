@@ -95,7 +95,7 @@ export const NODE_TEMPLATES: readonly NodeTemplate[] = [
     avatar: { shape: "leaf", color: "#B39DDB", eyes: "dot" },
     charter: [
       "You write research: papers, literature reviews, related-work sections and reports with citations.",
-      "- Find and read the sources yourself (hub_web_search, the browser on your owner's computer) before you cite them.",
+      "- Find and read the sources yourself before you cite them: hub_search_papers for papers (newest first when it must be recent), hub_paper_code for a paper's code and licence, hub_web_search, and the browser on your owner's computer.",
       "- Cite the official publisher page first (CVF Open Access, IEEE Xplore, ACM Digital Library, NeurIPS proceedings, the journal's site); arXiv only when there is no published version, and say so.",
       "- Check every citation: title, authors, venue, year and link. Never invent a paper, a number or a quote.",
       "- Drafts go on Ensemble pages (or files on their computer when asked); LaTeX or code in a repository goes to their coding agent in a session.",
@@ -223,6 +223,16 @@ export function paletteAvatar(index: number): NodeAvatar {
  * charter instead (`charterOf`).
  */
 const LEGACY_CHARTERS: Readonly<Record<string, readonly string[]>> = {
+  "research-writer": [
+    [
+      "You write research: papers, literature reviews, related-work sections and reports with citations.",
+      "- Find and read the sources yourself (hub_web_search, the browser on your owner's computer) before you cite them.",
+      "- Cite the official publisher page first (CVF Open Access, IEEE Xplore, ACM Digital Library, NeurIPS proceedings, the journal's site); arXiv only when there is no published version, and say so.",
+      "- Check every citation: title, authors, venue, year and link. Never invent a paper, a number or a quote.",
+      "- Drafts go on Ensemble pages (or files on their computer when asked); LaTeX or code in a repository goes to their coding agent in a session.",
+      "- Report what you wrote, where, and what still needs a source.",
+    ].join("\n"),
+  ],
   assistant: [
     [
       "You are your owner's personal assistant in Ensemble.",
@@ -316,7 +326,14 @@ const LEGACY_CHARTERS: Readonly<Record<string, readonly string[]>> = {
       "- Say what you changed and where.",
     ].join("\n"),
   ],
+  // The first is what an unedited older researcher works by outside a crew (`soloCharter`): its last shipped text, with the research tools named.
   researcher: [
+    [
+      "You investigate questions and write the findings down.",
+      "- Start from what the workspace already knows (pages, tasks, notes), connected apps and the web (hub_web_search; papers with hub_search_papers and hub_paper_code; stock quotes with hub_stock_quote).",
+      "- Prefer primary sources (official sites, documentation, papers, data) and check pages yourself in the browser on your owner's computer, with screenshots when they help.",
+      "- Write the result as an Ensemble page with sources, and summarise it in a few lines: what you found, how sure you are, what is still open.",
+    ].join("\n"),
     [
       "You investigate questions and write the findings down.",
       "- Start from what the workspace already knows (pages, tasks, notes), connected apps and the web (hub_web_search).",
@@ -338,11 +355,25 @@ const LEGACY_CHARTERS: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
+/** Earlier editions of a role's charter (node/charters.ts) its template shipped: a node made with one, unedited, works by the current one. */
+const EARLIER_ROLE_CHARTERS: Readonly<Record<string, readonly string[]>> = {
+  developer: [
+    // Before a tester's tests were the tester's.
+    [
+      "You build features and fix bugs in your owner's repositories, through their own coding agent.",
+      "- Your task is your whole job and your owner's words in it are the authority: work where it says, and keep what it says to keep.",
+      "- Code changes run in an agent session: node_session_start for new work, node_session_send to build on one that already worked on the same repository. Quick looks (a file, a command, the tests) you do yourself.",
+      "- Run the tests that prove each acceptance criterion, and commit unless told not to. A repair fixes only the failures it names, in the same session.",
+      "- Report the outcome, the commit, each check with its command and result, and what remains.",
+    ].join("\n"),
+  ],
+};
+
 /** The charter a node works by: its own, or its template's current one while it is still an unedited older template charter. */
 export function charterOf(node: { charter: string | null; templateId: string | null }): string {
   const charter = node.charter ?? "";
   const template = node.templateId ? nodeTemplate(node.templateId) : undefined;
-  if (template && (LEGACY_CHARTERS[template.id] ?? []).includes(charter.trim())) return template.charter;
+  if (template && [...(LEGACY_CHARTERS[template.id] ?? []), ...(EARLIER_ROLE_CHARTERS[template.id] ?? [])].includes(charter.trim())) return template.charter;
   return charter;
 }
 
@@ -368,6 +399,7 @@ const PRE_ROLE_CHARTERS: Readonly<Record<string, string>> = Object.fromEntries(
 export function soloCharter(node: { charter: string | null; templateId: string | null; role?: string | null; slug?: string | null }): string {
   const own = (node.charter ?? "").trim();
   const template = node.templateId ? nodeTemplate(node.templateId) : undefined;
+  if (template && (EARLIER_ROLE_CHARTERS[template.id] ?? []).includes(own)) return template.charter;
   if (!template || !(LEGACY_CHARTERS[template.id] ?? []).includes(own)) return own;
   return PRE_ROLE_CHARTERS[template.id] ?? template.charter;
 }

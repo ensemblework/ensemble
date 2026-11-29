@@ -8,6 +8,7 @@ import { plainToolName, resolveToolCall, unknownToolHint } from "./tool-aliases.
 import { repoAddress, repoBranch } from "../devices/assign.js";
 import { contextTools } from "./tools/context.js";
 import { meetingTools } from "./tools/meetings.js";
+import { calendarTools } from "./tools/calendar.js";
 
 const NOW = new Date("2026-11-29T12:00:00Z");
 const schemaOf = (tools: ReadonlyArray<{ name: string; input: z.ZodTypeAny }>, name: string) => tools.find((tool) => tool.name === name)!.input;
@@ -177,7 +178,8 @@ test("a repository given as people write it is its clone address", () => {
   // The branch a link names is kept, to check out.
   assert.equal(repoBranch("https://github.com/ensemblework/ensemble/tree/testing"), "testing");
   assert.equal(repoBranch("github.com/ensemblework/ensemble/tree/release-0.9/"), "release-0.9");
-  assert.equal(repoBranch("https://github.com/ensemblework/ensemble/tree/node-cap/tool-reliability"), null, "a branch or a folder: not guessed");
+  assert.equal(repoBranch("https://github.com/ensemblework/ensemble/tree/node-cap/tool-reliability"), "node-cap/tool-reliability", "a branch with a slash is kept whole");
+  assert.equal(repoBranch("https://github.com/ensemblework/ensemble/tree/feature%2Fx/"), "feature/x");
   assert.equal(repoBranch("https://gitlab.com/group/project/-/tree/main"), "main");
   assert.equal(repoBranch("https://github.com/ensemblework/ensemble/pull/402"), null);
   assert.equal(repoBranch("ensemblework/ensemble"), null);
@@ -221,4 +223,40 @@ test("a day that does not exist is refused, not rolled into the next month; toni
   const wrong = parseLeniently(since, { since: "2026-02-31T10:00", source: "granola" }, { timeZone: "Asia/Kolkata", now: NOW, write: true });
   assert.ok(!wrong.ok);
   assert.match(wrong.message, /since: “2026-02-31T10:00” names a day that does not exist/);
+});
+
+test("a plain YYYY-MM-DD field refuses a day that does not exist, on reads and actions alike", () => {
+  const schema = z.object({ title: z.string(), due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), steps: z.array(z.object({ on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() })).optional() });
+  assert.equal(schema.safeParse({ title: "Pay rent", due: "2026-02-30" }).success, true, "the pattern alone lets it through");
+  for (const write of [false, true]) {
+    const wrong = parseLeniently(schema, { title: "Pay rent", due: "2026-02-30" }, { write });
+    assert.equal(wrong.ok, false);
+    if (!wrong.ok) assert.match(wrong.message, /due: “2026-02-30” names a day that does not exist/);
+    const nested = parseLeniently(schema, { title: "x", due: "2026-03-01", steps: [{ on: "2026-04-31" }] }, { write });
+    assert.equal(nested.ok, false);
+    if (!nested.ok) assert.match(nested.message, /steps\.0\.on: “2026-04-31” names a day that does not exist/);
+  }
+  assert.equal(parseLeniently(schema, { title: "Leap day", due: "2028-02-29" }, { write: true }).ok, true);
+  // A real tool's date field: the weekly recap's day.
+  assert.equal(parseLeniently(schemaOf(calendarTools, "hub_weekly_recap"), { date: "2026-11-31" }).ok, false);
+});
+
+test("an unknown key inside one of a union's objects is refused on an action, not dropped", () => {
+  const schema = z.object({
+    target: z.union([z.object({ kind: z.literal("task"), taskId: z.string() }), z.object({ kind: z.literal("page"), pageId: z.string() })]),
+    note: z.string(),
+  });
+  const sent = { target: { kind: "task", taskId: "t1", priority: "high" }, note: "done" };
+  assert.equal(schema.safeParse(sent).success, true, "zod drops the key without a word");
+  const refused = parseLeniently(schema, structuredClone(sent), { write: true });
+  assert.equal(refused.ok, false);
+  if (!refused.ok) assert.match(refused.message, /target\.priority: not an input of this tool \(it takes kind, taskId\)/);
+  // A discriminated union too, and a read leaves it out with a note.
+  const tagged = z.object({ target: z.discriminatedUnion("kind", [z.object({ kind: z.literal("task"), taskId: z.string() }), z.object({ kind: z.literal("page"), pageId: z.string() })]) });
+  const taggedWrite = parseLeniently(tagged, { target: { kind: "page", pageId: "p1", colour: "red" } }, { write: true });
+  assert.equal(taggedWrite.ok, false);
+  if (!taggedWrite.ok) assert.match(taggedWrite.message, /target\.colour: not an input of this tool \(it takes kind, pageId\)/);
+  const read = parseLeniently(tagged, { target: { kind: "page", pageId: "p1", colour: "red" } });
+  assert.equal(read.ok, true);
+  assert.ok(read.notes.some((note) => /Left out target\.colour/.test(note)), read.notes.join(" | "));
 });

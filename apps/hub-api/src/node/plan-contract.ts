@@ -12,6 +12,8 @@ import { CHECKING_KINDS, STEP_KINDS } from "./report.js";
 
 const Id = z.string().trim().min(1).max(60).regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/, "Use letters, digits, dots, dashes or underscores.");
 const Handle = z.string().min(1).max(60).transform((value) => value.trim().replace(/^@/, "").toLowerCase());
+/** Another step as a lead names it: its id, or what node/step-refs.ts resolves (a short id, a member's handle, words of its brief). */
+const StepRef = z.string().trim().min(1).max(60);
 
 export const Constraints = z
   .object({
@@ -93,15 +95,17 @@ export const StepInput = z
     kind: z.enum(STEP_KINDS),
     requirementIds: z.array(Id).max(CEILING.requirements).default([]),
     brief: z.string().trim().min(1).max(4000),
-    after: z.array(z.string().trim().min(1).max(60)).max(40).default([]),
+    after: z.array(StepRef).max(40).default([]),
     /** For a verify or review step: the step it checks (a build; a review may also check writing). */
-    verifies: Id.optional(),
+    verifies: StepRef.optional(),
     /** For a verify or review step: the acceptance criteria it judges. Left out: every criterion of its requirements. */
     acceptanceIds: z.array(Id).max(CEILING.acceptance).optional(),
     /** An integration step (a build): the build steps whose worktrees or snapshots it combines into the folder (B13). */
-    integrates: z.array(Id).max(40).optional(),
+    integrates: z.array(StepRef).max(40).optional(),
     /** In a revision: the stuck step this one replaces (node_plan_revise). Steps after it come after this one instead. */
-    replaces: z.string().trim().min(1).max(60).optional(),
+    replaces: StepRef.optional(),
+    /** spec: a tester's tests written from the spec while the build goes on (`specTestProblems`, node/packet.ts `specTests`). */
+    tests: z.literal("spec").optional(),
     run: Run.optional(),
   })
   .strict();
@@ -136,6 +140,8 @@ type StepLike = {
   acceptanceIds?: readonly string[] | null;
   /** Who does it: its node's id when known, else its handle. A review is done by someone else than the work it reviews. */
   worker?: string | null;
+  /** spec: a tester's tests from the spec (`specTestProblems`). */
+  tests?: string | null;
 };
 
 /** Ancestors of a step through `after` (transitively). */
@@ -347,6 +353,30 @@ export function selfWorkProblems(steps: ReadonlyArray<Pick<StepLike, "id" | "kin
   return steps
     .filter((step) => step.worker === leadId && MEMBER_WORK.has(step.kind))
     .map((step) => `Step “${step.id}” gives ${step.kind} work to you, the lead: give it to the member whose role fits${who}. You coordinate and read; members build, write, test and review.`);
+}
+
+/** A step as `specTestProblems` judges it: `who` names its member, `role` is its role's id (node/charters.ts), when known. */
+export type SpecStep = Pick<StepLike, "id" | "kind" | "after" | "verifies" | "tests"> & { who: string; role?: string | null };
+
+/**
+ * The steps the lead marked as a tester's tests from the spec (`tests: "spec"`): each is a build (tests are code) of the
+ * crew's tester (`role`, when known), written while the build goes on, so it does not come after the build it tests, and
+ * a check of that build (verify or review) comes after both and runs them. The build is the one that check verifies.
+ */
+export function specTestProblems(steps: readonly SpecStep[]): string[] {
+  const problems: string[] = [];
+  const byId = new Map(steps.map((step) => [step.id, { ...step, requirementIds: [] } as StepLike]));
+  for (const tests of steps.filter((step) => step.tests === "spec")) {
+    if (tests.kind !== "build") problems.push(`Step “${tests.id}” is tests from the spec (tests: spec): make it kind build.`);
+    if (tests.role && tests.role !== "tester") problems.push(`Step “${tests.id}” is tests from the spec, but @${tests.who} is not the crew's tester: give it to the tester, or leave out tests.`);
+    const check = steps.find((row) => CHECKING_KINDS.has(row.kind) && row.after.includes(tests.id) && row.verifies && row.verifies !== tests.id && steps.some((build) => build.id === row.verifies && build.kind === "build" && build.who !== tests.who));
+    if (!check) {
+      problems.push(`Step “${tests.id}” is tests from the spec: add the check that runs them against the build, after both (kind verify, verifies the build, after: [the build, “${tests.id}”]).`);
+      continue;
+    }
+    if (ancestors(byId, tests.id).has(check.verifies!)) problems.push(`Tests from the spec start at once: “${tests.id}” comes after “${check.verifies}”, the build they test; leave it out of after.`);
+  }
+  return problems;
 }
 
 /**

@@ -1,15 +1,16 @@
 /**
  * The pure decision core of missions (ensemble-node docs/design build blocks B1, B2, B4; docs/35 §6.2):
  * given a mission and its steps, what starts, what is held, what is repaired, how a stuck step climbs the
- * escalation ladder (its lead at once, with an unblock turn while other steps still work, or one re-plan turn
- * once nothing else can run; then a card for its owner), which results the lead has not seen yet, and when
+ * escalation ladder (its lead at once, with an unblock turn while other steps still work, or a re-plan turn
+ * once nothing else can run, a bounded number of times along the steps that replaced it; then one card for
+ * its owner), which results the lead has not seen yet, and when
  * the lead reports. No database and no clock: callers pass `now` and apply the
  * effects. Every rule here is tested in missions-core.test.ts without a database.
  */
 import { candidateKey, CHECKING_KINDS, failureSignature, normalise, verdictOf, type Candidate, type Check, type Provenance, type StepOutcome, type StepReport } from "./report.js";
 
 export type StepStatus = "waiting" | "working" | "done" | "blocked" | "skipped" | "stopped";
-/** replanning: the lead's one re-plan turn for stuck steps; the mission goes on (running) when it ends. */
+/** replanning: the lead's re-plan turn for stuck steps; the mission goes on (running) when it ends. */
 export type MissionStatus = "draft" | "running" | "replanning" | "reporting" | "succeeded" | "partially_completed" | "failed" | "stopped";
 /**
  * first; repair (a check of it failed); retest (the work it checks was repaired or redone); nudge (asked
@@ -87,6 +88,8 @@ export type StepState = {
   after: string[];
   verifies: string | null;
   requirementIds: string[];
+  /** spec: a tester's tests from the spec, as the lead marked it (node/packet.ts `specTests`). */
+  tests?: "spec";
   status: StepStatus;
   outcome: StepOutcome;
   attempt: number;
@@ -118,10 +121,17 @@ export type Draft = { mission: MissionState; steps: StepState[]; effects: Effect
 
 /**
  * The ladder's settings (node/heuristics.ts `escalation`). `unblock`: a step stuck while others work wakes its lead
- * at once; `unblockMinutes`: how long the ladder waits for an unblock turn that started and never ended.
+ * at once; `unblockTurns`: the lead's turns for one stuck step (unblock and re-plan turns together, counted along the
+ * steps that replaced it) before its owner gets the card; `replanTurns`: that count when `unblock` is off;
+ * `unblockMinutes`: how long the ladder waits for an unblock turn that started and never ended.
  */
-export type Rules = { replanTurns: number; unblock?: boolean; unblockMinutes?: number };
-export const DEFAULT_RULES: Rules = { replanTurns: 1, unblock: true, unblockMinutes: 30 };
+export type Rules = { replanTurns: number; unblock?: boolean; unblockTurns?: number; unblockMinutes?: number };
+export const DEFAULT_RULES: Rules = { replanTurns: 1, unblock: true, unblockTurns: 2, unblockMinutes: 30 };
+
+/** The lead's turns for one stuck step and the steps that replaced it, before its owner's card. */
+export function leadTurnBudget(rules: Rules): number {
+  return rules.unblock === false ? rules.replanTurns : (rules.unblockTurns ?? DEFAULT_RULES.unblockTurns!);
+}
 
 export const ENDED: ReadonlySet<StepStatus> = new Set(["done", "blocked", "skipped", "stopped"]);
 /** Outcomes that let dependent steps start. */
@@ -177,8 +187,8 @@ export function stuck(step: StepState): Stuck | null {
 }
 
 /**
- * Re-plan turns a step's lead already had for it, the steps it replaced included: a replacement takes over
- * the step's place on the ladder, so re-planning never starts over.
+ * Turns a step's lead already had for it (re-plan turns, and unblock turns that ran), the steps it replaced
+ * included: a replacement takes over the step's place on the ladder, so its count never starts over.
  */
 function replans(draft: Pick<Draft, "steps">, step: StepState, seen: Set<string> = new Set()): number {
   if (seen.has(step.id)) return 0;
@@ -238,6 +248,8 @@ export type Finish = {
   judged?: readonly string[];
   /** Artifacts that changed after this attempt's packet named them (node/packet.ts `conflictsOf`). */
   conflicts?: readonly Conflict[];
+  /** A tester's tests from the spec (node/packet.ts `specTests`): its tests failing against the build leave it done (report.ts `verdictOf`). */
+  tests?: boolean;
 };
 
 /**
@@ -259,7 +271,7 @@ export function finish(draft: Draft, stepId: string, input: Finish, now: string)
   const ends = (value: StepOutcome, otherwise: StepStatus): StepStatus => (value === "stopped" ? "stopped" : value === "blocked" || value === "unverified" ? "blocked" : otherwise);
   if (input.status === "stopped") outcome = step.outcome === "unknown" ? "unknown" : step.outcome;
   else if (input.report) {
-    outcome = verdictOf(step.kind, input.report, input.mandatory ?? [], input.judged ?? []).outcome;
+    outcome = verdictOf(step.kind, input.report, input.mandatory ?? [], input.judged ?? [], { tests: input.tests === true }).outcome;
     status = ends(outcome, "done");
   } else if (input.outcome) {
     outcome = input.outcome;
@@ -324,9 +336,10 @@ function judge(draft: Draft, step: StepState, attempt: Attempt, repair: "judgeme
  * Applies the rules until nothing changes (B1, B2): failed checks reopen the work they check as a repair;
  * finished repairs, amendments and retries send their checks again; ready steps start. A step that ends stuck
  * while other steps still work wakes its lead at once, once per attempt (`unblockStuck`). When nothing can
- * move, a stuck step climbs the ladder (a plan with `ladder`): its lead gets one re-plan turn for it (unless
- * an unblock turn already ran for it), then its owner gets a card with the one decision; only when nothing is
- * stuck and undecided does the lead report, once. Contract-1 missions only start ready steps and report.
+ * move, a stuck step climbs the ladder (a plan with `ladder`): its lead gets a re-plan turn for it (unless an
+ * unblock turn already ran for that attempt, or the lead's turns along the steps it replaced are spent), then its
+ * owner gets a card with the one decision; only when nothing is stuck and undecided does the lead report, once.
+ * Contract-1 missions only start ready steps and report.
  */
 export function settle(draft: Draft, now: string, rules: Rules = DEFAULT_RULES): void {
   if (draft.mission.status !== "running") return;
@@ -407,7 +420,11 @@ export function settle(draft: Draft, now: string, rules: Rules = DEFAULT_RULES):
     // The lead's unblock turn for one of them is still going: its end settles the mission again.
     if (open.some((step) => unblocking(lastAttempt(step), now, rules))) return;
     const climbing = open.filter((step) => !lastAttempt(step)?.escalation?.owner);
-    const replan = climbing.filter((step) => !lastAttempt(step)?.escalation?.replan && lastAttempt(step)?.repair !== "owner" && replans(draft, step) < rules.replanTurns);
+    // An attempt the lead already had a turn for (a re-plan, or an unblock turn that ran and left it) is its owner's now.
+    const replan = climbing.filter((step) => {
+      const escalation = lastAttempt(step)?.escalation;
+      return !escalation?.replan && !escalation?.unblockTurn && lastAttempt(step)?.repair !== "owner" && replans(draft, step) < leadTurnBudget(rules);
+    });
     if (replan.length) {
       for (const step of replan) {
         const last = lastAttempt(step)!;
@@ -430,8 +447,9 @@ export function settle(draft: Draft, now: string, rules: Rules = DEFAULT_RULES):
 /**
  * Steps that ended stuck while others still work (F1: a blocked step must not wait silently behind a long one):
  * each wakes its lead once per attempt with an unblock turn, while the lead has turns left for it
- * (`escalation.replanTurns`, counted along the steps it replaced). A check that failed the same way three times,
- * or a step whose lead's turns are spent, is its owner's at once, as the ladder says.
+ * (`escalation.unblockTurns`, counted along the steps it replaced, so a replacement or a retry that is stuck again
+ * gets a bounded second chance). A check that failed the same way three times, or a step whose lead's turns are
+ * spent, is its owner's at once, as the ladder says.
  */
 function unblockStuck(draft: Draft, now: string, rules: Rules): void {
   if (rules.unblock === false) return;
@@ -441,7 +459,7 @@ function unblockStuck(draft: Draft, now: string, rules: Rules): void {
     if (!why || !last || last.decision || last.escalation?.unblock || last.escalation?.replan || last.escalation?.owner) continue;
     // The same failure three times, or a step whose lead already had its turns for it (along the steps it replaced):
     // its owner decides now, once, rather than the lead again and again.
-    if (last.repair === "owner" || replans(draft, step) >= rules.replanTurns) {
+    if (last.repair === "owner" || replans(draft, step) >= leadTurnBudget(rules)) {
       escalate(draft, step, why, now);
       continue;
     }
@@ -536,7 +554,7 @@ export function escalateRepeated(draft: Draft, stepId: string, now: string, rule
   const step = stepById(draft, stepId);
   const last = step && lastAttempt(step);
   if (!step || !last || !stuck(step) || last.decision || last.escalation?.owner) return null;
-  if (rules.unblock !== false && draft.mission.status === "running" && !last.escalation?.unblock && !last.escalation?.replan && replans(draft, step) < rules.replanTurns) {
+  if (rules.unblock !== false && draft.mission.status === "running" && !last.escalation?.unblock && !last.escalation?.replan && replans(draft, step) < leadTurnBudget(rules)) {
     last.escalation = { ...last.escalation, unblock: now, why: "same_error" };
     touch(draft, step);
     draft.effects.push({ kind: "unblock", stepId: step.id, attempt: step.attempt, why: "same_error" });

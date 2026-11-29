@@ -25,7 +25,7 @@ import { truncateText } from "../lib/text.js";
 import { SELECT_API, LIVE_API, LOGIN_CHECKS_API, CodeAnswer, NODE_FILE_MAX_BYTES, NODE_FILES_API, NODE_TOOL_FOREGROUND_MS, NODE_TOOL_MAX_SECONDS, NODE_TOOL_WRITE_BYTES, NODE_TOOLS_OWN_FOLDER, NodeCaptureAnswer, NodeToolAsk, NodeToolRequest, WEB_TOOLS } from "../remote/contract.js";
 import { BROWSER_TOOLS } from "../browser/tool-specs.js";
 import { findInSnapshot } from "../browser/find.js";
-import { moneyClick, moneyClickMessage, moneyInForm, moneyOnPage, refLabel, unknownTargetMessage, unnamedOnPayment } from "../browser/risky.js";
+import { moneyClick, moneyClickAt, moneyClickMessage, moneyInForm, moneyOnPage, refLabel, unknownTargetMessage } from "../browser/risky.js";
 import { CAPTURE_TOOLS } from "../capture/tool-specs.js";
 import { dangerousCommand, dangerousMessage, needsAdministrator } from "../device-tools/dangerous.js";
 import { grantUpload } from "../evidence/grants.js";
@@ -1028,7 +1028,7 @@ export function captureTools(scope: NodeScope): AnyHubTool[] {
           if (spec.name === "browser_click") {
             const label = typeof input.ref === "string" ? refLabel(page.text, input.ref) : "";
             if (!label) throw unknownTarget();
-            const money = moneyClick(label) ?? (unnamedOnPayment(label, page.url) ? "buy or pay" : null);
+            const money = moneyClickAt(label, page.url);
             if (money) throw moneyRefusal(money, label || "an unnamed button on a payment page");
           }
           if (submits && typeof input.ref === "string") {

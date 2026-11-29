@@ -17,6 +17,7 @@ import { integrationPart, placeLines, sameCandidate, type Place } from "./parall
 import type { PlanData, PlanStep } from "./plans.js";
 import { candidateKey, CHECKING_KINDS, type Candidate, type Check } from "./report.js";
 import { boundedWords, newestChange, type OwnerWords } from "./owner-words.js";
+import { crewRulesText, sameRules } from "./crew-rules.js";
 
 /** The longest prompt a session call takes (StartInput and SendInput in node/sessions.ts). */
 export const PACKET_LIMIT = 6000;
@@ -70,6 +71,10 @@ export type PacketHeader = {
   /** The worker's charter (node/templates.ts workCharter), and the crew in one line each. */
   charter?: string | null;
   crew?: string[];
+  /** The crew's standing rules, in its owner's words (node/crew-rules.ts); absent when it has none. */
+  rules?: string[];
+  /** A follow-up build: the tester's tests from the spec of an earlier plan in this folder (node/dispatch.ts `earlierTests`). */
+  testsBy?: Array<{ handle: string; step: string }>;
   /** SHA-256 of the header without it and the body. */
   hash: string;
 };
@@ -103,9 +108,13 @@ export type PacketWho = {
   roster?: string[];
   /** Characters of the owner's words the packet carries (node/heuristics.ts `crew.ownerWordsChars`). */
   ownerWordsChars?: number;
+  /** The crew's standing rules, in its owner's words (node/crew-rules.ts `crewRulesOf`). */
+  crewRules?: readonly string[];
+  /** A build or writing after an earlier plan in its folder had a tester's tests from the spec: whose they are (node/dispatch.ts). */
+  earlierTests?: ReadonlyArray<{ handle: string; step: string }>;
 };
 
-export type SectionName = "Changes" | "Owner's change" | "Goal" | "Your part" | "The owner's words" | "Constraints" | "Inputs" | "Settings" | "Who you are" | "Your role" | "Crew" | "Report" | "Task";
+export type SectionName = "Changes" | "Owner's change" | "Goal" | "Your part" | "The owner's words" | "Crew rules" | "Constraints" | "Inputs" | "Settings" | "Who you are" | "Your role" | "Crew" | "Report" | "Task";
 export type Packet = { title: string; prompt: string; sections: Array<{ name: SectionName; text: string }>; header: PacketHeader };
 
 const KIND_WORD: Record<string, string> = { build: "Build", verify: "Check", review: "Review", write: "Write", research: "Research", other: "Work" };
@@ -118,13 +127,30 @@ function located(data: Pick<PlanData, "constraints">): boolean {
 }
 
 /**
- * Steps code hands straight to a coding agent: building, checking what was built, and writing files,
- * where the mission or the worker's profile names the place. Research, other work, the node's own work and a
- * nudge are turns of their node.
+ * Tests written from the spec while the build goes on: only the steps the lead marked so (`tests: "spec"`, checked by
+ * node/plan-contract.ts `specTestProblems`), never guessed from the plan's shape or anyone's words. Each maps to the
+ * build its tests are for: the build of another member that a check coming after them verifies. The build's packet
+ * leaves the tests to their author; the tests run in a coding session.
  */
-export function dispatchable(data: Pick<PlanData, "contract" | "constraints" | "steps">, step: Pick<PlanStep, "kind" | "executor" | "verifies">, reason: AttemptReason, profilePlace = false): boolean {
+export function specTests(data: { steps: ReadonlyArray<Pick<PlanStep, "id" | "nodeId" | "verifies" | "after" | "supersededBy" | "tests"> & { kind: string }> }): Map<string, string> {
+  const live = data.steps.filter((row) => !row.supersededBy);
+  const found = new Map<string, string>();
+  for (const tests of live.filter((row) => row.tests === "spec")) {
+    const check = live.find((row) => CHECKING_KINDS.has(row.kind) && row.after.includes(tests.id) && live.some((build) => build.id === row.verifies && build.kind === "build" && build.id !== tests.id && build.nodeId !== tests.nodeId));
+    if (check?.verifies) found.set(tests.id, check.verifies);
+  }
+  return found;
+}
+
+/**
+ * Steps code hands straight to a coding agent: building, checking what was built, writing files and a tester's
+ * tests from the spec (`specTests`), where the mission or the worker's profile names the place. Research, other
+ * work, the node's own work and a nudge are turns of their node.
+ */
+export function dispatchable(data: Pick<PlanData, "contract" | "constraints" | "steps">, step: Pick<PlanStep, "id" | "kind" | "executor" | "verifies">, reason: AttemptReason, profilePlace = false): boolean {
   if (data.contract < 3 || reason === "nudge" || step.executor !== "node" || (!profilePlace && !located(data))) return false;
   if (step.kind === "build" || step.kind === "write") return true;
+  if (specTests(data).has(step.id)) return true;
   if (CHECKING_KINDS.has(step.kind)) {
     const target = data.steps.find((row) => row.id === step.verifies);
     return !target || target.kind === "build" || target.kind === "write";
@@ -244,9 +270,29 @@ export function reviewPart(data: PlanData, step: PlanStep, reason: AttemptReason
     .join("\n");
 }
 
-function partSection(data: PlanData, step: PlanStep, reason: AttemptReason): string {
+/**
+ * Who owns the tests of spec-first work (`specTests`), for the build's packet and its node's update: the builder runs
+ * them and never writes or edits them; the tester writes tests only. Empty for any other step.
+ */
+export function testsLine(data: Pick<PlanData, "steps">, step: Pick<PlanStep, "id">, reason: AttemptReason, earlier: ReadonlyArray<{ handle: string; step: string }> = []): string {
+  const tests = specTests(data);
+  const handle = (id: string) => data.steps.find((row) => row.id === id)?.handle ?? "the tester";
+  const built = tests.get(step.id);
+  if (built) return `You write the tests only: @${handle(built)} builds the code in step ${built} at the same time. Do not write or change its code. Your step is done when your tests are in the project: report done with the command that runs them, and put any test that fails against the build in your summary; the check after both judges the build.`;
+  const mine = [...tests].filter(([, build]) => build === step.id).map(([id]) => id);
+  if (!mine.length && earlier.length && !tests.size) {
+    return `The tests here are ${earlier.map((row) => `@${row.handle}'s (step ${row.step} of an earlier plan)`).join(" and ")}. Do not write or edit test files: run them, and say in your report which test your change needs.`;
+  }
+  if (!mine.length) return "";
+  const whose = mine.map((id) => `@${handle(id)}'s (step ${id})`).join(" and ");
+  if (reason === "repair") return `The tests are ${whose}: make them pass by fixing the code, and do not edit them.`;
+  return `The tests for this work are ${whose}, written from the spec while you build. Do not write or edit test files; run them if you like, and say in your report if one looks wrong.`;
+}
+
+function partSection(data: PlanData, step: PlanStep, reason: AttemptReason, earlier: ReadonlyArray<{ handle: string; step: string }> = []): string {
   const current = step.attempts.find((row) => row.n === step.attempt);
   const covers = coverLines(data, step);
+  const tests = testsLine(data, step, reason, earlier);
   if (step.kind === "review" && reason !== "repair") return reviewPart(data, step, reason);
   if (reason === "repair") {
     const verify = data.steps.find((row) => row.id === current?.forVerify);
@@ -257,6 +303,7 @@ function partSection(data: PlanData, step: PlanStep, reason: AttemptReason): str
       failed?.summary ? `The ${verify?.kind === "review" ? "reviewer" : "checker"} reported: ${truncateText(oneLine(failed.summary), 1200)}` : "",
       checkLines(failed?.checks).length ? `Failing checks:\n${checkLines(failed?.checks).join("\n")}` : "",
       tested ? `Tested: ${tested}.` : "",
+      tests,
       `Your part as first given, for reference: ${truncateText(oneLine(step.brief), 900)}`,
     ]
       .filter(Boolean)
@@ -276,6 +323,7 @@ function partSection(data: PlanData, step: PlanStep, reason: AttemptReason): str
       .join("\n");
   }
   const lines = [truncateText(step.brief.trim(), 1500)];
+  if (tests) lines.push(`\n${tests}`);
   if (step.integrates?.length) lines.push(`\n${integrationPart(data, step)}`);
   if (covers.length) lines.push(`\nIt covers:\n${covers.join("\n")}`);
   if (step.kind === "verify") {
@@ -291,11 +339,66 @@ function partSection(data: PlanData, step: PlanStep, reason: AttemptReason): str
   return lines.join("\n");
 }
 
+/**
+ * How much of an earlier step's result a later step gets whole: a step's update (`note`) and a task packet (`packet`;
+ * a report's summary is at most 2,000 characters). The result of the work a check or review judges goes below it only to
+ * leave its report rules room (`compilePacket`).
+ */
+export const HANDOFF = { note: 4_000, packet: 2_000 } as const;
+
+/**
+ * An earlier step's result as a later step gets it: whole when it fits `max`; else its start, its size and hash, and
+ * `where` to read it whole (it is kept whole with its step).
+ */
+export function handoff(text: string, max: number, where: string): string {
+  const whole = text.trim();
+  if (whole.length <= max) return whole;
+  const tail = ` … (${whole.length} characters in all, sha256 ${sha256(whole).slice(0, 12)}${where ? `: ${where}` : ""})`;
+  return `${whole.slice(0, Math.max(200, max - tail.length)).trimEnd()}${tail}`;
+}
+
+/** How much of the judged work's result a packet keeps when it must shrink further (`compilePacket`). */
+const JUDGED_SHORT = 800;
+
+/**
+ * The input line of the work a check or review judges: whole up to HANDOFF.packet, and never dropped when the packet
+ * must shrink. A longer one, or one shortened to `JUDGED_SHORT` for the report rules' room, says its size and hash and
+ * where its node reads it whole (node_step_result) before its start, so a cut at the end only shortens the start.
+ */
+function judgedLine(data: PlanData, step: PlanStep, short = false): string | null {
+  const row = CHECKING_KINDS.has(step.kind) ? data.steps.find((candidate) => candidate.id === step.verifies) : undefined;
+  if (!row) return null;
+  const done = row.attempts.filter((attempt) => attempt.outcome === "done" || attempt.outcome === "pass").at(-1);
+  const where = candidateLine(done?.candidate);
+  const summary = done?.summary ?? row.result;
+  const head = `- @${row.handle} (${row.kind}, ${row.outcome})`;
+  const whole = summary ? oneLine(summary) : "";
+  const max = short ? JUDGED_SHORT : HANDOFF.packet;
+  if (whole.length <= max) return `${head}: ${whole || "no report"}${where ? ` [${where}]` : ""}`;
+  return `${head}${where ? ` [${where}]` : ""}: ${whole.length} characters in all, sha256 ${sha256(whole).slice(0, 12)}; your node reads it whole with node_step_result {step: "${row.id}"}. It begins: ${whole.slice(0, max).trimEnd()} …`;
+}
+
+/** The crew's rules at their shortest: each rule's first sentence (the whole rule when it is one short sentence), and where they are whole. */
+function shortRulesText(rules: readonly string[] | undefined, planUrl: string | null | undefined): string {
+  if (!rules?.length) return "";
+  const firsts = rules.map((rule) => {
+    const first = firstLine(rule);
+    return rule.length <= 100 && first.length >= oneLine(rule).length - 1 ? rule : `${truncateText(first, 80).trimEnd()}…`;
+  });
+  if (firsts.every((rule, index) => rule === rules[index])) return crewRulesText(rules);
+  return `${crewRulesText(firsts)}\n(Each rule's start, to fit; they are whole with the plan${planUrl ? `: ${planUrl}` : ""}.)`;
+}
+
 function inputLines(data: PlanData, step: PlanStep, who: PacketWho): string[] {
   const ids = new Set(step.after);
   if (step.verifies) ids.add(step.verifies);
   const lines: string[] = [];
+  const judged = judgedLine(data, step);
   for (const row of data.steps.filter((candidate) => ids.has(candidate.id))) {
+    if (judged && row.id === step.verifies) {
+      lines.push(judged);
+      continue;
+    }
     const done = row.attempts.filter((attempt) => attempt.outcome === "done" || attempt.outcome === "pass").at(-1);
     const where = candidateLine(done?.candidate);
     const summary = done?.summary ?? row.result;
@@ -357,11 +460,15 @@ function crewSection(header: Pick<PacketHeader, "crew">, handle: string): string
   return `${crew.map((item) => (item.startsWith(`@${handle} `) || item === `@${handle}` ? `${item}, you` : item)).join("; ")}. Your lead coordinates; ask it, not your owner, unless only your owner can decide.`;
 }
 
+/** Whether this version's crew rules are new to the step (its amendment says they changed). */
+const rulesChanged = (header: Pick<PacketHeader, "amendment">) => Boolean(header.amendment?.changes.some((line) => line.startsWith(RULES_CHANGED)));
+
 /** The text a working step's coding session is sent when its owner changes something (node/amend.ts): what changed, then their words. */
 export function amendmentText(header: PacketHeader): string {
   return render([
     { name: "Changes", text: changesSection(header) },
     { name: "Owner's change", text: ownerChangeSection(header) },
+    { name: "Crew rules", text: rulesChanged(header) ? crewRulesText(header.rules) : "" },
     { name: "Report", text: "Finish as before: report_result with what you did and how you checked it." },
   ]);
 }
@@ -530,8 +637,13 @@ export function amendmentBetween(previous: PacketHeader, next: Omit<PacketHeader
   const said = next.owner?.times && (heardAt !== null || !heard) ? heard + next.owner.times.filter((at) => heardAt === null || at > heardAt).length : (next.owner?.changes.length ?? 0);
   if (said > heard) changes.push(`Your owner changed what they asked for (${said - heard === 1 ? "their words are" : `${said - heard} changes, in their words, are`} under “Owner's change”).`);
   else if (next.owner?.request) keeps.push("your owner's words");
+  if (!sameRules(previous.rules, next.rules)) changes.push(next.rules?.length ? `${RULES_CHANGED} (they are under “Crew rules”).` : `${RULES_CLEARED}.`);
+  else if (next.rules?.length) keeps.push("the crew rules");
   return { changes, keeps };
 }
+
+const RULES_CHANGED = "Your owner's crew rules changed";
+const RULES_CLEARED = "Your owner's crew rules were cleared";
 
 function render(sections: Array<{ name: SectionName; text: string }>): string {
   return sections
@@ -604,6 +716,9 @@ function headerOf(data: PlanData, step: PlanStep, reason: AttemptReason, who: Pa
     ...ownerOf(data, who),
     ...(who.node.charter?.trim() ? { charter: truncateText(who.node.charter.trim(), ROLE_CHARS) } : {}),
     ...(who.roster && who.roster.length > 1 ? { crew: who.roster.slice(0, 12).map((item) => truncateText(oneLine(item), 120)) } : {}),
+    // Only when the crew has rules (or a follow-up's tests are a tester's): a packet without them hashes as it always did.
+    ...(who.crewRules?.length ? { rules: [...who.crewRules] } : {}),
+    ...(who.earlierTests?.length && (step.kind === "build" || step.kind === "write") && !specTests(data).size ? { testsBy: who.earlierTests.map((row) => ({ handle: row.handle, step: row.step })) } : {}),
   };
 }
 
@@ -635,8 +750,9 @@ function ownerOf(data: Pick<PlanData, "ownerWords">, who: PacketWho): Pick<Packe
 /**
  * Compiles a step's packet: its header (versioned after `who.previous`, with the amendment computed from
  * it, and hashed) and its prompt. The prompt stays within PACKET_LIMIT: what came before shrinks first
- * (it is linked), then the step's own part; the changes, constraints, settings, report rules and header
- * are never cut.
+ * (it is linked), then the crew line, the role, the owner's words, the result of the work a check judges (to
+ * its start, size and hash), the step's own part and the crew rules (to each one's start); anything still over
+ * is cut from the end of the body before the report rules. The report rules and the header are never cut.
  */
 export function compilePacket(data: PlanData, step: PlanStep, reason: AttemptReason, who: PacketWho): Packet {
   const constraints = [renderConstraints(data.constraints, { agentSettings: false }), ...placeLines(data, step, who.place)].filter(Boolean).join("\n");
@@ -649,8 +765,9 @@ export function compilePacket(data: PlanData, step: PlanStep, reason: AttemptRea
     { name: "Changes", text: changesSection(base) },
     { name: "Owner's change", text: ownerChangeSection(base) },
     { name: "Goal", text: goalSection(data, step) },
-    { name: "Your part", text: partSection(data, step, reason) },
+    { name: "Your part", text: partSection(data, step, reason, fields.testsBy ?? []) },
     { name: "The owner's words", text: ownerWordsSection(base) },
+    { name: "Crew rules", text: crewRulesText(base.rules) },
     { name: "Constraints", text: constraints || "None beyond your part." },
     { name: "Inputs", text: inputLines(data, step, who).join("\n") },
     { name: "Settings", text: settingsSection(who) },
@@ -664,11 +781,14 @@ export function compilePacket(data: PlanData, step: PlanStep, reason: AttemptRea
   let body = render(sections);
   const inputs = sections.find((section) => section.name === "Inputs")!;
   const part = sections.find((section) => section.name === "Your part")!;
-  // Earlier results are linked from the plan: drop them, oldest first, before cutting the step's own part.
+  // Earlier results are linked from the plan: drop them, oldest first, before cutting the step's own part. The work a
+  // check or review judges stays.
+  const judged = judgedLine(data, step);
+  const kept = (line: string) => line.startsWith("- The whole plan") || line === judged;
   while (body.length > room && inputs.text) {
     const lines = inputs.text.split("\n");
-    const linked = lines.filter((line) => line.startsWith("- The whole plan"));
-    const others = lines.filter((line) => !line.startsWith("- The whole plan"));
+    const linked = lines.filter(kept);
+    const others = lines.filter((line) => !kept(line));
     others.shift();
     inputs.text = [...others, ...linked].join("\n");
     if (!others.length) inputs.text = linked.join("\n");
@@ -683,11 +803,18 @@ export function compilePacket(data: PlanData, step: PlanStep, reason: AttemptRea
     section.text = keep && section.text.length > keep ? truncateText(section.text, Math.max(keep, section.text.length - (body.length - room) - 20)) : keep ? section.text : "";
     body = render(sections);
   }
-  if (body.length > room) {
-    part.text = truncateText(part.text, Math.max(500, part.text.length - (body.length - room) - 20)) + " …";
+  // Then the result of the work a check or review judges, to its start, size and hash (its node reads it whole).
+  if (body.length > room && judged) {
+    const short = judgedLine(data, step, true)!;
+    inputs.text = inputs.text.split("\n").map((line) => (line === judged ? short : line)).join("\n");
     body = render(sections);
   }
-  // Last, the owner's words and change to their shortest: the changes, constraints and report rules are never cut.
+  if (body.length > room) {
+    const cut = truncateText(part.text, Math.max(500, part.text.length - (body.length - room) - 20));
+    if (cut.length < part.text.length) part.text = `${cut} …`;
+    body = render(sections);
+  }
+  // Then the owner's words and change to their shortest, and the crew rules to each one's start.
   for (const [name, keep] of [["The owner's words", 200], ["Owner's change", 300]] as const) {
     if (body.length <= room) break;
     const section = sections.find((row) => row.name === name)!;
@@ -695,7 +822,18 @@ export function compilePacket(data: PlanData, step: PlanStep, reason: AttemptRea
     section.text = truncateText(section.text, Math.max(keep, section.text.length - (body.length - room) - 20));
     body = render(sections);
   }
-  body = truncateText(body, room);
+  const rules = sections.find((row) => row.name === "Crew rules")!;
+  if (body.length > room && rules.text) {
+    rules.text = shortRulesText(base.rules, who.planUrl);
+    body = render(sections);
+  }
+  // Last, what is still over is cut from the end of everything before the report rules, which are never cut.
+  if (body.length > room) {
+    const report = sections.find((row) => row.name === "Report")!;
+    const rest = render(sections.filter((row) => row !== report));
+    const tail = `\n\n## Report\n${report.text.trim()}`;
+    body = `${truncateText(rest, Math.max(0, room - tail.length - 2)).trimEnd()} …${tail}`;
+  }
   const header: PacketHeader = { ...base, hash: sha256(`${canonical(base)}\n${body}`) };
   const task = { name: "Task" as const, text: embedded(header) };
   return { title: packetTitle(step, reason), prompt: `${body}\n\n## Task\n${task.text}`, sections: [...sections.filter((section) => section.text.trim()), task], header };
@@ -714,12 +852,13 @@ export function versionLines(header: PacketHeader): string[] {
 }
 
 /**
- * What a step's node is told about its role, its owner's words and its crew, at the end of its step's update
+ * What a step's node is told about its role, its owner's words, the crew's rules and its crew, at the end of its step's update
  * (node/plans.ts stepNote), from the attempt's packet.
  */
 export function contextLines(header: PacketHeader | null, handle: string): string[] {
   if (!header) return [];
   const words = ownerWordsSection(header);
   const crew = crewSection(header, handle);
-  return [header.charter ? `Your role:\n${header.charter}` : "", words ? `Your owner's words:\n${words}` : "", crew ? `Crew: ${crew}` : ""].filter(Boolean);
+  const rules = crewRulesText(header.rules);
+  return [header.charter ? `Your role:\n${header.charter}` : "", words ? `Your owner's words:\n${words}` : "", rules ? `Crew rules:\n${rules}` : "", crew ? `Crew: ${crew}` : ""].filter(Boolean);
 }
