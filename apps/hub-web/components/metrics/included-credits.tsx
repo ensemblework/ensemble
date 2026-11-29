@@ -100,7 +100,7 @@ export function IncludedLocalOnly({ compact = false, onNavigate }: { compact?: b
       <div className="min-w-0 flex-1 text-[12.5px]">
         <div className="font-medium text-ink">Included models need your Ensemble account</div>
         <p className="mt-0.5 text-muted">
-          This computer is local only. Connect it to your account to use the included models and your monthly Ensemble credits. Your own API keys and AI plans work either way.
+          This computer is local only. Connect it to your account to use the included models. Your own API keys and AI plans work either way.
         </p>
         <Link href={CONNECT_COMPUTER_HREF} className="btn mt-2 inline-flex" onClick={onNavigate}>
           Connect this computer

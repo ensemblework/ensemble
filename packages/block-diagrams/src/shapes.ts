@@ -597,7 +597,7 @@ function textAdvance(line: string, char = LABEL_CHAR): number {
   return Math.max(1, line.length) * char;
 }
 
-function wrapWords(label: string, maxWidth: number, char = LABEL_CHAR): string[] {
+export function wrapWords(label: string, maxWidth: number, char = LABEL_CHAR): string[] {
   const words = labelText(label).split(" ");
   const lines: string[] = [];
   let current = "";

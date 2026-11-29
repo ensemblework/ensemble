@@ -2,10 +2,14 @@
 /** @jsxRuntime automatic */
 /** @jsxImportSource react */
 
+import { useQuery } from "@tanstack/react-query";
 import { Search, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
 import { cx } from "../ui";
-import { scrollSettingIntoView } from "./navigation";
+import { api } from "@/lib/api";
+import { importsApi } from "@/lib/api-imports";
+import { desktopShell } from "@/lib/desktop-param";
+import { flashSetting, scrollSettingIntoView, type SettingsCondition } from "./navigation";
 import { searchSettings, type SettingsHit } from "./settings-search";
 import { SettingsTabs } from "./settings-tabs";
 import type { SettingsTab } from "./url-state";
@@ -62,7 +66,22 @@ export function SettingsSearch({ hidden, guest, focus, onJump, onDismiss }: { hi
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
-  const hits = useMemo(() => searchSettings(query, { guest, hidden }), [query, guest, hidden]);
+  // What the page would not draw now, read only once the person searches.
+  const asking = Boolean(query.trim());
+  const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings, enabled: asking });
+  const watchers = useQuery({ queryKey: ["watchers"], queryFn: api.watchers, enabled: asking });
+  const imports = useQuery({ queryKey: ["imports"], queryFn: importsApi.jobs, retry: false, enabled: asking && !guest });
+  const [desktop, setDesktop] = useState(false);
+  useEffect(() => setDesktop(desktopShell()), []);
+  const missing = useMemo(() => {
+    const out = new Set<SettingsCondition>();
+    if (!desktop) out.add("desktop");
+    if (!watchers.data?.watchers.some((row) => row.status === "active")) out.add("watchers");
+    if (!imports.data?.jobs.length) out.add("imports");
+    if (!settings.data?.settings.automations.meetings.enabled) out.add("meetings");
+    return out;
+  }, [desktop, watchers.data, imports.data, settings.data]);
+  const hits = useMemo(() => searchSettings(query, { guest, hidden, missing }), [query, guest, hidden, missing]);
   useEffect(() => setActive(0), [query]);
   useEffect(() => {
     if (focus) input.current?.focus();
@@ -230,7 +249,8 @@ export function SettingsOutline({ tab, scroller }: { tab: SettingsTab; scroller:
                 pinned.current = Date.now() + 900;
                 const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches || document.documentElement.dataset.reduceMotion === "true";
                 // Settings' own scroller only: scrollIntoView would also push the frames around it (see scrollSettingIntoView).
-                scrollSettingIntoView(scroller.current, item.node, "start", still ? "auto" : "smooth");
+                // Near the end a card cannot rise to the top: it glows instead, so the jump still lands somewhere.
+                if (!scrollSettingIntoView(scroller.current, item.node, "start", still ? "auto" : "smooth")) flashSetting(item.node);
               }}
               className={cx(
                 "-ml-px block w-full truncate border-l py-1 pl-3 pr-1 text-left text-[12px] leading-[18px] transition-colors",

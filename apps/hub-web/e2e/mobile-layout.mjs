@@ -87,7 +87,7 @@ try {
     await page.locator("[data-run-queue] .tile").first().waitFor();
     await fits(page, `Run queue ${width}`, "#main-content");
     const columns = await page.locator("[data-run-queue]").evaluate(el => getComputedStyle(el).gridTemplateColumns.split(" ").length);
-    assert.equal(columns, width < 1024 ? 1 : 3);
+    assert.equal(columns, width < 1024 ? 1 : width < 1280 ? 2 : 3);
     await scrolls(page, "#main-content", "Runs");
     await snap(page, `hub-run-queue-${width}`);
     await page.getByRole("button", { name: "Assign task", exact: true }).click();

@@ -190,8 +190,11 @@ export const DiagramCode = forwardRef<
     diagnostics: Diagnostic[];
     model: DiagramModel | null;
     onChange: (value: string) => void;
+    /** The editor keeps one history for the text and the canvas, so undo in the text steps through both. */
+    onUndo: () => void;
+    onRedo: () => void;
   }
->(function DiagramCode({ value, diagnostics, model, onChange }, ref) {
+>(function DiagramCode({ value, diagnostics, model, onChange, onUndo, onRedo }, ref) {
   const ide = useIdeTheme();
   const viewRef = useRef<EditorView | null>(null);
   const diagnosticsRef = useRef(diagnostics);
@@ -200,6 +203,8 @@ export const DiagramCode = forwardRef<
   diagnosticsRef.current = diagnostics;
   modelRef.current = model;
   onChangeRef.current = onChange;
+  const historyRef = useRef({ onUndo, onRedo });
+  historyRef.current = { onUndo, onRedo };
   const emit = useCallback((value: string) => onChangeRef.current(value), []);
   const custom = useMemo(() => (ide?.editor ? codeMirrorTheme(ide) : null), [ide]);
   const setup = useMemo(
@@ -212,6 +217,8 @@ export const DiagramCode = forwardRef<
       autocompletion: true,
       closeBrackets: true,
       lintKeymap: false,
+      history: false,
+      historyKeymap: false,
     }),
     [],
   );
@@ -274,6 +281,9 @@ export const DiagramCode = forwardRef<
             key: "Alt-Shift-i",
             run: formatDocument,
           },
+          { key: "Mod-z", run: () => (historyRef.current.onUndo(), true), preventDefault: true },
+          { key: "Mod-Shift-z", run: () => (historyRef.current.onRedo(), true), preventDefault: true },
+          { key: "Mod-y", run: () => (historyRef.current.onRedo(), true), preventDefault: true },
         ]),
       ),
       EditorView.domEventHandlers({

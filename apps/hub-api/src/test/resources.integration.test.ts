@@ -418,9 +418,25 @@ test("runs and internal steps enforce owner isolation and reject invalid status/
     await check(b, "POST", "/api/internal/ledger", 404, "relation-isolation", { action: "http.test", ...body }, true);
   }
   await check(a, "POST", "/api/internal/ledger", 400, "invalid-input", { action: 5 }, true);
+  // A run still going cannot be deleted (routes/runs.ts): this one has ended.
+  await harness.prisma.run.update({ where: { id: run.id }, data: { endedAt: new Date() } });
   await hidden("DELETE", `/api/runs/${run.id}`);
   await check(a, "DELETE", `/api/runs/${run.id}`, 204, "happy-path");
   await check(a, "GET", `/api/runs/${run.id}`, 404, "unknown-id");
+  // Undo of a delete: only the owner brings their run back.
+  await hidden("POST", `/api/runs/${run.id}/restore`);
+  await check(a, "POST", `/api/runs/${run.id}/restore`, 204, "happy-path");
+  await check(a, "GET", `/api/runs/${run.id}`, 200, "happy-path");
+  await check(a, "DELETE", `/api/runs/${run.id}`, 204, "happy-path");
+});
+
+test("Cancel queued empties only the caller's own queue", async () => {
+  const taskId = await created("/api/tasks", "task", { title: "Queued task" });
+  const job = await harness.prisma.workspaceJob.create({ data: { userId: a.id, taskId, status: "queued", executionMode: "native", model: "test-model" } });
+  await check(b, "POST", "/api/agent/cancel-queued", 200, "isolation");
+  assert.equal((await harness.prisma.workspaceJob.findUniqueOrThrow({ where: { id: job.id } })).status, "queued");
+  assert.equal((await check(a, "POST", "/api/agent/cancel-queued", 200, "happy-path")).cancelled, 1);
+  assert.equal((await harness.prisma.workspaceJob.findUniqueOrThrow({ where: { id: job.id } })).status, "cancelled");
 });
 
 test("skills have isolated edit/restore/score/delete and malformed input is a client error", async () => {

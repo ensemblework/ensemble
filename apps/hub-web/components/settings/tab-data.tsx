@@ -1,6 +1,5 @@
 "use client";
 
-import { useClientPlatform } from "@/lib/platform";
 import type { Settings } from "@ensemble/shared-types";
 
 import Link from "next/link";
@@ -15,9 +14,8 @@ type Plain = Record<string, unknown>;
 /** Settings › Data: take it with you, how long it is kept, where finished and deleted work is, and the danger zone. */
 export function DataTab({ settings, patch }: { settings: Settings; patch: (value: Plain) => void }) {
   const props = { settings, patch };
-  const { native } = useClientPlatform();
   const open = (href: string, label: string) => (
-    <Link href={href} target={native ? undefined : "_blank"} rel="noopener" className="btn">
+    <Link href={href} className="btn">
       {label} <ArrowUpRight size={14} />
     </Link>
   );

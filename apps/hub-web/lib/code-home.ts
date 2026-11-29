@@ -84,7 +84,7 @@ export type PlaceState = {
   views: RepoView[];
 };
 
-const RUN_STATES = ["running", "waiting", "queued", "completed", "stopped"] as const;
+const RUN_STATES = ["running", "waiting", "queued"] as const;
 
 /** Code runs on the board, newest first. */
 export function codeRuns(board: { [key in (typeof RUN_STATES)[number]]?: AgentJob[] } | undefined): AgentJob[] {

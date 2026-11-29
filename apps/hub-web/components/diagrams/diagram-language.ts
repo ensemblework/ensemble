@@ -171,7 +171,7 @@ const foldDiagram = (state: EditorState, from: number) => {
   let to = line.to;
   for (let number = line.number + 1; number <= state.doc.lines; number += 1) {
     const next = state.doc.line(number);
-    const stripped = next.text.replace(/"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|\/\/.*|#.*/g, "");
+    const stripped = next.text.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\/.*|#.*/g, "");
     depth += (stripped.match(/\{/g) ?? []).length;
     depth -= (stripped.match(/\}/g) ?? []).length;
     to = next.to;

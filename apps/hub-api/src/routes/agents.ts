@@ -11,7 +11,8 @@ import { isPaused, listActivities, requestCancel } from "../lib/activity.js";
 import { git } from "../lib/git.js";
 import { appendLedger } from "../lib/ledger.js";
 import { loadSettings } from "../lib/settings.js";
-import { OCCUPIED, queueWaitReason } from "../workspace/queue-policy.js";
+import { OCCUPIED, queueWait } from "../workspace/queue-policy.js";
+import { pendingApprovalsWhere } from "../lib/needs-me.js";
 import { canUseHostCredentials, requireHostAccess } from "../lib/hosted-access.js";
 import { deviceOnline, serverRunnerEnabled } from "../devices/constants.js";
 import { currentDevice, currentDevices } from "../devices/successor.js";
@@ -28,11 +29,14 @@ import { pullRequestOf } from "../workspace/pull-request.js";
 import { listSessions, resolveSession, sessionDeletionOf, sessionOfJob } from "../workspace/sessions.js";
 import { sessionRestartOf } from "../workspace/session-continuity.js";
 import { installedTrustTools, loadSharedTrust, setSharedTrust, TRUST_TOOLS, trustChanged, type SharedTrustState } from "../workspace/trust-share.js";
-import { resume, stopEverything, stopJob } from "../workspace/worker.js";
+import { cancelQueued, resume, stopEverything, stopJob } from "../workspace/worker.js";
 import { actorFor } from "../sharing/context.js";
 import { jobFileRoutes } from "./job-files.js";
 
 const run = promisify(execFile);
+
+/** Statuses of a job still on the board: waiting its turn, running, or waiting for the person. */
+const LIVE_JOB = ["queued", "claimed", "running", "stopping", "waiting_approval"] as const;
 
 export type JobRow = Awaited<ReturnType<FastifyInstance["prisma"]["workspaceJob"]["findMany"]>>[number] & {
   task: { id: string; title: string; priority: string; status: string };
@@ -211,21 +215,46 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
     return created ? reply.code(201).send(created) : reply.code(404).send({ error: "Task not found." });
   });
 
+  /**
+   * The queue: live jobs, plus the last 14 days' stopped and finished jobs (`stopped`, `completed`)
+   * that the CLI's live view lists. `?live=1` (the Hub's Runs board, which shows those in run history)
+   * reads and returns live jobs only.
+   */
   app.get("/api/workspace", async (request) => {
     const userId = request.userId;
+    const { live } = z.object({ live: z.enum(["0", "1"]).optional() }).parse(request.query);
+    const finished = live !== "1";
     const host = await canUseHostCredentials(userId);
     const since = new Date(Date.now() - 14 * 86_400_000);
-    const [jobs, settings, paused] = await Promise.all([
+    const [jobs, settings, paused, approvals] = await Promise.all([
       prisma.workspaceJob.findMany({
-        where: { userId, OR: [{ finishedAt: null }, { finishedAt: { gte: since } }] },
+        where: finished ? { userId, OR: [{ finishedAt: null }, { finishedAt: { gte: since } }] } : { userId, status: { in: [...LIVE_JOB] } },
         orderBy: { sequence: "asc" },
         take: 200,
         include: { task: { select: { id: true, title: true, priority: true, status: true, projectId: true, repoId: true } }, device: { select: { name: true, lastSeenAt: true, revokedAt: true } } },
       }),
       loadSettings(prisma, userId),
       isPaused(app.redis, userId),
+      // The runs Needs me lists as waiting for an approval (lib/needs-me.ts).
+      prisma.approval.findMany({
+        where: pendingApprovalsWhere(userId),
+        orderBy: { requestedAt: "asc" },
+        include: { run: { select: { taskId: true, task: { select: { title: true } } } } },
+      }),
     ]);
     await onCurrentDevices(prisma, jobs);
+    const waitingJobs = jobs.filter((job) => job.status === "waiting_approval");
+    // The question a waiting job asks (its permission request), or the approval its run waits for.
+    const questions = waitingJobs.length
+      ? await prisma.agentDecision.findMany({ where: { userId, status: "pending", sessionId: { in: waitingJobs.map((job) => job.id) } }, orderBy: { requestedAt: "asc" }, select: { id: true, title: true, sessionId: true } })
+      : [];
+    const requestOf = (job: (typeof jobs)[number]): WaitingRequest | null => {
+      const question = questions.find((row) => row.sessionId === job.id);
+      if (question) return { kind: "question", id: question.id, text: question.title };
+      const approval = job.runId ? approvals.find((row) => row.runId === job.runId) : undefined;
+      return approval ? { kind: "approval", id: approval.id, text: approval.title } : null;
+    };
+    const onBoard = new Set(waitingJobs.flatMap((job) => (job.runId ? [job.runId] : [])));
     const queued = jobs.filter((job) => job.status === "queued");
     const recent = (statuses: string[]) =>
       jobs
@@ -240,12 +269,15 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
       paused,
       sandboxAvailable: host && sandboxAvailable(),
       serverRunner: serverRunnerEnabled(),
-      // Why each one has not started: the pause, a running task it must wait for, or every slot in use.
-      queued: queued.map((job, index) => ({ ...card(job, index + 1, { paths: host }), waitingFor: waitReason(job, jobs, settings.orchestration.maxConcurrentJobs, paused) })),
+      // Why each one has not started: the pause, a task it must wait for, or every slot in use.
+      queued: queued.map((job, index) => ({ ...card(job, index + 1, { paths: host }), ...queueWaitOf(job, jobs, settings.orchestration.maxConcurrentJobs, paused) })),
       running: jobs.filter((job) => job.status === "running" || job.status === "stopping" || job.status === "claimed").map((job) => card(job, undefined, { paths: host })),
-      waiting: jobs.filter((job) => job.status === "waiting_approval").map((job) => card(job, undefined, { paths: host })),
-      stopped: recent(["interrupted", "blocked", "failed", "cancelled"]),
-      completed: recent(["succeeded"]),
+      waiting: waitingJobs.map((job) => ({ ...card(job, undefined, { paths: host }), request: requestOf(job) })),
+      // Runs waiting for an approval with no waiting job on the board (Ensemble's own runs): Needs you lists them too.
+      requests: approvals
+        .filter((row) => !onBoard.has(row.runId))
+        .map((row) => ({ id: row.id, kind: "approval" as const, runId: row.runId, taskId: row.run.taskId, title: row.run.task.title, text: row.title, requestedAt: row.requestedAt.toISOString() })),
+      ...(finished ? { stopped: recent(["interrupted", "blocked", "failed", "cancelled"]), completed: recent(["succeeded"]) } : {}),
     };
   });
 
@@ -500,12 +532,18 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
       calls: activities.filter((row) => !jobIds.has(row.id) && (workspaceOn || (row.kind !== "workspace" && row.kind !== "run"))).sort((a, b) => a.startedAt.localeCompare(b.startedAt)),
       running: jobs.filter((job) => job.status === "running" || job.status === "stopping" || job.status === "claimed").map((job) => card(job, undefined, { paths: host })),
       waiting: jobs.filter((job) => job.status === "waiting_approval").map((job) => card(job, undefined, { paths: host })),
-      queued: jobs.filter((job) => job.status === "queued").map((job, index) => ({ ...card(job, index + 1, { paths: host }), waitingFor: waitReason(job, jobs, settings.orchestration.maxConcurrentJobs, paused) })),
+      queued: jobs.filter((job) => job.status === "queued").map((job, index) => ({ ...card(job, index + 1, { paths: host }), ...queueWaitOf(job, jobs, settings.orchestration.maxConcurrentJobs, paused) })),
     };
   });
 
   app.post("/api/agent/pause", async (request) => stopEverything(app, request.userId, { pause: true, cancelQueued: false }));
   app.post("/api/agent/stop-all", async (request) => stopEverything(app, request.userId, { pause: false, cancelQueued: true }));
+  /** Up next's Cancel queued: the queued jobs only; running work and the pause are left alone. */
+  app.post("/api/agent/cancel-queued", async (request) => {
+    const cancelled = await cancelQueued(app, request.userId, "Cancelled from the queue.");
+    await appendLedger({ userId: request.userId, actor: "me", action: "agent.cancel_queued", payload: { cancelled } });
+    return { cancelled };
+  });
   app.post("/api/agent/resume", async (request) => {
     await resume(app, request.userId);
     return { ok: true };
@@ -523,11 +561,15 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
 
 type QueuedRow = { id: string; status: string; deviceId: string | null; repoUrl: string | null; resourceKeys: string[]; continueFromJobId: string | null; task: { title: string; projectId: string | null; repoId: string | null } };
 
-/** Why a queued job has not started yet (`queueWaitReason`), from the person's other jobs. */
-function waitReason(job: QueuedRow, jobs: QueuedRow[], limit: number, paused: boolean): string | null {
+/** Why a queued job has not started yet (`queueWait`), from the person's other jobs: the card's line and its whole sentence. */
+function queueWaitOf(job: QueuedRow, jobs: QueuedRow[], limit: number, paused: boolean): { waitingFor: string | null; waitingBrief: string | null } {
   const active = jobs.filter((row) => (OCCUPIED as readonly string[]).includes(row.status)).map((row) => ({ ...row, title: row.task.title }));
-  return queueWaitReason({ candidate: job, active, limit, paused });
+  const wait = queueWait({ candidate: job, active, limit, paused });
+  return { waitingFor: wait?.reason ?? null, waitingBrief: wait?.brief ?? null };
 }
+
+/** What a waiting job asks the person: a permission or question (an agent decision), or an approval its run waits for. */
+type WaitingRequest = { kind: "question" | "approval"; id: string; text: string };
 
 /** The switch, and per tool whether it is on this computer and how many folders Ensemble marked in it. */
 function sharingReport(state: SharedTrustState) {
