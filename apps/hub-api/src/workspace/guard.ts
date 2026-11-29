@@ -445,6 +445,45 @@ export function isRemoteProgram(program: string): boolean {
   return REMOTE_PROGRAMS.has(programName(program));
 }
 
+/** `gh` subcommands that only read. */
+const GH_READS = new Set(["view", "list", "diff", "checks", "status", "search"]);
+/** The first word that is not a flag. */
+const verbOf = (args: readonly string[]) => args.find((arg) => !arg.startsWith("-")) ?? "";
+
+/**
+ * Why a command sends something out of this computer, or null: a push, a published package, image or release, a
+ * pull request or another GitHub change, a web request or a session on another computer. Such a command is asked
+ * about each time; no answer for a folder covers it.
+ */
+export function reachesOut(argv: readonly string[]): string | null {
+  const program = argv[0] ? programName(argv[0]) : "";
+  const args = argv.slice(1);
+  const verb = verbOf(args);
+  if (program === "git") return verb === "push" ? "pushes to a remote" : null;
+  if (program === "gh") {
+    const sub = verbOf(args.slice(args.indexOf(verb) + 1));
+    return verb === "auth" || (verb !== "api" && GH_READS.has(sub)) ? null : "changes something on GitHub";
+  }
+  if (["npm", "pnpm", "yarn", "bun"].includes(program)) return verb === "publish" ? "publishes a package" : null;
+  if (program === "cargo" || program === "poetry" || program === "gem") return verb === "publish" || verb === "push" ? "publishes a package" : null;
+  if (program === "twine") return verb === "upload" ? "publishes a package" : null;
+  if (program === "docker" || program === "podman") return verb === "push" ? "pushes an image" : null;
+  if (NETWORK_TOOLS.includes(program)) return "reaches the network";
+  if (isRemoteProgram(program)) return "reaches another computer";
+  return null;
+}
+
+/** `reachesOut` for each part of a shell command line (split at ;, &&, || and |, words at spaces). */
+export function commandReachesOut(command: string): string | null {
+  for (const part of command.split(/;|&&|\|\||\|/)) {
+    const argv = part.trim().split(/\s+/).filter(Boolean).map((word) => word.replace(/^["']|["']$/g, ""));
+    const words = argv.findIndex((word) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word));
+    const why = words >= 0 ? reachesOut(argv.slice(words)) : null;
+    if (why) return why;
+  }
+  return null;
+}
+
 export interface CommandPolicy {
   who: "agent" | "human";
   sandboxed: boolean;

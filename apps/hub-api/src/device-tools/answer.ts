@@ -8,7 +8,8 @@
 import type { FastifyInstance } from "fastify";
 import { env } from "../config.js";
 import { appendLedger } from "../lib/ledger.js";
-import { GuardError } from "../workspace/guard.js";
+import { commandReachesOut, GuardError } from "../workspace/guard.js";
+import { createHash } from "node:crypto";
 import { capabilities } from "../workspace/sandbox/spawn.js";
 import type { HostedClient } from "../remote/client.js";
 import { NodeToolRequest, type CodeAnswer } from "../remote/contract.js";
@@ -66,6 +67,10 @@ async function scopeOf(request: Exclude<NodeToolRequest, { tool: "secret_http" |
   // A command as the administrator was approved, with its exact text, on its own card: no folder answer covers it.
   if (request.tool === "sudo") return { folder, input: null };
   const capability = request.tool === "terminal" || request.tool === "live" ? "run" : request.tool === "files" && request.action === "share" ? "read" : request.tool;
+  // A push, a publish or a call out of the computer is asked about each time: no folder's answer covers it.
+  const command = (request.tool === "run" || request.tool === "terminal") && typeof request.command === "string" ? request.command.trim() : "";
+  const out = command ? commandReachesOut(command) : null;
+  if (out) return { folder, input: { capability: "run", target: `publish:${createHash("sha256").update(command).digest("hex").slice(0, 24)}`, label: `${command.slice(0, 240)} (${out})`, scope: "folder" } };
   return { folder, input: { capability, target: folder.path, label: folder.label, scope: "folder", own: folder.own } };
 }
 

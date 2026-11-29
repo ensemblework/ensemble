@@ -17,11 +17,12 @@
  * with one press whose words say what it allows (`OWN_CHOICES`), or Don't allow (`own`). Those questions
  * and answers are their own: never merged with, nor answered by, one about the node's computer tools.
  *
- * In a crew plan, a question about changing files or running commands in a folder (`sharedTask`) is the plan's,
- * not one node's: every member's call there waits on the same question and card (it carries the plan, `plan_id`,
- * so it shows inside the plan card), offered as "Allow for this task", and that answer covers every member's
- * calls in that folder for the plan. A program, a tool, an address, an app on the screen and anything outside the
- * folder still ask on their own; no node ever answers a question for itself or another.
+ * In a crew plan, a question about changing files or running commands in the folder the plan names (`sharedTask`)
+ * is the plan's, not one node's: every member's call there waits on the same question and card (it carries the
+ * plan, `plan_id`, so it shows inside the plan card), offered as "Allow for this task", and that answer covers
+ * every member's calls in that folder for the plan. A program, a tool, an address, an app on the screen, another
+ * folder, and a push, a publish or a call out of the computer (`publish:` targets, asked once each) still ask on
+ * their own; no node ever answers a question for itself or another.
  */
 import { EventEmitter } from "node:events";
 import type { OwnAskKind } from "../subscriptions/bridge.js";
@@ -61,17 +62,36 @@ export const OWN_CHOICES: Record<OwnAskKind, { always?: string; run?: string; on
   program: { once: "Allow once", run: "Allow for this run" },
   tool: { once: "Allow once", run: "Allow for this run" },
   unnamed: { once: "Allow once" },
+  publish: { once: "Allow once" },
 };
 
-/** A question about a program, a tool or a call that names no path: about no one folder or address. */
-const placeless = (target: string) => /^(?:program|tool|unnamed):/.test(target);
+/** A question about a program, a tool, a call that names no path or one that sends something out: about no one folder or address. */
+const placeless = (target: string) => /^(?:program|tool|unnamed|publish):/.test(target);
+/** A push, a publish or a call out of the computer: answered for that call only (workspace/guard.ts `reachesOut`). */
+const reaching = (target: string) => target.startsWith("publish:");
 
 /**
- * A question that is its crew plan's, not one node's: about a folder (changes and commands there, the agent's own
- * writes included) in a plan's work. Every member's call there shares it, and its "for this task" answer.
+ * A question that is its crew plan's, not one node's: about the plan's own folder (changes and commands there, the
+ * agent's own writes included; `inPlanFolder`, set when it is asked). Every member's call there shares it, and its
+ * "for this task" answer. Any other folder, a push, a publish and a call out of the computer ask on their own.
  */
-export function sharedTask(card: Pick<NodeToolCard, "planId" | "mission" | "scope" | "target" | "own">): boolean {
-  return Boolean(card.planId) && card.mission === card.planId && card.scope === "folder" && !placeless(card.target) && (!card.own || (card.own.kind ?? "write") === "write");
+export function sharedTask(card: Pick<NodeToolCard, "planId" | "mission" | "scope" | "target" | "own" | "inPlanFolder">): boolean {
+  return Boolean(card.planId) && card.mission === card.planId && card.inPlanFolder === true && card.scope === "folder" && !placeless(card.target) && (!card.own || (card.own.kind ?? "write") === "write");
+}
+
+/**
+ * Whether a folder on the computer is the one a plan names (its `folder` constraint, "~/..." for the owner's home
+ * there, or an absolute path), or inside it. The computer's own path is matched by its tail where the plan names it
+ * from home.
+ */
+export function withinDeclared(target: string, declared: string | null | undefined): boolean {
+  const folder = declared?.trim().replace(/[\\/]+$/, "");
+  if (!folder || !target.startsWith("/")) return false;
+  const path = target.replace(/[\\/]+$/, "");
+  if (folder.startsWith("/")) return path === folder || path.startsWith(`${folder}/`);
+  const tail = folder.replace(/^~[\\/]?/, "").replace(/\\/g, "/");
+  if (!tail) return false;
+  return path.endsWith(`/${tail}`) || path.includes(`/${tail}/`);
 }
 
 /** How long a tool call waits for its owner's answer (`ENSEMBLE_NODE_PERMISSION_WAIT_MS`). */
@@ -110,6 +130,8 @@ export type NodeToolCard = {
   planId: string | null;
   planStep: string | null;
   mission: string;
+  /** The folder is the one its plan names, or inside it (`withinDeclared`): only then is the question the plan's. */
+  inPlanFolder?: boolean;
   deviceId: string;
   deviceName: string;
   capability: NodeToolAsk["capability"];
@@ -180,10 +202,13 @@ export function placeOf(card: Pick<NodeToolCard, "scope" | "label" | "deviceName
  * `noticeAsked` once its card is posted.
  */
 export async function askOwner(app: Pick<FastifyInstance, "prisma">, owner: string, card: Omit<NodeToolCard, "delivered" | "announced" | "parked">, call: string, weak: boolean): Promise<{ row: AgentDecision; created: boolean }> {
+  // Whether the folder is the one the plan names: only there does one answer cover the plan's work (`sharedTask`).
+  const constraints = card.planId && card.scope === "folder" ? (await app.prisma.nodeMission.findUnique({ where: { id: card.planId }, select: { constraints: true } }))?.constraints : null;
+  const asked = { ...card, inPlanFolder: withinDeclared(card.target, (constraints as { folder?: string | null } | null)?.folder ?? null) };
   // One at a time per owner, in every process: calls that ask at once find one question.
   return (app.prisma as PrismaClient).$transaction(async (tx) => {
     await tx.$queryRaw`SELECT 1 AS held FROM pg_advisory_xact_lock(hashtext(${`ensemble:node-tool-ask:${owner}`}))`;
-    return openQuestion(tx, owner, card, call, weak);
+    return openQuestion(tx, owner, asked, call, weak);
   });
 }
 
@@ -206,7 +231,9 @@ async function openQuestion(prisma: Pick<PrismaClient, "agentDecision">, owner: 
     ? [own.always, own.once, task ? OWN_TASK : own.run].filter((option): option is string => Boolean(option))
     : card.scope === "app"
       ? [CHOICES.mission]
-      : [CHOICES.once, task ? CHOICES.task : CHOICES.mission, ...(weak ? [] : [card.scope === "origin" ? CHOICES.origin : CHOICES.folder])];
+      : reaching(card.target)
+        ? [CHOICES.once]
+        : [CHOICES.once, task ? CHOICES.task : CHOICES.mission, ...(weak ? [] : [card.scope === "origin" ? CHOICES.origin : CHOICES.folder])];
   const row = await prisma.agentDecision.create({
     data: {
       userId: owner,

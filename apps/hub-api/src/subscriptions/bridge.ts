@@ -44,11 +44,13 @@ export type OwnAsk = z.infer<typeof OwnAskShape>;
  * folder (reading there too), calls to an address, one program that changes the system or one tool
  * Ensemble does not know (for a run at most), or one call that names no path (that call only).
  */
-export type OwnAskKind = "write" | "origin" | "program" | "tool" | "unnamed";
+export type OwnAskKind = "write" | "origin" | "program" | "tool" | "unnamed" | "publish";
 export function ownAskKind(ask: Pick<OwnAsk, "target" | "scope">): OwnAskKind {
   if (ask.target.startsWith("program:")) return "program";
   if (ask.target.startsWith("tool:")) return "tool";
   if (ask.target.startsWith("unnamed:")) return "unnamed";
+  // A push, a publish or a call out of the computer: asked about each time (workspace/guard.ts `reachesOut`).
+  if (ask.target.startsWith("publish:")) return "publish";
   return ask.scope === "origin" ? "origin" : "write";
 }
 

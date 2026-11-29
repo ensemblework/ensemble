@@ -791,3 +791,27 @@ test("a background command whose answer fails keeps its sign-in helpers while it
     setCliPageOpenerForTests(null);
   }
 });
+
+test("pushing, publishing and reaching the network are asked about per action; a plan's task grant covers only its own folder", async () => {
+  process.env.DATABASE_URL ??= "postgresql://localhost/unused";
+  const { reachesOut } = await import("../workspace/guard.js");
+  for (const argv of [["git", "push", "origin", "main"], ["npm", "publish"], ["pnpm", "publish"], ["gh", "pr", "create"], ["gh", "release", "create", "v1"], ["curl", "-X", "POST", "https://example.com"], ["docker", "push", "img"], ["cargo", "publish"], ["twine", "upload", "dist/*"], ["scp", "a", "b:"]]) {
+    assert.ok(reachesOut(argv), argv.join(" "));
+  }
+  for (const argv of [["git", "status"], ["git", "commit", "-m", "x"], ["npm", "test"], ["pnpm", "install", "--offline"], ["gh", "pr", "view", "12"], ["pytest"]]) assert.equal(reachesOut(argv), null, argv.join(" "));
+  const { sharedTask, withinDeclared } = await import("../node/device-tool-decisions.js");
+  const card = { planId: "p1", mission: "p1", scope: "folder" as const, target: "/home/mira/ensemble-workspace/graphkit", own: undefined };
+  assert.equal(sharedTask({ ...card, inPlanFolder: true }), true);
+  assert.equal(sharedTask({ ...card, inPlanFolder: false }), false, "a folder outside the plan's own asks on its own");
+  assert.equal(sharedTask({ ...card }), false, "not known to be the plan's folder");
+  assert.equal(sharedTask({ ...card, target: "publish:3f2a", inPlanFolder: true }), false, "a push or a publish is never the task's");
+  assert.equal(withinDeclared("/home/mira/ensemble-workspace/graphkit/src", "~/ensemble-workspace/graphkit"), true);
+  assert.equal(withinDeclared("/home/mira/ensemble-workspace/graphkit", "/home/mira/ensemble-workspace/graphkit"), true);
+  assert.equal(withinDeclared("/home/mira/ensemble-workspace/graphkit-old", "~/ensemble-workspace/graphkit"), false);
+  assert.equal(withinDeclared("/home/mira/other", "~/ensemble-workspace/graphkit"), false);
+  assert.equal(withinDeclared("/home/mira/other", null), false);
+  const { ownAskKind } = await import("../subscriptions/bridge.js");
+  const { OWN_CHOICES } = await import("../node/device-tool-decisions.js");
+  assert.equal(ownAskKind({ target: "publish:3f2a", scope: "folder" }), "publish");
+  assert.deepEqual(OWN_CHOICES.publish, { once: "Allow once" });
+});
