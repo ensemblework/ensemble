@@ -10,7 +10,7 @@ import { MESSAGE_FILES_MAX } from "../assistant/attachments.js";
 import { fileQuoteContext } from "./file-workspace.js";
 import type { FastifyInstance } from "fastify";
 import type { NodeAgent, NodeMessage, NodeRoom, NodeRoomMember, NodeTurn, PrismaClient } from "@prisma/client";
-import { asksForIds, INCLUDED_PROVIDER, isSubscriptionProvider, type AssistantToolCall } from "@ensemble/shared-types";
+import { asksForIds, INCLUDED_PROVIDER, isSubscriptionProvider, pickRunProfile, type AssistantToolCall } from "@ensemble/shared-types";
 import { ownCallTrace, runAssistantTurn, type AssistantTurnResult, type ClaimState, type TurnSteering, type VerifyState } from "../assistant/agent.js";
 import { getTool } from "../assistant/registry.js";
 import { pauseQuestion } from "../assistant/runaway.js";
@@ -37,7 +37,9 @@ import { AGENT_EXIT, COMPUTER_OFFLINE, ComputerOffline, RuntimeError } from "../
 import { addReceipt, allowSteering, closeSteering, CUT_OFF_NOTE, markActed, mayRetry, parkedFor, parkIfAsked, takeOffers, type CutOff, type DispatchOutcome } from "./queue.js";
 import { missionOf, modeFor } from "./device-tools.js";
 import { ownToolAsker } from "./own-tool-asks.js";
-import { afterReport, beginPlanTurn, currentPlan, finishStep, mutateMission, notePlan, nudgeStep, startPlan, stepCardsWaiting, stepLive, stepPending, stepProgress, stepRow, stepRuns, stopPlans } from "./plans.js";
+import { afterReport, beginPlanTurn, currentPlan, finishStep, loadPlan, mutateMission, notePlan, nudgeStep, startPlan, stepCardsWaiting, stepLive, stepPending, stepProgress, stepRow, stepRuns, stopPlans } from "./plans.js";
+import { dispatchable } from "./packet.js";
+import { sessionStep, sessionStepTools } from "./member-tier.js";
 import { actsOnTheWorld, workBoard } from "./work-board.js";
 import { nodeSpaceGateway } from "./spaces.js";
 import { MAX_MEDIA, missionMedia, peekTurnMedia, takeTurnMedia, type Media } from "./media.js";
@@ -471,6 +473,16 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   const transcript = packetText(packet);
 
   const settings = await loadSettings(prisma, spaceId);
+  // A crew member's step that works in files through a coding session goes on there, or ends with a report: its
+  // hands on the computer would ask its owner at every command (node/member-tier.ts).
+  const stepPlan = step && room.kind === "crew" && !node.parentNodeId ? await loadPlan(prisma, step.planId) : null;
+  const planStepRow = stepPlan?.data.steps.find((row) => row.id === step?.stepId);
+  const onSession = sessionStep({
+    roomKind: room.kind,
+    step: Boolean(step),
+    helper: Boolean(node.parentNodeId),
+    files: Boolean(stepPlan && planStepRow && dispatchable(stepPlan.data, planStepRow, "first", pickRunProfile(settings, node.runProfileId).place?.kind === "folder")),
+  });
   const ownersSettings = node.parentNodeId
     ? { ...settings, assistant: { ...settings.assistant, allowedWriteAreas: [], connectedAppWrites: false } }
     : fromNonOwner && settings.assistant.writePolicy === "immediate"
@@ -556,7 +568,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
       // Only the owner's own message that started this turn is ever stored as their words (plans, amendments).
       ownerMessage: trigger && trigger.authorKind === "human" && trigger.userId === owner && !fromNonOwner && !step ? ownerWords : "",
     }),
-  ), coordinating).filter((tool) => !question || QUESTION_NODE_TOOLS.has(tool.name));
+  ), coordinating).filter((tool) => (!question || QUESTION_NODE_TOOLS.has(tool.name)) && sessionStepTools([tool], onSession).length > 0);
   // A conversation turn offers the advanced browser and capture tools only for that work (node/skills.ts).
   // On the owner's own AI plan the agent is the loop: web_task's sub-agent would spend Ensemble's model, so it drives the browser itself.
   const ownLoop = isSubscriptionProvider(choice.provider);
@@ -587,7 +599,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   // and only they read: the computer judges each call by the node's folder policy, and what that asks goes to the owner
   // on a card here (node/own-tool-asks.ts). Any other turn (room-bound, another person's, a disclosure draft) can carry
   // another person's instructions, which no check of a command's text can contain: it has Ensemble's tools only.
-  const ownTools = ownLoop && ownerOnly && !fromNonOwner && !bound && !coordinating && !question && (!node.parentNodeId || helperGrant(node) === "computer");
+  const ownTools = ownLoop && ownerOnly && !fromNonOwner && !bound && !coordinating && !question && !onSession && (!node.parentNodeId || helperGrant(node) === "computer");
   // A turn other people can steer (their message, a room they read, a room-bound turn, a draft for someone else) runs on the
   // owner's plan with none of the owner's own MCP servers, or not at all (subscriptions/agents.ts `others`).
   const othersTurn = fromNonOwner || !ownerOnly || Boolean(bound);
@@ -621,6 +633,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
     conversationId,
     modules: user.moduleSet,
     origin: room.kind === "task" && !node.parentNodeId ? await originLine(app, node, room) : null,
+    ...(onSession ? { sessionStep: true } : {}),
     packet,
   };
   // With its own tools, also the stable tier for a computer that runs the turn with Ensemble's tools only (`stableWithoutOwnTools`).

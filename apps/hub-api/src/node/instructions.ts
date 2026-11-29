@@ -52,6 +52,8 @@ export type NodeFacts = {
   roster: string[];
   /** A plan step's turn: its words are a report, never posted. */
   step: boolean;
+  /** ...a crew member's step that works through a coding session (node/member-tier.ts): no hands of its own. */
+  sessionStep?: boolean;
   /** Someone other than the owner started the turn. */
   fromNonOwner: boolean;
   /** Only the owner reads the thread the turn answers in. */
@@ -129,7 +131,7 @@ export function nodeSections(facts: NodeFacts): SectionRequest[] {
   // Its own hands on the computer only where its owner started the turn and reads alone (node/device-tools.ts);
   // a crew lead that coordinates has none (node/lead-tier.ts).
   const lead = facts.coordinates === true;
-  const hands = ownerOnly && !fromNonOwner && !lead;
+  const hands = ownerOnly && !fromNonOwner && !lead && facts.sessionStep !== true;
   const kind = facts.room.kind;
   const dm = kind === "dm";
   const room = kind === "room";
@@ -321,6 +323,8 @@ export type NodeTurnInput = {
   ownTools?: boolean;
   /** A helper's room: where the node's reply goes (node/brain.ts `originLine`). */
   origin: string | null;
+  /** A crew member's step that works through a coding session (node/member-tier.ts `sessionStep`). */
+  sessionStep?: boolean;
 };
 
 type Log = Pick<FastifyInstance["log"], "warn">;
@@ -387,6 +391,7 @@ async function nodeFacts(prisma: PrismaClient, input: NodeTurnInput, config: Con
     slug: node.slug,
     role: node.role,
     step: input.step,
+    ...(input.sessionStep ? { sessionStep: true } : {}),
     fromNonOwner: input.fromNonOwner,
     ownerOnly: input.ownerOnly,
     ownLoop,

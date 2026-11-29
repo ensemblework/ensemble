@@ -338,3 +338,11 @@ test("every turn in a crew outside a step carries the crew's rules as its owner 
   assert.ok(!names(facts({ room: { title: "Crew", kind: "crew" }, step: true })).has("node/52-crew-rules"), "a step's update carries them instead");
   assert.equal(member.tiers.stable, assembleNode(facts({ room: { title: "Crew", kind: "crew" }, leadsHere: false, crewRules: ["write a test for each bug"] })).tiers.stable, "the rules are context: the stable tier does not change");
 });
+
+test("a crew member's step that works in a coding session has no hands sections: its work goes on in the session", () => {
+  const step = facts({ room: { title: "Crew", kind: "crew" }, step: true, sessionStep: true });
+  const got = names(step);
+  for (const name of ["node/03-hands", "node/12-hands-work", "node/13-web-task", "node/34-captures"] as const) assert.ok(!got.has(name), name);
+  assert.ok(got.has("node/10-facts") && got.has("node/40-sessions") && got.has("node/20-step"));
+  assert.ok(names(facts({ room: { title: "Crew", kind: "crew" }, step: true })).has("node/03-hands"), "any other step keeps them");
+});

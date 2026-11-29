@@ -22,7 +22,7 @@ after(() => h.close());
 
 type Call = { name: string; arguments: Record<string, unknown> };
 type Step = { calls?: Call[]; text?: string; then?: string };
-type Seen = { slug: string; transcript: string };
+type Seen = { slug: string; transcript: string; tools: string[] };
 let script: (turn: Seen) => Step = () => ({ text: "ok" });
 const seen: Seen[] = [];
 
@@ -33,7 +33,7 @@ setAskRuntimeStreamForTests(async (args) => {
   const last = messages.filter((row) => row.role === "user").at(-1)?.content;
   const transcript = Array.isArray(last) ? last.map((part) => (part && typeof part === "object" && "text" in part ? String((part as { text: unknown }).text) : "")).join("\n") : String(last ?? "");
   const second = messages.at(-1)?.role === "tool";
-  const current: Seen = { slug, transcript };
+  const current: Seen = { slug, transcript, tools: ((args.chatTools ?? []) as Array<{ function: { name: string } }>).map((spec) => spec.function.name) };
   if (!second) seen.push(current);
   const step = script(current);
   const calls = second ? [] : (step.calls ?? []);
@@ -243,7 +243,24 @@ test("a run that ends without its result is asked once in its session; then its 
   const turn = seen.find((row) => row.slug === "builder");
   assert.ok(turn, "then the builder node judges");
   assert.match(turn.transcript, /Your step \(build\), which Ensemble handed straight to the agent: Escape \| in record titles/);
+  // In a crew its work goes on in that session, or the step ends blocked for its lead: never its own hands on the computer.
+  assert.match(turn.transcript, /Go on in its coding session, never on the computer yourself/);
+  for (const name of ["computer_run", "computer_files_write", "computer_git", "terminal_open", "browser_open"]) assert.ok(!turn.tools.includes(name), `${name} is not offered`);
+  for (const name of ["node_session_send", "node_step_report", "node_step_blocked"]) assert.ok(turn.tools.includes(name), `${name} is offered`);
   assert.equal(await h.prisma.nodeRun.count({ where: { planId: mission.id } }), 3, "the build, the ask, and now the check");
+});
+
+test("a node's own run ending in its DM still wakes it with its hands, as before", async () => {
+  const mira = await person("Mira");
+  await laptopFor(mira);
+  const made = await createNode(mira, "feature-engineer");
+  script = (turn) => (turn.slug === made.node.slug && turn.transcript.includes("fix the readme") ? { calls: [{ name: "node_session_start", arguments: { title: "Fix the README", prompt: "Fix the typo in README.md.", folder: "live-test" } }], then: "Started." } : { text: "(no reply)" });
+  await post(mira, made.room.id, "fix the readme typo");
+  const run = await h.prisma.nodeRun.findFirstOrThrow({ where: { nodeId: made.node.id } });
+  await finish(run.jobId, null, "Fixed the typo.");
+  const woke = seen.filter((turn) => turn.slug === made.node.slug).at(-1)!;
+  assert.match(woke.transcript, /Tell whoever asked in one short message/);
+  assert.ok(woke.tools.includes("computer_run"), "a DM keeps its hands");
 });
 
 test("ask me before computer work: the packet waits on the owner's card; no job until they approve", async () => {
