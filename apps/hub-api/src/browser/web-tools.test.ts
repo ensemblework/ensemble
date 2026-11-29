@@ -108,6 +108,8 @@ test("products from JSON-LD (Product, AggregateOffer, ItemList, @graph) and micr
   assert.equal(priceNumber("₹49,990"), 49990);
   assert.equal(priceNumber("free"), null);
   assert.deepEqual(shownPrices("Now $599.99 (was $649.99)\n₹ 54,990 in India\n89,99 €").map((price) => [price.amount, price.currency]), [[599.99, "USD"], [649.99, "USD"], [54990, "INR"], [89.99, "EUR"]]);
+  // Indian grouping: lakhs in twos after the first thousand (a PS5 Pro combo on Flipkart).
+  assert.deepEqual(shownPrices("₹1,24,199\nRs. 12,34,567.50\n$1,234,567").map((price) => [price.text, price.amount]), [["₹1,24,199", 124199], ["Rs. 12,34,567.50", 1234567.5], ["$1,234,567", 1234567]]);
 });
 
 test("links lose their tracking: Amazon's /dp/ASIN, Walmart's tracked clicks, eBay items, utm_* and ref parameters", () => {

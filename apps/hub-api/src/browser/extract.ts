@@ -747,7 +747,8 @@ const CURRENCY_CODES: Array<[RegExp, string]> = [
 ];
 
 /** Amounts with a currency, as pages show them: "$499.99", "US $1,299", "₹49,990", "€ 89,99", "89,99 €". */
-const PRICE = /(?:US\s?\$|CA\$|C\$|AU\$|A\$|NZ\$|HK\$|S\$|R\$|MX\$|\$|€|£|¥|₹|Rs\.?\s?|(?:USD|EUR|GBP|INR|CAD|AUD|JPY|CHF)\s?)\s?\d{1,3}(?:[,.\u00a0\u202f ]\d{3})*(?:[.,]\d{1,2})?(?!\d)|\d{1,3}(?:[.\u00a0\u202f ]\d{3})*(?:,\d{2})\s?€/g;
+// Indian grouping is tried first ("₹1,24,199": lakhs in twos), or its ",24" would read as decimals.
+const PRICE = /(?:US\s?\$|CA\$|C\$|AU\$|A\$|NZ\$|HK\$|S\$|R\$|MX\$|\$|€|£|¥|₹|Rs\.?\s?|(?:USD|EUR|GBP|INR|CAD|AUD|JPY|CHF)\s?)\s?(?:\d{1,2}(?:,\d{2})+,\d{3}|\d{1,3}(?:[,.\u00a0\u202f ]\d{3})*)(?:[.,]\d{1,2})?(?!\d)|\d{1,3}(?:[.\u00a0\u202f ]\d{3})*(?:,\d{2})\s?€/g;
 
 /** Prices a text shows, each with its line for context (at most `limit`). */
 export function shownPrices(text: string, limit = 30): ShownPrice[] {
