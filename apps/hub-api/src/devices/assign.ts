@@ -9,6 +9,20 @@ const GITHUB = /^(https:\/\/|git@)[\w.@:/~-]+$/;
 const SLUG = /^[\w.-]+\/[\w.-]+$/;
 
 /**
+ * A repository as people and models write it, as a clone address: `github.com/o/r`, `http://…`, a browser link
+ * to a branch, file or pull request (`/tree/main`, `/blob/…`, `/pull/3`), `o/r.git` or a trailing slash.
+ */
+export function repoAddress(raw: string): string {
+  let value = raw.trim().replace(/^<|>$/g, "").replace(/[\s/]+$/, "");
+  if (/^(?:www\.)?(github|gitlab|bitbucket)\.(com|org)\//i.test(value)) value = `https://${value.replace(/^www\./i, "")}`;
+  value = value.replace(/^http:\/\//i, "https://");
+  const web = /^(https:\/\/(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org)\/[\w.-]+\/[\w.-]+?)(?:\.git)?(?:\/(?:tree|blob|pull|pulls|issues|commit|commits|releases|actions|wiki|-)(?:\/.*)?)?(?:[?#].*)?$/i.exec(value);
+  if (web) return `${web[1]!.replace("://www.", "://")}`;
+  if (/^[\w.-]+\/[\w.-]+\.git$/.test(value)) return value.slice(0, -4);
+  return value;
+}
+
+/**
  * `userId` owns the computer. `space` is where the job lives: the same, or a space shared with
  * them (then `runner` is their account and only their own earlier runs can be continued).
  */
@@ -69,12 +83,12 @@ export async function deviceAssignment(
   }
 
   let repoUrl: string | null = null;
-  const rawRepo = input.repoUrl?.trim() ?? "";
+  const rawRepo = repoAddress(input.repoUrl ?? "");
   if (rawRepo) {
     if (rawRepo.startsWith("/") || rawRepo.startsWith("~")) throw new GuardError(trustFolder(device.name));
     if (SLUG.test(rawRepo)) repoUrl = `https://github.com/${rawRepo}.git`;
     else if (GITHUB.test(rawRepo)) repoUrl = rawRepo;
-    else throw new GuardError("Give a repository URL (https://github.com/owner/repo) or owner/repo.");
+    else throw new GuardError(`“${rawRepo.slice(0, 80)}” is not a repository address. Give https://github.com/owner/repo, owner/repo, or a folder of the computer as folder.`);
   }
 
   let continueFrom: string | null = null;

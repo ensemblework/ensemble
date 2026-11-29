@@ -5,6 +5,7 @@ import { BROWSER_TOOLS } from "../browser/tool-specs.js";
 import { StartInput } from "../node/sessions.js";
 import { closestOption, parseLeniently, readWhen } from "./forgiving-input.js";
 import { plainToolName, resolveToolCall, unknownToolHint } from "./tool-aliases.js";
+import { repoAddress } from "../devices/assign.js";
 import { contextTools } from "./tools/context.js";
 import { meetingTools } from "./tools/meetings.js";
 
@@ -95,9 +96,14 @@ test("a long string is cut for a tool that only reads, and refused with its leng
   const reads = parseLeniently(schema, { query: "speculative decoding", tags: "a, b, c" }, { cutLong: true });
   assert.ok(reads.ok);
   assert.deepEqual(reads.data, { query: "speculativ", tags: ["a", "b"] });
-  const writes = parseLeniently(schema, { query: "speculative decoding", tags: ["a"] });
+  const body = z.object({ title: z.string().max(10), body: z.string().max(10) });
+  const writes = parseLeniently(body, { title: "Speculative decoding", body: "speculative decoding" });
   assert.ok(!writes.ok);
-  assert.equal(writes.message, "query: 20 characters, and at most 10 fit. Shorten it, or split it over several calls.");
+  assert.equal(writes.message, "body: 20 characters, and at most 10 fit. Shorten it, or split it over several calls.");
+  // A title is cut, even for a write, and said.
+  const titled = parseLeniently(body, { title: "Speculative decoding", body: "short" });
+  assert.ok(titled.ok && titled.data.title === "Speculati" + "v");
+  assert.match(titled.notes.join(" "), /title: cut to 10 of 20 characters/);
 });
 
 test("values in other forms: one item for a list, null for an optional field, JSON for an object, a uuid in a link", () => {
@@ -149,4 +155,17 @@ test("the Context Bridge's tool names reach the turn's own tools", () => {
   assert.equal(resolveToolCall({ id: "7", name: "functions.hub_list_tasks", arguments: "{}" }, offered).requested.name, "hub_list_tasks");
   assert.equal(plainToolName("Hub-List-Tasks"), "hub_list_tasks");
   assert.match(unknownToolHint("hub_list_task_items", offered.keys())!, /hub_list_tasks/);
+});
+
+test("a repository given as people write it is its clone address", () => {
+  const cases: Array<[string, string]> = [
+    ["github.com/ensemblework/ensemble", "https://github.com/ensemblework/ensemble"],
+    ["https://github.com/ensemblework/ensemble/tree/main/apps", "https://github.com/ensemblework/ensemble"],
+    ["https://www.github.com/ensemblework/ensemble/pull/402/", "https://github.com/ensemblework/ensemble"],
+    ["http://github.com/ensemblework/ensemble.git", "https://github.com/ensemblework/ensemble"],
+    ["ensemblework/ensemble.git", "ensemblework/ensemble"],
+    ["git@github.com:ensemblework/ensemble.git", "git@github.com:ensemblework/ensemble.git"],
+    ["https://gitlab.com/group/project/-/tree/main", "https://gitlab.com/group/project"],
+  ];
+  for (const [given, address] of cases) assert.equal(repoAddress(given), address, given);
 });

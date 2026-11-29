@@ -211,6 +211,9 @@ function renameKeys(schema: z.ZodTypeAny, value: unknown, path: Path, notes: str
 
 // ── values ──────────────────────────────────────────────────────────────────
 
+/** Fields cut to their bound with a note even for a tool that writes: titles, names and searches. */
+const CUT_ALWAYS = /^(?:title|name|label|subject|query|q|search|focus)$/i;
+
 const TRUE = new Set(["true", "yes", "y", "1", "on"]);
 const FALSE = new Set(["false", "no", "n", "0", "off"]);
 
@@ -477,7 +480,9 @@ function repair(issue: z.ZodIssue, root: unknown, leaf: Leaf | null, options: Le
         notes.push(`${where}: ${current} is above the most this tool takes, so ${fixed}`);
         return true;
       }
-      if (!options.cutLong) return false;
+      // A name or a search is cut wherever it goes: a long one says nothing the first characters do not.
+      const label = typeof path.at(-1) === "string" && CUT_ALWAYS.test(String(path.at(-1)));
+      if (!options.cutLong && !(label && issue.type === "string")) return false;
       if (issue.type === "string" && typeof current === "string") {
         const max = Number(issue.maximum);
         setAt(root, path, current.slice(0, max));
