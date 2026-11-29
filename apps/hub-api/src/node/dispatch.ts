@@ -21,7 +21,7 @@ import { folderLabels } from "../devices/labels.js";
 import { nodeWebOrigin } from "../lib/node-origin.js";
 import { truncateText } from "../lib/text.js";
 import type { AttemptReason } from "./missions-core.js";
-import { compilePacket, dispatchable, type PacketWho, type StoredPacket } from "./packet.js";
+import { compilePacket, dispatchable, specTests, type PacketWho, type StoredPacket } from "./packet.js";
 import { parallelMode } from "./parallel.js";
 import { placeStep, type Located } from "./placement.js";
 import { packetOrigin, stepProgress, storeStepPacket, type PlanData, type PlanStep } from "./plans.js";
@@ -181,13 +181,14 @@ export async function envFor(app: FastifyInstance, node: NodeAgent, roomId: stri
  * Who a packet speaks for and to: the owner, the step's node (its role and charter give the header's role version),
  * where the plan is, its crew and the crew's standing rules (node/crew-rules.ts).
  */
-export async function packetWho(prisma: PrismaClient, data: PlanData, step: Pick<PlanStep, "nodeId">): Promise<PacketWho | null> {
+export async function packetWho(prisma: PrismaClient, data: PlanData, step: Pick<PlanStep, "nodeId" | "kind">): Promise<PacketWho | null> {
   const node = await prisma.nodeAgent.findUnique({ where: { id: step.nodeId } });
   if (!node) return null;
   const owner = await prisma.user.findUnique({ where: { id: node.userId }, select: { name: true } });
   const origin = nodeWebOrigin();
   const card = await prisma.nodeMessage.findUnique({ where: { id: data.missionId }, select: { room: { select: { id: true, kind: true, settings: true } } } });
   const rules = card?.room.kind === "crew" ? crewRulesOf(card.room) : [];
+  const earlier = card ? await earlierTests(prisma, data, step, card.room.id) : [];
   return {
     ownerName: owner?.name || "your owner",
     // Its charter, or its role's when it has none (node/charters.ts): "Your role" in the packet.
@@ -196,7 +197,38 @@ export async function packetWho(prisma: PrismaClient, data: PlanData, step: Pick
     roster: card ? await crewLine(prisma, card.room.id, data.leadNodeId) : [],
     ownerWordsChars: activeHeuristics().crew.ownerWordsChars,
     ...(rules.length ? { crewRules: rules } : {}),
+    ...(earlier.length ? { earlierTests: earlier } : {}),
   };
+}
+
+const folderName = (constraints: unknown): string => {
+  const folder = (constraints as { folder?: unknown } | null)?.folder;
+  return typeof folder === "string" ? (folder.trim().replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) ?? "").toLowerCase() : "";
+};
+
+/**
+ * A follow-up's tests (node/packet.ts `testsLine`): for a build or writing in a plan with no tests of its own from the
+ * spec, the tester's tests from the spec of the lead's latest earlier plan in the same crew room and folder, within
+ * `plans.continueSessionHours`. The builder runs them and leaves them to the tester.
+ */
+async function earlierTests(prisma: PrismaClient, data: PlanData, step: Pick<PlanStep, "kind">, roomId: string): Promise<Array<{ handle: string; step: string }>> {
+  const hours = activeHeuristics().plans.continueSessionHours;
+  if (!hours || (step.kind !== "build" && step.kind !== "write") || specTests(data).size) return [];
+  const missions = await prisma.nodeMission.findMany({
+    where: { leadNodeId: data.leadNodeId, kind: "plan", id: { not: data.missionId }, createdAt: { gte: new Date(Date.now() - hours * 3_600_000) } },
+    orderBy: { createdAt: "desc" },
+    take: 6,
+    include: { steps: true },
+  });
+  if (!missions.length) return [];
+  const here = new Set((await prisma.nodeMessage.findMany({ where: { id: { in: missions.map((row) => row.id) }, roomId, kind: "plan" }, select: { id: true } })).map((row) => row.id));
+  const folder = folderName(data.constraints);
+  for (const mission of missions) {
+    if (!here.has(mission.id) || folderName(mission.constraints) !== folder) continue;
+    const tests = specTests({ steps: mission.steps.map((row) => ({ id: row.id, kind: row.kind, nodeId: row.nodeId, verifies: row.verifies, after: [...row.after], supersededBy: row.supersededBy })) });
+    if (tests.size) return [...tests.keys()].map((id) => ({ handle: mission.steps.find((row) => row.id === id)!.handle, step: id }));
+  }
+  return [];
 }
 
 /** The crew of the plan's room, one item per node: "@handle (role)", its lead first. */

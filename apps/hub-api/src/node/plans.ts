@@ -1037,7 +1037,7 @@ export function stepNote(data: PlanData, step: PlanStep, reason: Attempt["reason
       checksLine(failed) ? `Failing checks:\n${checksLine(failed)}` : "",
       failed?.candidate?.commit ? `Tested commit: ${failed.candidate.commit}.` : "",
       "Fix only this, in the same agent session as before (node_session_send to your session), and keep everything else as it is. Then report with node_step_report: what changed, with the new commit in subject.",
-      testsLine(data, step, reason),
+      testsLine(data, step, reason, header?.testsBy ?? []),
       `Your original step, for reference: ${step.brief}`,
     );
   } else if (step.kind === "review") {
@@ -1052,7 +1052,7 @@ export function stepNote(data: PlanData, step: PlanStep, reason: Attempt["reason
   } else {
     if (reason === "amend") lines.push(`Attempt ${step.attempt} of your step: what it works from changed, so do it again with the new version (the changes are above).`);
     if (reason === "retry") lines.push(`Attempt ${step.attempt} of your step: it was stuck, and it is to be tried again.`);
-    lines.push(`Your step in @${data.leadHandle}'s plan (${stepTitle(data, step)}, ${step.kind}):`, step.brief, testsLine(data, step, reason));
+    lines.push(`Your step in @${data.leadHandle}'s plan (${stepTitle(data, step)}, ${step.kind}):`, step.brief, testsLine(data, step, reason, header?.testsBy ?? []));
     const covers = data.requirements.filter((row) => step.requirementIds.includes(row.id));
     if (covers.length) {
       lines.push(

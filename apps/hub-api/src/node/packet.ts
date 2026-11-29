@@ -73,6 +73,8 @@ export type PacketHeader = {
   crew?: string[];
   /** The crew's standing rules, in its owner's words (node/crew-rules.ts); absent when it has none. */
   rules?: string[];
+  /** A follow-up build: the tester's tests from the spec of an earlier plan in this folder (node/dispatch.ts `earlierTests`). */
+  testsBy?: Array<{ handle: string; step: string }>;
   /** SHA-256 of the header without it and the body. */
   hash: string;
 };
@@ -108,6 +110,8 @@ export type PacketWho = {
   ownerWordsChars?: number;
   /** The crew's standing rules, in its owner's words (node/crew-rules.ts `crewRulesOf`). */
   crewRules?: readonly string[];
+  /** A build or writing after an earlier plan in its folder had a tester's tests from the spec: whose they are (node/dispatch.ts). */
+  earlierTests?: ReadonlyArray<{ handle: string; step: string }>;
 };
 
 export type SectionName = "Changes" | "Owner's change" | "Goal" | "Your part" | "The owner's words" | "Crew rules" | "Constraints" | "Inputs" | "Settings" | "Who you are" | "Your role" | "Crew" | "Report" | "Task";
@@ -276,22 +280,25 @@ export function reviewPart(data: PlanData, step: PlanStep, reason: AttemptReason
  * Who owns the tests of spec-first work (`specTests`), for the build's packet and its node's update: the builder runs
  * them and never writes or edits them; the tester writes tests only. Empty for any other step.
  */
-export function testsLine(data: Pick<PlanData, "steps">, step: Pick<PlanStep, "id">, reason: AttemptReason): string {
+export function testsLine(data: Pick<PlanData, "steps">, step: Pick<PlanStep, "id">, reason: AttemptReason, earlier: ReadonlyArray<{ handle: string; step: string }> = []): string {
   const tests = specTests(data);
   const handle = (id: string) => data.steps.find((row) => row.id === id)?.handle ?? "the tester";
   const built = tests.get(step.id);
   if (built) return `You write the tests only: @${handle(built)} builds the code in step ${built} at the same time. Do not write or change its code. Your step is done when your tests are in the project: report done with the command that runs them, and put any test that fails against the build in your summary; the check after both judges the build.`;
   const mine = [...tests].filter(([, build]) => build === step.id).map(([id]) => id);
+  if (!mine.length && earlier.length && !tests.size) {
+    return `The tests here are ${earlier.map((row) => `@${row.handle}'s (step ${row.step} of an earlier plan)`).join(" and ")}. Do not write or edit test files: run them, and say in your report which test your change needs.`;
+  }
   if (!mine.length) return "";
   const whose = mine.map((id) => `@${handle(id)}'s (step ${id})`).join(" and ");
   if (reason === "repair") return `The tests are ${whose}: make them pass by fixing the code, and do not edit them.`;
   return `The tests for this work are ${whose}, written from the spec while you build. Do not write or edit test files; run them if you like, and say in your report if one looks wrong.`;
 }
 
-function partSection(data: PlanData, step: PlanStep, reason: AttemptReason): string {
+function partSection(data: PlanData, step: PlanStep, reason: AttemptReason, earlier: ReadonlyArray<{ handle: string; step: string }> = []): string {
   const current = step.attempts.find((row) => row.n === step.attempt);
   const covers = coverLines(data, step);
-  const tests = testsLine(data, step, reason);
+  const tests = testsLine(data, step, reason, earlier);
   if (step.kind === "review" && reason !== "repair") return reviewPart(data, step, reason);
   if (reason === "repair") {
     const verify = data.steps.find((row) => row.id === current?.forVerify);
@@ -660,8 +667,9 @@ function headerOf(data: PlanData, step: PlanStep, reason: AttemptReason, who: Pa
     ...ownerOf(data, who),
     ...(who.node.charter?.trim() ? { charter: truncateText(who.node.charter.trim(), ROLE_CHARS) } : {}),
     ...(who.roster && who.roster.length > 1 ? { crew: who.roster.slice(0, 12).map((item) => truncateText(oneLine(item), 120)) } : {}),
-    // Only when the crew has rules: a packet without them hashes as it always did.
+    // Only when the crew has rules (or a follow-up's tests are a tester's): a packet without them hashes as it always did.
     ...(who.crewRules?.length ? { rules: [...who.crewRules] } : {}),
+    ...(who.earlierTests?.length && (step.kind === "build" || step.kind === "write") && !specTests(data).size ? { testsBy: who.earlierTests.map((row) => ({ handle: row.handle, step: row.step })) } : {}),
   };
 }
 
@@ -707,7 +715,7 @@ export function compilePacket(data: PlanData, step: PlanStep, reason: AttemptRea
     { name: "Changes", text: changesSection(base) },
     { name: "Owner's change", text: ownerChangeSection(base) },
     { name: "Goal", text: goalSection(data, step) },
-    { name: "Your part", text: partSection(data, step, reason) },
+    { name: "Your part", text: partSection(data, step, reason, fields.testsBy ?? []) },
     { name: "The owner's words", text: ownerWordsSection(base) },
     { name: "Crew rules", text: crewRulesText(base.rules) },
     { name: "Constraints", text: constraints || "None beyond your part." },

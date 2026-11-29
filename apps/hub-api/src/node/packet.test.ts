@@ -522,3 +522,17 @@ test("other steps a check comes after are not tests: the builder's own, research
   assert.equal(dispatchable(data, notes, "first"), false);
   assert.doesNotMatch(compilePacket(data, build, "first", who).prompt, /The tests for this work are/);
 });
+
+test("a follow-up build where a tester wrote the tests in an earlier plan leaves them to the tester too", () => {
+  const build = step({ id: "s1", handle: "coder", nodeId: "coder", kind: "build", brief: "Add a --json flag." });
+  const data = plan([build]);
+  const plain = compilePacket(data, build, "first", who);
+  assert.doesNotMatch(plain.prompt, /tests here are/);
+  const followUp = compilePacket(data, build, "first", { ...who, earlierTests: [{ handle: "tester", step: "s2-a1b2c3" }] });
+  assert.match(followUp.prompt, /The tests here are @tester's \(step s2-a1b2c3 of an earlier plan\)\. Do not write or edit test files: run them, and say in your report which test your change needs\./);
+  assert.deepEqual(followUp.header.testsBy, [{ handle: "tester", step: "s2-a1b2c3" }]);
+  assert.equal("testsBy" in plain.header, false, "a packet without it hashes as before");
+  // A plan of its own with tests from the spec says its own, not the earlier plan's.
+  const { build: own, data: specData } = specFirst();
+  assert.doesNotMatch(compilePacket(specData, own, "first", { ...who, earlierTests: [{ handle: "tester", step: "s9-000000" }] }).prompt, /earlier plan/);
+});

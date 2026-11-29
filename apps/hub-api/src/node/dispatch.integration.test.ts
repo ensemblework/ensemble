@@ -461,3 +461,35 @@ test("a tester's tests from the spec go straight to a coding session beside the 
   const check = await runOf(mission.id, "verify");
   assert.match(check.job.instructions ?? "", /independently, at commit abc1234/);
 });
+
+test("a follow-up build after a plan whose tester wrote the tests from the spec leaves those tests to the tester", async () => {
+  const mira = await person("Mira");
+  await laptopFor(mira);
+  const { room } = await crew(mira);
+  const plan = {
+    ...PLAN,
+    steps: [
+      { id: "build", to: "builder", kind: "build", requirementIds: ["R1"], brief: "Escape | in record titles in Markdown tables." },
+      { id: "tests", to: "tester", kind: "other", requirementIds: ["R1"], brief: "Write tests/test_tables.py from the spec." },
+      { id: "check", to: "tester", kind: "verify", requirementIds: ["R1"], brief: "Run the tests against the build.", after: ["build", "tests"], verifies: "build" },
+    ],
+  };
+  script = (turn) => {
+    if (turn.slug === "manager" && turn.transcript.includes("fix the tables")) return { calls: [{ name: "node_plan", arguments: plan }], then: "Building; tests from the spec too." };
+    if (turn.slug === "manager" && turn.transcript.includes("--json")) return { calls: [{ name: "node_assign", arguments: { to: "builder", deliverable: "Add a --json flag.", kind: "build", folder: "~/ensemble-workspace/live-test" } }], then: "@builder adds it." };
+    return { text: "Done." };
+  };
+  await post(mira, room.id, "Please fix the tables bug; the tester writes tests from the spec.");
+  const first = await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } });
+  const testsStep = await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: first.id, kind: "other" } });
+  const build = await runOf(first.id, "build");
+  const testsRun = await h.prisma.nodeRun.findFirstOrThrow({ where: { planId: first.id, planStep: testsStep.id } });
+  await finish(testsRun.jobId, { outcome: "done", summary: "Wrote the tests.", subject: { commit: "t1" } });
+  await finish(build.job.id, { outcome: "done", summary: "Escaped pipes.", subject: { commit: "abc1234" } });
+  const check = await runOf(first.id, "verify");
+  await finish(check.job.id, { outcome: "pass", summary: "One cell.", checks: [{ id: "A1", name: "pipe title in one cell", verdict: "pass" }], subject: { commit: "abc1234" } });
+  await post(mira, room.id, "@manager also add a --json flag");
+  const second = await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id, id: { not: first.id } } });
+  const more = await runOf(second.id, "build");
+  assert.ok((more.job.instructions ?? "").includes(`The tests here are @tester's (step ${testsStep.id} of an earlier plan). Do not write or edit test files`), more.job.instructions ?? "");
+});
