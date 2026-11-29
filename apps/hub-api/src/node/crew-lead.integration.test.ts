@@ -640,6 +640,7 @@ test("a lead may name a step by its short id, its member or words of its brief; 
     if (turn.slug !== "manager") return { text: "(no reply)" };
     if (turn.transcript.includes("ask the other builder")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, add: [{ id: "builder2b", to: "builder-2", kind: "build", brief: "Escape | in record titles in Markdown tables.", replaces: "swe1" }] } }], then: "Trying." };
     if (turn.transcript.includes("redo the review")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, add: [{ id: "again", to: "builder-2", kind: "build", brief: "Escape | in record titles.", replaces: "review" }] } }], then: "Trying." };
+    if (turn.transcript.includes("add one and drop it")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, add: [{ id: "extra", to: "builder-2", kind: "build", brief: "Escape \\ in record titles." }], cancel: ["extra"] } }], then: "Trying." };
     if (turn.transcript.includes("give it to the other builder")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, add: [{ id: "swe1b", to: "builder-2", kind: "build", brief: "Escape | in record titles in Markdown tables.", replaces: "builder" }] } }], then: "@builder-2 takes it." };
     if (turn.transcript.includes("then check it")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, add: [{ id: "chk", to: "builder", kind: "review", requirementIds: ["R1"], brief: "Review the escaping.", after: ["s2"], verifies: "in record titles" }] } }], then: "@builder reviews it." };
     return { calls: [{ name: "node_assign", arguments: { to: "builder", deliverable: "Escape | in record titles in Markdown tables, ready for review.", kind: "build", folder: "~/ensemble-workspace/live-test" } }], then: "@builder fixes it." };
@@ -655,6 +656,11 @@ test("a lead may name a step by its short id, its member or words of its brief; 
   await post(mira, room.id, "@manager redo the review");
   assert.match(toolResults.join("\n"), /“review” is not a step of this plan\.[\s\S]*The plan's steps/);
   assert.equal((await loadPlan(h.prisma, planId))!.data.steps.length, 1, "nothing replaced");
+  // A step the same revision adds is not one to cancel, replace, resolve or amend.
+  toolResults.length = 0;
+  await post(mira, room.id, "@manager add one and drop it");
+  assert.match(toolResults.join("\n"), /cancel names “extra”: “extra” is a step this revision adds, not a step of the plan\.[\s\S]*The plan's steps/);
+  assert.equal((await loadPlan(h.prisma, planId))!.data.steps.length, 1, "nothing added");
   // The member that has the one open step, and a label of the lead's own for the new step.
   await post(mira, room.id, "@manager give it to the other builder");
   assert.match(toolResults.join("\n"), /1 replaced/);

@@ -499,6 +499,8 @@ test("a follow-up build after a plan whose tester wrote the tests from the spec 
   script = (turn) => {
     if (turn.slug === "manager" && turn.transcript.includes("fix the tables")) return { calls: [{ name: "node_plan", arguments: plan }], then: "Building; tests from the spec too." };
     if (turn.slug === "manager" && turn.transcript.includes("--json")) return { calls: [{ name: "node_assign", arguments: { to: "builder", deliverable: "Add a --json flag.", kind: "build", folder: "~/ensemble-workspace/live-test" } }], then: "@builder adds it." };
+    if (turn.slug === "manager" && turn.transcript.includes("--csv")) return { calls: [{ name: "node_assign", arguments: { to: "builder", deliverable: "Add a --csv flag.", kind: "build", folder: "~/elsewhere/live-test" } }], then: "@builder adds it." };
+    if (turn.slug === "manager" && turn.transcript.includes("--yaml")) return { calls: [{ name: "node_assign", arguments: { to: "builder", deliverable: "Add a --yaml flag.", kind: "build", folder: "~/ensemble-workspace/live-test" } }], then: "@builder adds it." };
     return { text: "Done." };
   };
   await post(mira, room.id, "Please fix the tables bug; the tester writes tests from the spec.");
@@ -514,4 +516,21 @@ test("a follow-up build after a plan whose tester wrote the tests from the spec 
   const second = await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id, id: { not: first.id } } });
   const more = await runOf(second.id, "build");
   assert.ok((more.job.instructions ?? "").includes(`The tests here are @tester's (step ${testsStep.id} of an earlier plan). Do not write or edit test files`), more.job.instructions ?? "");
+  await finish(more.job.id, { outcome: "done", summary: "Added --json.", subject: { commit: "def5678" } });
+
+  // Another folder of the same name is another project: its tests are not the tester's.
+  await post(mira, room.id, "@manager also add a --csv flag");
+  const third = await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id, id: { notIn: [first.id, second.id] } } });
+  const csv = await runOf(third.id, "build");
+  assert.doesNotMatch(csv.job.instructions ?? "", /The tests here are/);
+  await finish(csv.job.id, { outcome: "done", summary: "Added --csv.", subject: { commit: "0a1b2c3" } });
+
+  // The same folder on another computer is another checkout: nor are its tests.
+  const key = await h.asToken(mira, "device");
+  const desktop = await h.prisma.device.create({ data: { userId: mira.id, name: "Desktop", platform: "linux", tokenId: key.id, capabilities: { folders: ["live-test"], engines: ["claude-code", "codex"] }, lastSeenAt: new Date(Date.now() + 60_000) } });
+  await post(mira, room.id, "@manager also add a --yaml flag");
+  const fourth = await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id, id: { notIn: [first.id, second.id, third.id] } } });
+  const yaml = await runOf(fourth.id, "build");
+  assert.equal(yaml.job.deviceId, desktop.id, "it runs on the desktop");
+  assert.doesNotMatch(yaml.job.instructions ?? "", /The tests here are/);
 });

@@ -21,7 +21,7 @@ import { folderLabels } from "../devices/labels.js";
 import { nodeWebOrigin } from "../lib/node-origin.js";
 import { truncateText } from "../lib/text.js";
 import type { AttemptReason } from "./missions-core.js";
-import { compilePacket, dispatchable, specTests, type PacketWho, type StoredPacket } from "./packet.js";
+import { compilePacket, dispatchable, specTests, storedPacket, type PacketWho, type StoredPacket } from "./packet.js";
 import { parallelMode } from "./parallel.js";
 import { placeStep, type Located } from "./placement.js";
 import { packetOrigin, stepProgress, storeStepPacket, type PlanData, type PlanStep } from "./plans.js";
@@ -181,14 +181,14 @@ export async function envFor(app: FastifyInstance, node: NodeAgent, roomId: stri
  * Who a packet speaks for and to: the owner, the step's node (its role and charter give the header's role version),
  * where the plan is, its crew and the crew's standing rules (node/crew-rules.ts).
  */
-export async function packetWho(prisma: PrismaClient, data: PlanData, step: Pick<PlanStep, "nodeId" | "kind">): Promise<PacketWho | null> {
+export async function packetWho(prisma: PrismaClient, data: PlanData, step: Pick<PlanStep, "nodeId" | "kind">, where: { computerId?: string | null } = {}): Promise<PacketWho | null> {
   const node = await prisma.nodeAgent.findUnique({ where: { id: step.nodeId } });
   if (!node) return null;
   const owner = await prisma.user.findUnique({ where: { id: node.userId }, select: { name: true } });
   const origin = nodeWebOrigin();
   const card = await prisma.nodeMessage.findUnique({ where: { id: data.missionId }, select: { room: { select: { id: true, kind: true, settings: true } } } });
   const rules = card?.room.kind === "crew" ? crewRulesOf(card.room) : [];
-  const earlier = card ? await earlierTests(prisma, data, step, card.room.id) : [];
+  const earlier = card ? await earlierTests(prisma, data, step, card.room.id, where.computerId ?? null) : [];
   return {
     ownerName: owner?.name || "your owner",
     // Its charter, or its role's when it has none (node/charters.ts): "Your role" in the packet.
@@ -201,17 +201,21 @@ export async function packetWho(prisma: PrismaClient, data: PlanData, step: Pick
   };
 }
 
-const folderName = (constraints: unknown): string => {
-  const folder = (constraints as { folder?: unknown } | null)?.folder;
-  return typeof folder === "string" ? (folder.trim().replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) ?? "").toLowerCase() : "";
-};
+/** Where a plan works, as its constraints name it: the folder's whole path (separators and a trailing one aside) and the computer. */
+function placeKey(constraints: unknown): { folder: string; computer: string } {
+  const where = (constraints ?? {}) as { folder?: unknown; computer?: unknown };
+  const folder = typeof where.folder === "string" ? where.folder.trim().replace(/\\/g, "/").replace(/\/{2,}/g, "/").replace(/\/+$/, "") : "";
+  const computer = typeof where.computer === "string" ? where.computer.trim().toLowerCase() : "";
+  return { folder, computer };
+}
 
 /**
  * A follow-up's tests (node/packet.ts `testsLine`): for a build or writing in a plan with no tests of its own from the
- * spec, the tester's tests from the spec of the lead's latest earlier plan in the same crew room and folder, within
- * `plans.continueSessionHours`. The builder runs them and leaves them to the tester.
+ * spec, the tester's tests from the spec of the lead's latest earlier plan in the same crew room, the same folder (by
+ * its whole path) and the same computer (as the plans name it, and as the tests ran, when `computerId` says where this
+ * step runs), within `plans.continueSessionHours`. The builder runs them and leaves them to the tester.
  */
-async function earlierTests(prisma: PrismaClient, data: PlanData, step: Pick<PlanStep, "kind">, roomId: string): Promise<Array<{ handle: string; step: string }>> {
+async function earlierTests(prisma: PrismaClient, data: PlanData, step: Pick<PlanStep, "kind">, roomId: string, computerId: string | null): Promise<Array<{ handle: string; step: string }>> {
   const hours = activeHeuristics().plans.continueSessionHours;
   if (!hours || (step.kind !== "build" && step.kind !== "write") || specTests(data).size) return [];
   const missions = await prisma.nodeMission.findMany({
@@ -222,11 +226,15 @@ async function earlierTests(prisma: PrismaClient, data: PlanData, step: Pick<Pla
   });
   if (!missions.length) return [];
   const here = new Set((await prisma.nodeMessage.findMany({ where: { id: { in: missions.map((row) => row.id) }, roomId, kind: "plan" }, select: { id: true } })).map((row) => row.id));
-  const folder = folderName(data.constraints);
+  const place = placeKey(data.constraints);
   for (const mission of missions) {
-    if (!here.has(mission.id) || folderName(mission.constraints) !== folder) continue;
+    const was = placeKey(mission.constraints);
+    if (!here.has(mission.id) || was.folder !== place.folder || was.computer !== place.computer) continue;
     const tests = specTests({ steps: mission.steps.map((row) => ({ id: row.id, kind: row.kind, nodeId: row.nodeId, verifies: row.verifies, after: [...row.after], supersededBy: row.supersededBy, ...(row.tests === "spec" ? { tests: "spec" as const } : {}) })) });
-    if (tests.size) return [...tests.keys()].map((id) => ({ handle: mission.steps.find((row) => row.id === id)!.handle, step: id }));
+    // The tests ran on another computer than this step does: another checkout of the folder.
+    const ranOn = (id: string) => storedPacket(mission.steps.find((row) => row.id === id)?.packet)?.header.target.computerId ?? null;
+    const mine = [...tests.keys()].filter((id) => !computerId || !ranOn(id) || ranOn(id) === computerId);
+    if (mine.length) return mine.map((id) => ({ handle: mission.steps.find((row) => row.id === id)!.handle, step: id }));
   }
   return [];
 }
@@ -272,8 +280,7 @@ export async function dispatchStep(app: FastifyInstance, data: PlanData, step: P
   const profile = env ? nodeRunProfile(env.ctx.settings, node) : null;
   if (!dispatchable(data, step, reason, profile?.place?.kind === "folder")) return null;
   if (await alreadyDispatched(prisma, data, step)) return { done: true, summary: "Already handed over." };
-  const who = env ? await packetWho(prisma, data, step) : null;
-  if (!env || !who || !profile) return null;
+  if (!env || !profile) return null;
 
   const constraints = data.constraints;
   // A plan that names no folder and no clonable repository works in the worker's run profile folder, when it has one.
@@ -299,6 +306,9 @@ export async function dispatchStep(app: FastifyInstance, data: PlanData, step: P
   } else if (constraints.folder) {
     located = await sessionPlace(prisma, continuing);
   }
+  // Who the packet speaks for, knowing the computer it runs on (a follow-up's tests are those of this computer's checkout).
+  const who = await packetWho(prisma, data, step, { computerId: located?.deviceId ?? null });
+  if (!who) return null;
   // Where it works on the computer (B13): the folder's checkout or its own worktree, held so no other step changes it meanwhile.
   const placed = await placeStep(app, { userId: node.userId, data, step, reason, located });
   if (placed.wait !== null) {

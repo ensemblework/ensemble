@@ -276,7 +276,13 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
         let unknown = false;
         const resolve = (ref: string, what: string, how: { prefer?: "open" | "latest"; destructive?: boolean } = {}): string | null => {
           const byId = stepById(ref, steps);
-          if (!byId && labels.has(ref)) return ref;
+          // A new step's label names it in after, verifies and integrates; a step this revision adds is not one to stop or change.
+          if (!byId && labels.has(ref)) {
+            if (!how.destructive) return ref;
+            problems.push(`${what}: “${ref}” is a step this revision adds, not a step of the plan.`);
+            unknown = true;
+            return null;
+          }
           const found = byId ?? resolveStep(ref, steps, how);
           if ("id" in found) return found.id;
           problems.push(`${what}: ${found.problem}`);
