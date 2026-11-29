@@ -668,13 +668,15 @@ export async function finishStep(app: FastifyInstance, planId: string, stepId: s
     const now = new Date().toISOString();
     const step = stepById(draft, stepId);
     const row = rows.find((candidate) => candidate.id === stepId);
-    // An owner's change on its way to this attempt: a result from the run that carried it, or from a later run or turn, took it in.
+    // An owner's change on its way to this attempt: only the session it was sent into has it (missions-core.ts `resultTakesChange`).
     const amended = step?.attempts.find((item) => item.n === step.attempt)?.amended;
-    if (step && amended && !amended.taken && !amended.redone && outcome.status !== "stopped") {
-      const run = options.claimRun ? await tx.nodeRun.findUnique({ where: { id: options.claimRun }, select: { jobId: true, createdAt: true } }) : null;
+    if (step && amended?.steered && !amended.taken && !amended.redone && outcome.status !== "stopped") {
+      const run = options.claimRun ? await tx.nodeRun.findUnique({ where: { id: options.claimRun }, select: { jobId: true, sessionId: true, createdAt: true } }) : null;
       const turn = !run && options.turnId ? await tx.nodeTurn.findUnique({ where: { id: options.turnId }, select: { createdAt: true } }) : null;
-      const source = run ? { jobId: run.jobId, startedAt: run.createdAt.toISOString() } : turn ? { startedAt: turn.createdAt.toISOString() } : {};
-      if (resultTakesChange(amended, source)) amendTaken(draft, step.id, step.attempt, now);
+      const source = run ? { jobId: run.jobId, sessionId: run.sessionId, startedAt: run.createdAt.toISOString() } : turn ? { startedAt: turn.createdAt.toISOString() } : {};
+      const carried = await tx.nodeRun.findUnique({ where: { jobId: amended.steered }, select: { sessionId: true, status: true, createdAt: true, updatedAt: true } });
+      const carrier = carried ? { sessionId: carried.sessionId ?? amended.steered, startedAt: carried.createdAt.toISOString(), endedAt: (LIVE_JOB as readonly string[]).includes(carried.status) ? null : carried.updatedAt.toISOString() } : null;
+      if (resultTakesChange(amended, source, carrier)) amendTaken(draft, step.id, step.attempt, now);
     }
     const stored = storedPacket(row?.packet);
     const header = step && stored && stored.header.attempt === step.attempt ? stored.header : null;

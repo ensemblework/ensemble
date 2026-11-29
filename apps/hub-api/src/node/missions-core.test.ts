@@ -412,7 +412,6 @@ test("a working step whose attempt ends without the change redoes with it once, 
   assert.equal(amendSteered(steered, "b1", 1, "job-2"), true);
   assert.equal(resultTakesChange(stepById(steered, "b1")!.attempts[0]!.amended!, { jobId: "job-1", startedAt: "2026-11-01T10:00:00.000Z" }), false, "the run before the change");
   assert.equal(resultTakesChange(stepById(steered, "b1")!.attempts[0]!.amended!, { jobId: "job-2", startedAt: "2026-11-01T10:05:01.000Z" }), true);
-  assert.equal(resultTakesChange({ at: "2026-11-01T10:05:00.000Z" }, { startedAt: "2026-11-01T10:05:30.000Z" }), true, "a turn that began after the change");
   assert.equal(amendTaken(steered, "b1", 1, "2026-11-01T10:08:00.000Z"), true);
   finish(steered, "b1", { status: "done", result: "Done with ascending order.", report: { outcome: "done", summary: "Done with ascending order." } }, "2026-11-01T10:08:00.000Z");
   assert.deepEqual(redoAmended(steered, "2026-11-01T10:08:00.000Z"), []);
@@ -562,4 +561,19 @@ test("the watchdog's same-error rule goes to the lead first, its owner last", ()
   assert.deepEqual(effects(draft, "decide").map((row) => [row.stepId, row.why]), [["s1", "same_error"]]);
   assert.equal(escalateRepeated(draft, "s1", NOW), null, "once");
   assert.equal(escalateRepeated(draft, "s2", NOW), null, "a working step is not stuck");
+});
+
+test("an owner's change is taken only by the run that carried it into the session, or by work that came after that run", () => {
+  const at = "2026-11-01T10:05:00.000Z";
+  // Not steered (no session reached): nothing the worker started from its old brief took it, however late it began.
+  assert.equal(resultTakesChange({ at }, { startedAt: "2026-11-01T10:05:30.000Z" }), false, "a nudge or run-wake turn after the change never saw it");
+  assert.equal(resultTakesChange({ at }, { jobId: "job-9", sessionId: "sess", startedAt: "2026-11-01T10:06:00.000Z" }), false, "a session started later from the old brief");
+  const steered = { at, steered: "job-2" };
+  const carrier = { sessionId: "sess", startedAt: "2026-11-01T10:05:01.000Z", endedAt: "2026-11-01T10:07:00.000Z" };
+  assert.equal(resultTakesChange(steered, { jobId: "job-2", startedAt: carrier.startedAt }, carrier), true, "the run that carried it");
+  assert.equal(resultTakesChange(steered, { jobId: "job-3", sessionId: "sess", startedAt: "2026-11-01T10:07:30.000Z" }, carrier), true, "a later run in the same session");
+  assert.equal(resultTakesChange(steered, { jobId: "job-4", sessionId: "other", startedAt: "2026-11-01T10:07:30.000Z" }, carrier), false, "a run in another session");
+  assert.equal(resultTakesChange(steered, { startedAt: "2026-11-01T10:07:10.000Z" }, carrier), true, "its node's turn after the carrying run ended");
+  assert.equal(resultTakesChange(steered, { startedAt: "2026-11-01T10:06:00.000Z" }, carrier), false, "a turn that began while the change was still queued in the session");
+  assert.equal(resultTakesChange(steered, { startedAt: "2026-11-01T10:08:00.000Z" }, { ...carrier, endedAt: null }), false, "the carrying run has not ended");
 });

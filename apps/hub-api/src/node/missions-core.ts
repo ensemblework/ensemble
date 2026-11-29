@@ -744,12 +744,22 @@ export function amendSteered(draft: Draft, stepId: string, attempt: number, jobI
 }
 
 /**
- * Whether a result ends an amended attempt with the change in it: it came from the run that carried the change (or one
- * started after the change reached the attempt), or from a turn of its node that started after that.
+ * Whether a result ends an amended attempt with the change in it. Only a session the change was sent into has it:
+ * the result came from the run that carried it (`amended.steered`), from a later run in that same session, or from
+ * a turn of its node that began after that run ended. Anything else started from the old brief, however late it
+ * began (a session started then, a nudge, a run's wake), so the attempt is done again with the change
+ * (`redoAmended`). `carrier`: the run that carried it, when there is one.
  */
-export function resultTakesChange(amended: NonNullable<Attempt["amended"]>, source: { jobId?: string | null; startedAt?: string | null }): boolean {
-  if (amended.steered && source.jobId && source.jobId === amended.steered) return true;
-  return Boolean(source.startedAt && source.startedAt >= amended.at);
+export function resultTakesChange(
+  amended: NonNullable<Attempt["amended"]>,
+  source: { jobId?: string | null; sessionId?: string | null; startedAt?: string | null },
+  carrier?: { sessionId: string | null; startedAt: string; endedAt: string | null } | null,
+): boolean {
+  if (!amended.steered) return false;
+  if (source.jobId && source.jobId === amended.steered) return true;
+  if (!carrier || !source.startedAt) return false;
+  if (source.jobId) return Boolean(carrier.sessionId && source.sessionId === carrier.sessionId && source.startedAt >= carrier.startedAt);
+  return Boolean(carrier.endedAt && source.startedAt >= carrier.endedAt);
 }
 
 /** Records that the attempt's result took the owner's change in, so it is not done again. */
