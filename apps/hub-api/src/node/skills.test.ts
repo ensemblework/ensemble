@@ -273,9 +273,22 @@ test("tool tiers are rules of the versioned context config: each decision says w
   assert.equal(decided("and then?", ["desktop_observe"]).desktop, "recent");
   assert.equal(decided("docs first after all", ["node_session_send"]).sessions, "recent", "a tier's `follows` used lately keeps it");
   assert.equal(decided("hello", [], { crew: true }).crew, "situation");
-  assert.deepEqual(decided("hello"), { advanced: null, desktop: null, crew: null, sessions: null, terminal: null, maker: null, research: null });
+  assert.deepEqual(decided("hello"), { advanced: null, desktop: null, crew: null, sessions: null, terminal: null, maker: null, research: null, "deep-research": null });
   const custom = ContextConfig.parse({ tools: { tiers: [{ name: "desktop", tools: ["desktop_*"], words: ["\\bhello\\b"] }] } });
   assert.deepEqual(chooseTiers(tools, "hello", [], {}, custom.tools.tiers).kept.map((tool) => tool.name), tools.map((tool) => tool.name), "only the tiers the config names hold anything back");
   assert.notEqual(contextConfigRef(custom).hash, contextConfigRef(DEFAULT_CONTEXT_CONFIG).hash, "a turn's record names the rules it ran under");
   assert.equal(ContextConfig.safeParse({ tools: { tiers: [{ name: "x", tools: ["a"], words: ["(unclosed"] }] } }).success, false, "a rule that is no regular expression is refused");
+});
+
+test("research across several sources brings hub_deep_research alone; a quick fact does not", () => {
+  const tools = ["computer_run", "hub_deep_research", "hub_search_papers", "hub_stock_quote"].map((name) => ({ name }));
+  const names = (words: string) => tieredTools(tools, words, []).map((tool) => tool.name);
+  for (const words of [
+    "Team: the researcher finds 3 good sources on running small language models on phones; the writer writes a brief of about 150 words from them.",
+    "Briefly compare SQLite and PostgreSQL for a small team's internal web app, and cite at least two sources.",
+    "Do a deep dive on vector databases",
+  ]) {
+    assert.deepEqual(names(words), ["computer_run", "hub_deep_research"], words);
+  }
+  assert.deepEqual(names("What is the newest Node.js LTS release?"), ["computer_run"]);
 });

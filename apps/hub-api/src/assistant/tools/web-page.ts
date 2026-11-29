@@ -56,6 +56,17 @@ export function privateLink(raw: string): boolean {
   }
 }
 
+/** A public page or PDF as the model reads it (hub_deep_research): its title, link and text about `focus`. */
+export async function readWebPage(url: string, focus?: string): Promise<{ url: string; title: string; text: string }> {
+  try {
+    const page = await readFetched(await fetchPage(url), focus);
+    return { url: page.url, title: page.title, text: page.text };
+  } catch (error) {
+    if (error instanceof SaveFileError) throw new Error(error.message.replace("That link", "That page"));
+    throw error;
+  }
+}
+
 /** The page, asked once more when the server was busy or slow. */
 async function fetchPage(url: string) {
   try {

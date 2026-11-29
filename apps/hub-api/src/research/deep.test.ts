@@ -1,0 +1,112 @@
+/**
+ * hub_deep_research's work (research/deep.ts): several searches at once, the best pages of each read, and from each
+ * page the passages about the question, each source numbered with its link. Search and reading are faked here; no
+ * network, no database.
+ */
+import assert from "node:assert/strict";
+import test from "node:test";
+import "../runtime/test-env.js";
+import { deepResearch, formatDeepResearch, passages, type DeepDeps } from "./deep.js";
+
+const page = (title: string, paragraphs: string[]) => ({ title, text: paragraphs.join("\n\n") });
+
+test("passages keeps the parts of a page about the question, in page order, and the page's opening when none is", () => {
+  const text = [
+    "Welcome to our blog. Subscribe for updates and follow us on social media.",
+    "Small language models such as Gemma 3 1B run on recent phones with 4-bit quantization at 20 tokens a second.",
+    "Our team loves hiking and coffee.",
+    "On-device inference keeps data private and works offline; NPUs on the Pixel 9 and iPhone 16 speed it up.",
+    "Contact us at the address below.",
+  ].join("\n\n");
+  const kept = passages(text, "small language models on phones on-device inference");
+  assert.equal(kept.length, 2);
+  assert.match(kept[0]!, /^Small language models such as Gemma 3 1B/);
+  assert.match(kept[1]!, /^On-device inference keeps data private/);
+  assert.deepEqual(passages("Nothing relevant here at all.", "quantum chromodynamics lattice"), ["Nothing relevant here at all."]);
+  // A long paragraph is cut at a sentence, and the passages of one page stay short.
+  const long = passages(`${"Phones run small models locally. ".repeat(80)}`, "phones small models");
+  assert.ok(long.join(" ").length <= 900);
+});
+
+test("several searches run at once; the best pages are read, two per site at most, and each source keeps its passages, its query and its date", async () => {
+  const searched: string[] = [];
+  const read: string[] = [];
+  const deps: DeepDeps = {
+    search: async (query) => {
+      searched.push(query);
+      if (query.includes("benchmarks"))
+        return [
+          { title: "SLM benchmarks on phones", url: "https://arxiv.org/abs/2601.00001", snippet: "Benchmarks." },
+          { title: "Same site again", url: "https://arxiv.org/abs/2601.00002", snippet: "More." },
+          { title: "A third from it", url: "https://arxiv.org/abs/2601.00003", snippet: "And more." },
+        ];
+      return [
+        { title: "Running Gemma on Android", url: "https://developers.googleblog.com/gemma-android", snippet: "How to.", published: "2026-11-20T00:00:00.000Z" },
+        { title: "SLM benchmarks on phones", url: "https://arxiv.org/abs/2601.00001", snippet: "Benchmarks." },
+        { title: "Refusing site", url: "https://blocked.example/slm", snippet: "Blocked." },
+      ];
+    },
+    read: async (url) => {
+      read.push(url);
+      if (url.includes("blocked")) throw new Error("That page answered 403.");
+      return { url, ...page(url.includes("googleblog") ? "Gemma on Android" : "SLM benchmarks", ["Cookie banner text.", "Small language models run on phones at 20 tokens a second with 4-bit weights.", "Unrelated footer."]) };
+    },
+  };
+  const found = await deepResearch({ question: "How well do small language models run on phones?", queries: ["small language models on phones", "SLM phone benchmarks"], perQuery: 3 }, deps);
+  assert.deepEqual(searched.sort(), ["SLM phone benchmarks", "small language models on phones"]);
+  assert.equal(new Set(read).size, read.length, "each page read once");
+  assert.ok(read.filter((url) => url.includes("arxiv.org")).length <= 2, "two per site at most");
+  assert.deepEqual(found.sources.map((source) => source.n), found.sources.map((_, index) => index + 1));
+  const blog = found.sources.find((source) => source.url.includes("googleblog"))!;
+  assert.equal(blog.published, "2026-11-20");
+  assert.equal(blog.query, "small language models on phones");
+  assert.deepEqual(blog.excerpts, ["Small language models run on phones at 20 tokens a second with 4-bit weights."]);
+  assert.deepEqual(found.unread, [{ url: "https://blocked.example/slm", why: "That page answered 403. Open it with browser_extract if you have the browser." }]);
+
+  const text = formatDeepResearch(found);
+  assert.match(text, /^Deep research: 2 searches, \d+ pages read, 1 not read\./);
+  assert.match(text, /\[1\] .+\nhttps:\/\//);
+  assert.match(text, /> Small language models run on phones/);
+  assert.match(text, /Not read: https:\/\/blocked\.example\/slm/);
+});
+
+test("a search that fails is named and the rest go on; nothing past the time allowed is waited for", async () => {
+  const deps: DeepDeps = {
+    search: async (query) => {
+      if (query === "broken") throw new Error("Web search is unavailable.");
+      return [{ title: "Slow page", url: "https://slow.example/a", snippet: "" }, { title: "Fast page", url: "https://fast.example/b", snippet: "" }];
+    },
+    read: async (url) => {
+      if (url.includes("slow")) await new Promise((resolve) => setTimeout(resolve, 2_000));
+      return { url, title: "Fast", text: "Phones run small models." };
+    },
+  };
+  const started = Date.now();
+  const found = await deepResearch({ question: "phones small models", queries: ["broken", "phones small models"], timeMs: 300 }, deps);
+  assert.ok(Date.now() - started < 1_500);
+  assert.deepEqual(found.searches.map((row) => [row.query, row.failed ?? null]), [["broken", "Web search is unavailable."], ["phones small models", null]]);
+  assert.deepEqual(found.sources.map((source) => source.url), ["https://fast.example/b"]);
+  assert.deepEqual(found.unread, [{ url: "https://slow.example/a", why: "Not read in the time allowed." }]);
+});
+
+test("hub_deep_research answers with numbered sources, counts each query as a search in the Hub chat, and refuses more than the turn has left", async () => {
+  const { researchTools, setDeepResearchForTests } = await import("../assistant/tools/research.js");
+  const tool = researchTools.find((entry) => entry.name === "hub_deep_research")!;
+  setDeepResearchForTests({
+    search: async (query) => [{ title: `About ${query}`, url: `https://example.org/${encodeURIComponent(query)}`, snippet: "" }],
+    read: async (url) => ({ url, title: "A source", text: "Small language models run on phones with 4-bit weights." }),
+  });
+  try {
+    const turn = { webSearches: 0 };
+    const result = await tool.run({ turn } as never, tool.input.parse({ question: "Do small language models run on phones?", queries: ["small models phones", "on-device LLM"] }));
+    assert.match(result.summary, /^Deep research: 2 searches, 2 pages read, 0 not read\./);
+    assert.match(result.summary, /\[2\] A source — example\.org\nhttps:\/\/example\.org\/on-device%20LLM/);
+    assert.equal((result.data as { trust: string }).trust, "untrusted");
+    assert.equal(turn.webSearches, 2);
+    const over = await tool.run({ turn } as never, tool.input.parse({ question: "Do small language models run on phones?", queries: ["a b", "c d"] }));
+    assert.match(over.summary, /more searches than this turn has left \(1\)/);
+    assert.equal(turn.webSearches, 2, "nothing searched");
+  } finally {
+    setDeepResearchForTests(null);
+  }
+});

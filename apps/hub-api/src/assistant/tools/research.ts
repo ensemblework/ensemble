@@ -11,6 +11,10 @@ import { ResearchError } from "../../research/http.js";
 import { trustForIngested } from "../../bridge/text.js";
 import { paperCode, relatedPapers, searchPapers, type CodeRepo, type Paper } from "../../research/papers.js";
 import { stockQuotes } from "../../research/quotes.js";
+import { deepResearch, formatDeepResearch, type DeepDeps } from "../../research/deep.js";
+import { newsSearch, searchMarket, webSearchFrom } from "../../workspace/research.js";
+import { readWebPage } from "./web-page.js";
+import { WEB_SEARCHES_PER_TURN } from "./graph.js";
 import { defineTool, toolOk, ToolBlockedError, type AnyHubTool } from "../types.js";
 
 /** A service's refusal as the model reads it: what failed, and what to do instead. */
@@ -33,6 +37,12 @@ const repoLine = (repo: CodeRepo) => `${repo.fullName} (${repo.confidence}${repo
 const WEB = trustForIngested("web");
 
 const PaperRef = z.string().min(3).max(400).describe("The paper: its arXiv id (2407.08608), an arxiv.org link, a DOI, or its title.");
+
+/** Tests stand in for the searches and the page reads of hub_deep_research. */
+let deepDeps: ((input: { market: string | null; news: boolean; freshness?: "day" | "week" | "month" }) => DeepDeps) | null = null;
+export function setDeepResearchForTests(deps: DeepDeps | null): void {
+  deepDeps = deps ? () => deps : null;
+}
 
 export const researchTools: AnyHubTool[] = [
   defineTool({
@@ -160,6 +170,42 @@ export const researchTools: AnyHubTool[] = [
         errors,
         note: "Quotes only, from Yahoo Finance: cite it and each quote's time. A closed market's price is its last close. No investment advice.",
       });
+    },
+  }),
+  defineTool({
+    name: "hub_deep_research",
+    area: "context",
+    description:
+      "Research across several sources in one call: give the question and 2 to 6 short search queries that cover it (different angles, the official source's name, the year when it matters). " +
+      "It runs the searches at once, reads the best pages (two per query by default, at most two per site, eight in all, within 45 seconds) and returns, numbered, each page's title, link, date and its passages about the question. " +
+      "Answer from them, citing each source by its link; call again with new queries for what is still open. Use it for a brief, a comparison or several sources; one fact needs only hub_web_search.",
+    input: z.object({
+      question: z.string().min(10).max(500).describe("What the research must answer, in a sentence or two."),
+      queries: z.array(z.string().min(2).max(200)).min(1).max(6).describe("2 to 6 search queries, each a different angle on the question."),
+      perQuery: z.number().int().min(1).max(3).optional().describe("Pages read per query (default 2)."),
+      news: z.boolean().optional().describe("true to search the news (dated stories) instead of the web."),
+      freshness: z.enum(["day", "week", "month"]).optional().describe("Only results from the past day, week or month."),
+      market: z.string().max(10).optional().describe("A market such as en-US or en-IN when results depend on the country."),
+    }),
+    isWrite: false,
+    risk: "low",
+    async run(ctx, input) {
+      // In the Hub chat each query counts against the turn's searches.
+      if (ctx?.turn) {
+        const limit = (ctx.turn as { webSearchLimit?: number }).webSearchLimit ?? WEB_SEARCHES_PER_TURN;
+        if (ctx.turn.webSearches + input.queries.length > limit) {
+          return toolOk(`That is more searches than this turn has left (${Math.max(0, limit - ctx.turn.webSearches)}). Use fewer queries, or answer with what you found.`, { sources: [] });
+        }
+        ctx.turn.webSearches += input.queries.length;
+      }
+      const market = searchMarket(input.market);
+      const deps: DeepDeps = deepDeps?.({ market, news: input.news === true, freshness: input.freshness }) ?? {
+        search: async (query) =>
+          input.news ? (await newsSearch(query, { market, freshness: input.freshness ?? "week" })).hits : (await webSearchFrom(query, { market, ...(input.freshness ? { freshness: input.freshness } : {}) })).hits,
+        read: (url, focus) => readWebPage(url, focus),
+      };
+      const found = await deepResearch({ question: input.question, queries: input.queries, perQuery: input.perQuery }, deps);
+      return toolOk(formatDeepResearch(found), { ...found, ...WEB });
     },
   }),
 ];

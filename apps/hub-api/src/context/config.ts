@@ -72,6 +72,12 @@ export const DEFAULT_TOOL_TIERS = [
       String.raw`(?<!\b(?:in|out of)\s)\bstocks?\b|\b(?:stock (?:price|quote)s?|share prices?|tickers?|nasdaq|nyse|nse|bse|sensex|nifty|dow jones|market cap|trading at)\b|%\s*change|\b[a-z]{1,12}\.(?:ns|bo)\b|\b(?:nse|bse|nasdaq|nyse):[a-z]`,
     ],
   },
+  {
+    // Research across several sources in one call (hub_deep_research): a brief, a comparison with sources, a survey.
+    name: "deep-research",
+    tools: ["hub_deep_research"],
+    words: [String.raw`\b(?:research(?:es|ed|ing)?|deep[- ]dive|in[- ]depth|survey|landscape|state of the art|compare|comparison|versus|(?:good|several|\d+|two|three|four|five) (?:good )?sources|sources (?:on|about|for)|brief(?:ing)? (?:on|about))\b`],
+  },
 ];
 
 const regexSource = z.string().min(1).max(4_000).refine((source) => {
