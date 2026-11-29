@@ -218,7 +218,18 @@ function parallelProblems(plan: PlanShape, steps: Map<string, StepLike>): string
     }
   }
   if (apart) {
-    const builds = plan.steps.filter((step) => step.kind === "build" && !step.integrates?.length);
+    // Tests written from the spec by a build step of their own would sit in another worktree than the build they test:
+    // with the plan's work apart, the check after the build writes and runs them (serial).
+    const specFirst = new Set<string>();
+    for (const check of plan.steps.filter((row) => CHECKING_KINDS.has(row.kind) && row.verifies)) {
+      for (const id of check.after) {
+        const tests = steps.get(id);
+        if (!tests || id === check.verifies || tests.kind !== "build" || tests.integrates?.length || specFirst.has(id)) continue;
+        specFirst.add(id);
+        problems.push(`Tests from the spec in “${id}” would be written apart from “${check.verifies}” (parallel ${plan.constraints.parallel}): leave out “${id}” and let the check “${check.id}” write and run them after “${check.verifies}”.`);
+      }
+    }
+    const builds = plan.steps.filter((step) => step.kind === "build" && !step.integrates?.length && !specFirst.has(step.id));
     const loose = builds.filter((step) => !integrated.has(step.id)).map((step) => step.id);
     if (builds.length > 1 && loose.length) {
       problems.push(

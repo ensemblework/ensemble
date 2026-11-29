@@ -175,3 +175,17 @@ test("a tester writes tests from the spec while the build runs; the check that r
   assert.deepEqual(validatePlan(plan), []);
   assert.deepEqual(selfWorkProblems(plan.steps.map((row) => ({ id: row.id, kind: row.kind, worker: (row as { worker: string }).worker })), "lead", ["coder", "tester"]), []);
 });
+
+test("with parallel worktrees or snapshots, tests from the spec are written by the check after the build, not by a build step of their own", () => {
+  const steps = [step("b1", "build", ["graphkit"]), step("t1", "build", ["graphkit"]), step("v1", "verify", ["graphkit"], ["b1", "t1"], "b1")];
+  const shape = (parallel?: string): PlanShape => ({ requirements: [req("graphkit", ["bfs"])], deferred: [], constraints: parallel ? { parallel } : {}, steps } as PlanShape);
+  assert.deepEqual(validatePlan(shape()), [], "in one checkout the tester starts at once");
+  for (const parallel of ["worktrees", "snapshots"]) {
+    const problems = validatePlan(shape(parallel)).join(" ");
+    assert.match(problems, /Tests from the spec in “t1” would be written apart from “b1”/, parallel);
+    assert.doesNotMatch(problems, /add an integration step/, "the fix is the check step, not an integration");
+  }
+  // Serial: the check writes and runs the tests after the build.
+  const serial: PlanShape = { requirements: [req("graphkit", ["bfs"])], deferred: [], constraints: { parallel: "worktrees", folder: "~/graphkit" }, steps: [step("b1", "build", ["graphkit"]), step("v1", "verify", ["graphkit"], ["b1"], "b1")] } as PlanShape;
+  assert.deepEqual(validatePlan(serial), []);
+});
