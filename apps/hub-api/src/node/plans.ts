@@ -1077,11 +1077,10 @@ export function stepNote(data: PlanData, step: PlanStep, reason: Attempt["reason
   const rules = renderConstraints(data.constraints);
   if (rules) lines.push(`\nConstraints from your owner (they apply to this step and override anything else):\n${rules}`);
   if (run) lines.push(`Agent runs for this step use ${run}. These settings are already applied when you start or continue a session; do not check them.`);
-  // The work a check or review judges, as its worker reported it, whole (or where to read it all): never cut.
+  if (before.length && reason === "first") lines.push(`\nDone before yours:\n${before.map(handoffLine).join("\n")}`);
+  // The work a check or review judges, as its worker reported it, whole (or where to read it all): never cut, retests included.
   const checked = CHECKING_KINDS.has(step.kind) ? data.steps.find((row) => row.id === step.verifies) : undefined;
-  if (checked) lines.push(`\nThe work you check, as @${checked.handle} reported it:\n${handoffLine(checked)}`);
-  const earlier = before.filter((row) => row.id !== checked?.id);
-  if (earlier.length && reason === "first") lines.push(`\nDone before yours:\n${earlier.map(handoffLine).join("\n")}`);
+  if (checked && !(reason === "first" && before.some((row) => row.id === checked.id))) lines.push(`\nThe work you check, as @${checked.handle} reported it:\n${handoffLine(checked)}`);
   // Who it is in this crew, the owner's own words and the crew, from the attempt's packet (node/packet.ts).
   const context = contextLines(header, step.handle);
   if (context.length) lines.push("", ...context);

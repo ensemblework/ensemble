@@ -371,7 +371,8 @@ export function nodeTools(scope: NodeScope): AnyHubTool[] {
           return report(ctx, { outcome: "blocked", summary: input.reason, ...(input.blockedBy ? { blockedBy: input.blockedBy } : {}) });
         },
       }),
-      defineTool({
+      // A helper reports on its node's delegation; the plan's other steps are its node's to read.
+      ...(node.parentNodeId ? [] : [defineTool({
         name: "node_step_result",
         area: "tasks",
         description:
@@ -391,7 +392,7 @@ export function nodeTools(scope: NodeScope): AnyHubTool[] {
             { step: row.id, sha256: sha },
           );
         },
-      }),
+      })]),
       ...(node.parentNodeId ? [] : [remember, skill]),
     ];
   }

@@ -597,13 +597,13 @@ test("a writer's whole result reaches its reviewer, links and all, and the revie
   script = (turn) => {
     if (turn.slug === "manager" && turn.transcript.includes("brief about")) return { calls: [{ name: "node_plan", arguments: plan }], then: "Writing, then a review." };
     if (turn.slug === "writer") return { calls: [{ name: "node_step_report", arguments: { outcome: "done", summary: brief } }], then: "(no reply)" };
-    if (turn.slug === "tester" && turn.transcript.includes("The work you check")) return { calls: [{ name: "node_step_result", arguments: { step: writeId } }], then: "(no reply)" };
+    if (turn.slug === "tester" && turn.transcript.includes("Done before yours")) return { calls: [{ name: "node_step_result", arguments: { step: writeId } }], then: "(no reply)" };
     return { text: "(no reply)" };
   };
   await post(mira, room.id, "@manager a brief about tide pools, 150 words, 3 checked sources", { settle: false });
   const mission = await until(() => h.prisma.nodeMission.findFirst({ where: { originRoomId: room.id }, include: { steps: true } }), "the plan");
   writeId = mission.steps.find((row) => row.kind === "write")!.id;
-  const reviewer = await until(() => seen.find((turn) => turn.slug === "tester" && turn.transcript.includes("The work you check")), "the review");
+  const reviewer = await until(() => seen.find((turn) => turn.slug === "tester" && turn.transcript.includes("Done before yours")), "the review");
   for (const link of links) assert.ok(reviewer.transcript.includes(link), `${link} reaches the reviewer`);
   await until(() => toolResults.find((row) => row.includes(`Step ${writeId} by @writer`)), "the reviewer's read");
   const read = toolResults.find((row) => row.includes(`Step ${writeId} by @writer`))!;
