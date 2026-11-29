@@ -15,7 +15,7 @@ import { open as openFile, realpath, rm, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, relative, sep } from "node:path";
 import { chromium, devices, type Browser, type BrowserContext, type Download, type ElementHandle, type Locator, type Page } from "playwright-core";
 import { redactRequestUrl } from "../lib/redact.js";
-import { chooseVideoEncoder, findFfmpegs } from "../capture/ffmpeg.js";
+import { videoEncoder } from "../capture/encoder.js";
 import { RealtimeRecording } from "../capture/frames.js";
 import { CaptureError, DEFAULT_MAX_DURATION_MS, reserveFile, slugName, stillFile, VideoEncoder, type MediaFile } from "../capture/media.js";
 import { findChromium, type ChromiumChoice } from "./chromium.js";
@@ -1198,7 +1198,7 @@ export class BrowserBroker {
   }
 
   /** Starts or stops a video (screencast) or a Playwright trace of a tab. */
-  async record(operation: string, id: string, input: { kind: "video" | "trace"; action: "start" | "stop"; fps?: number; name?: string }): Promise<{ tab: string; recording: "video" | "trace" | null; file?: MediaFile }> {
+  async record(operation: string, id: string, input: { kind: "video" | "trace"; action: "start" | "stop"; fps?: number; name?: string }): Promise<{ tab: string; recording: "video" | "trace" | null; file?: MediaFile; note?: string }> {
     const tab = this.tab(operation, id, input.action === "start" ? "observe" : "close");
     const op = this.op(operation);
     if (input.action === "start") {
@@ -1208,8 +1208,10 @@ export class BrowserBroker {
       if (scan.site === "never") throw new BrowserError("refused", "The owner marked this site as never captured.");
       const dir = this.evidenceDir(operation);
       if (input.kind === "video") {
-        const choice = chooseVideoEncoder(await findFfmpegs());
-        if (!choice) throw new BrowserError("unavailable", "No video encoder on this computer. Run `ensemble capture setup`.");
+        // Ensemble's own encoder is installed on first use when there is none (capture/encoder.ts); `note` tells the install once.
+        const found = await videoEncoder({ dataHome: this.dataHome(), offline: Boolean(op.options.loopbackOnly) });
+        const choice = found.choice;
+        if (!choice) throw new BrowserError("unavailable", found.message ?? "No video encoder on this computer.");
         const viewport = tab.page.viewportSize() ?? DEFAULT_VIEWPORT;
         const size = { width: Math.min(viewport.width, 1920), height: Math.min(viewport.height, 1920) };
         const fps = Math.min(30, Math.max(5, Math.round(input.fps ?? 25)));
@@ -1238,7 +1240,7 @@ export class BrowserBroker {
           throw new BrowserError("failed", `Could not start recording: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`);
         }
         tab.recording = { kind: "video", video, watch };
-        return { tab: tab.id, recording: "video" };
+        return { tab: tab.id, recording: "video", ...(found.note ? { note: found.note } : {}) };
       }
       // A trace records every page of its context, so every page there must be this work's own.
       const foreign = tab.entry.context.pages().some((page) => {
