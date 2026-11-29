@@ -11,6 +11,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../../lib/prisma.js";
 import { seriesKeyFor } from "../../cowork/series.js";
 import { normalisedName } from "../../people/identity.js";
+import { placeholderName } from "./speakers.js";
 import { upsertArtifact, upsertPerson } from "../ingest.js";
 import type { Proposal, SyncContext, SyncResult } from "../types.js";
 import { decisionsFromMarkdown, dueDate, isMine, itemKey, meFrom, transcriptText, type Me } from "./actions.js";
@@ -76,7 +77,8 @@ const dateLabel = (value: Date) => value.toISOString().slice(0, 10);
 
 async function namedPerson(userId: string, name: string): Promise<string | null> {
   const wanted = normalisedName(name);
-  if (!wanted.includes(" ")) return null;
+  // A stand-in ("Unknown Speaker", "Guest 1") is no one, even where an older import saved one to People.
+  if (!wanted.includes(" ") || placeholderName(name)) return null;
   const rows = await prisma.person.findMany({ where: { userId, deletedAt: null, name: { equals: name.trim(), mode: "insensitive" } }, select: { id: true }, take: 2 });
   return rows.length === 1 ? rows[0]!.id : null;
 }

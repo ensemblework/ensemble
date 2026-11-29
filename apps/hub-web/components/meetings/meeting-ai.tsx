@@ -3,10 +3,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Clock, Quote, RefreshCw, UserPlus, ScanText } from "lucide-react";
 import Link from "next/link";
-import { api } from "@/lib/api";
 import { connectedApi, type ImportedMeetingNote, type MeetingAiItem } from "@/lib/api-connected";
 import { MEETING_QUERY, meetingsApi } from "@/lib/api-meetings";
 import { relative } from "@/lib/format";
+import { dueDayLabel } from "./meeting-time";
 import { AgentActivityMark } from "../motion/agent-activity-mark";
 import { InfoTip, Spinner, Tag } from "../ui";
 import { useToast } from "../toast";
@@ -42,7 +42,7 @@ function ItemRow({ item, noteId }: { item: MeetingAiItem; noteId: string }) {
         <p className="note-action-meta">
           {who ? <span>{who}</span> : null}
           {item.at ? <span className="inline-flex items-center gap-1"><Clock size={11} aria-hidden />{item.at}</span> : null}
-          {item.due ? <span>Due {item.due}{item.dueText ? ` (“${item.dueText}”)` : ""}</span> : null}
+          {item.due ? <span>Due {dueDayLabel(item.due)}{item.dueText ? ` (“${item.dueText}”)` : ""}</span> : null}
           {!item.grounded ? <span title="Its words were not found in the transcript or notes, so it was not proposed.">Not found in the meeting</span> : null}
         </p>
       </div>
@@ -62,9 +62,10 @@ function ItemRow({ item, noteId }: { item: MeetingAiItem; noteId: string }) {
 /**
  * Ensemble's read of a meeting: summary, decisions and the work it asked for, each with the words it
  * was asked in. Proposed tasks wait on Today for review. `sessionId`: notes typed in Ensemble, whose
- * note is brought up to date before it is read.
+ * note is brought up to date before it is read; their `recap` (who was there, decisions, what is
+ * still open) shows here too, so the page has one section for what Ensemble made of the meeting.
  */
-export function MeetingAiPanel({ noteId, sessionId, initial }: { noteId: string | null; sessionId?: string; initial?: ImportedMeetingNote }) {
+export function MeetingAiPanel({ noteId, sessionId, initial, recap }: { noteId: string | null; sessionId?: string; initial?: ImportedMeetingNote; recap?: string | null }) {
   const client = useQueryClient();
   const toast = useToast();
   const note = useQuery({
@@ -85,11 +86,15 @@ export function MeetingAiPanel({ noteId, sessionId, initial }: { noteId: string 
     },
     onError: (error: Error) => toast(error.message, { tone: "error" }),
   });
+  // The person joins the meeting (added to People when new), and the chip goes.
   const addPerson = useMutation({
-    mutationFn: (person: { name: string; role: string | null }) => api.createPerson({ name: person.name, role: person.role ?? undefined }),
-    onSuccess: (_, person) => {
-      toast(`Added ${person.name} to People.`);
+    mutationFn: (person: { name: string; role: string | null }) => meetingsApi.addNotePerson(noteId!, person),
+    onSuccess: (result) => {
+      client.setQueryData(MEETING_QUERY.note(noteId!), (current: { note: ImportedMeetingNote } | undefined) => (current ? { note: { ...current.note, ...result.note } } : current));
+      void client.invalidateQueries({ queryKey: MEETING_QUERY.note(noteId!) });
       void client.invalidateQueries({ queryKey: ["people"] });
+      void client.invalidateQueries({ queryKey: ["meetings-imported"] });
+      if (sessionId) void client.invalidateQueries({ queryKey: ["meeting-session", sessionId] });
     },
     onError: (error: Error) => toast(error.message, { tone: "error" }),
   });
@@ -126,10 +131,11 @@ export function MeetingAiPanel({ noteId, sessionId, initial }: { noteId: string 
             {ai.model ? ` · ${ai.model}` : ""}
           </span>
         ) : !reading ? (
-          <span>Not read yet.</span>
+          <span>{recap ? "Not read by a model yet." : "Not read yet."}</span>
         ) : null}
         <span className="ml-auto">{button}</span>
       </div>
+      {recap ? <MarkdownText text={recap} className={`space-y-1 text-[13px] leading-6 text-muted ${ai ? "mb-4" : ""}`} /> : null}
       {ai ? (
         <div className="flex flex-col gap-4">
           {ai.summary ? <MarkdownText text={ai.summary} className="space-y-2 text-[13.5px] leading-6" /> : null}
@@ -173,7 +179,7 @@ export function MeetingAiPanel({ noteId, sessionId, initial }: { noteId: string 
             <div className="flex flex-wrap items-center gap-1.5 text-[12.5px]">
               <span className="text-muted">Also in the meeting:</span>
               {ai.newPeople.map((person) => (
-                <button key={person.name} type="button" className="linked-action" disabled={addPerson.isPending} onClick={() => addPerson.mutate(person)} title="Add to People">
+                <button key={person.name} type="button" className="linked-action" disabled={addPerson.isPending || !noteId} onClick={() => addPerson.mutate(person)} title="Add to this meeting's people">
                   <UserPlus size={12} aria-hidden />{person.name}{person.role ? ` · ${person.role}` : ""}
                 </button>
               ))}

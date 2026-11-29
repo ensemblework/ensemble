@@ -7,9 +7,7 @@ import { guardedSave, lockSave, saveBase } from "../lib/save-conflict.js";
 import {
   actOnNudge,
   askEnsemble,
-  attachMeetingNotes,
   commitQuickCapture,
-  declineMeetingAttach,
   endMeetingSession,
   ensureStaleNotice,
   getMeetingSession,
@@ -99,15 +97,7 @@ export async function coworkRoutes(app: FastifyInstance): Promise<void> {
     return endMeetingSession(db, request.userId, id);
   });
 
-  app.post("/api/meetings/sessions/:id/attach", async (request) => {
-    const { id } = request.params as { id: string };
-    return attachMeetingNotes(db, request.userId, id);
-  });
 
-  app.post("/api/meetings/sessions/:id/decline", async (request) => {
-    const { id } = request.params as { id: string };
-    return declineMeetingAttach(db, request.userId, id);
-  });
 
   app.post("/api/meetings/sessions/:id/suggest", async (request) => {
     const { id } = request.params as { id: string };

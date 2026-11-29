@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -10,11 +10,11 @@ import { MeetingAiPanel } from "@/components/meetings/meeting-ai";
 import { MeetingNoteDetail, personHref } from "@/components/meetings/imported-notes";
 import { useToast } from "@/components/toast";
 import { connectedApi, type ImportedMeetingNote } from "@/lib/api-connected";
-import { api, type CalendarEvent, type MeetingSessionRecord } from "@/lib/api";
+import { ApiError, api, type CalendarEvent, type MeetingSessionRecord } from "@/lib/api";
 import { MEETING_QUERY, meetingsApi, providerForUrl, type MeetingProblem, type RemoteProvider } from "@/lib/api-meetings";
-import { MeetingNotesFields } from "@/components/meetings/notes-fields";
+import { MeetingNotesFields, saveMeetingNotesNow } from "@/components/meetings/notes-fields";
 import { confirmAction } from "@/components/ask-dialog";
-import { meetingWhen, newMeetingTitle, newestFirst } from "@/components/meetings/meeting-time";
+import { meetingWhen, newMeetingTitle, newestFirst, useMeetingZone } from "@/components/meetings/meeting-time";
 import { CalendarMeetings, useMeetingCalendar } from "@/components/meetings/calendar-meetings";
 import { ImportMenu } from "@/components/meetings/import-menu";
 import { TranscriptImportDialog, type ImportTarget } from "@/components/meetings/import-dialog";
@@ -23,7 +23,6 @@ import { FetchProblem } from "@/components/meetings/fetch-problem";
 import { NoteSourceMark } from "@/components/meetings/note-source";
 import "@/components/meetings/meetings.css";
 import { markdownPlainText } from "@ensemble/shared-types";
-import { MarkdownText } from "@/components/markdown-text";
 
 type Selected = { kind: "session" | "note"; id: string };
 type ShelfItem =
@@ -74,11 +73,13 @@ function SessionProps({
   event,
   people,
   transcript,
+  zone,
 }: {
   linked: boolean;
-  event: CalendarEvent | undefined;
+  event: { title: string; start: string } | undefined;
   people: Array<{ id: string; name: string }>;
   transcript: { noteId: string | null; fetchable: boolean; pending: boolean; onFetch: () => void; onOpen: (id: string) => void };
+  zone: string;
 }) {
   return (
     <dl className="note-props session-props">
@@ -86,7 +87,7 @@ function SessionProps({
         <dt><CalendarDays size={14} aria-hidden />Meeting</dt>
         <dd className="session-event">
           {event ? (
-            <span>{event.title || "Meeting"} · <time dateTime={event.start}>{meetingWhen(event.start)}</time></span>
+            <span>{event.title || "Meeting"} · <time dateTime={event.start}>{meetingWhen(event.start, { zone })}</time></span>
           ) : linked ? (
             <span>Linked to a calendar event</span>
           ) : (
@@ -104,10 +105,25 @@ function SessionProps({
       <div>
         <dt><Users size={14} aria-hidden />People</dt>
         <dd className="note-people">
-          {people.length ? people.map((person) => <Link key={person.id} href={personHref(person.name)} className="note-person" data-linked>{person.name}</Link>) : <span className="text-faint">No one from People</span>}
+          {people.length ? people.map((person) => <Link key={person.id} href={personHref(person.id)} className="note-person" data-linked>{person.name}</Link>) : <span className="text-faint">No one from People</span>}
         </dd>
       </div>
     </dl>
+  );
+}
+
+/** Imported meetings per page: the API's `IMPORTED_PAGE` (hub-api routes/meeting-notes.ts). */
+const IMPORTED_PAGE = 50;
+
+/** A meeting not on the pages loaded so far (an older one, or a link from search or a notification), read by id. */
+function NoteById({ id, onDelete }: { id: string; onDelete: (note: ImportedMeetingNote) => void }) {
+  const note = useQuery({ queryKey: MEETING_QUERY.note(id), queryFn: () => connectedApi.meetingNote(id), retry: false });
+  if (note.isPending) return <SkeletonRows count={4} />;
+  if (!note.data) return <p className="text-[13px] text-muted">That meeting isn't here any more. Pick another one.</p>;
+  return (
+    <article className="meeting-paper" data-meeting-id={id}>
+      <MeetingNoteDetail key={id} note={note.data.note} onDelete={onDelete} />
+    </article>
   );
 }
 
@@ -119,7 +135,13 @@ function MeetingsBody() {
   const client = useQueryClient();
   const toast = useToast();
   const list = useQuery({ queryKey: ["meeting-sessions"], queryFn: api.meetingSessions });
-  const imported = useQuery({ queryKey: ["meetings-imported"], queryFn: connectedApi.importedMeetings });
+  const imported = useQuery({ queryKey: ["meetings-imported"], queryFn: () => connectedApi.importedMeetings() });
+  // Older imported meetings, a page at a time (the API sends 50).
+  const [olderPages, setOlderPages] = useState(0);
+  const older = useQueries({
+    queries: Array.from({ length: olderPages }, (_, index) => ({ queryKey: ["meetings-imported", "page", (index + 1) * IMPORTED_PAGE], queryFn: () => connectedApi.importedMeetings((index + 1) * IMPORTED_PAGE) })),
+  });
+  const zone = useMeetingZone();
   const sources = useQuery({ queryKey: MEETING_QUERY.sources, queryFn: meetingsApi.sources, staleTime: 60_000 });
   const calendar = useMeetingCalendar();
   const initial: Selected | null = selectedSession ? { kind: "session", id: selectedSession } : selectedNote ? { kind: "note", id: selectedNote } : null;
@@ -136,6 +158,8 @@ function MeetingsBody() {
     setActive(next);
     setReading(Boolean(next));
     router.replace(next ? `/meetings?${next.kind}=${encodeURIComponent(next.id)}` : "/meetings", { scroll: false });
+    // On a phone the list and the meeting share one column: open the meeting at its top, not at the list's scroll.
+    if (next && typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches) document.getElementById("main-content")?.scrollTo({ top: 0 });
   };
 
   useEffect(() => {
@@ -156,11 +180,16 @@ function MeetingsBody() {
   }, [params, client, router, toast]);
 
   const sessionId = active?.kind === "session" ? active.id : "";
-  const detail = useQuery({ queryKey: ["meeting-session", sessionId], queryFn: () => api.meetingSession(sessionId), enabled: Boolean(sessionId) });
+  const detail = useQuery({ queryKey: ["meeting-session", sessionId], queryFn: () => api.meetingSession(sessionId), enabled: Boolean(sessionId), retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 2 });
+  // A meeting link names notes by their meeting note (`ensemble://meeting/<id>` in a task, the graph): a session that is not found is tried as a note.
+  useEffect(() => {
+    if (active?.kind === "session" && detail.error instanceof ApiError && detail.error.status === 404) choose({ kind: "note", id: active.id });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detail.error, active?.kind, active?.id]);
 
   const starting = useRef(false);
   const start = useMutation({
-    mutationFn: (event?: CalendarEvent) => api.startMeeting(event?.id ?? null, event?.title || newMeetingTitle()),
+    mutationFn: (event?: CalendarEvent) => api.startMeeting(event?.id ?? null, event?.title || newMeetingTitle(new Date(), zone)),
     onSuccess: (result) => {
       choose({ kind: "session", id: result.session.id });
       void client.invalidateQueries({ queryKey: ["meeting-sessions"] });
@@ -181,19 +210,6 @@ function MeetingsBody() {
       void client.invalidateQueries({ queryKey: ["meeting-session", sessionId] });
       void client.invalidateQueries({ queryKey: ["meeting-sessions"] });
     },
-    onError: (error) => toast((error as Error).message, { tone: "error" }),
-  });
-  const attach = useMutation({
-    mutationFn: () => api.attachMeeting(sessionId),
-    onSuccess: (result) => {
-      toast(result.message);
-      void client.invalidateQueries({ queryKey: ["meeting-session", sessionId] });
-    },
-    onError: (error) => toast((error as Error).message, { tone: "error" }),
-  });
-  const decline = useMutation({
-    mutationFn: () => api.declineMeeting(sessionId),
-    onSuccess: () => void client.invalidateQueries({ queryKey: ["meeting-session", sessionId] }),
     onError: (error) => toast((error as Error).message, { tone: "error" }),
   });
   const trash = useMutation({
@@ -243,11 +259,13 @@ function MeetingsBody() {
   });
 
   const removeSession = async (row: { id: string; title: string }) => {
-    if (!(await confirmAction({ title: `Delete “${row.title}”?`, body: "Move these notes to Trash? You can restore them until the retention period expires.", confirm: "Move to Trash", danger: true }))) return;
+    // Typing still waiting in these notes is saved first, as Delete beside the notes does.
+    if (!(await saveMeetingNotesNow(row.id))) return;
+    if (!(await confirmAction({ title: `Delete “${row.title}”?`, body: "Move these notes and the tasks they proposed to Trash? Tasks you accepted stay.", confirm: "Move to Trash", danger: true }))) return;
     trash.mutate(row.id);
   };
   const deleteNote = async (row: { id: string; title: string }) => {
-    if (!(await confirmAction({ title: `Delete “${row.title}”?`, body: "Its transcript, decisions and action items go too. Tasks you made from it stay. Importing it again brings it back.", confirm: "Delete meeting", danger: true }))) return;
+    if (!(await confirmAction({ title: `Delete “${row.title}”?`, body: "Its transcript, decisions, action items and proposed tasks go too. Tasks you accepted stay.", confirm: "Delete meeting", danger: true }))) return;
     removeNote.mutate(row.id);
   };
   const showImported = (note: ImportedMeetingNote) => {
@@ -255,15 +273,24 @@ function MeetingsBody() {
     setRemote(null);
     setEventProblem(null);
     void client.invalidateQueries({ queryKey: ["meetings-imported"] });
-    client.setQueryData<{ notes: ImportedMeetingNote[] }>(["meetings-imported"], (cached) => (cached ? { notes: [note, ...cached.notes.filter((row) => row.id !== note.id)] } : cached));
+    client.setQueryData<{ notes: ImportedMeetingNote[]; more?: boolean }>(["meetings-imported"], (cached) => (cached ? { ...cached, notes: [note, ...cached.notes.filter((row) => row.id !== note.id)] } : cached));
     choose({ kind: "note", id: note.id });
   };
 
   const session = active?.kind === "session" ? detail.data?.session : undefined;
-  const sessionEvent = session?.artifactId ? calendar.data?.events.find((row) => row.id === session.artifactId) : undefined;
+  // The strip reads a week of the calendar; the session brings its own event however long ago it was.
+  const stripEvent = session?.artifactId ? calendar.data?.events.find((row) => row.id === session.artifactId) : undefined;
+  const ownEvent = session?.artifactId && detail.data?.event?.id === session.artifactId ? detail.data.event : null;
+  const sessionEvent: CalendarEvent | undefined = stripEvent ?? (ownEvent ? { id: ownEvent.id, title: ownEvent.title, start: ownEvent.start, end: null, allDay: false, joinUrl: ownEvent.joinUrl, location: null } : undefined);
   const sessionPeople = (detail.data?.attendees ?? []).filter((person) => person.name && person.name !== person.id);
   const sessions = useMemo(() => newestFirst(list.data?.sessions ?? []), [list.data]);
-  const importedNotes = useMemo(() => imported.data?.notes ?? [], [imported.data]);
+  const olderData = older.map((page) => page.data);
+  // A meeting imported since the first page loaded shifts the pages by one; it is shown once.
+  const importedNotes = useMemo(() => [...(imported.data?.notes ?? []), ...olderData.flatMap((page) => page?.notes ?? [])].filter((row, index, all) => all.findIndex((other) => other.id === row.id) === index),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [imported.data, ...olderData]);
+  const moreImported = (olderPages ? older.at(-1)?.data?.more : imported.data?.more) ?? false;
+  const loadingOlder = older.some((page) => page.isLoading);
   const shelf = useMemo<ShelfItem[]>(
     () =>
       [
@@ -304,7 +331,7 @@ function MeetingsBody() {
         description={<span className="inline-flex items-center gap-1">Notes, transcripts and next steps for every meeting.<InfoTip label="What meeting notes add" text={ABOUT} /></span>}
         actions={
           <>
-            <ImportMenu sources={sources.data} onUpload={() => setDialog({ mode: "upload" })} onPaste={() => setDialog({ mode: "paste" })} onRemote={setRemote} />
+            <ImportMenu sources={sources.data} failed={sources.isError} onRetry={() => void sources.refetch()} onUpload={() => setDialog({ mode: "upload" })} onPaste={() => setDialog({ mode: "paste" })} onRemote={setRemote} />
             <button type="button" className="btn-primary" disabled={start.isPending} onClick={(event) => startNotes(event)}><Plus size={14} aria-hidden />New notes</button>
           </>
         }
@@ -358,14 +385,14 @@ function MeetingsBody() {
                     <button type="button" className="meeting-note-card" data-active={selected || undefined} aria-pressed={selected} onClick={() => choose({ kind: item.kind, id: item.id })}>
                       {item.kind === "session" ? (
                         <>
-                          <span className="meeting-card-meta"><MessageSquare size={14} aria-hidden /><time dateTime={item.at}>{meetingWhen(item.at)}</time><i data-active={item.row.status !== "ended"}>{item.row.status !== "ended" ? "In progress" : "Notes"}</i></span>
+                          <span className="meeting-card-meta"><MessageSquare size={14} aria-hidden /><time dateTime={item.at}>{meetingWhen(item.at, { zone })}</time><i data-active={item.row.status !== "ended"}>{item.row.status !== "ended" ? "In progress" : "Notes"}</i></span>
                           <strong>{item.title}</strong>
                           <p>{markdownPlainText(item.row.notes).slice(0, 110) || "A fresh page for this conversation."}</p>
-                          <span className="meeting-card-footer">{item.row.recap?.trim() ? "Recap ready" : item.row.artifactId ? "Linked to the calendar" : "Written in Ensemble"}</span>
+                          <span className="meeting-card-footer">{item.row.artifactId ? "Linked to the calendar" : "Written in Ensemble"}</span>
                         </>
                       ) : (
                         <>
-                          <span className="meeting-card-meta"><NoteSourceMark source={item.row.source} label={item.row.sourceLabel} /><time dateTime={item.at}>{meetingWhen(item.at)}</time><i>{item.row.source === "transcript" ? "Transcript" : item.row.sourceLabel}</i></span>
+                          <span className="meeting-card-meta"><NoteSourceMark source={item.row.source} label={item.row.sourceLabel} /><time dateTime={item.at}>{meetingWhen(item.at, { zone })}</time><i>{item.row.source === "transcript" ? "Transcript" : item.row.sourceLabel}</i></span>
                           <strong>{item.title}</strong>
                           <p>{noteSnippet(item.row)}</p>
                           <span className="meeting-card-footer">{noteFooter(item.row)}</span>
@@ -387,20 +414,26 @@ function MeetingsBody() {
               })}
               {!visible.length ? <li className="work-quiet-state">No meetings match “{search.trim()}”.</li> : null}
             </ul>
+            {moreImported ? (
+              <button type="button" className="btn-ghost mt-2 w-full justify-center text-[12.5px]" disabled={loadingOlder} onClick={() => setOlderPages((pages) => pages + 1)}>
+                {loadingOlder ? <Spinner size={12} /> : null}Show older meetings
+              </button>
+            ) : null}
           </div>
           {note ? (
             <article className="meeting-paper" data-meeting-id={note.id}>
               <MeetingNoteDetail key={note.id} note={note} onDelete={(row) => void deleteNote(row)} />
             </article>
-          ) : active?.kind === "note" ? (
-            <p className="text-[13px] text-muted">That meeting isn't here any more. Pick another one.</p>
+          ) : active?.kind === "note" && !ownerSession ? (
+            // Not on the pages loaded so far (or typed notes): read it by id.
+            <NoteById id={active.id} onDelete={(row) => void deleteNote(row)} />
           ) : detail.isError ? (
             <div className="work-load-error" role="alert">Couldn't open this meeting.<button type="button" className="btn" onClick={() => void detail.refetch()}>Try again</button></div>
           ) : detail.isPending && sessionId ? (
             <SkeletonRows count={4} />
           ) : session ? (
             <article className="meeting-paper" data-meeting-id={session.id}>
-              <div className="meeting-paper-kicker"><MessageSquare size={13} aria-hidden /><time dateTime={session.startedAt}>{meetingWhen(session.startedAt)}</time><span>{session.status !== "ended" ? "In progress" : "Meeting ended"}</span></div>
+              <div className="meeting-paper-kicker"><MessageSquare size={13} aria-hidden /><time dateTime={session.startedAt}>{meetingWhen(session.startedAt, { zone })}</time><span>{session.status !== "ended" ? "In progress" : "Meeting ended"}</span></div>
               <MeetingNotesFields
                 key={session.id}
                 session={session}
@@ -410,8 +443,9 @@ function MeetingsBody() {
                     linked={Boolean(session.artifactId)}
                     event={sessionEvent}
                     people={sessionPeople}
+                    zone={zone}
                     transcript={{
-                      noteId: sessionEvent ? linked(sessionEvent.id).noteId : null,
+                      noteId: (sessionEvent ? linked(sessionEvent.id).noteId : null) ?? detail.data?.transcriptNoteId ?? null,
                       fetchable: Boolean(sessionEvent && providerForUrl(sessionEvent.joinUrl) && new Date(sessionEvent.start).getTime() < Date.now()),
                       pending: transcriptFor.isPending,
                       onFetch: () => { if (sessionEvent) transcriptFor.mutate(sessionEvent); },
@@ -427,26 +461,7 @@ function MeetingsBody() {
                   </button>
                 ) : null}
               </div>
-              {session.attachState === "pending" ? (
-                <div className="mt-4 rounded-lg border border-line px-3 py-2">
-                  <p className="text-[13.5px]">Attach these notes to the calendar event?</p>
-                  <div className="mt-2 flex gap-2">
-                    <button type="button" className="btn" onClick={() => attach.mutate()}>
-                      Attach
-                    </button>
-                    <button type="button" className="btn-ghost" onClick={() => decline.mutate()}>
-                      Keep in Meeting notes
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-              {session.status === "ended" || session.meetingNoteId ? <MeetingAiPanel key={session.id} noteId={session.meetingNoteId ?? null} sessionId={session.id} /> : null}
-              {session.recap ? (
-                <section className="meeting-recap mt-5">
-                  <h3 className="text-[13px] font-semibold">Recap</h3>
-                  <MarkdownText text={session.recap} className="mt-1 space-y-2 text-[13.5px] leading-6" />
-                </section>
-              ) : null}
+              {session.status === "ended" || session.meetingNoteId ? <MeetingAiPanel key={session.id} noteId={session.meetingNoteId ?? null} sessionId={session.id} recap={session.recap || null} /> : null}
               {detail.data?.openTasks.length ? (
                 <section className="meeting-actions mt-4">
                   <h3 className="text-[13px] font-semibold">Open tasks</h3>

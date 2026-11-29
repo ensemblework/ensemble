@@ -15,7 +15,8 @@ export type TranscriptPreview = {
   title: string | null;
   startedAt: string | null;
   durationMinutes: number | null;
-  speakers: Array<{ name: string; turns: number; me: boolean; person: { id: string; name: string } | null }>;
+  /** `listed`: named in the transcript's attendees. `placeholder`: a stand-in ("Unknown Speaker", "Guest 1"), never added to People. */
+  speakers: Array<{ name: string; turns: number; me: boolean; person: { id: string; name: string } | null; listed?: boolean; placeholder?: boolean }>;
   attendees: string[];
   lineCount: number;
   sample: TranscriptLine[];
@@ -82,6 +83,8 @@ export const meetingsApi = {
     (await post<{ note: ImportedMeetingNote }>("/api/meetings/transcripts", { ...(await body(source)), ...choices })).note,
   deleteNote: (id: string) => del<{ deleted: boolean }>(`/api/meetings/notes/${encode(id)}`),
   /** Read a meeting with a model now and propose its tasks, whatever Settings › Automations says. */
+  /** "Also in the meeting": the person joins the meeting (added to People when new). */
+  addNotePerson: (id: string, person: { name: string; role: string | null }) => post<{ person: { id: string; name: string }; note: ImportedMeetingNote }>(`/api/meetings/notes/${encode(id)}/people`, { name: person.name, ...(person.role ? { role: person.role } : {}) }),
   suggestNote: (id: string) => post<{ aiStatus: MeetingAiStatus }>(`/api/meetings/notes/${encode(id)}/suggest`),
   suggestSession: (id: string) => post<{ aiStatus: MeetingAiStatus; meetingNoteId: string }>(`/api/meetings/sessions/${encode(id)}/suggest`),
   /** The project a meeting belongs to; its open tasks follow. */

@@ -2189,7 +2189,15 @@ export const api = bindClient({
       };
     }>(`/api/meetings/notes/${id}`),
   meetingSession: (id: string) =>
-    get<{ session: MeetingSessionRecord; attendees?: Array<{ id: string; name: string }>; openTasks: Array<{ id: string; title: string; href: string }>; voice: string }>(`/api/meetings/sessions/${id}`),
+    get<{
+      session: MeetingSessionRecord;
+      attendees?: Array<{ id: string; name: string }>;
+      /** The calendar event these notes are for, and an imported transcript of it, however long ago. */
+      event?: { id: string; title: string; start: string; joinUrl: string | null } | null;
+      transcriptNoteId?: string | null;
+      openTasks: Array<{ id: string; title: string; href: string }>;
+      voice: string;
+    }>(`/api/meetings/sessions/${id}`),
   startMeeting: (artifactId: string | null, title?: string, projectId?: string) =>
     post<{ session: MeetingSessionRecord }>("/api/meetings/sessions", { artifactId, title, ...(projectId ? { projectId } : {}) }),
   /** Links meeting notes to a project; null unlinks them. */
@@ -2197,9 +2205,7 @@ export const api = bindClient({
   updateMeeting: (id: string, data: { notes?: string; content?: PageDocument; title?: string }, base?: SaveObject) => request<{ session: MeetingSessionRecord }>(`/api/meetings/sessions/${id}`, { method: "PATCH", json: data, base: base ?? knownRecords.get(`/api/meetings/sessions/${id}`), surviveNavigation: true }),
   deleteMeeting: (id: string) => del<{ deleted: boolean }>(`/api/meetings/sessions/${id}`),
   saveMeetingNotes: (id: string, notes: string) => request<{ session: MeetingSessionRecord }>(`/api/meetings/sessions/${id}`, { method: "PATCH", json: { notes }, base: knownRecords.get(`/api/meetings/sessions/${id}`), surviveNavigation: true }),
-  endMeeting: (id: string) => post<{ session: MeetingSessionRecord; askAttach: boolean }>(`/api/meetings/sessions/${id}/end`),
-  attachMeeting: (id: string) => post<{ session: MeetingSessionRecord; message: string; calendarWrite: boolean }>(`/api/meetings/sessions/${id}/attach`),
-  declineMeeting: (id: string) => post<{ session: MeetingSessionRecord }>(`/api/meetings/sessions/${id}/decline`),
+  endMeeting: (id: string) => post<{ session: MeetingSessionRecord }>(`/api/meetings/sessions/${id}/end`),
   meetingRecap: (id: string) => post<{ session: MeetingSessionRecord }>(`/api/meetings/sessions/${id}/recap`),
   summarizeMeetings: (question: string) =>
     post<{ answer: string; quotes: Array<{ text: string; title: string; href: string }> }>("/api/meetings/summarize", { question }),

@@ -153,7 +153,7 @@ export function LinkedWork({ project, editable }: { project: ProjectDetail; edit
         ))}
         {project.meetingNotes.map((note) => (
           <div key={note.id} className="linked-row">
-            <Link href="/meetings" className="linked-main" title="Imported notes open from Meeting notes">
+            <Link href={`/meetings?note=${encodeURIComponent(note.id)}`} className="linked-main">
               <span className="linked-title">{note.title}</span>
               <span className="linked-meta">{shortDate(note.askedAt)}</span>
             </Link>

@@ -39,6 +39,11 @@ export function meetingPhase(start: Date, end: Date | null, now: Date): MeetingP
   return "past";
 }
 
+/**
+ * What a meeting adds to its notes, shown in Ensemble's read: who was there, the decisions and the
+ * tasks still open with them. Not the title or the notes, which the page above already shows; empty
+ * when there is nothing to add.
+ */
 export function buildMeetingRecap(input: {
   title: string;
   notes: string;
@@ -46,15 +51,11 @@ export function buildMeetingRecap(input: {
   decisions: string[];
   openTasks: string[];
 }): string {
-  const notes = input.notes.trim();
-  const lines = [
-    input.title,
-    input.attendees.length ? `With ${input.attendees.join(", ")}.` : "",
-    notes ? notes : "No notes were typed.",
-  ];
+  const lines: string[] = [];
   if (input.decisions.length) lines.push(`Decisions: ${input.decisions.join("; ")}`);
   if (input.openTasks.length) lines.push(`Still open: ${input.openTasks.join("; ")}`);
-  return lines.filter(Boolean).join("\n");
+  if (lines.length && input.attendees.length) lines.unshift(`With ${input.attendees.join(", ")}.`);
+  return lines.join("\n");
 }
 
 export interface CrossMeetingQuery {

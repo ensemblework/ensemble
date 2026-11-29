@@ -189,7 +189,7 @@ export async function runMeetingPreps(db: Db, userId: string, options: { ask?: P
     try {
       const { prep } = await prepareMeeting(db, userId, event.id, { ask: options.ask, settings });
       await db.notification.create({
-        data: { userId, kind: "meeting_prep", title: `Prep for ${event.title}`.slice(0, 300), body: prep.text.slice(0, 600), url: "/meetings", subject: `event:${event.id}` },
+        data: { userId, kind: "meeting_prep", title: `Prep for ${event.title}`.slice(0, 300), body: prep.text.slice(0, 600), url: "/today", subject: `event:${event.id}` },
       });
       made += 1;
     } catch {

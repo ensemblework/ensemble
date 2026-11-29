@@ -11,12 +11,13 @@ import { MEETING_QUERY, meetingsApi } from "@/lib/api-meetings";
 import { InfoTip, Spinner } from "../ui";
 import { useToast } from "../toast";
 import { NoteSourceMark } from "./note-source";
-import { meetingWhen } from "./meeting-time";
+import { dueDayLabel, meetingWhen, useMeetingZone } from "./meeting-time";
 import { TranscriptView } from "./transcript-view";
 import { MeetingAiPanel } from "./meeting-ai";
 
 const ownerLabel = (owner: { name: string | null; email: string | null } | null) => owner?.name ?? owner?.email ?? "Someone";
-export const personHref = (name: string) => `/context?tab=people&search=${encodeURIComponent(name)}`;
+/** Someone in People, opened by id (a name search would also list everyone whose name contains it). */
+export const personHref = (id: string) => `/context?tab=people&person=${encodeURIComponent(id)}`;
 
 /**
  * A meeting brought in from a transcript, a meeting app or a meeting-notes app: the calendar event
@@ -49,7 +50,9 @@ export function MeetingNoteDetail({ note: listed, onDelete }: { note: ImportedMe
   const yours = open.filter((item) => item.mine || !item.owner);
   const theirs = open.filter((item) => !item.mine && item.owner);
   const waitingElse = note.waitingOn.filter((row) => !note.actionItems.some((item) => item.text === row.text));
-  const listedTasks = note.tasks.filter((task) => !note.actionItems.some((item) => item.taskId === task.id));
+  // Ensemble's read lists its own proposals, with their quotes: here only tasks made otherwise.
+  const listedTasks = note.tasks.filter((task) => !task.fromRead && !note.actionItems.some((item) => item.taskId === task.id));
+  const zone = useMeetingZone();
   const actionRow = (item: ImportedMeetingNote["actionItems"][number]) => {
     const pending = makeTask.isPending && makeTask.variables?.text === item.text;
     return (
@@ -61,12 +64,12 @@ export function MeetingNoteDetail({ note: listed, onDelete }: { note: ImportedMe
             <p className="note-action-meta">
               {item.owner ? <span>{ownerLabel(item.owner)}</span> : null}
               {item.at ? <span className="inline-flex items-center gap-1"><Clock size={11} aria-hidden />{item.at}</span> : null}
-              {item.due ? <span>Due {new Date(item.due).toLocaleDateString()}</span> : null}
+              {item.due ? <span>Due {dueDayLabel(item.due)}</span> : null}
             </p>
           ) : null}
         </div>
         {item.taskId ? (
-          <Link href={`/tasks/${item.taskId}`} className="btn shrink-0">Open task</Link>
+          <Link href={`/tasks/${item.taskId}`} className="btn shrink-0">{note.tasks.find((task) => task.id === item.taskId)?.status === "proposed" ? "Review" : "Open task"}</Link>
         ) : (
           <button type="button" className="btn shrink-0" disabled={makeTask.isPending} aria-label={`Make task: ${item.text}`} onClick={() => makeTask.mutate({ text: item.text, owner: item.owner?.name ?? null })}>
             {pending ? <Spinner size={12} /> : <Plus size={13} aria-hidden />}Make task
@@ -81,7 +84,7 @@ export function MeetingNoteDetail({ note: listed, onDelete }: { note: ImportedMe
         <NoteSourceMark source={note.source} label={note.sourceLabel} />
         <span className="note-kicker-text">{note.sourceLabel}</span>
         <span aria-hidden>·</span>
-        <time dateTime={note.occurredAt}>{meetingWhen(note.occurredAt)}</time>
+        <time dateTime={note.occurredAt}>{meetingWhen(note.occurredAt, { zone })}</time>
         {note.durationMinutes ? <><span aria-hidden>·</span><span>{note.durationMinutes} min</span></> : null}
         {onDelete ? (
           <button type="button" className="icon-btn ml-auto" aria-label={`Delete “${note.title}”`} title="Delete this meeting" onClick={() => onDelete(note)}>
@@ -105,7 +108,7 @@ export function MeetingNoteDetail({ note: listed, onDelete }: { note: ImportedMe
           <dt><Users size={14} aria-hidden />People</dt>
           <dd className="note-people">
             {note.people.map((person) => (
-              <Link key={person.id} href={personHref(person.name ?? "")} className="note-person" data-linked>{person.name}</Link>
+              <Link key={person.id} href={personHref(person.id)} className="note-person" data-linked>{person.name}</Link>
             ))}
             {others.map((name) => <span key={name} className="note-person" title="Spoke in the meeting; not in People">{name}</span>)}
             {!note.people.length && !others.length ? <span className="text-faint">No one recorded</span> : null}
