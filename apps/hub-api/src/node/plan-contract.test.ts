@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mergeConstraints, renderConstraints, validatePlan, type PlanShape } from "./plan-contract.js";
+import { assignmentPlan, BRIEF_MAX, mergeConstraints, renderConstraints, selfWorkProblems, validatePlan, type PlanShape } from "./plan-contract.js";
 
 const req = (id: string, acceptance: string[] = []) => ({ id, acceptance: acceptance.map((a) => ({ id: a })) });
 const step = (id: string, kind: string, requirementIds: string[], after: string[] = [], verifies?: string) => ({ id, kind, requirementIds, after, ...(verifies ? { verifies } : {}) });
@@ -126,4 +126,35 @@ test("parallel constraints render once, with how the work comes together", () =>
   assert.match(renderConstraints({ parallel: "serial" }), /Parallel work: one checkout of the folder; steps that change it take turns\./);
   assert.equal(renderConstraints({ folder: "app" }).includes("Parallel"), false, "the default says nothing new");
   assert.deepEqual(mergeConstraints({ parallel: "worktrees", folder: "app" }, { parallel: "" as never }), { folder: "app" });
+});
+
+test("a coordinating lead's plan gives building, writing, checking and reviewing to members; it may keep research", () => {
+  const steps = [
+    { id: "b1", kind: "build", worker: "lead" },
+    { id: "w1", kind: "write", worker: "lead" },
+    { id: "t1", kind: "verify", worker: "lead" },
+    { id: "r1", kind: "review", worker: "lead" },
+    { id: "q1", kind: "research", worker: "lead" },
+    { id: "b2", kind: "build", worker: "coder" },
+  ];
+  const problems = selfWorkProblems(steps, "lead", ["coder", "tester"]);
+  assert.deepEqual(problems.map((line) => /Step “([^”]+)”/.exec(line)![1]), ["b1", "w1", "t1", "r1"]);
+  assert.match(problems[0]!, /gives build work to you, the lead: give it to the member whose role fits \(@coder, @tester\)/);
+  assert.deepEqual(selfWorkProblems([{ id: "b2", kind: "build", worker: "coder" }], "lead", ["coder"]), []);
+});
+
+test("node_assign's plan: one requirement and the member's step; with a reviewer, what done looks like must pass its review", () => {
+  const shape = (plan: ReturnType<typeof assignmentPlan>): PlanShape => ({ requirements: plan.requirements, deferred: plan.deferred, constraints: plan.constraints, steps: plan.steps.map((row) => ({ ...row, worker: row.to })) });
+  const alone = assignmentPlan({ to: "coder", deliverable: "Build graphkit in the graphkit folder.", done: ["python3 -m unittest passes"], kind: "build", folder: "graphkit", notes: ["stdlib only"] });
+  assert.equal(alone.steps.length, 1, "the card shows one row");
+  assert.deepEqual(alone.requirements[0]!.acceptance, [], "nobody else judges it, so nothing must pass a check");
+  assert.match(alone.steps[0]!.brief, /Done when:\n- python3 -m unittest passes/);
+  assert.deepEqual(alone.constraints, { folder: "graphkit", notes: ["stdlib only"] });
+  assert.deepEqual(validatePlan(shape(alone), { briefMax: BRIEF_MAX }), []);
+
+  const reviewed = assignmentPlan({ to: "coder", deliverable: "Build graphkit.", done: ["bfs visits in ascending order", "topo_sort raises ValueError on a cycle"], kind: "build", reviewer: "reviewer" });
+  assert.deepEqual(reviewed.steps.map((row) => [row.id, row.to, row.kind, row.verifies ?? null]), [["work", "coder", "build", null], ["review", "reviewer", "review", "work"]]);
+  assert.deepEqual(reviewed.requirements[0]!.acceptance.map((row) => [row.id, row.mandatory]), [["A1", undefined], ["A2", undefined]], "mandatory by default: the review judges them");
+  assert.deepEqual(validatePlan(shape(reviewed), { briefMax: BRIEF_MAX }), []);
+  assert.ok(assignmentPlan({ to: "coder", deliverable: "x".repeat(BRIEF_MAX), done: ["y".repeat(400)], kind: "build" }).steps[0]!.brief.length <= BRIEF_MAX);
 });

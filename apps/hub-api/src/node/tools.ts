@@ -320,7 +320,8 @@ export function nodeTools(scope: NodeScope): AnyHubTool[] {
       const verdict = verdictOf(row.kind, input, criteria.mandatory, criteria.judged);
       // A report that contradicts its own checks goes back to the worker to fix, rather than being guessed at.
       if (verdict.problem && input.outcome !== "blocked") throw new ToolBlockedError(verdict.problem, "Report again: name each check with its verdict, and choose the outcome they support.");
-      await finishStep(ctx.app, step.planId, step.stepId, { status: input.outcome === "blocked" ? "blocked" : "done", result: input.summary, report: input });
+      // The turn that reports: a result from a turn that began after an owner's change reached the step has it in (missions-core.ts).
+      await finishStep(ctx.app, step.planId, step.stepId, { status: input.outcome === "blocked" ? "blocked" : "done", result: input.summary, report: input }, { turnId: scope.turnId });
       // A helper's thread shows what it reported (posted by code: it wakes nobody).
       if (node.parentNodeId) {
         const thread = await helperRoomOf(prisma, node.id);
@@ -461,6 +462,7 @@ export function nodeTools(scope: NodeScope): AnyHubTool[] {
             originRoomId: scope.room.id,
             originPrivate: Boolean(scope.privateTo),
             visibleTo,
+            ownerWords: scope.ownerWords ?? null,
             step: {
               node: target,
               handle: member.handle,

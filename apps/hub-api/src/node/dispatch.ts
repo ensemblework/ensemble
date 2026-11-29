@@ -25,7 +25,9 @@ import { parallelMode } from "./parallel.js";
 import { placeStep, type Located } from "./placement.js";
 import { packetOrigin, stepProgress, storeStepPacket, type PlanData, type PlanStep } from "./plans.js";
 import { CHECKING_KINDS, reportFormatOf } from "./report.js";
-import { charterOf } from "./templates.js";
+import { workCharter } from "./templates.js";
+import { roleCharter } from "./charters.js";
+import { activeHeuristics } from "./heuristics.js";
 import { computerWorkAsks, holdForOwner, nodeRunProfile, ownerContext, SendInput, sendToSession, StartInput, startSession, type SessionCall, type SessionEnv, type Started } from "./sessions.js";
 import { updateMessageData } from "./store.js";
 
@@ -122,7 +124,8 @@ function why(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function envFor(app: FastifyInstance, node: NodeAgent, roomId: string, planId: string, stepId: string): Promise<SessionEnv | null> {
+/** The session tools' setting for a step's node working on its step (node/amend.ts sends its owner's change the same way). */
+export async function envFor(app: FastifyInstance, node: NodeAgent, roomId: string, planId: string, stepId: string): Promise<SessionEnv | null> {
   const prisma = app.prisma;
   const [room, card] = await Promise.all([prisma.nodeRoom.findUnique({ where: { id: roomId } }), prisma.nodeMessage.findUnique({ where: { id: planId }, select: { visibleTo: true } })]);
   if (!room) return null;
@@ -147,9 +150,26 @@ export async function packetWho(prisma: PrismaClient, data: PlanData, step: Pick
   const origin = nodeWebOrigin();
   return {
     ownerName: owner?.name || "your owner",
-    node: { name: node.name, handle: node.slug, role: node.role, templateId: node.templateId, charter: charterOf(node) },
+    // Its charter, or its role's when it has none (node/charters.ts): "Your role" in the packet.
+    node: { name: node.name, handle: node.slug, role: node.role, templateId: node.templateId, charter: workCharter(node) },
     planUrl: origin ? `${origin}/r/${data.originRoomId}` : null,
+    roster: await crewLine(prisma, data.missionId, data.leadNodeId),
+    ownerWordsChars: activeHeuristics().crew.ownerWordsChars,
   };
+}
+
+/** The crew of the plan's room, one item per node: "@handle (role)", its lead first. */
+async function crewLine(prisma: PrismaClient, planId: string, leadNodeId: string): Promise<string[]> {
+  const card = await prisma.nodeMessage.findUnique({ where: { id: planId }, select: { roomId: true } });
+  if (!card) return [];
+  const members = await prisma.nodeRoomMember.findMany({ where: { roomId: card.roomId, nodeId: { not: null } }, orderBy: { joinedAt: "asc" }, select: { nodeId: true, handle: true } });
+  const nodes = await prisma.nodeAgent.findMany({ where: { id: { in: members.map((row) => row.nodeId!) } }, select: { id: true, role: true, slug: true } });
+  const roleOf = (id: string) => {
+    const row = nodes.find((candidate) => candidate.id === id);
+    return id === leadNodeId ? "lead" : (roleCharter(row ?? {})?.id ?? row?.role ?? "node");
+  };
+  const ordered = [...members.filter((row) => row.nodeId === leadNodeId), ...members.filter((row) => row.nodeId !== leadNodeId)];
+  return ordered.map((row) => `@${row.handle} (${roleOf(row.nodeId!)})`);
 }
 
 /** Compiles and stores the attempt's packet (or finds it stored): null when the attempt is over. */
