@@ -11,7 +11,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test, { after } from "node:test";
-import { LocalPageError, LocalPageServer, localPagePath, pageInFolders, resolveLocalPage } from "./local-pages.js";
+import { LocalPageError, LocalPageServer, localPagePath, resolveLocalPage } from "./local-pages.js";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "ensemble-local-pages-")));
 const site = join(base, "site");
@@ -67,22 +67,14 @@ test("a page is named by its full path, a file: URL or a path in the home folder
   }
 });
 
-test("a helper opens page files only in the folders its node gave it, named as for its other tools", () => {
-  assert.equal(pageInFolders("/home/mira/projects/counter/index.html", ["counter"]), true, "by the folder's label or last part");
-  assert.equal(pageInFolders("file:///home/mira/projects/counter/site/index.html", ["/home/mira/projects/counter"]), true, "by its full path");
-  assert.equal(pageInFolders("/home/mira/projects/other/index.html", ["counter", "/home/mira/projects/counter"]), false);
-  assert.equal(pageInFolders("/home/mira/projects/counter-old/index.html", ["/home/mira/projects/counter"]), false, "a name that starts the same is another folder");
-  assert.equal(pageInFolders("https://example.com/counter/index.html", ["counter"]), null, "a web address is not a page file");
-});
-
-test("a page inside a folder the work may read is served from that folder; the innermost folder that holds it", async () => {
+test("a page inside a folder the work may read is served from its own folder alone; the innermost work folder holds it", async () => {
   const page = await resolveLocalPage(join(site, "index.html"), [site]);
-  assert.deepEqual(page, { root: site, real: join(site, "index.html"), rel: "index.html", suffix: "" });
+  assert.deepEqual(page, { folder: site, root: site, real: join(site, "index.html"), rel: "index.html", suffix: "" });
   const byUrl = await resolveLocalPage(`${pathToFileURL(join(site, "index.html")).href}#count`, [base, site]);
-  assert.equal(byUrl.root, site, "the folder nearest the page");
+  assert.equal(byUrl.folder, site, "the work folder nearest the page");
   assert.equal(byUrl.suffix, "#count");
-  const folder = await resolveLocalPage(join(site, "docs"), [site]);
-  assert.equal(folder.rel, "docs/index.html", "a folder opens its index.html");
+  const docs = await resolveLocalPage(join(site, "docs"), [site]);
+  assert.deepEqual([docs.folder, docs.root, docs.rel], [site, join(site, "docs"), "index.html"], "a page in a subfolder is served from that subfolder, never its parents");
 });
 
 test("outside the folders, `..`, a link out, hidden or key files, a folder without a page and /proc are refused with what to do", async () => {
@@ -125,9 +117,18 @@ test("the server answers only for its folder: its files, for its own host; never
     assert.equal((await fetchFrom(server, "/index.html", { method: "POST" })).status, 405);
     assert.equal(server.fileUrl(`${server.origin}/css/app.css?x=1`), `${pathToFileURL(join(site, "css", "app.css")).href}?x=1`, "the work reads the page's own address");
     assert.equal(server.fileUrl("https://example.com/css/app.css"), null);
-    assert.equal(server.url({ root: site, real: join(site, "index.html"), rel: "index.html", suffix: "#count" }), `${server.origin}/index.html#count`);
+    assert.equal(server.url({ folder: site, root: site, real: join(site, "index.html"), rel: "index.html", suffix: "#count" }), `${server.origin}/index.html#count`);
   } finally {
     await server.stop();
   }
   await assert.rejects(fetchFrom(server, "/index.html"), "stopped: nothing listens there any more");
+  // A page in a subfolder reaches its own folder only: never the folder above it, its siblings or their files.
+  const docs = await LocalPageServer.start(join(site, "docs"));
+  try {
+    assert.equal((await fetchFrom(docs, "/index.html")).status, 200);
+    for (const path of ["/../css/app.css", "/%2e%2e/css/app.css", "/css/app.css", "/../linked.html"]) assert.equal((await fetchFrom(docs, path)).status, 404, path);
+    for (const path of ["/../index.html", "/%2e%2e/index.html"]) assert.doesNotMatch((await fetchFrom(docs, path)).body, /Count: 0/, `${path} is its own index.html, never the folder above`);
+  } finally {
+    await docs.stop();
+  }
 });

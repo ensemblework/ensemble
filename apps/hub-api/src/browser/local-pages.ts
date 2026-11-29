@@ -2,15 +2,19 @@
  * Static pages on this computer, shown in the Ensemble browser without anyone starting a server
  * (docs/25 §10): a page file named by its full path or a file: URL, inside a folder the work may read
  * (a run's folder, a folder the owner shares, a node's own folder), is served to the work's tabs from
- * a one-off address of this computer, `http://<random>.localhost:<port>/`, made for that folder alone
- * and stopped when the work's last tab closes (browser/broker.ts).
+ * a one-off address of this computer, `http://<random>.localhost:<port>/`, made for the page's own
+ * folder alone (its subfolders too, never the folders above it: the page's scripts can fetch what is
+ * served) and stopped when the work's last tab closes (browser/broker.ts).
  *
  * The page is never opened as file:. Chromium lets a file: page load any other file: (an iframe of a
  * key file shows in a screenshot) and list any folder, while an http page can reach no file: at all.
  * The server answers only GET and HEAD for its own host name and port (another name, as with DNS
  * rebinding or a guess at the port, gets nothing), only real files whose real path (links followed)
  * stays in the folder, never a hidden, key or hard-linked file, never a folder listing, and each
- * opened file is checked again against its path, so swapping a folder for a link meanwhile is caught.
+ * opened file is checked again against its path, so swapping a folder for a link meanwhile is caught:
+ * on Linux by the opened descriptor's own path; on macOS and Windows, where Node cannot read it, by
+ * the file's identity before and after the open, which a link swapped in and back between those
+ * checks escapes.
  */
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
@@ -18,7 +22,7 @@ import { open, readlink, realpath, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
-import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { credentialPathReason } from "../evidence/limits.js";
 import { refusedPath } from "../workspace/folder-read.js";
@@ -34,8 +38,11 @@ export class LocalPageError extends Error {
   }
 }
 
-/** A page the work may open: the folder that serves it, its real path, its path in that folder (`a/b.html`) and the query or fragment asked for. */
-export type LocalPage = { root: string; real: string; rel: string; suffix: string };
+/**
+ * A page the work may open: the work's folder that holds it (`folder`, what the policy judges), the
+ * page's own folder that serves it (`root`), its real path, its name there and the query or fragment asked for.
+ */
+export type LocalPage = { folder: string; root: string; real: string; rel: string; suffix: string };
 
 /** The largest file the server sends. */
 const MAX_FILE = 100 * 1024 * 1024;
@@ -100,28 +107,6 @@ export function localPagePath(address: string, home = homedir()): { path: string
   return null;
 }
 
-/**
- * Whether a page address names a file in one of the folders a helper was given, as the server reads
- * them (a label, a full path or a last part, as with its other tools): a full path holds the page, or
- * the page lies in a folder of that name. Null when the address is not a page file. The computer still
- * opens it only from a folder the owner shares, judged by real paths.
- */
-export function pageInFolders(address: string, folders: readonly string[]): boolean | null {
-  const page = localPagePath(address);
-  if (!page) return null;
-  const path = page.path.replace(/\\/g, "/");
-  const dirs = path.split("/").filter(Boolean).slice(0, -1).map((part) => part.toLowerCase());
-  return folders.some((name) => {
-    const full = localPagePath(name);
-    if (full) {
-      const top = full.path.replace(/\\/g, "/").replace(/\/+$/, "");
-      return path.startsWith(`${top}/`);
-    }
-    const last = name.trim().replace(/[\\/]+$/, "").split(/[\\/]/).at(-1)?.toLowerCase() ?? "";
-    return Boolean(last) && dirs.includes(last);
-  });
-}
-
 /** Why a real path in `root` is never served, or null: outside it, hidden (dotfiles, .git), a key or a secret, Ensemble's own data. */
 function pageRefusal(root: string, real: string): string | null {
   if (!within(root, real, false)) return "outside";
@@ -133,9 +118,9 @@ function pageRefusal(root: string, real: string): string | null {
 }
 
 /**
- * The page an address names, and the folder that serves it: the innermost of `roots` that holds its
- * real path. Refused with what to do instead: outside every folder (directly or through a link), with
- * `..`, hidden or key files, a folder without an index.html (folders are never listed).
+ * The page an address names: the innermost of `roots` that holds its real path, and its own folder,
+ * which alone serves it. Refused with what to do instead: outside every folder (directly or through a
+ * link), with `..`, hidden or key files, a folder without an index.html (folders are never listed).
  */
 export async function resolveLocalPage(address: string, roots: readonly string[], name: (root: string) => string = (root) => root): Promise<LocalPage> {
   const named = localPagePath(address);
@@ -164,7 +149,7 @@ export async function resolveLocalPage(address: string, roots: readonly string[]
   }
   const why = pageRefusal(root, real);
   if (why) throw new LocalPageError("refused", why === "outside" ? `${path} is outside ${names.get(root)}.` : why);
-  return { root, real, rel: relative(root, real).split(sep).join("/"), suffix: named.suffix };
+  return { folder: root, root: dirname(real), real, rel: basename(real), suffix: named.suffix };
 }
 
 /** A file to send, opened without following a link and checked again against its path; null when it may not be sent. */
