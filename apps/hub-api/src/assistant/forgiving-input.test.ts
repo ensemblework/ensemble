@@ -61,10 +61,16 @@ test("hub_search_context clamps a limit past its most", () => {
   assert.match(read.notes[0]!, /limit: 50 is above the most this tool takes, so 30/);
 });
 
-test("node_session_start reads copilot as copilot-cli, and a number in a string as a number", () => {
-  const sent = { title: "Fix it", prompt: "Fix the bug", agent: "copilot", newSession: "true" };
+test("node_session_start acts, so copilot is refused with the value it means, and a key alias still reads", () => {
+  const sent = { title: "Fix it", prompt: "Fix the bug", agent: "copilot" };
   assert.equal(StartInput.safeParse(sent).success, false);
-  const read = parseLeniently(StartInput, sent);
+  const acts = parseLeniently(StartInput, sent, { write: true });
+  assert.ok(!acts.ok);
+  assert.match(acts.message, /agent: .*Did you mean “copilot-cli”\?/);
+  const renamed = parseLeniently(StartInput, { title: "Fix it", prompt: "Fix the bug", agent: "copilot-cli", repository: "ensemblework/ensemble" }, { write: true });
+  assert.ok(renamed.ok && renamed.data.repoUrl === "ensemblework/ensemble", "repository read as repoUrl: a key alias, nothing guessed");
+  // A tool that only reads keeps every repair.
+  const read = parseLeniently(StartInput, { ...sent, newSession: "true" });
   assert.ok(read.ok);
   assert.equal(read.data.agent, "copilot-cli");
   assert.equal(read.data.newSession, true);
@@ -97,13 +103,12 @@ test("a long string is cut for a tool that only reads, and refused with its leng
   assert.ok(reads.ok);
   assert.deepEqual(reads.data, { query: "speculativ", tags: ["a", "b"] });
   const body = z.object({ title: z.string().max(10), body: z.string().max(10) });
-  const writes = parseLeniently(body, { title: "Speculative decoding", body: "speculative decoding" });
+  const writes = parseLeniently(body, { title: "Rent", body: "speculative decoding" }, { write: true });
   assert.ok(!writes.ok);
   assert.equal(writes.message, "body: 20 characters, and at most 10 fit. Shorten it, or split it over several calls.");
-  // A title is cut, even for a write, and said.
-  const titled = parseLeniently(body, { title: "Speculative decoding", body: "short" });
-  assert.ok(titled.ok && titled.data.title === "Speculati" + "v");
-  assert.match(titled.notes.join(" "), /title: cut to 10 of 20 characters/);
+  // A title is refused for a write too, with its length.
+  const titled = parseLeniently(body, { title: "Speculative decoding", body: "short" }, { write: true });
+  assert.ok(!titled.ok && /title: 20 characters, and at most 10 fit/.test(titled.message));
 });
 
 test("values in other forms: one item for a list, null for an optional field, JSON for an object, a uuid in a link", () => {
@@ -168,4 +173,33 @@ test("a repository given as people write it is its clone address", () => {
     ["https://gitlab.com/group/project/-/tree/main", "https://gitlab.com/group/project"],
   ];
   for (const [given, address] of cases) assert.equal(repoAddress(given), address, given);
+});
+
+test("a tool that writes or acts gets only key aliases and dates: no clamped number, no guessed value, no dropped key, no cut text", () => {
+  const pay = z.object({ amount: z.number().max(50), mode: z.enum(["all", "done"]), delivery: z.enum(["push", "push_pr", "local"]), title: z.string().max(10), due: z.string().datetime().optional() });
+  const base = { amount: 20, mode: "all", delivery: "push", title: "Pay rent" };
+  const cases: Array<[Record<string, unknown>, RegExp]> = [
+    [{ ...base, amount: 500 }, /amount: .*50/],
+    [{ ...base, mode: "all_done" }, /mode: Invalid enum value\. Expected 'all' \| 'done', received 'all_done'/],
+    [{ ...base, delivery: "push_and_pr" }, /delivery: Invalid enum value/],
+    [{ ...base, title: "Pay the rent today" }, /title: 18 characters, and at most 10 fit/],
+    [{ ...base, amount: "20" }, /amount: Expected number, received string/],
+    [{ ...base, confirm: false }, /confirm: not an input of this tool \(it takes amount, mode, delivery, title, due\)\. Call again without it\./],
+  ];
+  for (const [sent, why] of cases) {
+    const acts = parseLeniently(pay, sent, { write: true });
+    assert.ok(!acts.ok, JSON.stringify(sent));
+    assert.match(acts.message, why);
+  }
+  // The same unknown key is refused by a strict schema too, and never dropped.
+  const strict = parseLeniently(pay.strict(), { ...base, confirm: false }, { write: true });
+  assert.ok(!strict.ok && /confirm: not an input of this tool/.test(strict.message));
+  // A key alias and a date still read.
+  const fine = parseLeniently(pay, { amount: 20, mode: "all", delivery: "push", Title: "Rent", due: "2026-12-01" }, { write: true, timeZone: "Asia/Kolkata" });
+  assert.ok(fine.ok, fine.ok ? "" : fine.message);
+  assert.equal(fine.data.title, "Rent");
+  assert.equal(fine.data.due, "2026-11-30T18:30:00.000Z");
+  // A unit conversion is a guess at what was meant: refused for an action.
+  const wait = parseLeniently(z.object({ timeoutMs: z.number().optional() }), { seconds: 5 }, { write: true });
+  assert.ok(!wait.ok && /seconds: not an input of this tool \(it takes timeoutMs\)/.test(wait.message));
 });
