@@ -114,6 +114,8 @@ const RULES: Rule[] = [
   ["GET", "/api/desk/live", "shared"],
   ["GET", "/api/meetings/imported", "shared"],
   ["GET", "/api/meetings/notes/:id", "shared"],
+  // Adds someone from Ensemble's read to People and the meeting: as POST /api/people, editors may.
+  ["POST", "/api/meetings/notes/:id/people", "shared"],
   ["GET", "/api/ensemble/replies", "shared"],
   ["POST", "/api/ensemble/replies/:id/applied", "shared"],
   ["GET", "/api/preferences", "shared"],

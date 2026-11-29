@@ -1,13 +1,13 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { CalendarDays, FileText, NotebookPen } from "lucide-react";
+import { CalendarDays, FileText, NotebookPen, Video } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { CalendarEvent } from "@/lib/api";
 import { MEETING_QUERY, meetingsApi, PROVIDER_LABEL, PROVIDER_LOGO, providerForUrl } from "@/lib/api-meetings";
 import { BrandLogo } from "../connectors/brand-logo";
 import { Spinner } from "../ui";
-import { meetingWhen } from "./meeting-time";
+import { meetingWhen, useMeetingZone } from "./meeting-time";
 
 const HOUR = 3_600_000;
 const SHOWN = 4;
@@ -21,11 +21,11 @@ function phase(event: CalendarEvent, now: number): "live" | "upcoming" | "past" 
   return start > now ? "upcoming" : "past";
 }
 
-function soon(event: CalendarEvent, now: number): string {
+function soon(event: CalendarEvent, now: number, zone: string): string {
   const minutes = Math.round((new Date(event.start).getTime() - now) / 60_000);
   if (minutes <= 0) return "Now";
   if (minutes < 60) return `In ${minutes} min`;
-  return meetingWhen(event.start);
+  return meetingWhen(event.start, { zone });
 }
 
 /** Calendar events from the last week to two days ahead; one cached read shared by the page and the strip. */
@@ -61,6 +61,7 @@ export function CalendarMeetings({
 }) {
   const [all, setAll] = useState(false);
   const calendar = useMeetingCalendar();
+  const zone = useMeetingZone();
   const now = Date.now();
   const events = useMemo(() => {
     const rows = (calendar.data?.events ?? []).filter((event) => !event.allDay);
@@ -87,7 +88,7 @@ export function CalendarMeetings({
             <li key={event.id} className="calendar-meeting" data-phase={when}>
               <p className="calendar-meeting-when">
                 {when === "live" ? <span className="calendar-live">Now</span> : null}
-                <time dateTime={event.start}>{when === "upcoming" ? soon(event, now) : meetingWhen(event.start)}</time>
+                <time dateTime={event.start}>{when === "upcoming" ? soon(event, now, zone) : meetingWhen(event.start, { zone })}</time>
               </p>
               <p className="calendar-meeting-title" title={event.title}>{event.title || "Meeting"}</p>
               <p className="calendar-meeting-app">
@@ -101,6 +102,9 @@ export function CalendarMeetings({
                     {starting === event.id ? <Spinner size={12} /> : <NotebookPen size={13} aria-hidden />}Take notes
                   </button>
                 )}
+                {when === "live" && event.joinUrl ? (
+                  <a href={event.joinUrl} target="_blank" rel="noopener noreferrer" className="btn"><Video size={13} aria-hidden />Join</a>
+                ) : null}
                 {link.noteId ? (
                   <button type="button" className="btn" onClick={() => onOpenNote(link.noteId!)}><FileText size={13} aria-hidden />Transcript</button>
                 ) : provider && when === "past" ? (

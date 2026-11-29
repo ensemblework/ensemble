@@ -13,12 +13,14 @@ import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { catalogWithState } from "../connectors/catalog.js";
 import { itemKey } from "../connectors/meetings/actions.js";
+import { proposalsOf } from "../connectors/meetings/proposals.js";
+import { normalisedName } from "../people/identity.js";
 import { MEETING_SOURCES } from "../connectors/meetings/index.js";
 import { importMeetMeeting, listMeetMeetings } from "../connectors/meetings/google-meet.js";
 import { REMOTE, REMOTE_PROVIDERS, MeetingFetchProblem, providerForUrl, type RemoteProvider } from "../connectors/meetings/remote.js";
 import { importRequestedMeetings } from "../connectors/meetings/requested-import.js";
 import { importTeamsMeeting, listTeamsMeetings } from "../connectors/meetings/teams.js";
-import { importTranscript, previewTranscript, transcriptFileLimit, TranscriptError } from "../connectors/meetings/transcript-import.js";
+import { importTranscript, matchPerson, placeholderName, previewTranscript, speakerName, transcriptFileLimit, TranscriptError } from "../connectors/meetings/transcript-import.js";
 import { readTranscript } from "../connectors/meetings/transcript-parse.js";
 import { isMeetingVendor, MEETING_VENDORS, originLabel } from "../connectors/meetings/types.js";
 import { importZoomMeeting, listZoomMeetings } from "../connectors/meetings/zoom.js";
@@ -61,6 +63,43 @@ function sourceLabel(row: Pick<NoteRow, "externalSource" | "source">, extraction
   return row.externalSource ? originLabel(row.externalSource) : row.source;
 }
 
+/** Words that say nothing about what is asked: two asks that share only these are different asks. */
+const FILLER = new Set([
+  "the", "and", "for", "with", "from", "into", "onto", "about", "before", "after", "this", "that", "these", "those", "then", "than",
+  "will", "shall", "can", "could", "would", "should", "must", "need", "needs", "let", "lets", "get", "got", "yes", "okay", "please", "just", "also",
+  "you", "your", "our", "ours", "their", "they", "them", "she", "her", "his", "him", "its", "are", "was", "were", "has", "have", "had", "been",
+  "all", "any", "some", "out", "off", "not", "don", "won", "didn", "doesn", "isn", "aren",
+]);
+
+const askWords = (value: string) => new Set(normalisedName(value).split(" ").filter((word) => word.length > 2 && !FILLER.has(word)));
+
+/** How alike two wordings of an ask are: the words they share, out of the longer one's words. */
+export function askOverlap(a: string, b: string): number {
+  const left = askWords(a);
+  const right = askWords(b);
+  if (!left.size || !right.size) return 0;
+  let shared = 0;
+  for (const word of left) if (right.has(word)) shared += 1;
+  return shared / Math.max(left.size, right.size);
+}
+
+/**
+ * The task Ensemble's read proposed for an action item: the read quotes the sentence the item was
+ * found in (most of its words), or its title is nearly the item's words. The closest one wins.
+ */
+export function readTaskFor(textOfItem: string, ai: unknown): string | null {
+  const items = ai && typeof ai === "object" ? list<Record<string, unknown>>((ai as Record<string, unknown>).items) : [];
+  let best: { id: string; score: number } | null = null;
+  for (const item of items) {
+    if (typeof item.taskId !== "string") continue;
+    const quote = typeof item.quote === "string" ? askOverlap(textOfItem, item.quote) : 0;
+    const title = typeof item.title === "string" ? askOverlap(textOfItem, item.title) : 0;
+    const score = Math.max(quote >= 0.6 ? quote : 0, title >= 0.75 ? title : 0);
+    if (score && (!best || score > best.score)) best = { id: item.taskId, score };
+  }
+  return best?.id ?? null;
+}
+
 /** An imported note as the Meetings page and the assistant show it. */
 export function importedNoteView(row: NoteRow, people: Map<string, string>) {
   const extraction = (row.extraction && typeof row.extraction === "object" ? row.extraction : {}) as Record<string, unknown>;
@@ -68,6 +107,12 @@ export function importedNoteView(row: NoteRow, people: Map<string, string>) {
   const event = row.eventArtifact && !row.eventArtifact.deletedAt ? row.eventArtifact : null;
   const duration = count(extraction.durationSeconds);
   const madeFrom = new Map(row.tasks.filter((task) => task.sourceRef).map((task) => [task.sourceRef!, task.id]));
+  const live = new Set(row.tasks.map((task) => task.id));
+  // An action item the read also proposed shows that task (Review), never a second Make task.
+  const fromRead = (value: string) => {
+    const id = readTaskFor(value, extraction.ai);
+    return id && live.has(id) ? id : null;
+  };
   const key = (value: string) => `meeting:${row.externalSource ?? row.source}:${row.externalId ?? row.id}:${itemKey(value)}`;
   return {
     id: row.id,
@@ -87,7 +132,7 @@ export function importedNoteView(row: NoteRow, people: Map<string, string>) {
         due: text(item.due),
         url: text(item.url),
         at: text(item.at),
-        taskId: madeFrom.get(key(String(item.text))) ?? null,
+        taskId: madeFrom.get(key(String(item.text))) ?? fromRead(String(item.text)),
       })),
     waitingOn: list<Item>(extraction.waitingOn)
       .filter((item) => text(item.text))
@@ -102,7 +147,8 @@ export function importedNoteView(row: NoteRow, people: Map<string, string>) {
     event: event ? { id: event.id, title: event.title, url: event.url, startsAt: event.ts.toISOString() } : null,
     project: row.project,
     people: row.personIds.map((id) => ({ id, name: people.get(id) ?? null })).filter((row) => row.name),
-    tasks: row.tasks.map(({ id, title, status }) => ({ id, title, status })),
+    /** `fromRead`: proposed by Ensemble's read, which shows it with its quote. */
+    tasks: row.tasks.map(({ id, title, status, sourceRef }) => ({ id, title, status, fromRead: Boolean(sourceRef?.startsWith("meeting-ai:")) })),
     inSeries: Boolean(row.seriesKey),
     /** The meeting AI pass (connectors/meetings/ai.ts): null when it was never asked for. */
     aiStatus: row.aiStatus,
@@ -192,6 +238,9 @@ async function fetchOne(userId: string, provider: RemoteProvider, input: { ref?:
   return importZoomMeeting(userId, { ref: input.ref && !isUrl(input.ref) ? input.ref : null, joinUrl: input.joinUrl ?? (input.ref && isUrl(input.ref) ? input.ref : null), eventId: input.eventId, title: input.title, start: input.start });
 }
 
+/** Imported meetings per page of the Meeting notes shelf. */
+export const IMPORTED_PAGE = 50;
+
 export async function meetingNoteRoutes(app: FastifyInstance): Promise<void> {
   const { prisma } = app;
 
@@ -200,15 +249,19 @@ export async function meetingNoteRoutes(app: FastifyInstance): Promise<void> {
     return row ? importedNoteView(row, await peopleNames(prisma, userId, [row])) : null;
   };
 
+  /** Imported meetings, newest first, 50 at a time (`skip`); `more` when older ones remain. */
   app.get("/api/meetings/imported", async (request) => {
+    const { skip } = z.object({ skip: z.coerce.number().int().min(0).default(0) }).parse(request.query);
     const rows = await prisma.meetingNote.findMany({
       where: { userId: request.userId, deletedAt: null, externalSource: { not: null } },
       select: NOTE_SELECT,
-      orderBy: [{ occurredAt: "desc" }, { askedAt: "desc" }],
-      take: 50,
+      orderBy: [{ occurredAt: "desc" }, { askedAt: "desc" }, { id: "desc" }],
+      skip,
+      take: IMPORTED_PAGE + 1,
     });
-    const people = await peopleNames(prisma, request.userId, rows);
-    return { notes: rows.map((row) => importedNoteView(row, people)) };
+    const page = rows.slice(0, IMPORTED_PAGE);
+    const people = await peopleNames(prisma, request.userId, page);
+    return { notes: page.map((row) => importedNoteView(row, people)), more: rows.length > IMPORTED_PAGE };
   });
 
   app.get("/api/meetings/notes/:id", async (request, reply) => {
@@ -240,7 +293,10 @@ export async function meetingNoteRoutes(app: FastifyInstance): Promise<void> {
     await prisma.$transaction([
       prisma.meetingNote.update({ where: { id: row.id }, data: { deletedAt: now } }),
       ...(row.transcriptArtifactId ? [prisma.artifact.updateMany({ where: { id: row.transcriptArtifactId, userId: request.userId, deletedAt: null }, data: { deletedAt: now } })] : []),
+      // Proposals nobody accepted go with the meeting (and come back with it); tasks made from it stay.
+      prisma.task.updateMany({ where: proposalsOf(request.userId, row.id, null), data: { deletedAt: now } }),
     ]);
+    sseHub.publish(request.userId, { event: "task", data: { meetingNoteId: row.id } });
     return { deleted: true };
   });
 
@@ -251,7 +307,9 @@ export async function meetingNoteRoutes(app: FastifyInstance): Promise<void> {
     await prisma.$transaction([
       prisma.meetingNote.update({ where: { id: row.id }, data: { deletedAt: null } }),
       ...(row.transcriptArtifactId ? [prisma.artifact.updateMany({ where: { id: row.transcriptArtifactId, userId: request.userId, deletedAt: row.deletedAt }, data: { deletedAt: null } })] : []),
+      prisma.task.updateMany({ where: proposalsOf(request.userId, row.id, row.deletedAt), data: { deletedAt: null } }),
     ]);
+    sseHub.publish(request.userId, { event: "task", data: { meetingNoteId: row.id } });
     return { note: await noteById(request.userId, row.id) };
   });
 
@@ -290,18 +348,54 @@ export async function meetingNoteRoutes(app: FastifyInstance): Promise<void> {
     return { note: await noteById(request.userId, note.id), tasksMoved: moved };
   });
 
+  /**
+   * "Also in the meeting" from Ensemble's read: the person (matched by name, else added to People)
+   * joins the meeting's people, its notes session's too, and leaves the read's list of new people.
+   */
+  app.post("/api/meetings/notes/:id/people", async (request, reply) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const body = z.object({ name: z.string().trim().min(1).max(120), role: z.string().trim().max(120).nullish() }).strict().parse(request.body);
+    const note = await prisma.meetingNote.findFirst({ where: { id, userId: request.userId, deletedAt: null }, select: { id: true, personIds: true, extraction: true } });
+    if (!note) return reply.code(404).send({ error: "Meeting note not found." });
+    const name = speakerName(body.name);
+    if (placeholderName(name)) return reply.code(400).send({ error: `“${name}” is not a person's name.` });
+    const people = await prisma.person.findMany({ where: { userId: request.userId, deletedAt: null }, select: { id: true, name: true, email: true }, take: 5000 });
+    const person = matchPerson(name, people) ?? (await prisma.person.create({ data: { userId: request.userId, name, ...(body.role ? { role: body.role } : {}) }, select: { id: true, name: true, email: true } }));
+    const extraction = (note.extraction && typeof note.extraction === "object" ? note.extraction : {}) as Record<string, unknown>;
+    const ai = extraction.ai && typeof extraction.ai === "object" ? (extraction.ai as Record<string, unknown>) : null;
+    const lower = name.toLowerCase();
+    await prisma.$transaction([
+      prisma.meetingNote.update({
+        where: { id: note.id },
+        data: {
+          personIds: [...new Set([...note.personIds, person.id])],
+          ...(ai ? { extraction: { ...extraction, ai: { ...ai, newPeople: list<{ name?: unknown }>(ai.newPeople).filter((row) => typeof row.name !== "string" || speakerName(row.name).toLowerCase() !== lower) } } as Prisma.InputJsonValue } : {}),
+        },
+      }),
+      prisma.$executeRaw`UPDATE meeting_sessions SET person_ids = array_append(person_ids, ${person.id}) WHERE meeting_note_id = ${note.id} AND user_id = ${request.userId} AND NOT (${person.id} = ANY(person_ids))`,
+    ]);
+    sseHub.publish(request.userId, { event: "meetings", data: { id: note.id } });
+    return { person: { id: person.id, name: person.name }, note: await noteById(request.userId, note.id) };
+  });
+
   /** One action item → a task on the board that cites the meeting. Asking twice returns the same task. */
   app.post("/api/meetings/notes/:id/tasks", async (request, reply) => {
     const { id } = request.params as { id: string };
     const body = z.object({ text: z.string().trim().min(3).max(500), owner: z.string().trim().max(120).nullish() }).strict().parse(request.body);
     const note = await prisma.meetingNote.findFirst({
       where: { id, userId: request.userId, deletedAt: null },
-      select: { id: true, title: true, source: true, externalSource: true, externalId: true, occurredAt: true, askedAt: true, projectId: true, personIds: true },
+      select: { id: true, title: true, source: true, externalSource: true, externalId: true, occurredAt: true, askedAt: true, projectId: true, personIds: true, extraction: true },
     });
     if (!note) return reply.code(404).send({ error: "Meeting note not found." });
     const sourceRef = `meeting:${note.externalSource ?? note.source}:${note.externalId ?? note.id}:${itemKey(body.text)}`;
     const existing = await prisma.task.findFirst({ where: { userId: request.userId, sourceRef, deletedAt: null }, select: { id: true, title: true, status: true } });
     if (existing) return { task: existing, created: false };
+    // The same ask from this meeting already on the board: Ensemble's read proposed it, or a task made from it says it.
+    const fromMeeting = await prisma.task.findMany({ where: { userId: request.userId, meetingNoteId: note.id, deletedAt: null }, select: { id: true, title: true, status: true } });
+    const readId = readTaskFor(body.text, (note.extraction as Record<string, unknown> | null)?.ai);
+    const wanted = normalisedName(body.text.replace(/[.\s]+$/, ""));
+    const twin = fromMeeting.find((task) => task.id === readId) ?? fromMeeting.find((task) => normalisedName(task.title) === wanted);
+    if (twin) return { task: twin, created: false };
     const people = body.owner
       ? await prisma.person.findMany({ where: { userId: request.userId, deletedAt: null, id: { in: note.personIds }, name: { equals: body.owner, mode: "insensitive" } }, select: { id: true }, take: 1 })
       : [];

@@ -47,7 +47,8 @@ export type ImportedMeetingNote = {
   event: { id: string; title: string; url: string | null; startsAt: string } | null;
   project: { id: string; name: string } | null;
   people: Array<{ id: string; name: string | null }>;
-  tasks: Array<{ id: string; title: string; status: string }>;
+  /** `fromRead`: proposed by Ensemble's read, which lists it with its quote. */
+  tasks: Array<{ id: string; title: string; status: string; fromRead?: boolean }>;
   /** Another meeting of the same series can be found. */
   inSeries?: boolean;
   /** The model's read of the meeting (Settings › Automations › Suggest tasks from meetings, or Suggest tasks). */
@@ -118,7 +119,8 @@ export const connectedApi = {
   linkContainer: (input: { projectId: string; source: string; containerId: string; containerName?: string }) =>
     post<{ link: ProjectLink; applied: { artifacts: number; tasks: number } }>("/api/project-links", input),
   unlinkContainer: (id: string) => del<void>(`/api/project-links/${encodeURIComponent(id)}`),
-  importedMeetings: () => get<{ notes: ImportedMeetingNote[] }>("/api/meetings/imported"),
+  /** Newest first, 50 a page; `more` when older ones remain. */
+  importedMeetings: (skip = 0) => get<{ notes: ImportedMeetingNote[]; more?: boolean }>(`/api/meetings/imported${skip ? `?skip=${skip}` : ""}`),
   meetingNote: (id: string) => get<{ note: ImportedMeetingNote }>(`/api/meetings/notes/${encodeURIComponent(id)}`),
   identitySuggestions: () => get<{ suggestions: IdentitySuggestion[] }>("/api/people/identity-suggestions"),
   mergePeople: (keepId: string, otherId: string) => post<{ person: { id: string; name: string } }>(`/api/people/${encodeURIComponent(keepId)}/merge`, { otherId }),

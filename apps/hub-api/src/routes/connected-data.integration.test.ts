@@ -689,10 +689,26 @@ test("a pasted Teams transcript: action items become tasks once, and the note ca
   const unknownTask = await call(user, "POST", `/api/meetings/notes/${randomUUID()}/tasks`, "/api/meetings/notes/:id/tasks", "unknown-id", { text: item.text });
   assert.equal(unknownTask.statusCode, 404, unknownTask.body);
 
+  // "Also in the meeting": the person joins the meeting (added to People when new); a stand-in is refused.
+  const joined = await call(user, "POST", `/api/meetings/notes/${note.id}/people`, "/api/meetings/notes/:id/people", "happy-path", { name: "Priya Raman (Guest)", role: "Partner engineer" });
+  assert.equal(joined.statusCode, 200, joined.body);
+  assert.deepEqual(joined.json<{ note: NoteJson }>().note.people.map((row) => row.name).sort(), ["Arjun Rao", "Priya Raman"]);
+  const again = await user.inject({ method: "POST", url: `/api/meetings/notes/${note.id}/people`, payload: { name: "Priya Raman" } });
+  assert.equal(again.statusCode, 200, "the same person twice is no conflict");
+  assert.equal(await db.person.count({ where: { userId: user.id, name: "Priya Raman" } }), 1);
+  assert.equal((await call(other, "POST", `/api/meetings/notes/${note.id}/people`, "/api/meetings/notes/:id/people", "isolation", { name: "Priya Raman" })).statusCode, 404);
+  assert.equal((await call(user, "POST", `/api/meetings/notes/${randomUUID()}/people`, "/api/meetings/notes/:id/people", "unknown-id", { name: "Priya Raman" })).statusCode, 404);
+  assert.equal((await call(user, "POST", `/api/meetings/notes/${note.id}/people`, "/api/meetings/notes/:id/people", "invalid-input", { name: "Guest 1" })).statusCode, 400);
+
+  // A proposal nobody accepted goes with the meeting and comes back with it; the task made from it stays.
+  const proposal = await db.task.create({ data: { userId: user.id, title: "Send the migration plan", status: "proposed", createdBy: "agent", meetingNoteId: note.id, sourceRef: `meeting-ai:${note.id}:plan` } });
+
   const foreignDelete = await call(other, "DELETE", `/api/meetings/notes/${note.id}`, "/api/meetings/notes/:id", "isolation");
   assert.equal(foreignDelete.statusCode, 404, foreignDelete.body);
   const deleted = await call(user, "DELETE", `/api/meetings/notes/${note.id}`, "/api/meetings/notes/:id", "happy-path");
   assert.equal(deleted.statusCode, 200, deleted.body);
+  assert.ok((await db.task.findUniqueOrThrow({ where: { id: proposal.id } })).deletedAt, "its proposal left Today with it");
+  assert.equal((await db.task.findUniqueOrThrow({ where: { id: task.id } })).deletedAt, null, "the task made from it stays");
   assert.equal((await user.inject({ method: "GET", url: "/api/meetings/imported" })).json<{ notes: unknown[] }>().notes.length, 0);
   const unknownDelete = await call(user, "DELETE", `/api/meetings/notes/${randomUUID()}`, "/api/meetings/notes/:id", "unknown-id");
   assert.equal(unknownDelete.statusCode, 404);
@@ -701,6 +717,7 @@ test("a pasted Teams transcript: action items become tasks once, and the note ca
   const restored = await call(user, "POST", `/api/meetings/notes/${note.id}/restore`, "/api/meetings/notes/:id/restore", "happy-path");
   assert.equal(restored.statusCode, 200, restored.body);
   assert.equal((await user.inject({ method: "GET", url: "/api/meetings/imported" })).json<{ notes: unknown[] }>().notes.length, 1);
+  assert.equal((await db.task.findUniqueOrThrow({ where: { id: proposal.id } })).deletedAt, null, "Undo brings its proposal back");
   const unknownRestore = await call(user, "POST", `/api/meetings/notes/${randomUUID()}/restore`, "/api/meetings/notes/:id/restore", "unknown-id");
   assert.equal(unknownRestore.statusCode, 404);
 });

@@ -67,7 +67,8 @@ export function TranscriptImportDialog({ target, fileLimit, onClose, onImported 
       setPreview(result);
       setTitle(target.event?.title ?? result.title ?? (file ? file.name.replace(/\.[a-z0-9]+$/i, "") : ""));
       setWhen(localInput(target.event?.start ?? result.startedAt));
-      setAddPeople(new Set(result.speakers.filter((row) => !row.me && !row.person && /\s/.test(row.name) && !/^speaker\b/i.test(row.name)).map((row) => row.name)));
+      // Ticked only for someone the transcript lists as an attendee; never a stand-in such as "Unknown Speaker" or "Guest 1".
+      setAddPeople(new Set(result.speakers.filter((row) => !row.me && !row.person && row.listed && !row.placeholder && /\s/.test(row.name)).map((row) => row.name)));
     },
   });
   const save = useMutation({
@@ -205,7 +206,7 @@ export function TranscriptImportDialog({ target, fileLimit, onClose, onImported 
                       <span className="import-speaker-state">You</span>
                     ) : speaker.person ? (
                       <span className="import-speaker-state" data-matched>In People</span>
-                    ) : (
+                    ) : speaker.placeholder ? null : (
                       <label className="import-speaker-add">
                         <input
                           type="checkbox"

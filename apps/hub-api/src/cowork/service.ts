@@ -26,6 +26,7 @@ import { addCalendarDays, calendarLabel, weekBounds } from "./dates.js";
 import {
   CALENDAR_WRITE_MESSAGE,
   buildMeetingRecap,
+  currentRecap,
   decisionLines,
   extractiveAnswer,
   meetingPhase,
@@ -50,6 +51,7 @@ import {
 import { currentScope, isGuestIn } from "../sharing/context.js";
 import { markdownPlainText } from "@ensemble/shared-types";
 import { MORNING_BRIEF_KEY } from "../routines/service.js";
+import { proposalsOf } from "../connectors/meetings/proposals.js";
 
 type Db = PrismaClient;
 /** Meeting-session writes also run inside the assistant's Apply transaction. */
@@ -320,7 +322,7 @@ function sessionJson(row: {
     title: row.title,
     notes: row.notes,
     ...(withContent ? { content: meetingContent(row) } : {}),
-    recap: row.recap,
+    recap: currentRecap(row.recap),
     status: row.status,
     attachState: row.attachState,
     personIds: row.personIds,
@@ -442,7 +444,7 @@ export async function listMeetingCues(db: Db, userId: string, now = new Date()) 
       sessions
         .filter((row) => row.artifactId !== null && event.memberIds.includes(row.artifactId))
         .sort((left, right) => right.startedAt.getTime() - left.startedAt.getTime())[0] ?? null;
-    if (phase === "follow_up" && session && session.attachState !== "pending" && session.status === "ended") continue;
+    if (phase === "follow_up" && session && session.status === "ended") continue;
     const attendees = matchAttendees(names, people);
     // Last time, for an upcoming meeting of a series with earlier notes (cowork/prep.ts): it earns a cue even
     // with no one from People in it. Any other event needs people or notes.
@@ -518,7 +520,21 @@ export async function getMeetingSession(db: Db, userId: string, id: string) {
   const people = await db.person.findMany({ where: { userId, deletedAt: null, id: { in: session.personIds } }, select: { id: true, name: true, email: true } });
   const attendees = session.personIds.map((personId) => ({ id: personId, name: people.find((person) => person.id === personId)?.name ?? personId }));
   const prep = await prepBundle(db, userId, attendees);
-  return { session: sessionJson(session), attendees, ...prep, voice: VOICE_TODO, calendarWrite: false, calendarWriteReason: CALENDAR_WRITE_MESSAGE };
+  // The calendar event and an imported transcript of it, however long ago the meeting was. Only for the
+  // owner: their calendar stays private from anyone the space or the meeting is shared with (a join link can hold the passcode).
+  const event = session.artifactId && !isGuestIn(userId) ? await db.artifact.findFirst({ where: { id: session.artifactId, userId, kind: "event", deletedAt: null }, select: { id: true, title: true, ts: true, url: true, metadata: true } }) : null;
+  const transcript = event ? await db.meetingNote.findFirst({ where: { userId, eventArtifactId: event.id, externalSource: { not: null }, deletedAt: null }, orderBy: { occurredAt: "desc" }, select: { id: true } }) : null;
+  const joinUrl = event ? asRecord(event.metadata).joinUrl : null;
+  return {
+    session: sessionJson(session),
+    attendees,
+    event: event ? { id: event.id, title: event.title, start: event.ts.toISOString(), joinUrl: typeof joinUrl === "string" ? joinUrl : null } : null,
+    transcriptNoteId: transcript?.id ?? null,
+    ...prep,
+    voice: VOICE_TODO,
+    calendarWrite: false,
+    calendarWriteReason: CALENDAR_WRITE_MESSAGE,
+  };
 }
 
 export async function startMeetingSession(db: Db, userId: string, input: { artifactId?: string | null; title?: string; projectId?: string | null }) {
@@ -593,7 +609,6 @@ async function finishSession(db: Tx, userId: string, id: string) {
       endedAt: new Date(),
       recap,
       recapAt: new Date(),
-      attachState: session.artifactId ? "pending" : "none",
     },
   });
   const noteId = await syncNote(db, userId, ended);
@@ -609,37 +624,9 @@ export async function endMeetingSession(db: Tx, userId: string, id: string) {
   const ended = await finishSession(db, userId, id);
   return {
     session: sessionJson(ended),
-    askAttach: ended.attachState === "pending",
     calendarWrite: false,
     calendarWriteReason: CALENDAR_WRITE_MESSAGE,
   };
-}
-
-export async function attachMeetingNotes(db: Db, userId: string, id: string) {
-  let session = await ownedSession(db, userId, id);
-  const artifactId = session.artifactId;
-  if (!artifactId) throw fail(400, "These notes are not tied to a calendar event. They stay in Meeting notes.");
-  if (session.status !== "ended") session = await finishSession(db, userId, id);
-  const event = await db.artifact.findFirst({ where: { id: artifactId, userId, deletedAt: null } });
-  if (!event) throw fail(404, "That calendar event was not found.");
-  const metadata = {
-    ...asRecord(event.metadata),
-    ensembleNotes: session.notes,
-    ensembleRecap: session.recap,
-    ensembleSessionId: session.id,
-    ensembleNotesAttachedAt: new Date().toISOString(),
-  };
-  await db.artifact.update({ where: { id: event.id }, data: { metadata: metadata as Prisma.InputJsonValue } });
-  const updated = await db.meetingSession.update({ where: { id: session.id }, data: { attachState: "attached" } });
-  return { session: sessionJson(updated), attached: true, calendarWrite: false, message: CALENDAR_WRITE_MESSAGE };
-}
-
-export async function declineMeetingAttach(db: Db, userId: string, id: string) {
-  let session = await ownedSession(db, userId, id);
-  if (session.status !== "ended") session = await finishSession(db, userId, id);
-  const updated = await db.meetingSession.update({ where: { id: session.id }, data: { attachState: "declined" } });
-  await syncNote(db, userId, updated);
-  return { session: sessionJson(updated), kept: true };
 }
 
 export async function refreshMeetingRecap(db: Tx, userId: string, id: string) {
@@ -665,6 +652,8 @@ export async function trashMeetingSession(db: Db, userId: string, id: string) {
     await tx.meetingSession.update({ where: { id: session.id }, data: { deletedAt: now } });
     if (session.meetingNoteId) {
       await tx.meetingNote.updateMany({ where: { id: session.meetingNoteId, userId, deletedAt: null }, data: { deletedAt: now } });
+      // Proposals nobody accepted go with the notes; restoring the notes brings them back (routes/system.ts).
+      await tx.task.updateMany({ where: proposalsOf(userId, session.meetingNoteId, null), data: { deletedAt: now } });
     }
   });
   return { deleted: true };

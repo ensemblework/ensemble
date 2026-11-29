@@ -22,6 +22,7 @@ import { purgeDeletedStandalonePages } from "../pages/store.js";
 import { commentTrashDetail, commentTrashText, trashHref } from "../lib/trash-items.js";
 import { forgetCatalog, modelCatalog } from "../lib/model-catalog.js";
 import { forgetAccountKeys } from "../remote/account-keys.js";
+import { proposalsOf } from "../connectors/meetings/proposals.js";
 
 const MODEL_CATALOG_TTL_MS = 15_000;
 const MODEL_CATALOG_MAX = 32;
@@ -369,6 +370,7 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
           for (const session of sessions) {
             if (session.meetingNoteId) {
               await tx.meetingNote.updateMany({ where: { id: session.meetingNoteId, userId: request.userId, deletedAt: session.deletedAt }, data: { deletedAt: null } });
+              await tx.task.updateMany({ where: proposalsOf(request.userId, session.meetingNoteId, session.deletedAt), data: { deletedAt: null } });
             }
           }
           return (await tx.meetingSession.updateMany({ where: { ...where, id: { in: sessions.map((session) => session.id) } }, data: { deletedAt: null } })).count;

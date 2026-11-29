@@ -825,7 +825,7 @@ test("notifications and meeting session writes remain scoped to the current acco
   assert.equal(renamed.session.notes, "Private notes");
   await check(a, "PATCH", `/api/meetings/sessions/${session.id}`, 400, "invalid-input", { title: "   " });
   await check(a, "PATCH", `/api/meetings/sessions/${session.id}`, 400, "invalid-input", {});
-  for (const suffix of ["end", "decline", "recap"]) {
+  for (const suffix of ["end", "recap"]) {
     await hidden("POST", `/api/meetings/sessions/${session.id}/${suffix}`);
     await check(a, "POST", `/api/meetings/sessions/${session.id}/${suffix}`, 200, "happy-path");
   }

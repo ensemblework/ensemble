@@ -160,9 +160,9 @@ test("capture, notifications, ask, nudges, meetings, and weekly recap", async (t
     });
     assert.equal(saved.statusCode, 200);
     const ended = await app.inject({ method: "POST", url: `/api/meetings/sessions/${sessionId}/end` });
-    assert.equal(ended.json().askAttach, true);
-    const declined = await app.inject({ method: "POST", url: `/api/meetings/sessions/${sessionId}/decline` });
-    assert.equal(declined.json().session.attachState, "declined");
+    assert.equal(ended.json().session.status, "ended");
+    assert.equal(ended.json().session.attachState, "none", "ending asks nothing: the notes are already linked to the event");
+    assert.equal((await app.inject({ method: "POST", url: `/api/meetings/sessions/${sessionId}/attach` })).statusCode, 404, "no attach prompt behind it");
     const listed = await app.inject({ method: "GET", url: "/api/meetings/sessions" });
     assert.ok(listed.json().sessions.some((row: { id: string }) => row.id === sessionId));
 
@@ -179,16 +179,6 @@ test("capture, notifications, ask, nudges, meetings, and weekly recap", async (t
     assert.equal(summary.statusCode, 200);
     assert.ok(summary.json().quotes.some((row: { text: string }) => /Rahul/.test(row.text)));
 
-    const attachedStart = await app.inject({ method: "POST", url: "/api/meetings/sessions", payload: { artifactId: event.id, title: "Follow-up" } });
-    const secondId = attachedStart.json().session.id as string;
-    await app.inject({ method: "PATCH", url: `/api/meetings/sessions/${secondId}`, payload: { notes: "Follow up on the draft." } });
-    const attached = await app.inject({ method: "POST", url: `/api/meetings/sessions/${secondId}/attach` });
-    assert.equal(attached.statusCode, 200);
-    assert.equal(attached.json().calendarWrite, false);
-    assert.match(attached.json().message, /read-only/);
-    const stored = await prisma.artifact.findUnique({ where: { id: event.id } });
-    const metadata = stored?.metadata as { ensembleNotes?: string };
-    assert.match(metadata.ensembleNotes ?? "", /Follow up/);
 
     const asked = await app.inject({ method: "POST", url: "/api/ask", payload: { question: "contract" } });
     assert.equal(asked.statusCode, 200);
@@ -342,8 +332,6 @@ test("cowork edge cases: dates, ownership, nudges, meetings, recap bounds", asyn
     assert.equal(hiddenStart.statusCode, 404);
     const loose = await app.inject({ method: "POST", url: "/api/meetings/sessions", payload: { title: "Loose notes" } });
     const looseId = loose.json().session.id as string;
-    const noEvent = await app.inject({ method: "POST", url: `/api/meetings/sessions/${looseId}/attach` });
-    assert.equal(noEvent.statusCode, 400);
 
     const noted = await app.inject({ method: "POST", url: "/api/meetings/sessions", payload: { artifactId: liveEvent.id, title: "Live notes" } });
     const notedId = noted.json().session.id as string;
@@ -354,7 +342,7 @@ test("cowork edge cases: dates, ownership, nudges, meetings, recap bounds", asyn
       url: `/api/meetings/sessions/${notedId}`,
       payload: { notes: "We decided to wait." },
     });
-    assert.match(edited.json().session.recap, /decided to wait/i);
+    assert.doesNotMatch(edited.json().session.recap, /decided to wait/i, "the recap leaves the notes to the page above it");
     const note = await prisma.meetingNote.findFirst({ where: { userId: owner.id, artifactId: liveEvent.id } });
     assert.match(note?.answer ?? "", /decided to wait/);
 

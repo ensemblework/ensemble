@@ -378,11 +378,11 @@ Tests: `src/calendar/dedupe.test.ts` (Teams meeting on Outlook and a forwarded G
 
 Open **Meeting notes** to write manual notes or read an imported transcript. Link the meeting to a project so its notes and open tasks stay together. Use its action items to create tasks, or ask the assistant to suggest tasks from the selected note.
 
-`routes/cowork.ts` serves manual notes: `GET/POST /api/meetings/sessions`, `GET/PATCH/DELETE /api/meetings/sessions/:id` (a `projectId`, owned by the same account, links notes to a project and its open tasks; null unlinks them), `/end`, `/attach`, `/decline`, `/recap`, `/suggest` (§4.3), plus `GET /api/meetings/cues` (saved calendar events from 48 hours back to 24 hours ahead, with their sessions, `previous` and `prep`) and `POST /api/meetings/summarize`.
+`routes/cowork.ts` serves manual notes: `GET/POST /api/meetings/sessions`, `GET/PATCH/DELETE /api/meetings/sessions/:id` (a `projectId`, owned by the same account, links notes to a project and its open tasks; null unlinks them), `/end`, `/recap`, `/suggest` (§4.3), plus `GET /api/meetings/cues` (saved calendar events from 48 hours back to 24 hours ahead, with their sessions, `previous` and `prep`) and `POST /api/meetings/summarize`.
 
 Ending a session writes its meeting note with the session's project, series and event (`syncNote`).
 
-`routes/meeting-notes.ts` serves `GET /api/meetings/imported` (newest 50) and `GET /api/meetings/notes/:id` (with `transcript`, `inSeries`, `aiStatus`, `aiError` and `ai`, the pass's result with each item's task status), `PATCH /api/meetings/notes/:id` (`projectId`), `POST /api/meetings/notes/:id/suggest`, and the imports, fetches, deletes and action-item tasks of §2.4.
+`routes/meeting-notes.ts` serves `GET /api/meetings/imported` (newest first, 50 a page with `skip`; `more` when older remain) and `GET /api/meetings/notes/:id` (with `transcript`, `inSeries`, `aiStatus`, `aiError` and `ai`, the pass's result with each item's task status), `PATCH /api/meetings/notes/:id` (`projectId`), `POST /api/meetings/notes/:id/suggest`, `POST /api/meetings/notes/:id/people` (adds someone from the read's *Also in the meeting* to the meeting and its notes session, matched in People or added; space editors may too), and the imports, fetches, deletes and action-item tasks of §2.4.
 
 #### Prepare for a recurring meeting
 
@@ -390,9 +390,9 @@ Ending a session writes its meeting note with the session's project, series and 
 
 With `automations.meetings` on, the scheduler writes a prep brief (`MEETING_PREP_PROMPT`, `automations.meetings.tier`, purpose "Meeting prep") for events starting within `minutesBefore` (default 45) that have an earlier meeting, at most 3 a tick and once per event (`claimSlot`), from the previous meeting's context packet (§5) and tasks done since.
 
-The brief is kept on every copy of the event as metadata `ensemblePrep` and announced with a `meeting_prep` notification. `POST /api/meetings/events/:id/prep` writes one on request (422 when the series has no earlier notes). The Morning brief routine reads saved context with the assistant's tools ([02 §3.10a](02_MODULE_INTERACTION_HUB_UI.md#310a-routines)).
+The brief is kept on every copy of the event as metadata `ensemblePrep` and announced with a `meeting_prep` notification that opens Today, where the cue shows it. `POST /api/meetings/events/:id/prep` writes one on request (422 when the series has no earlier notes). The Morning brief routine reads saved context with the assistant's tools ([02 §3.10a](02_MODULE_INTERACTION_HUB_UI.md#310a-routines)).
 
-Manual notes use the page editor, with saved `content` plus Markdown `notes`, and attendee/event links. Attaching notes to an event saves the link inside Ensemble only; calendar apps are not written. Imported notes are read-only apart from their project; their action items become tasks one at a time (§2.4), and the AI pass proposes the rest (§4.3).
+Manual notes use the page editor, with saved `content` plus Markdown `notes`, and attendee/event links; calendar apps are not written. `GET /api/meetings/sessions/:id` returns the session's `event` and `transcriptNoteId` to the owner only (null for members, shares and links: the calendar is private and a join link can hold a passcode). Ending them writes the recap (who was there, decisions, tasks still open; not the notes). A recap saved in the older form, which began with the title and the notes, reads in this form (`currentRecap`). Deleting a meeting (either kind) deletes its proposals nobody accepted with it, and restoring it, or importing the same meeting again, brings them back (`proposalsOf`). Imported notes are read-only apart from their project; their action items become tasks one at a time (§2.4), and the AI pass proposes the rest (§4.3).
 
 Summaries, decisions and tasks must come from the selected note. There is no microphone recording or audio/video understanding: transcripts are read as text. The assistant can read notes, import a bounded batch, create/edit manual notes and propose tasks when asked ([34](34_ASSISTANT_ACTIONS.md)).
 

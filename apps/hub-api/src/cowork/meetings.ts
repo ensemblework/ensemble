@@ -39,6 +39,11 @@ export function meetingPhase(start: Date, end: Date | null, now: Date): MeetingP
   return "past";
 }
 
+/**
+ * What a meeting adds to its notes, shown in Ensemble's read: who was there, the decisions and the
+ * tasks still open with them. Not the title or the notes, which the page above already shows; empty
+ * when there is nothing to add.
+ */
 export function buildMeetingRecap(input: {
   title: string;
   notes: string;
@@ -46,15 +51,29 @@ export function buildMeetingRecap(input: {
   decisions: string[];
   openTasks: string[];
 }): string {
-  const notes = input.notes.trim();
-  const lines = [
-    input.title,
-    input.attendees.length ? `With ${input.attendees.join(", ")}.` : "",
-    notes ? notes : "No notes were typed.",
-  ];
+  const lines: string[] = [];
   if (input.decisions.length) lines.push(`Decisions: ${input.decisions.join("; ")}`);
   if (input.openTasks.length) lines.push(`Still open: ${input.openTasks.join("; ")}`);
-  return lines.filter(Boolean).join("\n");
+  if (lines.length && input.attendees.length) lines.unshift(`With ${input.attendees.join(", ")}.`);
+  return lines.join("\n");
+}
+
+const RECAP_LINE = /^(With .*\.|Decisions: .*|Still open: .*)$/;
+
+/**
+ * A recap as it reads now. Recaps saved before this format began with the title and repeated the
+ * notes word for word; when read, they keep only who was there, the decisions and what is still open,
+ * the lines `buildMeetingRecap` adds after the notes.
+ */
+export function currentRecap(recap: string): string {
+  const lines = recap.trim().split("\n");
+  if (!recap.trim() || lines.every((line) => RECAP_LINE.test(line))) return recap.trim();
+  const kept: string[] = [];
+  if (lines.at(-1)?.startsWith("Still open: ")) kept.unshift(lines.pop()!);
+  if (lines.at(-1)?.startsWith("Decisions: ")) kept.unshift(lines.pop()!);
+  if (!kept.length) return "";
+  const people = lines[1] && /^With .*\.$/.test(lines[1]) ? lines[1] : null;
+  return [...(people ? [people] : []), ...kept].join("\n");
 }
 
 export interface CrossMeetingQuery {

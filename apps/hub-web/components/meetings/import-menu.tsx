@@ -22,7 +22,7 @@ function AppState({ state, available }: { state: MeetingSources["apps"][number][
  * Every way to bring a meeting in, in one menu: a file or a paste, the meeting app itself (Teams,
  * Google Meet, Zoom), and the meeting-notes apps with an API key (Granola, Fireflies, …).
  */
-export function ImportMenu({ sources, onUpload, onPaste, onRemote }: { sources: MeetingSources | undefined; onUpload: () => void; onPaste: () => void; onRemote: (provider: RemoteProvider) => void }) {
+export function ImportMenu({ sources, failed, onRetry, onUpload, onPaste, onRemote }: { sources: MeetingSources | undefined; failed?: boolean; onRetry?: () => void; onUpload: () => void; onPaste: () => void; onRemote: (provider: RemoteProvider) => void }) {
   const toast = useToast();
   const client = useQueryClient();
   const connect = useConnectApp();
@@ -98,7 +98,12 @@ export function ImportMenu({ sources, onUpload, onPaste, onRemote }: { sources: 
               </Link>
             ),
           )}
-          {!sources ? <p className="px-2 py-1.5 text-[12.5px] text-muted">Loading…</p> : null}
+          {!sources && failed ? (
+            <p className="flex items-center gap-2 px-2 py-1.5 text-[12.5px] text-muted" role="alert">
+              Couldn't load the meeting apps.
+              <button type="button" className="btn-ghost ml-auto px-1.5 py-0 text-[12.5px]" onClick={onRetry}>Try again</button>
+            </p>
+          ) : !sources ? <p className="px-2 py-1.5 text-[12.5px] text-muted">Loading…</p> : null}
         </div>
       )}
     </Popover>

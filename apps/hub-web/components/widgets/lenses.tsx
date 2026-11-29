@@ -584,15 +584,17 @@ export function LensTile({ type, config }: { type: WidgetId; config?: TileConfig
   }
 
   if (type === "one-on-ones") {
-    const rows = data.meetings.map((row) => ({ id: row.id, title: row.title || "Note", href: "/meetings" }));
-    if (!rows.length) return <Empty type={type} />;
+    if (!data.meetings.length) return <Empty type={type} />;
     return (
       <ul className="space-y-1.5">
         {data.meetings.slice(0, 5).map((row) => (
-          <li key={row.id} className="flex items-center gap-2">
-            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-accent/15 text-[9px] text-accent">{initials(row.title || "Note")}</span>
-            <span className="min-w-0 flex-1 truncate text-[13px]">{row.title || "Note"}</span>
-            <span className="text-[11px] text-muted">{shortDate(row.updatedAt)}</span>
+          <li key={row.id}>
+            {/* That meeting, not the newest one on the shelf. */}
+            <Link href={`/meetings?note=${encodeURIComponent(row.id)}`} className="row-tile -mx-1 flex items-center gap-2 rounded px-1 py-0.5">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-accent/15 text-[9px] text-accent">{initials(row.title || "Note")}</span>
+              <span className="min-w-0 flex-1 truncate text-[13px]">{row.title || "Note"}</span>
+              <span className="text-[11px] text-muted">{shortDate(row.updatedAt)}</span>
+            </Link>
           </li>
         ))}
       </ul>

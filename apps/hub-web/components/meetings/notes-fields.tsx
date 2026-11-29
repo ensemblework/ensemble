@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FolderKanban } from "lucide-react";
+import { FolderKanban, Trash2 } from "lucide-react";
 import { markdownParagraphsDocument, type PageDocument, type PageMention } from "@ensemble/shared-types";
 import { api, type MeetingSessionRecord } from "@/lib/api";
 import { useEntities } from "@/lib/entities";
@@ -86,6 +86,13 @@ type Draft = { title: string; content: PageDocument };
 const drafts = new Map<string, Draft>();
 const bases = new Map<string, { title: string; content: PageDocument | null; notes: string }>();
 const writes = new Map<string, Promise<unknown>>();
+/** The open notes' save, so a delete from the shelf saves what is waiting first. */
+const savers = new Map<string, () => Promise<boolean>>();
+
+/** Saves typing that waits in the notes on screen; true when nothing is left unsaved. */
+export function saveMeetingNotesNow(sessionId: string): Promise<boolean> {
+  return savers.get(sessionId)?.() ?? Promise.resolve(true);
+}
 
 /** An editor can reopen while the previous instance is still saving. */
 function saveInOrder<T>(id: string, save: () => Promise<T>): Promise<T> {
@@ -178,6 +185,7 @@ export function MeetingNotesFields({ session, onRemoved, editor, details }: { se
 
   useEffect(() => {
     mounted.current = true;
+    savers.set(session.id, () => flushRef.current());
     if (repaired) edit({ title: session.title, content: repaired });
     else if (pending.current) void flushRef.current();
     const leave = (event: BeforeUnloadEvent) => {
@@ -188,6 +196,7 @@ export function MeetingNotesFields({ session, onRemoved, editor, details }: { se
     window.addEventListener("beforeunload", leave);
     return () => {
       mounted.current = false;
+      savers.delete(session.id);
       window.removeEventListener("beforeunload", leave);
       if (timer.current) clearTimeout(timer.current);
       void flushRef.current();
@@ -200,6 +209,8 @@ export function MeetingNotesFields({ session, onRemoved, editor, details }: { se
     if (pending.current || saving.current) return;
     base.current = { title: session.title, content: session.content ?? null, notes: session.notes };
     savedTitle.current = session.title;
+    // The copy that gets saved takes the new title too, or the next keystroke would save the old one back.
+    latest.current = { ...latest.current, title: session.title };
     setDraft((value) => ({ ...value, title: session.title }));
     if (incoming === known.current || !session.content) return;
     known.current = incoming;
@@ -235,7 +246,7 @@ export function MeetingNotesFields({ session, onRemoved, editor, details }: { se
       <ExportMenu load={() => meetingDoc({ ...session, title: latest.current.title, content: latest.current.content })} />
       <MeetingProject session={session} />
       <ShareButton target={{ kind: "meeting", resourceId: session.id, title: draft.title }} />
-      <button type="button" className="btn" disabled={removing} onClick={() => void remove()}>Delete notes</button>
+      <button type="button" className="icon-btn ml-auto" disabled={removing} aria-label="Delete notes" title="Move these notes to Trash" onClick={() => void remove()}><Trash2 size={14} aria-hidden /></button>
     </div>
     {details}
     <PageContent status={status} error={failed} actions={failed ? <button type="button" className="btn" onClick={() => void flushRef.current()}>Retry save</button> : null} onBlur={() => { void flushRef.current(); }}>

@@ -11,6 +11,9 @@ import { requireVerifiedUser } from "../../lib/hosted-access.js";
 import { prisma } from "../../lib/prisma.js";
 import { loadSettings } from "../../lib/settings.js";
 import { normalisedName } from "../../people/identity.js";
+import { placeholderName, speakerName } from "./speakers.js";
+
+export { placeholderName, speakerName };
 import { isGuestIn } from "../../sharing/context.js";
 import { isMine } from "./actions.js";
 import { ingestMeetings, whoAmI } from "./ingest.js";
@@ -94,15 +97,22 @@ export function meetingStart(parsed: Pick<ParsedTranscript, "startedAt" | "when"
 
 type PersonRow = { id: string; name: string; email: string | null };
 
-/** An existing person with this name or address; a lone first name only when one person has it. */
+
+/**
+ * An existing person with this name or address. A lone first name matches when one person has it;
+ * a full name matches someone saved by first name alone when only one is. A stand-in matches no one.
+ */
 export function matchPerson(name: string, people: readonly PersonRow[]): PersonRow | null {
-  const wanted = normalisedName(name);
-  if (!wanted) return null;
+  const wanted = normalisedName(speakerName(name));
+  // A stand-in is no one, even where an older import saved one to People.
+  if (!wanted || placeholderName(name)) return null;
   const lower = name.trim().toLowerCase();
   const exact = people.find((person) => normalisedName(person.name) === wanted || person.email?.toLowerCase() === lower);
   if (exact) return exact;
-  if (wanted.includes(" ")) return null;
-  const first = people.filter((person) => normalisedName(person.name).split(" ")[0] === wanted);
+  const firstWord = wanted.split(" ")[0]!;
+  const first = wanted.includes(" ")
+    ? people.filter((person) => normalisedName(person.name) === firstWord)
+    : people.filter((person) => normalisedName(person.name).split(" ")[0] === wanted);
   return first.length === 1 ? first[0]! : null;
 }
 
@@ -117,7 +127,8 @@ export interface TranscriptPreview {
   title: string | null;
   startedAt: string | null;
   durationMinutes: number | null;
-  speakers: Array<{ name: string; turns: number; me: boolean; person: { id: string; name: string } | null }>;
+  /** `listed`: the transcript names them among its attendees. `placeholder`: a stand-in, never added to People. */
+  speakers: Array<{ name: string; turns: number; me: boolean; person: { id: string; name: string } | null; listed: boolean; placeholder: boolean }>;
   attendees: string[];
   lineCount: number;
   sample: TranscriptLine[];
@@ -148,7 +159,8 @@ export async function previewTranscript(userId: string, input: TranscriptInput):
     speakers: speakersOf(parsed.lines).slice(0, 40).map((speaker) => {
       const mine = isMine({ name: speaker.name }, me);
       const person = mine ? null : matchPerson(speaker.name, people);
-      return { ...speaker, me: mine, person: person ? { id: person.id, name: person.name } : null };
+      const listed = parsed.attendees.some((attendee) => normalisedName(speakerName(attendee)) === normalisedName(speakerName(speaker.name)));
+      return { ...speaker, me: mine, person: person ? { id: person.id, name: person.name } : null, listed, placeholder: placeholderName(speaker.name) };
     }),
     attendees: parsed.attendees.slice(0, 40),
     lineCount: parsed.lines.length,
@@ -211,8 +223,8 @@ export async function saveTranscript(userId: string, parsed: ParsedTranscript, c
     return { name };
   });
   for (const name of choices.addPeople ?? []) {
-    const clean = name.trim().replace(/\s+/g, " ").slice(0, 120);
-    if (!clean || isMine({ name: clean }, me) || !speakers.some((row) => row.name === name)) continue;
+    const clean = speakerName(name).slice(0, 120);
+    if (!clean || placeholderName(clean) || isMine({ name: clean }, me) || !speakers.some((row) => row.name === name)) continue;
     const existing = matchPerson(clean, people);
     const id = existing?.id ?? (await prisma.person.create({ data: { userId, name: clean }, select: { id: true } })).id;
     if (!personIds.includes(id)) personIds.push(id);
