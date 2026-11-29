@@ -152,8 +152,8 @@ test("a reviewer checks links with hub_check_links, one call for all; so does a 
   const { sectionText } = await import("@ensemble/prompts");
   assert.match(charterFor("reviewer"), /hub_check_links in one call/);
   const writer = nodeTemplate("research-writer")!;
-  assert.match(writer.charter, /hub_check_links, all of them in one call/);
-  const before = writer.charter.split("\n").filter((line) => !line.includes("hub_check_links")).join("\n");
+  assert.match(writer.charter, /hub_check_links checks all the links in one call/);
+  const before = writer.charter.replace(" (hub_check_links checks all the links in one call)", "");
   assert.equal(charterOf({ charter: before, templateId: "research-writer" }), writer.charter, "an unedited research writer from before reads the new line");
   for (const name of ["node/85-task-review", "node/85-task-review-basic"] as const) assert.match(sectionText(name), /hub_check_links/, name);
 });
