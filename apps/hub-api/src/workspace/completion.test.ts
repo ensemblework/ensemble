@@ -791,4 +791,25 @@ test("a server is not waited for: it is started, checked to answer on its port, 
   });
   assert.equal(silent[0]!.verdict, "fail");
   assert.match(silent[0]!.reason ?? "", /did not answer on port/);
+
+  // Something else already answers on the port: this server could not be told apart, so it is not started and not passed.
+  const other = createServer().listen(free, "127.0.0.1");
+  await new Promise((resolve) => other.once("listening", resolve));
+  let ran = false;
+  try {
+    const busy = await rerunChecks(ctx(), report, {
+      signal,
+      judge: allow,
+      serverReadyMs: 600,
+      run: async () => {
+        ran = true;
+        return result(0, "");
+      },
+    });
+    assert.equal(busy[0]!.verdict, "uncertain");
+    assert.match(busy[0]!.reason ?? "", /already answers on port/);
+    assert.equal(ran, false, "not started");
+  } finally {
+    await new Promise((resolve) => other.close(resolve));
+  }
 });
