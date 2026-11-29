@@ -83,3 +83,23 @@ test("a coordinating lead keeps its coordination and read tools; node_assign is 
   assert.deepEqual(leadWriteAreas(["projects"], true), [], "never more than its owner allows");
   assert.deepEqual(leadWriteAreas(["tasks", "projects"], false), ["tasks", "projects"]);
 });
+
+test("outside a crew a node keeps the charter it had: an unedited template's text from before role charters, its own, or none; never its role's", async () => {
+  const { soloCharter } = await import("./templates.js");
+  const shipped = [
+    "You find bugs and confirm fixes.",
+    "- Quick checks you run yourself: the tests or a command on your owner's computer, a page opened and screenshotted at phone and desktop sizes.",
+    "- Longer test-and-fix work runs in their own coding agent (node_session_start, or node_session_send in a session of yours on the same repository).",
+    "- Give exact steps and the expected result; report each failure with reproduction steps and what you saw (a screenshot or the error).",
+    "- Put each real bug on the board as its own task when your owner keeps bugs there. Report pass/fail plainly.",
+  ].join("\n");
+  // A tester made before role charters, asked in its DM to fix something, still works as it did.
+  assert.equal(soloCharter({ charter: shipped, templateId: "tester" }), shipped);
+  assert.equal(soloCharter({ charter: "", templateId: null, role: "tester", slug: "tester" }), "", "no role charter is derived outside a crew");
+  assert.equal(soloCharter({ charter: "Only touch the docs folder.", templateId: null, role: "docs", slug: "docs" }), "Only touch the docs folder.");
+  // A node made from the updated template keeps the charter it was made with.
+  assert.equal(soloCharter({ charter: charterFor("tester"), templateId: "tester" }), charterFor("tester"));
+  // A template whose charter did not change maps an older text to its current one, as before.
+  const assistant = nodeTemplate("assistant")!;
+  assert.equal(soloCharter({ charter: assistant.charter, templateId: "assistant" }), assistant.charter);
+});

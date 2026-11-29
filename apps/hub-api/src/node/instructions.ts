@@ -27,7 +27,7 @@ import { nodeSpace } from "./spaces.js";
 import { BUNDLED_SKILLS, chooseSkills, inlineGuidance, ownerSkills, recentSkillReads, type CatalogueSkill, type SkillChoice, type SkillGuidance } from "./skills.js";
 import { roomSettings } from "./store.js";
 import { taskOfOperation } from "./task-assignment.js";
-import { charterOf, workCharter } from "./templates.js";
+import { charterOf, soloCharter, workCharter } from "./templates.js";
 import { computerFilesOn } from "./tools.js";
 import { roleCharter } from "./charters.js";
 import { coordinates } from "./lead-tier.js";
@@ -485,8 +485,9 @@ async function nodeFacts(prisma: PrismaClient, input: NodeTurnInput, config: Con
   return {
     facts: {
       ...base,
-      // Its own charter, else its crew role's (node/charters.ts): worked out here, never written to the node.
-      charter: workCharter(node),
+      // In a crew (or its step): its own charter, else its crew role's (node/charters.ts), worked out here and never
+      // written to the node. Elsewhere it works by the charter it had (templates.ts soloCharter).
+      charter: room.kind === "crew" || step ? workCharter(node) : soloCharter(node),
       room: { title: room.title, kind: room.kind },
       roster,
       runProfile: agentDefaults(pickRunProfile(settings, node.runProfileId)),

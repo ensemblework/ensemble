@@ -347,9 +347,27 @@ export function charterOf(node: { charter: string | null; templateId: string | n
 }
 
 /**
- * The charter a node's turns and task packets use: `charterOf`, else (an empty charter) the default of the
- * crew role its role or handle names (node/charters.ts), worked out here and never written to the node.
+ * The charter a node's turns in a crew and its task packets use: `charterOf`, else (an empty charter) the default
+ * of the crew role its role or handle names (node/charters.ts), worked out here and never written to the node.
  */
 export function workCharter(node: { charter: string | null; templateId: string | null; role?: string | null; slug?: string | null }): string {
   return charterOf(node).trim() || roleCharter(node)?.charter || "";
+}
+
+/** The crew templates whose charter became their role's (node/charters.ts): the text each shipped with just before. */
+const PRE_ROLE_CHARTERS: Readonly<Record<string, string>> = Object.fromEntries(
+  ["manager", "developer", "tester", "writer", "researcher"].flatMap((id) => (LEGACY_CHARTERS[id]?.[0] ? [[id, LEGACY_CHARTERS[id]![0]!]] : [])),
+);
+
+/**
+ * The charter a node works by outside a crew (its DM, a room with people): role charters are for crews. Its own
+ * charter, or none; an unedited older charter of a crew template reads as that template's text from before role
+ * charters (the newest it had), so a tester asked in its DM to fix something still does. A node made from the
+ * current template keeps the charter it was made with.
+ */
+export function soloCharter(node: { charter: string | null; templateId: string | null; role?: string | null; slug?: string | null }): string {
+  const own = (node.charter ?? "").trim();
+  const template = node.templateId ? nodeTemplate(node.templateId) : undefined;
+  if (!template || !(LEGACY_CHARTERS[template.id] ?? []).includes(own)) return own;
+  return PRE_ROLE_CHARTERS[template.id] ?? template.charter;
 }
