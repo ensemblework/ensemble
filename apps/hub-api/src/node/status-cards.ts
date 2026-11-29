@@ -9,6 +9,8 @@ import type { NodeMessage, NodeRoom, Prisma, PrismaClient } from "@prisma/client
 import { openedSpace } from "../lib/auth.js";
 import { sseHub } from "../lib/sse.js";
 import { truncateText } from "../lib/text.js";
+import { dayZoneOf } from "../lib/settings.js";
+import { dueDay } from "@ensemble/shared-types";
 import { nodeChannel, publishTo } from "./events.js";
 import { inBackground } from "./queue.js";
 import { missionEnded } from "./missions-core.js";
@@ -139,7 +141,9 @@ export async function statusCard(db: Db, room: NodeRoom, accountId: string, view
       take: 10,
       select: { title: true, status: true, due: true },
     });
-    card.tasks = tasks.map((row) => ({ title: truncateText(row.title, 160), status: row.status.replace(/_/g, " "), ...(detail === "details" ? { due: row.due?.toISOString().slice(0, 10) ?? null } : {}) }));
+    // A task's day in the space's zone; a date-only due keeps its date.
+    const zone = detail === "details" && tasks.some((row) => row.due) ? await dayZoneOf(db, spaceId) : undefined;
+    card.tasks = tasks.map((row) => ({ title: truncateText(row.title, 160), status: row.status.replace(/_/g, " "), ...(detail === "details" ? { due: dueDay(row.due, zone) } : {}) }));
   }
   return card;
 }

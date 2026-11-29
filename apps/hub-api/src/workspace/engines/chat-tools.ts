@@ -10,6 +10,8 @@ import { searchWorkspace } from "../../cowork/service.js";
 import { createTask } from "../../services/tasks.js";
 import { appendToTaskPage } from "../../assistant/tools/pages.js";
 import { ON_BOARD } from "../../lib/node-tasks.js";
+import { dayZoneOf } from "../../lib/settings.js";
+import { dueDay } from "@ensemble/shared-types";
 import type { JobContext } from "../tools.js";
 
 export const CHAT_TOOLS = ["ensemble_list_tasks", "ensemble_create_task", "ensemble_search"] as const;
@@ -39,8 +41,9 @@ export async function runChatTool(ctx: Pick<JobContext, "userId" | "taskId" | "e
       select: { id: true, title: true, status: true, owner: true, due: true },
     });
     if (!tasks.length) return args.query ? `No tasks match “${args.query}”.` : "The board has no open tasks.";
+    const zone = await dayZoneOf(ctx.prisma, ctx.userId);
     return tasks
-      .map((task) => `- ${task.title} [${task.status.replace("_", " ")}${task.owner === "agent" ? ", agent" : ""}${task.due ? `, due ${task.due.toISOString().slice(0, 10)}` : ""}] (id ${task.id})`)
+      .map((task) => `- ${task.title} [${task.status.replace("_", " ")}${task.owner === "agent" ? ", agent" : ""}${task.due ? `, due ${dueDay(task.due, zone)}` : ""}] (id ${task.id})`)
       .join("\n");
   }
   if (name === "ensemble_create_task") {

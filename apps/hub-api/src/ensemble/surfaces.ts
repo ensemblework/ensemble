@@ -1,6 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { zonedParts, workWeekLine } from "../lib/clock.js";
-import { loadSettings } from "../lib/settings.js";
+import { dayZoneOf } from "../lib/settings.js";
+import { dueDay } from "@ensemble/shared-types";
 import type { SurfaceEntity } from "./citations.js";
 import { describeGraph, fitBudget, personNodeId } from "./graph-facts.js";
 import { shortestPath } from "./graph-path.js";
@@ -52,14 +53,18 @@ function clip(text: string, max = 7000): string {
   return text.length > max ? `${text.slice(0, max)}\n…` : text;
 }
 
-function taskLine(task: { id: string; title: string; status: string; priority: string; owner: string; people: string[]; due: Date | null }): string {
-  const due = task.due ? task.due.toISOString().slice(0, 10) : "no due date";
+/** A task in one line. Its due day is the person's (`zone`); a date-only due keeps its date. */
+function taskLine(task: { id: string; title: string; status: string; priority: string; owner: string; people: string[]; due: Date | null }, zone: string): string {
+  const due = dueDay(task.due, zone) ?? "no due date";
   const people = task.people.length ? task.people.join(", ") : "no people";
   return `task ${task.id} “${task.title}” status ${task.status} priority ${PRIORITY[task.priority] ?? task.priority} owner ${task.owner} people ${people} due ${due}`;
 }
 
 export async function loadSurfaceContext(prisma: PrismaClient, userId: string, request: SurfaceRequest): Promise<SurfaceContext> {
   const requested = request.entityIds ?? [];
+  // Days in the person's zone (the request's, else the saved one), as the Hub shows them.
+  const zone = await dayZoneOf(prisma, userId);
+  const line = (task: Parameters<typeof taskLine>[0]) => taskLine(task, zone);
   const base = {
     surface: request.surface,
     anchorKey: anchorKey(request),
@@ -84,7 +89,7 @@ export async function loadSurfaceContext(prisma: PrismaClient, userId: string, r
     base.hiddenIds = hiddenRequested(requested, tasks.map((task) => task.id));
     base.entities = tasks.map((task) => ({ id: task.id, kind: "task", label: task.title }));
     base.scopes = tasks.map((task) => ({ kind: "task" as const, id: task.id, title: task.title }));
-    const lines = tasks.map(taskLine);
+    const lines = tasks.map(line);
     return { ...base, facts: clip(["Board tasks the user can see.", ...lines, note(base.hiddenIds)].filter(Boolean).join("\n")) };
   }
 
@@ -110,8 +115,7 @@ export async function loadSurfaceContext(prisma: PrismaClient, userId: string, r
     });
     const waiting = request.surface === "needs_me" ? await waitingTaskIds(prisma, userId, taskRows) : null;
     const tasks = waiting ? taskRows.filter(task => waiting.has(task.id)) : taskRows;
-    const settings = request.surface === "today" ? await loadSettings(prisma, userId) : null;
-    const clock = settings ? zonedParts(settings.timezone) : null;
+    const clock = request.surface === "today" ? zonedParts(zone) : null;
     const reminders =
       request.surface === "today"
         ? await prisma.reminder.findMany({
@@ -139,7 +143,7 @@ export async function loadSurfaceContext(prisma: PrismaClient, userId: string, r
     const lines = [
       clock ? workWeekLine(clock.date, clock.weekday) : "",
       request.surface === "today" ? "Today: open tasks, reminders, and what is due. Use the calendar above when you name a weekday." : "Needs me: approvals and blocked tasks.",
-      ...tasks.filter((task) => !task.due || task.due <= end || request.surface === "needs_me").map(taskLine),
+      ...tasks.filter((task) => !task.due || task.due <= end || request.surface === "needs_me").map(line),
       ...reminders.map((row) => `reminder ${row.id} “${row.title}” on ${row.dueDate}${row.dueTime ? ` at ${row.dueTime}` : ""}`),
       ...approvals.map((row) => `approval ${row.id} “${row.title}” kind ${row.kind}`),
       note(base.hiddenIds),
@@ -229,9 +233,9 @@ export async function loadSurfaceContext(prisma: PrismaClient, userId: string, r
           "Deliverables and the tasks under them.",
           ...deliverables.map(
             (row) =>
-              `deliverable ${row.id} “${row.title}” status ${row.status} due ${row.due ? row.due.toISOString().slice(0, 10) : "none"} brief ${row.notes.slice(0, 400)}`,
+              `deliverable ${row.id} “${row.title}” status ${row.status} due ${dueDay(row.due, zone) ?? "none"} brief ${row.notes.slice(0, 400)}`,
           ),
-          ...tasks.map(taskLine),
+          ...tasks.map(line),
           ...comments.map((row) => `comment ${row.id} “${row.quote || textOf(row.body)}”`),
           note(base.hiddenIds),
         ]
@@ -268,7 +272,7 @@ export async function loadSurfaceContext(prisma: PrismaClient, userId: string, r
             projectName ? `Completion records for ${projectName}.` : "Completion records.",
             ...shown.map(
               (row) =>
-                `completion ${row.id} “${row.title}” outcome ${row.outcome} project ${row.projectName ?? "none"} at ${row.completedAt?.toISOString().slice(0, 10) ?? row.createdAt.toISOString().slice(0, 10)} ${row.summary.slice(0, 180)}`,
+                `completion ${row.id} “${row.title}” outcome ${row.outcome} project ${row.projectName ?? "none"} at ${zonedParts(zone, row.completedAt ?? row.createdAt).date} ${row.summary.slice(0, 180)}`,
             ),
             note(base.hiddenIds),
           ]

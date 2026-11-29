@@ -16,6 +16,8 @@ import { openedSpace } from "../lib/auth.js";
 import { nodeSpace } from "./spaces.js";
 import { fileText } from "../files/attached.js";
 import { truncateText } from "../lib/text.js";
+import { dayZoneOf } from "../lib/settings.js";
+import { dueDay } from "@ensemble/shared-types";
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -262,7 +264,8 @@ export async function shareableText(db: Db, ownerId: string, item: Shareable): P
       select: { title: true, status: true, due: true, description: true, page: { select: { searchText: true } } },
     });
     if (!task) return null;
-    return truncateText([`Task: ${task.title}`, `Status: ${task.status.replace(/_/g, " ")}`, task.due ? `Due: ${task.due.toISOString().slice(0, 10)}` : "", task.description, task.page?.searchText ?? ""].filter(Boolean).join("\n"), 8000);
+    const due = task.due ? dueDay(task.due, await dayZoneOf(db, item.spaceId)) : null;
+    return truncateText([`Task: ${task.title}`, `Status: ${task.status.replace(/_/g, " ")}`, due ? `Due: ${due}` : "", task.description, task.page?.searchText ?? ""].filter(Boolean).join("\n"), 8000);
   }
   const file = await fileText(db, item.spaceId, item.id, 0, 8000);
   return file ? (file.text || file.note || "This file has no text.") : null;
