@@ -468,3 +468,25 @@ test("a card inside a plan card counts as unread only while it waits for its own
   await h.prisma.nodeMessage.update({ where: { id: ask.id }, data: { data: { type: "computer", status: "allowed" } } });
   assert.equal(await unread(), before, "answered: it is the plan card's again");
 });
+
+test("one card for a plan's folder that two members asked about names both, each with its latest command", async () => {
+  const { postMessage } = await import("./store.js");
+  const { askOwner, computerCard } = await import("./device-tool-decisions.js");
+  const ines = await person("Ines");
+  const { ids, crew } = await crewOf(ines, ["manager", "feature-engineer", "tester"]);
+  const { message: plan } = await postMessage(h.prisma, { roomId: crew.id, userId: ines.id, authorKind: "node", authorNodeId: ids[0]!, kind: "plan", body: "Plan", data: {} });
+  await h.prisma.nodeMission.create({ data: { id: plan.id, userId: ines.id, leadNodeId: ids[0]!, originRoomId: crew.id, status: "running", goal: "graphkit", constraints: { folder: "~/ensemble-workspace/graphkit" } } });
+  const ask = async (index: number, slug: string, call: string) => {
+    const card = { nodeId: ids[index]!, nodeSlug: slug, roomId: crew.id, private: false, planId: plan.id, planStep: `s${index}`, mission: plan.id, deviceId: "laptop", deviceName: "Laptop", capability: "run" as const, target: "/home/ines/ensemble-workspace/graphkit", label: "graphkit", scope: "folder" as const };
+    const { row } = await askOwner(h.app, ines.id, card, call, false);
+    return computerCard(h.app, row, { node: { id: ids[index]!, slug, userId: ines.id }, roomId: crew.id, private: false, rootMessageId: null, call, planId: plan.id, planStep: `s${index}` });
+  };
+  const first = await ask(2, "tester", "Run: pytest");
+  const merged = await ask(1, "builder", "Write: graphkit/paths.py");
+  assert.equal(merged.id, first.id, "one card for the plan's folder");
+  assert.match(merged.body, /^@tester and @builder want to run commands in graphkit/);
+  const askers = (merged.data as { askers?: Array<{ handle: string; call: string }> }).askers ?? [];
+  assert.deepEqual(askers.map((row) => [row.handle, row.call]), [["tester", "Run: pytest"], ["builder", "Write: graphkit/paths.py"]]);
+  const again = await ask(2, "tester", "Run: pytest -k bfs");
+  assert.deepEqual(((again.data as { askers?: Array<{ handle: string; call: string }> }).askers ?? []).map((row) => [row.handle, row.call]), [["tester", "Run: pytest -k bfs"], ["builder", "Write: graphkit/paths.py"]], "each member's latest");
+});

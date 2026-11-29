@@ -306,9 +306,17 @@ async function postCard(app: Pick<FastifyInstance, "prisma">, row: AgentDecision
   const tool = detailOf(row).nodeTool;
   const existing = await prisma.nodeMessage.findFirst({ where: { roomId: input.roomId, userId: input.node.userId, ...cardWhere(row.id) }, orderBy: { createdAt: "desc" } });
   if (existing) {
-    const data = existing.data as { status?: unknown; call?: unknown };
-    if (data.status === "pending" && data.call !== input.call) return (await updateMessageDataIf(prisma, existing, { data: { path: ["status"], equals: "pending" } }, { call: input.call.slice(0, 500) })) ?? existing;
-    return existing;
+    const data = existing.data as { status?: unknown; call?: unknown; askers?: Asker[] };
+    if (data.status !== "pending") return existing;
+    // A plan's folder question that several members asked: the card names each, with its latest command.
+    const askers = [...(data.askers?.length ? data.askers : [{ nodeId: existing.authorNodeId ?? "", handle: tool?.nodeSlug ?? "", call: typeof data.call === "string" ? data.call : "" }])];
+    const at = askers.findIndex((row) => row.nodeId === input.node.id);
+    const mine = { nodeId: input.node.id, handle: input.node.slug, call: input.call.slice(0, 500) };
+    if (at >= 0) askers[at] = mine;
+    else askers.push(mine);
+    if (askers.length < 2 && data.call === input.call) return existing;
+    const body = askers.length > 1 ? askedBy(row.title, askers.map((asker) => asker.handle)) : undefined;
+    return (await updateMessageDataIf(prisma, existing, { data: { path: ["status"], equals: "pending" } }, { call: input.call.slice(0, 500), ...(askers.length > 1 ? { askers } : {}) }, body)) ?? existing;
   }
   const options = Array.isArray(detailOf(row).options) ? detailOf(row).options! : [CHOICES.once, CHOICES.mission];
   const { message } = await postMessage(prisma, {
@@ -345,6 +353,17 @@ async function postCard(app: Pick<FastifyInstance, "prisma">, row: AgentDecision
     ...(input.botDepth !== undefined ? { botDepth: input.botDepth } : {}),
   });
   return message;
+}
+
+/** A member that asked a plan's folder question, and its latest command. */
+type Asker = { nodeId: string; handle: string; call: string };
+
+/** The question with every member that asked it: "@a and @b want to …", or "Your crew wants to …" for more. */
+function askedBy(question: string, handles: readonly string[]): string {
+  const first = /^@[a-z0-9-]+ wants to /.exec(question);
+  if (!first) return question;
+  const who = handles.length === 2 ? `@${handles[0]} and @${handles[1]} want to ` : "Your crew wants to ";
+  return `${who}${question.slice(first[0].length)}`;
 }
 
 /** A closed question's card status: allowed, denied or expired. */
