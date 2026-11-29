@@ -105,7 +105,7 @@ const FIT_RANK = { match: 3, close: 2, other: 1 } as const;
 /** One offer as the summary says it: whether it is the product, its title, price, stock, link and why. */
 function offerLine(offer: Offer, index: number): string {
   const label = offer.match ? `${index === 0 && offer.match.fit === "match" ? "best match" : FIT_LABEL[offer.match.fit]}: ` : "";
-  return `${label}${offer.title}: ${offer.priceText || "price not shown"} (${offer.availability || "no stock mark"})${offer.delivery ? ` [${offer.delivery}]` : ""}${offer.sponsored ? " [sponsored]" : ""}${offer.url ? ` ${offer.url}` : ""}${offer.match ? ` [${offer.match.why}]` : ""}`;
+  return `${label}${offer.title}: ${offer.priceText || "price not shown"} (${offer.availability || "listed, no out-of-stock mark"})${offer.delivery ? ` [${offer.delivery}]` : ""}${offer.sponsored ? " [sponsored]" : ""}${offer.url ? ` ${offer.url}` : ""}${offer.match ? ` [${offer.match.why}]` : ""}`;
 }
 
 /** One line for the work's answer: what was found where, which listing is the product and why. */

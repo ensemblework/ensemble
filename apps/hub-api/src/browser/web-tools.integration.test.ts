@@ -557,7 +557,7 @@ test("browser_shop in India: the owner's words without what to leave out, the st
 
     assert.equal(result.files.length, 3, "one screenshot per store");
     const summary = shopSummary(result);
-    assert.match(summary, /- Flipkart: best match: SONY PS5 Console \(CFI-2116A01Y\) 1 TB with ASTRO’s PLAYROOM: ₹69,990 \(no stock mark\) \S+ \[CFI-2116A01Y: the Slim with a disc drive\]/);
+    assert.match(summary, /- Flipkart: best match: SONY PS5 Console \(CFI-2116A01Y\) 1 TB with ASTRO’s PLAYROOM: ₹69,990 \(listed, no out-of-stock mark\) \S+ \[CFI-2116A01Y: the Slim with a disc drive\]/);
     assert.deepEqual((await broker.list(context.operation)).map((tab) => tab.tab), [], "no tab is kept");
   } finally {
     await broker.shutdown();

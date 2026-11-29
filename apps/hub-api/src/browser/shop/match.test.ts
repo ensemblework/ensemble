@@ -191,7 +191,7 @@ test("the summary names the listing chosen and why, and says plainly when a stor
   };
   const text = shopSummary(result);
   assert.match(text, /^Searched 2 stores for “Sony PlayStation 5 Slim disc edition console standalone no bundle” \(India\)\. Wanted: the PS5 Slim with a disc drive, not a bundle\./);
-  assert.match(text, /- Flipkart: best match: SONY PS5 Console \(CFI-2116A01Y\) 1 TB with ASTRO’s PLAYROOM: ₹69,990 \(no stock mark\) https:\/\/www\.flipkart\.com\/\S+ \[CFI-2116A01Y: the Slim with a disc drive\]/);
+  assert.match(text, /- Flipkart: best match: SONY PS5 Console \(CFI-2116A01Y\) 1 TB with ASTRO’s PLAYROOM: ₹69,990 \(listed, no out-of-stock mark\) https:\/\/www\.flipkart\.com\/\S+ \[CFI-2116A01Y: the Slim with a disc drive\]/);
   assert.match(text, /not it: SONY PS5 Console Digital \(CFI-2116B01Y\) 825 GB with ASTRO’S Playroom: ₹64,990 \(Only few left\) \S+ \[CFI-2116B01Y: the Slim Digital Edition, without a disc drive\]/);
   assert.match(text, /Searched “Sony PlayStation 5 Slim disc edition console”, then “PS5 console”\./);
   assert.match(text, /- Amazon \(amazon\.in\): no results\. Amazon \(amazon\.in\) lists no PS5 Slim/);
