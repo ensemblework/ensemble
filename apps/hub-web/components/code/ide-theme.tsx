@@ -13,13 +13,13 @@ import {
   type ThemeFavourite,
 } from "@ensemble/ide-theme";
 import { isCycleFavouriteThemesShortcut, type AppearanceSettings } from "@ensemble/shared-types";
-import { Palette } from "lucide-react";
+import { Check, Palette, Type } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { accentChoice, resolveAccent } from "@/lib/accent";
-import { DEFAULT_MONO_FONT, DEFAULT_UI_FONT, monoFont, uiFont } from "@/lib/code-fonts";
+import { DEFAULT_MONO_FONT, DEFAULT_UI_FONT, MONO_FONTS, UI_FONTS, monoFont, uiFont, type CodeFont } from "@/lib/code-fonts";
 import { api as hub } from "@/lib/api";
 import { useToast } from "../toast";
-import { cx } from "../ui";
+import { Popover, Segmented, cx } from "../ui";
 import { IdeThemeContext } from "./ide-theme-context";
 import { ThemePicker } from "./theme-picker";
 
@@ -351,8 +351,6 @@ export function IdeSpace({ className, children, diagram = false, root = false }:
               setPicker(null);
             }}
             onFavourites={setFavourites}
-            fonts={root ? fonts : null}
-            onFont={setFont}
             onClose={closePicker}
           />
         ) : null}
@@ -369,6 +367,8 @@ function useIdeApi(): IdeApi {
 
 /** Opens the theme picker of the window's Theme button (Code's command palette, "Color theme"). */
 export const THEME_PICKER_EVENT = "ensemble:code-theme-picker";
+/** Opens the fonts of Code's window (Code's command palette, "Fonts"); the sessions must be showing. */
+export const FONTS_PICKER_EVENT = "ensemble:code-fonts";
 
 /** The theme button and the starred themes beside it; `compact`: the button alone (the foot of Code's sessions). */
 export function ThemeControl({ compact = false }: { compact?: boolean }) {
@@ -401,13 +401,76 @@ export function ThemeControl({ compact = false }: { compact?: boolean }) {
         className={cx("icon-btn h-7 w-7", controls.picking && "bg-hover text-ink")}
         aria-haspopup="dialog"
         aria-expanded={controls.picking}
-        aria-label={controls.fonts ? "Theme and fonts" : "Theme"}
-        title={`${controls.fonts ? "Theme and fonts" : "Theme"}. Alt+Shift+T switches starred themes.`}
+        aria-label="Color theme"
+        title="Color theme. Alt+Shift+T switches starred themes."
         data-ide-theme-button=""
         onClick={() => (controls.picking ? controls.closePicker() : controls.openPicker(button.current?.getBoundingClientRect() ?? null))}
       >
         <Palette size={15} />
       </button>
     </>
+  );
+}
+
+const SAMPLES = { ui: "What should we build next?", mono: "let total = sum(items);" } as const;
+
+/**
+ * The fonts of Code's window, beside the theme at the foot of the sessions: the interface font or the code
+ * font, each written in itself, the one in use ticked, and a line of text in it underneath.
+ */
+export function FontsControl() {
+  const controls = useIdeApi();
+  const [kind, setKind] = useState<"ui" | "mono">("ui");
+  const toggleRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    const show = () => toggleRef.current?.();
+    window.addEventListener(FONTS_PICKER_EVENT, show);
+    return () => window.removeEventListener(FONTS_PICKER_EVENT, show);
+  }, []);
+  const fonts = controls.fonts;
+  if (!fonts) return null;
+  const list: readonly CodeFont[] = kind === "ui" ? UI_FONTS : MONO_FONTS;
+  const current = kind === "ui" ? uiFont(fonts.ui) : monoFont(fonts.mono);
+  const fallback = kind === "ui" ? DEFAULT_UI_FONT : DEFAULT_MONO_FONT;
+  return (
+    <Popover
+      width={272}
+      maxHeight={420}
+      trigger={(open, toggle) => {
+        toggleRef.current = toggle;
+        return (
+          <button type="button" className={cx("icon-btn h-7 w-7", open && "bg-hover text-ink")} aria-haspopup="dialog" aria-expanded={open} aria-label="Fonts" title="Fonts" onClick={toggle} data-testid="code-fonts-button">
+            <Type size={15} />
+          </button>
+        );
+      }}
+    >
+      {() => (
+        <div className="code-fonts" data-testid="code-fonts">
+          <Segmented<"ui" | "mono">
+            value={kind}
+            onChange={setKind}
+            label="Which font"
+            options={[
+              { id: "ui", label: "Interface" },
+              { id: "mono", label: "Code" },
+            ]}
+          />
+          <div className="code-font-list" role="radiogroup" aria-label={kind === "ui" ? "Interface font" : "Code font"}>
+            {list.map((font) => {
+              const on = font.id === current.id;
+              return (
+                <button key={font.id} type="button" role="radio" aria-checked={on} className="code-font-row" onClick={() => controls.setFont(kind, font.id)}>
+                  <span className="min-w-0 flex-1 truncate" style={{ fontFamily: font.stack }}>{font.label}</span>
+                  {font.id === fallback ? <span className="code-font-default">Default</span> : null}
+                  <Check size={13} className={cx("shrink-0 text-accent", !on && "invisible")} aria-hidden />
+                </button>
+              );
+            })}
+          </div>
+          <div className="code-font-sample" style={{ fontFamily: current.stack }} aria-hidden>{SAMPLES[kind]}</div>
+        </div>
+      )}
+    </Popover>
   );
 }

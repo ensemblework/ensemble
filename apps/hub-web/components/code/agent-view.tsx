@@ -1024,7 +1024,7 @@ function DiffStat({ added, removed }: { added: number; removed: number }) {
 }
 
 /**
- * Where a thread works, over the message box: its project, the folder (or none) and its branch. A new
+ * Where a thread works, under the message box as Claude's: its project, the folder (or none) and its branch. A new
  * thread on Code's home picks the folder; a thread that has started keeps its own. The computer is the one
  * the sessions show.
  */
@@ -1293,7 +1293,7 @@ function Composer({
   }, [quote?.nonce]);
 
   return (
-    <div className="agent-composer-wrap shrink-0 px-3 pb-3 pt-1 sm:px-6" data-testid="agent-composer">
+    <div className="agent-composer-wrap shrink-0 px-3 pb-2 pt-1 sm:px-6" data-testid="agent-composer">
       <div className="mx-auto w-full max-w-[860px]">
         {forking ? (
           <div className="mb-1.5 flex items-center gap-1.5 text-[12px] text-muted" data-testid="agent-forking">
@@ -1303,35 +1303,15 @@ function Composer({
             <button type="button" className="btn-ghost h-6 px-1.5 text-[12px]" onClick={onCancelFork}>Cancel</button>
           </div>
         ) : null}
-        <div className="agent-above">
-          <PlaceBar
-            place={place}
-            placeInfo={placeInfo}
-            project={project}
-            editable={draftable}
-            onDraft={onDraft}
-            places={places}
-            folders={folders}
-            live={Boolean(live)}
-            about={
-              threadId ? null : (
-                <InfoTip
-                  label="About the agent"
-                  text={`Each message runs your own coding agent on ${where}, with its own sign-in, under the mode you pick below and your default run profile. Type @ to point it at a task, a person, a file or a diagram. While this thread is open its questions wait here; closed, they wait in Needs me. Review and accept its changes in the editor.`}
-                />
-              )
-            }
-          />
-          {suggestions && !viewOnly ? (
-            <div className="agent-suggestions" data-testid="agent-suggestions">
-              {suggestions.map((suggestion) => (
-                <button key={suggestion} type="button" className="agent-suggestion" onClick={() => { setText(suggestion); box.current?.focus(); }}>
-                  <CornerDownRight size={12} className="shrink-0 text-faint" aria-hidden /> {suggestion}
-                </button>
-              ))}
-            </div>
-          ) : null}
-        </div>
+        {suggestions && !viewOnly ? (
+          <div className="agent-suggestions" data-testid="agent-suggestions">
+            {suggestions.map((suggestion) => (
+              <button key={suggestion} type="button" className="agent-suggestion" onClick={() => { setText(suggestion); box.current?.focus(); }}>
+                <CornerDownRight size={12} className="shrink-0 text-faint" aria-hidden /> {suggestion}
+              </button>
+            ))}
+          </div>
+        ) : null}
         <div className={cx("agent-composer compound-field", blocker && "opacity-80", working && "is-working")}>
           {quotes.length ? (
             <div className="agent-quotes" data-testid="agent-quotes">
@@ -1417,19 +1397,41 @@ function Composer({
             )}
           </div>
         </div>
-        {blocker || note ? (
-          <p className="mt-1.5 flex items-center gap-1.5 text-[12px] text-muted" role="status">
-            <CircleAlert size={12} className="shrink-0" aria-hidden />
-            {blocker ?? note}
-            {blocker && !viewOnly ? (
-              !places.length ? (
-                <Link href="/settings#devices" className="text-accent hover:underline">Pair a computer</Link>
-              ) : (
-                <Link href="/settings?tab=assistant#models" className="text-accent hover:underline">Settings › Models</Link>
+        <div className="agent-below">
+          <PlaceBar
+            place={place}
+            placeInfo={placeInfo}
+            project={project}
+            editable={draftable}
+            onDraft={onDraft}
+            places={places}
+            folders={folders}
+            live={Boolean(live)}
+            about={
+              threadId ? null : (
+                <InfoTip
+                  label="About the agent"
+                  text={`Each message runs your own coding agent on ${where}, with its own sign-in, under the mode you pick below and your default run profile. Type @ to point it at a task, a person, a file or a diagram. While this thread is open its questions wait here; closed, they wait in Needs me. Review and accept its changes in the editor.`}
+                />
               )
-            ) : null}
-          </p>
-        ) : null}
+            }
+          />
+          {blocker || note ? (
+            <p className="agent-below-note" role="status">
+              <CircleAlert size={12} className="shrink-0" aria-hidden />
+              <span className="min-w-0">
+                {blocker ?? note}{" "}
+                {blocker && !viewOnly ? (
+                  !places.length ? (
+                    <Link href="/settings#devices" className="whitespace-nowrap text-accent hover:underline">Pair a computer</Link>
+                  ) : (
+                    <Link href="/settings?tab=assistant#models" className="whitespace-nowrap text-accent hover:underline">Settings › Models</Link>
+                  )
+                ) : null}
+              </span>
+            </p>
+          ) : null}
+        </div>
       </div>
     </div>
   );

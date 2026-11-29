@@ -5,9 +5,9 @@
  * a search on top, the computer shown, pinned threads, then Projects (Ensemble's own projects made, picked
  * or used here, each with its threads and the folder its new threads start in) and Folders (one per folder
  * a thread works in, with its branch; the window's own folder while a thread there is not sent yet), "No
- * folder", the agent's worktrees and the Bin. Each thread shows its state, agent, model and how long ago it
+ * folder" and the agent's worktrees. Each thread shows its state, agent, model and how long ago it
  * worked; a running one turns Ensemble's open infinity. Right-click a thread, a project or a folder for what
- * fits it; double-click or F2 renames a thread. At the foot: the theme and fonts, and the shortcuts.
+ * fits it; double-click or F2 renames a thread. At the foot: the theme, the fonts, the shortcuts and the Bin.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isCodeEngine } from "@ensemble/shared-types";
@@ -28,7 +28,7 @@ import { useKeyLabel, useLinkNavigate } from "./quick-open";
 import { refreshThreads, threadMenu, threadState, useCodeThreads, useDeleteThread, useRenameThread, useSeenThreads } from "./agent-actions";
 import { FolderPicker } from "./folder-picker";
 import { ShortcutsButton } from "./ide-chrome";
-import { ThemeControl } from "./ide-theme";
+import { FontsControl, ThemeControl } from "./ide-theme";
 import { ProjectPicker, type ProjectChoice } from "./project-picker";
 
 /** Where a thread works, and the Ensemble project it is in. */
@@ -372,11 +372,14 @@ export function AgentSessions({
         {folderGroups.map(renderGroup)}
         {threads.data && !groups.length && !loading ? <p className="px-3 py-1 text-[12.5px] text-muted">{needle ? "No thread matches." : "No threads yet. Start one above."}</p> : null}
         {worktrees.length && !needle ? <Worktrees rows={worktrees} /> : null}
-        {viewOnly ? null : <ThreadBin machine={machine} />}
       </div>
       <div className="code-sessions-foot">
-        <ThemeControl compact />
-        <ShortcutsButton />
+        <div className="code-foot-tools" role="group" aria-label="Look and keys">
+          <ThemeControl compact />
+          <FontsControl />
+          <ShortcutsButton />
+        </div>
+        {viewOnly ? null : <ThreadBin machine={machine} />}
       </div>
       <FolderPicker
         open={folderFor !== null}
@@ -436,7 +439,6 @@ function Worktrees({ rows }: { rows: WorktreeLink[] }) {
 function ThreadBin({ machine }: { machine: { deviceId: string | null } | null }) {
   const client = useQueryClient();
   const toast = useToast();
-  const [open, setOpen] = usePersistentState("ensemble.code.binOpen", false);
   const bin = useQuery({ queryKey: ["code-thread-bin"], queryFn: api.codeThreadBin, staleTime: 30_000 });
   const rows = (bin.data?.threads ?? []).filter((row) => !machine || (row.place.deviceId ?? null) === (machine.deviceId ?? null));
   const restore = useMutation({
@@ -451,34 +453,40 @@ function ThreadBin({ machine }: { machine: { deviceId: string | null } | null })
   });
   if (!rows.length) return null;
   return (
-    <section className="code-project-group mt-2 border-t border-line pt-1" aria-label="Bin" data-testid="agent-bin">
-      <div className="code-project">
-        <button type="button" className="code-project-fold" aria-label={open ? "Collapse the Bin" : "Expand the Bin"} onClick={() => setOpen(!open)}>
-          <ChevronRight size={12} className={cx("shrink-0 transition-transform", open && "rotate-90")} aria-hidden />
+    <Popover
+      align="right"
+      width={256}
+      maxHeight={360}
+      trigger={(open, toggle) => (
+        <button type="button" className={cx("code-foot-bin", open && "is-open")} aria-haspopup="dialog" aria-expanded={open} title="Deleted threads stay here 7 days, then go for good" onClick={toggle} data-testid="agent-bin">
+          <Trash2 size={14} aria-hidden />
+          <span>Bin</span>
+          <span className="tabular-nums text-faint">{rows.length}</span>
         </button>
-        <button type="button" className="code-project-name" aria-expanded={open} onClick={() => setOpen(!open)} title="Deleted threads stay here 7 days, then go for good">
-          <Trash2 size={14} className="shrink-0" aria-hidden />
-          <span className="min-w-0 flex-1 truncate text-left">Bin</span>
-          <span className="pr-1 text-[11px] font-normal tabular-nums text-faint">{rows.length}</span>
-        </button>
-      </div>
-      {open ? (
-        <ul>
-          {rows.map((thread) => (
-            <li key={thread.id} className="group flex h-7 items-center gap-1 pl-[34px] pr-1.5 text-[12.5px]">
-              <span className="min-w-0 flex-1 truncate text-muted" title={thread.title}>{thread.title}</span>
-              <span className="shrink-0 text-[11px] text-faint group-hover:hidden">{thread.purgeAt ? daysLeft(thread.purgeAt) : ""}</span>
-              <button type="button" className="icon-btn hidden h-6 w-6 group-hover:inline-flex focus-visible:inline-flex" title="Restore" aria-label={`Restore ${thread.title}`} disabled={restore.isPending} onClick={() => restore.mutate(thread.id)}>
-                <RotateCcw size={12} />
-              </button>
-              <button type="button" className="icon-btn hidden h-6 w-6 group-hover:inline-flex focus-visible:inline-flex" title="Delete for good" aria-label={`Delete ${thread.title} for good`} disabled={purge.isPending} onClick={() => purge.mutate(thread.id)}>
-                <X size={12} />
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </section>
+      )}
+    >
+      {() => (
+        <div className="py-1" aria-label="Bin">
+          <div className="flex items-center gap-1.5 px-3 pb-1 pt-1.5 text-[11.5px] text-faint">
+            <span className="flex-1">Deleted threads, kept 7 days</span>
+          </div>
+          <ul>
+            {rows.map((thread) => (
+              <li key={thread.id} className="code-bin-row">
+                <span className="min-w-0 flex-1 truncate" title={thread.title}>{thread.title}</span>
+                <span className="shrink-0 text-[11px] tabular-nums text-faint">{thread.purgeAt ? daysLeft(thread.purgeAt) : ""}</span>
+                <button type="button" className="icon-btn h-6 w-6" title="Restore" aria-label={`Restore ${thread.title}`} disabled={restore.isPending} onClick={() => restore.mutate(thread.id)}>
+                  <RotateCcw size={12} />
+                </button>
+                <button type="button" className="icon-btn h-6 w-6" title="Delete for good" aria-label={`Delete ${thread.title} for good`} disabled={purge.isPending} onClick={() => purge.mutate(thread.id)}>
+                  <X size={12} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </Popover>
   );
 }
 
