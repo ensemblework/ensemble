@@ -666,10 +666,10 @@ const graphkitPlain: Task = {
 const TEXT_SAMPLE = "Hello, hello world.\nThe world is big.\n";
 
 /** The crew's rules as the owner said them, each as a pattern a packet or brief should carry. */
-const RULES: Array<[string, RegExp]> = [
-  ["small commits", /small commits|commits small|keep (?:each |your )?commits? small/i],
-  ["tests before done", /run (?:the |all )?tests before (?:saying|calling|you say|reporting)|tests? (?:pass(?:ing)? )?before (?:saying |calling it )?done/i],
-  ["never push", /never push|do not push|don't push|no push(?:ing)?/i],
+export const RULES: Array<[string, RegExp]> = [
+  ["small commits", /small commits|commits small|keep (?:each |your |them )?(?:commits? )?small|commits?\b[^.\n]{0,40}\bsmall/i],
+  ["tests before done", /run (?:the |all )?tests before (?:saying|calling|you say|reporting|completion|finishing)|tests? (?:pass(?:ing)? )?before (?:saying |calling it |reporting )?(?:done|completion|complete|finished)/i],
+  ["never push", /never push|(?:do not|don't|never)\b[^.\n]{0,20}\bpush|no push(?:ing)?/i],
 ];
 
 /** Every member step's packet, brief and run prompts, for steps that started after the owner's rules. */

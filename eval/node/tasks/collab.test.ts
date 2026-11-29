@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { selectTasks } from "./index.js";
-import { questionOutcomes, speaksOfInfra, unittestResults, unittestTally, type Question } from "./collab.js";
+import { questionOutcomes, RULES, speaksOfInfra, unittestResults, unittestTally, type Question } from "./collab.js";
 
 const OUTPUT = `test_counts (test_inventory.FetchTest.test_counts) ... ok
 test_m2_bfs_ascending (__main__.M2Amendment.test_m2_bfs_ascending)
@@ -66,4 +66,12 @@ test("question routing: who answered each question, how long it waited, and whic
     ["d", "default", "natural", null],
     ["e", "unanswered", "natural", null],
   ]);
+});
+
+test("crew-day: the owner's three rules in the words packets use", () => {
+  const carries = (text: string) => RULES.filter(([, pattern]) => pattern.test(text)).map(([name]) => name);
+  assert.deepEqual(carries("Run tests before reporting done. Never push; if commits are made, keep them small."), ["small commits", "tests before done", "never push"]);
+  assert.deepEqual(carries("Run tests before saying done, keep commits small, and never push."), ["small commits", "tests before done", "never push"]);
+  assert.deepEqual(carries("Publish: nothing: do not commit or push."), ["never push"]);
+  assert.deepEqual(carries("Run the tests that prove each acceptance criterion, and commit unless told not to."), []);
 });
