@@ -34,8 +34,10 @@ export type ShownInput = {
   front: { name: string; id: string | null; window: string | null; pid?: number | null } | null;
   /** The front app's accessible text: element names and values. */
   text: readonly string[];
-  /** The apps with their windows; null when they could not be listed. */
+  /** The apps with their windows just after the picture; null when they could not be listed. */
   apps: readonly HelperApp[] | null;
+  /** The same just before the picture (null: not listed). A difference holds it: something came and went. Left out only where nothing was read before. */
+  before?: readonly HelperApp[] | null;
   /** The pages the desktop says browsers show. */
   documents: FocusInfo["documents"];
   /** The owner's saved secret values. */
@@ -44,11 +46,16 @@ export type ShownInput = {
   sites: { never: readonly string[]; preview: readonly string[] };
 };
 
-/** The desktop's own shell and panels: never an app on the screen. */
+/** The desktop's own shell and panels: never an app on the screen, but a notification of theirs that shows holds a capture. */
 const SHELL = /^(?:gnome-shell|mutter|plasmashell|kwin(?:_wayland|_x11)?|xfdesktop|xfce4-panel|lxpanel|budgie-panel|cinnamon|dock|systemuiserver|windowmanager|window server|controlcenter|notificationcenter)$/i;
 const BROWSER = /\b(?:firefox|chrom(?:e|ium)|google-chrome|brave|msedge|microsoft edge|edge|safari|epiphany|gnome web|opera|vivaldi|librewolf|floorp|waterfox|tor browser|zen)\b/i;
 
 const norm = (value: string | null | undefined) => (value ?? "").trim().toLowerCase();
+/** A desktop notification or alert: its text (a one-time code, a message) cannot be checked. */
+const NOTIFICATION = /notification|alert|banner|toast/i;
+const shownWindows = (app: HelperApp) => app.windows.filter((window) => window.showing && !window.iconified);
+/** The windows that show, as one comparable line each: before and after a picture must agree. */
+const windowSet = (apps: readonly HelperApp[]) => apps.flatMap((app) => shownWindows(app).map((window) => `${norm(app.name)}\u0000${window.title}\u0000${window.role}`)).sort().join("\n");
 const isBrowser = (app: { name: string; id?: string | null }) => BROWSER.test(`${app.name} ${app.id ?? ""}`.replace(/[._-]/g, " "));
 
 /** What a desktop capture shows, and why it stays held whatever the owner asked (computer side). */
@@ -66,9 +73,14 @@ export function shownOnScreen(input: ShownInput): ShownOnScreen {
   const browsers = [...(front && isBrowser(front) ? [front.name] : []), ...showing.filter((app) => isBrowser({ name: app.name, id: app.app_id })).map((app) => app.name)];
   const flag = (): string | null => {
     if (!front) return "What it shows could not be read, so it cannot be checked.";
-    if (!input.apps) return "The windows on the screen could not be listed, so it cannot be checked.";
+    if (!input.apps || input.before === null) return "The windows on the screen could not be listed, so it cannot be checked.";
+    if (input.before && windowSet(input.before) !== windowSet(input.apps)) return "The windows on the screen changed while the picture was taken, so it cannot be checked.";
+    if (input.apps.some((app) => SHELL.test(app.name.trim()) ? shownWindows(app).length > 0 && (/notificationcenter/i.test(app.name) || shownWindows(app).some((window) => NOTIFICATION.test(window.role))) : shownWindows(app).some((window) => NOTIFICATION.test(window.role)))) {
+      return "A notification of the desktop shows on the screen, and it cannot be checked.";
+    }
     if ([front.name, front.window ?? "", ...input.text].some((text) => looksSecret(text, input.secrets))) return "It shows text that looks like a saved secret or a key.";
-    const locked = [...sensitive.values()].find((app) => app.category === "password_manager" || app.category === "banking");
+    // A terminal shows whatever its programs print, and they set its title.
+    const locked = [...sensitive.values()].find((app) => app.category === "password_manager" || app.category === "banking" || app.category === "terminal");
     if (locked) return `It shows ${locked.name}, ${SENSITIVE_WORDS[locked.category]}.`;
     const rules = { neverCapture: [...input.sites.never], previewFirst: [...input.sites.preview] };
     for (const doc of input.documents ?? []) {
@@ -100,15 +112,34 @@ export function shownOnScreen(input: ShownInput): ShownOnScreen {
 
 // ── the server's decision ─────────────────────────────────────────────────
 
-/** An explicit request for a screenshot: the word itself, or capturing or taking a picture of a screen. Never a generic noun (photos, images, a capture card). */
-const SHOT = /\b(?:screen\s*shots?|screen\s*grabs?|screen\s*caps?|screen\s*captures?)\b|\b(?:capture|picture of|snapshot of|photo of)\s+(?:my|the|your)\s+(?:own\s+|whole\s+|entire\s+)?screens?\b/gi;
-const NEGATION = /\b(?:don'?t|do not|never|no need to|without|not)\b/i;
+/**
+ * A request for one screenshot, in the imperative, aimed straight at its target: "screenshot my screen",
+ * "take / grab / send / show / get (me) a screenshot of …", "capture my screen", "take a picture of my
+ * screen". It starts its clause (after "please", "can you", "and", "then"…), never after "you", "to" or
+ * "of": "I hate it when you screenshot my screen", "is it safe to send a screenshot…" are not requests.
+ * Plural screenshots never are. `target` is what it is aimed at, up to the end of the clause.
+ */
+const POLITE = String.raw`(?:(?:please|pls|now|then|also|and|so|ok(?:ay)?|hey)\s+|(?:can|could|would|will)\s+you\s+(?:please\s+)?|i\s+(?:want|need|would\s+like)\s+you\s+to\s+)*`;
+const SHOT_NOUN = String.raw`(?:screen\s*shot|screen\s*grab|screen\s*cap(?:ture)?)`;
+const REQUEST = new RegExp(
+  String.raw`(?:^|[,:]\s*|\s(?:and|then)\s+)${POLITE}(?:` +
+    String.raw`screenshot\s+(?!of\b)(?<a>.+)` +
+    String.raw`|(?:take|grab|send|show|get|give)\s+(?:me\s+|us\s+)?(?:a|one)\s+(?:quick\s+)?${SHOT_NOUN}\s+of\s+(?<b>.+)` +
+    String.raw`|capture\s+(?<c>(?:my|the|your)\s+(?:own\s+|whole\s+|entire\s+|full\s+)?screen)\b` +
+    String.raw`|take\s+(?:me\s+)?a\s+picture\s+of\s+(?<d>(?:my|the|your)\s+(?:own\s+|whole\s+|entire\s+|full\s+)?screen)\b` +
+    ")",
+  "i",
+);
+/** Words that make a sentence about screenshots rather than a request for one. */
+const NOT_A_REQUEST = /\b(?:stop|stopped|why|hate|delete|remove|erase|trash|rename|move|safe|should(?:n'?t)?|don'?t|do\s+not|never|not|no\s+need|without|cancel|avoid|undo)\b/i;
 /** The owner's own screen, or the agent's ("your screen"). The desktop alone is not the screen (it is also a folder). */
-const OWNER_SCREEN = /\b(?:my|the)\s+(?:own\s+|whole\s+|entire\s+|full\s+|main\s+)?screens?\b/i;
-const AGENT_SCREEN = /\byour\s+(?:own\s+)?screens?\b|\bagent(?:'s)?\s+screen\b/i;
-/** Words a window title often is that name no app. */
-const GENERIC = new Set(["app", "apps", "window", "windows", "screen", "page", "home", "untitled", "new tab", "new window", "document", "main", "about"]);
-/** What also names a sensitive app's kind ("the terminal"). */
+const OWNER_SCREEN = /^(?:my|the)\s+(?:own\s+|whole\s+|entire\s+|full\s+|main\s+)?screen\b/i;
+const AGENT_SCREEN = /^(?:your\s+(?:own\s+)?|the\s+agent(?:'s)?\s+)screen\b/i;
+/** A target that points back at what the sentence named before it ("…the About page of Settings…, and send me a screenshot of that page"). */
+const BACK_REFERENCE = /^(?:it|that|this|that\s+one|this\s+one|(?:that|this|the)\s+(?:page|window|app|view|screen\s+of\s+it))\b/i;
+/** Words that name no app. */
+const GENERIC = new Set(["app", "apps", "window", "windows", "screen", "page", "home", "untitled", "new tab", "new window", "document", "main", "about", "desktop", "documents", "downloads", "pictures", "music", "videos", "recents", "trash", "folder"]);
+/** What also names a sensitive app's kind ("settings"). Terminals, password managers and banking apps are never released. */
 const KIND_WORDS: Record<SensitiveCategory, RegExp> = {
   terminal: /\b(?:terminal|console|shell|command line)\b/i,
   system_settings: /\b(?:settings|preferences|control panel)\b/i,
@@ -119,9 +150,16 @@ const KIND_WORDS: Record<SensitiveCategory, RegExp> = {
 /** The sentences of a message: a request and its target count only within one. */
 const sentences = (text: string) => text.split(/[.!?;\n]+/).map((part) => part.trim()).filter(Boolean);
 
-/** The sentences that ask for a screenshot: its words, not after a "don't" before them in that sentence. */
-function askingSentences(text: string): string[] {
-  return sentences(text).filter((sentence) => [...sentence.matchAll(SHOT)].some((match) => !NEGATION.test(sentence.slice(0, match.index!))));
+/** A sentence's request for a screenshot: its target, and the words before it; null when it makes none. */
+function requestIn(sentence: string): { target: string; before: string } | null {
+  if (NOT_A_REQUEST.test(sentence)) return null;
+  const match = REQUEST.exec(sentence);
+  if (!match) return null;
+  const groups = match.groups ?? {};
+  const raw = groups.a ?? groups.b ?? groups.c ?? groups.d ?? "";
+  // The target runs to the end of its clause.
+  const target = raw.split(/\s*(?:,|\band\b|\bthen\b|\bso\b|\bto\s+(?:me|support|someone)\b)\s*/i)[0]!.trim();
+  return target ? { target, before: sentence.slice(0, match.index) } : null;
 }
 
 const phrase = (value: string) => value.toLowerCase().replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
@@ -134,11 +172,9 @@ function names(text: string, value: string | null | undefined): boolean {
   return new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?:[^\\p{L}\\p{N}]|$)`, "iu").test(phrase(text));
 }
 
-/** The names the app in front goes by: its name, its id's last part, and (not for a browser, whose title a page sets) its window's title and the parts of it. */
+/** The names the app in front goes by: its name and its id's last part. Never a window title: pages, terminals' programs and files set those. */
 function frontNames(shown: ShownOnScreen): string[] {
-  const out = [shown.app, shown.appId?.split(".").at(-1) ?? null];
-  if (!shown.browser && shown.window) out.push(shown.window, ...shown.window.split(/\s+[-–—|·:]\s+/));
-  return out.filter((value): value is string => Boolean(value));
+  return [shown.app, shown.appId?.split(".").at(-1) ?? null].filter((value): value is string => Boolean(value));
 }
 
 /** How the app in front reads in a reason: "gnome-control-center (Settings)". */
@@ -163,16 +199,22 @@ export function ownerAskedFor(message: string | null | undefined, capture: { kin
   if (!text) return held("Your owner did not ask for it in this turn's own message: only their own message that started this turn counts, never an earlier one, another person's, a helper's, or text from a tool or a page.");
   const { shown } = capture;
   if (shown.flagged) return held(`${shown.flagged} It stays held for their preview whatever they asked.`);
-  const asking = askingSentences(text);
-  if (!asking.length) return held("Their message did not ask for a screenshot.");
+  const requests = sentences(text).flatMap((sentence) => {
+    const found = requestIn(sentence);
+    return found ? [{ sentence, ...found }] : [];
+  });
+  if (!requests.length) return held("Their message did not ask for a screenshot.");
   const sensitiveWords = (app: { category: string }) => SENSITIVE_WORDS[app.category as SensitiveCategory] ?? "a sensitive app";
-  const screenAsked = shown.whole && asking.some((sentence) => (shown.screen === "owner" ? OWNER_SCREEN : AGENT_SCREEN).test(sentence));
-  const appAsked = asking.find((sentence) => frontNames(shown).some((name) => names(sentence, name)));
+  const screenAsked = shown.whole && requests.some((request) => (shown.screen === "owner" ? OWNER_SCREEN : AGENT_SCREEN).test(request.target));
+  // The app in front, named as the target, or named earlier in that sentence when the target points back at it.
+  const appAsked = requests.some((request) => frontNames(shown).some((name) => names(request.target, name) || (BACK_REFERENCE.test(request.target) && names(request.before, name))));
   if (!screenAsked && !appAsked) return held(`Their message did not ask for a screenshot of ${frontLabel(shown)} on ${shown.screen === "owner" ? "their screen" : "your own screen"}.`);
+  const never = shown.sensitive.find((app) => app.category === "terminal" || app.category === "password_manager" || app.category === "banking");
+  if (never) return held(`It shows ${never.name}, ${sensitiveWords(never)}, which is never sent without the preview.`);
   // Only one app's window on the screen: what was asked is all the picture shows.
   if (shown.others.length) return held(`${screenAsked ? `They asked for ${shown.screen === "owner" ? "their screen" : "your screen"}` : `They asked for ${frontLabel(shown)}`}, but other windows show on the screen too (${shown.others.slice(0, 5).join(", ")}).`);
   if (screenAsked && !appAsked) {
-    const unnamed = shown.sensitive.find((app) => !asking.some((sentence) => names(sentence, app.name) || KIND_WORDS[app.category as SensitiveCategory]?.test(sentence)));
+    const unnamed = shown.sensitive.find((app) => !requests.some((request) => names(request.sentence, app.name) || KIND_WORDS[app.category as SensitiveCategory]?.test(request.sentence)));
     if (unnamed) return held(`It shows ${unnamed.name}, ${sensitiveWords(unnamed)}, which their message did not name.`);
     return { release: true, why: `Your owner asked for a screenshot of ${shown.screen === "owner" ? "their screen" : "your screen (the agent screen)"} in their message this turn.` };
   }
