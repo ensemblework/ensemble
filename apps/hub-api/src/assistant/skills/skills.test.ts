@@ -74,6 +74,7 @@ test("routing picks the playbook for the owner's example requests", () => {
     ["Create a page with an outline for the launch plan", "pages"],
     ["Summarise the contract PDF I uploaded", "files"],
     ["Look up the latest reviews of the Pixel 10 and cite your sources", "web-research"],
+    ["Open every link in the brief and check that it works", "web-research"],
   ];
   for (const [message, expected] of cases) assert.ok(routed(message).includes(expected), `${message} → ${routed(message).join(", ")}`);
   assert.deepEqual(routed("What is 17 times 23?"), [], "a plain question loads nothing");
@@ -335,4 +336,13 @@ test("Ensemble Code can load another area's tools during a turn", async () => {
  assert.equal(seen[0]!.includes("hub_create_page"), false);
  assert.ok(seen[1]!.includes("hub_create_page"));
  assert.ok(seen[1]!.includes("ensemble_start_agent"));
+});
+
+test("a request to check links advertises hub_check_links, one call for all of them", () => {
+  const offered = TOOL_NAMES.map((name) => getTool(name)!).filter(Boolean) as AnyHubTool[];
+  for (const message of ["The reviewer opens every link to check that it works and supports the brief", "Are these 3 URLs still up?", "check the sources' links before you send it"]) {
+    const names = advertisedTools(offered, routePlaybooks({ message }, playbooksFor()), message).map((tool) => tool.name);
+    assert.ok(names.includes("hub_check_links"), message);
+  }
+  assert.match(findPlaybook("web-research")!.body, /hub_check_links with all of them in one call/);
 });
