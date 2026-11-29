@@ -724,3 +724,15 @@ test("a step claimed for replacement takes no more results, and the rules finish
   assert.equal(stepById(draft, "v1")!.verifies, "b2");
   assert.equal(stepById(draft, "b2")!.status, "working", "the replacement starts");
 });
+
+test("a tester's tests from the spec end done when they fail against the build; the check after both then judges the build", () => {
+  const draft = mission([step("b1", "build"), step("t1", "other"), step("v1", "verify", ["b1", "t1"], { verifies: "b1" })], 3, true);
+  settle(draft, NOW);
+  finish(draft, "b1", { status: "done", result: "Built.", report: built("c1") }, NOW);
+  finish(draft, "t1", { status: "done", result: "Tests written; 2 fail.", report: { outcome: "done", summary: "Tests written; 2 fail.", checks: [{ name: "unittest", verdict: "fail" }] }, tests: true }, NOW);
+  assert.equal(stepById(draft, "t1")!.outcome, "done");
+  draft.effects = [];
+  settle(draft, NOW);
+  assert.equal(stepById(draft, "v1")!.status, "working", "the check runs the tests against the build");
+  assert.deepEqual(effects(draft, "unblock"), []);
+});

@@ -41,8 +41,8 @@ async function waitWords(prisma: PrismaClient, data: PlanData, holder: ResourceC
  * Takes the step's place for this attempt: its workplace (waiting in line when another step has it),
  * the branch of its worktree, and a port when the mission builds in parallel. Serial work takes the
  * checkout only, so two steps never change one folder at once; a tester's tests from the spec (node/packet.ts
- * `specTests`) are the one exception: they add only their own test files, beside the build they are written for,
- * and the check after both takes the checkout to run them.
+ * `specTests`) are the one exception: they add only their own test files, and the check after both takes the checkout
+ * to run them. (The computer's job queue still runs coding jobs in one folder one at a time, workspace/queue-policy.ts.)
  */
 export async function placeStep(app: FastifyInstance, input: { userId: string; data: PlanData; step: PlanStep; reason: AttemptReason; located: Located | null }): Promise<Placed> {
   const { data, step, located } = input;

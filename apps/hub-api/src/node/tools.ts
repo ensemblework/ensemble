@@ -22,6 +22,7 @@ import { webTaskTool } from "./web-task.js";
 import { addNode, addPerson, freeRoomTitle, mentionsFor, postMessage, roomPeople } from "./store.js";
 import { crewMember, findCrew, notInCrew } from "./crew.js";
 import { acceptanceFor, addStep, finishStep, kindFromRole, loadPlan, PlanError, planVisibility, startPlan, stepPending, stopPlans, type PlanLink } from "./plans.js";
+import { specTests } from "./packet.js";
 import { enqueueTurn, type DispatchOutcome } from "./queue.js";
 import { planTools } from "./plan-tools.js";
 import { BLOCKED_BY, STEP_KINDS, StepReport, verdictOf } from "./report.js";
@@ -324,7 +325,9 @@ export function nodeTools(scope: NodeScope): AnyHubTool[] {
       const row = await prisma.nodeStep.findUnique({ where: { missionId_id: { missionId: step.planId, id: step.stepId } }, select: { kind: true, status: true } });
       if (!row || !["waiting", "working"].includes(row.status)) throw new ToolBlockedError("This step has already ended.");
       const criteria = await acceptanceFor(prisma, step.planId, step.stepId);
-      const verdict = verdictOf(row.kind, input, criteria.mandatory, criteria.judged);
+      // A tester's tests from the spec: failing against the build is the check's to judge (node/packet.ts specTests).
+      const plan = await loadPlan(prisma, step.planId);
+      const verdict = verdictOf(row.kind, input, criteria.mandatory, criteria.judged, { tests: Boolean(plan && specTests(plan.data).has(step.stepId)) });
       // A report that contradicts its own checks goes back to the worker to fix, rather than being guessed at.
       if (verdict.problem && input.outcome !== "blocked") throw new ToolBlockedError(verdict.problem, "Report again: name each check with its verdict, and choose the outcome they support.");
       // The turn that reports: a result from a turn that began after an owner's change reached the step has it in (missions-core.ts).

@@ -77,3 +77,12 @@ test("a review gives a verdict for every criterion it judges, each pass on evide
   assert.equal(verdictOf("verify", report({ checks: [{ ...checks[1]!, strength: "C" as const }] })).outcome, "pass", "a verification keeps its own rules");
   assert.equal(verdictOf("review", report({ outcome: "fail", checks: [{ id: "a1", name: "reduced motion", verdict: "fail", detail: "still animates" }] }), [], ["a1"]).outcome, "fail");
 });
+
+test("a tester's tests from the spec are done when written: tests that fail against the build are the check's to judge", () => {
+  const failing: StepReport = { outcome: "done", summary: "Wrote 12 tests; 2 fail against the build.", checks: [{ name: "python3 -m unittest", verdict: "fail", detail: "2 failures" }] };
+  assert.deepEqual(verdictOf("other", failing), { outcome: "blocked", problem: "It reported done, but its own check “python3 -m unittest” failed." }, "any other step's own failing check blocks it");
+  assert.deepEqual(verdictOf("other", failing, [], [], { tests: true }), { outcome: "done", problem: null });
+  assert.deepEqual(verdictOf("build", { ...failing, outcome: "fail" }, [], [], { tests: true }), { outcome: "done", problem: null });
+  assert.deepEqual(verdictOf("other", { outcome: "blocked", summary: "No spec to write from." }, [], [], { tests: true }), { outcome: "blocked", problem: null }, "a real block is still one");
+  assert.deepEqual(verdictOf("verify", failing, [], [], { tests: true }).outcome, "fail", "a check is judged as a check");
+});

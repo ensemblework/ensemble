@@ -493,7 +493,7 @@ test("spec-first tests are the tester's: known from the plan's shape, the build'
   const coder = compilePacket(data, build, "first", { ...who, node: { ...who.node, handle: "coder" } });
   assert.match(coder.prompt, /The tests for this work are @tester's \(step s2\), written from the spec while you build\. Do not write or edit test files; run them if you like, and say in your report if one looks wrong\./);
   const tester = compilePacket(data, tests, "first", { ...who, node: { ...who.node, handle: "tester" } });
-  assert.match(tester.prompt, /You write the tests only: @coder builds the code in step s1 at the same time\. Do not write or change its code; the check after both runs your tests against it\./);
+  assert.match(tester.prompt, /You write the tests only: @coder builds the code in step s1 at the same time\. Do not write or change its code\. Your step is done when your tests are in the project: report done with the command that runs them, and put any test that fails against the build in your summary; the check after both judges the build\./);
   assert.doesNotMatch(tester.prompt, /The tests for this work are/);
   // The same tests as a build step of the tester's are found the same way.
   assert.deepEqual([...specTests(specFirst({ tests: { kind: "build" } }).data)], [["s2", "s1"]]);

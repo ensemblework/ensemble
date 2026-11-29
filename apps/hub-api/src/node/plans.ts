@@ -57,7 +57,7 @@ import {
 } from "./missions-core.js";
 import { CHECKING_KINDS, parseReport, STEP_KINDS, withStrength, type StepKind, type StepOutcome } from "./report.js";
 import { renderConstraints, type ArtifactInput, type Constraints, type PlanInput, type ProofKind, type StepInput } from "./plan-contract.js";
-import { conflictsOf, contextLines, reviewPart, storedPacket, testsLine, versionLines, type MissionArtifact, type PacketHeader, type StoredPacket } from "./packet.js";
+import { conflictsOf, contextLines, reviewPart, specTests, storedPacket, testsLine, versionLines, type MissionArtifact, type PacketHeader, type StoredPacket } from "./packet.js";
 import { ownerWordsOf, requestWords, withChange, type OwnerWords } from "./owner-words.js";
 import { weakestStrength } from "./board.js";
 import { activeHeuristics } from "./heuristics.js";
@@ -688,7 +688,9 @@ export async function finishStep(app: FastifyInstance, planId: string, stepId: s
     const criteria = row ? judgedBy(mission, row) : { mandatory: [], judged: [] };
     // A reviewer whose computer takes only the first report format was never asked for strength: the checks it ran in its review count as judged now.
     const report = outcome.report && row?.kind === "review" && header?.reportVersion === 1 ? withStrength(outcome.report, "A") : outcome.report;
-    ended = finish(draft, stepId, { ...outcome, ...(report ? { report } : {}), mandatory: criteria.mandatory, judged: row?.kind === "review" ? criteria.judged : [], conflicts }, now);
+    // A tester's tests from the spec are done once written: failing against the build is for the check after both to judge.
+    const tests = specTests(draft).has(stepId);
+    ended = finish(draft, stepId, { ...outcome, ...(report ? { report } : {}), mandatory: criteria.mandatory, judged: row?.kind === "review" ? criteria.judged : [], conflicts, ...(tests ? { tests } : {}) }, now);
     return ended ? undefined : false;
   });
   return ended;

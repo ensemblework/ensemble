@@ -246,6 +246,8 @@ export type Finish = {
   judged?: readonly string[];
   /** Artifacts that changed after this attempt's packet named them (node/packet.ts `conflictsOf`). */
   conflicts?: readonly Conflict[];
+  /** A tester's tests from the spec (node/packet.ts `specTests`): its tests failing against the build leave it done (report.ts `verdictOf`). */
+  tests?: boolean;
 };
 
 /**
@@ -267,7 +269,7 @@ export function finish(draft: Draft, stepId: string, input: Finish, now: string)
   const ends = (value: StepOutcome, otherwise: StepStatus): StepStatus => (value === "stopped" ? "stopped" : value === "blocked" || value === "unverified" ? "blocked" : otherwise);
   if (input.status === "stopped") outcome = step.outcome === "unknown" ? "unknown" : step.outcome;
   else if (input.report) {
-    outcome = verdictOf(step.kind, input.report, input.mandatory ?? [], input.judged ?? []).outcome;
+    outcome = verdictOf(step.kind, input.report, input.mandatory ?? [], input.judged ?? [], { tests: input.tests === true }).outcome;
     status = ends(outcome, "done");
   } else if (input.outcome) {
     outcome = input.outcome;

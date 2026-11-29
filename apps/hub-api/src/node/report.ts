@@ -144,7 +144,11 @@ export type Verdict = { outcome: Exclude<StepOutcome, "unknown">; problem: strin
  * failing checks block it. Partial, uncertain and stopped are taken as reported and never count as done.
  * `problem` says why the reported outcome was not taken as given (shown to the worker, or recorded).
  */
-export function verdictOf(kind: string, report: StepReport, mandatory: readonly string[] = [], judged: readonly string[] = []): Verdict {
+/**
+ * `tests`: the step is a tester's tests from the spec (node/packet.ts `specTests`): its tests failing against the build
+ * are what the check after both judges, so they leave it done; a real block is still one.
+ */
+export function verdictOf(kind: string, report: StepReport, mandatory: readonly string[] = [], judged: readonly string[] = [], options: { tests?: boolean } = {}): Verdict {
   const checks = report.checks ?? [];
   const failing = checks.filter((check) => check.verdict === "fail");
   const open = checks.filter((check) => check.verdict === "blocked" || check.verdict === "skipped");
@@ -180,6 +184,7 @@ export function verdictOf(kind: string, report: StepReport, mandatory: readonly 
   }
   if (report.outcome === "blocked") return { outcome: "blocked", problem: null };
   if (report.outcome === "partial" || report.outcome === "uncertain") return { outcome: report.outcome, problem: null };
+  if (options.tests && (report.outcome === "fail" || failing.length)) return { outcome: "done", problem: null };
   if (report.outcome === "fail" || failing.length) {
     return { outcome: "blocked", problem: report.outcome === "fail" ? null : `It reported ${report.outcome}, but its own check ${failing.map((check) => `“${check.name}”`).join(", ")} failed.` };
   }

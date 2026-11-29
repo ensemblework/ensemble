@@ -453,4 +453,11 @@ test("a tester's tests from the spec go straight to a coding session beside the 
   assert.match([testsJob.task?.description, testsJob.instructions].join("\n"), /You write the tests only: @builder builds the code in step s1-[0-9a-f]{6} at the same time/);
   assert.match(build.job.instructions ?? "", /The tests for this work are @tester's \(step s2-[0-9a-f]{6}\), written from the spec while you build\. Do not write or edit test files/);
   assert.deepEqual(seen.map((turn) => turn.slug), ["manager"], "no turn of the tester's own: no computer cards of its own tools");
+  // Its tests fail against a build not finished yet: the step is done (its tests are written), and the check judges the build.
+  await finish(testsJob.id, { outcome: "done", summary: "Wrote tests/test_tables.py; 2 fail against the build so far.", checks: [{ name: "python3 -m unittest tests/test_tables.py", verdict: "fail", detail: "2 failures" }], subject: { commit: "t1" } });
+  const tests = await h.prisma.nodeStep.findUniqueOrThrow({ where: { missionId_id: { missionId: mission.id, id: testsStep.id } } });
+  assert.deepEqual([tests.status, tests.outcome], ["done", "done"]);
+  await finish(build.job.id, { outcome: "done", summary: "Escaped pipes.", subject: { commit: "abc1234" } });
+  const check = await runOf(mission.id, "verify");
+  assert.match(check.job.instructions ?? "", /independently, at commit abc1234/);
 });

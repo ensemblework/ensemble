@@ -128,7 +128,7 @@ function located(data: Pick<PlanData, "constraints">): boolean {
  * after, and which is neither that build, a step of its builder, a check nor research. Each maps to the build its
  * tests are for. The build's packet leaves the tests to their author; the tests run in a coding session.
  */
-export function specTests(data: Pick<PlanData, "steps">): Map<string, string> {
+export function specTests(data: { steps: ReadonlyArray<Pick<PlanStep, "id" | "nodeId" | "verifies" | "after" | "supersededBy"> & { kind: string }> }): Map<string, string> {
   const live = data.steps.filter((row) => !row.supersededBy);
   const checkers = new Set(live.filter((row) => CHECKING_KINDS.has(row.kind)).map((row) => row.nodeId));
   const found = new Map<string, string>();
@@ -280,7 +280,7 @@ export function testsLine(data: Pick<PlanData, "steps">, step: Pick<PlanStep, "i
   const tests = specTests(data);
   const handle = (id: string) => data.steps.find((row) => row.id === id)?.handle ?? "the tester";
   const built = tests.get(step.id);
-  if (built) return `You write the tests only: @${handle(built)} builds the code in step ${built} at the same time. Do not write or change its code; the check after both runs your tests against it.`;
+  if (built) return `You write the tests only: @${handle(built)} builds the code in step ${built} at the same time. Do not write or change its code. Your step is done when your tests are in the project: report done with the command that runs them, and put any test that fails against the build in your summary; the check after both judges the build.`;
   const mine = [...tests].filter(([, build]) => build === step.id).map(([id]) => id);
   if (!mine.length) return "";
   const whose = mine.map((id) => `@${handle(id)}'s (step ${id})`).join(" and ");
