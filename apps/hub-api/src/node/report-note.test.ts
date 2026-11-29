@@ -94,7 +94,7 @@ test("when work did not finish, the lead repairs it with node_plan_revise or rep
   assert.match(note, /Otherwise write your owner the final report/);
   const stuck = plan([step({ id: "coder", kind: "build", status: "blocked", outcome: "blocked", attempts: [{ n: 1, reason: "first", outcome: "blocked", summary: "No folder.", escalation: { replan: "t", why: "stuck" }, startedAt: null, endedAt: null }] })], { status: "replanning" });
   const replan = replanNote(stuck);
-  assert.match(replan, /This is your one re-plan turn/);
+  assert.match(replan, /This is your re-plan turn/);
   assert.match(replan, /\nThen reply exactly \(no reply\)\.$/);
   assert.doesNotMatch(replan, /one line for your owner/);
 });
@@ -108,4 +108,33 @@ test("a step's update carries the worker's role, the owner's words and the crew,
   assert.match(note, /Your owner's words:\nWhat your owner asked, as written[^\n]*\n“Compare three vendors' prices\.”/);
   assert.match(note, /Crew: @techlead \(lead\); @coder \(researcher\), you\./);
   assert.ok(note.indexOf("Crew:") < note.indexOf("How a step works"), "before the step rules");
+});
+
+test("a step's update carries the crew's rules from its packet, and a build's update leaves the tester's tests to the tester", () => {
+  const coder = step({ id: "s1", handle: "coder", nodeId: "coder", kind: "build", status: "working", outcome: "unknown", attempts: [{ n: 1, reason: "first", outcome: "unknown", summary: null, startedAt: null, endedAt: null }] });
+  const tests = step({ id: "s2", handle: "tester", nodeId: "tester", kind: "build", tests: "spec", status: "working", outcome: "unknown" });
+  const check = step({ id: "s3", handle: "tester", nodeId: "tester", kind: "verify", verifies: "s1", after: ["s1", "s2"], status: "waiting", outcome: "unknown" });
+  const data = plan([coder, tests, check], { status: "running" });
+  const { header } = compilePacket(data, coder, "first", { ownerName: "Mira", node: { name: "Coder", handle: "coder" }, crewRules: ["keep commits small", "never push"] });
+  const note = stepNote(data, coder, "first", header);
+  assert.match(note, /Crew rules:\nYour owner's standing rules for everyone in this crew[^\n]*\n- “keep commits small”\n- “never push”/);
+  assert.match(note, /The tests for this work are @tester's \(step s2\)/);
+  assert.match(stepNote(data, tests, "first", null), /You write the tests only: @coder builds the code in step s1/);
+});
+
+test("a reviewer's update carries the writing it reviews whole; a result too long for it is referenced with its hash, to read in full", () => {
+  const links = ["https://example.org/one", "https://example.org/two", "https://example.org/three"];
+  const brief = `${"The brief, in about 150 words. ".repeat(45)}\nSources:\n${links.map((link, index) => `${index + 1}. ${link}`).join("\n")}`;
+  assert.ok(brief.length > 1_200 && brief.length < 2_000, String(brief.length));
+  const writer = step({ id: "s2-ab12cd", handle: "writer", kind: "write", result: brief });
+  const review = step({ id: "s3-ef34ab", handle: "reviewer", kind: "review", verifies: "s2-ab12cd", after: ["s2-ab12cd"], status: "working", outcome: "unknown", attempts: [{ n: 1, reason: "first", outcome: "unknown", summary: null, startedAt: null, endedAt: null }] });
+  const note = stepNote(plan([writer, review], { status: "running" }), review, "first");
+  for (const link of links) assert.ok(note.includes(link), `${link} reaches the reviewer`);
+  // A retest of the review still has the writing in front of it.
+  assert.ok(stepNote(plan([writer, { ...review, attempt: 2 }], { status: "running" }), { ...review, attempt: 2 }, "retest").includes(links[2]!));
+  // Longer than an update carries: an excerpt, its size and hash, and the tool that reads it whole.
+  const long = `${"x".repeat(6_000)} END`;
+  const big = stepNote(plan([{ ...writer, result: long }, review], { status: "running" }), review, "first");
+  assert.ok(!big.includes(" END"));
+  assert.match(big, /6004 characters in all, sha256 [0-9a-f]{12}: read it whole with node_step_result \{step: "s2-ab12cd"\} before you judge or build on it/);
 });

@@ -344,25 +344,57 @@ test("a stalled step is asked once, then ends blocked; the same failure across s
   assert.deepEqual(sameErrors(repeat, 4), []);
 });
 
-test("re-plan turns count along a replacement: a replacement that gets stuck too goes to the owner's card", () => {
+test("re-plan turns count along a replacement: with unblocking off, a replacement that gets stuck too goes to the owner's card", () => {
+  const rules = { replanTurns: 1, unblock: false };
   const draft = mission([step("b1", "build")], 3, true);
-  settle(draft, NOW);
+  settle(draft, NOW, rules);
   finish(draft, "b1", { status: "blocked", result: "No access.", report: { outcome: "blocked", summary: "No access." } }, NOW);
-  settle(draft, NOW);
+  settle(draft, NOW, rules);
   assert.equal(draft.mission.status, "replanning");
   // The lead's re-plan: another node takes the step over.
   draft.steps.push(step("b2", "build", [], { position: 2 }));
   assert.equal(replaceStep(draft, "b1", "b2", NOW), true);
   draft.mission.status = "running";
   draft.effects = [];
-  settle(draft, NOW);
+  settle(draft, NOW, rules);
   assert.equal(stepById(draft, "b2")!.status, "working");
   finish(draft, "b2", { status: "blocked", result: "Still no access.", report: { outcome: "blocked", summary: "Still no access." } }, NOW);
   draft.effects = [];
-  settle(draft, NOW);
+  settle(draft, NOW, rules);
   assert.equal(draft.mission.status, "running", "no second re-plan turn: the step's one was used");
   assert.deepEqual(effects(draft, "replan"), []);
   assert.deepEqual(effects(draft, "decide").map((row) => row.stepId), ["b2"]);
+});
+
+test("the lead's turns count along replacements (escalation.unblockTurns): a replacement stuck too gets the second, the next goes to the owner's card once", () => {
+  const draft = mission([step("b1", "build")], 3, true);
+  settle(draft, NOW);
+  finish(draft, "b1", { status: "blocked", result: "No access.", report: { outcome: "blocked", summary: "No access." } }, NOW);
+  settle(draft, NOW);
+  assert.equal(draft.mission.status, "replanning");
+  draft.steps.push(step("b2", "build", [], { position: 2 }));
+  assert.equal(replaceStep(draft, "b1", "b2", NOW), true);
+  draft.mission.status = "running";
+  settle(draft, NOW);
+  finish(draft, "b2", { status: "blocked", result: "Still no access.", report: { outcome: "blocked", summary: "Still no access." } }, NOW);
+  draft.effects = [];
+  settle(draft, NOW);
+  assert.equal(draft.mission.status, "replanning", "the lead's second turn for this step");
+  assert.deepEqual(effects(draft, "replan").map((row) => row.steps), [["b2"]]);
+  assert.deepEqual(effects(draft, "decide"), []);
+  draft.steps.push(step("b3", "build", [], { position: 3 }));
+  assert.equal(replaceStep(draft, "b2", "b3", NOW), true);
+  draft.mission.status = "running";
+  settle(draft, NOW);
+  finish(draft, "b3", { status: "blocked", result: "Never any access.", report: { outcome: "blocked", summary: "Never any access." } }, NOW);
+  draft.effects = [];
+  settle(draft, NOW);
+  assert.equal(draft.mission.status, "running", "the lead's turns for this step are spent");
+  assert.deepEqual(effects(draft, "replan"), []);
+  assert.deepEqual(effects(draft, "decide").map((row) => row.stepId), ["b3"]);
+  draft.effects = [];
+  settle(draft, LATER);
+  assert.deepEqual(effects(draft, "decide"), [], "one card for the step");
 });
 
 test("a mission with no step done is never a success", () => {
@@ -579,7 +611,7 @@ test("an owner's change is taken only by the run that carried it into the sessio
   assert.equal(resultTakesChange(steered, { startedAt: "2026-11-01T10:08:00.000Z" }, { ...carrier, endedAt: null }), false, "the carrying run has not ended");
 });
 
-test("a step the lead already had its turn for, stuck again while others work, goes to its owner's card once: no endless unblock turns", () => {
+test("a step stuck again while others work gets the lead's second turn, then its owner's card once: no endless unblock turns", () => {
   const draft = sideBySide();
   settle(draft, NOW);
   finish(draft, "s1", { status: "blocked", result: "No access.", report: blocked("No access.") }, NOW);
@@ -593,11 +625,35 @@ test("a step the lead already had its turn for, stuck again while others work, g
   finish(draft, "s1", { status: "blocked", result: "Still no access.", report: blocked("Still no access.") }, LATER);
   draft.effects = [];
   settle(draft, LATER);
-  assert.deepEqual(effects(draft, "unblock"), [], "the lead's turn for this step was spent");
-  assert.deepEqual(effects(draft, "decide").map((row) => [row.stepId, row.attempt]), [["s1", 2]], "its owner decides, while s2 still works");
+  assert.deepEqual(effects(draft, "unblock").map((row) => [row.stepId, row.attempt]), [["s1", 2]], "a bounded second chance for its lead");
+  assert.deepEqual(effects(draft, "decide"), []);
+  assert.deepEqual(beginUnblock(draft, "turn-b", LATER), ["s1"]);
+  assert.equal(decide(draft, "s1", { by: "lead", how: "retry", at: LATER }), true);
+  endUnblock(draft, "turn-b", LATER);
+  settle(draft, LATER);
+  finish(draft, "s1", { status: "blocked", result: "Never any access.", report: blocked("Never any access.") }, LATER);
+  draft.effects = [];
+  settle(draft, LATER);
+  assert.deepEqual(effects(draft, "unblock"), [], "the lead's turns for this step are spent");
+  assert.deepEqual(effects(draft, "decide").map((row) => [row.stepId, row.attempt]), [["s1", 3]], "its owner decides, while s2 still works");
   draft.effects = [];
   settle(draft, LATER);
   assert.deepEqual([...effects(draft, "unblock"), ...effects(draft, "decide")], [], "once");
+  // With one turn (escalation.unblockTurns 1) the second block goes to the owner at once.
+  const one = sideBySide();
+  const rules = { replanTurns: 1, unblock: true, unblockTurns: 1 };
+  settle(one, NOW, rules);
+  finish(one, "s1", { status: "blocked", result: "No access.", report: blocked("No access.") }, NOW);
+  settle(one, NOW, rules);
+  beginUnblock(one, "turn-a", NOW);
+  decide(one, "s1", { by: "lead", how: "retry", at: NOW });
+  endUnblock(one, "turn-a", NOW);
+  settle(one, LATER, rules);
+  finish(one, "s1", { status: "blocked", result: "Still no access.", report: blocked("Still no access.") }, LATER);
+  one.effects = [];
+  settle(one, LATER, rules);
+  assert.deepEqual(effects(one, "unblock"), []);
+  assert.deepEqual(effects(one, "decide").map((row) => [row.stepId, row.attempt]), [["s1", 2]]);
 });
 
 test("the lead's unblock question to its owner is that step's one ask: no decision card for it afterwards", () => {
@@ -616,6 +672,28 @@ test("the lead's unblock question to its owner is that step's one ask: no decisi
   assert.deepEqual(effects(draft, "replan"), []);
   assert.equal(draft.mission.status, "running", "the plan waits for the owner's answer");
   assert.deepEqual(ownerAsked(draft, ["s1"], LATER), [], "once");
+});
+
+test("a replacement stuck after the lead's unblock turn, with nothing else running, gets the lead's re-plan turn, not the owner's card", () => {
+  // graphkit: the tester's step blocked while the build worked; the lead replaced it; the replacement blocked once the build was done.
+  const draft = mission([step("b1", "build"), step("t1", "other"), step("v1", "verify", ["b1", "t1"], { verifies: "b1" })], 3, true);
+  settle(draft, NOW);
+  finish(draft, "t1", { status: "blocked", result: "Unsure about the order.", report: blocked("Unsure about the order.") }, NOW);
+  settle(draft, NOW);
+  assert.deepEqual(effects(draft, "unblock").map((row) => row.stepId), ["t1"]);
+  assert.deepEqual(beginUnblock(draft, "turn-a", NOW), ["t1"]);
+  draft.steps.push(step("t2", "other", [], { position: 4 }));
+  assert.equal(replaceStep(draft, "t1", "t2", NOW), true);
+  endUnblock(draft, "turn-a", NOW);
+  settle(draft, NOW);
+  assert.equal(stepById(draft, "t2")!.status, "working");
+  finish(draft, "b1", { status: "done", result: "Built.", report: built("c1") }, LATER);
+  finish(draft, "t2", { status: "blocked", result: "The spec changed under the tests.", report: blocked("The spec changed under the tests.") }, LATER);
+  draft.effects = [];
+  settle(draft, LATER);
+  assert.equal(draft.mission.status, "replanning");
+  assert.deepEqual(effects(draft, "replan").map((row) => row.steps), [["t2"]]);
+  assert.deepEqual(effects(draft, "decide"), [], "the owner is not asked while the lead has a turn left");
 });
 
 test("spec-first tests and the build run side by side; a failing check sends the repair to the build, not to the tests", () => {
@@ -645,4 +723,16 @@ test("a step claimed for replacement takes no more results, and the rules finish
   assert.deepEqual(stepById(draft, "d1")!.after, ["b2"], "what waited for b1 waits for b2");
   assert.equal(stepById(draft, "v1")!.verifies, "b2");
   assert.equal(stepById(draft, "b2")!.status, "working", "the replacement starts");
+});
+
+test("a tester's tests from the spec end done when they fail against the build; the check after both then judges the build", () => {
+  const draft = mission([step("b1", "build"), step("t1", "other"), step("v1", "verify", ["b1", "t1"], { verifies: "b1" })], 3, true);
+  settle(draft, NOW);
+  finish(draft, "b1", { status: "done", result: "Built.", report: built("c1") }, NOW);
+  finish(draft, "t1", { status: "done", result: "Tests written; 2 fail.", report: { outcome: "done", summary: "Tests written; 2 fail.", checks: [{ name: "unittest", verdict: "fail" }] }, tests: true }, NOW);
+  assert.equal(stepById(draft, "t1")!.outcome, "done");
+  draft.effects = [];
+  settle(draft, NOW);
+  assert.equal(stepById(draft, "v1")!.status, "working", "the check runs the tests against the build");
+  assert.deepEqual(effects(draft, "unblock"), []);
 });

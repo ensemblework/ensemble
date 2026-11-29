@@ -193,7 +193,7 @@ test("prose is not a result: the worker is asked once to report, then the step i
   const { crew } = await crewOf(kofi, ["manager", "researcher", "docs-writer"]);
   script = (turn) => {
     if (turn.slug === "manager" && turn.transcript.includes("look into it and write it up")) return { calls: [crewPlan([{ to: "researcher", brief: "Research it.", kind: "research" }, { to: "docs", brief: "Write it up.", after: ["researcher"], kind: "write" }])], then: "Planned." };
-    if (turn.slug === "manager" && turn.transcript.includes("one re-plan turn")) return { text: "(no reply)" };
+    if (turn.slug === "manager" && turn.transcript.includes("your re-plan turn")) return { text: "(no reply)" };
     if (turn.slug === "manager") return { text: "The research was not reported, so the write-up waits." };
     if (turn.slug === "researcher") return { text: "I looked around and it seems fine." };
     return { text: "unexpected" };
@@ -202,7 +202,7 @@ test("prose is not a result: the worker is asked once to report, then the step i
   assert.deepEqual(seen.map((row) => row.slug), ["manager", "researcher", "researcher", "manager"]);
   assert.match(seen[2]!.transcript, /not reported yet\. Report it now with node_step_report/);
   // The unreported step is stuck: its lead had its one re-plan turn, and the plan waits for its owner's card.
-  assert.match(seen[3]!.transcript, /one re-plan turn[\s\S]*@researcher \(research, blocked, unverified\)/);
+  assert.match(seen[3]!.transcript, /your re-plan turn[\s\S]*@researcher \(research, blocked, unverified\)/);
   assert.equal((await planCard(kofi, crew.id)).data.status, "running");
   const card = await decideStuck(kofi, crew.id, "discard");
   assert.match(card.body, /@researcher's step in @manager's plan is stuck\. Not reported \(prose only\)[\s\S]*Try it again, or finish the plan without it\?/);

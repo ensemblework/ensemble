@@ -49,6 +49,7 @@ function facts(over: Partial<NodeFacts> = {}): NodeFacts {
     skills: "- research: Use when the answer depends on current facts.",
     guidance: { name: "research", text: "- One search per part.\n- Cite the links you used." },
     memories: ["Mira prefers Copilot."],
+    crewRules: ["keep commits small", "never push"],
     workspace: ["Due today (2026-11-21):", "- [Renew the company domain](ensemble://task/0b5c2f4e-0000-4000-8000-000000000001): due today · todo · p1"],
     helper: null,
     ...over,
@@ -73,6 +74,7 @@ const ROWS: Row[] = [
   { row: "155 a helper's room and its members", when: (f) => kind(f, "task"), sections: ["node/51-room-task"] },
   { row: "155 a room with people and its members", when: (f) => kind(f, "room"), sections: ["node/51-room-people"] },
   { row: "157 the helper's room", when: (f) => kind(f, "task"), sections: ["node/27-task-room", "node/52-origin"] },
+  { row: "the crew's standing rules", when: (f) => kind(f, "crew") && !f.step, sections: ["node/52-crew-rules"] },
   { row: "160 crew outside", when: (f) => !f.step && !f.fromNonOwner && kind(f, "crew") && f.leadsHere, sections: ["node/53-crew-outside"] },
   { row: "160 crew mates", when: (f) => !f.step && !f.fromNonOwner && kind(f, "dm", "room"), sections: ["node/53-crew-mates", "node/53-crew-others"] },
   { row: "161 helpers", when: (f) => !f.coordinates, sections: ["node/54-helpers"] },
@@ -325,4 +327,22 @@ test("a coordinating lead is not pointed at tools it does not have: its old help
   const lead = facts({ name: "Manager", slug: "manager", role: "manager", charter: charterOf("manager"), room: { title: "Software team", kind: "crew" }, leadsHere: true, coordinates: true, helpers: ["@manager-aide"] });
   assert.ok(!names(lead).has("node/54-helpers"), "node_delegate reaches helpers, and a coordinating lead has no node_delegate");
   assert.ok(names({ ...lead, coordinates: false }).has("node/54-helpers"), "a lead with its own hands keeps them");
+});
+
+test("every turn in a crew outside a step carries the crew's rules as its owner wrote them; a crew without rules has no such section", () => {
+  const member = assembleNode(facts({ room: { title: "Crew", kind: "crew" }, leadsHere: false }));
+  assert.match(member.tiers.context, /Your owner's standing rules for this crew, in their words[^\n]*\n- “keep commits small”\n- “never push”/);
+  const lead = assembleNode(facts({ room: { title: "Crew", kind: "crew" }, leadsHere: true, coordinates: true }));
+  assert.match(lead.tiers.context, /- “keep commits small”/);
+  assert.ok(!names(facts({ room: { title: "Crew", kind: "crew" }, crewRules: [] })).has("node/52-crew-rules"));
+  assert.ok(!names(facts({ room: { title: "Crew", kind: "crew" }, step: true })).has("node/52-crew-rules"), "a step's update carries them instead");
+  assert.equal(member.tiers.stable, assembleNode(facts({ room: { title: "Crew", kind: "crew" }, leadsHere: false, crewRules: ["write a test for each bug"] })).tiers.stable, "the rules are context: the stable tier does not change");
+});
+
+test("a crew member's step that works in a coding session has no hands sections: its work goes on in the session", () => {
+  const step = facts({ room: { title: "Crew", kind: "crew" }, step: true, sessionStep: true });
+  const got = names(step);
+  for (const name of ["node/03-hands", "node/12-hands-work", "node/13-web-task", "node/34-captures"] as const) assert.ok(!got.has(name), name);
+  assert.ok(got.has("node/10-facts") && got.has("node/40-sessions") && got.has("node/20-step"));
+  assert.ok(names(facts({ room: { title: "Crew", kind: "crew" }, step: true })).has("node/03-hands"), "any other step keeps them");
 });

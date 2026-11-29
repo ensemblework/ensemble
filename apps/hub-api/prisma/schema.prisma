@@ -3477,6 +3477,8 @@ model NodeStep {
   requirementIds String[]    @default([]) @map("requirement_ids")
   /// For a verify or review step: the acceptance criteria it judges. Empty: every criterion of its requirements.
   acceptanceIds  String[]    @default([]) @map("acceptance_ids")
+  /// spec: a tester's tests written from the spec while the build goes on, as the lead marked it (node/packet.ts specTests).
+  tests          String?
   /// Agent run settings the lead gave: { agent, model, effort, context }.
   run            Json?
   /// waiting | working | done | blocked | skipped | stopped

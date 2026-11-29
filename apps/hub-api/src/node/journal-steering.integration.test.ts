@@ -919,7 +919,7 @@ test("a stop during a lead's report or re-plan turn ends its plan once: nothing 
     plans.set(
       lead.slug,
       always(async (turn) => {
-        if (/nothing left to run|one re-plan turn/.test(turn.transcript)) {
+        if (/nothing left to run|your re-plan turn/.test(turn.transcript)) {
           await held.at(turn);
           return { text: "Report after the stop." };
         }
@@ -929,7 +929,7 @@ test("a stop during a lead's report or re-plan turn ends its plan once: nothing 
     );
     plans.set(member.slug, always((turn) => (afterTool(turn) ? { text: "(no reply)" } : { calls: [stuck ? stepReport("No access to the archive.", "blocked", { blockedBy: "missing_access" }) : stepReport("One source: the archive index.")] })));
     await sayNow(kofi, crew.id, `@${lead.slug} find the sources`);
-    await until(async () => seen.slice(from).some((turn) => turn.slug === lead.slug && /nothing left to run|one re-plan turn/.test(turn.transcript)), "the lead's plan turn");
+    await until(async () => seen.slice(from).some((turn) => turn.slug === lead.slug && /nothing left to run|your re-plan turn/.test(turn.transcript)), "the lead's plan turn");
     const mission = await h.prisma.nodeMission.findFirstOrThrow({ where: { leadNodeId: lead.id } });
     assert.equal(mission.status, stuck ? "replanning" : "reporting");
 
@@ -967,7 +967,7 @@ test("a replacement that stops the old work stops a plan in its re-plan turn too
   plans.set(
     lead.slug,
     always(async (turn) => {
-      if (turn.transcript.includes("one re-plan turn")) {
+      if (turn.transcript.includes("your re-plan turn")) {
         await held.at(turn);
         return { text: "(no reply)" };
       }
@@ -978,7 +978,7 @@ test("a replacement that stops the old work stops a plan in its re-plan turn too
   );
   plans.set(member.slug, always((turn) => (afterTool(turn) ? { text: "(no reply)" } : { calls: [stepReport("No access to the archive.", "blocked", { blockedBy: "missing_access" })] })));
   await sayNow(kofi, crew.id, `@${lead.slug} find the sources`);
-  await until(async () => seen.some((turn) => turn.slug === lead.slug && turn.transcript.includes("one re-plan turn")), "the lead's re-plan turn");
+  await until(async () => seen.some((turn) => turn.slug === lead.slug && turn.transcript.includes("your re-plan turn")), "the lead's re-plan turn");
   const mission = await h.prisma.nodeMission.findFirstOrThrow({ where: { leadNodeId: lead.id } });
   assert.equal(mission.status, "replanning");
 
@@ -1007,7 +1007,7 @@ test("an owner's message during a lead's re-plan turn is not taken into it: it w
   plans.set(
     lead.slug,
     always(async (turn) => {
-      if (turn.transcript.includes("one re-plan turn")) {
+      if (turn.transcript.includes("your re-plan turn")) {
         if (!afterTool(turn)) return { calls: [createTask("Ask for access to the archive")] };
         // The re-plan turn has acted: its owner writes now.
         added = (await sayNow(kofi, crew.id, `@${lead.slug} also try the library`)).id;
@@ -1027,7 +1027,7 @@ test("an owner's message during a lead's re-plan turn is not taken into it: it w
   const decided = await h.prisma.nodeDecision.findFirstOrThrow({ where: { nodeId: lead.id, kind: "steer", inputs: { path: ["messageId"], equals: added } } });
   assert.deepEqual((decided.inputs as { worker: unknown }).worker, { state: "running", acted: true, canSteer: false, mergeable: false }, "decided by the worker's state: a plan's turn that acted takes nothing");
   assert.equal(await h.prisma.nodeSteer.count({ where: { nodeId: lead.id, kind: "amendment" } }), 0);
-  const replans = seen.filter((turn) => turn.slug === lead.slug && turn.transcript.includes("one re-plan turn"));
+  const replans = seen.filter((turn) => turn.slug === lead.slug && turn.transcript.includes("your re-plan turn"));
   assert.equal(replans.length, 2);
   assert.ok(replans.every((turn) => !turn.messages.some((row) => row.role === "user" && textOf(row.content).includes("also try the library"))), "nothing of it reached the re-plan turn");
   const mission = await h.prisma.nodeMission.findFirstOrThrow({ where: { leadNodeId: lead.id } });

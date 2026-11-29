@@ -206,6 +206,8 @@ export interface AssistantTurnArgs {
   extraTools?: AnyHubTool[];
   /** Assistant tools this surface replaces with its own (Ensemble Node's session tools replace agent assignment). */
   withoutTools?: readonly string[];
+  /** Only these of Ensemble's own and connected-app tools (an Ensemble Node turn that needs a few reads): every other is left out. */
+  onlyTools?: readonly string[];
   /** Records this surface showed the model by id (Ensemble Node's rooms), so replies can name them by title. */
   extraRefs?: AssistantRef[];
   /**
@@ -567,7 +569,7 @@ async function drive(
   // Step budget, inline result size, history and context for this model's class (loop-config.ts).
   const loop = activeLoopConfig(app.log);
   const limits = turnLimits(loop, args.provider, args.model, Boolean(args.code));
-  const hubTools = (await toolsForTurn(ctx, grants)).filter((tool) => !args.withoutTools?.includes(tool.name));
+  const hubTools = (await toolsForTurn(ctx, grants)).filter((tool) => !args.withoutTools?.includes(tool.name) && (!args.onlyTools || args.onlyTools.includes(tool.name)));
   const tools = [...(args.spaces ? args.spaces.wrap(hubTools) : hubTools), ...(args.code ? codeTools : []), ...(args.extraTools ?? []), ...(args.hiddenTools ?? [])].filter((tool) => !subscription || tool.name !== "hub_view_file");
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
   // Every app connected in this space, for the prompt and for routing; empty for a guest.
