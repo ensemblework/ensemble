@@ -997,6 +997,26 @@ export const SELECT_API = 3;
 /** The browser tools a computer has from `capabilities.browser` 2 on. */
 export const WEB_TOOLS: readonly string[] = ["browser_view", "browser_fetch", "browser_extract", "browser_set_location", "browser_shop"];
 
+/**
+ * What a desktop capture shows, as the computer read it when it held the capture for its owner's preview
+ * (desktop/control/owner-asked.ts `shownOnScreen`): the screen, whether all of it, the app in front and its
+ * window, whether that app is a browser, the other apps with a window showing, the sensitive apps among
+ * them, and why it stays held whatever the owner asked (`flagged`). The server releases it without the
+ * preview only when the owner's own message this turn asked for exactly it (`ownerAskedFor`).
+ */
+export const ShownOnScreen = z.object({
+  screen: z.enum(["agent", "owner"]),
+  whole: z.boolean(),
+  app: text(200).nullable(),
+  appId: text(200).nullable(),
+  window: text(300).nullable(),
+  browser: z.boolean(),
+  others: z.array(text(200)).max(40),
+  sensitive: z.array(z.object({ name: text(200), category: text(40) })).max(40),
+  flagged: text(300).nullable(),
+});
+export type ShownOnScreen = z.infer<typeof ShownOnScreen>;
+
 /** What a node's browser, capture or desktop tool call answers: the tool's summary and result, and the files it kept as evidence. */
 export const NodeCaptureAnswer = z.object({
   ok: z.boolean(),
@@ -1004,7 +1024,7 @@ export const NodeCaptureAnswer = z.object({
   result: z.unknown().optional(),
   error: z.object({ code: text(40), message: text(2000) }).optional(),
   evidence: z
-    .array(z.object({ id: z.string().uuid(), name: text(200), kind: text(20), held: z.boolean(), holdReason: text(300).nullish(), local: z.boolean(), variantOf: z.string().uuid().nullish() }))
+    .array(z.object({ id: z.string().uuid(), name: text(200), kind: text(20), held: z.boolean(), holdReason: text(300).nullish(), local: z.boolean(), variantOf: z.string().uuid().nullish(), shown: ShownOnScreen.optional() }))
     .max(40)
     .default([]),
   /** Files the computer did not keep (a saved secret's value in it, too large), with why. */
