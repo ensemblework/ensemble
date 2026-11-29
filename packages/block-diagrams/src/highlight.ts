@@ -39,6 +39,9 @@ const KEYWORDS = new Set([
   "width",
   "head",
   "bend",
+  "at",
+  "via",
+  "dotted",
 ]);
 
 const ARROWS = ["<-->", "<--", "-->", "~~>", "<->", "<>", "->", "=>", "→", "<-", "--", "..>", "..", ">", "<"];

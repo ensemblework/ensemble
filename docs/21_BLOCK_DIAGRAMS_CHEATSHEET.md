@@ -28,7 +28,7 @@ direction down|up|left|right
 curve straight|curved|elbow
 
 node ID "Label" shape SHAPE [color COLOR] [locked] [font PX] [bold] [italic] [underline]
-edge ID > ID [: "label"] [curve straight|curved|elbow] [width PX] [head PX] [bend PX] [at 0-1] [font PX] [bold]
+edge ID > ID [: "label"] [curve straight|curved|elbow] [dotted] [width PX] [head PX] [bend PX] [at 0-1] [via X Y, X Y] [font PX] [bold]
 edge ID --> ID [: "label"]     dashed arrow
 edge ID -- ID                  line, no arrow
 edge ID .. ID                  dashed line
@@ -64,7 +64,7 @@ A text that starts with `flowchart` or `graph` is read as Mermaid and then saved
 
 Leave `layout` out when writing a new diagram. The editor fills it in when someone moves a block or presses Reorganize. Reorganize lays each group out as its own frame, clear of the others. `locked` keeps that position on Reorganize, Fit vertically, and Fit horizontally.
 
-`curve` defaults to `straight`. Set it once for the diagram, and again on a line only when that line should differ. `elbow` turns at right angles. Fit vertically writes `direction down`. Fit horizontally writes `direction right`.
+`curve` defaults to `straight`. Set it once for the diagram, and again on a line only when that line should differ. `elbow` turns at right angles and goes around blocks. `via` makes a line pass through points; a port (`a.e`) fixes where an end sits, without one it uses the side facing the other block. Fit vertically writes `direction down`. Fit horizontally writes `direction right`.
 
 Leave `color` off for the shape's own soft fill (blue for a step, amber for a decision, green for a start, teal for a database, and so on). `color red` or `color "#336699"` overrides it. The same name is lighter on a light canvas and deeper on a dark one.
 

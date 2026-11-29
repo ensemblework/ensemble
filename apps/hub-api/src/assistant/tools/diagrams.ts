@@ -246,7 +246,7 @@ export const diagramTools = [
     name: "hub_edit_diagram",
     area: "context",
     description:
-      "Refine a diagram with a few semantic edits: add_node, remove_node, rename_node, add_edge, remove_edge, move_to_group, set_node (shape and colour), set_curve, set_edge (an arrow's label, curve, dashed, arrows, width, head; by id or from/to), or patch (one unique find/replace). Two blocks can have several arrows: add_edge adds one unless the same arrow (same way round, same label) is there, which it then changes; set_edge by from/to needs the id when several join them. set_curve moves the arrows drawn the old default way. Keeps ids, locks, layout and the text's comments. Re-validates. A locked block cannot be removed or moved. A write waits for Apply.",
+      "Refine a diagram with a few semantic edits: add_node, remove_node, rename_node, add_edge, remove_edge, move_to_group, set_node (shape and colour), set_curve, set_edge (an arrow's label, curve, line style, arrows, width, head, autoSides, via waypoints; by id or from/to), or patch (one unique find/replace). Two blocks can have several arrows: add_edge adds one unless the same arrow (same way round, same label) is there, which it then changes; set_edge by from/to needs the id when several join them. set_curve moves the arrows drawn the old default way. Keeps ids, locks, layout and the text's comments. Re-validates. A locked block cannot be removed or moved. A write waits for Apply.",
     input: z.object({
       diagramId: z.string().uuid(),
       ops: z
@@ -263,6 +263,13 @@ export const diagramTools = [
             curve: z.enum(["straight", "curved", "elbow"]).optional(),
             edge: z.string().min(1).max(80).optional(),
             dashed: z.boolean().optional().describe("set_edge: dashed or solid line."),
+            line: z.enum(["solid", "dashed", "dotted"]).optional().describe("set_edge: the line's style."),
+            autoSides: z.boolean().optional().describe("set_edge: true lets both ends pick the sides facing each other again."),
+            via: z
+              .array(z.object({ x: z.number(), y: z.number() }))
+              .max(20)
+              .optional()
+              .describe("set_edge: points (canvas px) the arrow passes through, in order; [] removes them. Only when the person asks to route an arrow a certain way."),
             arrows: z.enum(["end", "start", "both", "none"]).optional().describe("set_edge: which ends have an arrowhead."),
             width: z.number().min(0.5).max(8).nullable().optional().describe("set_edge: line width in px; null is the default."),
             head: z.number().min(6).max(40).nullable().optional().describe("set_edge: arrowhead length in px; null is the default."),

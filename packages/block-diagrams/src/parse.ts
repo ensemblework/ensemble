@@ -541,6 +541,8 @@ interface EdgeLook {
   head: number | null;
   bend: number | null;
   at: number | null;
+  dotted: boolean;
+  via: Array<{ x: number; y: number }> | null;
   font: Partial<TextStyle>;
 }
 
@@ -555,7 +557,7 @@ const LOOK_LIMITS = {
  * unquoted label stay words.
  */
 function takeLook(ctx: Context, body: string, line: number): { body: string; look: EdgeLook } {
-  const look: EdgeLook = { width: null, head: null, bend: null, at: null, font: {} };
+  const look: EdgeLook = { width: null, head: null, bend: null, at: null, dotted: false, via: null, font: {} };
   const masked = body.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, (quoted) => " ".repeat(quoted.length));
   const arrows = findArrows(body);
   const last = arrows.length ? arrows[arrows.length - 1]! : null;
@@ -577,10 +579,26 @@ function takeLook(ctx: Context, body: string, line: number): { body: string; loo
   }
   const cuts: Array<[number, number]> = [];
   const region = masked.slice(start, end);
-  const pattern = /\b(width|head|bend|font|at)\s+(-?\d+(?:\.\d+)?)(px)?\b|\b(bold|italic|underline)\b/gi;
+  // `via 120 40, 120 200`: the points the line passes through.
+  const number = "-?\\d+(?:\\.\\d+)?";
+  const via = new RegExp(`\\bvia\\s+(${number}\\s+${number}(?:\\s*,\\s*${number}\\s+${number})*)`, "i").exec(region);
+  if (via) {
+    const at = start + via.index;
+    cuts.push([at, at + via[0].length]);
+    look.via = via[1]!.split(",").map((pair) => {
+      const [x, y] = pair.trim().split(/\s+/).map(Number);
+      return { x: Math.round(x! * 100) / 100, y: Math.round(y! * 100) / 100 };
+    });
+  }
+  const pattern = /\b(width|head|bend|font|at)\s+(-?\d+(?:\.\d+)?)(px)?\b|\b(bold|italic|underline|dotted)\b/gi;
   for (const match of region.matchAll(pattern)) {
     const at = start + (match.index ?? 0);
+    if (via && at >= start + via.index && at < start + via.index + via[0].length) continue;
     cuts.push([at, at + match[0].length]);
+    if (match[4]?.toLowerCase() === "dotted") {
+      look.dotted = true;
+      continue;
+    }
     if (match[4]) {
       look.font[match[4].toLowerCase() as "bold" | "italic" | "underline"] = true;
       continue;
@@ -604,7 +622,7 @@ function takeLook(ctx: Context, body: string, line: number): { body: string; loo
     }
   }
   let next = body;
-  for (const [from, to] of cuts.reverse()) next = `${next.slice(0, from)} ${next.slice(to)}`;
+  for (const [from, to] of cuts.sort((a, b) => a[0] - b[0]).reverse()) next = `${next.slice(0, from)} ${next.slice(to)}`;
   return { body: next.replace(/\s{2,}/g, " ").trim(), look };
 }
 
@@ -618,13 +636,14 @@ function addEdge(ctx: Context, from: Endpoint, to: Endpoint, style: ArrowStyle, 
     from: { node: source, port: from.port },
     to: { node: target, port: to.port },
     label,
-    line: style.line,
+    line: look.dotted ? "dotted" : style.line,
     arrow: { start: style.start, end: style.end },
     curve: curve ?? ctx.model.meta.curve,
     ...(look.width != null ? { width: look.width } : {}),
     ...(look.head != null ? { head: look.head } : {}),
     ...(look.bend ? { bend: look.bend } : {}),
     ...(look.at != null ? { at: look.at } : {}),
+    ...(look.via?.length ? { via: look.via } : {}),
     ...(Object.keys(look.font).length ? { font: { ...PLAIN_FONT, ...look.font } } : {}),
   };
   if (!curve) ctx.inheritedEdges.add(id);
@@ -800,23 +819,27 @@ function splitLabel(raw: string, line: number, ctx: Context): { endpoint: string
     return { endpoint: surface(tokens.slice(0, colon)), label: wordsOf(tokens.slice(colon + 1)) };
   }
   const endpointTokens: Token[] = [];
-  const labelTokens: Token[] = [];
-  if (tokens[0]?.kind === "string") {
-    endpointTokens.push(tokens[0]);
-    if (tokens[1]?.kind === "punct" && tokens[1].value === "." ) {
-      endpointTokens.push(tokens[1]);
-      if (tokens[2]) endpointTokens.push(tokens[2]);
-      labelTokens.push(...tokens.slice(3));
-    } else labelTokens.push(...tokens.slice(1));
-  } else if (tokens[0]?.kind === "word") {
-    endpointTokens.push(tokens[0]);
-    let index = 1;
-    if (tokens[1]?.kind === "punct" && tokens[1].value === "." && tokens[2]?.kind === "word") {
-      endpointTokens.push(tokens[1], tokens[2]);
-      index = 3;
+  let index = 0;
+  // One endpoint (`b`, `"Label"`, `b.w`), then more after commas for a fan (`b, c`).
+  const take = () => {
+    const first = tokens[index];
+    if (!first || (first.kind !== "word" && first.kind !== "string")) return false;
+    endpointTokens.push(first);
+    index += 1;
+    if (tokens[index]?.kind === "punct" && tokens[index]!.value === "." && tokens[index + 1]?.kind === "word") {
+      endpointTokens.push(tokens[index]!, tokens[index + 1]!);
+      index += 2;
     }
-    labelTokens.push(...tokens.slice(index));
+    return true;
+  };
+  if (take()) {
+    while (tokens[index]?.kind === "punct" && tokens[index]!.value === "," && (tokens[index + 1]?.kind === "word" || tokens[index + 1]?.kind === "string")) {
+      endpointTokens.push(tokens[index]!);
+      index += 1;
+      take();
+    }
   }
+  const labelTokens = tokens.slice(index);
   const label = wordsOf(labelTokens);
   if (label) {
     const span = locate(ctx, line, label);

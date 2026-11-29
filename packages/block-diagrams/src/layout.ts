@@ -1,5 +1,6 @@
 import type { DiagramModel, LayoutBox, TextStyle } from "./model.js";
-import { edgeEnds, edgeRoute, pointAlong, routeHints, type RouteHint } from "./route.js";
+import { drawLine, pointAlong, routeAll, routeHints, type RouteHint } from "./route.js";
+import type { Point } from "./shapes.js";
 import { LABEL_SIZE, labelMetrics, nodeSize, textSize, wrapWords } from "./shapes.js";
 
 /**
@@ -326,7 +327,12 @@ export function freeSpot(model: DiagramModel, id: string, box: LayoutBox): { x: 
  * where it covers no block, text box, group title or label already placed. Nothing is bent and
  * nothing is written to the text; a label the person placed (`at`) stays where they put it.
  */
-export function labelSpots(model: DiagramModel, boxes: Record<string, LayoutBox> = model.layout, hints: Record<string, RouteHint> = routeHints(model, boxes)): Record<string, number> {
+export function labelSpots(
+  model: DiagramModel,
+  boxes: Record<string, LayoutBox> = model.layout,
+  hints: Record<string, RouteHint> = routeHints(model, boxes),
+  paths: Record<string, Point[]> = routeAll(model, boxes, hints),
+): Record<string, number> {
   const obstacles: LayoutBox[] = [];
   for (const id of [...Object.keys(model.nodes), ...Object.keys(model.texts)]) {
     const box = boxes[id];
@@ -338,7 +344,8 @@ export function labelSpots(model: DiagramModel, boxes: Record<string, LayoutBox>
   }
   const spots: Record<string, number> = {};
   const placed: LayoutBox[] = [];
-  const tries = [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.18, 0.82];
+  const tries = [0.5];
+  for (let step = 0.06; step < 0.45; step += 0.06) tries.push(0.5 - step, 0.5 + step);
   for (const [id, edge] of Object.entries(model.edges)) {
     if (!edge.label) continue;
     const from = model.nodes[edge.from.node];
@@ -347,15 +354,18 @@ export function labelSpots(model: DiagramModel, boxes: Record<string, LayoutBox>
     const toBox = boxes[edge.to.node];
     if (!from || !to || !fromBox || !toBox) continue;
     const hint = hints[id];
-    const ends = edgeEnds({ shape: from.shape, box: fromBox, port: edge.from.port }, { shape: to.shape, box: toBox, port: edge.to.port }, { loop: hint?.loop, spread: hint?.spread });
-    const route = edgeRoute({ ...ends, curve: edge.curve, bend: edge.bend, width: edge.width, head: edge.head, arrows: edge.arrow, lane: hint?.lane, loop: hint?.loop });
+    const { route } = drawLine(edge, { shape: from.shape, box: fromBox }, { shape: to.shape, box: toBox }, hint, { path: paths[id] });
     const size = edgeLabelSize(edge.label, edge.font);
     const boxAt = (t: number) => {
       const at = pointAlong(route.points, t);
       return { x: at.x - size.w / 2, y: at.y - size.h / 2, w: size.w, h: size.h };
     };
-    const clear = (box: LayoutBox) => !obstacles.some((other) => overlaps(box, other, 0)) && !placed.some((other) => overlaps(box, other, 2));
-    const pick = edge.at ?? (hint?.loop ? 0.5 : tries.find((t) => clear(boxAt(t))) ?? 0.5);
+    // Its own waypoints too, so their handles never sit under the label.
+    const points = (edge.via ?? []).map((point) => ({ x: point.x - 7, y: point.y - 7, w: 14, h: 14 }));
+    const apart = (box: LayoutBox) => !placed.some((other) => overlaps(box, other, 2));
+    const clear = (box: LayoutBox) => apart(box) && !obstacles.some((other) => overlaps(box, other, 0)) && !points.some((other) => overlaps(box, other, 0));
+    // Clear of everything if it can be; otherwise at least not on another label.
+    const pick = edge.at ?? (hint?.loop ? 0.5 : tries.find((t) => clear(boxAt(t))) ?? tries.find((t) => apart(boxAt(t))) ?? 0.5);
     spots[id] = pick;
     placed.push(boxAt(pick));
   }
@@ -509,7 +519,19 @@ export async function layoutDiagram(model: DiagramModel, fit?: LayoutFit): Promi
     const layout: Record<string, LayoutBox> = { ...working.layout };
     for (const [id, box] of Object.entries(placed)) layout[id] = held.get(id) ?? { ...box, x: box.x + dx, y: box.y + dy };
     separate(working, layout, tree, new Set(held.keys()));
-    return { ...working, layout };
+    // Waypoints are where the person put them; once a line's blocks move they no longer fit it.
+    const edges = { ...working.edges };
+    const moved = (id: string) => {
+      const before = working.layout[id];
+      const after = layout[id];
+      return !before || !after || before.x !== after.x || before.y !== after.y;
+    };
+    for (const [id, edge] of Object.entries(edges)) {
+      if (!edge.via?.length || (!moved(edge.from.node) && !moved(edge.to.node))) continue;
+      const { via: _dropped, ...rest } = edge;
+      edges[id] = rest;
+    }
+    return { ...working, layout, edges };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error(`Block diagram layout failed: ${message}`);

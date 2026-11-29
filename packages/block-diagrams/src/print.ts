@@ -50,13 +50,15 @@ export function printText(id: string, text: DiagramText, pad: string): string {
   return `${pad}text ${id} ${quote(text.text)}${text.locked ? " locked" : ""}${fontWords(text.font)}`;
 }
 
-/** ` width 2 head 14 bend -30` for a line that is not drawn the default way. */
+/** ` dotted width 2 head 14 bend -30 at 0.4 via 120 40, 120 200` for a line that is not drawn the default way. */
 function lookWords(edge: DiagramEdge): string {
   const words: string[] = [];
+  if (edge.line === "dotted") words.push("dotted");
   if (edge.width != null) words.push(`width ${num(edge.width)}`);
   if (edge.head != null) words.push(`head ${num(edge.head)}`);
   if (edge.bend) words.push(`bend ${num(edge.bend)}`);
   if (edge.at != null) words.push(`at ${num(edge.at)}`);
+  if (edge.via?.length) words.push(`via ${edge.via.map((point) => `${num(point.x)} ${num(point.y)}`).join(", ")}`);
   return words.length ? ` ${words.join(" ")}` : "";
 }
 

@@ -24,11 +24,13 @@ import {
   closestPorts,
   minItemSize,
   nodeSize,
+  routeAll,
   routeHints,
   textSize,
   type DiagramModel,
   type LayoutBox,
   type PortName,
+  type Waypoint,
 } from "@ensemble/block-diagrams";
 import { groupContents, isLocked, labelSpots, refitGroups } from "@ensemble/block-diagrams/layout";
 import { Minus, Plus, Scan } from "lucide-react";
@@ -53,6 +55,8 @@ type Handlers = {
   onLabel: (id: string, label: string) => void;
   onBend: (id: string, bend: number) => void;
   onAt: (id: string, at: number) => void;
+  onVia: (id: string, via: Waypoint[] | null) => void;
+  onReconnect: (id: string, end: "from" | "to", target: { node: string; port: PortName | null }) => void;
   onEdit: (id: string | null) => void;
 };
 
@@ -189,7 +193,9 @@ function toFlow(model: DiagramModel, handlers: () => Handlers, markedId: string 
   // Lanes for lines between the same blocks, loops, a decision's second branch, and where each
   // label that was not placed by hand sits clear of blocks.
   const hints = routeHints(model, boxes);
-  const spots = labelSpots(model, { ...frames, ...boxes }, hints);
+  // Elbow lines route around the blocks; the route holds while the blocks stay where they are.
+  const paths = routeAll(model, boxes, hints);
+  const spots = labelSpots(model, { ...frames, ...boxes }, hints, paths);
   const edges: Edge[] = Object.entries(model.edges).flatMap(([id, edge]) => {
     const from = model.nodes[edge.from.node];
     const to = model.nodes[edge.to.node];
@@ -212,11 +218,14 @@ function toFlow(model: DiagramModel, handlers: () => Handlers, markedId: string 
           readOnly,
           hint: hints[id] ?? { lane: 0, loop: false, spread: false },
           spot: spots[id] ?? null,
+          path: paths[id] ? { points: paths[id]!, from: fromBox, to: toBox } : null,
           onEdit: () => handlers().onEdit(id),
           onEditEnd: () => handlers().onEdit(null),
           onLabel: (label) => handlers().onLabel(id, label),
           onBend: (bend) => handlers().onBend(id, bend),
           onAt: (at) => handlers().onAt(id, at),
+          onVia: (via) => handlers().onVia(id, via),
+          onReconnect: (end, target) => handlers().onReconnect(id, end, target),
         } satisfies DiagramEdgeData,
       },
     ];
@@ -287,6 +296,8 @@ type SurfaceProps = {
   onLabel: (id: string, label: string) => void;
   onBend: (id: string, bend: number) => void;
   onAt: (id: string, at: number) => void;
+  onVia: (id: string, via: Waypoint[] | null) => void;
+  onReconnect: (id: string, end: "from" | "to", target: { node: string; port: PortName | null }) => void;
   onSelection: (selection: { nodes: string[]; edges: string[] }) => void;
 };
 
@@ -302,6 +313,8 @@ function Surface(props: SurfaceProps) {
       onLabel: (id, label) => propsRef.current.onLabel(id, label),
       onBend: (id, bend) => propsRef.current.onBend(id, bend),
       onAt: (id, at) => propsRef.current.onAt(id, at),
+      onVia: (id, via) => propsRef.current.onVia(id, via),
+      onReconnect: (id, end, target) => propsRef.current.onReconnect(id, end, target),
       onEdit: (id) => setEditingEdge(id),
     }),
     [],
@@ -623,6 +636,8 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle, {
   onLabel?: (id: string, label: string) => void;
   onBend?: (id: string, bend: number) => void;
   onAt?: (id: string, at: number) => void;
+  onVia?: (id: string, via: Waypoint[] | null) => void;
+  onReconnect?: (id: string, end: "from" | "to", target: { node: string; port: PortName | null }) => void;
   markedId?: string | null;
   /** Set on a saved diagram: live cursors of others on it. */
   diagramId?: string;
@@ -651,11 +666,17 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle, {
         onLabel={props.onLabel ?? ignore}
         onBend={props.onBend ?? ignore}
         onAt={props.onAt ?? ignore}
+        onVia={props.onVia ?? ignore}
+        onReconnect={props.onReconnect ?? ignore}
         onConnect={(connection) => {
-          if (!connection.source || !connection.target || connection.source === connection.target) return;
+          if (!connection.source || !connection.target) return;
+          // A new line picks the facing sides, so it follows the blocks when they move; drag an end
+          // onto a point to fix it there. A loop keeps the two points it was drawn between.
+          const loop = connection.source === connection.target;
+          if (loop && connection.sourceHandle === connection.targetHandle) return;
           props.onConnect(
-            { node: connection.source, port: isPort(connection.sourceHandle) ? connection.sourceHandle : null },
-            { node: connection.target, port: isPort(connection.targetHandle) ? connection.targetHandle : null },
+            { node: connection.source, port: loop && isPort(connection.sourceHandle) ? connection.sourceHandle : null },
+            { node: connection.target, port: loop && isPort(connection.targetHandle) ? connection.targetHandle : null },
           );
         }}
       />

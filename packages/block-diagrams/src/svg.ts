@@ -1,7 +1,7 @@
 import { textStyle, type DiagramModel, type LayoutBox, type ShapeId, type TextStyle } from "./model.js";
 import { DIAGRAM_DOT, DIAGRAM_LINE, DIAGRAM_PAPER, PALETTE, paintFor, type DiagramTheme } from "./palette.js";
 import { edgeLabelLines, edgeLabelSize, labelSpots, refitGroups } from "./layout.js";
-import { edgeEnds, edgeRoute, routeHints } from "./route.js";
+import { drawLine, routeAll, routeHints } from "./route.js";
 import { LABEL_SIZE, labelMetrics, nodeSize, outlineSize, shapeGeometry, textFrame, textSize, wrapLabel } from "./shapes.js";
 
 function escapeXml(value: string): string {
@@ -58,6 +58,13 @@ function n(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+/** The stroke pattern of a dashed or dotted line, the same on the canvas and in exports. Round caps make the dots. */
+export function lineDash(line: "solid" | "dashed" | "dotted", width: number): string | undefined {
+  if (line === "dashed") return `${n(width * 3.5)} ${n(width * 2.2)}`;
+  if (line === "dotted") return `0.01 ${n(Math.max(3, width * 2.6))}`;
+  return undefined;
+}
+
 export interface SvgOptions {
   theme?: DiagramTheme;
 }
@@ -97,7 +104,8 @@ export function renderDiagramSvg(model: DiagramModel, options: SvgOptions = {}):
   }
   // Lines under the blocks; their labels over everything, as on the canvas.
   const hints = routeHints(model, layout);
-  const spots = labelSpots(model, layout, hints);
+  const paths = routeAll(model, layout, hints);
+  const spots = labelSpots(model, layout, hints, paths);
   const labels: string[] = [];
   for (const [edgeId, edge] of Object.entries(model.edges)) {
     const fromBox = layout[edge.from.node];
@@ -105,11 +113,10 @@ export function renderDiagramSvg(model: DiagramModel, options: SvgOptions = {}):
     const fromNode = model.nodes[edge.from.node];
     const toNode = model.nodes[edge.to.node];
     if (!fromBox || !toBox || !fromNode || !toNode) continue;
-    const hint = hints[edgeId];
-    const ends = edgeEnds({ shape: fromNode.shape, box: fromBox, port: edge.from.port }, { shape: toNode.shape, box: toBox, port: edge.to.port }, { loop: hint?.loop, spread: hint?.spread });
-    const route = edgeRoute({ ...ends, curve: edge.curve, bend: edge.bend, width: edge.width, head: edge.head, arrows: edge.arrow, at: spots[edgeId] ?? edge.at, lane: hint?.lane, loop: hint?.loop });
-    const dash = edge.line === "dashed" ? ` stroke-dasharray="${n(route.width * 3.5)} ${n(route.width * 2.2)}"` : "";
-    parts.push(`<path d="${route.d}" fill="none" stroke="${ink}" stroke-width="${n(route.width)}" stroke-linecap="round" stroke-linejoin="round"${dash} />`);
+    const { route } = drawLine(edge, { shape: fromNode.shape, box: fromBox }, { shape: toNode.shape, box: toBox }, hints[edgeId], { path: paths[edgeId], at: spots[edgeId] ?? edge.at });
+    const dash = lineDash(edge.line, route.width);
+    const pattern = dash ? ` stroke-dasharray="${dash}"` : "";
+    parts.push(`<path d="${route.d}" fill="none" stroke="${ink}" stroke-width="${n(route.width)}" stroke-linecap="round" stroke-linejoin="round"${pattern} />`);
     for (const head of route.heads) parts.push(`<path d="${head}" fill="${ink}" stroke="${ink}" stroke-width="1" stroke-linejoin="round" />`);
     if (edge.label) {
       const metrics = labelMetrics(edge.font, LABEL_SIZE.edge);

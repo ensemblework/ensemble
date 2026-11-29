@@ -123,11 +123,20 @@ export interface DiagramEndpoint {
   port: PortName | null;
 }
 
+/** A point a line passes through, in canvas px. */
+export interface Waypoint {
+  x: number;
+  y: number;
+}
+
+export const LINE_STYLES = ["solid", "dashed", "dotted"] as const;
+export type LineStyle = (typeof LINE_STYLES)[number];
+
 export interface DiagramEdge {
   from: DiagramEndpoint;
   to: DiagramEndpoint;
   label: string;
-  line: "solid" | "dashed";
+  line: LineStyle;
   arrow: { start: "none" | "arrow"; end: "none" | "arrow" };
   /** Resolved curve. An edge inherits the diagram default unless it names its own. */
   curve: Curve;
@@ -145,6 +154,12 @@ export interface DiagramEdge {
    * finds a clear spot near the middle when it is drawn; nothing is written back.
    */
   at?: number;
+  /**
+   * Points the line passes through, in order, where the person put them: a straight line turns at
+   * each, a curve bends through them, an elbow line turns its corners there. They stay where they
+   * are when a block moves; `bend` is ignored while there are any.
+   */
+  via?: Waypoint[];
   font?: TextStyle;
 }
 
@@ -218,13 +233,14 @@ export const diagramModelSchema = z.object({
       from: z.object({ node: z.string(), port: PortSchema.nullable() }),
       to: z.object({ node: z.string(), port: PortSchema.nullable() }),
       label: z.string(),
-      line: z.enum(["solid", "dashed"]),
+      line: z.enum(LINE_STYLES),
       arrow: z.object({ start: z.enum(["none", "arrow"]), end: z.enum(["none", "arrow"]) }),
       curve: z.enum(CURVES).default("straight"),
       width: z.number().nullable().optional(),
       head: z.number().nullable().optional(),
       bend: z.number().optional(),
       at: z.number().min(0).max(1).optional(),
+      via: z.array(z.object({ x: z.number(), y: z.number() })).optional(),
       font: TextStyleSchema.optional(),
     }),
   ),
