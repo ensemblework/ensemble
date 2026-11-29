@@ -126,6 +126,48 @@ export async function readFetched(fetched: { bytes: Buffer; url: string; content
   };
 }
 
+/** One link's check (hub_check_links). */
+type LinkCheck = { url: string; ok: boolean; status: number | null; verdict: "works" | "broken" | "refuses automated reads" | "did not answer" | "not checked"; finalUrl?: string; title?: string; note?: string };
+
+const LINK_BYTES = 2 * 1024 * 1024;
+const LINK_TIMEOUT_MS = 10_000;
+
+/** Whether a link answers with a page or file, said so a reviewer can act on it. */
+async function checkLink(url: string): Promise<LinkCheck> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const fetched = await fetchPublicFile(url, LINK_BYTES, undefined, LINK_TIMEOUT_MS, true);
+      const head = fetched.bytes.subarray(0, 64 * 1024).toString("utf8");
+      const title = /<title[^>]*>([^<]{1,300})<\/title>/i.exec(head)?.[1]?.replace(/\s+/g, " ").trim();
+      return { url, ok: true, status: 200, verdict: "works", ...(fetched.url !== url ? { finalUrl: fetched.url } : {}), ...(title ? { title } : {}) };
+    } catch (error) {
+      if (!(error instanceof SaveFileError)) return { url, ok: false, status: null, verdict: "not checked", note: "It could not be checked." };
+      const status = Number(/answered (\d{3})/.exec(error.message)?.[1] ?? "") || null;
+      if (TRANSIENT.test(error.message) && attempt === 1) {
+        await pause(500);
+        continue;
+      }
+      if (status && GONE.test(error.message)) return { url, ok: false, status, verdict: "broken", note: `It answered ${status}: the page is not there.` };
+      if (status && REFUSED.test(error.message)) return { url, ok: false, status, verdict: "refuses automated reads", note: "The site refuses automated reads; it may work in a browser." };
+      if (TRANSIENT.test(error.message)) return { url, ok: false, status, verdict: "did not answer", note: error.message.replace("That link", "It") };
+      if (status) return { url, ok: false, status, verdict: "broken", note: `It answered ${status}.` };
+      // A file too large to keep still answered.
+      if (/larger than/.test(error.message)) return { url, ok: true, status: 200, verdict: "works", note: "A large file." };
+      return { url, ok: false, status: null, verdict: "not checked", note: error.message.replace("That link", "It") };
+    }
+  }
+}
+
+/** Runs `work` over `items`, `limit` at a time, keeping their order. */
+async function eachLimited<T, R>(items: readonly T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    for (let index = next++; index < items.length; index = next++) out[index] = await work(items[index]!);
+  }));
+  return out;
+}
+
 export const webPageTools: AnyHubTool[] = [
   defineTool({
     name: "hub_read_web_page",
@@ -172,6 +214,27 @@ export const webPageTools: AnyHubTool[] = [
       const page = await readFetched(fetched, input.focus);
       const where = page.title ? `“${page.title}”` : new URL(page.url).hostname;
       return toolOk(page.text ? `Read ${where}.` : `Could not read text from ${where}.`, page);
+    },
+  }),
+  defineTool({
+    name: "hub_check_links",
+    area: "context",
+    description:
+      "Check that links work before you send or approve them: for each (up to 20, five at a time) whether it answers (works, broken, refuses automated reads, did not answer), its status, where a redirect ends and the page's title, so you can see it is the page you meant. A link that refuses automated reads may still work in a browser: say so rather than calling it broken.",
+    input: z.object({ urls: z.array(z.string().min(8).max(2000)).min(1).max(20).describe("The links, as full http(s) addresses.") }),
+    isWrite: false,
+    risk: "low",
+    async run(_ctx, input) {
+      const urls = [...new Set(input.urls.map((url) => url.trim()))];
+      const links = await eachLimited(urls, 5, checkLink);
+      const count = (verdict: LinkCheck["verdict"]) => links.filter((link) => link.verdict === verdict).length;
+      const parts = [
+        count("broken") ? `${count("broken")} broken` : "",
+        count("refuses automated reads") ? `${count("refuses automated reads")} refuses automated reads (open it in a browser to be sure)` : "",
+        count("did not answer") ? `${count("did not answer")} did not answer` : "",
+        count("not checked") ? `${count("not checked")} not checked` : "",
+      ].filter(Boolean);
+      return toolOk(`${count("works")} of ${links.length} link${links.length === 1 ? "" : "s"} work${count("works") === 1 && links.length === 1 ? "s" : ""}${parts.length ? `; ${parts.join("; ")}` : ""}.`, { links });
     },
   }),
 ];

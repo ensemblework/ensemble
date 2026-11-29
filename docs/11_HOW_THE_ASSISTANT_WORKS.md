@@ -165,6 +165,8 @@ It has two kinds of scenario: actions (the expected tool runs, or waits for Appl
 
 A busy or slow server (a time-out, 408, 5xx, a dropped connection) is asked once more, with 20 seconds. A page the site refuses (401, 403, 429, 451, 503), that is gone (404, 410) or that failed twice is read from the Internet Archive's latest copy when there is one: the page's address goes to archive.org's availability API, and the copy is fetched without its toolbar (`id_`). The result says `source: "web-archive"` and `archivedAt`, and its note says prices, hours and stock may have changed. With no copy, the refusal says what to do next (another source, `hub_web_search` for a moved page, `browser_extract` on a node's browser).
 
+`hub_check_links {urls}` checks up to 20 links, five at a time, through the same guards (10 seconds each, a busy server asked once more): for each, `works` with its title and where a redirect ends, `broken` (404, 410 or another error status), `refuses automated reads` (401, 403, 429, 451, 503: it may still work in a browser, so it is not called broken), `did not answer`, or `not checked` (a private address, not http(s)). A reviewer uses it before approving the links in a draft.
+
 It runs no page script and signs in nowhere; a page that needs either says so, and the `web-research` playbook sends that work to an Ensemble Node.
 
 The playbook's order: search, read the official source (directly by its address when results do not show it), answer with the links read. A Hub chat turn makes at most three searches (`WEB_SEARCHES_PER_TURN` in `tools/graph.ts`, counted on `ToolContext.turn`); the next asks for a page to be read or an answer instead, because a small model with poor results otherwise searches until its steps run out.

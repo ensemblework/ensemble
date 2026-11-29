@@ -133,3 +133,21 @@ test("a busy server is asked again once; a site that refuses automated reads is 
   await assert.rejects(read({ url: `${WEB}/blocked` }), (error: Error & { remedy?: string }) => /That page answered 403/.test(error.message) && /browser_extract/.test(error.remedy ?? ""));
   await assert.rejects(read({ url: `${WEB}/gone` }), (error: Error & { remedy?: string }) => /That page answered 404/.test(error.message) && /hub_web_search/.test(error.remedy ?? ""));
 });
+
+test("hub_check_links says for each link whether it works: its status, where it ends up and its title; a page that refuses robots is not called broken", async () => {
+  const check = webPageTools.find((entry) => entry.name === "hub_check_links")!;
+  const result = await check.run({} as never, check.input.parse({ urls: [`${WEB}/kettle`, `${WEB}/gone`, `${WEB}/blocked`, `${WEB}/to-intranet`, `${WEB}/kettle`] }));
+  const links = (result.data as { links: Array<{ url: string; ok: boolean; status: number | null; verdict: string; title?: string }> }).links;
+  assert.deepEqual(
+    links.map((link) => [link.url.replace(WEB, ""), link.verdict, link.status]),
+    [
+      ["/kettle", "works", 200],
+      ["/gone", "broken", 404],
+      ["/blocked", "refuses automated reads", 403],
+      ["/to-intranet", "not checked", null],
+    ],
+    "each link once, in order",
+  );
+  assert.equal(links[0]!.title, "Kettle K2 | Shop");
+  assert.equal(result.summary, "1 of 4 links work; 1 broken; 1 refuses automated reads (open it in a browser to be sure); 1 not checked.");
+});
