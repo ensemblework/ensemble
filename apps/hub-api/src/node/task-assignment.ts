@@ -16,6 +16,8 @@ import type { FastifyInstance } from "fastify";
 import type { NodeAgent, NodeRoom, NodeTurn, PrismaClient, Task } from "@prisma/client";
 import { appendLedger } from "../lib/ledger.js";
 import { truncateText } from "../lib/text.js";
+import { dayZoneOf } from "../lib/settings.js";
+import { dueDay } from "@ensemble/shared-types";
 import { labelPriority, labelStatus } from "../services/tasks.js";
 import { assigneeOf, onTaskAssignment, type TaskAssignee, type TaskAssignment } from "../services/task-assignee.js";
 import { publishTo } from "./events.js";
@@ -106,8 +108,9 @@ async function committed(prisma: PrismaClient, change: TaskAssignment): Promise<
 
 const same = (a: TaskAssignee, b: TaskAssignee) => a.owner === b.owner && a.nodeId === b.nodeId && a.roomId === b.roomId;
 
-function day(date: Date | null): string | null {
-  return date ? date.toISOString().slice(0, 10) : null;
+/** A due's day for the node's owner (`ownerId`): a timed due on their day, a date-only due on its own date. */
+async function day(prisma: PrismaClient, date: Date | null, ownerId: string): Promise<string | null> {
+  return date ? dueDay(date, await dayZoneOf(prisma, ownerId)) : null;
 }
 
 /** The task as a node reads it: its link, facts, what it says, and its space when not the owner's own. */
@@ -121,7 +124,7 @@ async function brief(prisma: PrismaClient, task: Task, ownerId: string): Promise
   const facts = [
     `Status: ${labelStatus(task.status)}`,
     `Priority: ${labelPriority(task.priority)}`,
-    task.due ? `Due: ${day(task.due)}` : "",
+    task.due ? `Due: ${await day(prisma, task.due, ownerId)}` : "",
     project ? `Project: “${project.name}”` : "",
     task.labels.length ? `Labels: ${task.labels.join(", ")}` : "",
   ].filter(Boolean).join(" · ");
@@ -314,13 +317,13 @@ async function tell(app: FastifyInstance, change: TaskAssignment): Promise<void>
  * What a reply to a `task` turn carries for Node web: the task (`data.task`, a chip under the message) and its
  * ref, so a link to it shows its title. Null for other turns.
  */
-export async function taskReplyData(prisma: PrismaClient, turn: Pick<NodeTurn, "reason" | "operationId" | "originTurnId">): Promise<{ task: { id: string; title: string; status: string; due: string | null }; ref: { kind: "task"; id: string; label: string } } | null> {
+export async function taskReplyData(prisma: PrismaClient, turn: Pick<NodeTurn, "reason" | "operationId" | "originTurnId" | "userId">): Promise<{ task: { id: string; title: string; status: string; due: string | null }; ref: { kind: "task"; id: string; label: string } } | null> {
   if (turn.reason !== TASK_TURN) return null;
   const operationId = turn.operationId ?? (turn.originTurnId ? (await prisma.nodeTurn.findUnique({ where: { id: turn.originTurnId }, select: { operationId: true } }))?.operationId : null);
   const about = taskOfOperation(operationId);
   const task = about ? await prisma.task.findUnique({ where: { id: about.taskId }, select: { id: true, title: true, status: true, due: true, deletedAt: true } }) : null;
   if (!task || task.deletedAt) return null;
-  return { task: { id: task.id, title: task.title, status: task.status, due: day(task.due) }, ref: { kind: "task", id: task.id, label: truncateText(task.title, 200) } };
+  return { task: { id: task.id, title: task.title, status: task.status, due: await day(prisma, task.due, turn.userId) }, ref: { kind: "task", id: task.id, label: truncateText(task.title, 200) } };
 }
 
 /** Ensemble Node hears of every write that gives a task to a node or crew, or takes it away. */

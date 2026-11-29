@@ -30,7 +30,7 @@ function job(over: Partial<AgentJob> = {}): AgentJob {
 }
 
 function boardWith(over: Partial<WorkspaceBoard> = {}): WorkspaceBoard {
-  return { root: null, maxConcurrent: 3, paused: false, sandboxAvailable: false, queued: [], running: [], waiting: [], requests: [], ...over };
+  return { root: null, maxConcurrent: 3, paused: false, sandboxAvailable: false, queued: [], running: [], waiting: [], ...over };
 }
 
 async function render(board: WorkspaceBoard, onPost: (path: string) => Response | undefined = () => undefined) {
@@ -67,16 +67,15 @@ async function render(board: WorkspaceBoard, onPost: (path: string) => Response 
   };
 }
 
-test("Needs you lists waiting jobs and runs waiting for an approval, first where lanes stack, each with Answer and Trace", async () => {
+test("Needs you lists waiting jobs, first where lanes stack, each with Answer and Trace", async () => {
   const asking = job({ status: "waiting_approval", title: "Review the SDK retry helper", request: { kind: "question", id: "d1", text: "Push branch ensemble/sdk-retry-helper to origin so the review can start on GitHub" } });
   const view = await render(boardWith({
     running: [job({ title: "Wire the replay button" })],
     waiting: [asking],
-    requests: [{ id: "a1", kind: "approval", runId: "run-approval", taskId: "task-approval", title: "Review the attempt signature change", text: "Open a pull request", requestedAt: new Date().toISOString() }],
   }));
   try {
     const needs = view.host.querySelector('section[aria-label="Needs you"]') as HTMLElement;
-    assert.match(needs.textContent ?? "", /Needs you2/, "the count includes the run that waits for an approval");
+    assert.match(needs.textContent ?? "", /Needs you1/, "Approval-table approvals are not listed: Needs me no longer shows them");
     const lanes = [...view.host.querySelectorAll("[data-run-queue] > section")].map((lane) => lane.getAttribute("aria-label"));
     assert.deepEqual(lanes, ["Needs you", "Working now", "Up next"], "urgency order where lanes stack or sit two to a row, and for the keyboard");
     assert.match(needs.className, /xl:order-3/, "last where all three fit, in the queue's own order");
@@ -84,9 +83,9 @@ test("Needs you lists waiting jobs and runs waiting for an approval, first where
     const questions = [...needs.querySelectorAll('[data-testid="job-question"]')];
     assert.equal(questions[0]!.textContent, "Push branch ensemble/sdk-retry-helper to origin so the review can start on GitHub", "the whole question, clamped to two lines by CSS");
     assert.match(questions[0]!.className, /line-clamp-2/);
-    assert.equal(questions[1]!.textContent, "Open a pull request");
+    assert.equal(questions.length, 1);
     const links = [...needs.querySelectorAll("a")].map((link) => [link.textContent?.trim(), link.getAttribute("href")]);
-    assert.deepEqual(links, [["Answer", "/needs-me"], ["Trace", `/runs?run=${asking.runId}`], ["Answer", "/needs-me"], ["Trace", "/runs?run=run-approval"]]);
+    assert.deepEqual(links, [["Answer", "/needs-me"], ["Trace", `/runs?run=${asking.runId}`]]);
   } finally {
     await view.done();
   }

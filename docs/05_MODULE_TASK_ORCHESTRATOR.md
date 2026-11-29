@@ -38,7 +38,7 @@ The trigger cannot tell open pages, so the computer's ends (`announceClosedDecis
 
 **The first answer wins.** Every answer, from the web, a phone, the CLI or a node (`node_answer_question`, [35 §8.11](35_ENSEMBLE_NODE.md#811-the-watchdog-and-the-agents-questions)), takes the request with a compare-and-set on `pending` (`decideOnce`); the rule it saves is written only by the answer that won. A second answer is told "Already answered." and changes nothing.
 
-Publishing resumes from the reviewed payload and approval instead of replanning. An approval does not cover later, different writes.
+A run that needs a go-ahead to publish (a commit, a push, merging a pull request) asks it as one of these requests while it runs, and goes on from the answer; an answer does not cover later, different writes. Rows of the `Approval` table resume nothing: an answer to one is stored and no run reads it, so the Hub's Needs me does not list them ([02 §3.3](02_MODULE_INTERACTION_HUB_UI.md#33-needs-me)).
 
 ## 6. Stop, interruption and retry
 
