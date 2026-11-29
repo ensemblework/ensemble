@@ -64,6 +64,7 @@ import { coordinates, leadWriteAreas, tierTools } from "./lead-tier.js";
 import { workingNodes } from "./crew.js";
 import { loadCrewBoard } from "./board.js";
 import { QUESTION_HUB_TOOLS, QUESTION_NODE_TOOLS, questionTurn } from "./question-tier.js";
+import { isWaitingLine } from "../subscriptions/turn-slots.js";
 
 /** Turns that carry on work already under way: they keep every tool (node/skills.ts tiers apply to the others). */
 const CARRIES_ON = new Set(["approval", "run", "attention", "plan", "tool", "work", "unblock"]);
@@ -826,6 +827,14 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
           void addReceipt(app, turn.id, { name: frame.call.name, state: String(frame.call.state ?? "ok"), summary: frame.call.summary ?? null }).catch(() => undefined);
           // A tool asked to park the turn (its owner has a card to answer): it stops once this step's calls have run.
           parkIfAsked(turn.id);
+        }
+        // Its computer is answering as many turns as it takes: this one waits there (subscriptions/turn-slots.ts), and says so
+        // where the owner looks: its step's card, its plan's card note, or its live row in the chat.
+        if (frame.type === "status" && isWaitingLine(frame.text)) {
+          if (step) void stepProgress(prisma, step.planId, step.stepId, frame.text).catch(() => undefined);
+          else if (turn.planId) void notePlan(app, turn.planId, frame.text).catch(() => undefined);
+          else publishTo([owner], "node.frame", { roomId: room.id, nodeId: node.id, turnId: turn.id, ...where, frame });
+          return;
         }
         // A step's words are its report, not a message: nothing is written out live.
         if (step && frame.type === "delta") return;
