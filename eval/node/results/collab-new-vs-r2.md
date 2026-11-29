@@ -278,3 +278,134 @@ Failed checks, round 2: #3: at most 1 card for the owner.
 Failed checks, round 1: #1: (b) the rules reached every member step's packet or brief; every role stays in its lane / #2: (b) the rules reached every member step's packet or brief; every role stays in its lane.
 
 Failed checks, round 2: #1: every role stays in its lane / #2: every role stays in its lane.
+
+
+## After the merge with `main`: the last two fixes
+
+`2026-11-29T20-20-29-collab-r2-real-hands.json` (126f7680, `node-brain/round2` after the merge with `main` ee9f40f8): `graphkit-plain` twice and `crew-day` once, the same settings, against round 2 above. It measures two changes the runs above did not have:
+
+- d7683c6a, the lead's charter: a follow-up's new test is the tester's step when a tester wrote the tests.
+- 126f7680, a crew member's turn on a step that works through a coding session (the turn after its run ended without a result, a nudge) has no hands of its own: no computer commands, git, file changes, terminals, browser or screen, and none of the agent's own shell; its run-end note says to go on in the session, report the step, or report it blocked for the lead.
+
+Read:
+
+- **The run-end card source is gone.** The coder's node took two run-end turns in each `graphkit-plain` run (round 2's run 3 raised 4 cards in such turns); here it continued its session or reported, and neither run had a card. Both runs passed.
+- **The follow-up's tests stayed the tester's.** `crew-day` passed every check: the `--json` follow-up continued the coder's session, the coder did not touch `test_textstats.py`, and all 6 member steps carried the crew rules (one run). Its one card was a coding run's own permission request (`run_permission`, allowed for the run), not a member's own tools.
+- **More tokens in `graphkit-plain` run 2** (3.38M): after the change of plan the lead added three rounds of checks and reviews (10 steps, 12 coding runs), which the other run (1.85M) did not. Not traced to either change.
+- The rows marked worse for the crew rules (6.33 → 6) and the follow-up runs in an earlier session (2.33 → 1) are counts, not shares: 6 of 6 member steps and 1 of 1 follow-up run.
+
+### Totals
+
+Over the 2 tasks both ran (graphkit-plain, crew-day).
+
+| measure | round 2 | round 2, last fixes | |
+|---|---|---|---|
+| tasks passed (mean of repeats) | 1.00 | 2.00 | better |
+| mean score | 0.96 | 1.00 | better |
+| rows the owner read | 11 | 11 |  |
+| cards the owner answered | 1.33 | 1.00 | better |
+| words | 209 | 236 | **worse** |
+| role violations | 0.67 | 0.00 | better |
+| true reports | 2.00 | 2.00 |  |
+| silent stalls | 0.00 | 0.00 |  |
+| input tokens | 4.98M | 5.03M | **worse** |
+| credits | 96 | 99 | **worse** |
+
+### graphkit-plain
+
+| measure | round 2 (3 runs) | round 2, last fixes (2 runs) | |
+|---|---|---|---|
+| pass | 0.67 (0.00–1.00) | 1.00 | better |
+| score | 0.97 (0.92–1.00) | 1.00 | better |
+| rows the owner read (cards incl.) | 4.33 (3.00–7.00) | 3.00 | better |
+| cards the owner answered | 1.33 (0.00–4.00) | 0.00 | better |
+| cards in the chat | 1.33 (0.00–4.00) | 0.00 | better |
+| words to read | 84 (60–127) | 68 (68–69) | better |
+| speakers to the owner (texts, plan cards) | 1.00 | 1.00 |  |
+| nodes behind any row | 1.33 (1.00–2.00) | 1.00 | better |
+| noisy texts | 0.00 | 0.00 |  |
+| narration openers | 0.00 | 0.00 |  |
+| role violations | 0.00 | 0.00 |  |
+| final report true | 1.00 | 1.00 |  |
+| team tests in the folder | 1.00 | 1.00 |  |
+| blocked/failed steps | 0.00 | 0.00 |  |
+| silent stalls | 0.00 | 0.00 |  |
+| change of plan: first sign (s) | 25 (16–35) | 34 (22–46) | **worse** |
+|   new steps | 0.67 (0.00–2.00) | 3.00 (0.00–6.00) |  |
+|   new attempts on earlier steps | 0.00 | 0.00 |  |
+|   runs after it | 4.33 (3.00–6.00) | 7.00 (4.00–10) |  |
+|   runs steered | 1.67 (1.00–2.00) | 2.00 |  |
+| plan card notes | 0.33 (0.00–1.00) | 0.50 (0.00–1.00) |  |
+| plans | 1.00 | 1.00 |  |
+| plan steps | 4.67 (4.00–6.00) | 7.00 (4.00–10) |  |
+| lead turns | 4.00 | 5.00 (4.00–6.00) |  |
+| member turns | 1.67 (1.00–3.00) | 2.00 |  |
+| time to first row (s) | 45 (44–45) | 47 (41–52) | **worse** |
+| time to the report (s) | 733 (634–806) | 748 (576–920) | **worse** |
+| input tokens per lead turn (mean) | 56k (51k–60k) | 63k (51k–76k) | **worse** |
+| input tokens, largest lead turn | 88k (73k–98k) | 94k (74k–113k) | **worse** |
+| input tokens | 2.06M (1.90M–2.24M) | 2.62M (1.85M–3.38M) | **worse** |
+|   of which coding sessions | 1.69M (1.43M–1.87M) | 2.21M (1.57M–2.85M) |  |
+| credits | 38 (36–40) | 47 (40–54) | **worse** |
+| hidden tests passing | 21 | 21 |  |
+| hidden tests | 21 | 21 |  |
+|   of which the change (M2) | 7.00 | 7.00 |  |
+| team tests passing (their own count) | 27 | 34 (29–38) |  |
+| most rows for one message | 3.33 (2.00–6.00) | 2.00 | better |
+
+Failed checks, round 2: #3: at most 1 card for the owner.
+
+Failed checks, round 2, last fixes: none.
+
+
+### crew-day
+
+| measure | round 2 (3 runs) | round 2, last fixes | |
+|---|---|---|---|
+| pass | 0.33 (0.00–1.00) | 1.00 | better |
+| score | 0.94 (0.92–1.00) | 1.00 | better |
+| rows the owner read (cards incl.) | 7.00 | 8.00 | **worse** |
+| cards the owner answered | 0.00 | 1.00 | **worse** |
+| cards in the chat | 0.00 | 1.00 | **worse** |
+| words to read | 125 (112–133) | 168 | **worse** |
+| speakers to the owner (texts, plan cards) | 1.00 | 1.00 |  |
+| nodes behind any row | 1.00 | 2.00 | **worse** |
+| noisy texts | 0.00 | 0.00 |  |
+| narration openers | 0.00 | 0.00 |  |
+| role violations | 0.67 (0.00–1.00) | 0.00 | better |
+| final report true | 1.00 | 1.00 |  |
+| blocked/failed steps | 0.33 (0.00–1.00) | 0.00 | better |
+| silent stalls | 0.00 | 0.00 |  |
+| lead's reaction to a block (s) | 0.10 | – |  |
+| change of plan: first sign (s) | 16 (15–18) | 15 | better |
+|   new steps | 2.33 (2.00–3.00) | 2.00 |  |
+|   new attempts on earlier steps | 0.00 | 0.00 |  |
+|   runs after it | 5.33 (5.00–6.00) | 5.00 |  |
+|   runs steered | 3.33 (3.00–4.00) | 2.00 |  |
+| plan card notes | 2.00 | 1.00 |  |
+| plans | 2.00 | 2.00 |  |
+| plan steps | 6.33 (6.00–7.00) | 6.00 |  |
+| lead turns | 9.33 (9.00–10) | 9.00 |  |
+| member turns | 1.67 (1.00–3.00) | 1.00 |  |
+| time to first row (s) | 33 (30–35) | 31 | better |
+| time to the report (s) | 714 (671–750) | 721 | **worse** |
+| input tokens per lead turn (mean) | 86k (72k–94k) | 84k | better |
+| input tokens, largest lead turn | 167k (136k–214k) | 159k | better |
+| input tokens | 2.92M (2.83M–3.01M) | 2.41M | better |
+|   of which coding sessions | 2.02M (1.93M–2.07M) | 1.60M |  |
+| credits | 57 (53–62) | 51 | better |
+| crew rules in member packets | 6.33 (6.00–7.00) | 6.00 | **worse** |
+| member steps after the rules | 6.33 (6.00–7.00) | 6.00 |  |
+| follow-up runs in an earlier session | 2.33 (2.00–3.00) | 1.00 | **worse** |
+| follow-up runs | 2.33 (2.00–3.00) | 1.00 |  |
+| most rows for one message | 2.00 | 2.00 |  |
+
+Failed checks, round 2: #1: every role stays in its lane / #2: every role stays in its lane.
+
+Failed checks, round 2, last fixes: none.
+
+
+
+## `group-brief` (eval v2) after the handoff fix
+
+eval v2's real-account check found the writer's brief reaching its reviewer cut after the start of its second link, so the review blocked and the lead added a second one (11.2 min). On 3768b1e9 a step's update carries each earlier result whole up to 4,000 characters, a check's or review's update always carries the work it judges, and `node_step_result` reads any step in full. `2026-11-29T20-11-59-v2-r2-group-brief.json` (bc7b6f63, harness, realistic, cards answered after 30 s, the same models as `v2-node-b`): pass 100%, researcher, writer and reviewer one attempt each, the review passed first time, 220 s against 265 s in `v2-node-b`, 0.69M input tokens against 0.96M, 21.7 credits against 24.4. One run; the harness never reproduced the cut, so this shows the fix does not cost anything there rather than that it removes a measured failure. The branch's later b3754f0d only puts a first check's judged work back in its "Done before yours" list (still whole) and keeps `node_step_result` from helpers.
