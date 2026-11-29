@@ -5,7 +5,9 @@
  * (a geolocation, a site that refuses this browser read in a clean one, a human check keeps its tab),
  * browser_fetch and browser_download of a PDF, browser_extract, the interactive snapshot, and
  * browser_shop over fixture stores: Amazon's ZIP dialog before prices, a store read in a clean browser,
- * a human check, no results, a generic shop's JSON-LD, one screenshot per store.
+ * a human check, no results, a generic shop's JSON-LD, one screenshot per store; in India, a store's own
+ * search for the product's plain name when the owner's words find none, the listing chosen by its model
+ * number, a store that lists no such product, and stock that depends on a pincode.
  */
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -19,7 +21,7 @@ import { findChromium } from "./chromium.js";
 import { cleanPage } from "./hygiene.js";
 import { decodePng, imageInfo } from "../capture/probe.js";
 import { runBrowserTool, type ToolCallResult } from "./tools.js";
-import { shopStores } from "./shop/index.js";
+import { shopStores, shopSummary } from "./shop/index.js";
 import { capturedFiles } from "../evidence/captures.js";
 
 const chromium = findChromium({ headless: true });
@@ -95,6 +97,25 @@ const PAGES: Record<string, string> = {
   "/refused": page("Refused page, read cleanly", `<main><h1>Prices today</h1><p>${LONG}</p></main>`),
 };
 
+/** India's stores as they showed a PS5 search in November 2026 (shop/match.test.ts has more of each). */
+const flipkartTile = (id: string, title: string, price: string) =>
+  `<div data-id="${id}" style="height:240px"><div class="RGLWAk"><a href="/p/itm${id.toLowerCase()}?pid=${id}&amp;lid=LST${id}"><img alt="${title}"></a><a class="pIpigb" title="${title}" href="/p/itm${id.toLowerCase()}?pid=${id}">${title}</a><a href="/p/itm${id.toLowerCase()}?pid=${id}"><div class="hZ3P6w">${price}</div></a></div></div>`;
+const amazonCard = (asin: string, title: string, price: string) =>
+  `<div data-component-type="s-search-result" style="height:200px"><div data-cy="title-recipe"><a href="/x/dp/${asin}"><h2 aria-label="${title}"><span>${title}</span></h2></a></div><div data-cy="price-recipe"><span class="a-price"><span class="a-offscreen">${price}</span></span></div></div>`;
+const INDIA = {
+  flipkartWords: [
+    flipkartTile("GMCH6S3SEBEHWBDW", "SONY PS5 Console Disc - Fortnite Bundle (Slim) 1 TB with Yes", "₹54,990"),
+    flipkartTile("ACCSTANDANUKIRTI", "ANUKIRTI Gaming Console Stand for PS5 Slim Disc Gaming Accessory Kit", "₹289"),
+  ].join(""),
+  flipkartConsole: [
+    flipkartTile("GMCHQ6ZMYDVAXVR3", "SONY PS5 Console Digital (CFI-2116B01Y) 825 GB with ASTRO’S Playroom", "₹64,990"),
+    flipkartTile("GMCHPBNJAP2BPAXK", "SONY PS5 Console (CFI-2116A01Y) 1 TB with ASTRO’s PLAYROOM", "₹69,990"),
+    flipkartTile("GVRGVWY8XGXBWBNE", "SONY PlayStation VR 2 Headset Motion Controller", "₹49,449"),
+  ].join(""),
+  amazonAccessories: [amazonCard("B0CL5HJNLM", "Disc Drive For PS5 Digital Edition Consoles (slim)", "₹13,990"), amazonCard("B0CWH7FCFX", "Desk Stand for PS5 Slim/Pro Console, Horizontal Stand for PS5", "₹779")].join(""),
+  croma: `<div class="add-pincode-header-prompt"><span>Update pincode for best prices and offers</span><button type="button">Add Pincode</button></div><ul class="product-list" data-testid="product-list"><li class="product-item" style="height:240px"><h3 class="product-title"><a href="/sony-playstation-5-1tb-ssd-disc-edition-e-chassis/p/325325">SONY PlayStation 5 1TB SSD Disc Edition E Chassis ARV Gaming Console with Pre-loaded ASTRO’s Playroom (White)</a></h3><span data-testid="new-price">₹69,990</span><span class="not-available-text">Not Available at pincode <span>Mumbai, 400049</span></span></li></ul>`,
+};
+
 /** Fixture stores, each in its real store's markup. */
 function store(request: IncomingMessage, response: ServerResponse, path: string, url: URL): boolean {
   const cookies = request.headers.cookie ?? "";
@@ -153,6 +174,21 @@ function store(request: IncomingMessage, response: ServerResponse, path: string,
   }
   if (path.startsWith("/store/costco/s")) {
     send(page("Search | Costco", `<main><h1>We're sorry. We were not able to find a match.</h1><p>Try another search.</p></main>`));
+    return true;
+  }
+  if (path.startsWith("/store/flipkart/search")) {
+    const q = url.searchParams.get("q") ?? "";
+    // Its grid draws itself a moment after the page: the owner's words find bundles and accessories, "PS5 console" the console.
+    const tiles = /^ps5 console$/i.test(q) ? INDIA.flipkartConsole : INDIA.flipkartWords;
+    send(page(`${q} - Flipkart`, `<div id="grid"></div><script>setTimeout(() => { document.getElementById("grid").innerHTML = ${JSON.stringify(tiles)}; }, 700)</script>`));
+    return true;
+  }
+  if (path.startsWith("/store/amazonin/s")) {
+    send(page(`Amazon.in : ${url.searchParams.get("k")}`, `<div>Delivering to Bengaluru 560076</div><div class="s-main-slot">${INDIA.amazonAccessories}</div>`));
+    return true;
+  }
+  if (path.startsWith("/store/croma/searchB")) {
+    send(page(`Search ${url.searchParams.get("text")} | Croma`, INDIA.croma));
     return true;
   }
   if (path.startsWith("/store/generic/search")) {
@@ -435,13 +471,9 @@ test("browser_shop: Amazon's ZIP before its prices, a refusing store read cleanl
     const amazon = by.amazon!;
     assert.equal(amazon.status, "ok", JSON.stringify(amazon));
     assert.equal(amazon.shown, "Deliver to Madison 53703");
-    assert.deepEqual(amazon.offers.map((offer) => [offer.title, offer.price]), [
-      ["PlayStation 5 Console", 499.99],
-      ["Stand for PS5 Console", 29.99],
-    ]);
+    assert.deepEqual(amazon.offers.map((offer) => [offer.title, offer.price, offer.match?.fit]), [["PlayStation 5 Console", 499.99, "match"]], "the sponsored stand for it stays out");
     assert.equal(amazon.offers[0]!.url, `${site}/PlayStation-5/dp/B0CL61F39H/ref=sr_1_1`, "without its tracking parameters");
     assert.equal(amazon.offers[0]!.delivery, "FREE delivery Mon, Nov 2");
-    assert.equal(amazon.offers[1]!.sponsored, true);
 
     assert.equal(by.walmart!.status, "ok");
     assert.deepEqual(by.walmart!.offers.map((offer) => [offer.price, offer.url]), [
@@ -478,6 +510,55 @@ test("browser_shop: Amazon's ZIP before its prices, a refusing store read cleanl
     assert.equal(capturedFiles(result).length, 5);
     // Only tabs kept for the owner stay open.
     assert.deepEqual((await broker.list(context.operation)).map((tab) => tab.tab), [target.tab]);
+  } finally {
+    await broker.shutdown();
+  }
+});
+
+test("browser_shop in India: the owner's words without what to leave out, the store's own search for the console when they find none, the Slim by its model number, a store with none, stock at a pincode", { skip, timeout: 180_000 }, async () => {
+  const { broker, context } = setup("shop-india");
+  try {
+    const result = await shopStores(
+      broker,
+      context.operation,
+      { query: "Sony PlayStation 5 Slim disc edition console standalone no bundle", stores: ["amazon", "flipkart", "croma"], location: "India", max: 5 },
+      { bases: { "amazon.in": `${site}/store/amazonin`, flipkart: `${site}/store/flipkart`, croma: `${site}/store/croma` } },
+    );
+    const by = Object.fromEntries(result.stores.map((row) => [row.store, row]));
+
+    const flipkart = by.flipkart!;
+    assert.equal(flipkart.status, "ok", JSON.stringify(flipkart));
+    assert.deepEqual(flipkart.searched, ["Sony PlayStation 5 Slim disc edition console", "PS5 console"]);
+    assert.match(flipkart.url, /\/store\/flipkart\/search\?q=PS5%20console$/, "the page its results came from");
+    assert.deepEqual(
+      flipkart.offers.map((offer) => [offer.title, offer.price, offer.match?.fit]),
+      [
+        ["SONY PS5 Console (CFI-2116A01Y) 1 TB with ASTRO’s PLAYROOM", 69990, "match"],
+        ["SONY PS5 Console Disc - Fortnite Bundle (Slim) 1 TB with Yes", 54990, "other"],
+        ["SONY PS5 Console Digital (CFI-2116B01Y) 825 GB with ASTRO’S Playroom", 64990, "other"],
+      ],
+    );
+    assert.equal(flipkart.offers[0]!.match?.why, "CFI-2116A01Y: the Slim with a disc drive");
+
+    const amazon = by["amazon.in"]!;
+    assert.equal(amazon.status, "no_results", JSON.stringify(amazon));
+    assert.deepEqual(amazon.searched, ["Sony PlayStation 5 Slim disc edition console", "PS5 console"]);
+    assert.equal(amazon.note, "Amazon (amazon.in) lists no PS5 Slim with a disc drive, not a bundle: its results held 2 accessories or other devices.");
+    assert.equal(amazon.text, undefined, "its listings were read: no page text");
+    assert.equal(amazon.shown, "Delivering to Bengaluru 560076");
+
+    const croma = by.croma!;
+    assert.equal(croma.status, "ok", JSON.stringify(croma));
+    assert.equal(croma.searched, undefined, "its first search found the console");
+    assert.match(croma.url, /text=Sony%20PlayStation%205%20Slim%20disc%20edition%20console$/, "searched without “standalone no bundle”");
+    assert.equal(croma.offers[0]!.match?.why, "E Chassis, Disc Edition: the Slim with a disc drive");
+    assert.equal(croma.offers[0]!.availability, "Stock depends on your pincode (shown without yours: “Not Available at pincode Mumbai, 400049”)");
+    assert.match(croma.note ?? "", /Croma asks for a delivery pincode and none is set \(look only\): stock depends on your pincode\./);
+
+    assert.equal(result.files.length, 3, "one screenshot per store");
+    const summary = shopSummary(result);
+    assert.match(summary, /- Flipkart: best match: SONY PS5 Console \(CFI-2116A01Y\) 1 TB with ASTRO’s PLAYROOM: ₹69,990 \(no stock mark\) \S+ \[CFI-2116A01Y: the Slim with a disc drive\]/);
+    assert.deepEqual((await broker.list(context.operation)).map((tab) => tab.tab), [], "no tab is kept");
   } finally {
     await broker.shutdown();
   }

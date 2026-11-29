@@ -382,6 +382,8 @@ test("browser_shop says the place each store shows, sets Target's ZIP, and sends
   assert.equal(shownPlace("Ship to 57002 Brookings Target Circle"), "Ship to 57002");
   assert.equal(shownPlace("Pickup or delivery? Sacramento, 95829 • Sacramento Supercenter"), "Pickup or delivery Sacramento, 95829");
   assert.equal(shownPlace("PlayStation 5 Console $499.99"), null);
+  assert.equal(shownPlace(".in Delivering to Bengaluru 560076 Update location"), "Delivering to Bengaluru 560076", "an Indian pincode");
+  assert.equal(shownPlace("₹69,990 Not Available at pincode Mumbai, 400049 Compare"), "Pincode Mumbai, 400049", "Croma's own default pincode");
   const madison = { kind: "zip" as const, country: "US", countryName: "United States", zip: "53703", city: "Madison", state: "WI", lat: 43.0747, lon: -89.3844, label: "Madison, WI 53703" };
   assert.deepEqual(targetLocationCookie(madison), { name: "GuestLocation", value: "53703|43.075|-89.384|WI|US", domain: ".target.com", path: "/", secure: true, sameSite: "Lax" });
   assert.equal(targetLocationCookie({ ...madison, country: "IN", zip: undefined }), null);
