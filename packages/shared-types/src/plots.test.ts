@@ -94,13 +94,14 @@ test("matplotlib export uses publication sizes and does not leak a path", () => 
   });
   assert.match(source, /from ensemble_plots import load, save, apply_style/);
   assert.match(source, /figsize=\(7/);
-  assert.match(source, /_arrange\(df, "month", "none"\)/);
-  assert.match(source, /january/);
+  assert.match(source, /order_rows\(df, "month", "none"\)/);
+  assert.equal(/^def /m.test(source), false, "the helpers come from ensemble_plots, so the script is only the figure");
+  assert.match(source.split("\n")[0]!, /order_rows/);
   assert.match(source, /set_ylim/);
   assert.match(source, /axhline\(10000/);
   assert.match(source, /twinx/);
   assert.match(source, /outside lower center/);
-  assert.match(source, /_tag\(ax, 10000, "Target"/);
+  assert.match(source, /label_line\(ax, 10000, "Target"/);
   assert.match(source, /spines\['right'\]\.set_visible\(True\)/);
   assert.doesNotMatch(source, /lower center", frameon/);
   assert.match(boilerplate("sales"), /apply_style/);

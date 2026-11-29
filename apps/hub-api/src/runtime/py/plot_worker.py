@@ -146,6 +146,69 @@ def save(fig=None):
         elif item in {"pdf", "svg", "eps"}:
             fig.savefig(out / f"figure.{item}")
 
+# Used by the scripts Ensemble writes for a chart: tick labels, line labels, and X order.
+def short_number(value, _pos):
+    sign = "-" if value < 0 else ""
+    mag = abs(value)
+    if mag >= 1_000_000:
+        return f"{sign}{mag / 1_000_000:.3g}M"
+    if mag >= 1000:
+        return f"{sign}{mag / 1000:.3g}k"
+    return f"{value:.3g}"
+
+def label_line(axis, value, text, color):
+    if not text:
+        return
+    axis.annotate(
+        text,
+        xy=(1, value),
+        xycoords=axis.get_yaxis_transform(),
+        xytext=(-4, 2),
+        textcoords="offset points",
+        ha="right",
+        va="bottom",
+        fontsize=8,
+        color=color,
+        clip_on=False,
+        annotation_clip=False,
+        bbox={"facecolor": "white", "edgecolor": "none", "pad": 0.35, "alpha": 0.92},
+    )
+
+def order_rank(value):
+    text = str(value).strip()
+    low = text.lower()
+    months = {"jan": 0, "january": 0, "feb": 1, "february": 1, "mar": 2, "march": 2, "apr": 3, "april": 3, "may": 4, "jun": 5, "june": 5, "jul": 6, "july": 6, "aug": 7, "august": 7, "sep": 8, "sept": 8, "september": 8, "oct": 9, "october": 9, "nov": 10, "november": 10, "dec": 11, "december": 11}
+    days = {"mon": 0, "monday": 0, "tue": 1, "tues": 1, "tuesday": 1, "wed": 2, "wednesday": 2, "thu": 3, "thur": 3, "thurs": 3, "thursday": 3, "fri": 4, "friday": 4, "sat": 5, "saturday": 5, "sun": 6, "sunday": 6}
+    if low in months:
+        return months[low]
+    if low in days:
+        return 100 + days[low]
+    if len(text) >= 10 and text[4] == "-" and text[7] == "-":
+        from datetime import datetime
+        try:
+            return datetime.strptime(text[:10], "%Y-%m-%d").timestamp()
+        except ValueError:
+            return None
+    return None
+
+def order_rows(frame, column, how):
+    if not column or column not in frame.columns or how in ("y-asc", "y-desc"):
+        return frame
+    ranks = frame[column].map(order_rank)
+    if how == "none":
+        if bool(ranks.notna().all()):
+            return frame.assign(_ord=ranks).sort_values("_ord", kind="mergesort").drop(columns="_ord")
+        return frame
+    if how == "x-asc":
+        if bool(ranks.notna().all()):
+            return frame.assign(_ord=ranks).sort_values("_ord", kind="mergesort").drop(columns="_ord")
+        return frame.sort_values(column, kind="mergesort")
+    if how == "x-desc":
+        if bool(ranks.notna().all()):
+            return frame.assign(_ord=ranks).sort_values("_ord", ascending=False, kind="mergesort").drop(columns="_ord")
+        return frame.sort_values(column, ascending=False, kind="mergesort")
+    return frame
+
 import matplotlib.pyplot as plt
 plt.show = lambda *args, **kwargs: save()
 '''

@@ -54,3 +54,10 @@ test("upload percent follows bytes read, rows scanned, and bytes sent", () => {
   assert.equal(stagePercent("done", 0), 100);
   assert.equal(stagePercent("upload", Number.NaN), 50);
 });
+
+test("a tile never grows past the height a plot space saves", () => {
+  const grown = resizeItem([{ id: "a", x: 0, y: 0, w: 6, h: 15 }], "a", 6, 30);
+  assert.equal(grown.find((item) => item.id === "a")?.h, 16);
+  const placed = placeNew([], "b", 6, 40).find((item) => item.id === "b");
+  assert.equal(placed?.h, 16);
+});

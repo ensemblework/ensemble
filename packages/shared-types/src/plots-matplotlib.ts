@@ -1,6 +1,7 @@
 import { axisPlan, niceBounds, type AxisPlan } from "./plots-axis.js";
 import { BAND_ALPHA, defaultPlotConfig, figureInches, paintedGrid, paletteColors, seriesColor, type PaletteId, type PlotConfig } from "./plots.js";
 import type { PlotColumn } from "./plots.js";
+import { sharedMeasure } from "./plots-frame.js";
 
 const DASH = { solid: "solid", dashed: "dashed", dotted: "dotted", dashdot: "dashdot" } as const;
 
@@ -56,72 +57,10 @@ export function matplotlibSource(args: {
     "import pandas as pd",
     "from matplotlib.ticker import AutoLocator, AutoMinorLocator, FixedLocator, FuncFormatter, LogFormatterMathtext, MaxNLocator, MultipleLocator, NullLocator",
     "",
-    "def _compact(value, _pos):",
-    "    sign = \"-\" if value < 0 else \"\"",
-    "    mag = abs(value)",
-    "    if mag >= 1_000_000:",
-    "        return f\"{sign}{mag / 1_000_000:.3g}M\"",
-    "    if mag >= 1000:",
-    "        return f\"{sign}{mag / 1000:.3g}k\"",
-    "    return f\"{value:.3g}\"",
-    "",
-    "def _tag(axis, value, text, color):",
-    "    if not text:",
-    "        return",
-    "    axis.annotate(",
-    "        text,",
-    "        xy=(1, value),",
-    "        xycoords=axis.get_yaxis_transform(),",
-    "        xytext=(-4, 2),",
-    "        textcoords=\"offset points\",",
-    "        ha=\"right\",",
-    "        va=\"bottom\",",
-    "        fontsize=8,",
-    "        color=color,",
-    "        clip_on=False,",
-    "        annotation_clip=False,",
-    "        bbox={\"facecolor\": \"white\", \"edgecolor\": \"none\", \"pad\": 0.35, \"alpha\": 0.92},",
-    "    )",
-    "",
-    "def _temporal(value):",
-    "    text = str(value).strip()",
-    "    low = text.lower()",
-    "    months = {\"jan\": 0, \"january\": 0, \"feb\": 1, \"february\": 1, \"mar\": 2, \"march\": 2, \"apr\": 3, \"april\": 3, \"may\": 4, \"jun\": 5, \"june\": 5, \"jul\": 6, \"july\": 6, \"aug\": 7, \"august\": 7, \"sep\": 8, \"sept\": 8, \"september\": 8, \"oct\": 9, \"october\": 9, \"nov\": 10, \"november\": 10, \"dec\": 11, \"december\": 11}",
-    "    days = {\"mon\": 0, \"monday\": 0, \"tue\": 1, \"tues\": 1, \"tuesday\": 1, \"wed\": 2, \"wednesday\": 2, \"thu\": 3, \"thur\": 3, \"thurs\": 3, \"thursday\": 3, \"fri\": 4, \"friday\": 4, \"sat\": 5, \"saturday\": 5, \"sun\": 6, \"sunday\": 6}",
-    "    if low in months:",
-    "        return months[low]",
-    "    if low in days:",
-    "        return 100 + days[low]",
-    "    if len(text) >= 10 and text[4] == \"-\" and text[7] == \"-\":",
-    "        from datetime import datetime",
-    "        try:",
-    "            return datetime.strptime(text[:10], \"%Y-%m-%d\").timestamp()",
-    "        except ValueError:",
-    "            return None",
-    "    return None",
-    "",
-    "def _arrange(frame, column, how):",
-    "    if not column or column not in frame.columns or how in (\"y-asc\", \"y-desc\"):",
-    "        return frame",
-    "    ranks = frame[column].map(_temporal)",
-    "    if how == \"none\":",
-    "        if bool(ranks.notna().all()):",
-    "            return frame.assign(_ord=ranks).sort_values(\"_ord\", kind=\"mergesort\").drop(columns=\"_ord\")",
-    "        return frame",
-    "    if how == \"x-asc\":",
-    "        if bool(ranks.notna().all()):",
-    "            return frame.assign(_ord=ranks).sort_values(\"_ord\", kind=\"mergesort\").drop(columns=\"_ord\")",
-    "        return frame.sort_values(column, kind=\"mergesort\")",
-    "    if how == \"x-desc\":",
-    "        if bool(ranks.notna().all()):",
-    "            return frame.assign(_ord=ranks).sort_values(\"_ord\", ascending=False, kind=\"mergesort\").drop(columns=\"_ord\")",
-    "        return frame.sort_values(column, ascending=False, kind=\"mergesort\")",
-    "    return frame",
-    "",
     `apply_style(${py(font)}, ${py(family)}, ${num(config.fontSize)})`,
     "plt.rcParams[\"axes.unicode_minus\"] = False",
     ...(args.inline && args.rows?.length ? inlineFrame("df", names, args.rows) : [`df = load(${py(args.datasetName)})`]),
-    `df = _arrange(df, ${config.x ? py(config.x) : "None"}, ${py(config.sort)})`,
+    `df = order_rows(df, ${config.x ? py(config.x) : "None"}, ${py(config.sort)})`,
     `fig, ax = plt.subplots(figsize=(${num(inches.widthIn)}, ${num(inches.heightIn)}), layout=\"constrained\")`,
   ];
   if (args.summary) emitSeedSummary(lines, args.summary);
@@ -248,7 +187,7 @@ export function matplotlibSource(args: {
     if (note.kind === "hline") {
       const axis = note.axis === "right" && right ? "ax_right" : "ax";
       lines.push(`${axis}.axhline(${num(note.y)}, color=${py(color)}, linestyle=${py(DASH[note.style])}, linewidth=0.9, zorder=3)`);
-      lines.push(`_tag(${axis}, ${num(note.y)}, ${py(note.label || "")}, ${py(color)})`);
+      lines.push(`label_line(${axis}, ${num(note.y)}, ${py(note.label || "")}, ${py(color)})`);
     } else if (note.kind === "vline") {
       const xValue = typeof note.x === "number" ? num(note.x) : py(String(note.x));
       lines.push(`ax.axvline(${xValue}, color=${py(color)}, linestyle=${py(DASH[note.style])}, linewidth=0.9, zorder=3)`);
@@ -260,7 +199,7 @@ export function matplotlibSource(args: {
       const label = note.label || `y = ${note.m}x + ${note.c}`;
       lines.push(`_xs = ax.get_xlim()`);
       lines.push(`${axis}.plot(_xs, [${num(note.m)} * _xs[0] + ${num(note.c)}, ${num(note.m)} * _xs[1] + ${num(note.c)}], color=${py(color)}, linestyle=${py(DASH[note.style])}, linewidth=0.9, zorder=3)`);
-      lines.push(`_tag(${axis}, ${num(note.m)} * _xs[1] + ${num(note.c)}, ${py(label)}, ${py(color)})`);
+      lines.push(`label_line(${axis}, ${num(note.m)} * _xs[1] + ${num(note.c)}, ${py(label)}, ${py(color)})`);
     } else if (note.kind === "band") {
       const legend = note.label ? `, label=${py(note.label)}` : "";
       if (note.orientation === "horizontal") lines.push(`ax.axhspan(${num(note.from)}, ${num(note.to)}, color=${py(color)}, alpha=0.12${legend})`);
@@ -269,8 +208,8 @@ export function matplotlibSource(args: {
   }
   if (config.title) lines.push(`ax.set_title(${py(config.title)}, fontsize=10)`);
   if (config.xTitle || x) lines.push(`ax.set_xlabel(${py(config.xTitle || x || "")})`);
-  if (config.yTitleLeft || config.series[0]) lines.push(`ax.set_ylabel(${py(config.yTitleLeft || config.series.find((series) => series.axis !== "right")?.y || "")})`);
-  if (right) lines.push(`ax_right.set_ylabel(${py(config.yTitleRight || config.series.find((series) => series.axis === "right")?.y || "")})`);
+  if (config.yTitleLeft || config.series[0]) lines.push(`ax.set_ylabel(${py(config.yTitleLeft || sharedMeasure(config.series.filter((series) => series.axis !== "right").map((series) => series.y)))})`);
+  if (right) lines.push(`ax_right.set_ylabel(${py(config.yTitleRight || sharedMeasure(config.series.filter((series) => series.axis === "right").map((series) => series.y)))})`);
   const dark = Boolean(args.dark);
   const cartesian = config.chart !== "pie" && config.chart !== "donut" && !heatmap;
   const horizontal = config.chart === "bar-horizontal" || config.chart === "stacked-bar-horizontal";
@@ -328,6 +267,10 @@ export function matplotlibSource(args: {
   }
   lines.push("save(fig)");
   lines.push("");
+  // The runtime's own helpers come from ensemble_plots, so the script is only the figure.
+  const body = lines.slice(1).join("\n");
+  const helpers = ["short_number", "label_line", "order_rows"].filter((name) => new RegExp(`\\b${name}\\(|\\(${name}\\)`).test(body));
+  lines[0] = `from ensemble_plots import ${["load", "save", "apply_style", ...helpers].join(", ")}`;
   return lines.join("\n");
 }
 
@@ -340,7 +283,7 @@ function xColumnNumeric(columns: PlotColumn[], name: string | null): boolean {
 function formatterFor(format: AxisPlan["format"]): string {
   if (format === "log10") return "LogFormatterMathtext()";
   if (format === "percent") return 'FuncFormatter(lambda value, _pos: f"{value * 100:.4g}%")';
-  if (format === "compact") return "FuncFormatter(_compact)";
+  if (format === "compact") return "FuncFormatter(short_number)";
   return 'FuncFormatter(lambda value, _pos: f"{value:.6g}")';
 }
 
@@ -508,7 +451,7 @@ function emitTicks(lines: string[], axis: string, side: "x" | "y", config: PlotC
     if (mode === "step" && step) lines.push(`${axis}.set_major_locator(MultipleLocator(${num(step)}))`);
     else if (mode === "max") lines.push(`${axis}.set_major_locator(MaxNLocator(nbins=${max}))`);
     else lines.push(`${axis}.set_major_locator(AutoLocator())`);
-    lines.push(`${axis}.set_major_formatter(${format === "percent" ? 'FuncFormatter(lambda value, _pos: f"{value * 100:.4g}%")' : "FuncFormatter(_compact)"})`);
+    lines.push(`${axis}.set_major_formatter(${format === "percent" ? 'FuncFormatter(lambda value, _pos: f"{value * 100:.4g}%")' : "FuncFormatter(short_number)"})`);
     if (minor) lines.push(`${axis}.set_minor_locator(AutoMinorLocator(${config.minorDivisions}))`);
   }
   if (rotate) {
@@ -917,7 +860,7 @@ export function matplotlibPanels(
       emitGrid(lines, "_ax", defaultPlotConfig(), Boolean(options?.dark));
       paintFigure(lines, Boolean(options?.dark), ["_ax"]);
       lines.push(`_ax.set_xlabel(${py(panel.x)})`);
-      if (panel.yTitle || encoded[0]) lines.push(`_ax.set_ylabel(${py(panel.yTitle || encoded[0]!.y)})`);
+      if (panel.yTitle || encoded[0]) lines.push(`_ax.set_ylabel(${py(panel.yTitle || sharedMeasure(encoded.map((item) => item.y)))})`);
       lines.push("_h, _l = _ax.get_legend_handles_labels()");
       lines.push("handles += _h");
       lines.push("labels += _l");

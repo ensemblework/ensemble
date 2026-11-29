@@ -224,12 +224,11 @@ async function main() {
   }
   await page.goto(`${WEB}/code`, { waitUntil: "networkidle" });
   await page.getByRole("button", { name: "Enable Code" }).click();
-  await page.locator("[data-tour-step=intro]").waitFor();
-  await page.screenshot({ path: `${SHOTS}/tour.png` });
-  await page.getByRole("button", { name: "Show suggestions" }).click();
   await page.locator("[data-tour-step=repos]").waitFor();
-  await page.getByRole("heading", { name: "Repos", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Add Repos to Today?", exact: true }).waitFor();
   await page.screenshot({ path: `${SHOTS}/tour-place.png` });
+  await page.getByRole("button", { name: "Not now" }).click();
+  await page.locator("[data-tour-step=review-queue]").waitFor();
   await page.getByRole("button", { name: "Not now" }).click();
   await page.locator("[data-feature-tour]").waitFor({ state: "detached" });
   await page.locator("aside a[href='/code']").waitFor();

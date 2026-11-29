@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CHART_TYPES, plotConfigSchema } from "./plots.js";
+import { MAX_DATASETS, MAX_H, MAX_TILES } from "./plots-pack.js";
 
 export const PAPER_KINDS = ["training", "ablation", "scaling", "pareto", "confusion", "reliability", "runs"] as const;
 export type PaperKind = (typeof PAPER_KINDS)[number];
@@ -7,9 +8,10 @@ export type PaperKind = (typeof PAPER_KINDS)[number];
 export const tileSchema = plotConfigSchema.extend({
   id: z.string().min(1).max(40),
   col: z.number().int().min(0).max(11).default(0),
-  row: z.number().int().min(0).max(80).default(0),
+  // Every tile stacked at the tallest height still fits.
+  row: z.number().int().min(0).max(MAX_TILES * MAX_H).default(0),
   w: z.number().int().min(3).max(12).default(6),
-  h: z.number().int().min(3).max(16).default(4),
+  h: z.number().int().min(3).max(MAX_H).default(4),
   paper: z.enum(PAPER_KINDS).nullable().default(null),
   xRef: z.string().max(300).nullable().default(null),
   yRefs: z.array(z.string().max(300)).max(8).default([]),
@@ -23,8 +25,8 @@ export type WorkspaceTile = z.infer<typeof tileSchema>;
 
 export const workspaceSchema = z.object({
   kind: z.literal("workspace"),
-  tiles: z.array(tileSchema).max(24).default([]),
-  datasetIds: z.array(z.string().uuid()).max(24).default([]),
+  tiles: z.array(tileSchema).max(MAX_TILES).default([]),
+  datasetIds: z.array(z.string().uuid()).max(MAX_DATASETS).default([]),
   links: z.record(z.string().max(200), z.enum(["separate", "join"])).default({}),
   /** True while the canvas is showing the built-in sample, which clears in one click. */
   sample: z.boolean().default(false),
