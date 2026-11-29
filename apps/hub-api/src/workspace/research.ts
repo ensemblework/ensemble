@@ -1,16 +1,18 @@
 /**
- * Read-only research tools: web search, paper search, reading a page.
+ * Read-only research tools: web search (with freshness and news), paper search, reading a page.
  *
  * None of them needs a key. fetchUrl refuses private and loopback addresses,
  * so a prompt-injected page cannot point the agent at Ensemble's own API or the
- * home network.
+ * home network. Papers live in research/papers.ts; the search engines share its test seam (research/http.ts).
  */
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { researchFetch, researchGet, ResearchError, setResearchFetchForTests, xmlField } from "../research/http.js";
+
+export { ResearchError };
+export { searchPapers, type Paper } from "../research/papers.js";
 
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36 Ensemble";
-
-export class ResearchError extends Error {}
 
 function decode(text: string): string {
   return text
@@ -79,17 +81,37 @@ export interface SearchHit {
   title: string;
   url: string;
   snippet: string;
+  /** When the engine dates it (news always, Bing's web results often), ISO. */
+  published?: string;
+  /** A news story's publisher, and its site when the link goes through Google News. */
+  source?: string;
+  site?: string;
 }
+
+/** How recent results must be: the past day, week or month. */
+export type Freshness = "day" | "week" | "month";
+const FRESH_MS: Record<Freshness, number> = { day: 86_400_000, week: 7 * 86_400_000, month: 31 * 86_400_000 };
+/** Bing's web filter, Bing News's interval and DuckDuckGo's `df` for each freshness; Google News's `when:`. */
+const BING_WEB: Record<Freshness, string> = { day: 'ex1:"ez1"', week: 'ex1:"ez2"', month: 'ex1:"ez3"' };
+const BING_NEWS: Record<Freshness, string> = { day: 'interval="7"', week: 'interval="8"', month: 'interval="9"' };
+const DUCK: Record<Freshness, string> = { day: "d", week: "w", month: "m" };
+const GOOGLE_WHEN: Record<Freshness, string> = { day: "1d", week: "7d", month: "30d" };
+
+/** An RSS date as ISO, or undefined. */
+const isoDate = (text: string) => {
+  const time = Date.parse(text);
+  return Number.isFinite(time) ? new Date(time).toISOString() : undefined;
+};
 
 /** A desktop Chrome, as search pages expect: Bing answers a bare or bot-like client with fewer or no results. */
 const SEARCH_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const SEARCH_TIMEOUT_MS = 15_000;
 
-let searchFetch: typeof fetch = (input, init) => fetch(input, init);
+const searchFetch: typeof fetch = (input, init) => researchFetch(input as string | URL, init);
 
-/** Tests answer the search requests themselves. */
+/** Tests answer the search requests themselves (the research tools' seam: research/http.ts). */
 export function setWebSearchFetchForTests(fn: typeof fetch | null): void {
-  searchFetch = fn ?? ((input, init) => fetch(input, init));
+  setResearchFetchForTests(fn);
 }
 
 const within = (signal: AbortSignal | undefined) => (signal ? AbortSignal.any([signal, AbortSignal.timeout(SEARCH_TIMEOUT_MS)]) : AbortSignal.timeout(SEARCH_TIMEOUT_MS));
@@ -101,10 +123,11 @@ export function searchMarket(value: string | null | undefined): string | null {
 }
 
 /** Bing's RSS results (no key): titles, links and descriptions, without Bing's own links. */
-async function bingSearch(query: string, market: string | null, signal?: AbortSignal): Promise<SearchHit[]> {
+async function bingSearch(query: string, market: string | null, signal?: AbortSignal, freshness?: Freshness): Promise<SearchHit[]> {
   const url = new URL("https://www.bing.com/search");
   url.searchParams.set("format", "rss");
   url.searchParams.set("q", query);
+  if (freshness) url.searchParams.set("filters", BING_WEB[freshness]);
   if (market) {
     url.searchParams.set("mkt", market);
     url.searchParams.set("setlang", market);
@@ -132,14 +155,15 @@ async function bingSearch(query: string, market: string | null, signal?: AbortSi
     }
     if (!/^https?:\/\//i.test(link) || host === "bing.com" || host.endsWith(".bing.com")) continue;
     if (hits.some((hit) => hit.url === link)) continue;
-    hits.push({ title: field("title") || link, url: link, snippet: field("description") });
+    const published = isoDate(field("pubDate"));
+    hits.push({ title: field("title") || link, url: link, snippet: field("description"), ...(published ? { published } : {}) });
     if (hits.length >= 8) break;
   }
   return hits;
 }
 
-async function webSearchOnce(query: string, endpoint: string, signal?: AbortSignal): Promise<SearchHit[]> {
-  const body = new URLSearchParams({ q: query, kl: "wt-wt" });
+async function webSearchOnce(query: string, endpoint: string, signal?: AbortSignal, freshness?: Freshness): Promise<SearchHit[]> {
+  const body = new URLSearchParams({ q: query, kl: "wt-wt", ...(freshness ? { df: DUCK[freshness] } : {}) });
   const response = await searchFetch(endpoint, {
     method: "POST",
     headers: { "User-Agent": UA, "Content-Type": "application/x-www-form-urlencoded" },
@@ -168,13 +192,14 @@ async function webSearchOnce(query: string, endpoint: string, signal?: AbortSign
 
 /**
  * A web search with no key, in order: Bing's RSS results (for a market such as en-US when given), then
- * DuckDuckGo's HTML page. Empty when both answered with nothing; ResearchError when neither answered.
+ * DuckDuckGo's HTML page, each for the past day, week or month when `freshness` asks. Empty when both answered
+ * with nothing; ResearchError when neither answered.
  */
-export async function webSearchFrom(query: string, options: { signal?: AbortSignal; market?: string | null } = {}): Promise<{ hits: SearchHit[]; engine: "bing" | "duckduckgo" }> {
-  const { signal } = options;
+export async function webSearchFrom(query: string, options: { signal?: AbortSignal; market?: string | null; freshness?: Freshness } = {}): Promise<{ hits: SearchHit[]; engine: "bing" | "duckduckgo" }> {
+  const { signal, freshness } = options;
   let answered = false;
   try {
-    const hits = await bingSearch(query, searchMarket(options.market), signal);
+    const hits = await bingSearch(query, searchMarket(options.market), signal, freshness);
     if (hits.length) return { hits, engine: "bing" };
     answered = true;
   } catch (error) {
@@ -182,7 +207,7 @@ export async function webSearchFrom(query: string, options: { signal?: AbortSign
   }
   for (const endpoint of ["https://html.duckduckgo.com/html/", "https://duckduckgo.com/html/"]) {
     try {
-      const hits = await webSearchOnce(query, endpoint, signal);
+      const hits = await webSearchOnce(query, endpoint, signal, freshness);
       if (hits.length) return { hits, engine: "duckduckgo" };
       answered = true;
     } catch (error) {
@@ -197,85 +222,102 @@ export async function webSearch(query: string, signal?: AbortSignal, options: { 
   return (await webSearchFrom(query, { signal, market: options.market })).hits;
 }
 
-export interface Paper {
-  title: string;
-  year: number | null;
-  authors: string;
-  venue: string;
-  citations: number | null;
-  url: string;
-  abstract: string;
-  source: "semantic_scholar" | "arxiv";
-}
-
-async function semanticScholar(query: string, limit: number, from?: number, to?: number, signal?: AbortSignal): Promise<Paper[]> {
-  const params = new URLSearchParams({
-    query,
-    limit: String(limit),
-    fields: "title,year,authors,venue,citationCount,url,abstract,externalIds",
-  });
-  if (from || to) params.set("year", `${from ?? ""}-${to ?? ""}`);
-  const { text } = await get(`https://api.semanticscholar.org/graph/v1/paper/search?${params}`, signal, "application/json");
-  const data = JSON.parse(text) as {
-    data?: Array<{ title: string; year?: number; authors?: Array<{ name: string }>; venue?: string; citationCount?: number; url?: string; abstract?: string; externalIds?: { ArXiv?: string; DOI?: string } }>;
-  };
-  return (data.data ?? []).map((row) => ({
-    title: row.title,
-    year: row.year ?? null,
-    authors: (row.authors ?? []).slice(0, 4).map((author) => author.name).join(", ") + ((row.authors?.length ?? 0) > 4 ? " et al." : ""),
-    venue: row.venue ?? "",
-    citations: row.citationCount ?? null,
-    url: row.externalIds?.ArXiv ? `https://arxiv.org/abs/${row.externalIds.ArXiv}` : row.externalIds?.DOI ? `https://doi.org/${row.externalIds.DOI}` : row.url ?? "",
-    abstract: (row.abstract ?? "").slice(0, 900),
-    source: "semantic_scholar" as const,
-  }));
-}
-
-async function arxiv(query: string, limit: number, from?: number, to?: number, signal?: AbortSignal): Promise<Paper[]> {
-  const terms = query.split(/\s+/).filter(Boolean).map((word) => `all:${word}`).join("+AND+");
-  const { text } = await get(`https://export.arxiv.org/api/query?search_query=${terms}&max_results=${limit * 2}&sortBy=relevance`, signal, "application/atom+xml");
-  const entries = text.split("<entry>").slice(1);
-  return entries
-    .map((entry) => {
-      const field = (name: string) => strip(entry.match(new RegExp(`<${name}[^>]*>([\\s\\S]*?)</${name}>`))?.[1] ?? "");
-      const year = Number(field("published").slice(0, 4)) || null;
-      const authors = [...entry.matchAll(/<name>([\s\S]*?)<\/name>/g)].map((match) => strip(match[1]!));
-      return {
-        title: field("title"),
-        year,
-        authors: authors.slice(0, 4).join(", ") + (authors.length > 4 ? " et al." : ""),
-        venue: "arXiv",
-        citations: null,
-        url: field("id"),
-        abstract: field("summary").slice(0, 900),
-        source: "arxiv" as const,
-      };
-    })
-    .filter((paper) => (!from || (paper.year ?? 0) >= from) && (!to || (paper.year ?? 9999) <= to))
+/** Stories of the time asked, newest first; undated ones last. */
+function freshFirst(hits: SearchHit[], freshness: Freshness, limit: number): SearchHit[] {
+  const since = Date.now() - FRESH_MS[freshness];
+  return hits
+    .filter((hit) => !hit.published || Date.parse(hit.published) >= since)
+    .map((hit, order) => ({ hit, order }))
+    .sort((a, b) => (b.hit.published ?? "").localeCompare(a.hit.published ?? "") || a.order - b.order)
+    .map((row) => row.hit)
     .slice(0, limit);
 }
 
-export async function searchPapers(query: string, options: { limit?: number; fromYear?: number; toYear?: number; signal?: AbortSignal } = {}): Promise<{ papers: Paper[]; notes: string[] }> {
-  const limit = Math.min(Math.max(options.limit ?? 8, 1), 20);
-  const notes: string[] = [];
-  const [scholar, preprints] = await Promise.all([
-    semanticScholar(query, limit, options.fromYear, options.toYear, options.signal).catch((error: Error) => {
-      notes.push(`Semantic Scholar: ${error.message}`);
-      return [] as Paper[];
-    }),
-    arxiv(query, limit, options.fromYear, options.toYear, options.signal).catch((error: Error) => {
-      notes.push(`arXiv: ${error.message}`);
-      return [] as Paper[];
-    }),
-  ]);
-  const seen = new Set<string>();
-  const papers = [...scholar, ...preprints].filter((paper) => {
-    const key = paper.title.toLowerCase().replace(/\W+/g, "");
-    if (!key || seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-  return { papers: papers.slice(0, limit * 2), notes };
+/** Bing's news feed (no key): each story's publisher link (from Bing's click link), date and source. */
+async function bingNews(query: string, market: string | null, freshness: Freshness, signal?: AbortSignal): Promise<SearchHit[]> {
+  const url = new URL("https://www.bing.com/news/search");
+  url.searchParams.set("q", query);
+  url.searchParams.set("format", "rss");
+  url.searchParams.set("qft", BING_NEWS[freshness]);
+  if (market) {
+    url.searchParams.set("mkt", market);
+    url.searchParams.set("setlang", market);
+  }
+  const reply = await researchGet(url, { service: "Bing News", accept: "application/rss+xml,application/xml;q=0.9,*/*;q=0.5", signal, timeoutMs: SEARCH_TIMEOUT_MS });
+  if (reply.status !== 200) throw new ResearchError(`Bing News answered ${reply.status}.`);
+  const hits: SearchHit[] = [];
+  for (const item of reply.text.split(/<item>/i).slice(1)) {
+    let link = xmlField(item, "link");
+    try {
+      const parsed = new URL(link);
+      if (parsed.hostname.endsWith("bing.com")) link = parsed.searchParams.get("url") ?? "";
+      if (!/^https?:\/\//i.test(link) || new URL(link).hostname.endsWith("bing.com")) continue;
+    } catch {
+      continue;
+    }
+    if (hits.some((hit) => hit.url === link)) continue;
+    const published = isoDate(xmlField(item, "pubDate"));
+    const source = xmlField(item, "News:Source");
+    hits.push({ title: xmlField(item, "title") || link, url: link, snippet: xmlField(item, "description"), ...(published ? { published } : {}), ...(source ? { source } : {}) });
+  }
+  return hits;
+}
+
+/** Google News's feed (no key): its links open the story through Google; the publisher's name and site come beside them. */
+async function googleNews(query: string, market: string | null, freshness: Freshness, signal?: AbortSignal): Promise<SearchHit[]> {
+  const [language, country] = (market ?? "en-US").split("-") as [string, string];
+  const url = new URL("https://news.google.com/rss/search");
+  url.searchParams.set("q", `${query} when:${GOOGLE_WHEN[freshness]}`);
+  url.searchParams.set("hl", `${language}-${country}`);
+  url.searchParams.set("gl", country);
+  url.searchParams.set("ceid", `${country}:${language}`);
+  const reply = await researchGet(url, { service: "Google News", accept: "application/rss+xml,application/xml;q=0.9,*/*;q=0.5", signal, timeoutMs: SEARCH_TIMEOUT_MS });
+  if (reply.status !== 200) throw new ResearchError(`Google News answered ${reply.status}.`);
+  const hits: SearchHit[] = [];
+  for (const item of reply.text.split(/<item>/i).slice(1)) {
+    const link = xmlField(item, "link");
+    if (!/^https:\/\//i.test(link)) continue;
+    const source = xmlField(item, "source");
+    const site = /<source[^>]*\surl="([^"]+)"/i.exec(item)?.[1];
+    // Google ends a title with " - Publisher".
+    const title = xmlField(item, "title").replace(source ? new RegExp(`\\s+-\\s+${source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) : /$^/, "");
+    const published = isoDate(xmlField(item, "pubDate"));
+    hits.push({ title: title || link, url: link, snippet: "", ...(published ? { published } : {}), ...(source ? { source } : {}), ...(site ? { site } : {}) });
+  }
+  return hits;
+}
+
+/**
+ * News stories (no key): Bing's news feed, then Google News, for the past day, week (the default) or month, each
+ * with its link, publisher and date, newest first. ResearchError when neither answered.
+ */
+export async function newsSearch(
+  query: string,
+  options: { signal?: AbortSignal; market?: string | null; freshness?: Freshness; limit?: number } = {},
+): Promise<{ hits: SearchHit[]; engine: "bing_news" | "google_news"; note?: string }> {
+  const freshness = options.freshness ?? "week";
+  const market = searchMarket(options.market);
+  const limit = options.limit ?? 10;
+  const failures: string[] = [];
+  let answered: "bing_news" | "google_news" | null = null;
+  try {
+    const hits = freshFirst(await bingNews(query, market, freshness, options.signal), freshness, limit);
+    if (hits.length) return { hits, engine: "bing_news" };
+    answered = "bing_news";
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    failures.push(error instanceof Error ? error.message : String(error));
+  }
+  try {
+    const hits = freshFirst(await googleNews(query, market, freshness, options.signal), freshness, limit);
+    if (hits.length) return { hits, engine: "google_news", note: "Google News links open each story through Google News; the publisher's site is beside each one." };
+    answered ??= "google_news";
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    failures.push(error instanceof Error ? error.message : String(error));
+  }
+  if (answered) return { hits: [], engine: answered };
+  throw new ResearchError(`News search is unavailable: ${failures.join(" ")}`);
 }
 
 export async function fetchUrl(url: string, signal?: AbortSignal): Promise<{ url: string; title: string; text: string; truncated: boolean }> {

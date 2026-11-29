@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { hasModule } from "@ensemble/shared-types";
-import { searchMarket, webSearchFrom } from "../../workspace/research.js";
+import { newsSearch, searchMarket, webSearchFrom } from "../../workspace/research.js";
 import { includedWebSearch } from "../../runtime/search.js";
 import { IncludedLimitError } from "../../included/errors.js";
 import {
@@ -319,10 +319,14 @@ export const graphTools = [
     area: "context",
     description:
       "Search the live web: facts, prices, news, comparisons. Returns sources (title, link, snippet) and, when it can, a short answer written from them. Cite the returned links. " +
+      "news: true for news stories (today's news, the latest on a company or event): each with its publisher and published date, newest first. " +
+      "freshness (day, week or month) keeps only results from that time, for anything that must be current; news without it covers the past week. " +
       "If this returns nothing, say you could not verify it. Never invent a citation.",
     input: z.object({
       query: z.string().min(2).max(300),
       market: z.string().max(10).optional().describe("A market such as en-US (US stores and prices in dollars) or en-IN, when the results depend on the country."),
+      news: z.boolean().optional().describe("true for news stories, with their dates."),
+      freshness: z.enum(["day", "week", "month"]).optional().describe("Only results from the past day, week or month."),
     }),
     isWrite: false,
     risk: "low",
@@ -332,6 +336,8 @@ export const graphTools = [
         return toolOk("No more searches in this turn.", { results: [], note: SEARCHES_USED });
       }
       const market = searchMarket(input.market);
+      // News and fresh results need dates and a time filter, which the grounded and included searches do not give: the feeds answer them.
+      if (input.news || input.freshness) return freshSearch(ctx, input.query, market, input.news === true, input.freshness);
       const tier = ctx.settings.models[ctx.settings.assistant.defaultTier] ?? ctx.settings.models.medium;
       let note: string | undefined;
       if (GROUNDING.has(tier.provider)) {
@@ -359,6 +365,33 @@ export const graphTools = [
     },
   }),
 ];
+
+const FRESH_WORDS = { day: "the past day", week: "the past week", month: "the past month" } as const;
+
+/** hub_web_search with `news` or `freshness`: news feeds, or Bing and DuckDuckGo for that time (workspace/research.ts). */
+async function freshSearch(
+  ctx: { app: { log: { warn: (obj: unknown, msg?: string) => void } } },
+  query: string,
+  market: string | null,
+  news: boolean,
+  freshness: "day" | "week" | "month" | undefined,
+) {
+  const when = FRESH_WORDS[freshness ?? "week"];
+  try {
+    if (news) {
+      const found = await newsSearch(query, { market, freshness: freshness ?? "week" });
+      return toolOk(
+        found.hits.length ? `Found ${found.hits.length} news stories from ${when}.` : `No news stories from ${when}. Try other words, or a longer time.`,
+        { results: found.hits, provider: "news", engine: found.engine, freshness: freshness ?? "week", ...(found.note ? { note: found.note } : {}) },
+      );
+    }
+    const { hits, engine } = await webSearchFrom(query, { market, freshness });
+    return toolOk(hits.length ? `Found ${hits.length} source(s) from ${when}.` : `The search found nothing from ${when}.`, { results: hits, provider: "fallback", engine, freshness });
+  } catch (error) {
+    ctx.app.log.warn({ err: error }, news ? "news search unavailable" : "web search unavailable");
+    return toolOk(`${news ? "News search" : "Web search"} is unavailable.`, { results: [], provider: "unavailable", error: "search unavailable" });
+  }
+}
 
 /** Providers whose own models search the web on the person's key (runtime/search.ts). */
 const GROUNDING = new Set(["google", "openai", "anthropic"]);
