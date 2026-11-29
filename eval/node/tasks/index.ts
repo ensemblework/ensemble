@@ -1,5 +1,5 @@
 /**
- * The task list and how `--tasks` picks from it: ids, `suite:<name>` (core, crew, hard, orch, code, work, collab), a category, or `all`.
+ * The task list and how `--tasks` picks from it: ids, `suite:<name>` (core, crew, hard, orch, code, work, collab, v2), a category, or `all`.
  */
 import type { Task } from "../lib/types.js";
 import { CORE } from "./core.js";
@@ -9,8 +9,9 @@ import { ORCH } from "./orch.js";
 import { CODE } from "./code.js";
 import { WORK } from "./work.js";
 import { COLLAB } from "./collab.js";
+import { V2_TASKS } from "./v2.js";
 
-export const TASKS: Task[] = [...CORE, ...CREW, ...HARD, ...ORCH, ...CODE, ...WORK, ...COLLAB];
+export const TASKS: Task[] = [...CORE, ...CREW, ...HARD, ...ORCH, ...CODE, ...WORK, ...COLLAB, ...V2_TASKS];
 
 export function selectTasks(spec: string): Task[] {
   const wanted = spec.split(",").map((part) => part.trim()).filter(Boolean);

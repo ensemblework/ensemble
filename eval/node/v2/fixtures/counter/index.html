@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Counter</title>
+  <style>
+    body { font: 20px system-ui, sans-serif; margin: 48px; background: #f6f4ee; color: #1f1f1f; }
+    h1 { font-size: 32px; margin-bottom: 24px; }
+    button { font: inherit; padding: 10px 22px; border-radius: 8px; border: 1px solid #555; background: #fff; cursor: pointer; }
+    #display { margin-top: 24px; font-size: 40px; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <h1>Counter</h1>
+  <button id="add">Add one</button>
+  <p id="display">Count: <span id="count">0</span></p>
+  <script>
+    let count = 0;
+    document.getElementById("add").addEventListener("click", () => {
+      count + 1;
+      document.getElementById("counter").textContent = count;
+    });
+  </script>
+</body>
+</html>

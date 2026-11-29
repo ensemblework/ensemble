@@ -21,7 +21,7 @@ import { Star, Upload } from "lucide-react";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
-import { ModalScope, cx } from "../ui";
+import { CodeLayer, ModalScope, codeLayerProps, cx } from "../ui";
 
 type Row = {
   key: string;
@@ -62,6 +62,7 @@ export function ThemePicker({
   onClose: () => void;
 }) {
   const modalOwner = useContext(ModalScope);
+  const codeLayer = useContext(CodeLayer);
   const dialog = useRef<HTMLDivElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -279,6 +280,7 @@ export function ThemePicker({
       role="dialog"
       aria-label="Choose a theme"
       data-ide-theme-picker=""
+      {...codeLayerProps(codeLayer)}
       data-modal-owner={modalOwner ?? undefined}
       className={cx("pop-in fixed flex w-[min(22.5rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-xl border border-line-strong bg-panel text-ink shadow-pop", "z-[130]")}
       style={{ ...place, ...side }}

@@ -15,7 +15,7 @@ import { createPortal } from "react-dom";
 import type { AppearanceSettings } from "@ensemble/shared-types";
 import { APPEARANCE_KEY, DEFAULT_APPEARANCE, usePersistentState } from "@/lib/prefs";
 import { useToast } from "../toast";
-import { Spinner, cx } from "../ui";
+import { Spinner, codeLayerProps, cx } from "../ui";
 import { pageWideMenu } from "./builders";
 import {
   armBrowserMenu,
@@ -369,7 +369,7 @@ function FloatingMenu({ menu }: { menu: OpenMenu }) {
   };
 
   return (
-    <div ref={panels}>
+    <div ref={panels} {...codeLayerProps(menu.code)}>
       {levels.map((level, index) => {
         const query = queries[index] ?? "";
         const sections = filtered(level.sections, query);
@@ -436,7 +436,7 @@ function SheetMenu({ menu }: { menu: OpenMenu }) {
   };
   const sections = filtered(view.sections, query);
   return (
-    <div className="cm-sheet-layer" data-cm-menu="" onContextMenu={(event) => event.preventDefault()}>
+    <div className="cm-sheet-layer" data-cm-menu="" {...codeLayerProps(menu.code)} onContextMenu={(event) => event.preventDefault()}>
       <div className="cm-sheet-backdrop" onClick={() => finish()} aria-hidden />
       <div ref={sheet} role="menu" aria-label={view.title} tabIndex={-1} className="cm-sheet" onKeyDown={(event) => event.key === "Escape" && finish()}>
         <div className="cm-sheet-grip" aria-hidden />
@@ -594,7 +594,7 @@ export function ContextMenuHost() {
       const spec = pageWideMenu(event, { navigate: (href) => routerRef.current.push(href), back: () => routerRef.current.back(), forward: () => routerRef.current.forward(), refresh: () => routerRef.current.refresh() });
       if (!spec) return;
       event.preventDefault();
-      showMenu(spec, menuPoint(event), lastPointer() === "touch");
+      showMenu(spec, menuPoint(event), lastPointer() === "touch", event.target instanceof Element && Boolean(event.target.closest("[data-ide-root]")));
     };
     const click = (event: MouseEvent) => {
       if (!swallowClick) return;

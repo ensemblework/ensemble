@@ -111,11 +111,11 @@ const PAGE_ACCEPT = "text/html,application/xhtml+xml,text/plain;q=0.9,applicatio
 /** A browser's name for page reads: many sites answer a bot's name with a block page. */
 const PAGE_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 
-function open(url: URL, lookup: LookupFunction, signal: AbortSignal, page = false): Promise<IncomingMessage> {
+function open(url: URL, lookup: LookupFunction, signal: AbortSignal, page = false, method: "GET" | "HEAD" = "GET"): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
     const send = url.protocol === "https:" ? httpsRequest : httpRequest;
     const headers = page ? { "user-agent": PAGE_AGENT, accept: PAGE_ACCEPT, "accept-language": "en-US,en;q=0.9" } : { "user-agent": USER_AGENT, accept: FILE_ACCEPT };
-    const request = send(url, { method: "GET", lookup, agent: false, signal, headers }, resolve);
+    const request = send(url, { method, lookup, agent: false, signal, headers }, resolve);
     request.on("error", reject);
     request.end();
   });
@@ -147,16 +147,80 @@ export type Fetched = { bytes: Buffer; url: string; contentType: string; disposi
  * Calendar subscriptions (calendar/feeds.ts) fetch through here too.
  */
 export async function fetchPublicFile(raw: string, maxBytes = maxFileBytes(), deps: SaveFetchDeps = testDeps ?? {}, timeoutMs = TIMEOUT_MS, page = false): Promise<Fetched> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  const { response, url, contentType } = await follow(raw, { deps, signal, page, method: "GET" });
+  if (!page && /^(text\/html|application\/xhtml\+xml)$/.test(contentType)) {
+    response.destroy();
+    throw new SaveFileError(WEB_PAGE_HINT, undefined, 415);
+  }
+  const length = Number(response.headers["content-length"] ?? "");
+  if (Number.isFinite(length) && length > maxBytes) {
+    response.destroy();
+    throw tooLarge(maxBytes);
+  }
+  const bytes = await readCapped(response, maxBytes).catch((error: unknown) => {
+    throw error instanceof SaveFileError ? error : new SaveFileError(signal.aborted ? "That download took too long." : "That download stopped before it finished.");
+  });
+  if (!page && /^\s*<(?:!doctype html|html[\s>]|head[\s>]|body[\s>])/i.test(bytes.subarray(0, 512).toString("latin1"))) throw new SaveFileError(WEB_PAGE_HINT, undefined, 415);
+  const disposition = response.headers["content-disposition"];
+  return { bytes, url: url.toString(), contentType, disposition: typeof disposition === "string" ? disposition : null };
+}
+
+export type Probed = { url: string; status: number; contentType: string; length: number | null; bytes: Buffer | null; cut: boolean };
+
+/**
+ * A link checked as lightly as it can be (hub_check_links, tools/web-page.ts), through every guard of
+ * fetchPublicFile (http(s) only, each hop's address checked when it connects, at most 5 redirects): `HEAD`
+ * reads nothing; `GET`, for a server that does not answer HEAD, reads at most `maxBytes` and stops there
+ * (`cut`), without an error. Page headers, like a page read. A non-2xx answer throws as fetchPublicFile does.
+ */
+export async function probePublicLink(raw: string, method: "HEAD" | "GET", options: { maxBytes?: number; timeoutMs?: number; deps?: SaveFetchDeps; refuseRedirect?: (url: string) => string | null } = {}): Promise<Probed> {
+  const signal = AbortSignal.timeout(options.timeoutMs ?? 10_000);
+  const { response, url, contentType } = await follow(raw, { deps: options.deps ?? testDeps ?? {}, signal, page: true, method, refuseRedirect: options.refuseRedirect });
+  const header = Number(response.headers["content-length"] ?? "");
+  const length = response.headers["content-length"] !== undefined && Number.isFinite(header) ? header : null;
+  if (method === "HEAD") {
+    response.resume();
+    return { url: url.toString(), status: response.statusCode ?? 200, contentType, length, bytes: null, cut: false };
+  }
+  const { bytes, cut } = await readFirst(response, options.maxBytes ?? 256 * 1024).catch(() => {
+    throw new SaveFileError(signal.aborted ? "That link took too long to answer." : "That link stopped before it finished.");
+  });
+  return { url: url.toString(), status: response.statusCode ?? 200, contentType, length, bytes, cut };
+}
+
+/** At most `max` bytes of a response, then it is closed. */
+async function readFirst(response: IncomingMessage, max: number): Promise<{ bytes: Buffer; cut: boolean }> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of response) {
+    const part = chunk as Buffer;
+    if (total + part.byteLength > max) {
+      chunks.push(part.subarray(0, max - total));
+      response.destroy();
+      return { bytes: Buffer.concat(chunks, max), cut: true };
+    }
+    chunks.push(part);
+    total += part.byteLength;
+  }
+  return { bytes: Buffer.concat(chunks, total), cut: false };
+}
+
+/** Follows a link to its 2xx answer, every hop guarded (its address checked when it connects, at most 5 redirects); a non-2xx answer throws. */
+async function follow(
+  raw: string,
+  options: { deps: SaveFetchDeps; signal: AbortSignal; page: boolean; method: "GET" | "HEAD"; refuseRedirect?: (url: string) => string | null },
+): Promise<{ response: IncomingMessage; url: URL; contentType: string }> {
+  const { deps, signal, page, method } = options;
   const allowed = deps.allowAddress ?? ((address: string) => !privateAddress(address));
   const lookup = guardedLookup(deps.lookup ?? defaultLookup, allowed);
-  const signal = AbortSignal.timeout(timeoutMs);
   let url = checkedLink(raw);
   for (let hop = 0; ; hop += 1) {
     const host = url.hostname.replace(/^\[|\]$/g, "");
     if (isIP(host) && !allowed(host, host)) throw new SaveFileError("That link points at a private address, which Ensemble does not fetch.");
     let response: IncomingMessage;
     try {
-      response = await open(url, lookup, signal, page);
+      response = await open(url, lookup, signal, page, method);
     } catch (error) {
       if (error instanceof SaveFileError) throw error;
       const cause = (error as { cause?: unknown }).cause;
@@ -170,6 +234,8 @@ export async function fetchPublicFile(raw: string, maxBytes = maxFileBytes(), de
       if (!location) throw new SaveFileError("That link redirected without saying where.");
       if (hop >= MAX_REDIRECTS) throw new SaveFileError("That link redirected too many times.");
       url = checkedLink(new URL(location, url).toString());
+      const refused = options.refuseRedirect?.(url.toString());
+      if (refused) throw new SaveFileError(refused, undefined, 409);
       continue;
     }
     if (status < 200 || status >= 300) {
@@ -177,22 +243,7 @@ export async function fetchPublicFile(raw: string, maxBytes = maxFileBytes(), de
       const signIn = status === 401 || status === 403;
       throw new SaveFileError(`That link answered ${status}.`, signIn ? "It may need a sign-in or block automated downloads: download it in the browser with browser_fetch, then save the evidence id it returns." : undefined);
     }
-    const contentType = String(response.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
-    if (!page && /^(text\/html|application\/xhtml\+xml)$/.test(contentType)) {
-      response.destroy();
-      throw new SaveFileError(WEB_PAGE_HINT, undefined, 415);
-    }
-    const length = Number(response.headers["content-length"] ?? "");
-    if (Number.isFinite(length) && length > maxBytes) {
-      response.destroy();
-      throw tooLarge(maxBytes);
-    }
-    const bytes = await readCapped(response, maxBytes).catch((error: unknown) => {
-      throw error instanceof SaveFileError ? error : new SaveFileError(signal.aborted ? "That download took too long." : "That download stopped before it finished.");
-    });
-    if (!page && /^\s*<(?:!doctype html|html[\s>]|head[\s>]|body[\s>])/i.test(bytes.subarray(0, 512).toString("latin1"))) throw new SaveFileError(WEB_PAGE_HINT, undefined, 415);
-    const disposition = response.headers["content-disposition"];
-    return { bytes, url: url.toString(), contentType, disposition: typeof disposition === "string" ? disposition : null };
+    return { response, url, contentType: String(response.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase() };
   }
 }
 

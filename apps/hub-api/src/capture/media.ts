@@ -38,6 +38,8 @@ export type MediaFile = {
   masked?: number;
   url?: string;
   title?: string;
+  /** One line for the tool result: what Ensemble installed to make this file (capture/encoder.ts). */
+  note?: string;
 };
 
 export class CaptureError extends Error {

@@ -158,7 +158,7 @@ test("the tool sets: typed inputs as JSON Schema, and no evaluate or raw CDP too
   const browser = browserToolDefinitions();
   assert.deepEqual(
     browser.map((tool) => tool.name),
-    ["browser_open", "browser_tabs", "browser_close", "browser_snapshot", "browser_click", "browser_type", "browser_press", "browser_wait", "browser_screenshot", "browser_console", "browser_network_errors", "browser_record", "browser_upload", "browser_login_needed", "browser_login_check", "browser_download", "browser_view", "browser_fetch", "browser_extract", "browser_set_location", "browser_shop"],
+    ["browser_open", "browser_tabs", "browser_close", "browser_snapshot", "browser_find", "browser_select_option", "browser_click", "browser_type", "browser_press", "browser_wait", "browser_screenshot", "browser_console", "browser_network_errors", "browser_record", "browser_upload", "browser_login_needed", "browser_login_check", "browser_download", "browser_view", "browser_fetch", "browser_extract", "browser_set_location", "browser_shop"],
   );
   const capture = captureToolDefinitions();
   assert.deepEqual(capture.map((tool) => tool.name), ["capture_screenshot", "capture_video", "capture_app_start", "capture_app_stop", "capture_apps", "capture_check", "capture_status"]);
@@ -169,7 +169,7 @@ test("the tool sets: typed inputs as JSON Schema, and no evaluate or raw CDP too
     assert.doesNotMatch(tool.name, /eval|script|cdp|devtools/i);
   }
   assert.deepEqual((browser.find((tool) => tool.name === "browser_click")!.inputSchema.required as string[]).sort(), ["ref", "tab"]);
-  assert.equal(BROWSER_TOOLS.length + CAPTURE_TOOLS.length, 28);
+  assert.equal(BROWSER_TOOLS.length + CAPTURE_TOOLS.length, 30);
   // Every input is a plain object the node's tools can extend with `computer`.
   for (const spec of BROWSER_TOOLS) assert.equal(typeof (spec.input as unknown as { extend?: unknown }).extend, "function", spec.name);
   assert.deepEqual((browser.find((tool) => tool.name === "browser_shop")!.inputSchema.required as string[]).sort(), ["query"]);
@@ -183,8 +183,11 @@ test("tool calls are validated before anything runs, and fail as results, not ex
   const badTab = await runBrowserTool(broker, "browser_click", { tab: "../t1", ref: "e1" }, context);
   assert.equal(badTab.ok, false);
   assert.equal(!badTab.ok && badTab.error.code, "bad_input");
+  // A field a tool does not take is left out and named: it never reaches the browser.
   const extra = await runBrowserTool(broker, "browser_tabs", { evaluate: "document.cookie" }, context);
-  assert.equal(!extra.ok && extra.error.code, "bad_input", "unknown fields are refused");
+  assert.ok(extra.ok);
+  assert.match(extra.summary, /Left out evaluate: not an input of this tool/);
+  assert.deepEqual((extra.result as { tabs: unknown[]; inputRead: string[] }).tabs, []);
   const file = await runBrowserTool(broker, "browser_open", { url: "file:///etc/passwd" }, context);
   assert.deepEqual(file, { ok: false, error: { code: "refused", message: "The browser opens http and https pages only, not file: addresses." } });
   const missing = await runBrowserTool(broker, "browser_snapshot", { tab: "t42" }, context);

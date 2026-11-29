@@ -99,13 +99,15 @@ import { addQuote, composeMessage, quoteLines, QUOTE_MAX, type AgentQuote } from
 import { defaultProfile, profileAgent, quickProfile } from "@/lib/run-profiles";
 import { traceEntries } from "@/lib/run-trace";
 import { KeepPicker, refreshThreads, turnMenu, useCodeThreads, useSeenThreads } from "./agent-actions";
-import type { ThreadPlace } from "./agent-sessions";
+import { useCodeProjects, type ThreadPlace } from "./agent-sessions";
+import { ProjectPicker, type ProjectChoice } from "./project-picker";
 import { BranchMenu } from "./branch-menu";
 import { FileIcon } from "./file-icon";
 
 import { FolderPicker } from "./folder-picker";
 import { useLinkNavigate } from "./quick-open";
 import { SessionStart, TurnStates } from "./turn-states";
+import { ThreadRail } from "./thread-rail";
 
 type Mode = "ask" | "review" | "unattended";
 
@@ -179,6 +181,8 @@ export type AgentViewProps = {
   /** Where a new thread works: the IDE's folder, or what was picked on Code's home. */
   draft: ThreadPlace;
   onDraft: ((place: ThreadPlace) => void) | null;
+  /** A new thread's project where the folder is fixed (a folder's window); else `onDraft` takes it. */
+  onProject?: ((project: { id: string; name: string } | null) => void) | null;
   /** Computers a new thread may run on (the IDE: its own). */
   places: PlaceChoice[];
   /** Folders a new thread may work in, per computer (the IDE: its own). */
@@ -196,7 +200,7 @@ export type AgentViewProps = {
   quote?: { quote: AgentQuote; ask?: string; nonce: number } | null;
 };
 
-export function AgentView({ threadId, onThread, draft, onDraft, places, folders, placesLoading = false, viewOnly, onOpenFile, visible = true, sidebarOwnsMotion = false, onEditing, quote = null }: AgentViewProps) {
+export function AgentView({ threadId, onThread, draft, onDraft, onProject = null, places, folders, placesLoading = false, viewOnly, onOpenFile, visible = true, sidebarOwnsMotion = false, onEditing, quote = null }: AgentViewProps) {
   const client = useQueryClient();
   const toast = useToast();
   const navigate = useLinkNavigate();
@@ -308,10 +312,13 @@ export function AgentView({ threadId, onThread, draft, onDraft, places, folders,
   }, [editingKey]);
   useEffect(() => () => editingRef.current?.([]), []);
 
+  // The history rail: each message's words, a steer marked.
+  const railMessages = useMemo(() => turns.map((turn) => ({ id: turn.id, text: splitMentions(turn.instructions ?? "").text, steer: Boolean(turn.steer) })), [turns]);
   // A thread with nothing in it yet starts as a new chat does: the box in the middle, under a question.
   const empty = !turns.length && !sending && !(threadId && thread.isLoading) && !thread.error;
   return (
     <div className={cx("agent-view flex min-h-0 min-w-0 flex-1 flex-col", empty && "is-empty")} data-testid="agent-view">
+      <div className="agent-scroll-area" data-rail={railMessages.length > 1 || undefined}>
       <div
         ref={scroller}
         className="agent-scroll min-h-0 flex-1 overflow-y-auto"
@@ -363,14 +370,17 @@ export function AgentView({ threadId, onThread, draft, onDraft, places, folders,
           {sending ? <UserMessage text={sending.text} mentions={[]} steer={sending.steer} pending /> : null}
         </div>
       </div>
+      <ThreadRail messages={railMessages} scroller={scroller} />
+      </div>
       {navigate.link}
       <Composer
         threadId={threadId}
         threadToolsOff={threadId ? (thread.data?.thread.toolsOff ?? null) : null}
         place={place}
         placeInfo={placeInfo}
-        draftable={!threadId && Boolean(onDraft)}
+        draftable={!threadId && Boolean(onDraft || onProject)}
         onDraft={onDraft}
+        onProject={threadId ? null : onProject}
         places={places}
         folders={folders}
         placesLoading={placesLoading}
@@ -531,6 +541,7 @@ function Turn({
     <article
       className="flex flex-col gap-3"
       data-testid="agent-turn"
+      data-turn-id={turn.id}
       aria-busy={live}
       onContextMenu={(event) =>
         openContextMenu(event, () =>
@@ -1024,47 +1035,96 @@ function DiffStat({ added, removed }: { added: number; removed: number }) {
 }
 
 /**
- * Where a thread works, under the message box as Claude's: its project, the folder (or none) and its branch. A new
- * thread on Code's home picks the folder; a thread that has started keeps its own. The computer is the one
- * the sessions show.
+ * Where a thread works, in a strip over the message box as Codex's: its Ensemble project, the folder (or
+ * none: a new folder in Ensemble's workspace) and the folder's branch. A new thread picks its project and,
+ * on Code's home, its folder; a thread that has started keeps both. A project with no folder of its own
+ * takes the first folder picked for it here. The computer is the one the sessions show.
  */
-function PlaceBar({ place, placeInfo, project, editable, onDraft, places, folders, live, about }: { place: ThreadPlace; placeInfo: CodeThreadPlace; project: { id: string; name: string } | null; editable: boolean; onDraft: ((place: ThreadPlace) => void) | null; places: PlaceChoice[]; folders: FolderChoice[]; live: boolean; about: ReactNode }) {
+function PlaceBar({ place, placeInfo, project, editable, onDraft, onProject, places, folders, live, about }: { place: ThreadPlace; placeInfo: CodeThreadPlace; project: { id: string; name: string } | null; editable: boolean; onDraft: ((place: ThreadPlace) => void) | null; onProject: ((project: { id: string; name: string } | null) => void) | null; places: PlaceChoice[]; folders: FolderChoice[]; live: boolean; about: ReactNode }) {
+  const client = useQueryClient();
+  const toast = useToast();
+  const codeProjects = useCodeProjects();
   const computer = places.find((row) => (row.deviceId ?? null) === (place.deviceId ?? null));
   const computerName = computer?.name ?? placeInfo.deviceName ?? "This computer";
   const here = folders.filter((row) => (row.deviceId ?? null) === (place.deviceId ?? null));
   const folder = place.folder ? (here.find((row) => row.path === place.folder) ?? null) : null;
   const folderLabel = place.folder ? (folder?.name ?? folderName(place.folder)) : "No folder";
   const [picking, setPicking] = useState(false);
+  const [busy, setBusy] = useState(false);
   const target = place.deviceId ? ({ kind: "device", deviceId: place.deviceId } as const) : ({ kind: "local" } as const);
   const canPickFolder = editable && Boolean(onDraft) && (computer?.online ?? true);
+  const known = (id: string) => codeProjects.data?.projects?.find((row) => row.id === id) ?? null;
+  const setProject = onProject ?? (onDraft ? (next: { id: string; name: string } | null) => {
+    // A project's own folder on this computer comes with it, unless a folder is picked already.
+    const row = next ? known(next.id) : null;
+    const own = row?.folder && (row.deviceId ?? null) === (place.deviceId ?? null) ? row.folder : null;
+    onDraft({ ...place, project: next, folder: place.folder ?? own });
+  } : null);
+  const canPickProject = editable && Boolean(setProject);
+  const pickProject = async (choice: ProjectChoice | null) => {
+    if (!setProject) return;
+    if (!choice) return setProject(null);
+    if ("id" in choice) return setProject({ id: choice.id, name: choice.name });
+    setBusy(true);
+    try {
+      const { project: made } = await api.addCodeProject({ name: choice.name });
+      void client.invalidateQueries({ queryKey: ["code-projects"] });
+      void client.invalidateQueries({ queryKey: ["projects"] });
+      setProject({ id: made.id, name: made.name });
+    } catch (error) {
+      toast((error as Error).message, { tone: "error" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const pickFolder = (path: string) => {
+    onDraft?.({ ...place, folder: path });
+    const row = project ? known(project.id) : null;
+    if (project && row && !row.folder) {
+      void api.setCodeProjectFolder(project.id, { folder: path, deviceId: place.deviceId ?? null }).then(() => client.invalidateQueries({ queryKey: ["code-projects"] })).catch(() => undefined);
+    }
+  };
   return (
-    <div className="agent-placebar" data-testid="agent-placebar">
-      {project ? (
-        <span className="inline-flex items-center">
-          <Link href={`/projects/${project.id}`} className="agent-chip" title={`In the ${project.name} project. Its brief goes to the agent with each message`} data-testid="agent-project">
-            <FolderKanban size={12} aria-hidden /> <span className="max-w-[12rem] truncate">{project.name}</span>
-          </Link>
-          {editable && onDraft ? (
-            <button type="button" className="icon-btn h-6 w-6" aria-label="Not in a project" title="Not in a project" onClick={() => onDraft({ ...place, project: null })}>
-              <X size={12} />
+    <div className="agent-context" data-testid="agent-placebar">
+      {canPickProject ? (
+        <Popover
+          width={300}
+          trigger={(open, toggle) => (
+            <button type="button" className={cx("agent-chip", !project && "is-empty")} aria-haspopup="dialog" aria-expanded={open} onClick={toggle} title="The Ensemble project this thread is in: its brief goes to the agent" data-testid="agent-project">
+              <FolderKanban size={13} aria-hidden /> <span className="max-w-[12rem] truncate">{project?.name ?? "No project"}</span> <ChevronDown size={11} className="text-faint" aria-hidden />
             </button>
-          ) : null}
-        </span>
+          )}
+        >
+          {(close) => (
+            <ProjectPicker
+              current={project?.id ?? null}
+              none={project ? "No project" : null}
+              busy={busy}
+              onPick={(choice) => {
+                close();
+                void pickProject(choice);
+              }}
+            />
+          )}
+        </Popover>
+      ) : project ? (
+        <Link href={`/projects/${project.id}`} className="agent-chip" title={`In the ${project.name} project. Its brief goes to the agent with each message`} data-testid="agent-project">
+          <FolderKanban size={13} aria-hidden /> <span className="max-w-[12rem] truncate">{project.name}</span>
+        </Link>
       ) : null}
-      {editable && onDraft ? (
-        <span className="inline-flex items-center">
+      {canPickFolder ? (
+        <span className="inline-flex min-w-0 items-center">
           <button
             type="button"
-            className="agent-chip"
-            disabled={!canPickFolder}
+            className={cx("agent-chip", !place.folder && "is-empty")}
             onClick={() => setPicking(true)}
-            title={!canPickFolder ? `${computerName} is offline: pick a folder when it is back` : place.folder ?? "No folder: a new folder in Ensemble's workspace, when the agent needs one. Click to pick one"}
+            title={place.folder ?? "No folder: the agent gets a new folder in Ensemble's workspace. Pick one to work in your code"}
             data-testid="agent-folder"
           >
-            {place.folder ? <FolderGit2 size={12} aria-hidden /> : <House size={12} aria-hidden />} <span className="max-w-[14rem] truncate">{folderLabel}</span>
+            {place.folder ? <FolderGit2 size={13} aria-hidden /> : <House size={13} aria-hidden />} <span className="max-w-[14rem] truncate">{folderLabel}</span> <ChevronDown size={11} className="text-faint" aria-hidden />
           </button>
           {place.folder ? (
-            <button type="button" className="icon-btn h-6 w-6" aria-label="Work without a folder" title="Work without a folder" onClick={() => onDraft({ ...place, folder: null })}>
+            <button type="button" className="icon-btn h-6 w-6" aria-label="Work without a folder" title="Work without a folder" onClick={() => onDraft?.({ ...place, folder: null })}>
               <X size={12} />
             </button>
           ) : null}
@@ -1073,18 +1133,18 @@ function PlaceBar({ place, placeInfo, project, editable, onDraft, places, folder
             onClose={() => setPicking(false)}
             target={target}
             computerName={computerName}
-            title="Pick a folder for the agent"
+            title={project ? `A folder for ${project.name}` : "Pick a folder for the agent"}
             action="Use folder"
             fallback={here.map((row) => ({ path: row.path, name: row.name }))}
             onPick={(picked) => {
               setPicking(false);
-              onDraft({ ...place, folder: picked.path });
+              pickFolder(picked.path);
             }}
           />
         </span>
       ) : (
-        <span className="agent-chip agent-chip-static" title={place.folder ?? "A new folder in Ensemble's workspace"}>
-          {place.folder ? <FolderGit2 size={12} aria-hidden /> : <House size={12} aria-hidden />} <span className="max-w-[14rem] truncate">{folderLabel}</span>
+        <span className="agent-chip agent-chip-static" title={place.folder ?? (editable && onDraft ? `${computerName} is offline: pick a folder when it is back` : "A new folder in Ensemble's workspace")} data-testid="agent-folder">
+          {place.folder ? <FolderGit2 size={13} aria-hidden /> : <House size={13} aria-hidden />} <span className="max-w-[14rem] truncate">{folderLabel}</span>
         </span>
       )}
       {place.folder && (computer?.online ?? true) ? (
@@ -1095,11 +1155,12 @@ function PlaceBar({ place, placeInfo, project, editable, onDraft, places, folder
           disabled={live ? "The agent is working in this folder. Switch branches when it is done." : null}
           trigger={(open, toggle, current) => (
             <button type="button" className="agent-chip" aria-haspopup="dialog" aria-expanded={open} onClick={toggle} title="The folder's branch: switch, or start a new one" data-testid="agent-branch">
-              <GitBranch size={12} aria-hidden /> <span className="max-w-[10rem] truncate">{current ?? "Branch"}</span> <ChevronDown size={11} aria-hidden />
+              <GitBranch size={13} aria-hidden /> <span className="max-w-[10rem] truncate">{current ?? "Branch"}</span> <ChevronDown size={11} className="text-faint" aria-hidden />
             </button>
           )}
         />
       ) : null}
+      <span className="flex-1" />
       {about}
     </div>
   );
@@ -1112,6 +1173,7 @@ function Composer({
   placeInfo,
   draftable,
   onDraft,
+  onProject,
   places,
   folders,
   placesLoading,
@@ -1135,6 +1197,7 @@ function Composer({
   placeInfo: CodeThreadPlace;
   draftable: boolean;
   onDraft: ((place: ThreadPlace) => void) | null;
+  onProject: ((project: { id: string; name: string } | null) => void) | null;
   places: PlaceChoice[];
   folders: FolderChoice[];
   placesLoading: boolean;
@@ -1312,6 +1375,25 @@ function Composer({
             ))}
           </div>
         ) : null}
+        <PlaceBar
+          place={place}
+          placeInfo={placeInfo}
+          project={project}
+          editable={draftable}
+          onDraft={onDraft}
+          onProject={onProject}
+          places={places}
+          folders={folders}
+          live={Boolean(live)}
+          about={
+            threadId ? null : (
+              <InfoTip
+                label="About the agent"
+                text={`Each message runs your own coding agent on ${where}, with its own sign-in, under the mode you pick below and your default run profile. A thread in a project gets the project's brief. With no folder, it works in a new folder in Ensemble's workspace. Type @ to point it at a task, a person, a file or a diagram. While this thread is open its questions wait here; closed, they wait in Needs me. Review and accept its changes in the editor.`}
+              />
+            )
+          }
+        />
         <div className={cx("agent-composer compound-field", blocker && "opacity-80", working && "is-working")}>
           {quotes.length ? (
             <div className="agent-quotes" data-testid="agent-quotes">
@@ -1397,41 +1479,21 @@ function Composer({
             )}
           </div>
         </div>
-        <div className="agent-below">
-          <PlaceBar
-            place={place}
-            placeInfo={placeInfo}
-            project={project}
-            editable={draftable}
-            onDraft={onDraft}
-            places={places}
-            folders={folders}
-            live={Boolean(live)}
-            about={
-              threadId ? null : (
-                <InfoTip
-                  label="About the agent"
-                  text={`Each message runs your own coding agent on ${where}, with its own sign-in, under the mode you pick below and your default run profile. Type @ to point it at a task, a person, a file or a diagram. While this thread is open its questions wait here; closed, they wait in Needs me. Review and accept its changes in the editor.`}
-                />
-              )
-            }
-          />
-          {blocker || note ? (
-            <p className="agent-below-note" role="status">
-              <CircleAlert size={12} className="shrink-0" aria-hidden />
-              <span className="min-w-0">
-                {blocker ?? note}{" "}
-                {blocker && !viewOnly ? (
-                  !places.length ? (
-                    <Link href="/settings#devices" className="whitespace-nowrap text-accent hover:underline">Pair a computer</Link>
-                  ) : (
-                    <Link href="/settings?tab=assistant#models" className="whitespace-nowrap text-accent hover:underline">Settings › Models</Link>
-                  )
-                ) : null}
-              </span>
-            </p>
-          ) : null}
-        </div>
+        {blocker || note ? (
+          <p className="agent-below-note" role="status">
+            <CircleAlert size={12} className="shrink-0" aria-hidden />
+            <span className="min-w-0">
+              {blocker ?? note}{" "}
+              {blocker && !viewOnly ? (
+                !places.length ? (
+                  <Link href="/settings#devices" className="whitespace-nowrap text-accent hover:underline">Pair a computer</Link>
+                ) : (
+                  <Link href="/settings?tab=assistant#models" className="whitespace-nowrap text-accent hover:underline">Settings › Models</Link>
+                )
+              ) : null}
+            </span>
+          </p>
+        ) : null}
       </div>
     </div>
   );
