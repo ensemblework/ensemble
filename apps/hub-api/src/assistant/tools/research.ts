@@ -47,8 +47,9 @@ export const researchTools: AnyHubTool[] = [
     }),
     isWrite: false,
     risk: "low",
-    // Reads of public services for this call only: they run beside the step's other reads, wherever they are offered (a node offers them as its own).
-    parallelSafe: true,
+    // arXiv takes one request every 3 seconds from this server (research/http.ts): calls run one at a time, and only look.
+    parallelSafe: false,
+    readOnly: true,
     async run(_ctx, input) {
       const found = await guarded(
         () => searchPapers(input.query, { limit: input.limit ?? 6, fromYear: input.fromYear, toYear: input.toYear, sort: input.sort ?? "relevance", abstractChars: 320 }),
@@ -72,7 +73,8 @@ export const researchTools: AnyHubTool[] = [
     input: z.object({ paper: PaperRef }),
     isWrite: false,
     risk: "low",
-    parallelSafe: true,
+    parallelSafe: false,
+    readOnly: true,
     async run(_ctx, input) {
       const found = await guarded(() => paperCode(input.paper), "Pass the paper's arXiv id or link (find it with hub_search_papers), or try again in a minute.");
       const title = `“${found.paper.title}”`;
@@ -96,7 +98,8 @@ export const researchTools: AnyHubTool[] = [
     }),
     isWrite: false,
     risk: "low",
-    parallelSafe: true,
+    parallelSafe: false,
+    readOnly: true,
     async run(_ctx, input) {
       const found = await guarded(() => relatedPapers(input.paper, { kind: input.kind ?? "similar", limit: input.limit ?? 5 }), "Pass the paper's arXiv id or link (find it with hub_search_papers), or try again in a minute.");
       return toolOk(
@@ -110,7 +113,7 @@ export const researchTools: AnyHubTool[] = [
     area: "context",
     description:
       "A public GitHub repository's facts: stars, description, default branch, last push, language, archived, and its licence (the SPDX id GitHub detects, such as MIT or BSD-3-Clause). repo: owner/name or its github.com link. " +
-      "It reads GitHub without a sign-in: GitHub allows 60 requests an hour from Ensemble's server, and says when that is used up.",
+      "Without a server token GitHub allows 60 requests an hour from Ensemble's server; it says when that is used up.",
     input: z.object({ repo: z.string().min(3).max(300).describe("owner/name, or the repository's github.com link.") }),
     isWrite: false,
     risk: "low",

@@ -243,7 +243,8 @@ async function bingNews(query: string, market: string | null, freshness: Freshne
     url.searchParams.set("mkt", market);
     url.searchParams.set("setlang", market);
   }
-  const reply = await researchGet(url, { service: "Bing News", accept: "application/rss+xml,application/xml;q=0.9,*/*;q=0.5", signal, timeoutMs: SEARCH_TIMEOUT_MS });
+  // Bing answers a bot-like client with fewer or no results: a browser's user agent, as for its web search.
+  const reply = await researchGet(url, { service: "Bing News", accept: "application/rss+xml,application/xml;q=0.9,*/*;q=0.5", signal, timeoutMs: SEARCH_TIMEOUT_MS, userAgent: "browser" });
   if (reply.status !== 200) throw new ResearchError(`Bing News answered ${reply.status}.`);
   const hits: SearchHit[] = [];
   for (const item of reply.text.split(/<item>/i).slice(1)) {

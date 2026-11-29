@@ -217,7 +217,7 @@ test("related papers come from Semantic Scholar's recommendations, or its refere
 test("the paper tools only read: none is a write, and each says where its links come from", () => {
   for (const name of ["hub_search_papers", "hub_paper_code", "hub_related_papers"]) {
     assert.equal(tool(name).isWrite, false, name);
-    assert.equal(tool(name).parallelSafe, true, `${name} runs beside other reads, also as a node's own tool`);
+    assert.equal(tool(name).readOnly, true, `${name} only looks, also as a node's own tool`);
     assert.match(tool(name).description, /[Nn]ever invent/, name);
   }
 });

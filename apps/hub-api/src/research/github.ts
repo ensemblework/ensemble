@@ -1,7 +1,8 @@
 /**
  * Public GitHub repositories for the research tools: a repository's facts and licence, a name search, and a
- * README, all without a sign-in. GitHub allows 60 API requests an hour from one address without one
- * (`/search` 10 a minute); a README comes from raw.githubusercontent.com, outside that count.
+ * README. Without a sign-in GitHub allows 60 API requests an hour from one address (`/search` 10 a minute); a
+ * server `GITHUB_TOKEN` raises that (research/http.ts sends it to the API only). A README comes from
+ * raw.githubusercontent.com, outside that count.
  */
 import { jsonOf, refusal, researchGet, ResearchError, type ResearchReply } from "./http.js";
 
@@ -81,7 +82,8 @@ function limitReached(reply: ResearchReply): string | null {
   const reset = Number(reply.headers.get("x-ratelimit-reset"));
   const at = Number.isFinite(reset) && reset > 0 ? new Date(reset * 1000).toISOString() : null;
   const limit = reply.headers.get("x-ratelimit-limit") ?? "60";
-  return `GitHub's limit of ${limit} requests an hour without a sign-in is used up${at ? ` until ${at.slice(11, 16)} UTC on ${at.slice(0, 10)}` : ""}.`;
+  const whose = process.env.GITHUB_TOKEN?.trim() ? "for this server's token" : "without a sign-in";
+  return `GitHub's limit of ${limit} requests an hour ${whose} is used up${at ? ` until ${at.slice(11, 16)} UTC on ${at.slice(0, 10)}` : ""}.`;
 }
 
 export class GitHubLimitError extends ResearchError {}

@@ -1,8 +1,13 @@
 /**
  * Requests for the research tools (papers, their code, repositories, quotes, news). They go only to the public
  * services in `HOSTS`, over https, so nothing a model writes chooses where a request goes: its words end up in a
- * path or a query string, encoded. Each try has a time limit; a busy (5xx, 429) or silent service gets one more
- * try; what fails says what to do next. Tests answer the requests themselves (`setResearchFetchForTests`).
+ * path or a query string, encoded. The server's address is shared by everyone on it, so the APIs are asked as
+ * Ensemble-Research with its address, at each service's own pace (`PACE`: arXiv one request every 3 seconds,
+ * Semantic Scholar about one a second, for every call on the server), and answers are kept a while (`KEEP`).
+ * Each try has a time limit; a busy (5xx, 429) or silent service gets one more try, after its Retry-After when
+ * that is at most 3 seconds (a longer one is not waited for); what fails says what to do next. A server
+ * `GITHUB_TOKEN` raises GitHub's limit and goes to its API only. Tests answer the requests themselves
+ * (`setResearchFetchForTests`).
  */
 
 export class ResearchError extends Error {}
@@ -25,16 +30,64 @@ const HOSTS = new Set([
 const MAX_BYTES = 4_000_000;
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_RETRY_MS = 1_000;
+/** The longest Retry-After waited for; a service asking for more is not tried again in this call. */
+const MAX_RETRY_AFTER_MS = 3_000;
 
-export const RESEARCH_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+/** How the research tools name themselves to the APIs. */
+export const RESEARCH_UA = "Ensemble-Research/1 (+https://ensemblework.com)";
+/** A desktop Chrome, only for sites that answer a bot-like client with less (Bing). */
+export const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+/** Each service's pace, shared by its hosts and by every call on this server: the gap between two requests. */
+const PACE: Record<string, { key: string; gapMs: number }> = {
+  "export.arxiv.org": { key: "arXiv", gapMs: 3_000 },
+  "arxiv.org": { key: "arXiv", gapMs: 3_000 },
+  "api.semanticscholar.org": { key: "Semantic Scholar", gapMs: 1_100 },
+};
+/** A request that would wait longer than this for its turn is refused rather than queued. */
+const MAX_QUEUE_MS = 20_000;
+
+/** How long an answer is kept, by host and path: a repository an hour, papers a day; quotes and news never. */
+function keepFor(url: URL): number {
+  const hour = 3_600_000;
+  if (url.hostname === "api.github.com" || url.hostname === "raw.githubusercontent.com") return hour;
+  if (["export.arxiv.org", "arxiv.org", "api.semanticscholar.org", "huggingface.co"].includes(url.hostname)) return 24 * hour;
+  return 0;
+}
+const KEEP_MAX_ENTRIES = 200;
+const KEEP_MAX_CHARS = 500_000;
+
+type Clock = { now: () => number; sleep: (ms: number, signal?: AbortSignal) => Promise<void> };
+const realSleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (ms <= 0) return resolve();
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => (clearTimeout(timer), resolve()), { once: true });
+  });
+const REAL_CLOCK: Clock = { now: () => Date.now(), sleep: realSleep };
 
 let impl: typeof fetch = (input, init) => fetch(input, init);
 let retryMs = DEFAULT_RETRY_MS;
+let clock: Clock = REAL_CLOCK;
+let pacing = true;
+const nextSlot = new Map<string, number>();
+const kept = new Map<string, { until: number; reply: ResearchReply }>();
 
-/** Tests answer every research and search request; `retryDelayMs` (0 by default there) is the wait before the second try. */
-export function setResearchFetchForTests(fn: typeof fetch | null, options: { retryDelayMs?: number } = {}): void {
+/**
+ * Tests answer every research and search request. `retryDelayMs` (0 by default there) is the wait before the
+ * second try; `now` and `sleep` stand in for the clock; `pacing` (off by default there) keeps the services' pace.
+ * The kept answers and the pace start afresh.
+ */
+export function setResearchFetchForTests(
+  fn: typeof fetch | null,
+  options: { retryDelayMs?: number; pacing?: boolean; now?: () => number; sleep?: (ms: number) => Promise<void> } = {},
+): void {
   impl = fn ?? ((input, init) => fetch(input, init));
   retryMs = fn ? (options.retryDelayMs ?? 0) : DEFAULT_RETRY_MS;
+  pacing = fn ? (options.pacing ?? false) : true;
+  clock = fn ? { now: options.now ?? (() => Date.now()), sleep: options.sleep ?? (() => Promise.resolve()) } : REAL_CLOCK;
+  nextSlot.clear();
+  kept.clear();
 }
 
 /** The fetch in use, for the web search's engines (workspace/research.ts), which share the test seam. */
@@ -51,15 +104,32 @@ export type ResearchRequest = {
   headers?: Record<string, string>;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** `browser` for a site that needs a browser's user agent (Bing). */
+  userAgent?: "research" | "browser";
 };
 
 const allowed = (url: URL) => url.protocol === "https:" && HOSTS.has(url.hostname);
-const wait = (ms: number, signal?: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    if (ms <= 0) return resolve();
-    const timer = setTimeout(resolve, ms);
-    signal?.addEventListener("abort", () => (clearTimeout(timer), resolve()), { once: true });
-  });
+
+/** Waits for this service's turn; refuses when the queue is already longer than `MAX_QUEUE_MS`. */
+async function paced(url: URL, service: string, signal?: AbortSignal): Promise<void> {
+  const pace = pacing ? PACE[url.hostname] : undefined;
+  if (!pace) return;
+  const now = clock.now();
+  const at = Math.max(now, nextSlot.get(pace.key) ?? 0);
+  if (at - now > MAX_QUEUE_MS) throw new ResearchError(`${service} is busy with other requests from this server (it takes one every ${pace.gapMs / 1000} seconds). Try again in a minute.`);
+  nextSlot.set(pace.key, at + pace.gapMs);
+  if (at > now) await clock.sleep(at - now, signal);
+}
+
+/** Retry-After in milliseconds (seconds or an HTTP date), or null. */
+function retryAfterMs(reply: ResearchReply): number | null {
+  const value = reply.headers.get("retry-after");
+  if (!value) return null;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+  const date = Date.parse(value);
+  return Number.isFinite(date) ? Math.max(0, date - clock.now()) : null;
+}
 
 async function bodyOf(response: Response): Promise<string> {
   const reader = response.body?.getReader();
@@ -79,14 +149,23 @@ async function bodyOf(response: Response): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-/** One try: redirects followed only to the services above, at most three. */
+/** One try: redirects followed only to the services above, at most three, each at its service's pace. */
 async function once(url: URL, request: ResearchRequest): Promise<ResearchReply> {
   let current = url;
   const timeout = AbortSignal.timeout(request.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const signal = request.signal ? AbortSignal.any([request.signal, timeout]) : timeout;
   for (let hop = 0; hop < 4; hop += 1) {
+    await paced(current, request.service, request.signal);
+    // The server's own token, only for GitHub's API; it never appears in an answer or a log line.
+    const token = current.hostname === "api.github.com" ? process.env.GITHUB_TOKEN?.trim() : undefined;
     const response = await impl(current, {
-      headers: { "User-Agent": RESEARCH_UA, Accept: request.accept ?? "application/json", "Accept-Language": "en-US,en;q=0.9", ...request.headers },
+      headers: {
+        "User-Agent": request.userAgent === "browser" ? BROWSER_UA : RESEARCH_UA,
+        Accept: request.accept ?? "application/json",
+        "Accept-Language": "en-US,en;q=0.9",
+        ...request.headers,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
       redirect: "manual",
       signal,
     });
@@ -104,25 +183,38 @@ async function once(url: URL, request: ResearchRequest): Promise<ResearchReply> 
 
 /**
  * A GET to one of the research services. Any answer comes back with its status (the caller says what a 404
- * means); a 5xx or 429, a time-out or a network failure is tried once more first, and a time-out or network
- * failure twice over is a ResearchError that says so.
+ * means); a 5xx or 429, a time-out or a network failure is tried once more first (after a Retry-After of at most
+ * 3 seconds; a longer one comes back as it is), and a time-out or network failure twice over is a ResearchError
+ * that says so. A good answer from a service in `keepFor` is kept and given again while it is fresh.
  */
 export async function researchGet(target: string | URL, request: ResearchRequest): Promise<ResearchReply> {
   const url = new URL(target);
   if (!allowed(url)) throw new ResearchError(`${url.hostname} is not one of the services the research tools call.`);
+  const key = url.toString();
+  const keep = keepFor(url);
+  const hit = keep ? kept.get(key) : undefined;
+  if (hit && hit.until > clock.now()) return hit.reply;
   let failure: unknown = null;
+  let last: ResearchReply | null = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (attempt) {
-      // A 429's Retry-After when it is short; otherwise a moment.
-      const after = Number(failure instanceof Object && "retryAfter" in failure ? (failure as { retryAfter: number }).retryAfter : NaN);
-      await wait(Number.isFinite(after) && after > 0 && after <= 3 ? Math.max(after * 1000, retryMs) : retryMs, request.signal);
+      const after = last ? retryAfterMs(last) : null;
+      const pause = after !== null ? Math.max(after, retryMs) : retryMs;
+      if (pause > 0) await clock.sleep(pause, request.signal);
     }
     if (request.signal?.aborted) throw request.signal.reason ?? new ResearchError("Stopped.");
     try {
       const reply = await once(url, request);
-      if ((reply.status >= 500 || reply.status === 429) && attempt === 0) {
-        failure = { reply, retryAfter: Number(reply.headers.get("retry-after")) };
-        continue;
+      if (reply.status >= 500 || reply.status === 429) {
+        last = reply;
+        const after = retryAfterMs(reply);
+        // A service that asks for a long wait is not tried again now: the caller says how long.
+        if (attempt === 0 && !(after !== null && after > MAX_RETRY_AFTER_MS)) continue;
+        return reply;
+      }
+      if (keep && reply.status === 200 && reply.text.length <= KEEP_MAX_CHARS) {
+        if (kept.size >= KEEP_MAX_ENTRIES) kept.delete(kept.keys().next().value!);
+        kept.set(key, { until: clock.now() + keep, reply });
       }
       return reply;
     } catch (error) {
@@ -130,7 +222,7 @@ export async function researchGet(target: string | URL, request: ResearchRequest
       failure = error;
     }
   }
-  if (failure && typeof failure === "object" && "reply" in failure) return (failure as { reply: ResearchReply }).reply;
+  if (last) return last;
   const timedOut = failure instanceof Error && (failure.name === "TimeoutError" || failure.name === "AbortError");
   throw new ResearchError(
     timedOut
@@ -142,7 +234,11 @@ export async function researchGet(target: string | URL, request: ResearchRequest
 /** Why a service refused, in words a model can act on. */
 export function refusal(service: string, reply: ResearchReply, notFound = "has nothing at that address"): string {
   if (reply.status === 404) return `${service} ${notFound}.`;
-  if (reply.status === 429) return `${service} is limiting requests from this server right now (no account key is used). Try again in a minute.`;
+  const after = retryAfterMs(reply);
+  if (reply.status === 429 || ((reply.status === 503) && after !== null)) {
+    if (after !== null && after > MAX_RETRY_AFTER_MS) return `${service} is limiting requests from this server and asks to wait ${Math.ceil(after / 1000)} seconds. Try again after that.`;
+    if (reply.status === 429) return `${service} is limiting requests from this server right now (no account key is used). Try again in a minute.`;
+  }
   if (reply.status >= 500) return `${service} is unavailable right now (it answered ${reply.status}, twice). Try again in a minute.`;
   return `${service} answered ${reply.status}.`;
 }
