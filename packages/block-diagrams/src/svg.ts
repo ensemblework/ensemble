@@ -1,7 +1,7 @@
 import { textStyle, type DiagramModel, type LayoutBox, type ShapeId, type TextStyle } from "./model.js";
 import { DIAGRAM_DOT, DIAGRAM_LINE, DIAGRAM_PAPER, PALETTE, paintFor, type DiagramTheme } from "./palette.js";
-import { refitGroups } from "./layout.js";
-import { edgeEnds, edgeRoute } from "./route.js";
+import { edgeLabelLines, edgeLabelSize, labelSpots, refitGroups } from "./layout.js";
+import { edgeEnds, edgeRoute, routeHints } from "./route.js";
 import { LABEL_SIZE, labelMetrics, nodeSize, outlineSize, shapeGeometry, textFrame, textSize, wrapLabel } from "./shapes.js";
 
 function escapeXml(value: string): string {
@@ -95,25 +95,34 @@ export function renderDiagramSvg(model: DiagramModel, options: SvgOptions = {}):
     parts.push(`<rect x="${box.x + 10}" y="${box.y + 8}" width="${chip}" height="18" rx="9" fill="${paper}" stroke="${muted}" stroke-width="1" />`);
     parts.push(`<text x="${box.x + 10 + chip / 2}" y="${box.y + 17.5}" text-anchor="middle" dominant-baseline="middle" font-size="11" font-weight="650" fill="${muted}">${escapeXml(group.label)}</text>`);
   }
-  for (const edge of Object.values(model.edges)) {
+  // Lines under the blocks; their labels over everything, as on the canvas.
+  const hints = routeHints(model, layout);
+  const spots = labelSpots(model, layout, hints);
+  const labels: string[] = [];
+  for (const [edgeId, edge] of Object.entries(model.edges)) {
     const fromBox = layout[edge.from.node];
     const toBox = layout[edge.to.node];
     const fromNode = model.nodes[edge.from.node];
     const toNode = model.nodes[edge.to.node];
     if (!fromBox || !toBox || !fromNode || !toNode) continue;
-    const ends = edgeEnds({ shape: fromNode.shape, box: fromBox, port: edge.from.port }, { shape: toNode.shape, box: toBox, port: edge.to.port });
-    const route = edgeRoute({ ...ends, curve: edge.curve, bend: edge.bend, width: edge.width, head: edge.head, arrows: edge.arrow });
+    const hint = hints[edgeId];
+    const ends = edgeEnds({ shape: fromNode.shape, box: fromBox, port: edge.from.port }, { shape: toNode.shape, box: toBox, port: edge.to.port }, { loop: hint?.loop, spread: hint?.spread });
+    const route = edgeRoute({ ...ends, curve: edge.curve, bend: edge.bend, width: edge.width, head: edge.head, arrows: edge.arrow, at: spots[edgeId] ?? edge.at, lane: hint?.lane, loop: hint?.loop });
     const dash = edge.line === "dashed" ? ` stroke-dasharray="${n(route.width * 3.5)} ${n(route.width * 2.2)}"` : "";
     parts.push(`<path d="${route.d}" fill="none" stroke="${ink}" stroke-width="${n(route.width)}" stroke-linecap="round" stroke-linejoin="round"${dash} />`);
     for (const head of route.heads) parts.push(`<path d="${head}" fill="${ink}" stroke="${ink}" stroke-width="1" stroke-linejoin="round" />`);
     if (edge.label) {
       const metrics = labelMetrics(edge.font, LABEL_SIZE.edge);
-      const midX = route.label.x;
-      const midY = route.label.y;
-      const pillW = Math.max(28, edge.label.length * metrics.char + 14);
-      const pillH = Math.round(metrics.line + 4);
-      parts.push(`<rect x="${n(midX - pillW / 2)}" y="${n(midY - pillH / 2)}" width="${n(pillW)}" height="${pillH}" rx="${n(pillH / 2)}" fill="${paper}" stroke="${DIAGRAM_DOT[theme]}" stroke-width="1" />`);
-      parts.push(`<text x="${midX}" y="${midY}" text-anchor="middle" dominant-baseline="middle" ${fontAttrs(edge.font, LABEL_SIZE.edge, 600)} fill="${ink}">${escapeXml(edge.label)}</text>`);
+      const rows = edgeLabelLines(edge.label, edge.font);
+      const pill = edgeLabelSize(edge.label, edge.font);
+      const { x, y } = route.label;
+      labels.push(`<rect x="${n(x - pill.w / 2)}" y="${n(y - pill.h / 2)}" width="${n(pill.w)}" height="${n(pill.h)}" rx="${n(Math.min(pill.h, metrics.line + 5) / 2)}" fill="${paper}" stroke="${DIAGRAM_DOT[theme]}" stroke-width="1" />`);
+      const first = y - ((rows.length - 1) * metrics.line) / 2;
+      labels.push(
+        rows
+          .map((row, index) => `<text x="${n(x)}" y="${n(first + index * metrics.line)}" text-anchor="middle" dominant-baseline="middle" ${fontAttrs(edge.font, LABEL_SIZE.edge, 600)} fill="${ink}">${escapeXml(row)}</text>`)
+          .join(""),
+      );
     }
   }
   for (const [id, node] of Object.entries(model.nodes)) {
@@ -128,10 +137,6 @@ export function renderDiagramSvg(model: DiagramModel, options: SvgOptions = {}):
     if (geometry.details) parts.push(`<path d="${geometry.details}" fill="none" stroke="${tone.stroke}" stroke-width="1.15" stroke-linecap="round" />`);
     parts.push(`</g>`);
     parts.push(labelBlock(node.label, node.shape, box, tone.text, node.font));
-    if (node.locked) {
-      parts.push(`<rect x="${box.x + box.w - 46}" y="${box.y - 8}" width="44" height="14" rx="7" fill="${paper}" stroke="${muted}" stroke-width="1" />`);
-      parts.push(`<text x="${box.x + box.w - 24}" y="${box.y - 1}" text-anchor="middle" dominant-baseline="middle" font-size="8" font-weight="700" fill="${muted}">LOCKED</text>`);
-    }
   }
   for (const [id, text] of Object.entries(model.texts)) {
     const box = layout[id];
@@ -141,5 +146,6 @@ export function renderDiagramSvg(model: DiagramModel, options: SvgOptions = {}):
     const lines = rows.map((row, index) => `<tspan x="${n(box.x + 8)}" dy="${index === 0 ? 0 : n(metrics.line * 1.25)}">${escapeXml(row)}</tspan>`).join("");
     parts.push(`<text x="${n(box.x + 8)}" y="${n(box.y + 6 + metrics.size)}" ${fontAttrs(text.font, LABEL_SIZE.text, 560)} fill="${ink}">${lines}</text>`);
   }
+  parts.push(...labels);
   return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${minX} ${minY} ${width} ${height}" font-family="ui-sans-serif, system-ui, sans-serif">${parts.join("")}</svg>\n`;
 }

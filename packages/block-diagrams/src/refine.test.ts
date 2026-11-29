@@ -67,12 +67,20 @@ test("templates parse clean and explain in plain language", () => {
   }
 });
 
-test("one arrow per pair of blocks: add_edge on a joined pair changes it, set_edge styles it", () => {
-  const source = `node a "Alpha" shape rectangle\nnode b "Beta" shape rectangle\n\nedge a > b\n`;
+test("add_edge adds another line unless the same one is there, set_edge styles one, set_curve moves the lines with it", () => {
+  const source = `# keep this note\nnode a "Alpha" shape rectangle\nnode b "Beta" shape rectangle\n\nedge a > b\n`;
   const again = applyDiagramEdits(source, [{ op: "add_edge", from: "b", to: "a", label: "back" }]);
-  assert.equal(Object.keys(again.model.edges).length, 1);
-  assert.match(again.source, /edge a > b : "back"/);
+  assert.equal(Object.keys(again.model.edges).length, 2);
+  assert.match(again.source, /^edge a > b\nedge b > a : "back"$/m);
+  assert.match(again.source, /^# keep this note$/m, "comments stay");
+  const same = applyDiagramEdits(source, [{ op: "add_edge", from: "a", to: "b", curve: "elbow" }]);
+  assert.equal(Object.keys(same.model.edges).length, 1);
+  assert.match(same.source, /^edge a > b curve elbow$/m);
   const styled = applyDiagramEdits(source, [{ op: "set_edge", from: "Alpha", to: "Beta", dashed: true, arrows: "both", width: 3, head: 16, label: "sync" }]);
   assert.match(styled.source, /edge a <--> b : "sync" width 3 head 16/);
   assert.throws(() => applyDiagramEdits(source, [{ op: "set_edge", id: "e9" }]), /No arrow “e9”/);
+  const curved = applyDiagramEdits(source, [{ op: "set_curve", curve: "curved" }]);
+  assert.equal(curved.model.edges.e1!.curve, "curved");
+  assert.match(curved.source, /^curve curved$/m);
+  assert.match(curved.source, /^edge a > b$/m);
 });

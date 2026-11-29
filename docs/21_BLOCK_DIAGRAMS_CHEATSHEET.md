@@ -28,13 +28,15 @@ direction down|up|left|right
 curve straight|curved|elbow
 
 node ID "Label" shape SHAPE [color COLOR] [locked] [font PX] [bold] [italic] [underline]
-edge ID > ID [: "label"] [curve straight|curved|elbow] [width PX] [head PX] [bend PX] [font PX] [bold]
+edge ID > ID [: "label"] [curve straight|curved|elbow] [width PX] [head PX] [bend PX] [at 0-1] [font PX] [bold]
 edge ID --> ID [: "label"]     dashed arrow
 edge ID -- ID                  line, no arrow
 edge ID .. ID                  dashed line
 edge ID <> ID                  arrows both ends
 edge ID < ID                   arrow into the first id
 edge FROM.e > TO.w             ports: n ne e se s sw w nw
+edge ID > ID                   (again) a second line, in its own lane
+edge ID > ID                   (same id twice) a loop
 
 group ID "Label" {
   node ...
@@ -52,7 +54,7 @@ Shapes: `rectangle` `rounded` `diamond` `circle` `ellipse` `cylinder` `server` `
 
 Useful aliases: `db` = cylinder, `decision` = diamond, `doc` = document, `person` = actor, `io` = parallelogram, `box` = rectangle, `kafka` = queue, `web` = browser, `wait` = delay.
 
-Two blocks have one line between them. A second line between the same two blocks is merged into the first (a reversed one makes it two-way, `<>`). Text sizes are 8–48 px; line `width` 0.5–8, `head` 6–40.
+Two blocks can have several lines (a request and its answer); each is drawn in its own lane. `at` places a label along its line, 0 at the start to 1 at the end. Text sizes are 8–48 px; line `width` 0.5–8, `head` 6–40.
 
 Declare blocks before connecting them. A name used only on an arrow becomes a rectangle. An unknown shape also becomes a rectangle. The parser skips a bad line, but keeps a line with a missing `)` or `:` and warns you.
 

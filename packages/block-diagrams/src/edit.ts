@@ -2,7 +2,6 @@ import {
   ARROW_HEAD,
   FONT_LIMITS,
   LINE_WIDTH,
-  edgeBetween,
   isPlainText,
   nextEdgeId,
   textStyle,
@@ -51,9 +50,8 @@ export function connectBlocks(
   from: { node: string; port: PortName | null },
   to: { node: string; port: PortName | null },
 ): DiagramModel | null {
-  if (!model.nodes[from.node] || !model.nodes[to.node] || from.node === to.node) return null;
-  // Two blocks have one line between them. Change that line instead of drawing another.
-  if (edgeBetween(model, from.node, to.node)) return null;
+  // A line from a block back to itself is a loop, drawn outside one of its corners.
+  if (!model.nodes[from.node] || !model.nodes[to.node]) return null;
   const next = clone(model);
   const id = nextEdgeId(next);
   next.edges[id] = {
@@ -77,15 +75,16 @@ export function moveItem(model: DiagramModel, id: string, x: number, y: number):
  * block, text box and group inside it shifts by the same amount (one change, one undo). Locked
  * items, members of a locked group, and a group holding a locked block stay.
  */
-export function moveItems(model: DiagramModel, moves: Array<{ id: string; x: number; y: number }>): DiagramModel {
+export function moveItems(model: DiagramModel, moves: Array<{ id: string; x: number; y: number; w?: number; h?: number }>): DiagramModel {
   // Frames the saved text has no box for are measured around their members first.
   const next = refitGroups(clone(model));
   const explicit = new Set(moves.map((move) => move.id));
   let moved = false;
-  for (const { id, x, y } of moves) {
+  for (const { id, x, y, w, h } of moves) {
     if (isLocked(model, id)) continue;
-    const current = next.layout[id];
-    if (!current || (current.x === x && current.y === y)) continue;
+    // A block the text has no position for yet takes the size the canvas drew it at.
+    const current = next.layout[id] ?? unplacedBox(model, id, w, h);
+    if (!current || (next.layout[id] && current.x === x && current.y === y)) continue;
     if (model.groups[id]) {
       const inside = groupContents(model, id);
       if (inside.some((child) => (model.nodes[child] || model.texts[child]) && isLocked(model, child))) continue;
@@ -100,6 +99,15 @@ export function moveItems(model: DiagramModel, moves: Array<{ id: string; x: num
     moved = true;
   }
   return moved ? refitGroups(next) : model;
+}
+
+/** The box of a block or text box that has no `layout` row: the size the canvas drew it at, or its natural size. */
+function unplacedBox(model: DiagramModel, id: string, w?: number, h?: number): LayoutBox | null {
+  const node = model.nodes[id];
+  const text = model.texts[id];
+  if (!node && !text) return null;
+  const natural = node ? nodeSize(node.shape, node.label, node.font) : textSize(text!.text, text!.font);
+  return { x: 0, y: 0, w: w ?? natural.w, h: h ?? natural.h };
 }
 
 /** The smallest box an item may have: its text must still fit (shapes.ts `minNodeSize`). */
@@ -128,7 +136,7 @@ function fitText(model: DiagramModel, id: string): void {
 
 /** A block or text box resized on the canvas. It never goes below the size its text needs. */
 export function resizeItem(model: DiagramModel, id: string, box: LayoutBox): DiagramModel {
-  if (isLocked(model, id) || !model.layout[id]) return model;
+  if (isLocked(model, id) || (!model.nodes[id] && !model.texts[id])) return model;
   const min = minItemSize(model, id, box.w);
   let w = Math.max(min.w, Math.round(box.w));
   let h = Math.max(min.h, Math.round(box.h));
@@ -203,9 +211,11 @@ export interface EdgeLook {
   width?: number | null;
   head?: number | null;
   bend?: number;
+  /** Where the label sits along the line, 0 to 1. Null lets it find its own spot. */
+  at?: number | null;
 }
 
-/** Change lines: label, curve, dash, arrowheads, width, head size, bend. Null width or head is the default. */
+/** Change lines: label, curve, dash, arrowheads, width, head size, bend, label spot. Null width or head is the default. */
 export function setEdgeLook(model: DiagramModel, edgeIds: string[], look: EdgeLook): DiagramModel {
   const next = clone(model);
   let changed = false;
@@ -232,9 +242,30 @@ export function setEdgeLook(model: DiagramModel, edgeIds: string[], look: EdgeLo
       else delete edge.bend;
     }
     if (!edge.bend) delete edge.bend;
+    if (look.at !== undefined) {
+      if (look.at == null) delete edge.at;
+      else edge.at = Math.min(1, Math.max(0, Math.round(look.at * 100) / 100));
+    }
     changed = true;
   }
   return changed ? next : model;
+}
+
+/**
+ * The curve for the whole diagram. Lines drawn the old default way follow it; a line that was
+ * already drawn its own way keeps that.
+ */
+export function setDiagramCurve(model: DiagramModel, curve: Curve): DiagramModel {
+  if (model.meta.curve === curve) return model;
+  const next = clone(model);
+  const old = model.meta.curve;
+  next.meta.curve = curve;
+  for (const edge of Object.values(next.edges)) {
+    if (edge.curve !== old) continue;
+    edge.curve = curve;
+    delete edge.bend;
+  }
+  return next;
 }
 
 export type AlignMode = "left" | "center" | "right" | "top" | "middle" | "bottom";

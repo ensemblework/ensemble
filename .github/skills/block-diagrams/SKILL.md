@@ -127,7 +127,7 @@ Colour overrides are rare. `color red` on an error step is enough. Do not paint 
 - `edge a --> b` is dashed.
 - `edge a -- b` has no arrowhead. Use it for a lookup or a relationship that is not a step.
 - `edge a > b : "yes"` labels the line. Keep labels to one or two words.
-- Two blocks have one line between them. A second line between the same pair (either way round) is merged into the first, so write a request and its reply as one two-way line: `edge app <> api : "calls / answers"`. Do not draw both directions unless both are in the source.
+- Two blocks can have several lines between them, drawn side by side: write a request and its reply as two lines, `edge app > api : "calls"` and `edge api > app : "answers"`, when both are in the source. `edge a > a : "retry"` is a loop.
 - A chain `edge a > b > c` is two edges. Prefer separate lines so each can have a label.
 
 ## Self-check
@@ -146,7 +146,7 @@ Do not call the write twice while it is waiting for Apply.
 
 1. `hub_list_diagrams` if you do not have the id, then `hub_get_diagram`.
 2. Prefer `hub_edit_diagram`. A locked block cannot be removed or moved. Rename and colour changes keep the lock. Ids and layout lines stay.
-3. `add_node` needs `label` and usually `shape`. `add_edge` needs `from` and `to`; on two blocks already joined it changes that line (its label, its curve) instead of adding one. `rename_node` needs `id` and `label`. `set_node` sets `shape` or `color`. `set_curve` sets the diagram curve, or one edge when `edge` is set. `set_edge` changes one line, by `id` or by `from` and `to`: `label`, `curve`, `dashed`, `arrows` (`end`, `start`, `both`, `none`), `width` (px) and `head` (arrowhead px). `patch` is one unique `find` / `replace`.
+3. `add_node` needs `label` and usually `shape`. `add_edge` needs `from` and `to`; it adds a line, unless the same line (same way round, same label) is already there, which it then changes (its curve). `rename_node` needs `id` and `label`. `set_node` sets `shape` or `color`. `set_curve` sets the diagram curve, and the lines drawn the old default way follow it; with `edge` it sets that one line. `set_edge` changes one line, by `id` or by `from` and `to` (its id when several lines join them): `label`, `curve`, `dashed`, `arrows` (`end`, `start`, `both`, `none`), `width` (px) and `head` (arrowhead px). `patch` is one unique `find` / `replace`.
 4. Text size and emphasis (`font 16`, `bold`, `italic`, `underline`), line width (`width 2`), arrowhead size (`head 14`) and bends (`bend 30`) are written in the text after the other properties. Use them only when the person asks; a new diagram needs none of them.
 5. The Apply card shows the added, removed, and changed blocks. Do not describe a change you did not send.
 6. Validate, then the write. A full `hub_update_diagram` text replace must still contain the layout and locks you did not mean to drop.

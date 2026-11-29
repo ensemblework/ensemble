@@ -108,3 +108,14 @@ EDGE a --> b : "hop"
   assert.equal(parsed.model.nodes.a?.shape, "server");
   assert.equal(parsed.model.edges.e1?.line, "dashed");
 });
+
+test("an unclosed quote full of backslashes reads in linear time", () => {
+  // `(?:\\.|[^"])*` could match a backslash either way, so a missing closing quote backtracked exponentially.
+  const line = `edge a > b : "${"\\\\".repeat(40)}x`;
+  const started = performance.now();
+  const parsed = parseDiagram(`node a "A"\nnode b "B"\n${line}\n`);
+  assert.ok(performance.now() - started < 200, "parsed quickly");
+  assert.ok(parsed.diagnostics.length >= 0);
+  const curve = parseDiagram(`node a "A"\nnode b "B"\nedge a > b : "${"\\\\".repeat(40)} curve elbow\n`);
+  assert.ok(curve.model.edges.e1, "the line still reads");
+});
