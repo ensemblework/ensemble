@@ -463,3 +463,49 @@ test("the plan card opens with the lead's line; a lead that wrote none gets the 
   assert.notEqual(card.body, "Plan");
   assert.match(card.body, /Compare the three vendors' prices/);
 });
+
+test("a report turn that also calls a plan tool still posts the final report, unless the plan went on", async () => {
+  const mira = await person("Mira");
+  const { room } = await crew(mira, ["manager", "researcher"]);
+  let planId = "";
+  script = (turn) => {
+    if (turn.slug === "researcher") return { calls: [{ name: "node_step_report", arguments: { outcome: "done", summary: "B 89, A 95, C 120." } }], then: "(no reply)" };
+    if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) {
+      // It records a note on the plan as it reports: no new work.
+      return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, constraints: { notes: ["Prices are monthly, in euros."] } } }], then: "Vendor B is cheapest at 89 euros a month." };
+    }
+    if (turn.slug === "manager") return { calls: [{ name: "node_assign", arguments: { to: "researcher", deliverable: "Compare the three vendors' prices." } }], then: "@researcher compares them." };
+    return { text: "(no reply)" };
+  };
+  await post(mira, room.id, "@manager compare the vendors", { settle: false });
+  planId = (await until(() => h.prisma.nodeMission.findFirst({ where: { originRoomId: room.id } }), "the plan")).id;
+  await settleTurns();
+  assert.equal(seen.filter((turn) => turn.slug === "manager" && turn.transcript.includes("nothing left to run")).length, 1, "one report turn");
+  assert.ok((await read(mira, room.id)).some((row) => row.kind === "text" && row.body === "Vendor B is cheapest at 89 euros a month."), "the final report is posted");
+  assert.equal((await h.prisma.nodeMission.findUniqueOrThrow({ where: { id: planId } })).status, "succeeded");
+});
+
+test("a report turn that adds work is not the final report: its words go on the card and the plan goes on", async () => {
+  const mira = await person("Mira");
+  const { room } = await crew(mira, ["manager", "researcher"]);
+  let planId = "";
+  let stepId = "";
+  script = (turn) => {
+    if (turn.slug === "researcher") return { calls: [{ name: "node_step_report", arguments: { outcome: "done", summary: "B 89, A 95, C 120." } }], then: "(no reply)" };
+    if (turn.slug === "manager" && turn.transcript.includes("nothing left to run") && seen.filter((row) => row.slug === "manager" && row.transcript.includes("nothing left to run")).length === 1) {
+      return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, add: [{ id: "x1", to: "researcher", kind: "research", brief: "Check the yearly prices too.", after: [stepId] }] } }], then: "Adding a check of the yearly prices." };
+    }
+    if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) return { text: "Vendor B is cheapest, monthly and yearly." };
+    if (turn.slug === "manager") return { calls: [{ name: "node_assign", arguments: { to: "researcher", deliverable: "Compare the three vendors' prices." } }], then: "@researcher compares them." };
+    return { text: "(no reply)" };
+  };
+  await post(mira, room.id, "@manager compare the vendors", { settle: false });
+  const mission = await until(() => h.prisma.nodeMission.findFirst({ where: { originRoomId: room.id }, include: { steps: true } }), "the plan");
+  planId = mission.id;
+  stepId = mission.steps[0]!.id;
+  await settleTurns();
+  const texts = (await read(mira, room.id)).filter((row) => row.kind === "text").map((row) => row.body);
+  assert.ok(!texts.includes("Adding a check of the yearly prices."), "not posted as a report");
+  assert.equal((await h.prisma.nodeMission.findUniqueOrThrow({ where: { id: planId } })).note !== null, true, "it is the card's note");
+  assert.ok(texts.includes("Vendor B is cheapest, monthly and yearly."), "the final report came once the added work was done");
+});

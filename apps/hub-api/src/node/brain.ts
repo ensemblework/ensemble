@@ -1065,8 +1065,13 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   const made = turn.planId ? null : await currentPlan(prisma, node.id, turn.id, null);
   const opensPlan = Boolean(made && made.data.status === "draft" && made.message.roomId === replyRoom.id && made.message.visibleTo.join() === (replyPrivateTo ?? []).join());
   if (made && made.data.status === "draft") await startPlan(app, made.message.id, opensPlan && replied !== NO_REPLY ? replied : null);
+  // The lead's report turn: the plan is done now, unless it added work (that starts now). Its words are the final
+  // report unless the plan went on; only then are they a note on the card (decided after, not from its tool calls).
+  const reporting = leadPlan?.kind === "report" && turn.planId && !turn.planStep ? turn.planId : null;
+  if (reporting) await afterReport(app, reporting, turn.id);
+  const wentOn = reporting ? (await prisma.nodeMission.findUnique({ where: { id: reporting }, select: { status: true } }))?.status === "running" : false;
   // The crew's posting budget (node/budget.ts): while a plan runs, its lead talks through the plan card.
-  const text = replied && replied !== NO_REPLY && !opensPlan ? await budgeted(app, { node, turn, trigger, room: replyRoom, privateTo: replyPrivateTo, kind: leadPlan?.kind ?? (unblock ? "unblock" : undefined), made: made?.message.id ?? null, text: replied, tools: result.toolCalls, unblockSteps: unblock?.steps ?? [] }) : replied;
+  const text = replied && replied !== NO_REPLY && !opensPlan ? await budgeted(app, { node, turn, trigger, room: replyRoom, privateTo: replyPrivateTo, kind: leadPlan?.kind ?? (unblock ? "unblock" : undefined), made: made?.message.id ?? null, text: replied, tools: result.toolCalls, unblockSteps: unblock?.steps ?? [], wentOn }) : replied;
   // Files shown with the reply: what the node chose (node_show), and a plan's checked media in its report.
   // Only where only the owner reads, like tool chips: sharing them with others is the owner's own act.
   const media: Media[] = takeTurnMedia(turn.id);
@@ -1097,8 +1102,8 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   }
   if (released?.cards.length) await markRepliedWith(prisma, released.cards);
   if (held.length) await holdCalls(app, node, room, conversationId, fromNonOwner, turn.private, lineage, held, planTag);
-  // The lead's report turn: the plan is done, unless it added steps (they start now).
-  if (turn.planId && !turn.planStep) await afterReport(app, turn.planId, turn.id);
+  // The lead's re-plan turn ends here (its report turn ended above): the plan goes on.
+  if (turn.planId && !turn.planStep && !reporting) await afterReport(app, turn.planId, turn.id);
   return { status: "done", model: result.model, credits: result.credits };
 }
 
@@ -1108,7 +1113,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
  */
 async function budgeted(
   app: FastifyInstance,
-  input: { node: NodeAgent; turn: NodeTurn; trigger: NodeMessage | null; room: NodeRoom; privateTo: string[] | null; kind: "report" | "replan" | "unblock" | undefined; made: string | null; text: string; tools: AssistantToolCall[]; unblockSteps: string[] },
+  input: { node: NodeAgent; turn: NodeTurn; trigger: NodeMessage | null; room: NodeRoom; privateTo: string[] | null; kind: "report" | "replan" | "unblock" | undefined; made: string | null; text: string; tools: AssistantToolCall[]; unblockSteps: string[]; wentOn: boolean },
 ): Promise<string> {
   const { node, room } = input;
   if (room.kind !== "crew") return input.text;
@@ -1129,7 +1134,8 @@ async function budgeted(
   // An answer: to the owner's message, to their answer on a card, or the end of a run outside a plan, which reports to whoever asked for it.
   const turnKind: PostTurn = input.kind ?? (input.trigger?.authorKind === "human" || input.turn.reason === "approval" || (input.turn.reason === "run" && !input.turn.planId) ? "answer" : "other");
   const limits = activeHeuristics(app.log).posting;
-  const changedPlan = input.tools.some((call) => call.state !== "failed" && PLAN_TOOLS.has(call.name));
+  // A report turn changed the plan only if the plan went on after it (its tools may record a note or a deferral).
+  const changedPlan = input.kind === "report" ? input.wentOn : input.tools.some((call) => call.state !== "failed" && PLAN_TOOLS.has(call.name));
   // The owner's own message asked something: the answer is a direct reply, whatever else the turn did.
   const asked = input.trigger?.authorKind === "human" && input.trigger.userId === node.userId && asksSomething(input.trigger.body);
   const verdict = postVerdict({
