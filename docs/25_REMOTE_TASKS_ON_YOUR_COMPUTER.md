@@ -802,7 +802,15 @@ When the runtime exits it kills them all. At start-up (`startCapture`, or the fi
 
 `ensemble capture setup` installs Playwright's Chromium and ffmpeg into `<data>/playwright` with Playwright's own installer and prints the one command for system packages, for example `sudo apt install xvfb ffmpeg openbox xdotool`; it never runs sudo ([26](26_CLI.md)).
 
-A recording (`browser_record` with a video, `capture_video` of a page or Electron app) that finds no video encoder installs Playwright's ffmpeg the same way on first use (`capture/encoder.ts`: no administrator rights, never a system package, one install at a time). A failed install is not tried again for ten minutes, a work with the internet off downloads nothing, and the error then says the owner runs `ensemble capture setup` (never sudo).
+A recording (`browser_record` with a video, `capture_video` of a page or Electron app) that finds no video encoder installs Playwright's ffmpeg on first use (`capture/encoder.ts`: no administrator rights, never a system package, one install at a time per data folder). An agent's call starts that download, so it is pinned:
+
+- Playwright's installer runs without any download-host override (`PLAYWRIGHT_DOWNLOAD_HOST`, `PLAYWRIGHT_<BROWSER>_DOWNLOAD_HOST` and their `npm_config_` forms, `PLAYWRIGHT_HOST_PLATFORM_OVERRIDE`, `NODE_TLS_REJECT_UNAUTHORIZED`: `withoutDownloadOverrides` in `capture/setup.ts`), so it fetches only from Playwright's own HTTPS addresses; a build it says came from anywhere else is deleted.
+- It unpacks into a private staging folder inside `<data>/playwright` (created with mode 0700), where no encoder search looks. The binary moves to `<data>/playwright/ffmpeg-1011` and runs only once its SHA-256 matches the one pinned in `encoder.ts` for this platform (Linux x64 and arm64, macOS x64 and arm64, Windows x64; Playwright's build 1011, the one playwright-core 1.63 installs). A mismatch deletes it unrun and the call says so. A platform, or a playwright-core with another ffmpeg revision, that has no pinned checksum downloads nothing by itself: the call says the owner runs `ensemble capture setup`.
+- The install runs in the background. A recording waits for it at most 15 s, then answers "Ensemble is installing its video encoder (about 2 MB); try the recording again in a minute."
+- A finished install is written to the ledger (`capture.encoder_installed`: what, from which address, its SHA-256, where it lives; a refused one is `capture.encoder_refused`) and told once, as one line in the result of the recording that first uses it (`note`).
+- A failed install is not tried again for ten minutes (for that data folder), a work with the internet off downloads nothing, and the error then says the owner runs `ensemble capture setup` (never sudo).
+
+`ensemble capture setup` itself is unchanged: the owner runs Playwright's installer by hand, with their own environment.
 
 ### 10.4 Live terminals and live views
 
