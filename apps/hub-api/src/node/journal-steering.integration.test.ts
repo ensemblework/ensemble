@@ -729,7 +729,7 @@ test("a computer tool that runs a command is never read-only, and every read-onl
   assert.equal(readsOnly(tools.find((tool) => tool.name === "computer_terminal_screenshot")), false, "it runs any command");
   const reads = tools.filter((tool) => readsOnly(tool)).map((tool) => tool.name).sort();
   assert.deepEqual(reads, [
-    "browser_console", "browser_extract", "browser_fetch", "browser_login_check", "browser_network_errors", "browser_screenshot", "browser_shop", "browser_snapshot", "browser_tabs", "browser_view", "browser_wait",
+    "browser_console", "browser_extract", "browser_fetch", "browser_find", "browser_login_check", "browser_network_errors", "browser_screenshot", "browser_shop", "browser_snapshot", "browser_tabs", "browser_view", "browser_wait",
     "capture_apps", "capture_check", "capture_screenshot", "capture_status",
     "computer_git", "computer_run_output",
     "desktop_apps", "desktop_observe", "desktop_status", "desktop_zoom",
@@ -755,7 +755,7 @@ test("every tool a node turn can call that is not a write either only reads or i
   const acting = [...tools.values()].filter((tool) => !tool.isWrite && !readsOnly(tool)).map((tool) => tool.name).sort();
   assert.deepEqual(acting, [
     // The computer: pages, recordings, the screen, commands, files and requests.
-    "browser_click", "browser_close", "browser_download", "browser_login_needed", "browser_open", "browser_press", "browser_record", "browser_set_location", "browser_type", "browser_upload",
+    "browser_click", "browser_close", "browser_download", "browser_login_needed", "browser_open", "browser_press", "browser_record", "browser_select_option", "browser_set_location", "browser_type", "browser_upload",
     "capture_app_start", "capture_app_stop", "capture_video",
     "computer_files_delete", "computer_files_move", "computer_files_write", "computer_http", "computer_run", "computer_run_stop", "computer_sudo", "computer_terminal_screenshot",
     "desktop_act", "desktop_handoff", "desktop_open", "desktop_record",

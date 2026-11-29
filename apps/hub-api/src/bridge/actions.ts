@@ -250,7 +250,7 @@ export const KEPT_IN_ENSEMBLE =
 function notOffered(name: string, caller: Caller): string {
   if (caller.run) return `Agent runs cannot use ${name}: say what should change in your report and the person does it in Ensemble.`;
   if (name === "hub_view_file") return "hub_view_file is not offered here: open a file with ensemble_get_file.";
-  if (name === "hub_web_search" || name === "hub_read_web_page") return `${name} is the Ensemble assistant's web search: use your own web tools.`;
+  if (name === "hub_web_search" || name === "hub_read_web_page" || name === "hub_check_links") return `${name} is the Ensemble assistant's web tool: use your own web tools.`;
   return `${name} stays with the person in Ensemble: editors and agents do not change settings, model choice or layouts, stop or delete runs, start the assistant, agents, workflows or watchers, delete routines or files, or edit a file's original.`;
 }
 

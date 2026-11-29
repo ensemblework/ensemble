@@ -214,23 +214,85 @@ export function fetchedName(disposition: string | undefined, url: string): strin
   return basename(name.replace(/[\\/]/g, "_")).replace(/[\x00-\x1f"<>|*?:]/g, "").slice(0, 150) || "download";
 }
 
-/** browser_fetch: downloads a URL with the browser's cookies into the operation's evidence folder. */
-export async function fetchUrl(broker: BrowserBroker, operation: string, input: { url: string; name?: string; tab?: string; profile?: string }): Promise<FetchResult> {
-  const url = checkUrl(input.url);
-  if (url === "about:blank") throw new BrowserError("bad_input", "Give the file's address.");
-  if (broker.loopbackOnly(operation) && !isLoopbackUrl(url)) throw new BrowserError("refused", "This work has the internet off: only this computer's own addresses (localhost).");
+/** A web page where a file was asked for: its HTML, for its text (tools.ts reads it instead of failing). */
+export class PageAnswered extends BrowserError {
+  constructor(
+    readonly url: string,
+    readonly html: string,
+  ) {
+    super("bad_input", "That address answered with a web page, not a file (it may need a sign-in, or the file's own link is on that page). Look at it with browser_view, or read it with browser_extract, and fetch the file's direct link.");
+  }
+}
+
+/** The text of a page browser_fetch was given, as browser_extract would read it, secrets hidden. */
+export async function readAnsweredPage(broker: BrowserBroker, answered: PageAnswered): Promise<{ page: true; url: string; title: string; text: string; truncated: boolean; note: string }> {
   const rules = await broker.privacyRules();
-  if (siteRule(url, rules) === "never") throw new BrowserError("refused", "The owner marked this site as never captured.");
+  const extracted = extractHtml(answered.html, { url: answered.url, maxChars: VIEW_TEXT });
+  return {
+    page: true,
+    url: await broker.readableUrl(answered.url),
+    title: hideSecrets(extracted.title, rules),
+    text: hideSecrets(extracted.markdown, rules),
+    truncated: extracted.truncated,
+    note: "It is a web page, not a file, so nothing was saved. For a file on it, fetch the file's own link; for a page built by scripts, use browser_view or browser_extract.",
+  };
+}
+
+/** Answers worth another try: the server or a gateway was busy or slow. */
+const BUSY = new Set([408, 425, 500, 502, 503, 504, 520, 521, 522, 523, 524]);
+const DROPPED = /ECONNRESET|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|socket hang up|Timeout \d+ms exceeded|net::ERR_(?:CONNECTION|TIMED_OUT|EMPTY_RESPONSE)/i;
+const FETCH_TRIES = 3;
+
+const MAX_REDIRECTS = 10;
+
+/** An address the work may fetch: the internet off keeps it on this computer, and never a site the owner marked never captured. */
+function fetchable(broker: BrowserBroker, operation: string, url: string, rules: Awaited<ReturnType<BrowserBroker["privacyRules"]>>, hop: number): string {
+  const checked = checkUrl(url);
+  if (checked === "about:blank") throw new BrowserError("bad_input", "Give the file's address.");
+  const via = hop ? " (a redirect led there)" : "";
+  if (broker.loopbackOnly(operation) && !isLoopbackUrl(checked)) throw new BrowserError("refused", `This work has the internet off: only this computer's own addresses (localhost)${via}.`);
+  if (siteRule(checked, rules) === "never") throw new BrowserError("refused", `The owner marked this site as never captured${via}.`);
+  return checked;
+}
+
+/** browser_fetch: downloads a URL with the browser's cookies into the operation's evidence folder; a busy server is asked up to three times. Each redirect is checked before it is followed. */
+export async function fetchUrl(broker: BrowserBroker, operation: string, input: { url: string; name?: string; tab?: string; profile?: string }): Promise<FetchResult> {
+  const rules = await broker.privacyRules();
+  let url = fetchable(broker, operation, input.url, rules, 0);
   const context = await broker.browserContext(operation, { tab: input.tab, profile: input.profile });
   let response;
-  try {
-    response = await context.request.get(url, { timeout: 90_000, maxRedirects: 10, failOnStatusCode: false, headers: { Accept: "application/pdf,application/octet-stream;q=0.9,*/*;q=0.8" } });
-  } catch (error) {
-    throw new BrowserError("failed", `Could not download it: ${(error instanceof Error ? error.message : String(error)).split("\n")[0]!.replace(/^apiRequestContext\.get: /, "")}`);
+  for (let attempt = 1, hop = 0; ; ) {
+    try {
+      response = await context.request.get(url, { timeout: attempt === 1 ? 90_000 : 45_000, maxRedirects: 0, failOnStatusCode: false, headers: { Accept: "application/pdf,application/octet-stream;q=0.9,*/*;q=0.8" } });
+    } catch (error) {
+      const message = (error instanceof Error ? error.message : String(error)).split("\n")[0]!.replace(/^apiRequestContext\.get: /, "");
+      if (attempt < FETCH_TRIES && DROPPED.test(message)) {
+        await new Promise((resolve) => setTimeout(resolve, attempt * 1_000));
+        attempt += 1;
+        continue;
+      }
+      throw new BrowserError("failed", `Could not download it${attempt > 1 ? ` (tried ${attempt} times)` : ""}: ${message}`);
+    }
+    const status = response.status();
+    const location = status >= 300 && status < 400 ? response.headers()["location"] : undefined;
+    if (location) {
+      await response.dispose().catch(() => undefined);
+      hop += 1;
+      if (hop > MAX_REDIRECTS) throw new BrowserError("failed", "That address redirected too many times.");
+      url = fetchable(broker, operation, new URL(location, url).toString(), rules, hop);
+      continue;
+    }
+    if (attempt < FETCH_TRIES && BUSY.has(status)) {
+      await response.dispose().catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, attempt * 1_000));
+      attempt += 1;
+      continue;
+    }
+    break;
   }
   try {
     const status = response.status();
-    if (status >= 400) throw new BrowserError("failed", `The address answered ${status} ${response.statusText()}`.trim() + (status === 401 || status === 403 ? ": it may need a sign-in (open it with browser_open first) or block downloads." : "."));
+    if (status >= 400) throw new BrowserError("failed", `The address answered ${status} ${response.statusText()}`.trim() + (status === 401 || status === 403 ? ": it may need a sign-in (open it with browser_open first) or block downloads." : BUSY.has(status) ? ` after ${FETCH_TRIES} tries: the site is busy or down. Try again later, or use another source.` : "."));
     const headers = response.headers();
     const length = Number(headers["content-length"] ?? "0");
     const limit = EVIDENCE_MAX_BYTES;
@@ -239,9 +301,7 @@ export async function fetchUrl(broker: BrowserBroker, operation: string, input: 
     const final = response.url();
     let name = input.name?.trim() ? basename(input.name.trim().replace(/[\\/]/g, "_")).slice(0, 150) : fetchedName(headers["content-disposition"], final);
     const mime = sniffMime(body, name);
-    if (mime === "text/html" || mime === "application/xhtml+xml") {
-      throw new BrowserError("bad_input", "That address answered with a web page, not a file (it may need a sign-in, or the file's own link is on that page). Look at it with browser_view, or read it with browser_extract, and fetch the file's direct link.");
-    }
+    if (mime === "text/html" || mime === "application/xhtml+xml") throw new PageAnswered(final, body.toString("utf8"));
     if (body.length > limit) throw new BrowserError("refused", `That file is ${(body.length / MB).toFixed(1)} MB; files up to ${limit / MB} MB are kept.`);
     const wanted = EXTENSION[mime];
     if (wanted && extname(name).slice(1).toLowerCase() !== wanted && !(wanted === "jpg" && /^jpe?g$/i.test(extname(name).slice(1)))) name = `${name.replace(/\.[a-z0-9]{1,5}$/i, "")}.${wanted}`;

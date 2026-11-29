@@ -8,6 +8,7 @@ import { z } from "zod";
 import { CODE_ENGINES, isCodeEngine, pickRunProfile, runPlaceLabel, runPlaceProblem, type RunPlace, type RunProfile } from "@ensemble/shared-types";
 import { deviceOnline, serverRunnerEnabled } from "../../devices/constants.js";
 import { deviceEngines, deviceOpensPullRequests, folderLabels, repositoryLabels } from "../../devices/labels.js";
+import { repoAddress, repoBranch } from "../../devices/assign.js";
 import { isPaused } from "../../lib/activity.js";
 import { actorFor } from "../../sharing/context.js";
 import { Assign, autoKind, createJob } from "../../workspace/assign.js";
@@ -209,7 +210,7 @@ export async function plan(ctx: ToolContext, input: AssignInput): Promise<Plan> 
         }
       : {}),
     ...(where.deviceId ? { deviceId: where.deviceId } : {}),
-    ...(input.repoUrl?.trim() ? { repoUrl: input.repoUrl.trim() } : {}),
+    ...(input.repoUrl?.trim() ? { repoUrl: repoAddress(input.repoUrl) } : {}),
     ...(input.folder?.trim() ? (where.deviceId ? { folderLabel: input.folder.trim() } : { folder: input.folder.trim() }) : {}),
     // What the person named in this request wins over the profile.
     ...(input.model?.trim() && engine !== "ensemble" ? { model: input.model.trim() } : {}),
@@ -217,6 +218,8 @@ export async function plan(ctx: ToolContext, input: AssignInput): Promise<Plan> 
     ...(input.context && engine !== "ensemble" ? { contextTier: input.context } : {}),
     ...(kind === "code" && (input.pullRequest ?? profile.pullRequest) ? { pullRequest: input.pullRequest ?? profile.pullRequest! } : {}),
     ...(kind === "code" && input.branch?.trim() ? { branchMode: "new" as const, branch: input.branch.trim() } : {}),
+    // A link to a branch (`…/tree/testing`) is that branch, checked out as it is, unless a branch or a pull request was named.
+    ...(kind === "code" && !input.branch?.trim() && !(input.pullRequest ?? profile.pullRequest) && input.repoUrl && repoBranch(input.repoUrl) ? { branchMode: "existing" as const, branch: repoBranch(input.repoUrl)! } : {}),
   });
   // Another maker's model in an agent that runs one maker's (GPT-6.1 Sol in Claude Code) is refused before a run is made.
   if (isCodeEngine(engine) && body.model) {

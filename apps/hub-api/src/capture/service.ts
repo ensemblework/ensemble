@@ -25,6 +25,7 @@ import { startCommand, startElectron, virtualDisplayEnv, type CommandWrapper, ty
 import { captureCapabilities, type CaptureCapabilities } from "./capabilities.js";
 import { checkImage, checkTextIn, crashLine } from "./checks.js";
 import { cookieFolder, findDisplayTools, findWindow, processTree, VirtualDisplay, type DisplayTools, type FoundWindow } from "./display.js";
+import { videoEncoder } from "./encoder.js";
 import { chooseVideoEncoder, findFfmpegs, x11RecordArgs, x11ScreenshotArgs, type FfmpegInfo } from "./ffmpeg.js";
 import { MAX_FPS, RealtimeRecording, recordStepped } from "./frames.js";
 import { LEASE_ENV, LeaseTable, newLeaseId } from "./leases.js";
@@ -374,8 +375,11 @@ export class CaptureService {
       return desktop.video(request.evidenceDir, durationMs / 1000, input.name);
     }
     if (target.kind === "gui") return this.guiVideo(request, target, durationMs, input);
-    const choice = chooseVideoEncoder(await findFfmpegs());
-    if (!choice) throw new CaptureError("unavailable", "No video encoder on this computer. Run `ensemble capture setup`.");
+    // Ensemble's own encoder is installed on first use when there is none (capture/encoder.ts); its note goes with the file, once.
+    const found = await videoEncoder({ dataHome: this.dataHome(), offline: Boolean(request.loopbackOnly) });
+    const choice = found.choice;
+    if (!choice) throw new CaptureError("unavailable", found.message ?? "No video encoder on this computer.");
+    const noted = (file: MediaFile): MediaFile => (found.note ? { ...file, note: found.note } : file);
     const truncatedByLimit = input.durationSec * 1000 > maxMs;
 
     let page: Page;
@@ -433,7 +437,7 @@ export class CaptureService {
           throw error;
         }
         const file = await encoder.finish();
-        return { ...file, held: Boolean(held), ...(held ? { reason: held } : {}), truncated: truncatedByLimit || file.truncated, url: hideSecrets(redactRequestUrl(page.url()), rules) };
+        return noted({ ...file, held: Boolean(held), ...(held ? { reason: held } : {}), truncated: truncatedByLimit || file.truncated, url: hideSecrets(redactRequestUrl(page.url()), rules) });
       }
 
       const fps = Math.min(30, Math.max(5, Math.round(input.fps ?? 25)));
@@ -454,9 +458,9 @@ export class CaptureService {
           throw failed;
         }
         const file = stopped.file!;
-        return { ...file, truncated: truncatedByLimit || file.truncated };
+        return noted({ ...file, truncated: truncatedByLimit || file.truncated });
       }
-      return await this.recordAppPage(request, page, { choice, fps, durationMs, maxMs, name, steps: input.steps ?? [], truncatedByLimit });
+      return noted(await this.recordAppPage(request, page, { choice, fps, durationMs, maxMs, name, steps: input.steps ?? [], truncatedByLimit }));
     } finally {
       if (release) await release();
     }

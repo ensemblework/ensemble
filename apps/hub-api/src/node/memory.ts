@@ -12,6 +12,10 @@
  *   it back.
  * - The owner's writes: a key is one fact per scope (and room or project); their edits replace a fact the same
  *   way and may change a pinned one.
+ * - A node's note longer than `MEMORY_CHARS` (up to `MEMORY_INPUT_CHARS`) is kept in parts under one key, “key (1/3)”…,
+ *   split at paragraphs, then sentences, all in one transaction (`rememberLong`); saving the key again replaces the
+ *   node's own earlier parts in that scope (never another scope's, node's or the owner's), and a pinned part or one
+ *   the owner changed during the turn refuses the whole save. A turn is given a note's parts together or none.
  * - Past `MAX_MEMORIES` live memories (a node's own, or the owner's owner-wide ones), the least recently used or
  *   made (not pinned, never the one just written) are archived, never deleted.
  * - Reads (`memoriesForTurn`): pinned memories and the owner's preferences always (within `alwaysBytes`), then
@@ -26,7 +30,10 @@ import { truncateText } from "../lib/text.js";
 
 /** Live memories a node keeps, and owner-wide ones an owner keeps; past it the least recently used are archived. */
 export const MAX_MEMORIES = 200;
-export const MEMORY_CHARS = 500;
+/** The most one memory holds; a node's longer note is kept in numbered parts (`rememberLong`). */
+export const MEMORY_CHARS = 2_000;
+/** The most a node may ask to keep in one call: a long note is a few parts, not a document. */
+export const MEMORY_INPUT_CHARS = 4_000;
 export const KEY_CHARS = 80;
 export const MEMORY_SCOPES = ["owner", "node", "room", "project"] as const;
 export type MemoryScope = (typeof MEMORY_SCOPES)[number];
@@ -137,13 +144,19 @@ const CHANGED = "That memory changed while you were saving; it was not replaced.
 
 /** `node_remember`: a node saves what its owner told it (see the file's comment for the rules). */
 export async function rememberAsNode(prisma: PrismaClient, input: NodeRemember): Promise<Remembered> {
+  return prisma.$transaction((tx) => rememberIn(tx, input));
+}
+
+/** rememberAsNode inside a transaction the caller holds (a long note's parts are written in one). */
+async function rememberIn(db: Prisma.TransactionClient, input: NodeRemember): Promise<Remembered> {
   const content = input.content.trim();
   const key = cleanKey(input.key);
   const now = input.now ?? new Date();
   const projectId = input.projectId ?? null;
   const { node } = input;
   const mine = (row: NodeMemory) => row.nodeId === node.id || row.authorNodeId === node.id;
-  return prisma.$transaction(async (tx) => {
+  const tx = db;
+  {
     const keyed = key ? await sameKey(tx, node, key, input.roomId, projectId) : [];
     const scope: MemoryScope = input.scope ?? ((keyed[0]?.scope as MemoryScope | undefined) ?? "node");
     const scopeId = scope === "room" ? input.roomId : scope === "project" ? projectId : null;
@@ -202,7 +215,7 @@ export async function rememberAsNode(prisma: PrismaClient, input: NodeRemember):
     await replaceAll(memory.id);
     const archived = await archiveBeyondLimit(tx, capOf(node, scope), now, [memory.id]);
     return { status: current || others.length ? "revised" : "saved", memory: await reread(tx, memory), replaced: current ?? others[0] ?? null, archived };
-  });
+  }
 }
 
 export type OwnerMemory = { content?: string; key?: string | null; scope?: MemoryScope; scopeId?: string | null; pinned?: boolean; archived?: boolean };
@@ -369,6 +382,32 @@ export function memoryLine(row: Pick<NodeMemory, "content" | "key" | "pinned" | 
   return `${row.content.replace(/\s+/g, " ").trim()}${notes.length ? ` (${notes.join(", ")})` : ""}`;
 }
 
+const newest = (unit: readonly NodeMemory[]) => Math.max(...unit.map((row) => row.updatedAt.getTime()));
+
+/** The memories as units: a long note's parts (same base key, scope and holder) together in their order, every other memory alone. */
+function memoryUnits(rows: readonly NodeMemory[]): NodeMemory[][] {
+  const families = new Map<string, NodeMemory[]>();
+  const units: NodeMemory[][] = [];
+  for (const row of rows) {
+    const base = partBase(row.key);
+    if (!base) {
+      units.push([row]);
+      continue;
+    }
+    const family = `${row.scope}|${row.scopeId ?? row.nodeId ?? ""}|${base.toLowerCase()}`;
+    const members = families.get(family);
+    if (members) members.push(row);
+    else {
+      const fresh = [row];
+      families.set(family, fresh);
+      units.push(fresh);
+    }
+  }
+  const index = (row: NodeMemory) => Number(/\((\d+)\/\d+\)$/.exec(row.key ?? "")?.[1] ?? 0);
+  for (const members of families.values()) members.sort((a, b) => index(a) - index(b));
+  return units;
+}
+
 /** Full-text ranks of the memories a turn can read, for its words; only those that match. */
 async function ranks(prisma: PrismaClient, node: Owner, roomId: string | null, projectId: string | null, query: string): Promise<Map<string, number>> {
   const rows = await prisma.$queryRaw<Array<{ id: string; rank: number }>>(Prisma.sql`
@@ -394,32 +433,35 @@ export async function memoriesForTurn(
   const rows = await prisma.nodeMemory.findMany({ where: { AND: [visibleTo(input.node, input.roomId, input.projectId), { supersededById: null, archivedAt: null }] }, orderBy: { updatedAt: "desc" }, take: 2_000 });
   if (!rows.length) return { lines: [], selected: [], left: 0 };
   const chosen: Array<{ row: NodeMemory; line: string; rank: number; why: SelectedMemory["why"] }> = [];
+  // A long note's parts are one unit: given together, in order, or not at all.
+  const units = memoryUnits(rows);
   let bytes = 0;
-  const always = rows.filter((row) => row.pinned || row.scope === "owner").sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt.getTime() - a.updatedAt.getTime());
-  for (const row of always) {
-    const line = memoryLine(row);
-    const size = Buffer.byteLength(line, "utf8") + 1;
+  const always = units.filter((unit) => unit.some((row) => row.pinned || row.scope === "owner")).sort((a, b) => Number(b.some((row) => row.pinned)) - Number(a.some((row) => row.pinned)) || newest(b) - newest(a));
+  for (const unit of always) {
+    const lines = unit.map(memoryLine);
+    const size = lines.reduce((sum, line) => sum + Buffer.byteLength(line, "utf8") + 1, 0);
     if (bytes + size > input.config.alwaysBytes) continue;
-    chosen.push({ row, line, rank: 0, why: row.pinned ? "pinned" : "owner" });
+    unit.forEach((row, index) => chosen.push({ row, line: lines[index]!, rank: 0, why: row.pinned ? "pinned" : "owner" }));
     bytes += size;
   }
   const query = tsQuery(queryTerms(input.words, input.terms?.max ?? 16), input.terms?.prefixFrom ?? 6);
   const found = query ? await ranks(prisma, input.node, input.roomId, input.projectId, query) : new Map<string, number>();
   const best = Math.max(0, ...found.values());
   const taken = new Set(chosen.map((item) => item.row.id));
-  const rest = rows
-    .filter((row) => !taken.has(row.id))
-    .map((row) => ({ row, rank: found.get(row.id) ?? 0 }))
+  const rest = units
+    .filter((unit) => !unit.some((row) => taken.has(row.id)))
+    .map((unit) => ({ unit, rank: Math.max(...unit.map((row) => found.get(row.id) ?? 0)) }))
     .filter((item) => input.config.minRank <= 0 || (best > 0 && item.rank / best >= input.config.minRank))
-    .sort((a, b) => b.rank - a.rank || b.row.updatedAt.getTime() - a.row.updatedAt.getTime());
+    .sort((a, b) => b.rank - a.rank || newest(b.unit) - newest(a.unit));
   const budget = input.config.budgetTokens * 4;
   // Each line goes in as "- <memory>" and a line break.
   let chars = chosen.reduce((sum, item) => sum + item.line.length + 3, 0);
   for (const item of rest) {
-    const line = memoryLine(item.row);
-    if (chars + line.length + 3 > budget) continue;
-    chosen.push({ row: item.row, line, rank: item.rank, why: item.rank > 0 ? "relevant" : "recent" });
-    chars += line.length + 3;
+    const lines = item.unit.map(memoryLine);
+    const size = lines.reduce((sum, line) => sum + line.length + 3, 0);
+    if (chars + size > budget) continue;
+    item.unit.forEach((row, index) => chosen.push({ row, line: lines[index]!, rank: item.rank, why: item.rank > 0 ? "relevant" : "recent" }));
+    chars += size;
   }
   if (chosen.length) await prisma.nodeMemory.updateMany({ where: { id: { in: chosen.map((item) => item.row.id) } }, data: { lastUsedAt: now } });
   return {
@@ -427,4 +469,95 @@ export async function memoriesForTurn(
     selected: chosen.map((item) => ({ id: item.row.id, scope: item.row.scope, key: item.row.key, pinned: item.row.pinned, rank: Math.round(item.rank * 10_000) / 10_000, why: item.why })),
     left: rows.length - chosen.length,
   };
+}
+
+/** `text` in parts of at most `max` characters: whole paragraphs together, else sentences, else words. */
+export function splitMemory(text: string, max = MEMORY_CHARS): string[] {
+  const pieces: string[] = [];
+  const pack = (units: string[], joiner: string, smaller?: (unit: string) => string[]) => {
+    const out: string[] = [];
+    let current = "";
+    for (const unit of units) {
+      if (unit.length > max) {
+        if (current) out.push(current);
+        current = "";
+        out.push(...(smaller ? smaller(unit) : [unit.slice(0, max), ...splitMemory(unit.slice(max), max)]));
+        continue;
+      }
+      if (!current) current = unit;
+      else if (current.length + joiner.length + unit.length <= max) current += joiner + unit;
+      else {
+        out.push(current);
+        current = unit;
+      }
+    }
+    if (current) out.push(current);
+    return out;
+  };
+  const words = (sentence: string) => pack(sentence.split(/\s+/).filter(Boolean), " ");
+  const sentences = (paragraph: string) => pack(paragraph.split(/(?<=[.!?;:])\s+/).filter(Boolean), " ", words);
+  pieces.push(...pack(text.trim().split(/\n{2,}/).map((part) => part.trim()).filter(Boolean), "\n\n", sentences));
+  return pieces;
+}
+
+const PART = / \(\d+\/\d+\)$/;
+const partKey = (base: string, index: number, count: number) => `${base} (${index}/${count})`;
+
+/** A key for a long note saved without one: its first words. */
+const keyFromWords = (text: string) => text.replace(/\s+/g, " ").trim().split(" ").slice(0, 6).join(" ").replace(/[.,;:!?]+$/, "");
+
+/** The base of a part's key ("build workflow" of "build workflow (2/3)"), or null for a key that is no part. */
+const partBase = (key: string | null) => (key && PART.test(key) ? key.replace(PART, "") : null);
+
+/**
+ * Replaces, with `next`, the node's own earlier memories of a long note in the scope `next` was written to: the
+ * parts of `base` (and, for a note now in parts, its plain key), never another scope's, another node's or the
+ * owner's own. A pinned one, or one the owner changed since the turn began, refuses the whole save.
+ */
+async function replaceParts(tx: Prisma.TransactionClient, node: Owner, base: string, next: NodeMemory, keep: readonly string[], since: Date, now: Date, plainToo: boolean): Promise<number> {
+  const rows = await tx.nodeMemory.findMany({
+    where: {
+      userId: node.userId,
+      scope: next.scope,
+      ...(next.scope === "node" ? { nodeId: node.id } : next.scope === "owner" ? {} : { scopeId: next.scopeId }),
+      authorNodeId: node.id,
+      supersededById: null,
+      archivedAt: null,
+      key: { startsWith: base, mode: "insensitive" },
+    },
+  });
+  const lower = base.toLowerCase();
+  const stale = rows.filter((row) => !keep.includes(row.id) && (partBase(row.key)?.toLowerCase() === lower || (plainToo && row.key?.toLowerCase() === lower)));
+  for (const row of stale) {
+    if (row.pinned) throw new MemoryRefused(`Your owner pinned this memory: “${row.content}”. Only they can change it.`, 409, "Tell your owner what you would change instead.");
+    if (!row.turnId && row.updatedAt > since) throw new MemoryRefused(`Your owner changed this memory themselves a moment ago: “${row.content}”. Their version stands.`, 409, "Tell your owner if you think it should change.");
+  }
+  for (const row of stale) if (!(await supersede(tx, row, next.id, now, { pinned: false }))) throw new MemoryRefused(CHANGED, 409, "Read your memories again on your next turn.");
+  return stale.length;
+}
+
+/**
+ * `node_remember` for a note of any length up to `MEMORY_INPUT_CHARS`, in one transaction: one memory up to
+ * `MEMORY_CHARS`, else numbered parts under one key (see the file's comment). The note's earlier parts in that
+ * scope are replaced; nothing is written if any of it is refused.
+ */
+export async function rememberLong(prisma: PrismaClient, input: NodeRemember): Promise<{ memories: Remembered[]; retired: number }> {
+  const content = input.content.trim();
+  const now = input.now ?? new Date();
+  const given = cleanKey(input.key);
+  if (content.length <= MEMORY_CHARS) {
+    return prisma.$transaction(async (tx) => {
+      const saved = await rememberIn(tx, { ...input, now });
+      const retired = given && !PART.test(given) ? await replaceParts(tx, input.node, given, saved.memory, [saved.memory.id], input.since, now, false) : 0;
+      return { memories: [saved], retired };
+    });
+  }
+  const base = (given?.replace(PART, "") ?? keyFromWords(content)).slice(0, KEY_CHARS - 10).trim();
+  const chunks = splitMemory(content);
+  return prisma.$transaction(async (tx) => {
+    const memories: Remembered[] = [];
+    for (const [index, chunk] of chunks.entries()) memories.push(await rememberIn(tx, { ...input, content: chunk, key: partKey(base, index + 1, chunks.length), now }));
+    const retired = await replaceParts(tx, input.node, base, memories[0]!.memory, memories.map((saved) => saved.memory.id), input.since, now, true);
+    return { memories, retired };
+  });
 }

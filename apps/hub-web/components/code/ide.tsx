@@ -245,7 +245,7 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
   // The files each open thread's turn at work is editing now, for the editor to follow.
   const [agentEditing, setAgentEditing] = useState<Record<string, string[]>>({});
   const threadList = useQuery({ queryKey: ["code-threads"], queryFn: api.codeThreads, enabled: agentMounted || splitChosen, staleTime: 5_000 });
-  const [draftProject, setDraftProject] = useState<string | null>(initialProject);
+  const [draftProject, setDraftProject] = useState<{ id: string; name: string | null } | null>(initialProject ? { id: initialProject, name: null } : null);
   const codeProjects = useCodeProjects();
   const repoPath = info.data?.repo ?? null;
   const placeKey = `${target.kind === "device" ? target.deviceId : "local"}:${repoPath ?? ""}`;
@@ -753,8 +753,8 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
   // The agent works in this folder on this computer; a thread elsewhere opens where it works.
   const here: ThreadPlace = { deviceId: target.kind === "device" ? target.deviceId : null, folder: data.repo };
   // A new thread here may start in an Ensemble project (the sidebar's project, `?project=`).
-  const draftProjectRow = draftProject ? (codeProjects.data?.projects?.find((row) => row.id === draftProject) ?? null) : null;
-  const draftPlace: ThreadPlace = { ...here, project: draftProject ? { id: draftProject, name: draftProjectRow?.name ?? "Project" } : null };
+  const draftProjectRow = draftProject ? (codeProjects.data?.projects?.find((row) => row.id === draftProject.id) ?? null) : null;
+  const draftPlace: ThreadPlace = { ...here, project: draftProject ? { id: draftProject.id, name: draftProject.name ?? draftProjectRow?.name ?? "Project" } : null };
   const isHere = (place: ThreadPlace) => (place.deviceId ?? null) === here.deviceId && place.folder === here.folder;
   const chosenThread = openThreads[placeKey];
   const threadId = chosenThread === undefined ? (threadList.data?.threads?.find((row) => isHere(row.place))?.id ?? null) : chosenThread;
@@ -1144,7 +1144,7 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
         }}
         onNew={(place) => {
           if (!place || isHere(place)) {
-            setDraftProject(place?.project?.id ?? null);
+            setDraftProject(place?.project ? { id: place.project.id, name: place.project.name || null } : null);
             openThread(null);
           } else navigate.go(agentHref(place, { thread: "new", project: place.project?.id ?? null }));
         }}
@@ -1385,6 +1385,7 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
                     onThread={(id) => (id && key === NEW_THREAD ? threadMade(key, id) : openThread(id))}
                     draft={draftPlace}
                     onDraft={null}
+                    onProject={(project) => setDraftProject(project)}
                     places={[{ deviceId: here.deviceId, name: placeName, online: reachable }]}
                     folders={[{ deviceId: here.deviceId, path: data.repo, name: repoLabel || title, branch: shortBranch(scm.data?.branch ?? data.branch) }]}
                     viewOnly={viewOnly}

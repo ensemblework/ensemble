@@ -46,8 +46,21 @@ export const BROWSER_TOOLS = [
     input: z.object({ tab, maxChars: z.number().int().min(1000).max(100_000).optional(), mode: z.enum(["full", "interactive"]).optional().describe("full (default) or interactive.") }).strict(),
   },
   {
+    name: "browser_find",
+    readOnly: true,
+    description:
+      "Find elements on a tab by their text: only the snapshot lines that contain every word of `query` (any case), each with its [ref=…] and the element it sits in (the card or row a price is in). Much cheaper than a whole browser_snapshot when you know what you look for (a price, a product name, a button label, a date).",
+    input: z.object({ tab, query: z.string().min(1).max(200), max: z.number().int().min(1).max(100).optional().describe("Lines to show (default 40).") }).strict(),
+  },
+  {
+    name: "browser_select_option",
+    description: "Choose an option in a dropdown (a <select>, shown as a combobox in the snapshot) by its ref, giving the option's visible label or value. A custom dropdown that is not a <select> is opened with browser_click and its option clicked.",
+    input: z.object({ tab, ref, values: z.array(z.string().min(1).max(200)).min(1).max(20).describe("The option's label or value (several for a multi-select).") }).strict(),
+  },
+  {
     name: "browser_click",
-    description: "Click an element by its ref from the latest snapshot. Take a new snapshot after the page changes. A click that opens a new window (a payment or sign-in popup) says which tab it is: go on there.",
+    description:
+      "Click an element by its ref from the latest snapshot. Take a new snapshot after the page changes. A click that opens a new window (a payment or sign-in popup) says which tab it is: go on there. A click that would buy, pay, book, subscribe or add to a cart is never made: report what you found instead.",
     input: z.object({ tab, ref, button: z.enum(["left", "right", "middle"]).optional(), double: z.boolean().optional() }).strict(),
   },
   {
@@ -59,12 +72,13 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_wait",
     readOnly: true,
-    description: "Wait until a CSS selector (or ref) appears, a text is shown, or the URL matches a glob such as **/dashboard; with none of them, just wait timeoutMs.",
+    description: "Wait until a CSS selector (or ref) appears, a text is shown or gone (textGone: a loading message), or the URL matches a glob such as **/dashboard; with none of them, just wait timeoutMs.",
     input: z
       .object({
         tab,
         selector: z.string().max(500).optional(),
         text: z.string().max(500).optional(),
+        textGone: z.string().max(500).optional().describe("Wait until this text is no longer shown (“Loading”, “Searching flights”)."),
         url: z.string().max(2000).optional(),
         state: z.enum(["visible", "hidden", "attached", "detached"]).optional(),
         timeoutMs: z.number().int().min(0).max(120_000).optional(),
@@ -195,7 +209,7 @@ export const BROWSER_TOOLS = [
     name: "browser_shop",
     readOnly: true,
     description:
-      "Compare a product's prices across stores in one call. Searches each store (default amazon, walmart, target, bestbuy, costco; also newegg, ebay, gamestop, bhphotovideo, or any shop's domain), up to three at once, with the delivery place set (a US state is enough: \"Wisconsin\" → ZIP 53703), and returns each store's best offers (title, price, availability, delivery, link), a screenshot of its results, and its status: ok, human_check, blocked (the site refuses automated browsing), no_results or error. Example: {query: \"PS5 console\", location: \"Wisconsin\"}. Report \"not shown\" for a store without prices; never guess one.",
+      "Compare a product's prices across stores in one call. Searches each store (default amazon, walmart, target, bestbuy, costco; in India amazon.in, flipkart, croma; also newegg, ebay, gamestop, bhphotovideo, or any shop's domain), up to three at once, with the delivery place set (a US state is enough: \"Wisconsin\" → ZIP 53703), and returns each store's best offers (title, price, availability, delivery, link), a screenshot of its results, and its status: ok, human_check, blocked (the site refuses automated browsing), no_results or error. Example: {query: \"PS5 console\", location: \"Wisconsin\"}. Report \"not shown\" for a store without prices; never guess one.",
     input: z
       .object({
         query: z.string().min(1).max(200),
