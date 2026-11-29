@@ -61,6 +61,16 @@ export const DEFAULT_TOOL_TIERS = [
     tools: ["node_create", "node_create_group", "node_routines"],
     words: [String.raw`\b(?:routines?|every (?:day|morning|evening|night|week(?:day)?|month|hour|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d+)|daily|weekly|monthly|hourly|each (?:day|morning|evening|week|month)|recurring|automat\w*|(?:a|new|another) (?:node|group|crew)\b(?!\.\w))`],
   },
+  {
+    // Research beyond a web search: papers, a paper's code and its licence, and stock quotes (assistant/tools/research.ts).
+    name: "research",
+    tools: ["hub_search_papers", "hub_paper_code", "hub_related_papers", "hub_github_repo", "hub_stock_quote"],
+    words: [
+      String.raw`\b(?:papers?|preprints?|arxiv|semantic scholar|related work|literature review|citations?|cited by)\b`,
+      String.raw`\bgithub\s+(?:repo|repos|repository|repositories|stars|licen[cs]e)\b|github\.com/[\w.-]+/[\w.-]+|\b(?:official|its|their)\s+(?:code|repo|repository|implementation)\b|\blicen[cs](?:e|es|ed|ing)\b`,
+      String.raw`\b(?:stocks?|stock (?:price|quote)s?|share prices?|tickers?|quotes?|nasdaq|nyse|nse|bse|sensex|nifty|dow jones|market cap)\b|%\s*change|\b[a-z]{1,12}\.(?:ns|bo)\b|\b(?:nse|bse|nasdaq|nyse):[a-z]`,
+    ],
+  },
 ];
 
 const regexSource = z.string().min(1).max(4_000).refine((source) => {
@@ -85,7 +95,7 @@ const count = (value: number, max = 1_000) => z.number().int().min(0).max(max).d
 
 export const ContextConfig = z.object({
   /** Change it with every change of the defaults; recorded with each turn's choices. */
-  version: z.string().max(40).default("2026-11-22.2"),
+  version: z.string().max(40).default("2026-11-30.1"),
   retrieval: z
     .object({
       enabled: z.boolean().default(true),

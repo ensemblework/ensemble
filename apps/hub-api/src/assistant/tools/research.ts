@@ -55,7 +55,7 @@ export const researchTools: AnyHubTool[] = [
       const sort = input.sort === "newest" ? "newest first" : "by relevance";
       const years = input.fromYear || input.toYear ? `, ${input.fromYear ?? "any year"} to ${input.toYear ?? "now"}` : "";
       return toolOk(
-        found.papers.length ? `${found.papers.length} papers, ${sort}${years}.` : `No papers found${years}. Try other words, or fewer.`,
+        found.papers.length ? `${found.papers.length} paper${found.papers.length === 1 ? "" : "s"}, ${sort}${years}.` : `No papers found${years}. Try other words, or fewer.`,
         { papers: found.papers.map(shown), sort: input.sort ?? "relevance", ...(found.notes.length ? { notes: found.notes } : {}) },
       );
     },
