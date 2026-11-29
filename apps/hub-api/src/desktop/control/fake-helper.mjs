@@ -142,7 +142,8 @@ const methods = {
     return { sent: true, typed: { keysym: text.length, atspi: 0, clipboard: 0, untyped: 0 }, stopped: state.typing ? state.typing.stopped : null };
   },
   "a11y.focus": (params) => ({ ...state.focus, ...(params.documents === false ? { documents: undefined } : {}) }),
-  "a11y.apps": () => ({ apps: state.apps, units: [] }),
+  // `appsNext`: the lists the next calls answer, one each (windows that change while a picture is taken).
+  "a11y.apps": () => ({ apps: state.appsNext?.length ? state.appsNext.shift() : state.apps, units: [] }),
   "a11y.tree": () => state.tree,
   "a11y.do": (params) => {
     const element = state.tree.elements.find((item) => item.id === params.element);

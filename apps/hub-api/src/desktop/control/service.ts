@@ -772,26 +772,29 @@ export class DesktopService {
     let session: Session;
     let shot: CaptureResult;
     let screen: ScreenRef;
+    let appsBefore: HelperApp[] | null | undefined;
+    let appsAfter: HelperApp[] | null | undefined;
     const id = newCaptureId();
     const path = join(this.options.captureDir, `${id}.jpg`);
     try {
       session = await this.ensureSession(deadline);
       screen = this.pickScreen(session, input.display ?? this.screenOf(caller.key, session));
       await this.ensureCaptureDir();
+      // A look the owner is to see: the windows that show just before and just after its picture (owner-asked.ts).
+      if (input.share) appsBefore = await this.showingApps(deadline);
       shot = await this.call<CaptureResult>(
         "frame.capture",
         { display: screen.node, settle: { min_ms: 0, timeout_ms: 1_500 }, max_long_edge: MAX_LONG_EDGE, format: "jpeg", quality: 75, save_path: path, inline: Boolean(caller.inline) },
         deadline,
         { maxMs: 15_000 },
       );
+      if (input.share) appsAfter = await this.showingApps(deadline);
     } catch (error) {
       const failure = fromHelper(error);
       if (failure.code !== "bad_input") this.ledger.owe(caller.key, failure.message);
       throw failure;
     }
     const focus = await this.call<FocusInfo>("a11y.focus", { text: true, documents: true }, deadline, { maxMs: 8_000 }).catch(() => null);
-    // A look the owner is to see: the windows that show at the moment of its picture.
-    const apps = input.share ? await this.showingApps(deadline) : undefined;
     let tree: TreeResult | null = null;
     const notes: string[] = [];
     if (input.elements !== false) {
@@ -824,7 +827,7 @@ export class DesktopService {
       // A helper that cannot write JPEG (macOS) names the picture it wrote.
       path: shot.image.path ?? path,
       focus,
-      ...(apps !== undefined ? { apps } : {}),
+      ...(input.share ? { apps: appsAfter ?? null, appsBefore: appsBefore ?? null } : {}),
     });
     void this.pruneScreenshots();
     if (shot.settled === false) notes.push("The screen was still changing when this was taken.");
@@ -899,7 +902,9 @@ export class DesktopService {
       const path = join(this.options.captureDir, `${id}.png`);
       await this.ensureCaptureDir();
       const counter = this.lease.counter;
+      const appsBefore = input.share ? await this.showingApps(deadline) : undefined;
       const shot = await this.call<CaptureResult>("frame.capture", { display: screen.node, crop: [region.x, region.y, region.width, region.height], max_long_edge: MAX_LONG_EDGE, format: "png", save_path: path, inline: Boolean(caller.inline) }, deadline, { maxMs: 15_000 });
+      const appsAfter = input.share ? await this.showingApps(deadline) : undefined;
       if (this.lease.counter !== counter) {
         await rm(path, { force: true }).catch(() => undefined);
         throw new DesktopError("owner_has_control", "Your owner took over while the screen was being read, so that picture was discarded.", "no");
@@ -919,7 +924,7 @@ export class DesktopService {
         tree: root?.tree ?? null,
         path,
         focus: root?.focus ?? null,
-        ...(input.share ? { apps: await this.showingApps(deadline) } : {}),
+        ...(input.share ? { apps: appsAfter ?? null, appsBefore: appsBefore ?? null } : {}),
       });
       void this.pruneScreenshots();
       return { ...this.observation(capture, shot, null, null, session, []), zoomOf: capture.parent!, region: capture.region };
@@ -927,14 +932,18 @@ export class DesktopService {
   }
 
   /**
-   * What a held capture shows (owner-asked.ts): the app in front as the desktop said when it was taken,
-   * its accessible text (its tree, when the tree read is of that app), the apps with a window showing now,
-   * and the pages browsers show. Read failures leave it flagged, never cleared.
+   * What a held screenshot shows (owner-asked.ts): the app in front as the desktop said when it was taken
+   * (an app this service launched by its catalog id, from its process, never its window's title), its
+   * accessible text (its tree, when the tree read is of that app), the apps with a window showing just
+   * before and just after the picture, and the pages browsers show. Read failures leave it flagged.
    */
-  private async shownOf(input: { whole: boolean; focus: FocusInfo | null; tree: Capture["tree"]; apps: readonly HelperApp[] | null }): Promise<ShownOnScreen> {
+  private async shownOf(input: { whole: boolean; focus: FocusInfo | null; tree: Capture["tree"]; apps: readonly HelperApp[] | null; before: readonly HelperApp[] | null }): Promise<ShownOnScreen> {
     const { focus, tree, apps } = input;
     const app = focus?.app && !focus.shell ? focus.app : null;
-    const front = app ? { name: app.name, id: app.app_id, window: focus?.window?.title ?? null, pid: app.pid } : tree ? { name: tree.app.name, id: tree.app.id, window: tree.window, pid: tree.app.pid } : null;
+    const seen = app ? { name: app.name, id: app.app_id, window: focus?.window?.title ?? null, pid: app.pid } : tree ? { name: tree.app.name, id: tree.app.id, window: tree.window, pid: tree.app.pid } : null;
+    // An app this service launched goes by the catalog's id it was launched as (Settings runs as gnome-control-center).
+    const known = seen ? ((seen.pid ? this.launched.get(`pid:${seen.pid}`) : undefined) ?? this.launched.get(`name:${seen.name.trim().toLowerCase()}`)) : undefined;
+    const front = seen && known ? { ...seen, id: known.id } : seen;
     const sameApp = Boolean(front && tree && (front.pid && tree.app.pid ? front.pid === tree.app.pid : front.name === tree.app.name));
     const text = sameApp ? [...tree!.elements.values()].flatMap((element) => [element.name, typeof element.value === "string" ? element.value : ""]) : [];
     if (typeof focus?.focused?.text === "string") text.push(focus.focused.text);
@@ -944,6 +953,7 @@ export class DesktopService {
       front,
       text,
       apps,
+      before: input.before,
       documents: focus?.documents ?? [],
       secrets: (await this.options.secretValues?.().catch(() => [] as string[])) ?? [],
       sites: this.options.captureSites?.() ?? { never: [], preview: [] },
@@ -957,12 +967,13 @@ export class DesktopService {
     return this.call<{ apps: HelperApp[] }>("a11y.apps", {}, deadline, { maxMs: 8_000 }).then((answer) => answer.apps, () => null);
   }
 
-  /** The front app's elements and the windows showing now, as a look reads them, for `shownOf`. */
+  /** The windows showing now (read first, closest to a picture just taken), the front app and its elements, for `shownOf`. */
   private async frontNow(deadline: Deadline): Promise<{ focus: FocusInfo | null; tree: Capture["tree"]; apps: HelperApp[] | null }> {
+    const apps = await this.showingApps(deadline);
     const focus = await this.call<FocusInfo>("a11y.focus", { text: true, documents: true }, deadline, { maxMs: 8_000 }).catch(() => null);
     const target = focus?.app && !focus.shell ? (focus.app.pid ?? focus.app.name) : null;
     const read = target === null ? null : await this.call<TreeResult>("a11y.tree", { app: target, max_elements: 120 }, deadline, { maxMs: 8_000 }).catch(() => null);
-    return { focus, tree: read ? { id: read.tree_id, app: { name: read.app.name, id: read.app.app_id, pid: read.app.pid, toolkit: read.app.toolkit }, window: read.window.title, elements: new Map(read.elements.map((element) => [element.id, element])) } : null, apps: await this.showingApps(deadline) };
+    return { focus, tree: read ? { id: read.tree_id, app: { name: read.app.name, id: read.app.app_id, pid: read.app.pid, toolkit: read.app.toolkit }, window: read.window.title, elements: new Map(read.elements.map((element) => [element.id, element])) } : null, apps };
   }
 
   /**
@@ -987,7 +998,7 @@ export class DesktopService {
       }
       const size = (await stat(path)).size;
       // What showed when the picture was taken: its look's focus and elements, and the windows read with it.
-      const shown = await this.shownOf({ whole: !capture.parent, focus: capture.focus ?? null, tree: capture.tree, apps: capture.apps ?? null }).catch(() => null);
+      const shown = await this.shownOf({ whole: !capture.parent, focus: capture.focus ?? null, tree: capture.tree, apps: capture.apps ?? null, before: capture.appsBefore ?? null }).catch(() => null);
       return { path, kind: "image", mime: png ? "image/png" : "image/jpeg", size, width: capture.image.width, height: capture.image.height, held: true, reason: DESKTOP_HOLD_REASON, ...(shown ? { shown } : {}) };
     }
     throw new DesktopError("failed", "Too many screenshots are kept for this work already.", "no");
@@ -1647,8 +1658,9 @@ export class DesktopService {
       for (let n = 1; n < 1000; n += 1) {
         const path = join(input.evidenceDir, `${base}${n === 1 ? "" : `-${n}`}.png`);
         if (await stat(path).then(() => true, () => false)) continue;
+        const before = await this.showingApps(deadline);
         const shot = await this.call<CaptureResult>("frame.capture", { display: screen.node, settle: { min_ms: 0, timeout_ms: 1_000 }, max_long_edge: 0, format: "png", save_path: path, inline: false }, deadline, { maxMs: 20_000 });
-        const shown = await this.frontNow(deadline).then((now) => this.shownOf({ whole: true, ...now })).catch(() => null);
+        const shown = await this.frontNow(deadline).then((now) => this.shownOf({ whole: true, ...now, before })).catch(() => null);
         return { path, mime: "image/png", size: shot.image.bytes, width: shot.image.width, height: shot.image.height, held: true, reason: DESKTOP_HOLD_REASON, ...(shown ? { shown } : {}) };
       }
       throw new DesktopError("failed", "Too many screenshots with that name.", "no");

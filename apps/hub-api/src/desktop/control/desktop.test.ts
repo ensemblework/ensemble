@@ -418,6 +418,12 @@ test("an app the node opened is one app however the desktop names it: Settings, 
   const acted = await call("desktop_act", { screen: "agent", foreground: true, steps: [{ action: "type", text: "About" }] });
   assert.equal(acted.status, 200, `no second card for the same app: ${JSON.stringify(acted.body.ask ?? acted.body)}`);
   assert.equal(rules.length, 1);
+  // Shared, it goes by the id it was launched as (never by its window's title): the server can match "Settings".
+  const look = await call("desktop_observe", { screen: "agent", share: true });
+  assert.equal(look.status, 400, "no upload id here: what it shows is checked below through the service");
+  const seen = await agent.service.observe(caller("node:n1:plan-1"), { share: true });
+  const shared = await agent.service.shareCapture(caller("node:n1:plan-1"), seen.captureId, join(root, "evidence-settings"));
+  assert.deepEqual([shared.shown?.app, shared.shown?.appId], ["gnome-control-center", "org.gnome.Settings"]);
   // Another program with that kind of name is still asked about on its own.
   await agent.set({ focus: { app: { name: "Terminal", toolkit: "GTK", pid: 66, app_id: "org.gnome.Ptyxis" }, window: { index: 0, title: "~", role: "frame" }, shell: false, prompt: null, focused: { role: "terminal", name: "", editable: true }, documents: [] } });
   const terminal = await call("desktop_act", { screen: "agent", foreground: true, steps: [{ action: "type", text: "ls" }] });
@@ -785,6 +791,17 @@ test("a held capture says what it shows: the app in front, other windows, and wh
   await agent.set({ apps: [{ name: "Calculator", toolkit: "GTK", pid: 501, app_id: "org.gnome.Calculator", windows: [{ index: 0, title: "Calculator", role: "frame", active: true, showing: true, iconified: false }] }, { name: "KeePassXC", toolkit: "Qt", pid: 777, app_id: null, windows: [{ index: 0, title: "Passwords", role: "frame", active: false, showing: true, iconified: false }] }] });
   const copy = await agent.service.shareCapture(looker, look.captureId, join(root, "evidence-frame"));
   assert.deepEqual([copy.shown?.others, copy.shown?.flagged], [[], null], "the windows of the moment it was taken");
+  // Windows that came or went while the picture was taken hold it: they are read just before and just after it.
+  const calculatorOnly = [{ name: "Calculator", toolkit: "GTK", pid: 501, app_id: "org.gnome.Calculator", windows: [{ index: 0, title: "Calculator", role: "frame", active: true, showing: true, iconified: false }] }];
+  await agent.set({ apps: calculatorOnly, appsNext: [[...calculatorOnly, { name: "Signal", toolkit: "GTK", pid: 888, app_id: null, windows: [{ index: 0, title: "Signal", role: "frame", active: false, showing: true, iconified: false }] }], calculatorOnly] });
+  const moving = await agent.service.observe(looker, { share: true });
+  const moved = await agent.service.shareCapture(looker, moving.captureId, join(root, "evidence-frame"));
+  assert.equal(moved.shown?.flagged, "The windows on the screen changed while the picture was taken, so it cannot be checked.");
+  // A notification of the desktop (a banner with a code) holds it.
+  await agent.set({ apps: [...calculatorOnly, { name: "gnome-shell", toolkit: "St", pid: 2, app_id: null, windows: [{ index: 0, title: "Your code is 424242", role: "notification", active: false, showing: true, iconified: false }] }] });
+  const banner = await agent.service.observe(looker, { share: true });
+  assert.equal((await agent.service.shareCapture(looker, banner.captureId, join(root, "evidence-frame"))).shown?.flagged, "A notification of the desktop shows on the screen, and it cannot be checked.");
+  await agent.set({ apps: calculatorOnly });
   // A recording always waits for the preview: it says nothing for the server to release it by.
   const recorder = caller();
   await agent.service.recordStart(recorder, { evidenceDir: join(root, "evidence-shown") });

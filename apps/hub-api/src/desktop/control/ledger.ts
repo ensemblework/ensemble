@@ -32,6 +32,8 @@ export type Capture = {
   focus?: FocusInfo | null;
   /** The apps with their windows when it was taken, read for a look the owner is to see (`share`); null when they could not be listed. */
   apps?: HelperApp[] | null;
+  /** The same, read just before the picture: a difference holds a shared copy. */
+  appsBefore?: HelperApp[] | null;
   /** Elements only, no screenshot: its element ids may be aimed at, never coordinates. */
   treeOnly?: boolean;
 };
