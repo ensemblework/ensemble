@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { parseHtml, querySelector, textOf } from "../html.js";
 import { asksForPincode, pincodeStock, shopSummary, type ShopResult } from "./index.js";
-import { productQuery, readTitle, whatWasListed } from "./match.js";
+import { matchOffer, productQuery, readTitle, whatWasListed } from "./match.js";
 import { rankOffers, recipeOffers, storeOffers, type Offer } from "./offers.js";
 import { recipeFor } from "./recipes.js";
 
@@ -185,7 +185,7 @@ test("the summary names the listing chosen and why, and says plainly when a stor
     location: { label: "India", country: "IN" },
     stores: [
       { store: "flipkart", name: "Flipkart", status: "ok", url: "https://www.flipkart.com/search?q=PS5%20console", offers: flipkartOffers, searched: ["Sony PlayStation 5 Slim disc edition console", "PS5 console"], mode: "browser" },
-      { store: "amazon.in", name: "Amazon (amazon.in)", status: "no_results", url: "https://www.amazon.in/s?k=PS5%20console", offers: [], note: "Amazon (amazon.in) lists no PS5 Slim with a disc drive, not a bundle: its results held 14 accessories or other devices.", searched: ["Sony PlayStation 5 Slim disc edition console", "PS5 console"], mode: "browser" },
+      { store: "amazon.in", name: "Amazon (amazon.in)", status: "no_results", url: "https://www.amazon.in/s?k=PS5%20console", offers: rankOffers(read("amazon.in", AMAZON_IN), OWNER, 5).filter((offer) => offer.match?.fit === "other"), note: "Couldn't confirm a PS5 Slim with a disc drive, not a bundle at Amazon (amazon.in): none of the 14 listings read is it (13 accessories or other devices and 1 bundle); the closest are given.", searched: ["Sony PlayStation 5 Slim disc edition console", "PS5 console"], mode: "browser" },
     ],
     files: [],
   };
@@ -194,7 +194,7 @@ test("the summary names the listing chosen and why, and says plainly when a stor
   assert.match(text, /- Flipkart: best match: SONY PS5 Console \(CFI-2116A01Y\) 1 TB with ASTRO’s PLAYROOM: ₹69,990 \(listed, no out-of-stock mark\) https:\/\/www\.flipkart\.com\/\S+ \[CFI-2116A01Y: the Slim with a disc drive\]/);
   assert.match(text, /not it: SONY PS5 Console Digital \(CFI-2116B01Y\) 825 GB with ASTRO’S Playroom: ₹64,990 \(Only few left\) \S+ \[CFI-2116B01Y: the Slim Digital Edition, without a disc drive\]/);
   assert.match(text, /Searched “Sony PlayStation 5 Slim disc edition console”, then “PS5 console”\./);
-  assert.match(text, /- Amazon \(amazon\.in\): no results\. Amazon \(amazon\.in\) lists no PS5 Slim/);
+  assert.match(text, /- Amazon \(amazon\.in\): no results\. not it: Sony PS5 PlayStation 5 Slim - Disc Edition \+ GTA VI Special Edition Extra Controller: ₹93,990 .*\[a bundle \(\+ GTA VI Special Edition Extra Controller\)\]\. Couldn't confirm a PS5 Slim with a disc drive, not a bundle at Amazon/);
 });
 
 test("a match first, then close ones; nothing an owner did not ask for when the product is known", () => {
@@ -206,4 +206,31 @@ test("a match first, then close ones; nothing an owner did not ask for when the 
     ["PlayStation®5 console – 1TB", "close"],
   ]);
   assert.equal(ranked[2]!.match?.why, "a PS5; its title does not say which model, nor whether it has a disc drive");
+});
+
+test("one letter and every number count: Series X is not Series S, iPhone 15 is not 15 Pro or 150; a tier the owner did not name is close, never the match", () => {
+  const offer = (title: string): Offer => ({ title, price: 1, priceText: "₹1", currency: "INR", url: null });
+  const xbox = rankOffers([offer("Microsoft Xbox Series S 512GB Console"), offer("Microsoft Xbox Series X 1TB Console")], "Xbox Series X", 3);
+  assert.deepEqual(xbox.map((row) => [row.title, row.match?.fit]), [["Microsoft Xbox Series X 1TB Console", "match"], ["Microsoft Xbox Series S 512GB Console", "close"]]);
+  assert.notEqual(matchOffer(offer("Microsoft Xbox Series S 512GB Console"), "Xbox Series X").fit, "match");
+  const iphone = rankOffers([offer("Apple iPhone 15 Pro 128GB"), offer("Apple iPhone 15 128GB (Black)"), offer("Apple iPhone 15 Plus 128GB"), offer("Apple iPhone 14 128GB"), offer("Apple iPhone 150 Silicone Case")], "iPhone 15 128GB", 5);
+  assert.equal(iphone[0]!.title, "Apple iPhone 15 128GB (Black)");
+  assert.deepEqual(iphone.filter((row) => row.match?.fit === "match").map((row) => row.title), ["Apple iPhone 15 128GB (Black)"]);
+  assert.deepEqual(matchOffer(offer("Apple iPhone 15 Pro 128GB"), "iPhone 15 128GB"), { ...matchOffer(offer("Apple iPhone 15 Pro 128GB"), "iPhone 15 128GB"), fit: "close", why: "its title adds “Pro”" });
+  assert.equal(matchOffer(offer("Apple iPhone 15 Plus 128GB"), "iPhone 15 128GB").why, "its title adds “Plus”");
+  assert.notEqual(matchOffer(offer("Apple iPhone 14 128GB"), "iPhone 15 128GB").fit, "match", "14 is not 15");
+  assert.notEqual(matchOffer(offer("Apple iPhone 150 Silicone Case"), "iPhone 15 128GB").fit, "match");
+  assert.equal(matchOffer(offer("Apple iPhone 15 Pro 128GB"), "iPhone 15 Pro").fit, "match", "the tier asked for");
+  assert.equal(matchOffer(offer("Apple iPhone 15 (128GB) - Black"), "iPhone 15 128 GB").fit, "match", "a size and its unit, together or apart");
+  assert.equal(matchOffer(offer("Apple iPhone 15 (128 GB) - Black"), "iPhone 15 128GB").fit, "match");
+  assert.deepEqual([matchOffer(offer("Sony PlayStation 5 Pro Console 2TB"), "PS5 console").fit, matchOffer(offer("Sony PlayStation 5 Pro Console 2TB"), "PS5 console").why], ["close", "the PS5 Pro; the owner did not ask for the Pro"]);
+});
+
+test("a console with games is a bundle, not an accessory; a pack is a bundle; an accessory pack stays an accessory", () => {
+  assert.deepEqual([readTitle("PlayStation 5 Slim with 2 Games").kind, readTitle("PlayStation 5 Slim with 2 Games").bundle], ["product", "with 2 Games"]);
+  assert.deepEqual([readTitle("Sony PS5 Slim Console - Marvel's Spider-Man 2 Pack").kind, readTitle("Sony PS5 Slim Console - Marvel's Spider-Man 2 Pack").bundle], ["product", "2 Pack"]);
+  assert.equal(readTitle("PS5 Controller Charging Dock Twin Pack").kind, "accessory");
+  assert.equal(readTitle("Charging Stand for PS5 Slim with 2 Controller Slots").kind, "accessory");
+  const ranked = rankOffers([{ title: "PlayStation 5 Slim with 2 Games", price: 64990, priceText: "₹64,990", currency: "INR", url: null }], OWNER, 3);
+  assert.deepEqual(ranked.map((row) => [row.match?.fit, row.match?.why]), [["other", "a bundle (with 2 Games)"]]);
 });

@@ -88,18 +88,24 @@ const SAME: Record<string, string[]> = {
 
 const normal = (text: string) => text.replace(/[®™©]/g, "").replace(/[’‘]/g, "'");
 
+/** Words that say nothing of the product. One letter or a number does ("Series X", "iPhone 15"). */
+const FILLER = new Set(["a", "an", "the", "of", "for", "and", "with", "in", "on", "to", "by"]);
+
 function words(text: string): string[] {
   return normal(text)
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .split(/\s+/)
-    .filter((word) => word.length >= 2);
+    .filter((word) => word && !FILLER.has(word));
 }
+
+/** A tier of a product line its name adds ("iPhone 15 Pro", "Series S"): a title with one the owner did not name is close, not the match. */
+const TIERS = new Set(["pro", "plus", "max", "mini", "ultra", "lite", "s", "x", "se", "fe", "xl"]);
 
 /** What a bundle's title adds ("Fortnite Bundle", "+ GTA VI …"), or null. Astro's Playroom comes on every PS5. */
 function bundleOf(title: string): string | null {
   const text = normal(title);
-  const named = /\b(?:[\w'-]+\s)?(?:bundle|combo)\b/i.exec(text);
+  const named = /\b(?:[\w'-]+\s)?(?:bundle|combo|pack)\b/i.exec(text);
   if (named) return named[0].trim();
   const plus = /(?<![\d+])\+(?!\+)\s*([^+|,()]{2,60})/.exec(text);
   if (plus) return `+ ${plus[1]!.trim()}`;
@@ -147,12 +153,12 @@ export function readTitle(title: string): TitleReading {
   const drive = code?.drive ?? (model === "pro" ? null : (drives?.drive ?? null));
   const driveBy = code?.drive ? code.text : drive ? (drives?.by ?? null) : null;
   const madeFor = new RegExp(String.raw`\b(?:for|compatible with|fits|suitable for)\b.{0,60}?(?:${PS5_NAME}|console|playstation)`, "i").test(text);
-  // What a bundle adds after its "+" ("+ … Extra Controller") does not make the console an accessory.
-  const head = text.split(/(?<![\d+])\+(?!\+)/)[0]!;
+  // What a bundle adds ("+ … Extra Controller", "with 2 Games") does not make the console an accessory.
+  const head = text.split(/(?<![\d+])\+(?!\+)|\bwith\b(?=[^|,()]{0,40}?\b(?:games?|vouchers?|vr\s?2|headset)\b)/i)[0]!;
   let kind: TitleReading["kind"];
   if (ACCESSORY.test(head) && (madeFor || !WHOLE.test(head) || ONLY_ACCESSORY.test(head))) kind = "accessory";
   else if (LOOKALIKE.test(text) || madeFor) kind = "other";
-  else if (family.itself.test(text) || code) kind = "product";
+  else if (family.itself.test(head) || code) kind = "product";
   else {
     // Nothing but the name, a brand, a size or a colour ("Sony PlayStation 5 (1TB, White)"): the thing itself.
     const rest = words(text.replace(family.name, " ")).filter((item) => !/^(?:sony|\d+(?:tb|gb)|tb|gb|ssd|white|black|edition|slim|pro|disc|digital)$/.test(item));
@@ -215,9 +221,22 @@ export function productQuery(query: string): ProductQuery {
 
 const has = (title: string, word: string) => {
   const lower = normal(title).toLowerCase();
+  // One letter, two, or a number is a word of its own: "x" is not in "Xbox", "15" not in "150".
+  if (word.length <= 2 || /^\d+$/.test(word)) {
+    const tokens = words(lower);
+    // A size and its unit, together or apart: "128" in "128gb", "gb" in "128gb".
+    return tokens.includes(word) || tokens.some((token) => (/^\d+$/.test(word) ? new RegExp(`^${word}[a-z]+$`) : new RegExp(`^\\d+${word}$`)).test(token));
+  }
   const compact = lower.replace(/[^\p{L}\p{N}]/gu, "");
   return [word, ...(SAME[word] ?? [])].some((form) => lower.includes(form) || compact.includes(form.replace(/[^\p{L}\p{N}]/gu, "")));
 };
+
+/** The tiers a title adds that the owner's words do not name ("Pro" for "iPhone 15"). */
+const addedTiers = (title: string, asked: string) => {
+  const said = new Set(words(asked));
+  return [...new Set(words(title).filter((word) => TIERS.has(word) && !said.has(word)))];
+};
+const tierName = (word: string) => (word.length <= 2 ? word.toUpperCase() : `${word[0]!.toUpperCase()}${word.slice(1)}`);
 
 /** How well an offer is the product asked for: its score (higher first; 0 or less is left out), its fit and why. */
 export function matchOffer(offer: Pick<Offer, "title" | "price" | "sponsored">, query: string | ProductQuery): { score: number; fit: Fit; why: string } {
@@ -255,6 +274,9 @@ export function matchOffer(offer: Pick<Offer, "title" | "price" | "sponsored">, 
   if (reading.bundle && asked.bundle === null) return { score: score - 0.15 + 0.5, fit: "close", why: `a bundle (${reading.bundle}); ${plain}` };
   if (REFURBISHED.test(offer.title)) return { score: score - 0.2 + 0.5, fit: "close", why: `${REFURBISHED.exec(offer.title)![0].toLowerCase()}; ${plain}` };
   if (unknown.length) return { score: score + 0.5, fit: "close", why: `${said}; its title does not say ${unknown.join(", nor ")}` };
+  // A tier the owner did not name (the Pro of "PS5 console").
+  const tier = family.models.find((row) => row.id === reading.model && row.id === "pro");
+  if (tier && !asked.model) return { score: score + 0.5, fit: "close", why: `${tier.meaning}; the owner did not ask for the ${tier.label}` };
   return { score: score + 1, fit: "match", why: plain };
 }
 
@@ -276,6 +298,8 @@ function wordsMatch(offer: Pick<Offer, "title">, asked: ProductQuery, tail: numb
   score += tail;
   if (accessory) return { score, fit: "other", why: "an accessory for it" };
   if (bundle) return { score, fit: "other", why: `a bundle (${bundle})` };
+  const tiers = addedTiers(offer.title, asked.search);
+  if (!missing.length && wanted.length && tiers.length) return { score: score + 0.5, fit: "close", why: `its title adds ${tiers.map((word) => `“${tierName(word)}”`).join(", ")}` };
   if (!missing.length && wanted.length) return { score: score + 1, fit: refurbished ? "close" : "match", why: refurbished ? "refurbished or used" : "every word asked is in its title" };
   if (score >= 0.5) return { score: score + 0.5, fit: "close", why: `its title lacks ${missing.map((word) => `“${word}”`).join(", ")}` };
   return { score, fit: "other", why: "few of the words asked" };
