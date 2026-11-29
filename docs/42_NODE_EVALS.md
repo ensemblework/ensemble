@@ -60,6 +60,8 @@ The integrated crew brain (`node-brain/collab` 11276bb9) against that baseline, 
 
 Regressions, each with its cause in the comparison: more input tokens per lead turn on the two smallest tasks (the lead now answers its agents' questions), the first row 9 to 13 s later, and in one `graphkit-plain` run of three a tester asking twice to run commands itself and a step that blocked a second time going to the owner before the lead.
 
+Eval v2's fast tier, first run (2026-11-30): Ensemble Node at e7165628 (`main` 25e8d6fb with this harness; nodes `gpt-6.1-terra`, coding sessions `mai-code-2`, medium, realistic, cards answered after 30 s) against Grok Bot + Cursor, both judged blind by Claude Opus 5.5 on the same rubric: [`v2-fast-scoreboard.md`](../eval/node/results/v2-fast-scoreboard.md), from [`v2-node-fast`](../eval/node/results/2026-11-29T19-12-44-v2-node-fast.md). Both pass 10 of 14; Node's rubric mean is 3.54 against 3.34, with 30 rows and 7 cards for the owner against 102 and 32, but 42 minutes against 27 and 131 Copilot credits. Node fails `cu-record` (no video encoder, then asks for `sudo apt-get install ffmpeg`), `shop-ps5` (misses Croma), `news-tech` (one outlet, no dates) and `code-team-mini` (the tester's spec-first tests use the wrong key and the plan stalls into an owner card); the run's `checks` columns there are only the deterministic half, graded inside the harness, where GitHub lookups and some references are unavailable, so the scoreboard is the result.
+
 ## Running it
 
 From the repository root, with the agent installed and signed in on this computer:
