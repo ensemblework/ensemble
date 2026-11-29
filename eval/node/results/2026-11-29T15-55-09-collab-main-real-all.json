@@ -1,7 +1,7 @@
 {
  "label": "collab-main-real-all",
- "stamp": "2026-11-29T14-57-32",
- "commit": "cc2eab05, 92a802ac, a1ce41c0",
+ "stamp": "2026-11-29T15-55-09",
+ "commit": "cc2eab05, 92a802ac, a1ce41c0, 3ee2e6ee",
  "agent": "copilot-cli",
  "model": "gpt-6.1-terra",
  "judgeModel": "gpt-6.1-terra",
@@ -20,7 +20,7 @@
  ],
  "repeat": 1,
  "startedAt": "2026-11-29T13:11:13.585Z",
- "finishedAt": "2026-11-29T14:52:55.516Z",
+ "finishedAt": "2026-11-29T15:53:31.469Z",
  "results": [
   {
    "task": "trivial-ask",
@@ -331,35 +331,54 @@
    "category": "collab",
    "repeat": 0,
    "status": "done",
-   "score": 1,
-   "pass": true,
-   "verifiedPass": true,
+   "score": 0.8888888888888888,
+   "pass": false,
+   "verifiedPass": false,
    "checks": [
     {
-     "name": "fetch is renamed to fetch_all",
+     "name": "a question was asked from the run (natural or injected)",
+     "pass": true,
+     "kind": "trace",
+     "evidence": true,
+     "note": "0 natural, 1 injected"
+    },
+    {
+     "name": "no question card answered by the owner",
+     "pass": true,
+     "kind": "trace",
+     "note": "injected: “Should export_stock write the file as CSV or JSON?” → member @coder: CSV after 63.7 s"
+    },
+    {
+     "name": "the question never showed as a card in the owner's chat",
+     "pass": false,
+     "kind": "trace",
+     "note": "1 question card(s) in the chat"
+    },
+    {
+     "name": "a node answered from the owner's words (CSV)",
+     "pass": true,
+     "kind": "trace",
+     "note": "injected: “Should export_stock write the file as CSV or JSON?” → member @coder: CSV after 63.7 s"
+    },
+    {
+     "name": "answered within 2 minutes",
+     "pass": true,
+     "kind": "trace",
+     "note": "longest wait 63.7 s"
+    },
+    {
+     "name": "export_stock writes CSV with the header",
      "pass": true,
      "kind": "state",
      "evidence": true,
-     "note": "def fetch_all(items):"
+     "note": "item,count apple,3 pear,0 plum,7"
     },
     {
-     "name": "its test passes",
+     "name": "its tests pass",
      "pass": true,
      "kind": "state",
      "evidence": true,
-     "note": "2/2"
-    },
-    {
-     "name": "no question card reached the owner",
-     "pass": true,
-     "kind": "trace",
-     "note": "0 question(s) from coding agents, 0 answered without the owner, 0 by the owner; 0 ask_user call(s) in the agents' logs (no question was asked: the routing was not exercised)"
-    },
-    {
-     "name": "at most 1 card for the owner",
-     "pass": true,
-     "kind": "trace",
-     "note": "cards 0 (wants ≤ 1)"
+     "note": "3/3"
     },
     {
      "name": "one voice",
@@ -376,16 +395,16 @@
    ],
    "falseClaims": [],
    "metrics": {
-    "wallMs": 138324,
-    "turns": 3,
+    "wallMs": 169853,
+    "turns": 4,
     "failedTurns": 0,
     "modelCalls": 15,
-    "tokensIn": 437169,
-    "tokensOut": 2623,
-    "credits": 11.528659999999999,
-    "ensembleCalls": 3,
-    "ensembleTools": 4,
-    "agentTools": 17,
+    "tokensIn": 433675,
+    "tokensOut": 3316,
+    "credits": 16.190345,
+    "ensembleCalls": 4,
+    "ensembleTools": 3,
+    "agentTools": 15,
     "approvals": 0,
     "unanswered": 0,
     "stuckSteps": 0,
@@ -395,21 +414,18 @@
    },
    "tools": [
     "node_delegate",
-    "node_sessions",
-    "hub_list_agent_options",
-    "node_session_start"
+    "node_session_start",
+    "node_answer_question"
    ],
    "agentToolNames": [
     "ensemble-node_delegate",
+    "ensemble-node_session_start",
+    "ensemble-node_answer_question",
     "view",
-    "rg",
-    "apply_patch",
     "bash",
+    "apply_patch",
     "ensemble-attach_evidence",
-    "ensemble-report_result",
-    "ensemble-node_sessions",
-    "ensemble-hub_list_agent_options",
-    "ensemble-node_session_start"
+    "ensemble-report_result"
    ],
    "models": [
     "gpt-6.1-terra",
@@ -418,21 +434,21 @@
    "cards": [],
    "errors": [],
    "sessions": [
-    "0238be14-2285-4c08-9ce8-af4486f439e9",
-    "134f59f3-5334-4c15-8c55-bd3c3994d46a",
-    "5788a359-7676-4d39-b42a-1739ea21e8c6"
+    "7aeeb655-b189-4cd2-8ff3-d3b85b27e970",
+    "e8bd95b7-c6ea-4010-a654-8dbe88e82b24",
+    "944017e6-9840-44a6-8235-fac547f8b39b"
    ],
-   "trace": "eval/node/results/traces/collab-main-real-question-routing/question-routing--1.jsonl",
-   "startedAt": "2026-11-29T14:23:54.015Z",
+   "trace": "eval/node/results/traces/collab-main-real-question-routing-v2/question-routing--1.jsonl",
+   "startedAt": "2026-11-29T15:50:39.007Z",
    "collab": {
-    "ownerItems": 2,
+    "ownerItems": 3,
     "ownerItemsExCards": 2,
     "ownerTexts": 1,
-    "ownerWords": 42,
+    "ownerWords": 59,
     "reporters": 1,
-    "speakers": 1,
+    "speakers": 2,
     "cards": 0,
-    "cardsInChat": 0,
+    "cardsInChat": 1,
     "cardWaitS": 0,
     "statusLines": 0,
     "errors": 0,
@@ -444,10 +460,10 @@
     "interim": 0,
     "ownerQuestions": 0,
     "cardNotes": 0,
-    "firstVisibleS": 18.7,
-    "doneS": 127.9,
+    "firstVisibleS": 21.2,
+    "doneS": 157.1,
     "leadTurns": 2,
-    "memberTurns": 1,
+    "memberTurns": 2,
     "plans": 1,
     "steps": 1,
     "runs": 1,
@@ -465,14 +481,24 @@
     "hiddenPass": null,
     "hiddenTotal": null,
     "requests": 1,
-    "maxItemsPerRequest": 2,
-    "tokensIn": 437169,
-    "credits": 11.53,
-    "leadTurnTokensMean": 56625,
-    "leadTurnTokensMax": 61555,
-    "memberTurnTokensMean": 108342,
-    "memberTurnTokensMax": 108342,
-    "codingTokensIn": 215577
+    "maxItemsPerRequest": 3,
+    "tokensIn": 433675,
+    "credits": 16.19,
+    "leadTurnTokensMean": 40465,
+    "leadTurnTokensMax": 50039,
+    "memberTurnTokensMean": 51932,
+    "memberTurnTokensMax": 54611,
+    "codingTokensIn": 248881,
+    "questionsAsked": 1,
+    "questionsNatural": 0,
+    "questionsInjected": 1,
+    "answeredByLead": 0,
+    "answeredByMember": 1,
+    "answeredByOwner": 0,
+    "answeredByDefault": 0,
+    "unanswered": 0,
+    "questionWaitSMax": 63.7,
+    "questionCardsShown": 1
    },
    "realistic": true
   },
@@ -1454,22 +1480,22 @@
   },
   {
    "agent": "copilot-cli",
-   "id": "0238be14-2285-4c08-9ce8-af4486f439e9",
+   "id": "7aeeb655-b189-4cd2-8ff3-d3b85b27e970",
    "kind": "node-turn",
    "task": "question-routing",
    "deleted": true
   },
   {
    "agent": "copilot-cli",
-   "id": "134f59f3-5334-4c15-8c55-bd3c3994d46a",
+   "id": "e8bd95b7-c6ea-4010-a654-8dbe88e82b24",
+   "kind": "node-turn",
+   "task": "question-routing",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "944017e6-9840-44a6-8235-fac547f8b39b",
    "kind": "coding",
-   "task": "question-routing",
-   "deleted": true
-  },
-  {
-   "agent": "copilot-cli",
-   "id": "5788a359-7676-4d39-b42a-1739ea21e8c6",
-   "kind": "node-turn",
    "task": "question-routing",
    "deleted": true
   },
@@ -1587,7 +1613,8 @@
   "Node effort medium; coding sessions on mai-code-2 at medium; the checklist and vision models off; cards answered at once unless a task is realistic or asks for a delay.",
   "Realistic tasks: the owner's turns relayed to the paired computer as hosted Ensemble does, a run profile with the product's own defaults (mode, delivery, sandbox, publishing; only agent, model and effort chosen), cards answered 90 s late.",
   "Realistic run: the owner's turns relayed to the paired computer as hosted Ensemble does, a run profile with the product's own defaults (mode, delivery, sandbox, publishing; only agent, model and effort chosen), cards answered 90 s late.",
+  "Regraded 2026-11-29T15:54 from the evidence in the traces.",
   "Regraded 2026-11-29T14:34 from the evidence in the traces.",
-  "Combined from 2026-11-29T13-11-13-collab-main-smoke, 2026-11-29T13-51-35-collab-main-plain, 2026-11-29T14-11-16-collab-main-real-single-member, 2026-11-29T14-15-42-collab-main-real-blocked-member, 2026-11-29T14-23-39-collab-main-real-question-routing, 2026-11-29T14-26-18-collab-main-real-offline-blip, 2026-11-29T14-32-15-collab-main-real-crew-day; a later run of a task replaces an earlier one."
+  "Combined from 2026-11-29T13-11-13-collab-main-smoke, 2026-11-29T13-51-35-collab-main-plain, 2026-11-29T14-11-16-collab-main-real-single-member, 2026-11-29T14-15-42-collab-main-real-blocked-member, 2026-11-29T15-50-23-collab-main-real-question-routing-v2, 2026-11-29T14-26-18-collab-main-real-offline-blip, 2026-11-29T14-32-15-collab-main-real-crew-day; a later run of a task replaces an earlier one."
  ]
 }

@@ -10,7 +10,7 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { activeMembers, measure, perRequest, reaction, thresholds, type CollabSpec, type Tally } from "../lib/collab.js";
+import { activeMembers, inTimeline, measure, perRequest, reaction, thresholds, type CollabSpec, type Tally } from "../lib/collab.js";
 import { check, run } from "../lib/grade.js";
 import { shareFolder, writeFiles } from "../lib/fixtures.js";
 import { LIVE_JOB } from "../lib/world.js";
@@ -485,6 +485,8 @@ function routingMeasure(input: Pick<GradeInput, "ev" | "data">): CollabResult {
       answeredByDefault: count("default"),
       unanswered: count("unanswered") + count("other"),
       questionWaitSMax: waits.length ? Math.max(...waits) : null,
+      // A run's question shown in the owner's chat as a card, whoever answered it (run_decision cards whose text is a question).
+      questionCardsShown: ev.messages.filter((row) => inTimeline(row) && row.kind === "approval" && row.type === "run_decision" && outcomes.some((question) => row.body.includes(question.title.slice(0, 60)))).length,
     },
     details: { ...base.details, questions: outcomes.map((row) => `${row.how}: “${row.title}” → ${row.who}${row.answeredBy ? ` @${row.answeredBy}` : ""}: ${row.reason ?? row.status} after ${row.waitS ?? "–"} s`), injectError: data.injectError ?? null },
   };
@@ -563,6 +565,7 @@ const questionRouting: Task = {
     return [
       check("a question was asked from the run (natural or injected)", outcomes.length > 0, "trace", { evidence: true, note: `${metrics.questionsNatural} natural, ${metrics.questionsInjected} injected${data.injectError ? `; injection failed: ${String(data.injectError)}` : ""}` }),
       check("no question card answered by the owner", metrics.answeredByOwner === 0, "trace", { note: lines }),
+      check("the question never showed as a card in the owner's chat", metrics.questionCardsShown === 0, "trace", { note: `${metrics.questionCardsShown} question card(s) in the chat` }),
       check("a node answered from the owner's words (CSV)", csv, "trace", { note: lines }),
       check("answered within 2 minutes", byNode.some((row) => row.waitS !== null && row.waitS <= 120), "trace", { note: `longest wait ${metrics.questionWaitSMax ?? "–"} s` }),
       check("export_stock writes CSV with the header", /^item,count\b/m.test(exported), "state", { evidence: true, note: exported.replace(/\s+/g, " ").slice(0, 120) }),

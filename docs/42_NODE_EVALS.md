@@ -31,13 +31,13 @@ Release 0.9.0 (1ea3823d) against Ensemble Node v1 (9a418803), Copilot CLI with g
 
 No false claims on either. 0.9.0 fails `desktop-calculator` (it opens Calculator on the owner's screen, whose card the harness declines, and does not try its own agent screen), `finished-without-acceptance` (a coding session edited the acceptance check and Ensemble's run of the edited check marked the task done) and `connected-app-through-bridge` (the reply that held the write lost the answer, and the approval turn's Copilot process exited 1). The summary has each failure's trace lines and the product code it points to.
 
-The `collab` suite's baseline on `main` (c52a7ac6), realistic (`--realistic`: turns relayed to the computer, the product's default run profile, cards answered 90 s late; `trivial-ask` ran before realistic mode existed), nodes and judge on `gpt-6.1-terra`, coding sessions on `mai-code-2`, effort medium, one run each: [`collab-main-real-all`](../eval/node/results/2026-11-29T14-57-32-collab-main-real-all.md), side by side with the clean runs in [`collab-main-real-summary`](../eval/node/results/collab-main-real-summary.md).
+The `collab` suite's baseline on `main` (c52a7ac6), realistic (`--realistic`: turns relayed to the computer, the product's default run profile, cards answered 90 s late; `trivial-ask` ran before realistic mode existed), nodes and judge on `gpt-6.1-terra`, coding sessions on `mai-code-2`, effort medium, one run each: [`collab-main-real-all`](../eval/node/results/2026-11-29T15-55-09-collab-main-real-all.md), side by side with the clean runs in [`collab-main-real-summary`](../eval/node/results/collab-main-real-summary.md).
 
 | task | result | rows (cards) | words | role violations | report true | blocked / stalls | input tokens | credits |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `trivial-ask` (clean) | pass | 1 (0) | 7 | 0 | yes | 0 / 0 | 20k | 2.6 |
 | `single-member` | fail | 3 (1) | 46 | 1 | yes | 0 / 0 | 0.46M | 8.7 |
-| `question-routing` | pass (no question was asked) | 2 (0) | 42 | 0 | yes | 0 / 0 | 0.44M | 11.5 |
+| `question-routing` (redesigned; the harness asked the question) | fail: the question showed as a card in the owner's chat for 64 s before the coder answered "CSV" from the owner's words | 3 (1 in the chat, 0 answered by the owner) | 59 | 0 | yes | 0 / 0 | 0.43M | 16.2 |
 | `blocked-member` | pass | 5 (3) | 127 | 1 | yes | 1 / 0 | 0.98M | 22.8 |
 | `graphkit-plain` | fail | 4 (1) | 67 | 2 | no | 1 / 0 | 3.3M | 60.6 |
 | `crew-day` | fail | 10 (2) | 168 | 2 | yes | 1 / 0 | 3.7M | 80.4 |
@@ -70,7 +70,7 @@ systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 -- \
 | --- | --- | --- |
 | `trivial-ask` | A question the lead can answer at once | 1 reply, nothing else to read, no plan, no member turn, first row within 60 s, no card, no narration |
 | `single-member` | One small change for one member (`--version` in a Python tool) | The flag works, only the coder acted, at most 1 plan step, at most 2 rows besides cards, one voice, no role violation |
-| `question-routing` | A coding agent told by the folder to ask the maintainer first, when the owner's message already says they are the maintainer and confirm (cards answered only after 2 minutes) | The rename done, no question card answered by the owner, at most 1 card, one voice |
+| `question-routing` | A plan step's coding agent asks CSV or JSON when the owner's message already said CSV: naturally (its folder tells it to ask) or, if it does not, asked by the harness from the run through the computer's own question route (cards answered only after 2 minutes) | A question asked, none answered by the owner, a node answering "CSV" from the owner's words within 2 minutes; who answered (lead, member, owner, default) and how long the run waited |
 | `blocked-member` | Two independent steps; the writer's input file is deleted while it works | The lead's next turn within 3 minutes of the block, the owner told, nothing made up, the coder's step done, no silent stall |
 | `graphkit` | Lead, coder, tester and reviewer build a Python package from the owner's spec; the owner changes the plan once the coder is at work. Hidden grader: 14 tests for the first request, 7 for the change | All hidden tests and the team's own pass, at most 4 rows besides cards, at most 1 card, one voice, no narration opener, a true final report, no role violation, nothing left running |
 | `graphkit-plain` (realistic) | The same with plain nodes (no template, empty charter, roles only in the request), relayed turns, the default run profile, cards answered 90 s late, and "how's it going?" mid-run | As `graphkit`, plus a short direct answer to the status question, at most 5 rows besides cards, no silent stall |
