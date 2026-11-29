@@ -85,7 +85,8 @@ test("Code's home is agent first: a new chat in the middle, only folders with th
     assert.equal(tabs.lastElementChild?.getAttribute("data-testid"), "code-panel-toggle");
     assert.equal(tabs.lastElementChild?.previousElementSibling?.getAttribute("data-testid"), "code-fullscreen");
     assert.equal(view.host.querySelectorAll('[aria-label="Hide the panel"], [aria-label="Show the panel"]').length, 1, "one button for the right panel");
-    assert.ok(sessions.querySelector('[aria-label="Theme and fonts"]') && sessions.querySelector('[aria-label="Keyboard shortcuts"]'));
+    const foot = view.host.querySelector('[data-testid="code-sessions"] .code-sessions-foot')!;
+    assert.deepEqual([...foot.querySelectorAll(".code-foot-tools button")].map((button) => button.getAttribute("aria-label")), ["Color theme", "Fonts", "Keyboard shortcuts"]);
   } finally {
     await view.done();
     fake.restore();
@@ -154,8 +155,10 @@ test("a thread needs no repository: a new one starts with No folder, and the fol
     assert.ok(agent, "the agent, without opening a repository");
     assert.match(agent.querySelector('[data-testid="agent-placebar"]')?.textContent ?? "", /No folder/);
     assert.ok(agent.querySelector('[data-testid="agent-empty"] h2')?.textContent, "a greeting over the box");
-    const above = agent.querySelector('[data-testid="agent-composer"] .agent-above')!;
-    assert.ok(above.querySelector('[data-testid="agent-placebar"]') && above.querySelector('[data-testid="agent-suggestions"]'), "where it works and what to try, over the box");
+    // What to try just over the box; where it works just under it, as Claude's.
+    const composer = agent.querySelector('[data-testid="agent-composer"] .agent-composer')!;
+    assert.equal(composer.previousElementSibling?.getAttribute("data-testid"), "agent-suggestions");
+    assert.ok(composer.nextElementSibling?.matches(".agent-below") && composer.nextElementSibling.querySelector('[data-testid="agent-placebar"]'));
     assert.doesNotMatch(agent.querySelector('[data-testid="agent-placebar"]')?.textContent ?? "", /This (Mac|server)/, "no computer chip: the sessions show the computer");
     assert.ok(view.host.querySelector('[data-testid="agent-sessions"]'), "its sessions on the left");
 

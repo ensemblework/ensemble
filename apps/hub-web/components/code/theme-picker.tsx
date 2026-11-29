@@ -22,7 +22,6 @@ import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
 import { ModalScope, cx } from "../ui";
-import { MONO_FONTS, UI_FONTS, monoFont, uiFont } from "@/lib/code-fonts";
 
 type Row = {
   key: string;
@@ -49,8 +48,6 @@ export function ThemePicker({
   onPreview,
   onCommit,
   onFavourites,
-  fonts = null,
-  onFont,
   onClose,
 }: {
   anchor: DOMRect | null;
@@ -62,9 +59,6 @@ export function ThemePicker({
   onPreview: (theme: IdeTheme | null) => void;
   onCommit: (theme: IdeTheme) => void;
   onFavourites: (next: ThemeFavourite[]) => void;
-  /** Code's window: its interface and code fonts, picked under the themes. */
-  fonts?: { ui: string; mono: string } | null;
-  onFont?: (kind: "ui" | "mono", id: string) => void;
   onClose: () => void;
 }) {
   const modalOwner = useContext(ModalScope);
@@ -289,20 +283,7 @@ export function ThemePicker({
       className={cx("pop-in fixed flex w-[min(22.5rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-xl border border-line-strong bg-panel text-ink shadow-pop", "z-[130]")}
       style={{ ...place, ...side }}
     >
-      <div className="border-b border-line p-2">
-        {onImport && <div className="mb-2 flex items-center justify-between gap-2"><span className="text-[10px] text-muted">VS Code color themes</span><button type="button" className="btn text-[11px]" onClick={() => file.current?.click()}><Upload size={12} />Import theme</button><input ref={file} type="file" className="hidden" accept=".vsix,.json,.jsonc" aria-label="Import VS Code theme" onChange={async (event) => {
-          const picked = event.target.files?.[0]; if (!picked) return;
-          try {
-            if (picked.size > 12 * 1024 * 1024) throw new Error("Choose a theme package smaller than 12 MB.");
-            const bytes = new Uint8Array(await picked.arrayBuffer());
-            const digest = await crypto.subtle.digest("SHA-256", bytes);
-            const key = Array.from(new Uint8Array(digest)).slice(0, 12).map((n) => n.toString(16).padStart(2, "0")).join("");
-            const themes = importColorThemes(bytes, picked.name, key);
-            onImport(themes); setQuery(""); setNote(`Imported ${themes.length} color theme${themes.length === 1 ? "" : "s"} on this device. Choose one below.`);
-          } catch (error) { setNote((error as Error).message); }
-          event.target.value = "";
-        }} /></div>}
-
+      <div className="flex items-center gap-1.5 border-b border-line p-2">
         <input
           ref={search}
           value={query}
@@ -310,8 +291,39 @@ export function ThemePicker({
           placeholder="Search themes"
           aria-label="Search themes"
           aria-controls="ide-theme-list"
-          className="field w-full text-[13px]"
+          className="field h-8 min-w-0 flex-1 text-[13px]"
         />
+        {onImport ? (
+          <>
+            <button type="button" className="icon-btn h-8 w-8 shrink-0" title="Import a VS Code theme (.vsix, .json)" aria-label="Import theme" onClick={() => file.current?.click()}>
+              <Upload size={14} />
+            </button>
+            <input
+              ref={file}
+              type="file"
+              className="hidden"
+              accept=".vsix,.json,.jsonc"
+              aria-label="Import VS Code theme"
+              onChange={async (event) => {
+                const picked = event.target.files?.[0];
+                if (!picked) return;
+                try {
+                  if (picked.size > 12 * 1024 * 1024) throw new Error("Choose a theme package smaller than 12 MB.");
+                  const bytes = new Uint8Array(await picked.arrayBuffer());
+                  const digest = await crypto.subtle.digest("SHA-256", bytes);
+                  const key = Array.from(new Uint8Array(digest)).slice(0, 12).map((n) => n.toString(16).padStart(2, "0")).join("");
+                  const themes = importColorThemes(bytes, picked.name, key);
+                  onImport(themes);
+                  setQuery("");
+                  setNote(`Imported ${themes.length} color theme${themes.length === 1 ? "" : "s"} on this device. Choose one below.`);
+                } catch (error) {
+                  setNote((error as Error).message);
+                }
+                event.target.value = "";
+              }}
+            />
+          </>
+        ) : null}
       </div>
       <div id="ide-theme-list" role="listbox" aria-activedescendant={rows[index] ? `ide-theme-opt-${index}` : undefined} className="min-h-0 flex-1 overflow-y-auto p-1.5">
         {rows.length === 0 && !remote.isFetching ? (
@@ -385,34 +397,6 @@ export function ThemePicker({
         </div>
       ) : null}
       {note ? <p className="border-t border-line px-3 py-2 text-[12.5px] text-muted">{note}</p> : null}
-      {fonts && onFont ? (
-        <div className="border-t border-line px-3 pb-2.5 pt-2" data-testid="code-fonts">
-          {([["ui", "Font", UI_FONTS], ["mono", "Code font", MONO_FONTS]] as const).map(([kind, title, list]) => (
-            <div key={kind} className="mt-1 first:mt-0" role="radiogroup" aria-label={title}>
-              <div className="pb-1 text-[11px] font-semibold uppercase tracking-wide text-faint">{title}</div>
-              <div className="flex flex-wrap gap-1">
-                {list.map((font) => {
-                  const on = (kind === "ui" ? uiFont(fonts.ui) : monoFont(fonts.mono)).id === font.id;
-                  return (
-                    <button
-                      key={font.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={on}
-                      className="code-font-chip"
-                      style={{ fontFamily: font.stack }}
-                      title={font.note ? `${font.label}, as in ${font.note}` : font.label}
-                      onClick={() => onFont(kind, font.id)}
-                    >
-                      {font.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </div>
-      ) : null}
       <details className="border-t border-line px-3 py-2 text-[12px] text-muted">
         <summary className="cursor-pointer">Licenses for included themes</summary>
         <ul className="mt-2 space-y-1">
