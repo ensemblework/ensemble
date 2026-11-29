@@ -579,3 +579,34 @@ test("a lead may name a step by its short id, its member or words of its brief; 
   const check = plan.steps.find((row) => row.kind === "review")!;
   assert.deepEqual([check.after, check.verifies], [[plan.steps[1]!.id], plan.steps[1]!.id]);
 });
+
+test("a writer's whole result reaches its reviewer, links and all, and the reviewer can read any step of the plan in full", async () => {
+  const mira = await person("Mira");
+  const { room } = await crew(mira, ["manager", "writer", "tester"]);
+  const links = ["https://example.org/one", "https://example.org/two", "https://example.org/three"];
+  const brief = `${"The brief, in about 150 words, plainly. ".repeat(38)}\nSources:\n${links.map((link, index) => `${index + 1}. ${link}`).join("\n")}`;
+  const plan = {
+    goal: "A 150-word brief with 3 checked sources",
+    requirements: [{ id: "R1", text: "The brief", acceptance: [{ id: "A1", text: "Every link opens and says what the brief says" }] }],
+    steps: [
+      { id: "write", to: "writer", kind: "write", requirementIds: ["R1"], brief: "Write the brief with 3 sources." },
+      { id: "review", to: "tester", kind: "review", requirementIds: ["R1"], brief: "Check every link.", after: ["write"], verifies: "write" },
+    ],
+  };
+  let writeId = "";
+  script = (turn) => {
+    if (turn.slug === "manager" && turn.transcript.includes("brief about")) return { calls: [{ name: "node_plan", arguments: plan }], then: "Writing, then a review." };
+    if (turn.slug === "writer") return { calls: [{ name: "node_step_report", arguments: { outcome: "done", summary: brief } }], then: "(no reply)" };
+    if (turn.slug === "tester" && turn.transcript.includes("The work you check")) return { calls: [{ name: "node_step_result", arguments: { step: writeId } }], then: "(no reply)" };
+    return { text: "(no reply)" };
+  };
+  await post(mira, room.id, "@manager a brief about tide pools, 150 words, 3 checked sources", { settle: false });
+  const mission = await until(() => h.prisma.nodeMission.findFirst({ where: { originRoomId: room.id }, include: { steps: true } }), "the plan");
+  writeId = mission.steps.find((row) => row.kind === "write")!.id;
+  const reviewer = await until(() => seen.find((turn) => turn.slug === "tester" && turn.transcript.includes("The work you check")), "the review");
+  for (const link of links) assert.ok(reviewer.transcript.includes(link), `${link} reaches the reviewer`);
+  await until(() => toolResults.find((row) => row.includes(`Step ${writeId} by @writer`)), "the reviewer's read");
+  const read = toolResults.find((row) => row.includes(`Step ${writeId} by @writer`))!;
+  assert.match(read, new RegExp(`${brief.trim().length} characters, sha256 [0-9a-f]{12}`));
+  assert.ok(read.includes("https://example.org/three"));
+});

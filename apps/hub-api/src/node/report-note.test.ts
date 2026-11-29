@@ -121,3 +121,20 @@ test("a step's update carries the crew's rules from its packet, and a build's up
   assert.match(note, /The tests for this work are @tester's \(step s2\)/);
   assert.match(stepNote(data, tests, "first", null), /You write the tests only: @coder builds the code in step s1/);
 });
+
+test("a reviewer's update carries the writing it reviews whole; a result too long for it is referenced with its hash, to read in full", () => {
+  const links = ["https://example.org/one", "https://example.org/two", "https://example.org/three"];
+  const brief = `${"The brief, in about 150 words. ".repeat(45)}\nSources:\n${links.map((link, index) => `${index + 1}. ${link}`).join("\n")}`;
+  assert.ok(brief.length > 1_200 && brief.length < 2_000, String(brief.length));
+  const writer = step({ id: "s2-ab12cd", handle: "writer", kind: "write", result: brief });
+  const review = step({ id: "s3-ef34ab", handle: "reviewer", kind: "review", verifies: "s2-ab12cd", after: ["s2-ab12cd"], status: "working", outcome: "unknown", attempts: [{ n: 1, reason: "first", outcome: "unknown", summary: null, startedAt: null, endedAt: null }] });
+  const note = stepNote(plan([writer, review], { status: "running" }), review, "first");
+  for (const link of links) assert.ok(note.includes(link), `${link} reaches the reviewer`);
+  // A retest of the review still has the writing in front of it.
+  assert.ok(stepNote(plan([writer, { ...review, attempt: 2 }], { status: "running" }), { ...review, attempt: 2 }, "retest").includes(links[2]!));
+  // Longer than an update carries: an excerpt, its size and hash, and the tool that reads it whole.
+  const long = `${"x".repeat(6_000)} END`;
+  const big = stepNote(plan([{ ...writer, result: long }, review], { status: "running" }), review, "first");
+  assert.ok(!big.includes(" END"));
+  assert.match(big, /6004 characters in all, sha256 [0-9a-f]{12}: read it whole with node_step_result \{step: "s2-ab12cd"\} before you judge or build on it/);
+});

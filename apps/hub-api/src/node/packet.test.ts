@@ -536,3 +536,15 @@ test("a follow-up build where a tester wrote the tests in an earlier plan leaves
   const { build: own, data: specData } = specFirst();
   assert.doesNotMatch(compilePacket(specData, own, "first", { ...who, earlierTests: [{ handle: "tester", step: "s9-000000" }] }).prompt, /earlier plan/);
 });
+
+test("a check's packet carries the result of the work it checks up to the report's length, and references a longer one by its hash", () => {
+  const brief = `${"Sentence of the brief. ".repeat(70)} https://example.org/three`;
+  const writer = step({ id: "w1", handle: "writer", kind: "write", status: "done", outcome: "done", result: brief, attempts: [{ n: 1, reason: "first", outcome: "done", summary: brief, startedAt: null, endedAt: null }] });
+  const review = step({ id: "r1", handle: "reviewer", kind: "review", verifies: "w1", after: ["w1"] });
+  const packet = compilePacket(plan([writer, review]), review, "first", who);
+  assert.ok(packet.prompt.includes("https://example.org/three"), "the work under review is never cut");
+  const long = `${"y".repeat(3_000)} TAIL`;
+  const big = compilePacket(plan([{ ...writer, result: long, attempts: [{ ...writer.attempts[0]!, summary: long }] }, review]), review, "first", who);
+  assert.match(big.prompt, /3005 characters in all, sha256 [0-9a-f]{12}/);
+  assert.ok(big.prompt.length <= PACKET_LIMIT);
+});

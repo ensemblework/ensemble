@@ -345,11 +345,43 @@ function partSection(data: PlanData, step: PlanStep, reason: AttemptReason, earl
   return lines.join("\n");
 }
 
+/**
+ * How much of an earlier step's result a later step gets whole: a step's update (`note`) and a task packet (`packet`;
+ * a report's summary is at most 2,000 characters). The result of the work a check or review judges is never cut below it.
+ */
+export const HANDOFF = { note: 4_000, packet: 2_000 } as const;
+
+/**
+ * An earlier step's result as a later step gets it: whole when it fits `max`; else its start, its size and hash, and
+ * `where` to read it whole (it is kept whole with its step).
+ */
+export function handoff(text: string, max: number, where: string): string {
+  const whole = text.trim();
+  if (whole.length <= max) return whole;
+  const tail = ` … (${whole.length} characters in all, sha256 ${sha256(whole).slice(0, 12)}${where ? `: ${where}` : ""})`;
+  return `${whole.slice(0, Math.max(200, max - tail.length)).trimEnd()}${tail}`;
+}
+
+/** The input line of the work a check or review judges: kept whole, and kept when the packet must shrink. */
+function judgedLine(data: PlanData, step: PlanStep): string | null {
+  const row = CHECKING_KINDS.has(step.kind) ? data.steps.find((candidate) => candidate.id === step.verifies) : undefined;
+  if (!row) return null;
+  const done = row.attempts.filter((attempt) => attempt.outcome === "done" || attempt.outcome === "pass").at(-1);
+  const where = candidateLine(done?.candidate);
+  const summary = done?.summary ?? row.result;
+  return `- @${row.handle} (${row.kind}, ${row.outcome}): ${summary ? handoff(oneLine(summary), HANDOFF.packet, `step ${row.id}'s whole result is kept with the plan`) : "no report"}${where ? ` [${where}]` : ""}`;
+}
+
 function inputLines(data: PlanData, step: PlanStep, who: PacketWho): string[] {
   const ids = new Set(step.after);
   if (step.verifies) ids.add(step.verifies);
   const lines: string[] = [];
+  const judged = judgedLine(data, step);
   for (const row of data.steps.filter((candidate) => ids.has(candidate.id))) {
+    if (judged && row.id === step.verifies) {
+      lines.push(judged);
+      continue;
+    }
     const done = row.attempts.filter((attempt) => attempt.outcome === "done" || attempt.outcome === "pass").at(-1);
     const where = candidateLine(done?.candidate);
     const summary = done?.summary ?? row.result;
@@ -731,11 +763,14 @@ export function compilePacket(data: PlanData, step: PlanStep, reason: AttemptRea
   let body = render(sections);
   const inputs = sections.find((section) => section.name === "Inputs")!;
   const part = sections.find((section) => section.name === "Your part")!;
-  // Earlier results are linked from the plan: drop them, oldest first, before cutting the step's own part.
+  // Earlier results are linked from the plan: drop them, oldest first, before cutting the step's own part. The work a
+  // check or review judges stays.
+  const judged = judgedLine(data, step);
+  const kept = (line: string) => line.startsWith("- The whole plan") || line === judged;
   while (body.length > room && inputs.text) {
     const lines = inputs.text.split("\n");
-    const linked = lines.filter((line) => line.startsWith("- The whole plan"));
-    const others = lines.filter((line) => !line.startsWith("- The whole plan"));
+    const linked = lines.filter(kept);
+    const others = lines.filter((line) => !kept(line));
     others.shift();
     inputs.text = [...others, ...linked].join("\n");
     if (!others.length) inputs.text = linked.join("\n");

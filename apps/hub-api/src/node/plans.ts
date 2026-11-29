@@ -57,7 +57,7 @@ import {
 } from "./missions-core.js";
 import { CHECKING_KINDS, parseReport, STEP_KINDS, withStrength, type StepKind, type StepOutcome } from "./report.js";
 import { renderConstraints, type ArtifactInput, type Constraints, type PlanInput, type ProofKind, type StepInput } from "./plan-contract.js";
-import { conflictsOf, contextLines, reviewPart, specTests, storedPacket, testsLine, versionLines, type MissionArtifact, type PacketHeader, type StoredPacket } from "./packet.js";
+import { conflictsOf, contextLines, handoff, HANDOFF, reviewPart, specTests, storedPacket, testsLine, versionLines, type MissionArtifact, type PacketHeader, type StoredPacket } from "./packet.js";
 import { ownerWordsOf, requestWords, withChange, type OwnerWords } from "./owner-words.js";
 import { weakestStrength } from "./board.js";
 import { activeHeuristics } from "./heuristics.js";
@@ -1011,6 +1011,12 @@ function resultLine(data: PlanData, row: PlanStep): string {
   return `- @${row.handle} (${row.kind}, ${row.status}${outcome}${held}): ${truncateText((row.result ?? row.progress ?? "no report").replace(/\s+/g, " "), 1200)}`;
 }
 
+/** An earlier step's result as a later step's update carries it: whole, or its start with where to read it all (`handoff`). */
+function handoffLine(row: PlanStep): string {
+  const outcome = row.outcome !== "unknown" && row.outcome !== row.status ? `, ${row.outcome}` : "";
+  return `- @${row.handle} (${row.kind}, ${row.status}${outcome}): ${handoff(row.result ?? row.progress ?? "no report", HANDOFF.note, `read it whole with node_step_result {step: "${row.id}"} before you judge or build on it`)}`;
+}
+
 function checksLine(attempt: Attempt | undefined): string {
   const checks = attempt?.checks ?? [];
   return checks.map((check) => `  - ${check.verdict.toUpperCase()} ${check.name}${check.detail ? `: ${truncateText(check.detail.replace(/\s+/g, " "), 400)}` : ""}`).join("\n");
@@ -1071,7 +1077,11 @@ export function stepNote(data: PlanData, step: PlanStep, reason: Attempt["reason
   const rules = renderConstraints(data.constraints);
   if (rules) lines.push(`\nConstraints from your owner (they apply to this step and override anything else):\n${rules}`);
   if (run) lines.push(`Agent runs for this step use ${run}. These settings are already applied when you start or continue a session; do not check them.`);
-  if (before.length && reason === "first") lines.push(`\nDone before yours:\n${before.map((row) => resultLine(data, row)).join("\n")}`);
+  // The work a check or review judges, as its worker reported it, whole (or where to read it all): never cut.
+  const checked = CHECKING_KINDS.has(step.kind) ? data.steps.find((row) => row.id === step.verifies) : undefined;
+  if (checked) lines.push(`\nThe work you check, as @${checked.handle} reported it:\n${handoffLine(checked)}`);
+  const earlier = before.filter((row) => row.id !== checked?.id);
+  if (earlier.length && reason === "first") lines.push(`\nDone before yours:\n${earlier.map(handoffLine).join("\n")}`);
   // Who it is in this crew, the owner's own words and the crew, from the attempt's packet (node/packet.ts).
   const context = contextLines(header, step.handle);
   if (context.length) lines.push("", ...context);

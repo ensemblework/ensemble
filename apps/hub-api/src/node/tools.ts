@@ -3,6 +3,7 @@
  * Talking in rooms is what a node is for, so these never wait for Apply; what they post still
  * follows the room's rules (private threads stay private, shared rooms ask the owner first).
  */
+import { createHash } from "node:crypto";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { NodeAgent, NodeMessage, NodeRoom, PrismaClient } from "@prisma/client";
@@ -368,6 +369,27 @@ export function nodeTools(scope: NodeScope): AnyHubTool[] {
         risk: "low",
         async run(ctx, input) {
           return report(ctx, { outcome: "blocked", summary: input.reason, ...(input.blockedBy ? { blockedBy: input.blockedBy } : {}) });
+        },
+      }),
+      defineTool({
+        name: "node_step_result",
+        area: "tasks",
+        description:
+          "Read another step of your plan in full: the result its worker reported (whole, never cut), its outcome and what it built or tested on. Use it when your update shows only the start of a result you must judge or build on.",
+        input: z.object({ step: z.string().min(1).max(60).describe("The step's id, as your update names it.") }).strict(),
+        isWrite: false,
+        risk: "low",
+        async run(_ctx, input) {
+          const plan = await loadPlan(prisma, step.planId);
+          const row = plan?.data.steps.find((candidate) => candidate.id === input.step.trim());
+          if (!plan || !row) throw new ToolBlockedError(`There is no step “${input.step}” in your plan.`, `Its steps: ${(plan?.data.steps ?? []).map((candidate) => candidate.id).join(", ")}.`);
+          const text = row.result ?? row.progress ?? "";
+          const done = row.attempts.filter((attempt) => attempt.outcome === "done" || attempt.outcome === "pass").at(-1);
+          const sha = createHash("sha256").update(text.trim()).digest("hex").slice(0, 12);
+          return toolOk(
+            [`Step ${row.id} by @${row.handle} (${row.kind}, ${row.status}, ${row.outcome}), ${text.trim().length} characters, sha256 ${sha}:`, text.trim() || "(no result yet)", done?.candidate?.commit ? `Commit: ${done.candidate.commit}.` : ""].filter(Boolean).join("\n"),
+            { step: row.id, sha256: sha },
+          );
         },
       }),
       ...(node.parentNodeId ? [] : [remember, skill]),
