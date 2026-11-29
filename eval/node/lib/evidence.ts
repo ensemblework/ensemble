@@ -12,6 +12,16 @@ const record = (value: unknown): Record<string, unknown> => (value && typeof val
 const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
 const json = (value: unknown, max: number): string => cut(typeof value === "string" ? value : JSON.stringify(value ?? null), max);
 
+/**
+ * Note lines on a plan card's data: the server keeps the lead's latest note as `data.note` = `{ text, at }`
+ * (hub-api node/plans.ts `notePlan`); a plain string or a `notes` list also count.
+ */
+export function cardNotes(data: Record<string, unknown>): number {
+  if (Array.isArray(data.notes)) return data.notes.length;
+  const note = typeof data.note === "string" ? data.note : text(record(data.note).text);
+  return note && note.trim() ? 1 : 0;
+}
+
 /** Blocks whose children are inline text: each becomes one line. */
 const LINES = new Set(["paragraph", "heading", "codeBlock"]);
 
@@ -67,7 +77,7 @@ export async function collectEvidence(world: World, scope: Scope, ledger: Sessio
       at: row.createdAt.toISOString(),
       planId: row.planId ?? text(data.planId),
       hidden: row.visibleTo.length > 0 && !row.visibleTo.includes(owner),
-      ...(Array.isArray(data.notes) ? { notes: data.notes.length } : text(data.note) ? { notes: 1 } : {}),
+      ...(cardNotes(data) ? { notes: cardNotes(data) } : {}),
     };
   });
   const replies = messages.filter((row) => row.author.startsWith("node") && row.kind === "text" && !row.type && row.body.trim()).map((row) => row.body);
