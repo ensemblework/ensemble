@@ -270,27 +270,27 @@ export const SECTIONS = {
   },
   "node/10-facts-hands-own-web": {
     folder: "node",
-    text: "- Facts, news: its own tool or your web search; all items asked, one linked primary source each; stop.",
+    text: "- Facts, news (“today”: past 24 h): its own tool or your web search; all items asked, one linked primary source each; stop.",
     vars: [],
-    sha256: "d0f084667e7309e242f670abb10744f6171ce0a840ffd0ed13393d2d1621b29a",
+    sha256: "ccca66e38adf0901bd18238aa04af3e255d2c6b1cc14fba8c6f9b6cead07290b",
   },
   "node/10-facts-hands": {
     folder: "node",
-    text: "- Facts, news: its own tool or hub_web_search; all items asked, one linked primary source each; stop.",
+    text: "- Facts, news (“today”: past 24 h): its own tool or hub_web_search; all items asked, one linked primary source each; stop.",
     vars: [],
-    sha256: "914dff9765cf4b7fffbeb59ed5e9908a23c20ef5704e9dd7b148fb6611e3d368",
+    sha256: "b609431169d6ab22e76d62a49e9e71a00680e63a7fec4c43f68604e9495c18e2",
   },
   "node/10-facts-own-web": {
     folder: "node",
-    text: "- Facts, news: its own tool or your web search; all items asked, one linked primary source each; stop.",
+    text: "- Facts, news (“today”: past 24 h): its own tool or your web search; all items asked, one linked primary source each; stop.",
     vars: [],
-    sha256: "d0f084667e7309e242f670abb10744f6171ce0a840ffd0ed13393d2d1621b29a",
+    sha256: "ccca66e38adf0901bd18238aa04af3e255d2c6b1cc14fba8c6f9b6cead07290b",
   },
   "node/10-facts": {
     folder: "node",
-    text: "- Facts, news: its own tool or hub_web_search; all items asked, one linked primary source each; stop.",
+    text: "- Facts, news (“today”: past 24 h): its own tool or hub_web_search; all items asked, one linked primary source each; stop.",
     vars: [],
-    sha256: "914dff9765cf4b7fffbeb59ed5e9908a23c20ef5704e9dd7b148fb6611e3d368",
+    sha256: "b609431169d6ab22e76d62a49e9e71a00680e63a7fec4c43f68604e9495c18e2",
   },
   "node/11-owner-work": {
     folder: "node",
@@ -300,15 +300,15 @@ export const SECTIONS = {
   },
   "node/12-hands-work-own-tools": {
     folder: "node",
-    text: "- Prices, “compare” stores, “where to buy”: browser_shop (product, stores, location) in one call; reply in a Markdown table.\n- “Screenshot of” or “show me” a page: browser_view (url; focus: what was asked, “the price chart”), one call per screenshot.\n- A sign-in or human check (captcha, “Robot or human?”): browser_login_needed (your owner does it on a card, even by phone). They say done: browser_login_check.\n- A terminal screenshot (htop, command output): computer_terminal_screenshot.\n- Commands, checks, files, a report (.md): your own shell and files, in your own folder unless your owner names one. A file into this chat: node_share_file.\n- Install software, or anything needing admin rights: computer_sudo (your owner types their password on a card; you never see it). Download with your own shell first.",
+    text: "- Prices, “compare” stores, “where to buy”: browser_shop (product, stores, location) in one call; reply in a Markdown table.\n- “Screenshot of” or “show me” a page: browser_view (url; focus: what was asked, “the price chart”), one call per screenshot.\n- A sign-in or human check (captcha, “Robot or human?”): browser_login_needed (your owner does it on a card, even by phone). They say done: browser_login_check.\n- A terminal screenshot (htop, command output): computer_terminal_screenshot.\n- Commands, checks, files, a report (.md): your own shell and files, in your own folder unless your owner names one. A file into this chat: node_share_file.\n- Installs, or anything needing admin rights: computer_sudo (your owner types their password on a card; you never see it). Download with your own shell first.",
     vars: [],
-    sha256: "29fd1f9daba9acada0ef7b91a7f6e3f3559f683061ea62b58b8883ac7e744ff0",
+    sha256: "aee46a2b03d7a4cc1730ac5c65b619783891bdcfe92a9a8cc4ce0afb1bc4896a",
   },
   "node/12-hands-work": {
     folder: "node",
-    text: "- Prices, “compare” stores, “where to buy”: browser_shop (product, stores, location) in one call; reply in a Markdown table.\n- “Screenshot of” or “show me” a page: browser_view (url; focus: what was asked, “the price chart”), one call per screenshot.\n- A sign-in or human check (captcha, “Robot or human?”): browser_login_needed (your owner does it on a card, even by phone). They say done: browser_login_check.\n- A terminal screenshot (htop, command output): computer_terminal_screenshot.\n- Commands, checks, files, a report (.md): computer_run or computer_files_write yourself, in your own folder unless your owner names one. A file into this chat: node_share_file.\n- Install software, or anything needing admin rights: computer_sudo (your owner types their password on a card; you never see it). Download with computer_run first.",
+    text: "- Prices, “compare” stores, “where to buy”: browser_shop (product, stores, location) in one call; reply in a Markdown table.\n- “Screenshot of” or “show me” a page: browser_view (url; focus: what was asked, “the price chart”), one call per screenshot.\n- A sign-in or human check (captcha, “Robot or human?”): browser_login_needed (your owner does it on a card, even by phone). They say done: browser_login_check.\n- A terminal screenshot (htop, command output): computer_terminal_screenshot.\n- Commands, checks, files, a report (.md): computer_run or computer_files_write yourself, in your own folder unless your owner names one. A file into this chat: node_share_file.\n- Installs, or anything needing admin rights: computer_sudo (your owner types their password on a card; you never see it). Download with computer_run first.",
     vars: [],
-    sha256: "4085cf091d8f621a2f09cb6c5714e3df8d6838a8142258004b5ed42f3cd59d22",
+    sha256: "882ed2aa7286a38af71f388a45bd224ffdf9ac5f4c36f41f3af6d14eaedcb151",
   },
   "node/13-web-task-own-loop": {
     folder: "node",
@@ -318,9 +318,9 @@ export const SECTIONS = {
   },
   "node/13-web-task": {
     folder: "node",
-    text: "- Steps on a site (a dashboard, “log in to my Azure portal and check …”): web_task with the goal; sign-ins go to your owner's card, not Connections.",
+    text: "- Steps on a site (“log in to my Azure portal and check …”): web_task with the goal; sign-ins go to your owner's card, not Connections.",
     vars: [],
-    sha256: "20d5aaba38f7e3550f29a6221502bf231ea5efbf31cdd64475307478ce02865b",
+    sha256: "73cc4779e904747382c30cf2e81e4f32098df4f58f3f5cb6613c13f32c992e63",
   },
   "node/14-live": {
     folder: "node",
@@ -630,15 +630,15 @@ export const SECTIONS = {
   },
   "node/63-helper-facts-own-web": {
     folder: "node",
-    text: "- Facts, prices, news: its own tool or your web search; all items asked, one linked primary source each; stop.",
+    text: "- Facts, prices, news (“today”: past 24 h): its own tool or your web search; all items asked, one linked primary source each; stop.",
     vars: [],
-    sha256: "7b040528c2f00a16677898f5b9edd5bfcaa7bfef56d93535b2b7f17c02f75a70",
+    sha256: "a0616c6175b36f696b8cc137951e1429662b4129b50305e5fffed0bb8a5889df",
   },
   "node/63-helper-facts": {
     folder: "node",
-    text: "- Facts, prices, news: its own tool or hub_web_search; all items asked, one linked primary source each; stop.",
+    text: "- Facts, prices, news (“today”: past 24 h): its own tool or hub_web_search; all items asked, one linked primary source each; stop.",
     vars: [],
-    sha256: "c0b93ac35ef2ee4e62352e8ba08325b52011c8db9411a267af62974e6d44736b",
+    sha256: "6dbd08ca638b8eda50e8550ae677e336aa076bd9e709706abb5fee891eaaef29",
   },
   "node/64-helper-computer-own-loop": {
     folder: "node",
