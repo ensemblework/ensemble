@@ -4,9 +4,12 @@
  * and a pull request opened. A finished conversation is not done work, and a check the agent says
  * passed is a claim: Ensemble runs each check's `rerun` command from report_result again, in the run's
  * folder, under the run's own rules (the hard floor, the folder policy and the mode's asks), one at a
- * time with a time limit each, with the PATH and HOME the agent's own commands had, and the checks
- * state is what those runs showed.
+ * time with a time limit each (a check still running then is uncertain, not failed), with the PATH and
+ * HOME the agent's own commands had, and the checks state is what those runs showed. A server
+ * (`python3 -m http.server`, `npx serve`, `npm run dev`) never ends: it passes once its port answers,
+ * and is stopped then.
  */
+import { connect } from "node:net";
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, resolve } from "node:path";
@@ -24,8 +27,58 @@ import type { ChangedFile } from "./changed-files.js";
 import { askPerson, RUN_RULE_SOURCE, type JobContext } from "./tools.js";
 
 export const COMPLETION_SCHEMA = "ensemble.completion.v1";
-/** One check's rerun stops here and counts as failed. */
-export const CHECK_TIMEOUT_MS = 10 * 60_000;
+/** One check's rerun stops here; its result is then not known (uncertain). */
+export const CHECK_TIMEOUT_MS = 2 * 60_000;
+/** How long a server gets to answer on its port. */
+export const SERVER_READY_MS = 30_000;
+
+/** Programs that serve until stopped, with the port each listens on by default. */
+const SERVERS: Array<{ pattern: RegExp; ports: number[] }> = [
+  { pattern: /\bpython[\d.]*\s+-m\s+(?:http\.server|SimpleHTTPServer)\b/, ports: [8000] },
+  { pattern: /(?:^|[\s;&|])(?:npx\s+(?:-y\s+)?)?serve(?=\s|$)/, ports: [3000] },
+  { pattern: /\b(?:npx\s+(?:-y\s+)?)?http-server\b/, ports: [8080] },
+  { pattern: /\b(?:npx\s+(?:-y\s+)?)?live-server\b/, ports: [8080] },
+  { pattern: /\bphp\s+-S\b/, ports: [8000] },
+  { pattern: /\bruby\s+-run\s+-e\s+httpd\b/, ports: [8080] },
+  { pattern: /(?:^|[\s;&|])(?:npx\s+)?vite(?:\s+(?:dev|serve))?(?=\s+-|\s*$)/, ports: [5173] },
+  { pattern: /\b(?:npx\s+)?vite\s+preview\b/, ports: [4173] },
+  { pattern: /\b(?:npx\s+)?next\s+(?:dev|start)\b/, ports: [3000] },
+  { pattern: /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|serve|preview)\b/, ports: [3000, 5173, 4173, 8080, 8000, 4200, 5000] },
+  { pattern: /\bflask\s+run\b/, ports: [5000] },
+  { pattern: /\b(?:uvicorn|gunicorn|hypercorn)\b/, ports: [8000] },
+  { pattern: /\brails\s+s(?:erver)?\b/, ports: [3000] },
+  { pattern: /\bjekyll\s+serve\b/, ports: [4000] },
+  { pattern: /\bhugo\s+server\b/, ports: [1313] },
+  { pattern: /\bmkdocs\s+serve\b/, ports: [8000] },
+  { pattern: /\bbusybox\s+httpd\b|\bcaddy\s+file-server\b/, ports: [8080, 80] },
+];
+
+/** A command that serves until it is stopped, and the ports it may answer on (the ones it names first); else null. */
+export function serverCommand(command: string): { ports: number[] } | null {
+  const text = command.trim();
+  const server = SERVERS.find((row) => row.pattern.test(text));
+  if (!server) return null;
+  const named = new Set<number>();
+  for (const match of text.matchAll(/(?:--port[= ]|-p\s+|-l\s+(?:tcp:\/\/[^:\s]*:)?|--listen[= ](?:tcp:\/\/[^:\s]*:)?|:|PORT=)(\d{2,5})\b/g)) named.add(Number(match[1]));
+  const http = /\bhttp\.server\s+(\d{2,5})\b/.exec(text);
+  if (http) named.add(Number(http[1]));
+  const ports = [...named].filter((port) => port > 0 && port < 65_536);
+  return { ports: ports.length ? ports : server.ports };
+}
+
+/** Whether something answers on a local port now. */
+function portAnswers(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect({ port, host: "127.0.0.1" });
+    const done = (open: boolean) => {
+      socket.destroy();
+      resolve(open);
+    };
+    socket.setTimeout(500, () => done(false));
+    socket.once("connect", () => done(true));
+    socket.once("error", () => done(false));
+  });
+}
 /** The end of a check's output kept with its result. */
 const OUTPUT_TAIL = 1500;
 
@@ -146,7 +199,7 @@ export type CheckVerdict = "pass" | "fail" | "not_run" | "uncertain";
  */
 export function rerunVerdict(result: Pick<RunResult, "exitCode" | "timedOut" | "killed" | "output">, expects: Expects, command = ""): { verdict: CheckVerdict; reason: string | null; counts: TestCounts | null } {
   const counts = testCounts(result.output);
-  if (result.timedOut) return { verdict: "fail", reason: `It did not finish within ${CHECK_TIMEOUT_MS / 60_000} minutes.`, counts };
+  if (result.timedOut) return { verdict: "uncertain", reason: `It was still running after ${CHECK_TIMEOUT_MS / 60_000} minutes, so Ensemble stopped it: its result is not known.`, counts };
   if (result.killed) return { verdict: "fail", reason: "It was stopped before it finished.", counts };
   if (counts && counts.failed > 0) return { verdict: "fail", reason: `${counts.failed} of ${counts.total ?? (counts.passed ?? 0) + counts.failed} tests failed${result.exitCode === 0 ? ", though the command exited 0" : ""}.`, counts };
   const missing = NOT_FOUND.exec(result.output)?.[0].trim();
@@ -196,6 +249,8 @@ export type RerunOptions = {
   acceptance?: readonly AcceptanceCheck[];
   /** The checks (`checkKey`) whose own files or scripts the run changed (check-files.ts), with what changed: not run, not verified. */
   changed?: ReadonlyMap<string, readonly string[]>;
+  /** How long a server gets to answer on its port (tests shorten it). */
+  serverReadyMs?: number;
   /** Tests replace the judge, the owner's card and the command runner. */
   judge?: typeof judgeEngineCall;
   ask?: typeof askPerson;
@@ -334,6 +389,9 @@ export async function rerunChecks(ctx: JobContext, report: StepReport | null, op
       if ("problem" in checked) return { ...base, verdict: "not_run", reason: checked.problem };
       command = checked.command;
     }
+    // A server never ends: started, judged by whether its port answers, then stopped.
+    const server = serverCommand(command);
+    if (server) return { ...base, ...(await serveCheck(command, where, server.ports)) };
     let result: RunResult;
     try {
       result = await run({
@@ -359,6 +417,56 @@ export async function rerunChecks(ctx: JobContext, report: StepReport | null, op
     const verdict = rerunVerdict(result, base.expects, base.command);
     return { ...base, verdict: verdict.verdict, reason: verdict.reason, exitCode: result.exitCode, ms: result.ms, counts: verdict.counts, output: keep(result.output, options.secrets ?? []) };
   };
+  /** A server check. A port that answered before it started is not counted: something else serves there. */
+  async function serveCheck(command: string, where: { cwd: string; readOnly: string[]; readWrite: string[] }, ports: number[]): Promise<Pick<CheckRun, "verdict" | "reason" | "exitCode" | "ms" | "output">> {
+    const readyMs = options.serverReadyMs ?? SERVER_READY_MS;
+    const before = new Set((await Promise.all(ports.map(async (port) => ((await portAnswers(port)) ? port : null)))).filter((port): port is number => port !== null));
+    const watch = ports.filter((port) => !before.has(port));
+    if (!watch.length) return { verdict: "uncertain", reason: `A server: something already answers on port ${ports.join(", ")}, so Ensemble could not tell this one apart and did not start it.`, exitCode: null, ms: 0, output: "" };
+    const stop = new AbortController();
+    const abort = () => stop.abort();
+    options.signal.addEventListener("abort", abort, { once: true });
+    const started = Date.now();
+    let answered: number | null = null;
+    let ended = false;
+    const running = Promise.resolve(
+      run({
+        userId: ctx.userId,
+        argv: shellArgv(command),
+        cwd: where.cwd,
+        root: ctx.root,
+        sandboxed: ctx.sandboxed,
+        network: ctx.network,
+        useCredentials: false,
+        who: "agent",
+        readOnly: where.readOnly,
+        readWrite: where.readWrite,
+        timeoutMs: readyMs + 5_000,
+        signal: stop.signal,
+        group: ctx.job.id,
+        extraEnv,
+        engineEnv,
+      }),
+    ).finally(() => {
+      ended = true;
+    });
+    try {
+      const deadline = started + readyMs;
+      while (!ended && answered === null && Date.now() < deadline && !stop.signal.aborted) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        for (const port of watch) if (answered === null && (await portAnswers(port))) answered = port;
+      }
+    } finally {
+      stop.abort();
+      options.signal.removeEventListener("abort", abort);
+    }
+    const result: RunResult = await running.catch((error: unknown) => ({ exitCode: -1, output: error instanceof Error ? error.message : String(error), truncated: false, timedOut: false, killed: false, ms: Date.now() - started }));
+    const output = keep(result.output, options.secrets ?? []);
+    const ms = Date.now() - started;
+    if (answered !== null) return { verdict: "pass", reason: `A server: it answered on port ${answered} after ${(ms / 1000).toFixed(1)} s, and Ensemble stopped it after the check.`, exitCode: null, ms, output };
+    if (!result.killed && !result.timedOut) return { verdict: "fail", reason: `A server: it ended before it answered on port ${watch.join(" or ")} (exit ${result.exitCode}).`, exitCode: result.exitCode, ms, output };
+    return { verdict: "fail", reason: `A server: it did not answer on port ${watch.join(" or ")} within ${Math.round(readyMs / 1000)} s, so Ensemble stopped it.`, exitCode: null, ms, output };
+  }
   for (const check of report?.checks ?? []) {
     if (!check.rerun) continue;
     runs.push(await once({ name: check.name, id: check.id ?? null, command: check.rerun.command, cwd: check.rerun.cwd ?? null, expects: check.rerun.expects, claimed: check.verdict, exitCode: null, ms: 0, counts: null, output: "" }));

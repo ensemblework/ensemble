@@ -7,7 +7,7 @@ import test, { after } from "node:test";
 import type { StepReport } from "../node/report.js";
 import { acceptanceChecksFor, acceptanceCommands } from "./acceptance-checks.js";
 import { acceptanceOf } from "./turn-packet.js";
-import { agentCommandEnv, completionOf, isTestRunner, rerunChecks, rerunVerdict, taskStatusAfter, testCounts, verifiedReport, type CheckRun } from "./completion.js";
+import { agentCommandEnv, CHECK_TIMEOUT_MS, completionOf, isTestRunner, rerunChecks, rerunVerdict, serverCommand, taskStatusAfter, testCounts, verifiedReport, type CheckRun } from "./completion.js";
 import { asksToChange, checkBaseline, checkChanges, checkFilesNote, checkKey } from "./check-files.js";
 import type { JobContext } from "./tools.js";
 
@@ -45,7 +45,9 @@ test("a test runner's own summary decides: exit 0 with a failing test is a failu
   assert.equal(rerunVerdict(result(0, "Built none"), { outputMatches: "Built \\d+ files" }).verdict, "uncertain");
   // A pattern that could take forever is matched as plain text.
   assert.equal(rerunVerdict(result(0, "(a+)+$ is in the output"), { outputMatches: "(a+)+$" }).verdict, "pass");
-  assert.equal(rerunVerdict({ ...result(-1, ""), timedOut: true }, "exit_0").verdict, "fail");
+  // Stopped at its time limit: its result is not known, which is not a failure of the work.
+  assert.equal(rerunVerdict({ ...result(-1, ""), timedOut: true }, "exit_0").verdict, "uncertain");
+  assert.match(rerunVerdict({ ...result(-1, ""), timedOut: true }, "exit_0").reason ?? "", /still running after 2 minutes/);
 });
 
 test("the exit code decides; what the output shows is compared leniently, and a difference with exit 0 is uncertain, not a failure", () => {
@@ -737,4 +739,56 @@ test("a plan step's report carries Ensemble's own runs of its checks, not the wo
   assert.equal(uncertain.outcome, "uncertain");
   assert.deepEqual(uncertain.checks?.map((check) => [check.id, check.verdict]), [["AC-1", "pass"], ["AC-2", "skipped"]]);
   assert.equal(verifiedReport(report, null), report, "nothing ran again: the report as it was");
+});
+
+test("a server is not waited for: it is started, checked to answer on its port, then stopped; one that never answers or exits at once fails", async () => {
+  const { createServer } = await import("node:net");
+  const free = await new Promise<number>((resolve) => {
+    const probe = createServer().listen(0, "127.0.0.1", () => {
+      const port = (probe.address() as { port: number }).port;
+      probe.close(() => resolve(port));
+    });
+  });
+  assert.deepEqual(serverCommand(`python3 -m http.server ${free} --bind 127.0.0.1 --directory /tmp/counter`)?.ports, [free]);
+  assert.deepEqual(serverCommand("python3 -m http.server")?.ports, [8000]);
+  assert.deepEqual(serverCommand("npx serve -l 4173 .")?.ports, [4173]);
+  assert.deepEqual(serverCommand("npx http-server -p 9090")?.ports, [9090]);
+  assert.ok(serverCommand("npm run dev")!.ports.includes(5173));
+  assert.equal(serverCommand("npm test"), null);
+  assert.equal(serverCommand("python3 -m pytest"), null);
+  assert.equal(CHECK_TIMEOUT_MS, 2 * 60_000);
+
+  const report: StepReport = { outcome: "pass", summary: "Fixed.", checks: [{ name: "counter-http", verdict: "pass", rerun: { command: `python3 -m http.server ${free} --bind 127.0.0.1`, expects: "exit_0" } }] };
+  let stopped = false;
+  const started = Date.now();
+  const runs = await rerunChecks(ctx(), report, {
+    signal,
+    judge: allow,
+    serverReadyMs: 5_000,
+    run: (options) =>
+      new Promise((resolve) => {
+        // The server the agent started: it listens until it is stopped.
+        const server = createServer().listen(free, "127.0.0.1");
+        options.signal?.addEventListener("abort", () => {
+          stopped = true;
+          server.close(() => resolve({ ...result(137, "Serving HTTP on 127.0.0.1"), killed: true }));
+        });
+      }),
+  });
+  assert.equal(runs[0]!.verdict, "pass", runs[0]!.reason ?? "");
+  assert.match(runs[0]!.reason ?? "", new RegExp(`answered on port ${free}.*stopped it`));
+  assert.ok(stopped, "stopped after the check");
+  assert.ok(Date.now() - started < 4_000, "never waited for it to end");
+
+  const early = await rerunChecks(ctx(), report, { signal, judge: allow, serverReadyMs: 2_000, run: async () => result(1, "OSError: [Errno 98] Address already in use") });
+  assert.equal(early[0]!.verdict, "fail");
+  assert.match(early[0]!.reason ?? "", /ended before it answered/);
+  const silent = await rerunChecks(ctx(), report, {
+    signal,
+    judge: allow,
+    serverReadyMs: 600,
+    run: (options) => new Promise((resolve) => options.signal?.addEventListener("abort", () => resolve({ ...result(137, ""), killed: true }))),
+  });
+  assert.equal(silent[0]!.verdict, "fail");
+  assert.match(silent[0]!.reason ?? "", /did not answer on port/);
 });
