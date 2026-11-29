@@ -22,17 +22,17 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const GRAPHKIT_GRADER = join(HERE, "graders", "test_graphkit_hidden.py");
 
 /** `template: null`: a plain node (no template, empty charter, role "assistant"), as an owner makes one by name. `role` is the role the task measures it in. */
-type Member = { key: string; template: string | null; name: string; slug: string; role: string };
+export type Member = { key: string; template: string | null; name: string; slug: string; role: string };
 
-const LEAD: Member = { key: "lead", template: "manager", name: "Tech lead", slug: "techlead", role: "lead" };
-const CODER: Member = { key: "coder", template: "developer", name: "Coder", slug: "coder", role: "coder" };
-const TESTER: Member = { key: "tester", template: "tester", name: "Tester", slug: "tester", role: "tester" };
-const WRITER: Member = { key: "writer", template: "writer", name: "Writer", slug: "writer", role: "writer" };
+export const LEAD: Member = { key: "lead", template: "manager", name: "Tech lead", slug: "techlead", role: "lead" };
+export const CODER: Member = { key: "coder", template: "developer", name: "Coder", slug: "coder", role: "coder" };
+export const TESTER: Member = { key: "tester", template: "tester", name: "Tester", slug: "tester", role: "tester" };
+export const WRITER: Member = { key: "writer", template: "writer", name: "Writer", slug: "writer", role: "writer" };
 /** No template is a reviewer on every checkout: a "reviewer" template where there is one, else the Tester template named Reviewer. */
-const REVIEWER: Member = { key: "reviewer", template: "reviewer", name: "Reviewer", slug: "reviewer", role: "reviewer" };
+export const REVIEWER: Member = { key: "reviewer", template: "reviewer", name: "Reviewer", slug: "reviewer", role: "reviewer" };
 
 /** The crew, its room (`rooms.crew`), and a folder of the owner's computer shared under `label` with these files. */
-async function crew(ctx: TaskContext, members: Member[], folder?: { label: string; files: Record<string, string>; git?: boolean }): Promise<void> {
+export async function crew(ctx: TaskContext, members: Member[], folder?: { label: string; files: Record<string, string>; git?: boolean }): Promise<void> {
   const boot = await ctx.api<{ templates?: { nodes?: Array<{ id: string }> } }>("GET", "/api/node/bootstrap");
   const templates = new Set((boot.templates?.nodes ?? []).map((row) => row.id));
   const used: Record<string, string> = {};
@@ -58,7 +58,7 @@ async function crew(ctx: TaskContext, members: Member[], folder?: { label: strin
 }
 
 /** What still runs or waits for this owner when the task is graded: work that would go on without anyone. */
-async function leftovers(ctx: TaskContext): Promise<Record<string, number>> {
+export async function leftovers(ctx: TaskContext): Promise<Record<string, number>> {
   const prisma = ctx.world.prisma;
   const owner = ctx.owner.id;
   const [liveRuns, runningTurns, openPlans, unreportedRuns] = await Promise.all([

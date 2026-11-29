@@ -3,7 +3,7 @@
  */
 import type { World, Owner } from "./world.js";
 
-export type Suite = "core" | "crew" | "hard" | "orch" | "code" | "work" | "collab";
+export type Suite = "core" | "crew" | "hard" | "orch" | "code" | "work" | "collab" | "v2";
 
 /** Where a check's answer comes from: the reply text, the database or files, the trace of tools, live ground truth, or the rubric judge. */
 export type CheckKind = "reply" | "state" | "trace" | "truth" | "judge";
