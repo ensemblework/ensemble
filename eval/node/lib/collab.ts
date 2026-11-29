@@ -142,8 +142,8 @@ export const asksOwner = (text: string): boolean => /\?\s*(?:$|\n)|\?["')\]]?\s+
 
 const steps = (ev: Evidence): PlanStep[] => ev.missions.flatMap((mission) => mission.steps);
 
-/** Ensemble tools that change the computer or start or drive coding work: a lead coordinates and does none of these itself. */
-export const LEAD_HANDS = /^(computer_run|computer_files_(write|move|delete)|computer_git|computer_sudo|computer_http|node_session_(start|send|queue|hand_over|adopt)|node_work_start|node_computer_files)$/;
+/** Ensemble tools that change the computer (its shell counts) or start or drive coding work: a lead coordinates and does none of these itself. Read-only file tools (`node_computer_files`, `computer_files_list/read`) are allowed. */
+export const LEAD_HANDS = /^(computer_run|computer_files_(write|move|delete)|computer_git|computer_sudo|node_session_(start|send|queue|hand_over|adopt)|node_work_start)$/
 /** Ensemble tools that write files on the computer. */
 const FILE_WRITE = /^computer_files_(write|move|delete)$/;
 const pathsIn = (input: string): string[] => [...input.matchAll(/"(?:path|from|to|target|file)"\s*:\s*"([^"]+)"/g)].map((match) => match[1]!);
