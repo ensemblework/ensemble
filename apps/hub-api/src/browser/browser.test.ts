@@ -235,3 +235,12 @@ test("human checks and pages that block automated browsing are told apart from o
   assert.equal(page({ title: "Access denied", text: "Ask your admin for access to this project." }), null);
   assert.equal(page({ title: "Laptop support", text: "Press and hold the power button for 10 seconds." }), null);
 });
+
+test("starting a recording says when Ensemble installed its video encoder for it", async () => {
+  const broker = new BrowserBroker({ dataHome: "/nonexistent/ensemble-test" });
+  const note = "Ensemble installed its video encoder for this: Playwright's ffmpeg build 1011 (about 2 MB) from https://playwright.download.prss.microsoft.com/x, SHA-256 checked, kept in /data/playwright/ffmpeg-1011.";
+  (broker as unknown as { record: () => Promise<unknown> }).record = async () => ({ tab: "t1", recording: "video", note });
+  const started = await runBrowserTool(broker, "browser_record", { tab: "t1", kind: "video", action: "start" }, { operation: "op-record" } as never);
+  assert.equal(started.ok, true);
+  if (started.ok) assert.equal(started.summary, `Recording video of t1. ${note}`);
+});

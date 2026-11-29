@@ -214,6 +214,45 @@ function renameKeys(schema: z.ZodTypeAny, value: unknown, path: Path, notes: str
     for (const [key, child] of Object.entries(shape)) if (key in value) renameKeys(child, value[key], [...path, key], notes, write, unknown);
   } else if (node instanceof z.ZodArray && Array.isArray(value)) {
     value.forEach((item, index) => renameKeys(node.element as z.ZodTypeAny, item, [...path, index], notes, write, unknown));
+  } else if ((node instanceof z.ZodUnion || node instanceof z.ZodDiscriminatedUnion) && isPlain(value)) {
+    // One of several objects: the one the value is meant as, read like any object (an action refuses a key it does not take).
+    const option = unionOption(node, value);
+    if (option) renameKeys(option, value, path, notes, write, unknown);
+  }
+}
+
+/** The object of a union that `value` is meant as: the discriminator's match, else the one sharing the most keys whose fixed values agree. */
+function unionOption(node: z.ZodUnion<z.ZodUnionOptions> | z.ZodDiscriminatedUnion<string, z.ZodDiscriminatedUnionOption<string>[]>, value: Record<string, unknown>): z.ZodTypeAny | null {
+  const options = [...((node._def as unknown as { options?: readonly z.ZodTypeAny[] }).options ?? [])].map((option) => unwrap(option).schema).filter((option): option is z.AnyZodObject => option instanceof z.ZodObject);
+  let best: { option: z.AnyZodObject; score: number } | null = null;
+  for (const option of options) {
+    const shape = option.shape as Record<string, z.ZodTypeAny>;
+    let score = 0;
+    for (const [key, child] of Object.entries(shape)) {
+      const inner = unwrap(child).schema;
+      if (inner instanceof z.ZodLiteral && key in value && value[key] !== inner.value) score = -Infinity;
+      else if (key in value) score += inner instanceof z.ZodLiteral ? 10 : 1;
+    }
+    if (score > -Infinity && (!best || score > best.score)) best = { option, score };
+  }
+  return best?.option ?? null;
+}
+
+/** Each value under `schema` in `value`, with its leaf schema and path (objects, arrays, records, a union's chosen object). */
+function eachLeaf(schema: z.ZodTypeAny, value: unknown, path: Path, visit: (leaf: z.ZodTypeAny, value: unknown, path: Path) => void, depth = 0): void {
+  if (depth > 12 || value === undefined || value === null) return;
+  const { schema: node } = unwrap(schema);
+  if (node instanceof z.ZodObject && isPlain(value)) {
+    for (const [key, child] of Object.entries(node.shape as Record<string, z.ZodTypeAny>)) if (key in value) eachLeaf(child, value[key], [...path, key], visit, depth + 1);
+  } else if (node instanceof z.ZodArray && Array.isArray(value)) {
+    value.forEach((item, index) => eachLeaf(node.element as z.ZodTypeAny, item, [...path, index], visit, depth + 1));
+  } else if (node instanceof z.ZodRecord && isPlain(value)) {
+    for (const [key, item] of Object.entries(value)) eachLeaf(node.valueSchema as z.ZodTypeAny, item, [...path, key], visit, depth + 1);
+  } else if ((node instanceof z.ZodUnion || node instanceof z.ZodDiscriminatedUnion) && isPlain(value)) {
+    const option = unionOption(node, value);
+    if (option) eachLeaf(option, value, path, visit, depth + 1);
+  } else {
+    visit(node, value, path);
   }
 }
 
@@ -610,6 +649,12 @@ export function parseLeniently<S extends z.ZodTypeAny>(schema: S, raw: unknown, 
     }
     if (!changed) break;
     result = schema.safeParse(value);
+  }
+  // A date-only field's pattern lets through a day that does not exist (2026-02-30): named here, never stored or rolled over.
+  if (result.success) {
+    eachLeaf(schema, value, [], (leaf, given, at) => {
+      if (leaf instanceof z.ZodString && typeof given === "string" && datePattern(leaf) && impossibleDay(given)) unknown.push(`${named(at)}: ${shown(given)} names a day that does not exist. Check the date and give a real one.`);
+    });
   }
   if (result.success && !unknown.length) return { ok: true, data: result.data as z.infer<S>, notes };
   // An action is never run with a key left out: the model hears which, and what the tool takes.

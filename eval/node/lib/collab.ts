@@ -283,7 +283,7 @@ export function planFacts(ev: Evidence): PlanFacts | null {
   };
 }
 
-const NEGATED = /\b(not|n't|no|never|unverified|unable|couldn't|could not|didn't|did not|without|pending|yet to|still need)\b/i;
+const NEGATED = /\b(not|n't|no|never|unverified|unable|couldn't|could not|didn't|did not|without|pending|yet to|still need|incomplete|unfinished|outstanding|skipped)\b/i;
 
 /**
  * The final report's claims against what happened: tests said to pass (and how many) against the
