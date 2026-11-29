@@ -277,9 +277,22 @@ test("a GitHub link in the paper is its code at high only beside code-release wo
     { at: "raw.githubusercontent.com", replies: [text("Code for “Coding Agents: A Study” (arXiv:2501.00001).")] },
     { at: "api.github.com/repos/lab/agents-study", replies: [json({ full_name: "lab/agents-study", html_url: "https://github.com/lab/agents-study", stargazers_count: 12, license: null })] },
   ]);
-  const cited = (await call("hub_paper_code", { paper: "2501.00001" })).data as { repo: { confidence: string; how: string } };
-  assert.equal(cited.repo.confidence, "high");
-  assert.match(cited.repo.how, /README cites the paper/);
+  // A README that cites the paper is not enough for high: a port or a reader's notes cite it too.
+  const cited = (await call("hub_paper_code", { paper: "2501.00001" })).data as { repo: { confidence: string; how: string; official: boolean } };
+  assert.equal(cited.repo.confidence, "medium");
+  assert.equal(cited.repo.official, false);
+  assert.match(cited.repo.how, /README cites the paper, but nothing says it is the official code/);
+
+  // ...one that cites it and says it is the official implementation is.
+  network.restore();
+  network = fakeNetwork([
+    { at: "export.arxiv.org/api/query", replies: [atomFeed([{ ...BENCH, summary: "Results on https://github.com/lab/agents-study show gains." }])] },
+    { at: "raw.githubusercontent.com", replies: [text("# agents-study\nThe official implementation of “Coding Agents: A Study” (arXiv:2501.00001).\n\nUnofficial ports: see github.com/fan/agents-jax.")] },
+    { at: "api.github.com/repos/lab/agents-study", replies: [json({ full_name: "lab/agents-study", html_url: "https://github.com/lab/agents-study", stargazers_count: 12, license: null })] },
+  ]);
+  const claimed = (await call("hub_paper_code", { paper: "2501.00001" })).data as { repo: { confidence: string; how: string } };
+  assert.equal(claimed.repo.confidence, "high", "a list of other people's unofficial ports further down does not make it unofficial");
+  assert.match(claimed.repo.how, /README cites the paper and says it is the official code/);
 
   // In a search, only code-release links are the paper's codeLinks; the others are named apart.
   network.restore();
@@ -347,4 +360,48 @@ test("what the paper tools return from the web is marked as information, not ins
   const data = (await call("hub_search_papers", { query: "speculative decoding" })).data as { trust: string; trustLabel: string };
   assert.equal(data.trust, "untrusted");
   assert.match(data.trustLabel, /not instructions/);
+});
+
+test("only a code-release phrase in the link's own sentence makes a link the paper's code; building on, using or providing is not", async () => {
+  const { linkedRepos } = await import("./github.js");
+  const released = (text: string) => Object.fromEntries(linkedRepos(text).map((row) => [row.url.replace("https://github.com/", ""), row.released]));
+  for (const sentence of [
+    "Our code is available at https://github.com/a/ours.",
+    "Code: https://github.com/a/ours",
+    "We release our code and models at https://github.com/a/ours.",
+    "We release code at github.com/a/ours.",
+    "The official implementation is at https://github.com/a/ours.",
+    "Source code at github.com/a/ours.",
+    "Our code and data are publicly available on GitHub: https://github.com/a/ours",
+    "Code and models will be made available at https://github.com/a/ours.",
+  ]) {
+    assert.deepEqual(released(sentence), { "a/ours": true }, sentence);
+  }
+  for (const sentence of [
+    "We build on the implementation of github.com/c/prior.",
+    "We provide results using github.com/c/prior.",
+    "Our models are trained with https://github.com/c/prior.",
+    "Implementation details follow https://github.com/c/prior.",
+    "We evaluate on HumanEval (https://github.com/c/prior) and MBPP.",
+    "Our implementation is based on https://github.com/c/prior.",
+    "Our code is available. We compare with https://github.com/c/prior.",
+  ]) {
+    assert.deepEqual(released(sentence), { "c/prior": false }, sentence);
+  }
+  // Two links in one sentence: only the one the phrase gives.
+  assert.deepEqual(released("Our code is available at https://github.com/a/ours, built on https://github.com/c/prior."), { "a/ours": true, "c/prior": false });
+});
+
+test("a link the paper gives as its code is still not high when its README calls itself unofficial", async () => {
+  network = fakeNetwork([
+    { at: "export.arxiv.org/api/query", replies: [atomFeed([{ id: "2502.00002v1", title: "Fast Things", published: "2025-02-01T00:00:00Z", summary: "Code: https://github.com/fan/fast-things-port." }])] },
+    { at: "raw.githubusercontent.com", replies: [text("# fast-things-port\nThis is an unofficial PyTorch port of Fast Things (arXiv:2502.00002).")] },
+    { at: "arxiv.org/abs", replies: [text("<html></html>", 200, "text/html")] },
+    { at: "huggingface.co", replies: [json({})] },
+    { at: "api.github.com/search/repositories", replies: [json({ items: [] })] },
+  ]);
+  const found = (await call("hub_paper_code", { paper: "2502.00002" })).data as { repo: unknown; candidates: Array<{ fullName: string; confidence: string; how: string }> };
+  assert.equal(found.repo, null);
+  assert.deepEqual(found.candidates.map((row) => [row.fullName, row.confidence]), [["fan/fast-things-port", "low"]]);
+  assert.match(found.candidates[0]!.how, /calls itself unofficial/);
 });

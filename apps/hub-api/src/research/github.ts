@@ -24,13 +24,41 @@ export function parseRepo(text: string): string | null {
   return `${owner}/${name}`;
 }
 
-/** Words that give a link as the paper's own code: "Code: …", "our code is available at", "we release", "implementation". */
-const RELEASE_WORDS =
-  /\b(?:code|codes|source code|implementation|repository|repo)\s*(?:is|are|will be|has been|have been|can be found|can be accessed)?\s*(?:publicly |openly |freely )?(?:available|released|open[- ]?sourced|hosted|found|at)\b|\bour (?:code|codes|implementation|source code|models?|repository)\b|\bwe (?:release|open[- ]?source|make|provide|publish|share)\b|\bimplementation\b|\b(?:code|source code|project|github)\s*:\s*$/i;
+const CODE = String.raw`(?:code(?:base)?|source[- ]code|implementation)s?`;
+/**
+ * Code-release phrases ("our code is available at", "Code:", "we release our code", "official implementation",
+ * "source code at"). Loose words are not enough: "implementation", "we provide" or "our models" alone say nothing
+ * about which link is the paper's own code.
+ */
+const RELEASES = [
+  // "Our code (and models) is/are (publicly) available | released | open-sourced | hosted | found …"
+  new RegExp(String.raw`\b(?:(?:our|the|all|full)\s+)?${CODE}(?:\s*(?:,|and)\s*(?:the\s+)?[\w-]+){0,3}\s+(?:is|are|will be|has been|have been|can be|is being|shall be)\s+(?:made\s+)?(?:publicly\s+|openly\s+|freely\s+)?(?:available|released|open[- ]?sourced|hosted|found|accessed|accessible)\b`, "i"),
+  // "We (will) release | open-source | publish | share | make (our) code …"
+  new RegExp(String.raw`\bwe\s+(?:will\s+|also\s+)?(?:release|open[- ]?source|publish|share|make)\s+(?:(?:our|the|all)\s+)?${CODE}\b`, "i"),
+  // "official implementation | code | repository"
+  /\bofficial\s+(?:[\w-]+\s+){0,2}?(?:code(?:base)?|implementation|repository|repo)\b/i,
+  // "Code: <link>", "Source code at <link>", "Code available at <link>", right before the link.
+  new RegExp(String.raw`\b(?:${CODE}|github|project code)\s*(?:(?:is\s+|are\s+)?available\s+)?(?:at|on|here|from)?\s*:?\s*\(?\s*$`, "i"),
+];
+/** Words between a release phrase and the link that make the link someone else's (what the paper builds on). */
+const NOT_THEIRS = /\b(?:based on|built (?:up)?on|build(?:s|ing)? (?:up)?on|extend(?:s|ing)?|following|follows?|using|uses|adapted from|forked from|derived from|on top of|instead of|unlike|compared? (?:to|with)|baselines?|benchmarks?|datasets?)\b/i;
+
+/** A release phrase in this text before a link (its own sentence), close to the link and with nothing in between that gives it to another work. */
+function releasedBefore(sentence: string): boolean {
+  for (const pattern of RELEASES) {
+    const matches = [...sentence.matchAll(new RegExp(pattern.source, `${pattern.flags.replace("g", "")}g`))];
+    const last = matches.at(-1);
+    if (!last) continue;
+    const gap = sentence.slice(last.index! + last[0].length);
+    if (gap.length <= 80 && !NOT_THEIRS.test(gap) && !/github\.com\//i.test(gap)) return true;
+  }
+  return false;
+}
 
 /**
  * The github.com repositories a text links, each once, in order, and whether the text gives it as the paper's own
- * code: release words in its sentence before the link. A benchmark, dataset or tool the paper uses has none.
+ * code: a code-release phrase in the link's own sentence, close before it. A benchmark, dataset or tool the paper
+ * uses or builds on has none.
  */
 export function linkedRepos(text: string): Array<{ url: string; released: boolean }> {
   const found: Array<{ url: string; released: boolean }> = [];
@@ -38,10 +66,10 @@ export function linkedRepos(text: string): Array<{ url: string; released: boolea
     const repo = parseRepo(match[0]);
     if (!repo || repo.toLowerCase().startsWith("arxiv/")) continue;
     const url = `https://github.com/${repo}`;
-    const before = text.slice(Math.max(0, match.index! - 160), match.index!);
+    const before = text.slice(Math.max(0, match.index! - 200), match.index!);
     // Only the link's own sentence: from the last full stop that ends one.
     const sentence = before.split(/[.!?;]\s+(?=\S)/).at(-1) ?? before;
-    const released = RELEASE_WORDS.test(sentence);
+    const released = releasedBefore(sentence);
     const same = found.find((row) => row.url.toLowerCase() === url.toLowerCase());
     if (same) same.released ||= released;
     else found.push({ url, released });
