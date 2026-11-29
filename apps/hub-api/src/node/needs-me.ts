@@ -16,9 +16,9 @@ import { nodeWebOrigin } from "../lib/node-origin.js";
 import { loadSettings } from "../lib/settings.js";
 import { NODE_TOOL_DECISION } from "./device-tool-decisions.js";
 import { RUN_DECISION_CARD } from "./run-decisions.js";
-import { closeStaleRunDecisions } from "../lib/decisions.js";
+import { canAnswerDecision, closeStaleRunDecisions } from "../lib/decisions.js";
 import { withoutWatchedThreads } from "../lib/code-watch.js";
-import { pendingApprovalsWhere, waitingTaskIds } from "../lib/needs-me.js";
+import { waitingTaskIds } from "../lib/needs-me.js";
 import { ON_BOARD } from "../lib/node-tasks.js";
 import { isGuestIn } from "../sharing/context.js";
 
@@ -158,31 +158,44 @@ export async function decisionOrigins(prisma: PrismaClient, spaceId: string, row
   return out;
 }
 
+/** The most requests the Hub's Needs me reads at once: its list and its count read the same rows. */
+export const HUB_DECISION_LIMIT = 500;
+
 /**
- * Requests the Hub's Needs me lists (`GET /api/decisions?surface=hub`): a node's own requests stay on Node,
- * and someone a space is shared with sees its runs' questions, not the owner's own editors' prompts.
+ * Requests the Hub's Needs me lists (`GET /api/decisions?surface=hub`), oldest first: a node's own
+ * requests stay on Node, and someone a space is shared with sees its runs' questions, not the owner's
+ * own editors' prompts.
  */
-export async function hubDecisionCount(prisma: PrismaClient, userId: string): Promise<number> {
+export async function hubDecisionRows(prisma: PrismaClient, userId: string): Promise<AgentDecision[]> {
   await closeStaleRunDecisions(prisma, userId);
-  // A request past its time is closed on the next sweep: it no longer counts.
-  const rows = await prisma.agentDecision.findMany({ where: { userId, status: "pending", expiresAt: { gt: new Date() }, ...hubDecisionsWhere(), ...(isGuestIn(userId) ? { source: "ensemble" } : {}) }, select: { id: true, sessionId: true, detail: true }, take: 500 });
-  return (await withoutWatchedThreads(userId, await withoutHiddenNodeRequests(prisma, userId, rows))).length;
+  // A request past its time is closed on the next sweep: it no longer waits.
+  const rows = await prisma.agentDecision.findMany({
+    where: { userId, status: "pending", expiresAt: { gt: new Date() }, ...hubDecisionsWhere(), ...(isGuestIn(userId) ? { source: "ensemble" } : {}) },
+    orderBy: { requestedAt: "asc" },
+    take: HUB_DECISION_LIMIT,
+  });
+  return withoutWatchedThreads(userId, await withoutHiddenNodeRequests(prisma, userId, rows));
+}
+
+/** How many of those requests wait for this person: the ones only someone else can answer show, but do not count. */
+export async function hubDecisionCount(prisma: PrismaClient, userId: string): Promise<number> {
+  return (await hubDecisionRows(prisma, userId)).filter(canAnswerDecision).length;
 }
 
 /**
- * What the Hub's Needs me holds, by its own rules: open approvals (not expired, run not ended, task not
- * finished), open requests, waiting tasks and, in the account's own space, Ensemble Node's cards. One count
- * for the sidebar badge, Today's "need you" and the weekly recap; a part that cannot be read counts 0.
+ * What the Hub's Needs me holds, by its own rules: open requests you can answer, waiting tasks and, in the
+ * account's own space, Ensemble Node's cards. One count for the sidebar badge, Today's "need you", the bell's
+ * Needs me tab and the weekly recap; a part that cannot be read counts 0. Rows of the Approval table are not
+ * in it: answering one moved no work, so Needs me no longer lists them (docs/02).
  */
-export async function needsMeCounts(db: PrismaClient, userId: string, accountId = userId): Promise<{ approvals: number; decisions: number; nodeApprovals: number; waitingTasks: number; total: number }> {
+export async function needsMeCounts(db: PrismaClient, userId: string, accountId = userId): Promise<{ decisions: number; nodeApprovals: number; waitingTasks: number; total: number }> {
   const safe = (work: Promise<number>) => work.catch(() => 0);
   const blocked = await db.task.findMany({ where: { userId, deletedAt: null, status: "blocked", ...ON_BOARD }, select: { id: true, status: true, updatedAt: true }, take: 500 }).catch(() => []);
-  const [approvals, decisions, waitingTasks, nodeApprovals] = await Promise.all([
-    safe(db.approval.count({ where: pendingApprovalsWhere(userId) })),
+  const [decisions, waitingTasks, nodeApprovals] = await Promise.all([
     safe(hubDecisionCount(db, userId)),
     safe(waitingTaskIds(db, userId, blocked).then((ids) => ids.size)),
     // Loaded when used: the Node routes load this module.
     accountId === userId ? safe(import("./routes.js").then(({ hubApprovalCount }) => hubApprovalCount(db, accountId))) : Promise.resolve(0),
   ]);
-  return { approvals, decisions, nodeApprovals, waitingTasks, total: approvals + decisions + nodeApprovals + waitingTasks };
+  return { decisions, nodeApprovals, waitingTasks, total: decisions + nodeApprovals + waitingTasks };
 }

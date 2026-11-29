@@ -320,21 +320,6 @@ async function main(): Promise<void> {
       startedAt: daysFromNow(0),
     },
   });
-  await prisma.approval.create({
-    data: {
-      runId: replyRun.id,
-      taskId: reply.id,
-      userId: USER,
-      kind: "send_email",
-      title: "Reply to Priya Nair",
-      stepIndex: 1,
-      preview: {
-        to: "priya.nair@example.com",
-        subject: "Re: ranker latency",
-        body: "p95 went from 240ms to 180ms after the ranker change (yesterday, production, n=1.2M).\nI'll send the dashboard link in the thread.\n\nAkash",
-      },
-    },
-  });
 
   const prRun = await prisma.run.create({
     data: {
@@ -345,21 +330,6 @@ async function main(): Promise<void> {
       outcome: "needs_info",
       requestedModel: "gemini-3.5-flash-lite",
       question: { prompt: "Which traffic mix should the load test use?" },
-    },
-  });
-  await prisma.approval.create({
-    data: {
-      runId: prRun.id,
-      taskId: blocked.id,
-      userId: USER,
-      kind: "open_pr",
-      title: "Open the retry-helper pull request",
-      stepIndex: 0,
-      preview: {
-        repo: "encode/httpx",
-        title: "Clarify the default timeout in the README",
-        body: "The README still says the client waits forever. The default is 5 seconds.\n\nHow to test: open the README diff.",
-      },
     },
   });
 
@@ -386,7 +356,6 @@ async function main(): Promise<void> {
 
   await prisma.notification.createMany({
     data: [
-      { userId: USER, kind: "approval", title: "Sample: reply to Priya is waiting", body: "Needs me · nothing has been sent.", taskId: reply.id },
       { userId: USER, kind: "task", title: "Sample: two proposed todos from this morning", body: "Triage them on Today." },
     ],
   });

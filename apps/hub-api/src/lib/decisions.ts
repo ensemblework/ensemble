@@ -98,11 +98,22 @@ function toolInput(payload: Record<string, unknown>): Record<string, unknown> {
   return (raw ?? {}) as Record<string, unknown>;
 }
 
+const MCP_SERVERS: Record<string, string> = { github: "GitHub", gitlab: "GitLab", linear: "Linear", notion: "Notion", slack: "Slack", jira: "Jira", figma: "Figma", gmail: "Gmail" };
+
+/** An MCP server's tool in words: `mcp__github__create_pull_request` reads "Create pull request in GitHub". */
+export function mcpTitle(toolName: string): string {
+  const [first = "", ...rest] = toolName.replace(/^MCP:\s*/i, "").replace(/^mcp__/, "").split("__");
+  const words = (text: string) => text.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").trim().toLowerCase();
+  const tool = words(rest.length ? rest.join(" ") : first);
+  const text = rest.length ? `${tool} in ${MCP_SERVERS[first.toLowerCase()] ?? words(first)}` : tool;
+  return text ? text[0]!.toUpperCase() + text.slice(1) : "Use a tool";
+}
+
 function titleFor(toolName: string, command: string | null, input: Record<string, unknown>): string {
   if (command) return `Run \`${command.length > 140 ? `${command.slice(0, 140)}…` : command}\``;
   const path = str(input.file_path) ?? str(input.path) ?? str(input.filePath) ?? str(input.target_file);
   if (path) return `${toolName} ${path}`;
-  if (toolName.startsWith("MCP") || toolName.startsWith("mcp__")) return `Call ${toolName.replace(/^mcp__/, "").replace(/__/g, " → ")}`;
+  if (toolName.startsWith("MCP") || toolName.startsWith("mcp__")) return mcpTitle(toolName);
   const url = str(input.url);
   if (url) return `${toolName} ${url}`;
   return `Use ${toolName}`;
@@ -167,15 +178,30 @@ export async function matchingRule(userId: string, call: Normalized) {
   );
 }
 
+/** The account whose computer runs a shared space's run, when a request names one. */
+function runnerOf(row: Pick<AgentDecision, "detail">): string | null {
+  const detail = row.detail && typeof row.detail === "object" && !Array.isArray(row.detail) ? (row.detail as Record<string, unknown>) : null;
+  return typeof detail?.runnerAccountId === "string" && detail.runnerAccountId ? detail.runnerAccountId : null;
+}
+
+/**
+ * Whether the person asking may answer this request: the person whose computer runs it, or the
+ * space's owner for everything else. Needs me counts only these; the others show who can answer.
+ */
+export function canAnswerDecision(row: Pick<AgentDecision, "userId" | "detail">): boolean {
+  const runner = runnerOf(row);
+  const me = actorFor(row.userId);
+  return runner ? me === runner : me === null;
+}
+
 /**
  * In a shared space everyone sees a run's questions, but only the person whose computer runs
  * it (or the owner, for everything else) may answer, and only they see which computer it is.
  */
 export function publicDecision(row: AgentDecision) {
   const detail = row.detail && typeof row.detail === "object" && !Array.isArray(row.detail) ? (row.detail as Record<string, unknown>) : null;
-  const runner = typeof detail?.runnerAccountId === "string" && detail.runnerAccountId ? detail.runnerAccountId : null;
-  const me = actorFor(row.userId);
-  const canAnswer = runner ? me === runner : me === null;
+  const runner = runnerOf(row);
+  const canAnswer = canAnswerDecision(row);
   const shown = canAnswer || !detail ? row.detail : { ...detail, deviceName: null, deviceId: null };
   return {
     id: row.id,

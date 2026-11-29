@@ -257,7 +257,11 @@ test("Codex's own changes outside its folder hold it from then on; one another r
   assert.ok((await keys(codex.job.id)).includes(`dir:${lib}`));
   assert.ok((await kinds(codex.job.id)).includes("folder_clash"));
   assert.ok((await kinds(a.job.id)).includes("folder_clash"));
-  assert.ok(await h.prisma.notification.findFirst({ where: { userId: user.id, title: "Two tasks are changing lib/ at once" } }));
+  const notice = await h.prisma.notification.findFirst({ where: { userId: user.id, title: "Two tasks are changing lib/ at once" } });
+  assert.equal(notice?.kind, "folder_clash", "its own kind: the bell does not take it for a blocked task");
+  const { listNotifications } = await import("../cowork/service.js");
+  assert.ok((await listNotifications(h.prisma, user.id)).some((row) => row.id === notice!.id), "the bell keeps it until it is read");
+  assert.equal((await h.prisma.notification.findUniqueOrThrow({ where: { id: notice!.id } })).readAt, null);
   await Promise.all([a.finish(), codex.finish()]);
 });
 

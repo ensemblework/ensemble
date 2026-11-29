@@ -47,3 +47,29 @@ test("dismissing a notification keeps keyboard focus on the next one", async () 
     assert.equal(document.activeElement?.getAttribute("aria-label"), 'Dismiss "Update b"');
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
+
+test("the Needs me tab counts what the Needs me page holds, the sidebar badge's number, and opens the page", async () => {
+  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host); let closed = 0;
+  // The Next link schedules its prefetch with `self.requestIdleCallback`.
+  (globalThis as { self?: unknown }).self ??= globalThis;
+  try {
+    // No "needs you" notice at all, but three things wait on the page: an approval, a request and a blocked task.
+    await act(async () => root.render(<NotificationContent {...props} rows={[row("c", "share")]} needsMe={3} onRead={() => {}} onClear={() => {}} onClose={() => closed++} />));
+    const tab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent!.startsWith("Needs me"))!;
+    assert.equal(tab.textContent, "Needs me3");
+    await act(async () => tab.click());
+    const link = host.querySelector<HTMLAnchorElement>("a.nc-needs")!;
+    assert.equal(link.getAttribute("href"), "/needs-me");
+    assert.match(link.textContent!, /3 things wait for you/);
+    assert.doesNotMatch(host.textContent!, /Nothing needs you/);
+    await act(async () => root.render(<NotificationContent {...props} rows={[]} needsMe={0} onRead={() => {}} onClear={() => {}} />));
+    assert.match(host.textContent!, /Nothing needs you/);
+    assert.equal(host.querySelector("a.nc-needs"), null);
+  } finally { await act(async () => root.unmount()); host.remove(); }
+  assert.equal(closed, 0);
+});
+
+test("a warning that two runs change one folder has its own kind and stays in the bell", () => {
+  assert.deepEqual(filterNotifications([row("f", "folder_clash")], "unread").map((r) => r.id), ["f"]);
+  assert.deepEqual(filterNotifications([row("f", "folder_clash")], "needs").map((r) => r.id), []);
+});

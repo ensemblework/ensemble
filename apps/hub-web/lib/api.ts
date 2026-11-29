@@ -471,16 +471,6 @@ export type StandalonePageRecord = {
   labels?: string[];
 };
 
-export type ApprovalRecord = {
-  id: string;
-  runId: string;
-  taskId: string | null;
-  kind: string;
-  title: string;
-  preview: unknown;
-  requestedAt: string;
-};
-
 /**
  * The session a Needs me request comes from (hub-api `node/needs-me.ts`): its agent, folder and computer,
  * its task, and the Ensemble Node node that follows it, if one does (with where its run card is on Node).
@@ -1614,11 +1604,10 @@ export const api = bindClient({
       user: Me["user"];
       via: Me["via"];
       localOnly?: boolean;
-      approvals: number;
       decisions: number;
       /** Ensemble Node approval cards waiting for the signed-in person. */
       nodeApprovals?: number;
-      /** Everything Needs me holds (approvals, requests, waiting tasks, Node cards): the sidebar badge and Today's "need you". */
+      /** Everything Needs me holds (requests you can answer, waiting tasks, Node cards): read it with `needsMeCount` (lib/needs-me.ts). */
       needsMe?: number;
       attention: number;
       canUndo: boolean;
@@ -1811,9 +1800,6 @@ export const api = bindClient({
 
   // needs me
   waitingTasks: () => get<{ tasks: TaskRecord[] }>("/api/tasks?needsMe=true"),
-  approvals: () => get<{ approvals: ApprovalRecord[] }>("/api/approvals"),
-  decide: (id: string, data: { decision: "approved" | "edited" | "rejected"; editedPayload?: unknown; reason?: string }) =>
-    post(`/api/approvals/${id}/decide`, data),
   /** My Ensemble Node nodes and crews a task can be given to (hosted Ensemble only). */
   nodeAssignable: () => get<NodeAssignable>("/api/node/assignable"),
   /** What a node does for this task that a change of owner would stop; null when it has not started. */
