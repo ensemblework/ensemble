@@ -436,7 +436,15 @@ async function freshSearch(ctx: { app: { log: { warn: (obj: unknown, msg?: strin
       if (found.failed?.length) ctx.app.log.warn({ failed: found.failed }, "the server's own search service did not answer");
       return toolOk(
         found.hits.length ? `Found ${found.hits.length} news stories ${words}.` : `No news stories ${words}. Try other words, or a longer time.`,
-        { results: found.hits, provider: "news", engine: found.engine, ...shown, ...(found.note ? { note: found.note } : {}), ...trustForIngested("web") },
+        {
+          results: found.hits,
+          provider: "news",
+          engine: found.engine,
+          ...shown,
+          // The answer names each story's date and publisher: the major outlets (major: true) come first.
+          note: `${found.note ? `${found.note} ` : ""}Give each story's date and source with its link; stories from major outlets (major: true) come first; cite the original publisher, not an aggregator.`,
+          ...trustForIngested("web"),
+        },
       );
     }
     const { hits, engine, failed } = await webSearchFrom(query, { market, ...filters });

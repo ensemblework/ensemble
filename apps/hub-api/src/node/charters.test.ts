@@ -147,3 +147,17 @@ test("a crew member on a plan step that works in files through a coding session 
   assert.deepEqual(kept, ["node_computer_files", "node_session_send", "node_sessions", "node_step_report", "node_step_blocked", "node_share_file", "hub_read_page"]);
   assert.equal(sessionStepTools(names.map((name) => ({ name })), false).length, names.length);
 });
+
+test("a reviewer checks links with hub_check_links, one call for all; so does a review step", async () => {
+  const { sectionText } = await import("@ensemble/prompts");
+  assert.match(charterFor("reviewer"), /hub_check_links in one call/);
+  const writer = nodeTemplate("research-writer")!;
+  assert.match(writer.charter, /hub_check_links checks all the links in one call/);
+  const before = writer.charter.replace(" (hub_check_links checks all the links in one call)", "");
+  assert.equal(charterOf({ charter: before, templateId: "research-writer" }), writer.charter, "an unedited research writer from before reads the new line");
+  assert.match(charterFor("reviewer"), /never page by page; read a source only for a claim the work makes from it, once per source/);
+  for (const name of ["node/85-task-review", "node/85-task-review-basic"] as const) {
+    assert.match(sectionText(name), /hub_check_links/, name);
+    assert.match(sectionText(name), /never open a page just to see that it works\. Read a source only for a claim the work makes from it, once per source/, name);
+  }
+});

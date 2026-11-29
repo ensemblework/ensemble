@@ -20,7 +20,7 @@ const step = z
   .strict();
 
 const where = {
-  url: z.string().max(4000).optional().describe("web: a page to open in a private tab (a localhost dev server is fine)."),
+  url: z.string().max(4000).optional().describe("web: a page to open in a private tab (a localhost dev server is fine), or a static page file's full path in a folder you work in (no server needed)."),
   tab: z.string().max(20).optional().describe("web: one of this work's browser tabs instead of a URL."),
   app: z.string().max(40).optional().describe("electron or gui: the handle from capture_app_start."),
   window: z.string().max(200).optional().describe("electron or gui: part of the window title, when the app has several."),

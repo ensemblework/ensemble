@@ -19,6 +19,7 @@ import { extractHtml, type Extracted } from "./extract.js";
 import { humanCheck } from "./human-check.js";
 import { parseHtml, querySelectorAll, textOf } from "./html.js";
 import { bestBuyUrl, isAmazon, isBestBuy, resolveLocation, setAmazonLocation, setGeolocation, setSiteLocation, amazonHostFor, type LocationSet, type Place } from "./location.js";
+import { localPagePath } from "./local-pages.js";
 import { findSecrets, hideSecrets, holdReason, siteRule } from "./privacy.js";
 
 const MB = 1024 * 1024;
@@ -121,14 +122,17 @@ async function viewClean(broker: BrowserBroker, operation: string, input: ViewIn
 
 /** browser_view: one call for "show me this page". */
 export async function viewPage(broker: BrowserBroker, operation: string, input: ViewInput): Promise<ViewResult> {
-  let url = checkUrl(input.url);
-  if (broker.loopbackOnly(operation) && !isLoopbackUrl(url)) throw new BrowserError("refused", "This work has the internet off: the browser opens only this computer's own addresses (localhost).");
+  // A page file in the work's folders: opened from its folder's address on this computer (browser/local-pages.ts), never read elsewhere.
+  const local = localPagePath(input.url) !== null;
+  let url = local ? input.url : checkUrl(input.url);
+  if (!local && broker.loopbackOnly(operation) && !isLoopbackUrl(url)) throw new BrowserError("refused", "This work has the internet off: the browser opens only this computer's own addresses (localhost).");
+  if (local && input.location) throw new BrowserError("bad_input", "A page file has no delivery place: leave out location.");
   const place = input.location ? placeFor(input.location) : null;
   if (place && isBestBuy(url) && place.country === "US") url = bestBuyUrl(url);
   if (place) await setGeolocation(await broker.browserContext(operation, { profile: input.profile }), place, new URL(url).origin);
   const opened = await broker.open(operation, url, { profile: input.profile, clean: true });
   const page = broker.pageFor(operation, opened.tab);
-  if (opened.error && REFUSED_LOAD.test(opened.error) && !broker.loopbackOnly(operation)) {
+  if (opened.error && REFUSED_LOAD.test(opened.error) && !broker.loopbackOnly(operation) && !local) {
     await broker.close(operation, opened.tab).catch(() => undefined);
     return viewClean(broker, operation, input, url, opened.error);
   }
@@ -140,8 +144,8 @@ export async function viewPage(broker: BrowserBroker, operation: string, input: 
     location = { label: place.label, ...(place.zip ? { zip: place.zip } : {}), country: place.country, shown: set.shown, ...(set.note ? { note: set.note } : {}) };
     if (set.how !== "already" && set.how !== "geolocation") await cleanPage(page, { moment: "load", budgetMs: 1_500 });
   }
-  const check = await broker.humanCheck(operation, opened.tab, { status: opened.status }).catch(() => null);
-  const refused = check ? null : await refusedPage(page, opened.status);
+  const check = local ? null : await broker.humanCheck(operation, opened.tab, { status: opened.status }).catch(() => null);
+  const refused = check || local ? null : await refusedPage(page, opened.status);
   if ((check || refused) && !broker.loopbackOnly(operation)) {
     const clean = await viewClean(broker, operation, input, url, check ?? refused!).catch(() => null);
     if (clean && !clean.humanCheck && clean.text.length >= 200) {
@@ -373,15 +377,16 @@ export async function extractPage(broker: BrowserBroker, operation: string, inpu
   let dismissed: string[] | undefined;
   let status: number | null = null;
   if (!tab) {
-    const url = checkUrl(input.url!);
-    if (broker.loopbackOnly(operation) && !isLoopbackUrl(url)) throw new BrowserError("refused", "This work has the internet off: the browser opens only this computer's own addresses (localhost).");
+    const local = localPagePath(input.url!) !== null;
+    const url = local ? input.url! : checkUrl(input.url!);
+    if (!local && broker.loopbackOnly(operation) && !isLoopbackUrl(url)) throw new BrowserError("refused", "This work has the internet off: the browser opens only this computer's own addresses (localhost).");
     const opened = await broker.open(operation, url, { profile: input.profile, clean: true });
-    const blockedLoad = opened.error && REFUSED_LOAD.test(opened.error) && !broker.loopbackOnly(operation) ? opened.error : null;
+    const blockedLoad = opened.error && REFUSED_LOAD.test(opened.error) && !broker.loopbackOnly(operation) && !local ? opened.error : null;
     if (opened.error && !blockedLoad) throw new BrowserError("failed", `The page did not load: ${opened.error}`);
     let refused = blockedLoad;
     if (!refused) {
       await broker.pageFor(operation, opened.tab).waitForLoadState("load", { timeout: 4_000 }).catch(() => undefined);
-      refused = await refusedPage(broker.pageFor(operation, opened.tab), opened.status);
+      if (!local) refused = await refusedPage(broker.pageFor(operation, opened.tab), opened.status);
     }
     if (refused && !broker.loopbackOnly(operation)) {
       await broker.close(operation, opened.tab).catch(() => undefined);
