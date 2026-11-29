@@ -2,6 +2,7 @@ import { axisPlan, niceBounds, type AxisPlan } from "./plots-axis.js";
 import { BAND_ALPHA, defaultPlotConfig, figureInches, paintedGrid, paletteColors, seriesColor, type PaletteId, type PlotConfig } from "./plots.js";
 import type { PlotColumn } from "./plots.js";
 import { sharedMeasure } from "./plots-frame.js";
+import { maxOf, minOf } from "./plots-extent.js";
 
 const DASH = { solid: "solid", dashed: "dashed", dotted: "dotted", dashdot: "dashdot" } as const;
 
@@ -385,7 +386,7 @@ function axisPlanFor(
   const zero = config.series.some((series, index) => (series.axis === "right" ? "right" : "left") === ySide && ZERO_MARKS.has(markOf(series, index)));
   if (zero) values.push(0);
   if (hasError) {
-    const high = Math.max(...values);
+    const high = maxOf(values);
     values.push(high + Math.abs(high || 1) * 0.08);
   }
   return axisPlan({
@@ -851,8 +852,8 @@ export function matplotlibPanels(
           });
         });
         if (values.length) {
-          const low = Math.min(...values);
-          const high = Math.max(...values);
+          const low = minOf(values);
+          const high = maxOf(values);
           const nice = niceBounds(low >= 0 ? 0 : low, high);
           lines.push(`_ax.set_ylim(${num(nice.min)}, ${num(nice.max)})`);
         }

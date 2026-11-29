@@ -209,7 +209,7 @@ Ensemble does not unpickle: `pickle.loads` on untrusted bytes can run arbitrary 
 - Hosted: stored tables count against 100 MB per account (`ENSEMBLE_MAX_DATASET_BYTES`, `checkDatasetBytes` in `lib/hosted-limits.ts`).
 - Stored rows: 200,000 (`MAX_STORED_ROWS`). An import keeps the first 200,000 and says so.
 - Preview table: first 80 rows (`PREVIEW_ROWS`). The chart still aggregates the stored rows.
-- Drawing: lines use LTTB down to about 4,000 points per series; a series over 4,000 points renders progressively, and scatter switches to large mode. Bars, pies and heatmaps aggregate first. At most 12 series are drawn; a pie or donut keeps 4 series and folds slices past the seventh into Other.
+- Drawing: every extent (axis limits, bins, densities, colour scales) is found with a loop (`minOf`, `maxOf` in `plots-extent.ts`), so a full table of 200,000 rows × 12 series draws; spreading that many values into `Math.min` would throw. Lines use LTTB down to about 4,000 points per series; a series over 4,000 points renders progressively, and scatter switches to large mode. Bars, pies and heatmaps aggregate first. At most 12 series are drawn; a pie or donut keeps 4 series and folds slices past the seventh into Other.
 - Encoding: UTF-8 (BOM stripped), else Windows-1252. Python uses the same order.
 - Dates: ISO-8601 and `YYYY/MM/DD` become dates. An ambiguous day/month (`01/02/2024`) stays text until the user sets the column to date, so a US and an EU reading are never silently swapped.
 - Decimals: if a column is mostly `1.234,56` or `1234,56`, the comma is the decimal mark; otherwise the dot. The user can override the column type.

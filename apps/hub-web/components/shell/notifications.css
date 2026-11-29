@@ -27,6 +27,12 @@
 .nc-feed section + section { margin-top: 4px; }
 .nc-feed ul { display: flex; flex-direction: column; gap: 2px; }
 
+/* The Needs me tab's first line: what waits on the Needs me page, the badge's count. */
+.nc-needs { display: flex; align-items: center; gap: 8px; margin: 4px 0; padding: 8px; border-radius: 8px; font-size: 13px; font-weight: 550; color: var(--ink); outline-offset: -2px; }
+.nc-needs > svg { flex-shrink: 0; color: var(--chart-amber); }
+.nc-needs > span { margin-left: auto; font-size: 12px; font-weight: 500; color: var(--accent); white-space: nowrap; }
+.nc-needs:hover { background: var(--hover); }
+
 .nc-row { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 180ms ease, opacity 150ms ease; }
 .nc-row[data-leaving] { grid-template-rows: 0fr; opacity: 0; }
 .nc-card { position: relative; min-height: 0; overflow: hidden; border-radius: 8px; touch-action: pan-y; transition: transform 180ms ease, opacity 180ms ease, background 150ms ease; }

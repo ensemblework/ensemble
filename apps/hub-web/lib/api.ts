@@ -471,16 +471,6 @@ export type StandalonePageRecord = {
   labels?: string[];
 };
 
-export type ApprovalRecord = {
-  id: string;
-  runId: string;
-  taskId: string | null;
-  kind: string;
-  title: string;
-  preview: unknown;
-  requestedAt: string;
-};
-
 /**
  * The session a Needs me request comes from (hub-api `node/needs-me.ts`): its agent, folder and computer,
  * its task, and the Ensemble Node node that follows it, if one does (with where its run card is on Node).
@@ -704,6 +694,8 @@ export type SkillRecord = {
   acceptanceRate: number | null;
   minedFrom: number;
   evidence: string[];
+  /** When a run was last given this skill (hub-api `keepRunContext`); null: never. */
+  lastUsedAt?: string | null;
   versions: Array<{ id: string; version: number; note: string | null; createdAt: string; body: string }>;
 };
 
@@ -791,6 +783,8 @@ export type RunDetail = {
   canRetry?: boolean;
   approvals?: Array<{ id: string; title: string; kind: string; decision: string | null; requestedAt: string; decidedAt: string | null; stepIndex: number | null }>;
   /** How it ended, each state apart (hub-api workspace/completion.ts); null for runs without a record. */
+  /** The skills the run was given (`keepRunContext`); empty when none. */
+  skillIds?: string[];
   completion?: TurnCompletion | null;
   verified?: RunVerified | null;
 };
@@ -847,7 +841,7 @@ export type AgentJob = {
   /** The same, in a few words for the queue card ("After: <task>"). */
   waitingBrief?: string | null;
   /** A waiting job only: what it asks the person, answered in Needs me. */
-  request?: { kind: "question" | "approval"; id: string; text: string } | null;
+  request?: { kind: "question"; id: string; text: string } | null;
   executionMode: "sandbox" | "native";
   delivery: "local" | "commit" | "push";
   useCredentials: boolean;
@@ -947,11 +941,7 @@ export type WorkspaceBoard = {
   queued: AgentJob[];
   running: AgentJob[];
   waiting: AgentJob[];
-  /** Runs waiting for an approval with no waiting job on the board (Needs me lists them too). */
-  requests: WaitingRunRequest[];
 };
-
-export type WaitingRunRequest = { id: string; kind: "approval"; runId: string; taskId: string; title: string; text: string; requestedAt: string };
 
 /** What the agent's commands run inside on this computer. */
 export type SandboxCaps = {
@@ -1584,11 +1574,10 @@ export const api = bindClient({
       user: Me["user"];
       via: Me["via"];
       localOnly?: boolean;
-      approvals: number;
       decisions: number;
       /** Ensemble Node approval cards waiting for the signed-in person. */
       nodeApprovals?: number;
-      /** Everything Needs me holds (approvals, requests, waiting tasks, Node cards): the sidebar badge and Today's "need you". */
+      /** Everything Needs me holds (requests you can answer, waiting tasks, Node cards): read it with `needsMeCount` (lib/needs-me.ts). */
       needsMe?: number;
       attention: number;
       canUndo: boolean;
@@ -1781,9 +1770,6 @@ export const api = bindClient({
 
   // needs me
   waitingTasks: () => get<{ tasks: TaskRecord[] }>("/api/tasks?needsMe=true"),
-  approvals: () => get<{ approvals: ApprovalRecord[] }>("/api/approvals"),
-  decide: (id: string, data: { decision: "approved" | "edited" | "rejected"; editedPayload?: unknown; reason?: string }) =>
-    post(`/api/approvals/${id}/decide`, data),
   /** My Ensemble Node nodes and crews a task can be given to (hosted Ensemble only). */
   nodeAssignable: () => get<NodeAssignable>("/api/node/assignable"),
   /** What a node does for this task that a change of owner would stop; null when it has not started. */
@@ -1844,8 +1830,28 @@ export const api = bindClient({
   testSkill: (id: string, prompt?: string) => post<{ title: string; body: string }>(`/api/skills/${id}/test`, { prompt }),
   createSkill: (name: string) => post<{ skill: SkillRecord }>("/api/skills", { name }),
   patchSkill: (id: string, data: Record<string, unknown>) => patch<{ skill: SkillRecord }>(`/api/skills/${id}`, data),
+  /** The instructions typed: still sent when the person opens another skill or page while it is on its way. */
+  saveSkillBody: (id: string, body: string) => request<{ skill: SkillRecord }>(`/api/skills/${id}`, { method: "PATCH", json: { body }, base: knownRecords.get(`/api/skills/${id}`), surviveNavigation: true }),
   deleteSkill: (id: string) => del<void>(`/api/skills/${id}`),
-  restoreSkill: (id: string, version: number) => post(`/api/skills/${id}/restore`, { version }),
+  /** `expectedVersion`: the version on screen; the API refuses (409) when the skill changed since. */
+  restoreSkill: (id: string, version: number, expectedVersion?: number) => post<{ skill: SkillRecord }>(`/api/skills/${id}/restore`, { version, ...(expectedVersion ? { expectedVersion } : {}) }),
+  /**
+   * The body typed last, as the tab closes: a raw keepalive request, outside `request`, so the guard
+   * that aborts in-flight requests on `pagehide` (fetch-cancel.ts) cannot cancel it.
+   */
+  saveSkillOnLeave: (id: string, body: string) => {
+    try {
+      void fetch(`${API}/api/skills/${id}`, {
+        method: "PATCH",
+        keepalive: true,
+        credentials: "include",
+        headers: { "Content-Type": "application/json", ...itemViewHeaders() },
+        body: JSON.stringify({ body }),
+      }).catch(() => undefined);
+    } catch {
+      // No fetch while the document is torn down.
+    }
+  },
   scoreSkill: (id: string, draft: string) =>
     post<{ words: number; score: number | null; results: Array<{ rule: string; pass: boolean }>; note?: string }>(
       `/api/skills/${id}/score`,

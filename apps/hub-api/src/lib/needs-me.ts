@@ -1,7 +1,20 @@
 import type { Prisma, PrismaClient, Task } from "@prisma/client";
 
 type Db = PrismaClient | Prisma.TransactionClient;
-const DISMISSED_PREFIX = "desk.needs-me.dismissed.";
+/** "Remove from Needs me" on a waiting task: `desk.needs-me.dismissed.<taskId>`, holding the task's `updatedAt` then. */
+export const DISMISSED_PREFIX = "desk.needs-me.dismissed.";
+
+/**
+ * Undo of "Remove from Needs me": the task's "needs you" notice comes back to the bell. Removing the
+ * task marked it read (notifications/needs.ts); one the person had read before `since` stays read.
+ */
+export async function restoreNeedsNotice(db: Db, userId: string, taskId: string, since: Date): Promise<number> {
+  const result = await db.notification.updateMany({
+    where: { userId, channel: "hub", kind: "agent", readAt: { gte: since }, OR: [{ subject: `task:${taskId}` }, { subject: null, url: { startsWith: `/tasks/${taskId}` } }] },
+    data: { readAt: null },
+  });
+  return result.count;
+}
 
 export function pendingApprovalsWhere(userId: string): Prisma.ApprovalWhereInput {
   return {

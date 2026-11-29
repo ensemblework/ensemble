@@ -36,7 +36,9 @@ test("all 36 templates use their own role and enabled fictional scenes without l
     const restricted = buildTour(template.id, "diagrams");
     assert.ok(!restricted.some((step) => step.id === "code"));
     const approval = restricted.find((step) => step.id === "approvals")!;
-    assert.match(renderToStaticMarkup(<TourScene step={approval} profile={tourProfile(template.id, "diagrams")} ms={approval.duration} reduced />), /SEND EMAIL/, "profiles with Code disabled get a relevant outgoing approval");
+    const scene = renderToStaticMarkup(<TourScene step={approval} profile={tourProfile(template.id, "diagrams")} ms={approval.duration} reduced />);
+    assert.match(scene, /has a question/, "profiles with Code disabled get a question from their agent");
+    assert.doesNotMatch(scene, /SEND EMAIL|Outgoing approvals|helps the skill learn|>Reject</, "Needs me lists no Approve, Edit, Reject approvals");
     assert.equal(new Set(steps.map((step) => step.id)).size, steps.length);
   }
   assert.equal(tourProfile("removed-template").role, "general");
@@ -166,7 +168,7 @@ test("each profile tells a truthful page-to-Context story and previews supported
         assert.match(html, /On the board · due Tomorrow/);
       }
       if (id === "context") assert.ok(words.includes(profile.story.page));
-      if (id === "approvals") assert.match(html, profile.role === "engineer" || profile.role === "vibe" ? /Allow once/ : /Approve/);
+      if (id === "approvals") assert.match(html, profile.role === "engineer" || profile.role === "vibe" ? /Allow once/ : /Yes, it is ready/);
     }
   }
   assert.equal(stories.size, 6, "examples differ across all six role families");

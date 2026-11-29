@@ -8,7 +8,7 @@ import { filesByIds } from "../files/attached.js";
 import { z } from "zod";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { NodeAgent, NodeRoom, Prisma, PrismaClient } from "@prisma/client";
-import { accountIdOf } from "../lib/auth.js";
+import { accountIdOf, ownsOpenSpace } from "../lib/auth.js";
 import { isHosted, requireVerifiedUser } from "../lib/hosted-access.js";
 import { stripLoneSurrogates, truncateText } from "../lib/text.js";
 import { isVisitor } from "../sharing/context.js";
@@ -1352,7 +1352,13 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
   });
 
   /** The Hub's Needs me (“From your nodes' sessions”): cards my nodes' runs raise for their agents, with the node, conversation and run (node/needs-me.ts). */
-  app.get("/api/node/approvals", async (request) => ({ approvals: await approvalCards(prisma, nodeAccount(request), { hub: true }), nodeUrl: nodeWebOrigin() }));
+  // The account's own cards, in its own space only: another space's Needs me never lists them, as its count does not (node/needs-me.ts).
+  app.get("/api/node/approvals", async (request) => {
+    const accountId = nodeAccount(request);
+    // A member's request reaches here as their own account (a personal route, sharing/policy.ts): the open space is not theirs.
+    const own = ownsOpenSpace(request) && accountId === request.userId;
+    return { approvals: own ? await approvalCards(prisma, accountId, { hub: true }) : [], nodeUrl: nodeWebOrigin() };
+  });
 
   app.get("/api/node/activity", async (request) => {
     const accountId = nodeAccount(request);

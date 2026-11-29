@@ -228,8 +228,9 @@ export async function ensureStaleNotice(db: Db, userId: string) {
       userId,
       kind: "stale_nudge",
       channel: "hub",
+      // One line: Today's Still relevant tile, where it opens, has the choices.
       title: nudges.length === 1 ? "1 item has gone quiet" : `${nudges.length} items have gone quiet`,
-      body: "Still relevant? Keep it, snooze it, mark it done, or move it to Trash.",
+      body: "",
       url: "/today#still-relevant",
     },
   });

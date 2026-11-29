@@ -1,4 +1,5 @@
 import type { PlotConfig } from "./plots.js";
+import { maxOf, minOf } from "./plots-extent.js";
 
 /** A step that yields about four gaps, the same 1-2-2.5-5-10 snap the canvas uses. */
 export function niceStep(span: number): number {
@@ -27,8 +28,8 @@ export function niceBounds(min: number, max: number): { min: number; max: number
  */
 export function snappedLimits(values: number[], explicitMin: number | null, explicitMax: number | null): { min: number; max: number } {
   const finite = values.filter((value) => Number.isFinite(value));
-  const low = finite.length ? Math.min(...finite) : 0;
-  const high = finite.length ? Math.max(...finite) : 1;
+  const low = finite.length ? minOf(finite) : 0;
+  const high = finite.length ? maxOf(finite) : 1;
   if (explicitMin != null && explicitMax != null) return { min: explicitMin, max: Math.max(explicitMax, explicitMin + 1) };
   const min = explicitMin ?? (low >= 0 ? Math.min(0, low) : low);
   const max = explicitMax ?? high;
@@ -50,8 +51,8 @@ function pow10(exp: number): number {
 /** Powers of ten that cover the positive data, so both axes label 10ⁿ. */
 export function logLimits(values: number[], explicitMin: number | null, explicitMax: number | null): { min: number; max: number; ticks: number[] } {
   const positive = values.filter((value) => value > 0 && Number.isFinite(value));
-  const dataMin = explicitMin != null && explicitMin > 0 ? explicitMin : positive.length ? Math.min(...positive) : 1;
-  const dataMax = explicitMax != null && explicitMax > 0 ? explicitMax : positive.length ? Math.max(...positive) : 10;
+  const dataMin = explicitMin != null && explicitMin > 0 ? explicitMin : positive.length ? minOf(positive) : 1;
+  const dataMax = explicitMax != null && explicitMax > 0 ? explicitMax : positive.length ? maxOf(positive) : 10;
   let expLo = decade(Math.min(dataMin, dataMax), "floor");
   let expHi = decade(Math.max(dataMin, dataMax), "ceil");
   if (expHi <= expLo) expHi = expLo + 1;

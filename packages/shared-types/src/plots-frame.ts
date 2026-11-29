@@ -1,4 +1,5 @@
 import type { Aggregation, PlotColumn, PlotConfig, PlotFilter } from "./plots.js";
+import { maxOf, minOf } from "./plots-extent.js";
 
 export type Cell = string | number | null;
 export type Row = Cell[];
@@ -94,10 +95,10 @@ export function valueAxisBounds(args: {
   if (args.log) return { min: args.min, max: args.max };
   const values = args.values.filter((value) => Number.isFinite(value));
   const reference = args.reference.filter((value) => Number.isFinite(value));
-  const dataMin = values.length ? Math.min(...values) : 0;
-  const dataMax = values.length ? Math.max(...values) : 0;
-  const low = Math.min(dataMin, ...reference, dataMin);
-  const high = Math.max(dataMax, ...reference, dataMax);
+  const dataMin = values.length ? minOf(values) : 0;
+  const dataMax = values.length ? maxOf(values) : 0;
+  const low = Math.min(dataMin, minOf(reference));
+  const high = Math.max(dataMax, maxOf(reference));
   const span = high - low || Math.abs(high) || 1;
   let min = args.min;
   let max = args.max;
@@ -330,8 +331,8 @@ export function lttb<T extends { x: string | number; y: number | null }>(points:
 
 export function histogram(values: number[], bins: number): Array<{ x: string; y: number }> {
   if (!values.length) return [];
-  const lo = Math.min(...values);
-  const hi = Math.max(...values);
+  const lo = minOf(values);
+  const hi = maxOf(values);
   const width = hi === lo ? 1 : (hi - lo) / bins;
   const counts = new Array<number>(bins).fill(0);
   for (const value of values) {
@@ -400,8 +401,8 @@ export function boxStats(name: string, values: number[], whisker = 1.5): BoxStat
 /** Gaussian KDE sampled at `samples` points. */
 export function kde(values: number[], samples = 40): Array<{ x: number; y: number }> {
   if (!values.length) return [];
-  const lo = Math.min(...values);
-  const hi = Math.max(...values);
+  const lo = minOf(values);
+  const hi = maxOf(values);
   const span = hi - lo || 1;
   const sigma = Math.max(span / 20, deviation(values) * 0.4 || span / 10);
   const out: Array<{ x: number; y: number }> = [];

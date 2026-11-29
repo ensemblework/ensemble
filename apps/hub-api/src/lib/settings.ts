@@ -9,6 +9,7 @@ import { withIncludedDefaults } from "../included/defaults.js";
 import { guardedSave } from "./save-conflict.js";
 import { markSandboxBeta } from "./sandbox-beta.js";
 import { lockUserTransaction } from "./user-lock.js";
+import { dayZone } from "./clock.js";
 
 const KEY = "hub.settings";
 
@@ -57,6 +58,15 @@ async function storedSettings(prisma: PrismaClient | Prisma.TransactionClient, u
 export async function loadSettings(prisma: PrismaClient | Prisma.TransactionClient, spaceOrUser: string): Promise<SettingsType> {
   const userId = keysFor(spaceOrUser);
   return withSignInEmail(prisma, userId, await storedSettings(prisma, userId));
+}
+
+/**
+ * The zone a person's days are counted in, for text an agent or a node reads: the browser's zone during
+ * a request, else the saved one (`dayZone`, lib/clock.ts). With `dueDay` a date-only due keeps its date.
+ */
+export async function dayZoneOf(prisma: PrismaClient | Prisma.TransactionClient, spaceOrUser: string): Promise<string> {
+  const settings = await loadSettings(prisma, spaceOrUser).catch(() => null);
+  return dayZone(settings?.timezone ?? env.ENSEMBLE_TIMEZONE);
 }
 
 export async function saveSettings(prisma: PrismaClient | Prisma.TransactionClient, spaceOrUser: string, patch: unknown, base?: Plain): Promise<SettingsType> {

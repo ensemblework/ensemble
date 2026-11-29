@@ -89,6 +89,8 @@ export async function keepRunContext(db: Db, runId: string, context: unknown): P
       contextPack: { upsert: { create: { userId: run.userId, taskId: run.taskId, ...pack }, update: pack } },
     },
   });
+  // The Skills page's "Last used": a skill counts as used when a run was given it.
+  if (pack.skillsSuggested.length) await db.skill.updateMany({ where: { userId: run.userId, id: { in: pack.skillsSuggested } }, data: { lastUsedAt: new Date() } });
 }
 
 /** The computer sends the metadata, never its local context-pack id. Null when the run has none or it cannot be read. */

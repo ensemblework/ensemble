@@ -94,6 +94,15 @@ function addIsoDays(date: string, days: number): string {
 }
 
 /**
+ * "Today is 2026-01-14 (America/Los_Angeles)." for a coding agent's brief: the person's day (`dayZone`), the
+ * same day its task list and project brief give dues in, never the UTC date.
+ */
+export function todayLine(saved: string, at = new Date()): string {
+  const zone = dayZone(saved);
+  return `Today is ${zonedParts(zone, at).date} (${zone}).`;
+}
+
+/**
  * Monday–Sunday of the week that contains `date`.
  * The week starts on Monday (the same convention as cowork week bounds).
  * Saturday and Sunday stay in that week, so "this week" includes today.

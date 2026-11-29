@@ -1,6 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import { renderSection } from "@ensemble/prompts";
-import { hasModule } from "@ensemble/shared-types";
+import { dueDay, hasModule } from "@ensemble/shared-types";
 import { workWeekLine } from "../lib/clock.js";
 import { truncateText } from "../lib/text.js";
 import { LOCAL_ACCOUNT_NAME } from "../lib/desktop-user.js";
@@ -281,7 +281,8 @@ export async function loadOpenPage(
         id: task.id,
         title: task.title,
         status: task.status,
-        due: task.due?.toISOString().slice(0, 10) ?? null,
+        // The day in the person's zone (the turn's); a date-only due keeps its date.
+        due: dueDay(task.due, timezone),
         priority: task.priority,
         description: task.description,
         excerpt: excerptFrom(task.page?.content) || truncateText(task.notes, 1500),

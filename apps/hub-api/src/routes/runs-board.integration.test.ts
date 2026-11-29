@@ -20,7 +20,7 @@ async function job(taskId: string, status: WorkspaceJobStatus, data: Record<stri
   });
 }
 
-test("the board lists live jobs, what each waiting one asks, and runs waiting for an approval; queued cards say briefly what they wait for", async () => {
+test("the board lists live jobs and what each waiting one asks, never an Approval-table row; queued cards say briefly what they wait for", async () => {
   const repo = await h.prisma.repo.create({ data: { userId: user.id, fullName: "fieldnote/relay", url: "https://github.com/fieldnote/relay" } });
   const asking = await task("Push the retry helper", { repoId: repo.id });
   const asked = await job(asking.id, "waiting_approval", { progress: "Wants to push" });
@@ -30,15 +30,21 @@ test("the board lists live jobs, what each waiting one asks, and runs waiting fo
   const done = await task("Write the budget");
   await job(done.id, "succeeded");
 
-  // Ensemble's own run waiting for an approval, with no job: Needs me lists it, so Needs you does too.
+  // An Approval-table row from an older database: Needs me no longer lists it, so Needs you does not either (docs/02 §3.3).
   const signed = await task("Review the attempt signature change");
   const waitingRun = await h.prisma.run.create({ data: { userId: user.id, taskId: signed.id, worker: "coder", outcome: "waiting_approval", startedAt: hoursAgo(3) } });
-  const approval = await h.prisma.approval.create({ data: { userId: user.id, runId: waitingRun.id, taskId: signed.id, kind: "open_pr", title: "Open a pull request for ensemble/attempt-signature", preview: {} } });
+  await h.prisma.approval.create({ data: { userId: user.id, runId: waitingRun.id, taskId: signed.id, kind: "open_pr", title: "Open a pull request for ensemble/attempt-signature", preview: {} } });
 
   const board = (await user.inject({ method: "GET", url: "/api/workspace?live=1" })).json();
   assert.equal(board.waiting.length, 1);
   assert.deepEqual(board.waiting[0].request, { kind: "question", id: board.waiting[0].request.id, text: "Push branch ensemble/retry to origin" });
-  assert.deepEqual(board.requests.map((row: { id: string; runId: string; title: string; text: string }) => [row.id, row.runId, row.title, row.text]), [[approval.id, waitingRun.id, "Review the attempt signature change", "Open a pull request for ensemble/attempt-signature"]]);
+  assert.equal(board.requests, undefined);
+  assert.ok(!JSON.stringify(board).includes("Open a pull request for ensemble/attempt-signature"));
+  // Nothing answers such a row, so it no longer keeps a run in history: a day-old run with one can be deleted.
+  const stale = await h.prisma.run.create({ data: { userId: user.id, taskId: signed.id, worker: "coder", outcome: "waiting_approval", startedAt: hoursAgo(30) } });
+  await h.prisma.approval.create({ data: { userId: user.id, runId: stale.id, taskId: signed.id, kind: "open_pr", title: "Open an older pull request", preview: {} } });
+  const removed = await user.inject({ method: "DELETE", url: `/api/runs/${stale.id}` });
+  assert.equal(removed.statusCode, 204, removed.body);
   assert.equal(board.stopped, undefined, "finished jobs are run history's, not the board's");
   assert.equal(board.completed, undefined);
   assert.ok(!JSON.stringify(board).includes("Write the budget"));
@@ -50,7 +56,7 @@ test("the board lists live jobs, what each waiting one asks, and runs waiting fo
   const cli = (await user.inject({ method: "GET", url: "/api/workspace" })).json();
   assert.deepEqual(cli.completed.map((row: { title: string }) => row.title), ["Write the budget"]);
   assert.ok(Array.isArray(cli.stopped));
-  assert.equal(cli.requests.length, 1, "the default answer carries the new fields too");
+  assert.equal(cli.requests, undefined);
 });
 
 test("Cancel queued cancels only the caller's own queue; running work and a member's queued job keep going", async () => {
@@ -111,7 +117,7 @@ test("history offers Run again only on a task's newest stopped job, refuses to d
   assert.ok(secondPage.runs.every((run: { id: string }) => !firstPage.runs.some((seen: { id: string }) => seen.id === run.id)), "pages do not overlap");
 });
 
-test("a run waiting for an approval cannot be deleted; credits show only for a provider that counts them", async () => {
+test("a run still going cannot be deleted, whatever Approval row it has; credits show only for a provider that counts them", async () => {
   const waiting = await task("Send the summary");
   const run = await h.prisma.run.create({ data: { userId: user.id, taskId: waiting.id, worker: "coder", outcome: "waiting_approval", startedAt: hoursAgo(1) } });
   await h.prisma.approval.create({ data: { userId: user.id, runId: run.id, taskId: waiting.id, kind: "send_email", title: "Send the summary to Jonah", preview: {} } });
@@ -119,7 +125,7 @@ test("a run waiting for an approval cannot be deleted; credits show only for a p
   assert.equal(list.runs.find((row: { id: string }) => row.id === run.id).deletable, false);
   const refused = await user.inject({ method: "DELETE", url: `/api/runs/${run.id}` });
   assert.equal(refused.statusCode, 409);
-  assert.match(refused.json().error, /Needs me/);
+  assert.equal(refused.json().error, "Stop this run before deleting it.", "not sent to Needs me, which does not list Approval rows");
 
   const included = await task("Draft with included credits");
   const creditRun = await h.prisma.run.create({ data: { userId: user.id, taskId: included.id, worker: "coder", outcome: "success", plannerCredits: 1.5, startedAt: hoursAgo(1), endedAt: hoursAgo(0.9) } });

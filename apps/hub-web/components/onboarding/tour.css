@@ -258,7 +258,7 @@ body:has(> .guided-tour) .ask-launcher { visibility: hidden; }
 .film-request-meta > small { margin-left: auto; color: var(--accent); }
 .film-real-request h4 { font-size: 13px; font-weight: 550; margin: 7px 0; }
 .film-real-request pre { white-space: pre-wrap; border: 1px solid var(--line); background: var(--raised); border-radius: 5px; padding: 10px; font: 10px/1.65 var(--font-mono); margin: 7px 0; min-height: 46px; }
-.film-real-request[data-request-kind=outgoing] pre { height: 84px; }
+.film-real-request[data-request-kind=question] pre { height: 84px; }
 .film-request-path { color: var(--faint); font-size: 9px; }
 .film-real-actions { display: flex; align-items: center; gap: 11px; font-size: 9px; margin-top: 10px; }
 .film-reason { display: block; border: 1px solid var(--line); border-radius: 5px; color: var(--faint); padding: 7px; font-size: 9px; }

@@ -12,7 +12,7 @@ const RECENT_MAX = 32;
 const API_PATHS: Record<string, string[]> = {
   "/today": ["/api/today/home"],
   "/board": ["/api/tasks"],
-  "/needs-me": ["/api/tasks", "/api/approvals", "/api/decisions"],
+  "/needs-me": ["/api/tasks", "/api/decisions"],
   "/runs": ["/api/runs", "/api/workspace"],
   "/context": ["/api/people"],
   "/skills": ["/api/skills"],
@@ -96,7 +96,7 @@ function jobsFor(client: QueryClient, href: string): Array<[unknown[], () => Pro
                         ? [[["connect-bridge"], api.connectBridge]]
                         : [];
   if (href === "/needs-me") {
-    jobs.push([["approvals"], api.approvals], [["decisions"], () => api.decisions()]);
+    jobs.push([["decisions"], () => api.decisions()]);
   }
   if (href === "/runs") {
     const shell = client.getQueryData<{ modules?: string | null }>(["shell"]);

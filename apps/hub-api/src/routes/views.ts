@@ -94,9 +94,8 @@ export async function viewRoutes(app: FastifyInstance): Promise<void> {
       via: request.authVia,
       ...(request.authVia === "desktop" ? { localOnly: localOnly() } : {}),
       verificationRequired: isHosted() && !account?.emailVerifiedAt,
-      approvals: needs.approvals,
       decisions: needs.decisions,
-      /** Everything Needs me holds (approvals, requests, waiting tasks, Node cards): the sidebar badge and Today's "need you". */
+      /** Everything Needs me holds (requests you can answer, waiting tasks, Node cards): the sidebar badge, Today's "need you" and the bell. */
       needsMe: needs.total,
       /** Ensemble Node cards its sessions raise, waiting for this account (GET /api/node/approvals). */
       nodeApprovals: needs.nodeApprovals,
