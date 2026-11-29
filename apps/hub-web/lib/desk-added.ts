@@ -31,10 +31,3 @@ export async function appendDeskTile(client: QueryClient, id: WidgetId): Promise
   if (!client.getQueryData(["preferences"])) client.setQueryData(["preferences"], current);
   await writeAdded(client, ids);
 }
-
-export async function removeDeskTile(client: QueryClient, id: WidgetId): Promise<void> {
-  const current = client.getQueryData<Prefs>(["preferences"]) ?? (await api.preferences());
-  const ids = readAdded(current.preferences).filter((item) => item !== id);
-  if (!client.getQueryData(["preferences"])) client.setQueryData(["preferences"], current);
-  await writeAdded(client, ids);
-}

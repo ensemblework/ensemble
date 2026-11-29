@@ -8,9 +8,10 @@ import { ZodError } from "zod";
 import "../config.js";
 import { undoLast } from "../lib/undo.js";
 import { saveSettings } from "../lib/settings.js";
+import { runInScope } from "../sharing/context.js";
 import { prisma } from "../lib/prisma.js";
 import { coworkRoutes } from "../routes/cowork.js";
-import { weeklyRecap } from "./service.js";
+import { COMPUTER_TOOLS, weeklyRecap } from "./service.js";
 import "../types.js";
 
 async function databaseReady(): Promise<boolean> {
@@ -465,5 +466,58 @@ test("weekly recap numbers: local days, the week before, and only this space", a
     await prisma.project.deleteMany({ where: { userId: owner.id } });
     await cleanup(owner.id);
     await cleanup(other.id);
+  }
+});
+
+test("weekly recap decisions are worded and linked, waiting matches Needs me, meetings read in the person's zone", async (t) => {
+  if (!(await databaseReady())) return t.skip("Postgres is not reachable");
+  const owner = await user("decided");
+  const app = await appFor(owner.id);
+  try {
+    await saveSettings(prisma, owner.id, { timezone: "America/Los_Angeles" });
+    const at = new Date("2026-01-14T18:00:00Z");
+    const task = await prisma.task.create({ data: { userId: owner.id, title: "Sign attempts", status: "in_progress", owner: "agent", createdBy: "me" } });
+    const run = await prisma.run.create({ data: { userId: owner.id, taskId: task.id, worker: "coder", startedAt: at } });
+    await prisma.approval.create({ data: { userId: owner.id, runId: run.id, taskId: task.id, kind: "open_pr", title: "Open a pull request for the attempt signature", preview: {}, decision: "rejected", decidedAt: at, stepIndex: 1 } });
+    // An editor's permission prompt is a tool approval, not a decision.
+    await prisma.agentDecision.create({ data: { userId: owner.id, source: "claude-code", event: "permission", toolName: "Bash", title: "Run the signer tests", status: "decided", decision: "deny", decidedAt: at, expiresAt: new Date("2026-01-15T00:00:00Z") } });
+    await prisma.agentDecision.create({ data: { userId: owner.id, source: "ensemble", event: "question", toolName: "Question", title: "Keep the old column names?", detail: { taskId: task.id }, status: "decided", decision: "allow", decidedAt: at, expiresAt: new Date("2026-01-15T00:00:00Z") } });
+    // 21:00 on Thursday 15 Jan in Los Angeles is Friday in UTC.
+    await prisma.meetingSession.create({
+      data: { userId: owner.id, title: "Planning", notes: "We decided to ship on Friday.", recap: "## Planning\n\n- We decided to ship on Friday.\n\nDecisions: ship on Friday; keep the flag", startedAt: new Date("2026-01-16T05:00:00Z") },
+    });
+    await prisma.task.create({ data: { userId: owner.id, title: "Northwind clock skew", status: "blocked", owner: "me", createdBy: "me" } });
+    // Ensemble Node's computer-tool card is a tool approval, like an editor's prompt; a denied run question reads "Declined".
+    await prisma.agentDecision.create({ data: { userId: owner.id, source: "ensemble", event: "question", toolName: COMPUTER_TOOLS, title: "Use the browser on this computer", status: "decided", decision: "allow", decidedAt: at, expiresAt: new Date("2026-01-15T00:00:00Z") } });
+    await prisma.agentDecision.create({ data: { userId: owner.id, source: "ensemble", event: "permission", toolName: "Bash", title: "Delete the build folder", detail: { taskId: task.id }, status: "decided", decision: "deny", decidedAt: at, expiresAt: new Date("2026-01-15T00:00:00Z") } });
+    // Twelve tasks past due: the total counts them by the same rule as the list.
+    await prisma.task.createMany({ data: Array.from({ length: 12 }, (_, i) => ({ userId: owner.id, title: `Late ${i}`, status: "todo" as const, owner: "me" as const, createdBy: "me" as const, due: new Date(`2026-01-0${(i % 9) + 1}T00:00:00.000Z`) })) });
+
+    const body = (await app.inject({ method: "GET", url: "/api/recap/week?date=2026-01-14" })).json();
+    const decided = body.decided.map((row: { title: string; href: string }) => `${row.title} → ${row.href}`);
+    assert.ok(decided.includes(`Rejected: Open a pull request for the attempt signature → /tasks/${task.id}`), decided.join(" | "));
+    assert.ok(decided.includes(`Answered: Keep the old column names? → /tasks/${task.id}`));
+    assert.equal(decided.some((row: string) => /signer tests|browser on this computer|\(deny\)|\(rejected\)|needs-me/.test(row)), false);
+    assert.ok(decided.includes(`Declined: Delete the build folder → /tasks/${task.id}`), decided.join(" | "));
+    assert.equal(body.stats.decisions, 4, "the meeting's one decision, read from its notes, and the three answers");
+    assert.equal(body.ahead.overdueTotal, body.slipped.length, "the total and the list count the same tasks");
+    assert.equal(body.ahead.overdueTotal, 12);
+    assert.equal(body.meetings[0].when, "15 Jan");
+    assert.doesNotMatch(body.meetings[0].summary, /##|^Planning/);
+    assert.doesNotMatch(body.markdown, /\(Done\)/);
+    assert.equal(body.ahead.waiting.count, 1, "the waiting task Needs me lists");
+
+    // Someone the space is shared with does not see the owner's editors' prompts as waiting.
+    const { needsMeCounts } = await import("../node/needs-me.js");
+    await prisma.agentDecision.create({ data: { userId: owner.id, source: "claude-code", event: "permission", toolName: "Bash", title: "Run the tests", status: "pending", expiresAt: new Date(Date.now() + 3_600_000) } });
+    assert.equal((await needsMeCounts(prisma, owner.id)).decisions, 1, "the owner sees their own editor's prompt");
+    const asGuest = await runInScope({ spaceId: owner.id, accountId: "someone-else", access: { kind: "member", role: "editor", ownerId: owner.id } }, () => needsMeCounts(prisma, owner.id, "someone-else"));
+    assert.equal(asGuest.decisions, 0);
+  } finally {
+    await app.close();
+    await prisma.agentDecision.deleteMany({ where: { userId: owner.id } });
+    await prisma.approval.deleteMany({ where: { userId: owner.id } });
+    await prisma.run.deleteMany({ where: { userId: owner.id } });
+    await cleanup(owner.id);
   }
 });

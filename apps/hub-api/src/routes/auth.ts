@@ -22,6 +22,7 @@ import { randomUUID } from "node:crypto";
 import { forgetPerson } from "../sharing/presence.js";
 import { createMorningRoutine } from "../routines/service.js";
 import { revokeMcpOAuthGrant } from "../mcp-oauth/service.js";
+import { browserZone } from "../lib/clock.js";
 
 const Credentials = z.object({
   email: z.string().trim().toLowerCase().email("Enter a valid email address."),
@@ -129,10 +130,12 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(409).send({ error: "An account with that email already exists. Sign in instead." });
     }
     const data = { email: body.email, name: body.name, avatar: defaultAvatarId(randomUUID()), passwordHash: await hashPassword(body.password), lastLoginAt: new Date(), emailVerifiedAt: null };
+    // The zone of the browser signing up (X-Time-Zone), so the first morning brief and days are the person's own.
+    const zone = browserZone(request.headers["x-time-zone"]);
     const user = await prisma.$transaction(async (tx) => {
       const create = async (id?: string) => {
         const user = await tx.user.create({ data: { ...data, ...(id ? { id } : {}) } });
-        await createMorningRoutine(tx, user.id);
+        await createMorningRoutine(tx, user.id, zone);
         return user;
       };
       if (!first) return create();
@@ -144,7 +147,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       });
       if (claimed.count !== 1) return create();
       const user = await tx.user.findUniqueOrThrow({ where: { id: placeholder.id } });
-      await createMorningRoutine(tx, user.id);
+      await createMorningRoutine(tx, user.id, zone);
       return user;
     }).catch((error: unknown) => {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
@@ -153,7 +156,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       throw error;
     });
     const settings = await loadSettings(prisma, user.id);
-    await saveSettings(prisma, user.id, { email: body.email, timezone: settings.timezone });
+    await saveSettings(prisma, user.id, { email: body.email, timezone: zone ?? settings.timezone });
     await startSession(reply, user.id, request);
     await appendLedger({ userId: user.id, actor: "me", action: "auth.signup" });
     if (emailConfigured()) {

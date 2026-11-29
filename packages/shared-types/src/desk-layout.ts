@@ -120,7 +120,8 @@ export function moveTile({ shown, hidden }: Arranged, key: string, before: strin
   return save(rest, hidden);
 }
 
-export function stepTile({ shown, hidden }: Arranged, key: string, delta: -1 | 1): DeskLayout {
+/** Swaps the tile with the one `delta` places away (1 or -1 with the arrow keys; further where tiles between are not drawn). */
+export function stepTile({ shown, hidden }: Arranged, key: string, delta: number): DeskLayout {
   const index = shown.findIndex((spec) => spec.key === key);
   const target = index + delta;
   if (index < 0 || target < 0 || target >= shown.length) return save(shown, hidden);

@@ -11,7 +11,6 @@ import {
   Inbox,
   PackageCheck,
   Scale,
-  Trophy,
   TrendingUp,
   type LucideIcon,
 } from "lucide-react";
@@ -77,7 +76,6 @@ const HIGHLIGHT: Record<string, { icon: LucideIcon; hue: string }> = {
   deliverable: { icon: PackageCheck, hue: "var(--chart-violet)" },
   project_done: { icon: FolderCheck, hue: "var(--chart-blue)" },
   priority: { icon: Flame, hue: "var(--chart-rose)" },
-  best_day: { icon: Trophy, hue: "var(--accent)" },
   project_push: { icon: TrendingUp, hue: "var(--chart-blue)" },
   streak: { icon: CalendarCheck, hue: "var(--chart-amber)" },
   first_run: { icon: AgentIcon, hue: "var(--chart-teal)" },
@@ -86,10 +84,8 @@ const HIGHLIGHT: Record<string, { icon: LucideIcon; hue: string }> = {
   decisions: { icon: Scale, hue: "var(--chart-violet)" },
 };
 
+/** Shown only in a week that has some (an empty tile is left out). */
 export function Highlights({ rows }: { rows: WeeklyRecap["highlights"] }) {
-  if (!rows.length) {
-    return <p className="recap-empty-line">Highlights show up as you finish work: your best day, high-priority wins and delivered milestones.</p>;
-  }
   return (
     <ul className="recap-highlights">
       {rows.map((row) => {
@@ -120,14 +116,8 @@ export function Highlights({ rows }: { rows: WeeklyRecap["highlights"] }) {
   );
 }
 
+/** Shown only in a week where project work moved (an empty tile is left out). */
 export function Projects({ rows }: { rows: WeeklyRecap["projects"] }) {
-  if (!rows.length) {
-    return (
-      <p className="recap-empty-line">
-        No project work moved this week. Tasks linked to a project show up here. <Link href="/projects">Open projects</Link>
-      </p>
-    );
-  }
   return (
     <ul className="recap-projects">
       {rows.map((row) => {
@@ -205,8 +195,8 @@ export function Ahead({ data }: { data: WeeklyRecap }) {
       </h3>
       <Rows
         rows={ahead.overdue.map((row) => ({ key: row.href + row.title, href: row.href, title: row.title, side: row.detail ? <small data-tone="danger">due {row.detail}</small> : null }))}
-        empty={data.current ? "Nothing is overdue." : "Nothing was overdue at the end of this week."}
-        more={{ href: "/board", label: `See all ${ahead.overdueTotal} on the board` }}
+        empty={data.current ? "Nothing is overdue." : "Nothing was overdue at the end of that week."}
+        more={{ href: "/board?due=overdue", label: `See all ${ahead.overdueTotal} on the board` }}
       />
     </section>
   );
@@ -239,7 +229,7 @@ export function Ahead({ data }: { data: WeeklyRecap }) {
         {ahead.waiting.count ? (
           <div className="recap-waiting">
             <span className="recap-num">{ahead.waiting.count}</span>
-            <span className="text-[12.5px] text-muted">{ahead.waiting.count === 1 ? "approval or question" : "approvals and questions"} in Needs me</span>
+            <span className="text-[12.5px] text-muted">waiting in Needs me</span>
             <Link href={ahead.waiting.href} className="btn mt-1">Open Needs me</Link>
           </div>
         ) : (

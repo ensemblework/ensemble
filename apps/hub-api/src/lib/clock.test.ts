@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isHmTime, isIsoDate, nextPacificMidnight, parseDue, retentionCatchUp, retentionDue, workWeekLine, zonedDateTimeToUtc, zonedParts } from "./clock.js";
+import { timeZoneName as timeZoneNameOf } from "@ensemble/shared-types";
+import { browserZone, dayZone, isHmTime, isIsoDate, nextPacificMidnight, parseDue, retentionCatchUp, retentionDue, workWeekLine, zonedDateTimeToUtc, zonedParts } from "./clock.js";
 
 test("a due date that is not a real day is a client error", () => {
   assert.equal(parseDue("2026-09-29")?.toISOString(), "2026-09-29T00:00:00.000Z");
@@ -81,4 +82,20 @@ test("this week follows the timezone, including Asia/Kolkata just after UTC Sund
 test("zoned wall time becomes a real instant", () => {
   const utc = zonedDateTimeToUtc("2026-01-15", "09:00", "Asia/Kolkata");
   assert.equal(utc.toISOString(), "2026-01-15T03:30:00.000Z");
+});
+
+test("a time with a zone that lands on midnight UTC stays timed; T00:00Z itself is date-only", () => {
+  assert.equal(parseDue("2026-12-04T17:00:00-07:00")?.toISOString(), "2026-12-05T00:00:01.000Z", "17:00 in Arizona");
+  assert.equal(parseDue("2026-01-09T19:00:00-05:00")?.toISOString(), "2026-01-10T00:00:01.000Z", "19:00 in New York in winter");
+  assert.equal(parseDue("2026-12-05T00:00:00.000Z")?.toISOString(), "2026-12-05T00:00:00.000Z");
+  assert.equal(parseDue("2026-12-05T00:00Z")?.toISOString(), "2026-12-05T00:00:00.000Z");
+  assert.equal(parseDue("2026-12-05")?.toISOString(), "2026-12-05T00:00:00.000Z");
+  assert.equal(parseDue("2026-12-04T17:00:00-08:00")?.toISOString(), "2026-12-05T01:00:00.000Z");
+});
+
+test("the browser's zone counts only when it names a place", () => {
+  assert.equal(browserZone("America/Los_Angeles"), "America/Los_Angeles");
+  assert.equal(browserZone("asia/calcutta"), timeZoneNameOf("asia/calcutta"));
+  for (const vague of ["UTC", "Etc/UTC", "Etc/GMT-5", "Mars/Olympus", "", undefined, "x".repeat(80)]) assert.equal(browserZone(vague), undefined, String(vague));
+  assert.equal(dayZone("Asia/Kolkata"), "Asia/Kolkata", "no request: the account's zone");
 });

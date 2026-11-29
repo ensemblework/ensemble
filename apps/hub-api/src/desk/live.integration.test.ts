@@ -7,6 +7,8 @@ import Fastify from "fastify";
 import { ZodError } from "zod";
 import "../config.js";
 import { saveSettings } from "../lib/settings.js";
+import { runInScope } from "../sharing/context.js";
+import { loadDeskLive } from "./live.js";
 import { prisma } from "../lib/prisma.js";
 import { coworkRoutes } from "../routes/cowork.js";
 import { deskRoutes } from "../routes/desk.js";
@@ -147,6 +149,34 @@ test("limitation, mocks, and hearings stay on the desk payload", async (t) => {
     await theirs.close();
     await cleanup(owner.id);
     await cleanup(other.id);
+  }
+});
+
+test("due days on Today follow the person's time zone, and a date-only due never shifts", async (t) => {
+  if (!(await databaseReady())) return t.skip("Postgres is not reachable");
+  const owner = await user("zone");
+  const app = await appFor(owner.id);
+  try {
+    // A date picked in Los Angeles at 17:00 is 01:00 UTC the next day; a date-only due is midnight UTC.
+    await prisma.task.createMany({
+      data: [
+        { userId: owner.id, title: "Evening due", status: "todo", due: new Date("2026-12-01T01:00:00.000Z") },
+        { userId: owner.id, title: "Date only", status: "todo", due: new Date("2026-11-30T00:00:00.000Z") },
+      ],
+    });
+    const dueOf = async (zone: string) => {
+      await saveSettings(prisma, owner.id, { timezone: zone, timezoneMode: "auto" });
+      const body = (await app.inject({ method: "GET", url: "/api/desk/live" })).json() as { tasks: Array<{ title: string; due: string | null }> };
+      return Object.fromEntries(body.tasks.map((row) => [row.title, row.due]));
+    };
+    assert.deepEqual(await dueOf("America/Los_Angeles"), { "Evening due": "2026-11-30", "Date only": "2026-11-30" });
+    assert.deepEqual(await dueOf("Asia/Kolkata"), { "Evening due": "2026-12-01", "Date only": "2026-11-30" });
+    // A browser in Los Angeles (X-Time-Zone) sees its own days while the account's zone is still Kolkata.
+    const seen = await runInScope({ spaceId: owner.id, accountId: owner.id, access: { kind: "owner" }, timeZone: "America/Los_Angeles" }, () => loadDeskLive(prisma, owner.id));
+    assert.equal(seen.tasks.find((row) => row.title === "Evening due")?.due, "2026-11-30");
+  } finally {
+    await app.close();
+    await cleanup(owner.id);
   }
 });
 
@@ -310,5 +340,44 @@ test("another user gets 404 deleting non-task desk entries", async (t) => {
     await theirs.close();
     await cleanup(owner.id);
     await cleanup(other.id);
+  }
+});
+
+test("a tile adds work in its own state, and the header counts every open task", async (t) => {
+  if (!(await databaseReady())) return t.skip("Postgres is not reachable");
+  const owner = await user("states");
+  await saveSettings(prisma, owner.id, { timezone: "UTC" });
+  const app = await appFor(owner.id);
+  try {
+    for (const [title, status] of [["Stuck on keys", "blocked"], ["Wiring it", "in_progress"], ["Shipped it", "done"], ["Maybe later", "proposed"], ["Still proposed", "proposed"], ["Plain", undefined]] as const) {
+      const added = await app.inject({ method: "POST", url: "/api/desk/entries", payload: { kind: "task", fields: { title, ...(status ? { status } : {}) } } });
+      assert.equal(added.statusCode, 201, added.body);
+    }
+    const rows = await prisma.task.findMany({ where: { userId: owner.id }, select: { title: true, status: true, owner: true, completedAt: true } });
+    const by = Object.fromEntries(rows.map((row) => [row.title, row]));
+    assert.equal(by["Stuck on keys"]!.status, "blocked");
+    assert.equal(by["Wiring it"]!.status, "in_progress");
+    assert.equal(by["Shipped it"]!.status, "done");
+    assert.ok(by["Shipped it"]!.completedAt, "finished work is finished now");
+    assert.equal(by["Maybe later"]!.status, "proposed");
+    assert.equal(by["Maybe later"]!.owner, "unassigned");
+    assert.equal(by["Plain"]!.status, "todo");
+    const bad = await app.inject({ method: "POST", url: "/api/desk/entries", payload: { kind: "task", fields: { title: "x", status: "dropped" } } });
+    assert.equal(bad.statusCode, 400);
+
+    await prisma.task.updateMany({ where: { userId: owner.id, title: "Maybe later" }, data: { snoozedUntil: new Date(Date.now() + 86_400_000) } });
+    const snoozed = (await app.inject({ method: "GET", url: "/api/desk/live" })).json() as { tasks: Array<{ title: string; snoozed?: boolean }> };
+    assert.equal(snoozed.tasks.find((row) => row.title === "Maybe later")?.snoozed, true);
+    assert.equal(snoozed.tasks.find((row) => row.title === "Plain")?.snoozed, false);
+
+    // More open tasks than the payload holds: the header still counts them all.
+    const today = new Date().toISOString().slice(0, 10);
+    await prisma.task.createMany({ data: Array.from({ length: 60 }, (_, i) => ({ userId: owner.id, title: `Old ${i}`, status: "todo" as const, due: new Date(`${i < 5 ? "2020-01-0" + (i + 1) : today}T00:00:00.000Z`) })) });
+    const body = (await app.inject({ method: "GET", url: "/api/desk/live" })).json() as { counts: { open: number; dueToday: number; overdue: number }; tasks: unknown[] };
+    assert.deepEqual(body.counts, { open: 64, dueToday: 55, overdue: 5 }, "the proposal put off with Later is not counted; the one waiting is");
+    assert.ok(body.tasks.length < 64);
+  } finally {
+    await app.close();
+    await cleanup(owner.id);
   }
 });
