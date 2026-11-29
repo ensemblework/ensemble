@@ -352,6 +352,49 @@ export async function recordUndoInTransaction(
   return writeEntry(db, { ...input, patches });
 }
 
+/**
+ * A tile layout change, saved as a preference. Back-to-back changes to the same layout (a tile moved five
+ * places with the arrow keys) are one entry, so they never push older actions out of the history: its undo
+ * puts back the layout from before the first of them. Answers the entry's id, or "" when the layout is back
+ * where it started (the entry is dropped).
+ */
+export async function recordLayoutUndo(
+  db: Prisma.TransactionClient,
+  input: { userId: string; key: string; rowId: string; label: string; before: Record<string, unknown>; after: Record<string, unknown> },
+): Promise<string> {
+  await lockUserTransaction(db, input.userId);
+  const subject = `preference:${input.key}`;
+  const actorAccountId = actorFor(input.userId);
+  const last = await db.undoEntry.findFirst({ where: { userId: input.userId, actorAccountId }, orderBy: { seq: "desc" } });
+  const patches = last && !last.undoneAt && last.subject === subject && last.createdAt >= windowStart() ? readPatches(last) : [];
+  const prior = patches.length === 1 && patches[0]!.model === "preference" && patches[0]!.id === input.rowId ? patches[0]! : null;
+  if (!last || !prior) {
+    return recordUndoInTransaction(db, {
+      userId: input.userId,
+      label: input.label,
+      kind: "update",
+      subject,
+      forward: { op: "update", model: "preference", id: input.rowId, before: input.before, after: input.after },
+      inverse: { op: "update", model: "preference", id: input.rowId, before: input.after, after: input.before },
+    });
+  }
+  const start = { ...input.before, ...Object.fromEntries(Object.entries(prior.fields).map(([field, pair]) => [field, pair.before])) };
+  const fields = diffFields(start, input.after);
+  if (!Object.keys(fields).length) {
+    await db.undoEntry.delete({ where: { id: last.id } });
+    return "";
+  }
+  const ops = encodeSnapshot([{ ...prior, fields, version: null }]) as Prisma.InputJsonValue;
+  await db.undoEntry.update({
+    where: { id: last.id },
+    data: { label: tidyUndoLabel(last.label === input.label ? input.label : "Arranged tiles"), ops, forward: ops, inverse: ops, createdAt: new Date() },
+  });
+  lastIds.set(db, last.id);
+  const scope = currentScope();
+  if (scope) recorded.add(scope);
+  return last.id;
+}
+
 /** Many rows changed by one action ("Moved 41 tasks to Trash"): one label and one stack entry for all of them. */
 export async function recordUndoBatch(
   db: Prisma.TransactionClient,

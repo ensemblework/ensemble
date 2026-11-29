@@ -14,7 +14,7 @@ import { DESKS, type DeskId } from "./desks";
 import { LiveBoard, liveCount, ownCount, PreviewTiles, useDeskLayout } from "./live-board";
 import { GlancePills, greeting, longDate } from "./glance";
 import { ChartTypePanel, PlotsGalleryPanel } from "./plots-panel";
-import { AddTileButton, AddedTiles } from "./add-tile";
+import { AddTileButton } from "./add-tile";
 import { sampleLive } from "../onboarding/sample";
 import { deskRole } from "./tile-catalog";
 import "./desk.css";
@@ -154,7 +154,6 @@ export function DeskView({
         ))}
       </div>
       {waiting ? <span className="sr-only" role="status">Loading your desk…</span> : null}
-      <AddedTiles />
       {openPanel === "plots" ? <PlotsGalleryPanel onClose={() => { setPanel(null); window.history.replaceState(null, "", window.location.pathname); }} /> : null}
       {openPanel === "chart" ? <ChartTypePanel onClose={() => { setPanel(null); window.history.replaceState(null, "", window.location.pathname); }} /> : null}
     </div>

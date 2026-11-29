@@ -589,3 +589,27 @@ test("docs sign-in returns to the fixed docs chat, with the normal shared sessio
   createdIds.push(session.json().user.id);
   assert.equal((await harness.app.inject({ method: "GET", url: "/api/auth/oauth/google/start?return=https://evil.example" })).statusCode, 400);
 });
+
+test("signup takes the browser's zone, and the morning brief moves when the account's zone changes", async () => {
+  const email = address();
+  const response = await harness.app.inject({ method: "POST", url: "/api/auth/signup", headers: { "x-time-zone": "America/Los_Angeles" }, payload: { email, password, name: "Mira", turnstileToken: "test-challenge" } });
+  assert.equal(response.statusCode, 200, response.body);
+  const id = response.json<{ user: { id: string } }>().user.id;
+  createdIds.push(id);
+  const session = cookie(response);
+  const brief = () => harness.prisma.assistantRoutine.findFirstOrThrow({ where: { userId: id, builtInKey: "morning-brief" } });
+  const settings = async () => (await harness.app.inject({ method: "GET", url: "/api/settings", headers: { cookie: session } })).json().settings;
+  assert.equal((await settings()).timezone, "America/Los_Angeles");
+  assert.equal((await brief()).timezone, "America/Los_Angeles");
+  // A browser that only says UTC (a privacy mode) leaves the zone alone at signup too.
+  const vague = await harness.app.inject({ method: "POST", url: "/api/auth/signup", headers: { "x-time-zone": "Etc/UTC" }, payload: { email: address(), password, name: "Mira", turnstileToken: "test-challenge" } });
+  createdIds.push(vague.json<{ user: { id: string } }>().user.id);
+  assert.notEqual((await harness.prisma.assistantRoutine.findFirstOrThrow({ where: { userId: vague.json().user.id, builtInKey: "morning-brief" } })).timezone, "Etc/UTC");
+
+  const moved = await harness.app.inject({ method: "PATCH", url: "/api/settings", headers: { cookie: session }, payload: { timezone: "Asia/Kolkata", timezoneMode: "auto" } });
+  assert.equal(moved.statusCode, 200, moved.body);
+  const routine = await brief();
+  assert.equal(routine.timezone, "Asia/Kolkata");
+  // 08:00 in Kolkata is 02:30 UTC.
+  assert.equal(routine.nextRunAt?.toISOString().slice(11, 16), "02:30");
+});

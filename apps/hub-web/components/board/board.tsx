@@ -188,10 +188,14 @@ export function Board({ initialBoardLayout = null }: { initialBoardLayout?: Layo
 
   const byId = useMemo(() => new Map((tasks.data?.tasks ?? []).map((task) => [task.id, task])), [tasks.data]);
 
-  // Links such as /board?q=%23design (import summaries) open the board already filtered.
+  // Links such as /board?q=%23design (import summaries) and Today's /board?due=today open the board already filtered.
   useEffect(() => {
-    const q = new URLSearchParams(window.location.search).get("q");
+    const params = new URLSearchParams(window.location.search);
+    const q = params.get("q");
     if (q) setSearch(q);
+    const due = params.get("due");
+    if (due === "today") setFocus({ kind: "due-today" });
+    else if (due === "overdue") setFocus({ kind: "overdue" });
   }, []);
 
   const baseVisible = useMemo(() => {
@@ -557,7 +561,7 @@ export function Board({ initialBoardLayout = null }: { initialBoardLayout?: Layo
         </div>
       </div>
       <BoardInsights tasks={baseVisible} initialLayout={initialBoardLayout} editing={layoutEdit} onEditingChange={setLayoutEdit} who={who} onOpen={peek.open} onIdea={canDelete ? openIdea : undefined} focus={focus} onFocus={setFocus} filtered={Boolean(search.trim() || owner !== "all" || priority !== "all")} loading={tasks.isPending} />
-      {focus && <div className="board-focus-bar"><span>{focusLabel(focus)}<button type="button" aria-label="Clear board focus" onClick={() => setFocus(null)}><X size={13} /></button></span><small>{count} matching tasks</small></div>}
+      {focus && <div className="board-focus-bar"><span>{focusLabel(focus)}<button type="button" aria-label="Clear board focus" onClick={() => setFocus(null)}><X size={13} /></button></span><small>{plural(count, "matching task")}</small></div>}
       {tasks.data && filtered && count === 0 ? (
         <div className="board-no-match" role="status">
           <span>No tasks match these filters.</span>

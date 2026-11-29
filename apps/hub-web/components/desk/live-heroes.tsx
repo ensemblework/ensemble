@@ -1,8 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import type { ReactNode } from "react";
 import type { DeskLive } from "@/lib/api";
 import { personInitials } from "@/lib/initials";
+import { DueChip } from "./rows";
 import { Num, Ring } from "./ui";
 
 type Row = { id: string; title: string; meta?: string };
@@ -267,27 +269,33 @@ function Team({ live }: { live: DeskLive }) {
   </Shell>;
 }
 
-function Reviews({ rows }: { rows: Row[] }) {
+/** Open reviews, soonest due first (the spec's rows): how many wait on you, then the first four as links. */
+function Reviews({ live, rows, preview }: { live: DeskLive; rows: Row[]; preview: boolean }) {
   const unique = rows.filter((row, index) => rows.findIndex((other) => other.id === row.id) === index);
   const shown = unique.slice(0, 4);
   if (!shown.length) return null;
+  const tasks = new Map(live.tasks.map((task) => [task.id, task]));
   return (
     <Shell>
       <div className="row" style={{ alignItems: "flex-end", gap: 12 }}>
-        <Num v={String(shown.length)} size={56} />
+        <Num v={String(unique.length)} size={56} />
         <div className="col" style={{ paddingBottom: 6 }}>
           <span style={{ fontSize: 14, fontWeight: 650 }}>waiting on you</span>
-          <span className="faint" style={{ fontSize: 12 }}>{shown[0]?.title}</span>
         </div>
       </div>
       <div className="col">
-        {shown.map((row) => (
-          <div key={row.id} className="row gap10" style={{ padding: "7px 0", borderTop: "1px solid color-mix(in srgb, var(--ink) 8%, transparent)" }}>
+        {shown.map((row) => {
+          const task = tasks.get(row.id);
+          const style = { padding: "7px 0", borderTop: "1px solid color-mix(in srgb, var(--ink) 8%, transparent)" };
+          const body = <>
             <span className="av" style={{ background: colorFor(row.title) }}>{personInitials(row.title) || "PR"}</span>
             <span className="trunc grow" style={{ fontSize: 13, fontWeight: 600 }}>{row.title}</span>
-            <span className="pill a">{row.meta || "Review"}</span>
-          </div>
-        ))}
+            {task ? <DueChip due={task.due} status={task.status} today={live.today} /> : null}
+          </>;
+          return preview
+            ? <div key={row.id} className="row gap10" style={style}>{body}</div>
+            : <Link key={row.id} href={`/tasks/${encodeURIComponent(row.id)}`} className="row gap10 hero-row" style={style}>{body}</Link>;
+        })}
       </div>
     </Shell>
   );
@@ -392,13 +400,13 @@ function Day({ rows, stat }: { rows: Row[]; stat: Stat }) {
 }
 
 /** Live hero drawings. Null leaves the ordinary row list in place. */
-export function liveHero({ specKey, live, rows, stat }: { specKey: string; live: DeskLive; rows: Row[]; stat?: Stat }) {
+export function liveHero({ specKey, live, rows, stat, preview = false }: { specKey: string; live: DeskLive; rows: Row[]; stat?: Stat; preview?: boolean }) {
   if (specKey === "limitation") return <Limitation live={live} />;
   if (specKey === "week") return <Week live={live} />;
   if (specKey === "countdown") return <Countdown live={live} />;
   if (specKey === "periods") return <Periods live={live} />;
   if (specKey === "load") return <Team live={live} />;
-  if (specKey === "reviews") return <Reviews rows={rows} />;
+  if (specKey === "reviews") return <Reviews live={live} rows={rows} preview={preview} />;
   if (specKey === "build") return <Build live={live} />;
   if (specKey === "pipeline") return <Pipeline live={live} />;
   if (specKey === "day") return <Day rows={rows} stat={stat ?? null} />;

@@ -156,16 +156,18 @@ async function createTaskEntry(db: Db, userId: string, kind: string, raw: unknow
     }
     return taskTx(db, userId, { title: "Exam", status: "todo", taskType: "exam", due: body.day, owner: "me" }, actor);
   }
-  const body = z.object({ title, day: day.optional(), subject: z.string().max(80).optional(), stage: z.string().max(40).optional() }).parse(raw);
+  // A tile adds work in its own state: Blocked adds a blocked task, Done a finished one, Proposed a proposal.
+  const body = z.object({ title, day: day.optional(), subject: z.string().max(80).optional(), stage: z.string().max(40).optional(), status: z.enum(["todo", "in_progress", "blocked", "done", "proposed"]).optional() }).parse(raw);
   const taskType = kind === "task" ? "note" : kind;
+  const status = body.status ?? "todo";
   return taskTx(db, userId, {
     title: body.title,
-    status: "todo",
+    status,
     taskType,
     due: body.day ?? null,
     subject: body.subject?.trim() || null,
     pipelineStage: body.stage?.trim() || null,
-    owner: "me",
+    owner: status === "proposed" ? "unassigned" : "me",
   }, actor);
 }
 
@@ -285,4 +287,5 @@ export const TASK_SELECT = {
   limitationRule: true,
   projectId: true,
   sourceRef: true,
+  snoozedUntil: true,
 } as const;

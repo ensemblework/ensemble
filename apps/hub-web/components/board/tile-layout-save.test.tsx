@@ -13,6 +13,7 @@ import { useLayoutPreference, useTileControls } from "../desk/arrange";
 import { arrange, hideTile, layoutKey, readLayout } from "../desk/layout";
 import { boardSpecs, removedTiles, specPool } from "../desk/live-board";
 import { writePreference } from "@/lib/preference-write";
+import { ToastProvider } from "../toast";
 
 (globalThis as { React?: typeof React }).React = React;
 // jsdom has no CSS.escape; the tile keys here are plain words.
@@ -129,6 +130,31 @@ function ResizableDesk({ storageKey, defaults }: { storageKey: string; defaults:
   const tiles = useTileControls({ shown, hidden: layout?.hidden ?? [], save, customized: Boolean(layout), restoreHint: "" });
   return <div className="bento">{shown.map((spec) => <section key={spec.key} data-desk-key={spec.key} data-size={`${spec.c}x${spec.r}`}>{tiles.controls(spec).options}{tiles.controls(spec).corner}</section>)}</div>;
 }
+
+test("Undo on a removed tile brings that tile back into the layout as it is now, where it was", async () => {
+  const key = "desk.layout.undo-one";
+  const start = [{ key: "checks", c: 4, r: 2 }, { key: "deploys", c: 4, r: 2 }, { key: "issues", c: 4, r: 2 }];
+  const hub = fakeHub({ [key]: { v: 1, tiles: start, hidden: [] } });
+  const view = await mount(<ToastProvider><ResizableDesk storageKey={key} defaults={start.map((tile) => ({ ...tile, title: tile.key[0]!.toUpperCase() + tile.key.slice(1) }))} /></ToastProvider>, hub);
+  const remove = async (title: string) => {
+    await act(async () => view.host.querySelector<HTMLButtonElement>(`button[aria-label="Options for ${title}"]`)!.click());
+    const item = [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.trim() === "Remove tile")!;
+    await act(async () => item.click());
+    await wait(20);
+  };
+  const tiles = () => (hub.store.get(key) as { tiles: Array<{ key: string }>; hidden: string[] });
+  try {
+    await remove("Checks");
+    await remove("Deploys");
+    // The first notice's Undo, after the second removal changed the layout.
+    const undo = [...document.querySelectorAll<HTMLButtonElement>("button")].filter((button) => button.textContent === "Undo")[0]!;
+    await act(async () => undo.click());
+    await wait(20);
+    assert.deepEqual(tiles().tiles.map((tile) => tile.key), ["checks", "issues"], "Checks is back where it was");
+    assert.deepEqual(tiles().hidden, ["deploys"], "Deploys stays removed");
+    assert.equal(document.querySelector('[role="alert"]')?.textContent ?? "", "", "no error");
+  } finally { await view.done(); }
+});
 
 test("resizing desk tiles twice in a row saves both sizes without a save conflict", async () => {
   const key = layoutKey("default");
@@ -305,5 +331,26 @@ test("moving or removing board overview tiles leaves them sharing the row until 
     await key("agent", ".tresize", "ArrowLeft");
     assert.deepEqual(saved().sizes, { flow: { c: 6, r: 2 }, agent: { c: 5, r: 2 } }, "a resize saves every tile's size");
     assert.equal(view.conflicts(), 0);
+  } finally { await view.done(); }
+});
+
+function DrawnDesk({ storageKey, defaults, drawn }: { storageKey: string; defaults: Spec[]; drawn: string[] }) {
+  const { layout, save } = useLayoutPreference(storageKey);
+  const shown = layout ? layout.tiles.map((tile) => ({ ...defaults.find((spec) => spec.key === tile.key)!, c: tile.c, r: tile.r })) : defaults;
+  const tiles = useTileControls({ shown, hidden: layout?.hidden ?? [], save, customized: Boolean(layout), restoreHint: "", drawn: new Set(drawn) });
+  return <div className="bento">{shown.filter((spec) => drawn.includes(spec.key)).map((spec) => <section key={spec.key} data-desk-key={spec.key}>{tiles.controls(spec).grip}</section>)}</div>;
+}
+
+test("arrow keys step past the tiles on screen only, and say the place among them", async () => {
+  const key = "desk.recap.layout.test";
+  const start = [{ key: "a", c: 6, r: 3 }, { key: "hidden-this-week", c: 6, r: 3 }, { key: "b", c: 6, r: 3 }];
+  const hub = fakeHub({ [key]: { v: 1, tiles: start, hidden: [] } });
+  const view = await mount(<DrawnDesk storageKey={key} defaults={start.map((tile) => ({ ...tile, title: tile.key.toUpperCase() }))} drawn={["a", "b"]} />, hub);
+  try {
+    const grip = view.host.querySelector<HTMLElement>('[data-desk-key="a"] .tgrip')!;
+    await act(async () => { grip.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
+    await wait(20);
+    assert.deepEqual((hub.store.get(key) as { tiles: Array<{ key: string }> }).tiles.map((tile) => tile.key), ["b", "hidden-this-week", "a"], "A swaps with B, the next tile on screen");
+    assert.equal(document.getElementById("desk-arrange-status")?.textContent?.trim(), "A moved to position 2 of 2.");
   } finally { await view.done(); }
 });
