@@ -5,6 +5,11 @@
  * like a node's browser_extract (browser/extract.ts: main content as Markdown, products and prices from
  * structured data). It runs no page script and signs in nowhere: pages built by scripts, or behind a
  * sign-in, are work for an Ensemble Node's browser on a paired computer.
+ *
+ * A server that is busy or slow (a time-out, 5xx, a dropped connection) is asked once more. A page the site
+ * refuses (401, 403, 429, 451, 503), that is gone (404, 410) or that stays slow is read from the Internet
+ * Archive's latest copy when it has one (archive.org's availability API, then the copy without its toolbar),
+ * marked as such with its date, since prices, hours and stock may have changed since.
  */
 import { z } from "zod";
 import { extractHtml } from "../../browser/extract.js";
@@ -20,7 +25,61 @@ function decodeText(bytes: Uint8Array): string {
 }
 
 const MAX_PAGE_BYTES = 10 * 1024 * 1024;
-const PAGE_TIMEOUT_MS = 20_000;
+/** The first try, and the try after a busy or slow answer. */
+const PAGE_TIMEOUT_MS = 15_000;
+const RETRY_TIMEOUT_MS = 20_000;
+const ARCHIVE_TIMEOUT_MS = 12_000;
+
+const ARCHIVE = { api: "https://archive.org/wayback/available", web: "https://web.archive.org/web" };
+let archive = ARCHIVE;
+
+/** Points the Internet Archive's doors at a test server; null puts them back. */
+export function setWebArchiveForTests(doors: { api: string; web: string } | null): void {
+  archive = doors ?? ARCHIVE;
+}
+
+/** A failure worth one more try: the server was busy, slow or dropped the connection. */
+const TRANSIENT = /took too long|stopped before it finished|could not be reached \((?:ECONNRESET|ETIMEDOUT|EAI_AGAIN|ECONNREFUSED|EPIPE|socket hang up|UND_ERR\w*)|answered (?:408|425|500|502|503|504|520|521|522|523|524)\./i;
+/** A page the site refuses to automated reads, or that is no longer there: the archive may have it. */
+const REFUSED = /answered (?:401|403|429|451|503)\./;
+const GONE = /answered (?:404|410)\./;
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** A link that may carry a signature, a session, a token or a private place (a query, a fragment, a user name): never sent to the archive. */
+export function privateLink(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    return Boolean(url.search || url.hash || url.username || url.password || raw.includes("#"));
+  } catch {
+    return true;
+  }
+}
+
+/** The page, asked once more when the server was busy or slow. */
+async function fetchPage(url: string) {
+  try {
+    return await fetchPublicFile(url, MAX_PAGE_BYTES, undefined, PAGE_TIMEOUT_MS, true);
+  } catch (error) {
+    if (!(error instanceof SaveFileError) || !TRANSIENT.test(error.message)) throw error;
+    await pause(700);
+    return fetchPublicFile(url, MAX_PAGE_BYTES, undefined, RETRY_TIMEOUT_MS, true);
+  }
+}
+
+/** The Internet Archive's latest copy of `url` without its toolbar, and its date; null when it has none. */
+async function archivedCopy(url: string): Promise<{ fetched: Awaited<ReturnType<typeof fetchPublicFile>>; day: string } | null> {
+  try {
+    const answer = await fetchPublicFile(`${archive.api}?url=${encodeURIComponent(url)}`, 256 * 1024, undefined, ARCHIVE_TIMEOUT_MS);
+    const closest = (JSON.parse(answer.bytes.toString("utf8")) as { archived_snapshots?: { closest?: { available?: boolean; status?: string; timestamp?: string } } }).archived_snapshots?.closest;
+    if (!closest?.available || !/^\d{14}$/.test(closest.timestamp ?? "") || (closest.status && !closest.status.startsWith("2"))) return null;
+    const stamp = closest.timestamp!;
+    const fetched = await fetchPublicFile(`${archive.web}/${stamp}id_/${url}`, MAX_PAGE_BYTES, undefined, RETRY_TIMEOUT_MS, true);
+    return { fetched: { ...fetched, url }, day: `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}` };
+  } catch {
+    return null;
+  }
+}
 /** The page text sent to the model; the loop cuts a result at 6,000 characters (agent.ts), so this leaves room for the rest. */
 export const PAGE_TEXT_CHARS = 4_500;
 const MAX_PRODUCTS = 8;
@@ -35,6 +94,9 @@ export type PageReading = {
   part?: string;
   products?: Array<Record<string, unknown>>;
   note?: string;
+  /** Read from the Internet Archive's copy (of `archivedAt`), not the site itself. */
+  source?: "web-archive";
+  archivedAt?: string;
 };
 
 /** What a fetched page or file says, as the model reads it. */
@@ -92,16 +154,32 @@ export const webPageTools: AnyHubTool[] = [
     async run(_ctx, input) {
       let fetched;
       try {
-        fetched = await fetchPublicFile(input.url, MAX_PAGE_BYTES, undefined, PAGE_TIMEOUT_MS, true);
+        fetched = await fetchPage(input.url);
       } catch (error) {
-        if (error instanceof SaveFileError) {
-          const blocked = /answered (401|403|429|503)/.test(error.message);
-          throw new ToolBlockedError(
-            error.message.replace("That link", "That page"),
-            blocked ? "The site refuses automated reads. Use another source from the search, or say this one could not be read." : undefined,
-          );
+        if (!(error instanceof SaveFileError)) throw error;
+        const message = error.message.replace("That link", "That page");
+        const refused = REFUSED.test(error.message);
+        const gone = GONE.test(error.message);
+        const archivable = !privateLink(input.url);
+        const copy = (refused || gone || TRANSIENT.test(error.message)) && archivable ? await archivedCopy(input.url) : null;
+        if (copy) {
+          const why = refused ? `The site refused automated reads (${/answered (\d{3})/.exec(error.message)?.[1]})` : gone ? "The page is no longer at that address" : "The site did not answer in time";
+          const page = await readFetched(copy.fetched, input.focus);
+          const note = `${why}, so this is the Internet Archive's copy of ${copy.day}: prices, hours and stock may have changed since. Say it comes from that copy, or read the live page with browser_extract if you have it.`;
+          const where = page.title ? `“${page.title}”` : new URL(page.url).hostname;
+          return toolOk(`Read ${where} from the Internet Archive's copy of ${copy.day}.`, { ...page, source: "web-archive", archivedAt: copy.day, note: page.note ? `${note} ${page.note}` : note });
         }
-        throw error;
+        const noArchive = archivable ? "" : " The Internet Archive is not asked for a link with a query, a fragment or a user name (it may be signed or private).";
+        throw new ToolBlockedError(
+          message,
+          `${refused
+            ? `The site refuses automated reads${archivable ? " and the Internet Archive has no copy" : ""}. Read it with browser_extract if you have the browser, use another source from the search, or say it could not be read.`
+            : gone
+              ? "Find its current address with hub_web_search, or use another source."
+              : TRANSIENT.test(error.message)
+                ? "It failed twice. Use another source from the search, or try browser_extract if you have the browser."
+                : ""}${noArchive}`.trim() || undefined,
+        );
       }
       const page = await readFetched(fetched, input.focus);
       const where = page.title ? `“${page.title}”` : new URL(page.url).hostname;

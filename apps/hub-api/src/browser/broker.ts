@@ -20,7 +20,7 @@ import { RealtimeRecording } from "../capture/frames.js";
 import { CaptureError, DEFAULT_MAX_DURATION_MS, reserveFile, slugName, stillFile, VideoEncoder, type MediaFile } from "../capture/media.js";
 import { findChromium, type ChromiumChoice } from "./chromium.js";
 import { CleanReader } from "./clean-view.js";
-import { chartDrawn, findFocus, placeForShot, type FocusShot } from "./focus.js";
+import { chartDrawn, findFocus, placeForShot, usableClip, type FocusShot } from "./focus.js";
 import { humanCheck } from "./human-check.js";
 import { cleanPage } from "./hygiene.js";
 import { interactiveSnapshot } from "./interactive.js";
@@ -959,6 +959,7 @@ export class BrowserBroker {
         if (found) {
           // The runtime's own results areas are shown at least 480 pixels tall.
           shot = await placeForShot(page, found.element, 700, input.focusSelector ? 480 : 0).catch(() => null);
+          if (shot && !usableClip(shot)) shot = null;
           // A chart on screen draws a moment later: pictured once it has.
           if (shot && found.kind === "chart") await page.waitForFunction(chartDrawn, found.element, { timeout: 4_000 }).catch(() => undefined);
           await found.element.dispose().catch(() => undefined);
@@ -968,8 +969,20 @@ export class BrowserBroker {
       const masks = sensitiveMasks(page);
       const masked = (await Promise.all(masks.map((mask) => mask.count().catch(() => 0)))).reduce((sum, count) => sum + count, 0);
       const options = { path, type: format, mask: masks, caret: "hide" as const, timeout: 20_000, ...(format === "jpeg" ? { quality: 90 } : {}) };
-      if (shot) await page.screenshot({ ...options, clip: shot.clip, fullPage: shot.fullPage });
-      else if (input.element) await page.locator(elementSelector(input.element)).first().screenshot(options);
+      if (shot) {
+        // A clip the page measured wrong (an element outside the document) is the visible page instead.
+        const taken = await page.screenshot({ ...options, clip: shot.clip, fullPage: shot.fullPage }).then(
+          () => true,
+          (error: unknown) => {
+            if (!/clip/i.test(error instanceof Error ? error.message : String(error))) throw error;
+            return false;
+          },
+        );
+        if (!taken) {
+          await page.screenshot({ ...options, fullPage: false });
+          focus = { found: false };
+        }
+      } else if (input.element) await page.locator(elementSelector(input.element)).first().screenshot(options);
       else await page.screenshot({ ...options, fullPage: Boolean(input.fullPage) });
       const still = await stillFile(path);
       const reason = scan.site === "preview" ? PREVIEW_REASON : holdReason(scan.hits);

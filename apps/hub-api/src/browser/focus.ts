@@ -538,6 +538,37 @@ const MARGIN = 16;
  * to it with a margin, a full-page clip when it is up to two viewports tall, else the viewport at its top.
  */
 export async function placeForShot(page: Page, element: ElementHandle, settleMs = 700, minHeight = 0): Promise<FocusShot> {
+  const shot = await placeByPage(page, element, settleMs, minHeight);
+  const inView = shot.fullPage || (shot.clip.y < (page.viewportSize()?.height ?? Infinity) && shot.clip.y + shot.clip.height > 0);
+  if (usableClip(shot) && inView && (await shows(element, page))) return shot;
+  // It scrolls inside a box of its own (an app's results pane, a dialog) or sits outside the page: its box brings it into view.
+  await element.scrollIntoViewIfNeeded({ timeout: 2_000 }).catch(() => undefined);
+  await page.waitForTimeout(Math.min(settleMs, 400));
+  const box = await element.boundingBox();
+  const view = page.viewportSize();
+  if (box && view) {
+    const x = Math.max(0, box.x - MARGIN);
+    const y = Math.max(0, box.y - MARGIN);
+    const clip = { x, y, width: Math.min(view.width, box.x + box.width + MARGIN) - x, height: Math.min(view.height, box.y + box.height + MARGIN) - y };
+    if (clip.width >= 20 && clip.height >= 20) return { clip, fullPage: false };
+  }
+  if (usableClip(shot)) return shot;
+  throw new Error("Nothing of it shows on the page.");
+}
+
+/** A clip Playwright can take: at least a pixel each way. */
+export const usableClip = (shot: FocusShot): boolean => shot.clip.width >= 1 && shot.clip.height >= 1 && Number.isFinite(shot.clip.x + shot.clip.y + shot.clip.width + shot.clip.height);
+
+/** Whether the element is inside the viewport now (a page that scrolls itself leaves it where it was). */
+async function shows(element: ElementHandle, page: Page): Promise<boolean> {
+  const box = await element.boundingBox().catch(() => null);
+  const view = page.viewportSize();
+  if (!box || !view) return true;
+  return box.y < view.height && box.y + box.height > 0;
+}
+
+/** Where to capture it once the page itself is scrolled to it (see placeForShot). */
+async function placeByPage(page: Page, element: ElementHandle, settleMs: number, minHeight: number): Promise<FocusShot> {
   let place = await element.evaluate(placeOf);
   const room = place.vh - place.top;
   const tall = place.h + MARGIN * 2 > room;
