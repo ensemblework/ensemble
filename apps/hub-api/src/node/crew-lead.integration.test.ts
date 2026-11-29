@@ -549,6 +549,44 @@ test("the owner's crew rules: the lead keeps them in their words, every member's
   assert.match(same.told, /## Crew rules\n[^\n]*\n- “keep commits small”\n- “never push”\n- “run the tests before saying done”/);
 });
 
+test("node_crew_rules is offered only in a turn its owner's message started, and drops a rule only when that message asks for it", async () => {
+  const mira = await person("Mira");
+  await laptopFor(mira);
+  const { room } = await crew(mira, ["manager", "feature-engineer"]);
+  script = (turn) => {
+    if (turn.slug !== "manager") return { text: "(no reply)" };
+    if (turn.transcript.includes("nothing left to run")) return { text: "Titles with | stay in one cell now." };
+    if (turn.transcript.includes("Rules for everyone")) return { calls: [{ name: "node_crew_rules", arguments: { action: "add", rules: ["keep commits small", "never push"] } }], then: "Noted." };
+    if (turn.transcript.includes("one more rule")) return { calls: [{ name: "node_crew_rules", arguments: { action: "set", rules: ["keep commits small", "write a test for each bug"] } }], then: "Noted." };
+    if (turn.transcript.includes("tidy up")) return { calls: [{ name: "node_crew_rules", arguments: { action: "clear" } }], then: "Cleared." };
+    if (turn.transcript.includes("You may push now")) return { calls: [{ name: "node_crew_rules", arguments: { action: "set", rules: ["keep commits small"], asked: "You may push now." } }], then: "Noted." };
+    if (turn.transcript.includes("fix the tables")) return { calls: [{ name: "node_assign", arguments: { to: "builder", deliverable: "Escape | in record titles in Markdown tables.", kind: "build", folder: "~/ensemble-workspace/live-test" } }], then: "@builder fixes it." };
+    return { text: "(no reply)" };
+  };
+  const rules = async () => ((await h.prisma.nodeRoom.findUniqueOrThrow({ where: { id: room.id } })).settings as { crewRules?: { rules: string[] } }).crewRules?.rules;
+  await post(mira, room.id, "@manager Rules for everyone: keep commits small, never push.");
+  assert.deepEqual(await rules(), ["keep commits small", "never push"]);
+  // A set that leaves out a rule, or a clear, when the owner's message does not ask for it: refused.
+  await post(mira, room.id, "@manager one more rule: write a test for each bug.");
+  assert.match(toolResults.join("\n"), /This would drop “never push” from the crew's rules, and your owner's message here does not ask for it/);
+  await post(mira, room.id, "@manager tidy up the README please.");
+  assert.match(toolResults.join("\n"), /This would drop “keep commits small”, “never push” from the crew's rules/);
+  assert.deepEqual(await rules(), ["keep commits small", "never push"]);
+  // Asked for, in the owner's own sentence of this message: applied.
+  await post(mira, room.id, "@manager You may push now. The other rule stays.");
+  assert.deepEqual(await rules(), ["keep commits small"]);
+  assert.ok(seen.filter((turn) => turn.slug === "manager").every((turn) => turn.tools.includes("node_crew_rules")), "offered in each turn a message of the owner's started");
+
+  // The plan's report turn, which no message of the owner's started, is not offered it.
+  await post(mira, room.id, "@manager fix the tables");
+  const planId = (await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } })).id;
+  const build = await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: planId } });
+  await finishJob((await jobOf(planId, build.id)).job.id, { outcome: "done", summary: "Escaped | in titles.", subject: { commit: "abc1234" } });
+  const report = seen.find((turn) => turn.slug === "manager" && turn.transcript.includes("nothing left to run"));
+  assert.ok(report, "the report turn");
+  assert.ok(!report.tools.includes("node_crew_rules"));
+});
+
 test("a lead may name a step by its short id, its member or words of its brief; a name that fits none gets every step's references back", async () => {
   const mira = await person("Mira");
   await laptopFor(mira);

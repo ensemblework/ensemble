@@ -21,7 +21,7 @@ import { crewAddTool, findCrew, memberHandles, notInCrew } from "./crew.js";
 import { activeHeuristics } from "./heuristics.js";
 import { roomSettings } from "./store.js";
 import { statusQuestion } from "./budget.js";
-import { changeRules, crewRulesOf, ownersWords, type StoredCrewRules } from "./crew-rules.js";
+import { changeRules, crewRulesOf, droppedRules, ownersWords, type StoredCrewRules } from "./crew-rules.js";
 import { resolveStep, stepById, stepList, type RefStep } from "./step-refs.js";
 
 /**
@@ -151,7 +151,8 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
   if (scope.plan?.planStep) return [];
   return [
     ...(scope.lineage.fromNonOwner || node.parentNodeId ? [] : [crewAddTool(scope, () => crewRoomFor(prisma, node))]),
-    ...(scope.lineage.fromNonOwner || node.parentNodeId || scope.room.kind !== "crew" || !roomSettings(scope.room).leadNodeIds.includes(node.id) ? [] : [crewRulesTool(scope)]),
+    // Only in a turn a message of the owner's started: members' and agents' words in a report, unblock or re-plan turn never set them.
+    ...(scope.lineage.fromNonOwner || node.parentNodeId || scope.room.kind !== "crew" || !roomSettings(scope.room).leadNodeIds.includes(node.id) || !scope.ownerMessage?.trim() ? [] : [crewRulesTool(scope)]),
     defineTool({
       name: "node_assign",
       area: "tasks",
@@ -406,17 +407,19 @@ function crewRulesTool(scope: NodeScope): AnyHubTool {
     area: "tasks",
     description:
       "Keep your owner's standing rules for everyone in this crew (\"keep commits small\", \"never push\"): every member's task, step update and turn here carries them from now on, and the unfinished steps of your live plans get them now. " +
-      "rules: each one a whole sentence, line or list item of your owner's own message, copied exactly, one rule per item. action: add (to the rules there are), set (replace them all), clear (none). Only rules your owner set for the crew to keep, never a one-off instruction or anyone else's words.",
+      "rules: each one a whole sentence, line or list item of your owner's own message, copied exactly, one rule per item. action: add (to the rules there are), set (replace them all), clear (none). Only rules your owner set for the crew to keep, never a one-off instruction or anyone else's words. " +
+      "A set that leaves out a rule there is, or clear, only when your owner's message asks for it: asked is that sentence of their message, quoted exactly.",
     input: z
       .object({
         action: z.enum(["add", "set", "clear"]),
         rules: z.array(z.string().trim().min(1).max(600)).max(20).optional(),
+        asked: z.string().trim().min(1).max(600).optional().describe("For a set that leaves out a rule, or clear: the sentence of your owner's message in this turn that asks for it, quoted exactly."),
       })
       .strict(),
     isWrite: false,
     risk: "low",
     async run(ctx, input) {
-      if (scope.lineage.fromNonOwner) throw new ToolBlockedError("Only your owner sets the rules of their crew.");
+      if (scope.lineage.fromNonOwner || !scope.ownerMessage?.trim()) throw new ToolBlockedError("Only your owner's message changes the rules of their crew.");
       const given = input.rules ?? [];
       if (input.action !== "clear" && !given.length) throw new ToolBlockedError("Name the rules: each one copied from your owner's message.", "Or use action clear to drop them all.");
       const said = await prisma.nodeMessage.findMany({ where: { roomId: scope.room.id, authorKind: "human", userId: node.userId, kind: "text" }, orderBy: { seq: "desc" }, take: RULE_SOURCES, select: { body: true } });
@@ -428,9 +431,12 @@ function crewRulesTool(scope: NodeScope): AnyHubTool {
           "Quote each rule as the whole sentence, line or list item your owner wrote (two words or more), exactly; a part of a sentence can say the opposite of what they meant. Or leave it out.",
         );
       }
+      // Dropping a rule takes the owner's own ask, in the message that started this turn.
+      const askedFor = Boolean(input.asked && ownersWords(input.asked, [scope.ownerMessage ?? ""]));
       let saved: string[] = [];
       let before: string[] = [];
       let problems: string[] = [];
+      let dropped: string[] = [];
       await prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM node_rooms WHERE id = ${scope.room.id} FOR UPDATE`;
         const fresh = await tx.nodeRoom.findUnique({ where: { id: scope.room.id } });
@@ -438,12 +444,19 @@ function crewRulesTool(scope: NodeScope): AnyHubTool {
         before = crewRulesOf(fresh);
         const next = changeRules(before, input.action, given);
         problems = next.problems;
-        if (problems.length) return;
+        dropped = askedFor ? [] : droppedRules(before, next.rules);
+        if (problems.length || dropped.length) return;
         saved = next.rules;
         const stored: StoredCrewRules = { rules: saved, at: new Date().toISOString() };
         await tx.nodeRoom.update({ where: { id: fresh.id }, data: { settings: { ...roomSettings(fresh), crewRules: stored } as Prisma.InputJsonValue } });
       });
       if (problems.length) throw new ToolBlockedError(`The crew's rules need changes:\n- ${problems.join("\n- ")}`, "Fix these and call node_crew_rules again.");
+      if (dropped.length) {
+        throw new ToolBlockedError(
+          `This would drop ${dropped.map((rule) => `“${rule}”`).join(", ")} from the crew's rules, and your owner's message here does not ask for it${input.asked ? ` (“${input.asked.slice(0, 120)}” is not a whole sentence of it)` : ""}.`,
+          "To add rules, use add. If your owner asked to drop or change one, quote that sentence of their message in asked.",
+        );
+      }
       const fresh = saved.filter((rule) => !before.includes(rule));
       const reached = fresh.length ? await rulesToLivePlans(ctx.app, scope, fresh) : [];
       const live = reached.length ? ` The unfinished steps of your live plan${reached.length === 1 ? "" : "s"} took them now, as your owner's change: no node_plan_revise amend is needed for them.` : "";

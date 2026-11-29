@@ -48,7 +48,8 @@ function unitsOf(text: string): { units: string[]; lists: string[][] } {
   const units: string[] = [];
   const lists: string[][] = [];
   for (const raw of text.split(/\r?\n/)) {
-    const line = raw.replace(/^\s*(?:[-*•+]|\d+[.)])\s+/, "").trim();
+    // A list marker, and the mentions a crew message starts with ("@manager, @tester:"), are not words of the rule.
+    const line = raw.replace(/^\s*(?:[-*•+]|\d+[.)])\s+/, "").replace(/^(?:@[\w.-]+[,:]?\s+)+/, "").trim();
     if (!line) continue;
     const parts = line.split(/(?<=[.!?;:])\s+/).filter((part) => key(part));
     units.push(...parts);
@@ -89,6 +90,14 @@ export function ownersWords(rule: string, said: readonly string[]): boolean {
   });
 }
 
+/** The rules there are that a change leaves out (in other case or punctuation, a rule is the same). */
+export function droppedRules(before: readonly string[], after: readonly string[]): string[] {
+  const kept = new Set(after.map(ruleKey));
+  return before.filter((rule) => !kept.has(ruleKey(rule)));
+}
+
+const ruleKey = (rule: string) => normal(clean(rule)).replace(/["'.,;:!?]+$/g, "");
+
 /**
  * The rules after a change: `add` appends the new ones (a rule already there, in other case or spacing, is kept once),
  * `set` replaces them, `clear` empties them. Problems when the result is over the limits; nothing is cut silently.
@@ -98,7 +107,7 @@ export function changeRules(current: readonly string[], action: "add" | "set" | 
   const rules: string[] = [];
   const seen = new Set<string>();
   for (const rule of [...(action === "add" ? current : []), ...given].map(clean)) {
-    const key = normal(rule).replace(/["'.,;:!?]+$/g, "");
+    const key = ruleKey(rule);
     if (!rule || seen.has(key)) continue;
     seen.add(key);
     rules.push(rule);

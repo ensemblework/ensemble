@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { changeRules, CREW_RULES_LIMIT, crewRulesOf, crewRulesText, ownersWords, sameRules } from "./crew-rules.js";
+import { changeRules, CREW_RULES_LIMIT, crewRulesOf, crewRulesText, droppedRules, ownersWords, sameRules } from "./crew-rules.js";
 
 const said = ["Rules for everyone in this crew from now on: keep commits small, run the tests before saying done, never push."];
 
@@ -28,6 +28,14 @@ test("a crew rule is a whole sentence, line or list item of the owner's message,
   assert.equal(ownersWords("keep commits small, run the tests before saying done", said), true, "a run of the items of a list after a colon");
   assert.equal(ownersWords("commits small", said), false);
   assert.equal(ownersWords("delete the old tests", ["Remember: do not, under any circumstances, delete the old tests."]), false, "a sentence with commas is not a list");
+  assert.equal(ownersWords("Never push", ["@manager Never push. Keep commits small."]), true, "the mention a crew message starts with is not part of its first sentence");
+  assert.equal(ownersWords("Never push", ["@manager, @tester: never push."]), true);
+});
+
+test("a change that leaves out a rule there is drops it", () => {
+  assert.deepEqual(droppedRules(["keep commits small", "never push"], ["Keep commits small."]), ["never push"]);
+  assert.deepEqual(droppedRules(["keep commits small"], ["keep commits small", "never push"]), []);
+  assert.deepEqual(droppedRules(["keep commits small"], []), ["keep commits small"]);
 });
 
 test("rules are added once, replaced or cleared, and stay within their limits", () => {
