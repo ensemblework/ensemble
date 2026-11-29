@@ -175,7 +175,7 @@ test("a helper's turn: its brief, its parent, its grant, and the agent's own bro
   const ownPlan = assembleNode(helper({ helper: { parent: "assistant", parentName: "Assistant", grant: "computer" }, ownLoop: true, ownWeb: true }));
   assert.doesNotMatch(ownPlan.tiers.stable, /web_task|or hub_web_search;/);
   assert.match(ownPlan.tiers.stable, /several steps on a site: drive the browser yourself/);
-  assert.match(ownPlan.tiers.stable, /Facts, (?:prices, )?news \(“today”: past 24 h\): its own tool or your web search; all items asked, one linked primary source each; stop\./);
+  assert.match(ownPlan.tiers.stable, /Facts, (?:prices, )?news(?:, “compare”)? \(“today”: past 24 h\): its own tool or your web search; all items asked, one primary source each, read and linked; stop\./);
   const ownTools = assembleNode(helper({ helper: { parent: "assistant", parentName: "Assistant", grant: "computer" }, ownLoop: true, ownWeb: true, ownTools: true }));
   assert.match(ownTools.tiers.stable, /commands and files \(your own shell and files\)/, "where the computer keeps the agent's own tools");
   assert.doesNotMatch(ownTools.tiers.stable, /computer_run, computer_files_write/);

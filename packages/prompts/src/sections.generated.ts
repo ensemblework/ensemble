@@ -270,27 +270,27 @@ export const SECTIONS = {
   },
   "node/10-facts-hands-own-web": {
     folder: "node",
-    text: "- Facts, news (“today”: past 24 h): its own tool or your web search; all items asked, one linked primary source each; stop.",
+    text: "- Facts, news (“today”: past 24 h): its own tool or your web search; all items asked, one primary source each, read and linked; stop.",
     vars: [],
-    sha256: "ccca66e38adf0901bd18238aa04af3e255d2c6b1cc14fba8c6f9b6cead07290b",
+    sha256: "13142c550447f886d82f9959da6461eb22bc53ea79bdd23925f8d2f286b0821a",
   },
   "node/10-facts-hands": {
     folder: "node",
-    text: "- Facts, news (“today”: past 24 h): its own tool or hub_web_search; all items asked, one linked primary source each; stop.",
+    text: "- Facts, news (“today”: past 24 h): its own tool or hub_web_search; all items asked, one primary source each, read and linked; stop.",
     vars: [],
-    sha256: "b609431169d6ab22e76d62a49e9e71a00680e63a7fec4c43f68604e9495c18e2",
+    sha256: "5e8cc595740b88e311829f223e832cdda2aeb5d6a799b3f759a491d512c93968",
   },
   "node/10-facts-own-web": {
     folder: "node",
-    text: "- Facts, news (“today”: past 24 h): its own tool or your web search; all items asked, one linked primary source each; stop.",
+    text: "- Facts, prices, news, “compare” (“today”: past 24 h): its own tool or your web search; all items asked, one primary source each, read and linked; stop.",
     vars: [],
-    sha256: "ccca66e38adf0901bd18238aa04af3e255d2c6b1cc14fba8c6f9b6cead07290b",
+    sha256: "c6a97b9a9d944a5ba605f02b9c6bd0afa957239bf34b8ff8b17895c20e22996b",
   },
   "node/10-facts": {
     folder: "node",
-    text: "- Facts, news (“today”: past 24 h): its own tool or hub_web_search; all items asked, one linked primary source each; stop.",
+    text: "- Facts, prices, news, “compare” (“today”: past 24 h): its own tool or hub_web_search; all items asked, one primary source each, read and linked; stop.",
     vars: [],
-    sha256: "b609431169d6ab22e76d62a49e9e71a00680e63a7fec4c43f68604e9495c18e2",
+    sha256: "24f803bd89ea702f7f4546a5f463c53b3d17e4e4bad9e43a392173a0e7a79337",
   },
   "node/11-owner-work": {
     folder: "node",
@@ -318,9 +318,9 @@ export const SECTIONS = {
   },
   "node/13-web-task": {
     folder: "node",
-    text: "- Steps on a site (“log in to my Azure portal and check …”): web_task with the goal; sign-ins go to your owner's card, not Connections.",
+    text: "- Steps on a site (“log in to my Azure portal …”): web_task with the goal; sign-ins go to your owner's card, not Connections.",
     vars: [],
-    sha256: "73cc4779e904747382c30cf2e81e4f32098df4f58f3f5cb6613c13f32c992e63",
+    sha256: "a1203998f33c7f9318dee3a86a8941a8ea6f8fde4c1781b2e4c2abf8f5a609ae",
   },
   "node/14-live": {
     folder: "node",
@@ -636,15 +636,15 @@ export const SECTIONS = {
   },
   "node/63-helper-facts-own-web": {
     folder: "node",
-    text: "- Facts, prices, news (“today”: past 24 h): its own tool or your web search; all items asked, one linked primary source each; stop.",
+    text: "- Facts, prices, news (“today”: past 24 h): its own tool or your web search; all items asked, one primary source each, read and linked; stop.",
     vars: [],
-    sha256: "a0616c6175b36f696b8cc137951e1429662b4129b50305e5fffed0bb8a5889df",
+    sha256: "b05c6e703e99af321799c05d0991a70d64238886c12787491ab5c4c9f5c33295",
   },
   "node/63-helper-facts": {
     folder: "node",
-    text: "- Facts, prices, news (“today”: past 24 h): its own tool or hub_web_search; all items asked, one linked primary source each; stop.",
+    text: "- Facts, prices, news (“today”: past 24 h): its own tool or hub_web_search; all items asked, one primary source each, read and linked; stop.",
     vars: [],
-    sha256: "6dbd08ca638b8eda50e8550ae677e336aa076bd9e709706abb5fee891eaaef29",
+    sha256: "b68551c27e480c9684ac6f6223b35a364bbf4d176a6c06e36f747601c04dbff3",
   },
   "node/64-helper-computer-own-loop": {
     folder: "node",

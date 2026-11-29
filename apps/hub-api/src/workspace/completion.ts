@@ -32,38 +32,146 @@ export const CHECK_TIMEOUT_MS = 2 * 60_000;
 /** How long a server gets to answer on its port. */
 export const SERVER_READY_MS = 30_000;
 
-/** Programs that serve until stopped, with the port each listens on by default. */
-const SERVERS: Array<{ pattern: RegExp; ports: number[] }> = [
-  { pattern: /\bpython[\d.]*\s+-m\s+(?:http\.server|SimpleHTTPServer)\b/, ports: [8000] },
-  { pattern: /(?:^|[\s;&|])(?:npx\s+(?:-y\s+)?)?serve(?=\s|$)/, ports: [3000] },
-  { pattern: /\b(?:npx\s+(?:-y\s+)?)?http-server\b/, ports: [8080] },
-  { pattern: /\b(?:npx\s+(?:-y\s+)?)?live-server\b/, ports: [8080] },
-  { pattern: /\bphp\s+-S\b/, ports: [8000] },
-  { pattern: /\bruby\s+-run\s+-e\s+httpd\b/, ports: [8080] },
-  { pattern: /(?:^|[\s;&|])(?:npx\s+)?vite(?:\s+(?:dev|serve))?(?=\s+-|\s*$)/, ports: [5173] },
-  { pattern: /\b(?:npx\s+)?vite\s+preview\b/, ports: [4173] },
-  { pattern: /\b(?:npx\s+)?next\s+(?:dev|start)\b/, ports: [3000] },
-  { pattern: /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|serve|preview)\b/, ports: [3000, 5173, 4173, 8080, 8000, 4200, 5000] },
-  { pattern: /\bflask\s+run\b/, ports: [5000] },
-  { pattern: /\b(?:uvicorn|gunicorn|hypercorn)\b/, ports: [8000] },
-  { pattern: /\brails\s+s(?:erver)?\b/, ports: [3000] },
-  { pattern: /\bjekyll\s+serve\b/, ports: [4000] },
-  { pattern: /\bhugo\s+server\b/, ports: [1313] },
-  { pattern: /\bmkdocs\s+serve\b/, ports: [8000] },
-  { pattern: /\bbusybox\s+httpd\b|\bcaddy\s+file-server\b/, ports: [8080, 80] },
-];
-
-/** A command that serves until it is stopped, and the ports it may answer on (the ones it names first); else null. */
-export function serverCommand(command: string): { ports: number[] } | null {
+/**
+ * The words of a command line that is one simple command (redirections aside), or null: anything with `&`, `;`, `|`,
+ * a subshell, a substitution or a new line is several commands, and runs as an ordinary check.
+ */
+function simpleWords(command: string): string[] | null {
+  const words: string[] = [];
+  let word = "";
+  let started = false;
   const text = command.trim();
-  const server = SERVERS.find((row) => row.pattern.test(text));
-  if (!server) return null;
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i]!;
+    if (char === "'" || char === '"') {
+      const close = text.indexOf(char, i + 1);
+      if (close === -1) return null;
+      const inside = text.slice(i + 1, close);
+      if (char === '"' && /\$\(|`/.test(inside)) return null;
+      word += inside;
+      started = true;
+      i = close;
+      continue;
+    }
+    // A redirection (`> log`, `2>&1`) is not another command: its target is skipped.
+    if (char === ">" || char === "<") {
+      if (started) {
+        if (!/^\d$/.test(word)) words.push(word);
+        word = "";
+        started = false;
+      }
+      while (text[i + 1] === ">" || text[i + 1] === "&" || /\d/.test(text[i + 1] ?? "")) i += 1;
+      while (text[i + 1] === " ") i += 1;
+      while (i + 1 < text.length && !/\s/.test(text[i + 1]!)) i += 1;
+      continue;
+    }
+    if (/[;&|()`\n]/.test(char) || (char === "$" && text[i + 1] === "(")) return null;
+    if (/\s/.test(char)) {
+      if (started) words.push(word);
+      word = "";
+      started = false;
+      continue;
+    }
+    word += char;
+    started = true;
+  }
+  if (started) words.push(word);
+  return words.length ? words : null;
+}
+
+const SCRIPT_PORTS = [3000, 5173, 4173, 8080, 8000, 4200, 5000];
+/** A version or help request ends at once: never a server. */
+const ASKS_ABOUT = /^(?:-v|-V|--version|-h|--help|help|version)$/;
+
+/** The ports a server started this way listens on by default, by its program and its exact subcommand or script; else null. */
+function serverDefaults(program: string, args: readonly string[]): number[] | null {
+  if (args.some((arg) => ASKS_ABOUT.test(arg))) return null;
+  const first = args[0] ?? "";
+  switch (program) {
+    case "python":
+    case "python3":
+      return first === "-m" && /^(?:http\.server|SimpleHTTPServer)$/.test(args[1] ?? "") ? [8000] : null;
+    case "serve":
+      return [3000];
+    case "http-server":
+    case "live-server":
+      return [8080];
+    case "php":
+      return args.includes("-S") ? [8000] : null;
+    case "ruby":
+      return args[0] === "-run" && args[1] === "-e" && args[2] === "httpd" ? [8080] : null;
+    case "vite":
+      if (first === "preview") return [4173];
+      return !first || first === "dev" || first === "serve" || (first.startsWith("-") && !args.includes("build")) ? [5173] : null;
+    case "next":
+      return first === "dev" || first === "start" ? [3000] : null;
+    case "npm":
+    case "pnpm":
+    case "yarn":
+    case "bun": {
+      // `npm start`, `npm run dev`, `pnpm dev`: only these script names, whole (not dev:build or dev-lint).
+      const script = first === "run" || first === "run-script" ? args[1] : program === "npm" && first !== "start" ? undefined : first;
+      return script && /^(?:dev|start|serve|preview)$/.test(script) ? SCRIPT_PORTS : null;
+    }
+    case "flask":
+      return first === "run" ? [5000] : null;
+    case "uvicorn":
+    case "gunicorn":
+    case "hypercorn":
+      return args.length ? [8000] : null;
+    case "rails":
+      return first === "s" || first === "server" ? [3000] : null;
+    case "jekyll":
+      return first === "serve" || first === "s" ? [4000] : null;
+    case "hugo":
+      return first === "server" || first === "serve" ? [1313] : null;
+    case "mkdocs":
+      return first === "serve" ? [8000] : null;
+    case "busybox":
+      return first === "httpd" ? [8080, 80] : null;
+    case "caddy":
+      return first === "file-server" ? [8080, 80] : null;
+    default:
+      return null;
+  }
+}
+
+/**
+ * A command that serves until it is stopped (`python3 -m http.server 8000`, `npx serve`, `npm run dev`), and the ports
+ * it may answer on (the ones it names first); else null. Only a single simple command counts, judged by its program
+ * and its exact subcommand or script: `pytest -k serve`, `npm run dev:build`, `npx vite --version` or a line that also
+ * runs tests (`npx serve dist & npx playwright test`) is an ordinary check.
+ */
+export function serverCommand(command: string): { ports: number[] } | null {
+  const words = simpleWords(command);
+  if (!words) return null;
+  let index = 0;
   const named = new Set<number>();
-  for (const match of text.matchAll(/(?:--port[= ]|-p\s+|-l\s+(?:tcp:\/\/[^:\s]*:)?|--listen[= ](?:tcp:\/\/[^:\s]*:)?|:|PORT=)(\d{2,5})\b/g)) named.add(Number(match[1]));
-  const http = /\bhttp\.server\s+(\d{2,5})\b/.exec(text);
-  if (http) named.add(Number(http[1]));
+  // Settings first (PORT=4000), then a runner of an installed or fetched program.
+  for (; index < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[index]!); index += 1) {
+    const port = /^PORT=(\d{2,5})$/.exec(words[index]!);
+    if (port) named.add(Number(port[1]));
+  }
+  const runner = words[index];
+  if (runner === "npx" || runner === "bunx") {
+    index += 1;
+    while (words[index]?.startsWith("-")) index += 1;
+  } else if ((runner === "pnpm" || runner === "yarn") && (words[index + 1] === "dlx" || words[index + 1] === "exec")) {
+    index += 2;
+  }
+  const program = (words[index] ?? "").replace(/^.*\//, "").replace(/^python3\.\d+$/, "python3");
+  const args = words.slice(index + 1);
+  const defaults = serverDefaults(program, args);
+  if (!defaults) return null;
+  args.forEach((arg, at) => {
+    const flagged = /^(?:--port|-p|--listen|-l|--bind|-b)$/.test(arg) ? args[at + 1] : /^(?:--port|--listen|--bind)=(.+)$/.exec(arg)?.[1];
+    const value = flagged ?? (/^(?:[\w.-]*|\[[\d:a-f]*\]):\d{2,5}$/i.test(arg) ? arg : undefined);
+    const port = value ? /(?:^|:)(\d{2,5})$/.exec(value)?.[1] : undefined;
+    if (port) named.add(Number(port));
+  });
+  if (program.startsWith("python") && /^\d{2,5}$/.test(args[2] ?? "")) named.add(Number(args[2]));
   const ports = [...named].filter((port) => port > 0 && port < 65_536);
-  return { ports: ports.length ? ports : server.ports };
+  return { ports: ports.length ? ports : defaults };
 }
 
 /** Whether something answers on a local port now. */
@@ -391,7 +499,7 @@ export async function rerunChecks(ctx: JobContext, report: StepReport | null, op
     }
     // A server never ends: started, judged by whether its port answers, then stopped.
     const server = serverCommand(command);
-    if (server) return { ...base, ...(await serveCheck(command, where, server.ports)) };
+    if (server) return { ...base, ...(await serveCheck(command, where, server.ports, base.expects)) };
     let result: RunResult;
     try {
       result = await run({
@@ -418,11 +526,11 @@ export async function rerunChecks(ctx: JobContext, report: StepReport | null, op
     return { ...base, verdict: verdict.verdict, reason: verdict.reason, exitCode: result.exitCode, ms: result.ms, counts: verdict.counts, output: keep(result.output, options.secrets ?? []) };
   };
   /** A server check. A port that answered before it started is not counted: something else serves there. */
-  async function serveCheck(command: string, where: { cwd: string; readOnly: string[]; readWrite: string[] }, ports: number[]): Promise<Pick<CheckRun, "verdict" | "reason" | "exitCode" | "ms" | "output">> {
+  async function serveCheck(command: string, where: { cwd: string; readOnly: string[]; readWrite: string[] }, ports: number[], expects: CheckRun["expects"]): Promise<Pick<CheckRun, "verdict" | "reason" | "exitCode" | "counts" | "ms" | "output">> {
     const readyMs = options.serverReadyMs ?? SERVER_READY_MS;
     const before = new Set((await Promise.all(ports.map(async (port) => ((await portAnswers(port)) ? port : null)))).filter((port): port is number => port !== null));
     const watch = ports.filter((port) => !before.has(port));
-    if (!watch.length) return { verdict: "uncertain", reason: `A server: something already answers on port ${ports.join(", ")}, so Ensemble could not tell this one apart and did not start it.`, exitCode: null, ms: 0, output: "" };
+    if (!watch.length) return { verdict: "uncertain", reason: `A server: something already answers on port ${ports.join(", ")}, so Ensemble could not tell this one apart and did not start it.`, exitCode: null, counts: null, ms: 0, output: "" };
     const stop = new AbortController();
     const abort = () => stop.abort();
     options.signal.addEventListener("abort", abort, { once: true });
@@ -463,9 +571,14 @@ export async function rerunChecks(ctx: JobContext, report: StepReport | null, op
     const result: RunResult = await running.catch((error: unknown) => ({ exitCode: -1, output: error instanceof Error ? error.message : String(error), truncated: false, timedOut: false, killed: false, ms: Date.now() - started }));
     const output = keep(result.output, options.secrets ?? []);
     const ms = Date.now() - started;
-    if (answered !== null) return { verdict: "pass", reason: `A server: it answered on port ${answered} after ${(ms / 1000).toFixed(1)} s, and Ensemble stopped it after the check.`, exitCode: null, ms, output };
-    if (!result.killed && !result.timedOut) return { verdict: "fail", reason: `A server: it ended before it answered on port ${watch.join(" or ")} (exit ${result.exitCode}).`, exitCode: result.exitCode, ms, output };
-    return { verdict: "fail", reason: `A server: it did not answer on port ${watch.join(" or ")} within ${Math.round(readyMs / 1000)} s, so Ensemble stopped it.`, exitCode: null, ms, output };
+    // That it answers shows the server starts, nothing more: what the agent's check said about the page did not run here.
+    if (answered !== null) return { verdict: "uncertain", reason: `A server: it answered on port ${answered} after ${(ms / 1000).toFixed(1)} s, and Ensemble stopped it. That shows it starts and serves; what the check says about the page was not run here, so it is not verified.`, exitCode: null, counts: null, ms, output };
+    // It ended by itself (a script that only builds, a CLI's start): judged as any other check by how it ended.
+    if (!result.killed && !result.timedOut) {
+      const verdict = rerunVerdict(result, expects, command);
+      return { verdict: verdict.verdict, reason: verdict.reason, exitCode: result.exitCode, counts: verdict.counts, ms, output };
+    }
+    return { verdict: "fail", reason: `A server: it did not answer on port ${watch.join(" or ")} within ${Math.round(readyMs / 1000)} s, so Ensemble stopped it.`, exitCode: null, counts: null, ms, output };
   }
   for (const check of report?.checks ?? []) {
     if (!check.rerun) continue;

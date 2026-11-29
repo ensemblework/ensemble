@@ -1,2 +1,2 @@
 <!-- Stable. Hands, on the owner's AI plan with the agent's own web search. -->
-- Facts, news (“today”: past 24 h): its own tool or your web search; all items asked, one linked primary source each; stop.
+- Facts, news (“today”: past 24 h): its own tool or your web search; all items asked, one primary source each, read and linked; stop.

@@ -741,7 +741,7 @@ test("a plan step's report carries Ensemble's own runs of its checks, not the wo
   assert.equal(verifiedReport(report, null), report, "nothing ran again: the report as it was");
 });
 
-test("a server is not waited for: it is started, checked to answer on its port, then stopped; one that never answers or exits at once fails", async () => {
+test("a server is not waited for: it is started, checked to answer on its port, then stopped, and that is uncertain, never a pass; one that never answers fails, one that ends is judged by how it ended", async () => {
   const { createServer } = await import("node:net");
   const free = await new Promise<number>((resolve) => {
     const probe = createServer().listen(0, "127.0.0.1", () => {
@@ -775,14 +775,18 @@ test("a server is not waited for: it is started, checked to answer on its port, 
         });
       }),
   });
-  assert.equal(runs[0]!.verdict, "pass", runs[0]!.reason ?? "");
-  assert.match(runs[0]!.reason ?? "", new RegExp(`answered on port ${free}.*stopped it`));
+  // It serves, nothing more: what the check said about the page did not run.
+  assert.equal(runs[0]!.verdict, "uncertain", runs[0]!.reason ?? "");
+  assert.match(runs[0]!.reason ?? "", new RegExp(`answered on port ${free}.*stopped it.*not verified`));
   assert.ok(stopped, "stopped after the check");
   assert.ok(Date.now() - started < 4_000, "never waited for it to end");
 
   const early = await rerunChecks(ctx(), report, { signal, judge: allow, serverReadyMs: 2_000, run: async () => result(1, "OSError: [Errno 98] Address already in use") });
-  assert.equal(early[0]!.verdict, "fail");
-  assert.match(early[0]!.reason ?? "", /ended before it answered/);
+  assert.equal(early[0]!.verdict, "fail", "it ended with an error: failed, as any check");
+  // A start script that only does its work and exits 0 (a CLI's npm start) is judged as any check: it passed.
+  const cli: StepReport = { outcome: "pass", summary: "Done.", checks: [{ name: "cli", verdict: "pass", rerun: { command: "npm start", expects: "exit_0" } }] };
+  const exited = await rerunChecks(ctx(), cli, { signal, judge: allow, serverReadyMs: 2_000, run: async () => result(0, "Wrote report.md") });
+  assert.equal(exited[0]!.verdict, "pass", exited[0]!.reason ?? "");
   const silent = await rerunChecks(ctx(), report, {
     signal,
     judge: allow,
@@ -812,4 +816,48 @@ test("a server is not waited for: it is started, checked to answer on its port, 
   } finally {
     await new Promise((resolve) => other.close(resolve));
   }
+});
+
+test("only a single simple command that starts a server is one: tests, searches, builds, version checks and lines that run more are ordinary checks", async () => {
+  for (const line of [
+    "pytest -k serve",
+    "cargo test serve",
+    "go test ./... -run serve",
+    "grep -r serve src",
+    "pip show uvicorn",
+    "npx vite --version",
+    "vite build",
+    "npm run dev:build",
+    "pnpm run dev-lint",
+    "npm run build",
+    "npm test",
+    "python3 -m pytest",
+    "python3 -m http.server 8765 & sleep 2; echo \"1 failed\"; exit 1",
+    "npx serve dist & npx playwright test",
+    "npm run dev & sleep 5; curl -f http://localhost:5173/health",
+    "npx concurrently \"npm run dev\" \"npm test\"",
+    "python3 -m http.server 8000 && curl localhost:8000",
+    "echo $(python3 -m http.server)",
+  ]) {
+    assert.equal(serverCommand(line), null, line);
+  }
+  for (const [line, ports] of [
+    ["python3 -m http.server 8765 --bind 127.0.0.1", [8765]],
+    ["python3 -m http.server > server.log 2>&1", [8000]],
+    ["npx -y serve -l 4173 dist", [4173]],
+    ["npm start", [3000, 5173, 4173, 8080, 8000, 4200, 5000]],
+    ["pnpm dev", [3000, 5173, 4173, 8080, 8000, 4200, 5000]],
+    ["PORT=4000 npm run dev", [4000]],
+    ["php -S 127.0.0.1:8081", [8081]],
+    ["uvicorn app:app --port 9000", [9000]],
+    ["npx vite --port 5174", [5174]],
+    ["vite preview", [4173]],
+  ] as const) {
+    assert.deepEqual(serverCommand(line)?.ports, [...ports], line);
+  }
+
+  // A line that serves and also runs a failing test is run as written: its own result counts, never the port.
+  const report: StepReport = { outcome: "pass", summary: "Fixed.", checks: [{ name: "e2e", verdict: "pass", rerun: { command: "python3 -m http.server 8765 & sleep 2; echo \"1 failed\"; exit 1", expects: "exit_0" } }] };
+  const runs = await rerunChecks(ctx(), report, { signal, judge: allow, run: async () => result(1, "1 failed") });
+  assert.equal(runs[0]!.verdict, "fail");
 });
