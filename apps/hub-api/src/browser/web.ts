@@ -243,29 +243,49 @@ const BUSY = new Set([408, 425, 500, 502, 503, 504, 520, 521, 522, 523, 524]);
 const DROPPED = /ECONNRESET|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|socket hang up|Timeout \d+ms exceeded|net::ERR_(?:CONNECTION|TIMED_OUT|EMPTY_RESPONSE)/i;
 const FETCH_TRIES = 3;
 
-/** browser_fetch: downloads a URL with the browser's cookies into the operation's evidence folder; a busy server is asked up to three times. */
+const MAX_REDIRECTS = 10;
+
+/** An address the work may fetch: the internet off keeps it on this computer, and never a site the owner marked never captured. */
+function fetchable(broker: BrowserBroker, operation: string, url: string, rules: Awaited<ReturnType<BrowserBroker["privacyRules"]>>, hop: number): string {
+  const checked = checkUrl(url);
+  if (checked === "about:blank") throw new BrowserError("bad_input", "Give the file's address.");
+  const via = hop ? " (a redirect led there)" : "";
+  if (broker.loopbackOnly(operation) && !isLoopbackUrl(checked)) throw new BrowserError("refused", `This work has the internet off: only this computer's own addresses (localhost)${via}.`);
+  if (siteRule(checked, rules) === "never") throw new BrowserError("refused", `The owner marked this site as never captured${via}.`);
+  return checked;
+}
+
+/** browser_fetch: downloads a URL with the browser's cookies into the operation's evidence folder; a busy server is asked up to three times. Each redirect is checked before it is followed. */
 export async function fetchUrl(broker: BrowserBroker, operation: string, input: { url: string; name?: string; tab?: string; profile?: string }): Promise<FetchResult> {
-  const url = checkUrl(input.url);
-  if (url === "about:blank") throw new BrowserError("bad_input", "Give the file's address.");
-  if (broker.loopbackOnly(operation) && !isLoopbackUrl(url)) throw new BrowserError("refused", "This work has the internet off: only this computer's own addresses (localhost).");
   const rules = await broker.privacyRules();
-  if (siteRule(url, rules) === "never") throw new BrowserError("refused", "The owner marked this site as never captured.");
+  let url = fetchable(broker, operation, input.url, rules, 0);
   const context = await broker.browserContext(operation, { tab: input.tab, profile: input.profile });
   let response;
-  for (let attempt = 1; ; attempt += 1) {
+  for (let attempt = 1, hop = 0; ; ) {
     try {
-      response = await context.request.get(url, { timeout: attempt === 1 ? 90_000 : 45_000, maxRedirects: 10, failOnStatusCode: false, headers: { Accept: "application/pdf,application/octet-stream;q=0.9,*/*;q=0.8" } });
+      response = await context.request.get(url, { timeout: attempt === 1 ? 90_000 : 45_000, maxRedirects: 0, failOnStatusCode: false, headers: { Accept: "application/pdf,application/octet-stream;q=0.9,*/*;q=0.8" } });
     } catch (error) {
       const message = (error instanceof Error ? error.message : String(error)).split("\n")[0]!.replace(/^apiRequestContext\.get: /, "");
       if (attempt < FETCH_TRIES && DROPPED.test(message)) {
         await new Promise((resolve) => setTimeout(resolve, attempt * 1_000));
+        attempt += 1;
         continue;
       }
       throw new BrowserError("failed", `Could not download it${attempt > 1 ? ` (tried ${attempt} times)` : ""}: ${message}`);
     }
-    if (attempt < FETCH_TRIES && BUSY.has(response.status())) {
+    const status = response.status();
+    const location = status >= 300 && status < 400 ? response.headers()["location"] : undefined;
+    if (location) {
+      await response.dispose().catch(() => undefined);
+      hop += 1;
+      if (hop > MAX_REDIRECTS) throw new BrowserError("failed", "That address redirected too many times.");
+      url = fetchable(broker, operation, new URL(location, url).toString(), rules, hop);
+      continue;
+    }
+    if (attempt < FETCH_TRIES && BUSY.has(status)) {
       await response.dispose().catch(() => undefined);
       await new Promise((resolve) => setTimeout(resolve, attempt * 1_000));
+      attempt += 1;
       continue;
     }
     break;
