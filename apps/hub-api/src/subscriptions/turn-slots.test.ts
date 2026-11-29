@@ -189,6 +189,46 @@ test("a conversation turn is handed to a busy computer before the work turns tha
   await Promise.allSettled([...busy, work, talk]);
 });
 
+test("a turn its computer refuses as busy keeps its place in line and goes again later each time, for at most the offline wait", async () => {
+  const laptop = device("Laptop");
+  const stop = new AbortController();
+  relay.setRelayTimingForTests({ busyRetryMs: 20, busyMaxMs: 60, slotWaitMs: 400 });
+  try {
+    const refuse = () => {
+      const id = relay.liveTurnIdsForTests(laptop.id).find((row) => relay.liveTurn(row, laptop.id)!.spec.prompt === "refused");
+      if (id) relay.finishTurn(relay.liveTurn(id, laptop.id)!, { error: { problem: "busy", message: "This computer is already answering 3 assistant messages." } });
+      return Boolean(id);
+    };
+    const run = (prompt: string) => relay.runOnComputer({ device: laptop, spec: spec(prompt), call: async () => ({ text: "" }), onDelta: () => undefined, signal: stop.signal });
+    const others = [run("a"), run("b")];
+    const refused = run("refused");
+    const later = run("later");
+    for (const turn of [...others, refused, later]) turn.catch(() => undefined);
+    await tick();
+    // Refused three times: the next try waits 20, 40, then 60 ms (no more), and the turn that came later never takes its place.
+    const tries: number[] = [];
+    for (let index = 0; index < 4; index += 1) {
+      const until = Date.now() + 300;
+      while (!refuse()) {
+        assert.ok(Date.now() < until, `try ${index + 1}`);
+        await new Promise((resolve) => setTimeout(resolve, 2));
+      }
+      tries.push(Date.now());
+      const prompts = relay.liveTurnIdsForTests(laptop.id).map((id) => relay.liveTurn(id, laptop.id)!.spec.prompt);
+      assert.ok(!prompts.includes("later"), "the turn behind it waits");
+    }
+    const gaps = tries.slice(1).map((at, index) => at - tries[index]!);
+    assert.ok(gaps[0]! >= 18 && gaps[1]! >= 38 && gaps[2]! >= 58, gaps.join(", "));
+    assert.ok(gaps[2]! < 150, "never more than the longest wait");
+    // Past the offline wait it ends, saying why.
+    while (refuse() || Date.now() < tries[0]! + 450) await new Promise((resolve) => setTimeout(resolve, 5));
+    await assert.rejects(refused, (error: Error) => error instanceof relay.ComputerBusy && /was answering other messages for/.test(error.message));
+  } finally {
+    relay.setRelayTimingForTests(null);
+    stop.abort();
+  }
+});
+
 test("a turn waits for its busy computer as long as a node waits for an offline one", async () => {
   const { resetHeuristicsCache } = await import("../node/heuristics.js");
   assert.equal(relay.computerWaitMs(), 30 * 60_000);

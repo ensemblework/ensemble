@@ -57,14 +57,19 @@ export const PARK_GRACE_MS = 2_000;
  * this long: the turns it took were cut off (its process ended, or its computer lost its connection).
  */
 const PRESENCE_MS = 90_000;
-/** How long a turn the computer refused as one too many waits before it is handed over again. */
+/**
+ * How long a turn the computer refused as one too many waits before it is handed over again: the first wait, doubled
+ * after each refusal up to the longest.
+ */
 const BUSY_RETRY_MS = 5_000;
-const timing: { presenceMs: number; busyRetryMs: number; slotWaitMs: number | null } = { presenceMs: PRESENCE_MS, busyRetryMs: BUSY_RETRY_MS, slotWaitMs: null };
+const BUSY_RETRY_MAX_MS = 60_000;
+const timing: { presenceMs: number; busyRetryMs: number; busyMaxMs: number; slotWaitMs: number | null } = { presenceMs: PRESENCE_MS, busyRetryMs: BUSY_RETRY_MS, busyMaxMs: BUSY_RETRY_MAX_MS, slotWaitMs: null };
 
 /** Tests shorten the grace before a silent runtime's turns are cut off, and the waits for a busy computer; null puts the shipped values back. */
-export function setRelayTimingForTests(value: { presenceMs?: number; busyRetryMs?: number; slotWaitMs?: number } | null): void {
+export function setRelayTimingForTests(value: { presenceMs?: number; busyRetryMs?: number; busyMaxMs?: number; slotWaitMs?: number } | null): void {
   timing.presenceMs = value?.presenceMs ?? PRESENCE_MS;
   timing.busyRetryMs = value?.busyRetryMs ?? BUSY_RETRY_MS;
+  timing.busyMaxMs = value?.busyMaxMs ?? BUSY_RETRY_MAX_MS;
   timing.slotWaitMs = value?.slotWaitMs ?? null;
 }
 
@@ -303,8 +308,9 @@ function stopWait(ms: number, signal: AbortSignal): Promise<void> {
  * A turn on the person's paired computer. The computer answers `COMPUTER_TURNS_AT_ONCE` turns at once: one more waits
  * here, says so in the turn's status line, and is handed over when one of them ends (a conversation's turn before work
  * turns, `TurnPriority`). A node's turn gives its place on this server back while it waits (`withComputerWait`). A turn
- * the computer refuses anyway (turns the web did not count) waits a moment and goes again. Past `computerWaitMs` it
- * ends with an error; it never asks the person to send their message again sooner.
+ * the computer refuses anyway (turns the web did not count) keeps its place in line and goes again after 5 seconds,
+ * then twice as long after each refusal, up to a minute. Past `computerWaitMs` it ends with an error; it never asks the
+ * person to send their message again sooner.
  */
 export async function runOnComputer(input: ComputerTurn): Promise<AgentTurnResult> {
   const waitMs = computerWaitMs();
@@ -339,24 +345,27 @@ export async function runOnComputer(input: ComputerTurn): Promise<AgentTurnResul
     if (error instanceof SlotTimeout) throw timedOut();
     throw error;
   }
-  for (;;) {
-    try {
-      await back();
-      return await runOnce(input);
-    } catch (error) {
-      if (!(error instanceof ComputerBusy) || Date.now() >= deadline || input.signal.aborted) throw error;
-    } finally {
-      release();
+  try {
+    await back();
+    let delay = 0;
+    for (;;) {
+      try {
+        return await runOnce(input);
+      } catch (error) {
+        if (!(error instanceof ComputerBusy) || input.signal.aborted) throw error;
+        if (Date.now() >= deadline) throw timedOut();
+      }
+      // Refused anyway: it keeps its computer's slot, so the turns behind it stay behind it, and waits longer each time.
+      delay = delay ? Math.min(delay * 2, timing.busyMaxMs) : timing.busyRetryMs;
+      wait();
+      try {
+        await stopWait(Math.min(delay, Math.max(0, deadline - Date.now())), input.signal);
+      } finally {
+        await back();
+      }
     }
-    wait();
-    await stopWait(timing.busyRetryMs, input.signal);
-    try {
-      release = await slots.take(input.device.id, input.signal, deadline, wait, hooks?.priority ?? "talk");
-    } catch (error) {
-      await back();
-      if (error instanceof SlotTimeout) throw timedOut();
-      throw error;
-    }
+  } finally {
+    release();
   }
 }
 
