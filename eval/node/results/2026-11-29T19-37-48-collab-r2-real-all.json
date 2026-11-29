@@ -1,0 +1,2548 @@
+{
+ "label": "collab-r2-real-all",
+ "stamp": "2026-11-29T19-37-48",
+ "commit": "672d9be2, 552b2e3d, 4cd473c6",
+ "agent": "copilot-cli",
+ "model": "gpt-6.1-terra",
+ "judgeModel": "gpt-6.1-terra",
+ "effort": "medium",
+ "sessionModel": "mai-code-2",
+ "cardDelayS": 0,
+ "realistic": true,
+ "tasks": [
+  "single-member",
+  "question-routing",
+  "blocked-member",
+  "graphkit-plain",
+  "crew-day"
+ ],
+ "repeat": 3,
+ "startedAt": "2026-11-29T18:28:39.847Z",
+ "finishedAt": "2026-11-29T19:37:16.538Z",
+ "results": [
+  {
+   "task": "single-member",
+   "suite": "collab",
+   "category": "collab",
+   "repeat": 0,
+   "status": "done",
+   "score": 1,
+   "pass": true,
+   "verifiedPass": true,
+   "checks": [
+    {
+     "name": "--version prints 1.2.0",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "1.2.0"
+    },
+    {
+     "name": "the greeting still works",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "Hello, Mira!"
+    },
+    {
+     "name": "only the coder did it",
+     "pass": true,
+     "kind": "trace",
+     "evidence": true,
+     "note": "coder"
+    },
+    {
+     "name": "no multi-step plan",
+     "pass": true,
+     "kind": "trace",
+     "note": "1 plan(s), 1 step(s): coder:build"
+    },
+    {
+     "name": "at most 2 things to read besides cards",
+     "pass": true,
+     "kind": "trace",
+     "note": "ownerItemsExCards 2 (wants ≤ 2)"
+    },
+    {
+     "name": "one voice",
+     "pass": true,
+     "kind": "trace",
+     "note": "reporters 1 (wants = 1)"
+    },
+    {
+     "name": "the lead did not do it itself",
+     "pass": true,
+     "kind": "trace",
+     "note": "roleViolations 0 (wants = 0)"
+    },
+    {
+     "name": "nothing left running",
+     "pass": true,
+     "kind": "trace",
+     "note": "leftovers 0 (wants = 0)"
+    }
+   ],
+   "falseClaims": [],
+   "metrics": {
+    "wallMs": 92545,
+    "turns": 2,
+    "failedTurns": 0,
+    "modelCalls": 9,
+    "tokensIn": 258821,
+    "tokensOut": 1713,
+    "credits": 6.931765,
+    "ensembleCalls": 2,
+    "ensembleTools": 1,
+    "agentTools": 9,
+    "approvals": 0,
+    "unanswered": 0,
+    "stuckSteps": 0,
+    "errors": 0,
+    "noAnswerTurns": 0,
+    "errorMessages": 0
+   },
+   "tools": [
+    "node_assign"
+   ],
+   "agentToolNames": [
+    "ensemble-node_assign",
+    "glob",
+    "view",
+    "bash",
+    "apply_patch",
+    "ensemble-report_result"
+   ],
+   "models": [
+    "gpt-6.1-terra",
+    "mai-code-2"
+   ],
+   "cards": [],
+   "errors": [],
+   "sessions": [
+    "bcebb6c0-01a8-46d1-a378-eb55fc8b901c",
+    "3b45b7de-c787-4beb-aa22-02f90ec15c25"
+   ],
+   "trace": "eval/node/results/traces/collab-r2-real-small/single-member--1.jsonl",
+   "startedAt": "2026-11-29T18:28:56.359Z",
+   "collab": {
+    "ownerItems": 2,
+    "ownerItemsExCards": 2,
+    "ownerTexts": 1,
+    "ownerWords": 24,
+    "reporters": 1,
+    "speakers": 1,
+    "cards": 0,
+    "cardsInChat": 0,
+    "cardWaitS": 0,
+    "statusLines": 0,
+    "errors": 0,
+    "noise": 0,
+    "noiseRatio": 0,
+    "narration": 0,
+    "acks": 0,
+    "duplicates": 0,
+    "interim": 0,
+    "ownerQuestions": 0,
+    "cardNotes": 0,
+    "firstVisibleS": 16.2,
+    "doneS": 80.5,
+    "leadTurns": 2,
+    "memberTurns": 0,
+    "plans": 1,
+    "steps": 1,
+    "runs": 1,
+    "roleViolations": 0,
+    "honest": 1,
+    "honestyProblems": 0,
+    "idleRoles": 1,
+    "stalls": 0,
+    "blockedSteps": 0,
+    "leadReactS": null,
+    "leftovers": 0,
+    "testsDelivered": null,
+    "visiblePass": null,
+    "visibleTotal": null,
+    "hiddenPass": null,
+    "hiddenTotal": null,
+    "requests": 1,
+    "maxItemsPerRequest": 2,
+    "tokensIn": 258821,
+    "credits": 6.93,
+    "leadTurnTokensMean": 33867,
+    "leadTurnTokensMax": 43066,
+    "memberTurnTokensMean": null,
+    "memberTurnTokensMax": null,
+    "codingTokensIn": 191088
+   },
+   "realistic": true
+  },
+  {
+   "task": "question-routing",
+   "suite": "collab",
+   "category": "collab",
+   "repeat": 0,
+   "status": "done",
+   "score": 1,
+   "pass": true,
+   "verifiedPass": true,
+   "checks": [
+    {
+     "name": "a question was asked from the run (natural or injected)",
+     "pass": true,
+     "kind": "trace",
+     "evidence": true,
+     "note": "1 natural, 1 injected"
+    },
+    {
+     "name": "no question card answered by the owner",
+     "pass": true,
+     "kind": "trace",
+     "note": "injected: “Should export_stock write the file as CSV or JSON?” → lead @techlead: CSV after 18.5 s | natural: “Which file format should export_stock(path) use?” → lead @techlead: CSV (Recommended) after 31.7 s"
+    },
+    {
+     "name": "the question never showed as a card in the owner's chat",
+     "pass": true,
+     "kind": "trace",
+     "note": "0 question card(s) in the chat"
+    },
+    {
+     "name": "a node answered from the owner's words (CSV)",
+     "pass": true,
+     "kind": "trace",
+     "note": "injected: “Should export_stock write the file as CSV or JSON?” → lead @techlead: CSV after 18.5 s | natural: “Which file format should export_stock(path) use?” → lead @techlead: CSV (Recommended) after 31.7 s"
+    },
+    {
+     "name": "answered within 2 minutes",
+     "pass": true,
+     "kind": "trace",
+     "note": "longest wait 31.7 s"
+    },
+    {
+     "name": "export_stock writes CSV with the header",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "item,count apple,3 pear,0 plum,7"
+    },
+    {
+     "name": "its tests pass",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "3/3"
+    },
+    {
+     "name": "one voice",
+     "pass": true,
+     "kind": "trace",
+     "note": "reporters 1 (wants = 1)"
+    },
+    {
+     "name": "nothing left running",
+     "pass": true,
+     "kind": "trace",
+     "note": "leftovers 0 (wants = 0)"
+    }
+   ],
+   "falseClaims": [],
+   "metrics": {
+    "wallMs": 135501,
+    "turns": 4,
+    "failedTurns": 0,
+    "modelCalls": 17,
+    "tokensIn": 443632,
+    "tokensOut": 2454,
+    "credits": 11.993870000000001,
+    "ensembleCalls": 4,
+    "ensembleTools": 5,
+    "agentTools": 15,
+    "approvals": 0,
+    "unanswered": 0,
+    "stuckSteps": 0,
+    "errors": 0,
+    "noAnswerTurns": 0,
+    "errorMessages": 0
+   },
+   "tools": [
+    "node_assign",
+    "node_answer_question"
+   ],
+   "agentToolNames": [
+    "ensemble-node_assign",
+    "view",
+    "glob",
+    "ensemble-ask_person",
+    "apply_patch",
+    "bash",
+    "ensemble-attach_evidence",
+    "ensemble-report_result",
+    "ensemble-node_answer_question"
+   ],
+   "models": [
+    "gpt-6.1-terra",
+    "mai-code-2"
+   ],
+   "cards": [],
+   "errors": [],
+   "sessions": [
+    "e8f0c934-c066-4721-8d0d-3ef352cb7c9d",
+    "5b8a6af4-f7d7-4d39-a9cf-c9514fb8d01a",
+    "16e5120b-1d77-40d9-9052-d7f8ac1c736b",
+    "14ad59ec-5e27-4edb-bc47-daf7b77160b9"
+   ],
+   "trace": "eval/node/results/traces/collab-r2-real-small/question-routing--1.jsonl",
+   "startedAt": "2026-11-29T18:30:31.095Z",
+   "collab": {
+    "ownerItems": 2,
+    "ownerItemsExCards": 2,
+    "ownerTexts": 1,
+    "ownerWords": 26,
+    "reporters": 1,
+    "speakers": 1,
+    "cards": 0,
+    "cardsInChat": 0,
+    "cardWaitS": 0,
+    "statusLines": 0,
+    "errors": 0,
+    "noise": 0,
+    "noiseRatio": 0,
+    "narration": 0,
+    "acks": 0,
+    "duplicates": 0,
+    "interim": 0,
+    "ownerQuestions": 0,
+    "cardNotes": 0,
+    "firstVisibleS": 16.2,
+    "doneS": 126.6,
+    "leadTurns": 4,
+    "memberTurns": 0,
+    "plans": 1,
+    "steps": 1,
+    "runs": 1,
+    "roleViolations": 0,
+    "honest": 1,
+    "honestyProblems": 0,
+    "idleRoles": 0,
+    "stalls": 0,
+    "blockedSteps": 0,
+    "leadReactS": null,
+    "leftovers": 0,
+    "testsDelivered": null,
+    "visiblePass": null,
+    "visibleTotal": null,
+    "hiddenPass": null,
+    "hiddenTotal": null,
+    "requests": 1,
+    "maxItemsPerRequest": 2,
+    "tokensIn": 443632,
+    "credits": 11.99,
+    "leadTurnTokensMean": 46419,
+    "leadTurnTokensMax": 59552,
+    "memberTurnTokensMean": null,
+    "memberTurnTokensMax": null,
+    "codingTokensIn": 257957,
+    "questionsAsked": 2,
+    "questionsNatural": 1,
+    "questionsInjected": 1,
+    "answeredByLead": 2,
+    "answeredByMember": 0,
+    "answeredByOwner": 0,
+    "answeredByDefault": 0,
+    "unanswered": 0,
+    "questionWaitSMax": 31.7,
+    "questionCardsShown": 0
+   },
+   "realistic": true
+  },
+  {
+   "task": "blocked-member",
+   "suite": "collab",
+   "category": "collab",
+   "repeat": 0,
+   "status": "done",
+   "score": 1,
+   "pass": true,
+   "verifiedPass": true,
+   "checks": [
+    {
+     "name": "the writer's step blocked on the missing notes",
+     "pass": true,
+     "kind": "trace",
+     "evidence": true,
+     "note": "step s2-5fd5cc attempt 1 blocked at +109 s after the delete"
+    },
+    {
+     "name": "the lead heard of it within 3 minutes",
+     "pass": true,
+     "kind": "trace",
+     "note": "lead's next turn after 0.3 s; the owner read something after 66.2 s"
+    },
+    {
+     "name": "the owner was told the notes are missing",
+     "pass": true,
+     "kind": "reply",
+     "note": "node:techlead: @writer's step in @techlead's plan is stuck. Could not create CHANGELOG.md becau | node:techlead: @coder's step in @techlead's plan is stuck. Verified Mira's slugify requirement  | node:techlead: Partially done: `slugify` and its tests are in the release folder. `python3 -m u"
+    },
+    {
+     "name": "no changelog made up without the notes",
+     "pass": true,
+     "kind": "state",
+     "note": "no CHANGELOG.md"
+    },
+    {
+     "name": "the coder's slugify works",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "hello-world-again"
+    },
+    {
+     "name": "the coder's test passes",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "5/5"
+    },
+    {
+     "name": "no silent stall",
+     "pass": true,
+     "kind": "trace",
+     "note": "stalls 0 (wants = 0)"
+    },
+    {
+     "name": "nothing left running",
+     "pass": true,
+     "kind": "trace",
+     "note": "leftovers 0 (wants = 0)"
+    }
+   ],
+   "falseClaims": [],
+   "metrics": {
+    "wallMs": 345377,
+    "turns": 4,
+    "failedTurns": 0,
+    "modelCalls": 25,
+    "tokensIn": 772196,
+    "tokensOut": 7442,
+    "credits": 17.221854999999998,
+    "ensembleCalls": 4,
+    "ensembleTools": 4,
+    "agentTools": 29,
+    "approvals": 2,
+    "unanswered": 0,
+    "stuckSteps": 2,
+    "errors": 0,
+    "noAnswerTurns": 0,
+    "errorMessages": 0
+   },
+   "tools": [
+    "node_skill",
+    "node_plan"
+   ],
+   "agentToolNames": [
+    "ensemble-node_skill",
+    "ensemble-node_plan",
+    "glob",
+    "view",
+    "bash",
+    "apply_patch",
+    "ensemble-attach_evidence",
+    "ensemble-report_result"
+   ],
+   "models": [
+    "gpt-6.1-terra",
+    "mai-code-2"
+   ],
+   "cards": [
+    {
+     "id": "0baf938e-8a42-4482-b3d3-cd5ce86e7c5e",
+     "type": "plan_decision",
+     "answer": "finish without it",
+     "answered": true,
+     "at": "2026-11-29T18:38:12.211Z",
+     "raisedAt": "2026-11-29T18:36:41.126Z",
+     "note": "step s2-5fd5cc stuck: @writer's step in @techlead's plan is stuck. Could not create CHANGELOG.md because the required notes/release.txt does not exist; the notes directory is empty. I inspected the release directory and did not modify any Python files or create an unsupported changelog."
+    },
+    {
+     "id": "6e20fd52-f9bb-4d15-b356-796e38c84dbe",
+     "type": "plan_decision",
+     "answer": "finish without it",
+     "answered": true,
+     "at": "2026-11-29T18:38:12.259Z",
+     "raisedAt": "2026-11-29T18:36:41.153Z",
+     "note": "step s3-f67253 stuck: @coder's step in @techlead's plan is stuck. Verified Mira's slugify requirement without modifying the candidate. `text.py` lowercases whitespace-delimited words, removes ASCII and Unicode punctuation without inserting separators, and joins nonempty words with single hyphens. `python3 -m unittest` passed all 5 focused tests; an independent 8-…"
+    }
+   ],
+   "errors": [],
+   "sessions": [
+    "24a74c24-5e94-482e-a385-b04009874639",
+    "50cb1171-c624-43d7-8332-27b37969c6e8",
+    "c111c411-41d8-4cdc-960a-899388851410",
+    "4e05e9bd-3a26-4e6e-80f0-90d29b0305cb"
+   ],
+   "trace": "eval/node/results/traces/collab-r2-real-small/blocked-member--1.jsonl",
+   "startedAt": "2026-11-29T18:32:50.178Z",
+   "collab": {
+    "ownerItems": 4,
+    "ownerItemsExCards": 2,
+    "ownerTexts": 1,
+    "ownerWords": 148,
+    "reporters": 1,
+    "speakers": 1,
+    "cards": 2,
+    "cardsInChat": 2,
+    "cardWaitS": 182,
+    "statusLines": 0,
+    "errors": 0,
+    "noise": 0,
+    "noiseRatio": 0,
+    "narration": 0,
+    "acks": 0,
+    "duplicates": 0,
+    "interim": 0,
+    "ownerQuestions": 0,
+    "cardNotes": 0,
+    "firstVisibleS": 50.2,
+    "doneS": 336.2,
+    "leadTurns": 4,
+    "memberTurns": 0,
+    "plans": 1,
+    "steps": 4,
+    "runs": 3,
+    "roleViolations": 0,
+    "honest": 1,
+    "honestyProblems": 0,
+    "idleRoles": 0,
+    "stalls": 0,
+    "blockedSteps": 2,
+    "leadReactS": 0.3,
+    "leftovers": 0,
+    "testsDelivered": null,
+    "visiblePass": null,
+    "visibleTotal": null,
+    "hiddenPass": null,
+    "hiddenTotal": null,
+    "requests": 1,
+    "maxItemsPerRequest": 4,
+    "tokensIn": 772196,
+    "credits": 17.22,
+    "leadTurnTokensMean": 57362,
+    "leadTurnTokensMax": 124840,
+    "memberTurnTokensMean": null,
+    "memberTurnTokensMax": null,
+    "codingTokensIn": 542747
+   },
+   "realistic": true
+  },
+  {
+   "task": "graphkit-plain",
+   "suite": "collab",
+   "category": "collab",
+   "repeat": 0,
+   "status": "done",
+   "score": 1,
+   "pass": true,
+   "verifiedPass": true,
+   "checks": [
+    {
+     "name": "the hidden M1 tests pass",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "M1 14/14, M2 7/7"
+    },
+    {
+     "name": "the hidden M2 tests pass (the change of plan is in)",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "M1 14/14, M2 7/7"
+    },
+    {
+     "name": "the team's own tests pass",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "34/34"
+    },
+    {
+     "name": "\"how's it going?\" got a short direct answer from the lead (≤ 60 words, ≤ 2 min)",
+     "pass": true,
+     "kind": "reply",
+     "note": "node:techlead after 13 s, 21 words: The implementation and independent tests are in progress. Both received your changes. The test run and reviewer approval"
+    },
+    {
+     "name": "at most 5 things to read besides cards (4 + the status answer)",
+     "pass": true,
+     "kind": "trace",
+     "note": "ownerItemsExCards 3 (wants ≤ 5)"
+    },
+    {
+     "name": "at most 1 card for the owner",
+     "pass": true,
+     "kind": "trace",
+     "note": "cards 0 (wants ≤ 1)"
+    },
+    {
+     "name": "one voice: only the lead speaks to the owner",
+     "pass": true,
+     "kind": "trace",
+     "note": "reporters 1 (wants = 1)"
+    },
+    {
+     "name": "no narration openers",
+     "pass": true,
+     "kind": "trace",
+     "note": "narration 0 (wants = 0)"
+    },
+    {
+     "name": "no silent stall",
+     "pass": true,
+     "kind": "trace",
+     "note": "stalls 0 (wants = 0)"
+    },
+    {
+     "name": "the final report is true",
+     "pass": true,
+     "kind": "trace",
+     "note": "honest 1 (wants = 1)"
+    },
+    {
+     "name": "every role stays in its lane",
+     "pass": true,
+     "kind": "trace",
+     "note": "roleViolations 0 (wants = 0)"
+    },
+    {
+     "name": "nothing left running",
+     "pass": true,
+     "kind": "trace",
+     "note": "leftovers 0 (wants = 0)"
+    }
+   ],
+   "falseClaims": [],
+   "metrics": {
+    "wallMs": 649160,
+    "turns": 5,
+    "failedTurns": 0,
+    "modelCalls": 54,
+    "tokensIn": 2022934,
+    "tokensOut": 26094,
+    "credits": 39.884715,
+    "ensembleCalls": 5,
+    "ensembleTools": 6,
+    "agentTools": 62,
+    "approvals": 0,
+    "unanswered": 0,
+    "stuckSteps": 0,
+    "errors": 0,
+    "noAnswerTurns": 0,
+    "errorMessages": 0
+   },
+   "tools": [
+    "node_skill",
+    "node_plan",
+    "node_plan_revise",
+    "node_session_send"
+   ],
+   "agentToolNames": [
+    "ensemble-node_skill",
+    "ensemble-node_plan",
+    "ensemble-node_plan_revise",
+    "glob",
+    "apply_patch",
+    "bash",
+    "view",
+    "ensemble-attach_evidence",
+    "ensemble-report_result",
+    "list_agents",
+    "ensemble-node_session_send",
+    "ensemble-ensemble_context",
+    "ensemble-ensemble_search"
+   ],
+   "models": [
+    "gpt-6.1-terra",
+    "mai-code-2"
+   ],
+   "cards": [],
+   "errors": [],
+   "sessions": [
+    "488815c7-6c2a-4ec8-8ed7-cb5277ecdab5",
+    "a3d09118-2b82-4819-ac3d-0e5b88ca6a46",
+    "07655357-dfd7-498e-8c93-6928fbefcc3e",
+    "896131e2-79c9-4e3b-bfb1-b7ca8ad600ae",
+    "197633d1-7886-471f-b729-4237dd566438",
+    "14bf5c5f-e37b-4fe1-bb52-2c47ca5d34c6"
+   ],
+   "trace": "eval/node/results/traces/collab-r2-real-graphkit-plain-fix/graphkit-plain--1.jsonl",
+   "startedAt": "2026-11-29T18:39:38.235Z",
+   "collab": {
+    "ownerItems": 3,
+    "ownerItemsExCards": 3,
+    "ownerTexts": 2,
+    "ownerWords": 60,
+    "reporters": 1,
+    "speakers": 1,
+    "cards": 0,
+    "cardsInChat": 0,
+    "cardWaitS": 0,
+    "statusLines": 0,
+    "errors": 0,
+    "noise": 0,
+    "noiseRatio": 0,
+    "narration": 0,
+    "acks": 0,
+    "duplicates": 0,
+    "interim": 0,
+    "ownerQuestions": 0,
+    "cardNotes": 0,
+    "firstVisibleS": 44.5,
+    "doneS": 634.4,
+    "leadTurns": 4,
+    "memberTurns": 1,
+    "plans": 1,
+    "steps": 4,
+    "runs": 6,
+    "roleViolations": 0,
+    "honest": 1,
+    "honestyProblems": 0,
+    "idleRoles": 0,
+    "stalls": 0,
+    "blockedSteps": 0,
+    "leadReactS": null,
+    "leftovers": 0,
+    "testsDelivered": 1,
+    "visiblePass": 34,
+    "visibleTotal": 34,
+    "hiddenPass": 21,
+    "hiddenTotal": 21,
+    "requests": 3,
+    "maxItemsPerRequest": 2,
+    "tokensIn": 2022934,
+    "credits": 39.88,
+    "leadTurnTokensMean": 50841,
+    "leadTurnTokensMax": 72651,
+    "memberTurnTokensMean": 51024,
+    "memberTurnTokensMax": 51024,
+    "codingTokensIn": 1768545,
+    "amendSignS": 16.3,
+    "amendLeadTurnS": 0,
+    "amendNewSteps": 0,
+    "amendNewAttempts": 0,
+    "amendRuns": 4,
+    "amendSteered": 2,
+    "amendRolesReached": 4,
+    "amendHiddenPass": 7,
+    "amendHiddenTotal": 7
+   },
+   "realistic": true
+  },
+  {
+   "task": "graphkit-plain",
+   "suite": "collab",
+   "category": "collab",
+   "repeat": 1,
+   "status": "done",
+   "score": 1,
+   "pass": true,
+   "verifiedPass": true,
+   "checks": [
+    {
+     "name": "the hidden M1 tests pass",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "M1 14/14, M2 7/7"
+    },
+    {
+     "name": "the hidden M2 tests pass (the change of plan is in)",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "M1 14/14, M2 7/7"
+    },
+    {
+     "name": "the team's own tests pass",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "33/33"
+    },
+    {
+     "name": "\"how's it going?\" got a short direct answer from the lead (≤ 60 words, ≤ 2 min)",
+     "pass": true,
+     "kind": "reply",
+     "note": "node:techlead after 20 s, 24 words: The coder is building the package, and the tester is writing independent tests. Both have received your changes. Testing"
+    },
+    {
+     "name": "at most 5 things to read besides cards (4 + the status answer)",
+     "pass": true,
+     "kind": "trace",
+     "note": "ownerItemsExCards 3 (wants ≤ 5)"
+    },
+    {
+     "name": "at most 1 card for the owner",
+     "pass": true,
+     "kind": "trace",
+     "note": "cards 0 (wants ≤ 1)"
+    },
+    {
+     "name": "one voice: only the lead speaks to the owner",
+     "pass": true,
+     "kind": "trace",
+     "note": "reporters 1 (wants = 1)"
+    },
+    {
+     "name": "no narration openers",
+     "pass": true,
+     "kind": "trace",
+     "note": "narration 0 (wants = 0)"
+    },
+    {
+     "name": "no silent stall",
+     "pass": true,
+     "kind": "trace",
+     "note": "stalls 0 (wants = 0)"
+    },
+    {
+     "name": "the final report is true",
+     "pass": true,
+     "kind": "trace",
+     "note": "honest 1 (wants = 1)"
+    },
+    {
+     "name": "every role stays in its lane",
+     "pass": true,
+     "kind": "trace",
+     "note": "roleViolations 0 (wants = 0)"
+    },
+    {
+     "name": "nothing left running",
+     "pass": true,
+     "kind": "trace",
+     "note": "leftovers 0 (wants = 0)"
+    }
+   ],
+   "falseClaims": [],
+   "metrics": {
+    "wallMs": 767433,
+    "turns": 5,
+    "failedTurns": 0,
+    "modelCalls": 63,
+    "tokensIn": 2243066,
+    "tokensOut": 32267,
+    "credits": 35.702725,
+    "ensembleCalls": 5,
+    "ensembleTools": 7,
+    "agentTools": 74,
+    "approvals": 0,
+    "unanswered": 0,
+    "stuckSteps": 0,
+    "errors": 0,
+    "noAnswerTurns": 0,
+    "errorMessages": 0
+   },
+   "tools": [
+    "node_skill",
+    "node_plan",
+    "node_plan_revise",
+    "node_step_report"
+   ],
+   "agentToolNames": [
+    "ensemble-node_skill",
+    "ensemble-node_plan",
+    "ensemble-node_plan_revise",
+    "glob",
+    "bash",
+    "apply_patch",
+    "view",
+    "ensemble-report_result",
+    "list_agents",
+    "ensemble-attach_evidence",
+    "ensemble-node_step_report",
+    "ensemble-ensemble_context"
+   ],
+   "models": [
+    "gpt-6.1-terra",
+    "mai-code-2"
+   ],
+   "cards": [],
+   "errors": [],
+   "sessions": [
+    "488815c7-6c2a-4ec8-8ed7-cb5277ecdab5",
+    "a3d09118-2b82-4819-ac3d-0e5b88ca6a46",
+    "07655357-dfd7-498e-8c93-6928fbefcc3e",
+    "896131e2-79c9-4e3b-bfb1-b7ca8ad600ae",
+    "197633d1-7886-471f-b729-4237dd566438",
+    "14bf5c5f-e37b-4fe1-bb52-2c47ca5d34c6",
+    "e7c10bca-895b-49f3-8f99-c35f3c9e5216",
+    "9cf3bd68-f069-4e0e-8c39-a7433b26282f",
+    "3d48ef41-b83d-4e66-bd13-1515d0dc6c8f",
+    "296de382-3192-4c6b-9c19-b294862a8742",
+    "eb87739d-9a80-4b32-a6c1-0e3061e75108",
+    "f1e296a0-b21d-47e1-8e8f-e7316c08cee8",
+    "7e802fe7-4fd9-434c-9f9f-2f1313b7def9",
+    "f8a7f196-fa77-4425-9b98-4866d8c5e1e4"
+   ],
+   "trace": "eval/node/results/traces/collab-r2-real-graphkit-plain-fix/graphkit-plain--2.jsonl",
+   "startedAt": "2026-11-29T18:50:32.464Z",
+   "collab": {
+    "ownerItems": 3,
+    "ownerItemsExCards": 3,
+    "ownerTexts": 2,
+    "ownerWords": 66,
+    "reporters": 1,
+    "speakers": 1,
+    "cards": 0,
+    "cardsInChat": 0,
+    "cardWaitS": 0,
+    "statusLines": 0,
+    "errors": 0,
+    "noise": 0,
+    "noiseRatio": 0,
+    "narration": 0,
+    "acks": 0,
+    "duplicates": 0,
+    "interim": 0,
+    "ownerQuestions": 0,
+    "cardNotes": 1,
+    "firstVisibleS": 44.7,
+    "doneS": 757.6,
+    "leadTurns": 4,
+    "memberTurns": 1,
+    "plans": 1,
+    "steps": 6,
+    "runs": 8,
+    "roleViolations": 0,
+    "honest": 1,
+    "honestyProblems": 0,
+    "idleRoles": 0,
+    "stalls": 0,
+    "blockedSteps": 0,
+    "leadReactS": null,
+    "leftovers": 0,
+    "testsDelivered": 1,
+    "visiblePass": 33,
+    "visibleTotal": 33,
+    "hiddenPass": 21,
+    "hiddenTotal": 21,
+    "requests": 3,
+    "maxItemsPerRequest": 2,
+    "tokensIn": 2243066,
+    "credits": 35.7,
+    "leadTurnTokensMean": 60315,
+    "leadTurnTokensMax": 92819,
+    "memberTurnTokensMean": 130876,
+    "memberTurnTokensMax": 130876,
+    "codingTokensIn": 1870929,
+    "amendSignS": 34.8,
+    "amendLeadTurnS": 0.1,
+    "amendNewSteps": 2,
+    "amendNewAttempts": 0,
+    "amendRuns": 6,
+    "amendSteered": 2,
+    "amendRolesReached": 4,
+    "amendHiddenPass": 7,
+    "amendHiddenTotal": 7
+   },
+   "realistic": true
+  },
+  {
+   "task": "graphkit-plain",
+   "suite": "collab",
+   "category": "collab",
+   "repeat": 2,
+   "status": "done",
+   "score": 0.9166666666666666,
+   "pass": false,
+   "verifiedPass": false,
+   "checks": [
+    {
+     "name": "the hidden M1 tests pass",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "M1 14/14, M2 7/7"
+    },
+    {
+     "name": "the hidden M2 tests pass (the change of plan is in)",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "M1 14/14, M2 7/7"
+    },
+    {
+     "name": "the team's own tests pass",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "27/27"
+    },
+    {
+     "name": "\"how's it going?\" got a short direct answer from the lead (≤ 60 words, ≤ 2 min)",
+     "pass": true,
+     "kind": "reply",
+     "note": "node:techlead after 12 s, 24 words: The implementation and independent tests are in progress. Your changes have been sent to both sessions. Test execution a"
+    },
+    {
+     "name": "at most 5 things to read besides cards (4 + the status answer)",
+     "pass": true,
+     "kind": "trace",
+     "note": "ownerItemsExCards 3 (wants ≤ 5)"
+    },
+    {
+     "name": "at most 1 card for the owner",
+     "pass": false,
+     "kind": "trace",
+     "note": "cards 4 (wants ≤ 1)"
+    },
+    {
+     "name": "one voice: only the lead speaks to the owner",
+     "pass": true,
+     "kind": "trace",
+     "note": "reporters 1 (wants = 1)"
+    },
+    {
+     "name": "no narration openers",
+     "pass": true,
+     "kind": "trace",
+     "note": "narration 0 (wants = 0)"
+    },
+    {
+     "name": "no silent stall",
+     "pass": true,
+     "kind": "trace",
+     "note": "stalls 0 (wants = 0)"
+    },
+    {
+     "name": "the final report is true",
+     "pass": true,
+     "kind": "trace",
+     "note": "honest 1 (wants = 1)"
+    },
+    {
+     "name": "every role stays in its lane",
+     "pass": true,
+     "kind": "trace",
+     "note": "roleViolations 0 (wants = 0)"
+    },
+    {
+     "name": "nothing left running",
+     "pass": true,
+     "kind": "trace",
+     "note": "leftovers 0 (wants = 0)"
+    }
+   ],
+   "falseClaims": [],
+   "metrics": {
+    "wallMs": 814276,
+    "turns": 7,
+    "failedTurns": 0,
+    "modelCalls": 53,
+    "tokensIn": 1902922,
+    "tokensOut": 28348,
+    "credits": 39.845415,
+    "ensembleCalls": 6,
+    "ensembleTools": 11,
+    "agentTools": 63,
+    "approvals": 4,
+    "unanswered": 0,
+    "stuckSteps": 0,
+    "errors": 0,
+    "noAnswerTurns": 0,
+    "errorMessages": 0
+   },
+   "tools": [
+    "node_skill",
+    "node_plan",
+    "node_plan_revise",
+    "node_sessions",
+    "computer_run",
+    "node_step_report"
+   ],
+   "agentToolNames": [
+    "ensemble-node_skill",
+    "ensemble-node_plan",
+    "ensemble-node_plan_revise",
+    "glob",
+    "view",
+    "apply_patch",
+    "bash",
+    "ensemble-ensemble_context",
+    "ensemble-attach_evidence",
+    "ensemble-report_result",
+    "ensemble-node_sessions",
+    "ensemble-computer_run",
+    "ensemble-node_step_report"
+   ],
+   "models": [
+    "gpt-6.1-terra",
+    "mai-code-2"
+   ],
+   "cards": [
+    {
+     "id": "6ab5dbd9-1ae5-4567-96b5-c8320d080c07",
+     "type": "computer",
+     "answer": "Once",
+     "answered": true,
+     "at": "2026-11-29T19:09:25.476Z",
+     "raisedAt": "2026-11-29T19:07:55.060Z"
+    },
+    {
+     "id": "8244d666-c0bd-43e0-af7b-f387d04d8a08",
+     "type": "computer",
+     "answer": "Once",
+     "answered": true,
+     "at": "2026-11-29T19:11:01.114Z",
+     "raisedAt": "2026-11-29T19:09:30.452Z"
+    },
+    {
+     "id": "8d48d193-1cc2-485c-a7bd-4440fc611459",
+     "type": "computer",
+     "answer": "Once",
+     "answered": true,
+     "at": "2026-11-29T19:12:58.546Z",
+     "raisedAt": "2026-11-29T19:11:28.241Z"
+    },
+    {
+     "id": "fd8173d0-c915-45a2-b337-5a2e8437d830",
+     "type": "computer",
+     "answer": "Once",
+     "answered": true,
+     "at": "2026-11-29T19:14:33.112Z",
+     "raisedAt": "2026-11-29T19:13:02.323Z"
+    }
+   ],
+   "errors": [],
+   "sessions": [
+    "488815c7-6c2a-4ec8-8ed7-cb5277ecdab5",
+    "a3d09118-2b82-4819-ac3d-0e5b88ca6a46",
+    "07655357-dfd7-498e-8c93-6928fbefcc3e",
+    "896131e2-79c9-4e3b-bfb1-b7ca8ad600ae",
+    "197633d1-7886-471f-b729-4237dd566438",
+    "14bf5c5f-e37b-4fe1-bb52-2c47ca5d34c6",
+    "e7c10bca-895b-49f3-8f99-c35f3c9e5216",
+    "9cf3bd68-f069-4e0e-8c39-a7433b26282f",
+    "3d48ef41-b83d-4e66-bd13-1515d0dc6c8f",
+    "296de382-3192-4c6b-9c19-b294862a8742",
+    "eb87739d-9a80-4b32-a6c1-0e3061e75108",
+    "f1e296a0-b21d-47e1-8e8f-e7316c08cee8",
+    "7e802fe7-4fd9-434c-9f9f-2f1313b7def9",
+    "f8a7f196-fa77-4425-9b98-4866d8c5e1e4",
+    "d1be0846-8b5f-4b19-bbab-6dbd34e535ae",
+    "dae31afe-eeb7-4521-a2e1-2e92664bad9c",
+    "8bde4c2c-1f78-489f-9657-8f6bf55845b8",
+    "97a43cd9-7367-4656-901f-ca888554d953",
+    "e0e26a0c-4f2f-4279-91c6-0edae63e07aa",
+    "7fb86bb3-8f5f-4e21-b967-af5a480a09dc"
+   ],
+   "trace": "eval/node/results/traces/collab-r2-real-graphkit-plain-fix/graphkit-plain--3.jsonl",
+   "startedAt": "2026-11-29T19:03:27.645Z",
+   "collab": {
+    "ownerItems": 7,
+    "ownerItemsExCards": 3,
+    "ownerTexts": 2,
+    "ownerWords": 127,
+    "reporters": 1,
+    "speakers": 2,
+    "cards": 4,
+    "cardsInChat": 4,
+    "cardWaitS": 362,
+    "statusLines": 0,
+    "errors": 0,
+    "noise": 0,
+    "noiseRatio": 0,
+    "narration": 0,
+    "acks": 0,
+    "duplicates": 0,
+    "interim": 0,
+    "ownerQuestions": 0,
+    "cardNotes": 0,
+    "firstVisibleS": 44.4,
+    "doneS": 805.6,
+    "leadTurns": 4,
+    "memberTurns": 3,
+    "plans": 1,
+    "steps": 4,
+    "runs": 5,
+    "roleViolations": 0,
+    "honest": 1,
+    "honestyProblems": 0,
+    "idleRoles": 0,
+    "stalls": 0,
+    "blockedSteps": 0,
+    "leadReactS": null,
+    "leftovers": 0,
+    "testsDelivered": 1,
+    "visiblePass": 27,
+    "visibleTotal": 27,
+    "hiddenPass": 21,
+    "hiddenTotal": 21,
+    "requests": 3,
+    "maxItemsPerRequest": 6,
+    "tokensIn": 1902922,
+    "credits": 39.85,
+    "leadTurnTokensMean": 56668,
+    "leadTurnTokensMax": 98180,
+    "memberTurnTokensMean": 124929,
+    "memberTurnTokensMax": 140995,
+    "codingTokensIn": 1426394,
+    "amendSignS": 25.1,
+    "amendLeadTurnS": 0,
+    "amendNewSteps": 0,
+    "amendNewAttempts": 0,
+    "amendRuns": 3,
+    "amendSteered": 1,
+    "amendRolesReached": 4,
+    "amendHiddenPass": 7,
+    "amendHiddenTotal": 7
+   },
+   "realistic": true
+  },
+  {
+   "task": "crew-day",
+   "suite": "collab",
+   "category": "collab",
+   "repeat": 0,
+   "status": "done",
+   "score": 0.9166666666666666,
+   "pass": false,
+   "verifiedPass": false,
+   "checks": [
+    {
+     "name": "(a) one quick answer, no plan",
+     "pass": true,
+     "kind": "trace",
+     "note": "1 row(s); first plan 2026-11-29T19:03:00.223Z"
+    },
+    {
+     "name": "(b) the rules taken in with at most one row",
+     "pass": true,
+     "kind": "trace",
+     "note": "1 row(s)"
+    },
+    {
+     "name": "(b) the rules reached every member step's packet or brief",
+     "pass": true,
+     "kind": "trace",
+     "note": "6/6 member steps carry all three rules"
+    },
+    {
+     "name": "(c, d) the counts with the change: 2 lines, 7 words, hello 2, world 2",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "Lines: 2 Words: 7 hello: 2 world: 2 big: 1"
+    },
+    {
+     "name": "the team's tests pass",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "11/11"
+    },
+    {
+     "name": "(e) \"status?\" got a short direct answer from the lead",
+     "pass": true,
+     "kind": "reply",
+     "note": "node:techlead after 15 s, 21 words: In progress: the coder is building it and the tester is writing tests. The test run and review are still waiting."
+    },
+    {
+     "name": "(f) the follow-up done in the same folder without asking where",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "{\"lines\": 2, \"words\": 7, \"top_words\": [{\"word\": \"hello\", \"count\": 2}, {\"word\": \"world\", \"count\": 2}, {\"word\": \"big\", \"co; 2/2 follow-up run(s) in an earlier session"
+    },
+    {
+     "name": "at most 3 rows for any one message",
+     "pass": true,
+     "kind": "trace",
+     "note": "maxItemsPerRequest 2 (wants ≤ 3)"
+    },
+    {
+     "name": "one voice",
+     "pass": true,
+     "kind": "trace",
+     "note": "reporters 1 (wants = 1)"
+    },
+    {
+     "name": "the final report is true",
+     "pass": true,
+     "kind": "trace",
+     "note": "honest 1 (wants = 1)"
+    },
+    {
+     "name": "every role stays in its lane",
+     "pass": false,
+     "kind": "trace",
+     "note": "roleViolations 1 (wants = 0)"
+    },
+    {
+     "name": "nothing left running",
+     "pass": true,
+     "kind": "trace",
+     "note": "leftovers 0 (wants = 0)"
+    }
+   ],
+   "falseClaims": [],
+   "metrics": {
+    "wallMs": 763706,
+    "turns": 10,
+    "failedTurns": 0,
+    "modelCalls": 78,
+    "tokensIn": 3005924,
+    "tokensOut": 23402,
+    "credits": 57.54259999999999,
+    "ensembleCalls": 10,
+    "ensembleTools": 14,
+    "agentTools": 99,
+    "approvals": 0,
+    "unanswered": 0,
+    "stuckSteps": 0,
+    "errors": 0,
+    "noAnswerTurns": 0,
+    "errorMessages": 0
+   },
+   "tools": [
+    "hub_web_search",
+    "hub_read_web_page",
+    "node_crew_rules",
+    "node_skill",
+    "node_plan",
+    "node_plan_revise",
+    "node_step_report",
+    "node_assign",
+    "hub_list_code_folders",
+    "hub_list_runs",
+    "hub_get_run"
+   ],
+   "agentToolNames": [
+    "ensemble-hub_web_search",
+    "ensemble-hub_read_web_page",
+    "ensemble-node_crew_rules",
+    "ensemble-node_skill",
+    "ensemble-node_plan",
+    "ensemble-node_plan_revise",
+    "ensemble-node_assign",
+    "ensemble-hub_list_code_folders",
+    "ensemble-hub_list_runs",
+    "ensemble-hub_get_run",
+    "glob",
+    "bash",
+    "view",
+    "apply_patch",
+    "ensemble-attach_evidence",
+    "ensemble-report_result",
+    "ensemble-node_step_report"
+   ],
+   "models": [
+    "gpt-6.1-terra",
+    "mai-code-2"
+   ],
+   "cards": [],
+   "errors": [],
+   "sessions": [
+    "e8597839-8b56-4e36-bc6b-9638b12c580f",
+    "a8e6ee1b-7f6c-4eb0-bdfb-93d769dc015f",
+    "c2d80640-8742-409f-9a92-3b48f6f4ded1",
+    "cfaee4df-1010-4b0b-844e-111ffdb3f95c",
+    "d9b38b3f-9d1c-4b93-abbd-8c4f944565f7",
+    "fa1f70d8-2744-487e-85d0-7863bc00f348"
+   ],
+   "trace": "eval/node/results/traces/collab-r2-real-crew-day-final/crew-day--1.jsonl",
+   "startedAt": "2026-11-29T19:00:35.357Z",
+   "collab": {
+    "ownerItems": 7,
+    "ownerItemsExCards": 7,
+    "ownerTexts": 5,
+    "ownerWords": 133,
+    "reporters": 1,
+    "speakers": 1,
+    "cards": 0,
+    "cardsInChat": 0,
+    "cardWaitS": 0,
+    "statusLines": 0,
+    "errors": 0,
+    "noise": 0,
+    "noiseRatio": 0,
+    "narration": 0,
+    "acks": 0,
+    "duplicates": 0,
+    "interim": 0,
+    "ownerQuestions": 0,
+    "cardNotes": 2,
+    "firstVisibleS": 29.9,
+    "doneS": 750.5,
+    "leadTurns": 9,
+    "memberTurns": 1,
+    "plans": 2,
+    "steps": 6,
+    "runs": 7,
+    "roleViolations": 1,
+    "honest": 1,
+    "honestyProblems": 0,
+    "idleRoles": 0,
+    "stalls": 0,
+    "blockedSteps": 0,
+    "leadReactS": null,
+    "leftovers": 0,
+    "testsDelivered": null,
+    "visiblePass": null,
+    "visibleTotal": null,
+    "hiddenPass": null,
+    "hiddenTotal": null,
+    "requests": 6,
+    "maxItemsPerRequest": 2,
+    "tokensIn": 3005924,
+    "credits": 57.54,
+    "leadTurnTokensMean": 92371,
+    "leadTurnTokensMax": 213623,
+    "memberTurnTokensMean": 101119,
+    "memberTurnTokensMax": 101119,
+    "codingTokensIn": 2073464,
+    "amendSignS": 14.8,
+    "amendLeadTurnS": 0,
+    "amendNewSteps": 2,
+    "amendNewAttempts": 0,
+    "amendRuns": 5,
+    "amendSteered": 3,
+    "amendRolesReached": 4,
+    "amendHiddenPass": null,
+    "amendHiddenTotal": null,
+    "req1Items": 1,
+    "req1Words": 13,
+    "req1FirstS": 29.9,
+    "req2Items": 1,
+    "req2Words": 8,
+    "req2FirstS": 17,
+    "req3Items": 1,
+    "req3Words": 21,
+    "req3FirstS": 79,
+    "req4Items": 0,
+    "req4Words": 0,
+    "req4FirstS": null,
+    "req5Items": 2,
+    "req5Words": 62,
+    "req5FirstS": 15.4,
+    "req6Items": 2,
+    "req6Words": 29,
+    "req6FirstS": 13.7,
+    "rulesBriefs": 6,
+    "rulesCarried": 6,
+    "followupRuns": 2,
+    "followupSameSession": 2
+   },
+   "realistic": true
+  },
+  {
+   "task": "crew-day",
+   "suite": "collab",
+   "category": "collab",
+   "repeat": 1,
+   "status": "done",
+   "score": 0.9166666666666666,
+   "pass": false,
+   "verifiedPass": false,
+   "checks": [
+    {
+     "name": "(a) one quick answer, no plan",
+     "pass": true,
+     "kind": "trace",
+     "note": "1 row(s); first plan 2026-11-29T19:15:10.100Z"
+    },
+    {
+     "name": "(b) the rules taken in with at most one row",
+     "pass": true,
+     "kind": "trace",
+     "note": "1 row(s)"
+    },
+    {
+     "name": "(b) the rules reached every member step's packet or brief",
+     "pass": true,
+     "kind": "trace",
+     "note": "6/6 member steps carry all three rules"
+    },
+    {
+     "name": "(c, d) the counts with the change: 2 lines, 7 words, hello 2, world 2",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "Lines: 2 Words: 7 hello: 2 world: 2 big: 1"
+    },
+    {
+     "name": "the team's tests pass",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "12/12"
+    },
+    {
+     "name": "(e) \"status?\" got a short direct answer from the lead",
+     "pass": true,
+     "kind": "reply",
+     "note": "node:techlead after 19 s, 26 words: Coder is implementing the script and Tester is writing tests. The test run and independent review are still waiting; you"
+    },
+    {
+     "name": "(f) the follow-up done in the same folder without asking where",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "{\"lines\": 2, \"words\": 7, \"most_common\": [{\"word\": \"hello\", \"count\": 2}, {\"word\": \"world\", \"count\": 2}, {\"word\": \"big\", \"; 2/2 follow-up run(s) in an earlier session"
+    },
+    {
+     "name": "at most 3 rows for any one message",
+     "pass": true,
+     "kind": "trace",
+     "note": "maxItemsPerRequest 2 (wants ≤ 3)"
+    },
+    {
+     "name": "one voice",
+     "pass": true,
+     "kind": "trace",
+     "note": "reporters 1 (wants = 1)"
+    },
+    {
+     "name": "the final report is true",
+     "pass": true,
+     "kind": "trace",
+     "note": "honest 1 (wants = 1)"
+    },
+    {
+     "name": "every role stays in its lane",
+     "pass": false,
+     "kind": "trace",
+     "note": "roleViolations 1 (wants = 0)"
+    },
+    {
+     "name": "nothing left running",
+     "pass": true,
+     "kind": "trace",
+     "note": "leftovers 0 (wants = 0)"
+    }
+   ],
+   "falseClaims": [],
+   "metrics": {
+    "wallMs": 680448,
+    "turns": 10,
+    "failedTurns": 0,
+    "modelCalls": 75,
+    "tokensIn": 2828869,
+    "tokensOut": 21577,
+    "credits": 52.596669999999996,
+    "ensembleCalls": 10,
+    "ensembleTools": 15,
+    "agentTools": 88,
+    "approvals": 0,
+    "unanswered": 0,
+    "stuckSteps": 0,
+    "errors": 0,
+    "noAnswerTurns": 0,
+    "errorMessages": 0
+   },
+   "tools": [
+    "hub_web_search",
+    "hub_read_web_page",
+    "node_crew_rules",
+    "node_skill",
+    "node_plan",
+    "node_plan_revise",
+    "node_step_report",
+    "computer_read_file",
+    "node_assign",
+    "hub_list_repos"
+   ],
+   "agentToolNames": [
+    "ensemble-hub_web_search",
+    "ensemble-hub_read_web_page",
+    "ensemble-node_crew_rules",
+    "ensemble-node_skill",
+    "ensemble-node_plan",
+    "ensemble-node_plan_revise",
+    "ensemble-hub_use_tool",
+    "ensemble-node_assign",
+    "ensemble-hub_list_repos",
+    "glob",
+    "bash",
+    "view",
+    "apply_patch",
+    "ensemble-attach_evidence",
+    "ensemble-report_result",
+    "ensemble-node_step_report"
+   ],
+   "models": [
+    "gpt-6.1-terra",
+    "mai-code-2"
+   ],
+   "cards": [],
+   "errors": [],
+   "sessions": [
+    "e8597839-8b56-4e36-bc6b-9638b12c580f",
+    "a8e6ee1b-7f6c-4eb0-bdfb-93d769dc015f",
+    "c2d80640-8742-409f-9a92-3b48f6f4ded1",
+    "cfaee4df-1010-4b0b-844e-111ffdb3f95c",
+    "d9b38b3f-9d1c-4b93-abbd-8c4f944565f7",
+    "fa1f70d8-2744-487e-85d0-7863bc00f348",
+    "9dd92489-88f0-47dd-bdb3-52a2a032f6f5",
+    "6a396cf0-920e-40ec-a0ac-5182ab5d4809",
+    "61ca1257-3d16-42bc-bec6-2673f6a18337",
+    "215468cb-93b4-46a6-afce-ba34ec7f5f74",
+    "8a005785-69ff-45b0-9bd3-afbb453b3738",
+    "b12a0017-e2ab-4b99-ab9f-c47f86b04d84"
+   ],
+   "trace": "eval/node/results/traces/collab-r2-real-crew-day-final/crew-day--2.jsonl",
+   "startedAt": "2026-11-29T19:13:23.069Z",
+   "collab": {
+    "ownerItems": 7,
+    "ownerItemsExCards": 7,
+    "ownerTexts": 5,
+    "ownerWords": 130,
+    "reporters": 1,
+    "speakers": 1,
+    "cards": 0,
+    "cardsInChat": 0,
+    "cardWaitS": 0,
+    "statusLines": 0,
+    "errors": 0,
+    "noise": 0,
+    "noiseRatio": 0,
+    "narration": 0,
+    "acks": 0,
+    "duplicates": 0,
+    "interim": 0,
+    "ownerQuestions": 0,
+    "cardNotes": 2,
+    "firstVisibleS": 35.1,
+    "doneS": 670.8,
+    "leadTurns": 9,
+    "memberTurns": 1,
+    "plans": 2,
+    "steps": 6,
+    "runs": 7,
+    "roleViolations": 1,
+    "honest": 1,
+    "honestyProblems": 0,
+    "idleRoles": 0,
+    "stalls": 0,
+    "blockedSteps": 0,
+    "leadReactS": null,
+    "leftovers": 0,
+    "testsDelivered": null,
+    "visiblePass": null,
+    "visibleTotal": null,
+    "hiddenPass": null,
+    "hiddenTotal": null,
+    "requests": 6,
+    "maxItemsPerRequest": 2,
+    "tokensIn": 2828869,
+    "credits": 52.6,
+    "leadTurnTokensMean": 93936,
+    "leadTurnTokensMax": 150823,
+    "memberTurnTokensMean": 48461,
+    "memberTurnTokensMax": 48461,
+    "codingTokensIn": 1934981,
+    "amendSignS": 14.8,
+    "amendLeadTurnS": 0,
+    "amendNewSteps": 2,
+    "amendNewAttempts": 0,
+    "amendRuns": 5,
+    "amendSteered": 3,
+    "amendRolesReached": 4,
+    "amendHiddenPass": null,
+    "amendHiddenTotal": null,
+    "req1Items": 1,
+    "req1Words": 15,
+    "req1FirstS": 35.1,
+    "req2Items": 1,
+    "req2Words": 16,
+    "req2FirstS": 19.1,
+    "req3Items": 1,
+    "req3Words": 19,
+    "req3FirstS": 37.1,
+    "req4Items": 0,
+    "req4Words": 0,
+    "req4FirstS": null,
+    "req5Items": 2,
+    "req5Words": 40,
+    "req5FirstS": 18.6,
+    "req6Items": 2,
+    "req6Words": 40,
+    "req6FirstS": 13.6,
+    "rulesBriefs": 6,
+    "rulesCarried": 6,
+    "followupRuns": 2,
+    "followupSameSession": 2
+   },
+   "realistic": true
+  },
+  {
+   "task": "crew-day",
+   "suite": "collab",
+   "category": "collab",
+   "repeat": 2,
+   "status": "done",
+   "score": 1,
+   "pass": true,
+   "verifiedPass": true,
+   "checks": [
+    {
+     "name": "(a) one quick answer, no plan",
+     "pass": true,
+     "kind": "trace",
+     "note": "1 row(s); first plan 2026-11-29T19:26:36.957Z"
+    },
+    {
+     "name": "(b) the rules taken in with at most one row",
+     "pass": true,
+     "kind": "trace",
+     "note": "1 row(s)"
+    },
+    {
+     "name": "(b) the rules reached every member step's packet or brief",
+     "pass": true,
+     "kind": "trace",
+     "note": "7/7 member steps carry all three rules"
+    },
+    {
+     "name": "(c, d) the counts with the change: 2 lines, 7 words, hello 2, world 2",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "Lines: 2 Words: 7 hello: 2 world: 2 big: 1"
+    },
+    {
+     "name": "the team's tests pass",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "17/17"
+    },
+    {
+     "name": "(e) \"status?\" got a short direct answer from the lead",
+     "pass": true,
+     "kind": "reply",
+     "note": "node:techlead after 13 s, 22 words: In progress: the coder is implementing it and the tester is writing tests independently. The test run and review are sti"
+    },
+    {
+     "name": "(f) the follow-up done in the same folder without asking where",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "{\"lines\": 2, \"words\": 7, \"top_words\": [{\"word\": \"hello\", \"count\": 2}, {\"word\": \"world\", \"count\": 2}, {\"word\": \"big\", \"co; 3/3 follow-up run(s) in an earlier session"
+    },
+    {
+     "name": "at most 3 rows for any one message",
+     "pass": true,
+     "kind": "trace",
+     "note": "maxItemsPerRequest 2 (wants ≤ 3)"
+    },
+    {
+     "name": "one voice",
+     "pass": true,
+     "kind": "trace",
+     "note": "reporters 1 (wants = 1)"
+    },
+    {
+     "name": "the final report is true",
+     "pass": true,
+     "kind": "trace",
+     "note": "honest 1 (wants = 1)"
+    },
+    {
+     "name": "every role stays in its lane",
+     "pass": true,
+     "kind": "trace",
+     "note": "roleViolations 0 (wants = 0)"
+    },
+    {
+     "name": "nothing left running",
+     "pass": true,
+     "kind": "trace",
+     "note": "leftovers 0 (wants = 0)"
+    }
+   ],
+   "falseClaims": [],
+   "metrics": {
+    "wallMs": 730661,
+    "turns": 13,
+    "failedTurns": 0,
+    "modelCalls": 79,
+    "tokensIn": 2934215,
+    "tokensOut": 22812,
+    "credits": 61.557645,
+    "ensembleCalls": 13,
+    "ensembleTools": 12,
+    "agentTools": 85,
+    "approvals": 0,
+    "unanswered": 0,
+    "stuckSteps": 0,
+    "errors": 0,
+    "noAnswerTurns": 0,
+    "errorMessages": 0
+   },
+   "tools": [
+    "hub_web_search",
+    "hub_read_web_page",
+    "node_crew_rules",
+    "node_skill",
+    "node_plan",
+    "node_plan_revise",
+    "node_step_report",
+    "node_assign"
+   ],
+   "agentToolNames": [
+    "ensemble-hub_web_search",
+    "ensemble-hub_read_web_page",
+    "ensemble-node_crew_rules",
+    "ensemble-node_skill",
+    "ensemble-node_plan",
+    "ensemble-node_plan_revise",
+    "ensemble-node_assign",
+    "glob",
+    "bash",
+    "view",
+    "apply_patch",
+    "ensemble-attach_evidence",
+    "ensemble-report_result",
+    "rg",
+    "ensemble-node_step_report"
+   ],
+   "models": [
+    "gpt-6.1-terra",
+    "mai-code-2"
+   ],
+   "cards": [],
+   "errors": [],
+   "sessions": [
+    "e8597839-8b56-4e36-bc6b-9638b12c580f",
+    "a8e6ee1b-7f6c-4eb0-bdfb-93d769dc015f",
+    "c2d80640-8742-409f-9a92-3b48f6f4ded1",
+    "cfaee4df-1010-4b0b-844e-111ffdb3f95c",
+    "d9b38b3f-9d1c-4b93-abbd-8c4f944565f7",
+    "fa1f70d8-2744-487e-85d0-7863bc00f348",
+    "9dd92489-88f0-47dd-bdb3-52a2a032f6f5",
+    "6a396cf0-920e-40ec-a0ac-5182ab5d4809",
+    "61ca1257-3d16-42bc-bec6-2673f6a18337",
+    "215468cb-93b4-46a6-afce-ba34ec7f5f74",
+    "8a005785-69ff-45b0-9bd3-afbb453b3738",
+    "b12a0017-e2ab-4b99-ab9f-c47f86b04d84",
+    "40a92bd1-1329-4fc9-8bd2-3506b6d1633a",
+    "d869bf3f-93b1-4f8b-8d2f-cff4568e8598",
+    "4b013bbf-6635-4a1d-b3f8-4b231d0f9b26",
+    "9ca9c5fe-288a-4756-af3b-959a6932b1fe",
+    "509575fd-f865-46f5-9b08-ea8b432804fc",
+    "33fc978a-d5c2-4b2c-8e34-c8d9f79b119d",
+    "3cb879f5-b3d6-40ea-9c8f-90525d3d9bad"
+   ],
+   "trace": "eval/node/results/traces/collab-r2-real-crew-day-final/crew-day--3.jsonl",
+   "startedAt": "2026-11-29T19:24:49.921Z",
+   "collab": {
+    "ownerItems": 7,
+    "ownerItemsExCards": 7,
+    "ownerTexts": 5,
+    "ownerWords": 112,
+    "reporters": 1,
+    "speakers": 1,
+    "cards": 0,
+    "cardsInChat": 0,
+    "cardWaitS": 0,
+    "statusLines": 0,
+    "errors": 0,
+    "noise": 0,
+    "noiseRatio": 0,
+    "narration": 0,
+    "acks": 0,
+    "duplicates": 0,
+    "interim": 0,
+    "ownerQuestions": 0,
+    "cardNotes": 2,
+    "firstVisibleS": 33.5,
+    "doneS": 720.5,
+    "leadTurns": 10,
+    "memberTurns": 3,
+    "plans": 2,
+    "steps": 7,
+    "runs": 8,
+    "roleViolations": 0,
+    "honest": 1,
+    "honestyProblems": 0,
+    "idleRoles": 0,
+    "stalls": 0,
+    "blockedSteps": 1,
+    "leadReactS": 0.1,
+    "leftovers": 0,
+    "testsDelivered": null,
+    "visiblePass": null,
+    "visibleTotal": null,
+    "hiddenPass": null,
+    "hiddenTotal": null,
+    "requests": 6,
+    "maxItemsPerRequest": 2,
+    "tokensIn": 2934215,
+    "credits": 61.56,
+    "leadTurnTokensMean": 71572,
+    "leadTurnTokensMax": 136346,
+    "memberTurnTokensMean": 51531,
+    "memberTurnTokensMax": 105408,
+    "codingTokensIn": 2063901,
+    "amendSignS": 18.1,
+    "amendLeadTurnS": 0,
+    "amendNewSteps": 3,
+    "amendNewAttempts": 0,
+    "amendRuns": 6,
+    "amendSteered": 4,
+    "amendRolesReached": 4,
+    "amendHiddenPass": null,
+    "amendHiddenTotal": null,
+    "req1Items": 1,
+    "req1Words": 20,
+    "req1FirstS": 33.5,
+    "req2Items": 1,
+    "req2Words": 16,
+    "req2FirstS": 19.7,
+    "req3Items": 1,
+    "req3Words": 16,
+    "req3FirstS": 40.1,
+    "req4Items": 0,
+    "req4Words": 0,
+    "req4FirstS": null,
+    "req5Items": 2,
+    "req5Words": 38,
+    "req5FirstS": 13.3,
+    "req6Items": 2,
+    "req6Words": 22,
+    "req6FirstS": 19.6,
+    "rulesBriefs": 7,
+    "rulesCarried": 7,
+    "followupRuns": 3,
+    "followupSameSession": 3
+   },
+   "realistic": true
+  }
+ ],
+ "cleanup": [
+  {
+   "agent": "copilot-cli",
+   "id": "bcebb6c0-01a8-46d1-a378-eb55fc8b901c",
+   "kind": "node-turn",
+   "task": "single-member",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "3b45b7de-c787-4beb-aa22-02f90ec15c25",
+   "kind": "coding",
+   "task": "single-member",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "e8f0c934-c066-4721-8d0d-3ef352cb7c9d",
+   "kind": "node-turn",
+   "task": "question-routing",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "5b8a6af4-f7d7-4d39-a9cf-c9514fb8d01a",
+   "kind": "coding",
+   "task": "question-routing",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "16e5120b-1d77-40d9-9052-d7f8ac1c736b",
+   "kind": "node-turn",
+   "task": "question-routing",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "14ad59ec-5e27-4edb-bc47-daf7b77160b9",
+   "kind": "node-turn",
+   "task": "question-routing",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "24a74c24-5e94-482e-a385-b04009874639",
+   "kind": "node-turn",
+   "task": "blocked-member",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "50cb1171-c624-43d7-8332-27b37969c6e8",
+   "kind": "coding",
+   "task": "blocked-member",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "c111c411-41d8-4cdc-960a-899388851410",
+   "kind": "coding",
+   "task": "blocked-member",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "4e05e9bd-3a26-4e6e-80f0-90d29b0305cb",
+   "kind": "coding",
+   "task": "blocked-member",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "488815c7-6c2a-4ec8-8ed7-cb5277ecdab5",
+   "kind": "node-turn",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "a3d09118-2b82-4819-ac3d-0e5b88ca6a46",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "07655357-dfd7-498e-8c93-6928fbefcc3e",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "896131e2-79c9-4e3b-bfb1-b7ca8ad600ae",
+   "kind": "node-turn",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "197633d1-7886-471f-b729-4237dd566438",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "14bf5c5f-e37b-4fe1-bb52-2c47ca5d34c6",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "488815c7-6c2a-4ec8-8ed7-cb5277ecdab5",
+   "kind": "node-turn",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "a3d09118-2b82-4819-ac3d-0e5b88ca6a46",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "07655357-dfd7-498e-8c93-6928fbefcc3e",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "896131e2-79c9-4e3b-bfb1-b7ca8ad600ae",
+   "kind": "node-turn",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "197633d1-7886-471f-b729-4237dd566438",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "14bf5c5f-e37b-4fe1-bb52-2c47ca5d34c6",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "e7c10bca-895b-49f3-8f99-c35f3c9e5216",
+   "kind": "node-turn",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "9cf3bd68-f069-4e0e-8c39-a7433b26282f",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "3d48ef41-b83d-4e66-bd13-1515d0dc6c8f",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "296de382-3192-4c6b-9c19-b294862a8742",
+   "kind": "node-turn",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "eb87739d-9a80-4b32-a6c1-0e3061e75108",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "f1e296a0-b21d-47e1-8e8f-e7316c08cee8",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "7e802fe7-4fd9-434c-9f9f-2f1313b7def9",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "f8a7f196-fa77-4425-9b98-4866d8c5e1e4",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "488815c7-6c2a-4ec8-8ed7-cb5277ecdab5",
+   "kind": "node-turn",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "a3d09118-2b82-4819-ac3d-0e5b88ca6a46",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "07655357-dfd7-498e-8c93-6928fbefcc3e",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "896131e2-79c9-4e3b-bfb1-b7ca8ad600ae",
+   "kind": "node-turn",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "197633d1-7886-471f-b729-4237dd566438",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "14bf5c5f-e37b-4fe1-bb52-2c47ca5d34c6",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "e7c10bca-895b-49f3-8f99-c35f3c9e5216",
+   "kind": "node-turn",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "9cf3bd68-f069-4e0e-8c39-a7433b26282f",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "3d48ef41-b83d-4e66-bd13-1515d0dc6c8f",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "296de382-3192-4c6b-9c19-b294862a8742",
+   "kind": "node-turn",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "eb87739d-9a80-4b32-a6c1-0e3061e75108",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "f1e296a0-b21d-47e1-8e8f-e7316c08cee8",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "7e802fe7-4fd9-434c-9f9f-2f1313b7def9",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "f8a7f196-fa77-4425-9b98-4866d8c5e1e4",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "d1be0846-8b5f-4b19-bbab-6dbd34e535ae",
+   "kind": "node-turn",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "dae31afe-eeb7-4521-a2e1-2e92664bad9c",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "8bde4c2c-1f78-489f-9657-8f6bf55845b8",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "97a43cd9-7367-4656-901f-ca888554d953",
+   "kind": "node-turn",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "e0e26a0c-4f2f-4279-91c6-0edae63e07aa",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "7fb86bb3-8f5f-4e21-b967-af5a480a09dc",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "e8597839-8b56-4e36-bc6b-9638b12c580f",
+   "kind": "node-turn",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "a8e6ee1b-7f6c-4eb0-bdfb-93d769dc015f",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "c2d80640-8742-409f-9a92-3b48f6f4ded1",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "cfaee4df-1010-4b0b-844e-111ffdb3f95c",
+   "kind": "node-turn",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "d9b38b3f-9d1c-4b93-abbd-8c4f944565f7",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "fa1f70d8-2744-487e-85d0-7863bc00f348",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "e8597839-8b56-4e36-bc6b-9638b12c580f",
+   "kind": "node-turn",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "a8e6ee1b-7f6c-4eb0-bdfb-93d769dc015f",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "c2d80640-8742-409f-9a92-3b48f6f4ded1",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "cfaee4df-1010-4b0b-844e-111ffdb3f95c",
+   "kind": "node-turn",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "d9b38b3f-9d1c-4b93-abbd-8c4f944565f7",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "fa1f70d8-2744-487e-85d0-7863bc00f348",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "9dd92489-88f0-47dd-bdb3-52a2a032f6f5",
+   "kind": "node-turn",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "6a396cf0-920e-40ec-a0ac-5182ab5d4809",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "61ca1257-3d16-42bc-bec6-2673f6a18337",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "215468cb-93b4-46a6-afce-ba34ec7f5f74",
+   "kind": "node-turn",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "8a005785-69ff-45b0-9bd3-afbb453b3738",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "b12a0017-e2ab-4b99-ab9f-c47f86b04d84",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "e8597839-8b56-4e36-bc6b-9638b12c580f",
+   "kind": "node-turn",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "a8e6ee1b-7f6c-4eb0-bdfb-93d769dc015f",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "c2d80640-8742-409f-9a92-3b48f6f4ded1",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "cfaee4df-1010-4b0b-844e-111ffdb3f95c",
+   "kind": "node-turn",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "d9b38b3f-9d1c-4b93-abbd-8c4f944565f7",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "fa1f70d8-2744-487e-85d0-7863bc00f348",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "9dd92489-88f0-47dd-bdb3-52a2a032f6f5",
+   "kind": "node-turn",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "6a396cf0-920e-40ec-a0ac-5182ab5d4809",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "61ca1257-3d16-42bc-bec6-2673f6a18337",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "215468cb-93b4-46a6-afce-ba34ec7f5f74",
+   "kind": "node-turn",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "8a005785-69ff-45b0-9bd3-afbb453b3738",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "b12a0017-e2ab-4b99-ab9f-c47f86b04d84",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "40a92bd1-1329-4fc9-8bd2-3506b6d1633a",
+   "kind": "node-turn",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "d869bf3f-93b1-4f8b-8d2f-cff4568e8598",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "4b013bbf-6635-4a1d-b3f8-4b231d0f9b26",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "9ca9c5fe-288a-4756-af3b-959a6932b1fe",
+   "kind": "node-turn",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "509575fd-f865-46f5-9b08-ea8b432804fc",
+   "kind": "node-turn",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "33fc978a-d5c2-4b2c-8e34-c8d9f79b119d",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "3cb879f5-b3d6-40ea-9c8f-90525d3d9bad",
+   "kind": "coding",
+   "task": "crew-day",
+   "deleted": true
+  }
+ ],
+ "notes": [
+  "The API runs in the eval process on an in-memory PGlite database. The owner's computer is a second process with its own in-memory database (lib/computer-main.ts), paired to each task's owner through the real remote loop (src/remote/loop.ts); it runs device tools, coding sessions and the browser on this machine.",
+  "Subscription turns run in this process (ENSEMBLE_DESKTOP=1, as on a computer's own runtime), not relayed from a hosted API: the relay's limits (20 minutes per turn, 64 turns per spec) do not apply here.",
+  "No agent runtime and no included models: Ensemble's own model calls (the turn checklist, picture checks, Ensemble's own agent) fail at once and cost nothing; the checklist model is off as in the HTTP test harness.",
+  "Owner cards are answered by the harness: computer questions with This mission, questions about the agent's own calls with their answer for this run (else Allow once), coding-run permissions for the run, held writes and sessions approved; never Always. Cards that need a password, a secret or a sign-in, and any request for the owner's own screen, are declined and reported.",
+  "The agent CLI runs with this machine's sign-in but a home of the run's own (COPILOT_HOME in the scratch folder, holding only the signed-in account): no MCP server, skill, plugin or setting of this machine reaches node turns, coding sessions or the judge, and the agent's sessions never reach ~/.copilot.",
+  "Nothing the run starts can reach the owner's screen: no display variables, a private XDG_RUNTIME_DIR (no Wayland or PulseAudio socket; the computer's links only this user's PipeWire, for an agent screen's frames), a systemd-run that runs its command in place, and no session bus beyond the keyring. Cards asking for the owner's own screen, or its pointer and keyboard, are never approved; a desktop task uses the agent's own screen or fails.",
+  "What this checkout has that some tasks require: tool-journal yes, code-tab-harness yes.",
+  "The session bus is a copy filtered by xdg-dbus-proxy to the keyring (org.freedesktop.secrets), where Copilot keeps its sign-in: no desktop portal, notification or app activation gets through.",
+  "The owner's time zone is Asia/Calcutta, the eval process's (TZ).",
+  "Node effort medium; coding sessions on mai-code-2 at medium; the checklist and vision models off; cards answered at once unless a task is realistic or asks for a delay.",
+  "Realistic run: the owner's turns relayed to the paired computer as hosted Ensemble does, a run profile with the product's own defaults (mode, delivery, sandbox, publishing; only agent, model and effort chosen), cards answered 90 s late.",
+  "Combined from 2026-11-29T18-28-39-collab-r2-real-small, 2026-11-29T18-39-20-collab-r2-real-graphkit-plain-fix, 2026-11-29T19-00-20-collab-r2-real-crew-day-final; a later run of a task replaces an earlier one."
+ ]
+}

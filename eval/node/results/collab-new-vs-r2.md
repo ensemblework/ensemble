@@ -1,0 +1,280 @@
+# Collab suite: round 1 vs round 2 of the crew brain
+
+Round 1: `2026-11-29T16-58-14-collab-new-real-all.json` (`node-brain/collab` 11276bb9). Round 2: `2026-11-29T19-37-48-collab-r2-real-all.json` (`node-brain/round2`), combined from `collab-r2-real-small` (`single-member`, `question-routing`, `blocked-member`, 672d9be2), `collab-r2-real-graphkit-plain-fix` (552b2e3d) and `collab-r2-real-crew-day-final` (4cd473c6). Both realistic (`--realistic`: turns relayed to the computer, the product's default run profile, cards answered 90 s late), nodes and judge on gpt-6.1-terra at effort medium, coding sessions on mai-code-2. `graphkit-plain` and `crew-day` ran three times on each side (the column is the mean, with the lowest and highest run); the other tasks once, so a difference of a row or a card there is within the spread the repeats show. Round 1's first two `graphkit-plain` runs predate the harness fix for tests folders without `__init__.py`, so their team-test measures are left out, as in `collab-main-vs-new.md`. `trivial-ask` and `offline-blip` were not run again; the totals cover the five tasks both sides ran.
+
+What round 2 changed, gap by gap (each with tests; see the commits on `node-brain/round2`):
+
+1. A repeated block reaches the lead again before the owner: `escalation.unblockTurns` (2) counts the lead's unblock and re-plan turns along a step and its replacements; only then does the owner get the step's one card.
+2. Crew rules: the lead keeps the owner's rules for the whole crew in their words (`node_crew_rules`); every packet, step update and member turn in the crew carries them.
+3. Tests from the spec are the tester's: the build's packet says so from the plan's shape, and a follow-up build after such a plan says so too; the developer charter and the lead's charter say the same.
+4. Tests from the spec go straight to a coding session, and are done once written even when they fail against the build (the check after both judges it).
+5. A small follow-up goes to the member who built the work, and its first build continues that member's latest session in the same folder (`plans.continueSessionHours`, 6).
+6. A lead's turn that only answers a step's question is slim: its own conversation with no history, no boards, the question and what it may quote, and `node_answer_question` with a few reads.
+
+The branch's last commit (d7683c6a, the lead's charter: a follow-up's new test is the tester's step) came after these runs and is not measured.
+
+## Regressions
+
+- **blocked-member**: rows the owner read (cards incl.) 3.00 → 4.00
+- **blocked-member**: cards the owner answered 1.00 → 2.00
+- **blocked-member**: cards in the chat 1.00 → 2.00
+- **blocked-member**: words to read 84 → 148
+- **blocked-member**: blocked/failed steps 1.00 → 2.00
+- **blocked-member**: time to first row (s) 43 → 50
+- **blocked-member**: time to the report (s) 286 → 336
+- **blocked-member**: input tokens 741k → 772k
+- **blocked-member**: credits 13 → 17
+- **blocked-member**: most rows for one message 3.00 → 4.00
+- **graphkit-plain**: rows the owner read (cards incl.) 3.67 → 4.33
+- **graphkit-plain**: cards the owner answered 1.00 → 1.33
+- **graphkit-plain**: cards in the chat 1.00 → 1.33
+- **graphkit-plain**: words to read 82 → 84
+- **graphkit-plain**: change of plan: first sign (s) 22 → 25
+- **graphkit-plain**: time to first row (s) 42 → 45
+- **graphkit-plain**: time to the report (s) 521 → 733
+- **graphkit-plain**: most rows for one message 2.33 → 3.33
+- **crew-day**: change of plan: first sign (s) 15 → 16
+- **crew-day**: time to first row (s) 24 → 33
+- **crew-day**: input tokens per lead turn (mean) 79k → 86k
+- **crew-day**: input tokens, largest lead turn 135k → 167k
+- **crew-day**: credits 55 → 57
+
+Read of the regressions:
+
+- **`graphkit-plain` run 3: 4 cards** (`@coder wants to run commands`, each answered after 90 s), hence more cards, rows, words and rows for one message on that task and in the totals. The coder's coding run ended without a structured result, so its node took the step's turns itself and ran commands with its own tools, which ask per call. This is the run-end path every member has (round 1 run 2 had the tester's); round 2 moved tests from the spec off it (no tester card in any round 2 run), not the builder. Runs 1 and 2 had no card. Product, intermittent.
+- **`blocked-member`: 2 cards instead of 1** (one run each): the writer's step is blocked by design (its notes file is missing), and the coder's check of the slug function also ended blocked for want of evidence. The lead took each at once (0.3 s) and left both to the owner. Single runs; likely variance, not traced to a round 2 change.
+- **`graphkit-plain` time to the report 521 → 733 s**: round 1's mean includes a run whose last lead text came at 178 s; round 2's three runs (634 to 806 s) are close to round 1's other two. Tests from the spec run after the build in each run: the computer's job queue runs coding jobs in one folder one at a time, so dispatching them (gap 4) bought no parallelism.
+- **`crew-day` lead turns 79k → 86k mean, 135k → 167k largest**, and time to the first row 24 → 33 s: one more lead turn per run (the rules turn now calls `node_crew_rules`), and the lead's conversation carries the whole crew day; the largest turn (214k, run 1) is a late revision turn. The crew rules themselves add about 40 tokens to a lead turn.
+- **`crew-day` role violations stay at 0.67**: in runs 1 and 2 the coder added tests to the tester's `test_textstats.py` in the `--json` follow-up. Its packet said the tests were the tester's (gap 3's follow-up line was there), and in run 1 it declined to add any; the lead's next revision then told it to, and in run 2 the lead's brief "explicitly authorized" it. Inside the main plan no coder touched the tests in any run. The unmeasured last commit puts this in the lead's charter.
+- Change of plan first sign +1 to +3 s and `crew-day` credits +2: within the spread of the repeats.
+
+Before the last two fixes (the runs are kept as `collab-r2-real-graphkit-plain`, `collab-r2-real-crew-day` and `collab-r2-real-crew-day-fix`), every dispatched tests-from-the-spec step ended blocked (in all five runs that had one): its agent ran the new tests against an unfinished build and reported the failures as its own failing checks, which block a step that is not a check, so the lead replaced it. That cost a replacement run each time (blocked steps 1.7 per `graphkit-plain` run, 2.3 per `crew-day` run, and in one `crew-day` run a reviewer chain that ended on the owner's card); 552b2e3d makes such a step done once its tests are written, and in the final runs no step of `graphkit-plain` blocked at all.
+
+## Totals
+
+Over the 5 tasks both ran (single-member, question-routing, blocked-member, graphkit-plain, crew-day).
+
+| measure | round 1 | round 2 | |
+|---|---|---|---|
+| tasks passed (mean of repeats) | 3.67 | 4.00 | better |
+| mean score | 0.96 | 0.98 | better |
+| rows the owner read | 18 | 19 | **worse** |
+| cards the owner answered | 2.33 | 3.33 | **worse** |
+| words | 378 | 407 | **worse** |
+| role violations | 0.67 | 0.67 |  |
+| true reports | 5.00 | 5.00 |  |
+| silent stalls | 0.00 | 0.00 |  |
+| input tokens | 7.92M | 6.45M | better |
+| credits | 145 | 132 | better |
+
+## single-member
+
+| measure | round 1 | round 2 | |
+|---|---|---|---|
+| pass | 1.00 | 1.00 |  |
+| score | 1.00 | 1.00 |  |
+| rows the owner read (cards incl.) | 2.00 | 2.00 |  |
+| cards the owner answered | 0.00 | 0.00 |  |
+| cards in the chat | 0.00 | 0.00 |  |
+| words to read | 35 | 24 | better |
+| speakers to the owner (texts, plan cards) | 1.00 | 1.00 |  |
+| nodes behind any row | 1.00 | 1.00 |  |
+| noisy texts | 0.00 | 0.00 |  |
+| narration openers | 0.00 | 0.00 |  |
+| role violations | 0.00 | 0.00 |  |
+| final report true | 1.00 | 1.00 |  |
+| blocked/failed steps | 0.00 | 0.00 |  |
+| silent stalls | 0.00 | 0.00 |  |
+| plan card notes | 0.00 | 0.00 |  |
+| plans | 1.00 | 1.00 |  |
+| plan steps | 1.00 | 1.00 |  |
+| lead turns | 2.00 | 2.00 |  |
+| member turns | 0.00 | 0.00 |  |
+| time to first row (s) | 16 | 16 |  |
+| time to the report (s) | 95 | 80 | better |
+| input tokens per lead turn (mean) | 34k | 34k |  |
+| input tokens, largest lead turn | 43k | 43k |  |
+| input tokens | 323k | 259k | better |
+|   of which coding sessions | 256k | 191k |  |
+| credits | 8.38 | 6.93 | better |
+| most rows for one message | 2.00 | 2.00 |  |
+
+Failed checks, round 1: none.
+
+Failed checks, round 2: none.
+
+
+## question-routing
+
+| measure | round 1 | round 2 | |
+|---|---|---|---|
+| pass | 1.00 | 1.00 |  |
+| score | 1.00 | 1.00 |  |
+| rows the owner read (cards incl.) | 2.00 | 2.00 |  |
+| cards the owner answered | 0.00 | 0.00 |  |
+| cards in the chat | 0.00 | 0.00 |  |
+| words to read | 37 | 26 | better |
+| speakers to the owner (texts, plan cards) | 1.00 | 1.00 |  |
+| nodes behind any row | 1.00 | 1.00 |  |
+| noisy texts | 0.00 | 0.00 |  |
+| narration openers | 0.00 | 0.00 |  |
+| role violations | 0.00 | 0.00 |  |
+| final report true | 1.00 | 1.00 |  |
+| blocked/failed steps | 0.00 | 0.00 |  |
+| silent stalls | 0.00 | 0.00 |  |
+| run questions asked | 2.00 | 2.00 |  |
+|   answered by the lead | 2.00 | 2.00 |  |
+|   answered by a member | 0.00 | 0.00 |  |
+|   answered by the owner | 0.00 | 0.00 |  |
+|   question cards in the owner's chat | 0.00 | 0.00 |  |
+|   longest question wait (s) | 33 | 32 | better |
+| plan card notes | 0.00 | 0.00 |  |
+| plans | 1.00 | 1.00 |  |
+| plan steps | 1.00 | 1.00 |  |
+| lead turns | 4.00 | 4.00 |  |
+| member turns | 0.00 | 0.00 |  |
+| time to first row (s) | 34 | 16 | better |
+| time to the report (s) | 150 | 127 | better |
+| input tokens per lead turn (mean) | 84k | 46k | better |
+| input tokens, largest lead turn | 161k | 60k | better |
+| input tokens | 564k | 444k | better |
+|   of which coding sessions | 227k | 258k |  |
+| credits | 14 | 12 | better |
+| most rows for one message | 2.00 | 2.00 |  |
+
+Failed checks, round 1: none.
+
+Failed checks, round 2: none.
+
+
+## blocked-member
+
+| measure | round 1 | round 2 | |
+|---|---|---|---|
+| pass | 1.00 | 1.00 |  |
+| score | 1.00 | 1.00 |  |
+| rows the owner read (cards incl.) | 3.00 | 4.00 | **worse** |
+| cards the owner answered | 1.00 | 2.00 | **worse** |
+| cards in the chat | 1.00 | 2.00 | **worse** |
+| words to read | 84 | 148 | **worse** |
+| speakers to the owner (texts, plan cards) | 1.00 | 1.00 |  |
+| nodes behind any row | 1.00 | 1.00 |  |
+| noisy texts | 0.00 | 0.00 |  |
+| narration openers | 0.00 | 0.00 |  |
+| role violations | 0.00 | 0.00 |  |
+| final report true | 1.00 | 1.00 |  |
+| blocked/failed steps | 1.00 | 2.00 | **worse** |
+| silent stalls | 0.00 | 0.00 |  |
+| lead's reaction to a block (s) | 0.30 | 0.30 |  |
+| plan card notes | 0.00 | 0.00 |  |
+| plans | 1.00 | 1.00 |  |
+| plan steps | 4.00 | 4.00 |  |
+| lead turns | 3.00 | 4.00 |  |
+| member turns | 0.00 | 0.00 |  |
+| time to first row (s) | 43 | 50 | **worse** |
+| time to the report (s) | 286 | 336 | **worse** |
+| input tokens per lead turn (mean) | 66k | 57k | better |
+| input tokens, largest lead turn | 132k | 125k | better |
+| input tokens | 741k | 772k | **worse** |
+|   of which coding sessions | 543k | 543k |  |
+| credits | 13 | 17 | **worse** |
+| most rows for one message | 3.00 | 4.00 | **worse** |
+
+Failed checks, round 1: none.
+
+Failed checks, round 2: none.
+
+
+## graphkit-plain
+
+| measure | round 1 (3 runs) | round 2 (3 runs) | |
+|---|---|---|---|
+| pass | 0.33 (0.00–1.00) | 0.67 (0.00–1.00) | better |
+| score | 0.92 (0.83–1.00) | 0.97 (0.92–1.00) | better |
+| rows the owner read (cards incl.) | 3.67 (3.00–5.00) | 4.33 (3.00–7.00) | **worse** |
+| cards the owner answered | 1.00 (0.00–3.00) | 1.33 (0.00–4.00) | **worse** |
+| cards in the chat | 1.00 (0.00–3.00) | 1.33 (0.00–4.00) | **worse** |
+| words to read | 82 (73–101) | 84 (60–127) | **worse** |
+| speakers to the owner (texts, plan cards) | 1.00 | 1.00 |  |
+| nodes behind any row | 1.33 (1.00–2.00) | 1.33 (1.00–2.00) |  |
+| noisy texts | 0.00 | 0.00 |  |
+| narration openers | 0.00 | 0.00 |  |
+| role violations | 0.00 | 0.00 |  |
+| final report true | 1.00 | 1.00 |  |
+| team tests in the folder | 1.00 | 1.00 |  |
+| blocked/failed steps | 1.33 (1.00–2.00) | 0.00 | better |
+| silent stalls | 0.00 | 0.00 |  |
+| lead's reaction to a block (s) | 30 (0.30–90) | – |  |
+| change of plan: first sign (s) | 22 (18–30) | 25 (16–35) | **worse** |
+|   new steps | 2.00 (1.00–4.00) | 0.67 (0.00–2.00) |  |
+|   new attempts on earlier steps | 0.67 (0.00–1.00) | 0.00 |  |
+|   runs after it | 5.67 (5.00–6.00) | 4.33 (3.00–6.00) |  |
+|   runs steered | 3.00 (2.00–5.00) | 1.67 (1.00–2.00) |  |
+| plan card notes | 0.33 (0.00–1.00) | 0.33 (0.00–1.00) |  |
+| plans | 1.00 | 1.00 |  |
+| plan steps | 6.00 (5.00–8.00) | 4.67 (4.00–6.00) |  |
+| lead turns | 5.00 | 4.00 |  |
+| member turns | 4.00 (1.00–10) | 1.67 (1.00–3.00) |  |
+| time to first row (s) | 42 (40–44) | 45 (44–45) | **worse** |
+| time to the report (s) | 521 (178–759) | 733 (634–806) | **worse** |
+| input tokens per lead turn (mean) | 69k (59k–77k) | 56k (51k–60k) | better |
+| input tokens, largest lead turn | 107k (97k–121k) | 88k (73k–98k) | better |
+| input tokens | 3.28M (2.49M–4.49M) | 2.06M (1.90M–2.24M) | better |
+|   of which coding sessions | 2.70M (2.14M–3.58M) | 1.69M (1.43M–1.87M) |  |
+| credits | 55 (35–90) | 38 (36–40) | better |
+| hidden tests passing | 21 | 21 |  |
+| hidden tests | 21 | 21 |  |
+|   of which the change (M2) | 7.00 | 7.00 |  |
+| team tests passing (their own count) | 28 | 31 (27–34) |  |
+| most rows for one message | 2.33 (2.00–3.00) | 3.33 (2.00–6.00) | **worse** |
+
+Failed checks, round 1: #1: the team's own tests pass / #2: the team's own tests pass; at most 1 card for the owner.
+
+Failed checks, round 2: #3: at most 1 card for the owner.
+
+
+## crew-day
+
+| measure | round 1 (3 runs) | round 2 (3 runs) | |
+|---|---|---|---|
+| pass | 0.33 (0.00–1.00) | 0.33 (0.00–1.00) |  |
+| score | 0.89 (0.83–1.00) | 0.94 (0.92–1.00) | better |
+| rows the owner read (cards incl.) | 7.33 (7.00–8.00) | 7.00 | better |
+| cards the owner answered | 0.33 (0.00–1.00) | 0.00 | better |
+| cards in the chat | 0.33 (0.00–1.00) | 0.00 | better |
+| words to read | 139 (137–141) | 125 (112–133) | better |
+| speakers to the owner (texts, plan cards) | 1.00 | 1.00 |  |
+| nodes behind any row | 1.33 (1.00–2.00) | 1.00 | better |
+| noisy texts | 1.00 | 0.00 | better |
+| narration openers | 0.00 | 0.00 |  |
+| role violations | 0.67 (0.00–1.00) | 0.67 (0.00–1.00) |  |
+| final report true | 1.00 | 1.00 |  |
+| blocked/failed steps | 0.33 (0.00–1.00) | 0.33 (0.00–1.00) |  |
+| silent stalls | 0.00 | 0.00 |  |
+| lead's reaction to a block (s) | 0.30 | 0.10 | better |
+| change of plan: first sign (s) | 15 (15–16) | 16 (15–18) | **worse** |
+|   new steps | 2.67 (1.00–5.00) | 2.33 (2.00–3.00) |  |
+|   new attempts on earlier steps | 1.00 | 0.00 |  |
+|   runs after it | 8.33 (7.00–10) | 5.33 (5.00–6.00) |  |
+|   runs steered | 2.00 (1.00–3.00) | 3.33 (3.00–4.00) |  |
+| plan card notes | 1.00 | 2.00 |  |
+| plans | 2.00 | 2.00 |  |
+| plan steps | 6.67 (5.00–9.00) | 6.33 (6.00–7.00) |  |
+| lead turns | 8.67 (8.00–9.00) | 9.33 (9.00–10) |  |
+| member turns | 1.67 (1.00–2.00) | 1.67 (1.00–3.00) |  |
+| time to first row (s) | 24 (21–27) | 33 (30–35) | **worse** |
+| time to the report (s) | 806 (730–923) | 714 (671–750) | better |
+| input tokens per lead turn (mean) | 79k (76k–83k) | 86k (72k–94k) | **worse** |
+| input tokens, largest lead turn | 135k (122k–153k) | 167k (136k–214k) | **worse** |
+| input tokens | 3.02M (2.78M–3.31M) | 2.92M (2.83M–3.01M) | better |
+|   of which coding sessions | 2.23M (2.00M–2.50M) | 2.02M (1.93M–2.07M) |  |
+| credits | 55 (53–57) | 57 (53–62) | **worse** |
+| crew rules in member packets | 6.00 (4.00–9.00) | 6.33 (6.00–7.00) | better |
+| member steps after the rules | 6.67 (5.00–9.00) | 6.33 (6.00–7.00) |  |
+| follow-up runs in an earlier session | 0.00 | 2.33 (2.00–3.00) | better |
+| follow-up runs | 2.00 (1.00–4.00) | 2.33 (2.00–3.00) |  |
+| most rows for one message | 2.33 (2.00–3.00) | 2.00 | better |
+
+Failed checks, round 1: #1: (b) the rules reached every member step's packet or brief; every role stays in its lane / #2: (b) the rules reached every member step's packet or brief; every role stays in its lane.
+
+Failed checks, round 2: #1: every role stays in its lane / #2: every role stays in its lane.

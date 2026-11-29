@@ -59,6 +59,20 @@ The integrated crew brain (`node-brain/collab` 11276bb9) against that baseline, 
 
 Regressions, each with its cause in the comparison: more input tokens per lead turn on the two smallest tasks (the lead now answers its agents' questions), the first row 9 to 13 s later, and in one `graphkit-plain` run of three a tester asking twice to run commands itself and a step that blocked a second time going to the owner before the lead.
 
+Round 2 of the crew brain (`node-brain/round2`) against round 1, same settings, `graphkit-plain` and `crew-day` three times each and `single-member`, `question-routing` and `blocked-member` once: [`collab-new-vs-r2.md`](../eval/node/results/collab-new-vs-r2.md), from [`collab-r2-real-all`](../eval/node/results/2026-11-29T19-37-48-collab-r2-real-all.md).
+
+| (five tasks) | round 1 | round 2 |
+| --- | --- | --- |
+| tasks passed (mean over repeats) | 3.7 | 4.0 |
+| cards the owner answered | 2.3 | 3.3 |
+| `crew-day`: member steps carrying all three crew rules | 18 of 20 | 19 of 19 |
+| `crew-day`: follow-up runs in an earlier session | 0 | 2.3 of 2.3 |
+| `question-routing`: input tokens per lead turn, mean and largest | 84k, 161k | 46k, 60k |
+| `graphkit-plain`: blocked steps, input tokens, credits | 1.3, 3.3M, 55 | 0, 2.1M, 38 |
+| input tokens, credits | 7.9M, 145 | 6.5M, 132 |
+
+Regressions, each with its cause in the comparison: in one `graphkit-plain` run the coder's node, after a coding run that ended without a structured result, ran commands with its own tools (4 cards); one more card in the single `blocked-member` run; and in two `crew-day` runs the lead told the coder to add the `--json` tests to the tester's file in the follow-up.
+
 ## Running it
 
 From the repository root, with the agent installed and signed in on this computer:
