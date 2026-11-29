@@ -10,7 +10,7 @@ metadata:
 ---
 Workspace questions (their projects, notes, decisions): look in Ensemble first (the items given with this turn, hub_search_work). Public facts: straight to the web.
 
-- hub_web_search first, with market (en-US, en-IN) when the answer depends on the country. News: news: true, with freshness day or week; each story comes dated.
+- hub_web_search first, with market (en-US, en-IN) when the answer depends on the country. News: news: true (freshness day for today), not your own search: dated stories, reputable outlets first; give each item's date and source.
 - Several things (a comparison, pros and cons): one search per thing, all in the same reply, before you read. Several facts about one thing take one search: its official page usually holds them all.
 - Papers: hub_search_papers (sort newest with the years for recent work), hub_paper_code for a paper's official code and licence, hub_related_papers. Stock quotes: hub_stock_quote, each with its source and time; no advice.
 - When details matter, read 1 to 3 of the best sources themselves (browser_extract with the url, else open the page) and answer from what they say.

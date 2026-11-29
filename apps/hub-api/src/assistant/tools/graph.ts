@@ -383,7 +383,15 @@ async function freshSearch(
       const found = await newsSearch(query, { market, freshness: freshness ?? "week" });
       return toolOk(
         found.hits.length ? `Found ${found.hits.length} news stories from ${when}.` : `No news stories from ${when}. Try other words, or a longer time.`,
-        { results: found.hits, provider: "news", engine: found.engine, freshness: freshness ?? "week", ...(found.note ? { note: found.note } : {}), ...trustForIngested("web") },
+        {
+          results: found.hits,
+          provider: "news",
+          engine: found.engine,
+          freshness: freshness ?? "week",
+          // The answer names each story's date and publisher: the major outlets (major: true) come first.
+          note: `${found.note ? `${found.note} ` : ""}Give each story's date and source with its link; stories from major outlets (major: true) come first; cite the original publisher, not an aggregator.`,
+          ...trustForIngested("web"),
+        },
       );
     }
     const { hits, engine } = await webSearchFrom(query, { market, freshness });

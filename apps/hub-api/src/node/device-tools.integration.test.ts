@@ -1230,3 +1230,33 @@ test("browser_find reads a snapshot on any computer; a click that would buy or a
     device.stop();
   }
 });
+
+test("recording a page opening starts on a blank tab, then opens the page in it, as calls every computer answers", async () => {
+  const mira = await person("Recording owner");
+  const { laptop, key } = await laptopFor(mira, "unattended", { nodeTools: 2, browser: 2, capture: { browser: true } });
+  const { node, room } = await createNode(mira);
+  const device = computer(laptop.id, key, (data) => {
+    const input = data.input as Record<string, unknown>;
+    if (data.name === "browser_open" && input.url === "about:blank") return { status: 200, body: { ok: true, summary: "Opened t7: about:blank.", result: { tab: "t7", url: "about:blank", title: "" }, evidence: [], refused: [] } };
+    if (data.name === "browser_record") return { status: 200, body: { ok: true, summary: "Recording video of t7.", result: { tab: "t7", recording: "video" }, evidence: [], refused: [] } };
+    return { status: 200, body: { ok: true, summary: "Opened t7: Example Domain (200).", result: { tab: "t7", url: "https://example.com/", title: "Example Domain", status: 200 }, evidence: [], refused: [] } };
+  });
+  try {
+    script = (turn) => (turn.transcript.includes("record example.com opening") ? { calls: [{ name: "browser_record", arguments: { action: "start", kind: "video", url: "https://example.com" } }], then: "Recording." } : { text: "ok" });
+    await say(mira, room.id, "record example.com opening");
+    assert.deepEqual(
+      device.heard.map((data) => [data.name, (data.input as Record<string, unknown>).url ?? null, (data.input as Record<string, unknown>).tab ?? null, (data.input as Record<string, unknown>).action ?? null]),
+      [
+        ["browser_open", "about:blank", null, null],
+        ["browser_record", null, "t7", "start"],
+        ["browser_open", "https://example.com", "t7", null],
+      ],
+      "the recording starts before the page loads",
+    );
+    const reply = (await replies(mira, room.id, node.id)).at(-1)!;
+    assert.match(reply.data.tools[0].summary, /Recording video of t7\. It started on a blank page, then opened t7: Example Domain/);
+    assert.match(reply.data.tools[0].summary, /browser_record \{tab: "t7", action: "stop"\}/);
+  } finally {
+    device.stop();
+  }
+});

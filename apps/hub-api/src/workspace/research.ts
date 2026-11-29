@@ -86,6 +86,10 @@ export interface SearchHit {
   /** A news story's publisher, and its site when the link goes through Google News. */
   source?: string;
   site?: string;
+  /** A news story from a major outlet or aggregator (`MAJOR_NEWS`): listed first. */
+  major?: boolean;
+  /** One of Google News's top stories for the topic asked, in its order. */
+  top?: boolean;
 }
 
 /** How recent results must be: the past day, week or month. */
@@ -223,12 +227,28 @@ export async function webSearch(query: string, signal?: AbortSignal, options: { 
 }
 
 /** Stories of the time asked, newest first; undated ones last. */
+/** Major news outlets and aggregators, by site: their stories come first (an undated profile on a minor site does not lead the day's news). */
+const MAJOR_NEWS = /(?:^|\.)(?:reuters\.com|apnews\.com|bbc\.co\.uk|bbc\.com|bloomberg\.com|ft\.com|wsj\.com|nytimes\.com|washingtonpost\.com|theguardian\.com|cnbc\.com|cnn\.com|npr\.org|axios\.com|economist\.com|theverge\.com|techcrunch\.com|arstechnica\.com|wired\.com|engadget\.com|theregister\.com|zdnet\.com|cnet\.com|venturebeat\.com|theinformation\.com|semafor\.com|aljazeera\.com|thehindu\.com|livemint\.com|economictimes\.indiatimes\.com|hindustantimes\.com|indianexpress\.com|ndtv\.com|nikkei\.com|asia\.nikkei\.com|scmp\.com|politico\.com|theatlantic\.com|lemonde\.fr|spiegel\.de|dw\.com)$/i;
+/** Their publishers' names, whole: "CNN Underscored" (shopping deals) is not CNN. Aggregators (Techmeme) find stories; the original is cited. */
+const MAJOR_SOURCE = /^(?:reuters|associated press|the associated press|ap|ap news|bbc|bbc news|the new york times|new york times|the wall street journal|wall street journal|the washington post|washington post|the guardian|guardian|bloomberg|financial times|the wall street journal|the new york times|the washington post|the guardian|cnbc|cnn|npr|axios|the economist|the verge|techcrunch|ars technica|wired|engadget|the register|zdnet|cnet|venturebeat|the information|semafor|al jazeera|the hindu|mint|the economic times|hindustan times|the indian express|ndtv|nikkei asia|south china morning post|politico)$/i;
+
+/** A story from a major outlet: by its publisher's exact name when the feed gives one, else by its site. */
+function majorOutlet(hit: SearchHit): boolean {
+  if (hit.source?.trim()) return MAJOR_SOURCE.test(hit.source.trim());
+  try {
+    return MAJOR_NEWS.test(new URL(hit.site ?? hit.url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Stories of the time asked: the major outlets first, then newest first; undated ones last. */
 function freshFirst(hits: SearchHit[], freshness: Freshness, limit: number): SearchHit[] {
   const since = Date.now() - FRESH_MS[freshness];
   return hits
     .filter((hit) => !hit.published || Date.parse(hit.published) >= since)
-    .map((hit, order) => ({ hit, order }))
-    .sort((a, b) => (b.hit.published ?? "").localeCompare(a.hit.published ?? "") || a.order - b.order)
+    .map((hit, order) => ({ hit: majorOutlet(hit) ? { ...hit, major: true } : hit, order }))
+    .sort((a, b) => Number(Boolean(b.hit.major)) - Number(Boolean(a.hit.major)) || (b.hit.published ?? "").localeCompare(a.hit.published ?? "") || a.order - b.order)
     .map((row) => row.hit)
     .slice(0, limit);
 }
@@ -274,8 +294,45 @@ async function googleNews(query: string, market: string | null, freshness: Fresh
   url.searchParams.set("ceid", `${country}:${language}`);
   const reply = await researchGet(url, { service: "Google News", accept: "application/rss+xml,application/xml;q=0.9,*/*;q=0.5", signal, timeoutMs: SEARCH_TIMEOUT_MS });
   if (reply.status !== 200) throw new ResearchError(`Google News answered ${reply.status}.`);
+  return googleItems(reply.text);
+}
+
+/** Google News's topics, by the words that ask for them. */
+const NEWS_TOPICS: Array<[RegExp, string, string]> = [
+  [/\b(?:tech|technology|ai|gadgets?|software|internet|startups?)\b/i, "TECHNOLOGY", "technology"],
+  [/\b(?:business|markets?|economy|finance|financial)\b/i, "BUSINESS", "business"],
+  [/\bscience\b/i, "SCIENCE", "science"],
+  [/\bhealth\b/i, "HEALTH", "health"],
+  [/\bsports?\b/i, "SPORTS", "sports"],
+  [/\b(?:entertainment|movies?|films?|music|celebrit(?:y|ies))\b/i, "ENTERTAINMENT", "entertainment"],
+  [/\b(?:world|international|global)\b/i, "WORLD", "world"],
+];
+/** A request for the day's main stories rather than news about one thing. */
+const TOP_ASK = /\b(?:top|biggest|big|major|main|most important|headlines?|trending)\b/i;
+
+/** The Google News topic a query asks the top stories of ("the biggest tech news today"), or null. */
+export function headlineTopic(query: string): { id: string; name: string } | null {
+  if (!TOP_ASK.test(query)) return null;
+  const found = NEWS_TOPICS.find(([words]) => words.test(query));
+  return found ? { id: found[1], name: found[2] } : null;
+}
+
+/** Google News's top stories for a topic now, in its own order (its editors' and ranking's choice of the day's main stories). */
+async function googleTopStories(topic: string, market: string | null, signal?: AbortSignal): Promise<SearchHit[]> {
+  const [language, country] = (market ?? "en-US").split("-") as [string, string];
+  const url = new URL(`https://news.google.com/rss/headlines/section/topic/${topic}`);
+  url.searchParams.set("hl", `${language}-${country}`);
+  url.searchParams.set("gl", country);
+  url.searchParams.set("ceid", `${country}:${language}`);
+  const reply = await researchGet(url, { service: "Google News", accept: "application/rss+xml,application/xml;q=0.9,*/*;q=0.5", signal, timeoutMs: SEARCH_TIMEOUT_MS });
+  if (reply.status !== 200) throw new ResearchError(`Google News answered ${reply.status}.`);
+  return googleItems(reply.text).map((hit) => ({ ...hit, top: true }));
+}
+
+/** The stories of a Google News feed: its link, the title without " - Publisher", the publisher, its site and the date. */
+function googleItems(xml: string): SearchHit[] {
   const hits: SearchHit[] = [];
-  for (const item of reply.text.split(/<item>/i).slice(1)) {
+  for (const item of xml.split(/<item>/i).slice(1)) {
     const link = xmlField(item, "link");
     if (!/^https:\/\//i.test(link)) continue;
     const source = xmlField(item, "source");
@@ -295,15 +352,41 @@ async function googleNews(query: string, market: string | null, freshness: Fresh
 export async function newsSearch(
   query: string,
   options: { signal?: AbortSignal; market?: string | null; freshness?: Freshness; limit?: number } = {},
-): Promise<{ hits: SearchHit[]; engine: "bing_news" | "google_news"; note?: string }> {
+): Promise<{ hits: SearchHit[]; engine: "bing_news" | "google_news" | "google_news_top"; note?: string }> {
   const freshness = options.freshness ?? "week";
   const market = searchMarket(options.market);
   const limit = options.limit ?? 10;
   const failures: string[] = [];
   let answered: "bing_news" | "google_news" | null = null;
+  // "The biggest tech news today": a word search finds stories that use the words, not the day's main ones. Google
+  // News's top stories for the topic come first, in its order, then the word search's that it does not have.
+  const topic = headlineTopic(query);
+  let top: SearchHit[] = [];
+  if (topic) {
+    try {
+      const since = Date.now() - FRESH_MS[freshness];
+      top = (await googleTopStories(topic.id, market, options.signal)).filter((hit) => !hit.published || Date.parse(hit.published) >= since).slice(0, 8);
+    } catch (error) {
+      if (options.signal?.aborted) throw error;
+    }
+  }
+  const withTop = (hits: SearchHit[]) => {
+    const seen = new Set(top.map((hit) => hit.title.toLowerCase()));
+    return [...top, ...hits.filter((hit) => !seen.has(hit.title.toLowerCase()))].slice(0, Math.max(limit, top.length + 3));
+  };
+  const topNote = topic && top.length ? `The first ${top.length} are Google News's top stories for ${topic.name} now, in its order; their links open through Google News, the publisher beside each.` : "";
+  if (top.length >= 3) {
+    let rest: SearchHit[] = [];
+    try {
+      rest = freshFirst(await bingNews(query, market, freshness, options.signal), freshness, limit);
+    } catch (error) {
+      if (options.signal?.aborted) throw error;
+    }
+    return { hits: withTop(rest), engine: "google_news_top", note: topNote };
+  }
   try {
     const hits = freshFirst(await bingNews(query, market, freshness, options.signal), freshness, limit);
-    if (hits.length) return { hits, engine: "bing_news" };
+    if (hits.length) return { hits: withTop(hits), engine: "bing_news", ...(topNote ? { note: topNote } : {}) };
     answered = "bing_news";
   } catch (error) {
     if (options.signal?.aborted) throw error;
