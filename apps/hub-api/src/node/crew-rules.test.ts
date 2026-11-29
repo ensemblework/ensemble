@@ -13,6 +13,23 @@ test("a crew rule is saved only as the owner's own words, word for word", () => 
   assert.equal(ownersWords("keep commits small", ["Keep commits tiny."]), false);
 });
 
+test("a crew rule is a whole sentence, line or list item of the owner's message, or a run of them; never a part of one", () => {
+  assert.equal(ownersWords("delete the old tests", ["Do not delete the old tests."]), false, "the words inside a sentence that says the opposite");
+  assert.equal(ownersWords("Do not delete the old tests", ["Do not delete the old tests."]), true);
+  assert.equal(ownersWords("push to main", ["Never push to main; keep commits small."]), false);
+  assert.equal(ownersWords("never push to main", ["Never push to main; keep commits small."]), true, "a clause of its own");
+  assert.equal(ownersWords("keep commits small", ["Never push to main; keep commits small."]), true);
+  const message = "Thanks for today.\nFrom now on:\n- Run the linter before each commit.\n- Keep commits small.\nAnd write a test for every bug you fix. Then report.";
+  assert.equal(ownersWords("Run the linter before each commit", [message]), true, "a list item");
+  assert.equal(ownersWords("run the linter", [message]), false);
+  assert.equal(ownersWords("Run the linter before each commit. Keep commits small.", [message]), true, "a run of list items");
+  assert.equal(ownersWords("And write a test for every bug you fix", [message]), true, "a sentence");
+  assert.equal(ownersWords("write a test for every bug you fix", [message]), false, "not the sentence the owner wrote");
+  assert.equal(ownersWords("keep commits small, run the tests before saying done", said), true, "a run of the items of a list after a colon");
+  assert.equal(ownersWords("commits small", said), false);
+  assert.equal(ownersWords("delete the old tests", ["Remember: do not, under any circumstances, delete the old tests."]), false, "a sentence with commas is not a list");
+});
+
 test("rules are added once, replaced or cleared, and stay within their limits", () => {
   const added = changeRules(["keep commits small"], "add", ["Keep commits small.", "never push"]);
   assert.deepEqual(added, { rules: ["keep commits small", "never push"], problems: [] }, "the same rule in other case or punctuation is kept once");

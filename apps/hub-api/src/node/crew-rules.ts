@@ -33,11 +33,60 @@ function normal(text: string): string {
     .toLowerCase();
 }
 
-/** Whether a rule is the owner's words: it says something (two words or more) and one of their messages has it word for word. */
+/** A text's words, in order, without its punctuation: how two units are compared. */
+const key = (text: string): string => (normal(text).match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu) ?? []).join(" ");
+
+/** Words a list item never ends with: "do not, under any circumstances, delete it" is one sentence, not a list. */
+const DANGLING = /\b(?:not|never|no|nor|don't|dont|cannot|can't|won't|shouldn't|mustn't)$/;
+
+/**
+ * A text in the units its owner wrote it in: lines, list items (their markers dropped) and sentences or clauses (ended
+ * by . ! ? ; or a colon), in order. `lists`: the items of a list written after a colon on one line ("Rules: keep commits
+ * small, run the tests, never push"), each of two words or more.
+ */
+function unitsOf(text: string): { units: string[]; lists: string[][] } {
+  const units: string[] = [];
+  const lists: string[][] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/^\s*(?:[-*•+]|\d+[.)])\s+/, "").trim();
+    if (!line) continue;
+    const parts = line.split(/(?<=[.!?;:])\s+/).filter((part) => key(part));
+    units.push(...parts);
+    for (const [index, part] of parts.entries()) {
+      if (index === 0 || !parts[index - 1]!.trimEnd().endsWith(":")) continue;
+      const items = part.split(/,\s+/).map((item) => item.replace(/^(?:and|or)\s+/i, ""));
+      if (items.length > 1 && items.every((item) => key(item).split(" ").length >= 2 && !DANGLING.test(key(item)))) lists.push(items);
+    }
+  }
+  return { units, lists };
+}
+
+/** Whether `wanted` (by its words) is a run of consecutive units. */
+function isRun(units: readonly string[], wanted: string): boolean {
+  const keys = units.map(key);
+  for (let start = 0; start < keys.length; start += 1) {
+    let joined = "";
+    for (let end = start; end < keys.length; end += 1) {
+      joined = joined ? `${joined} ${keys[end]}` : keys[end]!;
+      if (joined === wanted) return true;
+      if (joined.length >= wanted.length || !wanted.startsWith(`${joined} `)) break;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether a rule is the owner's words: it says something (two words or more) and is, word for word, a whole sentence,
+ * line or list item of one of their messages, or a run of them. A part of a sentence never is ("delete the old tests"
+ * of "Do not delete the old tests").
+ */
 export function ownersWords(rule: string, said: readonly string[]): boolean {
-  const wanted = normal(rule).replace(/^["'\-•*\s]+|["'.,;:!?\s]+$/g, "");
-  if (wanted.length < 6 || wanted.split(" ").filter(Boolean).length < 2) return false;
-  return said.some((text) => normal(text).includes(wanted));
+  const wanted = key(rule);
+  if (wanted.length < 6 || wanted.split(" ").length < 2) return false;
+  return said.some((text) => {
+    const { units, lists } = unitsOf(text.slice(0, 8_000));
+    return isRun(units, wanted) || lists.some((items) => isRun(items, wanted));
+  });
 }
 
 /**

@@ -523,7 +523,7 @@ test("the owner's crew rules: the lead keeps them in their words, every member's
     return { text: "(no reply)" };
   };
   await post(mira, room.id, "@manager Rules for everyone in this crew from now on: keep commits small, never push.");
-  assert.match(toolResults.join("\n"), /These are not your owner's words, as written in their messages here: “always use tabs”/, "only the owner's own words are kept");
+  assert.match(toolResults.join("\n"), /These are not whole sentences of your owner's messages here, as written: “always use tabs”/, "only the owner's own words are kept");
   await post(mira, room.id, "@manager no tabs, then");
   const settings = (await h.prisma.nodeRoom.findUniqueOrThrow({ where: { id: room.id } })).settings as { crewRules?: { rules: string[] } };
   assert.deepEqual(settings.crewRules?.rules, ["keep commits small", "never push"]);
