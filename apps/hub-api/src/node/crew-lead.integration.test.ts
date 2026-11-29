@@ -453,3 +453,13 @@ test("the owner asking how it is going mid-plan is never taken as a change of pl
   assert.deepEqual(plan.steps[0]!.attempts.map((row) => row.reason), ["first"], "nothing steered or redone");
   assert.ok((await read(mira, room.id)).some((row) => row.kind === "text" && row.body.includes("Still comparing")), "the question got its answer");
 });
+
+test("the plan card opens with the lead's line; a lead that wrote none gets the plan's goal there, never a bare \"Plan\"", async () => {
+  const mira = await person("Mira");
+  const { room } = await crew(mira, ["manager", "researcher"]);
+  script = (turn) => (turn.slug === "manager" ? { calls: [{ name: "node_assign", arguments: { to: "researcher", deliverable: "Compare the three vendors' prices." } }], then: "(no reply)" } : { calls: [{ name: "node_step_report", arguments: { outcome: "done", summary: "B 89." } }], then: "(no reply)" });
+  await post(mira, room.id, "@manager compare the vendors");
+  const card = (await read(mira, room.id)).find((row) => row.kind === "plan")!;
+  assert.notEqual(card.body, "Plan");
+  assert.match(card.body, /Compare the three vendors' prices/);
+});

@@ -634,12 +634,14 @@ export async function stepRow(db: Db, planId: string, stepId: string): Promise<N
 /** The lead's turn ended: its reply (when it was posted in the plan's room) opens the plan, and the steps that can start, start. */
 export async function startPlan(app: FastifyInstance, planId: string, intro: string | null): Promise<void> {
   const card = await app.prisma.nodeMessage.findUnique({ where: { id: planId }, select: { body: true } });
-  await mutateMission({ prisma: app.prisma, app }, planId, (draft) => {
+  await mutateMission({ prisma: app.prisma, app }, planId, (draft, mission) => {
     if (draft.mission.status !== "draft") return false;
     // A plan whose first step could not be added is never opened: it ends stopped, with nothing to report.
     draft.mission.status = draft.steps.length ? "running" : "stopped";
     draft.missionDirty = true;
-    return { body: intro?.trim() ? truncateText(intro.trim(), 6000) : card?.body || "Plan" };
+    // The lead's one line opens the card; a lead that wrote none gets the plan's goal there, never a bare "Plan".
+    const goal = mission.goal?.replace(/\s+/g, " ").trim();
+    return { body: intro?.trim() ? truncateText(intro.trim(), 6000) : card?.body?.trim() && card.body !== "Plan" ? card.body : goal ? truncateText(goal, 300) : "Plan" };
   });
 }
 
@@ -1173,7 +1175,7 @@ export function reportNote(data: PlanData, judgement: string[] = judgementOf(dat
 export const reportTemplate = (otherwise = false): string[] => [
   `${otherwise ? "Otherwise write" : "Write"} your owner the final report, in at most 5 lines (a plan of several members may add one line per member's result):`,
   "- First, the outcome in one sentence: what now exists or changed for them.",
-  "- Then the evidence, in one to three short lines (tests “41 passed at a1b2c3d”, checked in the browser, the file attached).",
+  "- Then the evidence, in one to three short lines (tests “41 passed at a1b2c3d” and the command that runs them, checked in the browser, the file attached).",
   "- Only if true, one line: what is not done or not verified.",
   "- Only if needed, one line: the one decision they must make, or one natural next step, never both.",
   "No step recap, no step ids, no tool, session or agent names, no praise, no “let me know”.",
