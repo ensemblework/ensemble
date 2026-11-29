@@ -103,6 +103,8 @@ export type PlanStep = {
   packetVersion?: number;
   /** An integration step: the builds whose worktrees or snapshots it brings into the folder (B13). */
   integrates?: string[];
+  /** spec: a tester's tests written from the spec while the build goes on, as the lead marked it (node/packet.ts `specTests`). */
+  tests?: "spec";
   requirementIds: string[];
   status: StepStatus;
   held: boolean;
@@ -204,6 +206,7 @@ function stepState(row: NodeStep): StepState {
     after: [...row.after],
     verifies: row.verifies,
     requirementIds: [...row.requirementIds],
+    ...(row.tests === "spec" ? { tests: "spec" as const } : {}),
     status: row.status as StepStatus,
     outcome: row.outcome as StepOutcome,
     attempt: row.attempt,
@@ -329,6 +332,7 @@ function project(mission: NodeMission, rows: NodeStep[], leadHandle: string): Pl
         ...(row.supersededBy ? { supersededBy: row.supersededBy } : {}),
         ...(row.packetVersion ? { packetVersion: row.packetVersion } : {}),
         ...(integratesOf(row).length ? { integrates: integratesOf(row) } : {}),
+        ...(row.tests === "spec" ? { tests: "spec" as const } : {}),
         requirementIds: step.requirementIds,
         status: step.status,
         held: Boolean(holder),
@@ -1318,6 +1322,7 @@ export async function createPlan(
           integrates: (step.integrates ?? []).map((id) => ids.get(id)!).filter(Boolean),
           requirementIds: step.requirementIds,
           acceptanceIds: step.acceptanceIds ?? [],
+          ...(step.tests ? { tests: step.tests } : {}),
           ...(run ? { run: run as Prisma.InputJsonValue } : {}),
         },
       });
@@ -1431,6 +1436,7 @@ export async function revisePlan(
           integrates: (step.integrates ?? []).map((ref) => resolve(ref)).filter((id): id is string => Boolean(id)),
           requirementIds: step.requirementIds.length ? step.requirementIds : (old?.requirementIds ?? []),
           acceptanceIds: step.acceptanceIds ?? old?.acceptanceIds ?? [],
+          ...(step.tests ? { tests: step.tests } : {}),
           ...(run ? { run: run as Prisma.InputJsonValue } : {}),
         },
       });

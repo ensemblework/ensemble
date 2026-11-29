@@ -108,7 +108,7 @@ async function post(user: HttpUser, roomId: string, body: string) {
 
 /** The live run of a step: its node run and job. */
 async function runOf(planId: string, stepKind: "build" | "verify", index = 0) {
-  const step = await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: planId, kind: stepKind } });
+  const step = await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: planId, kind: stepKind, tests: null }, orderBy: { position: "asc" } });
   const runs = await h.prisma.nodeRun.findMany({ where: { planId, planStep: step.id }, orderBy: { createdAt: "asc" } });
   const run = runs[index];
   assert.ok(run, `run ${index} of the ${stepKind} step`);
@@ -454,22 +454,27 @@ test("a tester's tests from the spec go straight to a coding session beside the 
     ...PLAN,
     steps: [
       { id: "build", to: "builder", kind: "build", requirementIds: ["R1"], brief: "Escape | in record titles in Markdown tables." },
-      { id: "tests", to: "tester", kind: "other", requirementIds: ["R1"], brief: "Write tests/test_tables.py from the spec, not from the code." },
+      { id: "tests", to: "tester", kind: "build", tests: "spec", requirementIds: ["R1"], brief: "Write tests/test_tables.py from the spec, not from the code." },
       { id: "check", to: "tester", kind: "verify", requirementIds: ["R1"], brief: "Run the tests against the build.", after: ["build", "tests"], verifies: "build" },
     ],
   };
+  // Tests marked from the spec that wait for the build are not: the plan is refused before anything starts.
+  const waiting = { ...plan, steps: plan.steps.map((row) => (row.id === "tests" ? { ...row, after: ["build"] } : row)) };
+  script = (turn) => (turn.slug === "manager" && turn.transcript.includes("once it is built") ? { calls: [{ name: "node_plan", arguments: waiting }], then: "Planning." } : { text: "(no reply)" });
+  await post(mira, room.id, "Please fix the tables bug; tests once it is built.");
+  assert.equal(await h.prisma.nodeMission.count({ where: { originRoomId: room.id } }), 0);
   script = (turn) => (turn.slug === "manager" && turn.transcript.includes("fix the tables") ? { calls: [{ name: "node_plan", arguments: plan }], then: "Building; tests from the spec at the same time." } : { text: "(no reply)" });
   await post(mira, room.id, "Please fix the tables bug; the tester writes tests from the spec.");
   const mission = await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } });
   const build = await runOf(mission.id, "build");
-  const testsStep = await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: mission.id, kind: "other" } });
+  const testsStep = await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: mission.id, tests: "spec" } });
   const testRuns = await h.prisma.nodeRun.findMany({ where: { planId: mission.id, planStep: testsStep.id } });
   assert.equal(testRuns.length, 1, "the tests run in a coding session at once, while the build still runs");
   assert.notEqual(testRuns[0]!.sessionId, build.run.sessionId);
   const testsJob = await h.prisma.workspaceJob.findUniqueOrThrow({ where: { id: testRuns[0]!.jobId }, include: { task: { select: { description: true } } } });
   assert.match([testsJob.task?.description, testsJob.instructions].join("\n"), /You write the tests only: @builder builds the code in step s1-[0-9a-f]{6} at the same time/);
   assert.match(build.job.instructions ?? "", /The tests for this work are @tester's \(step s2-[0-9a-f]{6}\), written from the spec while you build\. Do not write or edit test files/);
-  assert.deepEqual(seen.map((turn) => turn.slug), ["manager"], "no turn of the tester's own: no computer cards of its own tools");
+  assert.deepEqual(seen.map((turn) => turn.slug), ["manager", "manager"], "no turn of the tester's own: no computer cards of its own tools");
   // Its tests fail against a build not finished yet: the step is done (its tests are written), and the check judges the build.
   await finish(testsJob.id, { outcome: "done", summary: "Wrote tests/test_tables.py; 2 fail against the build so far.", checks: [{ name: "python3 -m unittest tests/test_tables.py", verdict: "fail", detail: "2 failures" }], subject: { commit: "t1" } });
   const tests = await h.prisma.nodeStep.findUniqueOrThrow({ where: { missionId_id: { missionId: mission.id, id: testsStep.id } } });
@@ -487,7 +492,7 @@ test("a follow-up build after a plan whose tester wrote the tests from the spec 
     ...PLAN,
     steps: [
       { id: "build", to: "builder", kind: "build", requirementIds: ["R1"], brief: "Escape | in record titles in Markdown tables." },
-      { id: "tests", to: "tester", kind: "other", requirementIds: ["R1"], brief: "Write tests/test_tables.py from the spec." },
+      { id: "tests", to: "tester", kind: "build", tests: "spec", requirementIds: ["R1"], brief: "Write tests/test_tables.py from the spec." },
       { id: "check", to: "tester", kind: "verify", requirementIds: ["R1"], brief: "Run the tests against the build.", after: ["build", "tests"], verifies: "build" },
     ],
   };
@@ -498,7 +503,7 @@ test("a follow-up build after a plan whose tester wrote the tests from the spec 
   };
   await post(mira, room.id, "Please fix the tables bug; the tester writes tests from the spec.");
   const first = await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } });
-  const testsStep = await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: first.id, kind: "other" } });
+  const testsStep = await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: first.id, tests: "spec" } });
   const build = await runOf(first.id, "build");
   const testsRun = await h.prisma.nodeRun.findFirstOrThrow({ where: { planId: first.id, planStep: testsStep.id } });
   await finish(testsRun.jobId, { outcome: "done", summary: "Wrote the tests.", subject: { commit: "t1" } });

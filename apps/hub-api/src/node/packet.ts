@@ -127,23 +127,17 @@ function located(data: Pick<PlanData, "constraints">): boolean {
 }
 
 /**
- * Tests written from the spec while the build goes on, known from the plan's shape alone (never from anyone's words):
- * a step of a member that checks work in this plan (it has a verify or review step), which a check of a build comes
- * after, and which is neither that build, a step of its builder, a check nor research. Each maps to the build its
- * tests are for. The build's packet leaves the tests to their author; the tests run in a coding session.
+ * Tests written from the spec while the build goes on: only the steps the lead marked so (`tests: "spec"`, checked by
+ * node/plan-contract.ts `specTestProblems`), never guessed from the plan's shape or anyone's words. Each maps to the
+ * build its tests are for: the build of another member that a check coming after them verifies. The build's packet
+ * leaves the tests to their author; the tests run in a coding session.
  */
-export function specTests(data: { steps: ReadonlyArray<Pick<PlanStep, "id" | "nodeId" | "verifies" | "after" | "supersededBy"> & { kind: string }> }): Map<string, string> {
+export function specTests(data: { steps: ReadonlyArray<Pick<PlanStep, "id" | "nodeId" | "verifies" | "after" | "supersededBy" | "tests"> & { kind: string }> }): Map<string, string> {
   const live = data.steps.filter((row) => !row.supersededBy);
-  const checkers = new Set(live.filter((row) => CHECKING_KINDS.has(row.kind)).map((row) => row.nodeId));
   const found = new Map<string, string>();
-  for (const check of live.filter((row) => CHECKING_KINDS.has(row.kind) && row.verifies)) {
-    const build = live.find((row) => row.id === check.verifies);
-    if (!build || build.kind !== "build") continue;
-    for (const id of check.after) {
-      const tests = live.find((row) => row.id === id);
-      if (!tests || tests.id === build.id || found.has(tests.id) || CHECKING_KINDS.has(tests.kind) || tests.kind === "research" || tests.nodeId === build.nodeId || !checkers.has(tests.nodeId)) continue;
-      found.set(tests.id, build.id);
-    }
+  for (const tests of live.filter((row) => row.tests === "spec")) {
+    const check = live.find((row) => CHECKING_KINDS.has(row.kind) && row.after.includes(tests.id) && live.some((build) => build.id === row.verifies && build.kind === "build" && build.id !== tests.id && build.nodeId !== tests.nodeId));
+    if (check?.verifies) found.set(tests.id, check.verifies);
   }
   return found;
 }

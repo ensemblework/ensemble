@@ -225,7 +225,7 @@ async function earlierTests(prisma: PrismaClient, data: PlanData, step: Pick<Pla
   const folder = folderName(data.constraints);
   for (const mission of missions) {
     if (!here.has(mission.id) || folderName(mission.constraints) !== folder) continue;
-    const tests = specTests({ steps: mission.steps.map((row) => ({ id: row.id, kind: row.kind, nodeId: row.nodeId, verifies: row.verifies, after: [...row.after], supersededBy: row.supersededBy })) });
+    const tests = specTests({ steps: mission.steps.map((row) => ({ id: row.id, kind: row.kind, nodeId: row.nodeId, verifies: row.verifies, after: [...row.after], supersededBy: row.supersededBy, ...(row.tests === "spec" ? { tests: "spec" as const } : {}) })) });
     if (tests.size) return [...tests.keys()].map((id) => ({ handle: mission.steps.find((row) => row.id === id)!.handle, step: id }));
   }
   return [];

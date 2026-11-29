@@ -479,14 +479,14 @@ test("a packet with the most crew rules, a long part and the owner's words still
 /** graphkit as the owner set the roles: @coder builds, @tester writes tests from the spec at the same time, then runs them against the build. */
 function specFirst(over: { tests?: Partial<PlanStep>; build?: Partial<PlanStep> } = {}) {
   const build = step({ id: "s1", handle: "coder", nodeId: "coder", kind: "build", requirementIds: ["R1"], brief: "Implement graphkit in graphkit/.", ...over.build });
-  const tests = step({ id: "s2", handle: "tester", nodeId: "tester", kind: "other", requirementIds: ["R1"], brief: "Write tests/test_graph.py from the spec, not from the code.", ...over.tests });
+  const tests = step({ id: "s2", handle: "tester", nodeId: "tester", kind: "build", tests: "spec", requirementIds: ["R1"], brief: "Write tests/test_graph.py from the spec, not from the code.", ...over.tests });
   const check = step({ id: "s3", handle: "tester", nodeId: "tester", kind: "verify", verifies: "s1", after: ["s1", "s2"], requirementIds: ["R1"], status: "waiting" });
   return { build, tests, check, data: plan([build, tests, check]) };
 }
 
-test("spec-first tests are the tester's: known from the plan's shape, the build's packet says so, and the tests go straight to a coding agent", () => {
+test("spec-first tests are the tester's: known from the step the lead marked, the build's packet says so, and the tests go straight to a coding agent", () => {
   const { build, tests, check, data } = specFirst();
-  assert.deepEqual([...specTests(data)], [["s2", "s1"]], "a step of a member that checks, which the build's check comes after");
+  assert.deepEqual([...specTests(data)], [["s2", "s1"]], "the step marked tests: spec, which the build's check comes after");
   assert.equal(dispatchable(data, tests, "first"), true, "the tests run in a coding session, as the build does");
   assert.equal(dispatchable(plan([build, tests, check], { constraints: {} }), tests, "first"), false, "with no folder its node decides where");
   assert.equal(dispatchable(data, check, "first"), true);
@@ -495,8 +495,19 @@ test("spec-first tests are the tester's: known from the plan's shape, the build'
   const tester = compilePacket(data, tests, "first", { ...who, node: { ...who.node, handle: "tester" } });
   assert.match(tester.prompt, /You write the tests only: @coder builds the code in step s1 at the same time\. Do not write or change its code\. Your step is done when your tests are in the project: report done with the command that runs them, and put any test that fails against the build in your summary; the check after both judges the build\./);
   assert.doesNotMatch(tester.prompt, /The tests for this work are/);
-  // The same tests as a build step of the tester's are found the same way.
-  assert.deepEqual([...specTests(specFirst({ tests: { kind: "build" } }).data)], [["s2", "s1"]]);
+  // The same step, not marked: not tests from the spec, whatever its shape.
+  const { tests: _flag, ...plain } = tests;
+  assert.deepEqual([...specTests(plan([build, plain as PlanStep, check]))], []);
+});
+
+test("a reviewer's own writing that the review comes after is not tests from the spec", () => {
+  const build = step({ id: "b1", handle: "coder", nodeId: "coder", kind: "build" });
+  const docs = step({ id: "w1", handle: "reviewer", nodeId: "reviewer", kind: "write", brief: "Write docs/usage.md." });
+  const review = step({ id: "r1", handle: "reviewer", nodeId: "reviewer", kind: "review", verifies: "b1", after: ["b1", "w1"] });
+  const data = plan([build, docs, review]);
+  assert.deepEqual([...specTests(data)], []);
+  assert.doesNotMatch(compilePacket(data, docs, "first", who).prompt, /You write the tests only/);
+  assert.doesNotMatch(compilePacket(data, build, "first", who).prompt, /The tests for this work are/);
 });
 
 test("a repair of the build still gets the failing tests, and leaves them to the tester", () => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assignmentPlan, BRIEF_MAX, mergeConstraints, renderConstraints, selfWorkProblems, validatePlan, type PlanShape } from "./plan-contract.js";
+import { assignmentPlan, BRIEF_MAX, mergeConstraints, renderConstraints, selfWorkProblems, specTestProblems, StepInput, validatePlan, type PlanShape } from "./plan-contract.js";
 
 const req = (id: string, acceptance: string[] = []) => ({ id, acceptance: acceptance.map((a) => ({ id: a })) });
 const step = (id: string, kind: string, requirementIds: string[], after: string[] = [], verifies?: string) => ({ id, kind, requirementIds, after, ...(verifies ? { verifies } : {}) });
@@ -174,6 +174,22 @@ test("a tester writes tests from the spec while the build runs; the check that r
   };
   assert.deepEqual(validatePlan(plan), []);
   assert.deepEqual(selfWorkProblems(plan.steps.map((row) => ({ id: row.id, kind: row.kind, worker: (row as { worker: string }).worker })), "lead", ["coder", "tester"]), []);
+});
+
+test("a step is a tester's tests from the spec only when the lead says so (tests: spec): a tester's build, with no after on the build, which a check of the build comes after", () => {
+  assert.equal(StepInput.parse({ id: "t1", to: "tester", kind: "build", brief: "Write tests from the spec.", tests: "spec" }).tests, "spec");
+  assert.throws(() => StepInput.parse({ id: "t1", to: "tester", kind: "build", brief: "Write tests.", tests: "unit" }));
+  const at = (over: Partial<{ kind: string; role: string | null; after: string[]; check: boolean }> = {}) => [
+    { id: "b1", kind: "build", after: [], verifies: null, who: "coder", role: "developer" },
+    { id: "t1", kind: over.kind ?? "build", after: over.after ?? [], verifies: null, who: "tester", role: over.role === undefined ? "tester" : over.role, tests: "spec" as const },
+    ...(over.check === false ? [] : [{ id: "v1", kind: "verify", after: ["b1", "t1"], verifies: "b1", who: "tester", role: "tester" }]),
+  ];
+  assert.deepEqual(specTestProblems(at()), []);
+  assert.deepEqual(specTestProblems(at({ role: null })), [], "a step of a plan made before, whose member is not known here, is not judged by role");
+  assert.match(specTestProblems(at({ kind: "write" })).join(" "), /“t1” is tests from the spec \(tests: spec\): make it kind build/);
+  assert.match(specTestProblems(at({ role: "reviewer" })).join(" "), /“t1” is tests from the spec, but @tester is not the crew's tester/);
+  assert.match(specTestProblems(at({ after: ["b1"] })).join(" "), /Tests from the spec start at once: “t1” comes after “b1”, the build they test; leave it out of after/);
+  assert.match(specTestProblems(at({ check: false })).join(" "), /“t1” is tests from the spec: add the check that runs them against the build, after both/);
 });
 
 test("with parallel worktrees or snapshots, tests from the spec are written by the check after the build, not by a build step of their own", () => {

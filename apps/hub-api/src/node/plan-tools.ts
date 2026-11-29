@@ -14,7 +14,8 @@ import { z } from "zod";
 import { Prisma, type NodeAgent, type NodeRoom, type PrismaClient } from "@prisma/client";
 import { defineTool, toolOk, ToolBlockedError, type AnyHubTool } from "../assistant/types.js";
 import { createPlan, kindFromRole, loadPlan, missionEnded, PlanError, planLimits, planVisibility, revisePlan, type PlanNode } from "./plans.js";
-import { ArtifactInput, assignmentPlan, BRIEF_MAX, Constraints, Deferral, mergeConstraints, PlanInput, RequirementInput, selfWorkProblems, StepInput, validatePlan } from "./plan-contract.js";
+import { ArtifactInput, assignmentPlan, BRIEF_MAX, Constraints, Deferral, mergeConstraints, PlanInput, RequirementInput, selfWorkProblems, specTestProblems, StepInput, validatePlan } from "./plan-contract.js";
+import { roleCharter } from "./charters.js";
 import { openConflicts } from "./missions-core.js";
 import { crewRoomFor, type NodeScope } from "./tools.js";
 import { crewAddTool, findCrew, memberHandles, notInCrew } from "./crew.js";
@@ -43,6 +44,9 @@ async function coordinatedMembers(prisma: PrismaClient, room: NodeRoom | null, l
 }
 
 const looseHandle = (text: string) => text.toLowerCase().replace(/^@/, "").replace(/[^a-z0-9]+/g, "");
+
+/** A node's crew role (node/charters.ts), for the steps only a role may take (tests from the spec). */
+const roleOf = (row: Pick<NodeAgent, "role" | "slug"> | undefined): string | null => (row ? (roleCharter(row)?.id ?? null) : null);
 
 /**
  * The owner's node for a handle: their own active, lasting nodes (and the lead itself, for its own steps). A handle
@@ -97,6 +101,7 @@ async function proposePlan(scope: NodeScope, given: PlanInput, fix: string): Pro
   const members = await coordinatedMembers(prisma, found, node);
   const problems = [
     ...(members ? selfWorkProblems(input.steps.map((step) => ({ id: step.id, kind: step.kind, worker: nodes.get(step.to)?.node.id ?? step.to })), node.id, members) : []),
+    ...specTestProblems(input.steps.map((step) => ({ id: step.id, kind: step.kind, after: step.after, verifies: step.verifies ?? null, tests: step.tests ?? null, who: step.to, role: roleOf(nodes.get(step.to)?.row) }))),
     ...validatePlan(
       { requirements: input.requirements, deferred: input.deferred, constraints: input.constraints, steps: input.steps.map((step) => ({ ...step, worker: nodes.get(step.to)?.node.id ?? step.to })) },
       { briefMax: BRIEF_MAX, maxSteps: limits.maxSteps, maxRequirements: limits.maxRequirements },
@@ -198,6 +203,7 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
         "artifacts: what the work is based on (a file's evidence id, a URL, a commit), with a hash or version when you know it. " +
         "constraints: written once for every step (computer, folder, repos, branch, publish none|commit|push|pr, environment, agent, model, effort, context, substitution, order serial when each feature must pass its check before the next starts, parallel serial|worktrees|snapshots for how builds share the folder (serial, the default: one checkout in turn; worktrees: a git worktree and local branch each; snapshots: a detached copy each), integrate merge|rebase|patch, notes). " +
         "steps: each with an id, to (a node's handle; your own handle for work you do yourself), kind (build, verify, review, write, research, other), the requirementIds it covers, a short brief with only its own objective, after (step ids), and for a verify or review step verifies (the step it checks) and optionally acceptanceIds (the criteria it judges). " +
+        "A tester writing tests from the spec while the build goes on: its step is kind build with tests: spec and no after on the build, and the verify step that runs them against the build comes after both. " +
         "A review is an independent check by a node other than the builder: plan one for a deliverable people use or follow (a screen, setup or usage instructions, accessibility). " +
         "With parallel worktrees or snapshots and two or more builds, add one integration step: kind build, integrates (the build ids), after the builds and their checks, with a verify step after it; Ensemble writes its instructions. " +
         "Anything you will not do now goes in deferred with a reason. Your reply opens the plan: one or two lines.",
@@ -316,6 +322,15 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
           else if (target) settled.push({ step: target.id, how: item.how });
         }
         const repoint = (id: string) => replaced.get(id) ?? id;
+        // Tests from the spec, as the plan would be: its steps (their members' roles known for the new ones) and the new ones.
+        if (added.some((step) => step.tests) || plan.data.steps.some((row) => row.tests)) {
+          problems.push(
+            ...specTestProblems([
+              ...plan.data.steps.filter((row) => !row.supersededBy && !replaced.has(row.id) && !cancel.includes(row.id)).map((row) => ({ id: row.id, kind: row.kind, after: row.after.map(repoint), verifies: row.verifies ? repoint(row.verifies) : null, tests: row.tests ?? null, who: row.handle, role: null })),
+              ...added.map((step) => ({ id: step.id, kind: step.kind, after: step.after, verifies: step.verifies ?? null, tests: step.tests ?? null, who: nodes.get(step.to)?.handle ?? step.to, role: roleOf(nodes.get(step.to)?.row) })),
+            ]),
+          );
+        }
         const requirements = [...plan.data.requirements.map((row) => ({ id: row.id, acceptance: row.acceptance })), ...(input.requirements ?? [])];
         const constraints = input.constraints ? mergeConstraints(plan.data.constraints, input.constraints) : plan.data.constraints;
         const limits = planLimits();

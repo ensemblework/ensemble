@@ -112,7 +112,7 @@ test("a step's update carries the worker's role, the owner's words and the crew,
 
 test("a step's update carries the crew's rules from its packet, and a build's update leaves the tester's tests to the tester", () => {
   const coder = step({ id: "s1", handle: "coder", nodeId: "coder", kind: "build", status: "working", outcome: "unknown", attempts: [{ n: 1, reason: "first", outcome: "unknown", summary: null, startedAt: null, endedAt: null }] });
-  const tests = step({ id: "s2", handle: "tester", nodeId: "tester", kind: "other", status: "working", outcome: "unknown" });
+  const tests = step({ id: "s2", handle: "tester", nodeId: "tester", kind: "build", tests: "spec", status: "working", outcome: "unknown" });
   const check = step({ id: "s3", handle: "tester", nodeId: "tester", kind: "verify", verifies: "s1", after: ["s1", "s2"], status: "waiting", outcome: "unknown" });
   const data = plan([coder, tests, check], { status: "running" });
   const { header } = compilePacket(data, coder, "first", { ownerName: "Mira", node: { name: "Coder", handle: "coder" }, crewRules: ["keep commits small", "never push"] });

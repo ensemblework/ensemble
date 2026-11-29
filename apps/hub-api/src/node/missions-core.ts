@@ -88,6 +88,8 @@ export type StepState = {
   after: string[];
   verifies: string | null;
   requirementIds: string[];
+  /** spec: a tester's tests from the spec, as the lead marked it (node/packet.ts `specTests`). */
+  tests?: "spec";
   status: StepStatus;
   outcome: StepOutcome;
   attempt: number;
