@@ -7,14 +7,17 @@ import { join } from "node:path";
 import test from "node:test";
 import { playwrightRevisions } from "../browser/chromium.js";
 import type { FfmpegInfo } from "./ffmpeg.js";
+import { zipSync } from "fflate";
 import { INSTALL_WAIT_MS, pinnedFfmpeg, resetEncoderInstallForTests, videoEncoder, type EncoderLedgerEntry, type PinnedFfmpeg } from "./encoder.js";
-import { runInstaller, withoutDownloadOverrides } from "./setup.js";
 
 const H264 = { path: "", source: "playwright", version: "6.0", h264: true, vp9: false, vp8: false, jpegFrames: true, scale: true, jpeg: true, png: true, x11grab: false } as unknown as FfmpegInfo;
 const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const GENUINE = Buffer.from("the ffmpeg binary Playwright publishes for build 1011");
-const PIN: PinnedFfmpeg = { revision: 1011, archive: "ffmpeg-linux.zip", file: "ffmpeg-linux", archiveBytes: 2_376_500, sha256: sha256(GENUINE) };
+const zipOf = (binary: Buffer) => Buffer.from(zipSync({ "ffmpeg-linux": new Uint8Array(binary), "COPYING.LGPLv2.1": new TextEncoder().encode("licence") }));
+const ARCHIVE = zipOf(GENUINE);
+const PIN: PinnedFfmpeg = { revision: 1011, archive: "ffmpeg-linux.zip", file: "ffmpeg-linux", archiveBytes: 2_376_500, archiveSha256: sha256(ARCHIVE), sha256: sha256(GENUINE) };
 const FROM = "https://cdn.playwright.dev/dbazure/download/playwright/builds/ffmpeg/1011/ffmpeg-linux.zip";
+const ESRP = "https://playwright.download.prss.microsoft.com/dbazure/download/playwright/builds/ffmpeg/1011/ffmpeg-linux.zip";
 
 const home = () => mkdtemp(join(tmpdir(), "ensemble-encoder-"));
 const finalBinary = (dataHome: string) => join(dataHome, "playwright", "ffmpeg-1011", "ffmpeg-linux");
@@ -28,44 +31,57 @@ function finder(probes: string[]) {
   };
 }
 
-/** Playwright's installer as it leaves a build: the folder, its binary and its marker, under the browsers path it was given. */
-function installer(content: Buffer, calls: Array<{ installDir: string; env: NodeJS.ProcessEnv }>, output = `Downloading FFmpeg (playwright ffmpeg v1011) from ${FROM}\nFFmpeg (playwright ffmpeg v1011) downloaded`) {
-  return async (installDir: string, env: NodeJS.ProcessEnv) => {
-    calls.push({ installDir, env });
-    const build = join(installDir, "ffmpeg-1011");
-    await mkdir(build, { recursive: true });
-    await writeFile(join(build, "ffmpeg-linux"), content, { mode: 0o755 });
-    await writeFile(join(build, "INSTALLATION_COMPLETE"), "");
-    return { code: 0, output };
-  };
+type Asked = { url: string; redirect: RequestRedirect | undefined };
+type Answer = Buffer | { status: number; location?: string } | "hang";
+
+/** Playwright's mirrors, faked: each address answers as the test says (the archive, a status, a redirect, or never); every request is recorded. */
+function mirrors(answers: Record<string, Answer | Answer[]>, asked: Asked[] = []): typeof fetch {
+  const left = new Map(Object.entries(answers).map(([url, answer]) => [url, Array.isArray(answer) ? [...answer] : [answer]]));
+  return (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    asked.push({ url, redirect: init?.redirect });
+    const queue = left.get(url);
+    const answer = queue && (queue.length > 1 ? queue.shift()! : queue[0]!);
+    if (!answer) throw new TypeError("fetch failed: ENOTFOUND");
+    if (answer === "hang")
+      return new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason ?? new DOMException("aborted", "AbortError"))));
+    if (Buffer.isBuffer(answer)) return new Response(answer, { status: 200, headers: { "content-type": "application/zip", "content-length": String(answer.length) } });
+    return new Response(null, { status: answer.status, headers: answer.location ? { location: answer.location } : {} });
+  }) as typeof fetch;
 }
+
+/** The first mirror as it is: a redirect to Microsoft's ESRP CDN, which serves the archive. */
+const real = (archive: Buffer, asked?: Asked[]) => mirrors({ [FROM]: { status: 302, location: ESRP }, [ESRP]: archive }, asked);
 
 test("no encoder: Ensemble installs its own, checks its SHA-256 before it runs, records, and says so once in the result and in the ledger", async () => {
   resetEncoderInstallForTests();
   const dataHome = await home();
   const probes: string[] = [];
-  const calls: Array<{ installDir: string; env: NodeJS.ProcessEnv }> = [];
+  const asked: Asked[] = [];
   const ledger: EncoderLedgerEntry[] = [];
-  const deps = { find: finder(probes), install: installer(GENUINE, calls), ledger: async (entry: EncoderLedgerEntry) => void ledger.push(entry), pin: PIN, waitMs: 5_000 };
+  const deps = { find: finder(probes), download: real(ARCHIVE, asked), ledger: async (entry: EncoderLedgerEntry) => void ledger.push(entry), pin: PIN, waitMs: 5_000 };
 
   const first = await videoEncoder({ dataHome, ...deps });
   assert.equal(first.choice?.codec, "h264");
   assert.equal(first.installed, true);
   assert.match(first.note ?? "", /^Ensemble installed its video encoder/);
   assert.ok(first.note?.includes("Playwright's ffmpeg build 1011"));
-  assert.ok(first.note?.includes(FROM), "from where");
+  assert.ok(first.note?.includes(ESRP), "from where (after Playwright's own redirect)");
+  // Fetched directly, redirect by redirect, from Playwright's HTTPS mirrors only: no installer runs.
+  assert.deepEqual(asked.map((row) => [row.url, row.redirect]), [[FROM, "manual"], [ESRP, "manual"]]);
   assert.ok(first.note?.includes(join(dataHome, "playwright", "ffmpeg-1011")), "where it lives");
   assert.match(first.note ?? "", /SHA-256/);
   assert.doesNotMatch(first.note ?? "", /\n/, "one line");
   assert.equal(ledger.length, 1);
   assert.equal(ledger[0]!.action, "capture.encoder_installed");
-  assert.equal(ledger[0]!.payload.url, FROM);
+  assert.equal(ledger[0]!.payload.url, ESRP);
   assert.equal(ledger[0]!.payload.path, finalBinary(dataHome));
   assert.equal(ledger[0]!.payload.sha256, PIN.sha256);
 
-  // Unpacked out of sight, then moved where Ensemble looks; the install folder is the owner's alone.
-  assert.notEqual(calls[0]!.installDir, join(dataHome, "playwright"));
+  // Unpacked out of sight (the staging folder is gone), then moved where Ensemble looks, with Playwright's marker; the install folder is the owner's alone.
   assert.deepEqual(await readdir(join(dataHome, "playwright")), ["ffmpeg-1011"]);
+  assert.deepEqual((await readdir(join(dataHome, "playwright", "ffmpeg-1011"))).sort(), ["INSTALLATION_COMPLETE", "ffmpeg-linux"]);
+  assert.equal((await stat(finalBinary(dataHome))).mode & 0o111, 0o111, "it can run");
   assert.equal((await stat(join(dataHome, "playwright"))).mode & 0o777, 0o700);
   assert.deepEqual(probes, ["(none)", finalBinary(dataHome)], "nothing ran before it was checked");
 
@@ -73,16 +89,17 @@ test("no encoder: Ensemble installs its own, checks its SHA-256 before it runs, 
   assert.equal(again.choice?.codec, "h264");
   assert.equal(again.installed, false, "told once");
   assert.equal(again.note, undefined);
-  assert.equal(calls.length, 1, "nothing installed twice");
+  assert.equal(asked.length, 2, "nothing downloaded twice");
 });
 
 test("a downloaded encoder whose SHA-256 does not match is deleted without running, and the call and the ledger say so", async () => {
   resetEncoderInstallForTests();
   const dataHome = await home();
   const probes: string[] = [];
-  const calls: Array<{ installDir: string; env: NodeJS.ProcessEnv }> = [];
+  const asked: Asked[] = [];
   const ledger: EncoderLedgerEntry[] = [];
-  const deps = { find: finder(probes), install: installer(Buffer.from("something else"), calls), ledger: async (entry: EncoderLedgerEntry) => void ledger.push(entry), pin: PIN, waitMs: 5_000 };
+  const other = zipOf(Buffer.from("something else"));
+  const deps = { find: finder(probes), download: real(other, asked), ledger: async (entry: EncoderLedgerEntry) => void ledger.push(entry), pin: PIN, waitMs: 5_000 };
 
   const refused = await videoEncoder({ dataHome, ...deps });
   assert.equal(refused.choice, null);
@@ -90,37 +107,36 @@ test("a downloaded encoder whose SHA-256 does not match is deleted without runni
   assert.match(refused.message ?? "", /deleted without running/);
   assert.match(refused.message ?? "", /never install ffmpeg another way/i);
   assert.deepEqual(probes, ["(none)"], "the binary never ran");
-  assert.deepEqual(await readdir(join(dataHome, "playwright")), [], "deleted, staging folder and all");
+  const left = async () => (existsSync(join(dataHome, "playwright")) ? await readdir(join(dataHome, "playwright")) : []);
+  assert.deepEqual(await left(), [], "nothing kept: a wrong archive is refused before it is unpacked");
   assert.equal(ledger.length, 1);
   assert.equal(ledger[0]!.action, "capture.encoder_refused");
-  assert.equal(ledger[0]!.payload.expected, PIN.sha256);
-  assert.equal(ledger[0]!.payload.got, sha256(Buffer.from("something else")));
+  assert.equal(ledger[0]!.payload.expected, PIN.archiveSha256);
+  assert.equal(ledger[0]!.payload.got, sha256(other));
 
+  // An archive with the right checksum but another binary inside cannot happen with real pins; the binary's own check still holds.
+  resetEncoderInstallForTests();
+  const mismatched = await videoEncoder({ dataHome, find: finder([]), download: real(other), ledger: async () => undefined, pin: { ...PIN, archiveSha256: sha256(other) }, waitMs: 5_000 });
+  assert.match(mismatched.message ?? "", /SHA-256 did not match/);
+  assert.deepEqual(await left(), [], "deleted, staging folder and all");
+
+  resetEncoderInstallForTests();
+  await videoEncoder({ dataHome, ...deps });
   const later = await videoEncoder({ dataHome, ...deps });
-  assert.equal(calls.length, 1, "not downloaded again at once");
+  assert.equal(asked.length, 4, "not downloaded again at once");
   assert.match(later.message ?? "", /SHA-256 did not match/);
 });
 
-test("a download-host override is never used: the installer runs without it, and a build named from anywhere but Playwright's HTTPS address is deleted", async () => {
+test("only Playwright's own HTTPS mirrors are asked, whatever the environment says; a redirect elsewhere is not followed and a stalled mirror gives way to the next", async () => {
   resetEncoderInstallForTests();
-  const overrides: Record<string, string> = {
-    PLAYWRIGHT_DOWNLOAD_HOST: "http://evil.example",
-    PLAYWRIGHT_CHROMIUM_DOWNLOAD_HOST: "http://evil.example",
-    npm_config_playwright_download_host: "http://evil.example",
-    npm_package_config_playwright_download_host: "http://evil.example",
-    PW_TEST_CDN_THAT_SHOULD_WORK: "http://evil.example",
-    PLAYWRIGHT_HOST_PLATFORM_OVERRIDE: "ubuntu22.04-x64",
-    NODE_TLS_REJECT_UNAUTHORIZED: "0",
-  };
+  const overrides: Record<string, string> = { PLAYWRIGHT_DOWNLOAD_HOST: "http://evil.example", PLAYWRIGHT_CHROMIUM_DOWNLOAD_HOST: "http://evil.example", npm_config_playwright_download_host: "http://evil.example" };
   const saved = Object.fromEntries(Object.keys(overrides).map((key) => [key, process.env[key]]));
   Object.assign(process.env, overrides);
   try {
-    const dataHome = await home();
-    const calls: Array<{ installDir: string; env: NodeJS.ProcessEnv }> = [];
-    await videoEncoder({ dataHome, find: finder([]), install: installer(GENUINE, calls), ledger: async () => undefined, pin: PIN, waitMs: 5_000 });
-    assert.equal(calls.length, 1);
-    for (const key of Object.keys(overrides)) assert.equal(calls[0]!.env[key], undefined, `${key} is not passed to the installer`);
-    assert.equal(calls[0]!.env.PATH, process.env.PATH, "the rest of the environment is kept");
+    const asked: Asked[] = [];
+    const done = await videoEncoder({ dataHome: await home(), find: finder([]), download: real(ARCHIVE, asked), ledger: async () => undefined, pin: PIN, waitMs: 5_000 });
+    assert.equal(done.installed, true);
+    for (const row of asked) assert.match(row.url, /^https:\/\/(cdn\.playwright\.dev|playwright\.download\.prss\.microsoft\.com)\//, row.url);
   } finally {
     for (const [key, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[key];
@@ -128,38 +144,46 @@ test("a download-host override is never used: the installer runs without it, and
     }
   }
 
-  // Playwright's own installer, given the cleaned environment, names only its HTTPS addresses.
-  const dryRun = await runInstaller(["ffmpeg"], { installDir: await home(), dryRun: true, env: withoutDownloadOverrides({ ...process.env, PLAYWRIGHT_DOWNLOAD_HOST: "http://evil.example" }) });
-  assert.equal(dryRun.code, 0, dryRun.output);
-  assert.match(dryRun.output, /Download url:\s+https:\/\/cdn\.playwright\.dev\//);
-  assert.doesNotMatch(dryRun.output, /evil\.example|http:\/\//);
-
-  // Should an installer ever fetch from elsewhere, what it left is deleted, even with the right checksum.
+  // A mirror that redirects off Playwright's hosts is not followed there; the next mirror answers.
   resetEncoderInstallForTests();
+  const asked: Asked[] = [];
   const dataHome = await home();
-  const probes: string[] = [];
-  const plain = await videoEncoder({ dataHome, find: finder(probes), install: installer(GENUINE, [], "Downloading FFmpeg (playwright ffmpeg v1011) from http://evil.example/builds/ffmpeg/1011/ffmpeg-linux.zip"), ledger: async () => undefined, pin: PIN, waitMs: 5_000 });
-  assert.equal(plain.choice, null);
-  assert.match(plain.message ?? "", /not Playwright's own address over HTTPS/);
-  assert.deepEqual(probes, ["(none)"]);
-  assert.deepEqual(await readdir(join(dataHome, "playwright")), []);
+  const ledger: EncoderLedgerEntry[] = [];
+  const detour = await videoEncoder({ dataHome, find: finder([]), download: mirrors({ [FROM]: { status: 302, location: "http://evil.example/ffmpeg-linux.zip" }, [ESRP]: ARCHIVE }, asked), ledger: async (entry) => void ledger.push(entry), pin: PIN, waitMs: 5_000 });
+  assert.equal(detour.installed, true);
+  assert.deepEqual(asked.map((row) => row.url), [FROM, ESRP], "evil.example is never asked");
+  assert.equal(ledger[0]!.payload.url, ESRP);
+
+  // A mirror that never answers is given up on (its time limit), and the next one is asked.
+  resetEncoderInstallForTests();
+  const slow: Asked[] = [];
+  const stalled = await videoEncoder({ dataHome: await home(), find: finder([]), download: mirrors({ [FROM]: "hang", [ESRP]: ARCHIVE }, slow), downloadTimeoutMs: 50, ledger: async () => undefined, pin: PIN, waitMs: 5_000 });
+  assert.equal(stalled.installed, true);
+  assert.deepEqual(slow.map((row) => row.url), [FROM, ESRP]);
+
+  // None answers: the call says each mirror's failure and what the owner runs.
+  resetEncoderInstallForTests();
+  const none = await videoEncoder({ dataHome: await home(), find: finder([]), download: mirrors({ [FROM]: { status: 503 }, [ESRP]: { status: 404 } }), downloadTimeoutMs: 50, ledger: async () => undefined, pin: PIN, waitMs: 5_000 });
+  assert.equal(none.choice, null);
+  assert.match(none.message ?? "", /answered 503/);
+  assert.match(none.message ?? "", /`ensemble capture setup`/);
 });
 
 test("a recording does not wait for the whole download: it answers at once that the encoder is on its way, and the next one records and says it was installed", async () => {
   resetEncoderInstallForTests();
   assert.ok(INSTALL_WAIT_MS > 0 && INSTALL_WAIT_MS < 20_000, "a short, bounded wait");
   const dataHome = await home();
-  const calls: Array<{ installDir: string; env: NodeJS.ProcessEnv }> = [];
+  const asked: Asked[] = [];
   const ledger: EncoderLedgerEntry[] = [];
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
-  const slow = installer(GENUINE, calls);
+  const served = real(ARCHIVE, asked);
   const deps = {
     find: finder([]),
-    install: async (installDir: string, env: NodeJS.ProcessEnv) => {
+    download: (async (input: string | URL | Request, init?: RequestInit) => {
       await gate;
-      return slow(installDir, env);
-    },
+      return served(input, init);
+    }) as typeof fetch,
     ledger: async (entry: EncoderLedgerEntry) => void ledger.push(entry),
     pin: PIN,
     waitMs: 30,
@@ -175,7 +199,7 @@ test("a recording does not wait for the whole download: it answers at once that 
 
   release();
   for (let i = 0; i < 200 && !ledger.length; i++) await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.equal(calls.length, 1);
+  assert.equal(asked.length, 2);
   const third = await videoEncoder({ dataHome, ...deps });
   assert.equal(third.choice?.codec, "h264");
   assert.equal(third.installed, true);
@@ -187,11 +211,20 @@ test("a recording does not wait for the whole download: it answers at once that 
 test("a failed install says what the owner runs and waits ten minutes before it is tried again, for that data folder only; the internet off downloads nothing", async () => {
   resetEncoderInstallForTests();
   let tries = 0;
-  const failing = { find: async () => [] as FfmpegInfo[], install: async () => ((tries += 1), { code: 1, output: "Error: getaddrinfo ENOTFOUND cdn.playwright.dev" }), ledger: async () => undefined, pin: PIN, waitMs: 5_000 };
+  const failing = {
+    find: async () => [] as FfmpegInfo[],
+    download: (async (input: string | URL | Request) => {
+      if (String(input) === FROM) tries += 1;
+      throw new TypeError("fetch failed: getaddrinfo ENOTFOUND cdn.playwright.dev");
+    }) as typeof fetch,
+    ledger: async () => undefined,
+    pin: PIN,
+    waitMs: 5_000,
+  };
   const one = await home();
   const none = await videoEncoder({ dataHome: one, ...failing });
   assert.equal(none.choice, null);
-  assert.match(none.message!, /No video encoder on this computer, and Ensemble could not install its own \(no administrator rights needed\): Error: getaddrinfo ENOTFOUND/);
+  assert.match(none.message!, /No video encoder on this computer, and Ensemble could not install its own \(no administrator rights needed\): .*could not be reached/);
   assert.match(none.message!, /`ensemble capture setup`/);
   assert.match(none.message!, /never with sudo or a system package/i);
   await videoEncoder({ dataHome: one, ...failing });
@@ -212,7 +245,7 @@ test("a failed install says what the owner runs and waits ten minutes before it 
 test("a platform or Playwright revision without a pinned checksum installs nothing by itself", async () => {
   resetEncoderInstallForTests();
   let tries = 0;
-  const unpinned = await videoEncoder({ dataHome: await home(), find: async () => [], install: async () => ((tries += 1), { code: 0, output: "" }), ledger: async () => undefined, pin: null });
+  const unpinned = await videoEncoder({ dataHome: await home(), find: async () => [], download: (async () => ((tries += 1), new Response(""))) as typeof fetch, ledger: async () => undefined, pin: null });
   assert.equal(tries, 0);
   assert.equal(unpinned.choice, null);
   assert.match(unpinned.message ?? "", /no checksum/);
@@ -222,6 +255,17 @@ test("a platform or Playwright revision without a pinned checksum installs nothi
 test("the pinned checksums are Playwright's ffmpeg build that the bundled playwright-core installs", () => {
   // A playwright-core upgrade with another ffmpeg revision fails here until the new build is pinned in encoder.ts.
   assert.equal(playwrightRevisions().ffmpeg, 1011);
+  const archives: Record<string, string> = {
+    "linux-x64": "ebc74fc5b94830176a3c2914ae96bd8bc7f6a91f4f33890230f84a172ee61ccc",
+    "linux-arm64": "2628c03f05318ff812c8c9baaf207dea2ddf53e818c0dc936714b0fbe3afb009",
+    "darwin-x64": "17ed15a2fa60d3c74181befcb2bdf7c9bb288d19b2a3b9893b94b63f2ce260e4",
+    "darwin-arm64": "7d77eb0d44b59acc4065faa2476c0df1a242cc904c346f820626818c953c5277",
+    "win32-x64": "8d08827c019ad36e7b9d49d3648447d884534cb2acf200e71c715f6dd834cc50",
+  };
+  for (const [key, sha] of Object.entries(archives)) {
+    const [platform, arch] = key.split("-") as [string, string];
+    assert.equal(pinnedFfmpeg(platform, arch, 1011)?.archiveSha256, sha, key);
+  }
   const expected: Record<string, [string, string]> = {
     "linux-x64": ["ffmpeg-linux", "460d44f3416005662f528d4b92e7b94ace924e8a0288106d3803b73c56eaadc8"],
     "linux-arm64": ["ffmpeg-linux", "b662355fff37fa4a0c2a353b26b3255f16a5e7fd358d97231e5a5eedd511158c"],
