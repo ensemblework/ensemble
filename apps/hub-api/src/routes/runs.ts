@@ -371,18 +371,23 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
     // A meeting's suggestion pass records its call as "Meeting tasks" just before it writes `extraction.ai`.
     // Each recorded call stands for one note, and a note's pass is placed at `ai.at`: a later sync of the
     // meeting moves `extractedAt` without a new call, so it is not counted again.
-    const meetingCalls = recorded.filter((call) => call.purpose === "Meeting tasks").map((call) => call.at.getTime());
-    const matched = new Set<number>();
-    const extractionRecorded = (at: Date) => {
-      const index = meetingCalls.findIndex((time, i) => !matched.has(i) && time <= at.getTime() + 120_000 && time >= at.getTime() - 600_000);
-      if (index >= 0) matched.add(index);
-      return index >= 0;
-    };
     const passAt = (note: { extractedAt: Date | null; extraction: unknown }) => {
       const ai = ((note.extraction ?? {}) as { ai?: { at?: unknown } }).ai;
       const at = typeof ai?.at === "string" ? new Date(ai.at) : null;
       return at && Number.isFinite(at.getTime()) ? at : (note.extractedAt ?? new Date(0));
     };
+    // Passes in the order they ran, each taking the earliest recorded call not yet taken in its window.
+    const meetingCalls = recorded.filter((call) => call.purpose === "Meeting tasks").map((call) => call.at.getTime()).sort((a, b) => a - b);
+    const taken = new Set<number>();
+    const passRecorded = new Set<(typeof notes)[number]>();
+    for (const note of [...notes].sort((a, b) => passAt(a).getTime() - passAt(b).getTime())) {
+      if (covered(passAt(note), "Meeting extraction")) continue;
+      const at = passAt(note).getTime();
+      const index = meetingCalls.findIndex((time, i) => !taken.has(i) && time <= at + 120_000 && time >= at - 600_000);
+      if (index < 0) continue;
+      taken.add(index);
+      passRecorded.add(note);
+    }
     const priced = (model: string, tokensIn: number | null, tokensOut: number | null, at: Date, title: string, purpose: string, givenProvider?: string | null, credits?: number | null): Call | null => {
       if (!model) return null;
       const provider = providerFor(model, credits != null ? "ensemble" : givenProvider);
@@ -396,7 +401,7 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
         .filter((step) => !runsWithCalls.has(step.run.id) && !covered(step.startedAt ?? new Date(0), "Delegated tasks"))
         .map((step) => priced(step.model ?? "", step.tokensIn, step.tokensOut, step.startedAt ?? new Date(0), step.run.task.title, "Delegated tasks", step.run.workspaceJob?.provider, step.credits)),
       ...notes
-        .filter((note) => !covered(passAt(note), "Meeting extraction") && !extractionRecorded(passAt(note)))
+        .filter((note) => !covered(passAt(note), "Meeting extraction") && !passRecorded.has(note))
         .map((note) => {
           const extraction = (note.extraction ?? {}) as Record<string, unknown>;
           return priced(

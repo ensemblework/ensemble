@@ -115,8 +115,9 @@ test("a meeting synced again after its suggestion pass is counted once, each rec
   // Two passes a minute apart, only one of them recorded (an older version): the other note still counts.
   const pair = new Date(Date.now() - 2 * hour);
   await event(new Date(pair.getTime() - 20_000), "Standup");
-  await meeting("Standup", pair);
+  // Inserted later-first, so the match cannot lean on the order rows come back in.
   await meeting("Retro", new Date(pair.getTime() + 60_000), { tokensIn: 300, tokensOut: 30 });
+  await meeting("Standup", pair);
   // A call on a priced model whose provider sent no token counts.
   await h.prisma.metricEvent.create({ data: { userId: user.id, kind: "model.call", ts: new Date(), payload: { provider: "openai", model: "gpt-4.1-mini", purpose: "Hub chat", tokensIn: null, tokensOut: null, title: "No counts" } } });
 
