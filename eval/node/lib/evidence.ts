@@ -3,9 +3,9 @@
  * nodes' tool calls and turns, the owner's tasks, pages, memories, reminders, plans and runs, the
  * agent's own session logs, and the cards the harness saw. Text is kept short (lib/redact.ts).
  */
-import { copilotUsage, type SessionLedger } from "./sessions.js";
+import { codingSessions, copilotUsage, turnSessions, type SessionLedger } from "./sessions.js";
 import { cut } from "./redact.js";
-import type { CardLog, Evidence, Message, ToolCall, Usage } from "./types.js";
+import type { AgentSession, CardLog, Evidence, Message, ToolCall, Usage } from "./types.js";
 import type { World } from "./world.js";
 
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
@@ -65,6 +65,9 @@ export async function collectEvidence(world: World, scope: Scope, ledger: Sessio
       media,
       tools,
       at: row.createdAt.toISOString(),
+      planId: row.planId ?? text(data.planId),
+      hidden: row.visibleTo.length > 0 && !row.visibleTo.includes(owner),
+      ...(Array.isArray(data.notes) ? { notes: data.notes.length } : text(data.note) ? { notes: 1 } : {}),
     };
   });
   const replies = messages.filter((row) => row.author.startsWith("node") && row.kind === "text" && !row.type && row.body.trim()).map((row) => row.body);
@@ -97,6 +100,7 @@ export async function collectEvidence(world: World, scope: Scope, ledger: Sessio
     receipts: Array.isArray(row.receipts) ? (row.receipts as unknown[]).slice(0, 60) : [],
     startedAt: row.createdAt.toISOString(),
     finishedAt: row.finishedAt?.toISOString() ?? null,
+    planStep: row.planStep,
   }));
 
   // A failed or stopped turn leaves no assistant message: its tool calls are only in its receipts.
@@ -146,7 +150,30 @@ export async function collectEvidence(world: World, scope: Scope, ledger: Sessio
     id: row.id,
     status: row.status,
     goal: row.goal ? cut(row.goal, 600) : null,
-    steps: row.steps.map((step) => ({ id: step.id, node: step.handle, kind: step.kind, status: step.status, outcome: step.outcome, attempt: step.attempt, result: step.result ? cut(step.result, 800) : null })),
+    createdAt: row.createdAt.toISOString(),
+    endedAt: row.endedAt?.toISOString() ?? null,
+    steps: row.steps.map((step) => ({
+      id: step.id,
+      node: step.handle,
+      kind: step.kind,
+      status: step.status,
+      outcome: step.outcome,
+      attempt: step.attempt,
+      result: step.result ? cut(step.result, 800) : null,
+      executor: step.executor,
+      packetVersion: step.packetVersion,
+      supersededBy: step.supersededBy,
+      createdAt: step.createdAt.toISOString(),
+      startedAt: step.startedAt?.toISOString() ?? null,
+      endedAt: step.endedAt?.toISOString() ?? null,
+      attempts: (Array.isArray(step.attempts) ? step.attempts : []).map((item) => record(item)).map((item, index) => ({
+        n: typeof item.n === "number" ? item.n : index + 1,
+        outcome: text(item.outcome),
+        reason: text(item.reason) ? cut(String(item.reason), 200) : null,
+        startedAt: text(item.startedAt),
+        endedAt: text(item.endedAt),
+      })),
+    })),
   }));
   const runs = (await prisma.nodeRun.findMany({ where: { userId: owner }, orderBy: { createdAt: "asc" } })).map((row) => ({
     id: row.id,
@@ -156,15 +183,37 @@ export async function collectEvidence(world: World, scope: Scope, ledger: Sessio
     sessionId: row.sessionId,
     planStep: row.planStep,
     prompt: cut(row.prompt ?? "", 1200),
+    createdAt: row.createdAt.toISOString(),
+    attempt: row.attempt,
+    model: null as string | null,
   }));
-  const jobs = (await prisma.workspaceJob.findMany({ where: { userId: owner }, orderBy: { createdAt: "asc" } })).map((row) => ({ id: row.id, provider: row.provider ?? "", model: row.model, status: row.status, error: row.error ? cut(row.error, 400) : null, kind: row.kind }));
+  const jobs = (await prisma.workspaceJob.findMany({ where: { userId: owner }, orderBy: { createdAt: "asc" } })).map((row) => ({
+    id: row.id,
+    provider: row.provider ?? "",
+    model: row.model,
+    status: row.status,
+    error: row.error ? cut(row.error, 400) : null,
+    kind: row.kind,
+    createdAt: row.createdAt.toISOString(),
+    startedAt: row.startedAt?.toISOString() ?? null,
+    finishedAt: row.finishedAt?.toISOString() ?? null,
+  }));
+  for (const run of runs) run.model = jobs.find((job) => job.id === run.jobId)?.model ?? null;
 
   const sessions = ledger.entries(task).filter((row) => row.kind !== "judge");
   const usage: Usage = { turns: turns.length, modelCalls: 0, tokensIn: 0, tokensOut: 0, credits: 0, ensembleCalls: 0, ensembleTokensIn: 0, ensembleTokensOut: 0, models: [] };
   const models = new Set<string>();
   const agentTools: Evidence["agentTools"] = [];
+  // Whose each session is: a node's conversation (its key is the conversation), or a coding run's node and step.
+  const conversationOf = new Map([...turnSessions(world.dirs.state), ...turnSessions(world.computer.dirs.state)].map((row) => [row.id, row.key]));
+  const jobOf = new Map((await codingSessions(prisma)).map((row) => [row.id, row.jobId]));
+  const agentSessions: AgentSession[] = [];
   for (const session of sessions) {
     const used = session.agent === "copilot-cli" ? copilotUsage(session.id) : null;
+    const job = jobOf.get(session.id) ?? null;
+    const run = job ? runs.find((row) => row.jobId === job) : undefined;
+    const conversation = conversationOf.get(session.id);
+    agentSessions.push({ id: session.id, kind: session.kind, node: run?.node ?? (conversation ? (byConversation.get(conversation) ?? null) : null), step: run?.planStep ?? null, job, tools: used?.tools.length ?? 0, writes: (used?.writes ?? []).slice(0, 80), unreadWrites: used?.unreadWrites ?? 0 });
     if (!used) continue;
     usage.modelCalls += used.modelCalls;
     usage.tokensIn += used.tokensIn;
@@ -183,5 +232,5 @@ export async function collectEvidence(world: World, scope: Scope, ledger: Sessio
   }
   usage.models = [...models];
 
-  return { replies, answers, messages, tools, agentTools, turns, tasks, pages, memories, routines, missions, runs, jobs, cards, sessions: sessions.map((row) => row.id), usage, extra: {} };
+  return { replies, answers, messages, tools, agentTools, turns, tasks, pages, memories, routines, missions, runs, jobs, cards, sessions: sessions.map((row) => row.id), agentSessions, usage, extra: {} };
 }

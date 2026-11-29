@@ -77,6 +77,9 @@ export function hermetic(dirs: { state: string; workspace: string; app: string; 
     // The GitHub CLI finds no account: an agent's `gh` reaches nothing of the owner's.
     GH_CONFIG_DIR: join(dirs.app, "gh"),
   });
+  // Ensemble's own model calls beside the turn (the answer checklist, picture checks) leave the agent under test: off.
+  process.env.ENSEMBLE_NODE_CHECKLIST_MODEL ??= "off";
+  process.env.ENSEMBLE_NODE_VISION_MODEL ??= "off";
 }
 
 /**
@@ -180,7 +183,12 @@ export function agentHome(dir: string): boolean {
  * `localhost` so a browser on another localhost port shares its host-only session cookie; links the API
  * makes then name `localhost` too. The owner's computer always pairs over 127.0.0.1.
  */
-export async function bootWorld(options: { workDir: string; agent: string; model: string; log: Log; durableComputer?: boolean; listen?: { port: number; host: "127.0.0.1" | "localhost" } }) {
+/**
+ * `effort`: every node's thinking level and the run profile's (unset: each keeps its default).
+ * `sessionModel`: the coding sessions' model (default `model`).
+ */
+export async function bootWorld(options: { workDir: string; agent: string; model: string; effort?: "low" | "medium" | "high" | null; sessionModel?: string; log: Log; durableComputer?: boolean; listen?: { port: number; host: "127.0.0.1" | "localhost" } }) {
+  const sessionModel = options.sessionModel || options.model;
   // Chromium's singleton socket lives in the computer's TMPDIR, and a Unix socket path holds at most 107 bytes.
   if (Buffer.byteLength(join(options.workDir, "nv-XXXXXX", "pc", "tmp")) > 60) throw new Error(`The work folder ${options.workDir} is too deep for the computer's browser: pick one with a shorter path.`);
   mkdirSync(options.workDir, { recursive: true });
@@ -280,7 +288,7 @@ export async function bootWorld(options: { workDir: string; agent: string; model
       const signedIn = agents.find((row) => row.id === options.agent);
       if (device && deviceOnline(device.lastSeenAt) && signedIn && signedIn.signedIn !== false) {
         await saveSettings(prisma, owner.id, {
-          runProfiles: [RunProfile.parse({ id: "eval", name: "Eval", kind: "code", engine: options.agent, model: options.model, mode: "review", delivery: "local", deviceId: device.id, sandbox: false })],
+          runProfiles: [RunProfile.parse({ id: "eval", name: "Eval", kind: "code", engine: options.agent, model: sessionModel, ...(options.effort ? { effort: options.effort } : {}), mode: "review", delivery: "local", deviceId: device.id, sandbox: false })],
           defaultRunProfileId: "eval",
         });
         return { id: device.id, name: device.name };
@@ -315,6 +323,10 @@ export async function bootWorld(options: { workDir: string; agent: string; model
     dirs,
     agent: options.agent,
     model: options.model,
+    /** The coding sessions' model (the run profile's). */
+    sessionModel,
+    /** Every node's and the run profile's thinking level; null: their defaults. */
+    effort: options.effort ?? null,
     timeZone,
     /** Whether the session bus reaches the keyring only (false: it is cut). */
     keyringOnly: bus.filtered,

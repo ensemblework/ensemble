@@ -1,0 +1,42 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { selectTasks } from "./index.js";
+import { unittestResults, unittestTally } from "./collab.js";
+
+const OUTPUT = `test_counts (test_inventory.FetchTest.test_counts) ... ok
+test_m2_bfs_ascending (__main__.M2Amendment.test_m2_bfs_ascending)
+BFS visits in ascending order. ... FAIL
+test_unknown_is_zero (test_inventory.FetchTest.test_unknown_is_zero) ... ERROR
+test_later (x.Y.test_later) ... skipped 'not yet'
+
+======================================================================
+FAIL: test_m2_bfs_ascending (__main__.M2Amendment.test_m2_bfs_ascending)
+----------------------------------------------------------------------
+Ran 4 tests in 0.004s
+
+FAILED (failures=1, errors=1, skipped=1)
+`;
+
+test("unittest output: per-test results (a docstring line too) and the tally", () => {
+  assert.deepEqual(unittestResults(OUTPUT), { test_counts: "ok", test_m2_bfs_ascending: "FAIL", test_unknown_is_zero: "ERROR", test_later: "skipped" });
+  const tally = unittestTally(OUTPUT);
+  assert.equal(tally.total, 4);
+  assert.equal(tally.passed, 2);
+  assert.deepEqual(tally.failed.sort(), ["test_m2_bfs_ascending", "test_unknown_is_zero"]);
+  assert.deepEqual(unittestTally("Ran 3 tests in 0.1s\n\nOK\n"), { passed: 3, total: 3, failed: [] });
+  assert.deepEqual(unittestTally("ModuleNotFoundError: No module named 'graphkit'"), { passed: 0, total: 0, failed: [] });
+});
+
+test("suite:collab: five tasks, each measuring collaboration; the graphkit grader ships with the harness and has 14 M1 and 7 M2 tests", () => {
+  const tasks = selectTasks("suite:collab");
+  assert.deepEqual(tasks.map((task) => task.id), ["trivial-ask", "single-member", "question-routing", "blocked-member", "graphkit"]);
+  assert.ok(tasks.every((task) => typeof task.collab === "function"));
+  const grader = join(dirname(fileURLToPath(import.meta.url)), "graders", "test_graphkit_hidden.py");
+  assert.ok(existsSync(grader));
+  const names = [...readFileSync(grader, "utf8").matchAll(/^\s+def (test_\w+)\(/gm)].map((match) => match[1]!);
+  assert.equal(names.filter((name) => !name.includes("_m2_")).length, 14);
+  assert.equal(names.filter((name) => name.includes("_m2_")).length, 7);
+});
