@@ -10,6 +10,8 @@ import { BrowserError, type BrowserBroker, type LiveFrame, type TabInfo } from "
 import { askForLogin, checkForLogin, checkLoginOfTab, waitingNote, type LoginPurpose } from "../logins/requests.js";
 import { HUMAN_CHECK_HINT } from "./human-check.js";
 import { dismissedNote } from "./hygiene.js";
+import { flightsSummary, searchFlights } from "./flights/index.js";
+import { flightQuery, FLIGHTS_NOT_SHOP } from "./flights/parse.js";
 import { shopStores, shopSummary } from "./shop/index.js";
 import { BROWSER_TOOLS, inputSchema, type ToolSpec } from "./tool-specs.js";
 import { parseLeniently } from "../assistant/forgiving-input.js";
@@ -336,8 +338,14 @@ async function runCall(broker: BrowserBroker, name: string, input: unknown, cont
         return { ok: true, summary: `${set.ok ? "Set" : "Could not fully set"} the place to ${set.location}${set.tab ? ` in tab ${set.tab}` : ""}.${where}${set.note ? ` ${set.note}` : ""}`, result: set };
       }
       case "browser_shop": {
+        // Flights are not a store's products: their search sites answer browser_flights, look only.
+        if (flightQuery(a.query as string, (a.stores as string[] | undefined) ?? [])) return { ok: false, error: { code: "bad_input", message: FLIGHTS_NOT_SHOP } };
         const result = await shopStores(broker, context.operation, { query: a.query as string, stores: a.stores as string[] | undefined, location: a.location as string | undefined, max: a.max as number | undefined });
         return { ok: true, summary: shopSummary(result), result };
+      }
+      case "browser_flights": {
+        const result = await searchFlights(broker, context.operation, { from: a.from as string, to: a.to as string, date: a.date as string, adults: a.adults as number | undefined, cabin: a.cabin as "economy" | undefined, max: a.max as number | undefined });
+        return { ok: true, summary: flightsSummary(result), result };
       }
     }
     return { ok: false, error: { code: "bad_input", message: `Unknown browser tool ${name}.` } };
