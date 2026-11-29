@@ -17,7 +17,7 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_open",
     description:
-      "Open a web page (http or https) in a new tab of this computer's Ensemble browser, or in an existing tab with `tab`, to act on it (click, type). To just show or read a page, browser_view and browser_extract do it in one call. The default profile keeps sign-ins between tasks; `private: true` opens a clean, separate context that can also emulate a device (Playwright device names such as \"iPhone 13\"). Cookie banners and pop-ups are closed after it loads (`clean: false` keeps them). Returns the tab id.",
+      "Open a web page (http or https) in a new tab of this computer's Ensemble browser, or in an existing tab with `tab`, to act on it (click, type). A static page file in a folder you work in opens by its full path (or file:// URL), with no server to start. To just show or read a page, browser_view and browser_extract do it in one call. The default profile keeps sign-ins between tasks; `private: true` opens a clean, separate context that can also emulate a device (Playwright device names such as \"iPhone 13\"). Cookie banners and pop-ups are closed after it loads (`clean: false` keeps them). Returns the tab id.",
     input: z
       .object({
         url: z.string().min(1).max(4000),
@@ -112,8 +112,17 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_record",
     description:
-      "Start or stop recording the tab. `video` is a real-time video (MP4 or WebM, with a poster and preview); `trace` is a Playwright trace (in the shared profile it has screenshots only, no page source or network data). Stopping returns the file in the evidence folder.",
-    input: z.object({ tab, kind: z.enum(["video", "trace"]), action: z.enum(["start", "stop"]), fps: z.number().int().min(5).max(30).optional(), name: z.string().max(80).optional() }).strict(),
+      "Start or stop recording the tab. `video` is a real-time video (MP4 or WebM, with a poster and preview); `trace` is a Playwright trace (in the shared profile it has screenshots only, no page source or network data). Stopping returns the file in the evidence folder. To show a page opening or loading, start with `url` instead of `tab`: the recording starts on a new blank tab, then the page opens in it (do not open it first).",
+    input: z
+      .object({
+        tab: tab.optional().describe("The tab to record; leave it out and give url to record a page opening in a new tab."),
+        url: z.string().min(8).max(2000).optional().describe("With action start: a new tab records from blank, then opens this page, so the video shows it load."),
+        kind: z.enum(["video", "trace"]),
+        action: z.enum(["start", "stop"]),
+        fps: z.number().int().min(5).max(30).optional(),
+        name: z.string().max(80).optional(),
+      })
+      .strict(),
   },
   {
     name: "browser_upload",
@@ -155,7 +164,7 @@ export const BROWSER_TOOLS = [
     name: "browser_view",
     readOnly: true,
     description:
-      "Show a web page in one call: opens it, closes cookie banners and pop-ups, takes a screenshot and returns the page's text. `focus` names what the screenshot should show (\"the stock chart\", \"the price table\", \"search results\"); without it, the top of the page. Call it once per screenshot asked for. Example: {url: \"https://www.google.com/finance/quote/GOOG:NASDAQ?window=5D\", focus: \"price chart\"}. `location` (\"Wisconsin\", \"Madison, WI\", \"53703\") sets the delivery place first (Amazon's ZIP). A site that blocks automated browsing is shown read-only from a clean browser (mode \"clean\"); a human check says humanCheck.",
+      "Show a web page in one call: opens it, closes cookie banners and pop-ups, takes a screenshot and returns the page's text. A static page file in a folder you work in opens by its full path, with no server. `focus` names what the screenshot should show (\"the stock chart\", \"the price table\", \"search results\"); without it, the top of the page. Call it once per screenshot asked for. Example: {url: \"https://www.google.com/finance/quote/GOOG:NASDAQ?window=5D\", focus: \"price chart\"}. `location` (\"Wisconsin\", \"Madison, WI\", \"53703\") sets the delivery place first (Amazon's ZIP). A site that blocks automated browsing is shown read-only from a clean browser (mode \"clean\"); a human check says humanCheck.",
     input: z
       .object({
         url: z.string().min(1).max(4000),

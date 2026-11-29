@@ -84,6 +84,15 @@ export async function ownToolFolder(node: { nodeId: string; nodeSlug?: string })
   return { path, label: node.nodeSlug ? `@${node.nodeSlug}'s folder` : "the node's own folder", own: true };
 }
 
+/**
+ * The folders whose page files a node may open in the browser (browser/local-pages.ts): each folder
+ * the owner shares with Ensemble that may still be handed to an agent, and the node's own folder.
+ */
+export async function pageFolders(node: { nodeId: string; nodeSlug?: string }): Promise<ToolFolder[]> {
+  const shared = await Promise.all(loadSettings().folders.map((row) => resolveToolFolder(row.label).catch(() => null)));
+  return [...shared.filter((folder): folder is ToolFolder => Boolean(folder)), await ownToolFolder(node)];
+}
+
 /** The folder a call names, or the node's own folder when it names none. */
 export async function toolFolderFor(request: { folder?: string; nodeId: string; nodeSlug?: string }): Promise<ToolFolder> {
   return request.folder?.trim() ? resolveToolFolder(request.folder) : ownToolFolder(request);
