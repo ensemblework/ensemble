@@ -5,7 +5,12 @@
  * works from what the owner said, not only from its lead's summary. Pure.
  */
 
-export type OwnerChange = { text: string; at: string; steps: string[] };
+/**
+ * One change of the owner's: their words, when it was taken, the steps it reached, and where it came from (`source`:
+ * `message:<id>` for the owner's message that started the turn, `quote:<turn>` for words a lead quoted in a turn they did
+ * not start). One message is one change, however many tools pass it on (node/plans.ts revisePlan).
+ */
+export type OwnerChange = { text: string; at: string; steps: string[]; source?: string };
 export type OwnerWords = { request: string | null; at: string | null; changes: OwnerChange[] };
 
 /** What is stored: the request and each change are kept up to these lengths, and the newest changes up to this many. */
@@ -24,7 +29,8 @@ export function ownerWordsOf(mission: { ownerWords?: unknown } | null | undefine
       const said = text((row as { text?: unknown } | null)?.text, OWNER_WORDS_STORED.change);
       const at = (row as { at?: unknown }).at;
       const steps = (row as { steps?: unknown }).steps;
-      return said ? [{ text: said, at: typeof at === "string" ? at : "", steps: Array.isArray(steps) ? steps.filter((id): id is string => typeof id === "string") : [] }] : [];
+      const source = (row as { source?: unknown }).source;
+      return said ? [{ text: said, at: typeof at === "string" ? at : "", steps: Array.isArray(steps) ? steps.filter((id): id is string => typeof id === "string") : [], ...(typeof source === "string" && source ? { source } : {}) }] : [];
     }),
   };
 }

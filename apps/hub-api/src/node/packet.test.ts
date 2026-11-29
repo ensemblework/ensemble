@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { amendmentText, compilePacket, conflictsOf, contextLines, dispatchable, PACKET_FORMAT, PACKET_LIMIT, storedPacket } from "./packet.js";
+import { amendmentText, compilePacket, conflictsOf, contextLines, dispatchable, PACKET_FORMAT, PACKET_LIMIT, specTests, storedPacket } from "./packet.js";
 import type { PlanData, PlanStep } from "./plans.js";
 
 function step(over: Partial<PlanStep> & Pick<PlanStep, "id" | "kind">): PlanStep {
@@ -431,4 +431,207 @@ test("a packet stored before changes carried their times does not announce the c
   const change = later.sections.find((section) => section.name === "Owner's change")!.text;
   assert.match(change, /“Add a CLI\.”/);
   assert.doesNotMatch(change, /Ascending order/);
+});
+
+test("a crew's standing rules ride in every packet as the owner wrote them; a packet without any hashes as it did", () => {
+  const rules = ["keep commits small", "run the tests before saying done", "never push"];
+  const crew = { ...who, node: { ...who.node, handle: "coder", role: "developer" }, roster: ["@lead (lead)", "@coder (developer)"] };
+  const build = step({ id: "coder", kind: "build", requirementIds: ["R1"], brief: "Build textstats.py." });
+  const data = plan([build], { ownerWords: { request: "In the textstats folder, build textstats.py.", at: "t0", changes: [] } });
+  const plain = compilePacket(data, build, "first", crew);
+  assert.equal("rules" in plain.header, false, "no rules: the header has no field for them");
+  assert.equal(compilePacket(data, build, "first", { ...crew, crewRules: [] }).header.hash, plain.header.hash, "an empty list changes nothing");
+  const ruled = compilePacket(data, build, "first", { ...crew, crewRules: rules });
+  assert.deepEqual(ruled.header.rules, rules);
+  assert.deepEqual(
+    ruled.sections.map((section) => section.name),
+    ["Goal", "Your part", "The owner's words", "Crew rules", "Constraints", "Inputs", "Settings", "Who you are", "Crew", "Report", "Task"],
+  );
+  assert.match(ruled.prompt, /## Crew rules\nYour owner's standing rules for everyone in this crew, in their words[^\n]*\n- “keep commits small”\n- “run the tests before saying done”\n- “never push”/);
+  assert.equal(compilePacket(data, build, "first", { ...crew, crewRules: [...rules] }).header.hash, ruled.header.hash, "the same rules hash the same");
+  assert.notEqual(ruled.header.hash, plain.header.hash);
+  assert.notEqual(compilePacket(data, build, "first", { ...crew, crewRules: rules.slice(0, 2) }).header.hash, ruled.header.hash);
+  // The step's node gets them in its update too.
+  assert.match(contextLines(ruled.header, "coder").join("\n"), /Crew rules:\nYour owner's standing rules[^\n]*\n- “keep commits small”/);
+  // New rules while the step works: its next version says so, and the text sent into its session carries them.
+  const amended = step({ ...build, attempt: 2, attempts: [...build.attempts, { n: 2, reason: "amend", outcome: "unknown", summary: null, startedAt: null, endedAt: null }] });
+  const second = compilePacket(data, amended, "amend", { ...crew, crewRules: [...rules, "write a test for each bug"], previous: ruled.header });
+  assert.match(second.header.amendment!.changes.join("\n"), /Your owner's crew rules changed \(they are under “Crew rules”\)/);
+  assert.match(amendmentText(second.header), /## Crew rules\n[^\n]*\n- “keep commits small”[\s\S]*- “write a test for each bug”/);
+  const same = compilePacket(data, amended, "amend", { ...crew, crewRules: rules, previous: ruled.header });
+  assert.match(same.header.amendment!.keeps.join("; "), /the crew rules/);
+  assert.doesNotMatch(amendmentText(same.header), /## Crew rules/, "rules that did not change are not sent again");
+  const cleared = compilePacket(data, amended, "amend", { ...crew, previous: ruled.header });
+  assert.match(cleared.header.amendment!.changes.join("\n"), /Your owner's crew rules were cleared/);
+});
+
+test("a packet with the most crew rules, a long part and the owner's words still fits, rules and report whole", () => {
+  const rules = Array.from({ length: 4 }, (_, index) => `rule ${index}: ${"r".repeat(280)}`);
+  const long = { ...who, crewRules: rules, node: { ...who.node, charter: "c".repeat(1_000) }, roster: Array.from({ length: 8 }, (_, index) => `@member-${index} (developer)`) };
+  const build = step({ id: "builder", kind: "build", brief: "z".repeat(1_500) });
+  const data = plan([build], { ownerWords: { request: "o".repeat(4_000), at: "t", changes: [{ text: "q".repeat(2_000), at: "t", steps: [] }] } });
+  const packet = compilePacket(data, build, "first", long);
+  assert.ok(packet.prompt.length <= PACKET_LIMIT, String(packet.prompt.length));
+  for (const rule of rules) assert.ok(packet.prompt.includes(rule), "every rule is whole");
+  assert.match(packet.prompt, /report_result/);
+});
+
+/** graphkit as the owner set the roles: @coder builds, @tester writes tests from the spec at the same time, then runs them against the build. */
+function specFirst(over: { tests?: Partial<PlanStep>; build?: Partial<PlanStep> } = {}) {
+  const build = step({ id: "s1", handle: "coder", nodeId: "coder", kind: "build", requirementIds: ["R1"], brief: "Implement graphkit in graphkit/.", ...over.build });
+  const tests = step({ id: "s2", handle: "tester", nodeId: "tester", kind: "build", tests: "spec", requirementIds: ["R1"], brief: "Write tests/test_graph.py from the spec, not from the code.", ...over.tests });
+  const check = step({ id: "s3", handle: "tester", nodeId: "tester", kind: "verify", verifies: "s1", after: ["s1", "s2"], requirementIds: ["R1"], status: "waiting" });
+  return { build, tests, check, data: plan([build, tests, check]) };
+}
+
+test("spec-first tests are the tester's: known from the step the lead marked, the build's packet says so, and the tests go straight to a coding agent", () => {
+  const { build, tests, check, data } = specFirst();
+  assert.deepEqual([...specTests(data)], [["s2", "s1"]], "the step marked tests: spec, which the build's check comes after");
+  assert.equal(dispatchable(data, tests, "first"), true, "the tests run in a coding session, as the build does");
+  assert.equal(dispatchable(plan([build, tests, check], { constraints: {} }), tests, "first"), false, "with no folder its node decides where");
+  assert.equal(dispatchable(data, check, "first"), true);
+  const coder = compilePacket(data, build, "first", { ...who, node: { ...who.node, handle: "coder" } });
+  assert.match(coder.prompt, /The tests for this work are @tester's \(step s2\), written from the spec while you build\. Do not write or edit test files; run them if you like, and say in your report if one looks wrong\./);
+  const tester = compilePacket(data, tests, "first", { ...who, node: { ...who.node, handle: "tester" } });
+  assert.match(tester.prompt, /You write the tests only: @coder builds the code in step s1 at the same time\. Do not write or change its code\. Your step is done when your tests are in the project: report done with the command that runs them, and put any test that fails against the build in your summary; the check after both judges the build\./);
+  assert.doesNotMatch(tester.prompt, /The tests for this work are/);
+  // The same step, not marked: not tests from the spec, whatever its shape.
+  const { tests: _flag, ...plain } = tests;
+  assert.deepEqual([...specTests(plan([build, plain as PlanStep, check]))], []);
+});
+
+test("a reviewer's own writing that the review comes after is not tests from the spec", () => {
+  const build = step({ id: "b1", handle: "coder", nodeId: "coder", kind: "build" });
+  const docs = step({ id: "w1", handle: "reviewer", nodeId: "reviewer", kind: "write", brief: "Write docs/usage.md." });
+  const review = step({ id: "r1", handle: "reviewer", nodeId: "reviewer", kind: "review", verifies: "b1", after: ["b1", "w1"] });
+  const data = plan([build, docs, review]);
+  assert.deepEqual([...specTests(data)], []);
+  assert.doesNotMatch(compilePacket(data, docs, "first", who).prompt, /You write the tests only/);
+  assert.doesNotMatch(compilePacket(data, build, "first", who).prompt, /The tests for this work are/);
+});
+
+test("a repair of the build still gets the failing tests, and leaves them to the tester", () => {
+  const failed = { n: 1, reason: "first" as const, outcome: "fail" as const, summary: "bfs order wrong.", checks: [{ id: "A1", name: "test_bfs_order", verdict: "fail" as const, detail: "expected [1, 2, 3]" }], candidate: { commit: "c1" }, startedAt: null, endedAt: null };
+  const { tests, data: base } = specFirst({
+    build: { attempt: 2, attempts: [{ n: 1, reason: "first", outcome: "done", summary: "Built.", candidate: { commit: "c1" }, startedAt: null, endedAt: null }, { n: 2, reason: "repair", outcome: "unknown", summary: null, forVerify: "s3", startedAt: null, endedAt: null }] },
+  });
+  const data = { ...base, steps: base.steps.map((row) => (row.id === "s3" ? { ...row, status: "done" as const, outcome: "fail" as const, attempts: [failed] } : row)) };
+  const repair = compilePacket(data, data.steps[0]!, "repair", who);
+  assert.match(repair.prompt, /- FAIL A1 test_bfs_order: expected \[1, 2, 3\]/);
+  assert.match(repair.prompt, /The tests are @tester's \(step s2\): make them pass by fixing the code, and do not edit them\./);
+  assert.ok(tests);
+});
+
+test("other steps a check comes after are not tests: the builder's own, research, or a member that checks nothing", () => {
+  const build = step({ id: "b1", handle: "coder", nodeId: "coder", kind: "build" });
+  const docs = step({ id: "w1", handle: "writer", nodeId: "writer", kind: "write" });
+  const notes = step({ id: "r1", handle: "tester", nodeId: "tester", kind: "research" });
+  const own = step({ id: "b2", handle: "coder", nodeId: "coder", kind: "other" });
+  const check = step({ id: "v1", handle: "tester", nodeId: "tester", kind: "verify", verifies: "b1", after: ["b1", "w1", "r1", "b2"] });
+  const data = plan([build, docs, notes, own, check]);
+  assert.deepEqual([...specTests(data)], []);
+  assert.equal(dispatchable(data, notes, "first"), false);
+  assert.doesNotMatch(compilePacket(data, build, "first", who).prompt, /The tests for this work are/);
+});
+
+test("a follow-up build where a tester wrote the tests in an earlier plan leaves them to the tester too", () => {
+  const build = step({ id: "s1", handle: "coder", nodeId: "coder", kind: "build", brief: "Add a --json flag." });
+  const data = plan([build]);
+  const plain = compilePacket(data, build, "first", who);
+  assert.doesNotMatch(plain.prompt, /tests here are/);
+  const followUp = compilePacket(data, build, "first", { ...who, earlierTests: [{ handle: "tester", step: "s2-a1b2c3" }] });
+  assert.match(followUp.prompt, /The tests here are @tester's \(step s2-a1b2c3 of an earlier plan\)\. Do not write or edit test files: run them, and say in your report which test your change needs\./);
+  assert.deepEqual(followUp.header.testsBy, [{ handle: "tester", step: "s2-a1b2c3" }]);
+  assert.equal("testsBy" in plain.header, false, "a packet without it hashes as before");
+  // A plan of its own with tests from the spec says its own, not the earlier plan's.
+  const { build: own, data: specData } = specFirst();
+  assert.doesNotMatch(compilePacket(specData, own, "first", { ...who, earlierTests: [{ handle: "tester", step: "s9-000000" }] }).prompt, /earlier plan/);
+});
+
+test("a check's packet carries the result of the work it checks up to the report's length, and references a longer one by its hash", () => {
+  const brief = `${"Sentence of the brief. ".repeat(70)} https://example.org/three`;
+  const writer = step({ id: "w1", handle: "writer", kind: "write", status: "done", outcome: "done", result: brief, attempts: [{ n: 1, reason: "first", outcome: "done", summary: brief, startedAt: null, endedAt: null }] });
+  const review = step({ id: "r1", handle: "reviewer", kind: "review", verifies: "w1", after: ["w1"] });
+  const check = step({ id: "c1", handle: "checker", kind: "verify", verifies: "w1", after: ["w1"] });
+  const checked = compilePacket(plan([writer, check]), check, "first", who);
+  assert.ok(checked.prompt.includes("https://example.org/three"), "the work under check is whole when its report rules leave the room");
+  // A review's report rules are longer: the result it judges goes down to its start, size and hash before they would be cut.
+  const packet = compilePacket(plan([writer, review]), review, "first", who);
+  assert.ok(packet.prompt.length <= PACKET_LIMIT, String(packet.prompt.length));
+  assert.ok(packet.prompt.includes(reportOf("review", 2)), "the report rules are whole");
+  assert.match(packet.prompt, /- @writer \(write, done\): \d+ characters in all, sha256 [0-9a-f]{12}; your node reads it whole with node_step_result \{step: "w1"\}\. It begins: Sentence of the brief\. /);
+  const long = `${"y".repeat(3_000)} TAIL`;
+  const big = compilePacket(plan([{ ...writer, result: long, attempts: [{ ...writer.attempts[0]!, summary: long }] }, check]), check, "first", who);
+  assert.match(big.prompt, /3005 characters in all, sha256 [0-9a-f]{12}/);
+  assert.ok(big.prompt.length <= PACKET_LIMIT);
+});
+
+/** A packet as full as a crew makes it: the most rules, the longest owner's words, a charter, a roster and long results before it. */
+function fullest(kind: PlanStep["kind"], reason: "first" | "repair" | "retest" | "amend", reports: 1 | 2, summary: string) {
+  const rules = Array.from({ length: 6 }, (_, index) => `Rule ${index + 1}: ${"keep the work small and checked before it is reported done ".repeat(2).trim()}.`);
+  const crewWho = { ...who, reports, crewRules: rules, ownerWordsChars: 6_000, node: { ...who.node, charter: "c".repeat(1_000) }, roster: Array.from({ length: 8 }, (_, index) => `@member-${index} (developer)`) };
+  const before = Array.from({ length: 4 }, (_, index) =>
+    step({ id: `e${index}`, kind: "research", status: "done", outcome: "done", result: "y".repeat(2_000), attempts: [{ n: 1, reason: "first", outcome: "done", summary: "y".repeat(2_000), startedAt: null, endedAt: null }] }),
+  );
+  const builder = step({
+    id: "builder",
+    kind: "build",
+    status: "done",
+    outcome: "done",
+    result: summary,
+    attempts: [{ n: 1, reason: "first", outcome: "done", summary, candidate: { commit: "4ea13ef" }, checks: [{ id: "A1", name: "unit tests", verdict: "fail", detail: "d".repeat(400), rerun: { command: "pnpm test", expects: "exit_0" } }], startedAt: null, endedAt: null }],
+  });
+  const checking = kind === "verify" || kind === "review";
+  const attempts: PlanStep["attempts"] = [
+    { n: 1, reason: "first", outcome: reason === "retest" ? "fail" : "done", summary: "s".repeat(2_000), checks: [{ id: "A1", name: "unit tests", verdict: "fail", detail: "d".repeat(400) }], candidate: { commit: "4ea13ef" }, startedAt: null, endedAt: null },
+    { n: 2, reason, outcome: "unknown", summary: null, ...(reason === "repair" ? { forVerify: "checker" } : {}), startedAt: null, endedAt: null },
+  ];
+  const own = step({ id: "worker", kind, requirementIds: ["R1"], brief: "z".repeat(1_500), after: [...before.map((row) => row.id), "builder"], ...(checking ? { verifies: "builder" } : {}), attempt: 2, attempts });
+  const checker = step({ id: "checker", kind: "verify", verifies: "worker", after: ["worker"], status: "done", outcome: "fail", attempts: [{ n: 1, reason: "first", outcome: "fail", summary: "f".repeat(2_000), checks: [{ id: "A1", name: "unit tests", verdict: "fail", detail: "d".repeat(400) }], candidate: { commit: "4ea13ef" }, startedAt: null, endedAt: null }] });
+  const words = { request: "o".repeat(4_000), at: "2026-11-01T10:00:00.000Z", changes: [{ text: "q".repeat(2_000), at: "2026-11-01T10:05:00.000Z", steps: [] }] };
+  const data = plan([...before, builder, own, checker], { ownerWords: words });
+  const first = compilePacket(plan([...before, builder, own, checker], { ownerWords: { ...words, changes: [] } }), own, "first", crewWho);
+  return { data, own, rules, packet: compilePacket(data, own, reason, { ...crewWho, previous: first.header }) };
+}
+
+/** The Report section a packet of this kind and report format carries, as a small packet has it. */
+function reportOf(kind: PlanStep["kind"], reports: 1 | 2): string {
+  const own = step({ id: "worker", kind });
+  return compilePacket(plan([own]), own, "first", { ...who, reports }).sections.find((section) => section.name === "Report")!.text.trim();
+}
+
+test("a review of a long build result with the crew's rules keeps its report rules: the judged result and the rules shrink first", () => {
+  const rules = Array.from({ length: 6 }, (_, index) => `Rule ${index + 1}: keep each change small and run the whole test suite before you report that the work is done.`);
+  const crew = { ...who, crewRules: rules, roster: ["@lead (lead)", "@builder (developer)", "@tester (tester)", "@reviewer (reviewer)"] };
+  for (const length of [1_800, 2_600, 5_000]) {
+    const summary = `${"The builder did this and that. ".repeat(Math.ceil(length / 31)).slice(0, length - 4)} END`;
+    const builder = step({ id: "builder", kind: "build", status: "done", outcome: "done", result: summary, attempts: [{ n: 1, reason: "first", outcome: "done", summary, candidate: { commit: "4ea13ef" }, startedAt: null, endedAt: null }] });
+    const review = step({ id: "reviewer", kind: "review", verifies: "builder", after: ["builder"], requirementIds: ["R1"], brief: "Review the table escaping against the acceptance criteria." });
+    const packet = compilePacket(plan([builder, review]), review, "first", crew);
+    assert.ok(packet.prompt.length <= PACKET_LIMIT, String(packet.prompt.length));
+    assert.match(packet.prompt, /report_result/, `a ${length}-character result`);
+    assert.ok(packet.prompt.includes(reportOf("review", 2)), "the report rules are whole");
+    assert.match(packet.prompt, /## Crew rules\n/, "the rules stay, shortened when they must");
+    for (const [index] of rules.entries()) assert.match(packet.prompt, new RegExp(`Rule ${index + 1}: keep each change small`));
+    assert.match(packet.prompt, /- A1 \(must pass\): A title containing \| stays in one cell\n- A2 \(must pass\): Links in neighbouring cells still work/, "the criteria it judges stay");
+    assert.match(
+      packet.prompt,
+      new RegExp(`\\n- @builder \\(build, done\\) \\[commit 4ea13ef\\]: ${summary.length} characters in all, sha256 [0-9a-f]{12}; your node reads it whole with node_step_result \\{step: "builder"\\}\\. It begins: The builder did this`),
+      "the work it judges stays, with its size, hash and where to read it whole first",
+    );
+  }
+});
+
+test("every packet kind keeps its report rules at the cap, in both report formats", () => {
+  for (const kind of ["build", "verify", "review", "write", "research", "other"] as const) {
+    for (const reason of ["first", "repair", "retest", "amend"] as const) {
+      for (const reports of [1, 2] as const) {
+        const { packet } = fullest(kind, reason, reports, "b".repeat(5_000));
+        const where = `${kind} ${reason} format ${reports}`;
+        assert.ok(packet.prompt.length <= PACKET_LIMIT, `${where}: ${packet.prompt.length}`);
+        assert.ok(packet.prompt.includes(reportOf(kind, reports)), `${where}: the report rules are whole`);
+        assert.match(packet.prompt, /\n\n## Task\n```json ensemble-task\n/, `${where}: the header block ends it`);
+      }
+    }
+  }
 });

@@ -119,7 +119,7 @@ test("Stop from the web ends the agent's run, by frame or by the server's answer
   assert.deepEqual(byAnswer.done, [{ error: { problem: "failed", message: "Stopped." } }]);
 });
 
-test("a computer answers a few turns at once and refuses more with a reason", async () => {
+test("a computer answers a few turns at once and refuses one more as busy, which the web hands over again later", async () => {
   const fake = fakeClient();
   const release: Array<() => void> = [];
   const runs = Array.from({ length: MAX_TURNS_AT_ONCE }, (_value, index) =>
@@ -133,6 +133,7 @@ test("a computer answers a few turns at once and refuses more with a reason", as
     throw new Error("not reached");
   });
   assert.match(JSON.stringify(fake.done[0]), /already answering 3 assistant messages/);
+  assert.equal((fake.done[0] as { body?: { error?: { problem?: string } } }).body?.error?.problem ?? (fake.done[0] as { error?: { problem?: string } }).error?.problem, "busy");
   for (const resolve of release) resolve();
   await Promise.all(runs);
   assert.equal(fake.done.length, MAX_TURNS_AT_ONCE + 1);

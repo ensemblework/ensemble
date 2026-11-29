@@ -338,11 +338,25 @@ const LEGACY_CHARTERS: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
+/** Earlier editions of a role's charter (node/charters.ts) its template shipped: a node made with one, unedited, works by the current one. */
+const EARLIER_ROLE_CHARTERS: Readonly<Record<string, readonly string[]>> = {
+  developer: [
+    // Before a tester's tests were the tester's.
+    [
+      "You build features and fix bugs in your owner's repositories, through their own coding agent.",
+      "- Your task is your whole job and your owner's words in it are the authority: work where it says, and keep what it says to keep.",
+      "- Code changes run in an agent session: node_session_start for new work, node_session_send to build on one that already worked on the same repository. Quick looks (a file, a command, the tests) you do yourself.",
+      "- Run the tests that prove each acceptance criterion, and commit unless told not to. A repair fixes only the failures it names, in the same session.",
+      "- Report the outcome, the commit, each check with its command and result, and what remains.",
+    ].join("\n"),
+  ],
+};
+
 /** The charter a node works by: its own, or its template's current one while it is still an unedited older template charter. */
 export function charterOf(node: { charter: string | null; templateId: string | null }): string {
   const charter = node.charter ?? "";
   const template = node.templateId ? nodeTemplate(node.templateId) : undefined;
-  if (template && (LEGACY_CHARTERS[template.id] ?? []).includes(charter.trim())) return template.charter;
+  if (template && [...(LEGACY_CHARTERS[template.id] ?? []), ...(EARLIER_ROLE_CHARTERS[template.id] ?? [])].includes(charter.trim())) return template.charter;
   return charter;
 }
 
@@ -368,6 +382,7 @@ const PRE_ROLE_CHARTERS: Readonly<Record<string, string>> = Object.fromEntries(
 export function soloCharter(node: { charter: string | null; templateId: string | null; role?: string | null; slug?: string | null }): string {
   const own = (node.charter ?? "").trim();
   const template = node.templateId ? nodeTemplate(node.templateId) : undefined;
+  if (template && (EARLIER_ROLE_CHARTERS[template.id] ?? []).includes(own)) return template.charter;
   if (!template || !(LEGACY_CHARTERS[template.id] ?? []).includes(own)) return own;
   return PRE_ROLE_CHARTERS[template.id] ?? template.charter;
 }

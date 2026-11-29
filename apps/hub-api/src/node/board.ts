@@ -91,6 +91,12 @@ function questionsOf(step: BoardStep, max: number): string[] {
   return lines;
 }
 
+/** One step as the board shows it: its id, kind, member, state and last evidence (a lead's question turn shows only its step's). */
+export function boardLine(step: BoardStep, steps: readonly BoardStep[], max = 120): string {
+  const evidence = evidenceLine(step, max);
+  return `- ${step.id} ${step.kind} @${step.handle}: ${stateOf(step, steps)}${evidence ? `: ${evidence}` : ""}`;
+}
+
 function renderMission(mission: BoardMission, now: number, caps: { text: number; steps: number }): string[] {
   const minutes = Math.max(0, Math.round((now - Date.parse(mission.createdAt)) / 60_000));
   const counted = mission.steps.filter((step) => !step.supersededBy);
@@ -98,10 +104,7 @@ function renderMission(mission: BoardMission, now: number, caps: { text: number;
     `Plan [${mission.id}]${mission.goal ? ` “${cut(oneLine(mission.goal), caps.text)}”` : ""}: ${mission.status}, revision ${mission.revision}, ${minutes} min. Your owner has seen ${plural(mission.seen.texts, "message")} and ${plural(mission.seen.cards, "card")} from the crew since they asked.`,
   ];
   const shown = mission.steps.length > caps.steps ? [...mission.steps.filter((step) => step.status !== "done" && !step.supersededBy), ...counted.filter((step) => step.status === "done")].slice(0, caps.steps) : mission.steps;
-  for (const step of shown) {
-    const evidence = evidenceLine(step, caps.text);
-    lines.push(`- ${step.id} ${step.kind} @${step.handle}: ${stateOf(step, mission.steps)}${evidence ? `: ${evidence}` : ""}`);
-  }
+  for (const step of shown) lines.push(boardLine(step, mission.steps, caps.text));
   if (shown.length < mission.steps.length) lines.push(`- (${plural(mission.steps.length - shown.length, "more step")} not shown)`);
   const questions = counted.flatMap((step) => questionsOf(step, caps.text));
   if (questions.length) lines.push("Open questions:", ...questions.map((line) => `- ${line}`));

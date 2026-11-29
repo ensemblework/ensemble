@@ -167,7 +167,7 @@ test("a packet is versioned, hashed and stored; a new version of an artifact hol
     if (turn.slug !== "manager") return { text: "(no reply)" };
     if (turn.transcript.includes("fix the tables")) return { calls: [{ name: "node_plan", arguments: plan }], then: "Planned." };
     if (turn.transcript.includes("the spec changed")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, artifacts: [{ ref: "docs/spec.md", hash: "bbbb2222" }] } }], then: "Noted." };
-    if (turn.transcript.includes("one re-plan turn")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, resolve: [{ step: buildId, how: "forward" }] } }], then: "(no reply)" };
+    if (turn.transcript.includes("your re-plan turn")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, resolve: [{ step: buildId, how: "forward" }] } }], then: "(no reply)" };
     if (turn.transcript.includes("nothing left to run")) return { text: "Fixed against the new spec, and checked." };
     return { text: "(no reply)" };
   };
@@ -212,7 +212,7 @@ test("a packet is versioned, hashed and stored; a new version of an artifact hol
   // The check passes, but its packet named the old spec: acceptance waits. The lead's re-plan turn
   // sees the conflict and redoes the build with the new version (forward).
   await finishJob(check.job.id, { outcome: "pass", summary: "One cell.", checks: [{ id: "A1", name: "pipe title in one cell", verdict: "pass" }], subject: { commit: "abc1234" } });
-  const replan = seen.find((turn) => turn.slug === "manager" && turn.transcript.includes("one re-plan turn"));
+  const replan = seen.find((turn) => turn.slug === "manager" && turn.transcript.includes("your re-plan turn"));
   assert.ok(replan, "the lead had its re-plan turn");
   assert.match(replan.transcript, /What it worked from changed: the spec was aaaa1111, is now bbbb2222/);
   const checked = await stepOf(planId, "verify");
@@ -246,7 +246,7 @@ test("report v2: a partial result is never done; its lead gets one re-plan turn,
   let tries = 0;
   script = (turn) => {
     if (turn.slug === "manager" && turn.transcript.includes("compare the vendors")) return { calls: [crewPlan([{ to: "researcher", brief: "Compare the three vendors.", kind: "research" }])], then: "Planned." };
-    if (turn.slug === "manager" && turn.transcript.includes("one re-plan turn")) return { text: "(no reply)" };
+    if (turn.slug === "manager" && turn.transcript.includes("your re-plan turn")) return { text: "(no reply)" };
     if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) return { text: "All three vendors compared." };
     if (turn.slug === "researcher") {
       tries += 1;
@@ -262,7 +262,7 @@ test("report v2: a partial result is never done; its lead gets one re-plan turn,
   const step = plan.steps[0]!;
   assert.deepEqual([step.status, step.outcome], ["blocked", "partial"], "partial is not done");
   assert.deepEqual([step.attempts[0]!.remaining, step.attempts[0]!.ownerDecision], [["Vendor C's pricing"], "May I sign up for Vendor C's trial to see its pricing?"]);
-  const replans = seen.filter((turn) => turn.slug === "manager" && turn.transcript.includes("one re-plan turn"));
+  const replans = seen.filter((turn) => turn.slug === "manager" && turn.transcript.includes("your re-plan turn"));
   assert.equal(replans.length, 1, "one re-plan turn");
   assert.match(replans[0]!.transcript, /Left to do: Vendor C's pricing[\s\S]*Needs your owner: May I sign up/);
   assert.equal(plan.status, "running", "the plan waits for its owner");
@@ -285,7 +285,7 @@ test("report v2: a partial result is never done; its lead gets one re-plan turn,
     [1, "first", "partial", "retry"],
     [2, "retry", "done", null],
   ]);
-  assert.equal(seen.filter((turn) => turn.slug === "manager" && turn.transcript.includes("one re-plan turn")).length, 1, "still one re-plan turn");
+  assert.equal(seen.filter((turn) => turn.slug === "manager" && turn.transcript.includes("your re-plan turn")).length, 1, "still one re-plan turn");
 });
 
 test("a child's result enters its lead once: a second report adds nothing, and one that arrives during the lead's turn brings exactly one more", async () => {
@@ -607,7 +607,7 @@ test("only a report turn ends a plan and only a re-plan turn ends a re-plan: a s
   const gate = new Promise<void>((resolve) => (release = resolve));
   script = (turn) => {
     if (turn.slug === "manager" && turn.transcript.includes("find the sources")) return { calls: [crewPlan([{ to: "researcher", brief: "Find the sources.", kind: "research" }])], then: "Planned." };
-    if (turn.slug === "manager" && turn.transcript.includes("one re-plan turn")) return { text: "(no reply)" };
+    if (turn.slug === "manager" && turn.transcript.includes("your re-plan turn")) return { text: "(no reply)" };
     if (turn.slug === "manager" && turn.transcript.includes("nothing left to run") && !turn.transcript.includes("@researcher-2")) {
       return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, add: [{ id: "more", to: "researcher-2", kind: "research", brief: "Search the archive too.", requirementIds: [] }] } }], then: "Asked for the archive.", holdAfter: gate };
     }
@@ -626,7 +626,7 @@ test("only a report turn ends a plan and only a re-plan turn ends a re-plan: a s
   assert.equal((await h.prisma.nodeMission.findUniqueOrThrow({ where: { id: planId } })).status, "replanning");
   release();
   await settleTurns();
-  assert.equal(seen.filter((turn) => turn.slug === "manager" && turn.transcript.includes("one re-plan turn")).length, 1, "the report turn's end did not take the lead's re-plan turn away");
+  assert.equal(seen.filter((turn) => turn.slug === "manager" && turn.transcript.includes("your re-plan turn")).length, 1, "the report turn's end did not take the lead's re-plan turn away");
   assert.equal((await read(kofi, room.id)).filter((row) => row.kind === "approval" && row.data.type === "plan_decision" && row.data.status === "pending").length, 1);
   await pressCard(kofi, room.id, "discard");
   const plan = (await loadPlan(h.prisma, planId))!.data;
@@ -645,7 +645,7 @@ test("a card answered during a re-plan turn: the plan waits for its report turn 
     const gate = new Promise<void>((resolve) => (release = resolve));
     script = (turn) => {
       if (turn.slug === "manager" && turn.transcript.includes("find the sources")) return { calls: [crewPlan([{ to: "researcher", brief: "Find the sources.", kind: "research" }])], then: "Planned." };
-      if (turn.slug === "manager" && turn.transcript.includes("one re-plan turn")) return { text: "(no reply)", hold: gate };
+      if (turn.slug === "manager" && turn.transcript.includes("your re-plan turn")) return { text: "(no reply)", hold: gate };
       if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) return { text: "The archive was out of reach; nothing else to do." };
       if (turn.slug === "researcher") return { calls: [reportCall({ outcome: "blocked", summary: "No access to the archive.", blockedBy: "missing_access" })], then: "(no reply)" };
       return { text: "(no reply)" };
@@ -655,7 +655,7 @@ test("a card answered during a re-plan turn: the plan waits for its report turn 
     for (let i = 0; i < 300; i += 1) {
       const mission = await h.prisma.nodeMission.findFirst({ where: { originRoomId: room.id } });
       planId = mission?.id ?? "";
-      if (mission?.status === "replanning" && seen.some((turn) => turn.transcript.includes("one re-plan turn"))) break;
+      if (mission?.status === "replanning" && seen.some((turn) => turn.transcript.includes("your re-plan turn"))) break;
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
     // The same failure again (the threshold is 1 here): the owner gets the card while the re-plan turn runs, and finishes without it.
@@ -686,14 +686,14 @@ test("a re-plan turn that waits for its owner's answer goes on in the turn the a
   script = (turn) => {
     if (turn.slug === "manager" && turn.transcript.includes("find the sources")) return { calls: [crewPlan([{ to: "researcher", brief: "Find the sources.", kind: "research" }])], then: "Planned." };
     // The re-plan turn asks its owner something: it parks after this call, and the answer wakes it.
-    if (turn.slug === "manager" && turn.transcript.includes("one re-plan turn")) return { calls: [{ name: "node_overview", arguments: {} }], hold: asked };
+    if (turn.slug === "manager" && turn.transcript.includes("your re-plan turn")) return { calls: [{ name: "node_overview", arguments: {} }], hold: asked };
     if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) return { text: "The archive was out of reach." };
     if (turn.slug === "researcher") return { calls: [reportCall({ outcome: "blocked", summary: "No access to the archive.", blockedBy: "missing_access" })], then: "(no reply)" };
     return { text: "(no reply)" };
   };
   assert.equal((await kofi.inject({ method: "POST", url: `/api/node/rooms/${room.id}/messages`, payload: { body: "@manager find the sources" } })).statusCode, 201);
   // Its row says running before the queue registers the turn where requestPark finds it; its model call comes after that.
-  for (let i = 0; i < 500 && !seen.some((turn) => turn.slug === "manager" && turn.transcript.includes("one re-plan turn")); i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+  for (let i = 0; i < 500 && !seen.some((turn) => turn.slug === "manager" && turn.transcript.includes("your re-plan turn")); i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
   const replan = await h.prisma.nodeTurn.findFirst({ where: { nodeId: ids[0], reason: "plan", planStep: null, status: "running" }, select: { id: true, planId: true } });
   const parked = Boolean(replan) && requestPark(replan!.id, "Waiting for Kofi to answer the card in this chat.");
   // Let go before any check: a turn still held would keep every later settleTurns waiting.
@@ -708,7 +708,7 @@ test("a re-plan turn that waits for its owner's answer goes on in the turn the a
   assert.ok(await enqueueTurn(h.app, { nodeId: ids[0]!, roomId: room.id, reason: "approval", note: "Kofi answered: the archive stays closed.", planId: replan.planId }));
   await settleTurns();
   assert.ok(seen.some((turn) => turn.slug === "manager" && turn.transcript.includes("Kofi answered: the archive stays closed.")), "the answer's turn keeps its own note");
-  assert.equal(seen.filter((turn) => turn.slug === "manager" && turn.transcript.includes("one re-plan turn")).length, 1, "one re-plan turn");
+  assert.equal(seen.filter((turn) => turn.slug === "manager" && turn.transcript.includes("your re-plan turn")).length, 1, "one re-plan turn");
   assert.equal((await read(kofi, room.id)).filter((row) => row.kind === "approval" && row.data.type === "plan_decision" && row.data.status === "pending").length, 1, "the next rung: its owner's card");
   await pressCard(kofi, room.id, "discard");
   assert.equal((await loadPlan(h.prisma, replan.planId))!.data.status, "partially_completed");

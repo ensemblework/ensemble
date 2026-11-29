@@ -194,6 +194,8 @@ async function followRun(app: FastifyInstance, run: NodeRun, job: JobView | null
   // The session it was sent to no longer existed (deleted in the agent's app, or in Ensemble): the agent did not remember it.
   const ranJob = await prisma.workspaceJob.findUnique({ where: { id: run.jobId }, select: { id: true, kind: true, provider: true, continueFromJobId: true, context: true } });
   const restart = ranJob ? await sessionRestartOf(prisma, ranJob).catch(() => null) : null;
+  // A crew member's step with a coding session goes on in that session, or ends with a report (node/member-tier.ts).
+  const crewStep = Boolean(step && run.sessionId && (await prisma.nodeRoom.findUnique({ where: { id: run.roomId }, select: { kind: true } }))?.kind === "crew");
   const request: TurnRequest = {
     nodeId: run.nodeId,
     roomId: run.roomId,
@@ -212,7 +214,9 @@ async function followRun(app: FastifyInstance, run: NodeRun, job: JobView | null
       run.settings ? `Run settings: ${settingsLine(storedSettings((await prisma.nodeRun.findUnique({ where: { id: run.id }, select: { settings: true } }))?.settings ?? run.settings))}.` : "",
       next.length ? `Still queued in this session: ${next.map((row) => `“${row.task.title}”`).join(", ")}; it goes on by itself.` : "",
       planStep ? `Your step (${planStep.kind}), which Ensemble handed straight to the agent: ${truncateText(planStep.brief.replace(/\s+/g, " "), 800)}` : "",
-      step
+      crewStep
+        ? "This run was for your plan step. Go on in its coding session, never on the computer yourself: if it finished the step, report it with node_step_report (outcome, summary, commit, checks); if it did not say what it did, or work is left, send its session the next message (node_session_send: “Report your result with report_result”, or the remaining work) and reply (no reply); if the step cannot be done, report it blocked with why, for your lead."
+        : step
         ? "This run was for your plan step. If the step is finished, report it with node_step_report (outcome, summary, commit, checks). If it needs one more change, send your session the next message (node_session_send) and reply (no reply). If it cannot be done, report it blocked."
         : "Tell whoever asked in one short message (mention them if it was another node): the outcome first, then what is next only if something is. No recap; with nothing new for them, reply exactly (no reply).",
     ].filter(Boolean).join("\n"),
