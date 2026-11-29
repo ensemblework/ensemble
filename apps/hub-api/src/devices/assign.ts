@@ -13,12 +13,13 @@ const SLUG = /^[\w.-]+\/[\w.-]+$/;
  * to a branch, file or pull request (`/tree/main`, `/blob/…`, `/pull/3`), `o/r.git` or a trailing slash.
  */
 /**
- * The branch a repository link points at (`/tree/<branch>`, GitLab's `/-/tree/<branch>`), or null. Only a link
- * that ends at the branch: after `/tree/` a slash can be the branch's own (`feature/x`) or a folder in it, so
- * such a link names no branch rather than a guessed one.
+ * The branch a repository link points at (`/tree/<branch>`, GitLab's `/-/tree/<branch>`), or null: all of what
+ * follows `/tree/`, slashes included, since a branch may have them (`node-cap/tool-reliability`). A link into a
+ * folder of a branch reads as a branch of that longer name, which checking it out then reports as not found.
  */
 export function repoBranch(raw: string): string | null {
-  const branch = /^(?:https?:\/\/)?(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org)\/[\w.-]+\/[\w.-]+?(?:\.git)?\/(?:-\/)?(?:tree|src)\/([^/?#\s]+)\/?(?:[?#].*)?$/i.exec(raw.trim())?.[1];
+  // Everything after /tree/ is the branch: a branch may have slashes in its name (node-cap/tool-reliability).
+  const branch = /^(?:https?:\/\/)?(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org)\/[\w.-]+\/[\w.-]+?(?:\.git)?\/(?:-\/)?(?:tree|src)\/([^?#\s]+?)\/?(?:[?#].*)?$/i.exec(raw.trim())?.[1];
   return branch ? decodeURIComponent(branch) : null;
 }
 
