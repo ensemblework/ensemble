@@ -65,7 +65,9 @@ function CreditsPerDay({ usage }: { usage: IncludedUsage }) {
  */
 export function IncludedLocalOnly({ compact = false, onNavigate }: { compact?: boolean; onNavigate?: () => void }) {
   const me = useQuery({ queryKey: ["me"], queryFn: api.me, staleTime: 60_000 });
-  if (me.data?.localOnly) {
+  // Which note applies depends on the account: nothing until it is known.
+  if (!me.data) return null;
+  if (me.data.localOnly) {
     return (
       <div role="note" data-testid="included-local-only" className={cx("flex items-start gap-2.5 rounded-lg border border-line bg-raised", compact ? "px-3 py-2" : "mt-3 px-3 py-2.5")}>
         <span className="grid size-7 shrink-0 place-items-center rounded-full bg-accent/15 text-accent" aria-hidden>

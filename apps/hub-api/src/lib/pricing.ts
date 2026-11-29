@@ -52,6 +52,11 @@ export function providerFor(model: string | null | undefined, given?: string | n
   return "unknown";
 }
 
+/** Whether the model has a list price here: without one a call has no dollar figure, whatever its tokens. */
+export function hasPrice(model: string): boolean {
+  return Object.hasOwn(PER_MILLION, model);
+}
+
 export function estimateUsd(model: string, tokensIn: number | null, tokensOut: number | null): number | null {
   const rate = PER_MILLION[model];
   if (!rate || (tokensIn == null && tokensOut == null)) return null;

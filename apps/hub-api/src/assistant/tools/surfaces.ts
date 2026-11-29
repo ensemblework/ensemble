@@ -38,7 +38,13 @@ export const surfaceTools = [defineTool({
       case "completed": data = await assistantRequest(ctx, "GET", "/api/completed"); break;
       case "trash": data = await assistantRequest(ctx, "GET", "/api/deleted"); break;
       case "recap": data = await run("hub_weekly_recap", {}); break;
-      case "metrics": data = await assistantRequest(ctx, "GET", "/api/metrics/summary"); break;
+      case "metrics": {
+        // The same provider and period as the screen; days follow the account's zone.
+        const view = new URLSearchParams();
+        for (const key of ["provider", "days"]) { const value = url.searchParams.get(key); if (value) view.set(key, value); }
+        data = await assistantRequest(ctx, "GET", `/api/metrics/summary${view.size ? `?${view}` : ""}`);
+        break;
+      }
       case "spaces": data = await assistantRequest(ctx, "GET", "/api/spaces"); break;
       case "shared": data = await assistantRequest(ctx, "GET", "/api/sharing/with-me"); break;
       default: data = { path: url.pathname, next: "hub_find_setting or hub_how_to for this area" };

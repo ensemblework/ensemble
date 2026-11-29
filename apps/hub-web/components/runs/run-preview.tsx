@@ -41,6 +41,7 @@ import { LinkifiedText } from "@/components/linkified-text";
 import { Spinner, Tag, Tabs, cx } from "@/components/ui";
 import { api, type RunDetail, type RunJob } from "@/lib/api";
 import { friendlyDateTime, plural } from "@/lib/format";
+import { creditAmount } from "@/lib/included";
 import { useFullscreen } from "@/lib/fullscreen";
 import { useResizablePeek } from "../shell/peek";
 import { useModalFocus } from "@/lib/modal-focus";
@@ -241,7 +242,7 @@ function Facts({ run, job, entries }: { run: RunDetail; job: RunJob | null; entr
         {tokensIn || tokensOut ? `${tokensIn.toLocaleString()} / ${tokensOut.toLocaleString()}` : "Not reported"}
       </Fact>
       <Fact label="Cost" hint="An estimate: the harness's own, or from token counts and list prices">
-        {job?.costUsd != null ? usd(job.costUsd) : credits ? `${Math.round(credits * 10) / 10} credits` : "Not reported"}
+        {job?.costUsd != null ? usd(job.costUsd) : credits ? creditAmount(credits) : "Not reported"}
       </Fact>
     </div>
   );

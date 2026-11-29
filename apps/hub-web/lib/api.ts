@@ -1333,8 +1333,11 @@ export type UsageCall = {
   tokensIn: number | null;
   tokensOut: number | null;
   estimatedUsd: number | null;
-  /** Ensemble credits, for included models only (their estimatedUsd is null). */
+  /** Credits, for providers that count them (`countsCredits`); their estimatedUsd is null. */
   credits: number | null;
+  /** 1 when the call has no dollar figure on a priced provider: no list price (`unpriced`) or no token counts (`unreported`). */
+  unpriced?: number;
+  unreported?: number;
   at: string;
 };
 
@@ -1342,10 +1345,16 @@ export type MetricsSummary = {
   windowDays?: number;
   truncated?: boolean;
   reporting?: { calls: number; withInput: number; withOutput: number };
-  days: Array<{ day: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null }>;
-  byModel: Array<{ model: string; provider: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null }>;
-  byPurpose: Array<{ purpose: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null }>;
+  /**
+   * Calls on a priced provider left out of `estimatedUsd`: `unpriced`, its model has no list price;
+   * `unreported`, it has one but the provider sent no token counts.
+   */
+  days: Array<{ day: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null; unpriced: number; unreported?: number }>;
+  byModel: Array<{ model: string; provider: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null; unpriced: number; unreported?: number }>;
+  byPurpose: Array<{ purpose: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null; unpriced: number; unreported?: number }>;
+  /** The latest calls of the period; `recentTotal` counts them all. */
   recent: UsageCall[];
+  recentTotal?: number;
   providers: string[];
   baselines: Array<{
     kind: string;
@@ -2021,7 +2030,8 @@ export const api = bindClient({
   codeSwitchBranch: (repo: string, branch: string) => post<{ current: string }>("/api/code/branches/switch", { repo, branch }),
 
   // metrics
-  metrics: (provider = "all", days = 14) => get<MetricsSummary>(`/api/metrics/summary${qs({ provider, days })}`),
+  /** Days are counted in `tz`, this computer's zone by default. */
+  metrics: (provider = "all", days = 14, tz = Intl.DateTimeFormat().resolvedOptions().timeZone) => get<MetricsSummary>(`/api/metrics/summary${qs({ provider, days, tz })}`),
   /** This account's included credits this month. `available` is false when the server has no included models. */
   includedUsage: () => get<IncludedUsage>("/api/metrics/credits"),
   verifyLedger: () => post<{ ok: boolean; checked: number; brokenAt?: string }>("/api/ledger/verify"),
