@@ -14,7 +14,7 @@
  * once per folder (`run`, in the OS sandbox, capture/sandbox.ts), never in the node's own folder;
  * calls on the operation's own tabs, apps and files do not ask.
  */
-import { mkdir } from "node:fs/promises";
+import { mkdir, realpath } from "node:fs/promises";
 import type { FastifyInstance } from "fastify";
 import { env } from "../config.js";
 import { browserBroker, runningBroker } from "../browser/index.js";
@@ -34,6 +34,7 @@ import { operationEvidenceDir } from "../evidence/files.js";
 import { evidencePayload } from "../evidence/upload.js";
 import type { PolicyInput } from "./policy.js";
 import { pageFolders, toolFolderFor, type ToolFolder } from "./folders.js";
+import { within } from "../workspace/guard.js";
 import { publicWebAddress } from "./http.js";
 import type { LoginInfo } from "../logins/requests.js";
 
@@ -54,15 +55,37 @@ function shopOrigins(input: Record<string, unknown>): string[] {
 }
 
 /**
+ * A helper's own page folders (`named`: the labels or full paths its node gave it): a shared folder by its
+ * label, or a full path's real folder inside a shared folder (or the node's own) by that path. Never a
+ * folder that only has the same name somewhere else. Without `named`, every folder.
+ */
+async function helperOnly(folders: ToolFolder[], named: readonly string[] | undefined): Promise<ToolFolder[]> {
+  if (!named?.length) return folders;
+  const out: ToolFolder[] = [];
+  for (const name of named) {
+    const byLabel = folders.find((folder) => folder.label === name.trim());
+    if (byLabel) {
+      out.push(byLabel);
+      continue;
+    }
+    const full = localPagePath(name);
+    const real = full ? await realpath(full.path).catch(() => null) : null;
+    const holder = real ? folders.find((folder) => within(folder.path, real)) : undefined;
+    if (real && holder) out.push(real === holder.path ? holder : { path: real, label: name.trim(), ...(holder.own ? { own: true } : {}) });
+  }
+  return out;
+}
+
+/**
  * The folder a page file lies in, of those the node may open pages from (`pageFolders`): the innermost
  * that holds it. Refused, naming the folders by their labels, outside them or for a file the floor keeps.
  */
 async function pageFolder(request: CaptureRequest, page: string): Promise<ToolFolder> {
-  const folders = await pageFolders(request);
+  const folders = await helperOnly(await pageFolders(request), request.pageFolders);
   const label = (path: string) => folders.find((folder) => folder.path === path)?.label ?? path;
   try {
     const found = await resolveLocalPage(page, folders.map((folder) => folder.path), label);
-    return folders.find((folder) => folder.path === found.root)!;
+    return folders.find((folder) => folder.path === found.folder)!;
   } catch (error) {
     if (error instanceof LocalPageError) throw new BrowserError(error.code, error.message);
     throw error;

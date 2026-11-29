@@ -25,7 +25,6 @@ import { truncateText } from "../lib/text.js";
 import { SELECT_API, LIVE_API, LOGIN_CHECKS_API, CodeAnswer, NODE_FILE_MAX_BYTES, NODE_FILES_API, NODE_TOOL_FOREGROUND_MS, NODE_TOOL_MAX_SECONDS, NODE_TOOL_WRITE_BYTES, NODE_TOOLS_OWN_FOLDER, NodeCaptureAnswer, NodeToolAsk, NodeToolRequest, WEB_TOOLS } from "../remote/contract.js";
 import { BROWSER_TOOLS } from "../browser/tool-specs.js";
 import { findInSnapshot } from "../browser/find.js";
-import { pageInFolders } from "../browser/local-pages.js";
 import { moneyClick, moneyClickAt, moneyClickMessage, moneyInForm, moneyOnPage, refLabel, unknownTargetMessage } from "../browser/risky.js";
 import { CAPTURE_TOOLS } from "../capture/tool-specs.js";
 import { dangerousCommand, dangerousMessage, needsAdministrator } from "../device-tools/dangerous.js";
@@ -775,7 +774,7 @@ export function deviceTools(scope: NodeScope): AnyHubTool[] {
     }),
     // A helper never runs commands as the administrator.
     ...(node.parentNodeId ? [] : [sudoTool(scope)]),
-    ...captureTools(scope),
+    ...captureTools(scope, folders),
     ...liveTools(scope),
     ...desktopTools(scope),
   ];
@@ -941,7 +940,7 @@ export function refuseEnsembleApp(name: string, input: Record<string, unknown>):
  * they capture is the node's own evidence and comes with its reply; a capture the computer holds
  * waits for the owner's preview card.
  */
-export function captureTools(scope: NodeScope): AnyHubTool[] {
+export function captureTools(scope: NodeScope, folders: readonly string[] = []): AnyHubTool[] {
   const { prisma, node } = scope;
   const specs = [...BROWSER_TOOLS, ...CAPTURE_TOOLS] as ReadonlyArray<{ name: string; description: string; input: z.ZodTypeAny; readOnly?: boolean }>;
   /** One browser or capture call on the computer, as the tool's own (its files kept, its sign-in asked for). */
@@ -953,7 +952,8 @@ export function captureTools(scope: NodeScope): AnyHubTool[] {
       ctx,
       scope,
       computer,
-      { tool, name, input, operation, uploadId: "pending", network: mode.network },
+      // A helper's page files open only from its own folders, judged on the computer by their real paths.
+      { tool, name, input, operation, uploadId: "pending", network: mode.network, ...(folders.length ? { pageFolders: [...folders] } : {}) },
       {
         timeoutMs: captureTimeout(name, input),
         describe: typeof input.url === "string" && name !== "browser_wait" ? `Open ${input.url}` : name === "capture_app_start" ? `Start ${String(input.command ?? "the app")} in ${String(input.cwd ?? "")}` : name,
@@ -1091,9 +1091,6 @@ function onlyIn(tool: AnyHubTool, folders: readonly string[]): AnyHubTool {
       const folder = tool.name === "capture_app_start" ? given?.cwd : given?.folder;
       if (typeof folder === "string" && !allowed(folder)) throw new ToolBlockedError(`You may only use ${named}.`, "Those are the folders your node gave you; report what needs another folder.");
       if (typeof folder !== "string" && FOLDER_TOOLS.has(tool.name)) throw new ToolBlockedError(`Name the folder: you may only use ${named}.`, "Those are the folders your node gave you.");
-      // A page file opens only from its own folders too (browser_wait's url is a pattern, not a page).
-      const url = (input as { url?: unknown } | null)?.url;
-      if (tool.name !== "browser_wait" && typeof url === "string" && pageInFolders(url, folders) === false) throw new ToolBlockedError(`You may only open page files in ${named}.`, "Those are the folders your node gave you; report what needs another folder.");
       return tool.run(ctx, input as never);
     },
   } as AnyHubTool;
