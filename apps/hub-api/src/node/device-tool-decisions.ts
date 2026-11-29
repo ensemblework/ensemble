@@ -92,18 +92,18 @@ export function sharedTask(card: Pick<NodeToolCard, "planId" | "mission" | "scop
 }
 
 /**
- * Whether a folder on the computer is the one a plan names (its `folder` constraint, "~/..." for the owner's home
- * there, or an absolute path), or inside it. The computer's own path is matched by its tail where the plan names it
- * from home.
+ * Whether a folder on the computer is the one a plan names (its `folder` constraint), or inside it: an absolute path
+ * as it is; "~/..." from that computer's own home folder (`capabilities.home`), and never when the computer does not
+ * say it (then no answer covers the plan's work there: each call asks).
  */
-export function withinDeclared(target: string, declared: string | null | undefined): boolean {
-  const folder = declared?.trim().replace(/[\\/]+$/, "");
-  if (!folder || !target.startsWith("/")) return false;
-  const path = target.replace(/[\\/]+$/, "");
-  if (folder.startsWith("/")) return path === folder || path.startsWith(`${folder}/`);
-  const tail = folder.replace(/^~[\\/]?/, "").replace(/\\/g, "/");
-  if (!tail) return false;
-  return path.endsWith(`/${tail}`) || path.includes(`/${tail}/`);
+export function withinDeclared(target: string, declared: string | null | undefined, home: string | null | undefined): boolean {
+  const trim = (path: string) => path.replace(/[\\/]+$/, "");
+  const raw = declared?.trim();
+  if (!raw || !target.startsWith("/")) return false;
+  const folder = raw.startsWith("/") ? trim(raw) : /^~(?:[\\/]|$)/.test(raw) && home?.startsWith("/") ? trim(`${trim(home)}/${raw.replace(/^~[\\/]?/, "").replace(/\\/g, "/")}`) : null;
+  if (!folder) return false;
+  const path = trim(target);
+  return path === folder || path.startsWith(`${folder}/`);
 }
 
 /** How long a tool call waits for its owner's answer (`ENSEMBLE_NODE_PERMISSION_WAIT_MS`). */
@@ -218,9 +218,10 @@ export function placeOf(card: Pick<NodeToolCard, "scope" | "label" | "deviceName
 export async function askOwner(app: Pick<FastifyInstance, "prisma">, owner: string, card: Omit<NodeToolCard, "delivered" | "announced" | "parked">, call: string, weak: boolean): Promise<{ row: AgentDecision; created: boolean }> {
   // Whether the folder is the one the plan names: only there does one answer cover the plan's work (`sharedTask`).
   const constraints = card.planId && card.scope === "folder" ? (await app.prisma.nodeMission.findUnique({ where: { id: card.planId }, select: { constraints: true } }))?.constraints : null;
+  const home = constraints ? ((await app.prisma.device.findUnique({ where: { id: card.deviceId }, select: { capabilities: true } }))?.capabilities as { home?: unknown } | null)?.home : null;
   // A command that sends something out is never the plan's to answer once for all.
   const outward = reaching(card.target) || Boolean(callReachesOut(call));
-  const asked = { ...card, inPlanFolder: !outward && withinDeclared(card.target, (constraints as { folder?: string | null } | null)?.folder ?? null) };
+  const asked = { ...card, inPlanFolder: !outward && withinDeclared(card.target, (constraints as { folder?: string | null } | null)?.folder ?? null, typeof home === "string" ? home : null) };
   // One at a time per owner, in every process: calls that ask at once find one question.
   return (app.prisma as PrismaClient).$transaction(async (tx) => {
     await tx.$queryRaw`SELECT 1 AS held FROM pg_advisory_xact_lock(hashtext(${`ensemble:node-tool-ask:${owner}`}))`;

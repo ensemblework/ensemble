@@ -805,11 +805,15 @@ test("pushing, publishing and reaching the network are asked about per action; a
   assert.equal(sharedTask({ ...card, inPlanFolder: false }), false, "a folder outside the plan's own asks on its own");
   assert.equal(sharedTask({ ...card }), false, "not known to be the plan's folder");
   assert.equal(sharedTask({ ...card, target: "publish:3f2a", inPlanFolder: true }), false, "a push or a publish is never the task's");
-  assert.equal(withinDeclared("/home/mira/ensemble-workspace/graphkit/src", "~/ensemble-workspace/graphkit"), true);
-  assert.equal(withinDeclared("/home/mira/ensemble-workspace/graphkit", "/home/mira/ensemble-workspace/graphkit"), true);
-  assert.equal(withinDeclared("/home/mira/ensemble-workspace/graphkit-old", "~/ensemble-workspace/graphkit"), false);
-  assert.equal(withinDeclared("/home/mira/other", "~/ensemble-workspace/graphkit"), false);
-  assert.equal(withinDeclared("/home/mira/other", null), false);
+  assert.equal(withinDeclared("/home/mira/ensemble-workspace/graphkit/src", "~/ensemble-workspace/graphkit", "/home/mira"), true);
+  assert.equal(withinDeclared("/home/mira/ensemble-workspace/graphkit", "/home/mira/ensemble-workspace/graphkit", null), true);
+  assert.equal(withinDeclared("/home/mira/ensemble-workspace/graphkit-old", "~/ensemble-workspace/graphkit", "/home/mira"), false);
+  assert.equal(withinDeclared("/home/mira/other", "~/ensemble-workspace/graphkit", "/home/mira"), false);
+  assert.equal(withinDeclared("/home/mira/other", null, "/home/mira"), false);
+  // A folder from home is matched only against this computer's own home: another folder with the same tail is not it.
+  assert.equal(withinDeclared("/mnt/old/ensemble-workspace/graphkit", "~/ensemble-workspace/graphkit", "/home/mira"), false);
+  assert.equal(withinDeclared("/home/mira/ensemble-workspace/graphkit", "~/ensemble-workspace/graphkit", null), false, "a computer that does not say its home folder gets no task answer for ~/ folders");
+  assert.equal(withinDeclared("/home/mira/ensemble-workspace/graphkit", "ensemble-workspace/graphkit", "/home/mira"), false);
   const { ownAskKind } = await import("../subscriptions/bridge.js");
   const { OWN_CHOICES } = await import("../node/device-tool-decisions.js");
   assert.equal(ownAskKind({ target: "publish:3f2a", scope: "folder" }), "publish");

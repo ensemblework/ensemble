@@ -476,8 +476,11 @@ test("one card for a plan's folder that two members asked about names both, each
   const { ids, crew } = await crewOf(ines, ["manager", "feature-engineer", "tester"]);
   const { message: plan } = await postMessage(h.prisma, { roomId: crew.id, userId: ines.id, authorKind: "node", authorNodeId: ids[0]!, kind: "plan", body: "Plan", data: {} });
   await h.prisma.nodeMission.create({ data: { id: plan.id, userId: ines.id, leadNodeId: ids[0]!, originRoomId: crew.id, status: "running", goal: "graphkit", constraints: { folder: "~/ensemble-workspace/graphkit" } } });
+  // The computer says its home folder, so the plan's "~/" folder is known there.
+  const key = await h.asToken(ines, "device");
+  const laptop = await h.prisma.device.create({ data: { userId: ines.id, name: "Laptop", platform: "linux", tokenId: key.id, lastSeenAt: new Date(), capabilities: { home: "/home/ines" } } });
   const ask = async (index: number, slug: string, call: string) => {
-    const card = { nodeId: ids[index]!, nodeSlug: slug, roomId: crew.id, private: false, planId: plan.id, planStep: `s${index}`, mission: plan.id, deviceId: "laptop", deviceName: "Laptop", capability: "run" as const, target: "/home/ines/ensemble-workspace/graphkit", label: "graphkit", scope: "folder" as const };
+    const card = { nodeId: ids[index]!, nodeSlug: slug, roomId: crew.id, private: false, planId: plan.id, planStep: `s${index}`, mission: plan.id, deviceId: laptop.id, deviceName: "Laptop", capability: "run" as const, target: "/home/ines/ensemble-workspace/graphkit", label: "graphkit", scope: "folder" as const };
     const { row } = await askOwner(h.app, ines.id, card, call, false);
     return computerCard(h.app, row, { node: { id: ids[index]!, slug, userId: ines.id }, roomId: crew.id, private: false, rootMessageId: null, call, planId: plan.id, planStep: `s${index}` });
   };
