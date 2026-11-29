@@ -5,7 +5,7 @@ import { BROWSER_TOOLS } from "../browser/tool-specs.js";
 import { StartInput } from "../node/sessions.js";
 import { closestOption, parseLeniently, readWhen } from "./forgiving-input.js";
 import { plainToolName, resolveToolCall, unknownToolHint } from "./tool-aliases.js";
-import { repoAddress } from "../devices/assign.js";
+import { repoAddress, repoBranch } from "../devices/assign.js";
 import { contextTools } from "./tools/context.js";
 import { meetingTools } from "./tools/meetings.js";
 
@@ -173,6 +173,13 @@ test("a repository given as people write it is its clone address", () => {
     ["https://gitlab.com/group/project/-/tree/main", "https://gitlab.com/group/project"],
   ];
   for (const [given, address] of cases) assert.equal(repoAddress(given), address, given);
+  // The branch a link names is kept, to check out.
+  assert.equal(repoBranch("https://github.com/ensemblework/ensemble/tree/testing"), "testing");
+  assert.equal(repoBranch("github.com/ensemblework/ensemble/tree/release-0.9/"), "release-0.9");
+  assert.equal(repoBranch("https://github.com/ensemblework/ensemble/tree/node-cap/tool-reliability"), null, "a branch or a folder: not guessed");
+  assert.equal(repoBranch("https://gitlab.com/group/project/-/tree/main"), "main");
+  assert.equal(repoBranch("https://github.com/ensemblework/ensemble/pull/402"), null);
+  assert.equal(repoBranch("ensemblework/ensemble"), null);
 });
 
 test("a tool that writes or acts gets only key aliases and dates: no clamped number, no guessed value, no dropped key, no cut text", () => {
@@ -202,4 +209,15 @@ test("a tool that writes or acts gets only key aliases and dates: no clamped num
   // A unit conversion is a guess at what was meant: refused for an action.
   const wait = parseLeniently(z.object({ timeoutMs: z.number().optional() }), { seconds: 5 }, { write: true });
   assert.ok(!wait.ok && /seconds: not an input of this tool \(it takes timeoutMs\)/.test(wait.message));
+});
+
+test("a day that does not exist is refused, not rolled into the next month; tonight is this evening", () => {
+  const at = (text: string) => readWhen(text, { timeZone: "Asia/Kolkata", now: NOW });
+  for (const text of ["2026-02-31T10:00", "2026-02-29", "2026-04-31", "2026-13-01", "2026-11-15T25:00", "Feb 31, 2026", "31 April 2026"]) assert.equal(at(text), null, text);
+  assert.equal(at("2028-02-29")?.day, "2028-02-29", "a leap day is real");
+  assert.equal(at("tonight")?.at.toISOString(), "2026-11-29T14:30:00.000Z", "20:00 in the person's zone");
+  const since = schemaOf(meetingTools, "hub_import_meeting_notes");
+  const wrong = parseLeniently(since, { since: "2026-02-31T10:00", source: "granola" }, { timeZone: "Asia/Kolkata", now: NOW, write: true });
+  assert.ok(!wrong.ok);
+  assert.match(wrong.message, /since: “2026-02-31T10:00” names a day that does not exist/);
 });

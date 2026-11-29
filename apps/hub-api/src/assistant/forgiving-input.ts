@@ -259,6 +259,21 @@ function todayIn(timeZone: string, now: Date): Date {
 }
 
 const UNIT_DAYS: Record<string, number> = { day: 1, week: 7, fortnight: 14 };
+
+/** Whether a calendar day exists (no 31 February, no month 13). */
+function realDay(year: number, month: number, day: number): boolean {
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return month >= 1 && month <= 12 && date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+/** Text written as a date whose day does not exist ("2026-02-31", "Feb 31, 2026"), so it can be named as such. */
+export function impossibleDay(text: string): boolean {
+  const raw = text.trim();
+  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[t ](\d{1,2}):(\d{2})(?::(\d{2}))?)?/i.exec(raw);
+  if (iso) return !realDay(Number(iso[1]), Number(iso[2]), Number(iso[3])) || Number(iso[4] ?? 0) > 23 || Number(iso[5] ?? 0) > 59;
+  const written = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i.test(raw) && /\b\d{4}\b/.test(raw);
+  return written && readWhen(raw) === null && !Number.isNaN(Date.parse(`${raw} 00:00:00Z`));
+}
 const UNITS = "minute|min|hour|hr|day|week|fortnight|month|year";
 
 /**
@@ -282,6 +297,8 @@ export function readWhen(text: string, options: { timeZone?: string; now?: Date 
   const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[t ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?\s*(z|utc|[+-]\d{2}:?\d{2})?$/i.exec(raw);
   if (iso) {
     const [, y, mo, d, h, mi, s, zone] = iso;
+    // A day or time that does not exist (31 February, 25:00) is not rolled into the next one.
+    if (!realDay(Number(y), Number(mo), Number(d)) || Number(h ?? 0) > 23 || Number(mi ?? 0) > 59 || Number(s ?? 0) > 59) return null;
     if (zone) {
       const offset = /^(z|utc)$/i.test(zone) ? "Z" : zone.replace(/^([+-]\d{2}):?(\d{2})$/, "$1:$2");
       const at = new Date(Date.parse(`${y}-${pad(Number(mo))}-${pad(Number(d))}T${pad(Number(h ?? 0))}:${mi ?? "00"}:${pad(Number(s ?? 0))}${offset}`));
@@ -294,7 +311,11 @@ export function readWhen(text: string, options: { timeZone?: string; now?: Date 
   const today = todayIn(timeZone, now);
   const shift = (days: number) => new Date(today.getTime() + days * 86_400_000);
   if (lower === "now") return { at: now, day: dayOf(now) };
-  if (lower === "today" || lower === "this morning" || lower === "tonight") return midnight(today);
+  if (lower === "today" || lower === "this morning") return midnight(today);
+  if (lower === "tonight" || lower === "this evening") {
+    const at = zoned(today.getUTCFullYear(), today.getUTCMonth() + 1, today.getUTCDate(), 20, 0, 0, timeZone);
+    return { at, day: ymd(today) };
+  }
   if (lower === "yesterday") return midnight(shift(-1));
   if (lower === "tomorrow") return midnight(shift(1));
   const ago = new RegExp(`^(?:(?:the )?(?:last|past|previous) )?(a|an|one|\\d+(?:\\.\\d+)?) (${UNITS})s? ago$`).exec(lower) ?? new RegExp(`^(?:the )?(?:last|past|previous) (a|an|one|\\d+(?:\\.\\d+)?)? ?(${UNITS})s?$`).exec(lower);
@@ -328,6 +349,9 @@ export function readWhen(text: string, options: { timeZone?: string; now?: Date 
   const written = (/\b\d{4}\b/.test(raw) && /[a-z]/i.test(raw)) || /^\d{4}\/\d{1,2}\/\d{1,2}$/.test(raw);
   if (written) {
     const parsed = new Date(Date.parse(`${raw.replace(/(\d)(st|nd|rd|th)\b/gi, "$1")}${/\d:\d/.test(raw) ? "" : " 00:00:00Z"}`));
+    // The parser rolls 31 February into March: the day it read must be one the text names.
+    const days = (raw.replace(/\d{1,2}:\d{2}(:\d{2})?/g, " ").replace(/\b\d{4}\b/g, " ").match(/\b\d{1,2}(?=\D|$)/g) ?? []).map(Number);
+    if (!Number.isNaN(parsed.getTime()) && days.length && !days.includes(parsed.getUTCDate())) return null;
     if (!Number.isNaN(parsed.getTime())) {
       const hasTime = /\d:\d/.test(raw);
       if (!hasTime) return midnight(new Date(Date.UTC(parsed.getUTCFullYear(), parsed.getUTCMonth(), parsed.getUTCDate())));
@@ -533,6 +557,9 @@ export function explainIssues(issues: readonly z.ZodIssue[], value: unknown): st
       }
       if (issue.code === "too_big" && issue.type === "array" && Array.isArray(current)) {
         return `${where}: ${current.length} items, and at most ${String(issue.maximum)} fit. Send the rest in another call.`;
+      }
+      if (issue.code === "invalid_string" && (issue.validation === "datetime" || issue.validation === "regex") && typeof current === "string" && impossibleDay(current)) {
+        return `${where}: ${shown(current)} names a day that does not exist. Check the date and give a real one.`;
       }
       if (issue.code === "invalid_string" && issue.validation === "datetime") {
         return `${where}: ${shown(current)} is not a date this tool can read. Give it as 2026-11-15, 2026-11-15T09:00:00Z or words such as “7 days ago”.`;
