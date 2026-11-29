@@ -400,3 +400,19 @@ test("a long owner's change, or one past the twentieth, still reaches a working 
   assert.match(fresh, /“c21: and add a CLI\.”/);
   assert.doesNotMatch(fresh, /“c20”/, "what the first version had is not the owner's change");
 });
+
+test("however many of the owner's words a packet may carry, the owner's change shrinks before the report rules are ever cut", () => {
+  const roomy = { ...who, ownerWordsChars: 6_000, node: { ...who.node, charter: "c".repeat(800) }, roster: ["@lead (lead)", "@builder (developer)"] };
+  const build = step({ id: "builder", kind: "build", requirementIds: ["R1"], brief: "z".repeat(1_500) });
+  const request = { request: "r".repeat(4_000), at: "2026-11-01T10:00:00.000Z" };
+  const first = compilePacket(plan([build], { ownerWords: { ...request, changes: [] } }), build, "first", roomy);
+  const changed = plan([build], { ownerWords: { ...request, changes: [{ text: "q".repeat(2_000), at: "2026-11-01T10:05:00.000Z", steps: [] }] } });
+  const second = compilePacket(changed, build, "amend", { ...roomy, previous: first.header });
+  assert.ok(second.prompt.length <= PACKET_LIMIT, String(second.prompt.length));
+  const report = compilePacket(plan([build]), build, "first", who).sections.find((section) => section.name === "Report")!.text;
+  assert.ok(second.prompt.includes(report.trim()), "the report rules are whole");
+  const change = second.sections.find((section) => section.name === "Owner's change")!.text;
+  assert.ok(change.length <= 1_700, String(change.length));
+  assert.match(change, /“q{200}/, "the owner's change is still there, shortened");
+  assert.ok(amendmentText(second.header).includes("q".repeat(200)));
+});

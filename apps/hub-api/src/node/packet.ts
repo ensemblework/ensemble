@@ -313,13 +313,25 @@ function splitChanges(owner: NonNullable<PacketHeader["owner"]>): { earlier: str
   return { earlier: owner.changes.filter((_, index) => !isFresh(index)), fresh: owner.changes.filter((_, index) => isFresh(index)) };
 }
 
+/** How much of the owner's changes one packet quotes, whatever `crew.ownerWordsChars` allows: the newest first. */
+export const OWNER_CHANGE_CHARS = 1_500;
+
 /** The owner's changes the step's first version did not have, verbatim: what to take in now. */
 export function ownerChangeSection(header: Pick<PacketHeader, "owner">): string {
   const owner = header.owner;
-  const fresh = owner ? splitChanges(owner).fresh : [];
-  if (!fresh.length) return "";
+  const all = owner ? splitChanges(owner).fresh : [];
+  if (!all.length) return "";
+  // Within OWNER_CHANGE_CHARS, the newest changes first (each at least 200 characters), so the rules after it always fit.
+  const fresh: string[] = [];
+  let room = OWNER_CHANGE_CHARS;
+  for (const text of [...all].reverse()) {
+    if (room < 200) break;
+    const kept = truncateText(text, room);
+    fresh.unshift(kept);
+    room -= kept.length;
+  }
   return [
-    `Your owner changed what they asked for after your part was first given${fresh.length > 1 ? " (oldest first)" : ""}. Their words, as written:`,
+    `Your owner changed what they asked for after your part was first given${fresh.length > 1 ? " (oldest first)" : ""}${fresh.length < all.length ? ` (the ${all.length - fresh.length} oldest are left out here)` : ""}. Their words, as written:`,
     ...fresh.map((text) => `“${text}”`),
     "Take it into account from here: change what it says, keep what is done unless it asks to undo it, and do not do anything twice.",
   ].join("\n");
@@ -653,8 +665,8 @@ export function compilePacket(data: PlanData, step: PlanStep, reason: AttemptRea
     body = render(sections);
     if (!others.length) break;
   }
-  // Then the crew line and the role's charter go, and the owner's words shrink, before the step's own part.
-  for (const [name, keep] of [["Crew", 0], ["Your role", 0], ["The owner's words", 600]] as const) {
+  // Then the crew line and the role's charter go, and the owner's words and change shrink, before the step's own part.
+  for (const [name, keep] of [["Crew", 0], ["Your role", 0], ["The owner's words", 600], ["Owner's change", 600]] as const) {
     if (body.length <= room) break;
     const section = sections.find((row) => row.name === name)!;
     if (!section.text) continue;
@@ -663,6 +675,14 @@ export function compilePacket(data: PlanData, step: PlanStep, reason: AttemptRea
   }
   if (body.length > room) {
     part.text = truncateText(part.text, Math.max(500, part.text.length - (body.length - room) - 20)) + " …";
+    body = render(sections);
+  }
+  // Last, the owner's words and change to their shortest: the changes, constraints and report rules are never cut.
+  for (const [name, keep] of [["The owner's words", 200], ["Owner's change", 300]] as const) {
+    if (body.length <= room) break;
+    const section = sections.find((row) => row.name === name)!;
+    if (section.text.length <= keep) continue;
+    section.text = truncateText(section.text, Math.max(keep, section.text.length - (body.length - room) - 20));
     body = render(sections);
   }
   body = truncateText(body, room);
