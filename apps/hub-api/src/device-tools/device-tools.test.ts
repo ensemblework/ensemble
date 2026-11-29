@@ -815,3 +815,33 @@ test("pushing, publishing and reaching the network are asked about per action; a
   assert.equal(ownAskKind({ target: "publish:3f2a", scope: "folder" }), "publish");
   assert.deepEqual(OWN_CHOICES.publish, { once: "Allow once" });
 });
+
+test("a push, publish or sign-in is seen however the command is written", async () => {
+  process.env.DATABASE_URL ??= "postgresql://localhost/unused";
+  const { commandReachesOut } = await import("../workspace/guard.js");
+  const reaching = [
+    "git -C . push",
+    "git -c user.name=x push origin main",
+    "git --git-dir=.git --work-tree . push",
+    "pnpm --filter graphkit publish",
+    "npm --workspace pkg publish",
+    "npm -w pkg publish",
+    "yarn npm publish",
+    "yarn --cwd pkg npm publish",
+    "cargo +nightly publish",
+    "npm test\ngit push",
+    "true & git push",
+    "echo $(git push)",
+    "echo `git push`",
+    "bash -c \"git push\"",
+    "sh -lc 'npm publish'",
+    "gh auth login",
+    "gh auth refresh -s repo",
+    "gh -R owner/repo pr create",
+    "docker --context prod push img",
+    "$(echo git) push",
+  ];
+  for (const command of reaching) assert.ok(commandReachesOut(command), command);
+  const local = ["git -C . status", "git -c core.pager=cat log --oneline", "pnpm --filter graphkit test", "npm -w pkg run build", "cargo +nightly test", "gh pr view 12", "gh -R owner/repo issue list", "pytest -q && npm test"];
+  for (const command of local) assert.equal(commandReachesOut(command), null, command);
+});

@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { desktopDataDir } from "@ensemble/shared-types/desktop-discovery";
 import { env } from "../config.js";
 import { compileSeatbeltProfile, SECRET_HOME_PATHS } from "./sandbox/seatbelt.js";
-import { globRegex, programArgv } from "./shell-parse.js";
+import { globRegex, parseShell, programArgv } from "./shell-parse.js";
 import { capabilities } from "./sandbox/spawn.js";
 import { ensembleDataDenies, isEnsembleData } from "./data-denies.js";
 
@@ -447,24 +447,53 @@ export function isRemoteProgram(program: string): boolean {
 
 /** `gh` subcommands that only read. */
 const GH_READS = new Set(["view", "list", "diff", "checks", "status", "search"]);
-/** The first word that is not a flag. */
-const verbOf = (args: readonly string[]) => args.find((arg) => !arg.startsWith("-")) ?? "";
+/** Options that take the next word as their value, by program: that word is not the subcommand. */
+const VALUE_FLAGS: Record<string, ReadonlySet<string>> = {
+  git: new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"]),
+  npm: new Set(["--workspace", "-w", "--prefix", "--userconfig", "--registry"]),
+  pnpm: new Set(["--filter", "-F", "--dir", "-C", "--workspace", "-w", "--prefix", "--registry"]),
+  yarn: new Set(["--cwd", "--workspace", "--registry"]),
+  bun: new Set(["--cwd", "--filter"]),
+  gh: new Set(["-R", "--repo", "--hostname"]),
+  docker: new Set(["--context", "-c", "--host", "-H", "--config", "--log-level", "-l"]),
+  podman: new Set(["--connection", "-c", "--url", "--root", "--runroot"]),
+  cargo: new Set(["--manifest-path", "--config", "-Z", "--color"]),
+};
+
+/** The words that are not options or option values, in order (`git -C . push` gives `push`; `cargo +nightly publish`, `publish`). */
+function verbs(program: string, args: readonly string[]): string[] {
+  const takesValue = VALUE_FLAGS[program] ?? new Set<string>();
+  const out: string[] = [];
+  for (let at = 0; at < args.length; at += 1) {
+    const arg = args[at]!;
+    if (arg === "--") continue;
+    if (arg.startsWith("-")) {
+      if (!arg.includes("=") && takesValue.has(arg)) at += 1;
+      continue;
+    }
+    if (program === "cargo" && arg.startsWith("+")) continue;
+    out.push(arg);
+  }
+  return out;
+}
 
 /**
  * Why a command sends something out of this computer, or null: a push, a published package, image or release, a
- * pull request or another GitHub change, a web request or a session on another computer. Such a command is asked
- * about each time; no answer for a folder covers it.
+ * pull request or another GitHub change, a GitHub sign-in, a web request or a session on another computer. Such a
+ * command is asked about each time; no answer for a folder covers it.
  */
 export function reachesOut(argv: readonly string[]): string | null {
   const program = argv[0] ? programName(argv[0]) : "";
-  const args = argv.slice(1);
-  const verb = verbOf(args);
+  const words = verbs(program, argv.slice(1));
+  const [verb = "", sub = ""] = words;
   if (program === "git") return verb === "push" ? "pushes to a remote" : null;
   if (program === "gh") {
-    const sub = verbOf(args.slice(args.indexOf(verb) + 1));
-    return verb === "auth" || (verb !== "api" && GH_READS.has(sub)) ? null : "changes something on GitHub";
+    if (!verb) return null;
+    if (verb === "auth") return "signs in to GitHub";
+    return verb !== "api" && GH_READS.has(sub) ? null : "changes something on GitHub";
   }
-  if (["npm", "pnpm", "yarn", "bun"].includes(program)) return verb === "publish" ? "publishes a package" : null;
+  if (["npm", "pnpm", "bun"].includes(program)) return verb === "publish" ? "publishes a package" : null;
+  if (program === "yarn") return verb === "publish" || (verb === "npm" && sub === "publish") ? "publishes a package" : null;
   if (program === "cargo" || program === "poetry" || program === "gem") return verb === "publish" || verb === "push" ? "publishes a package" : null;
   if (program === "twine") return verb === "upload" ? "publishes a package" : null;
   if (program === "docker" || program === "podman") return verb === "push" ? "pushes an image" : null;
@@ -473,12 +502,22 @@ export function reachesOut(argv: readonly string[]): string | null {
   return null;
 }
 
-/** `reachesOut` for each part of a shell command line (split at ;, &&, || and |, words at spaces). */
+/**
+ * `reachesOut` for a whole command line, read as a shell reads it (workspace/shell-parse.ts): every program it
+ * runs, on any line, after `&`, `;` or a pipe, inside `$(…)`, backticks and `sh -c`. A program named only when it
+ * runs (`$(echo git) push`), or a line that cannot be read, is taken as reaching out.
+ */
 export function commandReachesOut(command: string): string | null {
-  for (const part of command.split(/;|&&|\|\||\|/)) {
-    const argv = part.trim().split(/\s+/).filter(Boolean).map((word) => word.replace(/^["']|["']$/g, ""));
-    const words = argv.findIndex((word) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word));
-    const why = words >= 0 ? reachesOut(argv.slice(words)) : null;
+  let segments: ReturnType<typeof parseShell>;
+  try {
+    segments = parseShell(command, "/");
+  } catch {
+    return "cannot be read";
+  }
+  for (const segment of segments) {
+    const program = segment.argv[0] ?? "";
+    if (/[$`]/.test(program)) return "runs a program named only when it runs";
+    const why = reachesOut(segment.argv);
     if (why) return why;
   }
   return null;
