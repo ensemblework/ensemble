@@ -292,3 +292,32 @@ test("a link with a query, a fragment or a user name is never sent to the Intern
   await read({ url: `${WEB}/shop-blocked` });
   assert.equal(archiveAsked.length, 1, "a plain link is still read from the archive");
 });
+
+test("one-time links in their other common shapes are never opened; pages that only mention the words are", () => {
+  for (const link of [
+    "https://sns.us-east-1.amazonaws.com/ConfirmSubscription?TopicArn=arn:aws:sns:x&Token=2336412f37fb687f",
+    "https://app.example.com/emailVerification/8f3a2b",
+    "https://app.example.com/email-verification/8f3a2b?u=12",
+    "https://app.example.com/verify-email?id=12&expires=1790000000",
+    "https://app.example.com/auth/magic?t=abc123",
+    "https://app.example.com/invitations/5521/accept",
+    "https://github.com/orgs/acme/invitation?via_email=1",
+    "https://news.example.com/unsubscribe/user-1",
+    "https://app.example.com/account/confirmEmail?code=7731",
+    "https://app.example.com/login?token=short1",
+  ]) {
+    assert.equal(oneTimeLink(link), true, link);
+  }
+  for (const link of [
+    "https://en.wikipedia.org/wiki/Confirmation_bias",
+    "https://forum.example.com/t/how-to-verify-a-backup/4412",
+    "https://example.com/search?q=verify+email+best+practice",
+    "https://docs.example.com/http/headers/accept",
+    "https://magic.wizards.com/en/news",
+    "https://example.com/blog/the-magic-of-invites",
+    "https://github.com/ensemblework/ensemble/commit/02e96052a1b2c3d4e5f60718293a4b5c6d7e8f90",
+    "https://developer.mozilla.org/en-US/docs/Web/API/Credential_Management_API/Verifying",
+  ]) {
+    assert.equal(oneTimeLink(link), false, link);
+  }
+});

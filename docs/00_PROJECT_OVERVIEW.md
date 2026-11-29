@@ -151,6 +151,7 @@ Built-in playbooks (`apps/hub-api/src/assistant/skills/*.md`) route each request
 | Files | Read text, hash-checked original and sheet edits, convert to pages, export pages into Files |
 | Skills, settings, models | Versioned skill edits; allowlisted settings; provider, model and effort choice |
 | Calendars | Google and Outlook: list, create, update, cancel, RSVP, invites, recurrence, availability |
+| Web and research | Web search (news with dated stories, results from the past day, week or month), public pages and PDFs read; papers on arXiv and Semantic Scholar newest first or by relevance, a paper's official code with how sure and its licence, related papers, public GitHub repositories, and stock quotes (quotes only, no advice). Ensemble Node gets the same; nothing runs on a paired computer ([11](11_HOW_THE_ASSISTANT_WORKS.md#reading-the-web)) |
 
 - Hub writes run at once by default (Settings → Assistant → "Just do it (undoable)"); Preview makes them wait. Connected-app writes, settings, workflows and agent assignments always wait for Apply.
 - An interrupted workflow step with an unknown outcome is not replayed. Starting an import is not finishing it.

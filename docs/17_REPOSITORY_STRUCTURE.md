@@ -14,6 +14,7 @@ Find the application or package responsible for a change before editing. Start w
 | Landing page | `apps/landing/` |
 | Endpoint, persistence, connector, scheduled job, assistant tool | `apps/hub-api/` |
 | Model provider, plot export | `apps/agent-runtime/`, and `apps/hub-api/src/runtime/` for the in-process path |
+| Research tools: papers, a paper's code, GitHub repositories, stock quotes, news search | `apps/hub-api/src/research/` (the services and `http.ts`, the only hosts they call), the tools in `apps/hub-api/src/assistant/tools/research.ts`, news and freshness in `apps/hub-api/src/workspace/research.ts` ([11](11_HOW_THE_ASSISTANT_WORKS.md#reading-the-web)) |
 | Shared API or domain shape | `packages/shared-types/` |
 | Editor access to context | `apps/context-bridge/`, `apps/hub-api/src/bridge/`, `apps/hub-api/src/routes/mcp.ts` (hosted `/mcp`) |
 | Agent sessions: continuing, choosing, project folders, clean-up | `apps/hub-api/src/workspace/` (`sessions.ts`, `session-choice/`, `session-cleanup.ts`, `delete-session.ts`, `agent-projects.ts`, `engines/app-sessions.ts`), `apps/hub-api/src/subscriptions/turn-sessions.ts` ([41](41_AGENT_SESSIONS.md)) |

@@ -18,6 +18,7 @@ import { compileSeatbeltProfile, SECRET_HOME_PATHS } from "./sandbox/seatbelt.js
 import { globRegex, parseShell, programArgv } from "./shell-parse.js";
 import { capabilities } from "./sandbox/spawn.js";
 import { ensembleDataDenies, isEnsembleData } from "./data-denies.js";
+import { dangerousArgv, dangerousMessage } from "../device-tools/dangerous.js";
 
 export class GuardError extends Error {
   readonly statusCode = 403;
@@ -186,6 +187,9 @@ const STARTUP_PATHS = [
   "Library/LaunchAgents", "Library/LaunchDaemons", "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup",
 ];
 
+/** Where consent and permissions are kept in the home folder (the desktop portal's store, dconf, macOS's TCC): a run never writes them. Reading is fine. */
+const CONSENT_PATHS = [".local/share/flatpak/db", ".config/dconf", ".local/share/xdg-desktop-portal", "Library/Application Support/com.apple.TCC"];
+
 /** Device files every program uses (`> /dev/null`, `/dev/stdout`, Chrome's `/dev/shm`): never a path to judge. */
 export function harmlessPath(real: string): boolean {
   return /^\/dev\/(null|zero|full|u?random|tty|stdin|stdout|stderr|fd\/\d+|shm(\/.*)?)$/.test(real) || /^\/proc\/self(\/|$)/.test(real) || /^nul$/i.test(real);
@@ -228,6 +232,8 @@ export function outsideRefusal(real: string, write: boolean, home = HOME): strin
     if (secret) return `~/${secret} holds keys, sign-ins or browser data.`;
     const startup = write ? underHome(home, real, STARTUP_PATHS) : undefined;
     if (startup) return `~/${startup} runs at sign-in or start-up, so a run does not change it.`;
+    const consent = write ? underHome(home, real, CONSENT_PATHS) : undefined;
+    if (consent) return `~/${consent} holds consent and permissions only the owner grants. Ask your owner to allow it themselves.`;
     return null;
   }
   if (real === home) return write ? "Writing the home folder itself is refused." : null;
@@ -267,6 +273,7 @@ export function globRefusal(pattern: string, write: boolean, home = HOME): strin
   if ([...ensembleDataDenies({ home }), join(knownWorkspace(), ".askpass"), join(configuredWorkspace(), ".askpass")].some(reaches)) return "Ensemble's own data is off limits.";
   if (write) {
     for (const name of STARTUP_PATHS) if (reaches(join(home, name))) return `~/${name} runs at sign-in or start-up, so a run does not change it.`;
+    for (const name of CONSENT_PATHS) if (reaches(join(home, name))) return `~/${name} holds consent and permissions only the owner grants. Ask your owner to allow it themselves.`;
     if (reaches(ENSEMBLE_SOURCE)) return "This is Ensemble's own code: a run does not change it.";
     for (const root of [...SYSTEM_ROOTS, ...windowsSystemRoots()]) if (reaches(root)) return `${root} holds the operating system or installed apps.`;
   }
@@ -536,6 +543,12 @@ export interface CommandPolicy {
  */
 export function checkProgram(argv: string[], policy: CommandPolicy): string {
   const program = argv[0]!;
+  // The hard floor's dangerous commands (device-tools/dangerous.ts) hold for an agent's own commands too, whatever the mode.
+  if (policy.who === "agent") {
+    // The argv itself, word by word (a re-quoted line could hide a program's name inside interpreter code).
+    const found = dangerousArgv(argv);
+    if (found) throw new GuardError(dangerousMessage(found));
+  }
   if (program.includes("/") || program.includes("\\")) {
     throw new GuardError("Run programs by name (python, node, git…). Scripts run through their interpreter: python script.py, bash run.sh.");
   }
