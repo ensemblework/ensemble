@@ -8,11 +8,20 @@ import { after, test } from "node:test";
 import "../../runtime/test-env.js";
 
 const { fetchPublicFile, privateAddress, setSaveFileNetworkForTests } = await import("./save-file.js");
-const { readFetched, PAGE_TEXT_CHARS, webPageTools } = await import("./web-page.js");
+const { probePublicLink } = await import("./save-file.js");
+const { LINK_READ_BYTES, linkDoubts, oneTimeLink, readFetched, PAGE_TEXT_CHARS, setLinkCheckTimesForTests, setWebArchiveForTests, webPageTools } = await import("./web-page.js");
 const { makePdf } = await import("../../files/testing.js");
 
 const SITE = "pages.example.test";
+const ARCHIVE = "archive.example.test";
+let flaky = 0;
+const archiveAsked: string[] = [];
 const INTRANET = "intranet.example.test";
+const ELSEWHERE = "elsewhere.example.test";
+/** Every request the test site answered, as "METHOD /path". */
+const requests: string[] = [];
+let port = 0;
+const page = (title: string, body: string) => `<!doctype html><html><head><title>${title}</title></head><body><main><h1>${title}</h1><p>${body}</p></main></body></html>`;
 const PRODUCT = `<!doctype html><html><head><title>Kettle K2 | Shop</title>
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"Kettle K2","offers":{"@type":"Offer","price":"2499","priceCurrency":"INR","availability":"https://schema.org/InStock"}}</script>
 </head><body><nav>Home · Kitchen · Sale</nav><main><h1>Kettle K2</h1><p>${"A steel kettle that boils a litre in three minutes. ".repeat(12)}</p>
@@ -20,16 +29,55 @@ const PRODUCT = `<!doctype html><html><head><title>Kettle K2 | Shop</title>
 const LONG = `<!doctype html><html><head><title>Release schedule</title></head><body><main><h1>Releases</h1><p>${"Background text about the project and its history. ".repeat(200)}</p><h2>Release schedule</h2><p>Version 4.0 final ships on 2025-10-07.</p></main></body></html>`;
 
 const site = createServer((request, response) => {
+  requests.push(`${request.method} ${request.url}`);
   const send = (status: number, type: string, body: string | Buffer) => {
     response.writeHead(status, { "content-type": type });
     response.end(body);
   };
+  const redirect = (status: number, location: string) => {
+    response.writeHead(status, { location });
+    response.end();
+  };
+  // hub_check_links: pages that answer, but maybe not with the page meant.
+  const filler = "Text about the subject, long enough to be a real page. ".repeat(20);
+  if (request.url === "/") return send(200, "text/html", page("Pages home", filler));
+  if (request.url === "/moved") return redirect(301, "/");
+  if (request.url === "/guide") return redirect(301, "/guide/");
+  if (request.url === "/guide/") return send(200, "text/html", page("Guide", filler));
+  if (request.url === "/old-docs") return redirect(302, `http://${ELSEWHERE}:${port}/docs`);
+  if (request.url === "/docs") return send(200, "text/html", page("Docs", filler));
+  if (request.url === "/members") return redirect(302, "/login?next=%2Fmembers");
+  if (request.url === "/go") return redirect(302, "/unsubscribe?u=1");
+  if (request.url?.startsWith("/login")) return send(200, "text/html", page("Sign in", `<form><input name="email"><input type="password" name="password"></form>${filler}`));
+  if (request.url === "/tiny") {
+    response.writeHead(200, { "content-type": "text/html", "content-length": "26" });
+    return void response.end("<html><body>x</body></html>".slice(0, 26));
+  }
+  // Servers that refuse HEAD: read with a GET of at most 256 KB.
+  if (request.method === "HEAD" && ["/no-head", "/for-sale"].includes(request.url ?? "")) return send(405, "text/plain", "");
+  if (request.method === "HEAD" && request.url === "/soft-404") return send(501, "text/plain", "");
+  if (request.url === "/no-head") return send(200, "text/html", page("Annual report", "x".repeat(1024 * 1024)));
+  if (request.url === "/soft-404") return send(200, "text/html", page("Page Not Found | Shop", filler));
+  if (request.url === "/for-sale") return send(200, "text/html", page("pages.example.test", `This domain is for sale! Buy this domain today. ${filler}`));
+  // Never answers.
+  if (request.url?.startsWith("/slow")) return;
   if (request.url === "/kettle") return send(200, "text/html; charset=utf-8", PRODUCT);
   if (request.url === "/long") return send(200, "text/html", LONG);
   if (request.url === "/app") return send(200, "text/html", `<!doctype html><html><body><div id="root"></div><script src="/app.js"></script></body></html>`);
   if (request.url === "/notes.txt") return send(200, "text/plain", "Plain notes: the meeting is on Tuesday.");
   if (request.url === "/paper.pdf") return send(200, "application/pdf", makePdf(["Attention is all you need"]));
   if (request.url === "/blocked") return send(403, "text/html", "<html><body>Access denied</body></html>");
+  if (request.url === "/shop-blocked") return send(403, "text/html", "<html><body>Access denied</body></html>");
+  if (request.url === "/flaky") return (flaky += 1) === 1 ? send(503, "text/html", "<html><body>Busy</body></html>") : send(200, "text/html", PRODUCT);
+  // The Internet Archive's two doors, as archive.org answers them.
+  if (request.url?.startsWith("/shop-blocked?")) return send(403, "text/html", "<html><body>Access denied</body></html>");
+  if (request.url?.startsWith("/wayback/available?url=")) {
+    archiveAsked.push(request.url);
+    const asked = decodeURIComponent(request.url.slice("/wayback/available?url=".length));
+    const closest = asked.includes("/shop-blocked") ? { available: true, status: "200", timestamp: "20261002093000", url: `http://web.archive.org/web/20261002093000/${asked}` } : undefined;
+    return send(200, "application/json", JSON.stringify({ url: asked, archived_snapshots: closest ? { closest } : {} }));
+  }
+  if (request.url?.startsWith("/web/20261002093000id_/")) return send(200, "text/html", PRODUCT);
   if (request.url === "/to-intranet") {
     response.writeHead(302, { location: `http://${INTRANET}/admin` });
     return void response.end();
@@ -37,15 +85,20 @@ const site = createServer((request, response) => {
   send(404, "text/plain", "not here");
 });
 await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
-const WEB = `http://${SITE}:${(site.address() as { port: number }).port}`;
+port = (site.address() as { port: number }).port;
+const WEB = `http://${SITE}:${port}`;
 
 // Only the test site's name reaches this computer; every other private address is refused as in production.
 setSaveFileNetworkForTests({
-  lookup: async (hostname) => (hostname === SITE ? ["127.0.0.1"] : hostname === INTRANET ? ["10.0.0.7"] : []),
-  allowAddress: (address, hostname) => (hostname === SITE && address === "127.0.0.1") || !privateAddress(address),
+  lookup: async (hostname) => ([SITE, ARCHIVE, ELSEWHERE].includes(hostname) ? ["127.0.0.1"] : hostname === INTRANET ? ["10.0.0.7"] : []),
+  allowAddress: (address, hostname) => ([SITE, ARCHIVE, ELSEWHERE].includes(hostname) && address === "127.0.0.1") || !privateAddress(address),
 });
+const ARCHIVE_URL = `http://${ARCHIVE}:${(site.address() as { port: number }).port}`;
+setWebArchiveForTests({ api: `${ARCHIVE_URL}/wayback/available`, web: `${ARCHIVE_URL}/web` });
 after(() => {
   setSaveFileNetworkForTests(null);
+  setWebArchiveForTests(null);
+  site.closeAllConnections();
   site.close();
 });
 
@@ -102,4 +155,140 @@ test("a Hub chat turn has three web searches; the next one says to read a page o
   assert.equal(result.summary, "No more searches in this turn.");
   assert.match(String((result.data as { note: string }).note), /hub_read_web_page/);
   assert.equal(turn.webSearches, WEB_SEARCHES_PER_TURN + 1);
+});
+
+test("a busy server is asked again once; a site that refuses automated reads is read from the Internet Archive's copy, said as such", async () => {
+  const again = await read({ url: `${WEB}/flaky` });
+  assert.equal(again.summary, "Read “Kettle K2 | Shop”.");
+  assert.equal(flaky, 2);
+  const archived = await read({ url: `${WEB}/shop-blocked` });
+  const page = archived.data as { source: string; archivedAt: string; note: string; text: string; url: string };
+  assert.equal(page.source, "web-archive");
+  assert.equal(page.archivedAt, "2026-10-02");
+  assert.match(page.text, /# Kettle K2/);
+  assert.match(page.note, /refused automated reads \(403\).*Internet Archive's copy of 2026-10-02.*prices, hours and stock may have changed/);
+  assert.match(archived.summary, /Internet Archive's copy/);
+  // No copy: the refusal says what to do next.
+  await assert.rejects(read({ url: `${WEB}/blocked` }), (error: Error & { remedy?: string }) => /That page answered 403/.test(error.message) && /browser_extract/.test(error.remedy ?? ""));
+  await assert.rejects(read({ url: `${WEB}/gone` }), (error: Error & { remedy?: string }) => /That page answered 404/.test(error.message) && /hub_web_search/.test(error.remedy ?? ""));
+});
+
+type Link = { url: string; ok: boolean; status: number | null; verdict: string; title?: string; finalUrl?: string; note?: string };
+const check = webPageTools.find((entry) => entry.name === "hub_check_links")!;
+const checkLinks = async (urls: string[]) => {
+  const result = await check.run({} as never, check.input.parse({ urls }));
+  const links = (result.data as { links: Link[] }).links;
+  return { summary: result.summary, links, byPath: (path: string) => links.find((link) => link.url === `${WEB}${path}`)! };
+};
+
+test("hub_check_links says for each link whether it works: its status and where it ends up; a page that refuses robots is not called broken", async () => {
+  requests.length = 0;
+  const result = await check.run({} as never, check.input.parse({ urls: [`${WEB}/kettle`, `${WEB}/gone`, `${WEB}/blocked`, `${WEB}/to-intranet`, `${WEB}/kettle`] }));
+  const links = (result.data as { links: Link[] }).links;
+  assert.deepEqual(
+    links.map((link) => [link.url.replace(WEB, ""), link.verdict, link.status]),
+    [
+      ["/kettle", "works", 200],
+      ["/gone", "broken", 404],
+      ["/blocked", "refuses automated reads", 403],
+      ["/to-intranet", "not checked", null],
+    ],
+    "each link once, in order",
+  );
+  assert.equal(result.summary, "1 of 4 links work; 1 broken; 1 refuses automated reads (open it in a browser to be sure); 1 not checked.");
+  assert.deepEqual(requests.filter((line) => !line.startsWith("HEAD ")), [], "only HEAD: nothing was read");
+});
+
+test("hub_check_links opens a link as lightly as it can: HEAD, a GET of at most 256 KB only when the server refuses HEAD, and never a link that looks one-time", async () => {
+  requests.length = 0;
+  const oneTime = [
+    "/unsubscribe?list=news&u=8812",
+    "/account/verify-email?token=abc123",
+    "/auth/magic-link/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI0MiJ9.c2lnbmF0dXJl",
+    "/invite/accept?code=Q7",
+    "/newsletter/confirm/9f8e",
+    "/t/aZ3kQ9mT2xL7pR4vB8nC1dF6gH0jK5wE",
+  ];
+  const { links, summary, byPath } = await checkLinks([`${WEB}/kettle`, `${WEB}/no-head`, `${WEB}/go`, ...oneTime.map((path) => `${WEB}${path}`)]);
+  assert.equal(byPath("/kettle").verdict, "works");
+  assert.equal(byPath("/no-head").verdict, "works");
+  assert.equal(byPath("/no-head").title, "Annual report", "read from the small GET");
+  assert.deepEqual(requests.filter((line) => / \/(?:kettle|no-head)$/.test(line)).sort(), ["GET /no-head", "HEAD /kettle", "HEAD /no-head"]);
+  for (const path of oneTime) {
+    assert.equal(byPath(path).verdict, "not opened", path);
+    assert.match(byPath(path).note ?? "", /^Not opened: looks like a one-time link/, path);
+  }
+  assert.deepEqual(requests.filter((line) => oneTime.some((path) => line.endsWith(` ${path}`))), [], "a one-time link is never requested");
+  // Nor followed to: a redirect into one stops there.
+  assert.equal(byPath("/go").verdict, "not opened");
+  assert.match(byPath("/go").note ?? "", /redirects to one/);
+  assert.deepEqual(requests.filter((line) => line.includes("/unsubscribe?u=1")), []);
+  assert.equal(links.length, 9);
+  assert.match(summary, /7 not opened \(they look like one-time links: open them yourself if you mean to\)/);
+
+  // The small GET stops at 256 KB; HEAD keeps every guard, a redirect into a private address included.
+  assert.equal(LINK_READ_BYTES, 256 * 1024);
+  const probed = await probePublicLink(`${WEB}/no-head`, "GET", { maxBytes: LINK_READ_BYTES });
+  assert.ok(probed.bytes!.length <= LINK_READ_BYTES);
+  assert.equal(probed.cut, true);
+  await assert.rejects(probePublicLink("http://127.0.0.1:9/", "HEAD"), /private address/);
+  await assert.rejects(probePublicLink(`${WEB}/to-intranet`, "HEAD"), /private address/);
+  await assert.rejects(probePublicLink("file:///etc/passwd", "HEAD"), /Only http and https/);
+
+  assert.equal(oneTimeLink("https://github.com/ensemblework/ensemble/commit/02e96052a1b2c3d4e5f60718293a4b5c6d7e8f90"), false, "a commit is not a token");
+  assert.equal(oneTimeLink("https://en.wikipedia.org/wiki/Confirmation_bias"), false);
+  assert.equal(oneTimeLink("https://example.com/search?q=verify+email+best+practice"), false);
+  assert.equal(oneTimeLink("https://forum.example.com/t/how-to-verify-a-backup/4412"), false);
+});
+
+test("works is not the right page: a redirect to another site, its home page or a sign-in, a near-empty page, a not-found title and a parked domain are 'maybe' with a note", async () => {
+  const { links, summary, byPath } = await checkLinks(["/moved", "/old-docs", "/members", "/tiny", "/soft-404", "/for-sale", "/guide"].map((path) => `${WEB}${path}`));
+  assert.equal(links.length, 7);
+  assert.equal(byPath("/moved").verdict, "maybe");
+  assert.equal(byPath("/moved").finalUrl, `${WEB}/`);
+  assert.match(byPath("/moved").note ?? "", /home page/);
+  assert.equal(byPath("/old-docs").verdict, "maybe");
+  assert.match(byPath("/old-docs").note ?? "", /another site \(elsewhere\.example\.test\)/);
+  assert.equal(byPath("/members").verdict, "maybe");
+  assert.match(byPath("/members").note ?? "", /sign-in page/);
+  assert.equal(byPath("/tiny").verdict, "maybe");
+  assert.match(byPath("/tiny").note ?? "", /nearly empty/);
+  assert.equal(byPath("/soft-404").verdict, "maybe");
+  assert.equal(byPath("/soft-404").title, "Page Not Found | Shop");
+  assert.match(byPath("/soft-404").note ?? "", /says the page was not found/);
+  assert.equal(byPath("/for-sale").verdict, "maybe");
+  assert.match(byPath("/for-sale").note ?? "", /parked domain/);
+  for (const link of links) if (link.verdict === "maybe") assert.equal(link.ok, false, link.url);
+  // A redirect that only adds a trailing slash is the same page.
+  assert.equal(byPath("/guide").verdict, "works");
+  assert.equal(byPath("/guide").finalUrl, undefined);
+  assert.equal(summary, "1 of 7 links work; 6 maybe not the page meant (see each note).");
+
+  assert.deepEqual(linkDoubts("https://example.com/a/b", { url: "https://www.example.com/a/b" }), [], "www. is the same site");
+  assert.deepEqual(linkDoubts("http://example.com/a/b", { url: "https://example.com/a/b/" }), []);
+  assert.match(linkDoubts("https://shop.example/kettle", { url: "https://www.sedoparking.com/shop.example" }).join(" "), /parked domain/);
+});
+
+test("a batch of links stops at its time limit, five at a time, and says which it did not reach", async () => {
+  setLinkCheckTimesForTests({ batchMs: 300, linkMs: 250 });
+  try {
+    const started = Date.now();
+    const { links, summary } = await checkLinks(Array.from({ length: 7 }, (_, index) => `${WEB}/slow-${index}`));
+    assert.ok(Date.now() - started < 3_000, `${Date.now() - started} ms`);
+    assert.deepEqual(links.slice(0, 5).map((link) => link.verdict), Array(5).fill("did not answer"), "five at a time");
+    assert.deepEqual(links.slice(5).map((link) => link.verdict), ["not checked", "not checked"]);
+    assert.match(links[6]!.note ?? "", /time limit/);
+    assert.match(summary, /5 did not answer; 2 not checked/);
+  } finally {
+    setLinkCheckTimesForTests(null);
+  }
+});
+
+test("a link with a query, a fragment or a user name is never sent to the Internet Archive: it may be signed or private", async () => {
+  archiveAsked.length = 0;
+  await assert.rejects(read({ url: `${WEB}/shop-blocked?token=s3cr3t&expires=1764500000` }), (error: Error & { remedy?: string }) => /That page answered 403/.test(error.message) && /Internet Archive is not asked/.test(error.remedy ?? ""));
+  await assert.rejects(read({ url: `${WEB}/shop-blocked#account` }), /That page answered 403/);
+  assert.deepEqual(archiveAsked, [], "nothing went to the archive");
+  await read({ url: `${WEB}/shop-blocked` });
+  assert.equal(archiveAsked.length, 1, "a plain link is still read from the archive");
 });

@@ -54,7 +54,8 @@ export type MenuSpec = { title?: string; toolbar?: MenuTool[]; sections: MenuSec
 
 export const isRow = (entry: MenuEntry): entry is MenuRow => "row" in entry;
 
-export type OpenMenu = { spec: MenuSpec; x: number; y: number; touch: boolean; restore: HTMLElement | null; key: number };
+/** `code`: opened inside Code's window, so the menu takes its theme (`data-code-layer`, components/ui.tsx CodeLayer). */
+export type OpenMenu = { spec: MenuSpec; x: number; y: number; touch: boolean; restore: HTMLElement | null; key: number; code: boolean };
 
 let current: OpenMenu | null = null;
 const listeners = new Set<() => void>();
@@ -72,9 +73,9 @@ export const menuStore = {
 };
 
 let count = 0;
-export function showMenu(spec: MenuSpec, at: { x: number; y: number }, touch: boolean): void {
+export function showMenu(spec: MenuSpec, at: { x: number; y: number }, touch: boolean, code = false): void {
   const active = document.activeElement;
-  current = { spec, x: at.x, y: at.y, touch, restore: active instanceof HTMLElement && active !== document.body ? active : null, key: ++count };
+  current = { spec, x: at.x, y: at.y, touch, restore: active instanceof HTMLElement && active !== document.body ? active : null, key: ++count, code };
   emit();
 }
 
@@ -158,7 +159,8 @@ export function openContextMenu(event: { nativeEvent?: MouseEvent; preventDefaul
   if (!spec || !spec.sections.some((section) => section.items.length)) return false;
   event.preventDefault();
   native.preventDefault();
-  showMenu(spec, menuPoint(native), pointer === "touch");
+  const target = native.target instanceof Element ? native.target : null;
+  showMenu(spec, menuPoint(native), pointer === "touch", Boolean(target?.closest("[data-ide-root]")));
   return true;
 }
 

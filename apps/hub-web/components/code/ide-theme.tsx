@@ -14,16 +14,30 @@ import {
 } from "@ensemble/ide-theme";
 import { isCycleFavouriteThemesShortcut, type AppearanceSettings } from "@ensemble/shared-types";
 import { Check, Palette, Type } from "lucide-react";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { accentChoice, resolveAccent } from "@/lib/accent";
 import { DEFAULT_MONO_FONT, DEFAULT_UI_FONT, MONO_FONTS, UI_FONTS, monoFont, uiFont, type CodeFont } from "@/lib/code-fonts";
 import { api as hub } from "@/lib/api";
 import { useToast } from "../toast";
-import { Popover, Segmented, cx } from "../ui";
-import { IdeThemeContext } from "./ide-theme-context";
+import { CodeLayer, Popover, Segmented, cx } from "../ui";
+import { IdeThemeContext, useAppMode } from "./ide-theme-context";
 import { ThemePicker } from "./theme-picker";
 
 const STORE_KEY = "ensemble.ideTheme";
+
+/** What a theme colours: a popover, menu or dialog opened in Code's window takes these from it (`data-code-layer`). */
+const LAYER_VARS = [
+  "bg", "bg-rgb", "sidebar", "sidebar-rgb", "panel", "panel-rgb", "raised", "raised-rgb", "tile", "hover", "line", "line-strong", "edge",
+  "ink", "ink-2", "ink-rgb", "muted", "muted-rgb", "faint", "faint-rgb", "ok", "ok-rgb", "warn", "warn-rgb", "danger", "danger-rgb",
+  "accent", "accent-rgb", "accent-fg", "accent-hover", "accent-soft", "wash", "scrollbar", "tag-gray-bg", "tag-gray-fg", "font-app", "font-mono",
+];
+const LAYER_STYLE_ID = "code-layer-theme";
+
+/** The rule that gives `[data-code-layer]` the window's colours, read from the window as it is drawn now. */
+export function layerRule(read: (name: string) => string, scheme: string): string {
+  const vars = LAYER_VARS.map((name) => [name, read(`--${name}`).trim()] as const).filter(([, value]) => value && !/[;{}<>]/.test(value));
+  return `[data-code-layer]{color-scheme:${scheme === "light" ? "light" : "dark"};${vars.map(([name, value]) => `--${name}:${value};`).join("")}color:var(--ink);font-family:var(--font-app);}`;
+}
 /** The fonts picked on this device, shown before the account's settings load. */
 const FONTS_KEY = "ensemble.code.fonts";
 
@@ -331,10 +345,32 @@ export function IdeSpace({ className, children, diagram = false, root = false }:
   );
   const fontStyle = root ? ({ "--code-ui-font": uiFont(fonts.ui).stack, "--code-mono-font": monoFont(fonts.mono).stack } as CSSProperties) : null;
 
+  // Popovers, menus and dialogs opened here are drawn outside the window: they take its colours and fonts.
+  const space = useRef<HTMLDivElement>(null);
+  const mode = useAppMode();
+  const appearance = settings.data?.settings.appearance;
+  useLayoutEffect(() => {
+    const el = space.current;
+    if (!root || !el) return;
+    const computed = getComputedStyle(el);
+    let tag = document.getElementById(LAYER_STYLE_ID) as HTMLStyleElement | null;
+    if (!tag) {
+      tag = document.createElement("style");
+      tag.id = LAYER_STYLE_ID;
+      document.head.appendChild(tag);
+    }
+    tag.textContent = layerRule((name) => computed.getPropertyValue(name), computed.colorScheme || shown.kind);
+  }, [root, shown, mode, appearance, fonts.ui, fonts.mono]);
+  useEffect(() => {
+    if (!root) return;
+    return () => document.getElementById(LAYER_STYLE_ID)?.remove();
+  }, [root]);
+
   return (
+    <CodeLayer.Provider value={root}>
     <ApiContext.Provider value={controls}>
       <IdeThemeContext.Provider value={shown}>
-        <div className={cx("ide-space", className)} style={{ ...surfaceStyle(shown, settings.data?.settings.appearance ?? null), ...fontStyle }} data-ide-theme={shown.id} data-ide-kind={shown.kind} {...(diagram ? { "data-diagram-editor": "" } : {})} {...(root ? { "data-ide-root": "" } : {})}>
+        <div ref={space} className={cx("ide-space", className)} style={{ ...surfaceStyle(shown, settings.data?.settings.appearance ?? null), ...fontStyle }} data-ide-theme={shown.id} data-ide-kind={shown.kind} {...(diagram ? { "data-diagram-editor": "" } : {})} {...(root ? { "data-ide-root": "" } : {})}>
           {children}
         </div>
         {picker ? (
@@ -356,6 +392,7 @@ export function IdeSpace({ className, children, diagram = false, root = false }:
         ) : null}
       </IdeThemeContext.Provider>
     </ApiContext.Provider>
+    </CodeLayer.Provider>
   );
 }
 
