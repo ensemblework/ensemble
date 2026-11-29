@@ -35,7 +35,7 @@ export const researchTools: AnyHubTool[] = [
     name: "hub_search_papers",
     area: "context",
     description:
-      "Search research papers on arXiv and Semantic Scholar. Each paper: title, authors, date first posted, arXiv id and abs link, Semantic Scholar id, venue, citations, the start of its abstract, and codeLinks (GitHub links the paper itself gives). " +
+      "Search research papers on arXiv and Semantic Scholar. Each paper: title, authors, date first posted, arXiv id and abs link, Semantic Scholar id, venue, citations, the start of its abstract, codeLinks (GitHub links the paper gives as its code) and otherLinks (other GitHub links it gives, such as a benchmark). " +
       "sort: newest for recent work (arXiv's newest submissions first), else relevance. fromYear/toYear limit the years (2025 to 2026 for \"2025-2026\"). " +
       "Cite only the links returned; never invent an arXiv id or link. For a paper's official code use hub_paper_code.",
     input: z.object({
@@ -69,7 +69,7 @@ export const researchTools: AnyHubTool[] = [
     description:
       "Find a paper's official code repository and its licence. paper: an arXiv id or link, a DOI, or the title. " +
       "It looks in order: the paper's own abstract and arXiv comment, its arXiv page, Hugging Face's page for the paper, then a GitHub search on its name, and says how it found the repository and how sure that is (confidence high, medium or low). " +
-      "repo is null when nothing is sure enough: then say the paper has no official code that could be found, and name a low-confidence candidate only as such. Never invent a repository.",
+      "Only high (official: true) is the paper's official code. A medium repo is a likely candidate: say so, never \"the official code\". repo is null when nothing reaches medium: say no official code could be found, and name a low candidate only as such. Never invent a repository.",
     input: z.object({ paper: PaperRef }),
     isWrite: false,
     risk: "low",
@@ -79,7 +79,11 @@ export const researchTools: AnyHubTool[] = [
       const found = await guarded(() => paperCode(input.paper), "Pass the paper's arXiv id or link (find it with hub_search_papers), or try again in a minute.");
       const title = `“${found.paper.title}”`;
       return toolOk(
-        found.repo ? `${title}: ${repoLine(found.repo)}.` : `No official code found for ${title}${found.candidates.length ? `; ${found.candidates.length} low-confidence candidate(s)` : ""}.`,
+        found.repo
+          ? found.repo.official
+            ? `${title}: official code ${repoLine(found.repo)}.`
+            : `${title}: candidate code ${repoLine(found.repo)}, not confirmed as the paper's own: say it is likely, not official.`
+          : `No official code found for ${title}${found.candidates.length ? `; ${found.candidates.length} low-confidence candidate(s)` : ""}.`,
         { paper: shown(found.paper), repo: found.repo, candidates: found.candidates, ...(found.notes.length ? { notes: found.notes } : {}) },
         found.repo ? { href: found.repo.url } : {},
       );

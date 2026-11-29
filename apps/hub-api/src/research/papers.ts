@@ -5,8 +5,8 @@
  * is guessed. Neither service needs a key: Semantic Scholar without one is often busy, so arXiv carries on alone.
  * The arXiv and Semantic Scholar calls follow Hermes Agent's arxiv skill (MIT, skills/research/arxiv/SKILL.md).
  */
-import { githubLinks, githubRepo, readmeOf, searchRepos, type RepoFacts } from "./github.js";
-import { jsonOf, refusal, researchGet, ResearchError, xmlField } from "./http.js";
+import { githubRepo, linkedRepos, readmeOf, searchRepos, type RepoFacts } from "./github.js";
+import { decodeEntities, jsonOf, refusal, researchGet, ResearchError, xmlField } from "./http.js";
 
 export interface Paper {
   title: string;
@@ -25,8 +25,10 @@ export interface Paper {
   /** The best link the services gave: the arXiv page, else the DOI, else Semantic Scholar's page. */
   url: string;
   abstract: string;
-  /** github.com links in the paper's own abstract or arXiv comment. */
+  /** github.com links the paper's own abstract or arXiv comment gives as its code ("our code is available at", "Code:"). */
   codeLinks: string[];
+  /** Other github.com links it gives: a benchmark, a dataset or a tool it uses. */
+  otherLinks: string[];
   source: "arxiv" | "semantic_scholar" | "both";
 }
 
@@ -42,6 +44,11 @@ const S2_LIST_FIELDS = "paperId,title,year,publicationDate,authors,venue,citatio
 const STOP = new Set(["a", "an", "and", "the", "of", "for", "in", "on", "to", "with", "via", "by", "is", "are", "from", "at", "as", "or", "its", "their", "towards", "toward", "using"]);
 
 const arxivAbs = (id: string) => `https://arxiv.org/abs/${id}`;
+/** A text's GitHub links: those it gives as the paper's code, and the rest. */
+const links = (text: string) => {
+  const found = linkedRepos(text);
+  return { codeLinks: found.filter((row) => row.released).map((row) => row.url), otherLinks: found.filter((row) => !row.released).map((row) => row.url) };
+};
 /** Lower-case words and digits only: titles compared as people read them. */
 const norm = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const authorList = (names: readonly string[]) => names.slice(0, 4).join(", ") + (names.length > 4 ? " et al." : "");
@@ -83,7 +90,7 @@ function arxivEntries(xml: string, abstractChars: number): Found[] {
           semanticScholarId: null,
           url: arxivAbs(id),
           abstract: clip(summary, abstractChars),
-          codeLinks: githubLinks(`${summary} ${comment}`),
+          ...links(`${summary} ${comment}`),
           comment,
           source: "arxiv",
         },
@@ -155,7 +162,7 @@ function fromScholar(row: S2Paper, abstractChars: number): Found | null {
     semanticScholarId: row.paperId ?? null,
     url: arxivId ? arxivAbs(arxivId) : doi ? `https://doi.org/${doi}` : (row.url ?? ""),
     abstract: clip(abstract, abstractChars),
-    codeLinks: githubLinks(abstract),
+    ...links(abstract),
     comment: "",
     source: "semantic_scholar",
   };
@@ -176,11 +183,18 @@ async function scholarSearch(query: string, options: { limit: number; fromYear?:
 
 // Search
 
-/** One row per paper: Semantic Scholar's citations, venue and id join arXiv's row for the same paper. */
+/**
+ * One row per paper: Semantic Scholar's citations, venue and id join arXiv's row for the same paper, found by its
+ * arXiv id, else by the same title in the same year. Two rows of one service are two papers.
+ */
 function merge(lists: Found[][]): Found[] {
   const rows: Found[] = [];
   const find = (paper: Found) =>
-    rows.find((row) => (paper.arxivId && row.arxivId === paper.arxivId) || (!(paper.arxivId && row.arxivId) && norm(row.title) === norm(paper.title)));
+    rows.find(
+      (row) =>
+        (paper.arxivId && row.arxivId === paper.arxivId) ||
+        (!(paper.arxivId && row.arxivId) && row.source !== "both" && row.source !== paper.source && row.year !== null && row.year === paper.year && norm(row.title) === norm(paper.title)),
+    );
   for (const paper of lists.flat()) {
     const same = find(paper);
     if (!same) {
@@ -196,6 +210,7 @@ function merge(lists: Found[][]): Found[] {
       venue: scholar.venue && !/arxiv/i.test(scholar.venue) ? scholar.venue : arxiv.venue,
       abstract: arxiv.abstract || scholar.abstract,
       codeLinks: [...new Set([...arxiv.codeLinks, ...scholar.codeLinks])],
+      otherLinks: [...new Set([...arxiv.otherLinks, ...scholar.otherLinks])].filter((url) => !arxiv.codeLinks.includes(url) && !scholar.codeLinks.includes(url)),
       source: arxiv === scholar ? arxiv.source : "both",
     });
   }
@@ -292,7 +307,7 @@ export async function resolvePaper(reference: string, options: { signal?: AbortS
   const doi = /\b(10\.\d{4,9}\/[^\s"<>]+)/.exec(reference)?.[1]?.replace(/[.,;)]+$/, "");
   let paper: Found | null = null;
   if (id) paper = (await arxivById(id, signal).catch(note)) ?? (await scholarPaper(`arXiv:${id}`));
-  else if (doi) paper = await scholarPaper(`DOI:${doi}`);
+  else if (doi) paper = await scholarPaper(`DOI:${encodeURIComponent(doi)}`);
   else {
     const title = reference.trim().replace(/^["“']|["”']$/g, "");
     const words = queryWords(title.replace(/:/g, " "), 12).filter((word) => !STOP.has(word.toLowerCase()));
@@ -300,8 +315,9 @@ export async function resolvePaper(reference: string, options: { signal?: AbortS
     paper = entries ? bestByTitle(entries, title) : null;
     if (!paper) {
       const match = await scholarGet<{ data?: S2Paper[] }>("/paper/search/match", { query: title, fields: S2_FIELDS }, signal, "found no paper with that title").catch(note);
+      // Semantic Scholar always names its closest title: it counts only when that is the title asked for.
       const row = match?.data?.[0];
-      const found = row ? fromScholar(row, 1_500) : null;
+      const found = row?.title && titleScore(row.title, title) > 0 ? fromScholar(row, 1_500) : null;
       const fromArxiv = found?.arxivId ? await arxivById(found.arxivId, signal).catch(note) : null;
       paper = fromArxiv ? merge([[fromArxiv], [found!]])[0]! : found;
     }
@@ -323,6 +339,8 @@ export type CodeRepo = {
   /** How it was found, and why it is that sure. */
   how: string;
   confidence: Confidence;
+  /** True only at high: the paper itself gives it as its code. Below that it is a candidate. */
+  official?: boolean;
   stars?: number;
   license?: string | null;
   licenseName?: string | null;
@@ -360,7 +378,25 @@ function authorIn(fullName: string, names: readonly string[]): string | null {
   return null;
 }
 
-/** A GitHub search on the paper's name, each hit judged by its README: does it cite the paper, or name it. */
+/** A README that calls itself a port, a reimplementation or unofficial is not the paper's own code. */
+const UNOFFICIAL = /\bun-?official\b|\bre-?implement(?:ation|ations|ed|s)?\b|\bnot (?:the |an )?official\b|\bthird[- ]party\b|\bport(?:ed)? (?:of|to|from)\b/i;
+/** A README that says it is the official code ("the official PyTorch implementation of …"). */
+const OFFICIAL = /\bofficial\s+(?:[\w-]+\s+){0,3}?(?:code|codebase|implementation|repository|repo|release)\b/i;
+
+/** What a README says about the paper: cites it (its arXiv id or title), names it, claims to be its official code, or says it is not. */
+function readmeSays(readme: string, paper: Found, name: string | null) {
+  const title = norm(paper.title);
+  const cites = Boolean((paper.arxivId && readme.includes(paper.arxivId)) || (title.length > 20 && norm(readme).includes(title)));
+  const names = Boolean(name && readme.toLowerCase().includes(name.toLowerCase()));
+  const unofficial = UNOFFICIAL.test(readme);
+  return { cites, names, unofficial, official: !unofficial && OFFICIAL.test(readme) };
+}
+
+/**
+ * A GitHub search on the paper's name, each hit judged by its README. Citing the paper is not enough (a port or a
+ * reader's notes cite it in their BibTeX): medium only when the README is about the paper and its owner carries an
+ * author's name or it says it is the official code; never when it calls itself unofficial. The rest are low.
+ */
 async function searchedRepos(paper: Found, signal: AbortSignal | undefined, notes: string[]): Promise<CodeRepo[]> {
   const name = shortName(paper.title);
   const words = name ? nameWords(name) : queryWords(paper.title.replace(/:/g, " "), 12).filter((word) => !STOP.has(word.toLowerCase())).slice(0, 5).join(" ");
@@ -373,28 +409,31 @@ async function searchedRepos(paper: Found, signal: AbortSignal | undefined, note
     notes.push(error instanceof Error ? error.message : String(error));
     return [];
   }
-  const title = norm(paper.title);
   return Promise.all(
     hits.slice(0, 3).map(async (hit): Promise<CodeRepo> => {
-      const readme = (await readmeOf(hit.fullName, { signal })) ?? "";
-      const text = readme.toLowerCase();
-      const cites = (paper.arxivId && readme.includes(paper.arxivId)) || (title.length > 20 && norm(readme).includes(title));
-      const names = name && text.includes(name.toLowerCase());
+      const says = readmeSays((await readmeOf(hit.fullName, { signal })) ?? "", paper, name);
       const author = authorIn(hit.fullName, paper.names);
+      const row = { fullName: hit.fullName, url: hit.url, stars: hit.stars };
       const found = `A GitHub search for “${words}” found it`;
-      if (cites) return { fullName: hit.fullName, url: hit.url, stars: hit.stars, confidence: "medium", how: `${found}, and its README cites the paper (its arXiv id or title).` };
-      if (names && author) return { fullName: hit.fullName, url: hit.url, stars: hit.stars, confidence: "medium", how: `${found}: its README names “${name}” and its owner carries the name of the author ${author}.` };
-      if (names) return { fullName: hit.fullName, url: hit.url, stars: hit.stars, confidence: "low", how: `${found}: its README names “${name}”, but nothing ties it to the authors.` };
-      return { fullName: hit.fullName, url: hit.url, stars: hit.stars, confidence: "low", how: `${found} by name; its README does not name the paper.` };
+      const about = says.names ? `names “${name}”` : "cites the paper";
+      if ((says.cites || says.names) && !says.unofficial && (author || says.official))
+        return { ...row, confidence: "medium", how: author ? `${found}: its README ${about} and its owner carries the name of the author ${author}.` : `${found}: its README ${about}, and its README says it is the official code.` };
+      if (says.cites || says.names)
+        return { ...row, confidence: "low", how: says.unofficial ? `${found}: its README ${about} but calls itself unofficial (a port or a reimplementation), so it is not the paper's own code.` : `${found}: its README ${about}, but nothing says it is the official code.` };
+      return { ...row, confidence: "low", how: `${found} by name; its README does not name the paper.` };
     }),
   );
 }
 
+/** Links of the arXiv page as text: an anchor's address in place of its words ("this https URL"), tags dropped. */
+const pageText = (html: string) => decodeEntities(html.replace(/<a\b[^>]*\bhref="([^"]+)"[^>]*>[\s\S]*?<\/a>/gi, " $1 ").replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ");
+
 /**
- * A paper's official code, in order of trust: a link in the paper's own abstract or arXiv comment, or on its
- * arXiv page (high); the repository Hugging Face's paper page names (medium); a GitHub search on its name, judged
- * by each README (medium when it cites the paper or names it from an author's own account, else low). The
- * chosen repository (high or medium) comes with its licence and stars.
+ * A paper's official code, in order of trust: a link the paper gives as its code (release words beside it, in its
+ * abstract, arXiv comment or arXiv page), or one it links whose README cites the paper (high); one it links
+ * otherwise, which may be a benchmark (medium); the repository Hugging Face's paper page names (medium); a
+ * GitHub search on its name, judged by each README (`searchedRepos`). The chosen repository (high or medium) comes
+ * with its licence and stars; `official` only at high. The rest are candidates.
  */
 export async function paperCode(reference: string, options: { signal?: AbortSignal } = {}): Promise<{ paper: Paper; repo: CodeRepo | null; candidates: CodeRepo[]; notes: string[] }> {
   const { signal } = options;
@@ -405,25 +444,43 @@ export async function paperCode(reference: string, options: { signal?: AbortSign
       notes.push(error instanceof Error ? error.message : String(error));
       return null;
     });
-  let candidates: CodeRepo[] = paper.codeLinks.map((url) => ({ fullName: repoOf(url), url, confidence: "high", how: "The paper links it in its own abstract or arXiv comment." }));
-  if (!candidates.length && paper.arxivId) {
+  const name = shortName(paper.title);
+  const judged = async (url: string, released: boolean, where: string): Promise<CodeRepo> => {
+    const row = { fullName: repoOf(url), url };
+    if (released) return { ...row, confidence: "high", how: `The paper gives it as its code ${where}.` };
+    const readme = await readmeOf(row.fullName, { signal });
+    if (readme && readmeSays(readme, paper, name).cites) return { ...row, confidence: "high", how: `The paper links it ${where}, and its README cites the paper.` };
+    return { ...row, confidence: "medium", how: `The paper links it ${where}, but not as its own code (it may be a benchmark, a dataset or a tool it uses).` };
+  };
+  const has = (level: Confidence) => candidates.some((row) => RANK[row.confidence] >= RANK[level]);
+  let candidates: CodeRepo[] = await Promise.all([
+    ...paper.codeLinks.map((url) => judged(url, true, "in its abstract or arXiv comment")),
+    ...paper.otherLinks.slice(0, 3).map((url) => judged(url, false, "in its abstract or arXiv comment")),
+  ]);
+  if (!has("high") && paper.arxivId) {
     const page = await soft(researchGet(arxivAbs(paper.arxivId), { service: "arXiv", accept: "text/html", signal, timeoutMs: 15_000 }));
-    if (page?.status === 200) candidates = githubLinks(page.text).map((url) => ({ fullName: repoOf(url), url, confidence: "high", how: "The paper's arXiv page links it." }));
+    const fresh = page?.status === 200 ? linkedRepos(pageText(page.text)).filter((link) => !candidates.some((row) => row.url.toLowerCase() === link.url.toLowerCase())) : [];
+    candidates = [...candidates, ...(await Promise.all(fresh.slice(0, 3).map((link) => judged(link.url, link.released, "on its arXiv page"))))];
   }
-  if (!candidates.length && paper.arxivId) {
+  if (!has("medium") && paper.arxivId) {
     const reply = await soft(researchGet(`https://huggingface.co/api/papers/${encodeURIComponent(paper.arxivId)}`, { service: "Hugging Face", signal, timeoutMs: 10_000 }));
-    const linked = reply?.status === 200 ? githubLinks(String((JSON.parse(reply.text || "{}") as { githubRepo?: unknown }).githubRepo ?? "")) : [];
-    candidates = linked.map((url) => ({ fullName: repoOf(url), url, confidence: "medium", how: "Hugging Face's page for the paper links it as the paper's code." }));
+    let named = "";
+    try {
+      named = reply?.status === 200 ? String((JSON.parse(reply.text || "{}") as { githubRepo?: unknown }).githubRepo ?? "") : "";
+    } catch {
+      // Not JSON (a web page, a sign-in): Hugging Face names nothing this time.
+    }
+    candidates = [...candidates, ...linkedRepos(named).map((link): CodeRepo => ({ fullName: repoOf(link.url), url: link.url, confidence: "medium", how: "Hugging Face's page for the paper links it as the paper's code." }))];
   }
-  if (!candidates.length) candidates = await searchedRepos(paper, signal, notes);
+  if (!has("medium")) candidates = [...candidates, ...(await searchedRepos(paper, signal, notes))];
   candidates.sort((a, b) => RANK[b.confidence] - RANK[a.confidence] || (b.stars ?? 0) - (a.stars ?? 0));
   const best = candidates[0] && candidates[0].confidence !== "low" ? candidates[0] : null;
-  let repo: CodeRepo | null = best;
+  let repo: CodeRepo | null = best ? { ...best, official: best.confidence === "high" } : null;
   if (best) {
     const facts: RepoFacts | null = await soft(githubRepo(best.fullName, { signal }));
     if (facts)
       repo = {
-        ...best,
+        ...repo!,
         fullName: facts.fullName,
         url: facts.url,
         stars: facts.stars,

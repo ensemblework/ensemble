@@ -11,8 +11,9 @@ Find papers
 - One line on a paper's idea comes from its abstract. Read the paper's page (hub_read_web_page on its absUrl) when more is needed.
 
 A paper's code
-- hub_paper_code with the arXiv id or link (or the exact title). It says how it found the repository and its confidence: high (the paper links it), medium (Hugging Face's page for the paper, or a GitHub search whose README names the paper), low (a name match only).
-- repo null: say the paper has no official code that could be found. Name a low-confidence candidate only as "possibly", never as official.
+- hub_paper_code with the arXiv id or link (or the exact title). It says how it found the repository and its confidence: high (the paper gives it as its code), medium (Hugging Face's page for the paper, a link the paper gives without saying it is its code, or a GitHub search whose README says it is the official code or whose owner is an author), low (a name match, or a README that only cites the paper or calls itself unofficial).
+- Only confidence high is the official code (official: true). Medium is a candidate: write "likely the code" with how it was found, never "the official code". Low ones are candidates only, named as such.
+- repo null: say the paper has no official code that could be found.
 - The repository's licence comes with it (license is its SPDX id). For any other repository: hub_github_repo with owner/name.
 
 Related papers

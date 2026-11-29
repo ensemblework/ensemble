@@ -24,14 +24,27 @@ export function parseRepo(text: string): string | null {
   return `${owner}/${name}`;
 }
 
-/** Every github.com/owner/name link in a text, once each, in order (the paper's own code links). */
-export function githubLinks(text: string): string[] {
-  const found: string[] = [];
+/** Words that give a link as the paper's own code: "Code: …", "our code is available at", "we release", "implementation". */
+const RELEASE_WORDS =
+  /\b(?:code|codes|source code|implementation|repository|repo)\s*(?:is|are|will be|has been|have been|can be found|can be accessed)?\s*(?:publicly |openly |freely )?(?:available|released|open[- ]?sourced|hosted|found|at)\b|\bour (?:code|codes|implementation|source code|models?|repository)\b|\bwe (?:release|open[- ]?source|make|provide|publish|share)\b|\bimplementation\b|\b(?:code|source code|project|github)\s*:\s*$/i;
+
+/**
+ * The github.com repositories a text links, each once, in order, and whether the text gives it as the paper's own
+ * code: release words in its sentence before the link. A benchmark, dataset or tool the paper uses has none.
+ */
+export function linkedRepos(text: string): Array<{ url: string; released: boolean }> {
+  const found: Array<{ url: string; released: boolean }> = [];
   for (const match of text.matchAll(/(?:https?:\/\/)?(?:www\.)?github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+/gi)) {
     const repo = parseRepo(match[0]);
     if (!repo || repo.toLowerCase().startsWith("arxiv/")) continue;
     const url = `https://github.com/${repo}`;
-    if (!found.some((row) => row.toLowerCase() === url.toLowerCase())) found.push(url);
+    const before = text.slice(Math.max(0, match.index! - 160), match.index!);
+    // Only the link's own sentence: from the last full stop that ends one.
+    const sentence = before.split(/[.!?;]\s+(?=\S)/).at(-1) ?? before;
+    const released = RELEASE_WORDS.test(sentence);
+    const same = found.find((row) => row.url.toLowerCase() === url.toLowerCase());
+    if (same) same.released ||= released;
+    else found.push({ url, released });
   }
   return found;
 }

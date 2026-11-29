@@ -98,6 +98,8 @@ test("papers, a paper's code and licence route to the papers playbook, and stock
     assert.ok(routed(message).includes("web-research"), `${message} → ${routed(message).join(", ")}`);
   const papers = findPlaybook("papers")!;
   for (const name of ["hub_search_papers", "hub_paper_code", "hub_related_papers", "hub_github_repo", "hub_read_web_page"]) assert.ok(papers.tools.includes(name), name);
+  assert.match(papers.body, /Only confidence high is the official code/);
+  assert.match(papers.body, /candidate/);
   assert.match(papers.body, /sort: newest/);
   assert.match(papers.body, /confidence/);
   const research = findPlaybook("web-research")!;

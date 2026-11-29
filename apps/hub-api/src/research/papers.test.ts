@@ -221,3 +221,123 @@ test("the paper tools only read: none is a write, and each says where its links 
     assert.match(tool(name).description, /[Nn]ever invent/, name);
   }
 });
+
+const MAMBA = { id: "2312.00752v2", title: "Mamba: Linear-Time Sequence Modeling with Selective State Spaces", published: "2023-12-01T18:01:34Z", authors: ["Albert Gu", "Tri Dao"], summary: "We introduce Mamba." };
+const noCodeInPaper = [
+  { at: "arxiv.org/abs", replies: [text("<html><body>No code link.</body></html>", 200, "text/html")] },
+  { at: "huggingface.co", replies: [json({ id: "x" })] },
+];
+
+test("a GitHub hit whose README only cites the paper, or calls itself unofficial, is a low candidate, never the repository; one that says it is the official code is medium", async () => {
+  network = fakeNetwork([
+    { at: "export.arxiv.org/api/query", replies: [atomFeed([MAMBA])] },
+    ...noCodeInPaper,
+    { at: "api.github.com/search/repositories", replies: [json({ items: [{ full_name: "someone/mamba-minimal", html_url: "https://github.com/someone/mamba-minimal", stargazers_count: 2900 }, { full_name: "fan/mamba-notes", html_url: "https://github.com/fan/mamba-notes", stargazers_count: 40 }] })] },
+    { at: "raw.githubusercontent.com/someone", replies: [text("# mamba-minimal\nUnofficial minimal port of Mamba in one PyTorch file.\n\n@article{gu2023mamba, title={Mamba: Linear-Time Sequence Modeling with Selective State Spaces}, eprint={2312.00752}}")] },
+    { at: "raw.githubusercontent.com/fan", replies: [text("Notes on Mamba. Paper: https://arxiv.org/abs/2312.00752")] },
+  ]);
+  const found = (await call("hub_paper_code", { paper: "2312.00752" })).data as { repo: unknown; candidates: Array<{ fullName: string; confidence: string; how: string }> };
+  assert.equal(found.repo, null, "a port or a reader's notes are not the paper's repository");
+  assert.deepEqual(found.candidates.map((row) => [row.fullName, row.confidence]), [["someone/mamba-minimal", "low"], ["fan/mamba-notes", "low"]]);
+  assert.match(found.candidates[0]!.how, /unofficial/);
+  assert.match(found.candidates[1]!.how, /nothing says it is the official code/);
+
+  network.restore();
+  network = fakeNetwork([
+    { at: "export.arxiv.org/api/query", replies: [atomFeed([MAMBA])] },
+    ...noCodeInPaper,
+    { at: "api.github.com/search/repositories", replies: [json({ items: [{ full_name: "state-spaces/mamba", html_url: "https://github.com/state-spaces/mamba", stargazers_count: 15000 }] })] },
+    { at: "raw.githubusercontent.com", replies: [text("# Mamba\nThis is the official implementation of Mamba (arXiv 2312.00752).")] },
+    { at: "api.github.com/repos/state-spaces/mamba", replies: [json({ full_name: "state-spaces/mamba", html_url: "https://github.com/state-spaces/mamba", stargazers_count: 15000, license: { spdx_id: "Apache-2.0", name: "Apache License 2.0" } })] },
+  ]);
+  const official = await call("hub_paper_code", { paper: "2312.00752" });
+  const data = official.data as { repo: { fullName: string; confidence: string; official: boolean; how: string } };
+  assert.deepEqual([data.repo.fullName, data.repo.confidence, data.repo.official], ["state-spaces/mamba", "medium", false]);
+  assert.match(data.repo.how, /README says it is the official code/);
+  assert.match(official.summary, /candidate/, "below high it is a candidate, not the official code");
+  assert.doesNotMatch(official.summary, /official code/);
+});
+
+test("a GitHub link in the paper is its code at high only beside code-release words, or when its README cites the paper; a benchmark it links is medium, with why", async () => {
+  const BENCH = { id: "2501.00001v1", title: "Coding Agents: A Study", published: "2025-01-01T00:00:00Z", summary: "We evaluate on HumanEval (https://github.com/openai/human-eval) and MBPP. Our code is available at https://github.com/lab/agents-study." };
+  network = fakeNetwork([
+    { at: "export.arxiv.org/api/query", replies: [atomFeed([BENCH])] },
+    { at: "api.github.com/repos/lab/agents-study", replies: [json({ full_name: "lab/agents-study", html_url: "https://github.com/lab/agents-study", stargazers_count: 12, license: { spdx_id: "MIT", name: "MIT License" } })] },
+  ]);
+  const found = await call("hub_paper_code", { paper: "2501.00001" });
+  const data = found.data as { repo: { fullName: string; confidence: string; official: boolean }; candidates: Array<{ fullName: string; confidence: string; how: string }> };
+  assert.deepEqual([data.repo.fullName, data.repo.confidence, data.repo.official], ["lab/agents-study", "high", true]);
+  assert.deepEqual(data.candidates.map((row) => [row.fullName, row.confidence]), [["openai/human-eval", "medium"]]);
+  assert.match(data.candidates[0]!.how, /not as its own code/);
+  assert.match(found.summary, /official code/);
+
+  network.restore();
+  network = fakeNetwork([
+    { at: "export.arxiv.org/api/query", replies: [atomFeed([{ ...BENCH, summary: "Results on https://github.com/lab/agents-study show gains." }])] },
+    { at: "raw.githubusercontent.com", replies: [text("Code for “Coding Agents: A Study” (arXiv:2501.00001).")] },
+    { at: "api.github.com/repos/lab/agents-study", replies: [json({ full_name: "lab/agents-study", html_url: "https://github.com/lab/agents-study", stargazers_count: 12, license: null })] },
+  ]);
+  const cited = (await call("hub_paper_code", { paper: "2501.00001" })).data as { repo: { confidence: string; how: string } };
+  assert.equal(cited.repo.confidence, "high");
+  assert.match(cited.repo.how, /README cites the paper/);
+
+  // In a search, only code-release links are the paper's codeLinks; the others are named apart.
+  network.restore();
+  network = fakeNetwork([{ at: "export.arxiv.org/api/query", replies: [atomFeed([BENCH])] }, { at: "api.semanticscholar.org", replies: [json({ data: [] })] }]);
+  const [paper] = ((await call("hub_search_papers", { query: "coding agents" })).data as { papers: Array<{ codeLinks: string[]; otherLinks: string[] }> }).papers;
+  assert.deepEqual([paper!.codeLinks, paper!.otherLinks], [["https://github.com/lab/agents-study"], ["https://github.com/openai/human-eval"]]);
+});
+
+test("Hugging Face answering with a web page instead of JSON is no link there, and the search goes on", async () => {
+  network = fakeNetwork([
+    { at: "export.arxiv.org/api/query", replies: [atomFeed([{ ...SPEC_2025, summary: "No link here." }])] },
+    { at: "arxiv.org/abs", replies: [text("<html></html>", 200, "text/html")] },
+    { at: "huggingface.co", replies: [text("<!doctype html><html><body>Sign in</body></html>", 200, "text/html")] },
+    { at: "api.github.com/search/repositories", replies: [json({ items: [] })] },
+  ]);
+  const result = await call("hub_paper_code", { paper: "2503.01234" });
+  assert.equal((result.data as { repo: unknown }).repo, null);
+  assert.equal(network.hits("api.github.com/search").length, 1, "it went on to the GitHub search");
+});
+
+test("Semantic Scholar's title match counts only when its title matches the one asked", async () => {
+  network = fakeNetwork([
+    { at: "export.arxiv.org", replies: [atomFeed([])] },
+    { at: "api.semanticscholar.org/graph/v1/paper/search/match", replies: [json({ data: [{ paperId: "t1", title: "Teapot Dynamics in Practice", year: 2020, externalIds: {} }] })] },
+  ]);
+  await assert.rejects(call("hub_paper_code", { paper: "A paper nobody wrote about teapots" }), /Could not find that paper/);
+});
+
+test("rows merge across the two services only: same arXiv id, or the same title in the same year; never two rows from one service", async () => {
+  network = fakeNetwork([
+    { at: "export.arxiv.org/api/query", replies: [atomFeed([{ id: "2401.00001v1", title: "Attention Sinks", published: "2024-01-01T00:00:00Z" }, { id: "2402.00002v1", title: "Attention Sinks", published: "2024-02-01T00:00:00Z" }])] },
+    {
+      at: "api.semanticscholar.org",
+      replies: [
+        json({
+          data: [
+            { paperId: "s-a", title: "Attention Sinks", year: 2019, url: "https://www.semanticscholar.org/paper/s-a", externalIds: {} },
+            { paperId: "s-b", title: "Attention sinks", year: 2024, url: "https://www.semanticscholar.org/paper/s-b", externalIds: {} },
+            { paperId: "s-c", title: "Attention Sinks", year: 2019, url: "https://www.semanticscholar.org/paper/s-c", externalIds: {} },
+          ],
+        }),
+      ],
+    },
+  ]);
+  const papers = ((await call("hub_search_papers", { query: "attention sinks", limit: 10 })).data as { papers: Array<{ arxivId: string | null; semanticScholarId?: string }> }).papers;
+  const key = (row: Array<string | null>) => row.map((part) => part ?? "-").join(" ");
+  assert.deepEqual(papers.map((paper) => [paper.arxivId, paper.semanticScholarId ?? null]).sort((a, b) => key(a).localeCompare(key(b))), [
+    ["-", "s-a"],
+    ["-", "s-c"],
+    ["2401.00001", "s-b"],
+    ["2402.00002", "-"],
+  ].map((row) => row.map((part) => (part === "-" ? null : part))));
+});
+
+test("a DOI goes into Semantic Scholar's path encoded, so its characters cannot change the request", async () => {
+  network = fakeNetwork([{ at: "api.semanticscholar.org", replies: [json({ paperId: "d1", title: "A Journal Paper", year: 2025, externalIds: { DOI: "10.1000/abc?x#y" }, url: "https://www.semanticscholar.org/paper/d1" })] }]);
+  await call("hub_related_papers", { paper: "doi:10.1000/abc?x#y", kind: "cites" }).catch(() => null);
+  const first = network.hits("api.semanticscholar.org")[0]!;
+  assert.equal(first.pathname, "/graph/v1/paper/DOI:10.1000%2Fabc%3Fx%23y");
+  assert.deepEqual([...first.searchParams.keys()], ["fields"]);
+});
