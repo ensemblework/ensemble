@@ -596,7 +596,7 @@ Request: `browser_set_location {location, site?, tab?}`.
 
 ##### Compare products across stores
 
-Searches each store (default Amazon, Walmart, Target, Best Buy, Costco; recipes also for Newegg, eBay, GameStop, B&H; any other shop by its domain or an address with `{query}`), three at once, each in its own tab: cleaned, the place set where the store takes one (Amazon's "Deliver to" ZIP; Target's `GuestLocation` cookie, so it ships to the ZIP asked; a US place is always set: New York 10001 when none is given), offers read (the recipe's cards, else JSON-LD, else prices beside product links), ranked by the words searched (accessories, refurbished and sponsored results after), and the place each store's page shows ("Deliver to Madison 53703", "Ship to 53703"), with a note where it could not be set (Walmart keeps its own).
+Searches each store (default Amazon, Walmart, Target, Best Buy, Costco; in India Amazon.in, Flipkart and Croma; recipes also for Newegg, eBay, GameStop, B&H; any other shop by its domain or an address with `{query}`), three at once, each in its own tab: cleaned, the place set where the store takes one (Amazon's "Deliver to" ZIP; Target's `GuestLocation` cookie, so it ships to the ZIP asked; a US place is always set: New York 10001 when none is given), offers read (the recipe's cards, else JSON-LD, else prices beside product links), ranked by the words searched (accessories, refurbished and sponsored results after; a skin, cover, stand or holder, or one "compatible with" the product, is an accessory even when its title names the product), and the place each store's page shows ("Deliver to Madison 53703", "Ship to 53703"), with a note where it could not be set (Walmart keeps its own).
 
 One screenshot each, from the first product down once the grid's pictures have loaded; none of a human check, and none of a grid that never filled in.
 
@@ -609,6 +609,16 @@ Request: `browser_shop {query, stores?, location?, max? = 3}`.
 Only controls with their refs (links with where they go), headings, landmarks and short texts, at most 8,000 characters
 
 Request: `browser_snapshot {mode: "interactive"}`.
+
+##### Find on the page, choose an option, wait a text away
+
+`browser_find` gives only the snapshot lines that contain every word of `query` (any case), each with its ref and the element it sits in (`browser/find.ts`): a price, a product name or a button without the whole tree. `browser_select_option` chooses options of a `<select>` by label, else value (`capabilities.browser` 3; a custom dropdown is clicked open instead). `browser_wait {textGone}` waits until a text is no longer shown (a loading message), as `text` with `state: "hidden"`, which a node sends that way to a computer of any version.
+
+Request: `browser_find {tab, query, max?}`, `browser_select_option {tab, ref, values}`, `browser_wait {tab, textGone}`.
+
+##### Clicks that buy
+
+`browser_click` never makes a click that would buy, pay, book, subscribe or add to a cart (`browser/risky.ts` `moneyClick`): a button or link such as "Place order", "Pay now", "Proceed to checkout", "Add to cart", "Buy now", "Book now", "Start free trial", or a button "Buy", "Pay", "Book" or "Reserve". The computer reads the element's role and name before clicking and refuses (`refused`); a node's click is judged before it is sent, on the latest snapshot of that tab the node read (or one read for it), so it holds on a computer of any version. The refusal says to report the item, price and total, and that the owner does it themselves in a `live_view` takeover. A link to a product or offer page ("Buy PS5 games") is browsing and is clicked.
 
 #### Consent banners and page overlays
 

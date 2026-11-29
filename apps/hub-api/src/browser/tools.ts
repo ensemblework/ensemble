@@ -13,6 +13,8 @@ import { dismissedNote } from "./hygiene.js";
 import { shopStores, shopSummary } from "./shop/index.js";
 import { BROWSER_TOOLS, inputSchema, type ToolSpec } from "./tool-specs.js";
 import { parseLeniently } from "../assistant/forgiving-input.js";
+import { findInSnapshot } from "./find.js";
+import { moneyClick, moneyClickMessage } from "./risky.js";
 import { extractPage, fetchUrl, fileOnTab, PageAnswered, readAnsweredPage, setLocation, viewPage, type ExtractResult, type FetchResult, type ViewResult } from "./web.js";
 
 export { BROWSER_TOOLS, inputSchema, type ToolSpec };
@@ -77,10 +79,10 @@ function fetchSummary(file: FetchResult): string {
 }
 
 /** Tools that only read a tab: a tab id that is gone means the one the work used last. Acting tools never guess. */
-const READS_TAB = new Set(["browser_snapshot", "browser_screenshot", "browser_extract", "browser_wait", "browser_console", "browser_network_errors", "browser_login_check"]);
+const READS_TAB = new Set(["browser_snapshot", "browser_find", "browser_screenshot", "browser_extract", "browser_wait", "browser_console", "browser_network_errors", "browser_login_check"]);
 
 /** Tools that act on a page: a window one of its pages opens meanwhile is reported. */
-const OPENS = new Set(["browser_open", "browser_click", "browser_type", "browser_press", "browser_wait", "browser_view", "browser_extract", "browser_download", "browser_upload"]);
+const OPENS = new Set(["browser_open", "browser_click", "browser_type", "browser_press", "browser_wait", "browser_view", "browser_extract", "browser_download", "browser_upload", "browser_select_option"]);
 /** Actions after which a new window may take a moment to show up. */
 const STARTS_WINDOWS = new Set(["browser_click", "browser_press", "browser_type"]);
 
@@ -186,7 +188,25 @@ async function runCall(broker: BrowserBroker, name: string, input: unknown, cont
         const snapshot = await op.snapshot(a.tab as string, { maxChars: a.maxChars as number | undefined, mode: a.mode as "interactive" | undefined });
         return withHumanCheck({ ok: true, summary: `${snapshot.title || snapshot.url}\n${snapshot.snapshot}`, result: snapshot }, snapshot.tab);
       }
+      case "browser_find": {
+        const snapshot = await op.snapshot(a.tab as string, { maxChars: 100_000 });
+        const found = findInSnapshot(snapshot.snapshot, a.query as string, (a.max as number | undefined) ?? 40);
+        const head = `${snapshot.title || snapshot.url} (tab ${snapshot.tab})`;
+        if (!found.total) return { ok: true, summary: `${head}\nNothing on the page contains “${a.query as string}”. Try fewer or other words, scroll, or take a browser_snapshot.`, result: { tab: snapshot.tab, url: snapshot.url, total: 0, lines: [] } };
+        return { ok: true, summary: `${head}\n${found.total} line${found.total === 1 ? "" : "s"} match “${a.query as string}”${found.total > found.lines.length ? ` (the first ${found.lines.length})` : ""}:\n${found.lines.join("\n")}`, result: { tab: snapshot.tab, url: snapshot.url, total: found.total, lines: found.lines } };
+      }
+      case "browser_select_option": {
+        const info = await op.selectOption(a.tab as string, a.ref as string, a.values as string[]);
+        return withLogin({ ok: true, summary: `Chose ${(info.selected ?? (a.values as string[])).map((value) => `“${value}”`).join(", ")} in ${a.ref as string}; the tab shows ${info.title || info.url}.`, result: info }, info.tab);
+      }
       case "browser_click": {
+        // Never a click that buys, pays, books, subscribes or fills a cart (risky.ts).
+        const label = await op.label(a.tab as string, a.ref as string).catch(() => "");
+        const money = moneyClick(label);
+        if (money) {
+          const refusal = moneyClickMessage(money, label);
+          return { ok: false, error: { code: "refused", message: `${refusal.message} ${refusal.remedy}` } };
+        }
         const info = await op.click(a.tab as string, a.ref as string, { button: a.button as "left" | undefined, double: a.double as boolean | undefined });
         return withLogin({ ok: true, summary: `Clicked ${a.ref as string}; the tab shows ${info.title || info.url}.`, result: info }, info.tab);
       }
@@ -200,7 +220,8 @@ async function runCall(broker: BrowserBroker, name: string, input: unknown, cont
         return withLogin({ ok: true, summary: `Pressed ${a.key as string}.`, result: info }, info.tab);
       }
       case "browser_wait": {
-        const waited = await op.wait(a.tab as string, { selector: a.selector as string | undefined, text: a.text as string | undefined, url: a.url as string | undefined, state: a.state as "visible" | undefined, timeoutMs: a.timeoutMs as number | undefined });
+        const gone = typeof a.textGone === "string" && a.textGone ? a.textGone : undefined;
+        const waited = await op.wait(a.tab as string, { selector: a.selector as string | undefined, text: gone ?? (a.text as string | undefined), url: a.url as string | undefined, state: gone ? "hidden" : (a.state as "visible" | undefined), timeoutMs: a.timeoutMs as number | undefined });
         return { ok: true, summary: `Done after ${waited.waitedMs} ms.`, result: waited };
       }
       case "browser_screenshot": {

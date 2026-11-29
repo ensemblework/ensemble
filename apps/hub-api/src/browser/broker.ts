@@ -866,6 +866,37 @@ export class BrowserBroker {
     return this.describe(tab);
   }
 
+  /** An element's role and name as a snapshot line shows it (`button "Place order"`), for checks before acting on it. */
+  async label(operation: string, id: string, ref: string): Promise<string> {
+    const tab = this.tab(operation, id, "observe");
+    const locator = tab.page.locator(`aria-ref=${checkRef(ref)}`);
+    return locator.evaluate((element) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const el = element as any;
+      const tag = el.tagName.toLowerCase();
+      const type = (el.getAttribute("type") ?? "").toLowerCase();
+      const role = el.getAttribute("role") ?? (tag === "a" ? "link" : tag === "button" || (tag === "input" && ["submit", "button"].includes(type)) ? "button" : tag);
+      const name = String(el.getAttribute("aria-label") || el.innerText || el.value || el.getAttribute("title") || "").replace(/\s+/g, " ").trim().slice(0, 200);
+      return `${role} "${name}"`;
+    }, undefined, { timeout: 3_000 });
+  }
+
+  /** Chooses options of a <select> by label or value. */
+  async selectOption(operation: string, id: string, ref: string, values: string[]): Promise<TabInfo & { selected: string[] }> {
+    const tab = this.tab(operation, id);
+    const locator = tab.page.locator(`aria-ref=${checkRef(ref)}`);
+    let selected: string[];
+    try {
+      selected = await locator.selectOption(values.map((label) => ({ label })), { timeout: 5_000 }).catch(() => locator.selectOption(values, { timeout: 10_000 }));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/not a <select>|Element is not a <select>/i.test(message)) throw new BrowserError("bad_input", `${ref} is not a dropdown list (<select>): open it with browser_click and click the option.`);
+      throw this.actionError(error, ref);
+    }
+    await this.settle(tab.page);
+    return { ...(await this.describe(tab)), selected };
+  }
+
   async type(operation: string, id: string, ref: string, text: string, input: { submit?: boolean; slowly?: boolean } = {}): Promise<TabInfo> {
     const tab = this.tab(operation, id);
     if (text.length > 20_000) throw new BrowserError("bad_input", "That text is too long to type (20,000 characters at most).");
@@ -1636,6 +1667,12 @@ export class BrowserOperation {
   }
   click(tab: string, ref: string, options?: { button?: "left" | "right" | "middle"; double?: boolean }) {
     return this.broker.click(this.id, tab, ref, options);
+  }
+  label(tab: string, ref: string) {
+    return this.broker.label(this.id, tab, ref);
+  }
+  selectOption(tab: string, ref: string, values: string[]) {
+    return this.broker.selectOption(this.id, tab, ref, values);
   }
   type(tab: string, ref: string, text: string, options?: { submit?: boolean; slowly?: boolean }) {
     return this.broker.type(this.id, tab, ref, text, options);

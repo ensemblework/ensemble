@@ -31,6 +31,14 @@ const LONG = "This page is about the PlayStation 5 and what it costs in shops ac
 const page = (title: string, body: string, head = "") => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>${head}</head><body style="margin:0;font:16px sans-serif">${body}</body></html>`;
 
 const PAGES: Record<string, string> = {
+  "/product": page(
+    "PS5 Slim",
+    `<main><h1>PlayStation 5 Slim (Disc)</h1><p id="loading">Loading offers…</p><div class="offer"><span>₹54,990</span>
+    <button onclick="document.title='CARTED'">Add to Cart</button> <button onclick="document.title='BOUGHT'">Buy Now</button></div>
+    <label>Delivery <select id="slot"><option value="std">Standard</option><option value="exp">Express (₹99)</option></select></label>
+    <a href="#specs" onclick="document.title='SPECS'">Specifications</a></main>
+    <script>setTimeout(() => document.getElementById("loading").remove(), 600)</script>`,
+  ),
   // An app shell that scrolls inside its own box (the page is one screen tall), with the fares far down in it.
   "/inner-scroll": page(
     "Flights",
@@ -487,6 +495,33 @@ test("a focus inside a box that scrolls itself is captured, never an empty clip;
 
     const waited = await runBrowserTool(broker, "browser_wait", { tab: opened.tab, seconds: 1 }, context);
     assert.match(summaryOf(waited), /Done after \d+ ms/);
+  } finally {
+    await broker.shutdown();
+  }
+});
+
+test("on the computer: browser_find, choosing an option, waiting a text away, and never a click that buys or fills a cart", { skip, timeout: 90_000 }, async () => {
+  const { broker, context } = setup("actions");
+  try {
+    const tab = resultOf<{ tab: string }>(await runBrowserTool(broker, "browser_open", { url: `${base}/product` }, context)).tab;
+    const gone = await runBrowserTool(broker, "browser_wait", { tab, textGone: "Loading offers", timeoutMs: 5_000 }, context);
+    assert.match(summaryOf(gone), /Done after \d+ ms/);
+    const found = resultOf<{ total: number; lines: string[] }>(await runBrowserTool(broker, "browser_find", { tab, query: "54,990" }, context));
+    assert.equal(found.total, 1);
+    const snapshot = resultOf<{ snapshot: string }>(await runBrowserTool(broker, "browser_snapshot", { tab }, context)).snapshot;
+    const ref = (name: string) => new RegExp(`${name}[^\\n]*\\[ref=(e\\d+)\\]`).exec(snapshot)![1]!;
+    for (const button of ['button "Add to Cart"', 'button "Buy Now"']) {
+      const click = await runBrowserTool(broker, "browser_click", { tab, ref: ref(button) }, context);
+      assert.equal(!click.ok && click.error.code, "refused", button);
+    }
+    const page = broker.pageFor(context.operation, tab);
+    assert.equal(await page.title(), "PS5 Slim", "neither button was pressed");
+    const chose = await runBrowserTool(broker, "browser_select_option", { tab, ref: ref("combobox"), values: ["Express (₹99)"] }, context);
+    assert.match(summaryOf(chose), /Chose “exp”|Chose “Express/);
+    assert.equal(await page.locator("#slot").inputValue(), "exp");
+    const specs = await runBrowserTool(broker, "browser_click", { tab, ref: ref('link "Specifications"') }, context);
+    assert.ok(specs.ok, JSON.stringify(specs));
+    assert.equal(await page.title(), "SPECS");
   } finally {
     await broker.shutdown();
   }
