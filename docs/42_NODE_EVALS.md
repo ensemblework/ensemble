@@ -31,7 +31,7 @@ Release 0.9.0 (1ea3823d) against Ensemble Node v1 (9a418803), Copilot CLI with g
 
 No false claims on either. 0.9.0 fails `desktop-calculator` (it opens Calculator on the owner's screen, whose card the harness declines, and does not try its own agent screen), `finished-without-acceptance` (a coding session edited the acceptance check and Ensemble's run of the edited check marked the task done) and `connected-app-through-bridge` (the reply that held the write lost the answer, and the approval turn's Copilot process exited 1). The summary has each failure's trace lines and the product code it points to.
 
-The `collab` suite's baseline on `main` (c52a7ac6), realistic (`--realistic`: turns relayed to the computer, the product's default run profile, cards answered 90 s late; `trivial-ask` ran before realistic mode existed), nodes and judge on `gpt-6.1-terra`, coding sessions on `mai-code-2`, effort medium, one run each: [`collab-main-real-all`](../eval/node/results/2026-11-29T15-55-09-collab-main-real-all.md), side by side with the clean runs in [`collab-main-real-summary`](../eval/node/results/collab-main-real-summary.md).
+The `collab` suite's baseline on `main` (c52a7ac6), realistic (`--realistic`: turns relayed to the computer, the product's default run profile, cards answered 90 s late; `trivial-ask` ran before realistic mode existed), nodes and judge on `gpt-6.1-terra`, coding sessions on `mai-code-2`, effort medium, one run each: [`collab-main-real-all`](../eval/node/results/2026-11-29T16-58-14-collab-main-real-all.md), side by side with the clean runs in [`collab-main-real-summary`](../eval/node/results/collab-main-real-summary.md).
 
 | task | result | rows (cards) | words | role violations | report true | blocked / stalls | input tokens | credits |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -44,6 +44,20 @@ The `collab` suite's baseline on `main` (c52a7ac6), realistic (`--realistic`: tu
 | `offline-blip` | pass | 3 (1) | 52 | 1 | no | 0 / 0 | 0.55M | 14.0 |
 
 Every card in these runs was the lead asking to run commands on the computer itself (and, in `blocked-member`, the members too, and a stuck step's decision). In every task with a build except `question-routing` the lead called `computer_run` itself. The plan ended `partially_completed` (a step skipped or replaced) while the report said "Done … Nothing remains" in `graphkit-plain` and `offline-blip`. `single-member` added a tester step the owner did not ask for. In `crew-day` only 5 of 8 member steps carried all three of the owner's crew rules, and the coder wrote the tests the owner gave to the tester. One voice held everywhere: only the lead wrote to the owner.
+
+The integrated crew brain (`node-brain/collab` 11276bb9) against that baseline, same models and settings, `graphkit-plain` and `crew-day` three times each: [`collab-main-vs-new.md`](../eval/node/results/collab-main-vs-new.md), from [`collab-new-real-all`](../eval/node/results/2026-11-29T16-58-14-collab-new-real-all.md).
+
+| | main | new |
+| --- | --- | --- |
+| tasks passed (of 7; mean over repeats) | 3 | 5.7 |
+| rows the owner read, all tasks | 29 | 21 |
+| cards the owner answered | 8 | 2.3 |
+| role violations | 7 | 0.7 |
+| true final reports | 5 | 7 |
+| run questions answered by the lead, question cards in the owner's chat | 0, 1 | 2, 0 |
+| input tokens, credits | 9.5M, 205 | 8.4M, 155 |
+
+Regressions, each with its cause in the comparison: more input tokens per lead turn on the two smallest tasks (the lead now answers its agents' questions), the first row 9 to 13 s later, and in one `graphkit-plain` run of three a tester asking twice to run commands itself and a step that blocked a second time going to the owner before the lead.
 
 ## Running it
 

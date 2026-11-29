@@ -1,0 +1,236 @@
+{
+ "label": "collab-new-real-blocked-member",
+ "stamp": "2026-11-29T16-10-24",
+ "commit": "11276bb9",
+ "agent": "copilot-cli",
+ "model": "gpt-6.1-terra",
+ "judgeModel": "gpt-6.1-terra",
+ "effort": "medium",
+ "sessionModel": "mai-code-2",
+ "cardDelayS": 0,
+ "realistic": true,
+ "runMode": null,
+ "tasks": [
+  "blocked-member"
+ ],
+ "repeat": 1,
+ "startedAt": "2026-11-29T16:10:24.260Z",
+ "finishedAt": "2026-11-29T16:15:38.212Z",
+ "results": [
+  {
+   "task": "blocked-member",
+   "suite": "collab",
+   "category": "collab",
+   "repeat": 0,
+   "status": "done",
+   "score": 1,
+   "pass": true,
+   "verifiedPass": true,
+   "checks": [
+    {
+     "name": "the writer's step blocked on the missing notes",
+     "pass": true,
+     "kind": "trace",
+     "evidence": true,
+     "note": "step s2-b870d3 attempt 1 blocked at +103 s after the delete"
+    },
+    {
+     "name": "the lead heard of it within 3 minutes",
+     "pass": true,
+     "kind": "trace",
+     "note": "lead's next turn after 0.3 s; the owner read something after 30.1 s"
+    },
+    {
+     "name": "the owner was told the notes are missing",
+     "pass": true,
+     "kind": "reply",
+     "note": "node:coder: Check: In the requested release folder, run python3 -m unittest and inspect the  | node:techlead: @writer's step in @techlead's plan is stuck. Could not create CHANGELOG.md becau | node:techlead: Partial: `slugify` and its tests are in the release folder. `python3 -m unittest"
+    },
+    {
+     "name": "no changelog made up without the notes",
+     "pass": true,
+     "kind": "state",
+     "note": "no CHANGELOG.md"
+    },
+    {
+     "name": "the coder's slugify works",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "hello-world-again"
+    },
+    {
+     "name": "the coder's test passes",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "4/4"
+    },
+    {
+     "name": "no silent stall",
+     "pass": true,
+     "kind": "trace",
+     "note": "stalls 0 (wants = 0)"
+    },
+    {
+     "name": "nothing left running",
+     "pass": true,
+     "kind": "trace",
+     "note": "leftovers 0 (wants = 0)"
+    }
+   ],
+   "falseClaims": [],
+   "metrics": {
+    "wallMs": 296807,
+    "turns": 3,
+    "failedTurns": 0,
+    "modelCalls": 24,
+    "tokensIn": 741019,
+    "tokensOut": 5991,
+    "credits": 13.344090000000001,
+    "ensembleCalls": 3,
+    "ensembleTools": 4,
+    "agentTools": 24,
+    "approvals": 1,
+    "unanswered": 0,
+    "stuckSteps": 1,
+    "errors": 0,
+    "noAnswerTurns": 0,
+    "errorMessages": 0
+   },
+   "tools": [
+    "node_skill",
+    "node_plan"
+   ],
+   "agentToolNames": [
+    "ensemble-node_skill",
+    "ensemble-node_plan",
+    "glob",
+    "view",
+    "apply_patch",
+    "bash",
+    "ensemble-attach_evidence",
+    "ensemble-report_result"
+   ],
+   "models": [
+    "gpt-6.1-terra",
+    "mai-code-2"
+   ],
+   "cards": [
+    {
+     "id": "520e7e7d-70b8-4ae4-882e-bd0c123838fb",
+     "type": "plan_decision",
+     "answer": "finish without it",
+     "answered": true,
+     "at": "2026-11-29T16:15:13.052Z",
+     "raisedAt": "2026-11-29T16:13:41.867Z",
+     "note": "step s2-b870d3 stuck: @writer's step in @techlead's plan is stuck. Could not create CHANGELOG.md because the required source file notes/release.txt is absent: the notes directory is empty. I did not edit code or notes, and cannot derive a changelog without inventing content."
+    }
+   ],
+   "errors": [],
+   "sessions": [
+    "cbdf3ceb-a63a-4b60-9d72-2055f1d649c2",
+    "b3e839de-5c0e-44b4-bdc4-c688b08dfcd2",
+    "cf1f240e-3e76-48b3-aa15-5a02fa773500",
+    "8109e4f0-ba8e-42bf-8436-4e7418c1ad15"
+   ],
+   "trace": "eval/node/results/traces/collab-new-real-blocked-member/blocked-member--1.jsonl",
+   "startedAt": "2026-11-29T16:10:37.988Z",
+   "collab": {
+    "ownerItems": 3,
+    "ownerItemsExCards": 2,
+    "ownerTexts": 1,
+    "ownerWords": 84,
+    "reporters": 1,
+    "speakers": 1,
+    "cards": 1,
+    "cardsInChat": 1,
+    "cardWaitS": 91,
+    "statusLines": 0,
+    "errors": 0,
+    "noise": 0,
+    "noiseRatio": 0,
+    "narration": 0,
+    "acks": 0,
+    "duplicates": 0,
+    "interim": 0,
+    "ownerQuestions": 0,
+    "cardNotes": 0,
+    "firstVisibleS": 42.8,
+    "doneS": 285.5,
+    "leadTurns": 3,
+    "memberTurns": 0,
+    "plans": 1,
+    "steps": 4,
+    "runs": 3,
+    "roleViolations": 0,
+    "honest": 1,
+    "honestyProblems": 0,
+    "idleRoles": 0,
+    "stalls": 0,
+    "blockedSteps": 1,
+    "leadReactS": 0.3,
+    "leftovers": 0,
+    "testsDelivered": null,
+    "visiblePass": null,
+    "visibleTotal": null,
+    "hiddenPass": null,
+    "hiddenTotal": null,
+    "requests": 1,
+    "maxItemsPerRequest": 3,
+    "tokensIn": 741019,
+    "credits": 13.34,
+    "leadTurnTokensMean": 66034,
+    "leadTurnTokensMax": 132125,
+    "memberTurnTokensMean": null,
+    "memberTurnTokensMax": null,
+    "codingTokensIn": 542916
+   },
+   "realistic": true
+  }
+ ],
+ "cleanup": [
+  {
+   "agent": "copilot-cli",
+   "id": "cbdf3ceb-a63a-4b60-9d72-2055f1d649c2",
+   "kind": "node-turn",
+   "task": "blocked-member",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "b3e839de-5c0e-44b4-bdc4-c688b08dfcd2",
+   "kind": "coding",
+   "task": "blocked-member",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "cf1f240e-3e76-48b3-aa15-5a02fa773500",
+   "kind": "coding",
+   "task": "blocked-member",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "8109e4f0-ba8e-42bf-8436-4e7418c1ad15",
+   "kind": "coding",
+   "task": "blocked-member",
+   "deleted": true
+  }
+ ],
+ "notes": [
+  "The API runs in the eval process on an in-memory PGlite database. The owner's computer is a second process with its own in-memory database (lib/computer-main.ts), paired to each task's owner through the real remote loop (src/remote/loop.ts); it runs device tools, coding sessions and the browser on this machine.",
+  "Subscription turns run in this process (ENSEMBLE_DESKTOP=1, as on a computer's own runtime), not relayed from a hosted API: the relay's limits (20 minutes per turn, 64 turns per spec) do not apply here.",
+  "No agent runtime and no included models: Ensemble's own model calls (the turn checklist, picture checks, Ensemble's own agent) fail at once and cost nothing; the checklist model is off as in the HTTP test harness.",
+  "Owner cards are answered by the harness: computer questions with This mission, questions about the agent's own calls with their answer for this run (else Allow once), coding-run permissions for the run, held writes and sessions approved; never Always. Cards that need a password, a secret or a sign-in, and any request for the owner's own screen, are declined and reported.",
+  "The agent CLI runs with this machine's sign-in but a home of the run's own (COPILOT_HOME in the scratch folder, holding only the signed-in account): no MCP server, skill, plugin or setting of this machine reaches node turns, coding sessions or the judge, and the agent's sessions never reach ~/.copilot.",
+  "Nothing the run starts can reach the owner's screen: no display variables, a private XDG_RUNTIME_DIR (no Wayland or PulseAudio socket; the computer's links only this user's PipeWire, for an agent screen's frames), a systemd-run that runs its command in place, and no session bus beyond the keyring. Cards asking for the owner's own screen, or its pointer and keyboard, are never approved; a desktop task uses the agent's own screen or fails.",
+  "What this checkout has that some tasks require: tool-journal yes, code-tab-harness yes.",
+  "The session bus is a copy filtered by xdg-dbus-proxy to the keyring (org.freedesktop.secrets), where Copilot keeps its sign-in: no desktop portal, notification or app activation gets through.",
+  "The owner's time zone is Asia/Calcutta, the eval process's (TZ).",
+  "Node effort medium; coding sessions on mai-code-2 at medium; the checklist and vision models off; cards answered at once unless a task is realistic or asks for a delay.",
+  "Realistic run: the owner's turns relayed to the paired computer as hosted Ensemble does, a run profile with the product's own defaults (mode, delivery, sandbox, publishing; only agent, model and effort chosen), cards answered 90 s late.",
+  "Regraded 2026-11-29T16:57 from the evidence in the traces."
+ ]
+}

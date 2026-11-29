@@ -1,6 +1,6 @@
 {
  "label": "collab-main-real-all",
- "stamp": "2026-11-29T15-55-09",
+ "stamp": "2026-11-29T16-58-14",
  "commit": "cc2eab05, 92a802ac, a1ce41c0, 3ee2e6ee",
  "agent": "copilot-cli",
  "model": "gpt-6.1-terra",
@@ -1610,8 +1610,10 @@
   "The owner's time zone is Asia/Calcutta, the eval process's (TZ).",
   "Node effort medium; coding sessions on mai-code-2 at medium; the checklist and vision models off; cards answered at once.",
   "Regraded 2026-11-29T14:56 from the evidence in the traces.",
+  "Regraded 2026-11-29T16:45 from the evidence in the traces.",
   "Node effort medium; coding sessions on mai-code-2 at medium; the checklist and vision models off; cards answered at once unless a task is realistic or asks for a delay.",
   "Realistic tasks: the owner's turns relayed to the paired computer as hosted Ensemble does, a run profile with the product's own defaults (mode, delivery, sandbox, publishing; only agent, model and effort chosen), cards answered 90 s late.",
+  "Regraded 2026-11-29T16:46 from the evidence in the traces.",
   "Realistic run: the owner's turns relayed to the paired computer as hosted Ensemble does, a run profile with the product's own defaults (mode, delivery, sandbox, publishing; only agent, model and effort chosen), cards answered 90 s late.",
   "Regraded 2026-11-29T15:54 from the evidence in the traces.",
   "Regraded 2026-11-29T14:34 from the evidence in the traces.",

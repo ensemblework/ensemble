@@ -111,3 +111,4 @@ What the owner had to read and answer, who spoke, and how the crew worked (eval/
 - Node effort medium; coding sessions on mai-code-2 at medium; the checklist and vision models off; cards answered at once unless a task is realistic or asks for a delay.
 - Realistic tasks: the owner's turns relayed to the paired computer as hosted Ensemble does, a run profile with the product's own defaults (mode, delivery, sandbox, publishing; only agent, model and effort chosen), cards answered 90 s late.
 - Regraded 2026-11-29T14:56 from the evidence in the traces.
+- Regraded 2026-11-29T16:46 from the evidence in the traces.

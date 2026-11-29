@@ -95,3 +95,4 @@ None.
 - The owner's time zone is Asia/Calcutta, the eval process's (TZ).
 - Node effort medium; coding sessions on mai-code-2 at medium; the checklist and vision models off; cards answered at once.
 - Regraded 2026-11-29T14:56 from the evidence in the traces.
+- Regraded 2026-11-29T16:45 from the evidence in the traces.
