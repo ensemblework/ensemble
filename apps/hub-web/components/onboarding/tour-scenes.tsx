@@ -3,7 +3,7 @@
 /** @jsxImportSource react */
 
 import { AgentIcon as Orbit } from "@/components/agent-icon";
-import { Bell, CalendarCheck, CalendarDays, Check, CheckCheck, ChevronsUpDown, CircleCheck, Code2, Columns3, FileText, FolderOpen, GitBranch, Menu, MessageSquare, Paperclip, Pencil, Plus, Redo2, Search, Settings, ShieldCheck, Undo2, Users, MessageSquareText } from "lucide-react";
+import { Bell, CalendarCheck, CalendarDays, Check, CheckCheck, ChevronsUpDown, CircleCheck, Code2, Columns3, FileText, FolderOpen, GitBranch, Menu, MessageSquare, Paperclip, Plus, Redo2, Search, Settings, ShieldCheck, Undo2, Users, MessageSquareText } from "lucide-react";
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { PreviewTiles, specPool } from "@/components/desk/live-board";
 import { tileFitsRole, tileDescription } from "@/components/desk/tile-catalog";
@@ -170,12 +170,13 @@ function MeetingScene({ live, ms }: { live: Live; ms: number }) {
 function ApprovalScene({ profile }: { profile: Profile }) {
   const code = profile.codeEnabled && (profile.role === "engineer" || profile.role === "vibe");
   const { story } = profile;
+  // What Needs me lists: a run's question or permission, an editor's prompt, a waiting task.
   return <><Heading title="Needs me" line="Decisions to make, questions to answer, and work ready for a next step." />
-    <div className="film-review-overview">{[[Orbit, "Questions from Ensemble runs", code ? "1" : "0"], [ShieldCheck, "Outgoing approvals", code ? "0" : "1"], [CalendarDays, "Waiting tasks", "0"]].map(([Icon, label, count]) => { const Mark = Icon as typeof Orbit; return <div key={String(label)}><Mark size={17} /><span><strong>{String(count)}</strong><small>{String(label)}</small></span></div>; })}</div>
-    <div className="film-context-tabs"><span>Everything</span><span data-active={code || undefined}>Requests</span><span data-active={!code || undefined}>Approvals</span><span>Waiting tasks</span></div>
-    <div className="film-real-request film-panel" data-request-kind={code ? "permission" : "outgoing"}>
-      {code ? <><div className="film-request-meta"><span className="film-tag">Ensemble agent</span><span>wants to git push · just now</span><small>{story.page}</small></div><h4 data-film-target="request-title">Push the reviewed changes?</h4><pre data-film-target="request-body">git push origin feature/welcome</pre><p className="film-request-path">fieldnote/app</p><div className="film-real-actions"><span className="film-button" data-primary data-film-target="approve"><Check size={11} />Allow once</span><span className="film-reason">Reason if you deny (sent to the agent)</span><span>Deny</span></div></>
-      : <><div className="film-request-meta"><span>SEND EMAIL</span><small>Open task ↗</small></div><h4 data-film-target="request-title">{story.subject}</h4><p className="film-request-path">Just now · To {story.person}</p><pre data-film-target="request-body">{story.message}</pre><span className="film-reason">Why? (optional, helps the skill learn)</span><div className="film-real-actions"><span className="film-button" data-primary data-film-target="approve"><Check size={11} />Approve</span><span className="film-button"><Pencil size={11} />Edit</span><span>Reject</span></div></>}
+    <div className="film-review-overview">{[[Orbit, "Your agent is asking", "1"], [ShieldCheck, "From your editors", "0"], [CalendarDays, "Waiting tasks", "0"]].map(([Icon, label, count]) => { const Mark = Icon as typeof Orbit; return <div key={String(label)}><Mark size={17} /><span><strong>{String(count)}</strong><small>{String(label)}</small></span></div>; })}</div>
+    <div className="film-context-tabs"><span>Everything</span><span data-active>Requests</span><span>Waiting tasks</span></div>
+    <div className="film-real-request film-panel" data-request-kind={code ? "permission" : "question"}>
+      {code ? <><div className="film-request-meta"><span className="film-tag">Ensemble agent</span><span>wants to push its changes · just now</span><small>{story.page}</small></div><h4 data-film-target="request-title">Push the reviewed changes?</h4><pre data-film-target="request-body">git push origin feature/welcome</pre><p className="film-request-path">fieldnote/app</p><div className="film-real-actions"><span className="film-button" data-primary data-film-target="approve"><Check size={11} />Allow once</span><span className="film-reason">Reason if you deny (sent to the agent)</span><span>Deny</span></div></>
+      : <><div className="film-request-meta"><span className="film-tag">Ensemble agent</span><span>has a question · just now</span><small>{story.page}</small></div><h4 data-film-target="request-title">Is this ready for {story.person}?</h4><pre data-film-target="request-body">{story.message}</pre><div className="film-real-actions"><span className="film-button" data-primary data-film-target="approve"><Check size={11} />Yes, it is ready</span><span className="film-button">Not yet</span><span className="film-reason">Or type your own answer</span></div></>}
     </div>
   </>;
 }

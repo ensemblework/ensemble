@@ -4,12 +4,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, Check, Lock, ShieldCheck, X } from "lucide-react";
 import { useRunnerName } from "@/lib/runner";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "@/components/toast";
 import { SkeletonRows, Tag } from "@/components/ui";
-import { api, type AgentDecisionRecord, type SessionOrigin } from "@/lib/api";
+import { api, ApiError, type AgentDecisionRecord, type SessionOrigin } from "@/lib/api";
 import { deviceDecisionView } from "@/lib/device-copy";
-import { relative, untilLabel } from "@/lib/format";
+import { relative } from "@/lib/format";
+import { inputFields, leftLabel, toolVerb } from "@/lib/needs-me";
 
 const SOURCE: Record<string, { label: string; tone: "blue" | "purple" | "orange" | "gray" }> = {
   cursor: { label: "Cursor", tone: "blue" },
@@ -39,39 +40,60 @@ export function SessionLine({ origin }: { origin: SessionOrigin | null | undefin
   );
 }
 
+type Answer = { decision: "allow" | "deny"; scope?: "once" | "session" | "always"; reason?: string; confirmed?: boolean };
+type DecisionList = { decisions: AgentDecisionRecord[] };
+
+/**
+ * Sends one answer. The card leaves at once and any further press is ignored; a request answered or
+ * closed elsewhere meanwhile (409) stays gone with the server's one line, and any other failure brings
+ * the card back with its error.
+ */
+function useAnswer(decision: AgentDecisionRecord, after?: (input: Answer) => void) {
+  const client = useQueryClient();
+  const toast = useToast();
+  const sent = useRef(false);
+  const mutation = useMutation({
+    mutationFn: (input: Answer) => api.decideAgent(decision.id, { decision: input.decision, scope: input.scope ?? "once", reason: input.reason, confirmed: input.confirmed }),
+    onMutate: async () => {
+      await client.cancelQueries({ queryKey: ["decisions"] });
+      const previous = client.getQueryData<DecisionList>(["decisions"]);
+      const pending = client.getQueryData<DecisionList>(["decisions", "pending"]);
+      const strip = (list: DecisionList | undefined) => (list ? { ...list, decisions: list.decisions.filter((row) => row.id !== decision.id) } : list);
+      if (previous) client.setQueryData(["decisions"], strip(previous));
+      if (pending) client.setQueryData(["decisions", "pending"], strip(pending));
+      return { previous, pending };
+    },
+    onSuccess: (_result, input) => after?.(input),
+    onError: (error, _input, context) => {
+      if (error instanceof ApiError && error.status === 409) return toast(error.message);
+      sent.current = false;
+      if (context?.previous) client.setQueryData(["decisions"], context.previous);
+      if (context?.pending) client.setQueryData(["decisions", "pending"], context.pending);
+      toast((error as Error).message, { tone: "error" });
+    },
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: ["decisions"] });
+      void client.invalidateQueries({ queryKey: ["shell"] });
+    },
+  });
+  const answer = (input: Answer) => {
+    if (sent.current) return;
+    sent.current = true;
+    mutation.mutate(input);
+  };
+  return { answer, busy: mutation.isPending };
+}
+
 /** A question or a commit/push approval from a task Ensemble itself is running. */
 function EnsembleCard({ decision }: { decision: AgentDecisionRecord }) {
   const client = useQueryClient();
-  const toast = useToast();
   const [answer, setAnswer] = useState("");
   const question = decision.event === "question";
-  const decide = useMutation({
-    mutationFn: (input: { decision: "allow" | "deny"; scope?: "once" | "session" | "always"; reason?: string }) =>
-      api.decideAgent(decision.id, { decision: input.decision, scope: input.scope ?? "once", reason: input.reason }),
-    onMutate: async () => {
-      await client.cancelQueries({ queryKey: ["decisions"] });
-      const previous = client.getQueryData<{ decisions: AgentDecisionRecord[] }>(["decisions", "pending"]);
-      const also = client.getQueryData<{ decisions: AgentDecisionRecord[] }>(["decisions"]);
-      const strip = (rows: AgentDecisionRecord[] | undefined) => rows?.filter((row) => row.id !== decision.id);
-      if (previous) client.setQueryData(["decisions", "pending"], { decisions: strip(previous.decisions) });
-      if (also) client.setQueryData(["decisions"], { decisions: strip(also.decisions) });
-      return { previous, also };
-    },
-    onSuccess: (_result, input) => {
-      const allowed = input.decision === "allow";
-      const scope = input.scope ?? "once";
-      const permission = !allowed ? "Denied. The agent was told." : scope === "always" ? "Folder trusted. The agent continues." : scope === "session" ? "Allowed for this run." : "Allowed once.";
-      void client.invalidateQueries({ queryKey: ["workspace"] });
-      void client.invalidateQueries({ queryKey: ["agent-state"] });
-    },
-    onError: (error, _vars, context) => {
-      if (context?.previous) client.setQueryData(["decisions", "pending"], context.previous);
-      if (context?.also) client.setQueryData(["decisions"], context.also);
-      toast((error as Error).message, { tone: "error" });
-    },
-    onSettled: () => void client.invalidateQueries({ queryKey: ["decisions"] }),
+  const decide = useAnswer(decision, () => {
+    void client.invalidateQueries({ queryKey: ["workspace"] });
+    void client.invalidateQueries({ queryKey: ["agent-state"] });
   });
-  const busy = decide.isPending;
+  const busy = decide.busy;
   const push = decision.toolName === "git push";
   // A folder outside the run's: allowed for the rest of the run once, never trusted for good.
   const outside = decision.toolName === "outside" || decision.toolName === "outside-read";
@@ -81,7 +103,7 @@ function EnsembleCard({ decision }: { decision: AgentDecisionRecord }) {
     <div className="tile rounded-lg bg-panel p-4" data-testid="ensemble-decision">
       <div className="flex flex-wrap items-center gap-2">
         <Tag tone="purple">{decision.origin?.agent ?? "Ensemble agent"}</Tag>
-        <span className="text-[12px] text-muted">{question ? "has a question" : `wants to ${decision.toolName}`}</span>
+        <span className="text-[12px] text-muted">{question ? "has a question" : `wants to ${toolVerb(decision.toolName)}`}</span>
         <span className="text-[12px] text-muted">· {relative(decision.requestedAt)}</span>
         {decision.detail.taskId ? (
           <Link href={`/tasks/${decision.detail.taskId}`} className="truncate text-[12px] text-accent hover:underline">
@@ -100,7 +122,7 @@ function EnsembleCard({ decision }: { decision: AgentDecisionRecord }) {
           {decision.detail.options?.length ? (
             <div className="mt-3 grid gap-1.5">
               {decision.detail.options.map((option, index) => (
-                <button key={option} type="button" className="btn decision-option justify-start text-left" disabled={busy} onClick={() => decide.mutate({ decision: "allow", reason: option })}>
+                <button key={option} type="button" className="btn decision-option justify-start text-left" disabled={busy} onClick={() => decide.answer({ decision: "allow", reason: option })}>
                   <span className="w-4 shrink-0 font-mono text-[11px] text-faint">{String.fromCharCode(65 + index)}</span>
                   <span className="min-w-0 flex-1">{option}</span>
                   {decision.detail.recommended === option ? <Tag tone="purple">Recommended</Tag> : null}
@@ -113,32 +135,33 @@ function EnsembleCard({ decision }: { decision: AgentDecisionRecord }) {
               <input
                 value={answer}
                 onChange={(event) => setAnswer(event.target.value)}
-                onKeyDown={(event) => event.key === "Enter" && answer.trim() && decide.mutate({ decision: "allow", reason: answer.trim() })}
+                onKeyDown={(event) => event.key === "Enter" && !busy && answer.trim() && decide.answer({ decision: "allow", reason: answer.trim() })}
                 placeholder="Or type your own answer"
+                aria-label="Your own answer"
                 className="field min-w-0 flex-1"
               />
-              <button type="button" className="btn-primary" disabled={busy || !answer.trim()} onClick={() => decide.mutate({ decision: "allow", reason: answer.trim() })}>
+              <button type="button" className="btn-primary" disabled={busy || !answer.trim()} onClick={() => decide.answer({ decision: "allow", reason: answer.trim() })}>
                 Send
               </button>
             </div>
           ) : null}
-          <button type="button" className="btn-ghost mt-2" disabled={busy} onClick={() => decide.mutate({ decision: "deny" })}>
+          <button type="button" className="btn-ghost mt-2" disabled={busy} onClick={() => decide.answer({ decision: "deny" })}>
             Skip, let the agent decide
           </button>
         </>
       ) : (
         <div className="mt-3 flex flex-wrap items-center gap-2">
           {outside ? (
-            <button type="button" className="btn-primary" disabled={busy} onClick={() => decide.mutate({ decision: "allow", scope: "session" })}>
+            <button type="button" className="btn-primary" disabled={busy} onClick={() => decide.answer({ decision: "allow", scope: "session" })}>
               <Check size={13} /> Allow for this run
             </button>
           ) : (
-            <button type="button" className="btn-primary" disabled={busy} onClick={() => decide.mutate({ decision: "allow", scope: "once" })}>
+            <button type="button" className="btn-primary" disabled={busy} onClick={() => decide.answer({ decision: "allow", scope: "once" })}>
               <Check size={13} /> Allow once
             </button>
           )}
           {push || outside ? null : (
-            <button type="button" className="btn" disabled={busy} onClick={() => decide.mutate({ decision: "allow", scope: "session" })}>
+            <button type="button" className="btn" disabled={busy} onClick={() => decide.answer({ decision: "allow", scope: "session" })}>
               Allow for this run
             </button>
           )}
@@ -148,13 +171,13 @@ function EnsembleCard({ decision }: { decision: AgentDecisionRecord }) {
               className="btn"
               disabled={busy}
               title={decision.cwd ? `Trust ${decision.cwd} on this computer` : undefined}
-              onClick={() => decide.mutate({ decision: "allow", scope: "always" })}
+              onClick={() => decide.answer({ decision: "allow", scope: "always" })}
             >
               <ShieldCheck size={13} /> Always (trust folder)
             </button>
           )}
-          <input value={answer} onChange={(event) => setAnswer(event.target.value)} placeholder="Reason if you deny (sent to the agent)" className="field min-w-0 flex-1" />
-          <button type="button" className="btn-ghost" disabled={busy} onClick={() => decide.mutate({ decision: "deny", scope: "once", reason: answer.trim() || undefined })}>
+          <input value={answer} onChange={(event) => setAnswer(event.target.value)} placeholder="Reason if you deny (sent to the agent)" aria-label="Reason if you deny" className="field min-w-0 flex-1" />
+          <button type="button" className="btn-ghost" disabled={busy} onClick={() => decide.answer({ decision: "deny", scope: "once", reason: answer.trim() || undefined })}>
             <X size={13} /> Deny
           </button>
         </div>
@@ -163,20 +186,24 @@ function EnsembleCard({ decision }: { decision: AgentDecisionRecord }) {
   );
 }
 
+/** Re-read once a minute: the label changes no faster. */
 function Countdown({ until }: { until: string }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
-  const left = Math.max(0, Math.round((new Date(until).getTime() - now) / 1000));
-  return <span>{untilLabel(left)} left before it asks in the editor</span>;
+  const left = (new Date(until).getTime() - now) / 1000;
+  return (
+    <div className="mt-0.5 text-[12px] text-faint" title="Then it asks in the editor instead">
+      {leftLabel(left)}
+    </div>
+  );
 }
 
 /** A question the paired computer asked. Once only, and no note on a permission. A risky allow is confirmed first. */
 function DeviceCard({ decision }: { decision: AgentDecisionRecord }) {
   const client = useQueryClient();
-  const toast = useToast();
   const computer = decision.detail.deviceName || "your computer";
   const [typed, setTyped] = useState("");
   const view = deviceDecisionView({
@@ -188,24 +215,16 @@ function DeviceCard({ decision }: { decision: AgentDecisionRecord }) {
     allowCustom: decision.detail.allowCustom,
     recommended: decision.detail.recommended,
   });
-  const decide = useMutation({
-    mutationFn: (input: { decision: "allow" | "deny"; reason?: string; confirmed?: boolean }) =>
-      api.decideAgent(decision.id, { decision: input.decision, scope: view.scope, reason: input.reason, confirmed: input.confirmed }),
-    onSuccess: (_result, input) => {
-      void client.invalidateQueries({ queryKey: ["decisions"] });
-      void client.invalidateQueries({ queryKey: ["workspace"] });
-    },
-    onError: (error) => toast((error as Error).message, { tone: "error" }),
-  });
-  const busy = decide.isPending;
+  const decide = useAnswer(decision, () => void client.invalidateQueries({ queryKey: ["workspace"] }));
+  const busy = decide.busy;
   const needsConfirm = view.kind !== "approve-on-computer" && view.confirm;
   // Pressing Allow is the confirmation a risky allow needs: one step, never asked twice.
-  const allow = (reason?: string) => decide.mutate({ decision: "allow", reason, confirmed: needsConfirm || undefined });
+  const allow = (reason?: string) => decide.answer({ decision: "allow", scope: view.scope, reason, confirmed: needsConfirm || undefined });
   return (
     <div className="tile rounded-lg bg-panel p-4">
       <div className="flex flex-wrap items-center gap-2">
         <Tag tone="purple">{decision.origin?.agent ?? computer}</Tag>
-        <span className="text-[12px] text-muted">{decision.event === "question" ? "has a question" : decision.toolName}</span>
+        <span className="text-[12px] text-muted">{decision.event === "question" ? "has a question" : `wants to ${toolVerb(decision.toolName)}`}</span>
         <span className="text-[12px] text-muted">· {relative(decision.requestedAt)}</span>
       </div>
       <SessionLine origin={decision.origin} />
@@ -234,8 +253,9 @@ function DeviceCard({ decision }: { decision: AgentDecisionRecord }) {
               <input
                 value={typed}
                 onChange={(event) => setTyped(event.target.value)}
-                onKeyDown={(event) => event.key === "Enter" && typed.trim() && allow(typed.trim())}
+                onKeyDown={(event) => event.key === "Enter" && !busy && typed.trim() && allow(typed.trim())}
                 placeholder="Or type your own answer"
+                aria-label="Your own answer"
                 className="field min-w-0 flex-1"
               />
               <button type="button" className="btn-primary" disabled={busy || !typed.trim()} onClick={() => allow(typed.trim())}>
@@ -243,7 +263,7 @@ function DeviceCard({ decision }: { decision: AgentDecisionRecord }) {
               </button>
             </div>
           ) : null}
-          <button type="button" className="btn min-h-[44px] w-full justify-center" disabled={busy} onClick={() => decide.mutate({ decision: "deny" })}>
+          <button type="button" className="btn min-h-[44px] w-full justify-center" disabled={busy} onClick={() => decide.answer({ decision: "deny", scope: view.scope })}>
             <X size={15} /> No
           </button>
         </div>
@@ -252,7 +272,7 @@ function DeviceCard({ decision }: { decision: AgentDecisionRecord }) {
           <button type="button" className="btn-primary min-h-[44px] w-full justify-center" disabled={busy} onClick={() => allow()}>
             <Check size={15} /> {needsConfirm ? "Allow" : "Yes"}
           </button>
-          <button type="button" className="btn min-h-[44px] w-full justify-center" disabled={busy} onClick={() => decide.mutate({ decision: "deny" })}>
+          <button type="button" className="btn min-h-[44px] w-full justify-center" disabled={busy} onClick={() => decide.answer({ decision: "deny", scope: view.scope })}>
             <X size={15} /> No
           </button>
         </div>
@@ -305,8 +325,6 @@ export function DecisionCard({ decision }: { decision: AgentDecisionRecord }) {
  * picked in that tool's window; "Answer there instead" hands it back.
  */
 function EditorQuestionCard({ decision }: { decision: AgentDecisionRecord }) {
-  const client = useQueryClient();
-  const toast = useToast();
   const [picked, setPicked] = useState<string[]>([]);
   const [typed, setTyped] = useState("");
   const source = SOURCE[decision.source] ?? { label: decision.source, tone: "gray" as const };
@@ -314,30 +332,20 @@ function EditorQuestionCard({ decision }: { decision: AgentDecisionRecord }) {
     ? decision.detail.optionDetails
     : (decision.detail.options ?? []).map((label) => ({ label, description: "" }));
   const multi = decision.detail.multiSelect === true;
-  const decide = useMutation({
-    mutationFn: (input: { decision: "allow" | "deny"; reason?: string }) => api.decideAgent(decision.id, { decision: input.decision, scope: "once", reason: input.reason }),
-    onSuccess: (_result, input) => {
-    },
-    onError: (error) => toast((error as Error).message, { tone: "error" }),
-    onSettled: () => void client.invalidateQueries({ queryKey: ["decisions"] }),
-  });
-  const busy = decide.isPending;
+  const decide = useAnswer(decision);
+  const busy = decide.busy;
   const toggle = (label: string) => setPicked((current) => (current.includes(label) ? current.filter((item) => item !== label) : [...current, label]));
   return (
     <div className="tile rounded-lg bg-panel p-4" data-testid="editor-question">
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <Tag tone={source.tone}>{source.label}</Tag>
-            {decision.detail.header ? <span className="text-[12px] text-muted">{decision.detail.header}</span> : null}
-            <span className="text-[12px] text-muted">{relative(decision.requestedAt)}</span>
-          </div>
-          <div className="mt-1.5 text-[15px] font-semibold">{decision.title}</div>
-          {decision.cwd ? <div className="mt-0.5 truncate font-mono text-[12px] text-muted">{decision.cwd}</div> : null}
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <Tag tone={source.tone}>{source.label}</Tag>
+          {decision.detail.header ? <span className="text-[12px] text-muted">{decision.detail.header}</span> : null}
+          <span className="text-[12px] text-muted">{relative(decision.requestedAt)}</span>
         </div>
-        <span className="shrink-0 text-[12px] text-faint">
-          <Countdown until={decision.expiresAt} />
-        </span>
+        <div className="mt-1.5 text-[15px] font-semibold">{decision.title}</div>
+        <Countdown until={decision.expiresAt} />
+        {decision.cwd ? <div className="mt-0.5 truncate font-mono text-[12px] text-muted">{decision.cwd}</div> : null}
       </div>
       {options.length ? (
         <div className="mt-3 flex flex-col gap-1.5">
@@ -350,7 +358,7 @@ function EditorQuestionCard({ decision }: { decision: AgentDecisionRecord }) {
                 className={`btn h-auto flex-col items-start justify-start py-2 text-left ${on ? "border-accent" : ""}`}
                 aria-pressed={multi ? on : undefined}
                 disabled={busy}
-                onClick={() => (multi ? toggle(option.label) : decide.mutate({ decision: "allow", reason: option.label }))}
+                onClick={() => (multi ? toggle(option.label) : decide.answer({ decision: "allow", reason: option.label }))}
               >
                 <span className="font-medium">{multi ? `${on ? "☑" : "☐"} ` : ""}{option.label}</span>
                 {option.description ? <span className="text-[12px] font-normal text-muted">{option.description}</span> : null}
@@ -360,7 +368,7 @@ function EditorQuestionCard({ decision }: { decision: AgentDecisionRecord }) {
         </div>
       ) : null}
       {multi ? (
-        <button type="button" className="btn-primary mt-2" disabled={busy || !picked.length} onClick={() => decide.mutate({ decision: "allow", reason: picked.join(", ") })}>
+        <button type="button" className="btn-primary mt-2" disabled={busy || !picked.length} onClick={() => decide.answer({ decision: "allow", reason: picked.join(", ") })}>
           <Check size={13} /> Send {picked.length ? picked.length : ""} {picked.length === 1 ? "answer" : "answers"}
         </button>
       ) : null}
@@ -369,7 +377,7 @@ function EditorQuestionCard({ decision }: { decision: AgentDecisionRecord }) {
           className="mt-3 flex gap-2"
           onSubmit={(event) => {
             event.preventDefault();
-            if (typed.trim()) decide.mutate({ decision: "allow", reason: typed.trim() });
+            if (typed.trim() && !busy) decide.answer({ decision: "allow", reason: typed.trim() });
           }}
         >
           <input value={typed} onChange={(event) => setTyped(event.target.value)} maxLength={500} placeholder="Or type your own answer" className="field min-w-0 flex-1" aria-label="Your own answer" />
@@ -378,7 +386,7 @@ function EditorQuestionCard({ decision }: { decision: AgentDecisionRecord }) {
           </button>
         </form>
       ) : null}
-      <button type="button" className="btn-ghost mt-2" disabled={busy} onClick={() => decide.mutate({ decision: "deny" })}>
+      <button type="button" className="btn-ghost mt-2" disabled={busy} onClick={() => decide.answer({ decision: "deny" })}>
         <X size={13} /> Answer in {source.label} instead
       </button>
     </div>
@@ -387,78 +395,62 @@ function EditorQuestionCard({ decision }: { decision: AgentDecisionRecord }) {
 
 function EditorCard({ decision }: { decision: AgentDecisionRecord }) {
   const client = useQueryClient();
-  const toast = useToast();
   const [reason, setReason] = useState("");
   const source = SOURCE[decision.source] ?? { label: decision.source, tone: "gray" as const };
-  const decide = useMutation({
-    mutationFn: (input: { decision: "allow" | "deny"; scope: "once" | "session" | "always"; reason?: string }) =>
-      api.decideAgent(decision.id, { decision: input.decision, scope: input.scope, reason: input.reason ?? (reason || undefined) }),
-    onMutate: async () => {
-      await client.cancelQueries({ queryKey: ["decisions"] });
-      const previous = client.getQueryData<{ decisions: AgentDecisionRecord[] }>(["decisions"]);
-      if (previous) {
-        client.setQueryData(["decisions"], { decisions: previous.decisions.filter((row) => row.id !== decision.id) });
-      }
-      return { previous };
-    },
-    onSuccess: (_result, input) => {
-      void client.invalidateQueries({ queryKey: ["decision-rules"] });
-    },
-    onError: (error, _vars, context) => {
-      if (context?.previous) client.setQueryData(["decisions"], context.previous);
-      toast((error as Error).message, { tone: "error" });
-    },
-    onSettled: () => void client.invalidateQueries({ queryKey: ["decisions"] }),
-  });
-  const input = decision.detail.input ?? {};
-  const shown = decision.detail.command ?? (Object.keys(input).length ? JSON.stringify(input, null, 2) : null);
-  const busy = decide.isPending;
+  const decide = useAnswer(decision, () => void client.invalidateQueries({ queryKey: ["decision-rules"] }));
+  const answer = (input: Answer) => decide.answer({ ...input, reason: input.reason ?? (reason.trim() || undefined) });
+  const command = decision.detail.command;
+  // The tool's input as labelled lines; a command shows as the command itself.
+  const fields = command ? [] : inputFields(decision.detail.input);
+  const busy = decide.busy;
   return (
     <div className="tile rounded-lg bg-panel p-4">
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <Tag tone={source.tone}>{source.label}</Tag>
-            <span className="font-mono text-[12px] text-muted">{decision.toolName}</span>
-            <span className="text-[12px] text-muted">{relative(decision.requestedAt)}</span>
-          </div>
-          <div className="mt-1.5 text-[15px] font-semibold">{decision.title}</div>
-          {decision.cwd ? <div className="mt-0.5 truncate font-mono text-[12px] text-muted">{decision.cwd}</div> : null}
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <Tag tone={source.tone}>{source.label}</Tag>
+          <span className="text-[12px] text-muted">wants to {toolVerb(decision.toolName)}</span>
+          <span className="text-[12px] text-muted">· {relative(decision.requestedAt)}</span>
         </div>
-        <span className="shrink-0 text-[12px] text-faint">
-          <Countdown until={decision.expiresAt} />
-        </span>
+        <div className="mt-1.5 text-[15px] font-semibold">{decision.title}</div>
+        <Countdown until={decision.expiresAt} />
+        {decision.cwd ? <div className="mt-0.5 truncate font-mono text-[12px] text-muted">{decision.cwd}</div> : null}
       </div>
       {decision.detail.options?.length ? (
         <div className="mt-3 flex flex-col gap-1.5">
           {decision.detail.options.map((option) => (
-            <button
-              key={option}
-              type="button"
-              className="btn justify-start"
-              disabled={busy}
-              onClick={() => decide.mutate({ decision: "allow", scope: "once", reason: option })}
-            >
+            <button key={option} type="button" className="btn justify-start" disabled={busy} onClick={() => answer({ decision: "allow", scope: "once", reason: option })}>
               {option}
             </button>
           ))}
         </div>
       ) : null}
-      {shown ? (
-        <pre className="mt-3 max-h-60 overflow-auto whitespace-pre-wrap rounded-md border border-line bg-raised p-3 font-mono text-[12.5px] leading-5">{shown}</pre>
+      {command ? (
+        <pre className="mt-3 max-h-60 overflow-auto whitespace-pre-wrap rounded-md border border-line bg-raised p-3 font-mono text-[12.5px] leading-5">{command}</pre>
+      ) : fields.length ? (
+        <dl className="mt-3 grid max-h-60 grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 overflow-auto rounded-md border border-line bg-raised p-3 text-[13px] leading-5" data-testid="request-fields">
+          {fields.map((field, index) => (
+            <div key={`${field.label}-${index}`} className="contents">
+              <dt className="text-muted">{field.label}</dt>
+              <dd className="min-w-0 whitespace-pre-wrap break-words">{field.value}</dd>
+            </div>
+          ))}
+        </dl>
       ) : null}
-      <input value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Reason (optional, sent back to the agent on deny)" className="field mt-2 w-full" />
+      <input value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Reason (optional, sent back to the agent on deny)" aria-label="Reason, sent back to the agent on deny" className="field mt-2 w-full" />
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <button type="button" className="btn-primary" disabled={busy} onClick={() => decide.mutate({ decision: "allow", scope: "once" })}>
+        <button type="button" className="btn-primary" disabled={busy} onClick={() => answer({ decision: "allow", scope: "once" })}>
           <Check size={13} /> Allow once
         </button>
-        <button type="button" className="btn" disabled={busy || !decision.sessionId} onClick={() => decide.mutate({ decision: "allow", scope: "session" })} title={decision.sessionId ? undefined : "This tool did not say which session asked."}>
-          Allow for this session
+        {/* Only a tool that says which session asked can be allowed for that session. */}
+        {decision.sessionId ? (
+          <button type="button" className="btn" disabled={busy} onClick={() => answer({ decision: "allow", scope: "session" })}>
+            Allow for this session
+          </button>
+        ) : null}
+        <button type="button" className="btn" disabled={busy} onClick={() => answer({ decision: "allow", scope: "always" })}>
+          <ShieldCheck size={13} /> Always allow {command ? "this command" : "this tool"}
         </button>
-        <button type="button" className="btn" disabled={busy} onClick={() => decide.mutate({ decision: "allow", scope: "always" })}>
-          <ShieldCheck size={13} /> Always allow {decision.detail.command ? "this command" : "this tool"}
-        </button>
-        <button type="button" className="btn-ghost" disabled={busy} onClick={() => decide.mutate({ decision: "deny", scope: "once" })}>
+        <button type="button" className="btn-ghost" disabled={busy} onClick={() => answer({ decision: "deny", scope: "once" })}>
           <X size={13} /> Deny
         </button>
       </div>
@@ -495,6 +487,27 @@ export function usePendingDecisions() {
   return { ...query, decisions };
 }
 
+/** Cards shown at once; the rest come a page at a time. */
+const PAGE = 50;
+
+/** A list of request cards, a page at a time: the API sends every request the count counts. */
+function PagedCards({ rows }: { rows: AgentDecisionRecord[] }) {
+  const [shown, setShown] = useState(PAGE);
+  const more = rows.length - shown;
+  return (
+    <div className="space-y-3">
+      {rows.slice(0, shown).map((decision) => (
+        <DecisionCard key={decision.id} decision={decision} />
+      ))}
+      {more > 0 ? (
+        <button type="button" className="btn" onClick={() => setShown((count) => count + PAGE)}>
+          Show {Math.min(PAGE, more)} more
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 export function EditorDecisions({ hideEmpty = false }: { hideEmpty?: boolean }) {
   const pending = usePendingDecisions();
   const all = pending.decisions;
@@ -505,15 +518,11 @@ export function EditorDecisions({ hideEmpty = false }: { hideEmpty?: boolean }) 
     {mine.length ? (
       <section className="mb-10">
         <h2 className="mb-2 text-[15px] font-semibold">Your agent is asking ({mine.length})</h2>
-        <div className="space-y-3">
-          {mine.map((decision) => (
-            <DecisionCard key={decision.id} decision={decision} />
-          ))}
-        </div>
+        <PagedCards rows={mine} />
       </section>
     ) : null}
     {(!hideEmpty || rows.length > 0 || pending.isPending) && <section className="mb-10">
-      <h2 className="mb-2 flex items-center gap-2 text-[15px] font-semibold">
+      <h2 className="mb-2 flex flex-wrap items-center gap-x-2 text-[15px] font-semibold">
         From your editors{pending.data ? ` (${rows.length})` : ""}
         <Link href="/settings#editors" className="text-[12px] font-normal text-accent hover:underline">
           Set up Claude Code, Codex, Copilot or Cursor
@@ -524,11 +533,7 @@ export function EditorDecisions({ hideEmpty = false }: { hideEmpty?: boolean }) 
       ) : rows.length === 0 ? (
         <div className="py-2 text-[13px] text-muted">No agent in another app is waiting on you. Their “Allow this?” prompts appear here live.</div>
       ) : (
-        <div className="space-y-3">
-          {rows.map((decision) => (
-            <DecisionCard key={decision.id} decision={decision} />
-          ))}
-        </div>
+        <PagedCards rows={rows} />
       )}
     </section>}
     </>

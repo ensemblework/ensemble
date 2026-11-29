@@ -5,7 +5,7 @@ import { OctagonX, Play, Settings2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { AssignDialog } from "@/components/agent/assign-dialog";
-import { JobCard, RunRequestCard } from "@/components/agent/job-card";
+import { JobCard } from "@/components/agent/job-card";
 import { useToast } from "@/components/toast";
 import { Held } from "@/components/motion/held";
 import { InfoTip, PageHeader, QueryError, Skeleton, cx } from "@/components/ui";
@@ -94,7 +94,7 @@ export function RunQueue() {
   useEffect(() => {
     if (confirming && !stoppable) setConfirming(false);
   }, [confirming, stoppable]);
-  const needs = data ? data.waiting.length + (data.requests?.length ?? 0) : 0;
+  const needs = data ? data.waiting.length : 0;
   const empty = data && !data.queued.length && !data.running.length && !needs;
   const queued = data ? (allQueued ? data.queued : data.queued.slice(0, UP_NEXT_SHOWN)) : [];
   return (
@@ -170,7 +170,6 @@ export function RunQueue() {
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 xl:grid-cols-3" data-run-queue>
                 <Lane title="Needs you" count={needs} order={LANE_ORDER.needs} empty="Nothing waiting.">
                   {data.waiting.map((job) => <JobCard key={job.id} job={job} />)}
-                  {(data.requests ?? []).map((request) => <RunRequestCard key={request.id} request={request} />)}
                 </Lane>
                 <Lane title="Working now" count={data.running.length} order={LANE_ORDER.working} empty="Nothing is running.">
                   {data.running.map((job) => <JobCard key={job.id} job={job} />)}

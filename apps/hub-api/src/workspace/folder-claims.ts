@@ -34,6 +34,11 @@ export function setFolderPollForTests(ms: number | null): void {
 
 /** Agents that never see why a call was refused (Codex and Cursor get a bare decline): a copy could not be pointed out to them. */
 const DEAF = new Set(["codex", "cursor-agent"]);
+/**
+ * The bell's notice that two runs change one folder: its own kind, so it stays until read. Under the
+ * Needs me kind `agent` it was taken for a blocked task and marked read at once (notifications/needs.ts).
+ */
+export const FOLDER_CLASH_NOTICE = "folder_clash";
 
 export type FolderHolder = { id: string; own: boolean; title: string; agent: string; since: Date; progress: string | null; folder: string; mission: string | null };
 
@@ -417,7 +422,7 @@ export async function noteChanges(ctx: JobContext, paths: string[], closed: stri
     // The other run's log names this task only when both are the same account's.
     await ctx.prisma.workspaceEvent.create({ data: { jobId: holder.id, kind: "folder_clash", data: holder.own ? { folder: want.folder, jobId: ctx.job.id, title: ctx.taskTitle } : { folder: want.folder } } }).catch(() => undefined);
     await ctx.prisma.notification
-      .create({ data: { userId: ctx.userId, kind: "agent", title: `Two tasks are changing ${name} at once`.slice(0, 200), body: `“${ctx.taskTitle}” changed ${name} while “${holder.title}” is changing it.`, url: `/tasks/${ctx.taskId}` } })
+      .create({ data: { userId: ctx.userId, kind: FOLDER_CLASH_NOTICE, title: `Two tasks are changing ${name} at once`.slice(0, 200), body: `“${ctx.taskTitle}” changed ${name} while “${holder.title}” is changing it.`, url: `/tasks/${ctx.taskId}` } })
       .catch(() => undefined);
   }
 }

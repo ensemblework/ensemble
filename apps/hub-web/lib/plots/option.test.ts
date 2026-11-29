@@ -422,3 +422,19 @@ test("an axis shared by two measures leaves its name to the legend; one measure 
   const split = chartOption(frame, { ...defaultPlotConfig(), chart: "line", x: "step", colorBy: "model", series: [{ y: "loss", axis: "left" }] }, theme);
   assert.equal((split.yAxis as Array<{ name?: string }>)[0]?.name, "loss");
 });
+
+test("a very large table (200,000 rows × 12 series) draws as a line, histogram, violin and heatmap without a RangeError", () => {
+  const theme = { ink: "#111", muted: "#666", line: "#ddd", panel: "#fff", accent: "#be185d", dark: false };
+  const names = Array.from({ length: 12 }, (_, index) => `s${index + 1}`);
+  const frame = {
+    columns: [{ name: "x", type: "number" as const }, ...names.map((name) => ({ name, type: "number" as const }))],
+    rows: Array.from({ length: 200_000 }, (_, row) => [row, ...names.map((_, series) => Math.sin(row / (500 + series * 37)) * (series + 1) + (row === 123_456 ? 1e6 : 0))]),
+  };
+  for (const chart of ["line", "histogram", "violin", "heatmap"] as const) {
+    const config = defaultPlotConfig();
+    config.x = "x";
+    config.series = names.map((y) => ({ y, axis: "left" as const }));
+    config.chart = chart;
+    assert.doesNotThrow(() => chartOption(frame, config, theme), chart);
+  }
+});

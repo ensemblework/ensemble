@@ -208,7 +208,6 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
         task: { select: { id: true, title: true } },
         steps: { select: { model: true, credits: true, status: true, tokensIn: true, tokensOut: true } },
         workspaceJob: { select: JOB_FACTS },
-        approvals: { where: pendingApprovalsWhere(userId), select: { id: true } },
       },
     });
     const [total, latest] = await Promise.all([
@@ -265,12 +264,13 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
    * (and it is the caller's to run), and Delete, which is the space owner's (`DELETE /api/runs/:id` is
    * owner-only), unless the run is still going or waits for an approval.
    */
-  function runActions(run: { taskId: string; userId: string; startedAt: Date; endedAt: Date | null; approvals: Array<{ id: string }>; workspaceJob: { id: string; status: string; userId: string; runnerAccountId: string | null } | null }, latest: Map<string, string>): { canRetry: boolean; deletable: boolean } {
+  // An Approval-table row no longer holds a run back: nothing answers it (docs/02 §3.3).
+  function runActions(run: { taskId: string; userId: string; startedAt: Date; endedAt: Date | null; workspaceJob: { id: string; status: string; userId: string; runnerAccountId: string | null } | null }, latest: Map<string, string>): { canRetry: boolean; deletable: boolean } {
     const job = run.workspaceJob;
     const mine = job ? (job.runnerAccountId ?? null) === actorFor(job.userId) : false;
     return {
       canRetry: Boolean(job && mine && RETRYABLE.includes(job.status) && latest.get(run.taskId) === job.id),
-      deletable: !actorFor(run.userId) && !runGoing(run) && !run.approvals.length,
+      deletable: !actorFor(run.userId) && !runGoing(run),
     };
   }
 
@@ -289,8 +289,7 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
     const { workspaceJob, ...rest } = run;
     const job = workspaceJob ? jobFacts(workspaceJob) : null;
     const model = job?.model ?? run.requestedModel ?? run.plannerModel ?? run.steps.find((step) => step.model)?.model ?? null;
-    const pending = await prisma.approval.findMany({ where: { ...pendingApprovalsWhere(request.userId), runId: run.id }, select: { id: true } });
-    const actions = runActions({ ...run, approvals: pending }, await latestJobs([run.taskId], request.userId));
+    const actions = runActions(run, await latestJobs([run.taskId], request.userId));
     return {
       run: {
         ...rest,
@@ -345,12 +344,11 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
     return { feedback, jobId };
   });
 
-  /** Hides a run from history; `POST /api/runs/:id/restore` brings it back (the Undo). A run still going or waiting for an approval stays. */
+  /** Hides a run from history; `POST /api/runs/:id/restore` brings it back (the Undo). A run still going stays. */
   app.delete("/api/runs/:id", async (request, reply) => {
     const { id } = request.params as { id: string };
     const run = await prisma.run.findFirst({ where: { id, userId: request.userId, deletedAt: null }, select: { id: true, startedAt: true, endedAt: true, workspaceJob: { select: { status: true } } } });
     if (!run) return reply.code(404).send({ error: "Run not found." });
-    if (await prisma.approval.count({ where: { ...pendingApprovalsWhere(request.userId), runId: id } })) return reply.code(409).send({ error: "This run waits for your approval. Answer it in Needs me first." });
     if (runGoing(run)) return reply.code(409).send({ error: "Stop this run before deleting it." });
     await prisma.run.updateMany({ where: { id, userId: request.userId, deletedAt: null }, data: { deletedAt: new Date() } });
     return reply.code(204).send();

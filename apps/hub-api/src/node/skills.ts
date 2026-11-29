@@ -19,6 +19,7 @@ import { defineTool, toolOk, ToolBlockedError, type AnyHubTool } from "../assist
 import { activeContextConfig, DEFAULT_TOOL_TIERS, type SkillsConfig, type ToolTiersConfig } from "../context/config.js";
 import { purposeOf } from "../lib/skill-purpose.js";
 import { truncateText } from "../lib/text.js";
+import { skillInstructions } from "../lib/skill-body.js";
 import { stem, STOPWORDS } from "../workspace/session-choice/text.js";
 
 export type CatalogueSkill = {
@@ -243,7 +244,7 @@ export async function ownerSkills(prisma: PrismaClient, spaceId: string, modules
       name: row.name.trim() || "Untitled skill",
       source: "owner" as const,
       id: row.id,
-      description: row.description.trim() || (row.body.split("\n").find((line) => line.trim() && !line.startsWith("---"))?.trim() ?? ""),
+      description: row.description.trim() || (skillInstructions(row.body).split("\n").find((line) => line.trim() && !line.trim().startsWith("#"))?.trim() ?? ""),
       keywords: [],
       tools: [],
       priority: "p1",

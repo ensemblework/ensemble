@@ -29,7 +29,8 @@ test("a trailing slash is the same destination the desktop export opens", () => 
   client.setQueryData(["shell"], { modules: "workspace,runs" });
   assert.equal(isPrefetchQuery(client, "/runs/", ["runs", false]), true);
   assert.equal(isPrefetchQuery(client, "/runs/", ["workspace"]), true);
-  assert.equal(isPrefetchQuery(client, "/needs-me/", ["approvals"]), true);
+  assert.equal(isPrefetchQuery(client, "/needs-me/", ["decisions"]), true);
+  assert.equal(isPrefetchQuery(client, "/needs-me/", ["approvals"]), false, "Needs me lists no Approval-table approvals");
   client.clear();
 });
 

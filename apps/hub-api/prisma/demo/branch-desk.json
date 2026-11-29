@@ -211,9 +211,7 @@
       }
     }
   ],
-  "approval": {
-    "title": "Open a pull request for the attempt signature",
-    "kind": "open_pr",
+  "reviewRun": {
     "taskRef": "demo:review-sign"
   },
   "decision": {

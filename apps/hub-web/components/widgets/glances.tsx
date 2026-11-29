@@ -7,6 +7,7 @@ import { GitBranch, Sunrise, Users, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, type TaskRecord } from "@/lib/api";
 import type { Size } from "@ensemble/shared-types/widgets";
+import { needsMeCount } from "@/lib/needs-me";
 
 function useWhenVisible() {
   const ref = useRef<HTMLDivElement>(null);
@@ -71,7 +72,7 @@ export function WeekRecapLink() {
 
 export function NeedsMeCount() {
   const shell = useQuery({ queryKey: ["shell"], queryFn: api.shell, staleTime: 30_000 });
-  const count = shell.data?.needsMe ?? (shell.data?.approvals ?? 0) + (shell.data?.decisions ?? 0);
+  const count = needsMeCount(shell.data);
   return (
     <Link href="/needs-me" className="flex items-baseline gap-2">
       <span className="display text-[28px] leading-none">{shell.data ? count : "-"}</span>

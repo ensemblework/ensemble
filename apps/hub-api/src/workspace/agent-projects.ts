@@ -19,7 +19,8 @@ import { lstat, mkdir, open, rename, unlink, writeFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path";
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
-import { PageDocument } from "@ensemble/shared-types";
+import { PageDocument, dueDay } from "@ensemble/shared-types";
+import { dayZoneOf } from "../lib/settings.js";
 import { pageText } from "../pages/markdown.js";
 
 const BLOCK_START = "<!-- ensemble:project — Ensemble keeps this part current from the project; edit the project in Ensemble instead -->";
@@ -101,7 +102,9 @@ export async function projectBrief(prisma: PrismaClient, userId: string, project
     const bits = [role || person.role, person.team, person.relationship].filter(Boolean).join(" · ");
     return `- ${person.name}${bits ? `: ${bits}` : ""}${person.email ? ` <${person.email}>` : ""}`;
   });
-  const deliverables = project.deliverables.map((row) => `- ${row.title}${row.due ? `, due ${row.due.toISOString().slice(0, 10)}` : ""}${row.owner ? ` · ${row.owner}` : ""}${row.notes ? `: ${clip(row.notes, 160)}` : ""}`);
+  // A deliverable's day in the person's zone; a date-only one keeps its date (docs/02 "Days and time zones").
+  const zone = project.deliverables.some((row) => row.due) ? await dayZoneOf(prisma, userId) : undefined;
+  const deliverables = project.deliverables.map((row) => `- ${row.title}${row.due ? `, due ${dueDay(row.due, zone)}` : ""}${row.owner ? ` · ${row.owner}` : ""}${row.notes ? `: ${clip(row.notes, 160)}` : ""}`);
   const brief = clip(
     [
       `# ${project.name}`,

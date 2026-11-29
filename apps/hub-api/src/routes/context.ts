@@ -26,6 +26,7 @@ import { isGuestIn, PRIVATE_ARTIFACT_KINDS, visibleArtifacts } from "../sharing/
 import { ARTIFACT_SUPPRESSION, artifactOrigin, artifactSuppressionKey, NOT_UPLOADED } from "../context/artifacts.js";
 import { ARTIFACT_KINDS } from "../desk/artifacts.js";
 import { INTERNAL_TASK, ON_BOARD } from "../lib/node-tasks.js";
+import { DISMISSED_PREFIX, restoreNeedsNotice } from "../lib/needs-me.js";
 import { GraphError, itemNeighbors, relationsOf } from "../context/graph/neighbors.js";
 import { parseItemRef, type GraphKind } from "../context/graph/refs.js";
 import { rankedSearch, SEARCH_KINDS, type SearchKind } from "../context/graph/search.js";
@@ -575,7 +576,10 @@ export async function contextRoutes(app: FastifyInstance): Promise<void> {
     assertEditablePreference(key);
     if (key === "hub.settings") return reply.code(400).send({ error: "Settings are changed from the Settings page, not as a preference." });
     const owner = preferenceOwner(request, key);
+    const dismissed = key.startsWith(DISMISSED_PREFIX) ? await prisma.preference.findUnique({ where: { userId_key: { userId: owner, key } }, select: { updatedAt: true, deletedAt: true } }) : null;
     await prisma.preference.updateMany({ where: { userId: owner, key }, data: { deletedAt: new Date() } });
+    // Undo of "Remove from Needs me": the bell's notice about the task comes back with it.
+    if (dismissed && !dismissed.deletedAt) await restoreNeedsNotice(prisma, owner, key.slice(DISMISSED_PREFIX.length), dismissed.updatedAt);
     if (key.startsWith("ui.") && key !== ONBOARDING_TOUR_KEY) await mirrorSettings(prisma, owner);
     return reply.code(204).send();
   });

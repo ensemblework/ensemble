@@ -39,7 +39,8 @@ type Pack = {
   metrics: Array<{ title: string; purpose: string; model: string; provider: string; tokensIn: number; tokensOut: number; hoursAgo: number }>;
   diagram: { title: string; source: string };
   checkouts: Array<{ folder: string; branch: string; title: string; taskRef: string; complete: boolean; files: Record<string, string>; edits: Record<string, string> }>;
-  approval: { title: string; kind: "open_pr" | "send_email" | "post_teams" | "other"; taskRef: string };
+  /** The review task whose finished agent run the demo shows. It asks for no approval: Needs me lists none (docs/02). */
+  reviewRun: { taskRef: string };
   decision: { title: string; tool: string; command: string };
   chat: { title: string; messages: Array<{ role: string; content: string; model?: string; hoursAgo: number }> };
 };
@@ -510,12 +511,14 @@ async function main() {
   const reviewRun = await prisma.run.create({
     data: {
       userId,
-      taskId: tasks.get(pack.approval.taskRef)!,
+      taskId: tasks.get(pack.reviewRun.taskRef)!,
       worker: "coder",
-      outcome: "waiting_approval",
+      // Finished: the review is the person's (the task waits for it), not a request in Needs me.
+      outcome: "success",
       requestedModel: "gemini-2.5-pro",
       result: "Signing now happens once. The retry loop only forwards the stored signature.",
       startedAt: hoursAgo(3),
+      endedAt: hoursAgo(2.2),
     },
   });
   await prisma.runStep.create({
@@ -544,17 +547,6 @@ async function main() {
       startedAt: hoursAgo(2.7),
       endedAt: hoursAgo(2.2),
       output: "deliver() now takes the signature from the first attempt.",
-    },
-  });
-  await prisma.approval.create({
-    data: {
-      userId,
-      runId: reviewRun.id,
-      taskId: tasks.get(pack.approval.taskRef),
-      kind: pack.approval.kind,
-      title: pack.approval.title,
-      preview: { repo: "fieldnote/relay", branch: "ensemble/attempt-signature", base: "main" },
-      requestedAt: hoursAgo(2),
     },
   });
 

@@ -6,11 +6,13 @@ Ensemble Node also comes with Ensemble's own skills (planning, checking work bef
 
 ## 1. Storage and editing
 
-Edit the body on the Skills page. It saves 900 ms after you stop typing. Each body change creates a version; the newest **three** versions are kept, including the current one. Editing the body removes older versions.
+A new skill starts with a plain body: the headings *When to use* and *How I like it done*, with no front matter and no rules of its own (`NEW_SKILL_BODY` in `routes/skills.ts`). A name that makes a slug already in use gets a number (`release-notes-2`); slugs are at most 60 characters, so a long one is cut to fit its number. The Skills page edits the name and the description in fields above the body (each saves when it loses focus; an empty name keeps the old one).
 
-Open history to restore a retained version. Restoring publishes it as a new version, so the version counter keeps increasing. Disable a skill to stop using it. The Skills page's delete button appears on hover or keyboard focus, and is always visible on touch devices. Delete permanently removes the skill, its retained versions and feedback immediately, without a confirmation popup, retention window or Undo. A disabled or deleted skill is ignored even when a task still links to it.
+Edit the body on the Skills page. It saves 900 ms after you stop typing; typing still waiting is saved when you open another skill or leave the page (a keepalive request on `pagehide`). A save on its way is not cancelled by opening another skill, and a save that fails waits again so leaving sends it. The server's copy replaces the editor only when nothing typed is waiting. Each body change creates a version; the newest **three** versions are kept, including the current one. Editing the body removes older versions. A version's note says who edited: *edited* for the space's owner, *edited by <name>* for someone the space is shared with.
 
-The UI keeps the editor, enablement, history and any recorded evidence. It does not expose test/score controls or an unfinished learning promotion. The test and score API routes remain available to clients (§6).
+Open history and choose **View** on a retained version to read it, then **Restore** it from there. Restoring publishes it as a new version, so the version counter keeps increasing; it drops typing not yet saved, takes the same row lock as an edit, refuses with 409 when the skill changed since the version on screen (`expectedVersion`), keeps three versions and is recorded in the ledger (`skill.restore`). Disable a skill to stop using it: task runs do not get it, and a task's Skills picker offers it only to unlink it (marked *off*). The Skills page's delete button appears on hover or keyboard focus, and is always visible on touch devices. Delete permanently removes the skill, its retained versions and feedback immediately, without a confirmation popup, retention window or Undo. A disabled or deleted skill is ignored even when a task still links to it.
+
+The page keeps the order it loaded in while it is open (turning a skill off does not move it), and the open skill is always in the address (`?skill=`). Search reads names, descriptions and bodies; no match says so. A link to a deleted skill says *This skill was deleted*. Each card says where the skill came from in words (*Written by you*, *Learned from 12 completed items*, *Starter skill*, *Draft*), and the open skill shows when a run last used it (`lastUsedAt`). The UI does not expose test/score controls, raw evidence or an unfinished learning promotion. The test and score API routes remain available to clients (§6).
 
 `PATCH /api/skills/:id` locks the row. Hub edits include `_base`: disjoint fields merge, and overlapping changes return 409 `SAVE_CONFLICT` for the person to choose ([02 §5](02_MODULE_INTERACTION_HUB_UI.md#5-state--data-flow)). Without `_base`, an optional `expectedVersion` that differs from the current version returns 409 "The skill changed.
 
@@ -20,12 +22,12 @@ Read it again before editing." The Markdown body is what agents follow.
 
 | Consumer | What it gets |
 |---|---|
-| Workspace agent brief (`workspace/agent.ts`) | Only the skills linked to the task (`skillIds`), never one with a dedicated `scope.purpose`; up to 6, each body cut to 900 characters |
+| Workspace agent brief (`workspace/agent.ts`, `taskSkills`) | Only the enabled skills linked to the task (`skillIds`), never one with a dedicated `scope.purpose`; up to 6, each body cut to 900 characters |
 | Context Bridge brief (`bridge/service.ts`, `rankSkills`) | Enabled skills ranked: linked on the task +5, scope mentions the repository +3, the project +2, the task type +2. The top 3 with a score (else the top 3), bodies excerpted to 1,800 characters. Only current bodies; version history is never exposed |
 | Hub assistant (`assistant/state.ts`) | The names and descriptions of enabled skills (up to 12, not one with `scope.purpose`) in its instructions; it reads a body with `hub_read_skill` when one applies |
 | Ensemble Node (`node/skills.ts`) | One catalogue with Ensemble's bundled skills (§2.1): the enabled skills (not one with `scope.purpose`) whose name, description or first 1,000 characters share words with the turn's request, one line each, in a turn its owner started and reads alone, and the best one's body in full (up to 1,500 characters) when the request has its keywords or name; `node_skill` reads one in full by its name ([35 §5.6](35_ENSEMBLE_NODE.md#56-context-db-memory-and-skills-implementation-reference)). Node turns leave the assistant's own list out |
 
-Workspace runs record the supplied skills' ids and content signatures in `Run.skillIds` and `Run.skillSignatures`, including an explicit empty list when none were supplied. The instruction fingerprint and linked context pack keep their provenance ([06 §4](06_MODULE_WORKSPACE_AND_SURFACES.md#4-evidence-and-review)).
+Workspace runs record the supplied skills' ids and content signatures in `Run.skillIds` and `Run.skillSignatures`, including an explicit empty list when none were supplied, and set each supplied skill's `lastUsedAt` (`keepRunContext` in `workspace/run-context.ts`). A run's sheet in Runs names them (*Skills given*, each opening on the Skills page). A coding agent's `SKILL.md` carries Ensemble's front matter only; a block at the top of a body is left out (`skillInstructions` in `lib/skill-body.ts`). The instruction fingerprint and linked context pack keep their provenance ([06 §4](06_MODULE_WORKSPACE_AND_SURFACES.md#4-evidence-and-review)).
 
 A skill is guidance, never a permission, credential or schedule.
 
@@ -78,9 +80,9 @@ Learned changes are published directly after the notice; there is no review/acce
 
 ## 7. Privacy and tests
 
-Skills are space-scoped and follow module and sharing access. Bodies can hold private instructions and learned guidance from the person's work; they are not anonymized. Export follows other space data. Deletion through `/api/skills/:id` is permanent; it does not put the skill in Trash.
+Skills are space-scoped and follow module and sharing access. Bodies can hold private instructions and learned guidance from the person's work; they are not anonymized. Export follows other space data. A skill's download and its shared view show the instructions without a front matter block. Deletion through `/api/skills/:id` is permanent; it does not put the skill in Trash.
 
-Tests (under `apps/hub-api/src`): `jobs/retention.integration.test.ts` (mining with a fixture model), `test/resources.integration.test.ts` and `test/testing-report.integration.test.ts` (skill routes), `assistant/workspace-actions.integration.test.ts` (skill tools). They use fixture models, so they cover versioning and retention, not the quality of a live model's output.
+Tests (under `apps/hub-api/src`): `jobs/retention.integration.test.ts` (mining with a fixture model), `test/resources.integration.test.ts`, `test/testing-report.integration.test.ts` and `routes/skills-library.integration.test.ts` (skill routes, the plain new body, restore, off skills, last used), `assistant/workspace-actions.integration.test.ts` (skill tools). They use fixture models, so they cover versioning and retention, not the quality of a live model's output.
 
 ## In the code
 
@@ -88,7 +90,7 @@ The code is in `apps/hub-api`: `routes/skills.ts`, `jobs/skill-mining.ts` and `a
 
 `Skill` holds the current body, name, slug, description, scope, enabled/deleted state and version; `SkillVersion` holds past bodies. Bodies live in the database, not in files. The API returns the newest **three** versions, current included (`KEEP_VERSIONS`), and a body edit deletes older ones.
 
-The Skills page is `apps/hub-web/app/(hub)/skills`. Morning brief defaults come from `cowork/morning-skill.ts` through `routines/service.ts` at signup; the saved body is `AssistantRoutine.instruction`.
+The Skills page is `apps/hub-web/app/(hub)/skills` with `components/skills/skill-library.tsx`. Morning brief defaults come from `cowork/morning-skill.ts` through `routines/service.ts` at signup; the saved body is `AssistantRoutine.instruction`.
 
 ### 6. API
 
@@ -97,7 +99,7 @@ The Skills page is `apps/hub-web/app/(hub)/skills`. Morning brief defaults come 
 | GET | `/api/skills`, `/api/skills/:id` | Current records with up to three retained versions |
 | POST | `/api/skills` | Create, optionally with an initial body |
 | PATCH | `/api/skills/:id` | Edit name/description/body/enabled; optional `expectedVersion` |
-| POST | `/api/skills/:id/restore` | Publish a retained version as a new version |
+| POST | `/api/skills/:id/restore` | Publish a retained version as a new version; optional `expectedVersion` (409 when the skill changed) |
 | POST | `/api/skills/:id/test` | Sample output from the Easy model; no tools, no external actions; needs a verified account; normal usage applies |
 | POST | `/api/skills/:id/score` | Check a `draft` against the skill's rule lines |
 | DELETE | `/api/skills/:id` | Permanently delete the skill, retained versions and feedback |
