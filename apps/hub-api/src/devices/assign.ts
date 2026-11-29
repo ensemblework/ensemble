@@ -26,8 +26,9 @@ export function repoAddress(raw: string): string {
   let value = raw.trim().replace(/^<|>$/g, "").replace(/[\s/]+$/, "");
   if (/^(?:www\.)?(github|gitlab|bitbucket)\.(com|org)\//i.test(value)) value = `https://${value.replace(/^www\./i, "")}`;
   value = value.replace(/^http:\/\//i, "https://");
-  const web = /^(https:\/\/(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org)\/[\w.-]+\/[\w.-]+?)(?:\.git)?(?:\/(?:tree|blob|pull|pulls|issues|commit|commits|releases|actions|wiki|-)(?:\/.*)?)?(?:[?#].*)?$/i.exec(value);
-  if (web) return `${web[1]!.replace("://www.", "://")}`;
+  const web = /^(https:\/\/(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org)\/[\w.-]+\/[\w.-]+?)(\.git)?(\/(?:tree|blob|pull|pulls|issues|commit|commits|releases|actions|wiki|-)(?:\/.*)?)?([?#].*)?$/i.exec(value);
+  // A clone address as it is stays as written (`.git` and all); a link to a page in it becomes the repository's.
+  if (web) return web[3] || web[4] || /:\/\/www\./i.test(value) ? web[1]!.replace("://www.", "://") : value;
   if (/^[\w.-]+\/[\w.-]+\.git$/.test(value)) return value.slice(0, -4);
   return value;
 }
