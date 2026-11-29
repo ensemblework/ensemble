@@ -22,7 +22,7 @@ import { amazonHostFor, resolveLocation, setAmazonLocation, setGeolocation, type
 import { hideSecrets, siteRule } from "../privacy.js";
 import { placeFor, REFUSED_LOAD, refusedPage, saveCleanShot } from "../web.js";
 import { productQuery, whatWasListed, type ProductQuery } from "./match.js";
-import { rankOffers, storeOffers, type Offer } from "./offers.js";
+import { closestOffers, rankOffers, storeOffers, type Offer } from "./offers.js";
 import { DEFAULT_STORES, INDIA_STORES, genericRecipe, recipeFor, type StoreRecipe } from "./recipes.js";
 
 export type ShopInput = { query: string; stores?: string[]; location?: string; max?: number; profile?: string };
@@ -318,15 +318,19 @@ export async function shopStores(broker: BrowserBroker, operation: string, input
       let offers = rankOffers(found.offers, query, max);
       let shownUrl = url;
       const searched = [asked.search];
+      let secondNote = "";
       // None of its listings is the product: the store's own search for the product's plain name ("PS5 console"), read the same way.
       if (asked.broad && !recipe.generic && !offers.some((offer) => offer.match?.fit === "match") && left() > 40_000) {
         const broadUrl = `${options.bases?.[recipe.id] ?? store.base}${recipe.search(asked.broad)}`;
         const moved = await broker.open(operation, broadUrl, { tab: opened.tab, profile, clean: true }).catch(() => null);
+        if (!moved || moved.error) secondNote = ` Its search for “${asked.broad}” did not load${moved?.error ? ` (${moved.error.slice(0, 120)})` : ""}.`;
         if (moved && !moved.error) {
-          searched.push(asked.broad);
           await page.locator(recipe.card).first().waitFor({ state: "attached", timeout: Math.max(1_000, Math.min(10_000, left() - 25_000)) }).catch(() => undefined);
           const checked = await broker.humanCheck(operation, opened.tab, { status: moved.status }).catch(() => null);
           const broadHtml = checked ? "" : await settle();
+          // Only a search that was read counts as searched.
+          if (checked) secondNote = ` Its search for “${asked.broad}” showed ${checked}, so it was not read.`;
+          else if (broadHtml) searched.push(asked.broad);
           const broadDoc = broadHtml ? parseHtml(broadHtml) : null;
           const broadFound = broadDoc ? storeOffers(broadDoc, recipe, page.url()).offers : [];
           const seen = new Set<string>();
@@ -362,7 +366,6 @@ export async function shopStores(broker: BrowserBroker, operation: string, input
         offers = offers.map((offer) => ({ ...offer, availability: pincodeStock(offer.availability) }));
         placeNote = `${placeNote ? `${placeNote} ` : ""}${recipe.name} asks for a delivery pincode and none is set (look only): stock depends on your pincode.`;
       }
-      if (offers.length && !offers.some((offer) => offer.match?.fit === "match" || offer.match?.fit === "close")) placeNote = `${placeNote ? `${placeNote} ` : ""}None of its listings is ${asked.wanted}: the closest are given.`;
       const more = searched.length > 1 ? { searched } : {};
       base.url = shownUrl;
       let blocked: string | null = null;
@@ -372,13 +375,15 @@ export async function shopStores(broker: BrowserBroker, operation: string, input
         keep = true;
         return { result: { ...base, status: "human_check", note: `${recipe.name} showed ${late}. Tab ${opened.tab} is kept: the owner can pass it with browser_login_needed (purpose human_check) if they want this store.`, tab: opened.tab } };
       }
-      // Listings came, and none of them is the product: what the store showed instead.
-      const unmatched = !offers.length && found.offers.length > 0;
-      if (!offers.length && !unmatched) {
+      // A failed search is never "no such product": its refusal or its error is found first.
+      const confirmed = offers.some((offer) => offer.match?.fit === "match" || offer.match?.fit === "close");
+      if (!confirmed) {
         const refusal = blockedSearch(broker, operation, opened.tab, page.url());
         if (refusal) blocked = `its search service refused automated browsing (${refusal})`;
         else if (/something went wrong|try again later|temporarily unavailable/i.test(textOf(querySelector(doc, "main") ?? querySelector(doc, "body") ?? doc).slice(0, 20_000))) blocked = "its search failed for this computer (it may serve only visitors in its country, or refuse automated browsing)";
       }
+      // Listings were read and none of them is the product: it could not be confirmed there, and the closest say why not.
+      const unmatched = !blocked && !confirmed && found.offers.length > 0;
       let shotError = "";
       // A grid's picture starts at its first product, below the store's header and filters, so its prices show.
       if (!recipe.shotTop && (offers.length || unmatched)) {
@@ -406,8 +411,10 @@ export async function shopStores(broker: BrowserBroker, operation: string, input
         });
       const screenshot = shot ? { screenshot: basename(shot.path) } : {};
       if (unmatched) {
-        const note = `${recipe.name} lists no ${asked.wanted.replace(/^the /, "")}: its results held ${whatWasListed(found.offers, asked)}.${placeNote ? ` ${placeNote}` : ""}${shotError}`;
-        return { result: { ...base, status: "no_results", note, mode: "browser", ...(shown ? { shown } : {}), ...more, ...screenshot }, file: shot ?? undefined };
+        const closest = (offers.length ? offers : closestOffers(found.offers, query, Math.min(max, 3))).map((offer) => ({ ...offer, title: hideSecrets(offer.title, rules) }));
+        const count = found.offers.length;
+        const note = `Couldn't confirm ${asked.wanted.replace(/^the /, "a ")} at ${recipe.name}: none of the ${count} listing${count === 1 ? "" : "s"} read is it (${whatWasListed(found.offers, asked)}); the closest are given.${secondNote}${placeNote ? ` ${placeNote}` : ""}${shotError}`;
+        return { result: { ...base, status: "no_results", offers: closest, note, mode: "browser", ...(shown ? { shown } : {}), ...more, ...screenshot }, file: shot ?? undefined };
       }
       // Only sponsored cards without prices (the results themselves never loaded): read like a refused search.
       if (offers.length && offers.every((offer) => offer.price === null || offer.sponsored)) {

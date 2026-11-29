@@ -200,6 +200,16 @@ export function rankOffers(offers: readonly Offer[], query: string, max: number)
     .map((row) => ({ ...row.offer, match: { fit: row.found.fit, why: row.found.why } }));
 }
 
+/** The listings closest to the product when none of them is it, each with why it is not. */
+export function closestOffers(offers: readonly Offer[], query: string, max: number): Offer[] {
+  const asked = productQuery(query);
+  return offers
+    .map((offer, index) => ({ offer, index, found: matchOffer(offer, asked) }))
+    .sort((a, b) => b.found.score - a.found.score || a.index - b.index)
+    .slice(0, max)
+    .map((row) => ({ ...row.offer, match: { fit: row.found.fit, why: row.found.why } }));
+}
+
 /** Offers for a store's page: its recipe, else structured data, else prices beside product links. */
 export function storeOffers(doc: HtmlElement, recipe: StoreRecipe, base: string): { offers: Offer[]; source: "recipe" | "structured" | "prices" | "none" } {
   const fromRecipe = recipe.generic ? [] : recipeOffers(doc, recipe, base);

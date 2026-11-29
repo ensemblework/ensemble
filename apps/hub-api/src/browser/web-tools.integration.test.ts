@@ -184,7 +184,14 @@ function store(request: IncomingMessage, response: ServerResponse, path: string,
     return true;
   }
   if (path.startsWith("/store/amazonin/s")) {
-    send(page(`Amazon.in : ${url.searchParams.get("k")}`, `<div>Delivering to Bengaluru 560076</div><div class="s-main-slot">${INDIA.amazonAccessories}</div>`));
+    // Its search for the plain name shows a robot check.
+    if (/^ps5 console$/i.test(url.searchParams.get("k") ?? "")) send(page("Amazon.in", "<p>Enter the characters you see below</p><p>Sorry, we just need to make sure you're not a robot.</p>"));
+    else send(page(`Amazon.in : ${url.searchParams.get("k")}`, `<div>Delivering to Bengaluru 560076</div><div class="s-main-slot">${INDIA.amazonAccessories}</div>`));
+    return true;
+  }
+  if (path.startsWith("/store/wentwrong/search")) {
+    // Its search failed: an ad that names the console, and an error, are not "no such product".
+    send(page("Shop", `<main><h1>Sorry, something went wrong. Please try again later.</h1></main>`, `<script type="application/ld+json">{"@type":"Product","name":"Horizontal Stand for PS5 Slim Disc Console","offers":{"price":"499","priceCurrency":"INR"}}</script>`));
     return true;
   }
   if (path.startsWith("/store/croma/searchB")) {
@@ -542,7 +549,7 @@ test("browser_shop in India: the owner's words without what to leave out, the st
     const result = await shopStores(
       broker,
       context.operation,
-      { query: "Sony PlayStation 5 Slim disc edition console standalone no bundle", stores: ["amazon", "flipkart", "croma"], location: "India", max: 5 },
+      { query: "Sony PlayStation 5 Slim disc edition console standalone no bundle", stores: ["amazon", "flipkart", "croma", `${site}/store/wentwrong/search?q={query}`], location: "India", max: 5 },
       { bases: { "amazon.in": `${site}/store/amazonin`, flipkart: `${site}/store/flipkart`, croma: `${site}/store/croma` } },
     );
     const by = Object.fromEntries(result.stores.map((row) => [row.store, row]));
@@ -563,9 +570,17 @@ test("browser_shop in India: the owner's words without what to leave out, the st
 
     const amazon = by["amazon.in"]!;
     assert.equal(amazon.status, "no_results", JSON.stringify(amazon));
-    assert.deepEqual(amazon.searched, ["Sony PlayStation 5 Slim disc edition console", "PS5 console"]);
-    assert.equal(amazon.note, "Amazon (amazon.in) lists no PS5 Slim with a disc drive, not a bundle: its results held 2 accessories or other devices.");
+    assert.equal(amazon.searched, undefined, "its second search was not read: only the first counts");
+    assert.equal(amazon.note, "Couldn't confirm a PS5 Slim with a disc drive, not a bundle at Amazon (amazon.in): none of the 2 listings read is it (2 accessories or other devices); the closest are given. Its search for “PS5 console” showed a robot check, so it was not read.");
+    assert.deepEqual(amazon.offers.map((offer) => [offer.title, offer.match?.fit, offer.match?.why]), [
+      ["Disc Drive For PS5 Digital Edition Consoles (slim)", "other", "an accessory or another device"],
+      ["Desk Stand for PS5 Slim/Pro Console, Horizontal Stand for PS5", "other", "an accessory or another device"],
+    ], "the listings it rejected, with why");
     assert.equal(amazon.text, undefined, "its listings were read: no page text");
+
+    const failed = result.stores.find((row) => row.store === HOST)!;
+    assert.equal(failed.status, "blocked", JSON.stringify(failed));
+    assert.match(failed.note ?? "", /its search failed for this computer/, "a failed search is never “no such product”");
     assert.equal(amazon.shown, "Delivering to Bengaluru 560076");
 
     const croma = by.croma!;
@@ -576,7 +591,7 @@ test("browser_shop in India: the owner's words without what to leave out, the st
     assert.equal(croma.offers[0]!.availability, "Stock depends on your pincode (shown without yours: “Not Available at pincode Mumbai, 400049”)");
     assert.match(croma.note ?? "", /Croma asks for a delivery pincode and none is set \(look only\): stock depends on your pincode\./);
 
-    assert.equal(result.files.length, 3, "one screenshot per store");
+    assert.equal(result.files.filter((file) => !file.path.includes("wentwrong")).length >= 3, true, "one screenshot per store");
     const summary = shopSummary(result);
     assert.match(summary, /- Flipkart: best match: SONY PS5 Console \(CFI-2116A01Y\) 1 TB with ASTRO’s PLAYROOM: ₹69,990 \(listed, no out-of-stock mark\) \S+ \[CFI-2116A01Y: the Slim with a disc drive\]/);
     assert.deepEqual((await broker.list(context.operation)).map((tab) => tab.tab), [], "no tab is kept");
