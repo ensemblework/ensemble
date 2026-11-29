@@ -703,7 +703,7 @@ const runCursor: Driver = async ({ spec, io, bin, folder, mcp, files, session, j
       if (reply.chunk(update.content.text)) io.onDelta("\n\n");
       io.onDelta(update.content.text);
     } else {
-      if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") reply.tool();
+      if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") reply.tool(update as { sessionUpdate?: string; status?: unknown });
       logAcpTool(tools, update as Record<string, unknown>);
     }
   };
@@ -986,7 +986,7 @@ const runAcpTurn =
         if (reply.chunk(update.content.text)) io.onDelta("\n\n");
         io.onDelta(update.content.text);
       } else {
-        if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") reply.tool();
+        if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") reply.tool(update as { sessionUpdate?: string; status?: unknown });
         logAcpTool(tools, update as Record<string, unknown>);
       }
     };

@@ -33,3 +33,30 @@ test("a turn that ends on a tool call keeps its last message with words; one wit
 
   assert.equal(acpReply().text(), "");
 });
+
+test("a late update of a finished tool call does not split the final message; only a call starting does", () => {
+  const reply = acpReply();
+  reply.chunk("Reading the files.");
+  reply.tool({ sessionUpdate: "tool_call", status: "pending" });
+  reply.chunk("The build passes; ");
+  // The earlier call's completion arrives between chunks of the answer.
+  reply.tool({ sessionUpdate: "tool_call_update", status: "completed" });
+  reply.chunk("all 12 tests are green.");
+  assert.equal(reply.text(), "The build passes; all 12 tests are green.");
+  reply.tool({ sessionUpdate: "tool_call_update", status: "in_progress" });
+  reply.chunk("One more check: lint is clean.");
+  assert.equal(reply.text(), "One more check: lint is clean.");
+});
+
+test("a bare closing line after a substantive message keeps that message with it", () => {
+  const reply = acpReply();
+  reply.chunk("I compared the three vendors: Fieldnote is cheapest at 41 euros a month, Ledgerly costs 55 and Tallybook 63, all with the same seats and support, and Fieldnote's annual plan saves another 10 percent.");
+  reply.tool({ sessionUpdate: "tool_call" });
+  reply.chunk("Done.");
+  assert.match(reply.text(), /^I compared the three vendors[\s\S]*\n\nDone\.$/);
+  const narrated = acpReply();
+  narrated.chunk("Reading the pages of the vendors.");
+  narrated.tool({ sessionUpdate: "tool_call" });
+  narrated.chunk("Fieldnote is cheapest at 41 euros a month.");
+  assert.equal(narrated.text(), "Fieldnote is cheapest at 41 euros a month.");
+});

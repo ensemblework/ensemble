@@ -1,5 +1,6 @@
 import { copilotEventFromSubAgent } from "../workspace/engines/sub-agents.js";
 import type { OwnToolLog } from "./own-tools.js";
+import { finalReply } from "./acp-output.js";
 
 /**
  * Consume only events emitted by the Copilot process Ensemble started for this turn. The reply is the agent's
@@ -9,6 +10,8 @@ import type { OwnToolLog } from "./own-tools.js";
 export function copilotOutput(model: string | null, onDelta: (text: string) => void, tools?: OwnToolLog) {
   const result = { text: "", model, tokensIn: null as number | null, tokensOut: null as number | null, costUsd: null };
   let streamed = "";
+  /** The message before the last one with words: a bare closing line keeps it (`finalReply`). */
+  let previous = "";
   /** Whether a message of the turn's own was streamed or ended yet: the next one starts apart from it on the live row. */
   let spoke = false;
   const valid = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -45,7 +48,10 @@ export function copilotOutput(model: string | null, onDelta: (text: string) => v
           spoke = true;
         }
         const whole = data.content.trim() ? data.content : streamed;
-        if (whole.trim()) result.text = whole;
+        if (whole.trim()) {
+          if (result.text.trim()) previous = result.text;
+          result.text = whole;
+        }
         streamed = "";
       }
     },
@@ -72,6 +78,10 @@ export function copilotOutput(model: string | null, onDelta: (text: string) => v
       return { totals: { in: tokensIn, out: tokensOut }, applied: true };
     },
     // Words streamed after the last whole message (a turn cut off mid-message) are its last message.
-    finish() { result.text = (streamed.trim() ? streamed : result.text).trim(); return result; },
+    finish() {
+      const cut = Boolean(streamed.trim());
+      result.text = finalReply(cut ? result.text : previous, cut ? streamed : result.text);
+      return result;
+    },
   };
 }

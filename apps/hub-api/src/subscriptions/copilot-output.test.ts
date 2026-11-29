@@ -56,3 +56,14 @@ test("an empty last message leaves the last one with words; words streamed after
   deltasOnly.line(JSON.stringify({ type: "assistant.message", data: { content: "" } }));
   assert.equal(deltasOnly.finish().text, "Only streamed.");
 });
+
+test("a bare closing message after a substantive one keeps that one with it", () => {
+  const output = copilotOutput(null, () => undefined);
+  const long = "I compared the three vendors: Fieldnote is cheapest at 41 euros a month, Ledgerly costs 55 and Tallybook 63, all with the same seats and support, and Fieldnote's annual plan saves another 10 percent.";
+  for (const event of [
+    { type: "assistant.message", data: { content: long } },
+    { type: "tool.execution_start", data: { toolName: "bash" } },
+    { type: "assistant.message", data: { content: "Done." } },
+  ]) output.line(JSON.stringify(event));
+  assert.equal(output.finish().text, `${long}\n\nDone.`);
+});
