@@ -41,6 +41,7 @@ async function onDisk() {
     DATABASE_URL: "postgresql://eval_computer:eval_computer@127.0.0.1:1/ensemble_eval_computer",
   });
   process.env.ENSEMBLE_NODE_CHECKLIST_MODEL ??= "off";
+  process.env.ENSEMBLE_NODE_VISION_MODEL ??= "off";
   for (const bucket of ["LOGIN", "SIGNUP", "EMAIL", "MODEL", "TOKEN", "DEVICE", "CLI_START", "CLI_TOKEN", "MCP", "LINK_READ", "LINK_WRITE"]) process.env[`ENSEMBLE_RATE_${bucket}_LIMIT`] = "0";
   delete process.env.ENSEMBLE_DESKTOP_TOKEN;
   const { openDesktopDatabase, closeDesktopDatabase } = await import("../../../apps/hub-api/src/lib/pglite-engine.js");
