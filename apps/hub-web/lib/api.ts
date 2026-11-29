@@ -31,6 +31,8 @@ let knownSettings: Settings | null = null;
 const knownRecords = new Map<string, SaveObject>();
 const recordCollection = /^\/api\/(tasks|people|projects|repos|meetings\/sessions|deliverables|skills|plots|routines|comments)(?:\/([a-zA-Z0-9-]+))?$/;
 const preferencePath = (key: string) => `/api/preferences/${encodeURIComponent(key)}`;
+/** The largest body sent with `keepalive`, under the browsers' 64 KB limit with room for another small one. */
+export const KEEPALIVE_BYTES = 48_000;
 /** Request order, so a list read that started before a save finished cannot put the older copy back as the save base. */
 let requestClock = 0;
 const writtenAt = new Map<string, number>();
@@ -247,11 +249,15 @@ export async function request<T>(path: string, init?: RequestInit & { json?: unk
   const external = explicit ?? currentExternalSignal();
   const tracked = trackRequest(external, path, surviveNavigation);
   let response: Response;
+  const body = json === undefined ? rest.body : JSON.stringify(base && saveObject(json) ? { ...json, _base: base } : json);
+  // Browsers refuse a keepalive body over 64 KB (all such requests in flight together): a bigger one goes as a normal request.
+  const keepalive = Boolean(rest.keepalive) && typeof body === "string" && new Blob([body]).size <= KEEPALIVE_BYTES;
   try {
     response = await fetch(`${direct ? HUB_API : API}${path}`, {
       ...rest,
+      keepalive,
       signal: tracked.signal,
-      body: json === undefined ? rest.body : JSON.stringify(base && saveObject(json) ? { ...json, _base: base } : json),
+      body,
       headers: {
         ...placeHeaders(),
         ...zoneHeader(),
@@ -638,36 +644,6 @@ export type RepoRecord = {
 
 export type PreferenceRecord = { id: string; key: string; value: unknown; source: string; confidence: number; evidence: string[] };
 
-export type BoardCard = {
-  id: string;
-  lane: "people" | "projects" | "repos" | "meetings" | "artifacts";
-  kind: "people" | "project" | "repo" | "meeting" | "artifact";
-  title: string;
-  subtitle: string | null;
-  meta: string | null;
-  initials: string;
-  chips: string[];
-  projectIds: string[];
-  personIds: string[];
-  repoIds: string[];
-  artifactKind: string | null;
-  progress: { done: number; total: number } | null;
-  members: string[];
-  language: string | null;
-  day: string | null;
-  month: string | null;
-  activity: Array<{ id: string; title: string; when: string }>;
-  href?: string | null;
-};
-
-export type BoardPayload = {
-  view: "board" | "grid" | "list" | "graph";
-  group: "kind" | "project";
-  groups: Record<string, string[]>;
-  kinds?: Array<BoardCard["lane"]> | null;
-  lanes: Array<{ id: BoardCard["lane"]; label: string; cards: BoardCard[] }>;
-};
-
 /** Which app an item came from. `app` is a BrandLogo key; null when only a label is known. */
 export type ArtifactOrigin = { app: string | null; label: string };
 
@@ -743,14 +719,20 @@ export type RunSummary = {
   error: string | null;
   /** The model that answered when the run reported it, else the one asked for. */
   model: string | null;
+  /** Credits, only for a provider that counts them (Metrics' rule, hub-api `shownCost`). */
   credits: number | null;
-  /** The harness's own cost estimate (agent runs). */
+  /** Dollars, only for a provider billed per token: the harness's own figure, else an estimate. */
   costUsd?: number | null;
   /** Ensemble agent, Claude Code, Codex, Cursor or GitHub Copilot, for agent runs. */
   engineName?: string | null;
   where?: RunJob["where"] | null;
   deviceName?: string | null;
+  jobId?: string | null;
   jobStatus?: AgentJob["status"] | null;
+  /** The task's newest job stopped and is the caller's to run: Run again. */
+  canRetry?: boolean;
+  /** False while the run is going or waits for an approval: Delete is refused. */
+  deletable?: boolean;
   /** What Ensemble's own runs of the run's checks showed; null when none ran. */
   verified?: RunVerified | null;
   toolCalls?: number | null;
@@ -806,6 +788,9 @@ export type RunDetail = {
   assignmentInstructions?: string | null;
   task: { id: string; title: string };
   steps: RunStep[];
+  /** The same cost as the run's history row. */
+  cost?: { costUsd: number | null; credits: number | null };
+  canRetry?: boolean;
   approvals?: Array<{ id: string; title: string; kind: string; decision: string | null; requestedAt: string; decidedAt: string | null; stepIndex: number | null }>;
   /** How it ended, each state apart (hub-api workspace/completion.ts); null for runs without a record. */
   /** The skills the run was given (`keepRunContext`); empty when none. */
@@ -861,8 +846,12 @@ export type AgentJob = {
   kind: "research" | "code";
   status: "queued" | "claimed" | "running" | "stopping" | "waiting_approval" | "blocked" | "succeeded" | "failed" | "cancelled" | "interrupted";
   position: number | null;
-  /** A queued job only: why it has not started (the pause, a running task it waits for, every slot in use). */
+  /** A queued job only: why it has not started (the pause, a task it waits for, every slot in use). */
   waitingFor?: string | null;
+  /** The same, in a few words for the queue card ("After: <task>"). */
+  waitingBrief?: string | null;
+  /** A waiting job only: what it asks the person, answered in Needs me. */
+  request?: { kind: "question" | "approval"; id: string; text: string } | null;
   executionMode: "sandbox" | "native";
   delivery: "local" | "commit" | "push";
   useCredentials: boolean;
@@ -962,9 +951,11 @@ export type WorkspaceBoard = {
   queued: AgentJob[];
   running: AgentJob[];
   waiting: AgentJob[];
-  stopped: AgentJob[];
-  completed: AgentJob[];
+  /** Runs waiting for an approval with no waiting job on the board (Needs me lists them too). */
+  requests: WaitingRunRequest[];
 };
+
+export type WaitingRunRequest = { id: string; kind: "approval"; runId: string; taskId: string; title: string; text: string; requestedAt: string };
 
 /** What the agent's commands run inside on this computer. */
 export type SandboxCaps = {
@@ -1815,18 +1806,15 @@ export const api = bindClient({
 
   // context
   entities: () => get<{ entities: Entity[] }>("/api/entities"),
-  contextBoard: () => get<BoardPayload>("/api/context/board"),
-  saveContextOrder: (body: Pick<BoardPayload, "view" | "group" | "groups"> & { lanes: Record<string, string[]> }) =>
-    put<{ ok: boolean }>("/api/context/order", body),
   people: () => get<{ people: PersonRecord[] }>("/api/people"),
   createPerson: (data: { name: string; email?: string; role?: string; relationship?: string }) => post("/api/people", data),
   patchPerson: (id: string, data: Record<string, unknown>) => patch(`/api/people/${id}`, data),
-  deletePerson: (id: string) => del(`/api/people/${id}`),
+  deletePerson: (id: string) => del<{ undoEntryId?: string | null }>(`/api/people/${id}`),
   projects: () => get<{ projects: ProjectRecord[] }>("/api/projects"),
   project: (id: string) => get<{ project: ProjectDetail }>(`/api/projects/${id}`),
   createProject: (data: { name?: string; summary?: string } = {}) => post<{ project: { id: string; name: string } }>("/api/projects", data),
   patchProject: (id: string, data: Record<string, unknown>, base?: SaveObject) => patch<{ ok: boolean; project: { content: PageDocument | null; notes: string } }>(`/api/projects/${id}`, data, base),
-  deleteProject: (id: string) => del(`/api/projects/${id}`),
+  deleteProject: (id: string) => del<{ undoEntryId?: string | null }>(`/api/projects/${id}`),
   repos: () => get<{ repos: RepoRecord[] }>("/api/repos"),
   addRepo: (fullName: string) => post("/api/repos", { fullName }),
   patchRepo: (id: string, data: Record<string, unknown>) => patch(`/api/repos/${id}`, data),
@@ -1887,11 +1875,14 @@ export const api = bindClient({
     ),
 
   // runs & workspace
-  runs: (take = 20) => get<{ runs: RunSummary[]; total: number }>(`/api/runs${qs({ take })}`),
+  runs: (take = 20, skip = 0) => get<{ runs: RunSummary[]; total: number }>(`/api/runs${qs({ take, ...(skip ? { skip } : {}) })}`),
   run: (id: string) => get<{ run: RunDetail; job: RunJob | null }>(`/api/runs/${id}`),
   runFeedback: (id: string, text: string, start: boolean) => post<{ jobId: string | null }>(`/api/runs/${id}/feedback`, { id: crypto.randomUUID(), text, start }),
   deleteRun: (id: string) => del(`/api/runs/${id}`),
-  workspace: () => get<WorkspaceBoard>("/api/workspace"),
+  /** Undoes deleteRun. */
+  restoreRun: (id: string) => post<void>(`/api/runs/${id}/restore`),
+  /** Live jobs only: Runs shows stopped and finished work in its history. */
+  workspace: () => get<WorkspaceBoard>("/api/workspace?live=1"),
   assign: (data: AssignInput) => post<{ jobId: string }>("/api/agent/assign", data),
   /** Every thread of the Code tab's agent, newest first (each with its place). */
   codeThreads: () => get<{ threads: CodeThread[] }>("/api/agent/threads"),
@@ -1973,7 +1964,8 @@ export const api = bindClient({
   unpairRemote: () => post<RemoteMac>("/api/remote/unpair"),
   pauseAgent: () => post<{ stopped: number; cancelled: number }>("/api/agent/pause"),
   resumeAgent: () => post("/api/agent/resume"),
-  stopAll: () => post<{ stopped: number; cancelled: number }>("/api/agent/stop-all"),
+  /** Up next's Cancel queued: the queued jobs only. */
+  cancelQueued: () => post<{ cancelled: number }>("/api/agent/cancel-queued"),
   stopActivity: (id: string) => post(`/api/activity/${encodeURIComponent(id)}/stop`),
 
   // terminal
@@ -2303,7 +2295,8 @@ export const api = bindClient({
   plot: (id: string) => get<{ plot: { id: string; title: string; datasetId: string | null; config: unknown; code: string }; spark: number[] }>(`/api/plots/${id}`),
   createPlot: (body?: { title?: string; datasetId?: string }) => post<{ plot: { id: string; title: string } }>("/api/plots", body ?? {}),
   createPlotSpace: () => post<{ plot: { id: string; title: string } }>("/api/plots", { title: "Untitled space", config: emptyWorkspace() }),
-  updatePlot: (id: string, body: { title?: string; datasetId?: string | null; config?: unknown; code?: string }) => patch<{ plot: { id: string } }>(`/api/plots/${id}`, body),
+  updatePlot: (id: string, body: { title?: string; datasetId?: string | null; config?: unknown; code?: string }, options: { keepalive?: boolean } = {}) =>
+    request<{ plot: { id: string } }>(`/api/plots/${id}`, { method: "PATCH", json: body, base: knownRecords.get(`/api/plots/${id}`), surviveNavigation: true, ...(options.keepalive ? { keepalive: true } : {}) }),
   duplicatePlot: (id: string) => post<{ plot: { id: string; title: string } }>(`/api/plots/${id}/duplicate`),
   deletePlot: (id: string) => del<void>(`/api/plots/${id}`),
   createPlotDataset: (body: Record<string, unknown>) =>
@@ -2322,8 +2315,12 @@ export const api = bindClient({
     get<{ code: string; datasets: Array<{ name: string; columns: string[]; rows: Array<Array<string | number | null>> }> }>(`/api/plots/${id}/render-input${qs({ accent })}`),
   plotWorkspace: (id?: string) =>
     get<{ workspace: { id: string; title: string; config: unknown; code: string; updatedAt: string } }>(`/api/plots/workspace${qs({ id })}`),
-  savePlotWorkspace: (body: { id?: string; config: unknown; code?: string; title?: string }) =>
-    request<{ workspace: { id: string; config: unknown; code: string } }>("/api/plots/workspace", { method: "PUT", json: body, base: body.id ? knownRecords.get(`/api/plots/${body.id}`) : undefined }),
+  /**
+   * Survives leaving the page it was made on; `keepalive` also survives closing the tab. `base`: the copy the
+   * edit was made on. Without it, the last copy this tab read, which a later read may have moved on.
+   */
+  savePlotWorkspace: (body: { id?: string; config: unknown; code?: string; title?: string }, options: { keepalive?: boolean; base?: SaveObject | null } = {}) =>
+    request<{ workspace: { id: string; title: string; config: unknown; code: string; updatedAt: string } }>("/api/plots/workspace", { method: "PUT", json: body, base: options.base ?? (body.id ? knownRecords.get(`/api/plots/${body.id}`) : undefined), surviveNavigation: true, ...(options.keepalive ? { keepalive: true } : {}) }),
   deletePlotDataset: (id: string) => del<void>(`/api/plots/datasets/${id}`),
   diagramFreshness: (id: string) => get<{ stale: boolean; reasons: string[] }>(`/api/diagrams/${id}/freshness`),
   layout: (surface: "today" | "context" | "board") =>
@@ -2429,6 +2426,7 @@ export const api = bindClient({
       artifacts: Array<{ id: string; title: string; projectId: string | null; ts: string }>;
       meetings: Array<{ id: string; title: string; personIds: string[]; projectId: string | null; updatedAt: string }>;
       projects: Array<{ id: string; name: string; done: number; total: number }>;
+      projectTotal?: number;
       events: Array<{ id: string; title: string; start: string }>;
       pages: Array<{ taskId: string; title: string; projectId: string | null; lines: string[] }>;
     }>("/api/widgets/feed"),

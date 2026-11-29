@@ -79,7 +79,7 @@ assert.equal(undone, before, `undo left ${undone}, started at ${before}`);
 console.log("canvas undo ok", { before, added, undone });
 await page.screenshot({ path: "/opt/cursor/artifacts/desk/step2/diagram-undo.png" });
 
-await page.goto(`${WEB}/context?view=graph`, { waitUntil: "networkidle" });
+await page.goto(`${WEB}/context?tab=graph`, { waitUntil: "networkidle" });
 await page.getByRole("button", { name: "Diagrams" }).waitFor();
 const canvas = page.getByRole("img", { name: "Context graph" }).or(page.locator('canvas[aria-label="Context graph"]'));
 await canvas.waitFor();

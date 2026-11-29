@@ -107,7 +107,7 @@ Other Hub writes follow the person's policy (default "Just do it", undoable). Vi
 | Surface | Stored in | Limits |
 | --- | --- | --- |
 | Profile Today desk | Preference `desk.layout.<desk>` | 12-column grid; tiles up to 12 columns and 8 rows, at least 3 × 2 (more for some tiles, `tileLimits`) |
-| Context panel | Preference `desk.context.<desk>.<tab>` | As desks |
+| Context panel | Preference `desk.context.<desk>.<tab>` | As desks. Always the tiles the tab shows (without a desk template, the default desk's); Overview, Repos and added tabs have tiles, People, Projects and Graph do not. Context has no widgets view |
 | Board overview | Preference `desk.board.insights` | At most four tiles on a 12-column grid of 80 px rows, sized like Today tiles (`sizes`, `insightSize`); a tile without a size shares the row with the others |
 | Today's widgets view | `/api/layouts/:surface` | Per-tile filters live here only; Board has no widgets view |
 

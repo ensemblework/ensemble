@@ -1256,3 +1256,99 @@
     transform: none;
   }
 }
+
+/* The swatch on a colour menu's button shows the colour picked; "A" is the shape's or line's own. */
+.dg-swatch.is-current {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+}
+.dg-color-menu {
+  display: grid;
+  grid-template-columns: repeat(6, 22px);
+  gap: 6px;
+  padding: 8px;
+}
+.dg-color-menu .dg-hex {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.dg-color-menu .dg-hex input[type="color"] {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.dg-color-menu .dg-hex input:not([type="color"]) {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  outline: none;
+  font-size: 12.5px;
+}
+
+/* The Layout menu's rows of choices: a label, then small buttons; the one in use is pressed. */
+.dg-menu-section {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--line);
+}
+.dg-menu-label {
+  width: 56px;
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.dg-menu-chip {
+  display: inline-grid;
+  place-items: center;
+  min-width: 28px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 7px;
+  color: var(--ink);
+  font-size: 12px;
+}
+.dg-menu-chip:hover,
+.dg-menu-chip:focus-visible {
+  background: var(--hover, color-mix(in srgb, var(--ink) 8%, transparent));
+}
+.dg-menu-chip[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+/* X, Y, W, H for one block: each a small box with its letter inside. */
+.dg-box {
+  gap: 4px;
+}
+.dg-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-size: 12px;
+}
+.dg-field > span {
+  color: var(--muted);
+}
+.dg-field > input {
+  width: 4ch;
+  border: 0;
+  outline: none;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}

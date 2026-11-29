@@ -1,7 +1,7 @@
 "use client";
 
 import { Handle, NodeResizer, Position, type Node, type NodeProps } from "@xyflow/react";
-import { LABEL_SIZE, labelMetrics, labelPadding, outlineSize, paintFor, shapeGeometry, textFrame, textStyle, type PortName, type ShapeId, type TextStyle } from "@ensemble/block-diagrams";
+import { LABEL_SIZE, labelMetrics, labelPadding, outlineSize, paintFor, shapeGeometry, textFrame, textStyle, type Align, type PortName, type ShapeId, type TextStyle, type VAlign } from "@ensemble/block-diagrams";
 import { Lock } from "lucide-react";
 import { useEffect, useState, type CSSProperties } from "react";
 import { useDiagramTheme } from "./glyph";
@@ -20,6 +20,8 @@ export type ShapeNodeData = Sizing & {
   shape: ShapeId;
   color: string | null;
   font?: TextStyle;
+  align?: Align;
+  valign?: VAlign;
   locked: boolean;
   /** Locked itself or inside a locked group: it cannot be dragged or resized. */
   held?: boolean;
@@ -33,6 +35,7 @@ export type ShapeNodeData = Sizing & {
 export type TextNodeData = Sizing & {
   text: string;
   font?: TextStyle;
+  align?: Align;
   locked: boolean;
   held?: boolean;
   readOnly?: boolean;
@@ -56,6 +59,10 @@ export type GroupNodeData = {
   holdsLocked: boolean;
   readOnly?: boolean;
   problem?: boolean;
+  /** The title is being typed (a new group, or a double-click on it). */
+  editing?: boolean;
+  onRename?: (label: string) => void;
+  onEditEnd?: () => void;
 };
 
 function side(port: PortName): Position {
@@ -125,8 +132,16 @@ export function ShapeNode({ data, selected, width, height }: NodeProps<Node<Shap
         {geometry.details ? <path d={geometry.details} fill="none" stroke={paint.stroke} strokeWidth={1.15} strokeLinecap="round" /> : null}
       </svg>
       <div
-        className="absolute inset-0 flex items-center justify-center overflow-hidden text-center"
-        style={{ padding: labelPadding(data.shape, w, h), color: paint.text, ...fontCss(data.font, LABEL_SIZE.block, 500) }}
+        className="absolute inset-0 flex overflow-hidden"
+        style={{
+          padding: labelPadding(data.shape, w, h),
+          color: paint.text,
+          ...fontCss(data.font, LABEL_SIZE.block, 500),
+          // The label's place in the block: across (align) and down (valign), as in exports.
+          justifyContent: data.align === "left" ? "flex-start" : data.align === "right" ? "flex-end" : "center",
+          alignItems: data.valign === "top" ? "flex-start" : data.valign === "bottom" ? "flex-end" : "center",
+          textAlign: data.align ?? "center",
+        }}
         onDoubleClick={(event) => {
           event.stopPropagation();
           if (!data.readOnly) setEditing(true);
@@ -190,7 +205,7 @@ export function TextNode({ data, selected, width, height }: NodeProps<Node<TextN
     else setDraft(data.text);
   };
   // Text boxes keep the looser 1.6 leading they always had (20 px at 12.5).
-  const font = fontCss(data.font, LABEL_SIZE.text, 500, 1.6);
+  const font = { ...fontCss(data.font, LABEL_SIZE.text, 500, 1.6), textAlign: data.align ?? "left" };
   return (
     <div
       className={["diagram-text", selected ? "is-selected" : "", data.problem ? "is-problem" : "", data.held ? "is-held" : ""].filter(Boolean).join(" ")}
@@ -222,7 +237,18 @@ export function TextNode({ data, selected, width, height }: NodeProps<Node<TextN
 }
 
 export function GroupNode({ data, selected }: NodeProps<Node<GroupNodeData>>) {
-  const handle = data.movable ? " diagram-group-handle" : "";
+  const [typing, setTyping] = useState(false);
+  const [draft, setDraft] = useState(data.label);
+  useEffect(() => setDraft(data.label), [data.label]);
+  const editing = typing || Boolean(data.editing);
+  const finish = (keep: boolean) => {
+    const next = draft.trim();
+    if (keep && next && next !== data.label) data.onRename?.(next);
+    else setDraft(data.label);
+    setTyping(false);
+    data.onEditEnd?.();
+  };
+  const handle = data.movable && !editing ? " diagram-group-handle" : "";
   const title = data.readOnly
     ? undefined
     : data.movable
@@ -242,9 +268,34 @@ export function GroupNode({ data, selected }: NodeProps<Node<GroupNodeData>>) {
           <span className={`diagram-group-edge is-left${handle}`} aria-hidden />
         </>
       ) : null}
-      <span className={`diagram-group-label${handle}`} title={title}>
+      <span
+        className={`diagram-group-label${handle}${editing ? " is-editing" : ""}`}
+        title={editing ? undefined : title}
+        onDoubleClick={(event) => {
+          if (data.readOnly || data.locked) return;
+          event.stopPropagation();
+          setTyping(true);
+        }}
+      >
         {data.locked ? <Lock size={10} strokeWidth={2.4} aria-label="Locked" className="shrink-0" /> : null}
-        <span className="diagram-group-title">{data.label}</span>
+        {editing ? (
+          <input
+            autoFocus
+            className="nodrag nopan diagram-group-input"
+            value={draft}
+            size={Math.max(4, draft.length + 1)}
+            aria-label="Group name"
+            onChange={(event) => setDraft(event.target.value)}
+            onBlur={() => finish(true)}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (event.key === "Enter") finish(true);
+              if (event.key === "Escape") finish(false);
+            }}
+          />
+        ) : (
+          <span className="diagram-group-title">{data.label}</span>
+        )}
       </span>
     </div>
   );

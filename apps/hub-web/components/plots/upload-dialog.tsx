@@ -1,7 +1,7 @@
 "use client";
 
 import { ClipboardPaste, Link2, UploadCloud } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE, type LinkChoice } from "@ensemble/shared-types";
 import { API, ApiError, api } from "@/lib/api";
 import { parseTableInBrowser, usePythonStatus } from "@/lib/plots/browser-python";
@@ -99,14 +99,25 @@ function Bar({ percent, label }: { percent: number | null; label: string }) {
   );
 }
 
+/** "pasted", or "pasted 2" when a table on the canvas already has that name, so `load()` can tell them apart. */
+export function freshName(base: string, taken: string[]): string {
+  if (!taken.includes(base)) return base;
+  let index = 2;
+  while (taken.includes(`${base} ${index}`)) index += 1;
+  return `${base} ${index}`;
+}
+
 export function UploadDialog({
   open,
   existing,
+  tableNames = [],
   onClose,
   onAccept,
 }: {
   open: boolean;
   existing: Array<{ name: string; type: string; source: string }>;
+  /** The names of the tables already on the canvas. */
+  tableNames?: string[];
   onClose: () => void;
   onAccept: (dataset: Dataset, links: Record<string, LinkChoice>) => void;
 }) {
@@ -124,6 +135,11 @@ export function UploadDialog({
   const python = usePythonStatus();
   const fileInput = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
+  // A table that arrives after the dialog was closed is not kept on the account.
+  const shown = useRef(open);
+  useEffect(() => {
+    shown.current = open;
+  }, [open]);
 
   const report: ReportProgress = (next, text) => {
     setPercent(next);
@@ -141,6 +157,10 @@ export function UploadDialog({
   };
 
   const finish = (dataset: Dataset) => {
+    if (!shown.current) {
+      void api.deletePlotDataset(dataset.id).catch(() => undefined);
+      return;
+    }
     const next: Record<string, LinkChoice> = {};
     for (const column of dataset.columns) {
       if (existing.some((item) => item.name === column.name)) next[column.name] = "separate";
@@ -214,7 +234,16 @@ export function UploadDialog({
     : [];
 
   return (
-    <PlotDialog open={open} onClose={() => { reset(); onClose(); }} title="Add data" description="Every chart on this canvas can use the table." width={560}>
+    <PlotDialog
+      open={open}
+      onClose={() => {
+        // Closing at the column review is Cancel: the table is not kept on the account.
+        if (pending) void api.deletePlotDataset(pending.id).catch(() => undefined);
+        shown.current = false;
+        reset();
+        onClose();
+      }}
+      title="Add data" description="Every chart on this canvas can use the table." width={560}>
       {pending ? (
         <div data-column-summary>
           <p className="text-[14px] font-semibold">{pending.name}</p>
@@ -371,7 +400,7 @@ export function UploadDialog({
                   }
                   setBusy(true);
                   setError("");
-                  void postDataset({ text: paste, filename: "pasted.csv" }, report).then(finish).catch((reason: unknown) => {
+                  void postDataset({ text: paste, filename: "pasted.csv", name: freshName("pasted", tableNames) }, report).then(finish).catch((reason: unknown) => {
                     setBusy(false);
                     setError(reason instanceof Error ? reason.message : "Could not read that paste.");
                   });

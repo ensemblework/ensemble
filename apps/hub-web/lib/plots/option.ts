@@ -13,6 +13,7 @@ import {
   plottedRows,
   seriesColor,
   prepareSeries,
+  sharedMeasure,
   valueAxisBounds,
   waterfallSteps,
   type AxisPlan,
@@ -95,8 +96,8 @@ function yTitleLayout(
   log: boolean,
   fontSize: number,
   format: PlotConfig["tickFormat"],
+  labelSize = Math.max(8, fontSize - 1),
 ): { nameGap: number; pad: number } {
-  const labelSize = Math.max(8, fontSize - 1);
   const widest = Math.max(14, ...axisTickLabels(bounds, log, format).map((text) => Math.ceil([...text].length * labelSize * 0.7)));
   const nameHalf = Math.ceil(fontSize * 0.75) + 2;
   const labelExtent = 8 + widest;
@@ -222,16 +223,18 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
   const showTitle = opts?.showTitle !== false && Boolean(config.title);
   const palette = colorsOf(config, theme);
   const text = { color: theme.ink, fontSize: config.fontSize };
+  // Ticks and legend keep the Hub's 12 px minimum on screen; a still picture keeps the size chosen in Style.
+  const small = opts?.print ? Math.max(8, config.fontSize - 1) : Math.max(12, config.fontSize - 1);
   const axis = {
     axisLine: { lineStyle: { color: theme.muted } },
     axisTick: { lineStyle: { color: theme.muted } },
-    axisLabel: { color: theme.muted, fontSize: Math.max(8, config.fontSize - 1), hideOverlap: false, formatter: (value: number | string) => (typeof value === "number" ? formatTick(value, config.tickFormat) : String(value)) },
+    axisLabel: { color: theme.muted, fontSize: small, hideOverlap: false, formatter: (value: number | string) => (typeof value === "number" ? formatTick(value, config.tickFormat) : String(value)) },
     splitLine: { show: config.grid, lineStyle: gridLook(config, theme, false) },
     minorSplitLine: { show: false, lineStyle: gridLook(config, theme, true) },
     minorTick: { show: false, splitNumber: config.minorDivisions },
     nameLocation: "middle",
     nameGap: 28,
-    nameTextStyle: { color: theme.muted, fontSize: Math.max(10, config.fontSize - 1) },
+    nameTextStyle: { color: theme.muted, fontSize: opts?.print ? Math.max(10, config.fontSize - 1) : small },
   };
   const base = {
     backgroundColor: "transparent",
@@ -254,7 +257,7 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
       config.legend === "none"
         ? { show: false }
         : {
-            textStyle: { color: theme.muted, fontSize: config.fontSize - 1 },
+            textStyle: { color: theme.ink, fontSize: small },
             type: "scroll",
             itemWidth: 14,
             itemHeight: 8,
@@ -601,7 +604,7 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
   // Labels turn only when they would run into each other: long ones, and more of them than the axis has room for
   // side by side. With the chart's width known that is measured (about 0.6 em a character); without it, guessed.
   const labelChars = categories.reduce((sum, label) => sum + Math.min(24, label.length) + 2, 0);
-  const labelRoom = opts?.width ? (opts.width - 90) / (Math.max(8, config.fontSize - 1) * 0.6) : compact ? 40 : 72;
+  const labelRoom = opts?.width ? (opts.width - 90) / (small * 0.6) : compact ? 40 : 72;
   const longLabel = categories.some((label) => label.length > 8) && labelChars > labelRoom;
   const sideBits = (side: "x" | "y", log: boolean, bounds?: { min: number | null; max: number | null }, plan?: AxisPlan | null) => {
     const mode = side === "x" ? config.xTicks : config.yTicks;
@@ -654,8 +657,12 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
     max: plan ? plan.max : log ? undefined : bounds.max ?? undefined,
   });
   const right = built.some((item) => item.axis === "right");
-  const leftName = config.yTitleLeft || built.find((series) => series.axis !== "right")?.name || "";
-  const rightName = config.yTitleRight || built.find((series) => series.axis === "right")?.name || "";
+  // An axis shared by several measures has no one name: the legend names them.
+  const sideName = (side: "left" | "right") => {
+    return sharedMeasure(built.filter((series) => (series.axis === "right") === (side === "right")).map((series) => series.name));
+  };
+  const leftName = config.yTitleLeft || sideName("left");
+  const rightName = config.yTitleRight || sideName("right");
   const legendBottom = config.legend === "bottom";
   const xTitled = Boolean(config.xTitle || config.x);
   const withError = (side: "left" | "right", bounds: { min: number | null; max: number | null }, log: boolean) => {
@@ -714,8 +721,8 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
   const leftAxis = leftPlan ? { min: leftPlan.min, max: leftPlan.max } : snap(withError("left", leftBounds, config.yLogLeft), nums("left"), config.yLogLeft, config.yMinLeft, config.yMaxLeft);
   const rightAxis = rightPlan ? { min: rightPlan.min, max: rightPlan.max } : snap(withError("right", rightBounds, config.yLogRight), nums("right"), config.yLogRight, config.yMinRight, config.yMaxRight);
   const xGap = compact ? 22 : 32;
-  const leftTitle = yTitleLayout(horizontal ? "" : leftName, leftAxis, config.yLogLeft, config.fontSize, config.tickFormat);
-  const rightTitle = yTitleLayout(horizontal ? "" : rightName, rightAxis, config.yLogRight, config.fontSize, config.tickFormat);
+  const leftTitle = yTitleLayout(horizontal ? "" : leftName, leftAxis, config.yLogLeft, config.fontSize, config.tickFormat, small);
+  const rightTitle = yTitleLayout(horizontal ? "" : rightName, rightAxis, config.yLogRight, config.fontSize, config.tickFormat, small);
   const xAxis = numericX ? value(config.xLog, config.xTitle || config.x || "", { min: null, max: null }, xGap, "x", xPlan) : horizontal ? value(config.xLog, config.xTitle, leftAxis, xGap, "x", leftPlan) : categoryAxis;
   const yAxis = horizontal
     ? categoryAxis

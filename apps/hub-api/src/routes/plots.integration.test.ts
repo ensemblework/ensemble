@@ -154,3 +154,33 @@ test("plots and datasets stay on the owner's account", async (t) => {
     await closed.close();
   }
 });
+
+test("a plot space keeps only its own live tables: a deleted or foreign one leaves instead of failing the save", async (t) => {
+  if (!(await databaseReady())) return t.skip("Postgres is not reachable");
+  const owner = await user("space-tables");
+  const other = await user("space-tables-other");
+  const own = await appFor(owner.id);
+  const theirs = await appFor(other.id);
+  try {
+    const table = async (app: typeof own, name: string) => (await app.inject({ method: "POST", url: "/api/plots/datasets", payload: { name, filename: `${name}.csv`, text: "step,loss\n1,0.9\n2,0.7\n" } })).json().dataset.id as string;
+    const kept = await table(own, "kept");
+    const gone = await table(own, "gone");
+    const foreign = await table(theirs, "foreign");
+    const space = (await own.inject({ method: "GET", url: "/api/plots/workspace" })).json().workspace;
+    const saved = await own.inject({ method: "PUT", url: "/api/plots/workspace", payload: { id: space.id, config: { kind: "workspace", datasetIds: [kept, gone, foreign] } } });
+    assert.equal(saved.statusCode, 200);
+    assert.deepEqual(saved.json().workspace.config.datasetIds, [kept, gone], "another account's table never stays");
+    assert.equal((await own.inject({ method: "DELETE", url: `/api/plots/datasets/${gone}` })).statusCode < 300, true);
+    const read = (await own.inject({ method: "GET", url: `/api/plots/workspace?id=${space.id}` })).json().workspace;
+    assert.deepEqual(read.config.datasetIds, [kept]);
+    const again = await own.inject({ method: "PUT", url: "/api/plots/workspace", payload: { id: space.id, config: { kind: "workspace", datasetIds: [kept, gone] } } });
+    assert.equal(again.statusCode, 200);
+    assert.deepEqual(again.json().workspace.config.datasetIds, [kept]);
+  } finally {
+    await own.close();
+    await theirs.close();
+    await prisma.plot.deleteMany({ where: { userId: { in: [owner.id, other.id] } } });
+    await prisma.plotDataset.deleteMany({ where: { userId: { in: [owner.id, other.id] } } });
+    await prisma.user.deleteMany({ where: { id: { in: [owner.id, other.id] } } });
+  }
+});

@@ -623,7 +623,7 @@ export function Board({ initialBoardLayout = null }: { initialBoardLayout?: Layo
                   motion={motion.sortable}
                   onOpen={peek.open}
                   onCreate={createNewTask}
-                  moreHref={column.id === "done" ? "/settings#completed" : undefined}
+                  moreHref={column.id === "done" ? "/completed" : undefined}
                   picked={picked}
                   onToggleSelect={togglePick}
                   onDelete={canDelete ? deleteTask : undefined}

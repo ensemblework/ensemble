@@ -5,16 +5,25 @@ import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { OPTIONAL_MODULES, hasModule, type OptionalModule } from "@ensemble/shared-types/modules";
 import { isWidgetId, WIDGET_REGISTRY, type WidgetId } from "@ensemble/shared-types/widgets";
+import { deskIdFromTemplate, type DeskId } from "@/components/desk/desks";
+import { placeDeskTile } from "@/components/desk/place-tile";
 import { api } from "@/lib/api";
 import { appendDeskTile } from "@/lib/desk-added";
 import { featureCopy } from "@/lib/features";
 
-type Step = { kind: "intro" } | { kind: "tile"; id: WidgetId } | { kind: "note" };
+/** Starters that are a tile of the Today layout on a desk, not a card in the strip under it. */
+const LAYOUT_TILE: Partial<Record<WidgetId, { key: string; name: string }>> = {
+  "saved-plots": { key: "plots", name: "a Plots tile" },
+};
 
-function stepsFor(id: OptionalModule): Step[] {
-  const starters = featureCopy(id).starters.filter((item): item is WidgetId => isWidgetId(item));
-  if (starters.length === 0) return [{ kind: "note" }];
-  return [{ kind: "intro" }, ...starters.map((widgetId) => ({ kind: "tile" as const, id: widgetId }))];
+/** The starters a feature can put on this Today. A layout tile needs a desk. */
+export function startersFor(id: OptionalModule, desk: DeskId | null): WidgetId[] {
+  return featureCopy(id).starters.filter((item): item is WidgetId => isWidgetId(item) && (!LAYOUT_TILE[item] || desk !== null));
+}
+
+/** "Add a Plots tile to Today?", one starter at a time. */
+export function starterQuestion(id: WidgetId): string {
+  return `Add ${LAYOUT_TILE[id]?.name ?? WIDGET_REGISTRY[id].label} to Today?`;
 }
 
 export function FeatureTour() {
@@ -24,6 +33,7 @@ export function FeatureTour() {
   const [step, setStep] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const desk = deskIdFromTemplate(shell.data?.activeTemplateId ?? null);
 
   useEffect(() => {
     const open = (event: Event) => {
@@ -38,13 +48,14 @@ export function FeatureTour() {
     return () => window.removeEventListener("ensemble:feature-tour", open);
   }, []);
 
+  // A feature with nothing this Today can place only needs a word that it is on; Plots without a desk needs none.
+  const nothing = Boolean(feature && featureCopy(feature).starters.length && !startersFor(feature, desk).length);
+  const shown = Boolean(feature && shell.data && !nothing);
+
   useEffect(() => {
     if (!feature || !shell.data) return;
-    if (!hasModule(shell.data.modules, feature)) setFeatureId(null);
-  }, [feature, shell.data]);
-
-  const steps = feature ? stepsFor(feature) : [];
-  const current = steps[step];
+    if (!hasModule(shell.data.modules, feature) || nothing) setFeatureId(null);
+  }, [feature, shell.data, nothing]);
 
   const close = () => {
     setFeatureId(null);
@@ -53,14 +64,9 @@ export function FeatureTour() {
     setError("");
   };
 
-  const advance = () => {
-    setError("");
-    if (step >= steps.length - 1) close();
-    else setStep((index) => index + 1);
-  };
-
+  // Escape belongs to the dialog only while it is drawn.
   useEffect(() => {
-    if (!feature) return;
+    if (!shown) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -70,78 +76,64 @@ export function FeatureTour() {
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [feature]);
+  }, [shown]);
 
-  if (!feature || !current) return null;
+  if (!feature || !shown) return null;
   const copy = featureCopy(feature);
-  const place = async (id: WidgetId) => {
+  const starters = startersFor(feature, desk);
+  const current = starters[step];
+  const next = () => {
+    setError("");
+    setBusy(false);
+    if (step >= starters.length - 1) close();
+    else setStep(step + 1);
+  };
+
+  const add = async (id: WidgetId) => {
     setBusy(true);
     setError("");
     try {
-      await appendDeskTile(client, id);
-      setBusy(false);
-      advance();
+      const tile = LAYOUT_TILE[id];
+      if (tile && desk) await placeDeskTile(client, desk, tile.key);
+      else await appendDeskTile(client, id);
+      next();
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
     }
   };
 
-  const tile = current.kind === "tile" ? WIDGET_REGISTRY[current.id] : null;
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/45 p-4">
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Starter tiles"
+        aria-labelledby="feature-tour-title"
         data-feature-tour={feature}
-        data-tour-step={current.kind === "tile" ? current.id : current.kind}
-        className="relative w-[min(440px,calc(100%-1rem))] rounded-2xl border border-line-strong bg-panel p-6 shadow-pop"
+        data-tour-step={current ?? "note"}
+        className="relative w-[min(400px,calc(100%-1rem))] rounded-2xl border border-line-strong bg-panel p-6 shadow-pop"
         style={{ animation: "pop-in var(--m-dur-ui) var(--m-ease-enter) both", boxShadow: "var(--elev-2)" }}
       >
         <button type="button" className="icon-btn absolute right-3 top-3" aria-label="Close" onClick={close}>
           <X size={16} />
         </button>
-        <p className="text-[12px] font-medium uppercase tracking-[0.14em] text-faint">Starter tiles</p>
-        {current.kind === "intro" ? (
+        {current ? (
+          <h2 id="feature-tour-title" className="pr-8 text-[18px] font-semibold leading-snug">{starterQuestion(current)}</h2>
+        ) : (
           <>
-            <h2 className="mt-2 text-[22px] font-semibold leading-tight">{copy.label} is on</h2>
+            <h2 id="feature-tour-title" className="pr-8 text-[18px] font-semibold leading-snug">{copy.label} is on</h2>
             <p className="mt-2 text-[14px] leading-6 text-muted">{copy.line}</p>
-            <p className="mt-2 text-[14px] leading-6 text-muted">
-              A few tiles fit this: {copy.starters.filter(isWidgetId).map((id) => WIDGET_REGISTRY[id].label).join(", ")}. Show suggestions walks through placing each one. Not now leaves them off.
-            </p>
           </>
-        ) : null}
-        {current.kind === "note" ? (
-          <>
-            <h2 className="mt-2 text-[22px] font-semibold leading-tight">{copy.label} is on</h2>
-            <p className="mt-2 text-[14px] leading-6 text-muted">{copy.line}</p>
-            <p className="mt-2 text-[14px] leading-6 text-muted">There&apos;s no starter tile for this. The tab is already in the sidebar.</p>
-          </>
-        ) : null}
-        {current.kind === "tile" && tile ? (
-          <>
-            <h2 className="mt-2 text-[22px] font-semibold leading-tight">{tile.label}</h2>
-            <p className="mt-2 text-[14px] leading-6 text-muted">{tile.blurb ?? tile.label}</p>
-            <p className="mt-2 text-[13px] text-faint">
-              Suggestion {step} of {steps.length - 1}. Place adds it to Today. Not now keeps what you already placed.
-            </p>
-          </>
-        ) : null}
-        {error ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
+        )}
+        {error ? <p className="mt-3 text-[13px] text-danger" role="alert">{error}</p> : null}
         <div className="mt-5 flex flex-wrap gap-2">
-          {current.kind === "intro" ? (
-            <button type="button" className="btn-primary" disabled={busy} onClick={advance}>
-              Show suggestions
+          {current ? (
+            <button type="button" className="btn-primary" disabled={busy} onClick={() => void add(current)}>
+              {busy ? "Adding…" : "Add"}
             </button>
           ) : null}
-          {current.kind === "tile" ? (
-            <button type="button" className="btn-primary" disabled={busy} onClick={() => void place(current.id)}>
-              {busy ? "Placing…" : "Place"}
-            </button>
-          ) : null}
-          <button type="button" className="btn" disabled={busy} onClick={close}>
-            Not now
+          <button type="button" className="btn" disabled={busy} onClick={current ? next : close}>
+            {current ? "Not now" : "Done"}
           </button>
         </div>
       </div>

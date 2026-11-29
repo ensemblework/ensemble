@@ -87,7 +87,7 @@ try {
     await page.locator("[data-run-queue] .tile").first().waitFor();
     await fits(page, `Run queue ${width}`, "#main-content");
     const columns = await page.locator("[data-run-queue]").evaluate(el => getComputedStyle(el).gridTemplateColumns.split(" ").length);
-    assert.equal(columns, width < 1024 ? 1 : 3);
+    assert.equal(columns, width < 1024 ? 1 : width < 1280 ? 2 : 3);
     await scrolls(page, "#main-content", "Runs");
     await snap(page, `hub-run-queue-${width}`);
     await page.getByRole("button", { name: "Assign task", exact: true }).click();
@@ -120,9 +120,11 @@ try {
       if (tab === "people") await page.locator("[data-person-card]").first().waitFor();
     }
     await snap(page, `hub-context-${width}`);
+    // The old board, grid and list views are gone: an old link lands on Context's tabs.
     await page.goto(`${WEB}/context?view=list`);
-    await page.locator("[data-context-view=list]").waitFor();
-    await fits(page, `Context list ${width}`, "#main-content");
+    await page.locator("[data-context-lens]").waitFor();
+    if (await page.locator("[data-context-view]").count()) throw new Error(`Context ${width}: ?view=list still opens the old surface`);
+    await fits(page, `Context old link ${width}`, "#main-content");
 
     await page.goto(`${WEB}/code?job=${fixture.jobId}`);
     await page.locator("[data-testid=run-code] .cm-editor").waitFor();

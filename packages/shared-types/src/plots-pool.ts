@@ -176,6 +176,10 @@ export function chartFrame(
     errorKind?: "bar" | "band";
     seedRef?: string | null;
     filter?: PlotFilter | null;
+    /** How rows that share an X become one point. */
+    agg?: PlotConfig["agg"];
+    /** A column of the X table whose values split each Y into its own series. */
+    colorBy?: string | null;
     series?: Array<{ axis?: "left" | "right"; color?: string; lineStyle?: "solid" | "dashed" | "dotted" | "dashdot"; errorKind?: "bar" | "band" }>;
   },
   links: Record<string, LinkChoice>,
@@ -294,6 +298,8 @@ export function chartFrame(
     }
     config.x = xName;
     config.filter = tile.filter ?? null;
+    config.agg = tile.agg ?? "none";
+    config.colorBy = tile.colorBy && dataset.columns.some((column) => column.name === tile.colorBy) ? tile.colorBy : null;
     config.series = tile.yRefs.map((ref, index) => {
       const style = tile.series?.[index];
       return {

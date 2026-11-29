@@ -451,7 +451,7 @@ function recordOf(url: string, label: string | null): RecordLink | null {
   if (handle) {
     const kind = HANDLE_KIND[handle[1]!];
     if (!kind) return null;
-    const href = kind === "meeting" ? `/meetings?session=${handle[2]}` : kind === "dataset" ? `/context/datasets/${handle[2]}` : `/${kind}s/${handle[2]}`;
+    const href = kind === "meeting" ? `/meetings?session=${handle[2]}` : kind === "dataset" ? "/plots" : `/${kind}s/${handle[2]}`;
     return { kind, id: handle[2]!, label, href };
   }
   let path = url;

@@ -1,6 +1,6 @@
 import { errorCount, parseDiagram } from "./parse.js";
-import { printDiagram } from "./print.js";
-import { setEdgeLook } from "./edit.js";
+import { patchDiagram } from "./patch.js";
+import { setAlign, setDiagramCurve, setEdgeLook } from "./edit.js";
 import {
   COLORS,
   CURVES,
@@ -21,7 +21,7 @@ export type DiagramOp =
   | { op: "add_edge"; from: string; to: string; label?: string; curve?: Curve }
   | { op: "remove_edge"; id?: string; from?: string; to?: string }
   | { op: "move_to_group"; id: string; group: string | null }
-  | { op: "set_node"; id: string; shape?: ShapeId; color?: string | null }
+  | { op: "set_node"; id: string; shape?: ShapeId; color?: string | null; align?: "left" | "center" | "right"; valign?: "top" | "middle" | "bottom" }
   | { op: "set_curve"; curve: Curve; edge?: string }
   | {
       op: "set_edge";
@@ -31,7 +31,16 @@ export type DiagramOp =
       label?: string;
       curve?: Curve;
       dashed?: boolean;
+      line?: "solid" | "dashed" | "dotted";
       arrows?: "end" | "start" | "both" | "none";
+      /** Let both ends pick the facing sides again. */
+      autoSides?: boolean;
+      /** Points the line passes through; an empty list removes them. */
+      via?: Array<{ x: number; y: number }>;
+      /** The line's colour; null is the usual one. */
+      lineColor?: string | null;
+      /** How wide its label may get before it wraps, px; null is the default. */
+      wrap?: number | null;
       width?: number | null;
       head?: number | null;
     }
@@ -106,12 +115,11 @@ function applyOp(model: DiagramModel, op: Exclude<DiagramOp, { op: "patch" }>): 
     const from = requireNode(next, op.from);
     const to = requireNode(next, op.to);
     if (op.curve && !(CURVES as readonly string[]).includes(op.curve)) throw new Error(`Unknown curve “${op.curve}”.`);
-    // Two blocks have one line between them: adding it again changes the one there.
-    const existing = edgeBetween(next, from, to);
-    if (existing) {
-      const edge = next.edges[existing]!;
-      if (op.label?.trim()) edge.label = op.label.trim();
-      if (op.curve) edge.curve = op.curve;
+    // Two blocks can have several lines. The same line again (same way round, same label) changes the one there.
+    const label = op.label?.trim() ?? "";
+    const same = Object.values(next.edges).find((edge) => edge.from.node === from && edge.to.node === to && edge.label === label);
+    if (same) {
+      if (op.curve) same.curve = op.curve;
       return next;
     }
     const id = nextEdgeId(next);
@@ -154,31 +162,43 @@ function applyOp(model: DiagramModel, op: Exclude<DiagramOp, { op: "patch" }>): 
       if (op.color && !colorOk(op.color)) throw new Error(`Unknown colour “${op.color}”.`);
       next.nodes[id]!.color = op.color;
     }
+    if (op.align || op.valign) return setAlign(next, [id], { align: op.align, valign: op.valign });
     return next;
   }
   if (op.op === "set_edge") {
     let id = op.id && next.edges[op.id] ? op.id : null;
-    if (!id && op.from && op.to) id = edgeBetween(next, requireNode(next, op.from), requireNode(next, op.to));
+    if (!id && op.from && op.to) {
+      const from = requireNode(next, op.from);
+      const to = requireNode(next, op.to);
+      const hits = Object.entries(next.edges).filter(([, edge]) => edge.from.node === from && edge.to.node === to);
+      if (hits.length > 1) throw new Error("More than one arrow joins those blocks. Pass its id.");
+      id = hits[0]?.[0] ?? edgeBetween(next, from, to);
+    }
     if (!id) throw new Error(op.id ? `No arrow “${op.id}”.` : "No arrow joins those blocks. Pass its id, or from and to.");
     if (op.curve && !(CURVES as readonly string[]).includes(op.curve)) throw new Error(`Unknown curve “${op.curve}”.`);
+    if (op.lineColor && !colorOk(op.lineColor)) throw new Error(`Unknown colour “${op.lineColor}”.`);
     const arrow = op.arrows
       ? { start: op.arrows === "start" || op.arrows === "both" ? ("arrow" as const) : ("none" as const), end: op.arrows === "end" || op.arrows === "both" ? ("arrow" as const) : ("none" as const) }
       : undefined;
     return setEdgeLook(next, [id], {
       label: op.label,
       curve: op.curve,
-      line: op.dashed === undefined ? undefined : op.dashed ? "dashed" : "solid",
+      line: op.line ?? (op.dashed === undefined ? undefined : op.dashed ? "dashed" : "solid"),
       arrow,
       width: op.width,
       head: op.head,
+      ...(op.via ? { via: op.via } : {}),
+      ...(op.lineColor !== undefined ? { color: op.lineColor } : {}),
+      ...(op.wrap !== undefined ? { wrap: op.wrap } : {}),
+      ...(op.autoSides ? { ports: { from: null, to: null } } : {}),
     });
   }
-  next.meta.curve = op.curve;
   if (op.edge) {
     if (!next.edges[op.edge]) throw new Error(`No arrow “${op.edge}”.`);
     next.edges[op.edge]!.curve = op.curve;
+    return next;
   }
-  return next;
+  return setDiagramCurve(next, op.curve);
 }
 
 function edgeKey(model: DiagramModel, from: string, to: string, label: string): string {
@@ -223,30 +243,31 @@ export function diagramChanges(before: DiagramModel, after: DiagramModel): strin
  */
 export function applyDiagramEdits(source: string, ops: DiagramOp[]): { source: string; model: DiagramModel; changes: string[] } {
   if (!ops.length) throw new Error("Pass at least one edit.");
-  let model = parseDiagram(source).model;
+  const original = parseDiagram(source);
+  let model = original.model;
   const before = clone(model);
+  // Problems already in the text are the person's to fix; an edit only fails on new ones.
+  const known = new Set(original.diagnostics.map((item) => item.message));
+  const fresh = (text: string) => parseDiagram(text).diagnostics.filter((item) => (item.severity === "error" || item.severity === "warning") && !known.has(item.message));
   let text = source;
   for (const op of ops) {
     if (op.op === "patch") {
+      text = patchDiagram(text, model);
       const at = text.indexOf(op.find);
       if (at < 0 || text.indexOf(op.find, at + 1) >= 0) throw new Error("find must match exactly one place in the diagram text.");
       text = `${text.slice(0, at)}${op.replace}${text.slice(at + op.find.length)}`;
-      const parsed = parseDiagram(text);
-      const problems = parsed.diagnostics.filter((item) => item.severity === "error" || item.severity === "warning");
-      if (errorCount(parsed.diagnostics) || problems.some((item) => item.severity === "warning")) {
-        throw new Error(problems.map((item) => item.message).join("; ") || "That edit is not valid.");
-      }
-      model = restoreGuards(model, parsed.model);
-      text = printDiagram(model);
+      const problems = fresh(text);
+      if (problems.length) throw new Error(problems.map((item) => item.message).join("; ") || "That edit is not valid.");
+      model = restoreGuards(model, parseDiagram(text).model);
+      text = patchDiagram(text, model);
       continue;
     }
     model = applyOp(model, op);
   }
-  text = printDiagram(model);
-  const parsed = parseDiagram(text);
-  const problems = parsed.diagnostics.filter((item) => item.severity === "error" || item.severity === "warning");
+  text = patchDiagram(text, model);
+  const problems = fresh(text);
   if (problems.length) throw new Error(problems.map((item) => item.message).join("; ") || "That edit is not valid.");
-  model = restoreGuards(model, parsed.model);
-  text = printDiagram(model);
+  model = restoreGuards(model, parseDiagram(text).model);
+  text = patchDiagram(text, model);
   return { source: text, model, changes: diagramChanges(before, model) };
 }

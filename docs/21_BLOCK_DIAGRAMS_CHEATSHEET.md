@@ -26,21 +26,24 @@ Use these statements to control the diagram’s direction, shapes, connections a
 title NAME
 direction down|up|left|right
 curve straight|curved|elbow
+spacing BLOCKS ROWS            room layout leaves, px
 
-node ID "Label" shape SHAPE [color COLOR] [locked] [font PX] [bold] [italic] [underline]
-edge ID > ID [: "label"] [curve straight|curved|elbow] [width PX] [head PX] [bend PX] [font PX] [bold]
+node ID "Label" shape SHAPE [color COLOR] [align left|right] [valign top|bottom] [z N] [locked] [font PX] [bold] [italic] [underline]
+edge ID > ID [: "label"] [curve straight|curved|elbow] [dotted] [color COLOR] [width PX] [head PX] [bend PX] [at 0-1] [wrap PX] [via X Y, X Y] [font PX] [bold]
 edge ID --> ID [: "label"]     dashed arrow
 edge ID -- ID                  line, no arrow
 edge ID .. ID                  dashed line
 edge ID <> ID                  arrows both ends
 edge ID < ID                   arrow into the first id
 edge FROM.e > TO.w             ports: n ne e se s sw w nw
+edge ID > ID                   (again) a second line, in its own lane
+edge ID > ID                   (same id twice) a loop
 
 group ID "Label" {
   node ...
 }
 
-text ID "Words you can drag" [font PX] [bold] [italic] [underline]
+text ID "Words you can drag" [align center|right] [z N] [font PX] [bold] [italic] [underline]
 
 layout
   ID x y width height [locked]
@@ -52,7 +55,7 @@ Shapes: `rectangle` `rounded` `diamond` `circle` `ellipse` `cylinder` `server` `
 
 Useful aliases: `db` = cylinder, `decision` = diamond, `doc` = document, `person` = actor, `io` = parallelogram, `box` = rectangle, `kafka` = queue, `web` = browser, `wait` = delay.
 
-Two blocks have one line between them. A second line between the same two blocks is merged into the first (a reversed one makes it two-way, `<>`). Text sizes are 8–48 px; line `width` 0.5–8, `head` 6–40.
+Two blocks can have several lines (a request and its answer); each is drawn in its own lane. `at` places a label along its line, 0 at the start to 1 at the end. Text sizes are 8–48 px; line `width` 0.5–8, `head` 6–40.
 
 Declare blocks before connecting them. A name used only on an arrow becomes a rectangle. An unknown shape also becomes a rectangle. The parser skips a bad line, but keeps a line with a missing `)` or `:` and warns you.
 
@@ -62,7 +65,7 @@ A text that starts with `flowchart` or `graph` is read as Mermaid and then saved
 
 Leave `layout` out when writing a new diagram. The editor fills it in when someone moves a block or presses Reorganize. Reorganize lays each group out as its own frame, clear of the others. `locked` keeps that position on Reorganize, Fit vertically, and Fit horizontally.
 
-`curve` defaults to `straight`. Set it once for the diagram, and again on a line only when that line should differ. `elbow` turns at right angles. Fit vertically writes `direction down`. Fit horizontally writes `direction right`.
+`curve` defaults to `straight`. Set it once for the diagram, and again on a line only when that line should differ. `elbow` turns at right angles and goes around blocks. `via` makes a line pass through points; a port (`a.e`) fixes where an end sits, without one it uses the side facing the other block. Fit vertically writes `direction down`. Fit horizontally writes `direction right`.
 
 Leave `color` off for the shape's own soft fill (blue for a step, amber for a decision, green for a start, teal for a database, and so on). `color red` or `color "#336699"` overrides it. The same name is lighter on a light canvas and deeper on a dark one.
 

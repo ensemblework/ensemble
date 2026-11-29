@@ -13,6 +13,7 @@ export interface DiagramToken {
 const KEYWORDS = new Set([
   "title",
   "direction",
+  "spacing",
   "dir",
   "node",
   "block",
@@ -39,6 +40,13 @@ const KEYWORDS = new Set([
   "width",
   "head",
   "bend",
+  "at",
+  "via",
+  "dotted",
+  "wrap",
+  "align",
+  "valign",
+  "z",
 ]);
 
 const ARROWS = ["<-->", "<--", "-->", "~~>", "<->", "<>", "->", "=>", "→", "<-", "--", "..>", "..", ">", "<"];

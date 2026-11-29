@@ -14,7 +14,7 @@ import { showAppAccountScreen } from "@/lib/native-app";
 import { Modal } from "./modal";
 import { BrandLogo } from "../connectors/brand-logo";
 import { SectionCard, SettingRow } from "../ui";
-import { hasUnsaved, markUnsaved } from "./unsaved";
+import { markUnsaved } from "./unsaved";
 
 export function AccountSection() {
   const toast = useToast();
@@ -77,13 +77,6 @@ export function AccountSection() {
     },
     [],
   );
-  useEffect(() => {
-    const warn = (event: BeforeUnloadEvent) => {
-      if (hasUnsaved()) event.preventDefault();
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, []);
   const profileSave = useMutation({
     mutationFn: api.updateProfile,
     onSuccess: async () => {
@@ -95,7 +88,6 @@ export function AccountSection() {
   const save = useMutation({
     mutationFn: (data: { name?: string; password?: string; current?: string }) => api.updateMe(data),
     onSuccess: async () => {
-      toast("Password saved.", { tone: "ok" });
       setPasswordOpen(false);
       setCurrent("");
       setPassword("");
@@ -139,9 +131,10 @@ export function AccountSection() {
   return (
     <SectionCard
       title="Account"
+      info={localOnly ? "No account, and Ensemble's servers are never used. Moving to your Ensemble account adds this computer's data to it and keeps it in sync with the web app and your other devices. That move happens once." : undefined}
       description={
         localOnly
-          ? "Ensemble keeps everything on this computer: no account, and Ensemble's servers are never used. Moving to your Ensemble account adds this computer's data to it and keeps it in sync with the web app and your other devices. That move happens once."
+          ? "Everything stays on this computer."
           : local
             ? "You’re using Ensemble on this computer."
             : `Signed in as ${me.data.user.email}.`

@@ -11,8 +11,6 @@ export function TodayBody({
   nudges,
   cues,
   samples = false,
-  plots = false,
-  panel = null,
   apply = false,
   add = false,
   form = null,
@@ -22,12 +20,10 @@ export function TodayBody({
   nudges: TodayNudges | null;
   cues: TodayCues | null;
   samples?: boolean;
-  plots?: boolean;
-  panel?: string | null;
   apply?: boolean;
   add?: boolean;
   form?: string | null;
 }) {
-  if (persona) return <DeskView deskId={persona} plots={plots} panel={panel} apply={apply} add={add} form={form} />;
+  if (persona) return <DeskView deskId={persona} apply={apply} add={add} form={form} />;
   return <TodayScreen initialLayout={layout} initialNudges={nudges} initialCues={cues} samples={samples} />;
 }

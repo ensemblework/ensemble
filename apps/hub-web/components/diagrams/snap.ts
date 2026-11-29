@@ -111,3 +111,21 @@ export function snapResize(before: Box, box: Box, others: Box[], threshold: numb
   if ((topMoved || bottomMoved) && sameHeight.length) guides.push({ kind: "height", boxes: [next, ...sameHeight] });
   return { box: next, guides };
 }
+
+/**
+ * Several boxes dragged together (a selection, or a group frame): the box around them snaps like
+ * one box, and with `grid` set an axis that found no edge lands on the grid. Returns how far to
+ * move every one of them.
+ */
+export function snapSelection(boxes: Box[], others: Box[], threshold: number, grid: number | null): { dx: number; dy: number; guides: Guide[] } {
+  if (!boxes.length) return { dx: 0, dy: 0, guides: [] };
+  const left = Math.min(...boxes.map((box) => box.x));
+  const top = Math.min(...boxes.map((box) => box.y));
+  const union = { x: left, y: top, w: Math.max(...boxes.map((box) => box.x + box.w)) - left, h: Math.max(...boxes.map((box) => box.y + box.h)) - top };
+  const snapped = snapMove(union, others, threshold);
+  let dx = snapped.x - union.x;
+  let dy = snapped.y - union.y;
+  if (grid && Math.abs(dx) < 0.01) dx = Math.round(union.x / grid) * grid - union.x;
+  if (grid && Math.abs(dy) < 0.01) dy = Math.round(union.y / grid) * grid - union.y;
+  return { dx, dy, guides: snapped.guides };
+}

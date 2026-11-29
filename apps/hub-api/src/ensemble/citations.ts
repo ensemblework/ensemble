@@ -21,7 +21,7 @@ function entityHref(entity: SurfaceEntity): string | undefined {
   if (entity.kind === "people" || entity.kind === "person") return `/context?tab=people&search=${encodeURIComponent(entity.label)}`;
   if (entity.kind === "deliverable") return `/today`;
   if (entity.kind === "repo") return `/code`;
-  if (entity.kind === "note") return `/context`;
+  if (entity.kind === "note") return `/meetings?note=${encodeURIComponent(entity.id)}`;
   return undefined;
 }
 

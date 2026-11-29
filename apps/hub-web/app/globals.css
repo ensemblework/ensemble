@@ -1803,24 +1803,32 @@ span.mention:not(.mention-off) {
 /* A line's label sits on the line. Selected, it (or the dot when there is none) drags to bend the line. */
 .diagram-edge-label {
   position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   pointer-events: all;
   border: 1px solid color-mix(in srgb, var(--diagram-line) 25%, transparent);
-  border-radius: 999px;
+  /* A pill on one row; long labels wrap (rows from edgeLabelLines, as in exports) into a rounded box. */
+  border-radius: 10px;
   background: var(--diagram-paper);
   padding: 1px 7px;
   color: var(--diagram-line);
   white-space: nowrap;
+  text-align: center;
   cursor: pointer;
+}
+.diagram-edge-row {
+  display: block;
 }
 .diagram-edge-label.is-selected {
   border-color: var(--accent);
   color: var(--ink);
 }
-.diagram-edge-label.can-bend,
-.diagram-bend-handle {
+.diagram-edge-label.can-slide {
   cursor: grab;
 }
-.diagram-bend-handle {
+/* A selected line's handles: its ends (filled), a bend dot, waypoints (squares), the dots that add one, and an elbow's runs (bars). */
+.diagram-grip {
   position: absolute;
   pointer-events: all;
   width: 11px;
@@ -1828,6 +1836,40 @@ span.mention:not(.mention-off) {
   border: 1.5px solid var(--accent);
   border-radius: 99px;
   background: var(--diagram-paper);
+  cursor: grab;
+}
+.diagram-grip.is-end {
+  width: 10px;
+  height: 10px;
+  background: var(--accent);
+  border-color: var(--diagram-paper);
+  cursor: crosshair;
+}
+.diagram-grip.is-end.is-dragging {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.diagram-grip.is-point {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  cursor: move;
+}
+.diagram-grip.is-add {
+  width: 8px;
+  height: 8px;
+  opacity: 0.75;
+  cursor: copy;
+}
+.diagram-grip.is-run {
+  width: 18px;
+  height: 7px;
+  border-radius: 4px;
+  cursor: ns-resize;
+}
+.diagram-grip.is-run.is-vertical {
+  width: 7px;
+  height: 18px;
+  cursor: ew-resize;
 }
 /* Typing a label: the pill is the one focus edge (accent border plus a 1px ring); the input inside draws none. */
 .diagram-edge-label.is-editing {
@@ -1847,6 +1889,21 @@ span.mention:not(.mention-off) {
   caret-color: rgb(var(--accent-rgb));
   outline: none;
   text-align: center;
+}
+/* Typing a group's name: the title tab is the one focus edge. */
+.diagram-group-label.is-editing {
+  border-color: rgb(var(--accent-rgb));
+  box-shadow: 0 0 0 1px rgb(var(--accent-rgb));
+  pointer-events: all;
+}
+.diagram-group-input {
+  min-width: 3ch;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  outline: none;
 }
 .diagram-edge-input::placeholder {
   color: var(--faint);
@@ -2726,12 +2783,10 @@ span.mention:not(.mention-off) {
 }
 /* Task priority is carried by its label; card surfaces stay neutral. */
 .graph-toolbar { container-type: inline-size; }
-.graph-zoom { display: none; }
+/* Zoom and fit live only here (the More menu does not repeat them), so they show at every width. */
+.graph-zoom { display: flex; }
 .graph-count-short { display: none; }
 .graph-kind-label { white-space: nowrap; }
-@container (min-width: 640px) {
-  .graph-zoom { display: flex; }
-}
 @container (max-width: 720px) {
   .graph-count-full { display: none; }
   .graph-count-short { display: inline; }

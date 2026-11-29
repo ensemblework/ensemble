@@ -100,6 +100,13 @@ export interface Diagnostic {
   fixes?: DiagnosticFix[];
 }
 
+export const ALIGNS = ["left", "center", "right"] as const;
+export type Align = (typeof ALIGNS)[number];
+export const VALIGNS = ["top", "middle", "bottom"] as const;
+export type VAlign = (typeof VALIGNS)[number];
+/** How wide a line's label may get before it wraps, in px. */
+export const LABEL_WRAP_LIMITS = { min: 40, max: 480, default: 160 } as const;
+
 /** A block. The id is the key in `DiagramModel.nodes`, not a field, so the map can become a Y.Map later. */
 export interface DiagramNode {
   label: string;
@@ -110,6 +117,12 @@ export interface DiagramNode {
   locked: boolean;
   /** Label size and emphasis. Absent is plain. */
   font?: TextStyle;
+  /** Where the label sits across the block. Absent is centred. */
+  align?: Align;
+  /** Where the label sits down the block. Absent is the middle. */
+  valign?: VAlign;
+  /** Stacking order among blocks and text boxes: higher is drawn over lower. Absent is 0. */
+  z?: number;
 }
 
 export interface DiagramGroup {
@@ -123,11 +136,20 @@ export interface DiagramEndpoint {
   port: PortName | null;
 }
 
+/** A point a line passes through, in canvas px. */
+export interface Waypoint {
+  x: number;
+  y: number;
+}
+
+export const LINE_STYLES = ["solid", "dashed", "dotted"] as const;
+export type LineStyle = (typeof LINE_STYLES)[number];
+
 export interface DiagramEdge {
   from: DiagramEndpoint;
   to: DiagramEndpoint;
   label: string;
-  line: "solid" | "dashed";
+  line: LineStyle;
   arrow: { start: "none" | "arrow"; end: "none" | "arrow" };
   /** Resolved curve. An edge inherits the diagram default unless it names its own. */
   curve: Curve;
@@ -140,6 +162,21 @@ export interface DiagramEdge {
    * line, or the middle run of an elbow. It moves with the blocks. 0 or absent is not bent.
    */
   bend?: number;
+  /**
+   * Where the label sits along the line, from 0 (the start) to 1 (the end). Absent: the label
+   * finds a clear spot near the middle when it is drawn; nothing is written back.
+   */
+  at?: number;
+  /**
+   * Points the line passes through, in order, where the person put them: a straight line turns at
+   * each, a curve bends through them, an elbow line turns its corners there. They stay where they
+   * are when a block moves; `bend` is ignored while there are any.
+   */
+  via?: Waypoint[];
+  /** The line's colour: a palette name or a hex colour. Absent is the diagram's line colour. */
+  color?: string | null;
+  /** How wide its label may get before it wraps, in px. Absent is LABEL_WRAP_LIMITS.default. */
+  wrap?: number;
   font?: TextStyle;
 }
 
@@ -149,7 +186,18 @@ export interface DiagramText {
   group: string | null;
   locked: boolean;
   font?: TextStyle;
+  /** Left (the default), centred or right. */
+  align?: Align;
+  z?: number;
 }
+
+export interface Spacing {
+  node: number;
+  layer: number;
+}
+
+/** Layout's room between blocks in a row (`node`) and between rows (`layer`), and its limits. */
+export const SPACING = { node: 32, layer: 40, min: 8, max: 240 } as const;
 
 export interface LayoutBox {
   x: number;
@@ -164,7 +212,8 @@ export interface LayoutBox {
  */
 export interface DiagramModel {
   version: typeof DIAGRAM_VERSION;
-  meta: { title: string; direction: Direction; curve: Curve };
+  /** `spacing`: room between blocks in a row and between rows, in px, for layout. Absent is the default. */
+  meta: { title: string; direction: Direction; curve: Curve; spacing?: Spacing };
   nodes: Record<string, DiagramNode>;
   groups: Record<string, DiagramGroup>;
   edges: Record<string, DiagramEdge>;
@@ -187,6 +236,7 @@ export const diagramModelSchema = z.object({
     title: z.string(),
     direction: z.enum(DIRECTIONS),
     curve: z.enum(CURVES).default("straight"),
+    spacing: z.object({ node: z.number(), layer: z.number() }).optional(),
   }),
   nodes: z.record(
     z.string(),
@@ -197,6 +247,9 @@ export const diagramModelSchema = z.object({
       group: z.string().nullable(),
       locked: z.boolean(),
       font: TextStyleSchema.optional(),
+      align: z.enum(ALIGNS).optional(),
+      valign: z.enum(VALIGNS).optional(),
+      z: z.number().int().optional(),
     }),
   ),
   groups: z.record(
@@ -213,12 +266,16 @@ export const diagramModelSchema = z.object({
       from: z.object({ node: z.string(), port: PortSchema.nullable() }),
       to: z.object({ node: z.string(), port: PortSchema.nullable() }),
       label: z.string(),
-      line: z.enum(["solid", "dashed"]),
+      line: z.enum(LINE_STYLES),
       arrow: z.object({ start: z.enum(["none", "arrow"]), end: z.enum(["none", "arrow"]) }),
       curve: z.enum(CURVES).default("straight"),
       width: z.number().nullable().optional(),
       head: z.number().nullable().optional(),
       bend: z.number().optional(),
+      at: z.number().min(0).max(1).optional(),
+      via: z.array(z.object({ x: z.number(), y: z.number() })).optional(),
+      color: z.string().nullable().optional(),
+      wrap: z.number().min(LABEL_WRAP_LIMITS.min).max(LABEL_WRAP_LIMITS.max).optional(),
       font: TextStyleSchema.optional(),
     }),
   ),
@@ -229,6 +286,8 @@ export const diagramModelSchema = z.object({
       group: z.string().nullable(),
       locked: z.boolean(),
       font: TextStyleSchema.optional(),
+      align: z.enum(ALIGNS).optional(),
+      z: z.number().int().optional(),
     }),
   ),
   layout: z.record(
@@ -292,26 +351,12 @@ export function nextEdgeId(model: DiagramModel): string {
   return `e${n}`;
 }
 
-/** The line already joining two blocks, in either direction. There is at most one per pair. */
+/** The first line joining two blocks, in either direction. Two blocks can have several. */
 export function edgeBetween(model: DiagramModel, a: string, b: string): string | null {
   for (const [id, edge] of Object.entries(model.edges)) {
     if ((edge.from.node === a && edge.to.node === b) || (edge.from.node === b && edge.to.node === a)) return id;
   }
   return null;
-}
-
-/**
- * Folds a second line between the same two blocks into the first: one connection per pair.
- * A line the other way round adds the arrowhead it points with, so `a > b` and `b > a` become
- * one two-way arrow. Different labels are kept, joined with " / ".
- */
-export function mergeEdgeInto(kept: DiagramEdge, extra: DiagramEdge): void {
-  const reversed = kept.from.node === extra.to.node && kept.to.node === extra.from.node && kept.from.node !== kept.to.node;
-  const atFrom = reversed ? extra.arrow.end : extra.arrow.start;
-  const atTo = reversed ? extra.arrow.start : extra.arrow.end;
-  if (atFrom === "arrow") kept.arrow.start = "arrow";
-  if (atTo === "arrow") kept.arrow.end = "arrow";
-  if (extra.label && extra.label !== kept.label) kept.label = kept.label ? `${kept.label} / ${extra.label}` : extra.label;
 }
 
 /** Case-insensitive id match, then case-insensitive label match. First label win. */

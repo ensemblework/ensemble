@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { matplotlibPanels } from "./plots-matplotlib.js";
 import { chartFrame, columnRef, duplicateGroups, joinRef, poolColumns } from "./plots-pool.js";
+import { drawnTable, sharesX } from "./plots-frame.js";
 
 const train = {
   id: "11111111-1111-1111-1111-111111111111",
@@ -139,4 +140,46 @@ test("a category or another table on a log chart does not drop the valid series"
   assert.equal(view.frame.rows.length, 2);
   assert.deepEqual(view.config.series.map((series) => series.y), ["loss"]);
   assert.match(view.warnings.join(" "), /note is a category/);
+});
+
+const runs = {
+  id: "33333333-3333-3333-3333-333333333333",
+  name: "runs.csv",
+  columns: [
+    { name: "step", type: "number" as const },
+    { name: "seed", type: "number" as const },
+    { name: "model", type: "category" as const },
+    { name: "loss", type: "number" as const },
+  ],
+  rows: [
+    [1, 0, "a", 1.0],
+    [1, 1, "a", 0.8],
+    [1, 0, "b", 0.6],
+    [2, 0, "a", 0.5],
+    [2, 1, "a", 0.3],
+    [2, 0, "b", 0.2],
+  ],
+};
+
+test("a tile's aggregation, colour-by and filter reach the chart, and the drawn table matches it", () => {
+  const base = { chart: "line" as const, xLog: false, yLogLeft: false, yLogRight: false, title: "", palette: "okabe-ito" as const, annotations: [], legend: "top" as const, xRef: columnRef(runs.id, "step"), yRefs: [columnRef(runs.id, "loss")] };
+  const merged = chartFrame([runs], base, {});
+  assert.equal(sharesX(merged.frame, merged.config), true);
+  const mean = drawnTable(merged.frame, merged.config)!;
+  assert.deepEqual(mean.columns.map((column) => column.name), ["step", "loss"]);
+  assert.deepEqual(mean.rows.map((row) => Number((row[1] as number).toFixed(3))), [0.8, 0.333]);
+
+  const split = chartFrame([runs], { ...base, colorBy: "model", agg: "median" }, {});
+  assert.equal(split.config.colorBy, "model");
+  const table = drawnTable(split.frame, split.config)!;
+  assert.deepEqual(table.config.series.map((series) => series.y), ["loss · a", "loss · b"]);
+  assert.deepEqual(table.rows, [[1, 0.9, 0.6], [2, 0.4, 0.2]]);
+  assert.equal(table.config.colorBy, null);
+
+  const filtered = chartFrame([runs], { ...base, filter: { column: "model", op: "eq", value: "b" } }, {});
+  assert.deepEqual(drawnTable(filtered.frame, filtered.config)!.rows, [[1, 0.6], [2, 0.2]]);
+
+  const one = { ...runs, rows: runs.rows.filter((row) => row[1] === 0 && row[2] === "a") };
+  const plain = chartFrame([one], base, {});
+  assert.equal(drawnTable(plain.frame, plain.config), null);
 });

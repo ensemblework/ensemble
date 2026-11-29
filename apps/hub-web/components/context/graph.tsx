@@ -31,7 +31,7 @@ import { usePeek } from "../shell/peek";
 import { RelationGroups, useContextItem, useOpenCard } from "./item-relations";
 import type { ContextItemCard } from "@/lib/api";
 
-import { MobileGraph } from "./mobile-graph";
+import { MobileGraph, usePhoneWidth } from "./mobile-graph";
 import type { MockService } from "../desk/context-customize";
 import { useModuleOn } from "@/lib/use-module";
 import { Held } from "@/components/motion/held";
@@ -194,6 +194,8 @@ function publishDebug(value: GraphDebug) {
 }
 
 export function GraphTab({ compact = false, contextTabs, mockServices = [], contextNodes = [] }: { compact?: boolean; contextTabs?: string[]; mockServices?: MockService[]; contextNodes?: GraphNode[] }) {
+  // The phone list is drawn only on a phone; on a wider screen it is not rebuilt on every pan and zoom.
+  const phone = usePhoneWidth();
   const diagramsOn = useModuleOn("diagrams");
   const plotsOn = useModuleOn("plots");
   const kinds = KINDS.filter((column) => (column.kind !== "diagram" || diagramsOn) && (column.kind !== "plot" || plotsOn));
@@ -455,11 +457,13 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
       if (box.x + box.w > width - 4) box.x = Math.max(4, sx - box.w - 12);
       return { text, box };
     };
+    // One lookup per draw: each label below finds its node by id, not by scanning every node.
+    const visibleById = new Map(visible.map((row) => [row.id, row]));
     if (!showIds) {
       const allowed = eligibleLabelIds(candidates, v.zoom);
       const measured = new Map<string, Box>();
       for (const id of allowed) {
-        const node = visible.find((row) => row.id === id);
+        const node = visibleById.get(id);
         if (!node) continue;
         const chipBox = chipFor(node);
         if (!chipBox) continue;
@@ -472,7 +476,7 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
     const labelDebug: GraphDebug["labels"] = [];
     const ordered = [...candidates].sort((a, b) => labelPriority(a) - labelPriority(b) || a.id.localeCompare(b.id));
     for (const candidate of ordered) {
-      const node = visible.find((row) => row.id === candidate.id);
+      const node = visibleById.get(candidate.id);
       if (!node) continue;
       const chipBox = chipFor(node);
       if (!chipBox) continue;
@@ -768,7 +772,7 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
   const linkCount = edges.filter((edge) => positions.has(edge.source) && positions.has(edge.target)).length;
 
   return (<>
-    {!compact && <MobileGraph nodes={nodes} edges={edges} onOpen={open}/> }
+    {!compact && phone ? <MobileGraph nodes={nodes} edges={edges} onOpen={open} /> : null}
     <div ref={fullscreenLayer} className={cx(compact ? "flex h-full min-h-0 min-w-0 flex-col" : "hidden h-full min-h-0 min-w-0 flex-col sm:flex", fullscreen && "fixed inset-0 z-[60] bg-bg p-4")}>
       {compact ? (
         <div className="mb-1 flex items-center justify-between gap-2">
@@ -872,7 +876,7 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
             type="button"
             className="btn"
             aria-expanded={tools}
-            aria-label="Graph tools"
+            aria-label="More graph actions"
             onClick={() => {
               if (tools) {
                 setTools(false);
@@ -902,33 +906,6 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
               role="menu"
               style={{ left: toolsBox.left, top: toolsBox.top, maxHeight: toolsBox.maxHeight }}
             >
-              {kinds.map((column) => {
-                const on = !hidden.includes(column.kind);
-                return (
-                  <button
-                    key={column.kind}
-                    type="button"
-                    className="menu-item flex items-center gap-2 text-left"
-                    aria-pressed={on}
-                    onClick={() => setHidden(on ? [...hidden, column.kind] : hidden.filter((kind) => kind !== column.kind))}
-                  >
-                    <span className="kind-dot" data-shape={shapeFor(column.kind)} style={{ ["--kind" as string]: `var(--kind-${column.kind})` }} />
-                    {column.label}
-                  </button>
-                );
-              })}
-              <div className="mt-1 flex items-center justify-between gap-2 px-1.5 py-1">
-                <button type="button" className="icon-btn" aria-label="Zoom out" onClick={() => setView({ ...view, zoom: Math.max(MIN_ZOOM, view.zoom - 0.1) })}>
-                  <Minus size={13} />
-                </button>
-                <button type="button" className="icon-btn" aria-label="Fit graph" onClick={fitNow}>
-                  <Scan size={13} />
-                </button>
-                <span className="text-[12px] text-muted">{Math.round(view.zoom * 100)}%</span>
-                <button type="button" className="icon-btn" aria-label="Zoom in" onClick={() => setView({ ...view, zoom: Math.min(2.2, view.zoom + 0.1) })}>
-                  <Plus size={13} />
-                </button>
-              </div>
               <label className="menu-item flex items-center gap-2">
                 Focus
                 <select

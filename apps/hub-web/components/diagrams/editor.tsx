@@ -1,6 +1,6 @@
 "use client";
 
-import { Spinner, Skeleton } from "@/components/ui";
+import { InfoTip, Spinner, Skeleton } from "@/components/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   MIN_VIEWPORT,
@@ -8,20 +8,32 @@ import {
   addTextBox,
   alignItems,
   connectBlocks,
+  createGroup,
+  currentPorts,
   distributeItems,
-  edgeBetween,
   errorCount,
   looksLikeMermaid,
   moveItems,
   parseDiagram,
+  patchDiagram,
   printDiagram,
+  reconnectEdge,
   removeItems,
   renameItem,
   resizeItem,
+  restack,
+  setAlign,
   setColor,
   setEdgeLook,
+  setGroup,
+  setShape,
+  setSpacing,
+  setDiagramCurve,
+  sameSize,
   setTextStyle,
   setTitle,
+  nodeSize,
+  textSize,
   textStyle,
   toggleLock,
   type Diagnostic,
@@ -32,7 +44,7 @@ import {
 } from "@ensemble/block-diagrams";
 import { isLocked, layoutOverlaps } from "@ensemble/block-diagrams/layout";
 import { SHORTCUTS, eventMatchesChord } from "@ensemble/shared-types";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CloudOff, Download, Eye, LayoutGrid, Lock, LockOpen, Maximize2, Minimize2, MonitorSmartphone, MoveDown, MoveRight, Shapes, Type, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CloudOff, Copy, Download, Eye, LayoutGrid, Lock, LockOpen, Maximize2, Minimize2, MonitorSmartphone, MoveDown, MoveRight, RotateCw, Shapes, Type, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
@@ -46,8 +58,9 @@ import { DiagramFreshness, DiagramMoreMenu } from "./diagram-more";
 import { DiagramExportMenu, EXPORT_KINDS } from "./download-menu";
 import { FormatBar, type FormatAction } from "./format-bar";
 import { downloadDiagram, type DiagramExportKind } from "./export-image";
-import { ShapeGlyph } from "./glyph";
+import { SHAPES, ShapeGlyph } from "./glyph";
 import { layoutInBackground } from "./layout-client";
+import { EditHistory, afterSave, retryDelay, type StepKind } from "./history";
 import { FloatMenu, ToolButton, ToolDivider, shortcutLabel } from "./toolbar";
 import { useSpaceAccess } from "@/lib/access";
 import { PagePeople } from "../sharing/page-people";
@@ -58,27 +71,28 @@ const DiagramCode = dynamic(() => import("./diagram-code").then((mod) => mod.Dia
   loading: () => <Skeleton className="h-full w-full" />,
 });
 
-const SHAPES: Array<{ shape: ShapeId; label: string }> = [
-  { shape: "rectangle", label: "Rectangle" },
-  { shape: "rounded", label: "Rounded" },
-  { shape: "diamond", label: "Diamond" },
-  { shape: "circle", label: "Circle" },
-  { shape: "ellipse", label: "Ellipse" },
-  { shape: "cylinder", label: "Database" },
-  { shape: "server", label: "Server" },
-  { shape: "triangle", label: "Triangle" },
-  { shape: "parallelogram", label: "Parallelogram" },
-  { shape: "document", label: "Document" },
-  { shape: "cloud", label: "Cloud" },
-  { shape: "actor", label: "Person" },
-  { shape: "hexagon", label: "Hexagon" },
-  { shape: "note", label: "Note" },
-  { shape: "trapezoid", label: "Trapezoid" },
-  { shape: "queue", label: "Queue" },
-  { shape: "subroutine", label: "Subroutine" },
-  { shape: "browser", label: "Web app" },
-  { shape: "delay", label: "Delay" },
-];
+
+
+/** Which way Reorganize flows, from the Layout menu. */
+const FLOWS = [
+  { direction: "down", label: "Flow down", icon: ArrowDown },
+  { direction: "right", label: "Flow right", icon: ArrowRight },
+  { direction: "up", label: "Flow up", icon: ArrowUp },
+  { direction: "left", label: "Flow left", icon: ArrowLeft },
+] as const;
+
+const CURVE_CHOICES = [
+  { curve: "straight", label: "Straight" },
+  { curve: "curved", label: "Curved" },
+  { curve: "elbow", label: "Elbow" },
+] as const;
+
+/** Spacing presets: Normal is layout's own default (no `spacing` line). */
+const SPACINGS = [
+  { label: "Compact", spacing: { node: 20, layer: 28 } },
+  { label: "Normal", spacing: null },
+  { label: "Roomy", spacing: { node: 56, layer: 72 } },
+] as const;
 
 /** One click from the dock. Every shape is in Add block. */
 const QUICK_SHAPES: ShapeId[] = ["rectangle", "rounded", "diamond", "circle", "cylinder"];
@@ -119,8 +133,9 @@ function mergeLayout(previous: DiagramModel, next: DiagramModel, source: string)
 }
 
 function typingTarget(target: EventTarget | null): boolean {
-  return Boolean((target as HTMLElement | null)?.closest("input, textarea, select, [contenteditable=true], .cm-editor"));
+  return Boolean((target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable=true], .cm-editor"));
 }
+
 
 export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "view" | "edit" } }) {
   const access = useSpaceAccess();
@@ -137,6 +152,9 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
   const [version, setVersion] = useState(1);
   const [dirty, setDirty] = useState(false);
   const [saveState, setSaveState] = useState<SaveState>("idle");
+  /** Someone else saved a newer version: autosave stops until the person picks what to keep. */
+  const [conflict, setConflict] = useState(false);
+  const failures = useRef(0);
   const [menu, setMenu] = useState<CanvasMenu>(null);
   const [exporting, setExporting] = useState(false);
   const [focus, setFocus] = useState(false);
@@ -168,11 +186,12 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<DiagramCanvasHandle>(null);
   const focusRef = useRef(false);
+  const conflictRef = useRef(false);
   const menuRef = useRef<CanvasMenu>(null);
   const textWidthRef = useRef(440);
   const textRef = useRef("");
-  const undoStack = useRef<string[]>([]);
-  const redoStack = useRef<string[]>([]);
+  // One history for the text pane and the canvas.
+  const history = useRef(new EditHistory());
   const restoring = useRef(false);
   const versionRef = useRef(1);
   const modelRef = useRef<DiagramModel | null>(null);
@@ -183,6 +202,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
   textRef.current = text;
   versionRef.current = version;
   focusRef.current = focus;
+  conflictRef.current = conflict;
   menuRef.current = menu;
   textWidthRef.current = textWidth;
 
@@ -217,7 +237,8 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
       window.clearTimeout(giveUp);
       setArranging(false);
     };
-    void layoutInBackground(parsed.model).then((laid) => {
+    // Only the blocks without a position are placed; every saved position stays.
+    void layoutInBackground(parsed.model, undefined, true).then((laid) => {
       // One render: the placed blocks, the fit and the canvas showing again.
       settle();
       if (ticket !== epoch.current) return;
@@ -242,6 +263,8 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
     setVersion(nextVersion);
     setDirty(false);
     setSaveState("saved");
+    setConflict(false);
+    failures.current = 0;
     setFitTick((value) => value + 1);
     setOverlapNotice(layoutOverlaps(parsed.model).length ? "shown" : "hidden");
     void client.invalidateQueries({ queryKey: ["diagram", id] });
@@ -262,8 +285,13 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
     },
     onSuccess: (payload) => {
       if (!payload) return;
-      setVersion(payload.result.diagram.version);
-      if (textRef.current === payload.source && versionRef.current === payload.sentVersion) {
+      failures.current = 0;
+      // Whether the editor caught up is decided before the new version is kept: deciding after
+      // compared the new version with the old one, so it never caught up and saved again forever.
+      const settled = afterSave({ text: textRef.current, version: versionRef.current }, { source: payload.source, sentVersion: payload.sentVersion, version: payload.result.diagram.version });
+      versionRef.current = settled.version;
+      setVersion(settled.version);
+      if (settled.caughtUp) {
         setDirty(false);
         setSaveState("saved");
       }
@@ -271,24 +299,66 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
     },
     onError: (error) => {
       setSaveState("error");
-      toast(error instanceof Error ? error.message : "Couldn't save the diagram.", { tone: "error" });
-      if (error instanceof ApiError && error.status === 409) void query.refetch();
+      if (error instanceof ApiError && error.status === 409) {
+        // Saving again would fail the same way. The bar over the canvas asks what to keep.
+        setConflict(true);
+        return;
+      }
+      failures.current += 1;
+      // Once per run of failures; the save state says "Not saved" until one goes through.
+      if (failures.current === 1) toast(error instanceof Error ? error.message : "Couldn't save the diagram.", { tone: "error" });
     },
   });
 
   useEffect(() => {
-    if (!dirty || !model || save.isPending) return;
-    setSaveState("saving");
-    const timer = window.setTimeout(() => save.mutate(), 800);
+    if (!dirty || !model || save.isPending || conflict) return;
+    const delay = failures.current ? retryDelay(failures.current) : 800;
+    if (!failures.current) setSaveState("saving");
+    const timer = window.setTimeout(() => {
+      setSaveState("saving");
+      save.mutate();
+    }, delay);
     return () => window.clearTimeout(timer);
-  }, [dirty, text, model, version, save.isPending]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [dirty, text, model, version, save.isPending, conflict]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** Take the version saved elsewhere and drop the edits made here. */
+  async function reloadSaved() {
+    try {
+      const { diagram } = await api.diagram(id);
+      adopt(diagram.source, diagram.version);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Couldn't reload the diagram.", { tone: "error" });
+    }
+  }
+
+  /** Save these edits over the version saved elsewhere (it stays in Version history). */
+  async function keepMine() {
+    try {
+      const { diagram } = await api.diagram(id);
+      versionRef.current = diagram.version;
+      setVersion(diagram.version);
+      failures.current = 0;
+      setConflict(false);
+      setDirty(true);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Couldn't reach the diagram.", { tone: "error" });
+    }
+  }
+
+  async function copyMine() {
+    try {
+      await navigator.clipboard.writeText(textRef.current);
+    } catch {
+      toast("Couldn't copy the text.", { tone: "error" });
+    }
+  }
 
   // Someone else saved this diagram: take their version when you have nothing unsaved.
   useEffect(() => {
     const onRemote = (event: Event) => {
       const detail = (event as CustomEvent<{ id?: string; version?: number }>).detail;
       if (detail?.id !== id || !detail.version || detail.version <= versionRef.current) return;
-      if (dirtyRef.current || save.isPending) return;
+      if (dirtyRef.current || save.isPending || conflictRef.current) return;
       void api
         .diagram(id)
         .then(({ diagram }) => {
@@ -310,25 +380,52 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  function commit(next: DiagramModel) {
+  /**
+   * A canvas edit. Only the statements it touched change in the text (`patchDiagram`), so
+   * comments, order and short forms stay; the model is read back from that text.
+   */
+  function commit(next: DiagramModel, kind: StepKind | null = null) {
     // View only: nothing changes, so nothing saves.
     if (readOnlyRef.current) return;
     if (parseTimer.current != null) {
       window.clearTimeout(parseTimer.current);
       parseTimer.current = null;
     }
-    const printedText = printDiagram(next);
-    if (!restoring.current && printedText !== textRef.current) {
-      undoStack.current.push(textRef.current);
-      if (undoStack.current.length > 80) undoStack.current.shift();
-      redoStack.current = [];
+    const source = patchDiagram(textRef.current, next);
+    const parsed = parseDiagram(source);
+    // The title box keeps what is being typed, trailing space included; the text has it trimmed.
+    const shown = { ...parsed.model, meta: { ...parsed.model.meta, title: next.meta.title } };
+    if (source !== textRef.current) {
+      if (!restoring.current) history.current.record(textRef.current, kind);
+      setDirty(true);
     }
-    printed.current = printedText;
-    textRef.current = printedText;
-    setModel(next);
-    setText(printedText);
-    setDiagnostics([]);
+    printed.current = source;
+    textRef.current = source;
+    modelRef.current = shown;
+    setModel(shown);
+    setText(source);
+    setDiagnostics(parsed.diagnostics);
+  }
+
+  /** Undo or redo one step of the shared history. */
+  function step(back: boolean) {
+    if (readOnlyRef.current) return;
+    const source = back ? history.current.undo(textRef.current) : history.current.redo(textRef.current);
+    if (source == null) return;
+    if (parseTimer.current != null) {
+      window.clearTimeout(parseTimer.current);
+      parseTimer.current = null;
+    }
+    restoring.current = true;
+    const parsed = parseDiagram(source);
+    const current = modelRef.current;
+    printed.current = source;
+    textRef.current = source;
+    setText(source);
+    setModel(current ? mergeLayout(current, parsed.model, source) : parsed.model);
+    setDiagnostics(parsed.diagnostics);
     setDirty(true);
+    restoring.current = false;
   }
 
   function applyParsed(value: string) {
@@ -351,6 +448,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
   }
 
   function onText(value: string, immediate = false) {
+    if (value !== textRef.current) history.current.record(textRef.current, "typing");
     textRef.current = value;
     setText(value);
     if (parseTimer.current != null) {
@@ -367,12 +465,13 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
     }, 70);
   }
 
-  async function reorganize(fit?: "vertical" | "horizontal") {
+  /** Lay the diagram out again; `prepare` sets its direction or spacing first. */
+  async function reorganize(fit?: "vertical" | "horizontal", prepare?: (model: DiagramModel) => DiagramModel) {
     const current = modelRef.current;
     if (!current) return;
     setBusy(true);
     try {
-      commit(await layoutInBackground(current, fit));
+      commit(await layoutInBackground(prepare ? prepare(current) : current, fit));
       setFitTick((value) => value + 1);
     } catch (error) {
       toast(error instanceof Error ? error.message : "Couldn't reorganize the diagram.", { tone: "error" });
@@ -381,20 +480,24 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
     }
   }
 
+  /** The middle of what the canvas shows, so a new block lands where the person is looking. */
+  function viewCentre(size: { w: number; h: number }): { x: number; y: number } {
+    const centre = canvasRef.current?.centre() ?? { x: 120, y: 80 };
+    return { x: Math.round(centre.x - size.w / 2), y: Math.round(centre.y - size.h / 2) };
+  }
+
   function addShape(shape: ShapeId) {
     const current = modelRef.current;
     if (!current) return;
-    const count = Object.keys(current.nodes).length;
-    commit(addBlock(current, shape, { x: 80 + (count % 4) * 36, y: 80 + (count % 3) * 28 }));
+    const size = nodeSize(shape, "New block");
+    commit(addBlock(current, shape, viewCentre(size)));
     setMenu(null);
-    setFitTick((value) => value + 1);
   }
 
   function addNote() {
     const current = modelRef.current;
     if (!current) return;
-    commit(addTextBox(current, { x: 120, y: 48 }));
-    setFitTick((value) => value + 1);
+    commit(addTextBox(current, viewCentre(textSize("Note"))));
   }
 
   function format(action: FormatAction) {
@@ -408,7 +511,34 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
     if (action.kind === "text") commit(setTextStyle(current, pick.nodes, pick.edges, action.patch));
     if (action.kind === "color") commit(setColor(current, pick.nodes, action.color));
     if (action.kind === "line") commit(setEdgeLook(current, pick.edges, action.patch));
+    if (action.kind === "ends") {
+      // Fixed: pin each end to the point it is drawn at now. Auto: let both pick the facing sides.
+      let next = current;
+      for (const edgeId of pick.edges) {
+        const ports = action.fixed ? currentPorts(current, edgeId) : { from: null, to: null };
+        if (ports) next = setEdgeLook(next, [edgeId], { ports });
+      }
+      commit(next);
+    }
     if (action.kind === "align") commit(alignItems(current, pick.nodes, action.mode));
+    if (action.kind === "shape") commit(setShape(current, pick.nodes, action.shape));
+    if (action.kind === "textAlign") commit(setAlign(current, pick.nodes, { align: action.align, valign: action.valign }));
+    if (action.kind === "stack") commit(restack(current, pick.nodes, action.to));
+    if (action.kind === "box") commit(resizeItem(current, action.id, action.box));
+    if (action.kind === "sameSize") commit(sameSize(current, pick.nodes, action.axis));
+    if (action.kind === "group") {
+      const grouped = createGroup(current, pick.nodes);
+      if (!grouped.id) return;
+      commit(grouped.model);
+      const id = grouped.id;
+      // Name it straight away; the frame needs a frame of its own on the canvas first.
+      window.setTimeout(() => canvasRef.current?.renameGroup(id), 60);
+    }
+    if (action.kind === "ungroup") commit(removeItems(current, pick.nodes.filter((id) => current.groups[id])));
+    if (action.kind === "renameGroup") {
+      const id = pick.nodes.find((nodeId) => current.groups[nodeId]);
+      if (id) canvasRef.current?.renameGroup(id);
+    }
     if (action.kind === "distribute") commit(distributeItems(current, pick.nodes, action.axis));
   }
 
@@ -528,25 +658,15 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const undoChord = (event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "z";
-      const inside = (event.target as HTMLElement | null)?.closest?.("[data-diagram-editor]");
-      if (undoChord && inside && !typingTarget(event.target)) {
+      const key = event.key.toLowerCase();
+      const undoChord = (event.metaKey || event.ctrlKey) && !event.altKey && (key === "z" || (key === "y" && !event.shiftKey));
+      const target = event.target as HTMLElement | null;
+      // After Delete the focused block is gone and focus falls to the page: undo still works.
+      const ours = Boolean(target?.closest?.("[data-diagram-editor]")) || target === document.body || target === document.documentElement;
+      if (undoChord && ours && !typingTarget(target)) {
         event.preventDefault();
         event.stopPropagation();
-        const current = textRef.current;
-        const source = event.shiftKey ? redoStack.current.pop() : undoStack.current.pop();
-        if (source == null) return;
-        if (event.shiftKey) undoStack.current.push(current);
-        else redoStack.current.push(current);
-        restoring.current = true;
-        const parsed = parseDiagram(source);
-        printed.current = source;
-        textRef.current = source;
-        setText(source);
-        setModel(parsed.model);
-        setDiagnostics(parsed.diagnostics);
-        setDirty(true);
-        restoring.current = false;
+        step(key === "z" && !event.shiftKey);
         return;
       }
       if (typingTarget(event.target)) return;
@@ -682,12 +802,11 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
         </header>
         <p className="dg-preview-note">
           <MonitorSmartphone size={14} aria-hidden className="shrink-0" />
-          <span>
-            Preview only. Pan and zoom to look around; editing needs a window of at least {MIN_VIEWPORT.width} × {MIN_VIEWPORT.height} px.
-          </span>
+          <span>Preview only. Editing needs a bigger window.</span>
+          <InfoTip text={`Pan and zoom to look around. Editing needs a window of at least ${MIN_VIEWPORT.width} × ${MIN_VIEWPORT.height} px.`} />
         </p>
         <div className="diagram-stage min-h-0 flex-1" data-arranging={arranging || undefined}>
-          <DiagramCanvas ref={canvasRef} model={model} readOnly fitTick={fitTick} onSelection={select} onRename={() => undefined} onMove={() => undefined} onConnect={() => undefined} overlay={zoomOnly} />
+          <DiagramCanvas ref={canvasRef} model={model} readOnly readable fitTick={fitTick} onSelection={select} onRename={() => undefined} onMove={() => undefined} onConnect={() => undefined} overlay={zoomOnly} />
         </div>
       </IdeSpace>
     );
@@ -771,6 +890,64 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
               <MoveRight size={15} aria-hidden />
               <span className="dg-menu-text">Fit horizontally<small>Flow from left to right</small></span>
             </button>
+            <div className="dg-menu-section" role="group" aria-label="Flow">
+              <span className="dg-menu-label">Flow</span>
+              {FLOWS.map((flow) => (
+                <button
+                  key={flow.direction}
+                  type="button"
+                  role="menuitem"
+                  className="dg-menu-chip"
+                  aria-label={flow.label}
+                  title={flow.label}
+                  aria-pressed={model.meta.direction === flow.direction}
+                  onClick={() => {
+                    setMenu(null);
+                    void reorganize(undefined, (current) => ({ ...current, meta: { ...current.meta, direction: flow.direction } }));
+                  }}
+                >
+                  <flow.icon size={14} aria-hidden />
+                </button>
+              ))}
+            </div>
+            <div className="dg-menu-section" role="group" aria-label="Lines">
+              <span className="dg-menu-label">Lines</span>
+              {CURVE_CHOICES.map((choice) => (
+                <button
+                  key={choice.curve}
+                  type="button"
+                  role="menuitem"
+                  className="dg-menu-chip is-text"
+                  aria-pressed={model.meta.curve === choice.curve}
+                  title={`Every line drawn the usual way becomes ${choice.label.toLowerCase()}`}
+                  onClick={() => {
+                    setMenu(null);
+                    commit(setDiagramCurve(model, choice.curve));
+                  }}
+                >
+                  {choice.label}
+                </button>
+              ))}
+            </div>
+            <div className="dg-menu-section" role="group" aria-label="Spacing">
+              <span className="dg-menu-label">Spacing</span>
+              {SPACINGS.map((choice) => (
+                <button
+                  key={choice.label}
+                  type="button"
+                  role="menuitem"
+                  className="dg-menu-chip is-text"
+                  aria-pressed={(model.meta.spacing?.node ?? null) === (choice.spacing?.node ?? null)}
+                  title={`${choice.label} spacing, then reorganize`}
+                  onClick={() => {
+                    setMenu(null);
+                    void reorganize(undefined, (current) => setSpacing(current, choice.spacing));
+                  }}
+                >
+                  {choice.label}
+                </button>
+              ))}
+            </div>
           </FloatMenu>
         ) : null}
       </span>
@@ -793,7 +970,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
               aria-label="Diagram title"
               placeholder="Untitled diagram"
               className="dg-title"
-              onChange={(event) => commit(setTitle(model, event.target.value))}
+              onChange={(event) => commit(setTitle(model, event.target.value), "title")}
               readOnly={readOnly}
             />
           </nav>
@@ -828,7 +1005,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
                 <ThemeControl />
               </div>
               {codeReady ? (
-                <DiagramCode ref={codeRef} value={text} diagnostics={diagnostics} model={model} onChange={(value) => onText(value)} />
+                <DiagramCode ref={codeRef} value={text} diagnostics={diagnostics} model={model} onChange={(value) => onText(value)} onUndo={() => step(true)} onRedo={() => step(false)} />
               ) : (
                 <Skeleton className="min-h-0 flex-1" />
               )}
@@ -902,14 +1079,21 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
             fitTick={fitTick}
             onSelection={select}
             onRename={(nodeId, label) => commit(renameItem(model, nodeId, label))}
-            onMove={(moves) => commit(moveItems(model, moves))}
+            onMove={(moves, nudge) => {
+              // A block dropped into a group's frame joins it; dropped outside its own, it leaves. One undo step.
+              let next = moveItems(model, moves);
+              for (const move of moves) if (move.group !== undefined) next = setGroup(next, [move.id], move.group);
+              commit(next, nudge ? "nudge" : null);
+            }}
             onResize={(nodeId, box) => commit(resizeItem(model, nodeId, box))}
             onLabel={(edgeId, label) => commit(setEdgeLook(model, [edgeId], { label }))}
+            onAt={(edgeId, at) => commit(setEdgeLook(model, [edgeId], { at }))}
+            onVia={(edgeId, via) => commit(setEdgeLook(model, [edgeId], { via }))}
+            onReconnect={(edgeId, end, target) => commit(reconnectEdge(model, edgeId, end, target))}
             onBend={(edgeId, bend) => commit(setEdgeLook(model, [edgeId], { bend }))}
             onConnect={(from: { node: string; port: PortName | null }, to: { node: string; port: PortName | null }) => {
               const next = connectBlocks(model, from, to);
               if (next) commit(next);
-              else if (edgeBetween(model, from.node, to.node)) toast("These blocks are already connected. Select the line to change it.");
             }}
             overlay={
               <div className="dg-bottom">
@@ -928,6 +1112,22 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
               </button>
               <ToolButton label="Dismiss" tip={false} className="is-small" onClick={() => setOverlapNotice("dismissed")}>
                 <X size={14} aria-hidden />
+              </ToolButton>
+            </div>
+          ) : null}
+          {conflict && !readOnly ? (
+            <div className="dg-float dg-overlap dg-conflict" role="alert">
+              <CloudOff size={15} className="shrink-0 text-danger" aria-hidden />
+              <span className="min-w-0">This diagram changed somewhere else. Your edits are not saved.</span>
+              <button type="button" className="btn dg-overlap-fix" onClick={() => void reloadSaved()} title="Open the saved version and drop the edits made here">
+                <RotateCw size={13} aria-hidden />
+                Reload
+              </button>
+              <button type="button" className="btn-primary dg-overlap-fix" onClick={() => void keepMine()} title="Save these edits; the other version stays in Version history">
+                Keep mine
+              </button>
+              <ToolButton label="Copy my text" tip="top" className="is-small" onClick={() => void copyMine()}>
+                <Copy size={14} aria-hidden />
               </ToolButton>
             </div>
           ) : null}

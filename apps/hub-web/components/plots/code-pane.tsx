@@ -34,6 +34,8 @@ type PaneProps = {
   errorText?: string;
   /** Buttons for the toolbar, before the theme picker. */
   actions?: ReactNode;
+  /** Shown but not editable: a plot space the person can only view. */
+  readOnly?: boolean;
 };
 
 /** Same CodeMirror themes as the Code tab, loaded only when this pane opens. */
@@ -41,7 +43,7 @@ export function PlotCodePane(props: PaneProps) {
   return <IdeSpace className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-line"><ThemedPlotCode {...props} /></IdeSpace>;
 }
 
-function ThemedPlotCode({ value, onChange, onRun, errorLine = null, errorText = "", actions }: PaneProps) {
+function ThemedPlotCode({ value, onChange, onRun, errorLine = null, errorText = "", actions, readOnly = false }: PaneProps) {
   const [phone, setPhone] = useState(false);
   const [view, setView] = useState<EditorView | null>(null);
   const [wrap, setWrap] = usePersistentState("ensemble.plots.code-wrap", false);
@@ -91,8 +93,8 @@ function ThemedPlotCode({ value, onChange, onRun, errorLine = null, errorText = 
     {phone && <p className="shrink-0 px-3 py-2 text-[11px] text-muted">View code here. Use a larger screen to edit.</p>}
     <CodeMirror
       value={value}
-      readOnly={phone}
-      editable={!phone}
+      readOnly={phone || readOnly}
+      editable={!phone && !readOnly}
       height="100%"
       minHeight="0px"
       theme={custom ? "none" : oneDark}

@@ -1,6 +1,7 @@
-import type { DiagramModel, LayoutBox, TextStyle } from "./model.js";
-import { edgeEnds, edgeRoute } from "./route.js";
-import { LABEL_SIZE, labelMetrics, nodeSize, textSize } from "./shapes.js";
+import { LABEL_WRAP_LIMITS, type DiagramModel, type LayoutBox, type TextStyle } from "./model.js";
+import { drawLine, pointAlong, routeAll, routeHints, type RouteHint } from "./route.js";
+import type { Point } from "./shapes.js";
+import { LABEL_SIZE, labelMetrics, nodeSize, textSize, wrapWords } from "./shapes.js";
 
 /**
  * elkjs is EPL-2.0 OR GPL-3.0-or-later. Ensemble uses it unmodified under EPL-2.0.
@@ -36,11 +37,22 @@ export function groupMinWidth(label: string): number {
   return Math.round(Math.max(44, label.trim().length * 6.6 + 18) + 20);
 }
 
-/** The pill a line's label is drawn in: one row, 7 px padding each side, a 1 px border. Layout reserves this much room. */
-export function edgeLabelSize(label: string, font?: Partial<TextStyle> | null): { w: number; h: number } {
-  const metrics = labelMetrics(font, LABEL_SIZE.edge);
+/** A line's label wraps at this width (the text, without the pill's padding), unless the line says `wrap`. */
+export const LABEL_WRAP = LABEL_WRAP_LIMITS.default;
+
+/** The rows a line's label is drawn on: wrapped at `wrap` px, a long word kept whole. */
+export function edgeLabelLines(label: string, font?: Partial<TextStyle> | null, wrap: number = LABEL_WRAP): string[] {
   const text = label.replace(/\s+/g, " ").trim();
-  return { w: Math.round(Math.max(1, text.length) * metrics.char + 16), h: Math.round(metrics.line + 5) };
+  if (!text) return [];
+  return wrapWords(text, wrap, labelMetrics(font, LABEL_SIZE.edge).char);
+}
+
+/** The pill a line's label is drawn in: its rows, 7 px padding each side, a 1 px border. Layout reserves this much room. */
+export function edgeLabelSize(label: string, font?: Partial<TextStyle> | null, wrap: number = LABEL_WRAP): { w: number; h: number } {
+  const metrics = labelMetrics(font, LABEL_SIZE.edge);
+  const rows = edgeLabelLines(label, font, wrap);
+  const longest = Math.max(1, ...rows.map((row) => row.length));
+  return { w: Math.round(longest * metrics.char + 16), h: Math.round(metrics.line * Math.max(1, rows.length) + 5) };
 }
 
 /** Two boxes closer than this count as touching when layout separates them. */
@@ -238,19 +250,22 @@ function separate(model: DiagramModel, layout: Record<string, LayoutBox>, tree: 
 }
 
 /**
- * Pairs of things that cover each other: two blocks or text boxes in the same group, or two
- * sibling group frames (a frame covering a block that is not in it shows up as its frame
- * covering the block's own frame, or the block). Frames are measured around their members.
+ * Pairs of things that cover each other by accident: two blocks in the same group, or two sibling
+ * group frames (a frame covering a block that is not in it shows up as its frame covering the
+ * block's own frame, or the block). Frames are measured around their members. A text box over a
+ * block, and a block given a stacking order (`z`), are on top on purpose and do not count.
  */
 export function layoutOverlaps(model: DiagramModel): Array<[string, string]> {
   const tree = treeOf(model);
   const layout: Record<string, LayoutBox> = { ...model.layout };
   fitAll(model, layout, tree);
   const found: Array<[string, string]> = [];
+  const meant = (id: string) => Boolean(model.texts[id] || model.nodes[id]?.z);
   const visit = (container: string | null) => {
     const units = childrenOf(tree, container).filter((id) => layout[id]);
     for (let i = 0; i < units.length; i += 1) {
       for (let j = i + 1; j < units.length; j += 1) {
+        if (meant(units[i]!) || meant(units[j]!)) continue;
         if (overlaps(layout[units[i]!]!, layout[units[j]!]!, -1)) found.push([units[i]!, units[j]!]);
       }
     }
@@ -311,65 +326,53 @@ export function freeSpot(model: DiagramModel, id: string, box: LayoutBox): { x: 
 }
 
 /**
- * A line's label sits at the middle of its route. When that covers a block, a text box, a group's
- * title, or a label already placed, bend the line (the smallest amount that works) so the label
- * lands in a gap. A line with no label, or whose label is already clear, keeps its bend.
+ * Where each unplaced label goes along its line: the middle, or the nearest spot along the line
+ * where it covers no block, text box, group title or label already placed. Nothing is bent and
+ * nothing is written to the text; a label the person placed (`at`) stays where they put it.
  */
-function placeEdgeLabels(model: DiagramModel): DiagramModel {
+export function labelSpots(
+  model: DiagramModel,
+  boxes: Record<string, LayoutBox> = model.layout,
+  hints: Record<string, RouteHint> = routeHints(model, boxes),
+  paths: Record<string, Point[]> = routeAll(model, boxes, hints),
+): Record<string, number> {
   const obstacles: LayoutBox[] = [];
   for (const id of [...Object.keys(model.nodes), ...Object.keys(model.texts)]) {
-    const box = model.layout[id];
+    const box = boxes[id];
     if (box) obstacles.push({ x: box.x - 3, y: box.y - 3, w: box.w + 6, h: box.h + 6 });
   }
   for (const [id, group] of Object.entries(model.groups)) {
-    const box = model.layout[id];
-    if (!box) continue;
-    obstacles.push({ x: box.x + 8, y: box.y + 6, w: Math.min(box.w - 16, groupMinWidth(group.label) - 16), h: 24 });
-    // A label on a frame's border reads as part of the frame.
-    obstacles.push({ x: box.x, y: box.y - 3, w: box.w, h: 6 }, { x: box.x, y: box.y + box.h - 3, w: box.w, h: 6 });
-    obstacles.push({ x: box.x - 3, y: box.y, w: 6, h: box.h }, { x: box.x + box.w - 3, y: box.y, w: 6, h: box.h });
+    const box = boxes[id];
+    if (box) obstacles.push({ x: box.x + 8, y: box.y + 6, w: Math.min(box.w - 16, groupMinWidth(group.label) - 16), h: 24 });
   }
+  const spots: Record<string, number> = {};
   const placed: LayoutBox[] = [];
-  const edges = { ...model.edges };
-  let changed = false;
-  const steps = [0];
-  for (let k = 12; k <= 168; k += 12) steps.push(k, -k);
+  const tries = [0.5];
+  for (let step = 0.06; step < 0.45; step += 0.06) tries.push(0.5 - step, 0.5 + step);
   for (const [id, edge] of Object.entries(model.edges)) {
     if (!edge.label) continue;
     const from = model.nodes[edge.from.node];
     const to = model.nodes[edge.to.node];
-    const fromBox = model.layout[edge.from.node];
-    const toBox = model.layout[edge.to.node];
-    if (!from || !to || !fromBox || !toBox || edge.from.node === edge.to.node) continue;
-    const ends = edgeEnds({ shape: from.shape, box: fromBox, port: edge.from.port }, { shape: to.shape, box: toBox, port: edge.to.port });
-    const size = edgeLabelSize(edge.label, edge.font);
-    const labelAt = (bend: number) => {
-      const route = edgeRoute({ ...ends, curve: edge.curve, bend, width: edge.width, head: edge.head, arrows: edge.arrow });
-      return { box: { x: route.label.x - size.w / 2, y: route.label.y - size.h / 2, w: size.w, h: size.h }, bendable: route.bendable };
+    const fromBox = boxes[edge.from.node];
+    const toBox = boxes[edge.to.node];
+    if (!from || !to || !fromBox || !toBox) continue;
+    const hint = hints[id];
+    const { route } = drawLine(edge, { shape: from.shape, box: fromBox }, { shape: to.shape, box: toBox }, hint, { path: paths[id] });
+    const size = edgeLabelSize(edge.label, edge.font, edge.wrap);
+    const boxAt = (t: number) => {
+      const at = pointAlong(route.points, t);
+      return { x: at.x - size.w / 2, y: at.y - size.h / 2, w: size.w, h: size.h };
     };
-    const clear = (box: LayoutBox) => !obstacles.some((other) => overlaps(box, other, 0)) && !placed.some((other) => overlaps(box, other, 2));
-    const current = edge.bend ?? 0;
-    const start = labelAt(current);
-    let pick = current;
-    if (!clear(start.box) && start.bendable) {
-      for (const step of steps) {
-        if (step === current) continue;
-        if (clear(labelAt(step).box)) {
-          pick = step;
-          break;
-        }
-      }
-    }
-    placed.push(labelAt(pick).box);
-    if (pick !== current) {
-      const next = { ...edge };
-      if (pick) next.bend = pick;
-      else delete next.bend;
-      edges[id] = next;
-      changed = true;
-    }
+    // Its own waypoints too, so their handles never sit under the label.
+    const points = (edge.via ?? []).map((point) => ({ x: point.x - 7, y: point.y - 7, w: 14, h: 14 }));
+    const apart = (box: LayoutBox) => !placed.some((other) => overlaps(box, other, 2));
+    const clear = (box: LayoutBox) => apart(box) && !obstacles.some((other) => overlaps(box, other, 0)) && !points.some((other) => overlaps(box, other, 0));
+    // Clear of everything if it can be; otherwise at least not on another label.
+    const pick = edge.at ?? (hint?.loop ? 0.5 : tries.find((t) => clear(boxAt(t))) ?? tries.find((t) => apart(boxAt(t))) ?? 0.5);
+    spots[id] = pick;
+    placed.push(boxAt(pick));
   }
-  return changed ? { ...model, edges } : model;
+  return spots;
 }
 
 function gridFallback(model: DiagramModel): DiagramModel {
@@ -428,11 +431,14 @@ export async function layoutDiagram(model: DiagramModel, fit?: LayoutFit): Promi
     return previous ? { w: previous.w, h: previous.h } : fallbackSize(working, id);
   };
   const elbow = working.meta.curve === "elbow" || Object.values(working.edges).some((edge) => edge.curve === "elbow");
-  const spacing = fit === "vertical"
-    ? { node: 24, layer: 32 }
-    : fit === "horizontal"
-      ? { node: 22, layer: 36 }
-      : { node: 32, layer: elbow ? 44 : 40 };
+  // The diagram's own `spacing` wins; otherwise the fit presets are compact and elbow lines get a little more room.
+  const spacing = working.meta.spacing
+    ? working.meta.spacing
+    : fit === "vertical"
+      ? { node: 24, layer: 32 }
+      : fit === "horizontal"
+        ? { node: 22, layer: 36 }
+        : { node: 32, layer: elbow ? 44 : 40 };
   const shared: Record<string, string> = {
     "elk.direction": DIRECTION[working.meta.direction],
     "elk.spacing.nodeNode": String(spacing.node),
@@ -472,7 +478,7 @@ export async function layoutDiagram(model: DiagramModel, fit?: LayoutFit): Promi
     .filter(([, edge]) => working.nodes[edge.from.node] && working.nodes[edge.to.node] && edge.from.node !== edge.to.node)
     .map(([id, edge]) => {
       const label = edge.label.trim();
-      const size = label ? edgeLabelSize(label, edge.font) : null;
+      const size = label ? edgeLabelSize(label, edge.font, edge.wrap) : null;
       return {
         id: `edge:${id}`,
         sources: [edge.from.node],
@@ -519,10 +525,64 @@ export async function layoutDiagram(model: DiagramModel, fit?: LayoutFit): Promi
     const layout: Record<string, LayoutBox> = { ...working.layout };
     for (const [id, box] of Object.entries(placed)) layout[id] = held.get(id) ?? { ...box, x: box.x + dx, y: box.y + dy };
     separate(working, layout, tree, new Set(held.keys()));
-    return placeEdgeLabels({ ...working, layout });
+    // Waypoints are where the person put them; once a line's blocks move they no longer fit it.
+    const edges = { ...working.edges };
+    const moved = (id: string) => {
+      const before = working.layout[id];
+      const after = layout[id];
+      return !before || !after || before.x !== after.x || before.y !== after.y;
+    };
+    for (const [id, edge] of Object.entries(edges)) {
+      if (!edge.via?.length || (!moved(edge.from.node) && !moved(edge.to.node))) continue;
+      const { via: _dropped, ...rest } = edge;
+      edges[id] = rest;
+    }
+    return { ...working, layout, edges };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error(`Block diagram layout failed: ${message}`);
     return gridFallback(working);
   }
+}
+
+/** True when a block or text box has no position yet. */
+export function needsPlacing(model: DiagramModel): boolean {
+  return [...Object.keys(model.nodes), ...Object.keys(model.texts)].some((id) => !model.layout[id]);
+}
+
+/**
+ * Give a position to the blocks and text boxes that have none, and leave every other position as
+ * it was saved. Each new one goes where layout would put it next to a block it is joined to (or
+ * beside the diagram), then into the nearest clear spot. A diagram with no positions at all is
+ * laid out from scratch.
+ */
+export async function placeMissing(model: DiagramModel): Promise<DiagramModel> {
+  const ids = [...Object.keys(model.nodes), ...Object.keys(model.texts)];
+  const missing = ids.filter((id) => !model.layout[id]);
+  if (!missing.length) return model;
+  if (missing.length === ids.length) return layoutDiagram(model);
+  const laid = await layoutDiagram({ ...model, layout: {} });
+  const next: DiagramModel = { ...model, layout: { ...model.layout } };
+  const saved = Object.values(model.layout);
+  const right = Math.max(...saved.map((box) => box.x + box.w));
+  const top = Math.min(...saved.map((box) => box.y));
+  const neighbours = (id: string) =>
+    Object.values(model.edges).flatMap((edge) => (edge.from.node === id ? [edge.to.node] : edge.to.node === id ? [edge.from.node] : []));
+  let beside = 0;
+  for (const id of missing) {
+    const size = laid.layout[id] ?? { ...fallbackSize(model, id), x: 0, y: 0 };
+    const anchor = neighbours(id).find((other) => next.layout[other] && laid.layout[other]);
+    let at: { x: number; y: number };
+    if (anchor) {
+      const from = laid.layout[anchor]!;
+      const to = next.layout[anchor]!;
+      at = { x: Math.round(to.x + (size.x - from.x)), y: Math.round(to.y + (size.y - from.y)) };
+    } else {
+      at = { x: Math.round(right + 48), y: Math.round(top + beside) };
+      beside += size.h + 32;
+    }
+    const box = { x: at.x, y: at.y, w: size.w, h: size.h };
+    next.layout[id] = { ...box, ...freeSpot(next, id, box) };
+  }
+  return refitGroups(next);
 }
