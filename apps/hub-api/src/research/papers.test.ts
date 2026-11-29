@@ -388,6 +388,9 @@ test("only a code-release phrase in the link's own sentence makes a link the pap
     "We evaluate on HumanEval (https://github.com/c/prior) and MBPP.",
     "Our implementation is based on https://github.com/c/prior.",
     "Our code is available. We compare with https://github.com/c/prior.",
+    "Prior implementations and benchmarks on https://github.com/c/prior.",
+    "The baseline code and benchmarks at github.com/c/prior.",
+    "We compare against the implementation and baselines from https://github.com/c/prior.",
   ]) {
     assert.deepEqual(released(sentence), { "c/prior": false }, sentence);
   }

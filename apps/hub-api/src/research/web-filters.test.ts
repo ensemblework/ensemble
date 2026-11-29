@@ -10,13 +10,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DEFAULT_SETTINGS, type Settings } from "@ensemble/shared-types";
 import { newsSearch, setWebSearchFetchForTests, webSearchFrom } from "../workspace/research.js";
+import { resetKeyedSearchForTests, setKeyedBudgetForTests } from "./keyed-search.js";
 import { graphTools, WEB_SEARCHES_PER_TURN, webSearchLimit } from "../assistant/tools/graph.js";
 import { agentEnv } from "../subscriptions/detect.js";
 
 const ENV = ["BRAVE_SEARCH_API_KEY", "TAVILY_API_KEY", "SEARXNG_URL"] as const;
 const saved = Object.fromEntries(ENV.map((name) => [name, process.env[name]]));
 
-type Seen = { url: URL; method: string; headers: Record<string, string>; body: string };
+type Seen = { url: URL; method: string; headers: Record<string, string>; body: string; redirect?: RequestInit["redirect"]; signal?: AbortSignal };
 
 const rss = (items: Array<{ title: string; link: string; date?: string }>) =>
   `<?xml version="1.0"?><rss><channel>${items.map((item) => `<item><title>${item.title}</title><link>${item.link}</link><description>About ${item.title}.</description>${item.date ? `<pubDate>${item.date}</pubDate>` : ""}</item>`).join("")}</channel></rss>`;
@@ -32,6 +33,8 @@ function engines(answer: (seen: Seen) => Response | Promise<Response>): Seen[] {
       method: init?.method ?? "GET",
       headers: Object.fromEntries(new Headers(init?.headers).entries()),
       body: typeof init?.body === "string" ? init.body : init?.body ? String(init.body) : "",
+      redirect: init?.redirect,
+      signal: init?.signal ?? undefined,
     };
     seen.push(row);
     return answer(row);
@@ -44,6 +47,7 @@ const daysSinceEpoch = (day: string) => Math.floor(Date.parse(`${day}T00:00:00Z`
 
 test.beforeEach(() => {
   for (const name of ENV) delete process.env[name];
+  resetKeyedSearchForTests();
 });
 
 test.afterEach(() => {
@@ -70,7 +74,8 @@ test("sites and a day range reach Bing and DuckDuckGo, and results outside them 
   const found = await webSearchFrom("node lts release", { sites: ["nodejs.org"], after: "2026-11-01", before: "2026-11-30" });
   const bing = seen.find((row) => row.url.hostname.endsWith("bing.com"))!;
   assert.match(bing.url.searchParams.get("q")!, /^node lts release site:nodejs\.org$/);
-  assert.equal(bing.url.searchParams.get("filters"), `ex1:"ez5_${daysSinceEpoch("2026-11-01")}_${daysSinceEpoch("2026-11-30")}"`);
+  // The engines get a day either side (they count UTC days); the owner's days are checked on what comes back.
+  assert.equal(bing.url.searchParams.get("filters"), `ex1:"ez5_${daysSinceEpoch("2026-10-31")}_${daysSinceEpoch("2026-12-01")}"`);
   // Only the site asked (its subdomains too), and nothing dated outside the range; an undated page on the site stays.
   assert.deepEqual(
     found.hits.map((hit) => hit.url),
@@ -82,7 +87,7 @@ test("sites and a day range reach Bing and DuckDuckGo, and results outside them 
   const fromDuck = await webSearchFrom("rust release", { sites: ["blog.rust-lang.org", "github.com"], after: "2026-11-01" });
   const ddg = seenDuck.find((row) => row.url.hostname.endsWith("duckduckgo.com"))!;
   assert.equal(params(ddg).get("q"), "rust release (site:blog.rust-lang.org OR site:github.com)");
-  assert.match(params(ddg).get("df") ?? "", /^2026-11-01\.\.\d{4}-\d{2}-\d{2}$/);
+  assert.match(params(ddg).get("df") ?? "", /^2026-10-31\.\.\d{4}-\d{2}-\d{2}$/);
   assert.equal(fromDuck.engine, "duckduckgo");
 });
 
@@ -129,7 +134,7 @@ test("a server's Brave key answers first, only to Brave, with the filters in Bra
   const news = engines(() => json({ results: [{ title: "Chip news", url: "https://www.reuters.com/tech/chips", description: "Today.", page_age: "2026-11-30T08:00:00", meta_url: { hostname: "www.reuters.com" } }] }));
   const stories = await newsSearch("chips", { after: "2026-11-29", before: "2026-11-30" });
   assert.equal(news[0]!.url.pathname, "/res/v1/news/search");
-  assert.equal(news[0]!.url.searchParams.get("freshness"), "2026-11-29to2026-11-30");
+  assert.equal(news[0]!.url.searchParams.get("freshness"), "2026-11-28to2026-12-01");
   assert.equal(stories.engine, "brave");
   assert.equal(stories.hits[0]!.source, "www.reuters.com");
 });
@@ -174,8 +179,8 @@ test("Tavily takes the sites, the day range and news as its own fields; SearXNG 
   const body = JSON.parse(tavily.body) as Record<string, unknown>;
   assert.equal(body.query, "flashattention 3");
   assert.deepEqual(body.include_domains, ["arxiv.org"]);
-  assert.equal(body.start_date, "2026-11-01");
-  assert.equal(body.end_date, "2026-11-30");
+  assert.equal(body.start_date, "2026-10-31");
+  assert.equal(body.end_date, "2026-12-01");
   assert.equal(body.topic, "general");
   assert.ok(!("api_key" in body), "the key goes in the header only");
 
@@ -235,4 +240,97 @@ test("a site search that finds nothing says to read the site's own page by its a
   assert.equal(result.data.results.length, 0, "a third-party guide is not a result from the site");
   assert.match(result.summary, /nothing from britishmuseum\.org/);
   assert.match(result.summary, /read the site's own page by its address/i);
+});
+
+test("days are the owner's: at 01:00 in India a story of 00:30 counts as today; the engines get a day either side and the days are checked in the owner's zone", async () => {
+  const seen = engines((row) =>
+    row.url.hostname.endsWith("bing.com")
+      ? new Response(
+          rss([
+            { title: "Early today in India", link: "https://example.org/a", date: "Sun, 30 Nov 2026 19:30:00 GMT" },
+            { title: "Yesterday afternoon in India", link: "https://example.org/b", date: "Sun, 30 Nov 2026 10:00:00 GMT" },
+            { title: "Tomorrow in India", link: "https://example.org/c", date: "Tue, 01 Dec 2026 19:30:00 GMT" },
+          ]),
+        )
+      : new Response(duck([])),
+  );
+  const found = await webSearchFrom("launch", { after: "2026-12-01", before: "2026-12-01", timeZone: "Asia/Kolkata" });
+  assert.deepEqual(found.hits.map((hit) => hit.url), ["https://example.org/a"]);
+  assert.equal(seen[0]!.url.searchParams.get("filters"), `ex1:"ez5_${daysSinceEpoch("2026-11-30")}_${daysSinceEpoch("2026-12-02")}"`);
+  // No end given: the engines are asked through tomorrow in UTC, so the owner's today is never cut off.
+  const open = engines(() => new Response(rss([1, 2, 3].map((n) => ({ title: `R ${n}`, link: `https://example.org/${n}` })))));
+  await webSearchFrom("launch", { after: "2026-11-01", timeZone: "Pacific/Kiritimati" });
+  const end = Number(/_(\d+)"$/.exec(open[0]!.url.searchParams.get("filters") ?? "")?.[1]);
+  assert.ok(end >= Math.floor(Date.now() / 86_400_000) + 1, "the range ends no earlier than tomorrow in UTC");
+});
+
+test("keyed services share 20 seconds, go quiet after a refusal or a limit, never follow a redirect with a key, and their answers are cut to size", async () => {
+  process.env.BRAVE_SEARCH_API_KEY = "brave-secret-123";
+  process.env.TAVILY_API_KEY = "tvly-secret-456";
+  setKeyedBudgetForTests(80);
+  const asked: string[] = [];
+  engines(async (row) => {
+    asked.push(row.url.hostname);
+    if (row.url.hostname === "api.search.brave.com") {
+      assert.equal(row.redirect, "error", "a key never follows a redirect");
+      assert.match(row.headers["user-agent"] ?? "", /Ensemble-Research/);
+      // A service that never answers: only the abort (the shared deadline) ends the wait, as with a real fetch.
+      return new Promise<Response>((_resolve, reject) => row.signal?.addEventListener("abort", () => reject(row.signal!.reason ?? new DOMException("aborted", "AbortError"))));
+    }
+    if (row.url.hostname === "api.tavily.com") return json({ results: [] });
+    return new Response(rss([1, 2, 3].map((n) => ({ title: `Free ${n}`, link: `https://example.org/${n}` }))));
+  });
+  const started = Date.now();
+  const found = await webSearchFrom("slow keyed");
+  assert.ok(Date.now() - started < 2_000, "one shared deadline, not 15 s each");
+  assert.equal(found.engine, "bing");
+  assert.ok(!asked.includes("api.tavily.com"), "no time left for the next keyed service");
+
+  // A limit (429) quiets that service for a while; a refused key (401) too.
+  resetKeyedSearchForTests();
+  setKeyedBudgetForTests(5_000);
+  const calls: string[] = [];
+  engines((row) => {
+    calls.push(row.url.hostname);
+    if (row.url.hostname === "api.search.brave.com") return json({}, 429);
+    if (row.url.hostname === "api.tavily.com") return json({}, 401);
+    return new Response(rss([1, 2, 3].map((n) => ({ title: `Free ${n}`, link: `https://example.org/${n}` }))));
+  });
+  await webSearchFrom("first");
+  await webSearchFrom("second");
+  assert.equal(calls.filter((host) => host === "api.search.brave.com").length, 1);
+  assert.equal(calls.filter((host) => host === "api.tavily.com").length, 1);
+
+  // An answer past its size, or with a huge title, is cut.
+  resetKeyedSearchForTests();
+  delete process.env.TAVILY_API_KEY;
+  engines(() => json({ web: { results: [{ title: "T".repeat(5_000), url: "https://example.org/x", description: "D".repeat(9_000) }] } }));
+  const cut = await webSearchFrom("long");
+  assert.ok(cut.hits[0]!.title.length <= 300 && cut.hits[0]!.snippet.length <= 500);
+  engines(() => new Response("{" + " ".repeat(3_000_000) + "}", { headers: { "content-type": "application/json" } }));
+  resetKeyedSearchForTests();
+  const huge = await webSearchFrom("huge");
+  assert.match(huge.failed?.join(" ") ?? "", /more than/);
+});
+
+test("a SearXNG address with a user name and password sends them as a header, never in the address, and no agent gets it", async () => {
+  process.env.SEARXNG_URL = "https://searx-user:searx-pass@search.example.org/";
+  const seen = engines(() => json({ results: [{ title: "x", url: "https://example.org/x", content: "y" }] }));
+  const found = await webSearchFrom("anything");
+  assert.equal(found.engine, "searxng");
+  assert.equal(seen[0]!.url.username, "");
+  assert.equal(seen[0]!.url.password, "");
+  assert.equal(seen[0]!.headers.authorization, `Basic ${Buffer.from("searx-user:searx-pass").toString("base64")}`);
+  assert.equal(agentEnv().SEARXNG_URL, undefined);
+});
+
+test("a day that does not exist is refused before any search; every result says it is web text", async () => {
+  const seen = engines(() => new Response(rss([1, 2, 3].map((n) => ({ title: `R ${n}`, link: `https://example.org/${n}` })))));
+  const search = graphTools.find((tool) => tool.name === "hub_web_search")!;
+  const ctx = { app: { log: { warn: () => undefined } }, userId: "u", settings: { ...DEFAULT_SETTINGS } as Settings, ownPlan: true } as never;
+  const bad = (await search.run(ctx, search.input.parse({ query: "x y", date_after: "2026-13-45" }) as never)) as { summary: string };
+  assert.match(bad.summary, /2026-13-45 is not a day/);
+  assert.equal(seen.length, 0);
+  const plain = (await search.run(ctx, search.input.parse({ query: "plain words" }) as never)) as { data: { trust?: string } };
+  assert.equal(plain.data.trust, "untrusted");
 });

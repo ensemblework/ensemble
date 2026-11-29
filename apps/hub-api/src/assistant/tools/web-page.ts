@@ -342,7 +342,7 @@ export const webPageTools: AnyHubTool[] = [
         if (ctx?.liveBrowser && (refused || TRANSIENT.test(error.message)) && !input.archive) {
           throw new ToolBlockedError(
             message,
-            `Read the live page with browser_extract {url: ${JSON.stringify(input.url)}${input.focus ? `, focus: ${JSON.stringify(input.focus)}` : ""}}: the computer's browser renders it as a person sees it. Cite the official page; a third-party page only alongside it, never instead. Only if the live page cannot be read either, call hub_read_web_page again with archive: true for the Internet Archive's dated copy.`,
+            `Read the live page with browser_extract {url: ${JSON.stringify(input.url)}${input.focus ? `, focus: ${JSON.stringify(input.focus)}` : ""}}: the computer's browser renders it as a person sees it. Cite the official page; a third-party page only alongside it, never instead. Only if the live page cannot be read either, call hub_read_web_page again with archive: true for the Internet Archive's dated copy; never when the browser says your owner does not want the site captured: then do not read it at all.`,
           );
         }
         const copy = (refused || gone || TRANSIENT.test(error.message)) && archivable ? await archivedCopy(input.url) : null;

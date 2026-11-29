@@ -99,7 +99,7 @@ async function viewClean(broker: BrowserBroker, operation: string, input: ViewIn
   const read = await broker.cleanReader().read(input.profile ?? "default", url, { screenshot: true, fullPage: input.fullPage });
   if (read.error && !read.html) throw new BrowserError("failed", `The site refused the browser (${blocked}), and a clean browser could not open it either: ${read.error}`);
   const rules = await broker.privacyRules();
-  if (siteRule(read.url, rules) === "never") throw new BrowserError("refused", "The owner marked this site as never captured.");
+  if (siteRule(read.url, rules) === "never") throw new BrowserError("refused", "The owner marked this site as never captured, so it cannot be read either: do not read it any other way (no archive or third-party copy); tell your owner instead.");
   const doc = parseHtml(read.html);
   const excerpt = textExcerpt(read.html, read.url, input.focus, VIEW_TEXT, rules);
   const frames = querySelectorAll(doc, "iframe[src]").map((frame) => frame.attrs.src ?? "");
@@ -387,7 +387,7 @@ export async function extractPage(broker: BrowserBroker, operation: string, inpu
       await broker.close(operation, opened.tab).catch(() => undefined);
       const read = await broker.cleanReader().read(input.profile ?? "default", url, { screenshot: false });
       if (read.error && !read.html) throw new BrowserError("failed", `The site refused the browser (${refused}), and a clean browser could not open it either: ${read.error}`);
-      if (siteRule(read.url, rules) === "never") throw new BrowserError("refused", "The owner marked this site as never captured, so it cannot be read either.");
+      if (siteRule(read.url, rules) === "never") throw new BrowserError("refused", "The owner marked this site as never captured, so it cannot be read either: do not read it any other way (no archive or third-party copy); tell your owner instead.");
       const doc = parseHtml(read.html);
       const check = humanCheck({ title: read.title, text: textOf(doc).slice(0, 6_000), frames: querySelectorAll(doc, "iframe[src]").map((frame) => frame.attrs.src ?? ""), status: null });
       return { url: await broker.readableUrl(read.url), mode: "clean", ...sealed(extractHtml(doc, { url: read.url, ...options }), rules), ...(check ? { humanCheck: true, humanCheckKind: check } : {}) };
@@ -397,7 +397,7 @@ export async function extractPage(broker: BrowserBroker, operation: string, inpu
     status = opened.status;
   }
   const page = broker.pageFor(operation, tab);
-  if (siteRule(page.url(), rules) === "never") throw new BrowserError("refused", "The owner marked this site as never captured, so it cannot be read either.");
+  if (siteRule(page.url(), rules) === "never") throw new BrowserError("refused", "The owner marked this site as never captured, so it cannot be read either: do not read it any other way (no archive or third-party copy); tell your owner instead.");
   const check = await broker.humanCheck(operation, tab, { status }).catch(() => null);
   const html = await page.content().catch((error: unknown) => {
     throw new BrowserError("failed", `Could not read the page: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`);

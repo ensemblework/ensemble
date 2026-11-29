@@ -53,6 +53,8 @@ const NOT_FOR_AGENTS = [
   // The server's own web search keys (research/keyed-search.ts): for hub_web_search only.
   "BRAVE_SEARCH_API_KEY",
   "TAVILY_API_KEY",
+  // It may carry a user name and password.
+  "SEARXNG_URL",
 ];
 
 /** An agent's environment: this runtime's, without a Claude host session's own variables (`host-session.ts`), with `extra`, never `NOT_FOR_AGENTS`. */

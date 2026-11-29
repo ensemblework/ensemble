@@ -8,7 +8,7 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { researchFetch, researchGet, ResearchError, researchSeam, setResearchFetchForTests, xmlField } from "../research/http.js";
-import { keyedEngines, keyedFailure, keyedSearch, withSites, type KeyedEngine, type SearchFilters } from "../research/keyed-search.js";
+import { keyedDeadline, keyedEngines, keyedFailure, keyedSearch, withSites, type KeyedEngine, type SearchFilters } from "../research/keyed-search.js";
 
 export { ResearchError };
 export type { SearchFilters };
@@ -127,8 +127,28 @@ export function searchMarket(value: string | null | undefined): string | null {
 const DAY_MS = 86_400_000;
 const epochDay = (day: string) => Math.floor(Date.parse(`${day}T00:00:00Z`) / DAY_MS);
 const todayIso = () => new Date().toISOString().slice(0, 10);
+const shiftDay = (day: string, by: number) => new Date(Date.parse(`${day}T00:00:00Z`) + by * DAY_MS).toISOString().slice(0, 10);
 
-/** A result on one of the sites asked (a subdomain counts), and not dated outside the days asked; an undated one is kept. */
+/** The day an instant falls on in `timeZone` (the owner's), YYYY-MM-DD. */
+function dayIn(instant: string, timeZone: string | undefined): string {
+  if (!timeZone || timeZone === "UTC") return instant.slice(0, 10);
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(instant));
+  } catch {
+    return instant.slice(0, 10);
+  }
+}
+
+/**
+ * The days the engines are asked for: the owner's days a day wider on each side (the engines count UTC days), and
+ * no end before tomorrow in UTC, so the owner's today is never cut off. What comes back is checked in their zone (`fits`).
+ */
+function engineDays(filters: SearchFilters): SearchFilters {
+  if (!filters.after && !filters.before) return filters;
+  return { ...filters, ...(filters.after ? { after: shiftDay(filters.after, -1) } : {}), before: filters.before ? shiftDay(filters.before, 1) : shiftDay(todayIso(), 1) };
+}
+
+/** A result on one of the sites asked (a subdomain counts), and not dated outside the owner's days asked; an undated one is kept. */
 function fits(hit: SearchHit, filters: SearchFilters): boolean {
   if (filters.sites?.length) {
     let host = "";
@@ -140,7 +160,7 @@ function fits(hit: SearchHit, filters: SearchFilters): boolean {
     if (!filters.sites.some((site) => host === site || host.endsWith(`.${site}`))) return false;
   }
   if (hit.published && (filters.after || filters.before)) {
-    const day = hit.published.slice(0, 10);
+    const day = dayIn(hit.published, filters.timeZone);
     if ((filters.after && day < filters.after) || (filters.before && day > filters.before)) return false;
   }
   return true;
@@ -248,7 +268,8 @@ function merged(hits: SearchHit[], more: SearchHit[]): SearchHit[] {
 export async function webSearchFrom(query: string, options: { signal?: AbortSignal; market?: string | null } & SearchFilters = {}): Promise<WebSearchFound> {
   const { signal } = options;
   const market = searchMarket(options.market);
-  const filters: SearchFilters = { freshness: options.freshness, after: options.after, before: options.before, sites: options.sites };
+  const filters: SearchFilters = { freshness: options.freshness, after: options.after, before: options.before, sites: options.sites, ...(options.timeZone ? { timeZone: options.timeZone } : {}) };
+  const asked = engineDays(filters);
   const key = JSON.stringify({ query, market, ...filters });
   if (keptSeam !== researchSeam()) {
     keptSearches.clear();
@@ -267,9 +288,12 @@ export async function webSearchFrom(query: string, options: { signal?: AbortSign
   const failed: string[] = [];
   const withFailures = (found: WebSearchFound): WebSearchFound => (failed.length ? { ...found, failed } : found);
   let answered = false;
+  const deadline = keyedDeadline();
   for (const engine of keyedEngines()) {
+    // The keyed services share one deadline: past it, the free search answers.
+    if (Date.now() >= deadline) break;
     try {
-      const hits = (await keyedSearch(engine, query, { ...filters, market, signal })).filter((hit) => fits(hit, filters));
+      const hits = (await keyedSearch(engine, query, { ...asked, market, signal, deadline })).filter((hit) => fits(hit, filters));
       if (hits.length) return keep(withFailures({ hits, engine }));
       answered = true;
     } catch (error) {
@@ -279,7 +303,7 @@ export async function webSearchFrom(query: string, options: { signal?: AbortSign
   }
   let found: SearchHit[] = [];
   try {
-    found = (await bingSearch(query, market, signal, filters)).filter((hit) => fits(hit, filters));
+    found = (await bingSearch(query, market, signal, asked)).filter((hit) => fits(hit, filters));
     answered = true;
     if (found.length >= 3) return keep(withFailures({ hits: found, engine: "bing" }));
   } catch (error) {
@@ -287,7 +311,7 @@ export async function webSearchFrom(query: string, options: { signal?: AbortSign
   }
   for (const endpoint of ["https://html.duckduckgo.com/html/", "https://duckduckgo.com/html/"]) {
     try {
-      const more = (await webSearchOnce(query, endpoint, signal, filters)).filter((hit) => fits(hit, filters));
+      const more = (await webSearchOnce(query, endpoint, signal, asked)).filter((hit) => fits(hit, filters));
       answered = true;
       if (found.length || more.length) return keep(withFailures({ hits: merged(found, more).slice(0, 8), engine: found.length ? "bing" : "duckduckgo" }));
     } catch (error) {
@@ -388,16 +412,19 @@ export async function newsSearch(
   const freshness = options.freshness ?? "week";
   const market = searchMarket(options.market);
   const limit = options.limit ?? 10;
-  const filters: SearchFilters = { freshness: options.freshness, after: options.after, before: options.before, sites: options.sites };
-  // A day range is checked on each story's day; else the past day, week or month.
+  const filters: SearchFilters = { freshness: options.freshness, after: options.after, before: options.before, sites: options.sites, ...(options.timeZone ? { timeZone: options.timeZone } : {}) };
+  const wide = engineDays(filters);
+  const deadline = keyedDeadline();
+  // A day range is checked on each story's day in the owner's zone; else the past day, week or month.
   const keep = (hits: SearchHit[]) => freshFirst(hits.filter((hit) => fits(hit, filters)), ranged ? null : freshness, limit);
   const failures: string[] = [];
   const failed: string[] = [];
   const withFailures = <T extends object>(found: T) => (failed.length ? { ...found, failed } : found);
   let answered: "bing_news" | "google_news" | KeyedEngine | null = null;
   for (const engine of keyedEngines()) {
+    if (Date.now() >= deadline) break;
     try {
-      const hits = keep(await keyedSearch(engine, query, { ...filters, freshness: ranged ? undefined : freshness, market, news: true, signal: options.signal }));
+      const hits = keep(await keyedSearch(engine, query, { ...wide, freshness: ranged ? undefined : freshness, market, news: true, signal: options.signal, deadline }));
       if (hits.length) return withFailures({ hits, engine });
       answered ??= engine;
     } catch (error) {
@@ -415,7 +442,7 @@ export async function newsSearch(
     failures.push(error instanceof Error ? error.message : String(error));
   }
   try {
-    const hits = keep(await googleNews(asked, market, ranged ? { after: options.after, before: options.before } : freshness, options.signal));
+    const hits = keep(await googleNews(asked, market, ranged ? { after: wide.after, before: wide.before } : freshness, options.signal));
     if (hits.length) return withFailures({ hits, engine: "google_news" as const, note: "Google News links open each story through Google News; the publisher's site is beside each one." });
     answered ??= "google_news";
   } catch (error) {
