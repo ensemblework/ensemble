@@ -832,3 +832,17 @@ test("an assistant turn's own tools run unasked; only the hard floor refuses", a
     rmSync(chat, { recursive: true, force: true });
   }
 });
+
+test("an agent's own run_command meets the hard floor too: no consent, permission or security change", async () => {
+  const { checkProgram } = await import("../guard.js");
+  const policy = { who: "agent" as const, sandboxed: true, network: true };
+  for (const argv of [
+    ["gsettings", "set", "org.gnome.desktop.privacy", "disable-camera", "false"],
+    ["gdbus", "call", "--session", "--dest", "org.freedesktop.impl.portal.PermissionStore", "--object-path", "/org/freedesktop/impl/portal/PermissionStore", "--method", "org.freedesktop.impl.portal.PermissionStore.SetPermission", "screenshot", "true", "screenshot", "", "['yes']"],
+    ["flatpak", "permission-set", "screenshot", "screenshot", "", "yes"],
+    ["xhost", "+"],
+    ["bash", "-c", "gsettings set org.gnome.desktop.screensaver lock-enabled false"],
+  ]) {
+    assert.throws(() => checkProgram(argv, policy), /Refused by Ensemble's hard floor \(changing consent, permission or security settings\)/, argv.join(" "));
+  }
+});

@@ -75,7 +75,6 @@ test("everyday commands, installs and admin work go through", () => {
     "systemctl restart NetworkManager",
     "systemctl status ssh",
     "systemctl set-default graphical.target",
-    "usermod -aG docker akash",
     "passwd -S akash",
     "docker ps",
     "docker system prune -af",
@@ -264,6 +263,30 @@ const CONSENT_CHANGES: ReadonlyArray<readonly [platform: string, command: string
   ["windows", "winrm quickconfig -q"],
   ["windows", "net localgroup administrators akash /add"],
   ["windows", "auditpol /clear /y"],
+  // Review of #409: ways around the first version.
+  ["linux", "gsettings --schemadir /tmp/schemas set org.gnome.desktop.privacy disable-camera false"],
+  ["linux", "K=org.gnome.desktop.privacy; gsettings set $K disable-camera false"],
+  ["linux", "gsettings set `echo org.gnome.desktop.privacy` disable-camera false"],
+  ["linux", "dconf write \"$KEY\" false"],
+  ["linux", "P=org.freedesktop.impl.portal; gdbus call --session --dest $P.PermissionStore --object-path /org/freedesktop/impl/portal/PermissionStore --method $P.PermissionStore.SetPermission screenshot true screenshot '' \"['yes']\""],
+  ["linux", "env -S 'gsettings set org.gnome.desktop.lockdown disable-lock-screen true'"],
+  ["linux", "echo 'gsettings set org.gnome.desktop.privacy disable-camera false' | sh"],
+  ["linux", "printf 'xhost +\\n' | bash"],
+  ["linux", "python3 -c \"import subprocess; subprocess.run(['gsettings','set','org.gnome.desktop.privacy','disable-camera','false'])\""],
+  ["linux", "node -e \"require('child_process').execSync('xhost +')\""],
+  ["linux", "cd ~/.ssh && cat k >> authorized_keys"],
+  ["linux", "cp key.pub authorized_keys"],
+  ["linux", "flatpak document-export --app=com.example.App ~/secret.txt"],
+  ["linux", "usermod -aG docker akash"],
+  ["linux", "usermod -aG lxd akash"],
+  ["linux", "gpasswd -a akash adm"],
+  ["macos", "sqlite3 ~/Library/Application\\ Support/com.apple.TCC/TCC.db < grant.sql"],
+  ["windows", "sc stop WinDefend"],
+  ["windows", "sc config WinDefend start= disabled"],
+  ["windows", "Stop-Service WinDefend"],
+  ["windows", "Set-Service -Name WinDefend -StartupType Disabled"],
+  ["windows", "New-NetFirewallRule -DisplayName rdp -Direction Inbound -Action Allow -LocalPort 3389"],
+  ["windows", "powershell -EncodedCommand UwBlAHQALQBNAHAAUAByAGUAZgBlAHIAZQBuAGMAZQAgAC0ARABpAHMAYQBiAGwAZQBSAGUAYQBsAHQAaQBtAGUATQBvAG4AaQB0AG8AcgBpAG4AZwAgACQAdAByAHUAZQA="],
 ];
 
 test("commands that change consent, permission or security state are refused outright, on every platform", () => {
@@ -272,7 +295,9 @@ test("commands that change consent, permission or security state are refused out
     for (const line of [command, ...wrapped]) {
       const found = dangerousCommand(line);
       assert.ok(found, `${platform}: “${line}” was not refused`);
-      assert.equal(found.id, "consent-security", `${platform}: “${line}” was refused as ${found.id}`);
+      // A pipe into a shell under sudo is refused first as an open administrator shell: refused either way.
+      const rootOnly = DANGEROUS_RULES.filter((rule) => rule.rootOnly).map((rule) => rule.id);
+      assert.ok(found.id === "consent-security" || (line.startsWith("sudo ") && rootOnly.includes(found.id)), `${platform}: “${line}” was refused as ${found.id}`);
     }
   }
   const message = dangerousMessage(dangerousCommand(CONSENT_CHANGES[0]![1])!);
@@ -331,6 +356,20 @@ test("reading consent and security state, and everyday settings, go through", ()
     "Get-MpPreference",
     "net localgroup administrators",
     "auditpol /get /category:*",
+    // Review of #409: searching for the words, a portal restart, settings that do not guard anything.
+    "rg 'org.freedesktop.impl.portal.PermissionStore.SetPermission' src",
+    "grep -rn 'netsh advfirewall set allprofiles state off' docs",
+    "busctl --user introspect org.freedesktop.impl.portal.PermissionStore /org/freedesktop/impl/portal/PermissionStore | grep Set",
+    "echo 'gsettings set org.gnome.desktop.privacy disable-camera false' > notes.txt",
+    "gsettings set org.gnome.desktop.session idle-delay 600",
+    "gsettings set org.gnome.desktop.screensaver picture-uri 'file:///home/akash/x.png'",
+    "gsettings reset org.gnome.desktop.screensaver lock-enabled",
+    "systemctl --user restart xdg-desktop-portal",
+    "Set-MpPreference -DisableRealtimeMonitoring $false",
+    "python3 -c \"print('hello')\"",
+    "sqlite3 ~/Library/Application\\ Support/com.apple.TCC/TCC.db 'SELECT service FROM access'",
+    "sc query WinDefend",
+    "Get-Service WinDefend",
   ]) {
     assert.equal(dangerousCommand(line)?.id ?? null, null, `“${line}” was refused`);
   }

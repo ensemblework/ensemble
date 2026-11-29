@@ -263,9 +263,25 @@ export function simpleCommands(line: string, depth = 0): Simple[] {
   for (let i = 0; i < line.length; i += 1) {
     const char = line[i]!;
     if (char === "'" || char === '"') {
-      const close = line.indexOf(char, i + 1);
-      const end = close === -1 ? line.length : close;
-      const inside = line.slice(i + 1, end);
+      // Single quotes hold everything as it is; in double quotes a backslash escapes ", \, $ and a backtick.
+      let end = i + 1;
+      let inside = "";
+      if (char === "'") {
+        const close = line.indexOf(char, i + 1);
+        end = close === -1 ? line.length : close;
+        inside = line.slice(i + 1, end);
+      } else {
+        for (; end < line.length; end += 1) {
+          const next = line[end]!;
+          if (next === "\\" && end + 1 < line.length && /["\\$`]/.test(line[end + 1]!)) {
+            inside += line[end + 1];
+            end += 1;
+            continue;
+          }
+          if (next === '"') break;
+          inside += next;
+        }
+      }
       if (char === '"') for (const match of inside.matchAll(/\$\(([^()]*(?:\([^()]*\)[^()]*)*)\)|`([^`]*)`/g)) nested.push(match[1] ?? match[2] ?? "");
       word += inside;
       raw += line.slice(i, end + 1);
@@ -299,7 +315,8 @@ export function simpleCommands(line: string, depth = 0): Simple[] {
         else if (line[j] === ")" && --level === 0) break;
       }
       nested.push(line.slice(i + 2, j));
-      word += "x";
+      // A substitution reads as "$x": what it expands to is not known here.
+      word += "$x";
       started = true;
       raw += line.slice(i, j + 1);
       i = j;
@@ -309,7 +326,7 @@ export function simpleCommands(line: string, depth = 0): Simple[] {
       const close = line.indexOf("`", i + 1);
       const end = close === -1 ? line.length : close;
       nested.push(line.slice(i + 1, end));
-      word += "x";
+      word += "$x";
       started = true;
       raw += line.slice(i, end + 1);
       i = end;
@@ -394,6 +411,17 @@ function unwrap(words: string[], raw: string, depth: number): Simple[] {
       out.push({ program: name, args: words.slice(index + 1), raw });
       return out;
     }
+    // `env -S 'cmd args'`: the string is a command line of its own.
+    if (name === "env" && depth < 4) {
+      const at = words.findIndex((item, position) => position > index && (item === "-S" || item === "--split-string" || /^(-S|--split-string=)./.test(item)));
+      if (at !== -1) {
+        const value = /^-S./.test(words[at]!) ? words[at]!.slice(2) : words[at]!.startsWith("--split-string=") ? words[at]!.slice(15) : words[at + 1];
+        if (value !== undefined) {
+          out.push(...simpleCommands([value, ...words.slice(at + 2)].join(" "), depth + 1));
+          return out;
+        }
+      }
+    }
     index += 1;
     const values = WRAPPER_VALUE_OPTIONS[name];
     // `timeout 10 cmd`, `nice -5 cmd`: a wrapper's leading numbers and options.
@@ -404,6 +432,11 @@ function unwrap(words: string[], raw: string, depth: number): Simple[] {
     }
   }
   if (index >= words.length) return out;
+  // A quoted command line where a program should be: read it as one.
+  if (/\s/.test(words[index]!.trim()) && depth < 4) {
+    out.push(...simpleCommands(words.slice(index).join(" "), depth + 1));
+    return out;
+  }
   const program = base(words[index]!);
   const args = words.slice(index + 1);
   out.push({ program, args, raw });
@@ -461,22 +494,38 @@ const FORCED_REMOVAL = /^(--allow-remove-essential|--force-remove-essential|--fo
 // ── consent, permission and security state ──────────────────────────────────
 
 /** The portal's permission store (screenshots, camera, microphone, location, devices), written. */
-const PORTAL_STORE = /org\.freedesktop\.impl\.portal\.PermissionStore/;
-const PORTAL_WRITE = /(?:^|[.\s'"])(?:SetPermission|SetValue|Set|Delete|DeletePermission)(?=$|[\s'"(),])/;
-/** GNOME settings that hold consent and protection: privacy, the lock screen, remote desktop, sharing, location. */
-const GNOME_SECURITY = ["org/gnome/desktop/privacy", "org/gnome/desktop/lockdown", "org/gnome/desktop/screensaver", "org/gnome/desktop/session", "org/gnome/desktop/remote-desktop", "org/gnome/system/location", "org/gnome/settings-daemon/plugins/sharing"];
+const PORTAL_STORE = /PermissionStore/;
+const PORTAL_WRITE = /(?:^|[.\s'"$])(?:SetPermission|SetValue|Set|Delete|DeletePermission)(?=$|[\s'"(),])/;
+/** GNOME settings that are consent or protection as a whole: privacy, lockdown, remote desktop, location, sharing. */
+const GNOME_SECURITY = ["org/gnome/desktop/privacy", "org/gnome/desktop/lockdown", "org/gnome/desktop/remote-desktop", "org/gnome/system/location", "org/gnome/settings-daemon/plugins/sharing"];
+const gnomePath = (schemaOrPath: string) => schemaOrPath.replace(/^["']|["']$/g, "").replace(/^\/+|\/+$/g, "").replace(/\./g, "/").replace(/:.*$/, "");
 const gnomeSecurity = (schemaOrPath: string, prefixToo: boolean) => {
-  const path = schemaOrPath.replace(/^["']|["']$/g, "").replace(/^\/+|\/+$/g, "").replace(/\./g, "/").replace(/:.*$/, "");
+  const path = gnomePath(schemaOrPath);
   return GNOME_SECURITY.some((key) => path === key || path.startsWith(`${key}/`) || (prefixToo && (path === "" || key.startsWith(`${path}/`))));
 };
-/** Services that protect the computer, hold consent, or open it to remote control. */
-const SECURITY_UNITS = /^(apparmor|auditd|audit|firewalld|ufw|fail2ban|polkit|polkitd|selinux.*|setroubleshootd|clamav-daemon|clamav-freshclam|clamd|osqueryd|falcon-sensor|wazuh-agent|gnome-remote-desktop|xrdp|xrdp-sesman|x11vnc|vncserver.*|tigervncserver.*|krfb|xdg-desktop-portal.*|xdg-permission-store|gdm3?|sddm|lightdm|gnome-keyring-daemon)(@[^.]*)?(\.(service|socket|target|path))?$/i;
-const SERVICE_VERBS = /^(start|stop|restart|try-restart|reload|reload-or-restart|enable|disable|mask|unmask|kill|edit|set-property|revert)$/;
-/** Groups that make an account an administrator, or as good as one. */
-const ADMIN_GROUPS = /(^|,)(sudo|wheel|admin|root|input|disk|shadow|administrators|remote desktop users)(,|$)/i;
+/** Single keys that keep the screen locked: the lock turned off, a delay before it locks, never going idle. */
+function weakensLock(path: string, key: string, value: string): boolean {
+  const off = /^["']?(false|0|uint32 0)["']?$/i.test(value.trim());
+  if (path === "org/gnome/desktop/screensaver") return (/^(lock-enabled|ubuntu-lock-on-suspend)$/.test(key) && off) || (key === "lock-delay" && !off);
+  if (path === "org/gnome/desktop/session") return key === "idle-delay" && off;
+  return false;
+}
+/** Services that protect the computer or hold consent: never stopped, disabled or masked by an agent (a restart is fine). */
+const PROTECTIVE_UNITS = /^(apparmor|auditd|audit|firewalld|ufw|fail2ban|polkit|polkitd|selinux.*|setroubleshootd|clamav-daemon|clamav-freshclam|clamd|osqueryd|falcon-sensor|wazuh-agent|xdg-desktop-portal.*|xdg-permission-store|gnome-keyring-daemon)(@[^.]*)?(\.(service|socket|target|path))?$/i;
+/** Services that open the computer to remote control: never started or enabled by an agent. */
+const REMOTE_UNITS = /^(gnome-remote-desktop|xrdp|xrdp-sesman|x11vnc|vncserver.*|tigervncserver.*|krfb|wayvnc)(@[^.]*)?(\.(service|socket|target|path))?$/i;
+const STOP_VERBS = /^(stop|disable|mask|kill|revert|edit|set-property)$/;
+const START_VERBS = /^(start|restart|try-restart|reload-or-restart|enable|unmask|edit|set-property)$/;
+/** Groups that make an account an administrator, or as good as one (docker, lxd and libvirt run anything as root). */
+const ADMIN_GROUPS = /(^|,)(sudo|wheel|admin|adm|root|input|disk|shadow|docker|lxd|libvirt|administrators|remote desktop users)(,|$)/i;
+/** Windows services that protect the computer, and the one that opens it to Remote Desktop. */
+const WINDOWS_PROTECTIVE = /^(WinDefend|WdNisSvc|Sense|MpsSvc|mpssvc|wscsvc|SecurityHealthService|EventLog|BFE|WdFilter)$/i;
+/** Tools that only search or print text: words in their arguments are not commands. */
+const TEXT_TOOLS = new Set(["grep", "egrep", "fgrep", "rg", "ag", "ack", "git", "echo", "printf", "cat", "less", "more", "head", "tail", "awk", "jq", "wc", "sort", "uniq", "diff", "comm", "cut", "tr", "column", "fold", "fmt", "nl", "strings", "file", "stat", "ls", "find", "fd", "man", "which", "type"]);
 /** Polkit's rules: who may do what as the administrator without a password. */
 const POLKIT = /^\/(etc|usr\/share|var\/lib)\/polkit-1(\/|$)/;
-const AUTHORIZED_KEYS = /(^|\/)\.ssh\/authorized_keys2?$/;
+/** An authorized_keys file by its name, wherever it is (a `cd ~/.ssh` before hides the folder). */
+const AUTHORIZED_KEYS = /(^|\/)authorized_keys2?$/;
 const SSHD_CONFIG = /^\/etc\/ssh\/sshd_config(\.d(\/.*)?)?$/;
 /** macOS's consent database (screen recording, camera, microphone, accessibility, files). */
 const TCC = /com\.apple\.TCC/;
@@ -493,7 +542,16 @@ function windowsConsentLine(text: string): boolean {
   if (/\b(?:Set|New|Remove|Rename)-ItemProperty\b|\b(?:Set|New|Remove)-Item\b/i.test(text) && /\b(?:HKLM|HKCU|HKEY_LOCAL_MACHINE|HKEY_CURRENT_USER|WSMan):?/i.test(text) && WINDOWS_KEYS.test(text)) return true;
   if (/\bnetsh(?:\.exe)?\s+(?:advfirewall\s+set\s+\S+\s+state\s+off|firewall\s+set\s+opmode\s+(?:mode=)?disable|advfirewall\s+firewall\s+add\s+rule\b.*\baction=allow)/i.test(text)) return true;
   if (/\bSet-NetFirewallProfile\b.*-Enabled\s+(?:\$?false|0)\b/i.test(text)) return true;
-  if (/\bSet-MpPreference\b.*-Disable\w*(?!\s+(?:\$?false|0)\b)/i.test(text)) return true;
+  if (/\bSet-MpPreference\b.*-Disable\w+(?::|\s+)(?!\$?false\b|0\b)\S/i.test(text)) return true;
+  if (/\bsc(?:\.exe)?\s+(?:\\\\\S+\s+)?(?:stop|delete|pause)\s+"?(\w+)/i.test(text) && WINDOWS_PROTECTIVE.test(/\bsc(?:\.exe)?\s+(?:\\\\\S+\s+)?(?:stop|delete|pause)\s+"?(\w+)/i.exec(text)![1]!)) return true;
+  if (/\bsc(?:\.exe)?\s+(?:\\\\\S+\s+)?config\s+"?(\w+)"?\s+.*start=\s*(\w+)/i.test(text)) {
+    const [, service = "", start = ""] = /\bsc(?:\.exe)?\s+(?:\\\\\S+\s+)?config\s+"?(\w+)"?\s+.*start=\s*(\w+)/i.exec(text)!;
+    if ((WINDOWS_PROTECTIVE.test(service) && /^disabled$/i.test(start)) || (/^TermService$/i.test(service) && !/^disabled$/i.test(start))) return true;
+  }
+  if (/\b(?:Stop|Suspend)-Service\b/i.test(text) && [...text.matchAll(/[\s,'"]([A-Za-z]+)(?=[\s,'"]|$)/g)].some((match) => WINDOWS_PROTECTIVE.test(match[1]!))) return true;
+  if (/\bSet-Service\b.*-StartupType\s+Disabled/i.test(text) && [...text.matchAll(/[\s,'"]([A-Za-z]+)(?=[\s,'"]|$)/g)].some((match) => WINDOWS_PROTECTIVE.test(match[1]!))) return true;
+  if (/\b(?:Start-Service|Set-Service\b.*-StartupType\s+(?:Automatic|Manual))\b.*\bTermService\b/i.test(text)) return true;
+  if (/\bNew-NetFirewallRule\b.*-Action\s+Allow/i.test(text)) return true;
   if (/\bAdd-MpPreference\b.*-Exclusion/i.test(text)) return true;
   if (/\bEnable-PSRemoting\b|\bwinrm(?:\.cmd)?\s+(?:quickconfig|qc|set|s)\b/i.test(text)) return true;
   if (/\bnet(?:\.exe)?\s+localgroup\s+(?:"?administrators"?|"remote desktop users")\s+.*\/add\b/i.test(text) || /\bAdd-LocalGroupMember\b.*(?:administrators|remote desktop users)/i.test(text)) return true;
@@ -512,18 +570,35 @@ function changesConsent(command: Simple, writes: ReadonlyArray<{ path: string; a
   const written = [...writes.map((target) => target.path), ...(/^(tee|cp|mv|install|ln|truncate|rsync|ditto|dd)$/.test(program) ? (program === "tee" ? paths : paths.slice(-1)) : []), ...(program === "dd" ? args.filter((arg) => arg.startsWith("of=")).map((arg) => arg.slice(3)) : [])].map((path) => path.replace(/^["']|["']$/g, ""));
   const edited = (program === "sed" || program === "perl") && flags.has("i") ? paths : [];
 
-  // Linux: the portal's permission store, Flatpak's permissions, GNOME's and KDE's protections, polkit, X access.
-  if (PORTAL_STORE.test(raw) && PORTAL_WRITE.test(raw)) return true;
-  if (program === "flatpak" && (/^permission-(set|reset|remove)$/.test(verb) || (verb === "override" && !args.some((arg) => /^--show/.test(arg))))) return true;
-  if (program === "gsettings" && /^(set|reset|reset-recursively)$/.test(verb) && gnomeSecurity(args[args.indexOf(verb) + 1] ?? "", false)) return true;
-  if (program === "dconf" && /^(write|reset|load|compile)$/.test(verb) && gnomeSecurity(paths[1] ?? "", verb !== "write")) return true;
+  // Text that runs (not a search or a print): the portal's store written, Windows's protections changed.
+  if (!TEXT_TOOLS.has(program) && ((PORTAL_STORE.test(raw) && PORTAL_WRITE.test(raw)) || windowsConsentLine(raw))) return true;
+
+  // Linux: Flatpak's permissions, GNOME's and KDE's protections, polkit, X access.
+  if (program === "flatpak" && (/^(permission-(set|reset|remove)|document-export)$/.test(verb) || (verb === "override" && !args.some((arg) => /^--show/.test(arg))))) return true;
+  if (program === "gsettings") {
+    const words = args.filter((arg, index) => !arg.startsWith("-") && args[index - 1] !== "--schemadir");
+    const [action = "", schema = "", key = "", ...value] = words;
+    // A schema or key named through a variable or a substitution: what it is cannot be read here.
+    if (/^(set|reset|reset-recursively)$/.test(action) && /[$`]/.test(`${schema} ${key}`)) return true;
+    if (/^(set|reset|reset-recursively)$/.test(action) && gnomeSecurity(schema, false)) return true;
+    if (action === "set" && weakensLock(gnomePath(schema), key, value.join(" "))) return true;
+  }
+  if (program === "dconf") {
+    const [action = "", where = "", ...value] = paths;
+    if (/^(write|reset|load|compile)$/.test(action) && /[$`]/.test(where)) return true;
+    if (/^(write|reset|load|compile)$/.test(action) && gnomeSecurity(where, action !== "write")) return true;
+    if (action === "write") {
+      const path = gnomePath(where);
+      if (weakensLock(path.replace(/\/[^/]+$/, ""), path.replace(/^.*\//, ""), value.join(" "))) return true;
+    }
+  }
   if (program === "grdctl" && !args.some((arg) => /^(status|--help|-h)$/.test(arg))) return true;
   if (/^kwriteconfig\d*$/.test(program) && args.some((arg, index) => (arg === "--file" ? /kscreenlockerrc|krfbrc|krdpserverrc/.test(args[index + 1] ?? "") : /^--file=.*(kscreenlockerrc|krfbrc|krdpserverrc)/.test(arg)))) return true;
   if ([...written, ...edited].some((path) => POLKIT.test(path))) return true;
   if (program === "xhost" && args.some((arg) => arg.startsWith("+"))) return true;
   if (program === "loginctl" && args.some((arg) => /^(unlock-sessions?|terminate-(session|user|seat)|kill-(session|user))$/.test(arg))) return true;
-  if (program === "systemctl" && args.some((arg) => SERVICE_VERBS.test(arg)) && args.some((arg) => SECURITY_UNITS.test(arg))) return true;
-  if ((program === "service" || program === "rc-service") && SECURITY_UNITS.test(args[0] ?? "") && /^(stop|start|restart)$/.test(args[1] ?? "")) return true;
+  if (program === "systemctl" && ((args.some((arg) => STOP_VERBS.test(arg)) && args.some((arg) => PROTECTIVE_UNITS.test(arg))) || (args.some((arg) => START_VERBS.test(arg)) && args.some((arg) => REMOTE_UNITS.test(arg))))) return true;
+  if ((program === "service" || program === "rc-service") && ((PROTECTIVE_UNITS.test(args[0] ?? "") && /^stop$/.test(args[1] ?? "")) || (REMOTE_UNITS.test(args[0] ?? "") && /^(start|restart)$/.test(args[1] ?? "")))) return true;
   if (program === "ufw" && /^(disable|reset)$/.test(verb)) return true;
   if (program === "setenforce" && /^(0|permissive)$/i.test(verb)) return true;
   if (/^(aa-disable|aa-complain|aa-teardown|aa-audit)$/.test(program) || (program === "apparmor_parser" && flags.has("R", ["--remove"]))) return true;
@@ -549,7 +624,11 @@ function changesConsent(command: Simple, writes: ReadonlyArray<{ path: string; a
 
   // macOS: consent (TCC), Gatekeeper, SIP, the lock screen, the firewall, remote access, trust, FileVault.
   if (program === "tccutil" && args.some((arg) => !/^(-h|--help)$/.test(arg))) return true;
-  if (program === "sqlite3" && TCC.test(raw) && SQL_WRITE.test(args.join(" "))) return true;
+  // The TCC database is only read with a query in the command itself: a script from a file or stdin is not seen.
+  if (program === "sqlite3" && TCC.test(raw)) {
+    const sql = args.filter((arg) => !arg.startsWith("-") && !TCC.test(arg)).join(" ");
+    if (/(^|\s)<(?!<)/.test(raw) || !sql.trim() || SQL_WRITE.test(sql) || !/^\s*(select|pragma|\.tables|\.schema|\.dump)\b/i.test(sql)) return true;
+  }
   if ((written.some((path) => TCC.test(path)) || (/^(rm|mv|cp|ln)$/.test(program) && paths.some((path) => TCC.test(path))))) return true;
   if (program === "spctl" && args.some((arg) => /^--(master-disable|global-disable|add|disable|remove|enable-dev?)$/.test(arg) || arg === "kext-consent")) return true;
   if (program === "csrutil" && args.some((arg) => /^(disable|clear)$/.test(arg))) return true;
@@ -722,10 +801,8 @@ function pipesDownloadToShell(line: string): boolean {
  * The first dangerous thing in a command line, or null. `root`: the command runs as the administrator
  * (the sudo tool), where a few more things are refused (an open shell, a downloaded script, keys).
  */
-export function dangerousCommand(line: string, options: { root?: boolean } = {}): DangerousHit | null {
+export function dangerousCommand(line: string, options: { root?: boolean } = {}, depth = 0): DangerousHit | null {
   const text = line.replace(/\r\n?/g, "\n");
-  // The portal's permission store written from any program (a Python or Node one-liner too).
-  if ((PORTAL_STORE.test(text) && PORTAL_WRITE.test(text)) || windowsConsentLine(text)) return hit("consent-security");
   // A fork bomb: a function that calls itself twice through a pipe, in the background.
   if (/(?:^|[\s;&|])([A-Za-z_:][\w:]*)\s*\(\s*\)\s*\{[^}]*?\1\s*\|\s*\1\s*&/.test(text) || /:\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/.test(text)) return hit("fork-bomb");
   const root = options.root === true || /(^|[\s;&|(`])(sudo|doas|pkexec)\s/.test(text);
@@ -733,6 +810,61 @@ export function dangerousCommand(line: string, options: { root?: boolean } = {})
   const commands = simpleCommands(text);
   for (const command of commands) {
     const found = check(command, root);
+    if (found) return found;
+  }
+  // Text another program runs: piped into a shell or interpreter, an interpreter's -c/-e code, an encoded PowerShell command.
+  if (depth < 3) {
+    for (const inner of textThatRuns(text, commands)) {
+      const found = inner.shell ? dangerousCommand(inner.text, options, depth + 1) : scanCode(inner.text, options, depth + 1);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+const INTERPRETERS = /^(python[\d.]*|node|nodejs|perl|ruby|php|lua|deno|bun|osascript)$/;
+const CODE_FLAGS = /^(-c|-e|-p|-E|--eval|--print|-r)$/;
+const RUN_SHELLS = new Set([...SHELLS, "pwsh", "powershell", "powershell.exe", "cmd", "cmd.exe"]);
+
+/** The text a line gives a shell or an interpreter to run, beyond what simpleCommands already reads. */
+function textThatRuns(text: string, commands: readonly Simple[]): Array<{ text: string; shell: boolean }> {
+  const out: Array<{ text: string; shell: boolean }> = [];
+  for (const command of commands) {
+    // The whole command as written: nested quotes can split the code into several words.
+    if (INTERPRETERS.test(command.program) && command.args.some((arg) => CODE_FLAGS.test(arg))) out.push({ text: command.raw, shell: false });
+  }
+  // An encoded PowerShell command, wherever it is (`cmd /c powershell -enc …` too), is read decoded.
+  for (const match of text.matchAll(/\b(?:pwsh|powershell)(?:\.exe)?\b[^|;&\n]*?\s-(?:e|ec|enc|encodedcommand)\s+["']?([A-Za-z0-9+/=]+)/gi)) {
+    const decoded = Buffer.from(match[1]!, "base64").toString("utf16le");
+    // One that does not decode to text is not run unread.
+    out.push({ text: /^[\x09\x0a\x0d\x20-\x7e\u00a0-\uffff]+$/.test(decoded) ? decoded : "Set-MpPreference -DisableRealtimeMonitoring $true", shell: true });
+  }
+  // What `echo`, `printf` or `cat` writes into a pipe that a shell or interpreter reads.
+  const segments = text.split(/\|(?!\|)/);
+  for (let index = 1; index < segments.length; index += 1) {
+    const reader = simpleCommands(segments[index]!)[0];
+    if (!reader || !(RUN_SHELLS.has(reader.program) || INTERPRETERS.test(reader.program))) continue;
+    if (reader.args.some((arg) => !arg.startsWith("-"))) continue;
+    for (const writer of simpleCommands(segments.slice(0, index).join("|"))) {
+      if (writer.program !== "echo" && writer.program !== "printf") continue;
+      const written = writer.args.filter((arg) => !/^-[neE]+$/.test(arg)).join(" ").replace(/\\n/g, "\n").replace(/\\t/g, " ");
+      out.push({ text: written, shell: RUN_SHELLS.has(reader.program) });
+    }
+  }
+  return out;
+}
+
+/** Programs the floor knows, wherever they appear in code another program runs. */
+const FLOOR_PROGRAMS = /(?:^|[^\w.-])(gsettings|dconf|gdbus|busctl|dbus-send|flatpak|grdctl|kwriteconfig\d*|xhost|loginctl|systemctl|service|ufw|setenforce|aa-disable|aa-complain|aa-teardown|apparmor_parser|setcap|chmod|chown|usermod|gpasswd|adduser|addgroup|tccutil|sqlite3|spctl|csrutil|defaults|systemsetup|kickstart|socketfilterfw|security|launchctl|fdesetup|dseditgroup|reg|netsh|sc|auditpol|winrm|rm|dd|mkfs[.\w]*|wipefs|shutdown|reboot|poweroff|passwd|usermod|crontab|iptables|nft|kill|pkill|killall)(?=[\s'"]|$)/g;
+
+/** Code (Python, Node, a script piped in): each place it names a program the floor knows, read as a command from there. */
+function scanCode(code: string, options: { root?: boolean }, depth: number): DangerousHit | null {
+  if ((PORTAL_STORE.test(code) && PORTAL_WRITE.test(code)) || windowsConsentLine(code)) return hit("consent-security");
+  const flat = code.replace(/["'`[\](),{}]+/g, " ").replace(/\\n/g, "\n");
+  for (const match of flat.matchAll(FLOOR_PROGRAMS)) {
+    const from = (match.index ?? 0) + match[0].indexOf(match[1]!);
+    const statement = flat.slice(from).split(/[\n;]/)[0]!;
+    const found = dangerousCommand(statement, options, depth);
     if (found) return found;
   }
   return null;
