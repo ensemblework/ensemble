@@ -91,6 +91,14 @@ export type ComputerControl = {
   isOnline: () => Promise<boolean>;
   /** What the computer's own database still holds: runs not ended, resource claims, leases on ended runs. */
   inspect: () => Promise<{ liveJobs: number; claims: number; leases: number }>;
+  /**
+   * Asks a question from a run the computer holds (`jobId`: Ensemble's id), as the run's agent asks one:
+   * a pending decision on the computer that its remote loop takes to Ensemble by the same route. Only
+   * the agent does not wait on it. Resolves to the computer's own id of the question.
+   */
+  ask: (jobId: string, question: { title: string; options?: string[]; recommended?: string | null }) => Promise<string>;
+  /** How a question asked so ended on the computer. */
+  decision: (localId: string) => Promise<{ status: string; decision: string | null; reason: string | null; decidedAt: string | null } | null>;
   /** The computer's folders: its state (sessions), workspace (Code's own folder) and temporary files. */
   dirs: { root: string; state: string; workspace: string; tmp: string };
 };

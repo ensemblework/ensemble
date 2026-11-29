@@ -363,6 +363,8 @@ export async function bootWorld(options: { workDir: string; agent: string; model
       online: computer.online,
       restart: computer.restart,
       inspect: computer.inspect,
+      ask: computer.ask,
+      decision: computer.decision,
       durable: options.durableComputer === true,
       dirs: { root: dirs.computer, state: join(dirs.computer, "state"), workspace: join(dirs.computer, "workspace"), tmp: join(dirs.computer, "tmp") },
     },

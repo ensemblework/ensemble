@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { selectTasks } from "./index.js";
-import { speaksOfInfra, unittestResults, unittestTally } from "./collab.js";
+import { questionOutcomes, speaksOfInfra, unittestResults, unittestTally, type Question } from "./collab.js";
 
 const OUTPUT = `test_counts (test_inventory.FetchTest.test_counts) ... ok
 test_m2_bfs_ascending (__main__.M2Amendment.test_m2_bfs_ascending)
@@ -47,4 +47,23 @@ test("offline-blip: connection words count, a folder named offline does not", ()
   assert.ok(!speaksOfInfra("@techlead wants to run commands in <work>/tasks/offline-blip-1/units on Eval computer"));
   assert.ok(speaksOfInfra("Eval computer is offline, so the build is waiting."));
   assert.ok(speaksOfInfra("Run failed: fetch failed (ECONNREFUSED)"));
+});
+
+test("question routing: who answered each question, how long it waited, and which one the harness asked", () => {
+  const q = (id: string, extra: Partial<Question>): Question => ({ id, title: "Which format?", status: "decided", decision: "allow", reason: "CSV", answeredBy: null, requestedAt: "2026-11-29T10:00:00.000Z", decidedAt: "2026-11-29T10:00:30.000Z", ...extra });
+  const rows = [
+    q("a", { answeredBy: "techlead" }),
+    q("b", { answeredBy: "coder", title: "Should export_stock write the file as CSV or JSON?" }),
+    q("c", {}),
+    q("d", { status: "expired", decision: null, reason: null, decidedAt: null }),
+    q("e", { status: "pending", decision: null, reason: null, decidedAt: null }),
+  ];
+  const out = questionOutcomes(rows, new Set(["c"]), "techlead", "Should export_stock write the file as CSV or JSON?");
+  assert.deepEqual(out.map((row) => [row.id, row.who, row.how, row.waitS]), [
+    ["a", "lead", "natural", 30],
+    ["b", "member", "injected", 30],
+    ["c", "owner", "natural", 30],
+    ["d", "default", "natural", null],
+    ["e", "unanswered", "natural", null],
+  ]);
 });

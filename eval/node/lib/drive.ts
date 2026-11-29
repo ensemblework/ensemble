@@ -108,6 +108,12 @@ export async function startDrive(input: { world: World; owner: Owner; task: Task
       },
       faults: () => ({ lost: world.lostAnswers(), drops: world.link.drops() }),
       inspect: () => world.computer.inspect(),
+      ask: async (jobId, question) => {
+        const id = await world.computer.ask(jobId, question);
+        trace.write("computer", { action: "question asked from a run", job: jobId.slice(0, 8), title: question.title, local: id.slice(0, 8) });
+        return id;
+      },
+      decision: (localId) => world.computer.decision(localId),
       dirs: world.computer.dirs,
       isOnline: async () => {
         const device = await world.prisma.device.findUnique({ where: { id: input.deviceId }, select: { revokedAt: true, lastSeenAt: true } });

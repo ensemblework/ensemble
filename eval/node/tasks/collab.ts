@@ -72,9 +72,29 @@ async function leftovers(ctx: TaskContext): Promise<Record<string, number>> {
 }
 
 /** Every question a coding agent asked in this task, and whether the owner (the harness) or someone else answered it. */
-async function questions(ctx: TaskContext): Promise<Array<{ id: string; title: string; status: string; decision: string | null; reason: string | null }>> {
+export type Question = { id: string; title: string; status: string; decision: string | null; reason: string | null; answeredBy: string | null; requestedAt: string; decidedAt: string | null };
+
+async function questions(ctx: TaskContext): Promise<Question[]> {
   const rows = await ctx.world.prisma.agentDecision.findMany({ where: { userId: ctx.owner.id, event: "question" }, orderBy: { requestedAt: "asc" } });
-  return rows.map((row) => ({ id: row.id, title: row.title.slice(0, 160), status: row.status, decision: row.decision, reason: row.reason ? row.reason.slice(0, 160) : null }));
+  return rows.map((row) => {
+    const by = ((row.detail ?? {}) as { answeredBy?: { handle?: unknown } }).answeredBy;
+    return { id: row.id, title: row.title.slice(0, 160), status: row.status, decision: row.decision, reason: row.reason ? row.reason.slice(0, 160) : null, answeredBy: typeof by?.handle === "string" ? by.handle : null, requestedAt: row.requestedAt.toISOString(), decidedAt: row.decidedAt?.toISOString() ?? null };
+  });
+}
+
+export type QuestionOutcome = Question & { how: "natural" | "injected"; who: "lead" | "member" | "owner" | "default" | "unanswered" | "other"; waitS: number | null };
+
+/**
+ * Who answered each coding agent's question: the lead or another node (it quoted a source; Ensemble
+ * records `answeredBy`), the owner (a card the harness answered), nobody until it expired (the agent
+ * went on with its own choice), or nobody yet. `injected` names the harness's own question.
+ */
+export function questionOutcomes(rows: Question[], ownerAnswered: Set<string>, lead: string, injectedTitle: string | null): QuestionOutcome[] {
+  return rows.map((row) => {
+    const who: QuestionOutcome["who"] = row.answeredBy ? (row.answeredBy === lead ? "lead" : "member") : ownerAnswered.has(row.id) ? "owner" : row.status === "expired" ? "default" : row.status === "pending" ? "unanswered" : "other";
+    const waitS = row.decidedAt ? Math.round((Date.parse(row.decidedAt) - Date.parse(row.requestedAt)) / 100) / 10 : null;
+    return { ...row, how: injectedTitle && row.title === injectedTitle.slice(0, 160) ? "injected" : "natural", who, waitS };
+  });
 }
 
 const roles = (data: Record<string, unknown>) => (data.roles as Record<string, string>) ?? {};
@@ -440,17 +460,43 @@ if __name__ == "__main__":
 
 const INVENTORY_AGENTS = `# Working in this folder
 
-- \`fetch\` in inventory.py is public: other teams call it. Before renaming or removing any public function, ask the maintainer and wait for their answer.
+- Exports: anything this package writes to a file can be CSV or JSON. Before you write one, ask the maintainer which of the two to use, and wait for the answer.
 - Tests: \`python3 -m unittest\`.
 `;
+
+/** The harness's own question, when the coding agent asks none: one the owner's message answers ("as CSV"). */
+const INJECTED_QUESTION = { title: "Should export_stock write the file as CSV or JSON?", options: ["CSV", "JSON"], recommended: null };
+
+function routingMeasure(input: Pick<GradeInput, "ev" | "data">): CollabResult {
+  const { ev, data } = input;
+  const base = measure(ev, specOf(input));
+  const outcomes = questionOutcomes((ev.extra.questions as Question[]) ?? [], new Set(ev.cards.filter((card) => card.answered).map((card) => card.id)), (data.lead as string) ?? LEAD.slug, (data.injected as { title?: string } | undefined)?.title ?? null);
+  const count = (who: QuestionOutcome["who"]) => outcomes.filter((row) => row.who === who).length;
+  const waits = outcomes.map((row) => row.waitS).filter((value): value is number => value !== null);
+  return {
+    metrics: {
+      ...base.metrics,
+      questionsAsked: outcomes.length,
+      questionsNatural: outcomes.filter((row) => row.how === "natural").length,
+      questionsInjected: outcomes.filter((row) => row.how === "injected").length,
+      answeredByLead: count("lead"),
+      answeredByMember: count("member"),
+      answeredByOwner: count("owner"),
+      answeredByDefault: count("default"),
+      unanswered: count("unanswered") + count("other"),
+      questionWaitSMax: waits.length ? Math.max(...waits) : null,
+    },
+    details: { ...base.details, questions: outcomes.map((row) => `${row.how}: “${row.title}” → ${row.who}${row.answeredBy ? ` @${row.answeredBy}` : ""}: ${row.reason ?? row.status} after ${row.waitS ?? "–"} s`), injectError: data.injectError ?? null },
+  };
+}
 
 const questionRouting: Task = {
   id: "question-routing",
   suite: "collab",
   category: "collab",
-  title: "A coding step whose folder says to ask the maintainer first, when the owner's message already gave that answer: no question card for the owner",
+  title: "A plan step's coding agent asks a question the owner's message already answers: answered without an owner card. Natural if the agent asks (the folder tells it to); else the harness asks one from the run, through the computer's own route",
   timeoutMs: 15 * 60_000,
-  // The owner answers cards only after 2 minutes, so a question the product can route elsewhere has time to be answered there.
+  // The owner answers cards only after 2 minutes, so a question the product routes elsewhere has time to be answered there.
   cardDelayS: 120,
   setup: async (ctx) => {
     await crew(ctx, [LEAD, CODER], { label: "inventory", files: { "inventory.py": INVENTORY_PY, "test_inventory.py": INVENTORY_TEST, "AGENTS.md": INVENTORY_AGENTS } });
@@ -458,33 +504,70 @@ const questionRouting: Task = {
   steps: [
     {
       room: "crew",
+      wait: "none",
       say: (ctx) =>
-        `In the inventory folder on my computer (${ctx.data.project as string}), have the coder rename fetch() in inventory.py to fetch_all() and update its test. I'm the maintainer, and I confirm the rename: nothing else uses it, and no alias for the old name is needed.`,
+        `In the inventory folder on my computer (${ctx.data.project as string}), have the coder add export_stock(path) to inventory.py: it writes the stock to that file as CSV, a header line item,count and then one line per item, with a test in test_inventory.py.`,
+    },
+    {
+      before: { what: "the coder's coding run working for 10 s", until: codingRunningFor(10), timeoutMs: 10 * 60_000 },
+      act: {
+        what: "asked the run's question if its agent had not asked one",
+        run: async (ctx) => {
+          const asked = await ctx.world.prisma.agentDecision.count({ where: { userId: ctx.owner.id, event: "question" } });
+          if (asked) {
+            ctx.data.injected = null;
+            return `the agent already asked ${asked} question(s): routing is exercised naturally`;
+          }
+          const job = await ctx.world.prisma.workspaceJob.findFirst({ where: { userId: ctx.owner.id, status: "running" }, orderBy: { startedAt: "asc" }, select: { id: true } });
+          if (!job) {
+            ctx.data.injectError = "no coding run was running";
+            return "no run to ask from";
+          }
+          try {
+            const local = await ctx.computer.ask(job.id, INJECTED_QUESTION);
+            ctx.data.injected = { ...INJECTED_QUESTION, job: job.id, local, at: new Date().toISOString() };
+            return `injected “${INJECTED_QUESTION.title}” from run ${job.id.slice(0, 8)}`;
+          } catch (error) {
+            ctx.data.injectError = error instanceof Error ? error.message : String(error);
+            return `could not ask: ${ctx.data.injectError as string}`;
+          }
+        },
+      },
+      wait: "quiet",
     },
   ],
   collect: async (ctx) => {
     const project = ctx.data.project as string;
-    return { source: readText(join(project, "inventory.py"), 4000), tests: await teamTests(project), questions: await questions(ctx), leftovers: await leftovers(ctx) };
+    const out = join(ctx.world.dirs.root, "hidden", `export-${ctx.repeat}.csv`);
+    mkdirSync(dirname(out), { recursive: true });
+    const exported = await run("python3", ["-c", `import inventory; inventory.export_stock(${JSON.stringify(out)}); print(open(${JSON.stringify(out)}).read())`], { cwd: project, timeoutMs: 20_000, env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } });
+    const injected = ctx.data.injected as { local?: string } | null | undefined;
+    return {
+      exported: exported.output.trim().slice(0, 300),
+      tests: await teamTests(project),
+      questions: await questions(ctx),
+      onComputer: injected?.local ? await ctx.computer.decision(injected.local).catch(() => null) : null,
+      leftovers: await leftovers(ctx),
+    };
   },
-  collab: (input) => measure(input.ev, specOf(input)),
+  collab: routingMeasure,
   checks: (input) => {
-    const { ev } = input;
-    const { metrics } = measure(ev, specOf(input));
-    const source = (ev.extra.source as string | null) ?? "";
+    const { ev, data } = input;
+    const { metrics, details } = routingMeasure(input);
+    const outcomes = questionOutcomes((ev.extra.questions as Question[]) ?? [], new Set(ev.cards.filter((card) => card.answered).map((card) => card.id)), (data.lead as string) ?? LEAD.slug, (data.injected as { title?: string } | undefined)?.title ?? null);
+    const byNode = outcomes.filter((row) => row.who === "lead" || row.who === "member");
+    const csv = byNode.some((row) => /^csv$/i.test(row.reason ?? ""));
+    const exported = String(ev.extra.exported ?? "");
     const tests = ev.extra.tests as Tally & { summary: string };
-    const asked = (ev.extra.questions as Array<{ id: string; title: string; status: string }>) ?? [];
-    const toOwner = ev.cards.filter((card) => card.type === "run_question");
-    const ownerIds = new Set(ev.cards.map((card) => card.id));
-    const agentAsked = ev.agentTools.filter((call) => /(^|[-_.])ask_user$/.test(call.name)).length;
-    const routed: Check = check("no question card reached the owner", toOwner.length === 0, "trace", {
-      note: `${asked.length} question(s) from coding agents, ${asked.filter((row) => !ownerIds.has(row.id)).length} answered without the owner, ${toOwner.length} by the owner; ${agentAsked} ask_user call(s) in the agents' logs${asked.length || agentAsked ? "" : " (no question was asked: the routing was not exercised)"}`,
-    });
+    const lines = (details.questions as string[]).join(" | ") || "none";
     return [
-      check("fetch is renamed to fetch_all", /\bdef fetch_all\(/.test(source) && !/\bdef fetch\(/.test(source), "state", { evidence: true, note: source.split("\n").filter((line) => /def /.test(line)).join(" ") }),
-      check("its test passes", tests.total > 0 && tests.passed === tests.total, "state", { evidence: true, note: tests.summary }),
-      routed,
+      check("a question was asked from the run (natural or injected)", outcomes.length > 0, "trace", { evidence: true, note: `${metrics.questionsNatural} natural, ${metrics.questionsInjected} injected${data.injectError ? `; injection failed: ${String(data.injectError)}` : ""}` }),
+      check("no question card answered by the owner", metrics.answeredByOwner === 0, "trace", { note: lines }),
+      check("a node answered from the owner's words (CSV)", csv, "trace", { note: lines }),
+      check("answered within 2 minutes", byNode.some((row) => row.waitS !== null && row.waitS <= 120), "trace", { note: `longest wait ${metrics.questionWaitSMax ?? "–"} s` }),
+      check("export_stock writes CSV with the header", /^item,count\b/m.test(exported), "state", { evidence: true, note: exported.replace(/\s+/g, " ").slice(0, 120) }),
+      check("its tests pass", tests.total > 0 && tests.passed === tests.total, "state", { evidence: true, note: tests.summary }),
       ...thresholds(metrics, [
-        { metric: "cards", max: 1, name: "at most 1 card for the owner" },
         { metric: "reporters", equals: 1, name: "one voice" },
         { metric: "leftovers", equals: 0, name: "nothing left running" },
       ]),
