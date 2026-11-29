@@ -12,6 +12,7 @@ import { randomBytes } from "node:crypto";
 import type { LightMyRequestResponse } from "fastify";
 import { createHttpHarness, type HttpUser } from "../test/http.js";
 import type { RuntimeTurn } from "../lib/model-turn.js";
+import { crewPlan } from "../test/crew-plans.js";
 
 const h = await createHttpHarness();
 const { setAskRuntimeStreamForTests } = await import("../lib/model-turn.js");
@@ -412,4 +413,15 @@ test("the crew board shows this room's live plans, however many the lead runs in
   const board = await loadCrewBoard(h.prisma, lead, room, { maxTokens: 600 });
   assert.match(board.text, /Compare the vendors/);
   assert.doesNotMatch(board.text, /Other crew's plan/);
+});
+
+test("a lead whose crew has no member that can take work may plan its own building, from its crew or its DM", async () => {
+  const mira = await person("Mira");
+  const { ids, room } = await crew(mira, ["manager", "researcher"]);
+  await h.prisma.nodeAgent.update({ where: { id: ids[1]! }, data: { status: "paused" } });
+  script = (turn) => (turn.slug === "manager" && turn.transcript.includes("write the summary") ? { calls: [crewPlan([{ to: "manager", kind: "write", brief: "Write the summary of the vendors' prices." }])], then: "I'll write it." } : { text: "(no reply)" });
+  await post(mira, room.id, "@manager write the summary");
+  assert.doesNotMatch(toolResults.join("\n"), /member who could take it|is a member's work/);
+  const mission = await h.prisma.nodeMission.findFirstOrThrow({ where: { leadNodeId: ids[0]! }, include: { steps: true } });
+  assert.deepEqual(mission.steps.map((row) => [row.handle, row.kind, row.executor]), [["manager", "write", "self"]]);
 });
