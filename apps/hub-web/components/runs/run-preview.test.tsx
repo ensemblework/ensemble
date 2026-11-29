@@ -4,7 +4,7 @@ import test from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { RunDetail, RunJob } from "@/lib/api";
+import { api, type RunDetail, type RunJob } from "@/lib/api";
 import { RunPreview } from "./run-preview.js";
 
 // next/link schedules its prefetch with self.requestIdleCallback.
@@ -24,6 +24,7 @@ const run: RunDetail = {
   plannerModel: null,
   requestedModel: "mai-code-1.1-flash",
   task: { id: "task-1", title: "Summarise the rea repo" },
+  cost: { costUsd: 0.0123, credits: null },
   steps: [
     { id: "s0", index: 0, title: "Thinking", status: "done", output: null, error: null, reasoning: "Clone it first.", model: null, credits: null, toolCalls: [], startedAt: at(1), endedAt: at(1) },
     {
@@ -109,8 +110,9 @@ test("a run opens on Results with three tabs: facts, timeline with tool timings,
   assert.match(text, /Bash/);
   assert.match(text, /3\.2s/, "each tool call shows its time");
   assert.match(text, /\$0\.012/);
-  const open = [...sheet.querySelectorAll("a")].find((link) => /Open task/.test(link.textContent ?? ""));
-  assert.equal(open?.getAttribute("href"), "/tasks/task-1");
+  const open = [...sheet.querySelectorAll("button")].find((button) => /Open task/.test(button.textContent ?? ""));
+  assert.ok(open, "Open task is in the sheet's header");
+  assert.ok(![...sheet.querySelectorAll("button")].some((button) => /Run again/.test(button.textContent ?? "")), "a finished run offers no Run again");
 
   const resultTab = [...sheet.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "Results") as HTMLButtonElement;
   await act(async () => resultTab.click());
@@ -119,9 +121,41 @@ test("a run opens on Results with three tabs: facts, timeline with tool timings,
   const close = sheet.querySelector('[aria-label="Close"]') as HTMLButtonElement;
   await act(async () => close.click());
   assert.equal(closed, 1);
+  await act(async () => open!.click());
+  assert.equal(closed, 2, "Open task closes the sheet and opens the task beside the list, as a history row does");
   await act(async () => root.unmount());
   host.remove();
   client.clear();
+});
+
+test("a stopped run the person can rerun offers Run again in the sheet; the cost is the history row's", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
+  client.setQueryData(["run", "run-1"], { run: { ...run, outcome: "cancelled", canRetry: true, cost: { costUsd: null, credits: 3.5 } }, job: { ...job, status: "cancelled" } });
+  const retried: string[] = [];
+  const original = api.retryJob;
+  api.retryJob = async (id: string) => {
+    retried.push(id);
+    return { jobId: "job-2" };
+  };
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><RunPreview runId="run-1" onClose={() => {}} /></QueryClientProvider>));
+    const sheet = document.querySelector('[role="dialog"]') as HTMLElement;
+    assert.match(sheet.textContent ?? "", /Cost3\.5 credits/);
+    const again = [...sheet.querySelectorAll("button")].find((button) => /Run again/.test(button.textContent ?? "")) as HTMLButtonElement;
+    assert.ok(again, "Run again is offered");
+    await act(async () => again.click());
+    assert.deepEqual(retried, ["job-1"]);
+    assert.match(again.textContent ?? "", /Queued/);
+    assert.equal(again.disabled, true, "one click queues one run");
+  } finally {
+    api.retryJob = original;
+    await act(async () => root.unmount());
+    host.remove();
+    client.clear();
+  }
 });
 
 test("tool JSON renders readable newlines, raw/copy preserve the record, and Said shows only distinct commentary", async () => {

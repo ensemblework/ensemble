@@ -79,18 +79,26 @@ const WAIT_WORDS: Record<QueueConflict["reason"], string> = {
 };
 
 /**
- * Why a queued job has not started, in words for the queue: the pause, a running job it must wait
- * for, or every slot in use. Null when it can start at the next claim.
+ * Why a queued job has not started: the pause, a job it must wait for (running, or waiting for the
+ * person, which keeps its slot), or every slot in use. `brief` is the queue card's one line; `reason`
+ * the whole sentence (the card's tooltip, the activity panel). Null when it can start at the next claim.
  */
-export function queueWaitReason(input: { candidate: QueueJob; active: Array<QueueJob & { title: string }>; limit: number; paused: boolean }): string | null {
-  if (input.paused) return "Paused: nothing starts until you resume.";
+export function queueWait(input: { candidate: QueueJob; active: Array<QueueJob & { title: string; status?: string }>; limit: number; paused: boolean }): { brief: string; reason: string } | null {
+  if (input.paused) return { brief: "Paused", reason: "Paused: nothing starts until you resume." };
   const conflict = queueConflict(input.candidate, input.active);
   if (conflict) {
-    const title = input.active.find((job) => job.id === conflict.jobId)?.title ?? "a running task";
-    return `${WAIT_WORDS[conflict.reason]} “${title.slice(0, 80)}”, which is running: it starts when that one ends.`;
+    const blocker = input.active.find((job) => job.id === conflict.jobId);
+    const title = blocker?.title ?? "a running task";
+    const state = blocker?.status === "waiting_approval" ? "waiting for you" : "running";
+    return { brief: `After: ${title}`, reason: `${WAIT_WORDS[conflict.reason]} “${title.slice(0, 80)}”, which is ${state}: it starts when that one ends.` };
   }
-  if (input.active.length >= input.limit) return `All ${input.limit} slot${input.limit === 1 ? " is" : "s are"} in use.`;
+  if (input.active.length >= input.limit) return { brief: "Waiting for a free slot", reason: `All ${input.limit} slot${input.limit === 1 ? " is" : "s are"} in use.` };
   return null;
+}
+
+/** The whole sentence of `queueWait`. */
+export function queueWaitReason(input: Parameters<typeof queueWait>[0]): string | null {
+  return queueWait(input)?.reason ?? null;
 }
 
 /** Claims on both the hosted and local queues serialize on the person's row. */

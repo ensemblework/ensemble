@@ -124,3 +124,25 @@ test("the canvas figure renders with an edited tile, and a failing edit names it
   assert.equal(bad.data, null);
   assert.match(String(bad.error), /\(b\) Ablation bars failed at line 4: NameError/);
 });
+
+test("a tile that combines, filters or colours rows draws that table in its script and its canvas panel", { skip: !pythonReady && "the agent runtime's Python is not installed here" }, () => {
+  const runs = {
+    id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+    name: "runs",
+    columns: [{ name: "step", type: "number" as const }, { name: "model", type: "category" as const }, { name: "loss", type: "number" as const }],
+    rows: [[1, "a", 1.0], [1, "a", 0.8], [1, "b", 0.6], [2, "a", 0.5], [2, "a", 0.3], [2, "b", 0.2]],
+  };
+  const mixed = { datasets: [runs], links: {} };
+  const tile = tileSchema.parse({ id: "m", chart: "line", title: "", xRef: columnRef(runs.id, "step"), yRefs: [columnRef(runs.id, "loss")], series: [{ y: "loss", axis: "left" }], colorBy: "model" });
+  const source = tileSource(tile, mixed);
+  assert.match(source, /df = pd\.DataFrame\(\{/, "the coloured, combined rows are written in");
+  assert.match(source, /label="loss · a"/);
+  assert.match(source, /ax\.set_ylabel\("loss"\)/);
+  const result = render(source);
+  assert.equal(result.error, undefined, result.stderr);
+  const [panel] = canvasPanels([tile], { ...mixed, inline: false });
+  assert.deepEqual(panel!.ys, ["loss · a", "loss · b"]);
+  assert.deepEqual(panel!.rows, [[1, 0.9, 0.6], [2, 0.4, 0.2]]);
+  const figure = render(matplotlibPanels([panel!], {}));
+  assert.equal(figure.error, undefined, figure.stderr);
+});

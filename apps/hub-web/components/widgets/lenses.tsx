@@ -629,7 +629,7 @@ export function LensTile({ type, config }: { type: WidgetId; config?: TileConfig
     return (
       <div>
         <Rows rows={rows} cap={6} />
-        <Link href="/settings#completed" className="mt-2 inline-block text-[12.5px] text-muted underline-offset-2 hover:underline">
+        <Link href="/completed" className="mt-2 inline-block text-[12.5px] text-muted underline-offset-2 hover:underline">
           Open completed
         </Link>
       </div>

@@ -45,6 +45,7 @@ import { liveHero } from "./live-heroes";
 import { DeskPreviewProvider, Tile } from "./ui";
 import { useLayoutPreference, useTileControls } from "./arrange";
 import { DiagramStrip, useDiagramCount } from "./diagrams-tile";
+import { PlotsStrip, plotsPlacedBefore } from "./plots-tile";
 import { useModuleOn } from "@/lib/use-module";
 import { DeskAddForm } from "./add-form";
 import { parseClock, type DeskField } from "./form-check";
@@ -484,6 +485,7 @@ export function specPool(): ReadonlyMap<string, Spec> {
     ["agents", "Agents at work", "Agent runs working now and next in line", 4, 3],
     ["your-week", "Your week", "What you finished each day, and your streak", 4, 3],
     ["diagrams", "Diagrams", "Your newest block diagrams", 12, 3],
+    ["plots", "Plots", "Your plot spaces and saved plots", 4, 3],
   ] as const) pool.set(key, { key, title, ghost, c, r, icon: DERIVED_ICON[key] ?? LineChart, kind: "task", action: "Open your board", derived: true, fields: [], rows: () => [], stat: () => ({ v: "0" }) });
   POOL = pool;
   return pool;
@@ -701,6 +703,7 @@ export function tileFilled(spec: Pick<Spec, "rows" | "stat">, live: DeskLive): b
  */
 export function TileBody({ spec, live, preview = false, interactivePreview = false, footer, href }: { spec: Spec; live: DeskLive; preview?: boolean; interactivePreview?: boolean; footer?: ReactNode; href?: string | null }) {
   if (spec.key === "diagrams") return <div className="visual-body"><DiagramStrip c={spec.c} preview={preview} /></div>;
+  if (spec.key === "plots") return <div className="visual-body"><PlotsStrip preview={preview} /></div>;
   const rows = spec.rows(live);
   const stat = spec.stat?.(live) ?? null;
   const hero = spec.hero ? liveHero({ specKey: spec.key, live, rows, stat, preview }) : null;
@@ -747,16 +750,18 @@ const ADDED_TILE: Partial<Record<string, string>> = { repos: "repos", "review-qu
 
 /**
  * The tiles Today draws, in order: the person's arrangement, then tiles that join on their own (Proposed
- * while proposals wait, Diagrams once there is a diagram, tiles a starter tour placed) unless removed.
+ * while proposals wait, Diagrams once there is a diagram, Plots placed on Today before it was a tile,
+ * tiles a starter tour placed) unless removed.
  * Add a tile reads the same list, so it never offers a tile that is already showing.
  */
 export function useDrawnTiles(deskId: DeskId, live: DeskLive | undefined) {
   const layout = useDeskLayout(deskId);
   const diagramsOn = useModuleOn("diagrams");
+  const plotsOn = useModuleOn("plots");
   const diagramCount = useDiagramCount();
   const prefs = useQuery({ queryKey: ["preferences"], queryFn: api.preferences, staleTime: 30_000 });
   const shell = useQuery({ queryKey: ["shell"], queryFn: api.shell, staleTime: 30_000 });
-  const specs = layout.shown.filter((spec) => spec.key !== "diagrams" || diagramsOn);
+  const specs = layout.shown.filter((spec) => (spec.key !== "diagrams" || diagramsOn) && (spec.key !== "plots" || plotsOn));
   const has = (key: string) => specs.some((spec) => spec.key === key);
   const proposals = specPool().get("proposed");
   // A proposal put off with Later keeps the tile in place; it shows as empty until the proposal returns.
@@ -765,6 +770,9 @@ export function useDrawnTiles(deskId: DeskId, live: DeskLive | undefined) {
   }
   const diagramSpec = specPool().get("diagrams");
   if (diagramSpec && diagramCount && !has("diagrams") && !layout.hidden.includes("diagrams")) specs.push(diagramSpec);
+  // Plots placed on Today before it was a tile of the layout shows as this tile, until the person removes it.
+  const plotsSpec = specPool().get("plots");
+  if (plotsSpec && plotsOn && plotsPlacedBefore(prefs.data?.preferences) && !has("plots") && !layout.hidden.includes("plots")) specs.push(plotsSpec);
   for (const id of readAdded(prefs.data?.preferences)) {
     // A feature that is off (Code for the review queue) hides its tile and keeps the saved id.
     const requires = WIDGET_REGISTRY[id].requires;
@@ -773,19 +781,20 @@ export function useDrawnTiles(deskId: DeskId, live: DeskLive | undefined) {
     const spec = key ? layout.defaults.find((row) => row.key === key) ?? specPool().get(key) : undefined;
     if (spec && !has(spec.key) && !layout.hidden.includes(spec.key)) specs.push(spec);
   }
-  return { layout, specs, diagramCount };
+  return { layout, specs, diagramCount, plotsOn };
 }
 
 /** Statuses that have their own tile: when that tile is on Today, Issues leaves them to it. */
 const OWN_TILE: Partial<Record<string, string>> = { in_progress: "wip", blocked: "blocked", proposed: "proposed" };
 
-export function LiveBoard({ deskId, live, mobile, plots, formKind = null }: { deskId: DeskId; live: DeskLive; mobile?: boolean; plots?: boolean; formKind?: string | null }) {
+export function LiveBoard({ deskId, live, mobile, formKind = null }: { deskId: DeskId; live: DeskLive; mobile?: boolean; formKind?: string | null }) {
   const toast = useToast();
   const client = useQueryClient();
   const router = useRouter();
   const [form, setForm] = useState<Spec | null>(null);
   const consumed = useRef<string | null>(null);
-  const { layout, specs: drawn, diagramCount } = useDrawnTiles(deskId, live);
+  const { layout, specs: drawn, diagramCount, plotsOn } = useDrawnTiles(deskId, live);
+  const plotCount = useQuery({ queryKey: ["plots"], queryFn: api.plots, enabled: plotsOn, staleTime: 30_000 }).data?.plots.length;
   const onDesk = new Set(drawn.map((spec) => spec.key));
   const specs = drawn.map((spec) => (spec.key === "issues" ? { ...spec, rows: (value: DeskLive) => spec.rows(value).filter((row) => {
     const own = OWN_TILE[value.tasks.find((task) => task.id === row.id)?.status ?? ""];
@@ -833,7 +842,6 @@ export function LiveBoard({ deskId, live, mobile, plots, formKind = null }: { de
 
   return (
     <>
-      {plots ? <PlotsTile mobile={mobile} /> : null}
       {specs.map((spec) => {
         const rows = spec.rows(live);
         const filled = tileFilled(spec, live);
@@ -843,6 +851,13 @@ export function LiveBoard({ deskId, live, mobile, plots, formKind = null }: { de
           return (
             <Tile key={spec.key} deskKey={control.deskKey} title={spec.title} icon={spec.icon} c={mobile ? 4 : size.c} r={size.r} attrs={control.attrs} grip={control.grip} options={control.options} corner={control.corner} meta={diagramCount ? String(diagramCount) : undefined} openHref="/diagrams">
               <DiagramStrip c={mobile ? 4 : size.c} />
+            </Tile>
+          );
+        }
+        if (spec.key === "plots") {
+          return (
+            <Tile key={spec.key} deskKey={control.deskKey} title={spec.title} icon={spec.icon} c={mobile ? 4 : size.c} r={size.r} attrs={control.attrs} grip={control.grip} options={control.options} corner={control.corner} meta={plotCount ? String(plotCount) : undefined} openHref="/plots">
+              <PlotsStrip />
             </Tile>
           );
         }
@@ -909,27 +924,6 @@ export function PreviewTiles({ deskId, tiles, live, mobile = false }: { deskId: 
         );
       })}
     </DeskPreviewProvider>
-  );
-}
-
-function PlotsTile({ mobile }: { mobile?: boolean }) {
-  const plots = useQuery({ queryKey: ["plots"], queryFn: api.plots, staleTime: 30_000 });
-  const rows = plots.data?.plots ?? [];
-  return (
-    <Tile title="Plots" icon={LineChart} c={mobile ? 4 : 4} r={3} meta={rows.length ? String(rows.length) : undefined} openHref="/plots">
-      <div data-plots-live className="col gap8">
-        {rows.length ? (
-          rows.slice(0, 4).map((row) => (
-            <Link key={row.id} href={`/plots/${row.id}`} className="row sb" style={{ gap: 8, minWidth: 0 }}>
-              <span className="trunc" style={{ fontSize: 13, fontWeight: 600 }}>{row.title}</span>
-              {row.datasetName ? <span className="faint trunc" style={{ fontSize: 12, maxWidth: "46%" }}>{row.datasetName}</span> : null}
-            </Link>
-          ))
-        ) : (
-          <span style={{ fontSize: 13, color: "var(--muted)" }}>{plots.isFetched ? "Upload a CSV or spreadsheet in Plots to chart it here." : ""}</span>
-        )}
-      </div>
-    </Tile>
   );
 }
 

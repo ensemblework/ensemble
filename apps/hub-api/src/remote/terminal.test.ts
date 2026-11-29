@@ -26,6 +26,7 @@ function fakeApp(terminal: Record<string, unknown> = {}) {
   return {
     prisma: {
       preference: { findFirst: async () => ({ value: { terminal } }) },
+      user: { findUnique: async () => null },
       workspaceJob: { findMany: async () => [] },
     },
   } as never;

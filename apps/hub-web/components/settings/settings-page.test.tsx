@@ -18,6 +18,8 @@ Object.defineProperty(window, "matchMedia", {
 });
 
 const SETTINGS = Settings.parse({ email: "mira@fieldnote.example", timezone: "Europe/London" });
+/** A tier on Ensemble's included models: where its credits are spent, so the credits line shows. */
+const ON_INCLUDED = { settings: Settings.parse({ email: "mira@fieldnote.example", timezone: "Europe/London", models: { max: { provider: "ensemble", model: "gpt-6-luna", effort: "default" } } }) };
 
 const SUBSCRIPTIONS = {
   preferred: null,
@@ -395,7 +397,7 @@ test("without included models there is no Included tab and nothing about credits
 });
 
 test("included models: a first Included tab with credits left, the credits line, and picking one sets the cheapest model on Auto", async () => {
-  const view = await mount("http://localhost/settings?tab=assistant", { "/api/models": INCLUDED_CATALOG, "/api/metrics/credits": USAGE });
+  const view = await mount("http://localhost/settings?tab=assistant", { "/api/models": INCLUDED_CATALOG, "/api/metrics/credits": USAGE, "/api/settings": ON_INCLUDED });
   try {
     await until(() => Boolean(document.querySelector('[data-testid="included-credits"]')), "the credits line");
     const line = document.querySelector<HTMLElement>('[data-testid="included-credits"]')!;
@@ -453,8 +455,19 @@ test("included models: a first Included tab with credits left, the credits line,
   }
 });
 
+test("included models offered but no tier on them: no credits line", async () => {
+  const view = await mount("http://localhost/settings?tab=assistant", { "/api/models": INCLUDED_CATALOG, "/api/metrics/credits": USAGE });
+  try {
+    await until(() => Boolean(document.querySelector('[data-tier="easy"]')), "the tiers");
+    await settle(5);
+    assert.equal(document.querySelector('[data-testid="included-credits"]'), null, "credits are said only where they are spent");
+  } finally {
+    await view.done();
+  }
+});
+
 test("the credits line warns when this account's credits are used or included AI is paused for everyone", async () => {
-  const used = await mount("http://localhost/settings?tab=assistant", { "/api/models": INCLUDED_CATALOG, "/api/metrics/credits": { ...USAGE, used: 20_000, remaining: 0 } });
+  const used = await mount("http://localhost/settings?tab=assistant", { "/api/models": INCLUDED_CATALOG, "/api/metrics/credits": { ...USAGE, used: 20_000, remaining: 0 }, "/api/settings": ON_INCLUDED });
   try {
     await until(() => Boolean(document.querySelector('[data-testid="included-credits"]')), "the credits line");
     const line = document.querySelector<HTMLElement>('[data-testid="included-credits"]')!;
@@ -464,7 +477,7 @@ test("the credits line warns when this account's credits are used or included AI
   } finally {
     await used.done();
   }
-  const paused = await mount("http://localhost/settings?tab=assistant", { "/api/models": INCLUDED_CATALOG, "/api/metrics/credits": { ...USAGE, paused: true } });
+  const paused = await mount("http://localhost/settings?tab=assistant", { "/api/models": INCLUDED_CATALOG, "/api/metrics/credits": { ...USAGE, paused: true }, "/api/settings": ON_INCLUDED });
   try {
     await until(() => Boolean(document.querySelector('[data-testid="included-credits"]')), "the credits line");
     const line = document.querySelector<HTMLElement>('[data-testid="included-credits"]')!;

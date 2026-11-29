@@ -14,12 +14,12 @@ export function hasUnsaved(): boolean {
   return unsaved.size > 0;
 }
 
-/** Before leaving a Settings tab: true when nothing is unsaved, or the person chose to discard it. */
+/** Before leaving a Settings tab or Settings itself: true when nothing is unsaved, or the person chose to discard it. */
 export async function confirmLeaveSettings(): Promise<boolean> {
   if (!unsaved.size) return true;
   const leave = await confirmAction({
     title: "Discard unsaved changes?",
-    body: "Your profile or password changes on this tab are not saved. Discard them, or cancel and save them first.",
+    body: "Some changes on this tab wait for Save. Discard them, or cancel and save them first.",
     confirm: "Discard changes",
     danger: true,
   });

@@ -4,10 +4,12 @@
  */
 import {
   chartFrame,
+  drawnTable,
   matplotlibPanels,
   matplotlibSource,
   parseRef,
   seedSummaryFor,
+  sharedMeasure,
   workspaceBoilerplate,
   type FigurePanel,
   type LinkChoice,
@@ -58,16 +60,19 @@ export function tileSource(tile: WorkspaceTile, canvas: Canvas): string {
         series: config.series,
       })
     : null;
+  // Filtered, combined or coloured rows are written into the script as the tile draws them.
+  const drawn = summary ? null : drawnTable(frame, config);
+  const table = drawn ?? { columns: frame.columns, rows: frame.rows, config };
   return matplotlibSource({
     datasetName: (dataset && loadNames(canvas.datasets).get(dataset.id)) ?? "data",
-    columns: frame.columns,
-    config,
+    columns: table.columns,
+    config: table.config,
     accent: canvas.accent,
     dark: canvas.dark,
-    rows: frame.rows,
-    rowColumns: frame.columns.map((column) => column.name),
+    rows: table.rows,
+    rowColumns: table.columns.map((column) => column.name),
     summary,
-    inline,
+    inline: inline || Boolean(drawn),
   });
 }
 
@@ -96,11 +101,13 @@ export function canvasPanels(tiles: WorkspaceTile[], canvas: Canvas & { inline: 
       const script = tileScript(tile, tileSource(tile, canvas));
       if (script.edited) return [{ id: tile.id, edited: true, title: tile.title || "", datasetName: "", x: "", ys: [], chart: tile.chart, code: script.code }];
     }
-    const view = chartFrame(canvas.datasets, tile, canvas.links);
+    const chart = chartFrame(canvas.datasets, tile, canvas.links);
+    const table = tile.seedRef ? null : drawnTable(chart.frame, chart.config);
+    const view = table ? { frame: { columns: table.columns, rows: table.rows }, config: table.config } : chart;
     if (!view.config.x || !view.config.series.length) return [];
     const drawn = view.config.series[0];
     const dataset = datasetOf(tile, canvas.datasets);
-    const fromFile = !canvas.inline && !tile.seedRef && !joined(tile) && Boolean(dataset);
+    const fromFile = !canvas.inline && !tile.seedRef && !joined(tile) && !table && Boolean(dataset);
     return [{
       id: tile.id,
       edited: false,
@@ -108,7 +115,7 @@ export function canvasPanels(tiles: WorkspaceTile[], canvas: Canvas & { inline: 
       datasetName: (dataset && names.get(dataset.id)) ?? "data",
       x: view.config.x ?? "",
       ys: view.config.series.map((series) => series.y),
-      yTitle: view.config.yTitleLeft || view.config.series[0]?.y || "",
+      yTitle: view.config.yTitleLeft || sharedMeasure(view.config.series.map((series) => series.y)),
       chart: tile.chart,
       palette: view.config.palette,
       xLog: tile.xLog,

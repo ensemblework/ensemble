@@ -3,6 +3,11 @@
 export const GRID_COLS = 12;
 export const MIN_W = 3;
 export const MIN_H = 3;
+/** The tallest tile a plot space saves (`tileSchema.h`). */
+export const MAX_H = 16;
+/** Tiles and tables one plot space holds (`workspaceSchema`). */
+export const MAX_TILES = 24;
+export const MAX_DATASETS = 24;
 
 export type PackItem = { id: string; x: number; y: number; w: number; h: number };
 
@@ -13,7 +18,7 @@ export function overlaps(a: PackItem, b: PackItem): boolean {
 
 export function clampItem(item: PackItem, cols = GRID_COLS): PackItem {
   const w = Math.max(MIN_W, Math.min(cols, Math.round(item.w)));
-  const h = Math.max(MIN_H, Math.round(item.h));
+  const h = Math.max(MIN_H, Math.min(MAX_H, Math.round(item.h)));
   const x = Math.max(0, Math.min(cols - w, Math.round(item.x)));
   const y = Math.max(0, Math.round(item.y));
   return { ...item, x, y, w, h };
@@ -33,7 +38,7 @@ export function compact(items: PackItem[], cols = GRID_COLS): PackItem[] {
 
 export function findGap(items: PackItem[], w: number, h: number, cols = GRID_COLS): { x: number; y: number } {
   const width = Math.max(MIN_W, Math.min(cols, w));
-  const height = Math.max(MIN_H, h);
+  const height = Math.max(MIN_H, Math.min(MAX_H, h));
   const maxY = items.reduce((max, item) => Math.max(max, item.y + item.h), 0);
   for (let y = 0; y <= maxY; y += 1) {
     for (let x = 0; x <= cols - width; x += 1) {

@@ -150,11 +150,8 @@ function SecretNames({ profile, onChange }: { profile: RunProfile; onChange: (na
   };
   return (
     <label className="block">
-      <span className="mb-1 block font-medium text-muted">Secrets these runs may have</span>
+      <span className="mb-1 flex items-center gap-1 font-medium text-muted">Secrets these runs may have<InfoTip text="Names of secrets saved on the computer (the ensemble secrets command). Listed: a run gets only these. Empty: the computer decides, every saved secret in its compatibility mode and none in named mode." /></span>
       <input className="field w-full font-mono" aria-label={`${profile.name}: secrets`} value={text} placeholder="STRIPE_KEY, NPM_TOKEN" spellCheck={false} onChange={(event) => setText(event.target.value)} onBlur={commit} />
-      <span className="mt-1 block text-[11.5px] text-faint">
-        Names of secrets saved on the computer (<code>ensemble secrets</code>). Listed: a run gets only these. Empty: the computer decides: every saved secret in its compatibility mode, none in named mode.
-      </span>
     </label>
   );
 }
