@@ -121,13 +121,13 @@ test("dotUnderHome names the first dot entry below home and ignores everything e
 
 test("at use time, saved Code folders that are gone, relative, blocked or dot-folders are skipped", async () => {
   const roots = await usableCodeRoots({
-    code: { roots: ["~/projects/app", "~/projects-alias/app", "relative/path", "/etc", "~/.local/src/tool", "~/projects/missing", join(outside, "repo")] },
+    code: { roots: ["~/projects/app", "~/projects-alias/app", "relative/path", "/etc", "~/.local/src/tool", "~/projects/missing", join(outside, "repo")], projects: [] },
   });
   assert.deepEqual(roots, [join(home, "projects", "app"), join(outside, "repo")]);
 });
 
 test("a settings save may keep or remove Code folders, and every added one is checked and stored as its real path", async () => {
-  const current = { code: { roots: ["~/legacy-kept-as-is", join(home, "projects", "app")] } };
+  const current = { code: { roots: ["~/legacy-kept-as-is", join(home, "projects", "app")], projects: [] } };
   // No code section: passed through untouched.
   const other = { terminal: { roots: ["/anything"] } };
   assert.equal(await checkCodeRootsPatch(current, other), other);
