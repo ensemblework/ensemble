@@ -715,6 +715,42 @@ test("a look with share true becomes held evidence for the chat, on either scree
   assert.equal((blind.body.error as { code: string }).code, "bad_input", "a look at elements only has no picture to share");
 });
 
+test("a held capture says what it shows: the app in front, other windows, and what flags it, through to the evidence answer", { timeout: 40_000 }, async () => {
+  const { runNodeDesktop } = await import("./device.js");
+  const agent = harness({ agent: "up" });
+  const owner = harness();
+  await owner.set({ idle: 300_000 });
+  const screens = new Desktops(owner.service, () => agent.service);
+  const prisma = {
+    jobEvidence: {
+      count: async () => 0,
+      findFirst: async () => null,
+      findMany: async () => [],
+      create: async ({ data }: { data: Record<string, unknown> }) => ({ id: `0b5c2f4e-0000-4000-8000-${String(Math.floor(Math.random() * 1e12)).padStart(12, "0")}`, createdAt: new Date(), updatedAt: new Date(), ...data }),
+    },
+  };
+  const client = { uploadEvidenceFile: async () => ({ result: "stored" }) };
+  const share = async (screen: "agent" | "owner") => {
+    const done = await runNodeDesktop({ prisma } as never, client as never, { id: "q1", nodeId: "n1", nodeSlug: "helper", mission: "m1", attended: true, grants: [], tool: "desktop", name: "desktop_observe", input: { screen, share: true }, operation: "node:n1:own", inlineImage: false, uploadId: "up1" } as never, screens);
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    return (done.body.evidence as Array<{ held: boolean; shown?: Record<string, unknown> }>)[0]!;
+  };
+  const calculator = await share("agent");
+  assert.equal(calculator.held, true);
+  assert.deepEqual(calculator.shown, { screen: "agent", whole: true, app: "Calculator", appId: "org.gnome.Calculator", window: "Calculator", browser: false, others: [], sensitive: [], flagged: null });
+  await owner.set({ apps: [{ name: "Calculator", toolkit: "GTK", pid: 501, app_id: "org.gnome.Calculator", windows: [{ index: 0, title: "Calculator", role: "frame", active: true, showing: true, iconified: false }] }, { name: "KeePassXC", toolkit: "Qt", pid: 777, app_id: null, windows: [{ index: 0, title: "Passwords", role: "frame", active: false, showing: true, iconified: false }] }] });
+  const flagged = await share("owner");
+  assert.deepEqual([flagged.shown?.screen, flagged.shown?.others, flagged.shown?.flagged], ["owner", ["KeePassXC"], "It shows KeePassXC, a password manager."]);
+  await owner.set({ apps: [], tree: { tree_id: "t2", app: { name: "Calculator", toolkit: "GTK", pid: 501, app_id: "org.gnome.Calculator", windows: [] }, window: { index: 0, title: "Calculator", role: "frame", active: true, extents: [0, 0, 400, 600] }, elements: [{ id: "e2", role: "text", name: "Result", states: [], actions: [], value: "saved-value-123" }], truncated: false, visited: 3 } });
+  const secret = await share("owner");
+  assert.equal(secret.shown?.flagged, "It shows text that looks like a saved secret or a key.", "a saved secret's value in the app's text");
+  const recorder = caller();
+  await agent.service.recordStart(recorder, { evidenceDir: join(root, "evidence-shown") });
+  const saved = await agent.service.recordSave(recorder, { name: "shown" });
+  assert.equal(saved.held, true);
+  assert.deepEqual([saved.shown?.whole, saved.shown?.app, saved.shown?.flagged], [true, "Calculator", null]);
+});
+
 test("desktop_status starts no helper for a screen that cannot work here", { timeout: 30_000 }, async () => {
   const { statusText } = await import("./text.js");
   const owner = harness();

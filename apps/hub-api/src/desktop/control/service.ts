@@ -35,6 +35,8 @@ import { newCaptureId, ObservationLedger, type Capture, type ScreenRef } from ".
 import { boxToRegion, imageToLogical, MAX_LONG_EDGE, type Region } from "./mapping.js";
 import { HelperError, type CaptureResult, type Fact, type FocusInfo, type HelperApp, type HelperElement, type HelperEvent, type HitTest, type Ran, type SessionInfo, type StatusResult, type Stream, type TreeResult } from "./protocol.js";
 import { GATE_WORDS, sensitiveApp, type GateCategory } from "./sensitive.js";
+import { shownOnScreen } from "./owner-asked.js";
+import type { ShownOnScreen } from "../../remote/contract.js";
 import { sandboxedText } from "./text.js";
 import { OWNER_SCREEN_TARGET, typingMs, type DesktopStep, type StepAction } from "./tool-specs.js";
 
@@ -213,6 +215,8 @@ export type SavedRecording = {
   held: boolean;
   reason?: string;
   truncated?: boolean;
+  /** What it shows, for the server's check that the owner asked for exactly it (owner-asked.ts). */
+  shown?: ShownOnScreen;
 };
 
 export type DesktopStatus = {
@@ -240,6 +244,8 @@ export type DesktopServiceOptions = {
   log?: (message: string) => void;
   /** The owner's saved secret values, for the floor's "this text is a secret". */
   secretValues?: () => Promise<readonly string[]>;
+  /** The sites the owner never captures, and those they preview first (`captureSites`): a capture showing one stays held (owner-asked.ts). */
+  captureSites?: () => { never: readonly string[]; preview: readonly string[] };
   env?: NodeJS.ProcessEnv;
   /** Screen control ends after this long without a call (and no recording). */
   sessionIdleMs?: number;
@@ -315,7 +321,7 @@ type StepContext = { secrets: readonly string[]; allowed: Set<string>; backgroun
  * not type whole, or (cua-driver) no time for another chunk, or the work it was for ending.
  */
 type TypingStop = "owner_input" | "focus_moved" | "secret_untypeable" | "out_of_time" | "cancelled";
-type RecordingState = { id: string; owner: string; node: number; temp: string; dir: string; startedAt: number; maxMs: number; mime: string; container: string; codec: string; ended: string | null; endedAt: number | null; lost: boolean; counter: number };
+type RecordingState = { id: string; owner: string; node: number; temp: string; dir: string; startedAt: number; maxMs: number; mime: string; container: string; codec: string; ended: string | null; endedAt: number | null; lost: boolean; counter: number; startApp?: string | null };
 
 class Deadline {
   readonly at: number;
@@ -811,6 +817,7 @@ export class DesktopService {
       tree: tree ? { id: tree.tree_id, app: { name: tree.app.name, id: tree.app.app_id, pid: tree.app.pid, toolkit: tree.app.toolkit }, window: tree.window.title, elements: new Map(tree.elements.map((element) => [element.id, element])) } : null,
       // A helper that cannot write JPEG (macOS) names the picture it wrote.
       path: shot.image.path ?? path,
+      focus,
     });
     void this.pruneScreenshots();
     if (shot.settled === false) notes.push("The screen was still changing when this was taken.");
@@ -904,6 +911,7 @@ export class DesktopService {
         parent: root?.id ?? base.id,
         tree: root?.tree ?? null,
         path,
+        focus: root?.focus ?? null,
       });
       void this.pruneScreenshots();
       return { ...this.observation(capture, shot, null, null, session, []), zoomOf: capture.parent!, region: capture.region };
@@ -911,10 +919,54 @@ export class DesktopService {
   }
 
   /**
-   * A copy of one of the caller's screenshots in `evidenceDir` for its owner (`share`), held for their
-   * preview: the picture the model saw, under a name no other file has there.
+   * What a held capture shows (owner-asked.ts): the app in front as the desktop said when it was taken,
+   * its accessible text (its tree, when the tree read is of that app), the apps with a window showing now,
+   * and the pages browsers show. Read failures leave it flagged, never cleared.
    */
-  async shareCapture(caller: Caller, captureId: string, evidenceDir: string): Promise<StillRef & { kind: "image"; held: true; reason: string }> {
+  private async shownOf(input: { whole: boolean; focus: FocusInfo | null; tree: Capture["tree"]; takenOver?: boolean; before?: string | null }, deadline: Deadline): Promise<ShownOnScreen> {
+    const { focus, tree } = input;
+    const app = focus?.app && !focus.shell ? focus.app : null;
+    const front = app ? { name: app.name, id: app.app_id, window: focus?.window?.title ?? null, pid: app.pid } : tree ? { name: tree.app.name, id: tree.app.id, window: tree.window, pid: tree.app.pid } : null;
+    const sameApp = Boolean(front && tree && (front.pid && tree.app.pid ? front.pid === tree.app.pid : front.name === tree.app.name));
+    const listed = await this.call<{ apps: HelperApp[] }>("a11y.apps", {}, deadline, { maxMs: 8_000 }).then((answer) => answer.apps, () => null);
+    // A recording whose front app changed: the one it began with shows in it too.
+    const apps = listed && input.before && front && input.before !== front.name && !listed.some((item) => item.name === input.before) ? [...listed, { name: input.before, toolkit: "", pid: null, app_id: null, windows: [{ index: 0, title: "", role: "frame", active: false, showing: true, iconified: false }] }] : listed;
+    const text = sameApp ? [...tree!.elements.values()].flatMap((element) => [element.name, typeof element.value === "string" ? element.value : ""]) : [];
+    if (typeof focus?.focused?.text === "string") text.push(focus.focused.text);
+    const shown = shownOnScreen({
+      screen: this.screenName,
+      whole: input.whole,
+      front,
+      text,
+      apps,
+      documents: focus?.documents ?? [],
+      secrets: (await this.options.secretValues?.().catch(() => [] as string[])) ?? [],
+      sites: this.options.captureSites?.() ?? { never: [], preview: [] },
+      takenOver: input.takenOver,
+    });
+    // Without the front app's own text nothing could be checked for secrets.
+    return !shown.flagged && !sameApp ? { ...shown, flagged: "Its text could not be read, so it cannot be checked for secrets." } : shown;
+  }
+
+  /** The app in front now, by name; null when the desktop does not say. */
+  private async frontAppName(deadline: Deadline): Promise<string | null> {
+    const focus = await this.call<FocusInfo>("a11y.focus", { text: false }, deadline, { maxMs: 5_000 }).catch(() => null);
+    return focus?.app && !focus.shell ? focus.app.name : null;
+  }
+
+  /** The front app's elements now, as a look reads them, for `shownOf`; null when none can be read. */
+  private async frontNow(deadline: Deadline): Promise<{ focus: FocusInfo | null; tree: Capture["tree"] }> {
+    const focus = await this.call<FocusInfo>("a11y.focus", { text: true, documents: true }, deadline, { maxMs: 8_000 }).catch(() => null);
+    const target = focus?.app && !focus.shell ? (focus.app.pid ?? focus.app.name) : null;
+    const read = target === null ? null : await this.call<TreeResult>("a11y.tree", { app: target, max_elements: 120 }, deadline, { maxMs: 8_000 }).catch(() => null);
+    return { focus, tree: read ? { id: read.tree_id, app: { name: read.app.name, id: read.app.app_id, pid: read.app.pid, toolkit: read.app.toolkit }, window: read.window.title, elements: new Map(read.elements.map((element) => [element.id, element])) } : null };
+  }
+
+  /**
+   * A copy of one of the caller's screenshots in `evidenceDir` for its owner (`share`), held for their
+   * preview: the picture the model saw, under a name no other file has there, with what it shows.
+   */
+  async shareCapture(caller: Caller, captureId: string, evidenceDir: string): Promise<StillRef & { kind: "image"; held: true; reason: string; shown?: ShownOnScreen }> {
     const capture = this.ledger.get(captureId);
     if (!capture || capture.controller !== caller.key) throw new DesktopError("stale_capture", `${captureId} is not one of your screenshots here. Look again with share true.`, "no");
     if (!capture.path) throw new DesktopError("bad_input", `${captureId} read elements only: it has no picture to share. Look with a screenshot.`, "no");
@@ -931,7 +983,8 @@ export class DesktopService {
         throw new DesktopError("failed", `The screenshot could not be kept (${code === "ENOENT" ? "it is gone" : (code ?? "error")}): look again with share true.`, "no");
       }
       const size = (await stat(path)).size;
-      return { path, kind: "image", mime: png ? "image/png" : "image/jpeg", size, width: capture.image.width, height: capture.image.height, held: true, reason: DESKTOP_HOLD_REASON };
+      const shown = await this.run(10_000, (deadline) => this.shownOf({ whole: !capture.parent, focus: capture.focus ?? null, tree: capture.tree }, deadline)).catch(() => null);
+      return { path, kind: "image", mime: png ? "image/png" : "image/jpeg", size, width: capture.image.width, height: capture.image.height, held: true, reason: DESKTOP_HOLD_REASON, ...(shown ? { shown } : {}) };
     }
     throw new DesktopError("failed", "Too many screenshots are kept for this work already.", "no");
   }
@@ -1444,7 +1497,8 @@ export class DesktopService {
       const maxSec = Math.min(600, Math.max(1, input.maxSec ?? 120));
       const started = await this.call<{ id: string; container: string; codec: string; mime: string }>("record.start", { display: screen.node, path: temp, max_ms: maxSec * 1000, fps: 30 }, deadline, { maxMs: 15_000 });
       const startedAt = this.now();
-      this.recording = { id: started.id, owner: caller.key, node: screen.node, temp, dir: input.evidenceDir, startedAt, maxMs: maxSec * 1000, mime: started.mime, container: started.container, codec: started.codec, ended: null, endedAt: null, lost: false, counter: this.lease.counter };
+      const startApp = await this.frontAppName(deadline);
+      this.recording = { id: started.id, owner: caller.key, node: screen.node, temp, dir: input.evidenceDir, startedAt, maxMs: maxSec * 1000, mime: started.mime, container: started.container, codec: started.codec, ended: null, endedAt: null, lost: false, counter: this.lease.counter, startApp };
       this.dropped.delete(caller.key);
       this.controllers.pin(caller.key, startedAt + maxSec * 1000 + RECORDING_STOP_GRACE_MS + RECORDING_SAVE_MS);
       const index = session.screens.indexOf(screen);
@@ -1544,6 +1598,7 @@ export class DesktopService {
     const size = (await stat(final)).size;
     const durationMs = Math.max(0, Math.round(checked.duration_ms));
     const takenOver = this.lease.counter !== recording.counter;
+    const shown = await this.frontNow(deadline).then((now) => this.shownOf({ whole: true, ...now, takenOver, before: recording.startApp ?? null }, deadline)).catch(() => null);
     return {
       path: final,
       kind: "video",
@@ -1561,13 +1616,14 @@ export class DesktopService {
       held: true,
       reason: takenOver ? `${DESKTOP_HOLD_REASON} You also used the computer while it recorded.` : DESKTOP_HOLD_REASON,
       ...(reason === "max_duration" ? { truncated: true } : {}),
+      ...(shown ? { shown } : {}),
     };
   }
 
   // ── evidence for the capture tools (capture_screenshot and capture_video with target desktop) ──
 
   /** One screenshot of a whole screen at full size into `evidenceDir`, held for the owner's preview. */
-  async evidenceScreenshot(input: { evidenceDir: string; name?: string; display?: string | number; budgetMs?: number }): Promise<StillRef & { held: true; reason: string }> {
+  async evidenceScreenshot(input: { evidenceDir: string; name?: string; display?: string | number; budgetMs?: number }): Promise<StillRef & { held: true; reason: string; shown?: ShownOnScreen }> {
     return this.run(input.budgetMs ?? 45_000, async (deadline) => {
       await this.guard(deadline, "look");
       const session = await this.ensureSession(deadline);
@@ -1578,7 +1634,8 @@ export class DesktopService {
         const path = join(input.evidenceDir, `${base}${n === 1 ? "" : `-${n}`}.png`);
         if (await stat(path).then(() => true, () => false)) continue;
         const shot = await this.call<CaptureResult>("frame.capture", { display: screen.node, settle: { min_ms: 0, timeout_ms: 1_000 }, max_long_edge: 0, format: "png", save_path: path, inline: false }, deadline, { maxMs: 20_000 });
-        return { path, mime: "image/png", size: shot.image.bytes, width: shot.image.width, height: shot.image.height, held: true, reason: DESKTOP_HOLD_REASON };
+        const shown = await this.frontNow(deadline).then((now) => this.shownOf({ whole: true, ...now }, deadline)).catch(() => null);
+        return { path, mime: "image/png", size: shot.image.bytes, width: shot.image.width, height: shot.image.height, held: true, reason: DESKTOP_HOLD_REASON, ...(shown ? { shown } : {}) };
       }
       throw new DesktopError("failed", "Too many screenshots with that name.", "no");
     });
@@ -1596,7 +1653,7 @@ export class DesktopService {
       const temp = join(input.evidenceDir, `.desktop-recording-${randomBytes(6).toString("hex")}.part`);
       const maxMs = Math.ceil(input.seconds * 1000) + 5_000;
       const begun = await this.call<{ id: string; container: string; codec: string; mime: string }>("record.start", { display: screen.node, path: temp, max_ms: maxMs, fps: 30 }, deadline, { maxMs: 15_000 });
-      const state: RecordingState = { id: begun.id, owner: caller.key, node: screen.node, temp, dir: input.evidenceDir, startedAt: this.now(), maxMs, mime: begun.mime, container: begun.container, codec: begun.codec, ended: null, endedAt: null, lost: false, counter: this.lease.counter };
+      const state: RecordingState = { id: begun.id, owner: caller.key, node: screen.node, temp, dir: input.evidenceDir, startedAt: this.now(), maxMs, mime: begun.mime, container: begun.container, codec: begun.codec, ended: null, endedAt: null, lost: false, counter: this.lease.counter, startApp: await this.frontAppName(deadline) };
       this.recording = state;
       return state;
     });

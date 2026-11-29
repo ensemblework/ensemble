@@ -39,7 +39,7 @@ export function startCaptureRuntime(app: Pick<FastifyInstance, "prisma" | "log">
   const log = (message: string) => app.log.info(message);
   configureBrowser({ privacy: privacyRules(app.prisma), log });
   configureCapture({ wrapCommand: captureAppWrapper(), log, desktop: desktopCapture });
-  configureDesktop({ log, secretValues: () => savedSecretValues(app.prisma, env.ENSEMBLE_DEV_USER_ID) });
+  configureDesktop({ log, secretValues: () => savedSecretValues(app.prisma, env.ENSEMBLE_DEV_USER_ID), captureSites: () => loadSettings().captureSites });
   if (process.env.ENSEMBLE_RUNTIME_MODE !== "admin") {
     void startCapture()
       .then(({ reaped }) => {
