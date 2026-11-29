@@ -617,3 +617,19 @@ test("the lead's unblock question to its owner is that step's one ask: no decisi
   assert.equal(draft.mission.status, "running", "the plan waits for the owner's answer");
   assert.deepEqual(ownerAsked(draft, ["s1"], LATER), [], "once");
 });
+
+test("spec-first tests and the build run side by side; a failing check sends the repair to the build, not to the tests", () => {
+  const draft = mission([step("b1", "build"), step("t1", "build"), step("v1", "verify", ["b1", "t1"], { verifies: "b1" })], 3, true);
+  settle(draft, NOW);
+  assert.deepEqual(draft.steps.filter((row) => row.status === "working").map((row) => row.id), ["b1", "t1"], "the tester starts at once");
+  finish(draft, "t1", { status: "done", result: "Tests written.", report: built("t-c1") }, NOW);
+  finish(draft, "b1", { status: "done", result: "Built.", report: built("c1") }, NOW);
+  settle(draft, NOW);
+  assert.equal(stepById(draft, "v1")!.status, "working", "the check runs after both");
+  finish(draft, "v1", { status: "done", result: "FAIL", report: fail("bfs order", "c1") }, NOW);
+  draft.effects = [];
+  settle(draft, NOW);
+  assert.equal(stepById(draft, "b1")!.status, "working");
+  assert.equal(stepById(draft, "b1")!.attempts.at(-1)!.reason, "repair");
+  assert.equal(stepById(draft, "t1")!.status, "done", "the tests are not reopened");
+});

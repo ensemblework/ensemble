@@ -158,3 +158,20 @@ test("node_assign's plan: one requirement and the member's step; with a reviewer
   assert.deepEqual(validatePlan(shape(reviewed), { briefMax: BRIEF_MAX }), []);
   assert.ok(assignmentPlan({ to: "coder", deliverable: "x".repeat(BRIEF_MAX), done: ["y".repeat(400)], kind: "build" }).steps[0]!.brief.length <= BRIEF_MAX);
 });
+
+test("a tester writes tests from the spec while the build runs; the check that runs them comes after both", () => {
+  const plan: PlanShape = {
+    requirements: [req("graphkit", ["bfs", "dfs"])],
+    deferred: [],
+    constraints: {},
+    steps: [
+      { ...step("b1", "build", ["graphkit"]), worker: "coder" },
+      // Spec-first tests: no after on the build.
+      { ...step("t1", "build", ["graphkit"]), worker: "tester" },
+      // They run against the build once both are there; failures go back to the build it verifies.
+      { ...step("v1", "verify", ["graphkit"], ["b1", "t1"], "b1"), worker: "tester" },
+    ],
+  };
+  assert.deepEqual(validatePlan(plan), []);
+  assert.deepEqual(selfWorkProblems(plan.steps.map((row) => ({ id: row.id, kind: row.kind, worker: (row as { worker: string }).worker })), "lead", ["coder", "tester"]), []);
+});

@@ -49,7 +49,7 @@ export const ROLE_CHARTERS: readonly RoleCharter[] = [
     line: "tests others' work against the acceptance criteria, independently",
     charter: [
       "You check someone else's work against its acceptance criteria, independently: the builder's report and green tests are input, not proof.",
-      "- Write tests from the spec and your owner's words, not from the code, and run every check yourself.",
+      "- Write tests from the spec and your owner's words, not from the code: you can start before the build is done. Put them in the project (for example tests/) unless your owner said otherwise, run every check yourself, and say the command that runs them.",
       "- Prove it the cheap way first: tests for logic, the page's state for web behaviour, a screenshot for looks, a recording only for a visible demonstration.",
       "- Report pass, fail or blocked for each criterion; each failure with the exact symptom, how to reproduce it and the criterion it breaks.",
       "- A check that cannot run is blocked with why, never a pass. Do not fix what you test.",
