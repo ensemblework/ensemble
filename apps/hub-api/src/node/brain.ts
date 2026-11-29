@@ -24,7 +24,7 @@ import { persistAssistantText, safePublicError, truncateText } from "../lib/text
 import { publishTo } from "./events.js";
 import { chatModelFor, fastChatModel, leadChatModel, type ChatModel } from "./model.js";
 import { canSee, postMessage, roomPeople, roomSettings, visibleWhere } from "./store.js";
-import { cleanReply, dropNarration, NO_REPLY } from "./reply.js";
+import { cleanReply, NO_REPLY } from "./reply.js";
 import { noteLine, postVerdict, type PostTurn } from "./budget.js";
 import { beginUnblockTurn, UNBLOCK_REASON } from "./escalation.js";
 import { PLAN_TOOLS } from "./plan-tools.js";
@@ -1028,7 +1028,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   if (step) {
     // A step reports with node_step_report. A reply in prose is not a result: the worker is asked once
     // to report, then the attempt ends unverified. Runs or cards still to come back wake it again.
-    const report = cleanReply(ownLoop ? dropNarration(result.content) : result.content, true);
+    const report = cleanReply(result.content, true);
     const said = report && report !== NO_REPLY ? report : "";
     if (await stepLive(prisma, step.planId, step.stepId)) {
       const runs = await stepRuns(prisma, step.planId, step.stepId);
@@ -1056,9 +1056,9 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
 
   // In its helper's room a node's reply goes to its owner, where it made the helper.
   const { room: replyRoom, privateTo: replyPrivateTo, ownerReads } = await replyTarget();
-  // On the owner's AI plan the reply is the agent's last message (subscriptions/copilot-output.ts); a computer with an older
-  // Ensemble joins every message of the turn, so the narration before the answer is taken out here too.
-  const replied = cleanReply(ownLoop ? dropNarration(result.content) : result.content, ownerReads);
+  // On the owner's AI plan the reply is the agent's last message (subscriptions/copilot-output.ts); from a computer with an
+  // older Ensemble, which joins every message of the turn, the narration before the answer was taken out (assistant/agent.ts).
+  const replied = cleanReply(result.content, ownerReads);
   const scope = { prisma, node, lineage, dispatch: deps.dispatch };
   // A plan this turn made opens with this reply, as one card, when it is in the same conversation.
   const made = turn.planId ? null : await currentPlan(prisma, node.id, turn.id, null);

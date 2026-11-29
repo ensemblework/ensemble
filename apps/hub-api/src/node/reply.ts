@@ -22,13 +22,24 @@ const NOT_VERBS = new Set(["nothing", "something", "everything", "anything", "mo
 /** One sentence that is not a question, a list item, a heading or a quote: narration never carries those. */
 const ONE_LINE = /^(?![-*>#|]|\d+[.)])[^\n?]{1,240}$/;
 
-/** A short line that says what the agent is about to do: progress narration, not an answer. */
+/** What narration never holds: numbers, a colon, words to or about the owner, or a request. */
+const SUBSTANCE = /[\d:]|\b(?:you|your|yours|please|need|needs|must|should|cannot|can't|won't)\b/i;
+/** A finite verb after a line's first word: "Checking the logs showed …" reports a finding. */
+const FINDING = /\s(?:is|are|was|were|has|have|had|shows?|showed|found|finds|failed|fails|passed|passes|returned|returns|says|said|did|does|works|worked|broke|breaks)\b/i;
+/** The most words a progress line has. */
+const NARRATION_WORDS = 12;
+
+/**
+ * A short line that says what the agent is about to do or is doing: progress narration, not an answer. Only a
+ * line of at most 12 words, with no numbers, colon, question or words to the owner, that opens with "let me",
+ * "I'll" and the like, or with a verb at work ("Reading the pages…") and states no finding.
+ */
 export function isNarration(paragraph: string): boolean {
   const line = paragraph.trim();
-  if (!ONE_LINE.test(line)) return false;
+  if (!ONE_LINE.test(line) || SUBSTANCE.test(line) || line.split(/\s+/).length > NARRATION_WORDS) return false;
   if (ABOUT_TO.test(line)) return true;
   const word = GERUND.exec(line)?.[1]?.toLowerCase();
-  return Boolean(word && !NOT_VERBS.has(word));
+  return Boolean(word && !NOT_VERBS.has(word) && !FINDING.test(line));
 }
 
 /**

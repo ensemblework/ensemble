@@ -52,6 +52,7 @@ import {
 } from "../lib/activity.js";
 import { settleWriteBatch } from "./batch.js";
 import { reflectProposals } from "./reply.js";
+import { dropNarration } from "../node/reply.js";
 import { statusFor } from "./status-line.js";
 import { toolAllowedFor, chatToolSpecs, responsesToolSpecs, readsOnly, runsInParallel } from "./registry.js";
 import { activeLoopConfig, loopConfigHash, turnLimits } from "./loop-config.js";
@@ -887,7 +888,9 @@ async function drive(
           app.log.warn({ err: error }, "could not save what was brought in from the agent's app"),
         );
       }
-      text = done.text.trim();
+      // A node's reply from a computer that joins every message of the turn: the narration before the answer goes.
+      const replyOf = (run: { text: string; joined: boolean }) => (node && run.joined ? dropNarration(run.text) : run.text).trim();
+      text = replyOf(done);
       answered = done.model || args.model;
       credits = null;
       /** Messages that went on in the same session after the turn's own (why each was sent), in order. */
@@ -943,7 +946,7 @@ async function drive(
           traceUsage(args.trace, run.tokensIn, run.tokensOut, null);
           await callMetric(run, why);
           answered = run.model || answered;
-          return run.resumed === true ? run.text.trim() || null : null;
+          return run.resumed === true ? replyOf(run) || null : null;
         } catch (error) {
           if (!stop.signal.aborted) app.log.warn({ err: error, agent, why }, "Another message of the turn was not sent to the agent's session; the turn keeps what it had");
           return null;

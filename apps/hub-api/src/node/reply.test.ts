@@ -32,3 +32,14 @@ test("an answer that merely starts like narration is kept", () => {
   // Kept apart from cleanReply: outcome lines still go only where cards show them.
   assert.equal(cleanReply("Done: Created task “Ship”.\n\nShipped.", true), "Shipped.");
 });
+
+test("only short progress lines go: a finding, a request to the owner or a line with numbers is the answer", () => {
+  assert.equal(dropNarration("Checking the logs showed the disk is full.\n\nI cleared /tmp and the build passes now."), "Checking the logs showed the disk is full.\n\nI cleared /tmp and the build passes now.");
+  assert.equal(dropNarration("I'll need your GitHub token to push the branch.\n\nEverything else is ready."), "I'll need your GitHub token to push the branch.\n\nEverything else is ready.");
+  assert.equal(dropNarration("Running the tests: 3 of 40 failed, all in the parser.\n\nThe fix is in parse.ts."), "Running the tests: 3 of 40 failed, all in the parser.\n\nThe fix is in parse.ts.");
+  assert.equal(isNarration("Checking the logs showed the disk is full."), false);
+  assert.equal(isNarration("I'll need your GitHub token to push the branch."), false);
+  assert.equal(isNarration("Running the tests: 3 of 40 failed."), false);
+  // Long lines are content too.
+  assert.equal(isNarration("Reading through every page of the project wiki and the issue tracker to find which of the two settings is used"), false);
+});

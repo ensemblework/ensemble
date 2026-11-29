@@ -171,7 +171,7 @@ One runtime runs a turn. The first `GET /api/devices/self/assistant-turns/:id` t
 
 The computer also reports the agents' apps it has that come without the agent (`capabilities.agentApps`: `cursor-app`, `vscode-copilot`). `agents.setup {agent}` asks it to install that agent with the vendor's installer in a terminal window and sign in; the web sends it only to a computer that reports the app, and asks an older one to update ([30 §8](30_ENGINES.md#8-your-ai-subscriptions-for-the-assistant)).
 
-The reply the computer sends with `done` is the agent's last message; its earlier messages are streamed for the working row only ([30 §8](30_ENGINES.md#8-your-ai-subscriptions-for-the-assistant)). A computer with an older Ensemble sends every message of the turn joined; Ensemble Node takes the progress lines that lead such a reply out before posting it.
+The reply the computer sends with `done` is the agent's last message; its earlier messages are streamed for the working row only ([30 §8](30_ENGINES.md#8-your-ai-subscriptions-for-the-assistant)). A computer with an older Ensemble (`assistantTurns` below 8) sends every message of the turn joined; for its Copilot and ACP turns, Ensemble Node takes the short progress lines that lead such a reply out before posting it.
 
 #### Send chat attachments to the agent
 
