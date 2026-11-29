@@ -1,3 +1,72 @@
+/* Neutral, the default editor theme (packages/ide-theme ENSEMBLE_DEFAULT_ID): Code's window in neutral
+   greys after Orca's interface (MIT, Copyright (c) 2026 Lovecast Inc.), dark or light with the app. The
+   accent stays the one picked in Settings › Appearance. */
+.ide-space[data-ide-root][data-ide-theme="builtin:ensemble-default"] {
+  color-scheme: dark;
+  --bg: #141414;
+  --sidebar: #1b1b1b;
+  --panel: #1f1f1f;
+  --raised: #262626;
+  --tile: #1b1b1b;
+  --hover: rgba(255, 255, 255, 0.06);
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.14);
+  --ink: #ededed;
+  --ink-2: #d4d4d4;
+  --muted: #a3a3a3;
+  --faint: #8c8c8c;
+  --edge: rgba(255, 255, 255, 0.3);
+  --scrollbar: rgba(255, 255, 255, 0.16);
+  --ok: #3fb950;
+  --warn: #d29922;
+  --danger: #f85149;
+  --bg-rgb: 20 20 20;
+  --sidebar-rgb: 27 27 27;
+  --panel-rgb: 31 31 31;
+  --raised-rgb: 38 38 38;
+  --ink-rgb: 237 237 237;
+  --muted-rgb: 163 163 163;
+  --faint-rgb: 140 140 140;
+  --ok-rgb: 63 185 80;
+  --warn-rgb: 210 153 34;
+  --danger-rgb: 248 81 73;
+  --ide-terminal-bg: #101010;
+  --ide-terminal-fg: #e5e5e5;
+  --ide-terminal-border: rgba(255, 255, 255, 0.08);
+  background: var(--bg);
+  color: var(--ink);
+}
+[data-theme="light"] .ide-space[data-ide-root][data-ide-theme="builtin:ensemble-default"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --sidebar: #fafafa;
+  --panel: #ffffff;
+  --raised: #f4f4f4;
+  --tile: #ffffff;
+  --hover: rgba(0, 0, 0, 0.045);
+  --line: rgba(0, 0, 0, 0.09);
+  --line-strong: rgba(0, 0, 0, 0.16);
+  --ink: #0a0a0a;
+  --ink-2: #262626;
+  --muted: #5c5c5c;
+  --faint: #6b6b6b;
+  --edge: rgba(0, 0, 0, 0.3);
+  --scrollbar: rgba(0, 0, 0, 0.2);
+  --ok: #1a7f37;
+  --warn: #9a6700;
+  --danger: #cf222e;
+  --bg-rgb: 255 255 255;
+  --sidebar-rgb: 250 250 250;
+  --panel-rgb: 255 255 255;
+  --raised-rgb: 244 244 244;
+  --ink-rgb: 10 10 10;
+  --muted-rgb: 92 92 92;
+  --faint-rgb: 107 107 107;
+  --ok-rgb: 26 127 55;
+  --warn-rgb: 154 103 0;
+  --danger-rgb: 207 34 46;
+}
+
 /* Code's window (components/code/ide-chrome.tsx): sashes, the activity bar's marker and the status bar. */
 
 .ide-sash {
@@ -62,20 +131,6 @@ html[data-ide-resizing="horizontal"] * {
   cursor: row-resize !important;
 }
 
-.ide-activity {
-  transition: color 150ms ease, background-color 150ms ease;
-}
-.ide-activity[data-active]::before {
-  content: "";
-  position: absolute;
-  left: -4px;
-  top: 7px;
-  bottom: 7px;
-  width: 2px;
-  border-radius: 2px;
-  background: rgb(var(--accent-rgb));
-}
-
 .ide-statusbar {
   scrollbar-width: none;
 }
@@ -122,12 +177,13 @@ html[data-ide-resizing="horizontal"] * {
 .code-tab {
   position: relative;
   display: flex;
-  max-width: 220px;
+  max-width: 240px;
   flex-shrink: 0;
   align-items: center;
-  gap: 6px;
-  padding: 0 4px 0 10px;
+  gap: 7px;
+  padding: 0 6px 0 12px;
   border-right: 1px solid var(--line);
+  font-size: 12.5px;
   color: var(--muted);
   cursor: pointer;
   user-select: none;
@@ -136,6 +192,7 @@ html[data-ide-resizing="horizontal"] * {
 }
 .code-tab:hover {
   color: var(--ink);
+  background: color-mix(in srgb, var(--hover) 60%, transparent);
 }
 .code-tab[aria-selected="true"] {
   background: var(--bg);
@@ -144,15 +201,22 @@ html[data-ide-resizing="horizontal"] * {
 .code-tab:focus-visible {
   box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.75);
 }
-.code-tab[aria-selected="true"]:focus-visible {
-  box-shadow: inset 0 1px 0 rgb(var(--accent-rgb)), inset 0 0 0 1px rgb(var(--accent-rgb) / 0.75);
+.code-tab-icon {
+  display: inline-flex;
+  width: 16px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
 }
-/* A thread of the agent as a tab: its name, a mark that moves while it works. */
-.code-tab-agent {
-  max-width: 260px;
-}
-.code-tab-agent[aria-selected="true"] {
-  box-shadow: inset 0 -2px 0 rgb(var(--accent-rgb) / 0.8);
+/* A file with agent changes still to decide reads as a diff, as Orca's "(diff)" tabs do. */
+.code-tab-diff {
+  flex-shrink: 0;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgb(var(--warn-rgb) / 0.14);
+  font-size: 10.5px;
+  line-height: 15px;
+  color: var(--warn);
 }
 .code-tab-folder {
   flex-shrink: 0;
@@ -518,46 +582,11 @@ html[data-ide-resizing="horizontal"] * {
 }
 
 /* Editor | Agent in the title bar (docs/16 §9): one control that moves the window between the two. */
-.ide-view-switch {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--sidebar);
-}
-.ide-view-switch button {
-  display: inline-flex;
-  height: 24px;
-  align-items: center;
-  gap: 5px;
-  padding: 0 9px;
-  border-radius: 5px;
-  font-size: 12px;
-  color: var(--muted);
-  transition: background-color 120ms ease, color 120ms ease;
-}
-.ide-view-switch button:hover {
-  color: var(--ink);
-}
-.ide-view-switch button[aria-pressed="true"] {
-  background: var(--raised);
-  color: var(--ink);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
-}
-.ide-view-switch button[aria-pressed="true"] svg {
-  color: var(--accent);
-}
-
-/* The agent's thread (agent-view.tsx). */
 .agent-view {
   background: var(--bg);
 }
-/* The status bar's text size scales the thread and the Welcome as it scales the editor (ide-chrome.tsx textScale). */
-.agent-timeline,
-.code-welcome-body {
+/* The status bar's text size scales the thread as it scales the editor (ide-chrome.tsx textScale). */
+.agent-timeline {
   zoom: var(--code-zoom, 1);
 }
 .agent-chip {
@@ -676,9 +705,9 @@ html[data-ide-resizing="horizontal"] * {
 .agent-composer {
   overflow: hidden;
   border: 1px solid var(--line-strong);
-  border-radius: 14px;
+  border-radius: 16px;
   background: var(--panel);
-  box-shadow: 0 6px 24px -14px rgb(0 0 0 / 0.45);
+  box-shadow: 0 10px 30px -18px rgb(0 0 0 / 0.5);
 }
 .agent-send {
   display: inline-flex;
@@ -972,60 +1001,6 @@ html[data-ide-resizing="horizontal"] * {
   opacity: 0.4;
 }
 
-/* The agent's sessions in the side panel (agent-sessions.tsx), like Cursor's and T3 Code's thread list. */
-.agent-new-thread {
-  display: flex;
-  width: 100%;
-  height: 30px;
-  align-items: center;
-  gap: 7px;
-  padding: 0 8px;
-  border-radius: 7px;
-  font-size: 13px;
-  color: var(--ink);
-  background: var(--hover);
-}
-.agent-new-thread:hover,
-.agent-new-thread.is-selected {
-  background: rgb(var(--accent-rgb) / 0.14);
-}
-.agent-group {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  height: 26px;
-  align-items: center;
-  gap: 6px;
-  padding: 0 6px 0 8px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
-}
-.agent-group:hover {
-  color: var(--ink);
-}
-.agent-session {
-  display: flex;
-  width: 100%;
-  height: 26px;
-  min-width: 0;
-  align-items: center;
-  gap: 7px;
-  padding: 0 10px 0 14px;
-  font-size: 12.5px;
-  color: var(--ink);
-  text-align: left;
-}
-.agent-session:hover {
-  background: var(--hover);
-}
-.agent-session.is-selected {
-  background: rgb(var(--accent-rgb) / 0.14);
-}
-.agent-session:focus-visible {
-  outline: 1px solid rgb(var(--accent-rgb) / 0.8);
-  outline-offset: -1px;
-}
 .agent-more {
   width: 100%;
   padding: 2px 10px 2px 33px;
@@ -1037,7 +1012,6 @@ html[data-ide-resizing="horizontal"] * {
   color: var(--ink);
 }
 @media (prefers-reduced-motion: reduce) {
-  .ide-view-switch button,
   .agent-chip,
   .agent-send,
   .agent-record {
@@ -1073,50 +1047,7 @@ html[data-ide-resizing="horizontal"] * {
   color: var(--muted);
 }
 
-/* The Welcome (code-home.tsx): two ways to start, then short lists of one line each. */
-.code-start {
-  display: flex;
-  min-width: 0;
-  height: 46px;
-  align-items: center;
-  gap: 10px;
-  padding: 0 14px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--panel);
-  font-size: 13.5px;
-  font-weight: 500;
-  color: var(--ink);
-  transition: border-color 120ms ease, background-color 120ms ease;
-}
-.code-start:hover:not(:disabled) {
-  border-color: rgb(var(--accent-rgb) / 0.5);
-  background: var(--hover);
-}
-.code-start:focus-visible {
-  outline: 2px solid rgb(var(--accent-rgb) / 0.7);
-  outline-offset: 1px;
-}
-.code-start:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-.code-recent {
-  display: flex;
-  min-width: 0;
-  height: 32px;
-  align-items: center;
-  gap: 10px;
-  padding: 0 8px;
-  border-radius: 7px;
-  font-size: 13px;
-}
-.code-recent:hover,
-.code-recent:focus-visible {
-  background: var(--hover);
-}
 @media (prefers-reduced-motion: reduce) {
-  .code-start,
   .machine-switch {
     transition: none;
   }
@@ -1126,3 +1057,702 @@ html[data-ide-resizing="horizontal"] * {
 .agent-thread-mark > * { grid-area: 1 / 1; }
 .agent-thread-mark:has(.agent-activity-mark) .agent-state-icon { visibility: hidden; }
 
+
+/* ── Code's window, laid out as Orca's (MIT, Copyright (c) 2026 Lovecast Inc.): sessions on the left,
+   tabs in the middle, a panel with an icon strip on the right (ide-chrome.tsx). ───────────────────── */
+.code-main {
+  background: var(--bg);
+}
+.code-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  background: rgb(0 0 0 / 0.4);
+}
+.code-tabbar {
+  display: flex;
+  height: 38px;
+  flex-shrink: 0;
+  align-items: stretch;
+  gap: 2px;
+  padding-right: 4px;
+  border-bottom: 1px solid var(--line);
+  background: var(--sidebar);
+}
+.code-kbd {
+  flex-shrink: 0;
+  font-family: var(--font-app);
+  font-size: 11px;
+  color: var(--faint);
+}
+
+/* The sessions (agent-sessions.tsx). */
+.code-sessions {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-shrink: 0;
+  flex-direction: column;
+  border-right: 1px solid var(--line);
+  background: var(--sidebar);
+}
+.code-sessions-head {
+  display: flex;
+  height: 38px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px 0 12px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.code-new-thread {
+  display: flex;
+  width: 100%;
+  height: 32px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 13px;
+  color: var(--ink);
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+.code-new-thread:hover,
+.code-new-thread.is-selected {
+  border-color: var(--line-strong);
+  background: var(--raised);
+}
+.code-new-thread:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb) / 0.7);
+  outline-offset: 1px;
+}
+.code-search {
+  display: flex;
+  height: 30px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--hover);
+  font-size: 12.5px;
+}
+.code-sessions-label {
+  display: flex;
+  height: 28px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px 0 12px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--faint);
+}
+.code-project-group {
+  margin-top: 2px;
+}
+.code-project {
+  display: flex;
+  height: 30px;
+  min-width: 0;
+  align-items: center;
+  margin: 0 6px;
+  padding-right: 2px;
+  border-radius: 7px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.code-project:hover {
+  background: var(--hover);
+}
+.code-project[data-current] {
+  background: color-mix(in srgb, var(--hover) 70%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.code-project-fold {
+  display: inline-flex;
+  width: 20px;
+  height: 100%;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  color: var(--faint);
+}
+.code-project-fold:hover {
+  color: var(--ink);
+}
+.code-project-name {
+  display: flex;
+  min-width: 0;
+  height: 100%;
+  flex: 1;
+  align-items: center;
+  gap: 7px;
+  padding-right: 4px;
+  font-weight: 500;
+  text-align: left;
+}
+.code-project-name > svg {
+  color: var(--muted);
+}
+.code-project-branch {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 45%;
+  flex-shrink: 1;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--faint);
+}
+.code-project-add {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  color: var(--muted);
+  opacity: 0;
+}
+.code-project:hover .code-project-add,
+.code-project-add:focus-visible {
+  opacity: 1;
+}
+.code-project-add:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+@media (hover: none) {
+  .code-project-add {
+    opacity: 1;
+  }
+}
+.code-session {
+  display: flex;
+  width: calc(100% - 12px);
+  height: 28px;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  margin: 0 6px;
+  padding: 0 8px 0 18px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  color: var(--muted);
+  text-align: left;
+}
+.code-session:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.code-session.is-selected {
+  background: rgb(var(--accent-rgb) / 0.13);
+  color: var(--ink);
+}
+.code-session:focus-visible {
+  outline: 1px solid rgb(var(--accent-rgb) / 0.8);
+  outline-offset: -1px;
+}
+/* A finished turn not read yet: a dot in the accent. Read: a faint ring, so rows keep one rhythm. */
+.code-session-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.code-session-dot[data-state="new"] {
+  background: rgb(var(--accent-rgb));
+  box-shadow: none;
+}
+.code-session-model {
+  min-width: 0;
+  max-width: 6.5rem;
+  flex-shrink: 1;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+}
+.code-session-time {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--faint);
+}
+.agent-more {
+  width: 100%;
+  padding: 3px 10px 3px 40px;
+  text-align: left;
+  font-size: 11.5px;
+  color: var(--faint);
+}
+.agent-more:hover {
+  color: var(--ink);
+}
+.code-sessions-foot {
+  flex-shrink: 0;
+  padding: 6px;
+  border-top: 1px solid var(--line);
+}
+.code-sessions-link {
+  display: flex;
+  height: 28px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.code-sessions-link:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* The right panel (ide-chrome.tsx PanelAside, session-panel.tsx). */
+.code-panel {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-shrink: 0;
+  flex-direction: column;
+  border-left: 1px solid var(--line);
+  background: var(--sidebar);
+}
+.code-panel-strip {
+  display: flex;
+  height: 38px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  padding: 0 4px 0 6px;
+  border-bottom: 1px solid var(--line);
+}
+.code-panel-tab {
+  position: relative;
+  display: inline-flex;
+  width: 32px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  color: var(--muted);
+  transition: color 120ms ease, background-color 120ms ease;
+}
+.code-panel-tab:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.code-panel-tab[data-active] {
+  color: var(--ink);
+}
+.code-panel-tab[data-active]::after {
+  content: "";
+  position: absolute;
+  right: 6px;
+  bottom: -5px;
+  left: 6px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--ink);
+}
+.code-panel-tab:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb) / 0.7);
+  outline-offset: -2px;
+}
+.code-panel-badge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 15px;
+  border-radius: 999px;
+  padding: 0 4px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 15px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.code-panel-project {
+  display: flex;
+  min-width: 0;
+  height: 34px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px 0 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+}
+.code-panel-branch-wrap {
+  display: flex;
+  min-width: 3.5rem;
+  max-width: 55%;
+  flex-shrink: 0;
+  justify-content: flex-end;
+  margin-left: auto;
+}
+.code-panel-branch {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+.code-panel-branch.is-button:hover,
+.code-panel-branch.is-button[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--ink);
+}
+.code-panel-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 40px 24px;
+  text-align: center;
+  color: var(--muted);
+}
+.code-session-summary {
+  padding: 12px 12px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.code-session-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 10px;
+}
+.code-session-stats > div {
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--hover);
+}
+.code-session-stats dt {
+  font-size: 10.5px;
+  color: var(--faint);
+}
+.code-session-stats dd {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.code-panel-section {
+  padding: 8px 0 4px;
+  border-bottom: 1px solid var(--line);
+}
+.code-panel-section:last-child {
+  border-bottom: 0;
+}
+.code-panel-section-title {
+  display: flex;
+  height: 24px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--faint);
+}
+.code-panel-row {
+  display: flex;
+  width: calc(100% - 8px);
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  margin: 0 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  text-align: left;
+  color: var(--ink);
+}
+.code-panel-row:not(.is-static):hover {
+  background: var(--hover);
+}
+.code-panel-none {
+  padding: 2px 12px 6px;
+  color: var(--faint);
+}
+.code-panel-link {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--accent);
+}
+.code-panel-link:hover {
+  text-decoration: underline;
+}
+.code-panel-kind {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--hover);
+  font-size: 10.5px;
+  text-transform: capitalize;
+  color: var(--muted);
+}
+.code-call-number {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  margin-top: 1px;
+  border-radius: 999px;
+  background: var(--hover);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+/* A run's review over the editor (ide.tsx): its progress and Accept all / Discard all. */
+.code-review-bar {
+  display: flex;
+  min-height: 40px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px 5px 12px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, rgb(var(--accent-rgb)) 5%, var(--bg));
+  font-size: 12.5px;
+}
+.code-status-controls {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+}
+
+/* A selection in the editor, offered to the agent (review-editor.tsx). */
+.code-quote-bar {
+  position: absolute;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--panel);
+  box-shadow: 0 8px 24px -10px rgb(0 0 0 / 0.5);
+  font-size: 12px;
+  animation: code-quote-in 140ms var(--ease) both;
+}
+@keyframes code-quote-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+.code-quote-button {
+  display: inline-flex;
+  height: 26px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--ink);
+}
+.code-quote-button:hover {
+  background: var(--hover);
+}
+.code-quote-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--line);
+}
+.code-quote-input {
+  width: 240px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: 12.5px;
+  outline: none;
+  color: var(--ink);
+}
+.code-quote-input::placeholder {
+  color: var(--faint);
+}
+.code-quote-send {
+  display: inline-flex;
+  width: 26px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.code-quote-send:disabled {
+  opacity: 0.4;
+}
+
+/* The thread's message box, as Orca's (agent-view.tsx). */
+.agent-view.is-empty {
+  justify-content: center;
+}
+.agent-view.is-empty > .agent-scroll {
+  flex: none;
+  overflow: visible;
+}
+.agent-view.is-empty > .agent-composer-wrap {
+  padding-bottom: min(14vh, 120px);
+}
+.agent-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0 18px;
+  text-align: center;
+}
+.agent-empty h2 {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  color: var(--ink);
+}
+.agent-empty p {
+  max-width: 480px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.agent-quotes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 12px 0;
+}
+.agent-quote {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 4px 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--hover);
+  font-size: 12px;
+  color: var(--ink);
+}
+.agent-quote-x {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--muted);
+}
+.agent-quote-x:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.agent-composer-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 8px 8px;
+}
+.agent-mode[data-mode="unattended"] {
+  color: var(--warn);
+}
+.agent-mode[data-mode="ask"] {
+  color: var(--ok);
+}
+.agent-placebar {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 4px 0;
+}
+.agent-placebar .agent-chip {
+  height: 24px;
+  font-size: 11.5px;
+}
+.agent-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 4px 0;
+}
+.agent-view.is-empty .agent-suggestions {
+  justify-content: center;
+}
+@media (prefers-reduced-motion: reduce) {
+  .code-quote-bar {
+    animation: none;
+  }
+  .code-tab,
+  .code-new-thread,
+  .code-panel-tab {
+    transition: none;
+  }
+}
+
+/* A change's actions (review-editor.tsx) show while the editor is pointed at or focused, so the diff
+   reads clean at rest; always on touch. Alt+Y / Alt+N work either way. */
+.cm-chunkBar-pill {
+  transition: opacity 150ms ease;
+}
+@media (hover: hover) {
+  .cm-editor:not(:hover):not(:focus-within) .cm-chunkBar-pill {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cm-chunkBar-pill {
+    transition: none;
+  }
+}
+
+/* On a phone either side opens over the tabs, one at a time, from the buttons at the ends of the tab row. */
+@media (max-width: 767px) {
+  .code-sessions,
+  .code-panel {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: 20;
+    width: min(86vw, 360px);
+    box-shadow: 0 18px 48px -12px rgb(0 0 0 / 0.55);
+  }
+  .code-sessions {
+    left: 0;
+  }
+  .code-panel {
+    right: 0;
+  }
+}

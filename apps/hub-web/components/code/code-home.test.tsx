@@ -56,7 +56,7 @@ async function mount(shell?: unknown) {
   };
 }
 
-test("on this computer the Welcome offers two ways to start, then the change to review and repositories by name (never a run's folder id), one line each", async () => {
+test("Code's home is agent first: a new chat in the middle, the computer's repositories as projects by name (never a run's folder id) on the left, the changes to review on the right", async () => {
   const fake = server({
     "/api/shell": { hostCode: true },
     "/api/version": { version: "0.4.23" },
@@ -66,15 +66,18 @@ test("on this computer the Welcome offers two ways to start, then the change to 
   });
   const view = await mount();
   try {
-    const welcome = view.host.querySelector('[data-testid="code-welcome"]')!;
-    assert.ok(welcome, "the Welcome tab");
-    const review = welcome.querySelector('a[href="/code/review?review=r1"]');
-    assert.match(review?.textContent ?? "", /Tidy the widgets/);
-    assert.match(review?.textContent ?? "", /run checkout/);
-    assert.ok(welcome.querySelector(`a[href="/code/review?repo=${encodeURIComponent("/home/me/codes/widgets")}"]`), "a recent repository opens in the editor");
-    assert.deepEqual([...welcome.querySelectorAll(".code-start > span")].map((node) => node.textContent), ["Open a folder", "Code with an agent"], "two ways to start");
-    assert.equal(welcome.querySelector('a[href="/runs?run=run1"]'), null, "runs stay in Runs");
+    assert.ok(view.host.querySelector('[data-testid="agent-view"].is-empty [data-testid="agent-empty"]'), "a new thread, as a new chat");
+    assert.match(view.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? "", /New thread/);
+    const sessions = view.host.querySelector('[data-testid="agent-sessions"]')!;
+    assert.match(sessions.textContent ?? "", /widgets/, "a repository with no thread yet is a project");
+    assert.ok(sessions.querySelector('[data-testid="code-worktrees"]'), "run checkouts fold under Agent worktrees");
     assert.doesNotMatch(view.host.textContent ?? "", /082db2b5/, "no folder id anywhere");
+
+    const reviews = [...view.host.querySelectorAll<HTMLButtonElement>('[data-testid="code-panel"] [role="tab"]')].find((button) => button.getAttribute("aria-label")?.startsWith("Changes to review"))!;
+    assert.equal(reviews.getAttribute("aria-label"), "Changes to review (1)");
+    await act(async () => reviews.click());
+    const review = view.host.querySelector('[data-testid="code-panel"] a[href="/code/review?review=r1"]');
+    assert.match(review?.textContent ?? "", /Tidy the widgets/);
     const status = view.host.querySelector('[data-testid="ide-statusbar"]')?.textContent ?? "";
     assert.match(status, /1 to review/);
     assert.match(status, /v0\.4\.23/);
@@ -84,11 +87,11 @@ test("on this computer the Welcome offers two ways to start, then the change to 
   }
 });
 
-test("the status bar's text size scales the Welcome and the threads, as in a repository's window", async () => {
+test("the status bar's text size scales the threads, as in a repository's window", async () => {
   const fake = server({ "/api/shell": { hostCode: true }, "/api/code/reviews": { reviews: [], ttlDays: 14 }, "/api/code/repos": { repos: [], roots: [] } });
   const view = await mount();
   try {
-    const scaled = () => view.host.querySelector<HTMLElement>('[data-testid="code-welcome"]')?.closest<HTMLElement>('[style*="--code-zoom"]')?.style.getPropertyValue("--code-zoom");
+    const scaled = () => view.host.querySelector<HTMLElement>('[data-testid="agent-view"]')?.closest<HTMLElement>('[style*="--code-zoom"]')?.style.getPropertyValue("--code-zoom");
     assert.equal(scaled(), "1");
     for (let i = 0; i < 2; i += 1) {
       await act(async () => view.host.querySelector<HTMLButtonElement>('button[aria-label="Bigger text"]')!.click());
@@ -101,13 +104,13 @@ test("the status bar's text size scales the Welcome and the threads, as in a rep
   }
 });
 
-test("on Ensemble on the web with no paired computer the Welcome says so in one line and offers to pair one, asking nothing of this server's folders", async () => {
+test("on Ensemble on the web with no paired computer the sessions say so in one line and offer to pair one, asking nothing of this server's folders", async () => {
   const fake = server({ "/api/shell": { hostCode: false }, "/api/devices": { serverRunner: false, devices: [] } });
   const view = await mount({ hostCode: false });
   try {
-    const welcome = view.host.querySelector('[data-testid="code-welcome"]')!;
-    assert.match(welcome.textContent ?? "", /Code works on your own computers/);
-    assert.equal(welcome.querySelector('a[href="/settings#devices"]')?.textContent?.trim(), "Pair a computer");
+    const sessions = view.host.querySelector('[data-testid="agent-sessions"]')!;
+    assert.match(sessions.textContent ?? "", /No paired computer yet/);
+    assert.equal(sessions.querySelector('a[href="/settings#devices"]')?.textContent?.trim(), "Pair a computer");
     assert.equal(fake.asked.some((url) => url.includes("/api/code/")), false);
   } finally {
     await view.done();
@@ -115,7 +118,7 @@ test("on Ensemble on the web with no paired computer the Welcome says so in one 
   }
 });
 
-test("Code with an agent needs no repository: the thread starts with No folder, and the folders are there to pick", async () => {
+test("a thread needs no repository: a new one starts with No folder, and the folders are there to pick", async () => {
   const thread = { id: "6d1c2a7c-5b3c-4f4e-9a21-3d1c2b4a5e6f", title: "Make a page that plans next week", createdAt: "2026-10-28T07:00:00Z", updatedAt: "2026-10-28T07:00:00Z", turns: 0, last: null, place: { deviceId: null, deviceName: null, folder: null, workdir: null } };
   const fake = server({
     "/api/shell": { hostCode: true },
@@ -139,15 +142,13 @@ test("Code with an agent needs no repository: the thread starts with No folder, 
     for (let i = 0; i < 8; i += 1) await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 10))));
   };
   try {
-    await act(async () => {
-      [...view.host.querySelectorAll<HTMLButtonElement>('[data-testid="code-welcome"] button')].find((button) => button.textContent?.includes("Code with an agent"))!.click();
-    });
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-testid="code-new-thread"]')!.click());
     await wait();
     const agent = view.host.querySelector('[data-testid="agent-view"]')!;
     assert.ok(agent, "the agent, without opening a repository");
     assert.match(agent.querySelector('[data-testid="agent-placebar"]')?.textContent ?? "", /No folder/);
     assert.match(agent.querySelector('[data-testid="agent-empty"]')?.textContent ?? "", /No folder needed/);
-    assert.ok(view.host.querySelector('[data-testid="agent-sessions"]'), "its sessions in the side panel");
+    assert.ok(view.host.querySelector('[data-testid="agent-sessions"]'), "its sessions on the left");
 
     const box = agent.querySelector<HTMLTextAreaElement>('[data-testid="agent-composer"] textarea')!;
     const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!;

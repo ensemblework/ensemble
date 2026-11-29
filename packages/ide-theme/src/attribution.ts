@@ -24,5 +24,6 @@ export const ATTRIBUTIONS = [
   { name: "Nord", holder: "Copyright (c) 2017-present Arctic Ice Studio and Sven Greb", license: "MIT", source: "https://github.com/nordtheme/visual-studio-code" },
   { name: "Monokai", holder: "Copyright (c) 2015-present Microsoft Corporation. Palette by Wimer Hazenberg.", license: "MIT", source: "https://github.com/microsoft/vscode" },
   { name: "Solarized Dark", holder: "Copyright (c) 2015-present Microsoft Corporation. Original palette by Ethan Schoonover (MIT).", license: "MIT", source: "https://github.com/microsoft/vscode" },
-  { name: "Ensemble Default editor palette", holder: "CodeMirror One Dark, MIT", license: "MIT", source: "https://github.com/codemirror/theme-one-dark" },
+  { name: "Neutral and Ensemble app colors editor palette", holder: "CodeMirror One Dark, MIT", license: "MIT", source: "https://github.com/codemirror/theme-one-dark" },
+  { name: "Neutral window greys, after Orca", holder: "Copyright (c) 2026 Lovecast Inc.", license: "MIT", source: "https://github.com/stablyai/orca" },
 ] as const;

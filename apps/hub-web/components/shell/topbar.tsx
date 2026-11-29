@@ -30,7 +30,7 @@ const TITLES: Array<[string, string]> = [
   ["/context", "Context"],
   ["/skills", "Skills"],
   ["/workspace", "Runs"],
-  ["/code", "Code"],
+  ["/code", "Agents"],
   ["/diagrams", "Diagrams"],
   ["/plots", "Plots"],
   ["/files", "Files"],

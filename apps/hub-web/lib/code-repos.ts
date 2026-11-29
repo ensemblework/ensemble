@@ -84,7 +84,7 @@ export function repoName(view: RepoView): string {
 export function repoViews(answer: CodeRepos | null | undefined): RepoView[] {
   if (!answer) return [];
   const details = new Map((answer.details ?? []).map((detail) => [detail.path, detail]));
-  const ordered = answer.repos
+  const ordered = (answer.repos ?? [])
     .map((path, index) => ({ view: repoView(path, details.get(path)), index }))
     .sort((a, b) => (b.view.at ?? "").localeCompare(a.view.at ?? "") || a.index - b.index)
     .map((row) => row.view);

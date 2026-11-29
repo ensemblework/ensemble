@@ -74,7 +74,8 @@ const TABS: Record<string, { label: string; icon: typeof CirclePlay }> = {
 const DRAG_START = 5;
 const SHELF_TOOLS = { "/today": { label: "Today", icon: CalendarDays }, "/files": { label: "Files", icon: FolderOpen },
   ...TABS, "/shared": { label: "Shared with you", icon: UsersRound }, "/connect": { label: "Editors", icon: PanelsTopLeft } } as Record<string, (typeof TABS)[string]>;
-const PINNABLE = Object.keys(SHELF_TOOLS).filter(href => href !== "/board");
+// Code is Agents, at the top of the shelf: one way in, not a tool of its own.
+const PINNABLE = Object.keys(SHELF_TOOLS).filter(href => href !== "/board" && href !== "/code");
 type Drop = { group: number; before: string | null; y: number };
 type Reorder = { start: (event: React.PointerEvent) => void; dragging: boolean; up?: () => void; down?: () => void; reset?: () => void };
 
@@ -154,7 +155,6 @@ function NavItem({
 export function Sidebar({ mobile = false }: { mobile?: boolean }) {
   const webShelf = !desktopExport();
   const pathname = usePathname();
-  const [codeView] = usePersistentState("ensemble.code.view", "editor");
   const { connected } = useLive();
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reveal = () => {
@@ -343,11 +343,12 @@ export function Sidebar({ mobile = false }: { mobile?: boolean }) {
     reset: webShelf ? undefined : isDefaultSidebar(order) ? undefined : () => setStored(null),
   });
   if (webShelf) {
-    const canAgents = !guest && visible("/code") && visible("/workspace");
-    const agentMode = pathname.startsWith("/code") && codeView === "agent" && canAgents;
-    const active = (href: string) => (pathname === href || pathname.startsWith(`${href}/`)) && !(href === "/code" && agentMode);
-    const openCode = (view: "agent" | "editor") => window.dispatchEvent(new CustomEvent("ensemble:code-shelf", { detail: view }));
-    const tools: ShelfTool[] = PINNABLE.filter(shown).map(href => ({ href, ...SHELF_TOOLS[href]!, link: href === "/code" ? "/code?view=editor" : href,
+    // A space shared with its Code opens it view only (docs/29).
+    const canAgents = visible("/code") && (guest || visible("/workspace"));
+    const agentMode = pathname.startsWith("/code") && canAgents;
+    const active = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
+    const openCode = () => window.dispatchEvent(new CustomEvent("ensemble:code-shelf", { detail: "agent" }));
+    const tools: ShelfTool[] = PINNABLE.filter(shown).map(href => ({ href, ...SHELF_TOOLS[href]!, link: href,
       badge: href === "/needs-me" ? waiting : href === "/shared" ? unopened : undefined }));
     const toggle = (href: string) => setPins(pins.includes(href) ? pins.filter(key => key !== href) : [...pins, href]);
     return <aside className={cx("app-sidebar shelf-sidebar bg-sidebar", mobile && "sidebar-mobile")} onPointerEnter={reveal} onPointerLeave={hide} onFocusCapture={reveal}
@@ -355,17 +356,17 @@ export function Sidebar({ mobile = false }: { mobile?: boolean }) {
       {!mobile && <SidebarResize />}
       <HomeLogoLink size={24} railSize={24} className="sidebar-brand shelf-brand" />
       <nav className="shelf-primary" aria-label="Primary">
-        {shell.data && canAgents && <NavItem href="/code?view=agent" label="Agents" icon={Route} current={agentMode} mark={<ShelfAgents spaceId={shell.data.space?.id ?? shell.data.user.id} />} onNavigate={() => openCode("agent")} />}
+        {shell.data && canAgents && <NavItem href="/code?view=agent" label="Agents" icon={Route} current={agentMode} mark={guest ? undefined : <ShelfAgents spaceId={shell.data.space?.id ?? shell.data.user.id} />} onNavigate={openCode} />}
         <button type="button" className="nav-link shelf-link row-tile" title={`Search and jump (${mod}K)`} aria-label="Search and jump" onClick={() => window.dispatchEvent(new CustomEvent("ensemble:palette"))}><Search size={16} className="text-muted" /><span className="sidebar-label flex-1 text-left">Search</span><kbd className="sidebar-label kbd">{mod}K</kbd></button>
         <div className="shelf-libraries"><NavItem href="/pages" label="Pages" icon={FileText} onNavigate={() => window.dispatchEvent(new CustomEvent("ensemble:pages-open"))} /><NavItem href="/board" label={shell.data?.labels?.board?.replace(/^board$/i, "Boards") || "Boards"} icon={Columns3} /></div>
       </nav>
       <div className="shelf-pins" ref={tabsArea} data-sidebar-tabs><nav data-nav-group={0} aria-label="Pinned tools">
         {pins.map(href => { const tool = tools.find(t => t.href === href); return tool ? <div className="shelf-tool-row" key={href}>
-          <NavItem {...tool} href={tool.link ?? href} current={active(href)} reorder={reorderFor(href)} onNavigate={href === "/code" ? () => openCode("editor") : undefined} />
+          <NavItem {...tool} href={tool.link ?? href} current={active(href)} reorder={reorderFor(href)} />
           <ShelfPin label={tool.label} pinned toggle={() => toggle(href)} />
         </div> : null; })}
       </nav><div ref={dropLine} className="nav-drop-line" hidden aria-hidden /></div>
-      <div className="shelf-all"><ShelfTools tools={tools} pins={pins} active={active} toggle={toggle} onNavigate={href => { if (href === "/code") openCode("editor"); if (mobile) window.dispatchEvent(new Event("ensemble:close-navigation")); }} /></div>
+      <div className="shelf-all"><ShelfTools tools={tools} pins={pins} active={active} toggle={toggle} onNavigate={() => { if (mobile) window.dispatchEvent(new Event("ensemble:close-navigation")); }} /></div>
       <div className="shelf-foot"><NavItem href="/settings" label="Settings" icon={Settings} /></div>
       {!mobile && <button type="button" className="sidebar-expand icon-btn mx-auto mb-2" aria-label="Expand sidebar" onClick={toggleSidebarRail}><PanelLeft size={16} /></button>}
     </aside>;

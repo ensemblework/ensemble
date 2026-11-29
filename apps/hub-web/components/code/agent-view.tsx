@@ -12,9 +12,10 @@
  * While a turn works, a new message steers it or stops it and goes next.
  *
  * The timeline's shape (a collapsible work log per turn, tool rows by kind, the turn's changed files
- * with their line counts, a place bar over the composer) follows T3 Code's thread and Cursor's agent
- * (https://github.com/pingdotgg/t3code, MIT License, Copyright (c) 2026 T3 Tools Inc.), drawn with
- * Ensemble's own components.
+ * with their line counts) follows T3 Code's thread and Cursor's agent (https://github.com/pingdotgg/t3code,
+ * MIT License, Copyright (c) 2026 T3 Tools Inc.); the message box, its code quotes and the place row
+ * under it follow Orca's (https://github.com/stablyai/orca, MIT License, Copyright (c) 2026 Lovecast Inc.),
+ * drawn with Ensemble's own components.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isCodeEngine, type CodeEngine, type PageMention } from "@ensemble/shared-types";
@@ -93,12 +94,14 @@ import {
 import { deviceDecisionView } from "@/lib/device-copy";
 import { computerAgent, engineAssign, engineModel } from "@/lib/engine-models";
 import { usePersistentState } from "@/lib/prefs";
+import { addQuote, composeMessage, quoteLines, QUOTE_MAX, type AgentQuote } from "@/lib/code-quote";
 import { defaultProfile, profileAgent, quickProfile } from "@/lib/run-profiles";
 import { traceEntries } from "@/lib/run-trace";
 import { KeepPicker, refreshThreads, turnMenu, useCodeThreads, useSeenThreads } from "./agent-actions";
 import type { ThreadPlace } from "./agent-sessions";
 import { BranchMenu } from "./branch-menu";
 import { FileIcon } from "./file-icon";
+
 import { FolderPicker } from "./folder-picker";
 import { machineState } from "./machine-switcher";
 import { useLinkNavigate } from "./quick-open";
@@ -119,6 +122,8 @@ const MAX_MESSAGE = 8000;
 const POLL_MS = 1500;
 /** How often an open thread says it is open, so its requests stay in it (hub-api lib/code-watch.ts). */
 const WATCH_MS = 15_000;
+
+export type { AgentQuote };
 
 /** A computer a new thread may run on. */
 export type PlaceChoice = { deviceId: string | null; name: string; online: boolean };
@@ -187,14 +192,16 @@ export type AgentViewProps = {
   visible?: boolean;
   /** The files a turn at work is editing now, relative to the thread's folder (the editor follows them). */
   onEditing?: (paths: string[]) => void;
+  /** Code from a file for the message box; with `ask`, sent at once. A new nonce each time. */
+  quote?: { quote: AgentQuote; ask?: string; nonce: number } | null;
 };
 
-export function AgentView({ threadId, onThread, draft, onDraft, places, folders, placesLoading = false, viewOnly, onOpenFile, visible = true, sidebarOwnsMotion = false, onEditing }: AgentViewProps) {
+export function AgentView({ threadId, onThread, draft, onDraft, places, folders, placesLoading = false, viewOnly, onOpenFile, visible = true, sidebarOwnsMotion = false, onEditing, quote = null }: AgentViewProps) {
   const client = useQueryClient();
   const toast = useToast();
   const navigate = useLinkNavigate();
   const list = useCodeThreads();
-  const listed = list.data?.threads.find((row) => row.id === threadId) ?? null;
+  const listed = list.data?.threads?.find((row) => row.id === threadId) ?? null;
   const thread = useQuery({
     queryKey: ["code-thread", threadId],
     queryFn: () => api.codeThread(threadId!),
@@ -300,11 +307,13 @@ export function AgentView({ threadId, onThread, draft, onDraft, places, folders,
   }, [editingKey]);
   useEffect(() => () => editingRef.current?.([]), []);
 
+  // A thread with nothing in it yet starts as a new chat does: the box in the middle, under a question.
+  const empty = !turns.length && !sending && !(threadId && thread.isLoading) && !thread.error;
   return (
-    <div className="agent-view flex min-h-0 min-w-0 flex-1 flex-col" data-testid="agent-view">
+    <div className={cx("agent-view flex min-h-0 min-w-0 flex-1 flex-col", empty && "is-empty")} data-testid="agent-view">
       <div
         ref={scroller}
-        className="min-h-0 flex-1 overflow-y-auto"
+        className="agent-scroll min-h-0 flex-1 overflow-y-auto"
         onScroll={(event) => {
           const box = event.currentTarget;
           pinnedToEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < 96;
@@ -372,6 +381,7 @@ export function AgentView({ threadId, onThread, draft, onDraft, places, folders,
         lastAgent={last?.provider ?? null}
         forking={Boolean(forkFrom)}
         onCancelFork={() => setForking(null)}
+        quote={quote}
         onSend={send}
         onStop={stop}
       />
@@ -394,11 +404,11 @@ function followUps(turn: CodeTurn, tasks: Array<{ id: string; label: string }>):
 
 function EmptyThread({ place, placeName }: { place: ThreadPlace; placeName: string }) {
   return (
-    <div className="flex flex-col items-center gap-3 py-14 text-center" data-testid="agent-empty">
-      <AgentIcon size={30} className="text-faint" aria-hidden />
-      <h2 className="text-[17px] font-semibold">{place.folder ? `Code with your agent in ${folderName(place.folder)}` : "Work with your agent"}</h2>
-      <p className="max-w-[460px] text-[13px] text-muted">
-        {place.folder ? "It edits this folder and can make pages, boards, diagrams and plots in Ensemble." : "No folder needed: it can make pages, boards, diagrams and plots, and work in a new folder when it has to."}{" "}
+    <div className="agent-empty" data-testid="agent-empty">
+      <AgentIcon size={28} className="text-accent" aria-hidden />
+      <h2>{place.folder ? `What should we build in ${folderName(place.folder)}?` : "What should we work on?"}</h2>
+      <p>
+        {place.folder ? "Your agent edits this folder, and can make pages, boards, diagrams and plots in Ensemble." : "No folder needed: it can make pages, boards, diagrams and plots, and work in a new folder when it has to."}{" "}
         <InfoTip
           label="About the agent"
           text={`Each message runs your own coding agent on ${inSentence(placeName)}, with its own sign-in, under the mode you pick below and your default run profile. Type @ to point it at a task, a person, a file or a diagram. While this thread is open its questions wait here; closed, they wait in Needs me. Review and accept its changes in the editor.`}
@@ -1034,7 +1044,7 @@ function PlaceBar({ place, placeInfo, editable, onDraft, places, folders, live }
   const target = place.deviceId ? ({ kind: "device", deviceId: place.deviceId } as const) : ({ kind: "local" } as const);
   const canPickFolder = editable && Boolean(onDraft) && (computer?.online ?? true);
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-0.5 px-1.5 pt-1.5" data-testid="agent-placebar">
+    <div className="agent-placebar" data-testid="agent-placebar">
       {editable && onDraft && places.length > 1 && !place.folder ? (
         <Popover
           width={260}
@@ -1169,6 +1179,7 @@ function Composer({
   lastAgent,
   forking,
   onCancelFork,
+  quote,
   onSend,
   onStop,
 }: {
@@ -1192,6 +1203,7 @@ function Composer({
   /** The next message starts a new thread from a turn (Fork from here). */
   forking: boolean;
   onCancelFork: () => void;
+  quote: { quote: AgentQuote; ask?: string; nonce: number } | null;
   onSend: (shown: string, input: Omit<AssignInput, "taskId">, how: "send" | "steer" | "replace") => Promise<boolean>;
   onStop: () => Promise<void>;
 }) {
@@ -1229,7 +1241,9 @@ function Composer({
   }, [threadId]);
   const toolsOff = toolsChoice ?? threadToolsOff ?? profile?.toolsOff ?? [];
 
+  const toast = useToast();
   const [text, setText] = useState("");
+  const [quotes, setQuotes] = useState<AgentQuote[]>([]);
   const box = useRef<HTMLTextAreaElement>(null);
   const menu = useMentionMenu({ value: text, onValue: setText, inputRef: box });
   useAutoGrow(box, text, 10);
@@ -1266,13 +1280,18 @@ function Composer({
       ? `${agent?.label ?? "This agent"} starts a new session with a handoff record of this thread.`
       : null;
   const working = Boolean(live) && !sending;
-  const canSend = !blocker && !sending && places.length > 0 && Boolean(choice) && Boolean(profile) && text.trim().length > 0 && text.length <= MAX_MESSAGE;
+  const ready = !blocker && !sending && places.length > 0 && Boolean(choice) && Boolean(profile);
+  const composed = composeMessage(text, quotes);
+  const canSend = ready && composed.length > 0 && composed.length <= MAX_MESSAGE;
 
-  const send = async (how: "send" | "steer" | "replace") => {
-    if (!canSend || !choice || !profile) return;
+  /** Sends what is in the box, or `override` (an Ask from the editor: its question and quotes). */
+  const send = async (how: "send" | "steer" | "replace", override?: { text: string; quotes: AgentQuote[] }) => {
+    const body = override ? override.text : text;
+    const picked = override ? override.quotes : quotes;
+    const shown = composeMessage(body, picked);
+    if (!ready || !choice || !profile || !shown || shown.length > MAX_MESSAGE) return;
     const engine = choice.provider as CodeEngine;
     const view = engineModel(computerAgent(engine, subscriptions.data, deviceId, device?.capabilities), choice.model);
-    const shown = text.trim();
     const mentions = menu.takeMentions(shown);
     const input: Omit<AssignInput, "taskId"> = {
       kind: "code",
@@ -1297,24 +1316,38 @@ function Composer({
       ...(profile.instructions.trim() ? { profileInstructions: profile.instructions.trim() } : {}),
     };
     setText("");
+    setQuotes([]);
     const ok = await onSend(shown, input, live && !forking ? how : "send");
     if (ok) menu.clear();
-    else setText((current) => current || shown);
+    else {
+      setText((current) => current || body);
+      setQuotes((current) => (current.length ? current : picked));
+    }
     box.current?.focus();
   };
 
+  // Code from the editor: a chip in the box (Add to chat), or with a question sent at once (Ask).
+  useEffect(() => {
+    if (!quote) return;
+    if (quote.quote.text.length > QUOTE_MAX) {
+      toast(`That selection is too long for a message (over ${QUOTE_MAX.toLocaleString()} characters). Pick fewer lines.`, { tone: "error" });
+      return;
+    }
+    const next = addQuote(quotes, quote.quote);
+    if (quote.ask && ready) {
+      void send(working ? "steer" : "send", { text: quote.ask, quotes: next });
+      return;
+    }
+    setQuotes(next);
+    if (quote.ask) setText(quote.ask);
+    window.setTimeout(() => box.current?.focus(), 0);
+    // A new nonce is what matters; the rest is read as it is now.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quote?.nonce]);
+
   return (
-    <div className="shrink-0 px-3 pb-3 pt-1 sm:px-6" data-testid="agent-composer">
+    <div className="agent-composer-wrap shrink-0 px-3 pb-3 pt-1 sm:px-6" data-testid="agent-composer">
       <div className="mx-auto w-full max-w-[860px]">
-        {suggestions && !viewOnly ? (
-          <div className="mb-2 flex flex-wrap gap-1.5">
-            {suggestions.map((suggestion) => (
-              <button key={suggestion} type="button" className="agent-suggestion" onClick={() => { setText(suggestion); box.current?.focus(); }}>
-                {suggestion}
-              </button>
-            ))}
-          </div>
-        ) : null}
         {forking ? (
           <div className="mb-1.5 flex items-center gap-1.5 text-[12px] text-muted" data-testid="agent-forking">
             <GitFork size={12} className="shrink-0" aria-hidden />
@@ -1324,11 +1357,24 @@ function Composer({
           </div>
         ) : null}
         <div className={cx("agent-composer compound-field", blocker && "opacity-80", working && "is-working")}>
-          <PlaceBar place={place} placeInfo={placeInfo} editable={draftable} onDraft={onDraft} places={places} folders={folders} live={Boolean(live)} />
+          {quotes.length ? (
+            <div className="agent-quotes" data-testid="agent-quotes">
+              {quotes.map((row) => (
+                <span key={`${row.path}:${row.line}:${row.endLine}`} className="agent-quote" title={row.text.slice(0, 400)}>
+                  <FileIcon name={row.path} size={12} />
+                  <span className="min-w-0 truncate">{row.path.split("/").pop()}</span>
+                  <span className="shrink-0 text-faint">{quoteLines(row).replace(/^lines? /, ":")}</span>
+                  <button type="button" className="agent-quote-x" aria-label={`Remove ${row.path} ${quoteLines(row)}`} onClick={() => setQuotes((list) => list.filter((item) => item !== row))}>
+                    <X size={11} />
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : null}
           <MentionTextarea
             menu={menu}
             value={text}
-            rows={1}
+            rows={2}
             disabled={viewOnly}
             maxLength={MAX_MESSAGE}
             onKeyDown={(event) => {
@@ -1339,19 +1385,17 @@ function Composer({
                 void send(working && (event.metaKey || event.ctrlKey) ? "replace" : working ? "steer" : "send");
               }
             }}
-            placeholder={viewOnly ? "View only" : undefined}
+            placeholder={viewOnly ? "View only" : working ? "Steer: say what to change. It keeps its work." : quotes.length ? "Ask about this code" : "Ask anything. Type @ for a task, a page or a file"}
             aria-label={working ? "Steer the agent: say what to change" : `Message ${agent?.label ?? "your agent"}`}
-            className="block w-full resize-none bg-transparent px-3 pt-1.5 text-[13.5px] leading-6 outline-none placeholder:text-faint"
+            className="block w-full resize-none bg-transparent px-3.5 pt-3 text-[13.5px] leading-6 outline-none placeholder:text-faint"
           />
           <MentionPopover menu={menu} />
-          <div className="flex flex-wrap items-center gap-1 px-1.5 pb-1.5 pt-1">
-            <AgentPicker value={choice} onChange={(next) => setSaved(next)} agents={agents} label="Agent and model" compact />
-            {choice ? <TuningPicker value={choice} model={pickerModel} onChange={(next) => setSaved(next)} label="Thinking and context" compact /> : null}
+          <div className="agent-composer-bar">
             <Popover
               width={300}
               trigger={(open, toggle) => (
-                <button type="button" className="agent-chip" aria-haspopup="menu" aria-expanded={open} onClick={toggle} title="How the agent may act">
-                  <ModeIcon size={12} aria-hidden /> <span className="max-md:hidden">{MODES.find((row) => row.id === mode)!.title}</span>
+                <button type="button" className="agent-chip agent-mode" data-mode={mode} aria-haspopup="menu" aria-expanded={open} onClick={toggle} title="How the agent may act">
+                  <ModeIcon size={12} aria-hidden /> <span className="max-md:hidden">{MODES.find((row) => row.id === mode)!.title}</span> <ChevronDown size={11} aria-hidden />
                 </button>
               )}
             >
@@ -1375,7 +1419,9 @@ function Composer({
             </Popover>
             <ToolsPicker value={toolsOff} onChange={setToolsChoice} scope="thread" />
             <div className="flex-1" />
-            {working && text.trim() ? (
+            <AgentPicker value={choice} onChange={(next) => setSaved(next)} agents={agents} label="Agent and model" compact />
+            {choice ? <TuningPicker value={choice} model={pickerModel} onChange={(next) => setSaved(next)} label="Thinking and context" compact /> : null}
+            {working && composed ? (
               <>
                 <button type="button" className="agent-chip" onClick={() => void send("replace")} disabled={!canSend} title="Stop what it is doing and send this instead (Ctrl+Enter)" aria-label="Stop and send">
                   <Square size={10} className="fill-current" aria-hidden /> <span className="max-sm:hidden">Stop and send</span>
@@ -1395,6 +1441,16 @@ function Composer({
             )}
           </div>
         </div>
+        <PlaceBar place={place} placeInfo={placeInfo} editable={draftable} onDraft={onDraft} places={places} folders={folders} live={Boolean(live)} />
+        {suggestions && !viewOnly ? (
+          <div className="agent-suggestions">
+            {suggestions.map((suggestion) => (
+              <button key={suggestion} type="button" className="agent-suggestion" onClick={() => { setText(suggestion); box.current?.focus(); }}>
+                {suggestion}
+              </button>
+            ))}
+          </div>
+        ) : null}
         {blocker || note ? (
           <p className="mt-1.5 flex items-center gap-1.5 text-[12px] text-muted" role="status">
             <CircleAlert size={12} className="shrink-0" aria-hidden />

@@ -53,8 +53,8 @@ export type EditorColors = {
 };
 
 /**
- * `editor` and `tokens` are null/empty for Ensemble Default, which means
- * "keep the app's colors and the editor's built-in One Dark palette".
+ * `editor` and `tokens` are null/empty for Neutral (the default) and Ensemble app colors, which means
+ * "no palette of its own: the window's colors and the editor's built-in palette".
  * `cssVars` keys have no leading `--`. Values are sanitized colors or `r g b` triplets.
  */
 export type IdeTheme = {
@@ -75,7 +75,10 @@ export type ThemeFavourite = {
   source: "builtin" | "openvsx" | "import";
 };
 
+/** The default: neutral greys in Code's window, light or dark with the app (hub-web code.css). */
 export const ENSEMBLE_DEFAULT_ID = "builtin:ensemble-default";
+/** Ensemble's own app colours, with no palette of its own. */
+export const ENSEMBLE_APP_ID = "builtin:ensemble-app";
 export const MAX_FAVOURITES = 3;
 
 export type VsThemeDocument = {

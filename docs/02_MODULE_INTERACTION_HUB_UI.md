@@ -89,7 +89,7 @@ Views and settings stay listed while your work is still being searched; Enter pr
 
 Hover or focus a tool row to pin or unpin it. On touch, use **All tools › Edit pins**. Today, Needs me and Files start pinned. Drag pinned links or use the right-click menu’s **Move up** and **Move down**; the shelf can also be empty. Pins and their order are saved per account in this browser (`components/shell/sidebar.tsx`, `shelf-tools.tsx`, `lib/shelf-pins.ts`). Resizing, keyboard nudges and double-click reset use the sidebar’s existing width preference.
 
-**Agents** opens Code’s agent view for owners whose profile and modules offer Code and the agent workspace. No signed-in subscription shows Relay; one shows Ensemble plus that provider; otherwise the two most-used providers flank Ensemble. **Code** opens the editor. The top-left Layers button switches spaces. The packaged desktop shell keeps its own sidebar and top-bar search.
+**Agents** opens the Code tab ([16](16_CODE_TAB.md)), agent first, for profiles and modules that offer Code and the agent workspace (in a space shared with its Code, view only). It is the shelf's one way into Code: All tools does not list Code. No signed-in subscription shows Relay; one shows Ensemble plus that provider; otherwise the two most-used providers flank Ensemble. The top bar names the page *Agents*. The top-left Layers button switches spaces. The packaged desktop shell keeps its own sidebar and top-bar search.
 
 ### Resize the Pages panel
 
@@ -110,7 +110,7 @@ Optional features and tabs can be hidden without deleting data. A typed URL stil
 | `/context`, `/projects`, `/projects/[id]` | People, projects, repositories, graph and profile records |
 | `/meetings`, `/files`, `/files/[id]` | Notes shelf, file library and original-file preview |
 | `/diagrams`, `/diagrams/[id]`, `/plots`, `/plots/[id]` | Diagrams (cards with their drawings, then the editor; [21](21_BLOCK_DIAGRAMS_DSL.md#editor)), datasets and figures ([20](20_PLOTS_DESIGN.md)) |
-| `/needs-me`, `/runs`, `/code`, `/code/review` | Decisions, live agent queue and run history, code review. `/workspace` opens `/runs` |
+| `/needs-me`, `/runs`, `/code`, `/code/review` | Decisions, live agent queue and run history, the agents with their projects and code review (the shelf's Agents). `/workspace` opens `/runs` |
 | `/skills`, `/routines`, `/recap`, `/metrics` | Personal instructions, scheduled assistant work, weekly review and usage |
 | `/completed`, `/trash` | Completed work and recoverable deletion |
 | `/connect`, `/connect/[app]`, `/settings` | Editor connection guides and settings |
