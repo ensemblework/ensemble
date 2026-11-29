@@ -22,6 +22,7 @@ import { activeHeuristics } from "./heuristics.js";
 import { roomSettings } from "./store.js";
 import { statusQuestion } from "./budget.js";
 import { changeRules, crewRulesOf, ownersWords, type StoredCrewRules } from "./crew-rules.js";
+import { resolveStep, stepList, type RefStep } from "./step-refs.js";
 
 /**
  * Tools that make or change a plan. A lead's turn that called one of them talks through the plan's card (its
@@ -41,9 +42,18 @@ async function coordinatedMembers(prisma: PrismaClient, room: NodeRoom | null, l
   return members.length ? members : null;
 }
 
-/** The owner's node for a handle: their own active, lasting nodes (and the lead itself, for its own steps). */
+const looseHandle = (text: string) => text.toLowerCase().replace(/^@/, "").replace(/[^a-z0-9]+/g, "");
+
+/**
+ * The owner's node for a handle: their own active, lasting nodes (and the lead itself, for its own steps). A handle
+ * written without its hyphens or in another case ("swe1" for @swe-1) finds the one node it fits.
+ */
 async function nodeFor(prisma: PrismaClient, lead: NodeAgent, handle: string): Promise<NodeAgent> {
-  const node = await prisma.nodeAgent.findFirst({ where: { userId: lead.userId, slug: handle, parentNodeId: null } });
+  let node = await prisma.nodeAgent.findFirst({ where: { userId: lead.userId, slug: handle, parentNodeId: null } });
+  if (!node) {
+    const fits = (await prisma.nodeAgent.findMany({ where: { userId: lead.userId, parentNodeId: null } })).filter((row) => looseHandle(row.slug) === looseHandle(handle));
+    if (fits.length === 1) node = fits[0]!;
+  }
   if (!node) {
     const mine = await prisma.nodeAgent.findMany({ where: { userId: lead.userId, status: "active", parentNodeId: null }, select: { slug: true } });
     throw new ToolBlockedError(`There is no node called @${handle}.`, `Your owner's nodes: ${mine.map((row) => `@${row.slug}`).join(", ")}.`);
@@ -73,8 +83,9 @@ async function membersOf(prisma: PrismaClient, room: NodeRoom | null, lead: Node
  * the crew's membership and, for a coordinating lead, that members do the member work. Problems come back to the
  * lead in one tool error, with `fix`.
  */
-async function proposePlan(scope: NodeScope, input: PlanInput, fix: string): Promise<{ planId: string }> {
+async function proposePlan(scope: NodeScope, given: PlanInput, fix: string): Promise<{ planId: string }> {
   const { prisma, node } = scope;
+  const { input, unknown } = namedSteps(given);
   const handles = [...new Set(input.steps.map((step) => step.to))];
   const nodes = new Map<string, PlanNode & { row: NodeAgent }>();
   for (const handle of handles) {
@@ -93,7 +104,7 @@ async function proposePlan(scope: NodeScope, input: PlanInput, fix: string): Pro
     // Only the crew's members get steps; the lead's own steps need no crew yet (one is made for them).
     ...(found || [...nodes.values()].some((target) => target.node.id !== node.id) ? await membersOf(prisma, found, node, nodes.values(), { helpers: !members }) : []),
   ];
-  if (problems.length) throw new ToolBlockedError(`The plan needs changes:\n- ${problems.join("\n- ")}`, fix);
+  if (problems.length) throw new ToolBlockedError(`The plan needs changes:\n- ${problems.join("\n- ")}${unknown ? `\n${stepList(input.steps.map((step) => ({ id: step.id, handle: step.to, kind: step.kind, brief: step.brief ?? "", status: "waiting" })))}` : ""}`, fix);
   const room = found ?? (await crewRoomFor(prisma, node));
   if (!found) for (const target of nodes.values()) target.handle = (await prisma.nodeRoomMember.findFirstOrThrow({ where: { roomId: room.id, nodeId: target.node.id } })).handle;
   const visibleTo = await planVisibility(prisma, node.userId, room, room.id === scope.room.id ? scope.privateTo : null);
@@ -103,6 +114,29 @@ async function proposePlan(scope: NodeScope, input: PlanInput, fix: string): Pro
     if (error instanceof PlanError) throw new ToolBlockedError(error.message);
     throw error;
   }
+}
+
+/**
+ * A new plan's steps as the lead named each other (node/step-refs.ts): `after`, `verifies` and `integrates` may name a
+ * step by its id in any case, its member's handle (that member's latest step in the plan) or words of its brief.
+ * `unknown`: a name that fits no step, left for validatePlan to refuse with the plan's steps listed.
+ */
+export function namedSteps(input: PlanInput): { input: PlanInput; unknown: boolean } {
+  const steps: RefStep[] = input.steps.map((step) => ({ id: step.id, handle: step.to, kind: step.kind, brief: step.brief ?? "", status: "waiting" }));
+  let unknown = false;
+  const named = (ref: string): string => {
+    const found = resolveStep(ref, steps, { prefer: "latest" });
+    if ("id" in found) return found.id;
+    unknown = true;
+    return ref;
+  };
+  const fixed = input.steps.map((step) => ({
+    ...step,
+    after: step.after.map(named),
+    ...(step.verifies ? { verifies: named(step.verifies) } : {}),
+    ...(step.integrates ? { integrates: step.integrates.map(named) } : {}),
+  }));
+  return { input: { ...input, steps: fixed }, unknown };
 }
 
 /** The kind of work one assignment is, when the lead does not say: by the member's role, a build or writing when it works in a folder. */
@@ -225,28 +259,40 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
         const outsiders = await membersOf(prisma, planRoom, node, nodes.values(), { helpers: !members });
         if (outsiders.length) throw new ToolBlockedError(`The revision needs changes:\n- ${outsiders.join("\n- ")}`, "Fix these and call node_plan_revise again.");
         // Validate the plan as it would be: existing steps (less those replaced or cancelled) plus the new ones.
-        const latest = (ref: string) => [...plan.data.steps].reverse().find((row) => !row.supersededBy && (`@${row.handle}` === ref || row.handle === ref.replace(/^@/, "")))?.id;
         const existing = new Set(plan.data.steps.map((row) => row.id));
-        const resolve = (ref: string) => (existing.has(ref) ? ref : (latest(ref) ?? ref));
         const problems: string[] = [];
+        // Steps are named forgivingly (node/step-refs.ts): the id, its short id, the member's one open step, words of its brief.
+        // A new step's own label names it; a name that fits no step, or several, is refused with every step's references.
+        const labels = new Set((input.add ?? []).map((step) => step.id));
+        let unknown = false;
+        const resolve = (ref: string, what: string, prefer: "open" | "latest" = "open"): string | null => {
+          if (labels.has(ref) && !existing.has(ref)) return ref;
+          const found = resolveStep(ref, plan.data.steps as RefStep[], { prefer });
+          if ("id" in found) return found.id;
+          problems.push(`${what}: ${found.problem}`);
+          unknown = true;
+          return null;
+        };
         // A replacement takes the place of a stuck step: what it covers and checks, unless it says otherwise.
         const replaced = new Map<string, string>();
         const added = (input.add ?? []).map((step) => {
-          const old = step.replaces ? plan.data.steps.find((row) => row.id === resolve(step.replaces!)) : undefined;
-          if (step.replaces && !old) problems.push(`Step “${step.id}” replaces “${step.replaces}”, which is not a step of this plan.`);
-          else if (old?.supersededBy) problems.push(`Step “${old.id}” was already replaced by “${old.supersededBy}”.`);
+          const oldId = step.replaces ? resolve(step.replaces, `Step “${step.id}” replaces “${step.replaces}”`) : null;
+          const old = oldId ? plan.data.steps.find((row) => row.id === oldId) : undefined;
+          if (old?.supersededBy) problems.push(`Step “${old.id}” was already replaced by “${old.supersededBy}”.`);
           if (old) replaced.set(old.id, step.id);
-          const given = step.after.map(resolve).filter((id) => id !== old?.id);
+          const given = step.after.map((ref) => resolve(ref, `Step “${step.id}” comes after “${ref}”`, "latest")).filter((id): id is string => Boolean(id) && id !== old?.id);
+          const verifies = step.verifies ? resolve(step.verifies, `Step “${step.id}” checks “${step.verifies}”`, "latest") : null;
           return {
             ...step,
             ...(old ? { replaces: old.id } : {}),
             after: old && !given.length ? old.after : given,
             requirementIds: step.requirementIds.length ? step.requirementIds : (old?.requirementIds ?? []),
             ...(old?.acceptanceIds?.length && !step.acceptanceIds ? { acceptanceIds: old.acceptanceIds } : {}),
-            verifies: step.verifies && !existing.has(step.verifies) ? (latest(step.verifies) ?? step.verifies) : (step.verifies ?? old?.verifies ?? undefined),
-            ...(step.integrates ? { integrates: step.integrates.map((ref) => (input.add ?? []).some((row) => row.id === ref) ? ref : resolve(ref)) } : {}),
+            verifies: verifies ?? old?.verifies ?? undefined,
+            ...(step.integrates ? { integrates: step.integrates.map((ref) => resolve(ref, `Step “${step.id}” integrates “${ref}”`, "latest")).filter((id): id is string => Boolean(id)) } : {}),
           };
         });
+        const cancel = (input.cancel ?? []).map((ref) => resolve(ref, `cancel names “${ref}”`)).filter((id): id is string => Boolean(id));
         if (members) problems.push(...selfWorkProblems(added.map((step) => ({ id: step.id, kind: step.kind, worker: nodes.get(step.to)?.node.id ?? step.to })), node.id, members));
         // The owner's change: their words (as written, else the message this turn answers) and the steps it touches.
         // The owner's change: the message of theirs this turn answers, as written; in a turn they did not start, the words you quote.
@@ -256,15 +302,13 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
         // Asking how the work is going changes nothing: answer it.
         if (input.amend && scope.ownerMessage?.trim() && statusQuestion(scope.ownerMessage)) problems.push("Your owner asked how the work is going; that is not a change of plan. Answer them, and leave the plan as it is: amend only takes a change they asked for.");
         else if (input.amend && !asked) problems.push("amend needs your owner's words (text): this turn has no message of theirs to take them from. Quote the message in which they asked for the change.");
-        const amendSteps = (input.amend?.steps ?? []).map((ref) => {
-          const id = resolve(ref);
-          if (!existing.has(id)) problems.push(`amend names “${ref}”, which is not a step of this plan.`);
-          return id;
-        });
+        const amendSteps = (input.amend?.steps ?? []).map((ref) => resolve(ref, `amend names “${ref}”`)).filter((id): id is string => id !== null && existing.has(id));
+        const settled: Array<{ step: string; how: "forward" | "keep" }> = [];
         for (const item of input.resolve ?? []) {
-          const target = plan.data.steps.find((row) => row.id === resolve(item.step));
-          if (!target) problems.push(`resolve names “${item.step}”, which is not a step of this plan.`);
-          else if (!openConflicts(target).length) problems.push(`Step “${target.id}” has no conflict to resolve.`);
+          const id = resolve(item.step, `resolve names “${item.step}”`);
+          const target = id ? plan.data.steps.find((row) => row.id === id) : undefined;
+          if (target && !openConflicts(target).length) problems.push(`Step “${target.id}” has no conflict to resolve.`);
+          else if (target) settled.push({ step: target.id, how: item.how });
         }
         const repoint = (id: string) => replaced.get(id) ?? id;
         const requirements = [...plan.data.requirements.map((row) => ({ id: row.id, acceptance: row.acceptance })), ...(input.requirements ?? [])];
@@ -279,7 +323,7 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
               constraints,
               steps: [
                 ...plan.data.steps
-                  .filter((row) => !row.supersededBy && !replaced.has(row.id) && !(input.cancel ?? []).includes(row.id))
+                  .filter((row) => !row.supersededBy && !replaced.has(row.id) && !cancel.includes(row.id))
                   .map((row) => ({ id: row.id, kind: row.kind, after: row.after.map(repoint), verifies: row.verifies ? repoint(row.verifies) : null, requirementIds: row.requirementIds, acceptanceIds: row.acceptanceIds ?? [], integrates: row.integrates ?? [], worker: row.nodeId })),
                 ...added.map((step) => ({ ...step, worker: workerOf(step.to) })),
               ],
@@ -287,11 +331,11 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
             { briefMax: BRIEF_MAX, maxSteps: limits.maxSteps, maxRequirements: limits.maxRequirements },
           ),
         );
-        if (problems.length) throw new ToolBlockedError(`The revision needs changes:\n- ${problems.join("\n- ")}`, "Fix these and call node_plan_revise again.");
+        if (problems.length) throw new ToolBlockedError(`The revision needs changes:\n- ${problems.join("\n- ")}${unknown ? `\n${stepList(plan.data.steps as RefStep[])}` : ""}`, "Fix these and call node_plan_revise again.");
         try {
           const result = await revisePlan(ctx.app, plan.mission.id, {
             add: added,
-            cancel: input.cancel,
+            cancel,
             constraints: input.constraints ? constraints : undefined,
             requirements: (input.requirements ?? []).map((row) => ({
               id: row.id,
@@ -302,7 +346,7 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
             })),
             defer: input.defer,
             artifacts: input.artifacts,
-            resolve: (input.resolve ?? []).map((item) => ({ step: resolve(item.step), how: item.how })),
+            resolve: settled,
             nodes,
             ...(amendText ? { amend: { text: amendText, steps: amendSteps } } : {}),
           });

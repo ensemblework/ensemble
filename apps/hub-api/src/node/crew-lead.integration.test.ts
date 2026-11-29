@@ -548,3 +548,34 @@ test("the owner's crew rules: the lead keeps them in their words, every member's
   const same = await jobOf(planId, build.id);
   assert.match(same.told, /## Crew rules\n[^\n]*\n- “keep commits small”\n- “never push”\n- “run the tests before saying done”/);
 });
+
+test("a lead may name a step by its short id, its member or words of its brief; a name that fits none gets every step's references back", async () => {
+  const mira = await person("Mira");
+  await laptopFor(mira);
+  const { room } = await crew(mira, ["manager", "feature-engineer", "feature-engineer"]);
+  let planId = "";
+  script = (turn) => {
+    if (turn.slug !== "manager") return { text: "(no reply)" };
+    if (turn.transcript.includes("ask the other builder")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, add: [{ id: "builder2b", to: "builder-2", kind: "build", brief: "Escape | in record titles in Markdown tables.", replaces: "swe1" }] } }], then: "Trying." };
+    if (turn.transcript.includes("give it to the other builder")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, add: [{ id: "swe1b", to: "builder-2", kind: "build", brief: "Escape | in record titles in Markdown tables.", replaces: "builder" }] } }], then: "@builder-2 takes it." };
+    if (turn.transcript.includes("then check it")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, add: [{ id: "chk", to: "builder", kind: "review", requirementIds: ["R1"], brief: "Review the escaping.", after: ["s2"], verifies: "record titles" }] } }], then: "@builder reviews it." };
+    return { calls: [{ name: "node_assign", arguments: { to: "builder", deliverable: "Escape | in record titles in Markdown tables.", kind: "build", folder: "~/ensemble-workspace/live-test" } }], then: "@builder fixes it." };
+  };
+  await post(mira, room.id, "@manager fix the tables");
+  planId = (await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } })).id;
+  const first = (await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: planId } })).id;
+  // A name that fits no step: refused, with each step's id, short id, member, kind, state and brief.
+  await post(mira, room.id, "@manager ask the other builder");
+  assert.match(toolResults.join("\n"), /“swe1” is not a step of this plan\.[\s\S]*The plan's steps \(use the id, the short id, or the member when it has one open step\):\\n- s1-[0-9a-f]{6} \(s1\): @builder, build, working: “Escape \| in record titles/);
+  // The member that has the one open step, and a label of the lead's own for the new step.
+  await post(mira, room.id, "@manager give it to the other builder");
+  assert.match(toolResults.join("\n"), /1 replaced/);
+  let plan = (await loadPlan(h.prisma, planId))!.data;
+  assert.equal(plan.steps.find((row) => row.id === first)!.supersededBy, plan.steps[1]!.id);
+  assert.match(plan.steps[1]!.id, /^s2-[0-9a-f]{6}$/, "the lead's label is mapped to a stored id");
+  // A short id in after, words of a brief in verifies.
+  await post(mira, room.id, "@manager then check it");
+  plan = (await loadPlan(h.prisma, planId))!.data;
+  const check = plan.steps.find((row) => row.kind === "review")!;
+  assert.deepEqual([check.after, check.verifies], [[plan.steps[1]!.id], plan.steps[1]!.id]);
+});

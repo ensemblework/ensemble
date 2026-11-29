@@ -12,6 +12,8 @@ import { CHECKING_KINDS, STEP_KINDS } from "./report.js";
 
 const Id = z.string().trim().min(1).max(60).regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/, "Use letters, digits, dots, dashes or underscores.");
 const Handle = z.string().min(1).max(60).transform((value) => value.trim().replace(/^@/, "").toLowerCase());
+/** Another step as a lead names it: its id, or what node/step-refs.ts resolves (a short id, a member's handle, words of its brief). */
+const StepRef = z.string().trim().min(1).max(60);
 
 export const Constraints = z
   .object({
@@ -93,15 +95,15 @@ export const StepInput = z
     kind: z.enum(STEP_KINDS),
     requirementIds: z.array(Id).max(CEILING.requirements).default([]),
     brief: z.string().trim().min(1).max(4000),
-    after: z.array(z.string().trim().min(1).max(60)).max(40).default([]),
+    after: z.array(StepRef).max(40).default([]),
     /** For a verify or review step: the step it checks (a build; a review may also check writing). */
-    verifies: Id.optional(),
+    verifies: StepRef.optional(),
     /** For a verify or review step: the acceptance criteria it judges. Left out: every criterion of its requirements. */
     acceptanceIds: z.array(Id).max(CEILING.acceptance).optional(),
     /** An integration step (a build): the build steps whose worktrees or snapshots it combines into the folder (B13). */
-    integrates: z.array(Id).max(40).optional(),
+    integrates: z.array(StepRef).max(40).optional(),
     /** In a revision: the stuck step this one replaces (node_plan_revise). Steps after it come after this one instead. */
-    replaces: z.string().trim().min(1).max(60).optional(),
+    replaces: StepRef.optional(),
     run: Run.optional(),
   })
   .strict();

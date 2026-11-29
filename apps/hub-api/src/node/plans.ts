@@ -263,8 +263,9 @@ function storedDeferred(mission: Pick<NodeMission, "deferred">): PlanData["defer
 }
 
 /**
- * The requirement ledger (B6): each requested deliverable's state, derived from the steps that cover it.
- * Accepted needs every covering step done or passed, and a passing check when it has acceptance criteria.
+ * The requirement ledger (B6): each requested deliverable's state, derived from the steps that cover it (a step a
+ * revision replaced does not count; its replacement does). Accepted needs every covering step done or passed, and a
+ * passing check when it has acceptance criteria that must pass.
  */
 export function ledger(requirements: Requirement[], deferred: PlanData["deferred"], steps: StepState[], ended: boolean): Requirement[] {
   const deferredIds = new Set(deferred.map((row) => row.requirementId));
@@ -273,7 +274,7 @@ export function ledger(requirements: Requirement[], deferred: PlanData["deferred
     if (deferredIds.has(requirement.id)) return { ...requirement, status: "deferred" };
     const covering = steps.filter((step) => !step.supersededBy && step.requirementIds.includes(requirement.id));
     const met = covering.length > 0 && covering.every((step) => satisfied(step));
-    const checked = !requirement.acceptance?.length || covering.some((step) => CHECKING_KINDS.has(step.kind) && step.outcome === "pass");
+    const checked = !requirement.acceptance?.some((item) => item.mandatory !== false) || covering.some((step) => CHECKING_KINDS.has(step.kind) && step.outcome === "pass");
     let status: RequirementStatus;
     if (met && checked) status = "accepted";
     else if (ended) status = "failed";
