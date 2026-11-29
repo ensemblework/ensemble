@@ -23,6 +23,7 @@ import { answersQuestions, questionRefusal } from "./session-questions.js";
 import { laddered, mutateMission, PLAN_DECISION_CARD, runIsStale, stepCardsWaiting, stepLive, stepRuns } from "./plans.js";
 import { escalateRepeated, lastAttempt, sameErrors, stallStep, stuck, type Attempt, type Effect } from "./missions-core.js";
 import { overdueUnblocks } from "./escalation.js";
+import { heldForLead, releaseHeldQuestions } from "./run-decisions.js";
 import { activeHeuristics, type StallRules } from "./heuristics.js";
 import { postMessage } from "./store.js";
 import { recordDecision } from "./trace.js";
@@ -276,8 +277,8 @@ async function findings(prisma: PrismaClient, run: NodeRun, job: JobView, answer
 
     if (answers) {
       const questions = await prisma.agentDecision.findMany({ where: { sessionId: job.id, userId: run.userId, source: "ensemble", event: "question", status: "pending" }, orderBy: { requestedAt: "asc" }, take: 5 });
-      // Only questions it may answer reach the node; the rest wait in Needs me for its owner.
-      for (const question of questions.filter((row) => !questionRefusal(row))) {
+      // Only questions it may answer reach the node; the rest wait in Needs me for its owner. A plan step's question its lead has is the lead's.
+      for (const question of questions.filter((row) => !questionRefusal(row) && !heldForLead(row))) {
         const options = Array.isArray(record(question.detail).options) ? (record(question.detail).options as unknown[]).filter((item): item is string => typeof item === "string") : [];
         hits.push({
           condition: `question:${question.id}`,
@@ -383,7 +384,7 @@ export async function checkSessions(app: FastifyInstance, now = Date.now()): Pro
 // ---------------------------------------------------------------------------------------------
 // Work that stopped moving: plan steps, missions and the cards they wait on
 
-export type WorkFinding = { rule: "step_stalled" | "mission_stalled" | "same_error" | "card_waiting" | "unblock_overdue"; missionId: string; stepId?: string; action: string };
+export type WorkFinding = { rule: "step_stalled" | "mission_stalled" | "same_error" | "card_waiting" | "unblock_overdue" | "question_left"; missionId: string; stepId?: string; action: string };
 
 const shortHash = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 12);
 
@@ -560,6 +561,9 @@ export async function checkWork(app: FastifyInstance, now = Date.now()): Promise
     }
   }
   found.push(...(await waitingCards(app, missions, rules, now)));
+  // A step's question its lead had, whose turn ended without the card for its owner (a crash, a restart): the owner gets it.
+  const left = await releaseHeldQuestions(app, { olderThanMs: 10 * 60_000 }).catch(() => 0);
+  if (left) found.push({ rule: "question_left", missionId: "", action: "ask_owner" });
   return found;
 }
 

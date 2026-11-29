@@ -8,7 +8,8 @@
  * never an answer given to the node's computer tools. An answer for this run goes to the computer with when it
  * lapses (`until`), so the computer's rule for it ends when Ensemble stops answering from it. Otherwise one
  * owner-only card in the chat where the node is talking (node/device-tool-decisions.ts: one question per node,
- * computer, folder, kind and run, answered with one press) and the call waits for it, at most 90 seconds, so a
+ * computer, folder, kind and run, answered with one press; in a crew plan's folder one per plan, for every member,
+ * `sharedTask`) and the call waits for it, at most 90 seconds, so a
  * proxy in front of the web never cuts the request. Not answered by then: the call
  * is refused with a note to stop, and once that has reached the computer the turn parks and the agent's
  * run there is stopped, keeping its session (subscriptions/routes.ts, relay.ts). The answer wakes the same
@@ -17,7 +18,7 @@
 import type { AgentDecision, NodeAgent, NodeRoom, PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { OWN_ANSWER_DAYS, ownAskKind, type OwnAnswer, type OwnAsk } from "../subscriptions/bridge.js";
-import { askOwner, awaitAnswer, claimGrant, computerCard, grantScope, markGrantsUsed, NODE_TOOL_DECISION, noticeAsked, ownerName, ownPlace, permissionWaitMs, waitForOwner, watchDecision, type NodeToolCard } from "./device-tool-decisions.js";
+import { askOwner, awaitAnswer, claimGrant, computerCard, grantScope, markGrantsUsed, NODE_TOOL_DECISION, noticeAsked, ownerName, ownPlace, permissionWaitMs, sharedTask, waitForOwner, watchDecision, type NodeToolCard } from "./device-tool-decisions.js";
 import { holdForCard, markActed, requestPark } from "./queue.js";
 import { missionOf } from "./device-tools.js";
 import type { Lineage } from "./tools.js";
@@ -54,7 +55,7 @@ function covers(known: string, target: string): boolean {
  * the node's computer tools never counts): allowed for the folder from then on or for this run, or not
  * allowed in this run; or an Allow once that came after the call stopped waiting, for this very call in this
  * run and not used yet, taken here so it is used once. A call that names no path is otherwise asked about
- * every time.
+ * every time. Another member's answer counts only "for this task" in the same crew plan's folder.
  */
 async function knownAnswer(prisma: Pick<PrismaClient, "agentDecision">, scope: OwnAskScope, deviceId: string, request: OwnAsk, mission: string): Promise<{ row: AgentDecision; card: NodeToolCard } | null> {
   const kind = ownAskKind(request);
@@ -65,8 +66,9 @@ async function knownAnswer(prisma: Pick<PrismaClient, "agentDecision">, scope: O
   });
   for (const row of rows) {
     const card = detailOf(row).nodeTool;
-    if (!card?.own || (card.own.kind ?? "write") !== kind || card.nodeId !== scope.node.id || card.deviceId !== deviceId || card.scope !== request.scope) continue;
+    if (!card?.own || (card.own.kind ?? "write") !== kind || card.deviceId !== deviceId || card.scope !== request.scope) continue;
     const answer = grantScope(row);
+    if (card.nodeId !== scope.node.id && !(answer === "mission" && sharedTask(card) && card.mission === mission)) continue;
     if (answer === "once") {
       const same = card.mission === mission && card.target === request.target && detailOf(row).command === request.operation.slice(0, 2000);
       if (same && !card.delivered && (await claimGrant(prisma, row.id))) return { row, card };

@@ -2,7 +2,8 @@
  * A crew that is quiet and does not stall (docs/35 §6.2 "Who sees what", the crew-brain v3 contract, WS-B), end to
  * end against an in-memory database with the model scripted: a step that blocks while another works wakes the
  * lead at once and its words go on the plan card; a lead turn that changes a live plan says so on the card, not in
- * the chat, while a direct answer still posts; a step whose model runs on an offline computer waits for it; and
+ * the chat, while a direct answer still posts; a step's question of fact goes to the lead, not to the owner; a
+ * plan step's permission card carries its plan; a step whose model runs on an offline computer waits for it; and
  * "stop all" counts plans, not nodes.
  */
 import assert from "node:assert/strict";
@@ -314,4 +315,47 @@ test("past its longest wait, a step on an offline computer ends blocked with wor
   const step = (await planCard(ines, crew.id)).data.steps[0];
   assert.match(step.result, /Ines's laptop was offline for 2 minutes, so this could not go on/);
   assert.doesNotMatch(step.result, /none is online|Open Ensemble on it/);
+});
+
+test("a plan step's question of fact goes to the lead, which takes the agent's suggestion; its permission card carries the plan", async () => {
+  const ines = await person("Ines");
+  const key = await h.asToken(ines, "device");
+  const laptop = await h.prisma.device.create({ data: { userId: ines.id, name: "Ines's laptop", platform: "linux", tokenId: key.id, lastSeenAt: new Date(), capabilities: { folders: ["app"], engines: ["copilot"] } as never } });
+  const { ids, crew } = await crewOf(ines, ["manager", "feature-engineer"]);
+  const slow = later();
+  let decisionId = "";
+  script = (turn) => {
+    if (turn.slug === "manager" && turn.transcript.includes("ship the fix")) return { calls: [delegate("builder", "Fix the login bug.")], then: "Plan: @builder fixes it." };
+    if (turn.slug === "manager" && turn.transcript.includes("coding agent")) return { calls: [{ name: "node_answer_question", arguments: { decision: decisionId, answer: "vitest", quote: "vitest", source: "default" } }], then: "(no reply)" };
+    if (turn.slug === "builder") return { ...report("done", "Fixed."), wait: slow.promise };
+    return { text: "(no reply)" };
+  };
+  await post(ines, crew.id, "@manager ship the fix");
+  const mission = await until(() => h.prisma.nodeMission.findFirst({ where: { userId: ines.id, status: "running" }, include: { steps: true } }), "the plan");
+  await until(() => seen.some((row) => row.slug === "builder"), "the builder working");
+  // The builder's coding run, on the laptop, for its step.
+  const task = await h.prisma.task.create({ data: { userId: ines.id, title: "Fix the login bug" } });
+  const leaseToken = randomBytes(8).toString("hex");
+  const job = await h.prisma.workspaceJob.create({
+    data: { userId: ines.id, taskId: task.id, deviceId: laptop.id, kind: "code", executionMode: "sandbox", model: "copilot", provider: "copilot", status: "running", leaseOwner: laptop.id, leaseUntil: new Date(Date.now() + 600_000), leaseToken },
+  });
+  await h.prisma.nodeRun.create({ data: { userId: ines.id, nodeId: ids[1]!, roomId: crew.id, jobId: job.id, taskId: task.id, status: "running", planId: mission.id, planStep: mission.steps[0]!.id } });
+  const notices = await h.prisma.notification.count({ where: { userId: ines.id, kind: "decision" } });
+  const question = await key.inject({ method: "POST", url: `/api/devices/self/jobs/${job.id}/ask`, payload: { leaseToken, title: "Which test runner should I use?", event: "question", options: ["vitest", "jest"], recommended: "vitest", tier: "ordinary" } });
+  assert.equal(question.statusCode, 201, question.body);
+  decisionId = json(question).decisionId;
+  await until(async () => (await h.prisma.agentDecision.findUnique({ where: { id: decisionId } }))?.status === "decided", "the lead's answer");
+  const answered = await h.prisma.agentDecision.findUniqueOrThrow({ where: { id: decisionId } });
+  assert.equal(answered.reason, "vitest");
+  assert.equal((answered.detail as { answeredBy?: { source?: string } }).answeredBy?.source, "default");
+  assert.equal(await h.prisma.nodeMessage.count({ where: { roomId: crew.id, kind: "approval", data: { path: ["decisionId"], equals: decisionId } } }), 0, "no card for the owner");
+  assert.equal(await h.prisma.notification.count({ where: { userId: ines.id, kind: "decision" } }), notices, "and no alert");
+
+  // A permission is never the lead's: it is the owner's card, inside the plan card.
+  const permission = await key.inject({ method: "POST", url: `/api/devices/self/jobs/${job.id}/ask`, payload: { leaseToken, title: "Push to origin/dev?", command: "git push origin dev", event: "permission", tier: "ordinary" } });
+  assert.equal(permission.statusCode, 201, permission.body);
+  const card = await until(() => h.prisma.nodeMessage.findFirst({ where: { roomId: crew.id, kind: "approval", data: { path: ["decisionId"], equals: json(permission).decisionId } } }), "the permission card");
+  assert.equal(card.planId, mission.id);
+  slow.release();
+  await h.prisma.workspaceJob.update({ where: { id: job.id }, data: { status: "cancelled" } });
 });

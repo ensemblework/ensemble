@@ -744,9 +744,10 @@ export async function parkOffline(app: FastifyInstance, turn: NodeTurn, computer
   return true;
 }
 
-/** A turn ended and no other goes on with its work: what it held is given back (a lead's unblock). */
+/** A turn ended and no other goes on with its work: what it held is given back (a lead's unblock, a question it left to its owner). */
 async function turnChainEnded(app: FastifyInstance, turn: { id: string; originTurnId: string | null; reason: string; planId: string | null; planStep: string | null }): Promise<void> {
   if (turn.reason === UNBLOCK_REASON && turn.planId && !turn.planStep) await endUnblockTurn(app, turn.planId, turn.originTurnId ?? turn.id);
+  if (turn.reason === "attention" && !turn.planId) await (await import("./run-decisions.js")).releaseHeldQuestions(app, { turnId: turn.originTurnId ?? turn.id });
 }
 
 /** Whether a turn the model's rate limit stopped may try again. */
