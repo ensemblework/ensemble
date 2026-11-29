@@ -374,6 +374,9 @@ test("only a code-release phrase in the link's own sentence makes a link the pap
     "Source code at github.com/a/ours.",
     "Our code and data are publicly available on GitHub: https://github.com/a/ours",
     "Code and models will be made available at https://github.com/a/ours.",
+    "Our code and models: https://github.com/a/ours",
+    "Code and data at github.com/a/ours.",
+    "Source code & weights: https://github.com/a/ours",
   ]) {
     assert.deepEqual(released(sentence), { "a/ours": true }, sentence);
   }

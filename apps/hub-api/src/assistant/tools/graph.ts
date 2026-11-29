@@ -433,7 +433,9 @@ async function freshSearch(ctx: { app: { log: { warn: (obj: unknown, msg?: strin
     }
     const { hits, engine, failed } = await webSearchFrom(query, { market, ...filters });
     if (failed?.length) ctx.app.log.warn({ failed }, "the server's own search service did not answer");
-    return toolOk(hits.length ? `Found ${hits.length} source(s) ${words}.` : `The search found nothing ${words}.`, { results: hits, provider: "fallback", engine, ...shown, ...trustForIngested("web") });
+    // Nothing from the site asked: its own page is the source, read by its address, not a third-party guide.
+    const onSite = filters.sites?.length ? ` Read the site's own page by its address (hub_read_web_page, or browser_extract when the site refuses scripts), or search again with fewer words.` : "";
+    return toolOk(hits.length ? `Found ${hits.length} source(s) ${words}.` : `The search found nothing ${words}.${onSite}`, { results: hits, provider: "fallback", engine, ...shown, ...trustForIngested("web") });
   } catch (error) {
     ctx.app.log.warn({ err: error }, news ? "news search unavailable" : "web search unavailable");
     return toolOk(`${news ? "News search" : "Web search"} is unavailable.`, { results: [], provider: "unavailable", error: "search unavailable" });

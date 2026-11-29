@@ -226,3 +226,13 @@ test("a research request in the Hub chat may search more than a quick question; 
   assert.equal(summaries.filter((line) => /^Found/.test(line)).length, 5);
   assert.equal(summaries[5], "No more searches in this turn.");
 });
+
+test("a site search that finds nothing says to read the site's own page by its address", async () => {
+  engines((row) => (row.url.hostname.endsWith("bing.com") ? new Response(rss([{ title: "A guide", link: "https://travel.example/british-museum" }])) : new Response(duck([]))));
+  const search = graphTools.find((tool) => tool.name === "hub_web_search")!;
+  const ctx = { app: { log: { warn: () => undefined } }, userId: "u", settings: { ...DEFAULT_SETTINGS } as Settings, ownPlan: true } as never;
+  const result = (await search.run(ctx, search.input.parse({ query: "british museum opening hours", site: "britishmuseum.org" }) as never)) as { summary: string; data: { results: unknown[] } };
+  assert.equal(result.data.results.length, 0, "a third-party guide is not a result from the site");
+  assert.match(result.summary, /nothing from britishmuseum\.org/);
+  assert.match(result.summary, /read the site's own page by its address/i);
+});
