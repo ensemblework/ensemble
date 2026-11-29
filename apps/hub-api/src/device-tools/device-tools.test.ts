@@ -509,6 +509,56 @@ test("browser_shop asks only for a shop on this computer's network; the web tool
   }
 });
 
+test("a page file is judged as its folder: a shared folder asks once (browse in it), the node's own folder never; outside them, through a link or a hidden file, refused", async () => {
+  const { captureScope } = await import("./capture.js");
+  const site = join(work, "site");
+  const outside = join(home, "projects", "elsewhere");
+  mkdirSync(site, { recursive: true });
+  mkdirSync(outside, { recursive: true });
+  writeFileSync(join(site, "index.html"), "<p>Count: 0</p>");
+  writeFileSync(join(site, ".env"), "KEY=x");
+  writeFileSync(join(outside, "page.html"), "<p>elsewhere</p>");
+  symlinkSync(join(outside, "page.html"), join(site, "linked.html"));
+  updateSettings({ acceptWebApprovals: true, folders: [{ label: "app", path: work, kind: "folder", access: "read-write" }] });
+  const request = (name: string, input: Record<string, unknown>) => ({ tool: "browser" as const, name, input, operation: `node:${NODE}:own`, uploadId: "u1", network: true, id: randomUUID(), nodeId: NODE, nodeSlug: "helper", mission: "m1", attended: true, grants: [] });
+  for (const url of [join(site, "index.html"), `file://${site}/index.html`]) {
+    const scope = await captureScope(request("browser_view", { url }));
+    assert.deepEqual([scope?.folder?.path, scope?.input.capability, scope?.input.scope, scope?.input.target, scope?.input.label, scope?.input.own], [work, "browse", "folder", work, "app", undefined], url);
+  }
+  const own = await ownToolFolder({ nodeId: NODE, nodeSlug: "helper" });
+  writeFileSync(join(own.path, "report.html"), "<p>Report</p>");
+  const mine = await captureScope({ ...request("capture_screenshot", { target: "web", url: join(own.path, "report.html") }), tool: "capture" as never });
+  assert.deepEqual([mine?.folder?.path, mine?.input.own], [own.path, true], "the node's own folder needs no answer");
+  for (const [url, why] of [
+    [join(outside, "page.html"), /outside the folders this work may read \(app, @helper's folder\)/],
+    [join(site, "linked.html"), /leads outside app through a link/],
+    [join(site, ".env"), /Hidden files/],
+    [`${site}/../site/index.html`, /without `\.\.`/],
+  ] as const) {
+    await assert.rejects(captureScope(request("browser_open", { url })), (error: unknown) => error instanceof Error && why.test(error.message), url);
+  }
+  // A helper's page files: only in the folders its node gave it, judged here by their real paths, never by a name alone.
+  const other = join(home, "projects", "clients", "acme", "site");
+  mkdirSync(other, { recursive: true });
+  writeFileSync(join(other, "x.html"), "<p>another client's page</p>");
+  updateSettings({ folders: [{ label: "app", path: work, kind: "folder", access: "read-write" }, { label: "clients", path: join(home, "projects", "clients"), kind: "folder", access: "read-write" }] });
+  const helper = (url: string, pageFolders: string[]) => captureScope({ ...request("browser_view", { url }), pageFolders } as never);
+  assert.equal((await helper(join(site, "index.html"), ["app"]))?.folder?.path, work, "by the folder's label");
+  assert.equal((await helper(join(site, "index.html"), [work]))?.folder?.path, work, "by its full path");
+  await assert.rejects(helper(join(other, "x.html"), ["site"]), /outside the folders this work may read/, "a same-named folder elsewhere is not the helper's");
+  await assert.rejects(helper(join(other, "x.html"), ["app"]), /outside the folders this work may read \(app\)/);
+  assert.equal((await helper(join(other, "x.html"), ["clients"]))?.folder?.label, "clients");
+  updateSettings({ folders: [{ label: "app", path: work, kind: "folder", access: "read-write" }] });
+  const db = memoryDb();
+  const asked = await ask(db, { tool: "browser", name: "browser_view", input: { url: join(site, "index.html") }, operation: `node:${NODE}:own`, uploadId: "u1", network: true });
+  assert.equal(asked.status, 428, "a shared folder's first use asks once");
+  const question = asked.body.ask as Record<string, unknown>;
+  assert.deepEqual([question.capability, question.target, question.label], ["browse", work, "app"]);
+  const refused = await ask(db, { tool: "browser", name: "browser_open", input: { url: join(outside, "page.html") }, operation: `node:${NODE}:own`, uploadId: "u1", network: true });
+  assert.equal(refused.status, 400);
+  assert.match(String(refused.body.error), /outside the folders/);
+});
+
 test("the hard floor's dangerous commands are refused on this computer for every tool that starts one, whatever was answered", async () => {
   const db = memoryDb();
   const refused = async (request: Record<string, unknown>) => {

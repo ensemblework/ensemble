@@ -782,6 +782,8 @@ const CaptureCall = {
   uploadId: text(100).min(1),
   /** Whether it may use the internet (the node's run profile): without, only this computer's own addresses. */
   network: z.boolean().default(true),
+  /** A helper's folders (labels or full paths): its page files open only from these, judged here by real paths. */
+  pageFolders: z.array(text(1000)).max(20).optional(),
 };
 
 /**
