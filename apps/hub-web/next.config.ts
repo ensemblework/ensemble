@@ -22,6 +22,7 @@ const API_ORIGIN = resolveHubApi({
 });
 
 const nextConfig: NextConfig = {
+  env: { ENSEMBLE_DESKTOP_EXPORT: desktopExport ? "1" : "0" },
   ...(process.env.NEXT_DIST_DIR ? { distDir: process.env.NEXT_DIST_DIR } : {}),
   ...(desktopExport
     ? {

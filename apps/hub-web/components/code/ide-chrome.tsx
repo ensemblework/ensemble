@@ -12,6 +12,7 @@ import { cx } from "@/components/ui";
 import { usePersistentState } from "@/lib/prefs";
 import { LAUNCHER_FLOOR_EVENT } from "@/components/assistant/ask-launcher";
 import { useKeyLabel } from "./quick-open";
+import { desktopExport } from "@/lib/desktop-export";
 
 export const SIDEBAR_DEFAULT = 260;
 export const SIDEBAR_MIN = 200;
@@ -239,7 +240,7 @@ export function Sash({
 
 export type ActivityItem = {
   id: string;
-  icon: ComponentType<{ size?: number }>;
+  icon: ComponentType<{ size?: number; className?: string }>;
   label: string;
   active?: boolean;
   /** A small count on the icon (changes to review). */
@@ -263,12 +264,13 @@ export function ActivityBar({ items, bottom = [] }: { items: ActivityItem[]; bot
   );
 }
 
-function ActivityButton({ item }: { item: ActivityItem }) {
+function ActivityButton({ item, shortLabel }: { item: ActivityItem; shortLabel?: string }) {
   const Icon = item.icon;
-  const className = cx("ide-activity relative flex h-9 w-9 items-center justify-center rounded-md text-muted hover:text-ink", item.active && "bg-hover text-ink");
+  const className = cx("ide-activity relative flex items-center justify-center rounded-md text-muted hover:text-ink", shortLabel ? "min-w-0 flex-1 flex-col gap-1 py-1 text-[11px]" : "h-9 w-9", item.active && "bg-hover text-ink");
   const content = (
     <>
-      <Icon size={17} />
+      <Icon size={17} className={shortLabel && item.active ? "text-accent" : undefined} />
+      {shortLabel && <span>{shortLabel}</span>}
       {item.badge ? (
         <span className="on-accent absolute -right-0.5 -top-0.5 min-w-[15px] rounded-full px-1 text-center text-[9.5px] font-semibold leading-[15px] tabular-nums" aria-hidden>
           {item.badge > 99 ? "99+" : item.badge}
@@ -299,7 +301,7 @@ export const SIDEBAR_MAX_SHARE = 0.4;
  * never closes it: it stops at `minWidth` (a panel's own, from what it lists) and at `maxShare` of the
  * window.
  */
-export function SidePanel({ layout, children, minWidth = SIDEBAR_MIN, maxShare = SIDEBAR_MAX_SHARE }: { layout: IdeLayout; children: ReactNode; minWidth?: number; maxShare?: number }) {
+export function SidePanel({ layout, children, items, bottom = [], minWidth = SIDEBAR_MIN, maxShare = SIDEBAR_MAX_SHARE }: { layout: IdeLayout; children: ReactNode; items: ActivityItem[]; bottom?: ActivityItem[]; minWidth?: number; maxShare?: number }) {
   const [width, change] = useLiveSize(layout.width, layout.setWidth);
   const [viewport, setViewport] = useState(() => (typeof window === "undefined" ? 1440 : window.innerWidth));
   useEffect(() => {
@@ -307,18 +309,31 @@ export function SidePanel({ layout, children, minWidth = SIDEBAR_MIN, maxShare =
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
   }, []);
-  if (!layout.sideOpen) return null;
+  const integrated = !desktopExport();
+  useEffect(() => {
+    if (!integrated || layout.phone || !layout.sideOpen) return;
+    const root = document.documentElement;
+    delete root.dataset.sidebarHover;
+    root.dataset.codePanel = "open";
+    return () => { delete root.dataset.codePanel; };
+  }, [integrated, layout.phone, layout.sideOpen]);
+  const launcher = <ActivityBar items={items} bottom={bottom} />;
+  if (!layout.sideOpen) return launcher;
+  const names: Record<string, string> = { files: "Browse", repos: "Browse", search: "Search", scm: "Changes", agent: "Agents", terminal: "Terminal" };
   const cap = Math.max(minWidth, Math.floor(viewport * maxShare));
   const shown = Math.min(cap, Math.max(minWidth, width));
   return (
     <>
-      {layout.phone ? <button type="button" className="absolute inset-y-0 left-11 right-0 z-10 bg-black/40" aria-label="Close code panel" onClick={layout.closeOverlay} /> : null}
+      {!integrated && launcher}
+      {layout.phone ? <button type="button" className={cx("absolute inset-y-0 right-0 z-10 bg-black/40", integrated ? "left-0" : "left-11")} aria-label="Close code panel" onClick={layout.closeOverlay} /> : null}
       <aside
-        className="relative flex min-w-0 shrink-0 flex-col border-r border-line bg-sidebar max-md:absolute max-md:inset-y-0 max-md:left-11 max-md:z-20 max-md:max-w-[calc(100%-44px)] max-md:shadow-xl"
+        className={cx("relative flex min-w-0 shrink-0 flex-col border-r border-line bg-sidebar max-md:absolute max-md:inset-y-0 max-md:z-20 max-md:max-w-[calc(100%-44px)] max-md:shadow-xl", integrated ? "max-md:left-0" : "max-md:left-11")}
         style={{ width: shown }}
         aria-label="Side panel"
       >
+        {integrated && <nav aria-label="Code views" className="shelf-code-views flex shrink-0 gap-1 border-b border-line p-1">{[...items.filter(i => i.id !== "agent"), ...items.filter(i => i.id === "agent")].map(item => <ActivityButton key={item.id} item={item} shortLabel={names[item.id]} />)}</nav>}
         {children}
+        {integrated && bottom.length > 0 && <div className="shelf-code-footer">{bottom.map(item => <ActivityButton key={item.id} item={item} shortLabel={names[item.id]} />)}</div>}
         {layout.phone ? null : (
           <Sash
             orientation="vertical"
