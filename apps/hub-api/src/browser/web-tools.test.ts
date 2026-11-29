@@ -106,6 +106,9 @@ test("products from JSON-LD (Product, AggregateOffer, ItemList, @graph) and micr
   assert.equal(priceNumber("$1,299.99"), 1299.99);
   assert.equal(priceNumber("1.299,99 €"), 1299.99);
   assert.equal(priceNumber("₹49,990"), 49990);
+  assert.equal(priceNumber("Rs. 1,24,199"), 124199, "the dot of “Rs.” is no decimal point");
+  assert.equal(priceNumber("Rs.54,990.50"), 54990.5);
+  assert.equal(shownPrices("Price: Rs. 1,24,199 only")[0]!.amount, 124199);
   assert.equal(priceNumber("free"), null);
   assert.deepEqual(shownPrices("Now $599.99 (was $649.99)\n₹ 54,990 in India\n89,99 €").map((price) => [price.amount, price.currency]), [[599.99, "USD"], [649.99, "USD"], [54990, "INR"], [89.99, "EUR"]]);
   // Indian grouping: lakhs in twos after the first thousand (a PS5 Pro combo on Flipkart).

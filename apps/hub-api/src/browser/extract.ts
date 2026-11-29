@@ -569,7 +569,9 @@ export function availabilityText(value: unknown): string | null {
 export function priceNumber(value: unknown): number | null {
   if (typeof value === "number") return Number.isFinite(value) && value >= 0 ? value : null;
   if (typeof value !== "string") return null;
-  const digits = value.replace(/[^\d.,]/g, "");
+  // Only the number itself: the dot of "Rs." or "U.S." before it is no decimal point.
+  const run = /\d[\d.,\u00a0\u202f ]*/.exec(value)?.[0] ?? "";
+  const digits = run.replace(/[^\d.,]/g, "").replace(/[.,]+$/, "");
   if (!/\d/.test(digits)) return null;
   let normal = digits;
   const lastComma = digits.lastIndexOf(",");
