@@ -123,3 +123,9 @@ test("a crew member on a plan step that works in files through a coding session 
   assert.deepEqual(kept, ["node_computer_files", "node_session_send", "node_sessions", "node_step_report", "node_step_blocked", "node_share_file", "hub_read_page"]);
   assert.equal(sessionStepTools(names.map((name) => ({ name })), false).length, names.length);
 });
+
+test("a reviewer checks links with hub_check_links, one call for all; so does a review step", async () => {
+  const { sectionText } = await import("@ensemble/prompts");
+  assert.match(charterFor("reviewer"), /hub_check_links in one call/);
+  for (const name of ["node/85-task-review", "node/85-task-review-basic"] as const) assert.match(sectionText(name), /hub_check_links/, name);
+});

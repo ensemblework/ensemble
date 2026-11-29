@@ -182,7 +182,7 @@ Verdicts:
 
 `finalUrl` names where a redirect ended, except when the redirect only added or removed a trailing slash.
 
-It runs no page script and signs in nowhere; a page that needs either says so, and the `web-research` playbook sends that work to an Ensemble Node.
+It runs no page script and signs in nowhere; a page that needs either says so, and the `web-research` playbook sends that work to an Ensemble Node. That playbook (tools `hub_web_search`, `hub_read_web_page`, `hub_check_links`; also routed by "link" or "URL") checks several links with `hub_check_links` in one call rather than opening each.
 
 The playbook's order: search, read the official source (directly by its address when results do not show it), answer with the links read. A Hub chat turn makes at most three searches (`WEB_SEARCHES_PER_TURN` in `tools/graph.ts`, counted on `ToolContext.turn`); the next asks for a page to be read or an answer instead, because a small model with poor results otherwise searches until its steps run out.
 
