@@ -4,6 +4,7 @@
  * alone when it has no folder (it then works in a new folder in Ensemble's workspace). Its turns are the
  * chat runs on that task, each continuing the one before it in the agent's own session, so the thread is
  * the agent session (docs/41) and has no store of its own. Rename and delete are the task's own routes.
+ * A thread may be in an Ensemble project: its task's `projectId` (code-projects.ts), kept by a fork.
  *
  * A turn's reply can be kept on a page with no model involved: an `agentBlock` that says which agent,
  * model, thread, folder and computer wrote it (`pages/agent-output.ts`), recorded on the run too.
@@ -147,7 +148,7 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
       where: { userId: request.userId, deletedAt: query.bin ? { gte: binFrom } : null, sourceRef: query.folder ? codeThreadRef(query.deviceId, query.folder) : { startsWith: CODE_THREAD_PREFIX } },
       orderBy: query.bin ? { deletedAt: "desc" } : { updatedAt: "desc" },
       take: 200,
-      select: { id: true, title: true, createdAt: true, updatedAt: true, deletedAt: true },
+      select: { id: true, title: true, createdAt: true, updatedAt: true, deletedAt: true, project: { select: { id: true, name: true, deletedAt: true } } },
     });
     const jobs = tasks.length
       ? await prisma.workspaceJob.findMany({
@@ -173,6 +174,7 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
             turns: turns.length,
             last: last ? { id: last.id, status: last.status, engine: last.provider, model: last.model } : null,
             place: threadPlace(turns[0] ?? null, paths),
+            project: task.project && !task.project.deletedAt ? { id: task.project.id, name: task.project.name } : null,
             ...(task.deletedAt ? { deletedAt: task.deletedAt.toISOString(), purgeAt: new Date(task.deletedAt.getTime() + CODE_THREAD_BIN_DAYS * 86_400_000).toISOString() } : {}),
           };
         })
@@ -180,13 +182,16 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
     };
   });
 
-  app.post("/api/agent/threads", async (request) => {
+  app.post("/api/agent/threads", async (request, reply) => {
     const body = z
-      .object({ deviceId: z.string().uuid().optional(), folder: z.string().trim().max(1000).nullish(), title: z.string().trim().max(200).optional(), message: z.string().trim().max(8000).optional() })
+      .object({ deviceId: z.string().uuid().optional(), folder: z.string().trim().max(1000).nullish(), title: z.string().trim().max(200).optional(), message: z.string().trim().max(8000).optional(), projectId: z.string().uuid().nullish() })
       .parse(request.body);
+    // A thread in an Ensemble project (code-projects.ts): its turns get the project's brief (turn-packet.ts).
+    const project = body.projectId ? await prisma.project.findFirst({ where: { id: body.projectId, userId: request.userId, deletedAt: null }, select: { id: true, name: true } }) : null;
+    if (body.projectId && !project) return reply.code(404).send({ error: "That project is gone." });
     const task = await prisma.task.create({
       // Named from the first message by a few of its words, without a model (shared-types thread-title.ts).
-      data: { userId: request.userId, title: body.title || threadTitle(body.message ?? ""), owner: "agent", status: "todo", sourceKind: "other", sourceRef: codeThreadRef(body.deviceId, body.folder || null), createdBy: "me" },
+      data: { userId: request.userId, title: body.title || threadTitle(body.message ?? ""), owner: "agent", status: "todo", sourceKind: "other", sourceRef: codeThreadRef(body.deviceId, body.folder || null), createdBy: "me", projectId: project?.id ?? null },
       select: { id: true, title: true, createdAt: true, updatedAt: true },
     });
     return {
@@ -198,6 +203,7 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
         turns: 0,
         last: null,
         place: { deviceId: body.deviceId ?? null, deviceName: null, folder: body.folder || null, workdir: null },
+        project,
       },
     };
   });
@@ -316,7 +322,7 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
   app.post("/api/agent/threads/:id/fork", async (request, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     const body = z.object({ jobId: z.string().uuid(), turn: z.record(z.unknown()) }).parse(request.body);
-    const thread = await prisma.task.findFirst({ where: { id, userId: request.userId, deletedAt: null, sourceRef: { startsWith: CODE_THREAD_PREFIX } }, select: { id: true, title: true, sourceRef: true } });
+    const thread = await prisma.task.findFirst({ where: { id, userId: request.userId, deletedAt: null, sourceRef: { startsWith: CODE_THREAD_PREFIX } }, select: { id: true, title: true, sourceRef: true, projectId: true } });
     if (!thread) return reply.code(404).send({ error: "That thread is gone." });
     const source = await prisma.workspaceJob.findFirst({ where: { id: body.jobId, userId: request.userId, taskId: id }, select: { id: true, status: true } });
     if (!source) return reply.code(404).send({ error: "That turn is not in this thread." });
@@ -324,7 +330,7 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
     const probe = Assign.safeParse({ ...body.turn, taskId: id, continueFromJobId: source.id, fork: true });
     if (!probe.success || !probe.data.chat || probe.data.surface !== "code") return reply.code(400).send({ error: "A fork starts with a message to the Code tab's agent." });
     const task = await prisma.task.create({
-      data: { userId: request.userId, title: `Fork: ${thread.title}`.slice(0, 200), owner: "agent", status: "todo", sourceKind: "other", sourceRef: thread.sourceRef, createdBy: "me" },
+      data: { userId: request.userId, title: `Fork: ${thread.title}`.slice(0, 200), owner: "agent", status: "todo", sourceKind: "other", sourceRef: thread.sourceRef, createdBy: "me", projectId: thread.projectId },
       select: { id: true, title: true, createdAt: true, updatedAt: true },
     });
     const created = await createJob(prisma, request.userId, { ...probe.data, taskId: task.id }).catch(async (error: unknown) => {

@@ -1,3 +1,10 @@
+/* Code's own fonts (lib/code-fonts.ts, picked in the theme window): the interface and the code. */
+.ide-space[data-ide-root] {
+  --font-app: var(--code-ui-font, "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  --font-mono: var(--code-mono-font, "SF Mono", SFMono-Regular, ui-monospace, Menlo, Consolas, monospace);
+  font-family: var(--font-app);
+}
+
 /* Neutral, the default editor theme (packages/ide-theme ENSEMBLE_DEFAULT_ID): Code's window in neutral
    greys after Orca's interface (MIT, Copyright (c) 2026 Lovecast Inc.), dark or light with the app. The
    accent stays the one picked in Settings › Appearance. */
@@ -129,13 +136,6 @@ html[data-ide-resizing="vertical"] * {
 }
 html[data-ide-resizing="horizontal"] * {
   cursor: row-resize !important;
-}
-
-.ide-statusbar {
-  scrollbar-width: none;
-}
-.ide-statusbar::-webkit-scrollbar {
-  display: none;
 }
 
 /* Editor tabs (ide.tsx TabStrip): the whole tab opens its file; the close button shows on hover and on
@@ -452,28 +452,6 @@ html[data-ide-resizing="horizontal"] * {
   color: var(--warn);
 }
 
-/* The status bar's computer, like VS Code's remote indicator. */
-.ide-status-place {
-  display: flex;
-  height: 100%;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 5px;
-  margin-left: -6px;
-  margin-right: 2px;
-  padding: 0 8px 0 9px;
-  background: rgb(var(--accent-rgb) / 0.16);
-  color: var(--ink);
-  transition: background-color 120ms ease;
-}
-.ide-status-place:hover,
-.ide-status-place[aria-expanded="true"] {
-  background: rgb(var(--accent-rgb) / 0.26);
-}
-.ide-status-place[data-offline] {
-  background: color-mix(in srgb, var(--warn) 18%, transparent);
-}
-
 /* Quick open (quick-open.tsx): one box at the top of the window, as VS Code's. */
 .quick-open-layer {
   position: absolute;
@@ -659,7 +637,7 @@ html[data-ide-resizing="horizontal"] * {
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--sidebar);
-  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11.5px;
   line-height: 1.5;
   white-space: pre-wrap;
@@ -728,11 +706,12 @@ html[data-ide-resizing="horizontal"] * {
   transform: scale(0.94);
 }
 .agent-suggestion {
-  padding: 4px 10px;
+  padding: 5px 12px;
   border: 1px solid var(--line);
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--muted);
+  transition: border-color 120ms ease, color 120ms ease;
 }
 .agent-suggestion:hover {
   border-color: rgb(var(--accent-rgb) / 0.5);
@@ -795,7 +774,7 @@ html[data-ide-resizing="horizontal"] * {
   padding: 0 6px;
   border-radius: 4px;
   background: var(--sidebar);
-  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11.5px;
   color: var(--muted);
 }
@@ -834,7 +813,7 @@ html[data-ide-resizing="horizontal"] * {
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--sidebar);
-  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11.5px;
   line-height: 1.55;
   white-space: pre-wrap;
@@ -884,7 +863,7 @@ html[data-ide-resizing="horizontal"] * {
   min-width: 0;
   white-space: pre-wrap;
   word-break: break-word;
-  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-family: var(--font-mono);
   color: var(--ink);
 }
 .agent-thought-body {
@@ -1206,8 +1185,7 @@ html[data-ide-resizing="horizontal"] * {
   align-items: center;
   gap: 3px;
   margin-left: auto;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 400;
   color: var(--faint);
 }
@@ -1277,8 +1255,7 @@ html[data-ide-resizing="horizontal"] * {
   max-width: 6.5rem;
   flex-shrink: 1;
   overflow: hidden;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--faint);
@@ -1287,6 +1264,11 @@ html[data-ide-resizing="horizontal"] * {
   flex-shrink: 0;
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
+  color: var(--faint);
+}
+.code-project-empty {
+  padding: 3px 10px 5px 40px;
+  font-size: 12px;
   color: var(--faint);
 }
 .agent-more {
@@ -1299,23 +1281,69 @@ html[data-ide-resizing="horizontal"] * {
 .agent-more:hover {
   color: var(--ink);
 }
+/* The sessions' foot: the theme and the shortcuts, icons side by side. */
 .code-sessions-foot {
+  display: flex;
   flex-shrink: 0;
-  padding: 6px;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
   border-top: 1px solid var(--line);
 }
-.code-sessions-link {
+/* New project, or one from Projects (project-picker.tsx). */
+.code-project-picker {
+  padding: 6px;
+}
+.code-project-option {
   display: flex;
-  height: 28px;
+  width: 100%;
+  height: 30px;
   align-items: center;
   gap: 8px;
   padding: 0 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--muted);
+  text-align: left;
+}
+.code-project-option.is-active,
+.code-project-option:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.code-project-option:disabled {
+  opacity: 0.6;
+}
+/* A project's folder, quiet beside its name. */
+.code-project-hint {
+  min-width: 0;
+  max-width: 45%;
+  flex-shrink: 1;
+  margin-left: auto;
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+}
+/* A font in the theme window, written in itself (theme-picker.tsx). */
+.code-font-chip {
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
   border-radius: 7px;
   font-size: 12.5px;
   color: var(--muted);
+  transition: border-color 120ms ease, color 120ms ease;
 }
-.code-sessions-link:hover {
-  background: var(--hover);
+.code-font-chip:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+.code-font-chip[aria-checked="true"] {
+  border-color: rgb(var(--accent-rgb) / 0.7);
+  background: rgb(var(--accent-rgb) / 0.1);
   color: var(--ink);
 }
 
@@ -1540,13 +1568,6 @@ html[data-ide-resizing="horizontal"] * {
   background: color-mix(in srgb, rgb(var(--accent-rgb)) 5%, var(--bg));
   font-size: 12.5px;
 }
-.code-status-controls {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 2px;
-  margin-left: 4px;
-}
 
 /* A selection in the editor, offered to the agent (review-editor.tsx). */
 .code-quote-bar {
@@ -1614,34 +1635,34 @@ html[data-ide-resizing="horizontal"] * {
 }
 
 /* The thread's message box, as Orca's (agent-view.tsx). */
+/* A new thread: the greeting, then where it works and what to try, over a message box low in the middle. */
 .agent-view.is-empty {
-  justify-content: center;
+  justify-content: flex-end;
 }
 .agent-view.is-empty > .agent-scroll {
   flex: none;
   overflow: visible;
 }
 .agent-view.is-empty > .agent-composer-wrap {
-  padding-bottom: min(14vh, 120px);
+  padding-bottom: clamp(20px, 11vh, 104px);
 }
 .agent-empty {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
-  padding: 8px 0 18px;
+  gap: 12px;
+  padding: 0 0 6px;
   text-align: center;
 }
 .agent-empty h2 {
-  font-size: 22px;
+  font-size: 26px;
   font-weight: 600;
-  letter-spacing: -0.02em;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
   text-wrap: balance;
   color: var(--ink);
 }
-.agent-empty p {
-  max-width: 480px;
-  font-size: 13px;
+.agent-empty-mark {
   color: var(--muted);
 }
 .agent-quotes {
@@ -1689,26 +1710,39 @@ html[data-ide-resizing="horizontal"] * {
 .agent-mode[data-mode="ask"] {
   color: var(--ok);
 }
+/* Over the message box: where the thread works on the left, what to try stacked on the right. A narrow
+   window puts the suggestions above. */
+.agent-above {
+  display: flex;
+  flex-wrap: wrap-reverse;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 0 2px 8px;
+}
 .agent-placebar {
   display: flex;
   min-width: 0;
   flex-wrap: wrap;
   align-items: center;
   gap: 2px;
-  padding: 6px 4px 0;
 }
 .agent-placebar .agent-chip {
-  height: 24px;
-  font-size: 11.5px;
+  height: 26px;
+  font-size: 12px;
 }
 .agent-suggestions {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: flex-end;
   gap: 6px;
-  padding: 10px 4px 0;
+  margin-left: auto;
 }
-.agent-view.is-empty .agent-suggestions {
-  justify-content: center;
+.agent-suggestions .agent-suggestion {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--panel);
 }
 @media (prefers-reduced-motion: reduce) {
   .code-quote-bar {

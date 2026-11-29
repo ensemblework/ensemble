@@ -169,7 +169,7 @@ export async function listProjects(db: Db, userId: string, query: { q?: string; 
     orderBy: { name: "asc" },
     take: query.limit,
     include: {
-      _count: { select: { tasks: { where: { deletedAt: null } }, deliverables: { where: { deletedAt: null } } } },
+      _count: { select: { tasks: { where: { deletedAt: null, ...ON_BOARD } }, deliverables: { where: { deletedAt: null } } } },
     },
   });
   return {

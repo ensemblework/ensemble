@@ -4,18 +4,17 @@
  * The window parts Code's home (`code-home.tsx`) and a folder's window (`ide.tsx`) share, laid out as
  * Orca's (MIT, Copyright (c) 2026 Lovecast Inc.): the agent's sessions on the left, the work in tabs in
  * the middle, and on the right a panel with an icon strip on top (the session's work, files, search,
- * source control). Sizes and which panels are open are remembered in this browser (`ensemble.code.*`),
- * never anything about the code. Styles: `code.css`.
+ * source control). No status bar: full screen and the panel's toggle sit at the right end of the tab row,
+ * the theme and the shortcuts at the foot of the sessions. Sizes and which panels are open are remembered
+ * in this browser (`ensemble.code.*`), never anything about the code. Styles: `code.css`.
  */
-import { ChevronLeft, ChevronRight, Keyboard, Maximize2, Minimize2, Minus, PanelLeft, PanelRight, Plus, X } from "lucide-react";
-import Link from "next/link";
+import { ChevronLeft, ChevronRight, HelpCircle, Keyboard, Maximize2, Minimize2, PanelLeft, PanelRight, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import { cx } from "@/components/ui";
 import { usePersistentState } from "@/lib/prefs";
-import { LAUNCHER_FLOOR_EVENT } from "@/components/assistant/ask-launcher";
 import { useKeyLabel } from "./quick-open";
 import { desktopExport } from "@/lib/desktop-export";
-import { IdeSpace, ThemeControl } from "./ide-theme";
+import { IdeSpace } from "./ide-theme";
 
 export const SIDEBAR_DEFAULT = 300;
 export const SIDEBAR_MIN = 220;
@@ -376,9 +375,11 @@ export function PanelAside({
             );
           })}
           <span className="flex-1" />
-          <button type="button" className="icon-btn h-7 w-7" title={`Hide the panel (${label("mod+alt+b")})`} aria-label="Hide the panel" onClick={() => layout.setSideOpen(false)}>
-            {layout.phone ? <X size={14} /> : <PanelRight size={14} />}
-          </button>
+          {layout.phone ? (
+            <button type="button" className="icon-btn h-7 w-7" title={`Hide the panel (${label("mod+alt+b")})`} aria-label="Hide the panel" onClick={() => layout.setSideOpen(false)}>
+              <X size={14} />
+            </button>
+          ) : null}
         </div>
         {header}
         <div className="flex min-h-0 flex-1 flex-col">{children}</div>
@@ -397,11 +398,8 @@ export function PanelHeader({ title, children }: { title: string; children?: Rea
   );
 }
 
-/**
- * Code's window: the sessions, the tabs and the right panel side by side, the status bar under them.
- * Full screen fills the browser's window.
- */
-export function CodeFrame({ layout, full, sessions, panel, status, children, testId }: { layout: IdeLayout; full: boolean; sessions: ReactNode; panel: ReactNode; status: ReactNode; children: ReactNode; testId?: string }) {
+/** Code's window: the sessions, the tabs and the right panel side by side. Full screen fills the browser's window. */
+export function CodeFrame({ layout, full, sessions, panel, children, testId }: { layout: IdeLayout; full: boolean; sessions: ReactNode; panel: ReactNode; children: ReactNode; testId?: string }) {
   return (
     <IdeSpace className={cx("code-frame flex min-h-0 min-w-0 flex-col overflow-hidden bg-bg", full ? "fixed inset-0 z-[70]" : "relative h-full")} root>
       <div className="relative flex min-h-0 min-w-0 flex-1" data-testid={testId}>
@@ -411,21 +409,42 @@ export function CodeFrame({ layout, full, sessions, panel, status, children, tes
         </main>
         {panel}
       </div>
-      <StatusBar>{status}</StatusBar>
+      <ShortcutsHost />
     </IdeSpace>
   );
 }
 
-/** The buttons at the ends of the tab row that bring back a hidden side: the sessions, or the panel. */
+/**
+ * The tab row's side buttons. The sessions' button shows while they are hidden (they hide from their own
+ * header). The panel's is always there, at the right end, as Orca's: one button shows or hides it.
+ */
 export function SideToggle({ layout, side }: { layout: IdeLayout; side: "sessions" | "panel" }) {
   const label = useKeyLabel();
   const open = side === "sessions" ? layout.sessionsOpen : layout.sideOpen;
-  if (open && !layout.phone) return null;
+  if (side === "sessions" && open && !layout.phone) return null;
   const Icon = side === "sessions" ? PanelLeft : PanelRight;
-  const name = side === "sessions" ? `Show the sessions (${label("mod+b")})` : `Show the panel (${label("mod+alt+b")})`;
+  const name = side === "sessions" ? "Show the sessions" : open ? "Hide the panel" : "Show the panel";
+  const keys = label(side === "sessions" ? "mod+b" : "mod+alt+b");
   return (
-    <button type="button" className="icon-btn my-auto h-7 w-7 shrink-0" title={name} aria-label={side === "sessions" ? "Show the sessions" : "Show the panel"} onClick={() => (side === "sessions" ? layout.setSessionsOpen(!open) : layout.setSideOpen(!open))}>
+    <button
+      type="button"
+      className={cx("icon-btn my-auto h-7 w-7 shrink-0", side === "panel" && open && "text-ink")}
+      title={`${name} (${keys})`}
+      aria-label={name}
+      aria-pressed={side === "panel" ? open : undefined}
+      data-testid={side === "panel" ? "code-panel-toggle" : undefined}
+      onClick={() => (side === "sessions" ? layout.setSessionsOpen(!open) : layout.setSideOpen(!open))}
+    >
       <Icon size={14} />
+    </button>
+  );
+}
+
+/** Full screen, just left of the panel's button at the right end of the tab row. */
+export function FullscreenButton({ full, setFull }: { full: boolean; setFull: (on: boolean) => void }) {
+  return (
+    <button type="button" className="icon-btn my-auto h-7 w-7 shrink-0 max-sm:hidden" title={full ? "Leave full screen (Esc)" : "Full screen"} aria-label={full ? "Leave full screen" : "Full screen"} aria-pressed={full} onClick={() => setFull(!full)} data-testid="code-fullscreen">
+      {full ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
     </button>
   );
 }
@@ -529,66 +548,105 @@ export function WorkTabs({ tabs, active, onSelect, label = "Open tabs", testId }
   );
 }
 
-export function StatusBar({ children }: { children: ReactNode }) {
-  // The assistant's floating button sits above this bar rather than over its right end.
+/** Opens the keyboard shortcuts (Code's command palette, the `?` key). */
+export const CODE_SHORTCUTS_EVENT = "ensemble:code-shortcuts";
+
+const SHORTCUTS: Array<[string, string]> = [
+  ["mod+p", "Go to file (type :12 after the name for a line)"],
+  ["mod+shift+p / f1", "Show all commands"],
+  ["ctrl+alt+i", "The thread ↔ the file"],
+  ["mod+alt+n", "New thread"],
+  ["mod+l", "Add the selection to the chat (in the editor)"],
+  ["ctrl+g", "Go to line"],
+  ["mod+shift+f", "Find in files (with the selection)"],
+  ["mod+shift+e", "Explorer"],
+  ["ctrl+shift+g", "Source control"],
+  ["alt+y", "Accept the agent's change at the cursor (in a checkout: stage it)"],
+  ["alt+n", "Reject the agent's change, or revert your edit"],
+  ["mod+z", "Undo, including a reject"],
+  ["f7 / shift+f7", "Next / previous change (crosses files)"],
+  ["alt+arrowright / alt+arrowleft", "Next / previous changed file"],
+  ["f4", "Changes ↔ whole file"],
+  ["mod+shift+v", "Preview ↔ source (Markdown, HTML, SVG, CSV)"],
+  ["f2", "Rename the file or folder picked in the explorer"],
+  ["mod+s", "Save now (it also saves by itself)"],
+  ["alt+w", "Close the file"],
+  ["alt+1 / alt+9", "The first to eighth open file; 9 the last"],
+  ["ctrl+pagedown / ctrl+pageup", "Next / previous open file"],
+  ["mod+f", "Find and replace in the file"],
+  ["mod+b", "Show or hide the sessions"],
+  ["mod+alt+b", "Show or hide the right panel"],
+  ["ctrl+`", "A terminal tab"],
+  ["mod+shift+= / mod+shift+- / mod+shift+0", "Code text bigger / smaller / reset"],
+  ["alt+shift+t", "Next starred theme"],
+  ["escape", "Leave full screen"],
+  ["?", "These shortcuts (outside the editor)"],
+];
+
+/** The shortcuts' button at the foot of the sessions; the window shows the sheet (`ShortcutsHost`). */
+export function ShortcutsButton() {
+  return (
+    <button type="button" className="icon-btn h-7 w-7" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" aria-haspopup="dialog" onClick={() => window.dispatchEvent(new Event(CODE_SHORTCUTS_EVENT))} data-testid="code-shortcuts">
+      <Keyboard size={15} />
+    </button>
+  );
+}
+
+/** The keyboard shortcuts sheet of Code's window: its button, the palette, or `?` outside a field or the editor. */
+function ShortcutsHost() {
+  const [open, setOpen] = useState(false);
   useEffect(() => {
-    window.dispatchEvent(new Event(LAUNCHER_FLOOR_EVENT));
+    const toggle = () => setOpen((now) => !now);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.key !== "?" || event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.("input, textarea, select, [contenteditable=true], .cm-editor, .xterm")) return;
+      event.preventDefault();
+      toggle();
+    };
+    window.addEventListener(CODE_SHORTCUTS_EVENT, toggle);
+    window.addEventListener("keydown", onKey);
     return () => {
-      window.dispatchEvent(new Event(LAUNCHER_FLOOR_EVENT));
+      window.removeEventListener(CODE_SHORTCUTS_EVENT, toggle);
+      window.removeEventListener("keydown", onKey);
     };
   }, []);
-  return (
-    <div data-launcher-floor className="ide-statusbar flex h-[22px] shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap border-t border-line bg-sidebar px-1.5 text-[11.5px] text-muted" data-testid="ide-statusbar">
-      {children}
-    </div>
-  );
+  const close = useCallback(() => setOpen(false), []);
+  return open ? <ShortcutSheet onClose={close} /> : null;
 }
 
-/** One status bar entry; a button or a link when it does something. */
-export function StatusItem({ icon: Icon, children, title, onClick, href, className }: { icon?: ComponentType<{ size?: number; className?: string }>; children: ReactNode; title?: string; onClick?: () => void; href?: string; className?: string }) {
-  const body = (
-    <>
-      {Icon ? <Icon size={11} className="shrink-0" /> : null}
-      {children}
-    </>
-  );
-  const base = cx("flex h-full shrink-0 items-center gap-1 rounded-sm px-1.5", className);
-  if (href) return <Link href={href} title={title} className={cx(base, "hover:bg-hover hover:text-ink")}>{body}</Link>;
-  if (onClick) return <button type="button" title={title} onClick={onClick} className={cx(base, "hover:bg-hover hover:text-ink")}>{body}</button>;
-  return <span title={title} className={base}>{body}</span>;
-}
-
-export function FontSizeControl({ fontSize, setFontSize }: { fontSize: number; setFontSize: (size: number) => void }) {
+function ShortcutSheet({ onClose }: { onClose: () => void }) {
   const label = useKeyLabel();
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
   return (
-    <span className="flex shrink-0 items-center gap-0.5" role="group" aria-label="Text size">
-      <button type="button" className="icon-btn h-5 w-5" disabled={fontSize <= FONT_MIN} title={`Smaller text (${label("mod+shift+-")})`} aria-label="Smaller text" onClick={() => setFontSize(Math.max(FONT_MIN, fontSize - 1))}>
-        <Minus size={10} />
-      </button>
-      <button type="button" className="min-w-[2.25rem] tabular-nums hover:text-ink" title={`Text size of the editor, the agent and the terminal. Reset (${label("mod+shift+0")})`} onClick={() => setFontSize(FONT_DEFAULT)}>
-        {fontSize}px
-      </button>
-      <button type="button" className="icon-btn h-5 w-5" disabled={fontSize >= FONT_MAX} title={`Bigger text (${label("mod+shift+=")})`} aria-label="Bigger text" onClick={() => setFontSize(Math.min(FONT_MAX, fontSize + 1))}>
-        <Plus size={10} />
-      </button>
-    </span>
-  );
-}
-
-/** The status bar's end: the colour theme, the shortcuts (where the window has a sheet) and full screen. */
-export function WindowControls({ full, setFull, onHelp }: { full: boolean; setFull: (on: boolean) => void; onHelp?: () => void }) {
-  return (
-    <span className="code-status-controls">
-      <ThemeControl compact />
-      {onHelp ? (
-        <button type="button" className="icon-btn h-5 w-5" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" onClick={onHelp}>
-          <Keyboard size={12} />
-        </button>
-      ) : null}
-      <button type="button" className="icon-btn h-5 w-5" title={full ? "Leave full screen (Esc)" : "Full screen"} aria-label={full ? "Leave full screen" : "Full screen"} onClick={() => setFull(!full)}>
-        {full ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
-      </button>
-    </span>
+    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-label="Keyboard shortcuts" onClick={onClose}>
+      <div className="flex max-h-full w-full max-w-lg flex-col rounded-lg border border-line bg-panel p-4 shadow-xl" onClick={(event) => event.stopPropagation()}>
+        <div className="mb-2 flex items-center gap-2 font-semibold">
+          <HelpCircle size={15} /> Code shortcuts
+          <div className="flex-1" />
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close"><X size={14} /></button>
+        </div>
+        <div className="min-h-0 overflow-y-auto">
+          <table className="w-full text-[12.5px]">
+            <tbody>
+              {SHORTCUTS.map(([keys, what]) => (
+                <tr key={keys} className="border-t border-line">
+                  <td className="whitespace-nowrap py-1 pr-3 font-mono text-[12px]">{label(keys).replace("Alt+1 / Alt+9", "Alt+1…9").replace("⌥1 / ⌥9", "⌥1…9")}</td>
+                  <td className="py-1 text-muted">{what}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="mt-2 text-[11.5px] text-faint">No shortcut is a bare letter: every letter types.</p>
+      </div>
+    </div>
   );
 }
 

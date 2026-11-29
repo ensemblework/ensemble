@@ -98,7 +98,7 @@ function press(key: string, init: KeyboardEventInit = {}, target: EventTarget = 
   });
 }
 
-test("a run's review opens its first changed file in the editor, with the review bar, the sessions, the right panel, progress and the status bar", async () => {
+test("a run's review opens its first changed file in the editor, with the review bar and its progress, the sessions and the right panel", async () => {
   const fake = server();
   const view = await mount();
   try {
@@ -111,8 +111,7 @@ test("a run's review opens its first changed file in the editor, with the review
     await act(async () => view.host.querySelector<HTMLButtonElement>('aside[aria-label="Side panel"] [aria-label^="Explorer"]')!.click());
     await settle(4);
     assert.ok(view.host.textContent?.includes("README.md"), "the folder, from the computer");
-    assert.match(view.host.querySelector('[data-testid="ide-progress"]')?.textContent ?? "", /0 \/ 1 · 1 file left/);
-    assert.match(view.host.querySelector('[data-testid="ide-statusbar"]')?.textContent ?? "", /ensemble\/job-1/);
+    assert.match(view.host.querySelector('[data-testid="ide-review-count"]')?.textContent ?? "", /0 \/ 1 decided/);
     assert.ok(fake.calls.some((call) => call.url.includes("/api/code/versions") && call.url.includes("path=src%2Fname.ts")));
   } finally {
     await view.done();
