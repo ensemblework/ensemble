@@ -113,8 +113,8 @@ test("a queue card opens from the keyboard, names its real state, and says brief
   }
 });
 
-test("Up next shows three cards with Show more; Cancel queued cancels the queue; Stop everything confirms with the count", async () => {
-  const queued = [1, 2, 3, 4, 5].map((position) => job({ status: "queued", position, title: `Queued ${position}` }));
+test("Up next shows three cards with Show more; Cancel queued asks and counts only your own; Stop everything confirms with the count", async () => {
+  const queued = [1, 2, 3, 4, 5].map((position) => job({ status: "queued", position, title: `Queued ${position}`, ...(position === 5 ? { yours: false, runnerAccountId: "member" } : {}) }));
   const view = await render(boardWith({ queued, running: [job(), job()], waiting: [job({ status: "waiting_approval" })] }), (path) => (path === "/api/agent/cancel-queued" ? json({ cancelled: 5 }) : path === "/api/agent/pause" ? json({ stopped: 3, cancelled: 0 }) : undefined));
   try {
     const lane = view.host.querySelector('section[aria-label="Up next"]') as HTMLElement;
@@ -123,7 +123,12 @@ test("Up next shows three cards with Show more; Cancel queued cancels the queue;
     assert.equal(lane.querySelectorAll("[data-job-card]").length, 5);
     assert.ok(view.button(/Show fewer/));
 
-    await act(async () => view.button(/Cancel queued \(5\)/)!.click());
+    assert.equal(view.button(/Cancel queued \(5\)/), undefined, "a job queued on a member's computer is not counted");
+    await act(async () => view.button(/Cancel queued \(4\)/)!.click());
+    await wait();
+    assert.deepEqual(view.posts, [], "nothing is cancelled before the person confirms");
+    assert.match(view.host.querySelector('[role="group"][aria-label="Cancel queued"]')!.textContent ?? "", /Cancel 4 queued tasks\? Running work keeps going\./);
+    await act(async () => view.button(/^Cancel 4 tasks$/)!.click());
     await wait();
     assert.deepEqual(view.posts, ["/api/agent/cancel-queued"]);
 

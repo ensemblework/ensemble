@@ -418,6 +418,8 @@ test("runs and internal steps enforce owner isolation and reject invalid status/
     await check(b, "POST", "/api/internal/ledger", 404, "relation-isolation", { action: "http.test", ...body }, true);
   }
   await check(a, "POST", "/api/internal/ledger", 400, "invalid-input", { action: 5 }, true);
+  // A run still going cannot be deleted (routes/runs.ts): this one has ended.
+  await harness.prisma.run.update({ where: { id: run.id }, data: { endedAt: new Date() } });
   await hidden("DELETE", `/api/runs/${run.id}`);
   await check(a, "DELETE", `/api/runs/${run.id}`, 204, "happy-path");
   await check(a, "GET", `/api/runs/${run.id}`, 404, "unknown-id");

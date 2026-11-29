@@ -350,8 +350,8 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
     const { id } = request.params as { id: string };
     const run = await prisma.run.findFirst({ where: { id, userId: request.userId, deletedAt: null }, select: { id: true, startedAt: true, endedAt: true, workspaceJob: { select: { status: true } } } });
     if (!run) return reply.code(404).send({ error: "Run not found." });
-    if (runGoing(run)) return reply.code(409).send({ error: "Stop this run before deleting it." });
     if (await prisma.approval.count({ where: { ...pendingApprovalsWhere(request.userId), runId: id } })) return reply.code(409).send({ error: "This run waits for your approval. Answer it in Needs me first." });
+    if (runGoing(run)) return reply.code(409).send({ error: "Stop this run before deleting it." });
     await prisma.run.updateMany({ where: { id, userId: request.userId, deletedAt: null }, data: { deletedAt: new Date() } });
     return reply.code(204).send();
   });
