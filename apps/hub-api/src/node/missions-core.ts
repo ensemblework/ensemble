@@ -4,7 +4,9 @@
  * escalation ladder (its lead at once, with an unblock turn while other steps still work, or a re-plan turn
  * once nothing else can run, a bounded number of times along the steps that replaced it; then one card for
  * its owner), which results the lead has not seen yet, and when
- * the lead reports. No database and no clock: callers pass `now` and apply the
+ * the lead reports. Before any owner card a stuck step is tried once more by Ensemble itself: at once when its
+ * worker never reported (no words, a turn that failed, no progress), without a turn of its lead; else when its
+ * lead's turn left it as it was and the lead still has a turn for it if that try is stuck too. No database and no clock: callers pass `now` and apply the
  * effects. Every rule here is tested in missions-core.test.ts without a database.
  */
 import { candidateKey, CHECKING_KINDS, failureSignature, normalise, verdictOf, type Candidate, type Check, type Provenance, type StepOutcome, type StepReport } from "./report.js";
@@ -21,8 +23,14 @@ export type AttemptReason = "first" | "repair" | "retest" | "nudge" | "amend" | 
 /** An artifact whose hash changed after an attempt's packet named it: the attempt is not accepted until it is resolved. */
 export type Conflict = { ref: string; label?: string; was: string; now: string; at: string };
 
-/** How a stuck or conflicted attempt was settled, and by whom: its lead in a re-plan, or its owner on the card. */
-export type Decision = { by: "lead" | "owner"; how: "retry" | "finish_without" | "forward" | "keep" | "replaced"; at: string; note?: string };
+/**
+ * How a stuck or conflicted attempt was settled, and by whom: its lead in a re-plan, its owner on the card, or Ensemble
+ * itself (`auto`), once along a step: `restart` when its worker never reported, `retry` when its lead's turn left it.
+ */
+export type Decision = { by: "lead" | "owner" | "ensemble"; how: "retry" | "finish_without" | "forward" | "keep" | "replaced"; at: string; note?: string; auto?: "restart" | "retry" };
+
+/** An attempt that ended blocked only because its worker never reported: no words, a turn that failed, no progress. */
+export type Infra = "no_report" | "turn_failed" | "no_progress";
 
 /** Why a step climbs the ladder: it cannot go on, a conflict holds its acceptance, or its failure keeps repeating. */
 export type Stuck = "stuck" | "conflict" | "same_error";
@@ -67,6 +75,10 @@ export type Attempt = {
   decision?: Decision;
   /** What the watchdog did when it stopped moving (node/watchdog.ts): asked its worker once, then ended it. */
   stall?: { nudge?: string; block?: string };
+  /** It ended blocked only because its worker never reported (`Infra`): Ensemble starts it again once by itself. */
+  infra?: Infra;
+  /** Its agent runs failed as often as an attempt may (`plans.maxStepFailures`): Ensemble does not try it again by itself. */
+  spent?: boolean;
   /**
    * An owner's change that reached this attempt while it worked (`amendSteps`): when; the run that carries it into the
    * attempt's coding session (`steered`, its job id); when the attempt's result took it in (`taken`); and when the step
@@ -250,6 +262,10 @@ export type Finish = {
   conflicts?: readonly Conflict[];
   /** A tester's tests from the spec (node/packet.ts `specTests`): its tests failing against the build leave it done (report.ts `verdictOf`). */
   tests?: boolean;
+  /** It ends blocked only because its worker never reported (no words, a turn that failed): started again once (`settle`). */
+  infra?: Infra;
+  /** Its agent runs failed as often as an attempt may (`plans.maxStepFailures`): never tried again by itself. */
+  spent?: boolean;
 };
 
 /**
@@ -297,6 +313,9 @@ export function finish(draft: Draft, stepId: string, input: Finish, now: string)
     if (input.report?.ownerDecision) current.ownerDecision = input.report.ownerDecision;
     if (input.report?.provenance) current.provenance = input.report.provenance;
     if (outcome === "fail" && input.report) current.signature = failureSignature(input.report);
+    const infra = input.infra ?? (input.report?.blockedBy === "no_report" || input.report?.blockedBy === "no_progress" ? input.report.blockedBy : undefined);
+    if (infra && status === "blocked") current.infra = infra;
+    if (input.spent && status === "blocked") current.spent = true;
     Object.assign(current, conflicts);
   } else {
     step.attempts.push({ n: step.attempt, reason: "first", outcome, summary: step.result, startedAt: step.startedAt, endedAt: now, reportedAt: now, ...(input.report?.subject ? { candidate: input.report.subject } : {}), ...conflicts });
@@ -408,9 +427,10 @@ export function settle(draft: Draft, now: string, rules: Rules = DEFAULT_RULES):
     }
     if (!moved) break;
   }
+  const ladder = Boolean(draft.mission.ladder) && draft.mission.contract >= 3;
+  if (ladder) for (const step of draft.steps) tryAgain(draft, step, now, rules);
   const working = draft.steps.some((row) => row.status === "working");
   const startable = draft.steps.some((row) => row.status === "waiting" && !row.supersededBy && ready(draft, row));
-  const ladder = Boolean(draft.mission.ladder) && draft.mission.contract >= 3;
   if (working || startable) {
     if (ladder) unblockStuck(draft, now, rules);
     return;
@@ -442,6 +462,41 @@ export function settle(draft: Draft, now: string, rules: Rules = DEFAULT_RULES):
   draft.mission.status = "reporting";
   draft.missionDirty = true;
   draft.effects.push({ kind: "report", judgement });
+}
+
+/** Blocks only its owner can lift, as its worker reported them (report.ts `BLOCKED_BY`). */
+const OWNER_BLOCKS: ReadonlySet<string> = new Set(["needs_owner", "login_required", "missing_access"]);
+
+/** Whether Ensemble already started this step, or a step it replaced, again by itself: it does so once along a step. */
+function triedAgain(draft: Pick<Draft, "steps">, step: StepState, seen: Set<string> = new Set()): boolean {
+  if (seen.has(step.id)) return false;
+  seen.add(step.id);
+  if (step.attempts.some((row) => row.decision?.by === "ensemble")) return true;
+  return draft.steps.some((row) => row.supersededBy === step.id && triedAgain(draft, row, seen));
+}
+
+/**
+ * Before any owner card, a step that ended blocked is tried once more by Ensemble (the same member, a fresh attempt whose
+ * update says why it was stuck), once along the step and the steps it replaced, and never when its worker said only the
+ * owner can unblock it (`OWNER_BLOCKS`, or the owner's decision it named), the owner was asked, the same failure went
+ * to the owner, or its agent runs already failed as often as an attempt may (`spent`): `restart` at once, with no turn of its lead, when its worker never reported (`Infra`); `retry`
+ * when its lead's turn (re-plan or unblock) ended and left it as it was, while the lead still has a turn for it
+ * (`escalation.unblockTurns`) should that try be stuck too. Returns what it did.
+ */
+export function tryAgain(draft: Draft, step: StepState, now: string, rules: Rules = DEFAULT_RULES): "restart" | "retry" | null {
+  if (step.status !== "blocked" || step.supersededBy || stuck(step) !== "stuck") return null;
+  const last = lastAttempt(step);
+  if (!last || last.decision || last.escalation?.owner || last.repair === "owner" || last.ownerDecision || last.spent) return null;
+  if (OWNER_BLOCKS.has(step.report?.blockedBy ?? "") || triedAgain(draft, step)) return null;
+  const escalation = last.escalation;
+  const leadLeftIt = Boolean(escalation?.replan || escalation?.unblockEnded);
+  const auto = last.infra && !escalation?.unblock && !escalation?.replan ? "restart" : leadLeftIt && replans(draft, step) < leadTurnBudget(rules) ? "retry" : null;
+  if (!auto) return null;
+  const note = auto === "restart" ? "Its worker never reported: started again once, before its lead hears of it." : "Its lead's turn left it stuck: tried once more, with why it was stuck.";
+  last.decision = { by: "ensemble", how: "retry", at: now, auto, note };
+  touch(draft, step);
+  startAttempt(draft, step, "retry", now);
+  return auto;
 }
 
 /**

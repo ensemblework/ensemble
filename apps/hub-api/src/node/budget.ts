@@ -12,6 +12,11 @@
  * twice since the owner's last message are dropped, and after `streak` node texts in a row with no owner message
  * in between, the next folds into a live plan's card (with no plan it posts). The final report and direct answers
  * are never held back by the streak.
+ *
+ * One voice: a crew's member speaks to the owner only when the owner's message behind its turn named it alone (or
+ * among several in an independent round), or the owner answered its own card. Any other words of a member (a watchdog
+ * note, a run's end outside that, a routed question) go on its working step's line, which its lead's board and the plan
+ * card show, or nowhere.
  */
 
 /** What the turn was, for posting. */
@@ -50,11 +55,17 @@ export type PostInput = {
   mine?: readonly string[];
   /** The owner's message that started the turn asks something: its answer is a direct reply, whatever else the turn did. */
   asked?: boolean;
+  /** The node is a member of this crew, not its lead: the crew's voice is its lead. */
+  member?: boolean;
+  /** The owner's message behind the turn named this node alone (or among several in an independent round), or the owner answered its own card. */
+  addressed?: boolean;
+  /** This member has a working step in a live plan of the conversation: its words can go on that step's line. */
+  memberStep?: boolean;
   limits: PostLimits;
 };
 
 export type PostVerdict = { action: "post" } | { action: "note"; why: PostWhy } | { action: "drop"; why: PostWhy };
-export type PostWhy = "plan_changed" | "replan" | "unblock" | "plan_live" | "duplicate" | "streak";
+export type PostWhy = "plan_changed" | "replan" | "unblock" | "plan_live" | "duplicate" | "streak" | "member";
 
 /** Text as compared for repeats: case, punctuation, markup and spacing do not matter; words do. */
 export function normaliseText(text: string): string {
@@ -77,6 +88,8 @@ export function postVerdict(input: PostInput): PostVerdict {
   if (!input.crew) return { action: "post" };
   const text = normaliseText(input.text);
   if (text && (input.mine ?? input.since).some((said) => normaliseText(said) === text)) return { action: "drop", why: "duplicate" };
+  // One voice: a member the owner did not address speaks through its lead (its step's line), never in the chat.
+  if (input.member && !input.addressed) return input.memberStep ? { action: "note", why: "member" } : { action: "drop", why: "member" };
   // The report, unless it went on with the plan (then it is not the final one, and its words go on the card).
   if (input.turn === "report") return input.lead && input.planLive && input.changedPlan ? { action: "note", why: "plan_changed" } : { action: "post" };
   if (input.lead && input.planLive) {

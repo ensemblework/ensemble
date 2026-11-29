@@ -432,7 +432,8 @@ test("on its owner's plan, a crew step whose worker did the work and wrote nothi
   assert.deepEqual(agent.failures, []);
   step = await stepOf("Water the plants");
   assert.doesNotMatch(step.result ?? "", /could not do its step/);
-  assert.equal(agent.specs.filter((spec) => spec.prompt === REPLY_PROMPT).length, 2, "the step's turn and its one nudge, each asked once more for a reply");
+  // The step's turn and its one nudge, each asked once more for a reply; its lead's re-plan turn left it, so it was tried once more (the same again).
+  assert.equal(agent.specs.filter((spec) => spec.prompt === REPLY_PROMPT).length, 4, "the step's turn and its one nudge, each asked once more for a reply, twice");
   assert.deepEqual([step.status, step.outcome], ["blocked", "unverified"], "not verified: it never reported");
   assert.match(step.result ?? "", /^Not reported \(prose only\): Looked at: /, "what its tools did stands in for the words it never wrote");
   assert.ok(await h.prisma.task.findFirst({ where: { userId: owner.id, title: "Water the plants" } }), "the work is done");

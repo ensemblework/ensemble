@@ -626,7 +626,7 @@ async function execute(app: FastifyInstance, turnId: string): Promise<void> {
         },
       });
       // A parked turn's step goes on working: its owner's answer wakes it. A stopped one already ended its step. An unblock turn holds no step of its own.
-      if (outcome.status !== "done" && outcome.status !== "parked" && outcome.status !== "cancelled" && turn.reason !== UNBLOCK_REASON) await planTurnEnded(app, turn, outcome.error ? `Its node could not take its turn: ${truncateText(outcome.error, 300)}` : "Its node could not take its turn.");
+      if (outcome.status !== "done" && outcome.status !== "parked" && outcome.status !== "cancelled" && turn.reason !== UNBLOCK_REASON) await planTurnEnded(app, turn, outcome.error ? `Its node could not take its turn: ${truncateText(outcome.error, 300)}` : "Its node could not take its turn.", { infra: "turn_failed" });
     } finally {
       // Additions it never took are answered by the next turn, which reads their messages as usual.
       const left = closeSteering(turnId);
@@ -639,7 +639,7 @@ async function execute(app: FastifyInstance, turnId: string): Promise<void> {
     const failed = await prisma.nodeTurn
       .update({ where: { id: turnId }, data: { status: "failed", outcome: "failed", error: truncateText(safePublicError(error), 500), finishedAt: new Date() } })
       .catch(() => null);
-    if (failed && failed.reason !== UNBLOCK_REASON) await planTurnEnded(app, failed, "Its node's turn failed.").catch((problem: unknown) => app.log.error({ err: problem }, "Could not settle a plan turn"));
+    if (failed && failed.reason !== UNBLOCK_REASON) await planTurnEnded(app, failed, "Its node's turn failed.", { infra: "turn_failed" }).catch((problem: unknown) => app.log.error({ err: problem }, "Could not settle a plan turn"));
   } finally {
     slot.give();
     if (ran && !continues && !carried && !again) await turnChainEnded(app, head).catch((error: unknown) => app.log.warn({ err: error, turnId }, "Could not settle what a turn held"));
@@ -685,7 +685,7 @@ function scheduleLater(app: FastifyInstance, turn: Pick<NodeTurn, "id" | "nodeId
 async function retryLater(app: FastifyInstance, turn: NodeTurn, wait?: { runAfter: Date; outcome: "offline" }): Promise<boolean> {
   const node = await app.prisma.nodeAgent.findUnique({ where: { id: turn.nodeId }, select: { status: true } });
   if (node?.status !== "active") {
-    if (turn.reason !== UNBLOCK_REASON) await planTurnEnded(app, turn, "Its node was paused before it could try again.");
+    if (turn.reason !== UNBLOCK_REASON) await planTurnEnded(app, turn, "Its node was paused before it could try again.", { owner: true });
     return false;
   }
   const next = await app.prisma.nodeTurn.create({
@@ -778,7 +778,7 @@ export async function parkOffline(app: FastifyInstance, turn: NodeTurn, computer
 async function gaveUpOffline(app: FastifyInstance, turn: NodeTurn, computer: string, minutes: number): Promise<void> {
   const prisma = app.prisma;
   if (turn.planStep && turn.planId) {
-    await planTurnEnded(app, turn, `${computer} was offline for ${minutes} minutes, so this could not go on. It can be tried again once ${computer} is back.`);
+    await planTurnEnded(app, turn, `${computer} was offline for ${minutes} minutes, so this could not go on. It can be tried again once ${computer} is back.`, { owner: true });
     return;
   }
   const node = await prisma.nodeAgent.findUnique({ where: { id: turn.nodeId }, select: { slug: true, userId: true } });
@@ -826,7 +826,7 @@ export async function stopTurns(app: FastifyInstance, nodeIds: readonly string[]
   }
   for (const turn of dropped) {
     stopped.add(turn.id);
-    if (turn.planId && turn.reason !== UNBLOCK_REASON) await planTurnEnded(app, turn, "Stopped before it started.");
+    if (turn.planId && turn.reason !== UNBLOCK_REASON) await planTurnEnded(app, turn, "Stopped before it started.", { owner: true });
     await turnChainEnded(app, turn).catch((error: unknown) => app.log.warn({ err: error, turnId: turn.id }, "Could not settle what a turn held"));
   }
   return stopped.size;
@@ -908,7 +908,7 @@ export async function resumeTurn(
         ...(attempt ? { attempt } : {}),
       })
     : false;
-  if (!resumed) await planTurnEnded(app, turn, cut.error).catch((error: unknown) => app.log.error({ err: error }, "Could not settle a plan turn"));
+  if (!resumed) await planTurnEnded(app, turn, cut.error, { infra: "turn_failed" }).catch((error: unknown) => app.log.error({ err: error }, "Could not settle a plan turn"));
   return resumed;
 }
 
@@ -940,7 +940,7 @@ export async function recoverTurns(app: FastifyInstance): Promise<void> {
   const drop = old.filter((row) => !row.planId || !liveMission.has(row.planId));
   if (drop.length) {
     await prisma.nodeTurn.updateMany({ where: { id: { in: drop.map((row) => row.id) } }, data: { status: "failed", outcome: "cancelled", error: "Too old to run after a restart.", finishedAt: new Date(now) } });
-    for (const turn of drop) if (turn.planId) await planTurnEnded(app, turn, "Too old to run after a restart.").catch((error: unknown) => app.log.error({ err: error }, "Could not settle a plan turn"));
+    for (const turn of drop) if (turn.planId) await planTurnEnded(app, turn, "Too old to run after a restart.", { infra: "turn_failed" }).catch((error: unknown) => app.log.error({ err: error }, "Could not settle a plan turn"));
   }
   // Held captures their owner sent while those turns ran: a resumed turn shows its own, the rest are posted now.
   const places = [...running, ...drop].flatMap((turn) => (turn.roomId ? [{ roomId: turn.roomId, nodeId: turn.nodeId }] : []));

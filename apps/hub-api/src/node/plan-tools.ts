@@ -14,7 +14,7 @@ import { z } from "zod";
 import { Prisma, type NodeAgent, type NodeRoom, type PrismaClient } from "@prisma/client";
 import { defineTool, toolOk, ToolBlockedError, type AnyHubTool } from "../assistant/types.js";
 import { createPlan, kindFromRole, loadPlan, missionEnded, PlanError, planLimits, planVisibility, revisePlan, type PlanNode } from "./plans.js";
-import { ArtifactInput, assignmentPlan, BRIEF_MAX, Constraints, Deferral, mergeConstraints, PlanInput, RequirementInput, selfWorkProblems, specTestProblems, StepInput, validatePlan } from "./plan-contract.js";
+import { ArtifactInput, assignmentPlan, BRIEF_MAX, Constraints, Deferral, mergeConstraints, PlanInput, repointReplaced, RequirementInput, selfWorkProblems, specTestProblems, StepInput, validatePlan } from "./plan-contract.js";
 import { roleCharter } from "./charters.js";
 import { openConflicts } from "./missions-core.js";
 import { crewRoomFor, type NodeScope } from "./tools.js";
@@ -292,7 +292,7 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
         const exact = { destructive: true } as const;
         // A replacement takes the place of a stuck step: what it covers and checks, unless it says otherwise.
         const replaced = new Map<string, string>();
-        const added = (input.add ?? []).map((step) => {
+        const asGiven = (input.add ?? []).map((step) => {
           const oldId = step.replaces ? resolve(step.replaces, `Step “${step.id}” replaces “${step.replaces}”`, exact) : null;
           const old = oldId ? plan.data.steps.find((row) => row.id === oldId) : undefined;
           if (old?.supersededBy) problems.push(`Step “${old.id}” was already replaced by “${old.supersededBy}”.`);
@@ -309,6 +309,8 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
             ...(step.integrates ? { integrates: step.integrates.map((ref) => resolve(ref, `Step “${step.id}” integrates “${ref}”`, { prefer: "latest" })).filter((id): id is string => Boolean(id)) } : {}),
           };
         });
+        // A new step naming a step this revision replaces follows it to its replacement, as the plan's own steps do.
+        const added = repointReplaced(asGiven);
         const cancel = (input.cancel ?? []).map((ref) => resolve(ref, `cancel names “${ref}”`, exact)).filter((id): id is string => Boolean(id));
         if (members) problems.push(...selfWorkProblems(added.map((step) => ({ id: step.id, kind: step.kind, worker: nodes.get(step.to)?.node.id ?? step.to })), node.id, members));
         // The owner's change: the message of theirs this turn answers, as written; in a turn they did not start, the words you
@@ -333,7 +335,10 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
           problems.push(
             ...specTestProblems([
               ...plan.data.steps.filter((row) => !row.supersededBy && !replaced.has(row.id) && !cancel.includes(row.id)).map((row) => ({ id: row.id, kind: row.kind, after: row.after.map(repoint), verifies: row.verifies ? repoint(row.verifies) : null, tests: row.tests ?? null, who: row.handle, role: null })),
-              ...added.map((step) => ({ id: step.id, kind: step.kind, after: step.after, verifies: step.verifies ?? null, tests: step.tests ?? null, who: nodes.get(step.to)?.handle ?? step.to, role: roleOf(nodes.get(step.to)?.row) })),
+              ...added.map((step) => {
+                const old = step.replaces ? plan.data.steps.find((row) => row.id === step.replaces) : undefined;
+                return { id: step.id, kind: step.kind, after: step.after, verifies: step.verifies ?? null, tests: step.tests ?? null, who: nodes.get(step.to)?.handle ?? step.to, role: roleOf(nodes.get(step.to)?.row), ...(old ? { replaces: { id: old.id, who: old.handle } } : {}) };
+              }),
             ]),
           );
         }

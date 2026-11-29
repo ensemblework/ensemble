@@ -79,3 +79,17 @@ test("only a message that is nothing but a status question is one: a change afte
   for (const text of ["any update on the build?", "how's it going so far?", "@manager how long will it take? any update?"]) assert.equal(statusQuestion(text), true, text);
   for (const text of ["any update? we need dark mode too", "how's it going? put the tests in jest", "how's it going and can you use jest", "is it done? if not, skip the docs"]) assert.equal(statusQuestion(text), false, text);
 });
+
+test("one voice: in a crew a member speaks to the owner only when their message named it alone; its other words go on its step's line or nowhere", () => {
+  // crew-day (finding 13): the coder's watchdog note, after its plan step's run ended, answered the owner's "status?" in the chat.
+  const member = { lead: false, member: true, text: "Implementation is queued, and the tester is working. Verification and review are still waiting." } as const;
+  assert.deepEqual(verdict({ ...member, turn: "other", addressed: false }), { action: "drop", why: "member" }, "a watchdog note, a routed question: nothing for the owner");
+  assert.deepEqual(verdict({ ...member, turn: "other", addressed: false, memberStep: true }), { action: "note", why: "member" }, "its working step's line takes them, for its lead");
+  assert.deepEqual(verdict({ ...member, turn: "answer", addressed: false, since: [] }), { action: "drop", why: "member" }, "even an answer, when the owner's message was not to it");
+  assert.deepEqual(verdict({ ...member, turn: "answer", addressed: false, asked: true }), { action: "drop", why: "member" });
+  // The owner named it alone (or answered its own card): its answer posts, as any answer does.
+  assert.deepEqual(verdict({ ...member, turn: "answer", addressed: true }), { action: "post" });
+  assert.deepEqual(verdict({ ...member, turn: "answer", addressed: true, planLive: true, since: ["one", "two", "three"] }), { action: "post" });
+  // The lead is the crew's voice: the rule is the members'.
+  assert.deepEqual(verdict({ lead: true, member: false, turn: "answer", addressed: false }), { action: "post" });
+});

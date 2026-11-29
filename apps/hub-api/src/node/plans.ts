@@ -50,6 +50,7 @@ import {
   type Draft,
   type Effect,
   type Finish,
+  type Infra,
   type MissionState,
   type MissionStatus,
   type StepState,
@@ -57,7 +58,7 @@ import {
 } from "./missions-core.js";
 import { CHECKING_KINDS, parseReport, STEP_KINDS, withStrength, type StepKind, type StepOutcome } from "./report.js";
 import { renderConstraints, type ArtifactInput, type Constraints, type PlanInput, type ProofKind, type StepInput } from "./plan-contract.js";
-import { conflictsOf, contextLines, handoff, HANDOFF, reviewPart, specTests, storedPacket, testsLine, versionLines, type MissionArtifact, type PacketHeader, type StoredPacket } from "./packet.js";
+import { conflictsOf, contextLines, handoff, HANDOFF, retryLines, reviewPart, specTests, storedPacket, testsLine, versionLines, type MissionArtifact, type PacketHeader, type StoredPacket } from "./packet.js";
 import { OWNER_WORDS_STORED, ownerWordsOf, requestWords, withChange, type OwnerWords } from "./owner-words.js";
 import { weakestStrength } from "./board.js";
 import { activeHeuristics } from "./heuristics.js";
@@ -666,6 +667,8 @@ export async function finishStep(app: FastifyInstance, planId: string, stepId: s
     const owner = (await app.prisma.nodeMission.findUnique({ where: { id: planId }, select: { userId: true } }))?.userId;
     if (owner) outcome = { ...outcome, report: await withVisionChecks(app, { ownerId: owner, missionId: planId, stepId, report: outcome.report }) };
   }
+  // An attempt whose agent runs failed as often as one may is not tried again by itself (missions-core.ts `tryAgain`).
+  if (outcome.status === "blocked" && outcome.spent === undefined && (await stepRuns(app.prisma, planId, stepId, options.claimRun ? { except: options.claimRun } : {})).failed >= planLimits().maxStepFailures) outcome = { ...outcome, spent: true };
   let ended = false;
   await mutateMission({ prisma: app.prisma, app }, planId, async (draft, mission, { tx, rows }) => {
     if (options.claimRun) {
@@ -872,11 +875,13 @@ export async function endPlan(app: FastifyInstance, planId: string): Promise<voi
  * blocked, or the lead's report is given up, so the plan never waits forever. A no-op when the turn
  * already settled it, or when a run or card of the step is still to come back.
  */
-export async function planTurnEnded(app: FastifyInstance, turn: { id: string; planId: string | null; planStep: string | null }, why: string): Promise<void> {
+export async function planTurnEnded(app: FastifyInstance, turn: { id: string; planId: string | null; planStep: string | null }, why: string, how: { infra?: Infra; owner?: boolean } = {}): Promise<void> {
   if (!turn.planId) return;
   if (!turn.planStep) return afterReport(app, turn.planId, turn.id, { dropped: true });
   if (await stepPending(app.prisma, turn.planId, turn.planStep)) return;
-  await finishStep(app, turn.planId, turn.planStep, { status: "blocked", result: why, outcome: "blocked" });
+  // A turn that never ran or failed is started again once (missions-core.ts `tryAgain`); one its owner holds up (paused, stopped, offline) is not.
+  const owner = how.owner ? { report: { outcome: "blocked" as const, summary: why, blockedBy: "needs_owner" as const } } : {};
+  await finishStep(app, turn.planId, turn.planStep, { status: "blocked", result: why, outcome: "blocked", ...(how.infra ? { infra: how.infra } : {}), ...owner });
 }
 
 /** When the step's current attempt started: runs and cards from before it belong to an earlier attempt. */
@@ -1038,6 +1043,7 @@ export function stepNote(data: PlanData, step: PlanStep, reason: Attempt["reason
   if (reason === "nudge") {
     return "Your step is not reported yet. Report it now with node_step_report: outcome (done, pass, fail, partial, uncertain or blocked), a short summary, the commit in subject if you made one, and for a verification or review each check with its verdict and strength. A reply in prose does not count as a report.";
   }
+  if (reason === "retry") lines.push(...retryLines(step));
   if (reason === "repair") {
     const verify = data.steps.find((row) => row.id === current?.forVerify);
     const failed = verify?.attempts.filter((row) => row.outcome === "fail").at(-1);
@@ -1061,7 +1067,6 @@ export function stepNote(data: PlanData, step: PlanStep, reason: Attempt["reason
     );
   } else {
     if (reason === "amend") lines.push(`Attempt ${step.attempt} of your step: what it works from changed, so do it again with the new version (the changes are above).`);
-    if (reason === "retry") lines.push(`Attempt ${step.attempt} of your step: it was stuck, and it is to be tried again.`);
     lines.push(`Your step in @${data.leadHandle}'s plan (${stepTitle(data, step)}, ${step.kind}):`, step.brief, testsLine(data, step, reason, header?.testsBy ?? []));
     const covers = data.requirements.filter((row) => step.requirementIds.includes(row.id));
     if (covers.length) {
@@ -1113,7 +1118,10 @@ function decisionLines(data: Pick<PlanData, "steps">): string[] {
   const words: Record<Decision["how"], string> = { retry: "try it again", finish_without: "finish without it", forward: "redo it with the new version", keep: "keep its result as it is", replaced: "replace it" };
   return data.steps.flatMap((row) => {
     const decided = [...row.attempts].reverse().find((attempt) => attempt.decision)?.decision;
-    return decided ? [`- @${row.handle}: ${decided.by === "owner" ? "your owner" : "you"} chose to ${words[decided.how]}${row.supersededBy ? ` (replaced by step ${row.supersededBy})` : ""}.`] : [];
+    if (!decided) return [];
+    // Ensemble's own once-more (missions-core.ts `tryAgain`) is not a choice anyone made.
+    if (decided.by === "ensemble") return [`- @${row.handle}: it was stuck and was tried once more${decided.auto === "restart" ? " (it had ended without a report)" : ""}${row.supersededBy ? ` (replaced by step ${row.supersededBy})` : ""}.`];
+    return [`- @${row.handle}: ${decided.by === "owner" ? "your owner" : "you"} chose to ${words[decided.how]}${row.supersededBy ? ` (replaced by step ${row.supersededBy})` : ""}.`];
   });
 }
 
@@ -1226,9 +1234,10 @@ export function replanNote(data: PlanData): string {
     ...(others.length ? others.map((row) => resultLine(data, row)) : ["- (no other steps)"]),
     "",
     "For each stuck step, choose one:",
-    "- Replace it: node_plan_revise with a step that has replaces (the stuck step's id): another member, another agent or model, or a changed brief. The steps after it wait for the new one.",
+    "- Replace it: node_plan_revise with a step that has replaces (the stuck step's id): the same member to try again, another member, another agent or model, or a changed brief. The steps after it wait for the new one.",
+    "- Stuck on another member's part (their files or their step): add a step for that member that fixes it, and try the stuck step again after it (a step with replaces: the stuck step's id, the same member, after: [the fix]). The stuck step stays its member's.",
     "- A conflict: node_plan_revise resolve [{step, how: forward}] redoes it with the new version; how: keep accepts its result as it is.",
-    "- Leave it: your owner gets a card in the chat with the one decision it needs. Do not run the same thing again.",
+    "- Leave it: Ensemble tries it once more as it is, telling its member why it was stuck, while you have a turn left for it and its report does not say only your owner can unblock it; otherwise your owner gets a card in the chat with the one decision it needs.",
     "Then reply exactly (no reply).",
   ].join("\n");
 }
