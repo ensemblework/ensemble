@@ -379,6 +379,7 @@ export function nodeTools(scope: NodeScope): AnyHubTool[] {
           "Read another step of your plan in full: the result its worker reported (whole, never cut), its outcome and what it built or tested on. Use it when your update shows only the start of a result you must judge or build on.",
         input: z.object({ step: z.string().min(1).max(60).describe("The step's id, as your update names it.") }).strict(),
         isWrite: false,
+        readOnly: true,
         risk: "low",
         async run(_ctx, input) {
           const plan = await loadPlan(prisma, step.planId);
