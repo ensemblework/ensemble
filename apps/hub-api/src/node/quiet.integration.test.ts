@@ -452,3 +452,19 @@ test("questions held for a lead are found however many other questions wait, old
   const cards = (await read(ines, crew.id)).filter((row) => row.kind === "approval" && JSON.stringify(row.data).includes(held.id));
   assert.equal(cards.length, 1, "its owner's card");
 });
+
+test("a card inside a plan card counts as unread only while it waits for its owner; status lines never do", async () => {
+  const { postMessage } = await import("./store.js");
+  const ines = await person("Ines");
+  const { ids, crew } = await crewOf(ines, ["manager", "feature-engineer"]);
+  const unread = async () => (json(await ines.inject({ method: "GET", url: "/api/node/rooms" })).rooms as Array<{ id: string; unread: number }>).find((row) => row.id === crew.id)!.unread;
+  const { message: card } = await postMessage(h.prisma, { roomId: crew.id, userId: ines.id, authorKind: "node", authorNodeId: ids[0]!, kind: "plan", body: "Plan", data: {} });
+  await ines.inject({ method: "POST", url: `/api/node/rooms/${crew.id}/read`, payload: { seq: card.seq } });
+  const before = await unread();
+  const { message: ask } = await postMessage(h.prisma, { roomId: crew.id, userId: ines.id, authorKind: "node", authorNodeId: ids[1]!, kind: "approval", body: "@builder wants to run commands in graphkit", data: { type: "computer", status: "pending" }, planId: card.id, visibleTo: [ines.id] });
+  await postMessage(h.prisma, { roomId: crew.id, userId: ines.id, authorKind: "node", authorNodeId: ids[1]!, kind: "run", body: "Run", data: {}, planId: card.id });
+  await postMessage(h.prisma, { roomId: crew.id, userId: ines.id, authorKind: "node", kind: "status", body: "@builder joined", data: {} });
+  assert.equal(await unread(), before + 1, "the waiting card counts; the step's run card and the status line do not");
+  await h.prisma.nodeMessage.update({ where: { id: ask.id }, data: { data: { type: "computer", status: "allowed" } } });
+  assert.equal(await unread(), before, "answered: it is the plan card's again");
+});

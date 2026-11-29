@@ -197,11 +197,14 @@ async function roomList(prisma: PrismaClient, accountId: string) {
       const tabs = row.room.kind === "room";
       // Unread is news: not the reader's own messages, nor status lines (joins, stops, reminders).
       const notMine = { NOT: [{ authorKind: "human", userId: accountId }, { kind: "status" }] };
+      // A card inside a plan card counts only while it waits for its owner: the website shows it in the plan card, and
+      // nothing else in the Node app counts it (the Hub's Needs me leaves a node's computer cards out).
+      const unreadable = { OR: [{ planId: null }, { kind: "approval", data: { path: ["status"], equals: "pending" } }] };
       const [last, unread, crew, view] = await Promise.all([
         // Cards inside a plan card (a step's run, permission or computer card) are not separate messages: no preview, no unread.
         prisma.nodeMessage.findFirst({ where: { roomId: row.roomId, planId: null, ...visibleWhere(accountId), ...joinedFilter(row.room.kind, row.joinedAt) }, orderBy: { seq: "desc" } }),
-        prisma.nodeMessage.count({ where: { roomId: row.roomId, planId: null, seq: { gt: row.readSeq }, ...(tabs ? { visibleTo: { isEmpty: true } } : visibleWhere(accountId)), ...joinedFilter(row.room.kind, row.joinedAt), ...notMine } }),
-        tabs ? prisma.nodeMessage.count({ where: { roomId: row.roomId, planId: null, seq: { gt: row.readSeqCrew }, visibleTo: { has: accountId }, ...joinedFilter(row.room.kind, row.joinedAt), ...notMine } }) : Promise.resolve(0),
+        prisma.nodeMessage.count({ where: { roomId: row.roomId, AND: [unreadable], seq: { gt: row.readSeq }, ...(tabs ? { visibleTo: { isEmpty: true } } : visibleWhere(accountId)), ...joinedFilter(row.room.kind, row.joinedAt), ...notMine } }),
+        tabs ? prisma.nodeMessage.count({ where: { roomId: row.roomId, AND: [unreadable], seq: { gt: row.readSeqCrew }, visibleTo: { has: accountId }, ...joinedFilter(row.room.kind, row.joinedAt), ...notMine } }) : Promise.resolve(0),
         roomView(prisma, accountId, row.room),
       ]);
       return {
