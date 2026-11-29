@@ -16,7 +16,7 @@ import type { AttemptReason, Conflict } from "./missions-core.js";
 import { integrationPart, placeLines, sameCandidate, type Place } from "./parallel.js";
 import type { PlanData, PlanStep } from "./plans.js";
 import { candidateKey, CHECKING_KINDS, type Candidate, type Check } from "./report.js";
-import { boundedWords } from "./owner-words.js";
+import { boundedWords, newestChange } from "./owner-words.js";
 
 /** The longest prompt a session call takes (StartInput and SendInput in node/sessions.ts). */
 export const PACKET_LIMIT = 6000;
@@ -62,9 +62,11 @@ export type PacketHeader = {
   returnChannel: { roomId: string; private: boolean };
   /**
    * The owner's own words (node/owner-words.ts), as bounded for the packet: the request and their changes so far.
-   * `base`: how many of the changes the step's first version already had; later ones are its owner's changes.
+   * `times`: when each change was sent; `seen`: when the newest change the step's first version had was sent (null:
+   * it had none). A change sent after `seen` is its owner's change. `base`: how many of `changes` the first version
+   * had (packets from before `times` were kept go by it alone).
    */
-  owner?: { request: string | null; changes: string[]; base: number };
+  owner?: { request: string | null; changes: string[]; base: number; times?: string[]; seen?: string | null };
   /** The worker's charter (node/templates.ts workCharter), and the crew in one line each. */
   charter?: string | null;
   crew?: string[];
@@ -303,10 +305,18 @@ function inputLines(data: PlanData, step: PlanStep, who: PacketWho): string[] {
   return lines;
 }
 
+/** Which of the header's changes are its owner's changes since the step's first version (by when they were sent). */
+function splitChanges(owner: NonNullable<PacketHeader["owner"]>): { earlier: string[]; fresh: string[] } {
+  if (!owner.times || owner.times.length !== owner.changes.length || owner.seen === undefined) return { earlier: owner.changes.slice(0, owner.base), fresh: owner.changes.slice(owner.base) };
+  const seen = owner.seen;
+  const isFresh = (index: number) => seen === null || owner.times![index]! > seen;
+  return { earlier: owner.changes.filter((_, index) => !isFresh(index)), fresh: owner.changes.filter((_, index) => isFresh(index)) };
+}
+
 /** The owner's changes the step's first version did not have, verbatim: what to take in now. */
 export function ownerChangeSection(header: Pick<PacketHeader, "owner">): string {
   const owner = header.owner;
-  const fresh = owner ? owner.changes.slice(owner.base) : [];
+  const fresh = owner ? splitChanges(owner).fresh : [];
   if (!fresh.length) return "";
   return [
     `Your owner changed what they asked for after your part was first given${fresh.length > 1 ? " (oldest first)" : ""}. Their words, as written:`,
@@ -319,7 +329,7 @@ export function ownerChangeSection(header: Pick<PacketHeader, "owner">): string 
 function ownerWordsSection(header: Pick<PacketHeader, "owner">): string {
   const owner = header.owner;
   if (!owner?.request && !owner?.changes.length) return "";
-  const earlier = owner.changes.slice(0, owner.base);
+  const earlier = splitChanges(owner).earlier;
   return [
     owner.request ? `What your owner asked, as written (their words are the authority; your lead's brief is how this step serves them):\n“${owner.request}”` : "",
     earlier.length ? `Then they changed it:\n${earlier.map((text) => `“${text}”`).join("\n")}` : "",
@@ -502,8 +512,10 @@ export function amendmentBetween(previous: PacketHeader, next: Omit<PacketHeader
   if (previous.target.computerId !== next.target.computerId || previous.target.folder !== next.target.folder) changes.push(`Where it runs: ${next.target.folder ?? "its node's choice"}${next.target.computerId ? ` on ${next.target.computerId}` : ""}.`);
   else keeps.push("where it runs");
   if (previous.returnChannel.roomId !== next.returnChannel.roomId || previous.returnChannel.private !== next.returnChannel.private) changes.push("Its result goes to a different conversation.");
+  // New changes: sent after the newest the previous version had (by count, for a previous version without times).
+  const heardAt = previous.owner?.times?.length ? previous.owner.times.reduce((newest, at) => (at > newest ? at : newest)) : null;
   const heard = previous.owner?.changes.length ?? 0;
-  const said = next.owner?.changes.length ?? 0;
+  const said = next.owner?.times && (heardAt !== null || !heard) ? heard + next.owner.times.filter((at) => heardAt === null || at > heardAt).length : (next.owner?.changes.length ?? 0);
   if (said > heard) changes.push(`Your owner changed what they asked for (${said - heard === 1 ? "their words are" : `${said - heard} changes, in their words, are`} under “Owner's change”).`);
   else if (next.owner?.request) keeps.push("your owner's words");
   return { changes, keeps };
@@ -591,9 +603,11 @@ function ownerOf(data: Pick<PlanData, "ownerWords">, who: PacketWho): Pick<Packe
   const words = data.ownerWords;
   if (!words || (!words.request && !words.changes.length)) return {};
   const bounded = boundedWords(words, who.ownerWordsChars ?? 1_500);
-  // The first version has every change so far as its owner's words; a later one keeps that count (a version before any had none).
-  const base = Math.min(who.previous ? (who.previous.owner?.base ?? 0) : bounded.changes.length, bounded.changes.length);
-  return { owner: { request: bounded.request, changes: bounded.changes, base } };
+  // The first version has every change so far as its owner's words; a later one keeps when the newest of those was sent.
+  const previous = who.previous?.owner;
+  const seen = !who.previous ? newestChange(words) : previous?.seen !== undefined ? previous.seen : previous?.times?.length ? (previous.times[Math.min(previous.base, previous.times.length) - 1] ?? null) : null;
+  const base = bounded.times.filter((at) => seen !== null && at <= seen).length;
+  return { owner: { request: bounded.request, changes: bounded.changes, base, times: bounded.times, seen } };
 }
 
 /**

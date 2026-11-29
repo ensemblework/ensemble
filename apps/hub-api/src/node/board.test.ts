@@ -97,7 +97,7 @@ test("the owner's words: the request as written, each change kept, and bounded f
   assert.equal(start.request, "Build graphkit with bfs and dfs.");
   const changed = withChange(withChange(start, { text: "Ascending order everywhere.", at: "t1", steps: [] }), { text: "Add connected_components().", at: "t2", steps: ["s1"] });
   assert.deepEqual(ownerWordsOf({ ownerWords: changed }), changed, "read back as stored");
-  assert.deepEqual(boundedWords(changed, 1_500), { request: "Build graphkit with bfs and dfs.", changes: ["Ascending order everywhere.", "Add connected_components()."], left: 0 });
+  assert.deepEqual(boundedWords(changed, 1_500), { request: "Build graphkit with bfs and dfs.", changes: ["Ascending order everywhere.", "Add connected_components()."], times: ["t1", "t2"], left: 0 });
   const many = Array.from({ length: 30 }, (_, index) => ({ text: `Change ${index}: ${"x".repeat(400)}`, at: `t${index}`, steps: [] })).reduce(withChange, requestWords("r".repeat(3_000), "t"));
   assert.equal(many.changes.length, OWNER_WORDS_STORED.changes, "the newest are kept");
   const bounded = boundedWords(many, 1_500);

@@ -47,8 +47,9 @@ const cut = (value: string, max: number) => (value.length <= max ? value : `${va
  * The words as a packet carries them, within about `chars` characters: the newest changes whole while they fit
  * (each at least 200 characters), the rest of the room for the request; a change left out is counted.
  */
-export function boundedWords(words: OwnerWords, chars: number): { request: string | null; changes: string[]; left: number } {
+export function boundedWords(words: OwnerWords, chars: number): { request: string | null; changes: string[]; times: string[]; left: number } {
   const changes: string[] = [];
+  const times: string[] = [];
   let room = chars;
   const reserve = words.request ? Math.min(words.request.length, Math.max(300, Math.floor(chars / 3))) : 0;
   for (const change of [...words.changes].reverse()) {
@@ -56,7 +57,13 @@ export function boundedWords(words: OwnerWords, chars: number): { request: strin
     if (space < 200) break;
     const kept = cut(change.text, space);
     changes.unshift(kept);
+    times.unshift(change.at);
     room -= kept.length;
   }
-  return { request: words.request ? cut(words.request, Math.max(200, room)) : null, changes, left: words.changes.length - changes.length };
+  return { request: words.request ? cut(words.request, Math.max(200, room)) : null, changes, times, left: words.changes.length - changes.length };
+}
+
+/** When the newest of these changes was sent, or null when there is none. */
+export function newestChange(words: Pick<OwnerWords, "changes">): string | null {
+  return words.changes.reduce<string | null>((newest, change) => (change.at && (!newest || change.at > newest) ? change.at : newest), null);
 }
