@@ -88,6 +88,8 @@ type Deps = {
   find?: (dataHome: string) => Promise<FfmpegInfo[]>;
   /** How the archive is fetched (tests fake Playwright's mirrors). */
   download?: typeof fetch;
+  /** How the checked build is moved into place (tests stand in for another install finishing first). */
+  move?: (from: string, to: string) => Promise<void>;
   downloadTimeoutMs?: number;
   ledger?: (entry: EncoderLedgerEntry) => Promise<void>;
   /** The pinned build; null for a computer with none. */
@@ -151,13 +153,18 @@ async function downloadArchive(pin: PinnedFfmpeg, fetchImpl: typeof fetch, timeo
       for (let hop = 0; ; hop += 1) {
         const response = await fetchImpl(url, { redirect: "manual", signal, headers: { "User-Agent": "Ensemble capture setup" } });
         if (response.status >= 300 && response.status < 400) {
+          // A redirect's own body is not read: let it go before the next hop, so its connection is not held.
+          await response.body?.cancel().catch(() => undefined);
           const next = response.headers.get("location");
           const to = next ? new URL(next, url).toString() : "";
           if (!to || hop >= 4 || !isPlaywrightAddress(to)) throw new Error(`${new URL(url).hostname} redirected to ${to ? new URL(to).host || to : "nowhere"}, which is not Playwright's own address over HTTPS`);
           url = to;
           continue;
         }
-        if (!response.ok) throw new Error(`${new URL(url).hostname} answered ${response.status}`);
+        if (!response.ok) {
+          await response.body?.cancel().catch(() => undefined);
+          throw new Error(`${new URL(url).hostname} answered ${response.status}`);
+        }
         const bytes = await bodyWithin(response, pin.archiveBytes + 1_000_000);
         if (!bytes) throw new Error(`${new URL(url).hostname} sent more than the archive's size`);
         return { bytes, url };
@@ -171,7 +178,17 @@ async function downloadArchive(pin: PinnedFfmpeg, fetchImpl: typeof fetch, timeo
 }
 
 /** Downloads the pinned build out of sight, checks it, and only then puts it where Ensemble looks for encoders. Never throws. */
-async function installChecked(dataHome: string, pin: PinnedFfmpeg, deps: Required<Pick<Deps, "find" | "download" | "ledger" | "downloadTimeoutMs">>, folder: Folder): Promise<Outcome> {
+/** Whether `dir` holds a finished build of this pin: Playwright's marker and a binary with the pinned SHA-256. */
+async function completeBuild(dir: string, pin: PinnedFfmpeg): Promise<boolean> {
+  try {
+    await stat(join(dir, "INSTALLATION_COMPLETE"));
+    return (await sha256Of(join(dir, pin.file))) === pin.sha256;
+  } catch {
+    return false;
+  }
+}
+
+async function installChecked(dataHome: string, pin: PinnedFfmpeg, deps: Required<Pick<Deps, "find" | "download" | "ledger" | "downloadTimeoutMs" | "move">>, folder: Folder): Promise<Outcome> {
   const installDir = playwrightBrowsersDir(dataHome);
   const what = `Playwright's ffmpeg build ${pin.revision}`;
   let staging: string | null = null;
@@ -204,8 +221,13 @@ async function installChecked(dataHome: string, pin: PinnedFfmpeg, deps: Require
     // Playwright's own marker: a build without it is one its installer did not finish, and is not looked at.
     await writeFile(join(build, "INSTALLATION_COMPLETE"), "");
     const target = join(installDir, `ffmpeg-${pin.revision}`);
-    await rm(target, { recursive: true, force: true });
-    await rename(build, target);
+    try {
+      await rm(target, { recursive: true, force: true });
+      await deps.move(build, target);
+    } catch (error) {
+      // Another install (a second Ensemble process) put a finished, checked build there first: that one is used.
+      if (!(await completeBuild(target, pin))) throw error;
+    }
     const path = join(target, pin.file);
     const choice = chooseVideoEncoder(await deps.find(dataHome));
     if (!choice) return { ok: false, message: `${CANNOT} it installed but does not encode video here. ${SETUP}` };
@@ -250,7 +272,7 @@ export async function videoEncoder(options: { dataHome?: string; offline?: boole
   if (!installing) {
     if (folder.failedAt && Date.now() - folder.failedAt < RETRY_AFTER_MS) return { choice: null, installed: false, message: folder.failure };
     if (!pin) return { choice: null, installed: false, message: `No video encoder on this computer, and Ensemble has no checksum for its own on this computer (${process.platform} ${process.arch}, Playwright's ffmpeg build ${playwrightRevisions().ffmpeg}), so it downloads nothing by itself. ${SETUP}` };
-    installing = folder.installing = installChecked(dataHome, pin, { find, download: options.download ?? fetch, downloadTimeoutMs: options.downloadTimeoutMs ?? DOWNLOAD_TIMEOUT_MS, ledger: options.ledger ?? writeLedger }, folder)
+    installing = folder.installing = installChecked(dataHome, pin, { find, download: options.download ?? fetch, downloadTimeoutMs: options.downloadTimeoutMs ?? DOWNLOAD_TIMEOUT_MS, move: options.move ?? rename, ledger: options.ledger ?? writeLedger }, folder)
       .then((outcome) => {
         if (outcome.ok) folder.failedAt = 0;
         else {

@@ -31,8 +31,10 @@ function finder(probes: string[]) {
   };
 }
 
-type Asked = { url: string; redirect: RequestRedirect | undefined };
+type Asked = { url: string; redirect: RequestInit["redirect"] };
 type Answer = Buffer | { status: number; location?: string } | "hang";
+/** Redirect bodies a test can see cancelled. */
+const cancelled: string[] = [];
 
 /** Playwright's mirrors, faked: each address answers as the test says (the archive, a status, a redirect, or never); every request is recorded. */
 function mirrors(answers: Record<string, Answer | Answer[]>, asked: Asked[] = []): typeof fetch {
@@ -46,7 +48,9 @@ function mirrors(answers: Record<string, Answer | Answer[]>, asked: Asked[] = []
     if (answer === "hang")
       return new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason ?? new DOMException("aborted", "AbortError"))));
     if (Buffer.isBuffer(answer)) return new Response(answer, { status: 200, headers: { "content-type": "application/zip", "content-length": String(answer.length) } });
-    return new Response(null, { status: answer.status, headers: answer.location ? { location: answer.location } : {} });
+    // A redirect comes with a small body, as servers send one; it is let go before the next hop.
+    const body = answer.location ? new ReadableStream({ start: (controller) => controller.enqueue(new TextEncoder().encode("Moved")), cancel: () => void cancelled.push(url) }) : null;
+    return new Response(body, { status: answer.status, headers: answer.location ? { location: answer.location } : {} });
   }) as typeof fetch;
 }
 
@@ -281,4 +285,34 @@ test("the pinned checksums are Playwright's ffmpeg build that the bundled playwr
   }
   assert.equal(pinnedFfmpeg("win32", "arm64", 1011), null);
   assert.equal(pinnedFfmpeg("linux", "x64", 1012), null);
+});
+
+test("a redirect's body is let go before the next hop; a move that fails because a complete, checked build is already there is a success", async () => {
+  resetEncoderInstallForTests();
+  cancelled.length = 0;
+  const done = await videoEncoder({ dataHome: await home(), find: finder([]), download: real(ARCHIVE), ledger: async () => undefined, pin: PIN, waitMs: 5_000 });
+  assert.equal(done.installed, true);
+  assert.deepEqual(cancelled, [FROM], "the redirect's body was cancelled");
+
+  // Another install (a second process) finished first: the rename fails, but what is there is complete and checked.
+  resetEncoderInstallForTests();
+  const dataHome = await home();
+  const other = async (from: string, to: string) => {
+    await mkdir(to, { recursive: true });
+    await writeFile(join(to, "ffmpeg-linux"), GENUINE, { mode: 0o755 });
+    await writeFile(join(to, "INSTALLATION_COMPLETE"), "");
+    throw Object.assign(new Error(`ENOTEMPTY: directory not empty, rename '${from}' -> '${to}'`), { code: "ENOTEMPTY" });
+  };
+  const raced = await videoEncoder({ dataHome, find: finder([]), download: real(ARCHIVE), move: other, ledger: async () => undefined, pin: PIN, waitMs: 5_000 });
+  assert.equal(raced.choice?.codec, "h264", raced.message ?? "");
+  // One that is not complete or not checked is not taken: the failure stands.
+  resetEncoderInstallForTests();
+  const broken = async (_from: string, to: string) => {
+    await mkdir(to, { recursive: true });
+    await writeFile(join(to, "ffmpeg-linux"), Buffer.from("half a binary"));
+    throw Object.assign(new Error("EBUSY: resource busy"), { code: "EBUSY" });
+  };
+  const failed = await videoEncoder({ dataHome: await home(), find: finder([]), download: real(ARCHIVE), move: broken, ledger: async () => undefined, pin: PIN, waitMs: 5_000 });
+  assert.equal(failed.choice, null);
+  assert.match(failed.message ?? "", /EBUSY/);
 });
