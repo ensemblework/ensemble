@@ -35,7 +35,6 @@ test("the computer says what a capture shows, and flags what must stay held what
     ["a page of a site the owner never captures", { front: { name: "Firefox", id: "firefox", window: "Inbox - Mail" }, apps: [app("Firefox", [{ title: "Inbox - Mail" }])], documents: [{ app: "Firefox", url: "https://mail.example.com/inbox", window: "Inbox - Mail", active: true }], sites: { never: ["mail.example.com"], preview: [] } }, { browser: true, flagged: "It shows a page of mail.example.com, a site you never capture or preview first." }],
     ["a browser whose page cannot be read, while the owner keeps site rules", { front: { name: "Firefox", id: "firefox", window: "Something" }, apps: [app("Firefox", [{ title: "Something" }])], sites: { never: [], preview: ["bank.example"] } }, { flagged: "A browser shows a page that cannot be checked against the sites you never capture or preview first." }],
     ["a browser without site rules is fine", { front: { name: "Firefox", id: "firefox", window: "Docs" }, apps: [app("Firefox", [{ title: "Docs" }])] }, { browser: true, flagged: null }],
-    ["the owner used the computer while it recorded", { takenOver: true }, { flagged: "Your owner used the computer while it recorded." }],
     ["nothing in front could be read", { front: null }, { flagged: "What it shows could not be read, so it cannot be checked." }],
     ["the windows could not be listed", { apps: null }, { flagged: "The windows on the screen could not be listed, so it cannot be checked." }],
   ];
@@ -45,29 +44,35 @@ test("the computer says what a capture shows, and flags what must stay held what
   }
 });
 
-test("the server releases a desktop capture only when the owner's own message this turn asked for exactly it", () => {
+test("the server releases a desktop screenshot only when the owner's own message this turn asked for exactly it", () => {
   const owner = (over: Partial<ShownInput> = {}) => shownOnScreen({ ...base, screen: "owner", front: { name: "Firefox", id: "firefox", window: "Docs" }, apps: [app("Firefox", [{ title: "Docs" }])], ...over });
+  const busy = owner({ apps: [app("Firefox", [{ title: "Docs" }]), app("Thunderbird", [{ title: "Inbox" }]), app("gedit", [{ title: "notes.txt" }])] });
   const agentSettings = shownOnScreen(base);
   const agentEditor = shownOnScreen({ ...base, front: { name: "Text Editor", id: "org.gnome.TextEditor", window: "notes" }, apps: [app("Text Editor", [{ title: "notes" }], "org.gnome.TextEditor")] });
   const rows: Array<[string, string | undefined, "screenshot" | "video", ShownOnScreen, boolean, RegExp]> = [
-    ["the owner asked for a screenshot of their screen", "Send me a screenshot of my screen", "screenshot", owner(), true, /screen/],
-    ["their whole screen, in other words", "can you grab a picture of what's on my screen?", "screenshot", owner(), true, /screen/],
-    ["the app they named, on the agent screen", "Open the About page of the system Settings on my computer, tell me the exact OS version it shows, and send me a screenshot of that page.", "screenshot", agentSettings, true, /Settings/],
+    ["the owner asked for a screenshot of their screen, only one app on it", "Send me a screenshot of my screen", "screenshot", owner(), true, /their screen/],
+    ["a screen shot, in two words", "Take a screen shot of the screen and send it", "screenshot", owner(), true, /their screen/],
+    ["capture the screen", "Please capture my screen for me", "screenshot", owner(), true, /their screen/],
+    ["a picture of the screen", "take a picture of my screen", "screenshot", owner(), true, /their screen/],
+    ["the app they named, on the agent screen (cu-screenshot)", "Open the About page of the system Settings on my computer, tell me the exact OS version it shows, and send me a screenshot of that page.", "screenshot", agentSettings, true, /Settings/],
     ["a zoom of the app they named", "Screenshot the Settings window for me", "screenshot", shownOnScreen({ ...base, whole: false }), true, /Settings/],
+    ["their whole screen with other windows showing keeps the preview", "Send me a screenshot of my screen", "screenshot", busy, false, /other windows show on the screen too \(Thunderbird, gedit\)/],
     ["they asked for Settings, the capture is of another window", "Send me a screenshot of Settings", "screenshot", owner({ front: { name: "Files", id: "org.gnome.Nautilus", window: "Home" }, apps: [app("Files", [{ title: "Home" }])] }), false, /did not ask for .*Files/],
     ["they named the app, but other windows show too", "Send me a screenshot of Settings", "screenshot", shownOnScreen({ ...base, screen: "owner", apps: [base.apps![0]!, app("Mail", [{ title: "Inbox" }])] }), false, /Mail/],
+    ["the app named in another sentence than the screenshot", "Open Settings. Then send me a screenshot.", "screenshot", agentSettings, false, /did not ask for a screenshot of/],
     ["they asked in an earlier turn (this turn has no message of theirs)", "", "screenshot", owner(), false, /this turn's own message/],
     ["a message from someone else, or a helper (no owner's message)", undefined, "screenshot", owner(), false, /this turn's own message/],
-    ["they asked for a recording, the capture is a screenshot", "Record a video of my screen", "screenshot", owner(), false, /recording, not a screenshot/],
-    ["they asked for a screenshot, the capture is a recording", "Take a screenshot of my screen", "video", owner(), false, /screenshot, not a recording/],
-    ["a recording of their screen they asked for", "Record my screen for about 10 seconds and send me the video", "video", owner(), true, /screen/],
+    ["a recording, even one they asked for, keeps the preview", "Record my screen for about 10 seconds and send me the video", "video", owner(), false, /Recordings always wait/],
     ["they said not to", "Check the version but don't send me a screenshot of my screen", "screenshot", owner(), false, /did not ask for a screenshot/],
     ["no capture asked for at all", "What OS version is on my computer?", "screenshot", agentSettings, false, /did not ask for a screenshot/],
+    ["photos on the desktop are not a screenshot", "Move the photos on my desktop into the Pictures folder", "screenshot", owner(), false, /did not ask for a screenshot/],
+    ["a question about the screen is not a screenshot", "What's on my screen? Also tidy the images folder", "screenshot", owner(), false, /did not ask for a screenshot/],
+    ["a capture card is not a screen capture", "My display is flickering since I plugged in the capture card", "screenshot", owner(), false, /did not ask for a screenshot/],
+    ["video clips on the desktop are not a screenshot", "Clean up the video clips on my desktop", "screenshot", owner(), false, /did not ask for a screenshot/],
+    ["the desktop alone is not the screen", "Send me a screenshot of my desktop folder", "screenshot", owner(), false, /did not ask for a screenshot of Firefox/],
     ["their screen, but the capture is of the agent's private screen", "Send me a screenshot of my screen", "screenshot", agentSettings, false, /did not ask for .*Settings/],
     ["the agent's screen, asked for by them", "Show me a screenshot of your screen", "screenshot", agentEditor, true, /your screen/],
     ["the agent's screen, with system settings they did not name on it", "Show me a screenshot of your screen", "screenshot", agentSettings, false, /system settings, which their message did not name/],
-    ["their screen, with a terminal they did not name on it", "Screenshot my screen please", "screenshot", owner({ apps: [app("Firefox", [{ title: "Docs" }]), app("Terminal", [{ title: "bash" }], "org.gnome.Ptyxis")] }), false, /Terminal, a terminal/],
-    ["their screen, with the terminal they named", "Screenshot my screen with the terminal open", "screenshot", owner({ apps: [app("Firefox", [{ title: "Docs" }]), app("Terminal", [{ title: "bash" }], "org.gnome.Ptyxis")] }), true, /screen/],
     ["a saved secret on it, though they asked", "Send me a screenshot of my screen", "screenshot", owner({ text: ["key s3cret-value-1234"], secrets: ["s3cret-value-1234"] }), false, /saved secret or a key/],
     ["a page they never capture, though they asked", "Send me a screenshot of my screen", "screenshot", owner({ documents: [{ app: "Firefox", url: "https://bank.example/accounts", window: "Docs", active: true }], sites: { never: ["bank.example"], preview: [] } }), false, /never capture/],
     ["a password manager on it, though they named it", "Send me a screenshot of KeePassXC", "screenshot", shownOnScreen({ ...base, screen: "owner", front: { name: "KeePassXC", id: null, window: "Passwords" }, apps: [app("KeePassXC", [{ title: "Passwords" }])] }), false, /password manager/],

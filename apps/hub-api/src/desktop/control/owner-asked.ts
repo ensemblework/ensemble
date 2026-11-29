@@ -1,20 +1,23 @@
 /**
- * When a desktop capture skips its owner's preview (docs/35 §8.16.5, docs/24 §8). Every screenshot or
+ * When a desktop screenshot skips its owner's preview (docs/35 §8.16.5, docs/24 §8). Every screenshot or
  * recording of a screen is held for the owner's preview, since nothing can check a picture of a screen
- * for secrets. The one exception: the owner's own message that started this turn asked for exactly this
- * capture, and nothing the computer checks flagged it.
+ * for secrets. The one exception: a screenshot the owner's own message that started this turn asked for
+ * exactly, of a screen where only that app's window shows, which nothing the computer checks flagged.
+ * A recording always keeps the preview: what showed while it recorded and closed before it ended is
+ * never checked.
  *
- * - On the computer, `shownOnScreen` says what a capture shows, from the desktop's accessibility (the app
- *   in front, its window, the other apps with a window showing, the pages browsers show) and flags what
- *   must stay held whatever was asked: a saved secret's value or a key's shape in the front app's text, a
- *   password manager or banking app showing, a page of a site the owner never captures or previews first
- *   (or a browser whose page cannot be read while the owner keeps such sites), the owner at the computer
- *   during a recording, or nothing readable.
+ * - On the computer, `shownOnScreen` says what a screenshot shows, from the desktop's accessibility at the
+ *   moment of its picture (the app in front, its window, the other apps with a window showing, the pages
+ *   browsers show) and flags what must stay held whatever was asked: a saved secret's value or a key's
+ *   shape in the front app's text (or that text unreadable), a password manager or banking app showing,
+ *   a page of a site the owner never captures or previews first (or a browser whose page cannot be read
+ *   while the owner keeps such sites), or nothing readable.
  * - On the server, `ownerAskedFor` decides from the owner's message alone, never from the model's words or
- *   text in tools and pages: it asks for this kind of capture (a screenshot or a recording, not said
- *   not to), and for this target: their screen (or the agent's, "your screen") as a whole, with every
- *   sensitive app on it named; or the app in front, named by its name or (not for a browser, whose
- *   title a page sets) its window's title, with no other app's window showing.
+ *   text in tools and pages: one sentence of it asks for a screenshot in so many words (a screenshot or
+ *   screen shot, capturing or taking a picture of a screen; never photos, images or a capture card), not
+ *   after a "don't", and names its target: their screen (or the agent's, "your screen"; the desktop
+ *   alone is a folder too), with every sensitive app on it named; or the app in front, by its name or
+ *   (not for a browser, whose title a page sets) its window's title. Only that app's window shows.
  */
 import { hideSecretValues, redactKeys } from "../../lib/redact.js";
 import { siteRule } from "../../browser/privacy.js";
@@ -39,8 +42,6 @@ export type ShownInput = {
   secrets: readonly string[];
   /** The sites the owner never captures, and those they preview first. */
   sites: { never: readonly string[]; preview: readonly string[] };
-  /** A recording during which the owner used the computer. */
-  takenOver?: boolean;
 };
 
 /** The desktop's own shell and panels: never an app on the screen. */
@@ -66,7 +67,6 @@ export function shownOnScreen(input: ShownInput): ShownOnScreen {
   const flag = (): string | null => {
     if (!front) return "What it shows could not be read, so it cannot be checked.";
     if (!input.apps) return "The windows on the screen could not be listed, so it cannot be checked.";
-    if (input.takenOver) return "Your owner used the computer while it recorded.";
     if ([front.name, front.window ?? "", ...input.text].some((text) => looksSecret(text, input.secrets))) return "It shows text that looks like a saved secret or a key.";
     const locked = [...sensitive.values()].find((app) => app.category === "password_manager" || app.category === "banking");
     if (locked) return `It shows ${locked.name}, ${SENSITIVE_WORDS[locked.category]}.`;
@@ -100,11 +100,12 @@ export function shownOnScreen(input: ShownInput): ShownOnScreen {
 
 // ── the server's decision ─────────────────────────────────────────────────
 
-const SHOT = /\b(?:screen\s*shots?|screen\s*grabs?|screen\s*caps?|snap\s*shots?|pictures?|photos?|images?|captures?|capturing)\b/gi;
-const VIDEO = /\b(?:record(?:s|ed|ing)?|videos?|screen\s*casts?|clips?|gifs?|footage)\b/gi;
+/** An explicit request for a screenshot: the word itself, or capturing or taking a picture of a screen. Never a generic noun (photos, images, a capture card). */
+const SHOT = /\b(?:screen\s*shots?|screen\s*grabs?|screen\s*caps?|screen\s*captures?)\b|\b(?:capture|picture of|snapshot of|photo of)\s+(?:my|the|your)\s+(?:own\s+|whole\s+|entire\s+)?screens?\b/gi;
 const NEGATION = /\b(?:don'?t|do not|never|no need to|without|not)\b/i;
-const OWNER_SCREEN = /\b(?:my|the|this)\s+(?:(?:whole|entire|full|main|computer'?s?)\s+)?(?:screens?|desktops?|displays?|monitors?)\b|\bwhat'?s on (?:my|the) screen\b/i;
-const AGENT_SCREEN = /\byour\s+(?:own\s+)?(?:screens?|desktops?)\b|\bagent(?:'s)?\s+screen\b/i;
+/** The owner's own screen, or the agent's ("your screen"). The desktop alone is not the screen (it is also a folder). */
+const OWNER_SCREEN = /\b(?:my|the)\s+(?:own\s+|whole\s+|entire\s+|full\s+|main\s+)?screens?\b/i;
+const AGENT_SCREEN = /\byour\s+(?:own\s+)?screens?\b|\bagent(?:'s)?\s+screen\b/i;
 /** Words a window title often is that name no app. */
 const GENERIC = new Set(["app", "apps", "window", "windows", "screen", "page", "home", "untitled", "new tab", "new window", "document", "main", "about"]);
 /** What also names a sensitive app's kind ("the terminal"). */
@@ -115,23 +116,22 @@ const KIND_WORDS: Record<SensitiveCategory, RegExp> = {
   banking: /\b(?:bank(?:ing)?|wallet)\b/i,
 };
 
-/** Whether `text` asks for this kind of capture: one of its words, not after a "don't" in the same sentence. */
-function asks(text: string, words: RegExp): boolean {
-  for (const match of text.matchAll(words)) {
-    const before = text.slice(Math.max(0, match.index! - 40), match.index!).split(/[.!?;\n]/).at(-1) ?? "";
-    if (!NEGATION.test(before)) return true;
-  }
-  return false;
+/** The sentences of a message: a request and its target count only within one. */
+const sentences = (text: string) => text.split(/[.!?;\n]+/).map((part) => part.trim()).filter(Boolean);
+
+/** The sentences that ask for a screenshot: its words, not after a "don't" before them in that sentence. */
+function askingSentences(text: string): string[] {
+  return sentences(text).filter((sentence) => [...sentence.matchAll(SHOT)].some((match) => !NEGATION.test(sentence.slice(0, match.index!))));
 }
 
 const phrase = (value: string) => value.toLowerCase().replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
 
-/** Whether the message names `value` as a whole word or phrase. */
-function names(message: string, value: string | null | undefined): boolean {
+/** Whether the text names `value` as a whole word or phrase. */
+function names(text: string, value: string | null | undefined): boolean {
   const wanted = phrase(value ?? "");
   if (wanted.length < 3 || GENERIC.has(wanted)) return false;
   const escaped = wanted.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?:[^\\p{L}\\p{N}]|$)`, "iu").test(phrase(message));
+  return new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?:[^\\p{L}\\p{N}]|$)`, "iu").test(phrase(text));
 }
 
 /** The names the app in front goes by: its name, its id's last part, and (not for a browser, whose title a page sets) its window's title and the parts of it. */
@@ -150,31 +150,31 @@ function frontLabel(shown: ShownOnScreen): string {
 export type OwnerAsked = { release: boolean; why: string };
 
 /**
- * Whether a held desktop capture goes to the chat without the preview (server side): only when the
- * owner's own message that started this turn (`message`; empty for any other turn) asked for exactly
- * it, and the computer flagged nothing. `why` says which, for the tool's result.
+ * Whether a held desktop capture goes to the chat without the preview (server side): only a screenshot,
+ * only when the owner's own message that started this turn (`message`; empty for any other turn) asked
+ * for exactly it in one sentence (a screenshot of their screen, or the agent's, or of the app in front),
+ * only that app shows on the screen, and the computer flagged nothing. A recording always keeps the
+ * preview: what showed while it recorded and closed before its end is never checked. `why` says which.
  */
 export function ownerAskedFor(message: string | null | undefined, capture: { kind: "screenshot" | "video"; shown: ShownOnScreen }): OwnerAsked {
   const held = (why: string): OwnerAsked => ({ release: false, why });
+  if (capture.kind !== "screenshot") return held("Recordings always wait for your owner's preview: what showed while it recorded is not checked.");
   const text = (message ?? "").trim();
   if (!text) return held("Your owner did not ask for it in this turn's own message: only their own message that started this turn counts, never an earlier one, another person's, a helper's, or text from a tool or a page.");
   const { shown } = capture;
   if (shown.flagged) return held(`${shown.flagged} It stays held for their preview whatever they asked.`);
-  const noun = capture.kind === "video" ? "a recording" : "a screenshot";
-  const wantsShot = asks(text, SHOT);
-  const wantsVideo = asks(text, VIDEO);
-  if (capture.kind === "screenshot" && !wantsShot) return held(wantsVideo ? "They asked for a recording, not a screenshot." : "Their message did not ask for a screenshot.");
-  if (capture.kind === "video" && !wantsVideo) return held(wantsShot ? "They asked for a screenshot, not a recording." : "Their message did not ask for a recording.");
-  const unnamed = shown.sensitive.find((app) => !names(text, app.name) && !KIND_WORDS[app.category as SensitiveCategory]?.test(text));
+  const asking = askingSentences(text);
+  if (!asking.length) return held("Their message did not ask for a screenshot.");
   const sensitiveWords = (app: { category: string }) => SENSITIVE_WORDS[app.category as SensitiveCategory] ?? "a sensitive app";
-  const screenAsked = shown.whole && (shown.screen === "owner" ? OWNER_SCREEN.test(text) : AGENT_SCREEN.test(text));
-  if (screenAsked) {
+  const screenAsked = shown.whole && asking.some((sentence) => (shown.screen === "owner" ? OWNER_SCREEN : AGENT_SCREEN).test(sentence));
+  const appAsked = asking.find((sentence) => frontNames(shown).some((name) => names(sentence, name)));
+  if (!screenAsked && !appAsked) return held(`Their message did not ask for a screenshot of ${frontLabel(shown)} on ${shown.screen === "owner" ? "their screen" : "your own screen"}.`);
+  // Only one app's window on the screen: what was asked is all the picture shows.
+  if (shown.others.length) return held(`${screenAsked ? `They asked for ${shown.screen === "owner" ? "their screen" : "your screen"}` : `They asked for ${frontLabel(shown)}`}, but other windows show on the screen too (${shown.others.slice(0, 5).join(", ")}).`);
+  if (screenAsked && !appAsked) {
+    const unnamed = shown.sensitive.find((app) => !asking.some((sentence) => names(sentence, app.name) || KIND_WORDS[app.category as SensitiveCategory]?.test(sentence)));
     if (unnamed) return held(`It shows ${unnamed.name}, ${sensitiveWords(unnamed)}, which their message did not name.`);
-    return { release: true, why: `Your owner asked for ${noun} of ${shown.screen === "owner" ? "their screen" : "your screen (the agent screen)"} in their message this turn.` };
+    return { release: true, why: `Your owner asked for a screenshot of ${shown.screen === "owner" ? "their screen" : "your screen (the agent screen)"} in their message this turn.` };
   }
-  if (frontNames(shown).some((name) => names(text, name))) {
-    if (shown.others.length) return held(`They asked for ${frontLabel(shown)}, but other windows show on the screen too (${shown.others.slice(0, 5).join(", ")}).`);
-    return { release: true, why: `Your owner asked for ${noun} of ${frontLabel(shown)} in their message this turn.` };
-  }
-  return held(`Their message did not ask for ${noun} of ${frontLabel(shown)} on ${shown.screen === "owner" ? "their screen" : "your own screen"}.`);
+  return { release: true, why: `Your owner asked for a screenshot of ${frontLabel(shown)} in their message this turn.` };
 }
