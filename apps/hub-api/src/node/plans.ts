@@ -58,7 +58,7 @@ import {
 import { CHECKING_KINDS, parseReport, STEP_KINDS, withStrength, type StepKind, type StepOutcome } from "./report.js";
 import { renderConstraints, type ArtifactInput, type Constraints, type PlanInput, type ProofKind, type StepInput } from "./plan-contract.js";
 import { conflictsOf, contextLines, handoff, HANDOFF, reviewPart, specTests, storedPacket, testsLine, versionLines, type MissionArtifact, type PacketHeader, type StoredPacket } from "./packet.js";
-import { ownerWordsOf, requestWords, withChange, type OwnerWords } from "./owner-words.js";
+import { OWNER_WORDS_STORED, ownerWordsOf, requestWords, withChange, type OwnerWords } from "./owner-words.js";
 import { weakestStrength } from "./board.js";
 import { activeHeuristics } from "./heuristics.js";
 import { missionOriginFor } from "./peer-requests.js";
@@ -1344,11 +1344,21 @@ export type Revision = {
    * now on, and the steps it touches (empty: every step not finished yet). Working steps have it sent into their
    * session or are done again with it; finished steps named here are done again with it (missions-core.ts `amendSteps`).
    */
-  amend?: { text: string; steps: string[] };
+  amend?: OwnerAmend;
 };
 
-/** What an owner's change reached (`Revision.amend`). */
-export type Amended = { working: string[]; restarted: string[]; waiting: string[] };
+/**
+ * An owner's change for revisePlan. `source`: where its words come from (`OwnerChange.source`); a change from the same
+ * source is the same change: it is kept once, and reaches only the steps it had not reached yet. `quoted`: the lead
+ * quoted the words in a turn the owner did not start; a quote of a change already kept is that change.
+ */
+export type OwnerAmend = { text: string; steps: string[]; source?: string; quoted?: boolean };
+
+/** What an owner's change reached (`Revision.amend`). `already`: steps the same change had reached before. */
+export type Amended = { working: string[]; restarted: string[]; waiting: string[]; already?: string[] };
+
+/** Two texts of a change are the same words (a stored change is cut at OWNER_WORDS_STORED.change). */
+const sameWords = (a: string, b: string) => a.trim().slice(0, OWNER_WORDS_STORED.change).replace(/\s+/g, " ") === b.trim().slice(0, OWNER_WORDS_STORED.change).replace(/\s+/g, " ");
 
 /**
  * Revises a running plan (node_plan_revise): new constraints apply to every step's next note; added
@@ -1371,6 +1381,9 @@ export async function revisePlan(
   let changedRefs: string[] = [];
   let revision = 0;
   let amended: Amended | null = null;
+  /** The steps the owner's change reaches now, and those the same change had reached before. */
+  let reach: string[] | null = null;
+  let already: string[] = [];
   const card = await app.prisma.nodeMessage.findUnique({ where: { id: planId }, select: { roomId: true } });
   const lead = (await app.prisma.nodeMission.findUnique({ where: { id: planId }, select: { leadNodeId: true } }))?.leadNodeId;
   if (card) await assertInRoom(app.prisma, card.roomId, [...(change.nodes?.values() ?? [])].map((row) => row.node).filter((row) => row.id !== lead));
@@ -1430,8 +1443,25 @@ export async function revisePlan(
     const deferred = [...storedDeferred(mission), ...(change.defer ?? [])];
     const registered = registerArtifacts(artifactsOf(mission), change.artifacts ?? [], new Date().toISOString());
     changedRefs = registered.changed;
-    // The owner's change, in their words, joins what every packet carries from now on.
-    const words = change.amend?.text.trim() ? withChange(ownerWordsOf(mission), { text: change.amend.text, at: new Date().toISOString(), steps: change.amend.steps }) : null;
+    // The owner's change, in their words, joins what every packet carries from now on: once per message. The same message
+    // passed on again (a crew rule and a revision in one turn) reaches only the steps it had not reached.
+    let words: OwnerWords | null = null;
+    if (change.amend?.text.trim()) {
+      const amend = change.amend;
+      const said = ownerWordsOf(mission);
+      const replaced = new Set(replacing.values());
+      const touched = amend.steps.length ? amend.steps : rows.filter((row) => !row.supersededBy && !replaced.has(row.id) && (row.status === "waiting" || row.status === "working")).map((row) => row.id);
+      const prior = said.changes.findIndex((row) => (amend.source && row.source === amend.source) || (amend.quoted && sameWords(row.text, amend.text)));
+      if (prior < 0) {
+        words = withChange(said, { text: amend.text, at: new Date().toISOString(), steps: touched, ...(amend.source ? { source: amend.source } : {}) });
+        reach = touched;
+      } else {
+        const had = said.changes[prior]!;
+        reach = touched.filter((id) => !had.steps.includes(id));
+        already = touched.filter((id) => had.steps.includes(id));
+        if (reach.length) words = { ...said, changes: said.changes.map((row, index) => (index === prior ? { ...row, steps: [...row.steps, ...reach!] } : row)) };
+      }
+    }
     const updated = await tx.nodeMission.update({
       where: { id: planId },
       data: {
@@ -1456,10 +1486,7 @@ export async function revisePlan(
       if (stepById(draft, old)?.status === "working") finish(draft, old, { status: "stopped", result: `Replaced by step ${next}.` }, now);
       if (replaceStep(draft, old, next, now)) replaced.push(old);
     }
-    if (change.amend?.text.trim()) {
-      const touched = change.amend.steps.length ? change.amend.steps : draft.steps.filter((row) => !row.supersededBy && (row.status === "waiting" || row.status === "working")).map((row) => row.id);
-      amended = amendSteps(draft, touched.filter((id) => !added.includes(id)), now);
-    }
+    if (reach) amended = { ...amendSteps(draft, reach.filter((id) => !added.includes(id)), now), ...(already.length ? { already } : {}) };
     // Finished steps whose packet named an artifact that now has a new version hold a conflict until it is resolved.
     if (changedRefs.length) {
       for (const row of rows) {

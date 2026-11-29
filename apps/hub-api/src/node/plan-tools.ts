@@ -299,11 +299,11 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
         });
         const cancel = (input.cancel ?? []).map((ref) => resolve(ref, `cancel names “${ref}”`, exact)).filter((id): id is string => Boolean(id));
         if (members) problems.push(...selfWorkProblems(added.map((step) => ({ id: step.id, kind: step.kind, worker: nodes.get(step.to)?.node.id ?? step.to })), node.id, members));
-        // The owner's change: their words (as written, else the message this turn answers) and the steps it touches.
-        // The owner's change: the message of theirs this turn answers, as written; in a turn they did not start, the words you quote.
+        // The owner's change: the message of theirs this turn answers, as written; in a turn they did not start, the words you
+        // quote. One message is one change (node/plans.ts revisePlan): passed on again in this turn (node_crew_rules did), it
+        // reaches only the steps it had not; the same words in another message are a change again.
+        const own = Boolean(scope.ownerMessage?.trim());
         const asked = input.amend ? (scope.ownerMessage?.trim() || input.amend.text?.trim() || "") : "";
-        // Already the plan's newest change (node_crew_rules passed the same words on in this turn): not taken twice.
-        const amendText = asked && plan.data.ownerWords?.changes.at(-1)?.text === asked.slice(0, 2_000) ? "" : asked;
         // Asking how the work is going changes nothing: answer it.
         if (input.amend && scope.ownerMessage?.trim() && statusQuestion(scope.ownerMessage)) problems.push("Your owner asked how the work is going; that is not a change of plan. Answer them, and leave the plan as it is: amend only takes a change they asked for.");
         else if (input.amend && !asked) problems.push("amend needs your owner's words (text): this turn has no message of theirs to take them from. Quote the message in which they asked for the change.");
@@ -353,7 +353,7 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
             artifacts: input.artifacts,
             resolve: settled,
             nodes,
-            ...(amendText ? { amend: { text: amendText, steps: amendSteps } } : {}),
+            ...(asked ? { amend: { text: asked, steps: amendSteps, ...(own ? { source: ownerSource(scope) } : { source: `quote:${scope.turnId}`, quoted: true }) } } : {}),
           });
           // Working steps hear the change now, in their own session; the others redo with it when their attempt ends.
           // node/amend.ts reaches sessions and dispatch, which load this module: read it when it is needed.
@@ -380,13 +380,19 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
   ];
 }
 
+/** The source of the change the owner's message that started this turn is (node/owner-words.ts `OwnerChange.source`). */
+function ownerSource(scope: Pick<NodeScope, "ownerMessageId" | "turnId">): string {
+  return scope.ownerMessageId ? `message:${scope.ownerMessageId}` : `turn:${scope.turnId}`;
+}
+
 /** Where an owner's change went, in words for the lead. */
-function amendedWords(amended: { restarted: string[]; waiting: string[] }, steering: { steered: string[]; later: string[] } | null): string {
+function amendedWords(amended: { restarted: string[]; waiting: string[]; already?: string[] }, steering: { steered: string[]; later: string[] } | null): string {
   const parts = [
     steering?.steered.length ? `${steering.steered.length} working step(s), in their session` : "",
     steering?.later.length ? `${steering.later.length} working step(s), which redo with it when their attempt ends` : "",
     amended.restarted.length ? `${amended.restarted.length} finished step(s), redone with it now` : "",
     amended.waiting.length ? `${amended.waiting.length} waiting step(s), whose task carries it` : "",
+    amended.already?.length ? `${amended.already.length} step(s) it had reached already in this turn` : "",
   ].filter(Boolean);
   return parts.length ? parts.join(", ") : "no unfinished step (every new task carries it)";
 }
@@ -484,12 +490,12 @@ async function rulesToLivePlans(app: Parameters<typeof revisePlan>[0], scope: No
     const plan = await loadPlan(prisma, card.id);
     if (!plan || missionEnded(plan.mission.status)) continue;
     const steps = plan.data.steps.filter((row) => !row.supersededBy && (row.status === "waiting" || row.status === "working")).map((row) => row.id);
-    // Taken already: this turn passed the same words on with node_plan_revise amend.
-    if (!steps.length || plan.data.ownerWords?.changes.at(-1)?.text === text) continue;
+    if (!steps.length) continue;
     try {
-      const result = await revisePlan(app, plan.mission.id, { amend: { text, steps } });
+      // The same message as a node_plan_revise amend of this turn: one change, reaching the steps that one did not.
+      const result = await revisePlan(app, plan.mission.id, { amend: { text, steps, source: ownerSource(scope) } });
       if (result.amended?.working.length) await (await import("./amend.js")).steerAmended(app, plan.mission.id, result.amended.working);
-      reached.push(plan.mission.id);
+      if (result.amended && (result.amended.working.length || result.amended.restarted.length || result.amended.waiting.length)) reached.push(plan.mission.id);
     } catch (error) {
       if (!(error instanceof PlanError)) throw error;
     }

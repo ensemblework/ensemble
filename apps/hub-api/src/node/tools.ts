@@ -64,6 +64,8 @@ export type NodeScope = {
    * report, re-plan or unblock turn, a run's end, a routine). Only these are stored as the owner's words of a plan.
    */
   ownerMessage?: string;
+  /** The id of the owner's message that started this turn, with `ownerMessage`: one message is one change of a plan. */
+  ownerMessageId?: string;
 };
 
 /** Whether the owner let this node read files on their paired computers (off unless they turned it on). */

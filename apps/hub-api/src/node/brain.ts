@@ -568,6 +568,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
       coordinating,
       // Only the owner's own message that started this turn is ever stored as their words (plans, amendments).
       ownerMessage: trigger && trigger.authorKind === "human" && trigger.userId === owner && !fromNonOwner && !step ? ownerWords : "",
+      ...(trigger && trigger.authorKind === "human" && trigger.userId === owner && !fromNonOwner && !step ? { ownerMessageId: trigger.id } : {}),
     }),
   ), coordinating).filter((tool) => (!question || QUESTION_NODE_TOOLS.has(tool.name)) && sessionStepTools([tool], onSession).length > 0);
   // A conversation turn offers the advanced browser and capture tools only for that work (node/skills.ts).

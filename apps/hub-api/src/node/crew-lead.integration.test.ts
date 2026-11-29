@@ -587,6 +587,50 @@ test("node_crew_rules is offered only in a turn its owner's message started, and
   assert.ok(!report.tools.includes("node_crew_rules"));
 });
 
+test("one owner's message is one change: a rule and a redo in it both land, once, however long it is; the same words sent again land again", async () => {
+  const mira = await person("Mira");
+  await laptopFor(mira);
+  const { room } = await crew(mira, ["manager", "feature-engineer", "feature-engineer"]);
+  let planId = "";
+  let login = "";
+  const long = `@manager Keep commits small. ${"Some background on the login page. ".repeat(70)}Redo the login page.`;
+  script = (turn) => {
+    if (turn.slug !== "manager") return { text: "(no reply)" };
+    if (turn.transcript.includes("nothing left to run")) return { text: "Done." };
+    if (turn.transcript.includes("Some background")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, amend: { steps: [login] } } }, { name: "node_crew_rules", arguments: { action: "add", rules: ["Keep commits small"] } }], then: "Redoing it." };
+    if (turn.transcript.includes("never push; redo")) return { calls: [{ name: "node_crew_rules", arguments: { action: "add", rules: ["never push"] } }, { name: "node_plan_revise", arguments: { plan: planId, amend: { steps: [login] } } }], then: "Redoing it." };
+    if (turn.transcript.includes("Redo the login page")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, amend: { steps: [login] } } }], then: "Redoing it." };
+    return { calls: [{ name: "node_assign", arguments: { to: "builder", deliverable: "Build the login page.", kind: "build", folder: "~/ensemble-workspace/live-test", reviewer: "builder-2" } }], then: "@builder builds it." };
+  };
+  await post(mira, room.id, "@manager build the login page");
+  planId = (await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } })).id;
+  login = (await loadPlan(h.prisma, planId))!.data.steps[0]!.id;
+  await finishJob((await jobOf(planId, login)).job.id, { outcome: "done", summary: "Built the login page.", subject: { commit: "abc1234" } });
+  assert.equal((await loadPlan(h.prisma, planId))!.data.steps[1]!.status, "working", "the review works on it");
+
+  // A rule and a redo of a finished step in one message: the rule reaches the working review, and the login page is done again.
+  const both = "@manager never push; redo the login page.";
+  await post(mira, room.id, both);
+  let plan = (await loadPlan(h.prisma, planId))!.data;
+  assert.deepEqual(plan.steps[0]!.attempts.map((row) => row.reason), ["first", "amend"], "the login page is done again");
+  assert.ok(plan.steps[1]!.attempts.at(-1)!.amended, "the working review has the change");
+  assert.deepEqual(plan.ownerWords?.changes.map((row) => row.text), [both], "one change for the one message");
+
+  // The same words, sent again on purpose: a change each time.
+  const again = "@manager Redo the login page.";
+  await post(mira, room.id, again);
+  await post(mira, room.id, again);
+  plan = (await loadPlan(h.prisma, planId))!.data;
+  assert.deepEqual(plan.ownerWords?.changes.map((row) => row.text), [both, again, again]);
+  assert.equal(toolResults.filter((text) => text.includes("your owner's change reached")).length, 3);
+
+  // A message longer than a change is kept: the revision and the rule in it are still one change.
+  await post(mira, room.id, long);
+  plan = (await loadPlan(h.prisma, planId))!.data;
+  assert.equal(plan.ownerWords?.changes.length, 4);
+  assert.ok(long.startsWith(plan.ownerWords!.changes[3]!.text.slice(0, 1_000)));
+});
+
 test("a lead may name a step by its short id, its member or words of its brief; a name that fits none gets every step's references back", async () => {
   const mira = await person("Mira");
   await laptopFor(mira);
