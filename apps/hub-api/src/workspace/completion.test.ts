@@ -7,7 +7,7 @@ import test, { after } from "node:test";
 import type { StepReport } from "../node/report.js";
 import { acceptanceChecksFor, acceptanceCommands } from "./acceptance-checks.js";
 import { acceptanceOf } from "./turn-packet.js";
-import { agentCommandEnv, CHECK_TIMEOUT_MS, completionOf, isTestRunner, rerunChecks, rerunVerdict, serverCommand, taskStatusAfter, testCounts, verifiedReport, type CheckRun } from "./completion.js";
+import { agentCommandEnv, CHECK_TIMEOUT_MS, CHECKS_TOTAL_MS, completionOf, isTestRunner, rerunChecks, rerunVerdict, serverCommand, taskStatusAfter, testCounts, verifiedReport, type CheckRun } from "./completion.js";
 import { asksToChange, checkBaseline, checkChanges, checkFilesNote, checkKey } from "./check-files.js";
 import type { JobContext } from "./tools.js";
 
@@ -793,7 +793,8 @@ test("a server is not waited for: it is started, checked to answer on its port, 
     serverReadyMs: 600,
     run: (options) => new Promise((resolve) => options.signal?.addEventListener("abort", () => resolve({ ...result(137, ""), killed: true }))),
   });
-  assert.equal(silent[0]!.verdict, "fail");
+  // Not answering is not proof it is broken (a sandbox with the internet off, a watcher, another port): uncertain.
+  assert.equal(silent[0]!.verdict, "uncertain");
   assert.match(silent[0]!.reason ?? "", /did not answer on port/);
 
   // Something else already answers on the port: this server could not be told apart, so it is not started and not passed.
@@ -838,6 +839,10 @@ test("only a single simple command that starts a server is one: tests, searches,
     "npx concurrently \"npm run dev\" \"npm test\"",
     "python3 -m http.server 8000 && curl localhost:8000",
     "echo $(python3 -m http.server)",
+    "npx serve dist >log 2>&1 & npx playwright test",
+    "npm run dev >/dev/null 2>&1 & npx playwright test",
+    "npm start >out;exit 1",
+    "npm start > &",
   ]) {
     assert.equal(serverCommand(line), null, line);
   }
@@ -860,4 +865,26 @@ test("only a single simple command that starts a server is one: tests, searches,
   const report: StepReport = { outcome: "pass", summary: "Fixed.", checks: [{ name: "e2e", verdict: "pass", rerun: { command: "python3 -m http.server 8765 & sleep 2; echo \"1 failed\"; exit 1", expects: "exit_0" } }] };
   const runs = await rerunChecks(ctx(), report, { signal, judge: allow, run: async () => result(1, "1 failed") });
   assert.equal(runs[0]!.verdict, "fail");
+});
+
+test("checks share a total time: once it is spent, the rest are not run, and say why", async () => {
+  const report: StepReport = {
+    outcome: "pass",
+    summary: "Done.",
+    checks: [1, 2, 3].map((n) => ({ name: `check ${n}`, verdict: "pass" as const, rerun: { command: `node test${n}.js`, expects: "exit_0" as const } })),
+  };
+  let clock = 0;
+  const runs = await rerunChecks(ctx(), report, {
+    signal,
+    judge: allow,
+    totalMs: 1_000,
+    now: () => clock,
+    run: async () => {
+      clock += 600;
+      return result(0, "ok");
+    },
+  });
+  assert.deepEqual(runs.map((row) => row.verdict), ["pass", "pass", "not_run"]);
+  assert.match(runs[2]!.reason ?? "", /time for checking this run/);
+  assert.ok(CHECKS_TOTAL_MS >= 5 * 60_000 && CHECKS_TOTAL_MS <= 15 * 60_000);
 });

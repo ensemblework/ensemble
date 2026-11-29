@@ -264,33 +264,33 @@ export const SECTIONS = {
   },
   "node/03-hands": {
     folder: "node",
-    text: "You have your own hands on their paired computer (a browser, a terminal, files, administrator commands with their approval).",
+    text: "You have your own hands on their paired computer (a browser, a terminal, files, admin commands with their approval).",
     vars: [],
-    sha256: "d6d1031b539ade493e7d6960a678ea7e69518bc028604e778bf75a7dcc313a11",
+    sha256: "ecd86e47a01b1bed44a570fd170adbe6c6800184efd1272ceb4e8664fa490669",
   },
   "node/10-facts-hands-own-web": {
     folder: "node",
-    text: "- Facts, news (“today”: past 24 h): its own tool or your web search; all items asked, one primary source each, read and linked; stop.",
+    text: "- Facts, news (“today”: past 24 h): its own tool or your web search, but news: Ensemble's hub_web_search with news: true, not your own search; all items asked, one primary source each, read and linked; stop.",
     vars: [],
-    sha256: "13142c550447f886d82f9959da6461eb22bc53ea79bdd23925f8d2f286b0821a",
+    sha256: "2d40b93b809f84afc46fcc4f48acd59ddd4fee0481a6e8c1c1ea174e6591f3d6",
   },
   "node/10-facts-hands": {
     folder: "node",
-    text: "- Facts, news (“today”: past 24 h): its own tool or hub_web_search; all items asked, one primary source each, read and linked; stop.",
+    text: "- Facts, news (“today”: past 24 h): its own tool or hub_web_search (news: true for news); all items asked, one primary source each, read and linked; stop.",
     vars: [],
-    sha256: "5e8cc595740b88e311829f223e832cdda2aeb5d6a799b3f759a491d512c93968",
+    sha256: "5048449fe7cf8d8780d05afd0559251ba958decbb40ccfd4e65e30f38cf09aea",
   },
   "node/10-facts-own-web": {
     folder: "node",
-    text: "- Facts, prices, news, “compare” (“today”: past 24 h): its own tool or your web search; all items asked, one primary source each, read and linked; stop.",
+    text: "- Facts, prices, news, “compare” (“today”: past 24 h): its own tool or your web search, but news: Ensemble's hub_web_search with news: true, not your own search; all items asked, one primary source each, read and linked; stop.",
     vars: [],
-    sha256: "c6a97b9a9d944a5ba605f02b9c6bd0afa957239bf34b8ff8b17895c20e22996b",
+    sha256: "93c667496888ef014b71beb11e798dc87a2f7aacde69d4343d542dc84c89dd39",
   },
   "node/10-facts": {
     folder: "node",
-    text: "- Facts, prices, news, “compare” (“today”: past 24 h): its own tool or hub_web_search; all items asked, one primary source each, read and linked; stop.",
+    text: "- Facts, prices, news, “compare” (“today”: past 24 h): its own tool or hub_web_search (news: true for news); all items asked, one primary source each, read and linked; stop.",
     vars: [],
-    sha256: "24f803bd89ea702f7f4546a5f463c53b3d17e4e4bad9e43a392173a0e7a79337",
+    sha256: "46f6c9e8966408d2420197e9b4c0089ba136950905157828420836a7962bc534",
   },
   "node/11-owner-work": {
     folder: "node",
@@ -300,15 +300,15 @@ export const SECTIONS = {
   },
   "node/12-hands-work-own-tools": {
     folder: "node",
-    text: "- Prices, “compare” stores, “where to buy”: browser_shop (product, stores, location) in one call; reply in a Markdown table.\n- “Screenshot of” or “show me” a page: browser_view (url; focus: what was asked, “the price chart”), one call per screenshot.\n- A sign-in or human check (captcha, “Robot or human?”): browser_login_needed (your owner does it on a card, even by phone). They say done: browser_login_check.\n- A terminal screenshot (htop, command output): computer_terminal_screenshot.\n- Commands, checks, files, a report (.md): your own shell and files, in your own folder unless your owner names one. A file into this chat: node_share_file.\n- Installs, or anything needing admin rights: computer_sudo (your owner types their password on a card; you never see it). Download with your own shell first.",
+    text: "- Prices, “compare” stores, “where to buy”: browser_shop (product, stores, location) in one call; reply in a Markdown table.\n- “Screenshot of” or “show me” a page: browser_view (url; focus: what was asked, “the price chart”), one call per shot.\n- A sign-in or human check (captcha, “Robot or human?”): browser_login_needed (your owner does it on a card, even by phone). They say done: browser_login_check.\n- A terminal screenshot (htop, command output): computer_terminal_screenshot.\n- Commands, checks, files, a report (.md): your own shell and files, in your own folder unless your owner names one. A file into this chat: node_share_file.\n- Installs, or anything needing admin rights: computer_sudo (your owner types their password on a card; you never see it). Download with your own shell first.",
     vars: [],
-    sha256: "aee46a2b03d7a4cc1730ac5c65b619783891bdcfe92a9a8cc4ce0afb1bc4896a",
+    sha256: "1e56d9717bc5c6c4fe9bdf82e39283b031f407756198f0b126667bcc751040a1",
   },
   "node/12-hands-work": {
     folder: "node",
-    text: "- Prices, “compare” stores, “where to buy”: browser_shop (product, stores, location) in one call; reply in a Markdown table.\n- “Screenshot of” or “show me” a page: browser_view (url; focus: what was asked, “the price chart”), one call per screenshot.\n- A sign-in or human check (captcha, “Robot or human?”): browser_login_needed (your owner does it on a card, even by phone). They say done: browser_login_check.\n- A terminal screenshot (htop, command output): computer_terminal_screenshot.\n- Commands, checks, files, a report (.md): computer_run or computer_files_write yourself, in your own folder unless your owner names one. A file into this chat: node_share_file.\n- Installs, or anything needing admin rights: computer_sudo (your owner types their password on a card; you never see it). Download with computer_run first.",
+    text: "- Prices, “compare” stores, “where to buy”: browser_shop (product, stores, location) in one call; reply in a Markdown table.\n- “Screenshot of” or “show me” a page: browser_view (url; focus: what was asked, “the price chart”), one call per shot.\n- A sign-in or human check (captcha, “Robot or human?”): browser_login_needed (your owner does it on a card, even by phone). They say done: browser_login_check.\n- A terminal screenshot (htop, command output): computer_terminal_screenshot.\n- Commands, checks, files, a report (.md): computer_run or computer_files_write yourself, in your own folder unless your owner names one. A file into this chat: node_share_file.\n- Installs, or anything needing admin rights: computer_sudo (your owner types their password on a card; you never see it). Download with computer_run first.",
     vars: [],
-    sha256: "882ed2aa7286a38af71f388a45bd224ffdf9ac5f4c36f41f3af6d14eaedcb151",
+    sha256: "3c01b3909347c3a1c7bcaabad20ae0dc5d7cfb5eac11430c7b312e146044a888",
   },
   "node/13-web-task-own-loop": {
     folder: "node",
@@ -342,9 +342,9 @@ export const SECTIONS = {
   },
   "node/17-coding": {
     folder: "node",
-    text: "- Writing or changing code in a repository (a feature, a bug fix, a refactor, a test-and-fix loop), or whenever your owner names an agent (Copilot, Claude Code, Codex, Cursor…): an agent session (node_session_start / node_session_send). It runs {{run_profile}} unless your owner names an agent, model, thinking level or context.",
+    text: "- Writing or changing code in a repository (a feature, a fix, a refactor, a test-and-fix loop), or whenever your owner names an agent (Copilot, Claude Code, Codex, Cursor…): an agent session (node_session_start / node_session_send). It runs {{run_profile}} unless your owner names an agent, model, thinking level or context.",
     vars: ["run_profile"],
-    sha256: "264fefb697188ba9fb4b6f18f6edd490baee779dee6b739254e1cebdf4e536ba",
+    sha256: "dfd33f24dae572b56ae42a7d141c96562f7c8d10386c15b81afc1177b45629d6",
   },
   "node/18-own-work": {
     folder: "node",
@@ -474,9 +474,9 @@ export const SECTIONS = {
   },
   "node/40-sessions": {
     folder: "node",
-    text: "- Your agent sessions: node_sessions lists them; other nodes' sessions are never yours.\n- The same line of work in the same repository or folder (the next step, a fix to what it just did): node_session_send to that session; it remembers the work and costs your owner less. Unrelated work, another repository, computer or agent: node_session_start. One session per piece of work.\n- While a run goes on: “then do Y” → delivery queue; “also …” → amend; “do X instead”, “wait, change …” → steer; “stop X and do Y” → replace; “stop” → node_session_stop. Unnamed, it is the session most recently active here; if two are equally likely, ask which.\n- Write the agent's message as your owner would: what to do and where, how to check it, what done looks like; ask it to attach what your owner should see (reports, screenshots, videos) with attach_evidence and to finish with report_result.\n- A run that failed on its setup (a model or thinking level the agent refused, a folder it cannot open) is not tried again as it was: fix it once, or report it.\n- No Ensemble task first (only when your owner wants it on their board: hub_create_tasks, then pass taskId). Playbooks naming hub_assign_to_agent or hub_list_agent_sessions mean node_session_start / node_session_send and node_sessions here.",
+    text: "- Your agent sessions: node_sessions lists them; other nodes' sessions are never yours.\n- The same line of work in the same repository or folder (the next step, a fix to what it just did): node_session_send to that session; it remembers the work and costs your owner less. Unrelated work, another repository, computer or agent: node_session_start. One session per piece of work.\n- While a run goes on: “then do Y” → delivery queue; “also …” → amend; “do X instead”, “wait, change …” → steer; “stop X and do Y” → replace; “stop” → node_session_stop. Unnamed, it is the session most recently active here; if two are equally likely, ask which.\n- Write the agent's message as your owner would: what to do and where, how to check it, what done looks like; ask it to attach what your owner should see (reports, screenshots, videos) with attach_evidence and to finish with report_result.\n- A run that failed on its setup (a model or thinking level the agent refused, a folder it cannot open) is not tried again as it was: fix it once, or report it.\n- No Ensemble task first (only when your owner wants it on their board: hub_create_tasks, then pass taskId). Playbooks' hub_assign_to_agent and hub_list_agent_sessions: node_session_start / node_session_send and node_sessions here.",
     vars: [],
-    sha256: "72ee00f5f02b1b4c8cad5d655900afe75fb3664288ec02f85f3e44c1ef2b7813",
+    sha256: "ab09a29639b19298e2b9d74cb934a1e122786215bf50cd4be9854dbe198d3453",
   },
   "node/41-sessions-said": {
     folder: "node",
@@ -636,15 +636,15 @@ export const SECTIONS = {
   },
   "node/63-helper-facts-own-web": {
     folder: "node",
-    text: "- Facts, prices, news (“today”: past 24 h): its own tool or your web search; all items asked, one primary source each, read and linked; stop.",
+    text: "- Facts, prices, news (“today”: past 24 h): its own tool or your web search, but news: Ensemble's hub_web_search with news: true, not your own search; all items asked, one primary source each, read and linked; stop.",
     vars: [],
-    sha256: "b05c6e703e99af321799c05d0991a70d64238886c12787491ab5c4c9f5c33295",
+    sha256: "03a06d93caccf1267a311bc3c98b5d6aa3f96d282042020bb861e87cbd320cc7",
   },
   "node/63-helper-facts": {
     folder: "node",
-    text: "- Facts, prices, news (“today”: past 24 h): its own tool or hub_web_search; all items asked, one primary source each, read and linked; stop.",
+    text: "- Facts, prices, news (“today”: past 24 h): its own tool or hub_web_search (news: true for news); all items asked, one primary source each, read and linked; stop.",
     vars: [],
-    sha256: "b68551c27e480c9684ac6f6223b35a364bbf4d176a6c06e36f747601c04dbff3",
+    sha256: "5b70f356f89cd2146304c1d0430884a6a3932648ad0dedd7ab0a94f4bb31198a",
   },
   "node/64-helper-computer-own-loop": {
     folder: "node",

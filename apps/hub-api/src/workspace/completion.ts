@@ -5,9 +5,9 @@
  * passed is a claim: Ensemble runs each check's `rerun` command from report_result again, in the run's
  * folder, under the run's own rules (the hard floor, the folder policy and the mode's asks), one at a
  * time with a time limit each (a check still running then is uncertain, not failed), with the PATH and
- * HOME the agent's own commands had, and the checks state is what those runs showed. A server
- * (`python3 -m http.server`, `npx serve`, `npm run dev`) never ends: it passes once its port answers,
- * and is stopped then.
+ * HOME the agent's own commands had, and the checks state is what those runs showed; all of a run's checks
+ * share CHECKS_TOTAL_MS. A server (`python3 -m http.server`, `npx serve`, `npm run dev`, as one simple command)
+ * never ends: it is stopped once its port answers, and that is uncertain, never a pass (it only shows it serves).
  */
 import { connect } from "node:net";
 import { realpath } from "node:fs/promises";
@@ -31,6 +31,8 @@ export const COMPLETION_SCHEMA = "ensemble.completion.v1";
 export const CHECK_TIMEOUT_MS = 2 * 60_000;
 /** How long a server gets to answer on its port. */
 export const SERVER_READY_MS = 30_000;
+/** All of one run's checks together: past this, the rest are not run (a report may list fifty). */
+export const CHECKS_TOTAL_MS = 10 * 60_000;
 
 /**
  * The words of a command line that is one simple command (redirections aside), or null: anything with `&`, `;`, `|`,
@@ -53,16 +55,23 @@ function simpleWords(command: string): string[] | null {
       i = close;
       continue;
     }
-    // A redirection (`> log`, `2>&1`) is not another command: its target is skipped.
+    // A redirection (`> log`, `2>&1`) is not another command: its target is skipped. The target ends at a space or a
+    // shell character, so `>log 2>&1 & npx playwright test` still reads as two commands; a duplicated stream (`>&1`) has none.
     if (char === ">" || char === "<") {
       if (started) {
         if (!/^\d$/.test(word)) words.push(word);
         word = "";
         started = false;
       }
-      while (text[i + 1] === ">" || text[i + 1] === "&" || /\d/.test(text[i + 1] ?? "")) i += 1;
+      while (text[i + 1] === ">") i += 1;
+      if (text[i + 1] === "&" && /\d/.test(text[i + 2] ?? "")) {
+        i += 2;
+        continue;
+      }
       while (text[i + 1] === " ") i += 1;
-      while (i + 1 < text.length && !/\s/.test(text[i + 1]!)) i += 1;
+      let target = "";
+      while (i + 1 < text.length && !/[\s;&|()<>]/.test(text[i + 1]!)) target += text[++i];
+      if (!target) return null;
       continue;
     }
     if (/[;&|()`\n]/.test(char) || (char === "$" && text[i + 1] === "(")) return null;
@@ -359,6 +368,9 @@ export type RerunOptions = {
   changed?: ReadonlyMap<string, readonly string[]>;
   /** How long a server gets to answer on its port (tests shorten it). */
   serverReadyMs?: number;
+  /** All the checks' time together (CHECKS_TOTAL_MS), and the clock it is read by (tests). */
+  totalMs?: number;
+  now?: () => number;
   /** Tests replace the judge, the owner's card and the command runner. */
   judge?: typeof judgeEngineCall;
   ask?: typeof askPerson;
@@ -475,11 +487,15 @@ export async function rerunChecks(ctx: JobContext, report: StepReport | null, op
   const allowed = agentEnv(ctx.secretEnv ?? {});
   const extraEnv = Object.fromEntries(Object.entries(ctx.secretEnv ?? {}).filter(([key]) => allowed[key] !== undefined));
   const runs: CheckRun[] = [];
+  const now = options.now ?? Date.now;
+  const totalMs = options.totalMs ?? CHECKS_TOTAL_MS;
+  const began = now();
   const ran = new Set<string>();
   let stop: string | null = null;
   const once = async (base: Omit<CheckRun, "verdict" | "reason">, judgeCtx: JobContext = ctx): Promise<CheckRun> => {
     stop ??= options.signal.aborted ? "The run was stopped before this check ran." : ((await options.stopped?.().catch(() => null)) ?? null);
     if (stop) return { ...base, verdict: "not_run", reason: stop };
+    if (now() - began >= totalMs) return { ...base, verdict: "not_run", reason: `Ensemble's time for checking this run (${Math.round(totalMs / 60_000)} minutes for all its checks) was spent before this check ran: not verified.` };
     const where = await rerunFolder(ctx, base.cwd);
     if ("refused" in where) return { ...base, verdict: "not_run", reason: where.refused };
     const key = checkKey(where.cwd, base.command);
@@ -513,7 +529,8 @@ export async function rerunChecks(ctx: JobContext, report: StepReport | null, op
         who: "agent",
         readOnly: where.readOnly,
         readWrite: where.readWrite,
-        timeoutMs,
+        // Never past the checks' shared time.
+        timeoutMs: Math.max(1_000, Math.min(timeoutMs, totalMs - (now() - began))),
         signal: options.signal,
         group: ctx.job.id,
         extraEnv,
@@ -578,7 +595,9 @@ export async function rerunChecks(ctx: JobContext, report: StepReport | null, op
       const verdict = rerunVerdict(result, expects, command);
       return { verdict: verdict.verdict, reason: verdict.reason, exitCode: result.exitCode, counts: verdict.counts, ms, output };
     }
-    return { verdict: "fail", reason: `A server: it did not answer on port ${watch.join(" or ")} within ${Math.round(readyMs / 1000)} s, so Ensemble stopped it.`, exitCode: null, counts: null, ms, output };
+    // Not answering is not proof it is broken: a sandbox with the internet off cannot be reached from here, a watcher
+    // serves nothing, a port may be another. Not known.
+    return { verdict: "uncertain", reason: `A server: it did not answer on port ${watch.join(" or ")} within ${Math.round(readyMs / 1000)} s, so Ensemble stopped it; whether it works is not known.`, exitCode: null, counts: null, ms, output };
   }
   for (const check of report?.checks ?? []) {
     if (!check.rerun) continue;

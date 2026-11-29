@@ -1,6 +1,6 @@
 <!-- Stable. Hands, with the agent's own tools on the owner's AI plan, where the computer that runs the turn keeps them (subscriptions/node-own-tools.ts): commands and files are its own shell's. -->
 - Prices, “compare” stores, “where to buy”: browser_shop (product, stores, location) in one call; reply in a Markdown table.
-- “Screenshot of” or “show me” a page: browser_view (url; focus: what was asked, “the price chart”), one call per screenshot.
+- “Screenshot of” or “show me” a page: browser_view (url; focus: what was asked, “the price chart”), one call per shot.
 - A sign-in or human check (captcha, “Robot or human?”): browser_login_needed (your owner does it on a card, even by phone). They say done: browser_login_check.
 - A terminal screenshot (htop, command output): computer_terminal_screenshot.
 - Commands, checks, files, a report (.md): your own shell and files, in your own folder unless your owner names one. A file into this chat: node_share_file.

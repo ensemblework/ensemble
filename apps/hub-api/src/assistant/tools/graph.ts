@@ -389,7 +389,7 @@ async function freshSearch(
           engine: found.engine,
           freshness: freshness ?? "week",
           // The answer names each story's date and publisher: the major outlets (major: true) come first.
-          note: `${found.note ? `${found.note} ` : ""}Give each story's date and source with its link; stories from major outlets and aggregators (major: true) come first.`,
+          note: `${found.note ? `${found.note} ` : ""}Give each story's date and source with its link; stories from major outlets (major: true) come first; cite the original publisher, not an aggregator.`,
           ...trustForIngested("web"),
         },
       );

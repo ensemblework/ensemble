@@ -197,3 +197,20 @@ test("the day's top or biggest stories on a topic come from Google News's top st
   await run({ query: "Nvidia earnings news", news: true, freshness: "day" });
   assert.equal(network.hits("news.google.com").length, 0);
 });
+
+test("a major outlet is its exact name or site; an aggregator or a brand's side section is not ranked as one", async () => {
+  network = fakeNetwork([
+    {
+      at: "www.bing.com/news/search",
+      replies: [
+        BING_NEWS([
+          { title: "Best headphones deals", url: "https://www.cnn.com/cnn-underscored/deals", source: "CNN Underscored", date: ago(1) },
+          { title: "Chip export rules", url: "https://www.techmeme.com/261130/p1", source: "Techmeme", date: ago(2) },
+          { title: "Chip export rules tightened", url: "https://www.reuters.com/technology/chips", source: "Reuters", date: ago(3) },
+        ]),
+      ],
+    },
+  ]);
+  const data = (await run({ query: "chip export rules", news: true, freshness: "day" })).data as { results: Array<{ source?: string; major?: boolean }> };
+  assert.deepEqual(data.results.map((hit) => [hit.source, hit.major ?? false]), [["Reuters", true], ["CNN Underscored", false], ["Techmeme", false]]);
+});
