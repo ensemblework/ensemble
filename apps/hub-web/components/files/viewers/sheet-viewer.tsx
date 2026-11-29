@@ -27,9 +27,11 @@ type Book = { sheets: SheetData[]; delimited?: { separator: string; bom: boolean
 type Mode = "cells" | "text" | "copy" | "readonly";
 type Cell = { r: number; c: number };
 
-function useBook(bytes: ArrayBuffer, ext: string): { book: Book | null; error: string | null } {
+/** The workbook in `bytes`; null bytes read nothing. */
+function useBook(bytes: ArrayBuffer | null, ext: string): { book: Book | null; error: string | null } {
   const [state, setState] = useState<{ book: Book | null; error: string | null }>({ book: null, error: null });
   useEffect(() => {
+    if (!bytes) return;
     let live = true;
     // The previous book stays on screen while new bytes are read, so a save does not flash a spinner.
     const done = (book: Book) => live && setState({ book, error: null });
@@ -298,13 +300,20 @@ export default function SheetViewer({ file: latestFile, format, bytes: latestByt
   const client = useQueryClient();
   const saved = useFileSaved();
   useLeaveGuard(`sheet:${latestFile.id}`, changed ? "You have unsaved changes in this spreadsheet. Leave without saving them?" : null);
-  const newer = latestBytes !== bytes;
+  // A new version has a new hash; the same file with its text or summary finished does not.
+  const newer = latestFile.sha256 !== file.sha256;
 
   useEffect(() => {
-    if (latestBytes === base.bytes || changed) return;
+    if (changed) return;
+    if (latestFile.sha256 === base.file.sha256) {
+      if (latestFile !== base.file) setBase({ file: latestFile, bytes: base.bytes });
+      return;
+    }
     setBase({ file: latestFile, bytes: latestBytes });
     setDraft({});
-  }, [latestBytes, latestFile, base.bytes, changed]);
+  }, [latestBytes, latestFile, base, changed]);
+  // After a refused save of an .xlsx: the newer version, read to see whether Keep mine can place the cells.
+  const newerBook = useBook(mode === "cells" && conflict && newer ? latestBytes : null, format.ext);
 
   const sheet = book?.sheets[Math.min(active, (book?.sheets.length ?? 1) - 1)];
   const header = useMemo(() => (sheet ? looksLikeHeader(sheet.rows) : false), [sheet]);
@@ -352,6 +361,13 @@ export default function SheetViewer({ file: latestFile, format, bytes: latestByt
   };
   // Rows added or deleted are placed by their numbers in the version opened: they cannot go onto a newer one.
   const reshaped = Object.entries(draft).some(([index, working]) => working.length !== book.sheets[Number(index)]?.rows.length || working.some((row) => row.origin === null));
+  // Keep mine writes cells by row number: when the newer version has rows added or removed, those numbers point elsewhere.
+  const shifted = Boolean(newerBook.book) && book.sheets.some((entry, index) => {
+    if (!draft[index]) return false;
+    const other = newerBook.book!.sheets.find((row) => row.name === entry.name);
+    return !other || other.rows.length !== entry.rows.length;
+  });
+  const checking = mode === "cells" && conflict && !reshaped && !newerBook.book;
   /** `over`: save over a newer version anyway (Keep mine). */
   const save = async (over = false) => {
     setSaving(true);
@@ -515,8 +531,10 @@ export default function SheetViewer({ file: latestFile, format, bytes: latestByt
           <p>A newer version was saved after you opened it. Your edits are still here.</p>
           {mode === "cells" && reshaped ? (
             <p className="text-muted">Rows you added or deleted cannot be placed on the newer version: reload, then make them again.</p>
+          ) : mode === "cells" && shifted ? (
+            <p className="text-muted">The newer version has rows added or removed, so your cells would land in the wrong rows: reload, then make your edits again.</p>
           ) : (
-            <p className="text-muted">{mode === "cells" ? "Keep mine writes the cells you changed into the newer version." : "Keep mine saves your version over the newer one."}</p>
+            <p className="text-muted">{mode === "cells" ? (checking ? "Checking the newer version…" : "Keep mine writes the cells you changed into the newer version.") : "Keep mine saves your version over the newer one."}</p>
           )}
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" className="btn-ghost" onClick={() => setConflict(false)}>
@@ -525,8 +543,8 @@ export default function SheetViewer({ file: latestFile, format, bytes: latestByt
             <button type="button" className="btn" onClick={reload}>
               Reload
             </button>
-            {mode === "cells" && reshaped ? null : (
-              <button type="button" className="btn-primary" disabled={saving} onClick={() => void save(true)}>
+            {mode === "cells" && (reshaped || shifted) ? null : (
+              <button type="button" className="btn-primary" disabled={saving || checking} onClick={() => void save(true)}>
                 {saving ? <Spinner size={12} /> : null} Keep mine
               </button>
             )}

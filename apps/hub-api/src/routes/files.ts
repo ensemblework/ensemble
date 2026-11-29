@@ -164,7 +164,10 @@ export async function fileRoutes(app: FastifyInstance): Promise<void> {
     const row = await prisma.document.findFirst({ where: owned(id, request.userId), select: FILE_SELECT });
     if (!row) return notFound(reply);
     resume([row]);
-    // Pages already made from it, so Make a page can offer them before making another.
+    // Pages already made from it, so Make a page can offer them before making another. Only for the
+    // owner and the space's members: one shared page or a public link opens the file, not the owner's other pages.
+    const item = request.access?.kind === "share" || request.access?.kind === "link";
+    if (item) return { file: fileRecord(row) };
     const pages = await prisma.taskPage.findMany({ where: { userId: request.userId, deletedAt: null, sourceFileId: id }, orderBy: { createdAt: "desc" }, take: 5, select: { id: true, title: true } });
     return { file: fileRecord(row), pages };
   });

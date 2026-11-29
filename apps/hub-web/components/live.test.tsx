@@ -5,6 +5,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { api, type AgentState } from "@/lib/api";
+import { fileListOrRecord } from "@/lib/api-files";
 import { INVALIDATES, LiveProvider, useLive } from "./live";
 
 (globalThis as { React?: typeof React }).React = React;
@@ -88,7 +89,8 @@ test("a task changed anywhere, an undo or an assistant change refreshes Today's 
   assert.equal(has("undo.changed", "preferences"), true, "an undone tile layout change shows at once");
 });
 
-test("a file added, edited or moved to Trash anywhere refreshes Files and the open file", () => {
-  // Every Files query starts with "files": the list, one file's record and its bytes by hash.
-  assert.deepEqual(INVALIDATES.documents, [["files"]]);
+test("a file added, edited or moved to Trash anywhere refreshes the file lists and records, never bytes or thumbnails", () => {
+  assert.equal(INVALIDATES.documents, undefined, "a prefix would reach every file's bytes too");
+  for (const key of [["files", ""], ["files", "budget"], ["files", "one", "f1"]]) assert.equal(fileListOrRecord(key), true, JSON.stringify(key));
+  for (const key of [["files", "original", "f1", "sha"], ["files", "thumb", "f1", "sha"], ["files", "import-sources"], ["pages"]]) assert.equal(fileListOrRecord(key), false, JSON.stringify(key));
 });

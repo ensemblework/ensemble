@@ -4,7 +4,7 @@ Keep original documents in **Files**, preview supported formats, and attach them
 
 Open a file to preview it, download the original, attach it to a page or use the supported edit and conversion actions. Files that cannot be previewed still show their details and a download action.
 
-Files keeps itself current: a file added, edited or moved to Trash anywhere (another tab, the assistant, an editor) shows here without reopening the screen. The grid draws 60 files at a time, with **Show more** for the rest. **Move to Trash** offers Undo, and the file can also be restored from Trash. With view-only access to a shared space, files can be opened and downloaded, without Upload, Add from your apps, dropping files, Make a page, Attach, Move to Trash or spreadsheet editing.
+Files keeps itself current: a file added, edited or moved to Trash anywhere (another tab, the assistant, an editor) shows here without reopening the screen. The grid draws 60 files at a time, with **Show more** for the rest. **Move to Trash** offers Undo to the space's owner, who can also restore the file from Trash. With view-only access to a shared space, files can be opened and downloaded, without Upload, Add from your apps, dropping files, Make a page, Attach, Move to Trash or spreadsheet editing.
 
 ## 1. What each kind of file can do
 
@@ -28,7 +28,7 @@ Other supported viewers offer **Full screen** with their current zoom and unsave
 
 ### Edit a spreadsheet
 
-Choose **Edit**, change cells, then **Save**. Saving keeps your sheet, selection and scroll. If a newer version was saved after you opened the file (in another tab, or by the assistant), Save says so and keeps your edits: **Reload** shows the newer version, and **Keep mine** saves yours over it. In an .xlsx, Keep mine writes the cells you changed into the newer version; rows you added or deleted need a reload and doing again. While there are unsaved edits, closing the tab, Back, links and the command palette ask first, and Make a page, Attach and Move to Trash wait.
+Choose **Edit**, change cells, then **Save**. Saving keeps your sheet, selection and scroll. If a newer version was saved after you opened the file (in another tab, or by the assistant), Save says so and keeps your edits: **Reload** shows the newer version, and **Keep mine** saves yours over it. In an .xlsx, Keep mine writes the cells you changed into the newer version; it is not offered when you added or deleted rows, or when the newer version has rows added or removed, since the cells would land in the wrong rows: reload and make the edits again. While there are unsaved edits, closing the tab, Back, links and the command palette ask first, and Make a page, Attach and Move to Trash wait.
 
 ### Read a Word document
 
@@ -144,7 +144,7 @@ Code: `apps/hub-api/src/files/` (store, originals, extract and its worker, offic
 
 ### 1. What each kind of file can do: implementation reference
 
-The web screens (`components/files/`): the server's `documents` event refreshes every `["files", …]` query (`components/live.tsx`). The list draws `PAGE` (60) files at a time; grid pictures go through `useFileThumb` (`use-file.ts`), which reads the original once and keeps a copy redrawn to 480 px, not the original. Audio and video play from `GET /api/documents/:id/original` with byte ranges (`StreamedMedia`), and load the bytes instead on a shared page or public link, which need the share header. A preview keeps the version on screen until a new version's bytes arrive, so a save does not remount the viewer (`file-preview.tsx`). The sheet viewer edits the version it opened, sends its `sha256` as `expectedSha256`, and on 409 offers Reload or Keep mine. Unsaved sheet edits and running uploads register with `lib/leave-guard.ts`, which asks on closing, Back, links and the command palette. `useSpaceAccess().canEdit` hides every write action for view-only access. Uploads (`use-uploads.ts`) each have an `AbortController` for Cancel; rows carry the outcome, so there is no toast for it.
+The web screens (`components/files/`): the server's `documents` event refreshes the file lists and records (`fileListOrRecord` in `lib/api-files.ts`, from `components/live.tsx`); bytes and thumbnails are cached by hash, so an open file loads again only when its record has a new hash. The list draws `PAGE` (60) files at a time; grid pictures go through `useFileThumb` (`use-file.ts`), which reads the original once and keeps a copy redrawn to 480 px, not the original. Audio and video play from `GET /api/documents/:id/original` with byte ranges (`StreamedMedia`), and load the bytes instead on a shared page or public link, which need the share header. A preview keeps the version on screen until a new version's bytes arrive, so a save does not remount the viewer (`file-preview.tsx`). The sheet viewer edits the version it opened, sends its `sha256` as `expectedSha256`, and on 409 offers Reload or Keep mine. Unsaved sheet edits and running uploads register with `lib/leave-guard.ts`, which asks on closing, Back, links and the command palette. `useSpaceAccess().canEdit` hides every write action for view-only access. Uploads (`use-uploads.ts`) each have an `AbortController` for Cancel; rows carry the outcome, so there is no toast for it.
 
 The table is `FILE_FORMATS` in `packages/shared-types/src/files.ts`. The format comes from the file name, never from the media type a browser or app claimed.
 
@@ -400,7 +400,7 @@ Previews, PDF and Word conversion, export back, and reading old spreadsheet form
 |---|---|---|
 | GET | `/api/documents?q=` | → `{ files: FileRecord[], usage: FileUsage }` |
 | POST | `/api/documents` | `{ filename, mediaType, dataBase64, summarize?, tags?, purpose? }` → 201 `{ file, document }`; 400 empty, 413 over the size limit, 415 a program (§2). `purpose: "page-image"` applies the page-image checks and adds `image: { format, width, height }` ([§4](#images-in-pages)) |
-| GET | `/api/documents/:id` | → `{ file, pages }`: `pages`, the newest five pages made from it (`{ id, title }`), for Make a page |
+| GET | `/api/documents/:id` | → `{ file, pages }`: `pages`, the newest five pages made from it (`{ id, title }`), for Make a page; left out for a shared page or public link, which open the file and not the owner's other pages |
 | GET | `/api/documents/:id/original` | Bytes; Content-Type from the format table (HTML as text/plain, unknown as octet-stream), `nosniff`, a sandbox CSP, `attachment` with `filename*`, `ETag`/304, ranges |
 | POST | `/api/documents/:id/google-drive` | Owner only; → 201 `{ file: { id, name, link } }` for a new My Drive copy |
 | GET | `/api/documents/:id/text?offset=&limit=` | → `{ text, offset, total, nextOffset? }` (6,000 characters by default, at most 20,000) |

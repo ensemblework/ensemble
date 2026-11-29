@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
 import { useState } from "react";
 import type { FileRecord } from "@ensemble/shared-types";
+import { useSpaceAccess } from "@/lib/access";
 import { api } from "@/lib/api";
 import { FILE_QUERY, filesApi } from "@/lib/api-files";
 import { emitToast } from "@/lib/toast-bus";
@@ -15,6 +16,8 @@ import { invalidateFileLists } from "./use-file";
 /** "Move this file to Trash?" for the Files list and a file's own screen. `file` null keeps it closed. */
 export function DeleteFileDialog({ file, onClose, onDeleted }: { file: Pick<FileRecord, "id" | "filename"> | null; onClose: () => void; onDeleted?: () => void }) {
   const client = useQueryClient();
+  // Restoring from Trash is the space owner's: an editor's Undo would always be refused.
+  const { guest } = useSpaceAccess();
   const [busy, setBusy] = useState(false);
 
   const remove = async () => {
@@ -27,7 +30,7 @@ export function DeleteFileDialog({ file, onClose, onDeleted }: { file: Pick<File
       onDeleted?.();
       onClose();
       const { id, filename } = file;
-      emitToast(`Moved ${filename} to Trash.`, {
+      emitToast(`Moved ${filename} to Trash.`, guest ? undefined : {
         action: {
           label: "Undo",
           run: () => {

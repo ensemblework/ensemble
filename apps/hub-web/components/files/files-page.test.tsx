@@ -208,6 +208,12 @@ test("someone who can only view a shared space sees no delete buttons, and the s
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     assert.equal(document.querySelector('[data-testid="file-drop-overlay"]'), null, "dropping files is off too");
+    for (const type of ["dragover", "drop"]) {
+      const event = new window.Event(type, { bubbles: true, cancelable: true }) as unknown as DragEvent;
+      Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], files: [], dropEffect: "copy" } });
+      await act(async () => void window.dispatchEvent(event));
+      assert.equal(event.defaultPrevented, true, `${type}: a dropped file does not open in place of Ensemble`);
+    }
     assert.ok(document.querySelector('[aria-label="Search files"]')?.classList.contains("search-line"));
   } finally {
     await view.done();
@@ -576,6 +582,31 @@ test("Add from your apps lists apps this server has not set up on one line, with
     assert.match(document.querySelector("[data-import-unset]")?.textContent ?? "", /^Not set up on this server: Box, OneDrive/);
     assert.ok(!/is not set up on this Ensemble server yet/.test(text()), "the explanation is not repeated per app");
     assert.ok(document.querySelector('[data-import-unset] [aria-label="About apps that are not set up"]'));
+  } finally {
+    await view.done();
+  }
+});
+
+test("an editor in a shared space moves a file to Trash without an Undo, which only the owner can do", async () => {
+  let listed = FILES;
+  const view = await mount(<FilesScreen />, (call) => {
+    if (call.url.pathname === "/api/shell") return { user: { id: "u2", name: "Ben Ortiz" }, space: { id: "s1", name: "Mira's space", icon: null, primary: true, shared: { owner: { id: "u1", name: "Mira Chen" }, role: "editor" } } };
+    if (call.url.pathname === "/api/documents/f3" && call.method === "DELETE") {
+      listed = listed.filter((file) => file.id !== "f3");
+      return new Response(null, { status: 204 });
+    }
+    if (call.url.pathname === "/api/documents") return { files: listed, usage: HOSTED };
+    return undefined;
+  });
+  try {
+    await waitFor(() => Boolean(document.querySelector('[data-file-row="f3"]')) && view.calls.some((call) => call.url.pathname === "/api/shell"), "the files");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    await click(button(/^Delete Field notes\.txt$/));
+    await click(Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((node) => (node.textContent ?? "").trim() === "Move to Trash")!);
+    await waitFor(() => view.toasts.some((toast) => toast.text === "Moved Field notes.txt to Trash."), "the toast");
+    assert.equal(view.toasts.find((toast) => toast.text === "Moved Field notes.txt to Trash.")!.action, undefined);
   } finally {
     await view.done();
   }

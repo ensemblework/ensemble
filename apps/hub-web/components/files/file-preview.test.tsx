@@ -299,6 +299,12 @@ test("a newer version saved elsewhere waits while there are unsaved edits, and s
     await waitFor(() => Boolean(document.querySelector("[data-sheet-viewer]")), "the sheet");
     await click(button(/^Edit$/));
     await editCell(1, 1, "20");
+    // The file's text or summary finishing changes the record, not the version: no notice.
+    await act(async () => {
+      view.client.setQueryData(["files", "one", "c5"], { file: { ...files.c5.file, summary: "Hours per person." } });
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+    assert.ok(!/a newer version was saved/.test(text()), "the same hash is the same version");
     // Someone else saves: the record and its bytes change, as the documents event refetches them.
     files.c5 = { file: record("c5", "Hours.csv", { sha256: "sha-c5-theirs" }), bytes: new TextEncoder().encode("Name,Hours\nMira,31\n") };
     await act(async () => {
@@ -308,6 +314,33 @@ test("a newer version saved elsewhere waits while there are unsaved edits, and s
     assert.equal(cell(1, 1).textContent, "20", "the edit is kept");
     await click(button(/^Discard$/));
     await waitFor(() => cell(1, 1).textContent === "31", "the newer version");
+  } finally {
+    await view.done();
+  }
+});
+
+test("Keep mine on an .xlsx is refused when the newer version has rows added or removed", async () => {
+  const workbook = (rows: Array<Array<string | number>>) => {
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), "Budget");
+    return new Uint8Array(XLSX.write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer);
+  };
+  const type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  const files = { x2: { file: record("x2", "Budget.xlsx", { mediaType: type }), bytes: workbook([["Item", "Cost"], ["Seeds", 12], ["Soil", 30]]) } };
+  const view = await mount(<FilePreview fileId="x2" />, files, (call) => {
+    if (call.method !== "POST" || call.url.pathname !== "/api/documents/x2/cells") return undefined;
+    // Someone inserted a row and saved first.
+    files.x2 = { file: record("x2", "Budget.xlsx", { mediaType: type, sha256: "sha-x2-theirs" }), bytes: workbook([["Item", "Cost"], ["Pots", 8], ["Seeds", 12], ["Soil", 30]]) };
+    return new Response(JSON.stringify({ error: "The file changed. Read it again before editing." }), { status: 409 });
+  });
+  try {
+    await waitFor(() => Boolean(document.querySelector("[data-sheet-viewer]")), "the workbook");
+    await click(button(/^Edit$/));
+    await editCell(1, 1, "15");
+    await click(button(/^Save$/));
+    await waitFor(() => /rows added or removed, so your cells would land in the wrong rows/.test(document.querySelector("[data-sheet-conflict]")?.textContent ?? ""), "the refusal");
+    assert.equal(Array.from(document.querySelectorAll("[data-sheet-conflict] button")).some((node) => node.textContent?.trim() === "Keep mine"), false);
+    assert.ok(button(/^Reload$/));
   } finally {
     await view.done();
   }

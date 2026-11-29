@@ -11,6 +11,14 @@ export const FILE_QUERY = {
   all: ["files"] as const,
 };
 
+/**
+ * A file list or a file's record: what a change elsewhere refreshes. Never a file's bytes or thumbnail,
+ * which are cached by hash, so a record with a new hash loads the new version and nothing else is fetched again.
+ */
+export function fileListOrRecord(queryKey: readonly unknown[]): boolean {
+  return queryKey[0] === "files" && ((queryKey.length === 2 && queryKey[1] !== "import-sources") || queryKey[1] === "one");
+}
+
 const encode = encodeURIComponent;
 
 /** Bytes → base64 without blowing the call stack on large files. */

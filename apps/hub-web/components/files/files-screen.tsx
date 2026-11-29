@@ -260,9 +260,22 @@ function useDropAnywhere(onFiles: (files: File[]) => void, enabled: boolean): bo
   const handler = useRef(onFiles);
   handler.current = onFiles;
   useEffect(() => {
-    if (!enabled) return;
-    let depth = 0;
     const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
+    if (!enabled) {
+      // Nothing to add with view-only access, but a dropped file must not open in place of Ensemble.
+      const block = (event: DragEvent) => {
+        if (!hasFiles(event)) return;
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = "none";
+      };
+      window.addEventListener("dragover", block);
+      window.addEventListener("drop", block);
+      return () => {
+        window.removeEventListener("dragover", block);
+        window.removeEventListener("drop", block);
+      };
+    }
+    let depth = 0;
     const enter = (event: DragEvent) => {
       if (!hasFiles(event)) return;
       event.preventDefault();

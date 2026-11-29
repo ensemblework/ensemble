@@ -379,7 +379,12 @@ test("a shared page or public link opens the files placed on it, read-only, and 
   const share = { "x-ensemble-share": shares.shares[0]!.id };
   const asCara = (request: InjectOptions) => cara.inject({ ...request, headers: { ...(request.headers as Record<string, string>), ...share } });
 
-  assert.equal((await ok<{ file: FileRecord }>(asCara({ method: "GET", url: `/api/documents/${placed.id}` }))).file.filename, "Placed brief.md");
+  // The owner's other pages made from the file stay theirs: a share or link opens the file, not that list.
+  const mine = await ok<{ pageId: string }>(owner.inject({ method: "POST", url: `/api/documents/${placed.id}/page`, payload: {} }), 201);
+  assert.deepEqual((await ok<{ pages: Array<{ id: string }> }>(owner.inject({ method: "GET", url: `/api/documents/${placed.id}` }))).pages.map((row) => row.id), [mine.pageId]);
+  const opened = await ok<{ file: FileRecord; pages?: unknown }>(asCara({ method: "GET", url: `/api/documents/${placed.id}` }));
+  assert.equal(opened.file.filename, "Placed brief.md");
+  assert.equal("pages" in opened, false, "no page ids or titles through a share");
   assert.equal((await asCara({ method: "GET", url: `/api/documents/${placed.id}/original` })).body, "# Placed");
   assert.equal((await ok<{ text: string }>(asCara({ method: "GET", url: `/api/documents/${placed.id}/text` }))).text, "# Placed");
   for (const url of [`/api/documents/${elsewhere.id}`, `/api/documents/${elsewhere.id}/original`, `/api/documents/${placed.id}/style`, "/api/documents"]) {
@@ -393,6 +398,9 @@ test("a shared page or public link opens the files placed on it, read-only, and 
   const link = await ok<{ link: { token: string } }>(owner.inject({ method: "POST", url: "/api/links", payload: { kind: "page", resourceId: page.page.id, role: "view" } }), 201);
   const anon = (url: string) => harness.app.inject({ method: "GET", url, headers: { "x-ensemble-link": link.link.token, "x-ensemble-visitor": "visitor-files-123" } });
   assert.equal((await anon(`/api/documents/${placed.id}/original`)).body, "# Placed");
+  const linked = await anon(`/api/documents/${placed.id}`);
+  assert.equal(linked.statusCode, 200);
+  assert.equal("pages" in linked.json(), false, "no page ids or titles through a public link");
   assert.equal((await anon(`/api/documents/${elsewhere.id}/original`)).statusCode, 403);
 
   await ok(owner.inject({ method: "PUT", url: `/api/pages/${page.page.id}`, payload: { revision: 2, content: { type: "doc", content: [{ type: "paragraph" }] } } }));

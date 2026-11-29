@@ -6,7 +6,8 @@ import { HUB_API, api } from "@/lib/api";
 import { loadFailureKind } from "@/lib/load-failure";
 import { isSilentCancellation } from "@/lib/fetch-cancel";
 import { LIVE_OPENED_EVENT, LIVE_REOPENED_EVENT, PAGE_STEPS_EVENT, eventSourceInit, eventsStreamUrl } from "@/lib/events";
-import { invalidateSoon } from "@/lib/invalidate";
+import { invalidateSoon, invalidateWhereSoon } from "@/lib/invalidate";
+import { fileListOrRecord } from "@/lib/api-files";
 import { notify, notifyDecision } from "@/lib/notify";
 import { presenceStore } from "@/lib/presence";
 import { consumeFlash, flash } from "@/lib/flash";
@@ -54,8 +55,6 @@ export const INVALIDATES: Record<string, string[][]> = {
   context: [["people"], ["projects"], ["project"], ["repos"], ["graph"], ["entities"], ["artifacts"], ["desk-live"], ["widget-feed"], ["context-item"]],
   sync: [["connections"], ["calendar"], ["artifacts"], ["shell"]],
   "assistant.acted": [["tasks"], ["desk-live"], ["labels"], ["projects"], ["deliverables"], ["reminders"], ["skills"], ["graph"], ["shell"]],
-  // A file added, edited, renamed or deleted anywhere (Files, the assistant, an editor key).
-  documents: [["files"]],
   "reminder.due": [["reminders"], ["shell"]],
   routine: [["routines"], ["morning-brief"], ["notifications"], ["assistant-messages"], ["assistant-chats"]],
   // An Undo can also bring back a person or project removed on Context.
@@ -154,6 +153,9 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
           for (const queryKey of keys) invalidateSoon(client, queryKey);
         });
       }
+      // A file added, edited or moved to Trash anywhere (Files, the assistant, an editor key): the lists and
+      // records refresh; an open file loads new bytes only when its record has a new hash.
+      source.addEventListener("documents", () => invalidateWhereSoon(client, "documents", fileListOrRecord));
       // A tool also names what it changed (pages, diagrams, plots, meetings…); the list above covers the usual ones.
       source.addEventListener("assistant.acted", (event) => {
         try {

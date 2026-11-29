@@ -192,7 +192,7 @@ The two import tools take `source`, `kind` and `id` from an `apps_search` hit. E
 
 ### 2.3 Attach items to a task or project
 
-**From your apps** on a task or project page opens a picker: choose an app (or all), search, attach. Ensemble reads the item once and keeps up to 20,000 characters as an `Artifact` on the task or project (`metadata.via = "app-item"`) with a link back. **Refresh** reads it again; **Remove** unlinks it. Attached items also appear in Files → From your apps; removing one there takes it off every task and project, and attaching it again brings it back ([32 §7](32_FILES.md#7-items-from-connected-apps)).
+**From your apps** on a task or project page opens a picker: choose an app (or all), search, attach. Ensemble reads the item once and keeps up to 20,000 characters as an `Artifact` on the task or project (`metadata.via = "app-item"`) with a link back. **Refresh** reads it again; **Remove** unlinks it. An attached item opens at its source ([32 §7](32_FILES.md#7-items-from-connected-apps)).
 
 Readers of attached text:
 
