@@ -3,7 +3,8 @@
 /** Vendor marks identify providers; the source assets and attribution live in public/providers/manifest.json. */
 import { EnsembleMark } from "../brand/Logo";
 
-const NAMES: Record<string, string> = { qwen: "Qwen", kimi: "Kimi", openrouter: "OpenRouter", openai: "OpenAI", claude: "Claude", cursor: "Cursor", copilot: "GitHub Copilot", google: "Google", gemini: "Gemini", microsoft: "Microsoft", github: "GitHub", deepseek: "DeepSeek", mistral: "Mistral AI", meta: "Meta", ollama: "Ollama", opencode: "OpenCode" };
+/** Display names of model providers and brands. */
+export const PROVIDER_NAMES: Record<string, string> = { qwen: "Qwen", kimi: "Kimi", openrouter: "OpenRouter", openai: "OpenAI", claude: "Claude", cursor: "Cursor", copilot: "GitHub Copilot", google: "Google", gemini: "Gemini", microsoft: "Microsoft", github: "GitHub", deepseek: "DeepSeek", mistral: "Mistral AI", meta: "Meta", ollama: "Ollama", opencode: "OpenCode" };
 
 export function modelBrand(model?: string | null, provider?: string | null): string | null {
   const value = (model ?? "").toLowerCase().split("::").at(-1)?.split("/").at(-1) ?? "";
@@ -21,12 +22,12 @@ export function modelBrand(model?: string | null, provider?: string | null): str
 }
 
 export function ProviderLogo({ id, size = 16, decorative = true, className = "" }: { id: string; size?: number; decorative?: boolean; className?: string }) {
-  const key = NAMES[id] ? id : modelBrand(null, id);
+  const key = PROVIDER_NAMES[id] ? id : modelBrand(null, id);
   if (!key) return null;
   // Included models: Ensemble's own mark, in its brand colours rather than masked to the text colour.
   if (key === "ensemble") return <EnsembleMark size={size} data-provider-logo="ensemble" title={decorative ? undefined : "Ensemble"} className={`inline-block shrink-0 align-middle ${className}`} />;
   const url = `url("/providers/${key}.svg")`;
-  return <span data-provider-logo={key} aria-hidden={decorative || undefined} role={decorative ? undefined : "img"} aria-label={decorative ? undefined : NAMES[key]} className={`inline-block shrink-0 align-middle text-ink ${className}`} style={{ width: size, height: size, backgroundColor: "currentColor", maskImage: url, WebkitMaskImage: url, maskSize: "contain", WebkitMaskSize: "contain", maskPosition: "center", WebkitMaskPosition: "center", maskRepeat: "no-repeat", WebkitMaskRepeat: "no-repeat" }} />;
+  return <span data-provider-logo={key} aria-hidden={decorative || undefined} role={decorative ? undefined : "img"} aria-label={decorative ? undefined : PROVIDER_NAMES[key]} className={`inline-block shrink-0 align-middle text-ink ${className}`} style={{ width: size, height: size, backgroundColor: "currentColor", maskImage: url, WebkitMaskImage: url, maskSize: "contain", WebkitMaskSize: "contain", maskPosition: "center", WebkitMaskPosition: "center", maskRepeat: "no-repeat", WebkitMaskRepeat: "no-repeat" }} />;
 }
 
 export function ModelLogo({ model, provider, size = 14 }: { model?: string | null; provider?: string | null; size?: number }) {

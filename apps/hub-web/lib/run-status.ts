@@ -1,4 +1,4 @@
-import { credits } from "@/lib/format";
+import { creditAmount } from "@/lib/included";
 import { usd } from "@/lib/run-trace";
 
 export type RunTone = "green" | "red" | "yellow" | "gray" | "orange" | "blue";
@@ -32,6 +32,6 @@ export function runPresentation({ outcome, endedAt, jobStatus, verified }: { out
 /** A run's cost, the same in its history row and its sheet: dollars or credits, as the server decided (hub-api `shownCost`); empty when neither applies. */
 export function runCostLabel(cost: { costUsd?: number | null; credits?: number | null } | null | undefined): string {
   if (cost?.costUsd != null) return usd(cost.costUsd);
-  if (cost?.credits != null) return credits(cost.credits);
+  if (cost?.credits != null) return creditAmount(cost.credits);
   return "";
 }

@@ -25,8 +25,11 @@ const PER_MILLION: Record<string, [number, number]> = {
   "qwen-flash": [0.05, 0.4],
 };
 
-/** Providers paid through the person's own plan or computer: their usage has no dollar figure. */
-export const OWN_PLAN_PROVIDERS: ReadonlySet<string> = new Set(["claude-code", "codex", "copilot-cli", "cursor-agent", "copilot", "cursor", "ollama"]);
+/**
+ * Providers whose usage has no dollar figure: the person's own plan or computer, and Ensemble's
+ * included models (counted in credits). Metrics and Runs both price usage by it (`shownCost`).
+ */
+export const UNPRICED_PROVIDERS: ReadonlySet<string> = new Set(["claude-code", "codex", "copilot-cli", "cursor-agent", "copilot", "cursor", "ollama", "ensemble"]);
 
 /**
  * The cost Metrics and Runs show for some usage: dollars only for a provider billed per token (the
@@ -35,7 +38,7 @@ export const OWN_PLAN_PROVIDERS: ReadonlySet<string> = new Set(["claude-code", "
  */
 export function shownCost(input: { provider: string; model: string; tokensIn: number | null; tokensOut: number | null; credits?: number | null; reportedUsd?: number | null }): { estimatedUsd: number | null; credits: number | null } {
   const credits = countsCredits(input.provider) ? input.credits ?? null : null;
-  if (input.provider === "ensemble" || OWN_PLAN_PROVIDERS.has(input.provider)) return { estimatedUsd: null, credits };
+  if (UNPRICED_PROVIDERS.has(input.provider)) return { estimatedUsd: null, credits };
   return { estimatedUsd: input.reportedUsd ?? estimateUsd(input.model, input.tokensIn, input.tokensOut), credits };
 }
 
@@ -51,7 +54,7 @@ export function callCost(
   credits?: number | null,
 ): { estimatedUsd: number | null; credits?: number | null } {
   if (provider === "ensemble") return { estimatedUsd: null, credits: credits ?? null };
-  if (OWN_PLAN_PROVIDERS.has(provider ?? "")) return { estimatedUsd: null };
+  if (UNPRICED_PROVIDERS.has(provider ?? "")) return { estimatedUsd: null };
   return { estimatedUsd: estimateUsd(model, tokensIn, tokensOut) };
 }
 
@@ -66,6 +69,11 @@ export function providerFor(model: string | null | undefined, given?: string | n
   if (name.startsWith("qwen")) return "qwen";
   if (name.startsWith("moonshot")) return "moonshot";
   return "unknown";
+}
+
+/** Whether the model has a list price here: without one a call has no dollar figure, whatever its tokens. */
+export function hasPrice(model: string): boolean {
+  return Object.hasOwn(PER_MILLION, model);
 }
 
 export function estimateUsd(model: string, tokensIn: number | null, tokensOut: number | null): number | null {
