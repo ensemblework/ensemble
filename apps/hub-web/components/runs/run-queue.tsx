@@ -76,12 +76,18 @@ export function RunQueue() {
     },
     onError: (error) => toast(error.message, { tone: "error" }),
   });
+  const [cancelling, setCancelling] = useState(false);
   const cancelQueued = useMutation({
     mutationFn: api.cancelQueued,
-    onSuccess: refresh,
+    onSuccess: () => {
+      setCancelling(false);
+      refresh();
+    },
     onError: (error) => toast(error.message, { tone: "error" }),
   });
   const stoppable = data ? [...data.running, ...data.waiting].filter((job) => job.yours !== false).length : 0;
+  // Cancel queued cancels the person's own queue only: a job queued on someone else's computer is theirs.
+  const cancellable = data ? data.queued.filter((job) => job.yours !== false).length : 0;
   useEffect(() => {
     if (confirming) confirmRef.current?.focus();
   }, [confirming]);
@@ -174,12 +180,25 @@ export function RunQueue() {
                   count={data.queued.length}
                   order={LANE_ORDER.next}
                   empty="Nothing queued."
-                  action={data.queued.length > 1 && !access.guest ? (
-                    <button type="button" className="btn-ghost px-1.5 py-0 text-[12px] text-muted" disabled={cancelQueued.isPending} onClick={() => cancelQueued.mutate()}>
-                      Cancel queued ({data.queued.length})
+                  action={cancellable > 1 && !access.guest ? (
+                    <button type="button" className="btn-ghost px-1.5 py-0 text-[12px] text-muted" aria-expanded={cancelling} disabled={cancelQueued.isPending} onClick={() => setCancelling(!cancelling)}>
+                      Cancel queued ({cancellable})
                     </button>
                   ) : null}
                 >
+                  {cancelling && cancellable > 1 ? (
+                    <div role="group" aria-label="Cancel queued" className="rounded-md border border-line bg-panel px-3 py-2.5 text-[13px]">
+                      <p>Cancel {plural(cancellable, "queued task")}? Running work keeps going.</p>
+                      <div className="mt-2.5 flex flex-wrap gap-2">
+                        <button type="button" className="btn text-danger" disabled={cancelQueued.isPending} onClick={() => cancelQueued.mutate()}>
+                          Cancel {plural(cancellable, "task")}
+                        </button>
+                        <button type="button" className="btn" onClick={() => setCancelling(false)}>
+                          Keep them
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
                   {queued.map((job) => <JobCard key={job.id} job={job} />)}
                   {data.queued.length > UP_NEXT_SHOWN ? (
                     <button type="button" className="btn-ghost w-full justify-center py-1 text-[12.5px] text-muted" aria-expanded={allQueued} onClick={() => setAllQueued(!allQueued)}>

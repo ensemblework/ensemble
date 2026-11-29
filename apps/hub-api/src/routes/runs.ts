@@ -152,6 +152,15 @@ function median(values: number[]): number | null {
 
 /** A job still on the board: its run cannot be deleted, and Run again waits for it to end. */
 const LIVE_JOB = ["queued", "claimed", "running", "stopping", "waiting_approval"];
+/** A run with no job that has not ended is Ensemble's own run at work, unless it started this long ago (left open by a restart). */
+const ABANDONED_MS = 24 * 60 * 60 * 1000;
+
+/** Still going: its job is live, or, with no job, it has not ended and is not abandoned. */
+function runGoing(run: { startedAt: Date; endedAt: Date | null; workspaceJob: { status: string } | null }): boolean {
+  if (run.workspaceJob) return LIVE_JOB.includes(run.workspaceJob.status);
+  return !run.endedAt && Date.now() - run.startedAt.getTime() < ABANDONED_MS;
+}
+
 /** A stopped job Run again can start again (`POST /api/agent/jobs/:id/retry`). */
 const RETRYABLE = ["interrupted", "failed", "cancelled", "blocked"];
 
@@ -250,14 +259,15 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
 
   /**
    * What a history row and the run sheet offer: Run again for the task's newest job once it stopped
-   * (and it is the caller's to run), and Delete unless the run is still going or waits for an approval.
+   * (and it is the caller's to run), and Delete, which is the space owner's (`DELETE /api/runs/:id` is
+   * owner-only), unless the run is still going or waits for an approval.
    */
-  function runActions(run: { taskId: string; endedAt: Date | null; approvals: Array<{ id: string }>; workspaceJob: { id: string; status: string; userId: string; runnerAccountId: string | null } | null }, latest: Map<string, string>): { canRetry: boolean; deletable: boolean } {
+  function runActions(run: { taskId: string; userId: string; startedAt: Date; endedAt: Date | null; approvals: Array<{ id: string }>; workspaceJob: { id: string; status: string; userId: string; runnerAccountId: string | null } | null }, latest: Map<string, string>): { canRetry: boolean; deletable: boolean } {
     const job = run.workspaceJob;
     const mine = job ? (job.runnerAccountId ?? null) === actorFor(job.userId) : false;
     return {
       canRetry: Boolean(job && mine && RETRYABLE.includes(job.status) && latest.get(run.taskId) === job.id),
-      deletable: !(job && LIVE_JOB.includes(job.status)) && !run.approvals.length,
+      deletable: !actorFor(run.userId) && !runGoing(run) && !run.approvals.length,
     };
   }
 
@@ -335,9 +345,9 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
   /** Hides a run from history; `POST /api/runs/:id/restore` brings it back (the Undo). A run still going or waiting for an approval stays. */
   app.delete("/api/runs/:id", async (request, reply) => {
     const { id } = request.params as { id: string };
-    const run = await prisma.run.findFirst({ where: { id, userId: request.userId, deletedAt: null }, select: { id: true, workspaceJob: { select: { status: true } } } });
+    const run = await prisma.run.findFirst({ where: { id, userId: request.userId, deletedAt: null }, select: { id: true, startedAt: true, endedAt: true, workspaceJob: { select: { status: true } } } });
     if (!run) return reply.code(404).send({ error: "Run not found." });
-    if (run.workspaceJob && LIVE_JOB.includes(run.workspaceJob.status)) return reply.code(409).send({ error: "Stop this run before deleting it." });
+    if (runGoing(run)) return reply.code(409).send({ error: "Stop this run before deleting it." });
     if (await prisma.approval.count({ where: { ...pendingApprovalsWhere(request.userId), runId: id } })) return reply.code(409).send({ error: "This run waits for your approval. Answer it in Needs me first." });
     await prisma.run.updateMany({ where: { id, userId: request.userId, deletedAt: null }, data: { deletedAt: new Date() } });
     return reply.code(204).send();

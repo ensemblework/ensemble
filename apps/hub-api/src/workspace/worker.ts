@@ -331,14 +331,17 @@ export async function stopEverything(app: FastifyInstance, userId: string, optio
   return { stopped: active.length, cancelled };
 }
 
-/** Cancels every queued job of the person's space and tells the paired computers they were queued for. */
+/**
+ * Cancels the person's own queued jobs and tells the paired computers they were queued for. A job
+ * queued on someone else's computer in a shared space is theirs to cancel (as with the kill switch).
+ */
 export async function cancelQueued(app: FastifyInstance, userId: string, error: string, options: { publish?: boolean } = {}): Promise<number> {
   const queued = await app.prisma.workspaceJob.findMany({ where: { userId, runnerAccountId: null, status: "queued" }, select: { id: true, deviceId: true } });
   for (const job of queued) {
     if (job.deviceId) askDeviceToStop(userId, { id: job.id, deviceId: job.deviceId });
   }
   const result = await app.prisma.workspaceJob.updateMany({
-    where: { userId, status: "queued" },
+    where: { userId, runnerAccountId: null, status: "queued" },
     data: { status: "cancelled", finishedAt: new Date(), error, progress: "Cancelled" },
   });
   if (options.publish !== false && result.count) sseHub.publish(userId, { event: "workspace", data: { all: true } });

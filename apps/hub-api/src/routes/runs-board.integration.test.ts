@@ -35,7 +35,7 @@ test("the board lists live jobs, what each waiting one asks, and runs waiting fo
   const waitingRun = await h.prisma.run.create({ data: { userId: user.id, taskId: signed.id, worker: "coder", outcome: "waiting_approval", startedAt: hoursAgo(3) } });
   const approval = await h.prisma.approval.create({ data: { userId: user.id, runId: waitingRun.id, taskId: signed.id, kind: "open_pr", title: "Open a pull request for ensemble/attempt-signature", preview: {} } });
 
-  const board = (await user.inject({ method: "GET", url: "/api/workspace" })).json();
+  const board = (await user.inject({ method: "GET", url: "/api/workspace?live=1" })).json();
   assert.equal(board.waiting.length, 1);
   assert.deepEqual(board.waiting[0].request, { kind: "question", id: board.waiting[0].request.id, text: "Push branch ensemble/retry to origin" });
   assert.deepEqual(board.requests.map((row: { id: string; runId: string; title: string; text: string }) => [row.id, row.runId, row.title, row.text]), [[approval.id, waitingRun.id, "Review the attempt signature change", "Open a pull request for ensemble/attempt-signature"]]);
@@ -46,21 +46,27 @@ test("the board lists live jobs, what each waiting one asks, and runs waiting fo
   assert.equal(queued.waitingBrief, "After: Push the retry helper");
   assert.match(queued.waitingFor, /which is waiting for you: it starts when that one ends\.$/, "a waiting job is called waiting, not running");
 
-  const withFinished = (await user.inject({ method: "GET", url: "/api/workspace?finished=1" })).json();
-  assert.deepEqual(withFinished.completed.map((row: { title: string }) => row.title), ["Write the budget"]);
+  // The CLI's live view (apps/cli/src/tui/model.ts) reads both lists from the default answer.
+  const cli = (await user.inject({ method: "GET", url: "/api/workspace" })).json();
+  assert.deepEqual(cli.completed.map((row: { title: string }) => row.title), ["Write the budget"]);
+  assert.ok(Array.isArray(cli.stopped));
+  assert.equal(cli.requests.length, 1, "the default answer carries the new fields too");
 });
 
-test("Cancel queued cancels only the queue; running work keeps going", async () => {
+test("Cancel queued cancels only the caller's own queue; running work and a member's queued job keep going", async () => {
   const running = await job((await task("Keep running")).id, "running");
   const first = await job((await task("Queued one")).id, "queued");
   const second = await job((await task("Queued two")).id, "queued");
+  const member = await h.asUser();
+  const theirs = await job((await task("Queued on a member's computer")).id, "queued", { runnerAccountId: member.id });
   const response = await user.inject({ method: "POST", url: "/api/agent/cancel-queued" });
   assert.equal(response.statusCode, 200, response.body);
   assert.ok(response.json().cancelled >= 2);
   const rows = await h.prisma.workspaceJob.findMany({ where: { id: { in: [running.id, first.id, second.id] } }, select: { id: true, status: true } });
   assert.equal(rows.find((row) => row.id === running.id)?.status, "running");
   assert.deepEqual(rows.filter((row) => row.id !== running.id).map((row) => row.status), ["cancelled", "cancelled"]);
-  await h.prisma.workspaceJob.update({ where: { id: running.id }, data: { status: "succeeded", finishedAt: new Date() } });
+  assert.equal((await h.prisma.workspaceJob.findUniqueOrThrow({ where: { id: theirs.id } })).status, "queued", "a job queued on someone else's computer is theirs to cancel");
+  await h.prisma.workspaceJob.updateMany({ where: { id: { in: [running.id, theirs.id] } }, data: { status: "succeeded", finishedAt: new Date() } });
 });
 
 test("history offers Run again only on a task's newest stopped job, refuses to delete live runs, restores a deleted one, and pages", async () => {
@@ -133,4 +139,17 @@ test("a run waiting for an approval cannot be deleted; credits show only for a p
   assert.equal(quiet.costUsd, null, "no tokens reported is no cost, not $0");
   const sheet = (await user.inject({ method: "GET", url: `/api/runs/${creditRun.id}` })).json();
   assert.deepEqual(sheet.run.cost, { costUsd: null, credits: 3.5 }, "the sheet shows the same cost as the row");
+});
+
+test("a run of Ensemble's own agent that has not ended cannot be deleted; one left open for a day can", async () => {
+  const going = await task("Draft the partner note");
+  const live = await h.prisma.run.create({ data: { userId: user.id, taskId: going.id, worker: "coder", startedAt: hoursAgo(0.5) } });
+  const left = await h.prisma.run.create({ data: { userId: user.id, taskId: going.id, worker: "coder", startedAt: hoursAgo(30) } });
+  const rows = (await user.inject({ method: "GET", url: "/api/runs?take=200" })).json().runs;
+  assert.equal(rows.find((row: { id: string }) => row.id === live.id).deletable, false);
+  assert.equal(rows.find((row: { id: string }) => row.id === left.id).deletable, true, "an abandoned row stays deletable");
+  const refused = await user.inject({ method: "DELETE", url: `/api/runs/${live.id}` });
+  assert.equal(refused.statusCode, 409);
+  assert.match(refused.json().error, /Stop this run/);
+  assert.equal((await user.inject({ method: "DELETE", url: `/api/runs/${left.id}` })).statusCode, 204);
 });

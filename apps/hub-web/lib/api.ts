@@ -1877,7 +1877,8 @@ export const api = bindClient({
   deleteRun: (id: string) => del(`/api/runs/${id}`),
   /** Undoes deleteRun. */
   restoreRun: (id: string) => post<void>(`/api/runs/${id}/restore`),
-  workspace: () => get<WorkspaceBoard>("/api/workspace"),
+  /** Live jobs only: Runs shows stopped and finished work in its history. */
+  workspace: () => get<WorkspaceBoard>("/api/workspace?live=1"),
   assign: (data: AssignInput) => post<{ jobId: string }>("/api/agent/assign", data),
   /** Every thread of the Code tab's agent, newest first (each with its place). */
   codeThreads: () => get<{ threads: CodeThread[] }>("/api/agent/threads"),

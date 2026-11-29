@@ -216,17 +216,19 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
   });
 
   /**
-   * The Runs board: live jobs only. `?finished=1` adds the last 14 days' stopped and finished jobs
-   * (`stopped`, `completed`), which the Hub reads from run history instead.
+   * The queue: live jobs, plus the last 14 days' stopped and finished jobs (`stopped`, `completed`)
+   * that the CLI's live view lists. `?live=1` (the Hub's Runs board, which shows those in run history)
+   * reads and returns live jobs only.
    */
   app.get("/api/workspace", async (request) => {
     const userId = request.userId;
-    const { finished } = z.object({ finished: z.enum(["0", "1"]).optional() }).parse(request.query);
+    const { live } = z.object({ live: z.enum(["0", "1"]).optional() }).parse(request.query);
+    const finished = live !== "1";
     const host = await canUseHostCredentials(userId);
     const since = new Date(Date.now() - 14 * 86_400_000);
     const [jobs, settings, paused, approvals] = await Promise.all([
       prisma.workspaceJob.findMany({
-        where: finished === "1" ? { userId, OR: [{ finishedAt: null }, { finishedAt: { gte: since } }] } : { userId, status: { in: [...LIVE_JOB] } },
+        where: finished ? { userId, OR: [{ finishedAt: null }, { finishedAt: { gte: since } }] } : { userId, status: { in: [...LIVE_JOB] } },
         orderBy: { sequence: "asc" },
         take: 200,
         include: { task: { select: { id: true, title: true, priority: true, status: true, projectId: true, repoId: true } }, device: { select: { name: true, lastSeenAt: true, revokedAt: true } } },
@@ -275,7 +277,7 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
       requests: approvals
         .filter((row) => !onBoard.has(row.runId))
         .map((row) => ({ id: row.id, kind: "approval" as const, runId: row.runId, taskId: row.run.taskId, title: row.run.task.title, text: row.title, requestedAt: row.requestedAt.toISOString() })),
-      ...(finished === "1" ? { stopped: recent(["interrupted", "blocked", "failed", "cancelled"]), completed: recent(["succeeded"]) } : {}),
+      ...(finished ? { stopped: recent(["interrupted", "blocked", "failed", "cancelled"]), completed: recent(["succeeded"]) } : {}),
     };
   });
 

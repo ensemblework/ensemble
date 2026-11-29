@@ -34,7 +34,7 @@ async function openContext(width, modules = "runs,workspace") {
     shell.modules = [...shell.modules.split(",").filter(id => id !== "runs" && id !== "workspace"), ...modules.split(",").filter(Boolean)].join(",");
     await route.fulfill({ response, json: shell });
   });
-  await page.route("**/api/workspace", async route => {
+  await page.route(url => url.pathname === "/api/workspace", async route => {
     if (!modules.includes("workspace")) forbidden.push("workspace");
     await route.fulfill({ json: board });
   });
