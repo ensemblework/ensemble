@@ -20,12 +20,15 @@ const COMMITS: Array<{ what: string; words: RegExp }> = [
   {
     what: "buy or pay",
     words:
-      /\b(?:place (?:your |my |the )?order|order now|buy (?:it )?now|pay now|pay securely|pay [$₹€£¥]|proceed to (?:pay(?:ment)?|checkout)|continue to (?:pay(?:ment)?|checkout)|complete (?:the |your )?(?:purchase|order|payment)|confirm (?:the |your )?(?:order|payment|purchase)|confirm and pay|make (?:a )?payment|submit (?:the |your )?(?:payment|order)|rent now|donate(?: now|\s*[$₹€£¥\d])|checkout\b(?! (?:our|the|these|this|more|all))|^check out$)|\bjetzt kaufen\b|\bzahlungspflichtig bestellen\b|\bkaufen\b|\bkostenpflichtig bestellen\b|\bcomprar ahora\b|\bfinalizar (?:la )?compra\b|\bpagar ahora\b|\bacheter maintenant\b|\bpasser (?:la )?commande\b|\bpayer maintenant\b|\bacquista ora\b|\bpaga ora\b|अभी खरीदें|खरीदें|भुगतान करें|ऑर्डर करें/i,
+      /\b(?:place (?:your |my |the )?order|order now|buy (?:it )?now|pay now|pay securely|pay [$₹€£¥]|proceed to (?:pay(?:ment)?|checkout)|continue to (?:pay(?:ment)?|checkout)|complete (?:the |your )?(?:purchase|order|payment)|confirm (?:the |your )?(?:order|payment|purchase)|confirm and pay|make (?:a )?payment|submit (?:the |your )?(?:payment|order)|rent now|donate(?: now|\s*[$₹€£¥\d])|checkout\b(?! (?:our|the|these|this|more|all))|^check out$)|\bjetzt kaufen\b|\bjetzt bestellen\b|\bzahlungspflichtig bestellen\b|\bkaufen\b|\bkostenpflichtig bestellen\b|\bcomprar ahora\b|\bfinalizar (?:la )?compra\b|\bpagar ahora\b|\bacheter maintenant\b|\bpasser (?:la )?commande\b|\bpayer maintenant\b|\bacquista ora\b|\bpaga ora\b|अभी खरीदें|खरीदें|भुगतान करें|ऑर्डर करें/i,
   },
 ];
-/** A button's name that starts with a committing verb, unless the words after it say it does not commit. */
-const BUTTON_START = /^(?:buy|purchase|pay|book|reserve|rent|order|donate|checkout)\b/i;
-const NOT_COMMITTING = /^(?:pay later|book (?:a |an )?(?:demo|call|meeting|consultation|appointment|tour)|order (?:history|status|details|tracking|summary|updates)|buy now,? pay later)/i;
+/** A button's name that starts with a committing verb (English, German, Spanish, Portuguese, French, Italian), unless the words after it say it does not commit. */
+const BUTTON_START = /^(?:buy|purchase|pay|book|reserve|rent|order|donate|checkout|kaufen|bestellen|bezahlen|buchen|comprar|pagar|reservar|finalizar (?:pedido|compra)|acheter|payer|commander|réserver|acquista|paga|ordina|prenota)(?=$|[\s!.,:₹$€£¥\d])/i;
+const BOOKS = /^(?:book|reserve|buchen|reservar|réserver|prenota)/i;
+const NOT_COMMITTING = /^(?:pay later|pagar (?:más tarde|depois)|book (?:a |an )?(?:demo|call|meeting|consultation|appointment|tour)|order (?:history|status|details|tracking|summary|updates)|buy now,? pay later)/i;
+/** "Buy now, pay later" (and "pay later") is a way to pay shown beside a product, not a purchase. */
+const PAY_LATER = /\bbuy now,? pay later\b|\bpay later\b|\bpagar (?:más tarde|depois)\b/gi;
 
 /** The role and name a snapshot line or a label (`button "Place order"`) gives. */
 function parts(label: string): { role: string; name: string } {
@@ -45,11 +48,33 @@ export function refLabel(snapshot: string, ref: string): string {
 export function moneyClick(label: string): string | null {
   const { role, name } = parts(label);
   if (!name || !ACTION_ROLES.test(role)) return null;
-  for (const commit of COMMITS) if (commit.words.test(name)) return commit.what;
-  if (BUTTON_ROLES.test(role) && BUTTON_START.test(name) && !NOT_COMMITTING.test(name)) {
-    return /^(book|reserve)/i.test(name) ? "book" : "buy or pay";
-  }
+  return committedBy(name, BUTTON_ROLES.test(role));
+}
+
+/** What a control with this name commits to, judged by its words (`button`: the name of a button, not a link). */
+function committedBy(name: string, button: boolean): string | null {
+  const words = name.replace(PAY_LATER, " ").trim();
+  if (!words) return null;
+  for (const commit of COMMITS) if (commit.words.test(words)) return commit.what;
+  if (button && BUTTON_START.test(name) && !NOT_COMMITTING.test(name)) return BOOKS.test(name) ? "book" : "buy or pay";
   return null;
+}
+
+/** Elements with no role of their own (a clickable div or span), as the browser names them. */
+const NO_ROLE = /^(?:generic|div|span|section|li|p|td|label|i|svg|none|presentation)$/i;
+
+/**
+ * What a click on this control commits to at `url`, or null: a named control anywhere (moneyClick); on a checkout
+ * or payment page also an element with no role (a clickable div) judged by its words as a button, and an unnamed
+ * button (unnamedOnPayment).
+ */
+export function moneyClickAt(label: string, url: string): string | null {
+  const named = moneyClick(label);
+  if (named) return named;
+  if (!PAYMENT_PAGE.test(url)) return null;
+  const { role, name } = parts(label);
+  if (name && NO_ROLE.test(role)) return committedBy(name, true);
+  return unnamedOnPayment(label, url) ? "buy or pay" : null;
 }
 
 /** Pages where payment is taken: an unnamed control there could be the one that pays. */

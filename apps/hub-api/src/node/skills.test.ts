@@ -35,6 +35,18 @@ test("the request's words choose the skill that fits first: debugging for a fail
   assert.match(debugging.line, /^- debugging: Use when /);
 });
 
+test("the research skill leads for papers, a paper's code and licence, stock quotes and today's news, and names their tools", () => {
+  for (const text of [
+    "What are the current price and today's % change for NVIDIA (NVDA) and Reliance Industries (RELIANCE.NS)? Give the source and the time of each quote. Quotes only: no investment advice.",
+    "Find 3 papers on speculative decoding for LLMs first posted to arXiv in 2025 or 2026. For each: its title, its arXiv link, its official GitHub repository (or \"none\" if it has none), and one line on its idea.",
+    "For the FlashAttention-3 paper: what is its official GitHub repository, what is that repository's license, and what are 2 closely related papers? Give a link for each paper and for the repository.",
+    "What are the 3 biggest tech news stories today? One line each, each with a link to its source.",
+  ])
+    assert.equal(first(text), "research", text);
+  for (const tool of ["hub_search_papers", "hub_paper_code", "hub_related_papers", "hub_stock_quote", "news: true"]) assert.ok(SKILLS.research.body.includes(tool), tool);
+  assert.ok(SKILLS.research.body.length <= config.inline.chars, "its guidance comes in full");
+});
+
 test("a skill is listed only with its tools; an owner's skill joins the catalogue and hides a bundled one of the same name", () => {
   const noShop = (tool: string) => tool !== "browser_shop";
   assert.ok(!choose("how much does a PS5 cost?", { has: noShop }).some((choice) => choice.skill.name === "shopping"));
@@ -220,6 +232,38 @@ test("the desktop, crew, session, terminal and maker tools come with their kind 
   assert.ok(!names("docs first after all", ["browser_open"]).includes("node_session_adopt"));
 });
 
+test("the research tools come with papers, a paper's code or licence, and stock quotes; a plain request is not sent them", () => {
+  const research = ["hub_search_papers", "hub_paper_code", "hub_related_papers", "hub_github_repo", "hub_stock_quote"];
+  const tools = ["computer_run", ...research].map((name) => ({ name }));
+  const names = (words: string, recent: string[] = []) => tieredTools(tools, words, recent).map((tool) => tool.name);
+  // The eval battery's research and stock messages (node-brain-lab eval-v2), and the ways people ask the same.
+  for (const words of [
+    "Find 3 papers on speculative decoding for LLMs first posted to arXiv in 2025 or 2026. For each: its title, its arXiv link, its official GitHub repository (or \"none\" if it has none), and one line on its idea.",
+    "For the FlashAttention-3 paper: what is its official GitHub repository, what is that repository's license, and what are 2 closely related papers? Give a link for each paper and for the repository.",
+    "What are the current price and today's % change for NVIDIA (NVDA) and Reliance Industries (RELIANCE.NS)? Give the source and the time of each quote. Quotes only: no investment advice.",
+    "how is NSE:TCS doing today",
+    "what's the Nvidia stock price?",
+    "which licence does github.com/vllm-project/vllm have?",
+    "any recent preprints on KV cache compression?",
+  ])
+    assert.deepEqual(names(words), tools.map((tool) => tool.name), words);
+  for (const words of [
+    "What is the newest Node.js LTS release line, its latest version number, and the date its support ends? Cite your source with a link.",
+    "Plan my day for today.",
+    "Briefly compare SQLite and PostgreSQL for a small team's internal web app, and cite at least two sources.",
+    "What are the 3 biggest tech news stories today? One line each, each with a link to its source.",
+    "In /tmp/textkit, add a function slugify(text) to textkit.py and run the tests.",
+    // Words that only look like research: a white paper, a store's stock, a driver's licence, quotes from a meeting.
+    "Draft a white paper on our pricing.",
+    "Is the PS5 in stock at Croma?",
+    "My driver's licence expires next month, remind me.",
+    "Add some quotes from the meeting to the page.",
+  ])
+    assert.deepEqual(names(words), ["computer_run"], words);
+  assert.ok(names("and then?", ["hub_search_papers"]).includes("hub_paper_code"), "a paper search just made keeps the others");
+  assert.ok(names("use hub_stock_quote for AAPL").includes("hub_stock_quote"));
+});
+
 test("tool tiers are rules of the versioned context config: each decision says why, and an override changes them without a release", async () => {
   const { ContextConfig, contextConfigRef, DEFAULT_CONTEXT_CONFIG } = await import("../context/config.js");
   const tools = ["computer_run", "desktop_status", "node_plan", "terminal_open", "node_routines"].map((name) => ({ name }));
@@ -229,7 +273,7 @@ test("tool tiers are rules of the versioned context config: each decision says w
   assert.equal(decided("and then?", ["desktop_observe"]).desktop, "recent");
   assert.equal(decided("docs first after all", ["node_session_send"]).sessions, "recent", "a tier's `follows` used lately keeps it");
   assert.equal(decided("hello", [], { crew: true }).crew, "situation");
-  assert.deepEqual(decided("hello"), { advanced: null, desktop: null, crew: null, sessions: null, terminal: null, maker: null });
+  assert.deepEqual(decided("hello"), { advanced: null, desktop: null, crew: null, sessions: null, terminal: null, maker: null, research: null });
   const custom = ContextConfig.parse({ tools: { tiers: [{ name: "desktop", tools: ["desktop_*"], words: ["\\bhello\\b"] }] } });
   assert.deepEqual(chooseTiers(tools, "hello", [], {}, custom.tools.tiers).kept.map((tool) => tool.name), tools.map((tool) => tool.name), "only the tiers the config names hold anything back");
   assert.notEqual(contextConfigRef(custom).hash, contextConfigRef(DEFAULT_CONTEXT_CONFIG).hash, "a turn's record names the rules it ran under");
