@@ -8,7 +8,7 @@
  * a human check, no results, a generic shop's JSON-LD, one screenshot per store.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -346,6 +346,27 @@ test("browser_view: screenshot, text and place in one call; a refusing site read
     assert.match(robot.humanCheckKind, /Robot or human/);
     assert.ok((await broker.list(context.operation)).some((tab) => tab.tab === robot.tab), "its tab is kept for the owner");
     assert.match(summaryOf(check), /browser_login_needed/);
+  } finally {
+    await broker.shutdown();
+  }
+});
+
+test("browser_view and browser_extract show a page file in the work's folders by its path, with no server and no clean-browser retry", { skip, timeout: 90_000 }, async () => {
+  const { broker, context } = setup("page-file");
+  const folder = join(root, "page-file-site");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "index.html"), page("Counter", `<h1>Counter</h1><p id="count">Count: 3</p>`));
+  try {
+    const viewed = resultOf<{ url: string; mode: string; text: string; file: { path: string; held: boolean } }>(await runBrowserTool(broker, "browser_view", { url: join(folder, "index.html") }, { ...context, localRoots: [folder] }));
+    assert.equal(viewed.mode, "browser");
+    assert.match(viewed.text, /Count: 3/);
+    assert.equal(viewed.url, `file://${join(folder, "index.html")}`);
+    assert.ok(existsSync(viewed.file.path));
+    assert.equal(viewed.file.held, false);
+    const extracted = resultOf<{ markdown: string }>(await runBrowserTool(broker, "browser_extract", { url: `file://${join(folder, "index.html")}` }, { ...context, localRoots: [folder] }));
+    assert.match(extracted.markdown, /Count: 3/);
+    const located = await runBrowserTool(broker, "browser_view", { url: join(folder, "index.html"), location: "Wisconsin" }, { ...context, localRoots: [folder] });
+    assert.equal(!located.ok && located.error.code, "bad_input", "a page file has no delivery place");
   } finally {
     await broker.shutdown();
   }

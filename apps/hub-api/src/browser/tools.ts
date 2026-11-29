@@ -31,6 +31,8 @@ export type BrowserToolContext = {
   maxVideoMs?: number;
   /** The work has the internet off: only this computer's own addresses (`OperationOptions.loopbackOnly`). */
   loopbackOnly?: boolean;
+  /** Folders whose page files the work may open by path (`OperationOptions.localRoots`). */
+  localRoots?: string[];
 };
 
 export type BrowserToolName = (typeof BROWSER_TOOLS)[number]["name"];
@@ -165,6 +167,7 @@ async function runCall(broker: BrowserBroker, name: string, input: unknown, cont
       ...(context.onLiveFrame ? { onLiveFrame: context.onLiveFrame } : {}),
       ...(context.maxVideoMs ? { maxVideoMs: context.maxVideoMs } : {}),
       ...(context.loopbackOnly ? { loopbackOnly: true } : {}),
+      ...(context.localRoots ? { localRoots: context.localRoots } : {}),
     });
     if (typeof a.tab === "string" && READS_TAB.has(spec.name)) {
       const tabs = await op.tabs();

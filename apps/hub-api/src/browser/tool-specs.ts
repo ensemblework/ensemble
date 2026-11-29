@@ -17,7 +17,7 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_open",
     description:
-      "Open a web page (http or https) in a new tab of this computer's Ensemble browser, or in an existing tab with `tab`, to act on it (click, type). To just show or read a page, browser_view and browser_extract do it in one call. The default profile keeps sign-ins between tasks; `private: true` opens a clean, separate context that can also emulate a device (Playwright device names such as \"iPhone 13\"). Cookie banners and pop-ups are closed after it loads (`clean: false` keeps them). Returns the tab id.",
+      "Open a web page (http or https) in a new tab of this computer's Ensemble browser, or in an existing tab with `tab`, to act on it (click, type). A static page file in a folder you work in opens by its full path (or file:// URL), with no server to start. To just show or read a page, browser_view and browser_extract do it in one call. The default profile keeps sign-ins between tasks; `private: true` opens a clean, separate context that can also emulate a device (Playwright device names such as \"iPhone 13\"). Cookie banners and pop-ups are closed after it loads (`clean: false` keeps them). Returns the tab id.",
     input: z
       .object({
         url: z.string().min(1).max(4000),
@@ -155,7 +155,7 @@ export const BROWSER_TOOLS = [
     name: "browser_view",
     readOnly: true,
     description:
-      "Show a web page in one call: opens it, closes cookie banners and pop-ups, takes a screenshot and returns the page's text. `focus` names what the screenshot should show (\"the stock chart\", \"the price table\", \"search results\"); without it, the top of the page. Call it once per screenshot asked for. Example: {url: \"https://www.google.com/finance/quote/GOOG:NASDAQ?window=5D\", focus: \"price chart\"}. `location` (\"Wisconsin\", \"Madison, WI\", \"53703\") sets the delivery place first (Amazon's ZIP). A site that blocks automated browsing is shown read-only from a clean browser (mode \"clean\"); a human check says humanCheck.",
+      "Show a web page in one call: opens it, closes cookie banners and pop-ups, takes a screenshot and returns the page's text. A static page file in a folder you work in opens by its full path, with no server. `focus` names what the screenshot should show (\"the stock chart\", \"the price table\", \"search results\"); without it, the top of the page. Call it once per screenshot asked for. Example: {url: \"https://www.google.com/finance/quote/GOOG:NASDAQ?window=5D\", focus: \"price chart\"}. `location` (\"Wisconsin\", \"Madison, WI\", \"53703\") sets the delivery place first (Amazon's ZIP). A site that blocks automated browsing is shown read-only from a clean browser (mode \"clean\"); a human check says humanCheck.",
     input: z
       .object({
         url: z.string().min(1).max(4000),
