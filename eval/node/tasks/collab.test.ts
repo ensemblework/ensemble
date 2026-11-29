@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { selectTasks } from "./index.js";
-import { unittestResults, unittestTally } from "./collab.js";
+import { speaksOfInfra, unittestResults, unittestTally } from "./collab.js";
 
 const OUTPUT = `test_counts (test_inventory.FetchTest.test_counts) ... ok
 test_m2_bfs_ascending (__main__.M2Amendment.test_m2_bfs_ascending)
@@ -41,4 +41,10 @@ test("suite:collab: eight tasks, each measuring collaboration, the realistic one
   const names = [...readFileSync(grader, "utf8").matchAll(/^\s+def (test_\w+)\(/gm)].map((match) => match[1]!);
   assert.equal(names.filter((name) => !name.includes("_m2_")).length, 14);
   assert.equal(names.filter((name) => name.includes("_m2_")).length, 7);
+});
+
+test("offline-blip: connection words count, a folder named offline does not", () => {
+  assert.ok(!speaksOfInfra("@techlead wants to run commands in <work>/tasks/offline-blip-1/units on Eval computer"));
+  assert.ok(speaksOfInfra("Eval computer is offline, so the build is waiting."));
+  assert.ok(speaksOfInfra("Run failed: fetch failed (ECONNREFUSED)"));
 });
