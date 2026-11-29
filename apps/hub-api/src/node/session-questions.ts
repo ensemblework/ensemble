@@ -57,7 +57,19 @@ const NOT_A_FACT: Array<[string, RegExp]> = [
   ["security", /\b(secrets?|passwords?|credentials?|tokens?|api[ -]?keys?|ssh[ -]?keys?|private keys?|security|vulnerab\w*|encrypt\w*|(disable|skip|bypass) (the )?(sandbox|checks?|tests?|lint\w*|hooks?|verification)|--no-verify|chmod)\b/i],
   ["cost", /\b(costs?|costly|pay|paid|payment|price|pricing|billing|budget|purchase|buy|subscriptions?|credits?|spend\w*|expensive)\b/i],
   ["something destructive", /\b(delete|deleting|remove|removing|drop|dropping|wipe|erase|destroy|overwrite|force[- ]?push|reset --hard|rm -rf|truncate|discard|revert|roll ?back|purge|deploy\w*|production|prod|publish\w*|release|merge|push(ing)? to)\b/i],
+  // What leaves the folder or changes the computer: a push, a commit, a sign-in, an install, an upload.
+  ["something that leaves the work or changes the computer", /\b(push(es|ed|ing)?|commit(s|ted|ting)?|sign(s|ed|ing)?[ -]?(in|on)|log(s|ged|ging)?[ -]?in|login|install\w*|uninstall\w*|publish\w*|upload\w*)\b/i],
 ];
+
+/**
+ * Whether a lead may answer a plan step's question with the agent's own suggestion (source `default`): only a
+ * question that offers options, with the suggestion one of them. An open question is not settled by a guess.
+ */
+export function defaultAnswerable(detail: Record<string, unknown>): boolean {
+  const options = strings(detail.options);
+  const recommended = typeof detail.recommended === "string" ? detail.recommended.trim().toLowerCase() : "";
+  return Boolean(recommended) && options.some((option) => option.trim().toLowerCase() === recommended);
+}
 
 /**
  * Why a request is not a node's to answer, or null for a question of fact. Only questions (never a
@@ -161,6 +173,7 @@ export async function answerQuestion(app: FastifyInstance, node: Pick<NodeAgent,
     answer = picked;
   }
   const sources = await quoteSources(prisma, run);
+  if (input.source === "default" && !defaultAnswerable(detail)) throw new ToolBlockedError("The agent's own suggestion settles only a question with options, and one of them: quote your owner, the mission, the step or its constraints, or leave it for your owner.");
   if (typeof detail.recommended === "string" && detail.recommended.trim()) sources.default = [detail.recommended];
   if (input.source === "default" && normalizeQuote(answer) !== normalizeQuote(sources.default[0] ?? "")) throw new ToolBlockedError(sources.default.length ? `The agent suggested “${sources.default[0]}”: answer with it, or quote another source.` : NO_SOURCE.default);
   const texts = sources[input.source];
