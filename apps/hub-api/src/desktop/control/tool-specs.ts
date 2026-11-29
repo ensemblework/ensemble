@@ -167,7 +167,7 @@ export const DESKTOP_TOOLS = [
   {
     name: "desktop_record",
     description:
-      "Record a screen as a video for your owner: start, then save (or discard). One recording at a time per screen; it stops by itself at maxSec (default 120, at most 600). A saved video is held for your owner to preview before it is shown or sent, unless their message asked for exactly this recording (the result says which). start answers in seconds; save can take up to a minute.",
+      "Record a screen as a video for your owner: start, then save (or discard). One recording at a time per screen; it stops by itself at maxSec (default 120, at most 600). A saved video is held for your owner to preview before it is shown or sent. start answers in seconds; save can take up to a minute.",
     input: z
       .object({
         action: z.enum(["start", "save", "discard"]),

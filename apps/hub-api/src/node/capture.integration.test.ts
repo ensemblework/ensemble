@@ -541,13 +541,22 @@ test("a desktop screenshot the owner's own message this turn asked for is sent w
     assert.ok(reply.data.media?.some((item) => item.evidenceId === row.id), "it comes with the reply");
     assert.equal((await cards()).length, 0, "no preview card");
 
+    // One message of the owner's releases one screenshot: a second in the same turn waits for the preview.
+    script = (turn) => (/twice/.test(turn.transcript) ? { calls: [share, share], then: "Here they are." } : { text: "ok" });
+    await say(mira, room.id, "Send me a screenshot of Settings, twice");
+    const both = await h.prisma.jobEvidence.findMany({ where: { nodeId: node.id }, orderBy: { createdAt: "desc" }, take: 2 });
+    assert.deepEqual(both.map((item) => item.held).sort(), [false, true]);
+    assert.match((await lastReply()).data.tools![1]!.summary ?? "", /Not sent without the preview: Only one screenshot per message of your owner goes without the preview/);
+    assert.equal((await cards()).length, 1);
+    script = (turn) => (/screenshot|Settings/.test(turn.transcript) ? { calls: [share], then: "Here it is." } : { text: "ok" });
+
     // The owner did not ask for a screenshot: held, on a card, and the node hears why.
     await say(mira, room.id, "What OS version does Settings show?");
     row = await h.prisma.jobEvidence.findFirstOrThrow({ where: { nodeId: node.id }, orderBy: { createdAt: "desc" } });
     assert.equal(row.held, true);
     reply = await lastReply();
     assert.match(reply.data.tools![0]!.summary ?? "", /Held for your owner to preview first[\s\S]*Not sent without the preview: Their message did not ask for a screenshot\./);
-    assert.equal((await cards()).length, 1);
+    assert.equal((await cards()).length, 1, "the pending card takes it too");
 
     // Asked for, but the computer flagged it: held whatever was asked.
     shown = { ...shown, flagged: "It shows text that looks like a saved secret or a key." };

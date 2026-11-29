@@ -2,8 +2,8 @@
  * The capture tools' `desktop` target (capture/service.ts `DesktopCapture`): a screenshot or a
  * recording of the owner's real screen into the work's evidence folder, through the desktop service.
  * It needs no controller (it sends no input) but waits while the owner has the computer, and what it
- * makes is held for the owner's preview, with what it shows (owner-asked.ts): the server sends it without
- * the preview only when the owner's own message this turn asked for exactly it.
+ * makes is held for the owner's preview. A screenshot carries what it shows (owner-asked.ts): the server
+ * sends it without the preview only when the owner's own message this turn asked for exactly it.
  */
 import { CaptureError, type MediaFile } from "../../capture/media.js";
 import type { DesktopCapture } from "../../capture/service.js";

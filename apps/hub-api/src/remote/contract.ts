@@ -1000,11 +1000,12 @@ export const SELECT_API = 3;
 export const WEB_TOOLS: readonly string[] = ["browser_view", "browser_fetch", "browser_extract", "browser_set_location", "browser_shop"];
 
 /**
- * What a desktop capture shows, as the computer read it when it held the capture for its owner's preview
- * (desktop/control/owner-asked.ts `shownOnScreen`): the screen, whether all of it, the app in front and its
- * window, whether that app is a browser, the other apps with a window showing, the sensitive apps among
- * them, and why it stays held whatever the owner asked (`flagged`). The server releases it without the
- * preview only when the owner's own message this turn asked for exactly it (`ownerAskedFor`).
+ * What a desktop screenshot shows, as the computer read it at the moment of its picture when it held it
+ * for its owner's preview (desktop/control/owner-asked.ts `shownOnScreen`): the screen, whether all of it,
+ * the app in front and its window, whether that app is a browser, the other apps with a window showing,
+ * the sensitive apps among them, and why it stays held whatever the owner asked (`flagged`). The server
+ * releases it without the preview only when the owner's own message this turn asked for exactly it
+ * (`ownerAskedFor`). A recording carries none: it always keeps the preview.
  */
 export const ShownOnScreen = z.object({
   screen: z.enum(["agent", "owner"]),

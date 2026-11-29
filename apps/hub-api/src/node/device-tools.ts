@@ -882,21 +882,40 @@ const DOCUMENTS = new Set(["browser_fetch", "browser_download"]);
  * to share) comes with the node's reply by itself.
  */
 /** `expects`: what the call was meant to bring back (a screenshot, a file), so the node hears plainly when nothing will show. */
+/** The owner's messages that already released a screenshot without the preview, with when: one each. */
+const RELEASED_FOR = new Map<string, number>();
+
+/** Whether `key` (an owner's message and the capture's kind) may release one now; it may not again. */
+function releaseOnce(key: string): boolean {
+  if (RELEASED_FOR.has(key)) return false;
+  RELEASED_FOR.set(key, Date.now());
+  for (const [old, at] of RELEASED_FOR) {
+    if (RELEASED_FOR.size <= 1_000 && Date.now() - at < 86_400_000) break;
+    RELEASED_FOR.delete(old);
+  }
+  return true;
+}
+
 export async function keepCaptures(ctx: ToolContext, scope: NodeScope, done: Called, operation: string, show: "pictures" | "all" | "none", expects?: string) {
   const { prisma, node } = scope;
   const parsed = NodeCaptureAnswer.safeParse(done.body);
   if (!parsed.success) throw new ToolBlockedError(`${done.device.name} sent an answer that could not be read.`);
   const answer = parsed.data;
   const main = answer.evidence.filter((item) => !item.variantOf);
-  // A screen capture skips the preview only when the owner's own message this turn asked for exactly it (desktop/control/owner-asked.ts).
+  // A screenshot skips the preview only when the owner's own message this turn asked for exactly it, one per message (desktop/control/owner-asked.ts).
   const decided = new Map<string, OwnerAsked>();
   for (const item of main) if (item.held && item.shown) decided.set(item.id, ownerAskedFor(scope.ownerMessage, { kind: item.kind === "video" ? "video" : "screenshot", shown: item.shown }));
-  const asked = main.filter((item) => decided.get(item.id)?.release);
+  const candidates = main.filter((item) => decided.get(item.id)?.release);
   const released = new Set<string>();
-  if (asked.length) {
-    const settled = await settleHeld(ctx.app, node.userId, asked.map((item) => item.id), "approve", asked.map((item) => decided.get(item.id)!.why).join(" "));
-    for (const id of settled.released) released.add(id);
-    for (const failed of settled.failed) decided.set(failed.id, { release: false, why: `It could not be sent without the preview: ${failed.error}` });
+  if (candidates.length) {
+    const ownerMessageId = (await prisma.nodeTurn.findUnique({ where: { id: scope.turnId }, select: { triggerMessageId: true } }).catch(() => null))?.triggerMessageId ?? null;
+    const first = releaseOnce(`${ownerMessageId ?? scope.turnId}:screenshot`) ? candidates[0] : undefined;
+    for (const item of candidates) if (item !== first) decided.set(item.id, { release: false, why: "Only one screenshot per message of your owner goes without the preview; this one waits for it." });
+    if (first) {
+      const settled = await settleHeld(ctx.app, node.userId, [first.id], "approve", { why: decided.get(first.id)!.why, ownerMessageId });
+      for (const id of settled.released) released.add(id);
+      for (const failed of settled.failed) decided.set(failed.id, { release: false, why: `It could not be sent without the preview: ${failed.error}` });
+    }
   }
   const held = main.filter((item) => item.held && !released.has(item.id));
   // Released: uploaded from the computer like any capture, so it shows with the reply.

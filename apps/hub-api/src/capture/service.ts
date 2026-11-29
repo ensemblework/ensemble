@@ -1,7 +1,7 @@
 /**
  * The capture service (ensemble-node design B19): screenshots and video of web pages, Electron
  * apps, other desktop apps on a private virtual display, terminal transcripts and screens, and the
- * owner's real screen (through desktop control, `DesktopCapture`, held for their preview unless their own message asked for exactly it: desktop/control/owner-asked.ts),
+ * owner's real screen (through desktop control, `DesktopCapture`, held for their preview; a screenshot their own message asked for exactly may skip it: desktop/control/owner-asked.ts),
  * written into the caller's evidence folder with the checks that come before sending them. Its
  * callers, the node's device tools and a coding agent's run MCP server, reach it through
  * `capture/tools.ts`; a node's terminal screens come through `htmlScreenshot`.

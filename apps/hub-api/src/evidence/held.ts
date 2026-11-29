@@ -84,10 +84,10 @@ export type Settled = { released: string[]; discarded: string[]; failed: Array<{
 /**
  * The owner releases (uploads, then usable everywhere evidence is) or discards held files: each with
  * its poster and preview. Files of another account, or not held, are left as they are. `asked`: a
- * desktop capture the owner's own message asked for, released without the preview (node/device-tools.ts
- * `keepCaptures`, desktop/control/owner-asked.ts); the ledger says so, with why.
+ * desktop screenshot the owner's own message asked for, released without the preview (node/device-tools.ts
+ * `keepCaptures`, desktop/control/owner-asked.ts); the ledger says so, with why and that message's id.
  */
-export async function settleHeld(app: App, accountId: string, ids: readonly string[], decision: "approve" | "discard", asked?: string): Promise<Settled> {
+export async function settleHeld(app: App, accountId: string, ids: readonly string[], decision: "approve" | "discard", asked?: { why: string; ownerMessageId: string | null }): Promise<Settled> {
   const settled: Settled = { released: [], discarded: [], failed: [] };
   const jobs = new Set<string>();
   for (const id of new Set(ids)) {
@@ -120,7 +120,7 @@ export async function settleHeld(app: App, accountId: string, ids: readonly stri
         if (answer.status !== 200 || now?.held) throw new HeldError(answer.error ?? `${device.name} did not send “${item.name}”.`, 409);
       }
       settled.released.push(row.id);
-      await appendLedger({ userId: accountId, actor: asked ? "system" : "me", action: "evidence.release", payload: { evidenceId: row.id, jobId: row.jobId, nodeId: row.nodeId, deviceId: device.id, ...(asked ? { ownerAsked: asked } : {}) } }).catch(() => undefined);
+      await appendLedger({ userId: accountId, actor: asked ? "system" : "me", action: "evidence.release", payload: { evidenceId: row.id, jobId: row.jobId, nodeId: row.nodeId, deviceId: device.id, ...(asked ? { ownerAsked: asked.why, ownerMessageId: asked.ownerMessageId } : {}) } }).catch(() => undefined);
     } catch (error) {
       settled.failed.push({ id: row.id, name: row.name, error: error instanceof Error ? error.message : String(error), status: error instanceof HeldError ? error.statusCode : 409 });
     }
