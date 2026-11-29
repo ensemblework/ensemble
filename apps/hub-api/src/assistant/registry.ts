@@ -18,6 +18,7 @@ import { contextTools } from "./tools/context.js";
 import { fileTools } from "./tools/files.js";
 import { saveFileTools } from "./tools/save-file.js";
 import { webPageTools } from "./tools/web-page.js";
+import { researchTools } from "./tools/research.js";
 import { skillTools } from "./tools/skills.js";
 import { reminderTools } from "./tools/reminders.js";
 import { fetchTools } from "./tools/fetch.js";
@@ -79,6 +80,7 @@ const UNGUARDED: readonly AnyHubTool[] = [
   ...fetchTools,
   ...graphTools,
   ...webPageTools,
+  ...researchTools,
   ...watcherTools,
   ...diagramTools,
   ...diagramContextTools,

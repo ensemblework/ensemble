@@ -182,6 +182,12 @@ test("a key reads the rest of Ensemble and changes skills, routines, reminders a
     assert.match(kept.json<{ error: string }>().error, /stays with the person in Ensemble/, name);
   }
   assert.match((await act(key, "hub_view_file", { id: fileId })).json<{ error: string }>().error, /ensemble_get_file/);
+  // The assistant's web and research tools are for its own turns: an editor or agent uses its own web tools.
+  for (const name of ["hub_web_search", "hub_search_papers", "hub_paper_code", "hub_related_papers", "hub_github_repo", "hub_stock_quote"]) {
+    const web = await act(key, name, {});
+    assert.equal(web.statusCode, 404, name);
+    assert.match(web.json<{ error: string }>().error, /use your own web tools/, name);
+  }
 });
 
 test("an agent run keeps the everyday list", async () => {
