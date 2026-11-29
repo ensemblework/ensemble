@@ -24,7 +24,7 @@ The space menu lists each space with its template and marks the open one. **Shar
 
 Switching reloads Today, or the board for a shared space. Every open tab follows the switch and clears its cached content. Deleting the open space returns the tabs to your first space.
 
-Open **Settings → Spaces** to rename a space, change its icon, open it or delete it by typing its name. You can also turn on settings sync or copy settings into the open space once. Spaces keep their content separate; a space stays yours until you share it. **Settings → Sharing** manages sharing ([29](29_SHARING.md)).
+Open **Settings → Spaces** to rename a space, change its icon, open it or delete it by typing its name. You can also turn on settings sync or copy settings into the open space once; both ask first, naming the spaces whose theme, models, shortcuts, preferences and model keys they replace. A guest does not see them. Spaces keep their content separate; a space stays yours until you share it. **Settings → Sharing** manages sharing ([29](29_SHARING.md)).
 
 A space without an emoji uses the first letter or digit in its name, skipping any leading emoji. If the selected emoji also starts the name, the menu shows it only once. For example, “🚀 Launch” does not show two rockets.
 

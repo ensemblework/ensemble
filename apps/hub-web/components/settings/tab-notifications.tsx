@@ -1,7 +1,7 @@
 "use client";
 
 import type { Settings } from "@ensemble/shared-types";
-import { NudgesSection, QuickCaptureSection, QuietHoursSection, RemindersSection, RoutinesSection } from "./sections";
+import { NudgesSection, QuietHoursSection, RemindersSection, RoutinesSection } from "./sections";
 
 type Plain = Record<string, unknown>;
 
@@ -14,7 +14,6 @@ export function NotificationsTab({ settings, patch }: { settings: Settings; patc
       <div id="quiet" className="scroll-mt-6"><QuietHoursSection {...props} /></div>
       <div id="nudges" className="scroll-mt-6"><NudgesSection {...props} /></div>
       <div id="routines" className="scroll-mt-6"><RoutinesSection {...props} /></div>
-      <div id="capture" className="scroll-mt-6"><QuickCaptureSection /></div>
     </>
   );
 }

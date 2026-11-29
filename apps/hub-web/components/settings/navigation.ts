@@ -1,6 +1,11 @@
 import type { SettingsTab } from "./url-state";
 
-export type SettingsDestination = { id: string; tab: SettingsTab; section: string; heading?: string; label: string; target: string; keywords: string; ownerOnly?: boolean; dialog?: "keys" | "changes" };
+/**
+ * What a section needs before Settings draws it: the desktop app, a watcher, an import, or meeting
+ * automations switched on. Search leaves out what the page would not show.
+ */
+export type SettingsCondition = "desktop" | "watchers" | "imports" | "meetings";
+export type SettingsDestination = { id: string; tab: SettingsTab; section: string; heading?: string; label: string; target: string; keywords: string; ownerOnly?: boolean; dialog?: "keys" | "changes"; requires?: SettingsCondition };
 const groups: Array<[SettingsTab, string, string, Array<string | [string, string, string?]>]> = [
   ["account", "account", "Account", ["Profile", ["Sign out", "logout log out signout"], ["Full name", "name identity"], ["Gender", "identity optional"], ["Profession", "job role occupation"], "Organization", "How did you hear about Ensemble?", ["Change password", "add password security login", "Change password"], ["Linked login methods", "login google github microsoft oauth authentication"], ["Export account data (JSON)", "download export backup gdpr json", "Export account data"]]],
   ["account", "avatar", "Avatar", [["Avatar", "profile picture initials face photo"], "Use initials"]],
@@ -14,10 +19,8 @@ const groups: Array<[SettingsTab, string, string, Array<string | [string, string
   ["appearance", "appearance", "Layout and motion", [["Layout and motion", "navigation sidebar"], ["Auto-collapse sidebar", "navigation hover icon rail"], ["Pages panel position", "page browser left right sidebar"], ["Ensemble's right-click menu", "context menu right click browser menu"], ["Reduce motion", "disable animations accessibility"], ["Reset appearance", "defaults restore"]]],
   ["notifications", "reminders", "Notifications on this device", [["Notifications on this device", "desktop reminders push browser app notifications permission"], "Show reminders as desktop notifications"]],
   ["notifications", "quiet", "Quiet hours", [["Quiet hours", "do not disturb notifications night"], "Quiet hours start", "Quiet hours end"]],
-  ["notifications", "brief", "Morning brief", ["Morning brief", "Deliver the morning brief", "Morning brief time"]],
   ["notifications", "nudges", "Nudges", [["Nudges", "nudge bell waiting reminders"], ["Tell me when agent work waits for review", "review notification agent finished done"], ["Ask when work goes quiet", "quiet nudges stale idle"], ["Days before a quiet nudge", "stale idle untouched days"]]],
   ["notifications", "routines", "Routines", [["Routines", "schedule scheduled work assistant recurring"], "Run my routines"]],
-  ["notifications", "capture", "Quick capture", [["Quick capture", "reminders shortcut capture"]]],
   ["shortcuts", "shortcuts", "Keyboard shortcuts", [["Keyboard shortcuts", "hotkeys key bindings remap keys"]]],
   ["assistant", "assistant", "The assistant", [["Write policy", "preview apply changes permissions", "When it wants to change something"], ["Default model preset", "default complexity tier low medium high max"], ["Ask Ensemble model", "ask ensemble inline @ensemble comment page task deliverable tier model session"], ["What it may change", "allowed write areas permissions"]]],
   ["assistant", "models", "Models", [["Models", "model presets thinking provider tier low medium high max"], ["Your AI subscriptions", "subscription plan claude chatgpt codex cursor copilot pro max plus sign in computer app"], "Which model each tier uses"]],
@@ -31,6 +34,7 @@ const groups: Array<[SettingsTab, string, string, Array<string | [string, string
   ["agents", "orchestration", "Agent sessions", [["Agent sessions", "sessions conversations"], ["One folder per project", "project folder agents claude codex cursor"], ["Continue a fitting agent session", "session reuse continue"], ["Clean up agent sessions", "delete sessions conversations"]]],
   ["agents", "terminal", "Terminal and commits", [["Terminal and commits", "terminal commits git code tab folders"], ["Folders Code can use", "local repositories roots folders workspace"], "Terminal on", "Terminal folder", "Branch prefix for agent work", "Sign commits"]],
   ["connections", "connections", "Connections", [["Connections", "connectors integrations apps connected apps"]]],
+  ["connections", "tools", "Tools for agents", [["Tools for agents", "agent tools connected apps mcp actions what an agent may do"]]],
   ["connections", "calendars", "Calendars on Today", [["Calendars on Today", "calendar union merged duplicates ics ical webcal icloud proton fastmail notion holidays subscription feed"], ["Add calendar by URL (ICS)", "ics ical webcal subscribe calendar link url feed"], ["Sync calendars", "refresh calendar events"]]],
   ["connections", "editors", "Editors & agents", [["Editors & agents", "connect editor vscode cursor claude codex mcp"], "Connect an editor or AI app", ["Personal token", "api token hooks credentials"]]],
   ["connections", "devices", "Connected computers", [["Connected computers", "devices paired computers laptop mac windows linux cli runner"], ["Connect a computer", "pair desktop app cli device"]]],
@@ -45,17 +49,21 @@ const groups: Array<[SettingsTab, string, string, Array<string | [string, string
   ["data", "danger", "Danger zone", [["Danger zone", "delete erase"], ["Delete my data", "erase account data deletion scope"], ["Delete account", "permanently delete hosted account revoke devices"]]],
 ];
 
+const REQUIRES: Record<string, SettingsCondition> = { "this-mac": "desktop", watchers: "watchers", imports: "imports" };
 const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 export const SETTINGS_DESTINATIONS: SettingsDestination[] = groups.flatMap(([tab, section, heading, entries]) => (entries.some(entry => (typeof entry === "string" ? entry : entry[0]) === heading) ? entries : [heading, ...entries]).map((entry) => {
   const [label, keywords = "", target = label] = typeof entry === "string" ? [entry] : entry;
-  return { id: `jump-${section}-${slug(label!)}`, tab, section, heading, label: label!, target: target!, keywords: `${heading} ${keywords}`, ownerOnly: tab === "connections" || tab === "data" || section === "features" || section === "recap-tiles" || section === "this-mac" || section === "terminal" };
+  // A guest's own computers are theirs in any space; the rest of Connections is the owner's.
+  return { id: `jump-${section}-${slug(label!)}`, tab, section, heading, label: label!, target: target!, keywords: `${heading} ${keywords}`, ownerOnly: (tab === "connections" && section !== "devices") || tab === "data" || section === "features" || section === "recap-tiles" || section === "this-mac" || section === "terminal", requires: REQUIRES[section] ?? (label === "Brief before a meeting" ? "meetings" : undefined) };
 }));
 SETTINGS_DESTINATIONS.push(
   { id: "jump-model-keys", tab:"assistant", section:"models", label:"API keys", target:"API keys", keywords:"api keys model providers credentials anthropic openai google gemini github copilot ollama provider", dialog:"keys" },
   { id: "jump-assistant-changes", tab:"assistant", section:"assistant", label:"What the assistant may change", target:"What the assistant may change", keywords:"allowed writes permissions connected apps tasks pages projects", dialog:"changes" },
 );
+// Each tier's two pickers, by the labels models.tsx gives them.
 for (const tier of ["Low model", "Medium model", "High model", "Max model"]) {
-  for (const control of ["provider", "model", "thinking"]) SETTINGS_DESTINATIONS.push({ id:`jump-${slug(tier)}-${control}`, tab:"assistant", section:"models", heading:"Models", label:control === "model" ? tier : `${tier} ${control}`, target:`${tier} ${control}`, keywords:`model tier preset reasoning thinking effort ${tier} ${control}` });
+  SETTINGS_DESTINATIONS.push({ id:`jump-${slug(tier)}-model`, tab:"assistant", section:"models", heading:"Models", label:tier, target:`${tier}: agent and model`, keywords:`model tier preset provider agent ${tier}` });
+  SETTINGS_DESTINATIONS.push({ id:`jump-${slug(tier)}-thinking`, tab:"assistant", section:"models", heading:"Models", label:`${tier} thinking`, target:`${tier}: thinking and context`, keywords:`model tier preset reasoning thinking effort context ${tier}` });
 }
 for (const label of ["Code", "Runs", "Metrics", "Skills", "Diagrams", "Plots", "Deadlines", "Learning"]) SETTINGS_DESTINATIONS.push({ id:`jump-feature-${slug(label)}`, tab:"account", section:"features", heading:"Features", label:`${label} feature`, target:label, keywords:`enable disable toggle module tiles ${label}${label === "Runs" ? " agent queue workspace" : ""}`, ownerOnly:true });
 export const SETTINGS_DESTINATION_BY_ID = new Map(SETTINGS_DESTINATIONS.map((row) => [row.id, row]));
@@ -77,6 +85,10 @@ const ALIASES: Record<string, string> = {
   "jump-export-export-space": "jump-export-download-this-space",
   "jump-trash-trash": "jump-completed-trash",
   "jump-deleted-deleted-items": "jump-completed-trash",
+  "jump-low-model-provider": "jump-low-model-model",
+  "jump-medium-model-provider": "jump-medium-model-model",
+  "jump-high-model-provider": "jump-high-model-model",
+  "jump-max-model-provider": "jump-max-model-model",
 };
 for (const [old, now] of Object.entries(ALIASES)) SETTINGS_DESTINATION_BY_ID.set(old, SETTINGS_DESTINATION_BY_ID.get(now)!);
 
@@ -97,15 +109,18 @@ export function findSettingsTarget(root: Element, target: string): HTMLElement |
  * frames around it once the scroller is at its end (the last card cannot reach the top), and those
  * frames cannot be scrolled back by hand: the bottom of Settings was cut off until a reload.
  * `start` puts it `margin` px below the top; `center` in the middle. The browser stops at the end.
+ * Returns false when the end stops it short (a last card already in view cannot rise to the top).
  */
-export function scrollSettingIntoView(scroller: HTMLElement | null, node: HTMLElement, block: "start" | "center" = "start", behavior: ScrollBehavior = "auto", margin = 24): void {
-  if (!scroller || !scroller.contains(node)) return;
+export function scrollSettingIntoView(scroller: HTMLElement | null, node: HTMLElement, block: "start" | "center" = "start", behavior: ScrollBehavior = "auto", margin = 24): boolean {
+  if (!scroller || !scroller.contains(node)) return false;
   const box = node.getBoundingClientRect();
   const view = scroller.getBoundingClientRect();
   const offset = block === "start" ? box.top - view.top - margin : box.top - view.top - (view.height - box.height) / 2;
-  const top = Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, scroller.scrollTop + offset));
+  const wanted = scroller.scrollTop + offset;
+  const top = Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, wanted));
   if (typeof scroller.scrollTo === "function") scroller.scrollTo({ top, behavior });
   else scroller.scrollTop = top;
+  return Math.abs(top - wanted) < 2;
 }
 
 /**

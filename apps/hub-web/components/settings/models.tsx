@@ -132,6 +132,8 @@ export function ModelsSection({ settings, patch }: Props) {
   const includedOffered = Boolean(catalog.data?.providers.some((row) => row.provider === INCLUDED_PROVIDER && row.available));
   const credits = useIncludedUsage(includedOffered);
   const usage = includedOffered && credits.data?.available ? credits.data : null;
+  // Credits are said only where they are spent: a tier on Ensemble's included models.
+  const usesIncluded = TIERS.some((tier) => settings.models[tier.id].provider === INCLUDED_PROVIDER);
   const pickerAgents = agentOptions({ catalog: catalog.data, computer: computer && computer.online && computer.ready ? computer : null, includedNote: usage ? includedNote(usage) : null });
   const available = (catalog.data?.providers ?? []).reduce((sum, row) => sum + (row.available && row.provider !== INCLUDED_PROVIDER ? row.models.length : 0), 0);
   const runtimeDown = catalog.data && !catalog.data.runtime;
@@ -142,7 +144,7 @@ export function ModelsSection({ settings, patch }: Props) {
       info="Use an AI plan or API keys. Task complexity selects a tier; chat starts with your default preset."
     >
       <SubscriptionsCard settings={settings} patch={patch} />
-      {usage ? <IncludedCreditsLine usage={usage} /> : includedLocalOnly(catalog.data) ? <IncludedLocalOnly /> : null}
+      {usage && usesIncluded ? <IncludedCreditsLine usage={usage} /> : includedLocalOnly(catalog.data) ? <IncludedLocalOnly /> : null}
       <div className="row-tile mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-raised px-3 py-2.5" data-testid="model-keys-row">
         <div className="flex min-w-0 items-start gap-2.5">
           <KeyRound size={15} className="mt-0.5 shrink-0 text-muted" aria-hidden />
@@ -178,9 +180,7 @@ export function ModelsSection({ settings, patch }: Props) {
           const value = settings.models[tier.id];
           const plan = isSubscriptionProvider(value.provider);
           const agent = plan ? (agents?.find((row) => row.id === value.provider) ?? null) : null;
-          const planModels = subscriptionModels(agent);
           const provider = plan ? undefined : catalog.data?.providers.find((row) => row.provider === value.provider);
-          const meta = plan ? (planModels.meta[value.model] ?? null) : (provider?.meta?.[value.model] ?? null);
           const providerName = label(value.provider);
           const tierModel = modelOf(pickerAgents, { provider: value.provider, model: value.model });
           return (
@@ -217,11 +217,8 @@ export function ModelsSection({ settings, patch }: Props) {
                   onChange={(next) => patch({ models: { [tier.id]: { effort: next.effort, context: next.context ?? "default" } } })}
                 />
               </div>
-              {meta === null && !tierModel?.levels.length && value.effort !== "default" ? (
-                <p className="mt-1 text-[12px] text-warn" role="status">
-                  {value.model} does not take a thinking level here, so “{value.effort}” is not sent.
-                </p>
-              ) : tierModel?.levels.length && value.effort !== "default" && !(tierModel.levels as string[]).includes(value.effort) ? (
+              {/* A model that takes no thinking level simply ignores the stored one: nothing to act on, so nothing is said. */}
+              {tierModel?.levels.length && value.effort !== "default" && !(tierModel.levels as string[]).includes(value.effort) ? (
                 <p className="mt-1 text-[12px] text-warn" role="status">
                   {tierModel.label} does not take “{value.effort}”. Pick one of its levels.
                 </p>

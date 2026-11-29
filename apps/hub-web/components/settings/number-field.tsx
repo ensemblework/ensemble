@@ -17,6 +17,8 @@ type NumberFieldProps = {
   max: number;
   unit?: string;
   width?: string;
+  /** Shown but not editable: the switch it depends on is off. */
+  disabled?: boolean;
 } & (
   | { value: number; onChange: (value: number) => void; empty?: undefined }
   /** A setting that may be left empty (`empty` says what that means, "No limit"): an empty box saves null. */
@@ -29,7 +31,7 @@ type NumberFieldProps = {
  * screen with that error and is not saved, instead of snapping back.
  */
 export function NumberField(props: NumberFieldProps) {
-  const { label, value, min, max, unit, width = "w-32", empty } = props;
+  const { label, value, min, max, unit, width = "w-32", empty, disabled = false } = props;
   const id = useId();
   const shown = value === null ? "" : String(value);
   const [text, setText] = useState(shown);
@@ -40,9 +42,10 @@ export function NumberField(props: NumberFieldProps) {
   }, [shown, error]);
   return (
     <span className="inline-flex max-w-full flex-col items-end gap-1">
-      <span className={`field compound-field inline-flex items-center gap-1.5 ${width}`} title={`${min} to ${max}`} data-invalid={error ? true : undefined}>
+      <span className={`field compound-field inline-flex items-center gap-1.5 ${width} ${disabled ? "opacity-50" : ""}`} title={`${min} to ${max}`} data-invalid={error ? true : undefined}>
         <input
           aria-label={label}
+          disabled={disabled}
           type="number"
           inputMode="numeric"
           min={min}
