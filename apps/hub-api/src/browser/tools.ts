@@ -273,6 +273,15 @@ async function runCall(broker: BrowserBroker, name: string, input: unknown, cont
         return { ok: true, summary: log.errors.length ? log.errors.map((entry) => `${entry.method} ${entry.url} → ${entry.status ?? entry.failure}`).join("\n") : "No failed requests.", result: log };
       }
       case "browser_record": {
+        // A page opening: a new blank tab is recorded first, then the page opens in it, so the video shows it load.
+        if (a.action === "start" && typeof a.url === "string" && !a.tab) {
+          const blank = await op.open("about:blank", {});
+          const started = await op.record(blank.tab, { kind: a.kind as "video", action: "start", fps: a.fps as number | undefined, name: a.name as string | undefined });
+          const loaded = await op.open(a.url, { tab: blank.tab, clean: true });
+          const line = loaded.error ? `the page could not load: ${loaded.error}` : `opened ${blank.tab}: ${loaded.title || loaded.url}${loaded.status ? ` (${loaded.status})` : ""}`;
+          return { ok: true, summary: `Recording ${a.kind as string} of ${blank.tab}.${started.note ? ` ${started.note}` : ""} It started on a blank page, then ${line}. Stop it with browser_record {tab: "${blank.tab}", action: "stop"}.`, result: { ...started, opened: loaded } };
+        }
+        if (!a.tab) return { ok: false, error: { code: "bad_input", message: "Give the tab to record, or url (with action start) to record a page opening." } };
         const recorded = await op.record(a.tab as string, { kind: a.kind as "video", action: a.action as "start", fps: a.fps as number | undefined, name: a.name as string | undefined });
         const file = recorded.file;
         // The line about an encoder Ensemble installed for this comes with the call that started it: the model tells the owner.

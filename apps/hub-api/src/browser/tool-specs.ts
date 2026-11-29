@@ -112,8 +112,17 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_record",
     description:
-      "Start or stop recording the tab. `video` is a real-time video (MP4 or WebM, with a poster and preview); `trace` is a Playwright trace (in the shared profile it has screenshots only, no page source or network data). Stopping returns the file in the evidence folder.",
-    input: z.object({ tab, kind: z.enum(["video", "trace"]), action: z.enum(["start", "stop"]), fps: z.number().int().min(5).max(30).optional(), name: z.string().max(80).optional() }).strict(),
+      "Start or stop recording the tab. `video` is a real-time video (MP4 or WebM, with a poster and preview); `trace` is a Playwright trace (in the shared profile it has screenshots only, no page source or network data). Stopping returns the file in the evidence folder. To show a page opening or loading, start with `url` instead of `tab`: the recording starts on a new blank tab, then the page opens in it (do not open it first).",
+    input: z
+      .object({
+        tab: tab.optional().describe("The tab to record; leave it out and give url to record a page opening in a new tab."),
+        url: z.string().min(8).max(2000).optional().describe("With action start: a new tab records from blank, then opens this page, so the video shows it load."),
+        kind: z.enum(["video", "trace"]),
+        action: z.enum(["start", "stop"]),
+        fps: z.number().int().min(5).max(30).optional(),
+        name: z.string().max(80).optional(),
+      })
+      .strict(),
   },
   {
     name: "browser_upload",
