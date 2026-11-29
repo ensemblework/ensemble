@@ -921,8 +921,10 @@ export async function stepCardsWaiting(db: Db, planId: string, stepId: string): 
 /** Whether a run belongs to an earlier attempt of its step than the current one (it started before the attempt). */
 export async function runIsStale(db: Db, run: { planId: string | null; planStep: string | null; createdAt: Date }): Promise<boolean> {
   if (!run.planId || !run.planStep) return false;
-  const { since } = await attemptStart(db, run.planId, run.planStep);
-  return Boolean(since && run.createdAt < since);
+  // A step another took over (its lead replaced it): its runs' ends change nothing.
+  const step = await db.nodeStep.findUnique({ where: { missionId_id: { missionId: run.planId, id: run.planStep } }, select: { startedAt: true, supersededBy: true } });
+  if (step?.supersededBy) return true;
+  return Boolean(step?.startedAt && run.createdAt < step.startedAt);
 }
 
 /**
@@ -1405,6 +1407,9 @@ export async function revisePlan(
       });
       added.push(ids.get(step.id)!);
     }
+    // Each replaced step is claimed here, under the mission's lock: a revision racing this one finds it replaced and is
+    // refused, and a working one is stopped below only because its replacement is in.
+    for (const [next, old] of replacing) await tx.nodeStep.update({ where: { missionId_id: { missionId: planId, id: old } }, data: { supersededBy: next } });
     const requirements = [...storedRequirements(mission), ...(change.requirements ?? [])];
     const deferred = [...storedDeferred(mission), ...(change.defer ?? [])];
     const registered = registerArtifacts(artifactsOf(mission), change.artifacts ?? [], new Date().toISOString());
@@ -1481,14 +1486,15 @@ export async function haltSteps(app: FastifyInstance, planId: string, stepIds: r
   const db = app.prisma;
   const mission = await db.nodeMission.findUnique({ where: { id: planId }, select: { userId: true } });
   if (!mission) return;
-  await stopPlanTurns(app, planId, [...stepIds]);
+  // Their run cards go quiet first, so a run that ends as it is stopped wakes nobody (node/runs.ts).
   const runs = await db.nodeRun.findMany({ where: { planId, planStep: { in: [...stepIds] }, reportedAt: null } });
-  const live = await db.workspaceJob.findMany({ where: { id: { in: runs.map((row) => row.jobId) }, status: { in: [...LIVE_JOB] }, cancelRequestedAt: null }, select: { id: true } });
-  for (const job of live) await stopJob(app, mission.userId, job.id);
   for (const run of runs) {
     const card = run.messageId ? await db.nodeMessage.findUnique({ where: { id: run.messageId } }) : null;
     if (card && typeof (card.data as { quiet?: unknown }).quiet !== "string") await updateMessageData(db, card, { quiet: "replaced" });
   }
+  await stopPlanTurns(app, planId, [...stepIds]);
+  const live = await db.workspaceJob.findMany({ where: { id: { in: runs.map((row) => row.jobId) }, status: { in: [...LIVE_JOB] }, cancelRequestedAt: null }, select: { id: true } });
+  for (const job of live) await stopJob(app, mission.userId, job.id);
 }
 
 /** The acceptance ids a verify or review step judges, and those that must pass (node_step_report's verdict). */

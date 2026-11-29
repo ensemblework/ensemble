@@ -315,3 +315,28 @@ test("only the owner's own message is stored as their words: a turn they did not
   assert.deepEqual(plan.ownerWords?.changes ?? [], [], "the owner's request was not stored again as a change");
   assert.deepEqual(plan.steps[0]!.attempts.map((row) => row.reason), ["first"], "and nothing was redone for it");
 });
+
+test("two revisions racing to replace the same working step: one takes it, the other is refused, and the old step ends replaced", async () => {
+  const mira = await person("Mira");
+  await laptopFor(mira);
+  const { room } = await crew(mira, ["manager", "feature-engineer", "feature-engineer"]);
+  script = (turn) => (turn.slug === "manager" ? { calls: [{ name: "node_assign", arguments: { to: "builder", deliverable: "Escape | in record titles in Markdown tables.", kind: "build", folder: "~/ensemble-workspace/live-test" } }], then: "@builder fixes it." } : { text: "(no reply)" });
+  await post(mira, room.id, "@manager fix the tables");
+  const planId = (await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } })).id;
+  const stepId = (await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: planId } })).id;
+  const old = await jobOf(planId, stepId);
+  const { revisePlan } = await import("./plans.js");
+  const { StepInput } = await import("./plan-contract.js");
+  const other = await h.prisma.nodeAgent.findFirstOrThrow({ where: { userId: mira.id, slug: "builder-2" } });
+  const change = (id: string) => ({ add: [StepInput.parse({ id, to: "builder-2", kind: "build", brief: "Escape | in record titles.", replaces: stepId })], nodes: new Map([["builder-2", { node: other, handle: "builder-2" }]]) });
+  const results = await Promise.allSettled([revisePlan(h.app, planId, change("a")), revisePlan(h.app, planId, change("b"))]);
+  assert.equal(results.filter((row) => row.status === "fulfilled").length, 1, "one revision takes the step");
+  assert.match(String((results.find((row) => row.status === "rejected") as PromiseRejectedResult | undefined)?.reason), /already replaced/);
+  await settleTurns();
+  const plan = (await loadPlan(h.prisma, planId))!.data;
+  assert.deepEqual(plan.steps.map((row) => [row.handle, row.status, Boolean(row.supersededBy)]), [["builder", "stopped", true], ["builder-2", "working", false]]);
+  // The old run's end, whenever it comes, wakes nobody and changes nothing.
+  await finishJob(old.job.id, { outcome: "done", summary: "Escaped |.", subject: { commit: "abc1234" } });
+  assert.equal(await h.prisma.nodeTurn.count({ where: { planId, planStep: stepId, createdAt: { gt: old.run.createdAt } } }), 0);
+  assert.equal((await loadPlan(h.prisma, planId))!.data.steps[0]!.status, "stopped");
+});

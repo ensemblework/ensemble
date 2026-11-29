@@ -385,14 +385,15 @@ export function settle(draft: Draft, now: string, rules: Rules = DEFAULT_RULES):
       }
     }
     for (const step of draft.steps) {
-      if (step.status !== "waiting" || !ready(draft, step)) continue;
+      // A waiting step its lead replaced never starts (the revision claimed it before the rules saw it skipped).
+      if (step.status !== "waiting" || step.supersededBy || !ready(draft, step)) continue;
       startAttempt(draft, step, "first", now);
       moved = true;
     }
     if (!moved) break;
   }
   const working = draft.steps.some((row) => row.status === "working");
-  const startable = draft.steps.some((row) => row.status === "waiting" && ready(draft, row));
+  const startable = draft.steps.some((row) => row.status === "waiting" && !row.supersededBy && ready(draft, row));
   const ladder = Boolean(draft.mission.ladder) && draft.mission.contract >= 3;
   if (working || startable) {
     if (ladder) unblockStuck(draft, now, rules);
@@ -543,7 +544,8 @@ export function decide(draft: Draft, stepId: string, decision: Decision): boolea
 export function replaceStep(draft: Draft, oldId: string, newId: string, now: string): boolean {
   const old = stepById(draft, oldId);
   const next = stepById(draft, newId);
-  if (!old || !next || old.id === next.id || old.supersededBy || old.status === "working") return false;
+  // A revision claims the step it replaces in its own transaction (node/plans.ts revisePlan): that same replacement goes on.
+  if (!old || !next || old.id === next.id || (old.supersededBy && old.supersededBy !== next.id) || old.status === "working") return false;
   old.supersededBy = next.id;
   const last = lastAttempt(old);
   if (last && !last.decision) last.decision = { by: "lead", how: "replaced", at: now };
