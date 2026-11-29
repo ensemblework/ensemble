@@ -7,7 +7,7 @@ import test, { after } from "node:test";
 import type { StepReport } from "../node/report.js";
 import { acceptanceChecksFor, acceptanceCommands } from "./acceptance-checks.js";
 import { acceptanceOf } from "./turn-packet.js";
-import { agentCommandEnv, completionOf, isTestRunner, rerunChecks, rerunVerdict, taskStatusAfter, testCounts, verifiedReport, type CheckRun } from "./completion.js";
+import { agentCommandEnv, CHECK_TIMEOUT_MS, CHECKS_TOTAL_MS, completionOf, isTestRunner, rerunChecks, rerunVerdict, serverCommand, taskStatusAfter, testCounts, verifiedReport, type CheckRun } from "./completion.js";
 import { asksToChange, checkBaseline, checkChanges, checkFilesNote, checkKey } from "./check-files.js";
 import type { JobContext } from "./tools.js";
 
@@ -45,7 +45,9 @@ test("a test runner's own summary decides: exit 0 with a failing test is a failu
   assert.equal(rerunVerdict(result(0, "Built none"), { outputMatches: "Built \\d+ files" }).verdict, "uncertain");
   // A pattern that could take forever is matched as plain text.
   assert.equal(rerunVerdict(result(0, "(a+)+$ is in the output"), { outputMatches: "(a+)+$" }).verdict, "pass");
-  assert.equal(rerunVerdict({ ...result(-1, ""), timedOut: true }, "exit_0").verdict, "fail");
+  // Stopped at its time limit: its result is not known, which is not a failure of the work.
+  assert.equal(rerunVerdict({ ...result(-1, ""), timedOut: true }, "exit_0").verdict, "uncertain");
+  assert.match(rerunVerdict({ ...result(-1, ""), timedOut: true }, "exit_0").reason ?? "", /still running after 2 minutes/);
 });
 
 test("the exit code decides; what the output shows is compared leniently, and a difference with exit 0 is uncertain, not a failure", () => {
@@ -737,4 +739,152 @@ test("a plan step's report carries Ensemble's own runs of its checks, not the wo
   assert.equal(uncertain.outcome, "uncertain");
   assert.deepEqual(uncertain.checks?.map((check) => [check.id, check.verdict]), [["AC-1", "pass"], ["AC-2", "skipped"]]);
   assert.equal(verifiedReport(report, null), report, "nothing ran again: the report as it was");
+});
+
+test("a server is not waited for: it is started, checked to answer on its port, then stopped, and that is uncertain, never a pass; one that never answers fails, one that ends is judged by how it ended", async () => {
+  const { createServer } = await import("node:net");
+  const free = await new Promise<number>((resolve) => {
+    const probe = createServer().listen(0, "127.0.0.1", () => {
+      const port = (probe.address() as { port: number }).port;
+      probe.close(() => resolve(port));
+    });
+  });
+  assert.deepEqual(serverCommand(`python3 -m http.server ${free} --bind 127.0.0.1 --directory /tmp/counter`)?.ports, [free]);
+  assert.deepEqual(serverCommand("python3 -m http.server")?.ports, [8000]);
+  assert.deepEqual(serverCommand("npx serve -l 4173 .")?.ports, [4173]);
+  assert.deepEqual(serverCommand("npx http-server -p 9090")?.ports, [9090]);
+  assert.ok(serverCommand("npm run dev")!.ports.includes(5173));
+  assert.equal(serverCommand("npm test"), null);
+  assert.equal(serverCommand("python3 -m pytest"), null);
+  assert.equal(CHECK_TIMEOUT_MS, 2 * 60_000);
+
+  const report: StepReport = { outcome: "pass", summary: "Fixed.", checks: [{ name: "counter-http", verdict: "pass", rerun: { command: `python3 -m http.server ${free} --bind 127.0.0.1`, expects: "exit_0" } }] };
+  let stopped = false;
+  const started = Date.now();
+  const runs = await rerunChecks(ctx(), report, {
+    signal,
+    judge: allow,
+    serverReadyMs: 5_000,
+    run: (options) =>
+      new Promise((resolve) => {
+        // The server the agent started: it listens until it is stopped.
+        const server = createServer().listen(free, "127.0.0.1");
+        options.signal?.addEventListener("abort", () => {
+          stopped = true;
+          server.close(() => resolve({ ...result(137, "Serving HTTP on 127.0.0.1"), killed: true }));
+        });
+      }),
+  });
+  // It serves, nothing more: what the check said about the page did not run.
+  assert.equal(runs[0]!.verdict, "uncertain", runs[0]!.reason ?? "");
+  assert.match(runs[0]!.reason ?? "", new RegExp(`answered on port ${free}.*stopped it.*not verified`));
+  assert.ok(stopped, "stopped after the check");
+  assert.ok(Date.now() - started < 4_000, "never waited for it to end");
+
+  const early = await rerunChecks(ctx(), report, { signal, judge: allow, serverReadyMs: 2_000, run: async () => result(1, "OSError: [Errno 98] Address already in use") });
+  assert.equal(early[0]!.verdict, "fail", "it ended with an error: failed, as any check");
+  // A start script that only does its work and exits 0 (a CLI's npm start) is judged as any check: it passed.
+  const cli: StepReport = { outcome: "pass", summary: "Done.", checks: [{ name: "cli", verdict: "pass", rerun: { command: "npm start", expects: "exit_0" } }] };
+  const exited = await rerunChecks(ctx(), cli, { signal, judge: allow, serverReadyMs: 2_000, run: async () => result(0, "Wrote report.md") });
+  assert.equal(exited[0]!.verdict, "pass", exited[0]!.reason ?? "");
+  const silent = await rerunChecks(ctx(), report, {
+    signal,
+    judge: allow,
+    serverReadyMs: 600,
+    run: (options) => new Promise((resolve) => options.signal?.addEventListener("abort", () => resolve({ ...result(137, ""), killed: true }))),
+  });
+  // Not answering is not proof it is broken (a sandbox with the internet off, a watcher, another port): uncertain.
+  assert.equal(silent[0]!.verdict, "uncertain");
+  assert.match(silent[0]!.reason ?? "", /did not answer on port/);
+
+  // Something else already answers on the port: this server could not be told apart, so it is not started and not passed.
+  const other = createServer().listen(free, "127.0.0.1");
+  await new Promise((resolve) => other.once("listening", resolve));
+  let ran = false;
+  try {
+    const busy = await rerunChecks(ctx(), report, {
+      signal,
+      judge: allow,
+      serverReadyMs: 600,
+      run: async () => {
+        ran = true;
+        return result(0, "");
+      },
+    });
+    assert.equal(busy[0]!.verdict, "uncertain");
+    assert.match(busy[0]!.reason ?? "", /already answers on port/);
+    assert.equal(ran, false, "not started");
+  } finally {
+    await new Promise((resolve) => other.close(resolve));
+  }
+});
+
+test("only a single simple command that starts a server is one: tests, searches, builds, version checks and lines that run more are ordinary checks", async () => {
+  for (const line of [
+    "pytest -k serve",
+    "cargo test serve",
+    "go test ./... -run serve",
+    "grep -r serve src",
+    "pip show uvicorn",
+    "npx vite --version",
+    "vite build",
+    "npm run dev:build",
+    "pnpm run dev-lint",
+    "npm run build",
+    "npm test",
+    "python3 -m pytest",
+    "python3 -m http.server 8765 & sleep 2; echo \"1 failed\"; exit 1",
+    "npx serve dist & npx playwright test",
+    "npm run dev & sleep 5; curl -f http://localhost:5173/health",
+    "npx concurrently \"npm run dev\" \"npm test\"",
+    "python3 -m http.server 8000 && curl localhost:8000",
+    "echo $(python3 -m http.server)",
+    "npx serve dist >log 2>&1 & npx playwright test",
+    "npm run dev >/dev/null 2>&1 & npx playwright test",
+    "npm start >out;exit 1",
+    "npm start > &",
+  ]) {
+    assert.equal(serverCommand(line), null, line);
+  }
+  for (const [line, ports] of [
+    ["python3 -m http.server 8765 --bind 127.0.0.1", [8765]],
+    ["python3 -m http.server > server.log 2>&1", [8000]],
+    ["npx -y serve -l 4173 dist", [4173]],
+    ["npm start", [3000, 5173, 4173, 8080, 8000, 4200, 5000]],
+    ["pnpm dev", [3000, 5173, 4173, 8080, 8000, 4200, 5000]],
+    ["PORT=4000 npm run dev", [4000]],
+    ["php -S 127.0.0.1:8081", [8081]],
+    ["uvicorn app:app --port 9000", [9000]],
+    ["npx vite --port 5174", [5174]],
+    ["vite preview", [4173]],
+  ] as const) {
+    assert.deepEqual(serverCommand(line)?.ports, [...ports], line);
+  }
+
+  // A line that serves and also runs a failing test is run as written: its own result counts, never the port.
+  const report: StepReport = { outcome: "pass", summary: "Fixed.", checks: [{ name: "e2e", verdict: "pass", rerun: { command: "python3 -m http.server 8765 & sleep 2; echo \"1 failed\"; exit 1", expects: "exit_0" } }] };
+  const runs = await rerunChecks(ctx(), report, { signal, judge: allow, run: async () => result(1, "1 failed") });
+  assert.equal(runs[0]!.verdict, "fail");
+});
+
+test("checks share a total time: once it is spent, the rest are not run, and say why", async () => {
+  const report: StepReport = {
+    outcome: "pass",
+    summary: "Done.",
+    checks: [1, 2, 3].map((n) => ({ name: `check ${n}`, verdict: "pass" as const, rerun: { command: `node test${n}.js`, expects: "exit_0" as const } })),
+  };
+  let clock = 0;
+  const runs = await rerunChecks(ctx(), report, {
+    signal,
+    judge: allow,
+    totalMs: 1_000,
+    now: () => clock,
+    run: async () => {
+      clock += 600;
+      return result(0, "ok");
+    },
+  });
+  assert.deepEqual(runs.map((row) => row.verdict), ["pass", "pass", "not_run"]);
+  assert.match(runs[2]!.reason ?? "", /time for checking this run/);
+  assert.ok(CHECKS_TOTAL_MS >= 5 * 60_000 && CHECKS_TOTAL_MS <= 15 * 60_000);
 });

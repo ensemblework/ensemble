@@ -94,10 +94,10 @@ test("a node on an AI plan drives the browser itself, and looks facts up with it
   const copilot = assembleNode(nodeFacts({ ownLoop: true, ownWeb: true })).tiers.stable;
   assert.doesNotMatch(copilot, /web_task/);
   assert.match(copilot, /drive the browser yourself \(browser_open/);
-  assert.match(copilot, /your own web search first \(or hub_web_search\), then read the source page itself/);
+  assert.match(copilot, /or your web search, but news: Ensemble's hub_web_search with news: true, not your own search; all items asked, one primary source each, read and linked; stop/);
   const kimi = assembleNode(nodeFacts({ ownLoop: true, ownWeb: false })).tiers.stable;
   assert.doesNotMatch(kimi, /web_task/);
-  assert.match(kimi, /hub_web_search first/, "an agent whose own tools are refused in a turn uses Ensemble's search");
+  assert.match(kimi, /or hub_web_search \(news: true for news\);/, "an agent whose own tools are refused in a turn uses Ensemble's search");
   const helper = assembleNode(nodeFacts({ ownLoop: true, ownWeb: true, room: { title: "Auditor", kind: "task" }, helper: { parent: "ada", parentName: "Ada", grant: "computer" } })).tiers.stable;
   assert.match(helper, /several steps on a site: drive the browser yourself/);
   assert.doesNotMatch(helper, /web_task/);
@@ -107,7 +107,7 @@ test("a node with its own tools does commands and files with them, only where th
   const { assembleNode } = await import("../node/instructions.js");
   const own = assembleNode(nodeFacts({ ownLoop: true, ownWeb: true, ownTools: true })).tiers.stable;
   assert.match(own, /your own shell and files, in your own folder unless your owner names one/);
-  assert.match(own, /computer_sudo \(your owner types their password on a card here; you never see it\)\. Download with your own shell first\./);
+  assert.match(own, /computer_sudo \(your owner types their password on a card; you never see it\)\. Download with your own shell first\./);
   assert.doesNotMatch(own, /computer_run or computer_files_write yourself|Download with computer_run first/);
   assert.equal(assembleNode(nodeFacts({ ownLoop: true, ownWeb: true, ownTools: true })).tiers.stable, own, "the same byte for byte for the same node and computer");
   const older = assembleNode(nodeFacts({ ownLoop: true, ownWeb: true, ownTools: false })).tiers.stable;

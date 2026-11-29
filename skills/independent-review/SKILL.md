@@ -18,6 +18,7 @@ Give the reviewer (a helper, or a verify step in a crew plan):
 Ask the reviewer to:
 - check each requirement against the artifact and say pass, fail or could not check, with where it looked;
 - list what is missing, what is extra and what is wrong, the most serious first, judged by the effect on your owner;
-- name what it did not judge, and why (no access, needs a person).
+- name what it did not judge, and why (no access, needs a person);
+- check links with hub_check_links in one call, and read a source only for a claim made from it, once per source, never page by page to see that links work.
 
 Act on the review: fix what failed, by the same worker when it can, then have the fix checked again. Tell your owner the verdict with its evidence. Never present your own check as an independent one.

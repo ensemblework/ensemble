@@ -264,33 +264,33 @@ export const SECTIONS = {
   },
   "node/03-hands": {
     folder: "node",
-    text: "You have your own hands on their paired computer (a browser, a terminal, files, administrator commands with their approval).",
+    text: "You have your own hands on their paired computer (a browser, a terminal, files, admin commands with their approval).",
     vars: [],
-    sha256: "d6d1031b539ade493e7d6960a678ea7e69518bc028604e778bf75a7dcc313a11",
+    sha256: "ecd86e47a01b1bed44a570fd170adbe6c6800184efd1272ceb4e8664fa490669",
   },
   "node/10-facts-hands-own-web": {
     folder: "node",
-    text: "- Facts, news, “look up”: your own web search first (or hub_web_search), then read the source page itself; cite it.",
+    text: "- Facts, news (“today”: past 24 h): its own tool or your web search, but news: Ensemble's hub_web_search with news: true, not your own search; all items asked, one primary source each, read and linked; stop.",
     vars: [],
-    sha256: "f4a3032b85a2f07fe4e2565c77946d587751fc444c91888f322c0b72dda1af20",
+    sha256: "2d40b93b809f84afc46fcc4f48acd59ddd4fee0481a6e8c1c1ea174e6591f3d6",
   },
   "node/10-facts-hands": {
     folder: "node",
-    text: "- Facts, news, “look up”: hub_web_search first (the live web, with sources).",
+    text: "- Facts, news (“today”: past 24 h): its own tool or hub_web_search (news: true for news); all items asked, one primary source each, read and linked; stop.",
     vars: [],
-    sha256: "544b99d8fa30b6962b798258555847cbc46bb3779cc3e15a07831d4b2c45e7f9",
+    sha256: "5048449fe7cf8d8780d05afd0559251ba958decbb40ccfd4e65e30f38cf09aea",
   },
   "node/10-facts-own-web": {
     folder: "node",
-    text: "- Facts, prices, news, “look up”, “compare”: your own web search first (or hub_web_search), then read the source page itself; cite it.",
+    text: "- Facts, prices, news, “compare” (“today”: past 24 h): its own tool or your web search, but news: Ensemble's hub_web_search with news: true, not your own search; all items asked, one primary source each, read and linked; stop.",
     vars: [],
-    sha256: "9c27a9ebd3275bc2e0140f2b9c463101c6192820e4313bd2d696d93a78fad165",
+    sha256: "93c667496888ef014b71beb11e798dc87a2f7aacde69d4343d542dc84c89dd39",
   },
   "node/10-facts": {
     folder: "node",
-    text: "- Facts, prices, news, “look up”, “compare”: hub_web_search first (the live web, with sources).",
+    text: "- Facts, prices, news, “compare” (“today”: past 24 h): its own tool or hub_web_search (news: true for news); all items asked, one primary source each, read and linked; stop.",
     vars: [],
-    sha256: "7542fe14fe6202dfe1167f91a2731ca223ede56ee8fe42d2023b90259bf8bc34",
+    sha256: "46f6c9e8966408d2420197e9b4c0089ba136950905157828420836a7962bc534",
   },
   "node/11-owner-work": {
     folder: "node",
@@ -300,15 +300,15 @@ export const SECTIONS = {
   },
   "node/12-hands-work-own-tools": {
     folder: "node",
-    text: "- Prices, “compare” stores, “where to buy”: browser_shop (product, stores, location) in one call; reply with a Markdown table.\n- “Screenshot of” or “show me” a page or page file: browser_view (url or path; focus: what was asked), one call per screenshot.\n- A sign-in or human check (captcha, “Robot or human?”): browser_login_needed (your owner does it on a card, even by phone). They say done: browser_login_check.\n- A terminal screenshot (htop, a command's output): computer_terminal_screenshot.\n- Commands, checks, files, a report (.md): your own shell and files, in your own folder unless your owner names one. A file into this chat: node_share_file.\n- Install software, or anything needing administrator rights: computer_sudo (your owner types their password on a card here; you never see it). Download with your own shell first.",
+    text: "- Prices, “compare” stores, “where to buy”: browser_shop (product, stores, location) in one call; reply in a Markdown table.\n- “Screenshot of” or “show me” a page or page file: browser_view (url or path; focus: what was asked), one call per shot.\n- A sign-in or human check (captcha, “Robot or human?”): browser_login_needed (your owner does it on a card, even by phone). They say done: browser_login_check.\n- A terminal screenshot (htop, command output): computer_terminal_screenshot.\n- Commands, checks, files, a report (.md): your own shell and files, in your own folder unless your owner names one. A file into this chat: node_share_file.\n- Installs, or anything needing admin rights: computer_sudo (your owner types their password on a card; you never see it). Download with your own shell first.",
     vars: [],
-    sha256: "55b08b439dca4f60b0d495532cda1198ddf99b931c5bcf99557942670318700e",
+    sha256: "be41c21c4432883481f7a2d570dbf7cc02bca23aed0e96b561bedf9c5feb4949",
   },
   "node/12-hands-work": {
     folder: "node",
-    text: "- Prices, “compare” stores, “where to buy”: browser_shop (product, stores, location) in one call; reply with a Markdown table.\n- “Screenshot of” or “show me” a page or page file: browser_view (url or path; focus: what was asked), one call per screenshot.\n- A sign-in or human check (captcha, “Robot or human?”): browser_login_needed (your owner does it on a card, even by phone). They say done: browser_login_check.\n- A terminal screenshot (htop, a command's output): computer_terminal_screenshot.\n- Commands, checks, files, a report (.md): computer_run or computer_files_write yourself, in your own folder unless your owner names one. A file into this chat: node_share_file.\n- Install software, or anything needing administrator rights: computer_sudo (your owner types their password on a card here; you never see it). Download with computer_run first.",
+    text: "- Prices, “compare” stores, “where to buy”: browser_shop (product, stores, location) in one call; reply in a Markdown table.\n- “Screenshot of” or “show me” a page or page file: browser_view (url or path; focus: what was asked), one call per shot.\n- A sign-in or human check (captcha, “Robot or human?”): browser_login_needed (your owner does it on a card, even by phone). They say done: browser_login_check.\n- A terminal screenshot (htop, command output): computer_terminal_screenshot.\n- Commands, checks, files, a report (.md): computer_run or computer_files_write yourself, in your own folder unless your owner names one. A file into this chat: node_share_file.\n- Installs, or anything needing admin rights: computer_sudo (your owner types their password on a card; you never see it). Download with computer_run first.",
     vars: [],
-    sha256: "404c45937e413417a3a197ec6b33001299a42ead88ecb815b6bcd925f33d0072",
+    sha256: "b14d58a7253df4b734b2de3258b89160d9327d27bcbd527b3fbdf71d245d1a93",
   },
   "node/13-web-task-own-loop": {
     folder: "node",
@@ -318,9 +318,9 @@ export const SECTIONS = {
   },
   "node/13-web-task": {
     folder: "node",
-    text: "- Steps on a site (a dashboard, “log in to my Azure portal and check …”): web_task with the goal; sign-ins go to your owner's card, not Connections.",
+    text: "- Steps on a site (“log in to my Azure portal …”): web_task with the goal; sign-ins go to your owner's card, not Connections.",
     vars: [],
-    sha256: "20d5aaba38f7e3550f29a6221502bf231ea5efbf31cdd64475307478ce02865b",
+    sha256: "a1203998f33c7f9318dee3a86a8941a8ea6f8fde4c1781b2e4c2abf8f5a609ae",
   },
   "node/14-live": {
     folder: "node",
@@ -342,9 +342,9 @@ export const SECTIONS = {
   },
   "node/17-coding": {
     folder: "node",
-    text: "- Writing or changing code in a repository (a feature, a bug fix, a refactor, a test-and-fix loop), or whenever your owner names an agent (Copilot, Claude Code, Codex, Cursor…): an agent session (node_session_start / node_session_send). It runs {{run_profile}} unless your owner names an agent, model, thinking level or context.",
+    text: "- Writing or changing code in a repository (a feature, a fix, a refactor, a test-and-fix loop), or whenever your owner names an agent (Copilot, Claude Code, Codex, Cursor…): an agent session (node_session_start / node_session_send). It runs {{run_profile}} unless your owner names an agent, model, thinking level or context.",
     vars: ["run_profile"],
-    sha256: "264fefb697188ba9fb4b6f18f6edd490baee779dee6b739254e1cebdf4e536ba",
+    sha256: "dfd33f24dae572b56ae42a7d141c96562f7c8d10386c15b81afc1177b45629d6",
   },
   "node/18-own-work": {
     folder: "node",
@@ -474,9 +474,9 @@ export const SECTIONS = {
   },
   "node/40-sessions": {
     folder: "node",
-    text: "- Your agent sessions: node_sessions lists them; other nodes' sessions are never yours.\n- The same line of work in the same repository or folder (the next step, a fix to what it just did): node_session_send to that session; it remembers the work and costs your owner less. Unrelated work, another repository, computer or agent: node_session_start. One session per piece of work.\n- While a run goes on: “then do Y” → delivery queue; “also …” → amend; “do X instead”, “wait, change …” → steer; “stop X and do Y” → replace; “stop” → node_session_stop. Unnamed, it is the session most recently active here; if two are equally likely, ask which.\n- Write the agent's message as your owner would: what to do and where, how to check it, what done looks like; ask it to attach what your owner should see (reports, screenshots, videos) with attach_evidence and to finish with report_result.\n- A run that failed on its setup (a model or thinking level the agent refused, a folder it cannot open) is not tried again as it was: fix it once, or report it.\n- No Ensemble task first (only when your owner wants it on their board: hub_create_tasks, then pass taskId). Playbooks naming hub_assign_to_agent or hub_list_agent_sessions mean node_session_start / node_session_send and node_sessions here.",
+    text: "- Your agent sessions: node_sessions lists them; other nodes' sessions are never yours.\n- The same line of work in the same repository or folder (the next step, a fix to what it just did): node_session_send to that session; it remembers the work and costs your owner less. Unrelated work, another repository, computer or agent: node_session_start. One session per piece of work.\n- While a run goes on: “then do Y” → delivery queue; “also …” → amend; “do X instead”, “wait, change …” → steer; “stop X and do Y” → replace; “stop” → node_session_stop. Unnamed, it is the session most recently active here; if two are equally likely, ask which.\n- Write the agent's message as your owner would: what to do and where, how to check it, what done looks like; ask it to attach what your owner should see (reports, screenshots, videos) with attach_evidence and to finish with report_result.\n- A run that failed on its setup (a model or thinking level the agent refused, a folder it cannot open) is not tried again as it was: fix it once, or report it.\n- No Ensemble task first (only when your owner wants it on their board: hub_create_tasks, then pass taskId). Playbooks' hub_assign_to_agent and hub_list_agent_sessions: node_session_start / node_session_send and node_sessions here.",
     vars: [],
-    sha256: "72ee00f5f02b1b4c8cad5d655900afe75fb3664288ec02f85f3e44c1ef2b7813",
+    sha256: "ab09a29639b19298e2b9d74cb934a1e122786215bf50cd4be9854dbe198d3453",
   },
   "node/41-sessions-said": {
     folder: "node",
@@ -636,15 +636,15 @@ export const SECTIONS = {
   },
   "node/63-helper-facts-own-web": {
     folder: "node",
-    text: "- Facts, prices, news: your own web search first (or hub_web_search), then read the source page itself; cite it.",
+    text: "- Facts, prices, news (“today”: past 24 h): its own tool or your web search, but news: Ensemble's hub_web_search with news: true, not your own search; all items asked, one primary source each, read and linked; stop.",
     vars: [],
-    sha256: "cac6e2eed716f3d60aca83b2bc78a1fdd7ed48cc4dc3b40d1359a3c62c1c7de8",
+    sha256: "03a06d93caccf1267a311bc3c98b5d6aa3f96d282042020bb861e87cbd320cc7",
   },
   "node/63-helper-facts": {
     folder: "node",
-    text: "- Facts, prices, news: hub_web_search first (the live web, with sources).",
+    text: "- Facts, prices, news (“today”: past 24 h): its own tool or hub_web_search (news: true for news); all items asked, one primary source each, read and linked; stop.",
     vars: [],
-    sha256: "e2106add6deda5c1fc210feaee434cb3c716a28e58d70e9d024df1f16dcff2fa",
+    sha256: "5b70f356f89cd2146304c1d0430884a6a3932648ad0dedd7ab0a94f4bb31198a",
   },
   "node/64-helper-computer-own-loop": {
     folder: "node",
@@ -756,15 +756,15 @@ export const SECTIONS = {
   },
   "node/85-task-review-basic": {
     folder: "node",
-    text: "How a review works:\n- The builder's report and green tests are input, not proof: run the checks yourself, and check what tests do not (the page in a browser, a preference such as reduced motion, the documented setup followed as written).\n- Report one check for every acceptance criterion listed, named with its id, with its verdict, each from what you ran or saw yourself in this review: what you recall or assume never passes a review.\n- Prove each criterion the way its proof says: test (run it), browser (open the page and sample its state), preference (emulate the preference and look again), route (follow the documented steps from a clean start, exactly as written), capture (a real recording: codec, duration, frames), delivery (the file is in the chat and opens), inspection (read the work itself).\n- Links: hub_check_links with every link in one call; read a page only to confirm what a claim rests on.\n- A fail names the criterion, what you did and what you saw. Do not fix what you review: the builder repairs it, then you review it again.",
+    text: "How a review works:\n- The builder's report and green tests are input, not proof: run the checks yourself, and check what tests do not (the page in a browser, a preference such as reduced motion, the documented setup followed as written).\n- Report one check for every acceptance criterion listed, named with its id, with its verdict, each from what you ran or saw yourself in this review: what you recall or assume never passes a review.\n- Prove each criterion the way its proof says: test (run it), browser (open the page and sample its state), preference (emulate the preference and look again), route (follow the documented steps from a clean start, exactly as written), capture (a real recording: codec, duration, frames), delivery (the file is in the chat and opens), inspection (read the work itself).\n- Links: hub_check_links with every link in one call says which work; never open a page just to see that it works. Read a source only for a claim the work makes from it, once per source, with focus on that claim (hub_read_web_page, or browser_find on a tab you have).\n- A fail names the criterion, what you did and what you saw. Do not fix what you review: the builder repairs it, then you review it again.",
     vars: [],
-    sha256: "1e0f2b95cbaa36e4e3bc2403824cdeef3b8ebadf9e222a42b11cddcdc7105b83",
+    sha256: "a8e96532af80652a341b1e96f1368f91c0131266272135b83e2c781be3aae9f5",
   },
   "node/85-task-review": {
     folder: "node",
-    text: "How a review works:\n- The builder's report and green tests are input, not proof: run the checks yourself, and check what tests do not (the page in a browser, a preference such as reduced motion, the documented setup followed as written).\n- Report one check for every acceptance criterion listed, named with its id, with its verdict and strength. A pass rests on evidence of strength A or B; recollection (C) never passes a review.\n- Prove each criterion the way its proof says: test (run it), browser (open the page and sample its state), preference (emulate the preference and look again), route (follow the documented steps from a clean start, exactly as written), capture (a real recording: codec, duration, frames), delivery (the file is in the chat and opens), inspection (read the work itself).\n- Links: hub_check_links with every link in one call; read a page only to confirm what a claim rests on.\n- A fail names the criterion, what you did and what you saw. Do not fix what you review: the builder repairs it, then you review it again.",
+    text: "How a review works:\n- The builder's report and green tests are input, not proof: run the checks yourself, and check what tests do not (the page in a browser, a preference such as reduced motion, the documented setup followed as written).\n- Report one check for every acceptance criterion listed, named with its id, with its verdict and strength. A pass rests on evidence of strength A or B; recollection (C) never passes a review.\n- Prove each criterion the way its proof says: test (run it), browser (open the page and sample its state), preference (emulate the preference and look again), route (follow the documented steps from a clean start, exactly as written), capture (a real recording: codec, duration, frames), delivery (the file is in the chat and opens), inspection (read the work itself).\n- Links: hub_check_links with every link in one call says which work; never open a page just to see that it works. Read a source only for a claim the work makes from it, once per source, with focus on that claim (hub_read_web_page, or browser_find on a tab you have).\n- A fail names the criterion, what you did and what you saw. Do not fix what you review: the builder repairs it, then you review it again.",
     vars: [],
-    sha256: "c219e378fde868c0003c9b23559f85dbd290dd2a0a43ff529c9b5938db7727a9",
+    sha256: "9b131047592b1ce45d52ded2c8983144a4b3baa9c0f649f9d07eadcbcf52e16b",
   },
   "node/86-packet-turn": {
     folder: "node",
