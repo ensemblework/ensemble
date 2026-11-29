@@ -20,14 +20,21 @@ const KEEP_VERSIONS = 3;
 /** A new skill's body: the two questions a person answers, nothing else (no front matter, no hidden rules). */
 export const NEW_SKILL_BODY = ["## When to use", "", "", "## How I like it done", "", ""].join("\n");
 
+const SLUG_LENGTH = 60;
+
 /** `base`, or `base-2`, `base-3`… when the person already has a skill with that slug. */
 export function nextSlug(base: string, taken: Iterable<string>): string {
   const used = new Set(taken);
   if (!used.has(base)) return base;
   for (let n = 2; ; n += 1) {
-    const candidate = `${base.slice(0, 60 - String(n).length - 1)}-${n}`;
+    const candidate = `${base.slice(0, SLUG_LENGTH - String(n).length - 1)}-${n}`;
     if (!used.has(candidate)) return candidate;
   }
+}
+
+/** What every slug `nextSlug` makes from `base` starts with: a long base is cut to fit "-2", "-10"… */
+function slugStem(base: string): string {
+  return base.slice(0, SLUG_LENGTH - 10);
 }
 
 /** Who edited, for version history: a guest by name; the space's owner as "edited". */
@@ -45,7 +52,7 @@ async function trimVersions(tx: Prisma.TransactionClient, skillId: string): Prom
 }
 
 function slugify(name: string): string {
-  return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 60) || "skill";
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, SLUG_LENGTH) || "skill";
 }
 
 /** Machine-checkable rules live in frontmatter as `rules:` bullet lines. */
@@ -87,7 +94,7 @@ export async function skillRoutes(app: FastifyInstance): Promise<void> {
     const skillBody = body.body ?? NEW_SKILL_BODY;
     // Two names can share a slug ("Release notes", "release notes!", or names in other scripts): the second gets a number.
     for (let attempt = 0; ; attempt += 1) {
-      const taken = await prisma.skill.findMany({ where: { userId: request.userId, slug: { startsWith: base } }, select: { slug: true } });
+      const taken = await prisma.skill.findMany({ where: { userId: request.userId, slug: { startsWith: slugStem(base) } }, select: { slug: true } });
       const slug = nextSlug(base, taken.map((row) => row.slug));
       try {
         const skill = await prisma.skill.create({

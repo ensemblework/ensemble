@@ -39,6 +39,16 @@ test("names that share a slug each get a skill: the second and third are numbere
   assert.notEqual(japanese[0]!.slug, japanese[1]!.slug, "names in other scripts do not collide");
 });
 
+test("a long name is cut to fit its number, so the second and third skill with it are numbered too", async () => {
+  const name = "Weekly partner digest for the design partners with every open question listed";
+  const slugs = [(await create(name)).slug, (await create(name)).slug, (await create(name)).slug];
+  assert.equal(slugs[0]!.length, 60);
+  assert.match(slugs[1]!, /-2$/);
+  assert.match(slugs[2]!, /-3$/);
+  assert.ok(slugs.every((slug) => slug.length <= 60));
+  assert.equal(new Set(slugs).size, 3);
+});
+
 test("restore publishes a kept version under the edit lock, refuses a stale screen, keeps three versions and is in the ledger", async () => {
   const skill = await create("Incident note");
   await edit(skill.id, "Second body");

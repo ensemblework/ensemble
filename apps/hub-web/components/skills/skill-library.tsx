@@ -236,7 +236,7 @@ export function SkillDetail({ skill }: { skill: SkillRecord }) {
   }, [skill.body]);
 
   const save = useMutation({
-    mutationFn: (value: string) => api.patchSkill(skill.id, { body: value }),
+    mutationFn: (value: string) => api.saveSkillBody(skill.id, value),
     onMutate: () => {
       sending.current += 1;
       setState("saving");
@@ -246,8 +246,10 @@ export function SkillDetail({ skill }: { skill: SkillRecord }) {
       if (pending.current === null && sending.current === 0) setState("saved");
       void client.invalidateQueries({ queryKey: ["skills"] });
     },
-    onError: (error) => {
+    onError: (error, value) => {
       sending.current -= 1;
+      // Waiting again, so leaving the skill or the page sends it. Newer typing already holds the whole body.
+      if (pending.current === null) pending.current = value;
       setState("dirty");
       toast((error as Error).message, { tone: "error" });
     },
@@ -277,7 +279,7 @@ export function SkillDetail({ skill }: { skill: SkillRecord }) {
       const value = pending.current;
       pending.current = null;
       const { client: queries, toast: notify } = leaving.current;
-      if (value !== null) void api.patchSkill(id, { body: value }).then(() => queries.invalidateQueries({ queryKey: ["skills"] }), (error: Error) => notify(error.message, { tone: "error" }));
+      if (value !== null) void api.saveSkillBody(id, value).then(() => queries.invalidateQueries({ queryKey: ["skills"] }), (error: Error) => notify(error.message, { tone: "error" }));
     };
   }, [id]);
 

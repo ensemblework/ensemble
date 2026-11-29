@@ -1848,6 +1848,8 @@ export const api = bindClient({
   testSkill: (id: string, prompt?: string) => post<{ title: string; body: string }>(`/api/skills/${id}/test`, { prompt }),
   createSkill: (name: string) => post<{ skill: SkillRecord }>("/api/skills", { name }),
   patchSkill: (id: string, data: Record<string, unknown>) => patch<{ skill: SkillRecord }>(`/api/skills/${id}`, data),
+  /** The instructions typed: still sent when the person opens another skill or page while it is on its way. */
+  saveSkillBody: (id: string, body: string) => request<{ skill: SkillRecord }>(`/api/skills/${id}`, { method: "PATCH", json: { body }, base: knownRecords.get(`/api/skills/${id}`), surviveNavigation: true }),
   deleteSkill: (id: string) => del<void>(`/api/skills/${id}`),
   /** `expectedVersion`: the version on screen; the API refuses (409) when the skill changed since. */
   restoreSkill: (id: string, version: number, expectedVersion?: number) => post<{ skill: SkillRecord }>(`/api/skills/${id}/restore`, { version, ...(expectedVersion ? { expectedVersion } : {}) }),

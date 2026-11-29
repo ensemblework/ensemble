@@ -5,6 +5,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { SkillRecord } from "@/lib/api";
+import { beginNavigation } from "@/lib/fetch-cancel";
 import { ToastProvider } from "../toast.js";
 import { SAVE_DELAY_MS, SkillDetail, SkillList, SkillPane, matchSkills, skillOrigin, stableOrder } from "./skill-library.js";
 
@@ -136,6 +137,67 @@ test("typing is saved when another skill opens, and the server's copy never repl
     await wait(20);
     const saves = fetch.calls.filter((call) => call.method === "PATCH");
     assert.deepEqual(saves.map((call) => [call.path, call.body]), [["/api/skills/s1", { body: "Name the event they can replay. Skip branch names." }]]);
+  } finally {
+    fetch.restore();
+    await view.done();
+  }
+});
+
+test("a save on its way is not cancelled when another skill opens", async () => {
+  const signals: AbortSignal[] = [];
+  let reply: ((response: Response) => void) | undefined;
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method !== "PATCH") return json({ shares: [] });
+    const signal = init.signal!;
+    signals.push(signal);
+    return new Promise<Response>((resolve, reject) => {
+      reply = resolve;
+      signal.addEventListener("abort", () => reject(signal.reason));
+    });
+  }) as typeof fetch;
+  const view = await mount(<SkillDetail skill={skill()} />);
+  try {
+    await typeInto(view.host.querySelector('textarea[aria-label="Instructions"]') as HTMLTextAreaElement, "Name the event. Skip branch names.");
+    await wait(SAVE_DELAY_MS + 50);
+    assert.equal(signals.length, 1, "the save is on its way");
+    // Skill cards are links: following one cancels requests that do not survive navigation.
+    beginNavigation();
+    assert.equal(signals[0]!.aborted, false, "the save is not cancelled");
+    await act(async () => reply!(json({ skill: skill({ body: "Name the event. Skip branch names.", version: 3 }) })));
+    await wait();
+    assert.equal(view.host.querySelector('[data-testid="skill-save-state"]')?.textContent, "Saved");
+    assert.doesNotMatch(document.body.textContent ?? "", /cancelled/i);
+  } finally {
+    globalThis.fetch = original;
+    await view.done();
+  }
+});
+
+test("a save that fails waits again, so opening another skill sends it", async () => {
+  let failed = false;
+  const fetch = stubFetch((call) => {
+    if (call.method !== "PATCH") return undefined;
+    if (!failed) {
+      failed = true;
+      return json({ error: "Could not save the skill." }, 500);
+    }
+    return json({ skill: skill({ body: (call.body as { body: string }).body, version: 3 }) });
+  });
+  const view = await mount(<SkillDetail skill={skill()} />);
+  try {
+    await typeInto(view.host.querySelector('textarea[aria-label="Instructions"]') as HTMLTextAreaElement, "Name the event. Skip branch names.");
+    await wait(SAVE_DELAY_MS + 50);
+    assert.match(document.body.textContent ?? "", /Could not save the skill\./);
+    assert.equal(view.host.querySelector('[data-testid="skill-save-state"]')?.textContent, "Unsaved changes");
+    await view.render(<SkillDetail key="s2" skill={skill({ id: "s2", name: "Relay incident note" })} />);
+    await wait();
+    // `_base` is the save-conflict base the API client adds once it has seen the skill.
+    const saves = fetch.calls.filter((call) => call.method === "PATCH").map((call) => { const { _base, ...fields } = call.body as Record<string, unknown>; return [call.path, fields]; });
+    assert.deepEqual(saves, [
+      ["/api/skills/s1", { body: "Name the event. Skip branch names." }],
+      ["/api/skills/s1", { body: "Name the event. Skip branch names." }],
+    ], "the failed save is sent again on leaving");
   } finally {
     fetch.restore();
     await view.done();
