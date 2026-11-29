@@ -38,11 +38,14 @@ function ago(date: Date | null | undefined): string {
   return minutes < 1 ? "just now" : minutes < 60 ? `${minutes} min ago` : `${Math.round(minutes / 60)} h ago`;
 }
 
-/** A few lines: live missions (with their steps), sessions, decisions waiting. Empty when there is nothing. */
-export async function workBoard(prisma: PrismaClient, node: Pick<NodeAgent, "id" | "userId">, roomId: string): Promise<string> {
+/**
+ * A few lines: live missions (with their steps), sessions, decisions waiting. Empty when there is nothing.
+ * `leaveOut`: missions the turn's crew board already shows (node/board.ts).
+ */
+export async function workBoard(prisma: PrismaClient, node: Pick<NodeAgent, "id" | "userId">, roomId: string, options: { leaveOut?: readonly string[] } = {}): Promise<string> {
   const [missions, runs, cards] = await Promise.all([
     prisma.nodeMission.findMany({
-      where: { userId: node.userId, status: { in: LIVE_MISSION }, OR: [{ leadNodeId: node.id }, { steps: { some: { nodeId: node.id } } }] },
+      where: { userId: node.userId, status: { in: LIVE_MISSION }, OR: [{ leadNodeId: node.id }, { steps: { some: { nodeId: node.id } } }], ...(options.leaveOut?.length ? { id: { notIn: [...options.leaveOut] } } : {}) },
       include: { steps: { orderBy: { position: "asc" } } },
       orderBy: { createdAt: "desc" },
       take: 6,

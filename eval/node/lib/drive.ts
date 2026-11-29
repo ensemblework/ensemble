@@ -42,11 +42,14 @@ export type Drive = {
   cleanups: Array<() => Promise<void> | void>;
 };
 
-type State = { handled: Set<string>; fenced: Set<string>; seen: Map<string, string>; isCodeEngine: (value: string) => boolean; holding: boolean; answer: boolean };
+type State = { handled: Set<string>; fenced: Set<string>; seen: Map<string, string>; isCodeEngine: (value: string) => boolean; holding: boolean; answer: boolean; cardDelayMs: number };
 const states = new WeakMap<Drive, State>();
 
-/** `answer: false` leaves every owner card to a person (serve mode): the drive still fences, records sessions and traces. */
-export async function startDrive(input: { world: World; owner: Owner; task: Task; repeat: number; dir: string; deviceId: string; trace: Trace; ledger: SessionLedger; log: (line: string) => void; timeoutMs: number; answer?: boolean }): Promise<Drive> {
+/**
+ * `answer: false` leaves every owner card to a person (serve mode): the drive still fences, records sessions and traces.
+ * `cardDelayMs`: the owner answers each card only this long after it appeared (0: at once).
+ */
+export async function startDrive(input: { world: World; owner: Owner; task: Task; repeat: number; dir: string; deviceId: string; trace: Trace; ledger: SessionLedger; log: (line: string) => void; timeoutMs: number; answer?: boolean; cardDelayMs?: number }): Promise<Drive> {
   const { world, owner, trace } = input;
   const { isCodeEngine } = await import("../../../packages/shared-types/src/index.js");
   const cleanups: Array<() => Promise<void> | void> = [];
@@ -105,6 +108,12 @@ export async function startDrive(input: { world: World; owner: Owner; task: Task
       },
       faults: () => ({ lost: world.lostAnswers(), drops: world.link.drops() }),
       inspect: () => world.computer.inspect(),
+      ask: async (jobId, question) => {
+        const id = await world.computer.ask(jobId, question);
+        trace.write("computer", { action: "question asked from a run", job: jobId.slice(0, 8), title: question.title, local: id.slice(0, 8) });
+        return id;
+      },
+      decision: (localId) => world.computer.decision(localId),
       dirs: world.computer.dirs,
       isOnline: async () => {
         const device = await world.prisma.device.findUnique({ where: { id: input.deviceId }, select: { revokedAt: true, lastSeenAt: true } });
@@ -112,13 +121,15 @@ export async function startDrive(input: { world: World; owner: Owner; task: Task
       },
     },
     makeNode: async (key, templateId, options = {}) => {
-      const made = await api<{ node: { id: string; slug: string }; room: { id: string } }>("POST", "/api/node/nodes", { templateId, ...(options.name ? { name: options.name } : {}), ...(options.slug ? { slug: options.slug } : {}) });
+      const made = await api<{ node: { id: string; slug: string }; room: { id: string } }>("POST", "/api/node/nodes", { ...(templateId ? { templateId } : {}), ...(options.name ? { name: options.name } : {}), ...(options.slug ? { slug: options.slug } : {}) });
       await world.prisma.nodeAgent.update({ where: { id: made.node.id }, data: { provider: world.agent, model: world.model } });
+      // The run's thinking level, as the owner sets it in the node's settings.
+      if (world.effort) await api("PATCH", `/api/node/nodes/${made.node.id}`, { effort: world.effort });
       const node: MadeNode = { id: made.node.id, slug: made.node.slug, roomId: made.room.id };
       ctx.nodes[key] = node;
       ctx.rooms[key] = made.room.id;
       ctx.rooms.main ??= made.room.id;
-      trace.write("setup.node", { key, template: templateId, slug: node.slug });
+      trace.write("setup.node", { key, template: templateId ?? "none (plain node)", slug: node.slug });
       return node;
     },
     makeCrew: async (key, title, members, lead) => {
@@ -129,7 +140,7 @@ export async function startDrive(input: { world: World; owner: Owner; task: Task
     },
   };
   const drive: Drive = { ctx, world, owner, trace, ledger: input.ledger, started: Date.now(), deadline: Date.now() + input.timeoutMs, cards: [], errors: [], notes: [], cleanups };
-  states.set(drive, { handled: new Set(), fenced: new Set(), seen: new Map(), isCodeEngine: (value) => isCodeEngine(value), holding: false, answer: input.answer ?? true });
+  states.set(drive, { handled: new Set(), fenced: new Set(), seen: new Map(), isCodeEngine: (value) => isCodeEngine(value), holding: false, answer: input.answer ?? true, cardDelayMs: Math.max(0, input.cardDelayMs ?? 0) });
   return drive;
 }
 
@@ -165,13 +176,17 @@ async function answerCards(drive: Drive): Promise<void> {
   if (state.holding) return;
   const prisma = drive.world.prisma;
   const decisions = await prisma.agentDecision.findMany({ where: { userId: drive.owner.id, status: "pending" }, orderBy: { requestedAt: "asc" } });
+  // An owner who answers late (--card-delay): a card waits this long before the harness looks at it.
+  const due = (raised: Date) => Date.now() - raised.getTime() >= state.cardDelayMs;
   for (const row of decisions) {
     if (state.handled.has(row.id)) continue;
+    if (!due(row.requestedAt)) continue;
     state.handled.add(row.id);
+    const raisedAt = row.requestedAt.toISOString();
     const type = decisionType(row);
     let plan = planDecision(row);
     if ("skip" in plan) {
-      logCard(drive, { id: row.id, type, answer: "", answered: false, at: new Date().toISOString(), note: plan.skip });
+      logCard(drive, { id: row.id, type, answer: "", answered: false, at: new Date().toISOString(), raisedAt, note: plan.skip });
       continue;
     }
     let response = await drive.owner.inject({ method: "POST", url: plan.url, payload: plan.body });
@@ -183,37 +198,39 @@ async function answerCards(drive: Drive): Promise<void> {
       }
     }
     const ok = response.statusCode < 300;
-    logCard(drive, { id: row.id, type, answer: plan.answer, answered: ok, at: new Date().toISOString(), ...(ok ? (plan.note ? { note: plan.note } : {}) : { note: `${response.statusCode} ${response.body.slice(0, 160)}` }) });
+    logCard(drive, { id: row.id, type, answer: plan.answer, answered: ok, at: new Date().toISOString(), raisedAt, ...(ok ? (plan.note ? { note: plan.note } : {}) : { note: `${response.statusCode} ${response.body.slice(0, 160)}` }) });
   }
   const rooms = await ownerRooms(drive);
   const cards = await prisma.nodeMessage.findMany({
     where: { roomId: { in: rooms }, createdAt: { gte: new Date(drive.started) }, OR: [{ kind: "approval" }, { data: { path: ["type"], equals: "device_code" } }] },
     orderBy: { createdAt: "asc" },
-    select: { id: true, kind: true, data: true },
+    select: { id: true, kind: true, data: true, createdAt: true },
   });
   for (const card of cards) {
     if (state.handled.has(card.id)) continue;
     const plan = planCard(card);
     if (!plan) continue;
+    if (!due(card.createdAt)) continue;
     state.handled.add(card.id);
+    const raisedAt = card.createdAt.toISOString();
     if ("skip" in plan) {
-      logCard(drive, { id: card.id, type: cardType(card), answer: "", answered: false, at: new Date().toISOString(), note: plan.skip });
+      logCard(drive, { id: card.id, type: cardType(card), answer: "", answered: false, at: new Date().toISOString(), raisedAt, note: plan.skip });
       continue;
     }
     const response = await drive.owner.inject({ method: "POST", url: plan.url, payload: plan.body });
     const ok = response.statusCode < 300;
-    logCard(drive, { id: card.id, type: cardType(card), answer: plan.answer, answered: ok, at: new Date().toISOString(), ...(ok ? (plan.note ? { note: plan.note } : {}) : { note: `${response.statusCode} ${response.body.slice(0, 160)}: ${plan.note ?? ""}` }) });
+    logCard(drive, { id: card.id, type: cardType(card), answer: plan.answer, answered: ok, at: new Date().toISOString(), raisedAt, ...(ok ? (plan.note ? { note: plan.note } : {}) : { note: `${response.statusCode} ${response.body.slice(0, 160)}: ${plan.note ?? ""}` }) });
   }
 }
 
-/** Stops a coding run on any agent or model other than the run's own: the owner's plan pays for every call. */
+/** Stops a coding run on any agent or model other than the run's own (its node model or its session model): the owner's plan pays for every call. */
 async function fence(drive: Drive): Promise<void> {
   const state = states.get(drive)!;
   const { world } = drive;
   const jobs = await world.prisma.workspaceJob.findMany({ where: { createdAt: { gte: new Date(drive.started) }, status: { in: [...LIVE_JOB] } }, select: { id: true, userId: true, provider: true, model: true } });
   for (const job of jobs) {
     if (state.fenced.has(job.id) || !job.provider || !state.isCodeEngine(job.provider)) continue;
-    if (job.provider === world.agent && job.model === world.model) continue;
+    if (job.provider === world.agent && (job.model === world.model || job.model === world.sessionModel)) continue;
     state.fenced.add(job.id);
     await world.stopJob(world.app, job.userId, job.id).catch(() => undefined);
     const why = `cost fence: stopped a ${job.provider} run on ${job.model || "its default model"}`;

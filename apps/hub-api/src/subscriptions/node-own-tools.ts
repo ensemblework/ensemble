@@ -46,7 +46,7 @@ import { NODE_TOOL_RULE_SOURCE } from "../device-tools/policy.js";
 import { isEnsembleWorkFolder, ownFolderName, resolveToolFolder } from "../device-tools/folders.js";
 import { publicWebAddress } from "../device-tools/http.js";
 import { loadSettings } from "../remote/store.js";
-import { expandHome, harmlessPath, inTemp, isNeverProgram, outsideRefusal, within, workspaceRoot } from "../workspace/guard.js";
+import { expandHome, harmlessPath, inTemp, isNeverProgram, outsideRefusal, reachesOut, within, workspaceRoot } from "../workspace/guard.js";
 import { gitWrites } from "../workspace/git-read.js";
 import { globRoot, HARMLESS, judgeFloor, pathsOf, type EngineAnswer, type EngineCall } from "../workspace/engines/judge.js";
 import { parseShell } from "../workspace/shell-parse.js";
@@ -306,7 +306,7 @@ export function nodeOwnJudge(input: NodeJudgeInput): OwnJudge {
 
   /** An answer covers this: one of its own kind, for this run or (but a program's or a tool's) from then on, for its target or a folder holding it. */
   const covered = async (need: Need): Promise<boolean> => {
-    if (need.kind === "unnamed") return false;
+    if (need.kind === "unnamed" || need.kind === "publish") return false;
     const toolName = OWN_RULES[need.kind];
     return (await kept()).some(
       (rule) =>
@@ -322,7 +322,7 @@ export function nodeOwnJudge(input: NodeJudgeInput): OwnJudge {
    * an Ensemble that sends none, `OWN_ANSWER_DAYS` from now), in place of an older answer for the same; once, not at all.
    */
   const keep = async (need: Need, grant: Grant): Promise<void> => {
-    if (need.kind === "unnamed" || grant.scope === "once") return;
+    if (need.kind === "unnamed" || need.kind === "publish" || grant.scope === "once") return;
     if (grant.target !== need.target && !(need.folder && isAbsolute(grant.target) && within(grant.target, need.target))) return;
     const always = grant.scope === "always" && !RUN_ONLY.has(need.kind);
     const rule = { userId, source: NODE_TOOL_RULE_SOURCE, toolName: OWN_RULES[need.kind], pattern: grant.target, decision: "allow", sessionId: always ? null : node.mission };
@@ -349,7 +349,7 @@ export function nodeOwnJudge(input: NodeJudgeInput): OwnJudge {
     if (parked) return deny(parked);
     if (await covered(need)) return ALLOW;
     // Nobody watches an unattended run: changes, commands and calls go ahead above the floor (never a program, a tool Ensemble does not know, nor a call that names no path).
-    if (!node.attended && (need.kind === "write" || need.kind === "origin")) return ALLOW;
+    if (!node.attended && (need.kind === "write" || need.kind === "origin" || need.kind === "publish")) return ALLOW;
     if (!(input.acceptWeb ?? loadSettings().acceptWebApprovals)) {
       return deny("This computer takes approvals only on itself (approvals from the web are off), so this call cannot be approved. Turn them on there with `ensemble approvals on`.");
     }
@@ -459,6 +459,12 @@ export function nodeOwnJudge(input: NodeJudgeInput): OwnJudge {
       // git read, and a repository whose own config starts no program.
       const git = programOf(segment.argv[0]!) === "git";
       const writes = !(await segmentReadsOnly(segment)) || (git && !(await gitReadSafeAt(segment.argv, segment.cwd)));
+      // A push, a publish or a call out of the computer is asked about each time: no folder's answer covers it.
+      const out = reachesOut(segment.argv);
+      if (out) {
+        add({ kind: "publish", capability: "run", target: `publish:${createHash("sha256").update(command.trim()).digest("hex").slice(0, 24)}`, label: command.trim().slice(0, 300), scope: "folder", operation, what: `run a command that ${out}`, folder: false });
+        continue;
+      }
       if (writes) add(await folderNeed(segment.cwd, "run", operation, () => what, `command:${command.trim().slice(0, 1000)}`));
       // A git config write to --global, --system or --file writes that file wherever the command runs.
       for (const path of git ? gitWrites(segment.argv, segment.cwd) : []) {

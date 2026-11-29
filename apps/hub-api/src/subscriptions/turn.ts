@@ -5,11 +5,11 @@
  * computer and turns its problems into words.
  */
 import type { Device } from "@prisma/client";
-import { ASSISTANT_RELAY_API, ASSISTANT_TURN_FILES, ASSISTANT_TURN_FOLLOW_UPS, ASSISTANT_TURN_MAX_TURNS, ASSISTANT_TURN_NODE_TOOLS, ASSISTANT_TURN_OTHERS, ASSISTANT_TURN_OWN_TOOLS, ASSISTANT_TURN_SESSIONS, ASSISTANT_TURNS_MIN, parseSubscriptionAgents, SUBSCRIPTION_INFO, type Settings, type SubscriptionAgent, type SubscriptionProvider } from "@ensemble/shared-types";
+import { ASSISTANT_RELAY_API, ASSISTANT_TURN_FILES, ASSISTANT_TURN_LAST_MESSAGE, ASSISTANT_TURN_FOLLOW_UPS, ASSISTANT_TURN_MAX_TURNS, ASSISTANT_TURN_NODE_TOOLS, ASSISTANT_TURN_OTHERS, ASSISTANT_TURN_OWN_TOOLS, ASSISTANT_TURN_SESSIONS, ASSISTANT_TURNS_MIN, parseSubscriptionAgents, SUBSCRIPTION_INFO, SUBSCRIPTION_PROVIDERS, type Settings, type SubscriptionAgent, type SubscriptionProvider } from "@ensemble/shared-types";
 import { deviceOnline } from "../devices/constants.js";
 import { logAi } from "../lib/ai-activity.js";
 import { prisma as defaultPrisma } from "../lib/prisma.js";
-import { AGENT_EXIT, RuntimeError } from "../lib/runtime-error.js";
+import { AGENT_EXIT, ComputerOffline, RuntimeError } from "../lib/runtime-error.js";
 import { loadSettings as computerSettings } from "../remote/store.js";
 import { currentScope, keysFor } from "../sharing/context.js";
 import { AgentTurnError, OWN_WEB_AGENTS, PARK_STOP, runAgentTurn, type AgentTurnResult, type AgentTurnSpec } from "./agents.js";
@@ -77,7 +77,7 @@ export async function pickComputer(prisma: Prismaish, userId: string, agent: Sub
   const online = devices.filter((device) => deviceOnline(device.lastSeenAt));
   if (!online.length) {
     const last = devices[0]!;
-    throw new RuntimeError(`${label} runs on your computer, and none is online. ${last.name} was last seen ${since(last.lastSeenAt)}. Open Ensemble on it (the desktop app, or \`ensemble\` in a terminal), then try again.`, 503);
+    throw new ComputerOffline(`${label} runs on your computer, and none is online. ${last.name} was last seen ${since(last.lastSeenAt)}. Open Ensemble on it (the desktop app, or \`ensemble\` in a terminal), then try again.`, last.name);
   }
   const ordered = preferred ? [...online.filter((device) => device.id === preferred), ...online.filter((device) => device.id !== preferred)] : online;
   const able = ordered.filter((device) => computerAgents(device).turns >= ASSISTANT_TURNS_MIN);
@@ -250,7 +250,19 @@ function othersTurnsFrom(agent: SubscriptionProvider): number {
  * `ownTools`: the computer that ran the turn kept the agent's own tools (one too old for them runs it with Ensemble's only).
  * `resumable`: it ran in the chat's session there and takes another message of the same turn in it (`followUp`, assistant/agent.ts).
  */
-export async function runSubscriptionTurn(input: SubscriptionTurnInput): Promise<AgentTurnResult & { computer: string; computerId?: string; ownTools: boolean; resumable: boolean }> {
+/** Agents whose older computers join every message of a turn into its reply (Claude Code and Codex never did). */
+const JOINED_REPLIES: ReadonlySet<SubscriptionProvider> = new Set(SUBSCRIPTION_PROVIDERS.filter((id) => id !== "claude-code" && id !== "codex"));
+
+/** Whether this computer sends a turn's reply with every message of the turn joined (before `ASSISTANT_TURN_LAST_MESSAGE`). */
+export function joinsMessages(computer: TurnComputer, agent: SubscriptionProvider): boolean {
+  return !computer.local && computer.turns < ASSISTANT_TURN_LAST_MESSAGE && JOINED_REPLIES.has(agent);
+}
+
+/**
+ * `joined`: the reply has every message of the turn in it (an older computer, `joinsMessages`); a node's turn then
+ * takes the progress narration before its answer out (node/reply.ts `dropNarration`).
+ */
+export async function runSubscriptionTurn(input: SubscriptionTurnInput): Promise<AgentTurnResult & { computer: string; computerId?: string; ownTools: boolean; resumable: boolean; joined: boolean }> {
   const label = SUBSCRIPTION_INFO[input.agent].label;
   const prisma = input.prisma ?? defaultPrisma;
   const computer = input.followUp ? await followUpComputer(prisma, input.userId, input.agent, input.followUp.computerId) : await pickComputer(prisma, input.userId, input.agent, input.settings.models.computer ?? null);
@@ -331,7 +343,7 @@ export async function runSubscriptionTurn(input: SubscriptionTurnInput): Promise
       meta: { computer: computer.name, tokensIn: result.tokensIn, tokensOut: result.tokensOut, ...(typeof result.resumed === "boolean" ? { resumed: result.resumed } : {}), ...(result.restart ? { restart: result.restart } : {}) },
     });
     const computerId = computer.local ? computer.deviceId : computer.id;
-    return { ...result, computer: computer.name, ...(computerId ? { computerId } : {}), ownTools, resumable: Boolean(turn.session) && (computer.local || computer.turns >= ASSISTANT_TURN_FOLLOW_UPS) };
+    return { ...result, computer: computer.name, ...(computerId ? { computerId } : {}), ownTools, resumable: Boolean(turn.session) && (computer.local || computer.turns >= ASSISTANT_TURN_FOLLOW_UPS), joined: joinsMessages(computer, input.agent) };
   } catch (error) {
     logAi({ ...logged, model: spec.model, ok: false, durationMs: Date.now() - started, error, meta: { computer: computer.name } });
     if (error instanceof AgentTurnError) throw new RuntimeError(error.message, error.problem === "limit" ? 429 : error.problem === "failed" || error.problem === "exited" ? 502 : 409, false, error.problem === "exited" ? AGENT_EXIT : null);

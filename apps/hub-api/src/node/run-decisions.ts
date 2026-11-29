@@ -5,8 +5,14 @@
  * (`data.type: "run_decision"`). It is answered there through `POST /api/decisions/:id/decide`, like any
  * decision; the card follows every answer, from anywhere (the decision bus), its expiry and the run's
  * end. Ensemble's Hub lists the decision itself, named by the session that asks (node/needs-me.ts), and
- * not this card.
+ * not this card. A plan step's card carries the plan (`plan_id`), so it shows inside the plan card.
+ *
+ * A question of fact from a plan step's run (not a permission, and nothing `questionRefusal` keeps for the
+ * owner) goes to the plan's lead first (`askLead`): it answers from the owner's words, the plan, the step's
+ * brief or the constraints, or takes the agent's own suggestion. Only a question it leaves reaches the owner
+ * as a card, once its turn ended (`releaseHeldQuestions`).
  */
+import type { FastifyInstance } from "fastify";
 import type { AgentDecision, NodeMessage, Prisma, PrismaClient } from "@prisma/client";
 import { ENGINE_LABELS, isCodeEngine } from "@ensemble/shared-types";
 import { closeEndedWork, decisionBus, WORK_ENDED } from "../lib/decisions.js";
@@ -20,8 +26,11 @@ export const RUN_DECISION_CARD = "run_decision";
 const RECHECK_MS = 60_000;
 
 type Log = { warn: (obj: unknown, message?: string) => void };
-/** What these need of the app: its database, and somewhere to say what went wrong. */
-export type RunDecisionContext = { prisma: PrismaClient; log?: Log };
+/** What these need of the app: its database, and somewhere to say what went wrong. With the app itself, a step's question can go to its lead. */
+export type RunDecisionContext = { prisma: PrismaClient; log?: Log } | FastifyInstance;
+
+/** A question held for the plan's lead (`agent_decisions.detail.heldForLead`): the lead and the turn that has it. */
+export type HeldForLead = { nodeId: string; turnId: string; at: string };
 
 /** Who answered: the owner (on the card or anywhere Ensemble's decide route is used), the node (a question of fact it may answer, node/session-questions.ts), or the computer or the tool itself. */
 export type AnsweredBy = "owner" | "node" | "elsewhere";
@@ -73,6 +82,19 @@ export function cardUrl(card: Pick<NodeMessage, "id" | "roomId">): string | null
  * question stays on Needs me only). The card then follows the decision (`watchRunDecision`).
  */
 export async function postRunDecisionCard(ctx: RunDecisionContext, row: AgentDecision): Promise<NodeMessage | null> {
+  return (await runDecisionCard(ctx, row)).card;
+}
+
+/**
+ * The card for a new decision of a node's run, or the plan's lead when it takes the question first (`lead`: no card
+ * and no alert for the owner yet).
+ */
+export async function runDecisionCard(ctx: RunDecisionContext, row: AgentDecision): Promise<{ card: NodeMessage | null; lead: boolean }> {
+  if ("server" in ctx && (await askLead(ctx, row).catch((error: unknown) => (ctx.log.warn({ err: error, decisionId: row.id }, "could not give a run's question to its lead"), false)))) return { card: null, lead: true };
+  return { card: await postCard(ctx, row), lead: false };
+}
+
+async function postCard(ctx: RunDecisionContext, row: AgentDecision): Promise<NodeMessage | null> {
   const { prisma } = ctx;
   if (row.source !== "ensemble" || !row.sessionId) return null;
   const detail = record(row.detail);
@@ -125,9 +147,92 @@ export async function postRunDecisionCard(ctx: RunDecisionContext, row: AgentDec
     visibleTo: [run.userId],
     rootMessageId: runCard?.rootMessageId ?? null,
     ...(runCard ? { botDepth: runCard.botDepth } : {}),
+    // Inside its plan's card, like the step's run card.
+    planId: run.planId && run.planStep ? run.planId : null,
   });
   watchRunDecision(ctx, row.id);
   return message;
+}
+
+export function heldForLead(row: Pick<AgentDecision, "detail">): HeldForLead | null {
+  const held = record(record(row.detail).heldForLead);
+  return typeof held.nodeId === "string" && typeof held.turnId === "string" ? (held as HeldForLead) : null;
+}
+
+/**
+ * A question of fact from a plan step's run goes to the plan's lead, in a turn of its own in the plan's conversation
+ * (bound to the question: never merged, never stopped by a message). False when it stays the owner's: a permission,
+ * what `questionRefusal` keeps for them, a run that is no plan step's, a plan that does not run, or a lead that is
+ * paused or does not answer questions.
+ */
+async function askLead(app: FastifyInstance, row: AgentDecision): Promise<boolean> {
+  const prisma = app.prisma;
+  // Loaded here: the queue reaches the whole node module, which the run and decision routes that load this file must not.
+  const [{ queueTurn }, { answersQuestions, questionRefusal }] = await Promise.all([import("./queue.js"), import("./session-questions.js")]);
+  if (row.source !== "ensemble" || !row.sessionId || row.event !== "question" || row.status !== "pending" || questionRefusal(row) || heldForLead(row)) return false;
+  const detail = record(row.detail);
+  const run = await prisma.nodeRun.findUnique({ where: { jobId: text(detail.jobId) ?? row.sessionId }, select: { userId: true, planId: true, planStep: true, nodeId: true } });
+  if (!run?.planId || !run.planStep || run.userId !== row.userId) return false;
+  const mission = await prisma.nodeMission.findUnique({ where: { id: run.planId }, select: { status: true, kind: true, leadNodeId: true, originRoomId: true, originPrivate: true } });
+  if (!mission || mission.kind !== "plan" || !["running", "replanning", "reporting"].includes(mission.status)) return false;
+  const lead = await prisma.nodeAgent.findUnique({ where: { id: mission.leadNodeId }, select: { status: true, autonomy: true } });
+  if (!lead || lead.status !== "active" || !answersQuestions(lead)) return false;
+  const step = await prisma.nodeStep.findUnique({ where: { missionId_id: { missionId: run.planId, id: run.planStep } }, select: { handle: true, kind: true } });
+  const options = strings(detail.options);
+  const suggested = text(detail.recommended);
+  const note = [
+    `@${step?.handle ?? "a member"}'s coding agent (step ${run.planStep} of your plan${step ? `, ${step.kind}` : ""}) asks: “${truncateText(row.title, 400)}”${options.length ? ` (options: ${options.map((option) => `“${option}”`).join(", ")})` : ""}${suggested ? `; it suggests “${suggested}”` : ""}. It waits for the answer (question ${row.id}).`,
+    `Answer it with node_answer_question when your owner's words, the plan's goal or requirements, the step's brief or the plan's constraints state the answer (quote those words exactly and name the source)${suggested ? ", or take the agent's own suggestion (source default) when nothing there says otherwise" : ""}.`,
+    "If only your owner can decide it (a sign-in, money, a secret, a matter of taste, something that cannot be undone), leave it: they get it as a card when your turn ends. Then reply exactly (no reply).",
+  ].join(" ");
+  const turnId = await queueTurn(app, { nodeId: mission.leadNodeId, roomId: mission.originRoomId, reason: "attention", note, private: mission.originPrivate, operationId: `question:${row.id}` });
+  if (!turnId) return false;
+  const held: HeldForLead = { nodeId: mission.leadNodeId, turnId, at: new Date().toISOString() };
+  // Only while nobody answered meanwhile; an answer already given needs no card either.
+  await prisma.agentDecision.updateMany({ where: { id: row.id, status: "pending" }, data: { detail: { ...detail, heldForLead: held } as Prisma.InputJsonValue } });
+  return true;
+}
+
+/**
+ * Questions the lead left: their card goes to the owner now, with the alert it would have had. Those of a lead's turn
+ * that ended (`turnId`), or, from the watchdog, any held longer than `olderThanMs` whose turn is no longer queued or
+ * running. Returns the cards posted.
+ */
+export async function releaseHeldQuestions(app: FastifyInstance, where: { turnId: string } | { olderThanMs: number }): Promise<number> {
+  const prisma = app.prisma;
+  // Only questions held for a lead, oldest first: other people's waiting questions never crowd them out.
+  const rows = await prisma.agentDecision.findMany({
+    where: {
+      source: "ensemble",
+      event: "question",
+      status: "pending",
+      ...("turnId" in where ? { detail: { path: ["heldForLead", "turnId"], equals: where.turnId } } : { detail: { path: ["heldForLead", "turnId"], string_starts_with: "" }, requestedAt: { lt: new Date(Date.now() - where.olderThanMs) } }),
+    },
+    orderBy: { requestedAt: "asc" },
+    take: 100,
+  });
+  let posted = 0;
+  for (const row of rows) {
+    const held = heldForLead(row);
+    if (!held) continue;
+    if (!("turnId" in where)) {
+      const going = await prisma.nodeTurn.count({ where: { id: held.turnId, status: { in: ["queued", "running"] } } });
+      if (going) continue;
+    }
+    const existing = await prisma.nodeMessage.findFirst({ where: { userId: row.userId, ...waiting(row.id) }, select: { id: true } });
+    const card = existing ? null : await postCard(app, row);
+    // It is its owner's now: no longer held for the lead (the sweep never takes it again; anyone may answer it).
+    if (existing || card) {
+      const { heldForLead: _held, ...detail } = record(row.detail);
+      await prisma.agentDecision.updateMany({ where: { id: row.id, status: "pending" }, data: { detail: { ...detail, releasedToOwner: new Date().toISOString() } as Prisma.InputJsonValue } });
+    }
+    if (!card) continue;
+    posted += 1;
+    await prisma.notification.create({
+      data: { userId: row.userId, kind: "decision", title: `Agent needs you: ${row.title}`.slice(0, 200), body: text(record(row.detail).taskTitle) ?? "", subject: `decision:${row.id}`, urgent: true, url: cardUrl(card) ?? "/needs-me" },
+    });
+  }
+  return posted;
 }
 
 /** Every waiting card of a decision says how it ended. `by`: who answered, when the caller knows. */

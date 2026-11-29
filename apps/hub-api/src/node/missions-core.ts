@@ -1,8 +1,9 @@
 /**
  * The pure decision core of missions (ensemble-node docs/design build blocks B1, B2, B4; docs/35 §6.2):
  * given a mission and its steps, what starts, what is held, what is repaired, how a stuck step climbs the
- * escalation ladder (one re-plan turn of its lead, then a card for its owner), which results the lead has
- * not seen yet, and when the lead reports. No database and no clock: callers pass `now` and apply the
+ * escalation ladder (its lead at once, with an unblock turn while other steps still work, or one re-plan turn
+ * once nothing else can run; then a card for its owner), which results the lead has not seen yet, and when
+ * the lead reports. No database and no clock: callers pass `now` and apply the
  * effects. Every rule here is tested in missions-core.test.ts without a database.
  */
 import { candidateKey, CHECKING_KINDS, failureSignature, normalise, verdictOf, type Candidate, type Check, type Provenance, type StepOutcome, type StepReport } from "./report.js";
@@ -55,12 +56,22 @@ export type Attempt = {
   packet?: { version: number; hash: string };
   /** Artifacts that changed after its packet named them. */
   conflicts?: Conflict[];
-  /** How far up the ladder this attempt's failure went, and when. */
-  escalation?: { replan?: string; owner?: string; why?: Stuck };
+  /**
+   * How far up the ladder this attempt's failure went, and when. `unblock`: its lead was to be woken while other
+   * steps worked; `unblockTurn`: the lead's turn chain that took it (its first turn's id), from `unblockStarted`
+   * until `unblockEnded`. An unblock turn that ran counts as a re-plan turn.
+   */
+  escalation?: { replan?: string; owner?: string; why?: Stuck; unblock?: string; unblockTurn?: string; unblockStarted?: string; unblockEnded?: string };
   /** How it was settled when it was stuck or in conflict. */
   decision?: Decision;
   /** What the watchdog did when it stopped moving (node/watchdog.ts): asked its worker once, then ended it. */
   stall?: { nudge?: string; block?: string };
+  /**
+   * An owner's change that reached this attempt while it worked (`amendSteps`): when; the run that carries it into the
+   * attempt's coding session (`steered`, its job id); when the attempt's result took it in (`taken`); and when the step
+   * started again with it because the result did not (`redone`, `redoAmended`).
+   */
+  amended?: { at: string; steered?: string | null; taken?: string | null; redone?: string | null };
   startedAt: string | null;
   endedAt: string | null;
 };
@@ -99,13 +110,18 @@ export type Effect =
   | { kind: "report"; judgement: string[]; key?: string }
   | { kind: "replan"; steps: string[]; judgement: string[]; key?: string }
   | { kind: "decide"; stepId: string; attempt: number; why: Stuck; key?: string }
+  /** The lead's turn for a step that ended stuck while other steps still work (node/escalation.ts). */
+  | { kind: "unblock"; stepId: string; attempt: number; why: Stuck }
   | { kind: "expire_cards"; steps: string[] | null; why: string };
 
 export type Draft = { mission: MissionState; steps: StepState[]; effects: Effect[]; dirty: Set<string>; missionDirty: boolean };
 
-/** The ladder's settings (node/heuristics.ts `escalation`). */
-export type Rules = { replanTurns: number };
-export const DEFAULT_RULES: Rules = { replanTurns: 1 };
+/**
+ * The ladder's settings (node/heuristics.ts `escalation`). `unblock`: a step stuck while others work wakes its lead
+ * at once; `unblockMinutes`: how long the ladder waits for an unblock turn that started and never ended.
+ */
+export type Rules = { replanTurns: number; unblock?: boolean; unblockMinutes?: number };
+export const DEFAULT_RULES: Rules = { replanTurns: 1, unblock: true, unblockMinutes: 30 };
 
 export const ENDED: ReadonlySet<StepStatus> = new Set(["done", "blocked", "skipped", "stopped"]);
 /** Outcomes that let dependent steps start. */
@@ -116,7 +132,7 @@ const HOLDING: ReadonlySet<StepOutcome> = new Set(["fail", "blocked", "unverifie
 export function draftOf(mission: MissionState, steps: StepState[]): Draft {
   return {
     mission: { ...mission },
-    steps: steps.map((step) => ({ ...step, after: [...step.after], attempts: step.attempts.map((row) => ({ ...row, ...(row.escalation ? { escalation: { ...row.escalation } } : {}), ...(row.stall ? { stall: { ...row.stall } } : {}) })) })),
+    steps: steps.map((step) => ({ ...step, after: [...step.after], attempts: step.attempts.map((row) => ({ ...row, ...(row.escalation ? { escalation: { ...row.escalation } } : {}), ...(row.stall ? { stall: { ...row.stall } } : {}), ...(row.amended ? { amended: { ...row.amended } } : {}) })) })),
     effects: [],
     dirty: new Set(),
     missionDirty: false,
@@ -167,7 +183,7 @@ export function stuck(step: StepState): Stuck | null {
 function replans(draft: Pick<Draft, "steps">, step: StepState, seen: Set<string> = new Set()): number {
   if (seen.has(step.id)) return 0;
   seen.add(step.id);
-  const own = step.attempts.filter((row) => row.escalation?.replan).length;
+  const own = step.attempts.filter((row) => row.escalation?.replan || row.escalation?.unblockTurn).length;
   return own + draft.steps.filter((row) => row.supersededBy === step.id).reduce((sum, row) => sum + replans(draft, row, seen), 0);
 }
 
@@ -233,6 +249,8 @@ export type Finish = {
 export function finish(draft: Draft, stepId: string, input: Finish, now: string): boolean {
   const step = stepById(draft, stepId);
   if (!step || ENDED.has(step.status)) return false;
+  // A step its lead replaced takes no result but its stop: what it did is no longer the plan's.
+  if (step.supersededBy && input.status !== "stopped") return false;
   if (input.attempt !== undefined && input.attempt !== step.attempt) return false;
   const current = lastAttempt(step);
   if (current && current.n === step.attempt && current.reportedAt) return false;
@@ -304,13 +322,15 @@ function judge(draft: Draft, step: StepState, attempt: Attempt, repair: "judgeme
 
 /**
  * Applies the rules until nothing changes (B1, B2): failed checks reopen the work they check as a repair;
- * finished repairs, amendments and retries send their checks again; ready steps start. When nothing can
- * move, a stuck step climbs the ladder (a plan with `ladder`): its lead gets one re-plan turn for it, then
- * its owner gets a card with the one decision; only when nothing is stuck and undecided does the lead
- * report, once. Contract-1 missions only start ready steps and report.
+ * finished repairs, amendments and retries send their checks again; ready steps start. A step that ends stuck
+ * while other steps still work wakes its lead at once, once per attempt (`unblockStuck`). When nothing can
+ * move, a stuck step climbs the ladder (a plan with `ladder`): its lead gets one re-plan turn for it (unless
+ * an unblock turn already ran for it), then its owner gets a card with the one decision; only when nothing is
+ * stuck and undecided does the lead report, once. Contract-1 missions only start ready steps and report.
  */
 export function settle(draft: Draft, now: string, rules: Rules = DEFAULT_RULES): void {
   if (draft.mission.status !== "running") return;
+  rewireReplaced(draft, now);
   const judgement: string[] = [];
   for (let round = 0; round < 50; round += 1) {
     let moved = false;
@@ -368,17 +388,24 @@ export function settle(draft: Draft, now: string, rules: Rules = DEFAULT_RULES):
       }
     }
     for (const step of draft.steps) {
-      if (step.status !== "waiting" || !ready(draft, step)) continue;
+      // A waiting step its lead replaced never starts (the revision claimed it before the rules saw it skipped).
+      if (step.status !== "waiting" || step.supersededBy || !ready(draft, step)) continue;
       startAttempt(draft, step, "first", now);
       moved = true;
     }
     if (!moved) break;
   }
   const working = draft.steps.some((row) => row.status === "working");
-  const startable = draft.steps.some((row) => row.status === "waiting" && ready(draft, row));
-  if (working || startable) return;
-  if (draft.mission.ladder && draft.mission.contract >= 3) {
+  const startable = draft.steps.some((row) => row.status === "waiting" && !row.supersededBy && ready(draft, row));
+  const ladder = Boolean(draft.mission.ladder) && draft.mission.contract >= 3;
+  if (working || startable) {
+    if (ladder) unblockStuck(draft, now, rules);
+    return;
+  }
+  if (ladder) {
     const open = draft.steps.filter((step) => stuck(step) && !lastAttempt(step)?.decision);
+    // The lead's unblock turn for one of them is still going: its end settles the mission again.
+    if (open.some((step) => unblocking(lastAttempt(step), now, rules))) return;
     const climbing = open.filter((step) => !lastAttempt(step)?.escalation?.owner);
     const replan = climbing.filter((step) => !lastAttempt(step)?.escalation?.replan && lastAttempt(step)?.repair !== "owner" && replans(draft, step) < rules.replanTurns);
     if (replan.length) {
@@ -400,6 +427,90 @@ export function settle(draft: Draft, now: string, rules: Rules = DEFAULT_RULES):
   draft.effects.push({ kind: "report", judgement });
 }
 
+/**
+ * Steps that ended stuck while others still work (F1: a blocked step must not wait silently behind a long one):
+ * each wakes its lead once per attempt with an unblock turn, while the lead has turns left for it
+ * (`escalation.replanTurns`, counted along the steps it replaced). A check that failed the same way three times,
+ * or a step whose lead's turns are spent, is its owner's at once, as the ladder says.
+ */
+function unblockStuck(draft: Draft, now: string, rules: Rules): void {
+  if (rules.unblock === false) return;
+  for (const step of draft.steps) {
+    const why = stuck(step);
+    const last = lastAttempt(step);
+    if (!why || !last || last.decision || last.escalation?.unblock || last.escalation?.replan || last.escalation?.owner) continue;
+    // The same failure three times, or a step whose lead already had its turns for it (along the steps it replaced):
+    // its owner decides now, once, rather than the lead again and again.
+    if (last.repair === "owner" || replans(draft, step) >= rules.replanTurns) {
+      escalate(draft, step, why, now);
+      continue;
+    }
+    last.escalation = { ...last.escalation, unblock: now, why };
+    touch(draft, step);
+    draft.effects.push({ kind: "unblock", stepId: step.id, attempt: step.attempt, why });
+  }
+}
+
+/** Whether the lead's unblock turn for this attempt started and has not ended (for at most `unblockMinutes`). */
+function unblocking(last: Attempt | undefined, now: string, rules: Rules): boolean {
+  const escalation = last?.escalation;
+  if (!escalation?.unblockTurn || escalation.unblockEnded) return false;
+  const since = Date.parse(escalation.unblockStarted ?? escalation.unblock ?? now);
+  return Date.parse(now) - since < (rules.unblockMinutes ?? 30) * 60_000;
+}
+
+/**
+ * The lead's unblock turn starts, in a mission that still runs: it takes every stuck, undecided step whose
+ * unblock waits for a turn (or that this turn chain already took: a turn resumed or tried again). `chain`:
+ * the chain's first turn id. Returns the steps it took; none: the turn has nothing to do.
+ */
+export function beginUnblock(draft: Draft, chain: string, now: string): string[] {
+  if (draft.mission.status !== "running") return [];
+  const taken: string[] = [];
+  for (const step of draft.steps) {
+    const last = lastAttempt(step);
+    const escalation = last?.escalation;
+    if (!last || !escalation?.unblock || escalation.unblockEnded || (escalation.unblockTurn && escalation.unblockTurn !== chain)) continue;
+    if (last.decision || step.supersededBy || !stuck(step)) continue;
+    last.escalation = { ...escalation, unblockTurn: chain, unblockStarted: escalation.unblockStarted ?? now };
+    touch(draft, step);
+    taken.push(step.id);
+  }
+  return taken;
+}
+
+/**
+ * The lead's unblock turn asked its owner the one question only they can answer, in the chat: that is the owner's
+ * rung for these steps (one ask per step), so the ladder posts no decision card for them. If nothing moves after,
+ * the watchdog's stalled-mission rule posts the card. Returns the steps it marked.
+ */
+export function ownerAsked(draft: Draft, stepIds: readonly string[], now: string): string[] {
+  const marked: string[] = [];
+  for (const id of stepIds) {
+    const step = stepById(draft, id);
+    const last = step && lastAttempt(step);
+    const why = step && stuck(step);
+    if (!step || !last || !why || last.decision || last.escalation?.owner) continue;
+    last.escalation = { ...last.escalation, owner: now, why: last.escalation?.why ?? why };
+    touch(draft, step);
+    marked.push(id);
+  }
+  return marked;
+}
+
+/** The lead's unblock turn chain ended: the ladder takes the next rung for what it left (true when it held one). */
+export function endUnblock(draft: Draft, chain: string, now: string): boolean {
+  let ended = false;
+  for (const step of draft.steps) {
+    const last = lastAttempt(step);
+    if (last?.escalation?.unblockTurn !== chain || last.escalation.unblockEnded) continue;
+    last.escalation = { ...last.escalation, unblockEnded: now };
+    touch(draft, step);
+    ended = true;
+  }
+  return ended;
+}
+
 /** The last rung: the owner gets a card with the one decision for this step (once per attempt). */
 function escalate(draft: Draft, step: StepState, why: Stuck, now: string): boolean {
   const last = lastAttempt(step);
@@ -410,10 +521,28 @@ function escalate(draft: Draft, step: StepState, why: Stuck, now: string): boole
   return true;
 }
 
-/** Straight to the owner's card (the watchdog's same-error rule): only a stuck, undecided step. */
+/** Straight to the owner's card: only a stuck, undecided step. */
 export function escalateToOwner(draft: Draft, stepId: string, why: Stuck, now: string): boolean {
   const step = stepById(draft, stepId);
   return Boolean(step && stuck(step) && escalate(draft, step, why, now));
+}
+
+/**
+ * The watchdog's same-error rule, lead first: a stuck step whose lead has not been woken for this attempt yet
+ * (no unblock, no re-plan) gets an unblock turn while its mission runs; otherwise its owner gets the card.
+ * Null when the step is not stuck, or already decided or with its owner.
+ */
+export function escalateRepeated(draft: Draft, stepId: string, now: string, rules: Rules = DEFAULT_RULES): "lead" | "owner" | null {
+  const step = stepById(draft, stepId);
+  const last = step && lastAttempt(step);
+  if (!step || !last || !stuck(step) || last.decision || last.escalation?.owner) return null;
+  if (rules.unblock !== false && draft.mission.status === "running" && !last.escalation?.unblock && !last.escalation?.replan && replans(draft, step) < rules.replanTurns) {
+    last.escalation = { ...last.escalation, unblock: now, why: "same_error" };
+    touch(draft, step);
+    draft.effects.push({ kind: "unblock", stepId: step.id, attempt: step.attempt, why: "same_error" });
+    return "lead";
+  }
+  return escalate(draft, step, "same_error", now) ? "owner" : null;
 }
 
 /**
@@ -433,6 +562,21 @@ export function decide(draft: Draft, stepId: string, decision: Decision): boolea
 }
 
 /**
+ * A step a revision claimed for its replacement (`supersededBy`, set in the revision's own transaction) whose
+ * replacement was not wired in yet (the process stopped between the two): it ends stopped and its place goes to the
+ * replacement, so nothing waits for it. Normally the revision does this itself right after (node/plans.ts).
+ */
+function rewireReplaced(draft: Draft, now: string): void {
+  for (const old of draft.steps) {
+    if (!old.supersededBy || !stepById(draft, old.supersededBy)) continue;
+    const pending = old.status === "working" || old.status === "waiting" || draft.steps.some((row) => !row.supersededBy && row.id !== old.supersededBy && (row.after.includes(old.id) || row.verifies === old.id));
+    if (!pending) continue;
+    if (old.status === "working") finish(draft, old.id, { status: "stopped", result: `Replaced by step ${old.supersededBy}.` }, now);
+    replaceStep(draft, old.id, old.supersededBy, now);
+  }
+}
+
+/**
  * A re-plan replaces a step with a new one (another worker, agent, model or brief): the old step no longer
  * counts, the steps after it wait for the new one instead, and a check of it checks the new one, again
  * from the start. Refused while the old step is still working.
@@ -440,7 +584,8 @@ export function decide(draft: Draft, stepId: string, decision: Decision): boolea
 export function replaceStep(draft: Draft, oldId: string, newId: string, now: string): boolean {
   const old = stepById(draft, oldId);
   const next = stepById(draft, newId);
-  if (!old || !next || old.id === next.id || old.supersededBy || old.status === "working") return false;
+  // A revision claims the step it replaces in its own transaction (node/plans.ts revisePlan): that same replacement goes on.
+  if (!old || !next || old.id === next.id || (old.supersededBy && old.supersededBy !== next.id) || old.status === "working") return false;
   old.supersededBy = next.id;
   const last = lastAttempt(old);
   if (last && !last.decision) last.decision = { by: "lead", how: "replaced", at: now };
@@ -594,3 +739,95 @@ export function missionEnded(status: string): boolean {
 
 /** Statuses of a mission that still goes on (its card shows Stop). */
 export const LIVE_MISSIONS = ["draft", "running", "replanning", "reporting"] as const;
+
+// ---------------------------------------------------------------------------------------------
+// Owner changes (docs/35 §6.4): a change the owner sends while a plan runs reaches the steps it touches
+
+/**
+ * An owner's change reaches the steps it names. A working step's current attempt is marked: its coding session
+ * is sent the change when it has one (`amendSteered`), and the step is done again with it once the attempt ends
+ * unless its result took the change in (`redoAmended`). A finished step (done or blocked) starts again now, as an
+ * amendment, so its checks run again after it. A waiting step needs nothing: its first packet carries the change.
+ * Stopped, skipped and replaced steps are left alone.
+ */
+export function amendSteps(draft: Draft, stepIds: readonly string[], at: string): { working: string[]; restarted: string[]; waiting: string[] } {
+  const working: string[] = [];
+  const restarted: string[] = [];
+  const waiting: string[] = [];
+  for (const id of new Set(stepIds)) {
+    const step = stepById(draft, id);
+    if (!step || step.supersededBy || step.status === "stopped" || step.status === "skipped") continue;
+    if (step.status === "waiting") {
+      waiting.push(step.id);
+      continue;
+    }
+    if (step.status === "working") {
+      const current = lastAttempt(step);
+      if (!current || current.n !== step.attempt) continue;
+      current.amended = { at, steered: null, taken: null, redone: null };
+      touch(draft, step);
+      working.push(step.id);
+      continue;
+    }
+    startAttempt(draft, step, "amend", at);
+    restarted.push(step.id);
+  }
+  return { working, restarted, waiting };
+}
+
+/** The change went into the working attempt's coding session, carried by the run `jobId`. False when the attempt moved on. */
+export function amendSteered(draft: Draft, stepId: string, attempt: number, jobId: string): boolean {
+  const step = stepById(draft, stepId);
+  const current = step && lastAttempt(step);
+  if (!step || !current || step.attempt !== attempt || current.n !== attempt || !current.amended || current.amended.taken || current.amended.redone) return false;
+  current.amended = { ...current.amended, steered: jobId };
+  touch(draft, step);
+  return true;
+}
+
+/**
+ * Whether a result ends an amended attempt with the change in it. Only a session the change was sent into has it:
+ * the result came from the run that carried it (`amended.steered`), from a later run in that same session, or from
+ * a turn of its node that began after that run ended. Anything else started from the old brief, however late it
+ * began (a session started then, a nudge, a run's wake), so the attempt is done again with the change
+ * (`redoAmended`). `carrier`: the run that carried it, when there is one.
+ */
+export function resultTakesChange(
+  amended: NonNullable<Attempt["amended"]>,
+  source: { jobId?: string | null; sessionId?: string | null; startedAt?: string | null },
+  carrier?: { sessionId: string | null; startedAt: string; endedAt: string | null } | null,
+): boolean {
+  if (!amended.steered) return false;
+  if (source.jobId && source.jobId === amended.steered) return true;
+  if (!carrier || !source.startedAt) return false;
+  if (source.jobId) return Boolean(carrier.sessionId && source.sessionId === carrier.sessionId && source.startedAt >= carrier.startedAt);
+  return Boolean(carrier.endedAt && source.startedAt >= carrier.endedAt);
+}
+
+/** Records that the attempt's result took the owner's change in, so it is not done again. */
+export function amendTaken(draft: Draft, stepId: string, attempt: number, at: string): boolean {
+  const step = stepById(draft, stepId);
+  const row = step?.attempts.find((item) => item.n === attempt);
+  if (!step || !row?.amended || row.amended.taken || row.amended.redone) return false;
+  row.amended = { ...row.amended, taken: at };
+  touch(draft, step);
+  return true;
+}
+
+/**
+ * A step whose attempt ended (done or blocked) while an owner's change was on its way to it, and whose result did
+ * not take it in, starts again as an amendment, once per change: a change never leaves a step ended on the old
+ * words, and never blocked because it arrived. Returns the steps that started again.
+ */
+export function redoAmended(draft: Draft, now: string): string[] {
+  const redone: string[] = [];
+  for (const step of draft.steps) {
+    if (step.supersededBy || (step.status !== "done" && step.status !== "blocked")) continue;
+    const last = lastAttempt(step);
+    if (!last?.amended || last.amended.taken || last.amended.redone || last.n !== step.attempt) continue;
+    last.amended = { ...last.amended, redone: now };
+    startAttempt(draft, step, "amend", now);
+    redone.push(step.id);
+  }
+  return redone;
+}

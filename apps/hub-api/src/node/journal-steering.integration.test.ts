@@ -12,6 +12,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { LightMyRequestResponse } from "fastify";
 import { createHttpHarness, type HttpUser } from "../test/http.js";
 import type { RuntimeTurn } from "../lib/model-turn.js";
+import { crewPlan } from "../test/crew-plans.js";
 
 const h = await createHttpHarness();
 const { setAskRuntimeStreamForTests } = await import("../lib/model-turn.js");
@@ -486,7 +487,7 @@ test("Roles (beta): a plan step's run takes its role's model when Roles are on, 
     });
     const { nodes, crew } = await crewOf(kofi, ["manager", "feature-engineer"]);
     const [lead, builder] = nodes as [{ id: string; slug: string }, { id: string; slug: string }];
-    plans.set(lead.slug, [{ calls: [{ name: "node_delegate", arguments: { to: builder.slug, brief: "Build the export button.", kind: "build" } }] }, { text: "Planned." }]);
+    plans.set(lead.slug, [{ calls: [crewPlan([{ to: builder.slug, brief: "Build the export button.", kind: "build" }])] }, { text: "Planned." }]);
     plans.set(builder.slug, [{ calls: [{ name: "node_session_start", arguments: { title: "Export button", prompt: "Add an export button.", folder: "ensemble" } }] }, { text: "Started." }]);
     await say(kofi, crew.id, "build the export button");
     await until(() => h.prisma.workspaceJob.findFirst({ where: { userId: kofi.id } }), "the step's run");
@@ -601,7 +602,7 @@ test("an interrupt never stops a plan's report: the plan ends with its report, a
   const { nodes, crew } = await crewOf(kofi, ["manager", "researcher"]);
   const [lead, member] = nodes as [{ id: string; slug: string }, { id: string; slug: string }];
   plans.set(lead.slug, [
-    { calls: [{ name: "node_delegate", arguments: { to: member.slug, brief: "Find the three cheapest flights to Lisbon.", kind: "research" } }] },
+    { calls: [crewPlan([{ to: member.slug, brief: "Find the three cheapest flights to Lisbon.", kind: "research" }])] },
     { text: "Planned." },
     async () => {
       await sayNow(kofi, crew.id, "wait, also check trains", { steering: "interrupt" });
@@ -760,7 +761,7 @@ test("every tool a node turn can call that is not a write either only reads or i
     "desktop_act", "desktop_handoff", "desktop_open", "desktop_record",
     "live_view",
     // The node's own acts: posts, cards, plans, memories, routines, sessions, nodes and crews.
-    "node_answer_question", "node_create", "node_create_group", "node_crew_add", "node_delegate", "node_helper", "node_peer_request", "node_plan", "node_plan_revise", "node_post", "node_remember", "node_routines",
+    "node_answer_question", "node_assign", "node_create", "node_create_group", "node_crew_add", "node_delegate", "node_helper", "node_peer_request", "node_plan", "node_plan_revise", "node_post", "node_remember", "node_routines",
     "node_save_attachment", "node_secret_request", "node_session_adopt", "node_session_delete", "node_session_hand_over", "node_session_queue", "node_session_send", "node_session_start", "node_session_stop",
     "node_share_file", "node_show", "node_step_blocked", "node_step_report", "node_work_start", "node_work_steer", "node_work_stop",
     "secret_http", "terminal_close", "terminal_open", "terminal_send", "web_task",
@@ -808,7 +809,8 @@ function gate() {
         ]);
   return { open, at };
 }
-const delegate = (to: string, brief: string): Call => ({ name: "node_delegate", arguments: { to, brief, kind: "research" } });
+/** A crew lead's plan of one research step (a crew's lead plans with node_plan; node_delegate is for nodes outside a crew). */
+const delegate = (to: string, brief: string): Call => crewPlan([{ to, brief, kind: "research" }]);
 const stepReport = (summary: string, outcome = "done", extra: Record<string, unknown> = {}): Call => ({ name: "node_step_report", arguments: { outcome, summary, ...extra } });
 const leadPlanTurns = (planId: string) => h.prisma.nodeTurn.findMany({ where: { planId, planStep: null }, orderBy: { createdAt: "asc" } });
 const times = (text: string, part: string) => text.split(part).length - 1;

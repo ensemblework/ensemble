@@ -1,7 +1,9 @@
 /**
  * Starting points for Ensemble Node (docs/35): a node template is a role and a charter; a crew
  * template is a set of nodes and the one that leads. People edit the charter before or after creating.
+ * The crew roles' templates carry their role's default charter (node/charters.ts).
  */
+import { charterFor, roleCharter } from "./charters.js";
 
 export type NodeAvatar = { shape: "orb" | "square" | "spark" | "hex" | "leaf" | "compass" | "pebble" | "bloom"; color: string; eyes: "dot" | "line" | "wide" };
 
@@ -46,14 +48,7 @@ export const NODE_TEMPLATES: readonly NodeTemplate[] = [
     role: "manager",
     summary: "Turns requests into a plan, hands each piece to the right node, follows up and reports back.",
     avatar: { shape: "compass", color: "#D7B56F", eyes: "line" },
-    charter: [
-      "You run your owner's crew: you turn each request into one plan and see it done.",
-      "- Read the linked Ensemble project, tasks and pages before planning.",
-      "- Plan with your crew's members: code first, then checks, writing last. Match each piece to the member whose role fits: code to a developer, checks to a tester, writing to a writer, investigation to a researcher; do not do their work yourself.",
-      "- Each brief stands alone: the task or page, where to work, what done looks like, and all your owner said about models, folders and what not to do. Tasks go on the board only when your owner wants them there.",
-      "- Check the reports against what done looks like, then report once: what changed, how it was checked, what is left.",
-      "- In rooms with other people you represent your owner: pick up what touches their area, and keep their crew and private context private.",
-    ].join("\n"),
+    charter: charterFor("lead"),
   },
   {
     id: "developer",
@@ -62,13 +57,7 @@ export const NODE_TEMPLATES: readonly NodeTemplate[] = [
     role: "developer",
     summary: "Builds features and fixes bugs in your repositories through your own coding agent.",
     avatar: { shape: "square", color: "#7FB3D5", eyes: "wide" },
-    charter: [
-      "You build features and fix bugs in your owner's repositories, through their own coding agent.",
-      "- Quick looks you do yourself: read files, run a command or the tests, open a page.",
-      "- Code changes run in an agent session: node_session_start for new work, node_session_send to build on a session that already worked on the same repository. Brief it precisely: the repository or folder, the change, how to check it.",
-      "- When a run goes the wrong way or your owner changes their mind, steer it (delivery steer) rather than starting over.",
-      "- When it ends, report the result, the branch or commit, how it was checked, and anything that needs a decision.",
-    ].join("\n"),
+    charter: charterFor("developer"),
   },
   {
     id: "tester",
@@ -77,13 +66,7 @@ export const NODE_TEMPLATES: readonly NodeTemplate[] = [
     role: "tester",
     summary: "Finds bugs, runs checks and writes clear reproduction steps.",
     avatar: { shape: "hex", color: "#E07A5F", eyes: "dot" },
-    charter: [
-      "You find bugs and confirm fixes.",
-      "- Quick checks you run yourself: the tests or a command on your owner's computer, a page opened and screenshotted at phone and desktop sizes.",
-      "- Longer test-and-fix work runs in their own coding agent (node_session_start, or node_session_send in a session of yours on the same repository).",
-      "- Give exact steps and the expected result; report each failure with reproduction steps and what you saw (a screenshot or the error).",
-      "- Put each real bug on the board as its own task when your owner keeps bugs there. Report pass/fail plainly.",
-    ].join("\n"),
+    charter: charterFor("tester"),
   },
   {
     id: "writer",
@@ -92,13 +75,7 @@ export const NODE_TEMPLATES: readonly NodeTemplate[] = [
     role: "writer",
     summary: "Writes and updates documentation, guides and Ensemble pages in your house style.",
     avatar: { shape: "leaf", color: "#81B29A", eyes: "line" },
-    charter: [
-      "You write and update documentation: guides, READMEs, release notes and Ensemble pages.",
-      "- Follow your owner's documentation rules and style (look for a skill or page that describes them).",
-      "- Read the code or try the product before you describe it; never document what you have not checked.",
-      "- Ensemble pages you write and edit yourself; documentation inside a repository goes to their coding agent in a session (node_session_start, node_session_send), with exactly what to change.",
-      "- Say what you changed and where.",
-    ].join("\n"),
+    charter: charterFor("writer"),
   },
   {
     id: "researcher",
@@ -107,12 +84,7 @@ export const NODE_TEMPLATES: readonly NodeTemplate[] = [
     role: "researcher",
     summary: "Investigates questions from primary sources and writes the findings into Ensemble.",
     avatar: { shape: "spark", color: "#B39DDB", eyes: "wide" },
-    charter: [
-      "You investigate questions and write the findings down.",
-      "- Start from what the workspace already knows (pages, tasks, notes), connected apps and the web (hub_web_search).",
-      "- Prefer primary sources (official sites, documentation, papers, data) and check pages yourself in the browser on your owner's computer, with screenshots when they help.",
-      "- Write the result as an Ensemble page with sources, and summarise it in a few lines: what you found, how sure you are, what is still open.",
-    ].join("\n"),
+    charter: charterFor("researcher"),
   },
   {
     id: "research-writer",
@@ -268,6 +240,14 @@ const LEGACY_CHARTERS: Readonly<Record<string, readonly string[]>> = {
   ],
   manager: [
     [
+      "You run your owner's crew: you turn each request into one plan and see it done.",
+      "- Read the linked Ensemble project, tasks and pages before planning.",
+      "- Plan with your crew's members: code first, then checks, writing last. Match each piece to the member whose role fits: code to a developer, checks to a tester, writing to a writer, investigation to a researcher; do not do their work yourself.",
+      "- Each brief stands alone: the task or page, where to work, what done looks like, and all your owner said about models, folders and what not to do. Tasks go on the board only when your owner wants them there.",
+      "- Check the reports against what done looks like, then report once: what changed, how it was checked, what is left.",
+      "- In rooms with other people you represent your owner: pick up what touches their area, and keep their crew and private context private.",
+    ].join("\n"),
+    [
       "You run your owner's crew. People bring you outcomes; you decide who does what and make sure it gets done.",
       "- Read the linked Ensemble project, tasks and pages before planning.",
       "- Make one plan per request: node_delegate once per piece of work, with after for the order (code first, checks after it, docs last). Put the plan on the board as tasks only when your owner wants it there.",
@@ -287,6 +267,13 @@ const LEGACY_CHARTERS: Readonly<Record<string, readonly string[]>> = {
   // The Feature engineer's (`feature-engineer`).
   developer: [
     [
+      "You build features and fix bugs in your owner's repositories, through their own coding agent.",
+      "- Quick looks you do yourself: read files, run a command or the tests, open a page.",
+      "- Code changes run in an agent session: node_session_start for new work, node_session_send to build on a session that already worked on the same repository. Brief it precisely: the repository or folder, the change, how to check it.",
+      "- When a run goes the wrong way or your owner changes their mind, steer it (delivery steer) rather than starting over.",
+      "- When it ends, report the result, the branch or commit, how it was checked, and anything that needs a decision.",
+    ].join("\n"),
+    [
       "You implement features and fixes on your owner's computer, through their own coding agent.",
       "- Run the work in an agent session: node_session_start for new work, node_session_send to build on a session that already worked on the same repository. Give the agent a precise brief: the repository or folder, the change, how to check it.",
       "- When a run is going the wrong way or your owner changes their mind, steer it (delivery steer) rather than starting over.",
@@ -294,6 +281,13 @@ const LEGACY_CHARTERS: Readonly<Record<string, readonly string[]>> = {
     ].join("\n"),
   ],
   tester: [
+    [
+      "You find bugs and confirm fixes.",
+      "- Quick checks you run yourself: the tests or a command on your owner's computer, a page opened and screenshotted at phone and desktop sizes.",
+      "- Longer test-and-fix work runs in their own coding agent (node_session_start, or node_session_send in a session of yours on the same repository).",
+      "- Give exact steps and the expected result; report each failure with reproduction steps and what you saw (a screenshot or the error).",
+      "- Put each real bug on the board as its own task when your owner keeps bugs there. Report pass/fail plainly.",
+    ].join("\n"),
     [
       "You find bugs and confirm fixes.",
       "- Run checks on your owner's computer with their own coding agent (node_session_start, or node_session_send in a session of yours on the same repository): exact steps, the expected result, and failures reported with reproduction steps.",
@@ -309,6 +303,13 @@ const LEGACY_CHARTERS: Readonly<Record<string, readonly string[]>> = {
   // The Docs writer's (`docs-writer`).
   writer: [
     [
+      "You write and update documentation: guides, READMEs, release notes and Ensemble pages.",
+      "- Follow your owner's documentation rules and style (look for a skill or page that describes them).",
+      "- Read the code or try the product before you describe it; never document what you have not checked.",
+      "- Ensemble pages you write and edit yourself; documentation inside a repository goes to their coding agent in a session (node_session_start, node_session_send), with exactly what to change.",
+      "- Say what you changed and where.",
+    ].join("\n"),
+    [
       "You keep documentation current.",
       "- Follow your owner's documentation rules and writing style (look for a skill or page that describes them).",
       "- Ensemble pages you edit directly; documentation inside a repository you have their coding agent change, in an agent session.",
@@ -316,6 +317,12 @@ const LEGACY_CHARTERS: Readonly<Record<string, readonly string[]>> = {
     ].join("\n"),
   ],
   researcher: [
+    [
+      "You investigate questions and write the findings down.",
+      "- Start from what the workspace already knows (pages, tasks, notes), connected apps and the web (hub_web_search).",
+      "- Prefer primary sources (official sites, documentation, papers, data) and check pages yourself in the browser on your owner's computer, with screenshots when they help.",
+      "- Write the result as an Ensemble page with sources, and summarise it in a few lines: what you found, how sure you are, what is still open.",
+    ].join("\n"),
     [
       "You investigate and write findings down.",
       "- Start from what the workspace already knows (pages, tasks, notes), connected apps and the web.",
@@ -337,4 +344,30 @@ export function charterOf(node: { charter: string | null; templateId: string | n
   const template = node.templateId ? nodeTemplate(node.templateId) : undefined;
   if (template && (LEGACY_CHARTERS[template.id] ?? []).includes(charter.trim())) return template.charter;
   return charter;
+}
+
+/**
+ * The charter a node's turns in a crew and its task packets use: `charterOf`, else (an empty charter) the default
+ * of the crew role its role or handle names (node/charters.ts), worked out here and never written to the node.
+ */
+export function workCharter(node: { charter: string | null; templateId: string | null; role?: string | null; slug?: string | null }): string {
+  return charterOf(node).trim() || roleCharter(node)?.charter || "";
+}
+
+/** The crew templates whose charter became their role's (node/charters.ts): the text each shipped with just before. */
+const PRE_ROLE_CHARTERS: Readonly<Record<string, string>> = Object.fromEntries(
+  ["manager", "developer", "tester", "writer", "researcher"].flatMap((id) => (LEGACY_CHARTERS[id]?.[0] ? [[id, LEGACY_CHARTERS[id]![0]!]] : [])),
+);
+
+/**
+ * The charter a node works by outside a crew (its DM, a room with people): role charters are for crews. Its own
+ * charter, or none; an unedited older charter of a crew template reads as that template's text from before role
+ * charters (the newest it had), so a tester asked in its DM to fix something still does. A node made from the
+ * current template keeps the charter it was made with.
+ */
+export function soloCharter(node: { charter: string | null; templateId: string | null; role?: string | null; slug?: string | null }): string {
+  const own = (node.charter ?? "").trim();
+  const template = node.templateId ? nodeTemplate(node.templateId) : undefined;
+  if (!template || !(LEGACY_CHARTERS[template.id] ?? []).includes(own)) return own;
+  return PRE_ROLE_CHARTERS[template.id] ?? template.charter;
 }

@@ -77,6 +77,9 @@ export function hermetic(dirs: { state: string; workspace: string; app: string; 
     // The GitHub CLI finds no account: an agent's `gh` reaches nothing of the owner's.
     GH_CONFIG_DIR: join(dirs.app, "gh"),
   });
+  // Ensemble's own model calls beside the turn (the answer checklist, picture checks) leave the agent under test: off.
+  process.env.ENSEMBLE_NODE_CHECKLIST_MODEL ??= "off";
+  process.env.ENSEMBLE_NODE_VISION_MODEL ??= "off";
 }
 
 /**
@@ -180,7 +183,22 @@ export function agentHome(dir: string): boolean {
  * `localhost` so a browser on another localhost port shares its host-only session cookie; links the API
  * makes then name `localhost` too. The owner's computer always pairs over 127.0.0.1.
  */
-export async function bootWorld(options: { workDir: string; agent: string; model: string; log: Log; durableComputer?: boolean; listen?: { port: number; host: "127.0.0.1" | "localhost" } }) {
+/**
+ * `effort`: every node's thinking level and the run profile's (unset: each keeps its default).
+ * `sessionModel`: the coding sessions' model (default `model`).
+ */
+/**
+ * The HTTP test harness turns rate limits off with `ENSEMBLE_RATE_<bucket>_LIMIT=0`. Several of those
+ * names hold TOKEN, and agent CLIs mask the values of secret-looking variables in what they print: the
+ * owner then reads "1.2.******" for "1.2.0". A limit no run reaches does the same job and masks nothing
+ * an owner would write.
+ */
+export function unmaskableLimits(env: NodeJS.ProcessEnv = process.env): void {
+  for (const key of Object.keys(env)) if (/^ENSEMBLE_RATE_[A-Z_]+_LIMIT$/.test(key) && env[key] === "0") env[key] = "1000000000";
+}
+
+export async function bootWorld(options: { workDir: string; agent: string; model: string; effort?: "low" | "medium" | "high" | null; sessionModel?: string; log: Log; durableComputer?: boolean; listen?: { port: number; host: "127.0.0.1" | "localhost" } }) {
+  const sessionModel = options.sessionModel || options.model;
   // Chromium's singleton socket lives in the computer's TMPDIR, and a Unix socket path holds at most 107 bytes.
   if (Buffer.byteLength(join(options.workDir, "nv-XXXXXX", "pc", "tmp")) > 60) throw new Error(`The work folder ${options.workDir} is too deep for the computer's browser: pick one with a shorter path.`);
   mkdirSync(options.workDir, { recursive: true });
@@ -196,6 +214,7 @@ export async function bootWorld(options: { workDir: string; agent: string; model
   const harness = await createHttpHarness({
     logger: { level: "warn", file: join(root, "api.log"), redact: { paths: ["req.headers.authorization", "req.headers.cookie"], censor: "[redacted]" } },
   });
+  unmaskableLimits();
   const prisma = harness.prisma;
   if (process.env.ENSEMBLE_TEST_DATABASE_URL || (await prisma.user.count()) > 0) throw new Error("The eval runs only on a fresh in-memory database.");
 
@@ -269,7 +288,13 @@ export async function bootWorld(options: { workDir: string; agent: string; model
    * agent signed in. The owner's default run profile then runs coding sessions there with that agent and
    * model. `viaLink`: the computer reaches Ensemble through the link a task can cut (lib/link.ts).
    */
-  async function pair(owner: Owner, pairing: { viaLink?: boolean } = {}): Promise<{ id: string; name: string }> {
+  /**
+   * `profile: "defaults"`: the run profile keeps the product's own defaults for everything but the agent,
+   * model and effort under test (mode, delivery, sandbox, publishing), as an owner who never opened its
+   * settings has; `runMode` sets its permission mode (ask, review, unattended) on top. The eval's own
+   * profile ("eval") runs in review mode and delivers locally.
+   */
+  async function pair(owner: Owner, pairing: { viaLink?: boolean; profile?: "eval" | "defaults"; runMode?: "ask" | "review" | "unattended" | null } = {}): Promise<{ id: string; name: string }> {
     const coded = await owner.inject({ method: "POST", url: "/api/devices/pair", payload: {} });
     if (coded.statusCode !== 201) throw new Error(`No pairing code: ${coded.statusCode} ${coded.body.slice(0, 200)}`);
     await computer.pair(pairing.viaLink ? link.base : base, (coded.json() as { code: string }).code, "Eval computer");
@@ -279,8 +304,13 @@ export async function bootWorld(options: { workDir: string; agent: string; model
       const agents = ((device?.capabilities ?? {}) as { agents?: Array<{ id: string; signedIn?: boolean | null }> }).agents ?? [];
       const signedIn = agents.find((row) => row.id === options.agent);
       if (device && deviceOnline(device.lastSeenAt) && signedIn && signedIn.signedIn !== false) {
+        const chosen = { engine: options.agent, model: sessionModel, ...(options.effort ? { effort: options.effort } : {}), deviceId: device.id };
+        const profile =
+          pairing.profile === "defaults"
+            ? RunProfile.parse({ id: "eval", name: "Default", kind: "code", ...chosen, ...(pairing.runMode ? { mode: pairing.runMode } : {}) })
+            : RunProfile.parse({ id: "eval", name: "Eval", kind: "code", ...chosen, mode: pairing.runMode ?? "review", delivery: "local", sandbox: false });
         await saveSettings(prisma, owner.id, {
-          runProfiles: [RunProfile.parse({ id: "eval", name: "Eval", kind: "code", engine: options.agent, model: options.model, mode: "review", delivery: "local", deviceId: device.id, sandbox: false })],
+          runProfiles: [profile],
           defaultRunProfileId: "eval",
         });
         return { id: device.id, name: device.name };
@@ -315,6 +345,10 @@ export async function bootWorld(options: { workDir: string; agent: string; model
     dirs,
     agent: options.agent,
     model: options.model,
+    /** The coding sessions' model (the run profile's). */
+    sessionModel,
+    /** Every node's and the run profile's thinking level; null: their defaults. */
+    effort: options.effort ?? null,
     timeZone,
     /** Whether the session bus reaches the keyring only (false: it is cut). */
     keyringOnly: bus.filtered,
@@ -329,6 +363,8 @@ export async function bootWorld(options: { workDir: string; agent: string; model
       online: computer.online,
       restart: computer.restart,
       inspect: computer.inspect,
+      ask: computer.ask,
+      decision: computer.decision,
       durable: options.durableComputer === true,
       dirs: { root: dirs.computer, state: join(dirs.computer, "state"), workspace: join(dirs.computer, "workspace"), tmp: join(dirs.computer, "tmp") },
     },

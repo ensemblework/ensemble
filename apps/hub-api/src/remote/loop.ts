@@ -57,6 +57,7 @@ import { anyObserved, observedFromEvents, sameObserved } from "../workspace/engi
 import { actionHash, decisionOptions, judgeAnswer, publishedFolders, riskOf, scrubOutgoing, type LocalDecision } from "./policy.js";
 import { dropDeviceToken, installId, loadHeld, loadSettings, readDeviceToken, saveHeld, updateSettings, type HeldJob, type RemoteSettings } from "./store.js";
 import { launcherRemoved } from "./installed.js";
+import { homedir } from "node:os";
 
 const userId = () => env.ENSEMBLE_DEV_USER_ID;
 
@@ -113,6 +114,8 @@ export async function deviceCapabilities(app: FastifyInstance): Promise<Record<s
   const hub = await loadHubSettings(app.prisma, userId()).catch(() => null);
   return {
     folders: publishedFolders(settings),
+    // This computer's home folder: a plan's "~/..." folder is matched against it on the web (node/device-tool-decisions.ts withinDeclared).
+    home: homedir(),
     sandbox: capabilities().strength,
     // What the web's Assign dialog shows for this computer's sandbox. Never a path.
     sandboxInfo: (() => {

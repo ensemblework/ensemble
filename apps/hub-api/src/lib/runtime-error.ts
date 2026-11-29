@@ -20,3 +20,16 @@ export class RuntimeError extends Error {
 
 /** `kind` of a turn whose agent on the owner's computer exited with nothing said, or was killed (subscriptions/agents.ts `exited`). */
 export const AGENT_EXIT = "agent_exit";
+
+/** `kind` of a turn whose agent runs on the person's paired computer while none is online, or one that never picked the turn up. */
+export const COMPUTER_OFFLINE = "computer_offline";
+
+/** The person's agent runs on their computer, and that computer cannot take the turn now (`computer`: its name). */
+export class ComputerOffline extends RuntimeError {
+  constructor(
+    message: string,
+    readonly computer: string,
+  ) {
+    super(message, 503, false, COMPUTER_OFFLINE);
+  }
+}

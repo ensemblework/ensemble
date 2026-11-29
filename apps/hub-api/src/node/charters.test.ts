@@ -1,0 +1,105 @@
+/**
+ * Crew roles (node/charters.ts) and a crew lead's tools (node/lead-tier.ts): a node's role is found from its
+ * role, then its handle; every role's charter is short enough for a cheap model's stable tier; an empty charter
+ * gets its role's when instructions are built, an owner's own charter is kept; a lead with members keeps
+ * only its coordination and read tools, and writes only on its owner's board.
+ */
+import assert from "node:assert/strict";
+import test from "node:test";
+import { charterFor, ROLE_CHARTERS, roleCharter } from "./charters.js";
+import { coordinates, LEAD_NODE_TOOLS, leadWriteAreas, tierTools } from "./lead-tier.js";
+import { charterOf, nodeTemplate, workCharter } from "./templates.js";
+
+test("a node's crew role comes from its role, else its handle", () => {
+  const role = (node: { role?: string; slug?: string }) => roleCharter(node)?.id ?? null;
+  // The production crew: every charter empty, each role its handle.
+  assert.equal(role({ role: "techlead", slug: "techlead" }), "lead");
+  assert.equal(role({ role: "swe-1", slug: "swe-1" }), "developer");
+  assert.equal(role({ role: "docs", slug: "docs" }), "writer");
+  assert.equal(role({ role: "issue-maintainer", slug: "issue-maintainer" }), null);
+  assert.equal(role({ role: "manager" }), "lead");
+  assert.equal(role({ role: "QA engineer" }), "tester", "a tester before an engineer");
+  assert.equal(role({ role: "code reviewer" }), "reviewer");
+  assert.equal(role({ role: "research writer" }), "writer");
+  assert.equal(role({ role: "researcher" }), "researcher");
+  assert.equal(role({ role: "coder" }), "developer");
+  assert.equal(role({ role: "assistant", slug: "nb-tester" }), "tester", "the handle when the role names none");
+  assert.equal(role({ role: "headless", slug: "x" }), null, "a word inside another is not a role");
+});
+
+test("every role's charter fits a cheap model: at most about 150 words, four to six lines, a one-sentence line, no node names", () => {
+  assert.deepEqual(ROLE_CHARTERS.map((row) => row.id).sort(), ["developer", "lead", "researcher", "reviewer", "tester", "writer"]);
+  for (const row of ROLE_CHARTERS) {
+    const words = row.charter.split(/\s+/).length;
+    const lines = row.charter.split("\n").length;
+    assert.ok(words <= 160, `${row.id}: ${words} words`);
+    assert.ok(lines >= 4 && lines <= 6, `${row.id}: ${lines} lines`);
+    assert.doesNotMatch(row.charter, /@[a-z]|—|–|--/, row.id);
+    assert.ok(row.line.length <= 90 && !row.line.includes("."), row.id);
+  }
+  assert.match(charterFor("tester"), /not from the code/);
+  assert.match(charterFor("reviewer"), /numbered/);
+  assert.match(charterFor("lead"), /one voice/);
+});
+
+test("the crew templates ship their role's charter; an unedited older charter reads as the new one; an empty one gets its role's, never stored", () => {
+  for (const [template, role] of [["manager", "lead"], ["developer", "developer"], ["tester", "tester"], ["writer", "writer"], ["researcher", "researcher"]] as const) {
+    assert.equal(nodeTemplate(template)!.charter, charterFor(role), template);
+  }
+  const shipped = [
+    "You find bugs and confirm fixes.",
+    "- Quick checks you run yourself: the tests or a command on your owner's computer, a page opened and screenshotted at phone and desktop sizes.",
+    "- Longer test-and-fix work runs in their own coding agent (node_session_start, or node_session_send in a session of yours on the same repository).",
+    "- Give exact steps and the expected result; report each failure with reproduction steps and what you saw (a screenshot or the error).",
+    "- Put each real bug on the board as its own task when your owner keeps bugs there. Report pass/fail plainly.",
+  ].join("\n");
+  assert.equal(charterOf({ charter: shipped, templateId: "tester" }), charterFor("tester"));
+  assert.equal(workCharter({ charter: "", templateId: null, role: "swe-1", slug: "swe-1" }), charterFor("developer"));
+  assert.equal(workCharter({ charter: "Only touch the docs folder.", templateId: null, role: "docs", slug: "docs" }), "Only touch the docs folder.", "an owner's own charter is theirs");
+  assert.equal(workCharter({ charter: null, templateId: null, role: "issue-maintainer", slug: "issue-maintainer" }), "", "no role, no charter");
+});
+
+test("a crew's lead coordinates only in its crew, with a member, outside a step, while crew.leadHands is read", () => {
+  const base = { roomKind: "crew", leadNodeIds: ["lead"], memberNodeIds: ["lead", "coder", null], nodeId: "lead", step: false, helper: false, rules: { leadHands: "read" as const } };
+  assert.equal(coordinates(base), true);
+  assert.equal(coordinates({ ...base, memberNodeIds: ["lead", null] }), false, "a crew of one: its lead keeps its hands");
+  assert.equal(coordinates({ ...base, roomKind: "dm" }), false);
+  assert.equal(coordinates({ ...base, roomKind: "room" }), false);
+  assert.equal(coordinates({ ...base, nodeId: "coder" }), false, "a member");
+  assert.equal(coordinates({ ...base, step: true }), false);
+  assert.equal(coordinates({ ...base, helper: true }), false);
+  assert.equal(coordinates({ ...base, rules: { leadHands: "full" } }), false, "the switch turns it off");
+});
+
+test("a coordinating lead keeps its coordination and read tools; node_assign is only a coordinating lead's", () => {
+  const names = ["node_assign", "node_plan", "node_plan_revise", "node_delegate", "node_crew_add", "node_remember", "node_skill", "node_overview", "node_show", "node_computer_files", "node_answer_question", "node_session_start", "node_session_send", "node_sessions", "computer_run", "computer_files_write", "computer_sudo", "browser_open", "web_task", "node_work_start", "node_helper", "node_routines", "node_post", "node_secret_request", "node_share_file", "terminal_open", "desktop_act", "capture_video"];
+  const tools = names.map((name) => ({ name }));
+  const lead = tierTools(tools, true).map((tool) => tool.name);
+  assert.deepEqual(lead.sort(), [...LEAD_NODE_TOOLS].sort());
+  for (const name of ["node_session_start", "computer_run", "computer_files_write", "browser_open", "web_task", "node_work_start", "node_helper", "node_delegate"]) assert.ok(!lead.includes(name), name);
+  const other = tierTools(tools, false).map((tool) => tool.name);
+  assert.ok(!other.includes("node_assign") && other.includes("node_delegate") && other.includes("node_session_start"), "everyone else keeps their tools, without node_assign");
+  assert.deepEqual(leadWriteAreas(["tasks", "projects", "context", "skills", "reminders"], true), ["tasks", "reminders"]);
+  assert.deepEqual(leadWriteAreas(["projects"], true), [], "never more than its owner allows");
+  assert.deepEqual(leadWriteAreas(["tasks", "projects"], false), ["tasks", "projects"]);
+});
+
+test("outside a crew a node keeps the charter it had: an unedited template's text from before role charters, its own, or none; never its role's", async () => {
+  const { soloCharter } = await import("./templates.js");
+  const shipped = [
+    "You find bugs and confirm fixes.",
+    "- Quick checks you run yourself: the tests or a command on your owner's computer, a page opened and screenshotted at phone and desktop sizes.",
+    "- Longer test-and-fix work runs in their own coding agent (node_session_start, or node_session_send in a session of yours on the same repository).",
+    "- Give exact steps and the expected result; report each failure with reproduction steps and what you saw (a screenshot or the error).",
+    "- Put each real bug on the board as its own task when your owner keeps bugs there. Report pass/fail plainly.",
+  ].join("\n");
+  // A tester made before role charters, asked in its DM to fix something, still works as it did.
+  assert.equal(soloCharter({ charter: shipped, templateId: "tester" }), shipped);
+  assert.equal(soloCharter({ charter: "", templateId: null, role: "tester", slug: "tester" }), "", "no role charter is derived outside a crew");
+  assert.equal(soloCharter({ charter: "Only touch the docs folder.", templateId: null, role: "docs", slug: "docs" }), "Only touch the docs folder.");
+  // A node made from the updated template keeps the charter it was made with.
+  assert.equal(soloCharter({ charter: charterFor("tester"), templateId: "tester" }), charterFor("tester"));
+  // A template whose charter did not change maps an older text to its current one, as before.
+  const assistant = nodeTemplate("assistant")!;
+  assert.equal(soloCharter({ charter: assistant.charter, templateId: "assistant" }), assistant.charter);
+});

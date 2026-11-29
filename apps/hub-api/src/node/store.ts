@@ -152,9 +152,9 @@ export async function updateMessageData(prisma: PrismaClient, message: NodeMessa
 }
 
 /** `updateMessageData` only while the card still matches `when` (a compare-and-set); null when it changed meanwhile. */
-export async function updateMessageDataIf(prisma: PrismaClient, message: NodeMessage, when: Prisma.NodeMessageWhereInput, patch: Record<string, unknown>): Promise<NodeMessage | null> {
+export async function updateMessageDataIf(prisma: PrismaClient, message: NodeMessage, when: Prisma.NodeMessageWhereInput, patch: Record<string, unknown>, body?: string): Promise<NodeMessage | null> {
   const data = { ...(message.data as Record<string, unknown>), ...patch };
-  const changed = await prisma.nodeMessage.updateMany({ where: { AND: [{ id: message.id }, when] }, data: { data: data as Prisma.InputJsonValue } });
+  const changed = await prisma.nodeMessage.updateMany({ where: { AND: [{ id: message.id }, when] }, data: { data: data as Prisma.InputJsonValue, ...(body !== undefined ? { body } : {}) } });
   if (changed.count !== 1) return null;
   const next = await prisma.nodeMessage.findUniqueOrThrow({ where: { id: message.id } });
   await announce(prisma, next, "node.message.updated");

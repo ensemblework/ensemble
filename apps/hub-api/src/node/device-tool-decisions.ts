@@ -16,6 +16,13 @@
  * The agent's own calls in a node's turn on its owner's plan ask the same way (node/own-tool-asks.ts),
  * with one press whose words say what it allows (`OWN_CHOICES`), or Don't allow (`own`). Those questions
  * and answers are their own: never merged with, nor answered by, one about the node's computer tools.
+ *
+ * In a crew plan, a question about changing files or running commands in the folder the plan names (`sharedTask`)
+ * is the plan's, not one node's: every member's call there waits on the same question and card (it carries the
+ * plan, `plan_id`, so it shows inside the plan card), offered as "Allow for this task", and that answer covers
+ * every member's calls in that folder for the plan. A program, a tool, an address, an app on the screen, another
+ * folder, and a push, a publish or a call out of the computer (`publish:` targets, asked once each) still ask on
+ * their own; no node ever answers a question for itself or another.
  */
 import { EventEmitter } from "node:events";
 import type { OwnAskKind } from "../subscriptions/bridge.js";
@@ -29,6 +36,7 @@ import type { NodeToolAsk, NodeToolGrant } from "../remote/contract.js";
 import { publishTo } from "./events.js";
 import { enqueueTurn, waitingForOwner } from "./queue.js";
 import { postMessage, updateMessageDataIf } from "./store.js";
+import { commandReachesOut } from "../workspace/guard.js";
 
 /** `agent_decisions.tool_name` of these questions. */
 export const NODE_TOOL_DECISION = "Computer tools";
@@ -41,7 +49,9 @@ const PERMISSION_WAIT_MS = 180_000;
 /** While a call waits, the question is read again this often (an answer given to another process). */
 const WAIT_RECHECK_MS = 3_000;
 
-export const CHOICES = { once: "Once", mission: "This mission", folder: "Always for this folder", origin: "Always for this address" } as const;
+export const CHOICES = { once: "Once", mission: "This mission", task: "Allow for this task", folder: "Always for this folder", origin: "Always for this address" } as const;
+/** The agent's own changes and commands in a crew plan's folder, for every member, for the plan. */
+export const OWN_TASK = "Allow changes and commands for this task";
 /**
  * The answers to a question about one of the agent's own calls, by what it covers (bridge.ts `ownAskKind`);
  * Don't allow is the card's own. A program that changes the system or a tool Ensemble does not know is
@@ -53,10 +63,48 @@ export const OWN_CHOICES: Record<OwnAskKind, { always?: string; run?: string; on
   program: { once: "Allow once", run: "Allow for this run" },
   tool: { once: "Allow once", run: "Allow for this run" },
   unnamed: { once: "Allow once" },
+  publish: { once: "Allow once" },
 };
 
-/** A question about a program, a tool or a call that names no path: about no one folder or address. */
-const placeless = (target: string) => /^(?:program|tool|unnamed):/.test(target);
+/** A question about a program, a tool, a call that names no path or one that sends something out: about no one folder or address. */
+const placeless = (target: string) => /^(?:program|tool|unnamed|publish):/.test(target);
+/** A push, a publish or a call out of the computer: answered for that call only (workspace/guard.ts `reachesOut`). */
+const reaching = (target: string) => target.startsWith("publish:");
+
+/**
+ * Whether the call a question is about sends something out of the computer, from its text ("Run: git push", "Run:
+ * npm publish\nIn: …", "Terminal screenshot: …", "git push …"). A computer from before it judged this itself asks
+ * about such a command as a folder question: the web still offers it once only (`onceOnly`).
+ */
+export function callReachesOut(call: string): string | null {
+  const line = call.split("\n")[0]!.trim();
+  const command = /^(?:Run|Terminal screenshot): /.test(line) ? line.slice(line.indexOf(": ") + 2) : /^git\s/.test(line) ? line : "";
+  return command ? commandReachesOut(command) : null;
+}
+
+/**
+ * A question that is its crew plan's, not one node's: about the plan's own folder (changes and commands there, the
+ * agent's own writes included; `inPlanFolder`, set when it is asked). Every member's call there shares it, and its
+ * "for this task" answer. Any other folder, a push, a publish and a call out of the computer ask on their own.
+ */
+export function sharedTask(card: Pick<NodeToolCard, "planId" | "mission" | "scope" | "target" | "own" | "inPlanFolder">): boolean {
+  return Boolean(card.planId) && card.mission === card.planId && card.inPlanFolder === true && card.scope === "folder" && !placeless(card.target) && (!card.own || (card.own.kind ?? "write") === "write");
+}
+
+/**
+ * Whether a folder on the computer is the one a plan names (its `folder` constraint), or inside it: an absolute path
+ * as it is; "~/..." from that computer's own home folder (`capabilities.home`), and never when the computer does not
+ * say it (then no answer covers the plan's work there: each call asks).
+ */
+export function withinDeclared(target: string, declared: string | null | undefined, home: string | null | undefined): boolean {
+  const trim = (path: string) => path.replace(/[\\/]+$/, "");
+  const raw = declared?.trim();
+  if (!raw || !target.startsWith("/")) return false;
+  const folder = raw.startsWith("/") ? trim(raw) : /^~(?:[\\/]|$)/.test(raw) && home?.startsWith("/") ? trim(`${trim(home)}/${raw.replace(/^~[\\/]?/, "").replace(/\\/g, "/")}`) : null;
+  if (!folder) return false;
+  const path = trim(target);
+  return path === folder || path.startsWith(`${folder}/`);
+}
 
 /** How long a tool call waits for its owner's answer (`ENSEMBLE_NODE_PERMISSION_WAIT_MS`). */
 export function permissionWaitMs(env: NodeJS.ProcessEnv = process.env): number {
@@ -94,6 +142,8 @@ export type NodeToolCard = {
   planId: string | null;
   planStep: string | null;
   mission: string;
+  /** The folder is the one its plan names, or inside it (`withinDeclared`): only then is the question the plan's. */
+  inPlanFolder?: boolean;
   deviceId: string;
   deviceName: string;
   capability: NodeToolAsk["capability"];
@@ -126,15 +176,17 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** What the card's answer covers: once, the mission, or always (the folder or the address); a question about the agent's own call only by its own answers. */
 export function grantScope(row: Pick<AgentDecision, "decision" | "reason" | "detail">): NodeToolGrant["scope"] | null {
   if (row.decision !== "allow") return null;
+  // A push, a publish or a call out of the computer: whatever the answer said, it covers this call only.
+  if ((row.detail as { onceOnly?: unknown } | null)?.onceOnly === true || reaching(detailOf(row).nodeTool?.target ?? "")) return "once";
   const reason = (row.reason ?? "").trim();
   const own = detailOf(row).nodeTool?.own;
   if (own) {
     const choices = OWN_CHOICES[own.kind ?? "write"];
     if (reason && reason === choices.always) return "always";
-    if (reason && reason === choices.run) return "mission";
+    if (reason && (reason === choices.run || (reason === OWN_TASK && own.kind !== "unnamed"))) return "mission";
     return "once";
   }
-  if (reason === CHOICES.mission) return "mission";
+  if (reason === CHOICES.mission || reason === CHOICES.task) return "mission";
   if (reason === CHOICES.folder || reason === CHOICES.origin) return "always";
   return "once";
 }
@@ -164,10 +216,16 @@ export function placeOf(card: Pick<NodeToolCard, "scope" | "label" | "deviceName
  * `noticeAsked` once its card is posted.
  */
 export async function askOwner(app: Pick<FastifyInstance, "prisma">, owner: string, card: Omit<NodeToolCard, "delivered" | "announced" | "parked">, call: string, weak: boolean): Promise<{ row: AgentDecision; created: boolean }> {
+  // Whether the folder is the one the plan names: only there does one answer cover the plan's work (`sharedTask`).
+  const constraints = card.planId && card.scope === "folder" ? (await app.prisma.nodeMission.findUnique({ where: { id: card.planId }, select: { constraints: true } }))?.constraints : null;
+  const home = constraints ? ((await app.prisma.device.findUnique({ where: { id: card.deviceId }, select: { capabilities: true } }))?.capabilities as { home?: unknown } | null)?.home : null;
+  // A command that sends something out is never the plan's to answer once for all.
+  const outward = reaching(card.target) || Boolean(callReachesOut(call));
+  const asked = { ...card, inPlanFolder: !outward && withinDeclared(card.target, (constraints as { folder?: string | null } | null)?.folder ?? null, typeof home === "string" ? home : null) };
   // One at a time per owner, in every process: calls that ask at once find one question.
   return (app.prisma as PrismaClient).$transaction(async (tx) => {
     await tx.$queryRaw`SELECT 1 AS held FROM pg_advisory_xact_lock(hashtext(${`ensemble:node-tool-ask:${owner}`}))`;
-    return openQuestion(tx, owner, card, call, weak);
+    return openQuestion(tx, owner, asked, call, weak);
   });
 }
 
@@ -177,17 +235,26 @@ async function openQuestion(prisma: Pick<PrismaClient, "agentDecision">, owner: 
     const known = detailOf(row).nodeTool;
     // Within one conversation or plan: "This mission" means the same there for every call it covers. A question
     // about the agent's own calls is only ever the same as one of the same kind.
-    return known && known.nodeId === card.nodeId && known.deviceId === card.deviceId && known.target === card.target && known.mission === card.mission && (known.own ? (known.own.kind ?? "write") : null) === (card.own ? (card.own.kind ?? "write") : null);
+    // A crew plan's folder question is the plan's: another member's call there waits on the same one.
+    const sameAsker = known?.nodeId === card.nodeId || Boolean(known && sharedTask(known) && sharedTask(card));
+    return known && sameAsker && known.deviceId === card.deviceId && known.target === card.target && known.mission === card.mission && (known.own ? (known.own.kind ?? "write") : null) === (card.own ? (card.own.kind ?? "write") : null);
   });
   if (same) return { row: same, created: false };
   // Where the computer's sandbox is weak, "always" would not cover commands there: it is not offered. The agent's own call: one press.
   // A sensitive app on the owner's screen is answered once per mission, never for good.
   const own = card.own ? OWN_CHOICES[card.own.kind ?? "write"] : null;
-  const options = own
-    ? [own.always, own.once, own.run].filter((option): option is string => Boolean(option))
+  const task = sharedTask(card);
+  // A push, a publish or a call out of the computer, also from a computer that asks about it as a folder: once only.
+  const onceOnly = reaching(card.target) || Boolean(callReachesOut(call));
+  const options = onceOnly
+    ? [own ? (own.once ?? "Allow once") : CHOICES.once]
+    : own
+    ? [own.always, own.once, task ? OWN_TASK : own.run].filter((option): option is string => Boolean(option))
     : card.scope === "app"
       ? [CHOICES.mission]
-      : [CHOICES.once, CHOICES.mission, ...(weak ? [] : [card.scope === "origin" ? CHOICES.origin : CHOICES.folder])];
+      : reaching(card.target)
+        ? [CHOICES.once]
+        : [CHOICES.once, task ? CHOICES.task : CHOICES.mission, ...(weak ? [] : [card.scope === "origin" ? CHOICES.origin : CHOICES.folder])];
   const row = await prisma.agentDecision.create({
     data: {
       userId: owner,
@@ -198,6 +265,7 @@ async function openQuestion(prisma: Pick<PrismaClient, "agentDecision">, owner: 
       cwd: card.scope === "folder" ? card.label : null,
       detail: {
         options,
+        ...(onceOnly ? { onceOnly: true } : {}),
         allowCustom: false,
         recommended: null,
         command: call.slice(0, 2000),
@@ -260,12 +328,22 @@ async function postCard(app: Pick<FastifyInstance, "prisma">, row: AgentDecision
   const tool = detailOf(row).nodeTool;
   const existing = await prisma.nodeMessage.findFirst({ where: { roomId: input.roomId, userId: input.node.userId, ...cardWhere(row.id) }, orderBy: { createdAt: "desc" } });
   if (existing) {
-    const data = existing.data as { status?: unknown; call?: unknown };
-    if (data.status === "pending" && data.call !== input.call) return (await updateMessageDataIf(prisma, existing, { data: { path: ["status"], equals: "pending" } }, { call: input.call.slice(0, 500) })) ?? existing;
-    return existing;
+    const data = existing.data as { status?: unknown; call?: unknown; askers?: Asker[] };
+    if (data.status !== "pending") return existing;
+    // A plan's folder question that several members asked: the card names each, with its latest command.
+    const askers = [...(data.askers?.length ? data.askers : [{ nodeId: existing.authorNodeId ?? "", handle: tool?.nodeSlug ?? "", call: typeof data.call === "string" ? data.call : "" }])];
+    const at = askers.findIndex((row) => row.nodeId === input.node.id);
+    const mine = { nodeId: input.node.id, handle: input.node.slug, call: input.call.slice(0, 500) };
+    if (at >= 0) askers[at] = mine;
+    else askers.push(mine);
+    if (askers.length < 2 && data.call === input.call) return existing;
+    const body = askers.length > 1 ? askedBy(row.title, askers.map((asker) => asker.handle)) : undefined;
+    return (await updateMessageDataIf(prisma, existing, { data: { path: ["status"], equals: "pending" } }, { call: input.call.slice(0, 500), ...(askers.length > 1 ? { askers } : {}) }, body)) ?? existing;
   }
   const options = Array.isArray(detailOf(row).options) ? detailOf(row).options! : [CHOICES.once, CHOICES.mission];
   const { message } = await postMessage(prisma, {
+    // A plan's card shows inside the plan card (the website keeps a question for its owner in sight there).
+    planId: input.planId ?? null,
     roomId: input.roomId,
     userId: input.node.userId,
     authorKind: "node",
@@ -299,6 +377,17 @@ async function postCard(app: Pick<FastifyInstance, "prisma">, row: AgentDecision
   return message;
 }
 
+/** A member that asked a plan's folder question, and its latest command. */
+type Asker = { nodeId: string; handle: string; call: string };
+
+/** The question with every member that asked it: "@a and @b want to …", or "Your crew wants to …" for more. */
+function askedBy(question: string, handles: readonly string[]): string {
+  const first = /^@[a-z0-9-]+ wants to /.exec(question);
+  if (!first) return question;
+  const who = handles.length === 2 ? `@${handles[0]} and @${handles[1]} want to ` : "Your crew wants to ";
+  return `${who}${question.slice(first[0].length)}`;
+}
+
 /** A closed question's card status: allowed, denied or expired. */
 function statusOf(row: Pick<AgentDecision, "status" | "decision">): "allowed" | "denied" | "expired" {
   if (row.status !== "decided") return "expired";
@@ -311,11 +400,13 @@ function answerOf(row: AgentDecision): string | null {
   if (row.status !== "decided") return null;
   if (!scope) return "No";
   const own = detailOf(row).nodeTool?.own;
+  const offered = detailOf(row).options ?? [];
   if (own) {
     const choices = OWN_CHOICES[own.kind ?? "write"];
+    if (scope === "mission" && offered.includes(OWN_TASK)) return OWN_TASK;
     return (scope === "mission" ? choices.run : scope === "always" ? choices.always : choices.once) ?? "Allow";
   }
-  if (scope === "mission") return CHOICES.mission;
+  if (scope === "mission") return offered.includes(CHOICES.task) ? CHOICES.task : CHOICES.mission;
   if (scope === "always") return detailOf(row).nodeTool?.scope === "origin" ? CHOICES.origin : CHOICES.folder;
   return CHOICES.once;
 }
@@ -363,7 +454,8 @@ export async function pendingGrants(prisma: Pick<PrismaClient, "agentDecision">,
   for (const row of rows) {
     const card = detailOf(row).nodeTool;
     const scope = grantScope(row);
-    if (!card || !scope || card.own || card.delivered || card.nodeId !== nodeId || card.deviceId !== deviceId) continue;
+    // Another member's answer counts only for its crew plan's folder, "for this task".
+    if (!card || !scope || card.own || card.delivered || card.deviceId !== deviceId || (card.nodeId !== nodeId && !(scope === "mission" && sharedTask(card)))) continue;
     // Once and This mission are the answer for that conversation's or plan's calls, never another's.
     if (scope !== "always" && card.mission !== mission) continue;
     grants.push({ id: row.id, scope, target: card.target });
@@ -518,8 +610,15 @@ async function answered(app: FastifyInstance, row: AgentDecision, except: string
   const lanes: ParkedLane[] = tool.parked ?? [{ roomId: tool.roomId, private: tool.private, planId: tool.planId, planStep: tool.planStep, retry: detail.command ?? null }];
   for (const lane of lanes) {
     if (laneKey(lane) === except) continue;
-    await enqueueTurn(app, { nodeId: tool.nodeId, roomId: lane.roomId, reason: "approval", note: wakeNote(row, tool, lane.retry), private: lane.private, ...(lane.planId ? { planId: lane.planId, planStep: lane.planStep } : {}) });
+    await enqueueTurn(app, { nodeId: await laneNode(app.prisma as PrismaClient, tool, lane), roomId: lane.roomId, reason: "approval", note: wakeNote(row, tool, lane.retry), private: lane.private, ...(lane.planId ? { planId: lane.planId, planStep: lane.planStep } : {}) });
   }
+}
+
+/** Whose turn a parked lane is: a step's node, a plan's lead, or the node that asked (a crew plan's shared question has several). */
+async function laneNode(prisma: PrismaClient, tool: NodeToolCard, lane: ParkedLane): Promise<string> {
+  if (!sharedTask(tool) || !lane.planId) return tool.nodeId;
+  if (lane.planStep) return (await prisma.nodeStep.findUnique({ where: { missionId_id: { missionId: lane.planId, id: lane.planStep } }, select: { nodeId: true } }))?.nodeId ?? tool.nodeId;
+  return (await prisma.nodeMission.findUnique({ where: { id: lane.planId }, select: { leadNodeId: true } }))?.leadNodeId ?? tool.nodeId;
 }
 
 const watching = new Set<string>();

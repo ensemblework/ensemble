@@ -27,8 +27,11 @@ import { nodeSpace } from "./spaces.js";
 import { BUNDLED_SKILLS, chooseSkills, inlineGuidance, ownerSkills, recentSkillReads, type CatalogueSkill, type SkillChoice, type SkillGuidance } from "./skills.js";
 import { roomSettings } from "./store.js";
 import { taskOfOperation } from "./task-assignment.js";
-import { charterOf } from "./templates.js";
+import { charterOf, soloCharter, workCharter } from "./templates.js";
 import { computerFilesOn } from "./tools.js";
+import { roleCharter } from "./charters.js";
+import { coordinates } from "./lead-tier.js";
+import { activeHeuristics } from "./heuristics.js";
 
 /** Tokens per tier. The stable tier's is above any real node's (an 8,000-character charter included), so a rule is never left out. */
 export const NODE_BUDGETS = { stable: 6_000, context: 4_000 } as const;
@@ -67,6 +70,11 @@ export type NodeFacts = {
   computerWorkAsks: boolean;
   /** It leads the crew this room is. */
   leadsHere: boolean;
+  /**
+   * ...and the crew has members, so it coordinates (node/lead-tier.ts): its own hands, computer work, coding
+   * sessions and own work are left out; it hands work to members and reads.
+   */
+  coordinates?: boolean;
   /** The crew's lead, as it is mentioned. */
   lead: string;
   /** The lead of this crew room: the owner's nodes outside it. */
@@ -115,8 +123,10 @@ export function nodeSections(facts: NodeFacts): SectionRequest[] {
     return sections;
   }
 
-  // Its own hands on the computer only where its owner started the turn and reads alone (node/device-tools.ts).
-  const hands = ownerOnly && !fromNonOwner;
+  // Its own hands on the computer only where its owner started the turn and reads alone (node/device-tools.ts);
+  // a crew lead that coordinates has none (node/lead-tier.ts).
+  const lead = facts.coordinates === true;
+  const hands = ownerOnly && !fromNonOwner && !lead;
   const kind = facts.room.kind;
   const dm = kind === "dm";
   const room = kind === "room";
@@ -133,9 +143,9 @@ export function nodeSections(facts: NodeFacts): SectionRequest[] {
     stable("node/14-live");
     stable("node/15-cli-sign-in");
   }
-  if (!fromNonOwner) stable("node/16-papers");
-  stable("node/17-coding", { run_profile: facts.runProfile });
-  if (!step && !fromNonOwner) {
+  if (!fromNonOwner && !lead) stable("node/16-papers");
+  if (!lead) stable("node/17-coding", { run_profile: facts.runProfile });
+  if (!step && !fromNonOwner && !lead) {
     stable("node/18-own-work");
     if (ownerOnly) stable("node/19-create");
   }
@@ -143,7 +153,8 @@ export function nodeSections(facts: NodeFacts): SectionRequest[] {
     stable("node/20-step");
     stable("node/21-step-rules");
   }
-  if (!step && facts.leadsHere) stable("node/22-lead");
+  // The lead's charter as coordinator (with members), else the plan rules of a lead with its own hands.
+  if (!step && facts.leadsHere) stable(lead ? "node/22-lead" : "node/22-lead-solo");
   if (!step && !fromNonOwner && (dm || room)) stable("node/23-delegate");
   if (!step && !fromNonOwner && (facts.leadsHere || dm || room)) stable("node/24-crew-add");
   if (!step && kind === "crew" && !facts.leadsHere) stable("node/25-crew-member", { lead: facts.lead });
@@ -159,7 +170,10 @@ export function nodeSections(facts: NodeFacts): SectionRequest[] {
   if (!step) stable("node/37-board");
   stable("node/38-remember");
   if (facts.computerFiles) stable("node/39-computer-files");
-  if (fromNonOwner) stable("node/44-sessions-not-owner");
+  // Agent sessions are its members' (a coordinating lead hands code to them).
+  if (lead) {
+    // none
+  } else if (fromNonOwner) stable("node/44-sessions-not-owner");
   else {
     stable("node/40-sessions");
     if (!step) stable("node/41-sessions-said");
@@ -179,7 +193,8 @@ export function nodeSections(facts: NodeFacts): SectionRequest[] {
       if (facts.crewOthers.length) context(facts.crewTitle ? "node/53-crew-others" : "node/53-crew-others-no-crew", 2, { nodes: facts.crewOthers.join(", ") });
     }
   }
-  if (facts.helpers.length) context("node/54-helpers", 2, { helpers: facts.helpers.join(", ") });
+  // node_delegate reaches helpers; a coordinating lead has none of its own work and gives it to members instead.
+  if (facts.helpers.length && facts.coordinates !== true) context("node/54-helpers", 2, { helpers: facts.helpers.join(", ") });
   if (facts.rooms.length > 1) context("node/55-rooms", 3, { rooms: facts.rooms.join("; ") });
   if (facts.skills) context("node/56-skills", 1, { skills: facts.skills });
   context("node/57-memories", 4, { memories: facts.memories.map((memory) => `- ${memory}`) }, "memories");
@@ -238,14 +253,18 @@ export function assembleNode(facts: NodeFacts, packet: readonly SectionRequest[]
   return assemble({ surface: "node", sections: [...nodeSections(facts), ...packet], vars: { owner: facts.owner, name: facts.name, slug: facts.slug, role: facts.role, no_reply: NO_REPLY }, budgets: NODE_BUDGETS });
 }
 
-/** The turn packet (the user message): the room's new messages, a note for this turn and the work board; a step's update. */
-export function packetSections(input: { work: boolean; note: string | null; room: string; lines: string[]; calledAt: number; board: string; facts?: string[] }): SectionRequest[] {
+/**
+ * The turn packet (the user message): the room's new messages, a note for this turn, the crew board (a crew lead's
+ * turn while its plan is live, node/board.ts) and the work board; a step's update.
+ */
+export function packetSections(input: { work: boolean; note: string | null; room: string; lines: string[]; calledAt: number; board: string; facts?: string[]; crewBoard?: string }): SectionRequest[] {
   if (input.work) return [input.note === null ? { name: "node/83-packet-continue", tier: "volatile" } : { name: "node/83-packet-step", tier: "volatile", vars: { note: input.note } }];
   return [
     input.calledAt > 0
       ? { name: "node/80-packet-backlog", tier: "volatile", vars: { room: input.room, earlier: input.lines.slice(0, input.calledAt), called: input.lines.slice(input.calledAt) } }
       : { name: "node/80-packet-new", tier: "volatile", vars: { room: input.room, messages: input.lines } },
     ...(input.note ? [{ name: "node/81-packet-update", tier: "volatile", vars: { note: input.note } } satisfies SectionRequest] : []),
+    ...(input.crewBoard ? [{ name: "node/82-packet-crew-board", tier: "volatile", vars: { board: input.crewBoard } } satisfies SectionRequest] : []),
     ...(input.board ? [{ name: "node/82-packet-board", tier: "volatile", vars: { board: input.board } } satisfies SectionRequest] : []),
     ...(input.facts?.length ? [{ name: "node/86-packet-turn", tier: "volatile", vars: { facts: input.facts } } satisfies SectionRequest] : []),
   ];
@@ -382,6 +401,7 @@ async function nodeFacts(prisma: PrismaClient, input: NodeTurnInput, config: Con
         computerFiles: false,
         computerWorkAsks: false,
         leadsHere: false,
+        coordinates: false,
         lead: "",
         crewOutside: [],
         crewTitle: null,
@@ -444,12 +464,19 @@ async function nodeFacts(prisma: PrismaClient, input: NodeTurnInput, config: Con
   const personName = new Map(people.map((row) => [row.id, row.name?.trim() || row.email.split("@")[0]!]));
   const { responsibilities: duties, leadNodeIds } = roomSettings(room);
   const leadsHere = room.kind === "crew" && leadNodeIds.includes(node.id);
+  // Members that can take work: a lead whose members are all paused works by itself.
+  const working = members.flatMap((row) => (row.nodeId && (row.nodeId === node.id || (nodeById.get(row.nodeId)?.status === "active" && !nodeById.get(row.nodeId)?.parentNodeId)) ? [row.nodeId] : []));
+  const leading = coordinates({ roomKind: room.kind, leadNodeIds, memberNodeIds: working, nodeId: node.id, step, helper: false, rules: activeHeuristics().crew });
   const leadHandle = members.find((row) => row.nodeId && leadNodeIds.includes(row.nodeId))?.handle;
+  // In a crew each member's line says what it does, what it runs on and what it is doing now.
+  const busy = room.kind === "crew" ? await workloads(prisma, members.flatMap((row) => (row.nodeId && row.nodeId !== node.id ? [row.nodeId] : []))) : new Map<string, string[]>();
   const roster = members.map((member) => {
     if (member.nodeId) {
       const other = nodeById.get(member.nodeId);
       const whose = member.userId === node.userId ? "your owner's" : `${personName.get(member.userId) ?? "someone"}'s`;
-      return `- @${member.handle}: ${member.nodeId === node.id ? "you" : `${whose} node “${other?.name ?? member.handle}” (${other?.role ?? "node"})`}`;
+      if (member.nodeId === node.id) return `- @${member.handle}: you`;
+      const base = `- @${member.handle}: ${whose} node “${other?.name ?? member.handle}” (${other?.role ?? "node"})`;
+      return room.kind === "crew" && other ? `${base}${memberLine(other, leadNodeIds.includes(other.id), busy.get(other.id) ?? [])}` : base;
     }
     const focus = duties[member.userId];
     return `- @${member.handle}: ${personName.get(member.userId) ?? "a person"}${member.userId === node.userId ? " (your owner)" : ""}${focus ? `, handles ${focus}` : ""}`;
@@ -458,13 +485,16 @@ async function nodeFacts(prisma: PrismaClient, input: NodeTurnInput, config: Con
   return {
     facts: {
       ...base,
-      charter: charterOf(node),
+      // In a crew (or its step): its own charter, else its crew role's (node/charters.ts), worked out here and never
+      // written to the node. Elsewhere it works by the charter it had (templates.ts soloCharter).
+      charter: room.kind === "crew" || step ? workCharter(node) : soloCharter(node),
       room: { title: room.title, kind: room.kind },
       roster,
       runProfile: agentDefaults(pickRunProfile(settings, node.runProfileId)),
       computerFiles: computerFilesOn(node),
       computerWorkAsks: computerWorkAsks(node),
       leadsHere,
+      coordinates: leading,
       lead: leadHandle ? `@${leadHandle}` : "the lead",
       ...(await crewOf(prisma, node, room, members, teammates)),
       helpers: helpers.map((row) => `@${row.slug}`),
@@ -486,6 +516,29 @@ async function nodeFacts(prisma: PrismaClient, input: NodeTurnInput, config: Con
       left: { memories: memories.left, context: workspace?.left ?? 0 },
     },
   };
+}
+
+/** The steps each node is working on in live missions, as "s2-ab12cd (build)". */
+async function workloads(prisma: PrismaClient, nodeIds: string[]): Promise<Map<string, string[]>> {
+  if (!nodeIds.length) return new Map();
+  const rows = await prisma.nodeStep.findMany({ where: { nodeId: { in: nodeIds }, status: "working", mission: { status: { in: ["running", "replanning", "reporting"] } } }, select: { id: true, kind: true, nodeId: true }, take: 40 });
+  const busy = new Map<string, string[]>();
+  for (const row of rows) busy.set(row.nodeId, [...(busy.get(row.nodeId) ?? []), `${row.id} (${row.kind})`]);
+  return busy;
+}
+
+/**
+ * A crew member's line after its name: its role in one sentence (its own charter's first sentence when its owner
+ * wrote one, else its role's, node/charters.ts), its model, and what it is doing now.
+ */
+export function memberLine(node: Pick<NodeAgent, "charter" | "templateId" | "role" | "slug" | "model" | "provider">, lead: boolean, working: readonly string[]): string {
+  const role = roleCharter(node);
+  const own = charterOf(node).trim();
+  const written = own && own !== role?.charter ? own.replace(/\s+/g, " ").split(/(?<=[.!?])\s/)[0]!.slice(0, 140) : "";
+  const what = written || (lead ? "leads the crew" : (role?.line ?? ""));
+  const model = node.model ? `${node.model}${node.provider ? ` (${node.provider})` : ""}` : "the default model";
+  const now = working.length ? `busy on ${working.slice(0, 3).join(", ")}` : "free";
+  return `${what ? `: ${what}` : ""}; ${model}; ${now}`;
 }
 
 /**

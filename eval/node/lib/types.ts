@@ -3,7 +3,7 @@
  */
 import type { World, Owner } from "./world.js";
 
-export type Suite = "core" | "crew" | "hard" | "orch" | "code" | "work";
+export type Suite = "core" | "crew" | "hard" | "orch" | "code" | "work" | "collab";
 
 /** Where a check's answer comes from: the reply text, the database or files, the trace of tools, live ground truth, or the rubric judge. */
 export type CheckKind = "reply" | "state" | "trace" | "truth" | "judge";
@@ -54,8 +54,8 @@ export type TaskContext = {
   log: (line: string) => void;
   /** Things to stop or remove when the run ends (a local web server, say). */
   onCleanup: (work: () => Promise<void> | void) => void;
-  /** A node from a template, on the run's agent and model; its DM becomes `rooms[key]` (and `rooms.main` for the first). */
-  makeNode: (key: string, templateId: string, options?: { name?: string; slug?: string }) => Promise<MadeNode>;
+  /** A node from a template (null: a plain node, no template, empty charter), on the run's agent and model; its DM becomes `rooms[key]` (and `rooms.main` for the first). */
+  makeNode: (key: string, templateId: string | null, options?: { name?: string; slug?: string }) => Promise<MadeNode>;
   /** A crew of nodes made before, led by `lead`; its room becomes `rooms[key]`. */
   makeCrew: (key: string, title: string, members: string[], lead: string) => Promise<string>;
   /** A call to Ensemble's API as the owner; throws unless it answers 2xx. */
@@ -91,6 +91,14 @@ export type ComputerControl = {
   isOnline: () => Promise<boolean>;
   /** What the computer's own database still holds: runs not ended, resource claims, leases on ended runs. */
   inspect: () => Promise<{ liveJobs: number; claims: number; leases: number }>;
+  /**
+   * Asks a question from a run the computer holds (`jobId`: Ensemble's id), as the run's agent asks one:
+   * a pending decision on the computer that its remote loop takes to Ensemble by the same route. Only
+   * the agent does not wait on it. Resolves to the computer's own id of the question.
+   */
+  ask: (jobId: string, question: { title: string; options?: string[]; recommended?: string | null }) => Promise<string>;
+  /** How a question asked so ended on the computer. */
+  decision: (localId: string) => Promise<{ status: string; decision: string | null; reason: string | null; decidedAt: string | null } | null>;
   /** The computer's folders: its state (sessions), workspace (Code's own folder) and temporary files. */
   dirs: { root: string; state: string; workspace: string; tmp: string };
 };
@@ -107,6 +115,12 @@ export type Message = {
   media: Array<{ evidenceId: string | null; kind: string | null; name: string | null; mime: string | null; size: number | null }>;
   tools: Array<{ name: string; state: string }>;
   at: string;
+  /** The plan (its card's message id) the message belongs to: shown inside the plan card, not the timeline (approvals excepted). Absent in older evidence. */
+  planId?: string | null;
+  /** Shown only to other accounts, not the owner. Absent in older evidence. */
+  hidden?: boolean;
+  /** A plan card's note line(s), where the checkout writes one (`data.note` / `data.notes`). */
+  notes?: number;
 };
 
 export type ToolCall = { name: string; ok: boolean; input: string; output: string; node: string | null };
@@ -121,17 +135,24 @@ export type Evidence = {
   tools: ToolCall[];
   /** The agent's own calls (its shell, files, web, and Ensemble's tools over MCP), from its session log when it keeps one. */
   agentTools: Array<{ name: string; session: string }>;
-  turns: Array<{ node: string; reason: string; status: string; error: string | null; receipts: unknown[]; startedAt: string; finishedAt: string | null }>;
+  turns: Array<{ node: string; reason: string; status: string; error: string | null; receipts: unknown[]; startedAt: string; finishedAt: string | null; planStep?: string | null; id?: string; tokensIn?: number | null; tokensOut?: number | null }>;
   tasks: Array<{ id: string; title: string; notes: string; description: string; status: string; owner: string; due: string | null; startsAt: string | null; createdBy: string; createdAt: string; seeded: boolean }>;
   pages: Array<{ id: string; title: string; text: string; taskId: string | null; createdAt: string; seeded: boolean }>;
   memories: Array<{ node: string; content: string }>;
   routines: Array<{ kind: string; id: string; title: string; when: string | null; detail: string }>;
-  missions: Array<{ id: string; status: string; goal: string | null; steps: Array<{ id: string; node: string; kind: string; status: string; outcome: string; attempt: number; result: string | null }> }>;
-  runs: Array<{ id: string; node: string; jobId: string; status: string; sessionId: string | null; planStep: string | null; prompt: string }>;
-  jobs: Array<{ id: string; provider: string; model: string; status: string; error: string | null; kind: string }>;
+  /** Plans; the times, executors, packet versions and attempts are absent in older evidence. */
+  missions: Array<{ id: string; status: string; goal: string | null; createdAt?: string; endedAt?: string | null; steps: PlanStep[] }>;
+  runs: Array<{ id: string; node: string; jobId: string; status: string; sessionId: string | null; planStep: string | null; prompt: string; createdAt?: string; attempt?: number; model?: string | null }>;
+  jobs: Array<{ id: string; provider: string; model: string; status: string; error: string | null; kind: string; createdAt?: string; startedAt?: string | null; finishedAt?: string | null }>;
   cards: CardLog[];
   /** Copilot (or other agent) sessions the run made, by id. */
   sessions: string[];
+  /**
+   * Each agent session with whose it is (a node's conversation, or a coding run's node and plan step) and
+   * the files its own tool calls wrote, from its log. Absent in older evidence; empty writes when the log
+   * keeps none.
+   */
+  agentSessions?: AgentSession[];
   usage: Usage;
   extra: Record<string, unknown>;
 };
@@ -152,7 +173,29 @@ export type Usage = {
   models: string[];
 };
 
-export type CardLog = { id: string; type: string; answer: string; answered: boolean; at: string; note?: string };
+/** A plan step as the evidence keeps it. */
+export type PlanStep = {
+  id: string;
+  node: string;
+  kind: string;
+  status: string;
+  outcome: string;
+  attempt: number;
+  result: string | null;
+  executor?: string;
+  packetVersion?: number;
+  supersededBy?: string | null;
+  createdAt?: string;
+  startedAt?: string | null;
+  endedAt?: string | null;
+  attempts?: Array<{ n: number; outcome: string | null; reason: string | null; startedAt: string | null; endedAt: string | null }>;
+};
+
+/** `unreadWrites`: file-writing calls whose files its log does not name readably (absent in older evidence). */
+export type AgentSession = { id: string; kind: string; node: string | null; step: string | null; job: string | null; tools: number; writes: string[]; unreadWrites?: number; tokensIn?: number; tokensOut?: number; credits?: number };
+
+/** A card the harness answered (or could not): `at` when it answered, `raisedAt` when the card appeared (absent in older files). */
+export type CardLog = { id: string; type: string; answer: string; answered: boolean; at: string; note?: string; raisedAt?: string };
 
 export type GradeInput = { ev: Evidence; truth: Record<string, string>; judge: Judge; data: Record<string, unknown> };
 
@@ -185,7 +228,22 @@ export type Task = {
   relay?: boolean;
   /** The task kills and restarts the computer's process: the run then keeps the computer's database on disk. */
   restartsComputer?: boolean;
+  /**
+   * Collaboration measures (lib/collab.ts), saved as columns of the result beside the checks: numbers
+   * (null where a measure cannot be decided) and the details behind them for the trace.
+   */
+  collab?: (input: GradeInput) => CollabResult;
+  /** The owner answers this task's cards no sooner than this many seconds after they appear (the run's --card-delay when that is longer). */
+  cardDelayS?: number;
+  /**
+   * Run as a real owner has it (as `--realistic` does for every task): the owner's turns handed to the
+   * computer as hosted Ensemble does (relay), a run profile with the product's own defaults (only the
+   * agent, model and effort chosen), and cards answered 90 s late unless `cardDelayS` or `--card-delay` says otherwise.
+   */
+  realistic?: boolean;
 };
+
+export type CollabResult = { metrics: Record<string, number | null>; details: Record<string, unknown> };
 
 export type Capability = "tool-journal" | "code-tab-harness";
 
@@ -233,6 +291,10 @@ export type RunResult = {
   sessions: string[];
   trace: string;
   startedAt: string;
+  /** Collaboration measures, for a task that has them (lib/collab.ts). */
+  collab?: Record<string, number | null>;
+  /** Run as a real owner has it (relayed turns, the product's default run profile, late cards). */
+  realistic?: boolean;
 };
 
 export type CleanupEntry = { agent: string; id: string; kind: string; task: string | null; deleted: boolean; note?: string };
@@ -244,6 +306,13 @@ export type Saved = {
   agent: string;
   model: string;
   judgeModel: string;
+  /** Node and run-profile effort, the coding sessions' model and how late the owner answered cards; absent in older files (effort unset, sessions on `model`, cards at once). */
+  effort?: string | null;
+  sessionModel?: string;
+  cardDelayS?: number;
+  /** `--realistic`, and `--run-mode` when given. */
+  realistic?: boolean;
+  runMode?: string | null;
   tasks: string[];
   repeat: number;
   startedAt: string;

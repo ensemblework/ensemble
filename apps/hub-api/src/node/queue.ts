@@ -17,6 +17,11 @@
  *
  * Each row keeps what happened to it in `outcome` (`TurnOutcomeName`), apart from `status`, which keeps
  * its four values: a parked, merged, skipped or stopped turn is `done` there, a retried one `failed`.
+ *
+ * A plan's turn, a run's end or a watchdog note whose model runs on its owner's paired computer while none is
+ * online waits for one (`parkOffline`): a queued row with outcome `offline` that checks every
+ * `offline.checkSeconds` and runs once a computer is back, for at most `offline.waitMinutes`; its step's card
+ * says what it waits for. After that its step ends blocked, with words for its lead, not the raw error.
  */
 import type { FastifyInstance } from "fastify";
 import type { NodeMessage, NodeTurn, Prisma, PrismaClient } from "@prisma/client";
@@ -35,6 +40,9 @@ import { forgetTurnMedia } from "./media.js";
 import { actedCalls, uncertainCalls } from "./journal.js";
 import { ownerMessageCase, recordSteer, recoverSteers, settleSteers, type SteerKind, type Worker } from "./steering.js";
 import { groupMode, recoverRounds, roundTurnEnded, startRound, type RoundTurn } from "./groups.js";
+import { endUnblockTurn, UNBLOCK_REASON } from "./escalation.js";
+import { notePlan, stepProgress } from "./plans.js";
+import { ONLINE_MS } from "../devices/constants.js";
 
 const PARALLEL = Math.max(1, Number(process.env.ENSEMBLE_NODE_PARALLEL ?? 4) || 4);
 /** Conversation turns in parallel on this server (kept apart from work, so talking never waits behind work). */
@@ -253,6 +261,8 @@ export async function queueTurn(app: FastifyInstance, request: TurnRequest): Pro
             planStep: request.planStep ?? null,
             ...(starting.length ? { id: { notIn: starting } } : {}),
             ...(conversation ? { operationId: null, originTurnId: null, peerRequestId: null, reason: { notIn: [...BOUND_REASONS] } } : {}),
+            // A lead's unblock turn joins only another one (node/escalation.ts): never its plan's report or re-plan turn.
+            ...(!conversation ? (request.reason === UNBLOCK_REASON ? { reason: UNBLOCK_REASON } : { reason: { not: UNBLOCK_REASON } }) : {}),
           },
         });
   if (queued) {
@@ -527,8 +537,15 @@ function schedule(app: FastifyInstance, turn: Pick<NodeTurn, "id" | "nodeId" | "
 
 async function execute(app: FastifyInstance, turnId: string): Promise<void> {
   const prisma = app.prisma;
-  const head = await prisma.nodeTurn.findUnique({ where: { id: turnId }, select: { lane: true, nodeId: true, roomId: true, originTurnId: true, planId: true, planStep: true, snapshotSeq: true, triggerMessageId: true } });
+  const head = await prisma.nodeTurn.findUnique({ where: { id: turnId }, select: { id: true, lane: true, nodeId: true, roomId: true, originTurnId: true, planId: true, planStep: true, snapshotSeq: true, triggerMessageId: true, reason: true, outcome: true, status: true, userId: true, createdAt: true } });
   if (!head) return;
+  // Waiting for its owner's computer: it runs once one is back, or once it has waited its longest (then it fails and its step ends).
+  if (head.status === "queued" && head.outcome === "offline" && !(await computerBack(prisma, head.userId)) && (await offlineFor(prisma, head)) < activeHeuristics(app.log).offline.waitMinutes * 60_000) {
+    const runAfter = new Date(Date.now() + activeHeuristics(app.log).offline.checkSeconds * 1000);
+    const waited = await prisma.nodeTurn.updateManyAndReturn({ where: { id: turnId, status: "queued" }, data: { runAfter } });
+    if (waited[0]) scheduleLater(app, waited[0]);
+    return;
+  }
   const work = isWorkLane(head.lane) || Boolean(head.planStep);
   const pool = work ? workPool : talkPool;
   const own = work ? nodePool(head.nodeId) : null;
@@ -538,6 +555,10 @@ async function execute(app: FastifyInstance, turnId: string): Promise<void> {
   // Cut off by its computer (subscriptions/relay.ts): resumed by another turn, or the same turn again, whose end settles what it holds.
   let continues = false;
   let again: NodeTurn | null = null;
+  /** Another turn goes on with this one's work (tried again later, or waiting for its computer): what it holds stays held. */
+  let carried = false;
+  /** This process ran the turn (its row was queued and it took it). */
+  let ran = false;
   try {
     // In `live` before its row says running, so a stop, an interrupt or a merge never misses it in between; a turn
     // whose row is no longer queued (stopped, dropped, or already taken) leaves again without running.
@@ -549,13 +570,20 @@ async function execute(app: FastifyInstance, turnId: string): Promise<void> {
     try {
       const [turn] = await prisma.nodeTurn.updateManyAndReturn({ where: { id: turnId, status: "queued" }, data: { status: "running", outcome: "running" } });
       if (!turn) return;
+      ran = true;
       if (claimHook) await claimHook(turnId);
       Object.assign(entry, liveFields(turn), { claimed: true });
       const outcome = await runNodeTurn(app, turn, { dispatch: (message) => dispatchMessage(app, message), signal: controller.signal });
       if (outcome.status === "retry") {
         // The model's rate limit, or the owner's agent exiting before anything acted: the same turn again a little later, without a message in the room.
         await prisma.nodeTurn.update({ where: { id: turnId }, data: { status: "failed", outcome: "retry", error: truncateText(outcome.error ?? "Rate limited.", 500), finishedAt: new Date() } });
-        await retryLater(app, turn);
+        carried = await retryLater(app, turn);
+        return;
+      }
+      if (outcome.status === "offline") {
+        // Its model runs on its owner's computer and none can take it: it waits for one, or gives up after its longest wait.
+        await prisma.nodeTurn.update({ where: { id: turnId }, data: { status: "failed", outcome: "offline", error: truncateText(outcome.error ?? "Its computer is offline.", 500), finishedAt: new Date() } });
+        carried = await parkOffline(app, turn, outcome.computer ?? "your computer");
         return;
       }
       if (outcome.status === "coalesced") {
@@ -577,6 +605,7 @@ async function execute(app: FastifyInstance, turnId: string): Promise<void> {
           data: { status: "failed", outcome: "interrupted", model: outcome.model ?? null, credits: outcome.credits ?? null, error: truncateText(outcome.error ?? "Interrupted.", 500), finishedAt: new Date() },
         });
         continues = await resumeTurn(app, turn, outcome.resume.cut, outcome.resume.mayHaveRun, outcome.resume.ownCalls, outcome.resume.attempt);
+        carried = continues;
         return;
       }
       await prisma.nodeTurn.update({
@@ -590,8 +619,8 @@ async function execute(app: FastifyInstance, turnId: string): Promise<void> {
           finishedAt: new Date(),
         },
       });
-      // A parked turn's step goes on working: its owner's answer wakes it. A stopped one already ended its step.
-      if (outcome.status !== "done" && outcome.status !== "parked" && outcome.status !== "cancelled") await planTurnEnded(app, turn, outcome.error ? `Its node could not take its turn: ${truncateText(outcome.error, 300)}` : "Its node could not take its turn.");
+      // A parked turn's step goes on working: its owner's answer wakes it. A stopped one already ended its step. An unblock turn holds no step of its own.
+      if (outcome.status !== "done" && outcome.status !== "parked" && outcome.status !== "cancelled" && turn.reason !== UNBLOCK_REASON) await planTurnEnded(app, turn, outcome.error ? `Its node could not take its turn: ${truncateText(outcome.error, 300)}` : "Its node could not take its turn.");
     } finally {
       // Additions it never took are answered by the next turn, which reads their messages as usual.
       const left = closeSteering(turnId);
@@ -604,9 +633,10 @@ async function execute(app: FastifyInstance, turnId: string): Promise<void> {
     const failed = await prisma.nodeTurn
       .update({ where: { id: turnId }, data: { status: "failed", outcome: "failed", error: truncateText(safePublicError(error), 500), finishedAt: new Date() } })
       .catch(() => null);
-    if (failed) await planTurnEnded(app, failed, "Its node's turn failed.").catch((problem: unknown) => app.log.error({ err: problem }, "Could not settle a plan turn"));
+    if (failed && failed.reason !== UNBLOCK_REASON) await planTurnEnded(app, failed, "Its node's turn failed.").catch((problem: unknown) => app.log.error({ err: problem }, "Could not settle a plan turn"));
   } finally {
     slot.give();
+    if (ran && !continues && !carried && !again) await turnChainEnded(app, head).catch((error: unknown) => app.log.warn({ err: error, turnId }, "Could not settle what a turn held"));
     if (again) schedule(app, again);
     // Held captures its owner sent while it ran, which its reply did not show (evidence/held.ts); a turn that goes on shows its own.
     if (head.roomId && !continues) await deliverAfterTurn(app, { nodeId: head.nodeId, roomId: head.roomId, chain: head.originTurnId ?? turnId }).catch((error: unknown) => app.log.warn({ err: error, turnId }, "Could not show released captures"));
@@ -645,12 +675,12 @@ function scheduleLater(app: FastifyInstance, turn: Pick<NodeTurn, "id" | "nodeId
   delayed.set(timer, done);
 }
 
-/** The same turn again later, as a queued row: a restart runs it, a Stop drops it. */
-async function retryLater(app: FastifyInstance, turn: NodeTurn): Promise<void> {
+/** The same turn again later, as a queued row: a restart runs it, a Stop drops it. False when its node cannot take it. */
+async function retryLater(app: FastifyInstance, turn: NodeTurn, wait?: { runAfter: Date; outcome: "offline" }): Promise<boolean> {
   const node = await app.prisma.nodeAgent.findUnique({ where: { id: turn.nodeId }, select: { status: true } });
   if (node?.status !== "active") {
-    await planTurnEnded(app, turn, "Its node was paused before it could try again.");
-    return;
+    if (turn.reason !== UNBLOCK_REASON) await planTurnEnded(app, turn, "Its node was paused before it could try again.");
+    return false;
   }
   const next = await app.prisma.nodeTurn.create({
     data: {
@@ -663,7 +693,8 @@ async function retryLater(app: FastifyInstance, turn: NodeTurn): Promise<void> {
       private: turn.private,
       planId: turn.planId,
       planStep: turn.planStep,
-      attempt: turn.attempt + 1,
+      // Waiting for a computer is not a try: the rate limit's tries stay as they were.
+      attempt: wait ? turn.attempt : turn.attempt + 1,
       lane: turn.lane,
       audience: turn.audience,
       peerRequestId: turn.peerRequestId,
@@ -672,11 +703,101 @@ async function retryLater(app: FastifyInstance, turn: NodeTurn): Promise<void> {
       spaceId: turn.spaceId,
       snapshotSeq: turn.snapshotSeq,
       deadlineAt: turn.deadlineAt,
-      runAfter: new Date(Date.now() + retryDelays[Math.min(turn.attempt, retryDelays.length - 1)]!),
-      outcome: "queued",
+      runAfter: wait?.runAfter ?? new Date(Date.now() + retryDelays[Math.min(turn.attempt, retryDelays.length - 1)]!),
+      outcome: wait?.outcome ?? "queued",
+      operationId: null,
     },
   });
   scheduleLater(app, next);
+  return true;
+}
+
+/** Whether a computer of this owner is online (its runtime was seen in the last `ONLINE_MS`). */
+async function computerBack(prisma: PrismaClient, ownerId: string): Promise<boolean> {
+  return Boolean(await prisma.device.findFirst({ where: { userId: ownerId, revokedAt: null, lastSeenAt: { gte: new Date(Date.now() - ONLINE_MS) } }, select: { id: true } }));
+}
+
+/**
+ * How long a turn has waited for its computer: since the wait began, when the first try of its chain that found the
+ * computer offline (after its last try that did not) ended, or a waiting row was parked. A turn that queued or ran
+ * for 40 minutes before the computer went to sleep has waited only since then; the first park waits from now.
+ */
+async function offlineFor(prisma: PrismaClient, turn: Pick<NodeTurn, "id" | "originTurnId">): Promise<number> {
+  const chain = turn.originTurnId ?? turn.id;
+  const rows = await prisma.nodeTurn.findMany({ where: { OR: [{ id: chain }, { originTurnId: chain }] }, orderBy: { createdAt: "desc" }, take: 500, select: { outcome: true, status: true, createdAt: true, finishedAt: true } });
+  const now = Date.now();
+  let since = now;
+  for (const row of rows) {
+    if (row.outcome !== "offline") break;
+    // A try that found it offline counts from when it ended; a row parked to wait, from when it was parked.
+    const began = row.status === "queued" ? row.createdAt : row.finishedAt;
+    if (began) since = Math.min(since, began.getTime());
+  }
+  return now - since;
+}
+
+/** What its owner is told when a turn gave up waiting for their computer (never the raw error). */
+function offlineWords(turn: Pick<NodeTurn, "reason" | "planId" | "planStep">, handle: string, computer: string, minutes: number): string {
+  const what = turn.planId && !turn.planStep ? "could not write the plan's report" : turn.reason === "run" ? "could not report its agent run's result" : "could not finish what it was doing";
+  return `@${handle} ${what}: ${computer} was offline for ${minutes} minutes. Ask @${handle} again once ${computer} is back.`;
+}
+
+/**
+ * A turn whose model runs on its owner's offline computer waits for one: the same turn again, as a queued row with
+ * outcome `offline`, and its step's card (or its lead's plan card) says what it waits for. Past `offline.waitMinutes`
+ * it gives up: its step ends blocked with words for its lead (an unblock turn hears it), never the raw error. False
+ * when it does not wait (it gave up, or its node cannot take it).
+ */
+export async function parkOffline(app: FastifyInstance, turn: NodeTurn, computer: string): Promise<boolean> {
+  const rules = activeHeuristics(app.log).offline;
+  const waited = await offlineFor(app.prisma, turn);
+  if (waited >= rules.waitMinutes * 60_000) {
+    await gaveUpOffline(app, turn, computer, Math.round(waited / 60_000));
+    return false;
+  }
+  const parked = await retryLater(app, turn, { runAfter: new Date(Date.now() + rules.checkSeconds * 1000), outcome: "offline" });
+  if (!parked || !turn.planId) return parked;
+  const waits = `Waiting for ${computer} to come back online.`;
+  if (turn.planStep) await stepProgress(app.prisma, turn.planId, turn.planStep, waits).catch(() => undefined);
+  else await notePlan(app, turn.planId, waits).catch(() => false);
+  return true;
+}
+
+/**
+ * A turn gave up waiting for its owner's computer. A step ends blocked with words for its lead (an unblock turn
+ * hears it). Its owner is told in plain words for anything else: a run's end or a watchdog note outside a plan,
+ * and a lead's report, whose plan stays reporting (the watchdog asks for it again) rather than ending without one.
+ * The card no longer says it waits.
+ */
+async function gaveUpOffline(app: FastifyInstance, turn: NodeTurn, computer: string, minutes: number): Promise<void> {
+  const prisma = app.prisma;
+  if (turn.planStep && turn.planId) {
+    await planTurnEnded(app, turn, `${computer} was offline for ${minutes} minutes, so this could not go on. It can be tried again once ${computer} is back.`);
+    return;
+  }
+  const node = await prisma.nodeAgent.findUnique({ where: { id: turn.nodeId }, select: { slug: true, userId: true } });
+  const mission = turn.planId ? await prisma.nodeMission.findUnique({ where: { id: turn.planId }, select: { status: true } }) : null;
+  if (turn.planId) await notePlan(app, turn.planId, "").catch(() => false);
+  // A re-plan turn that gives up hands the step to the ladder (its owner's card); an unblock turn's chain ends by itself.
+  if (turn.planId && turn.reason !== UNBLOCK_REASON && mission?.status !== "reporting") await planTurnEnded(app, turn, "");
+  if (!node || !turn.roomId || (turn.planId && mission?.status !== "reporting")) return;
+  await postMessage(prisma, {
+    roomId: turn.roomId,
+    userId: node.userId,
+    authorKind: "node",
+    authorNodeId: turn.nodeId,
+    kind: "error",
+    body: offlineWords(turn, node.slug, computer, minutes),
+    data: { type: "computer_offline" },
+    visibleTo: [node.userId],
+    clientId: `offline:${turn.originTurnId ?? turn.id}`,
+  });
+}
+
+/** A turn ended and no other goes on with its work: what it held is given back (a lead's unblock, a question it left to its owner). */
+async function turnChainEnded(app: FastifyInstance, turn: { id: string; originTurnId: string | null; reason: string; planId: string | null; planStep: string | null }): Promise<void> {
+  if (turn.reason === UNBLOCK_REASON && turn.planId && !turn.planStep) await endUnblockTurn(app, turn.planId, turn.originTurnId ?? turn.id);
+  if (turn.reason === "attention" && !turn.planId) await (await import("./run-decisions.js")).releaseHeldQuestions(app, { turnId: turn.originTurnId ?? turn.id });
 }
 
 /** Whether a turn the model's rate limit stopped may try again. */
@@ -690,7 +811,7 @@ export async function stopTurns(app: FastifyInstance, nodeIds: readonly string[]
   const where = { ...(roomId === null ? {} : { roomId }), nodeId: { in: [...nodeIds] }, status: "queued" };
   // Queued rows first, then `live`: a turn being started meanwhile is either dropped here (its claim then finds
   // nothing) or already in `live`. Only the rows dropped here end their plan's part.
-  const dropped = await app.prisma.nodeTurn.updateManyAndReturn({ where, data: { status: "failed", outcome: "cancelled", error: "Stopped.", finishedAt: new Date() }, select: { id: true, planId: true, planStep: true } });
+  const dropped = await app.prisma.nodeTurn.updateManyAndReturn({ where, data: { status: "failed", outcome: "cancelled", error: "Stopped.", finishedAt: new Date() }, select: { id: true, planId: true, planStep: true, reason: true, originTurnId: true } });
   for (const entry of live.values()) {
     if ((roomId === null || entry.roomId === roomId) && nodeIds.includes(entry.nodeId)) {
       entry.controller.abort();
@@ -699,7 +820,8 @@ export async function stopTurns(app: FastifyInstance, nodeIds: readonly string[]
   }
   for (const turn of dropped) {
     stopped.add(turn.id);
-    if (turn.planId) await planTurnEnded(app, turn, "Stopped before it started.");
+    if (turn.planId && turn.reason !== UNBLOCK_REASON) await planTurnEnded(app, turn, "Stopped before it started.");
+    await turnChainEnded(app, turn).catch((error: unknown) => app.log.warn({ err: error, turnId: turn.id }, "Could not settle what a turn held"));
   }
   return stopped.size;
 }
@@ -752,7 +874,7 @@ export async function resumeTurn(
   const unsure = mayHaveRun.map((row) => `- ${row.tool}${row.label ? ` ${row.label}` : ""}`).join("\n");
   const own = ownCalls.map((row) => `- ${row.name}${row.summary ? `: ${row.summary}` : ""}`).join("\n");
   // A lead's report or re-plan turn is told where its plan stands when it starts (node/brain.ts): its old update is not repeated.
-  const leadPlanTurn = turn.reason === "plan" && Boolean(turn.planId) && !turn.planStep;
+  const leadPlanTurn = (turn.reason === "plan" || turn.reason === UNBLOCK_REASON) && Boolean(turn.planId) && !turn.planStep;
   const note = [
     `${CUT_OFF_NOTE} ${cut.by}, after it had started acting. Do not repeat what it already did: check first (node_sessions, the plan card, the workspace).`,
     unsure ? `These calls started but their result was never saved, so they may already have happened. Check each one before you do it again; the same call made again first answers that it may have run:\n${unsure}` : "",

@@ -44,6 +44,7 @@ import { openBridge, type OwnAnswer, type OwnAsk, type OwnJudge, type OwnToolEve
 import { codexMcpServers, copilotMcpServers, cursorWithoutOwnMcp, othersHome, type AgentMcpServer } from "./agent-mcp.js";
 import { agentBinary, agentEnv, codexEnv, refreshAgent } from "./detect.js";
 import { copilotEnv, copilotHasSession } from "./copilot.js";
+import { acpReply } from "./acp-output.js";
 import { copilotOutput } from "./copilot-output.js";
 import { acpPrompt, acpPromptCaps, claudeUserMessage, codexInput, copilotFiles, filesNote, saveTurnFiles, type SavedTurnFile, type TurnFile } from "./turn-files.js";
 import { answerAcpOwnTools, answerCodexOwnTools, chatHookCommand, claudeChatSettings, floorJudge, logAcpTool, OwnToolLog, OwnVerdicts, writeCopilotFloorPlugin } from "./own-tools.js";
@@ -677,7 +678,8 @@ const runCursor: Driver = async ({ spec, io, bin, folder, mcp, files, session, j
     },
     { jsonrpc: true },
   );
-  let reply = "";
+  // The reply is the agent's last message; what it wrote before a tool call is commentary (acp-output.ts).
+  const reply = acpReply();
   let stderr = "";
   let sessionId: string | null = null;
   // A reopened session replays its history first: that is not this turn's reply, but it shows what the
@@ -698,9 +700,12 @@ const runCursor: Driver = async ({ spec, io, bin, folder, mcp, files, session, j
     }
     const update = (params.update ?? {}) as { sessionUpdate?: string; content?: { type?: string; text?: string } };
     if (update.sessionUpdate === "agent_message_chunk" && update.content?.type === "text" && update.content.text) {
-      reply += update.content.text;
+      if (reply.chunk(update.content.text)) io.onDelta("\n\n");
       io.onDelta(update.content.text);
-    } else logAcpTool(tools, update as Record<string, unknown>);
+    } else {
+      if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") reply.tool(update as { sessionUpdate?: string; status?: unknown });
+      logAcpTool(tools, update as Record<string, unknown>);
+    }
   };
   createInterface({ input: child.stdout }).on("line", (line) => void rpc.receive(line));
   child.stderr.on("data", (chunk: Buffer) => {
@@ -729,7 +734,7 @@ const runCursor: Driver = async ({ spec, io, bin, folder, mcp, files, session, j
     const done = (await rpc.request("session/prompt", { sessionId, prompt: acpPrompt(titledOpening(spec, session), files, caps, "Cursor's agent") })) as { stopReason?: string; usage?: { inputTokens?: number; outputTokens?: number } };
     if (io.signal.aborted || done.stopReason === "cancelled") throw aborted();
     if (done.stopReason === "refusal") throw agentProblem("cursor-agent", "it refused the request");
-    return { text: reply.trim(), model, tokensIn: done.usage?.inputTokens ?? null, tokensOut: done.usage?.outputTokens ?? null, costUsd: null, session: session ? sessionId : null, oneOff: session ? null : sessionId, ...fromReplay("cursor-agent", session, overflow ? null : replayed) };
+    return { text: reply.text(), model, tokensIn: done.usage?.inputTokens ?? null, tokensOut: done.usage?.outputTokens ?? null, costUsd: null, session: session ? sessionId : null, oneOff: session ? null : sessionId, ...fromReplay("cursor-agent", session, overflow ? null : replayed) };
   } catch (error) {
     const thrown = io.signal.aborted ? aborted() : error instanceof AgentTurnError || error instanceof SessionGone || error instanceof SessionUnsupported ? error : agentProblem("cursor-agent", error instanceof Error ? error.message : String(error));
     // A message sent before the turn failed or was stopped is in the session all the same: the count goes with what is thrown (`notePromptsAfter`).
@@ -958,7 +963,7 @@ const runAcpTurn =
     const child = spawn(launch.program, launch.args, { cwd: folder, env: launch.env, stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide: true });
     child.stdin.on("error", () => undefined);
     const rpc = new RpcConnection((line) => child.stdin.writable && void child.stdin.write(line), { jsonrpc: true });
-    let reply = "";
+    const reply = acpReply();
     let stderr = "";
     let sessionId: string | null = null;
     let replaying = false;
@@ -978,9 +983,12 @@ const runAcpTurn =
       }
       const update = (params.update ?? {}) as { sessionUpdate?: string; content?: { type?: string; text?: string } };
       if (update.sessionUpdate === "agent_message_chunk" && update.content?.type === "text" && update.content.text) {
-        reply += update.content.text;
+        if (reply.chunk(update.content.text)) io.onDelta("\n\n");
         io.onDelta(update.content.text);
-      } else logAcpTool(tools, update as Record<string, unknown>);
+      } else {
+        if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") reply.tool(update as { sessionUpdate?: string; status?: unknown });
+        logAcpTool(tools, update as Record<string, unknown>);
+      }
     };
     createInterface({ input: child.stdout }).on("line", (line) => (antigravityAuthLink(line) ? rpc.close("not signed in") : void rpc.receive(line)));
     child.stderr.on("data", (chunk: Buffer) => {
@@ -1018,7 +1026,7 @@ const runAcpTurn =
       const done = (await rpc.request("session/prompt", { sessionId, prompt: acpPrompt(titledOpening(spec, session), files, caps, SUBSCRIPTION_INFO[id].label) })) as { stopReason?: string; usage?: { inputTokens?: number; outputTokens?: number } };
       if (io.signal.aborted || done.stopReason === "cancelled") throw aborted();
       if (done.stopReason === "refusal") throw agentProblem(id, "it refused the request");
-      return { text: reply.trim(), model: model ?? modelOption?.currentValue ?? null, tokensIn: done.usage?.inputTokens ?? null, tokensOut: done.usage?.outputTokens ?? null, costUsd: null, session: session ? sessionId : null, oneOff: session ? null : sessionId, ...fromReplay(id, session, launch.resume === "session/load" && !overflow ? replayed : null) };
+      return { text: reply.text(), model: model ?? modelOption?.currentValue ?? null, tokensIn: done.usage?.inputTokens ?? null, tokensOut: done.usage?.outputTokens ?? null, costUsd: null, session: session ? sessionId : null, oneOff: session ? null : sessionId, ...fromReplay(id, session, launch.resume === "session/load" && !overflow ? replayed : null) };
     } catch (error) {
       const thrown = io.signal.aborted ? aborted() : error instanceof AgentTurnError || error instanceof SessionGone || error instanceof SessionUnsupported ? error : agentProblem(id, error instanceof Error ? error.message : String(error));
       // A message sent before the turn failed or was stopped is in the session all the same: the count goes with what is thrown (`notePromptsAfter`).

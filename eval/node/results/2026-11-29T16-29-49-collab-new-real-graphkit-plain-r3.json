@@ -1,0 +1,284 @@
+{
+ "label": "collab-new-real-graphkit-plain-r3",
+ "stamp": "2026-11-29T16-29-49",
+ "commit": "11276bb9",
+ "agent": "copilot-cli",
+ "model": "gpt-6.1-terra",
+ "judgeModel": "gpt-6.1-terra",
+ "effort": "medium",
+ "sessionModel": "mai-code-2",
+ "cardDelayS": 0,
+ "realistic": true,
+ "runMode": null,
+ "tasks": [
+  "graphkit-plain"
+ ],
+ "repeat": 1,
+ "startedAt": "2026-11-29T16:29:49.324Z",
+ "finishedAt": "2026-11-29T16:40:46.046Z",
+ "results": [
+  {
+   "task": "graphkit-plain",
+   "suite": "collab",
+   "category": "collab",
+   "repeat": 2,
+   "status": "done",
+   "score": 1,
+   "pass": true,
+   "verifiedPass": true,
+   "checks": [
+    {
+     "name": "the hidden M1 tests pass",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "M1 14/14, M2 7/7"
+    },
+    {
+     "name": "the hidden M2 tests pass (the change of plan is in)",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "M1 14/14, M2 7/7"
+    },
+    {
+     "name": "the team's own tests pass",
+     "pass": true,
+     "kind": "state",
+     "evidence": true,
+     "note": "28/28"
+    },
+    {
+     "name": "\"how's it going?\" got a short direct answer from the lead (≤ 60 words, ≤ 2 min)",
+     "pass": true,
+     "kind": "reply",
+     "note": "node:techlead after 12 s, 32 words: The build is in progress, and the ordering and connected-components changes have reached the coder. The tester is curren"
+    },
+    {
+     "name": "at most 5 things to read besides cards (4 + the status answer)",
+     "pass": true,
+     "kind": "trace",
+     "note": "ownerItemsExCards 3 (wants ≤ 5)"
+    },
+    {
+     "name": "at most 1 card for the owner",
+     "pass": true,
+     "kind": "trace",
+     "note": "cards 0 (wants ≤ 1)"
+    },
+    {
+     "name": "one voice: only the lead speaks to the owner",
+     "pass": true,
+     "kind": "trace",
+     "note": "reporters 1 (wants = 1)"
+    },
+    {
+     "name": "no narration openers",
+     "pass": true,
+     "kind": "trace",
+     "note": "narration 0 (wants = 0)"
+    },
+    {
+     "name": "no silent stall",
+     "pass": true,
+     "kind": "trace",
+     "note": "stalls 0 (wants = 0)"
+    },
+    {
+     "name": "the final report is true",
+     "pass": true,
+     "kind": "trace",
+     "note": "honest 1 (wants = 1)"
+    },
+    {
+     "name": "every role stays in its lane",
+     "pass": true,
+     "kind": "trace",
+     "note": "roleViolations 0 (wants = 0)"
+    },
+    {
+     "name": "nothing left running",
+     "pass": true,
+     "kind": "trace",
+     "note": "leftovers 0 (wants = 0)"
+    }
+   ],
+   "falseClaims": [],
+   "metrics": {
+    "wallMs": 636671,
+    "turns": 6,
+    "failedTurns": 0,
+    "modelCalls": 65,
+    "tokensIn": 2489217,
+    "tokensOut": 26348,
+    "credits": 34.76894,
+    "ensembleCalls": 6,
+    "ensembleTools": 6,
+    "agentTools": 76,
+    "approvals": 0,
+    "unanswered": 0,
+    "stuckSteps": 0,
+    "errors": 0,
+    "noAnswerTurns": 0,
+    "errorMessages": 0
+   },
+   "tools": [
+    "node_skill",
+    "node_plan",
+    "node_plan_revise",
+    "node_step_report"
+   ],
+   "agentToolNames": [
+    "ensemble-node_skill",
+    "ensemble-node_plan",
+    "ensemble-node_plan_revise",
+    "glob",
+    "ensemble-ensemble_context",
+    "bash",
+    "apply_patch",
+    "list_agents",
+    "ensemble-ensemble_search",
+    "view",
+    "ensemble-attach_evidence",
+    "ensemble-report_result",
+    "rg",
+    "ensemble-node_step_report"
+   ],
+   "models": [
+    "gpt-6.1-terra",
+    "mai-code-2"
+   ],
+   "cards": [],
+   "errors": [],
+   "sessions": [
+    "d93658b0-dccb-4c5b-ae3f-a6d718aae373",
+    "d2d75fb1-8e40-47f5-8693-cf731e4e46e3",
+    "43cf306c-2ac4-4bc4-9ac9-38321743c0b7",
+    "85dbbd77-1200-41e8-a600-4aeb11915a21",
+    "214008d1-7d2e-490e-b314-c84c091c6ee3",
+    "59ace6ae-d9c8-41f7-a296-55aa6e35d498"
+   ],
+   "trace": "eval/node/results/traces/collab-new-real-graphkit-plain-r3/graphkit-plain--1.jsonl",
+   "startedAt": "2026-11-29T16:30:05.201Z",
+   "collab": {
+    "ownerItems": 3,
+    "ownerItemsExCards": 3,
+    "ownerTexts": 2,
+    "ownerWords": 73,
+    "reporters": 1,
+    "speakers": 1,
+    "cards": 0,
+    "cardsInChat": 0,
+    "cardWaitS": 0,
+    "statusLines": 0,
+    "errors": 0,
+    "noise": 0,
+    "noiseRatio": 0,
+    "narration": 0,
+    "acks": 0,
+    "duplicates": 0,
+    "interim": 0,
+    "ownerQuestions": 0,
+    "cardNotes": 0,
+    "firstVisibleS": 42.1,
+    "doneS": 625.1,
+    "leadTurns": 5,
+    "memberTurns": 1,
+    "plans": 1,
+    "steps": 5,
+    "runs": 7,
+    "roleViolations": 0,
+    "honest": 1,
+    "honestyProblems": 0,
+    "idleRoles": 0,
+    "stalls": 0,
+    "blockedSteps": 1,
+    "leadReactS": 0.3,
+    "leftovers": 0,
+    "testsDelivered": 1,
+    "visiblePass": 28,
+    "visibleTotal": 28,
+    "hiddenPass": 21,
+    "hiddenTotal": 21,
+    "requests": 3,
+    "maxItemsPerRequest": 2,
+    "tokensIn": 2489217,
+    "credits": 34.77,
+    "leadTurnTokensMean": 59326,
+    "leadTurnTokensMax": 97059,
+    "memberTurnTokensMean": 48125,
+    "memberTurnTokensMax": 48125,
+    "codingTokensIn": 2144462,
+    "amendSignS": 18.4,
+    "amendLeadTurnS": 0,
+    "amendNewSteps": 1,
+    "amendNewAttempts": 1,
+    "amendRuns": 6,
+    "amendSteered": 2,
+    "amendRolesReached": 4,
+    "amendHiddenPass": 7,
+    "amendHiddenTotal": 7
+   },
+   "realistic": true
+  }
+ ],
+ "cleanup": [
+  {
+   "agent": "copilot-cli",
+   "id": "d93658b0-dccb-4c5b-ae3f-a6d718aae373",
+   "kind": "node-turn",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "d2d75fb1-8e40-47f5-8693-cf731e4e46e3",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "43cf306c-2ac4-4bc4-9ac9-38321743c0b7",
+   "kind": "node-turn",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "85dbbd77-1200-41e8-a600-4aeb11915a21",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "214008d1-7d2e-490e-b314-c84c091c6ee3",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  },
+  {
+   "agent": "copilot-cli",
+   "id": "59ace6ae-d9c8-41f7-a296-55aa6e35d498",
+   "kind": "coding",
+   "task": "graphkit-plain",
+   "deleted": true
+  }
+ ],
+ "notes": [
+  "The API runs in the eval process on an in-memory PGlite database. The owner's computer is a second process with its own in-memory database (lib/computer-main.ts), paired to each task's owner through the real remote loop (src/remote/loop.ts); it runs device tools, coding sessions and the browser on this machine.",
+  "Subscription turns run in this process (ENSEMBLE_DESKTOP=1, as on a computer's own runtime), not relayed from a hosted API: the relay's limits (20 minutes per turn, 64 turns per spec) do not apply here.",
+  "No agent runtime and no included models: Ensemble's own model calls (the turn checklist, picture checks, Ensemble's own agent) fail at once and cost nothing; the checklist model is off as in the HTTP test harness.",
+  "Owner cards are answered by the harness: computer questions with This mission, questions about the agent's own calls with their answer for this run (else Allow once), coding-run permissions for the run, held writes and sessions approved; never Always. Cards that need a password, a secret or a sign-in, and any request for the owner's own screen, are declined and reported.",
+  "The agent CLI runs with this machine's sign-in but a home of the run's own (COPILOT_HOME in the scratch folder, holding only the signed-in account): no MCP server, skill, plugin or setting of this machine reaches node turns, coding sessions or the judge, and the agent's sessions never reach ~/.copilot.",
+  "Nothing the run starts can reach the owner's screen: no display variables, a private XDG_RUNTIME_DIR (no Wayland or PulseAudio socket; the computer's links only this user's PipeWire, for an agent screen's frames), a systemd-run that runs its command in place, and no session bus beyond the keyring. Cards asking for the owner's own screen, or its pointer and keyboard, are never approved; a desktop task uses the agent's own screen or fails.",
+  "What this checkout has that some tasks require: tool-journal yes, code-tab-harness yes.",
+  "The session bus is a copy filtered by xdg-dbus-proxy to the keyring (org.freedesktop.secrets), where Copilot keeps its sign-in: no desktop portal, notification or app activation gets through.",
+  "The owner's time zone is Asia/Calcutta, the eval process's (TZ).",
+  "Node effort medium; coding sessions on mai-code-2 at medium; the checklist and vision models off; cards answered at once unless a task is realistic or asks for a delay.",
+  "Realistic run: the owner's turns relayed to the paired computer as hosted Ensemble does, a run profile with the product's own defaults (mode, delivery, sandbox, publishing; only agent, model and effort chosen), cards answered 90 s late.",
+  "Repeat 3 of this task on the same commit, run as its own process; its result is numbered #3 so it combines beside the first.",
+  "Regraded 2026-11-29T16:57 from the evidence in the traces."
+ ]
+}

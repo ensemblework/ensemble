@@ -7,6 +7,9 @@
  * work, naming the source; the answer is recorded as "answered by @node from <source>". Permissions,
  * widening the scope, security, cost and anything destructive are never its to answer: those, and every
  * question it leaves, stay in Needs me for its owner. The first answer wins, from anywhere.
+ *
+ * A plan step's question of fact goes to the plan's lead instead (node/run-decisions.ts `askLead`), which may
+ * also take the agent's own suggestion (source `default`) when nothing it may quote says otherwise.
  */
 import { z } from "zod";
 import type { FastifyInstance } from "fastify";
@@ -20,7 +23,7 @@ import { truncateText } from "../lib/text.js";
 import { recordSessionEvent, refreshSessionCards } from "./session-queue.js";
 import type { SessionToolScope } from "./sessions.js";
 
-export const QUOTE_SOURCES = ["owner", "mission", "step", "constraints"] as const;
+export const QUOTE_SOURCES = ["owner", "mission", "step", "constraints", "default"] as const;
 export type QuoteSource = (typeof QUOTE_SOURCES)[number];
 
 const SOURCE_WORDS: Record<QuoteSource, string> = {
@@ -28,12 +31,14 @@ const SOURCE_WORDS: Record<QuoteSource, string> = {
   mission: "the mission",
   step: "the step's brief",
   constraints: "the mission's constraints",
+  default: "the agent's own suggestion",
 };
 const NO_SOURCE: Record<QuoteSource, string> = {
   owner: "There is no message from your owner that started this work.",
   mission: "This run is not part of a mission.",
   step: "This run is not part of a plan step.",
   constraints: "The mission has no constraints.",
+  default: "The agent suggested no answer.",
 };
 
 /** Whether this node may answer its agents' questions of fact (on unless its owner turned it off). */
@@ -52,7 +57,19 @@ const NOT_A_FACT: Array<[string, RegExp]> = [
   ["security", /\b(secrets?|passwords?|credentials?|tokens?|api[ -]?keys?|ssh[ -]?keys?|private keys?|security|vulnerab\w*|encrypt\w*|(disable|skip|bypass) (the )?(sandbox|checks?|tests?|lint\w*|hooks?|verification)|--no-verify|chmod)\b/i],
   ["cost", /\b(costs?|costly|pay|paid|payment|price|pricing|billing|budget|purchase|buy|subscriptions?|credits?|spend\w*|expensive)\b/i],
   ["something destructive", /\b(delete|deleting|remove|removing|drop|dropping|wipe|erase|destroy|overwrite|force[- ]?push|reset --hard|rm -rf|truncate|discard|revert|roll ?back|purge|deploy\w*|production|prod|publish\w*|release|merge|push(ing)? to)\b/i],
+  // What leaves the folder or changes the computer: a push, a commit, a sign-in, an install, an upload.
+  ["something that leaves the work or changes the computer", /\b(push(es|ed|ing)?|commit(s|ted|ting)?|sign(s|ed|ing)?[ -]?(in|on)|log(s|ged|ging)?[ -]?in|login|install\w*|uninstall\w*|publish\w*|upload\w*)\b/i],
 ];
+
+/**
+ * Whether a lead may answer a plan step's question with the agent's own suggestion (source `default`): only a
+ * question that offers options, with the suggestion one of them. An open question is not settled by a guess.
+ */
+export function defaultAnswerable(detail: Record<string, unknown>): boolean {
+  const options = strings(detail.options);
+  const recommended = typeof detail.recommended === "string" ? detail.recommended.trim().toLowerCase() : "";
+  return Boolean(recommended) && options.some((option) => option.trim().toLowerCase() === recommended);
+}
 
 /**
  * Why a request is not a node's to answer, or null for a question of fact. Only questions (never a
@@ -96,7 +113,7 @@ function constraintLines(value: unknown, prefix = ""): string[] {
  * mission's constraints. A node's own words to its agent are not a source.
  */
 export async function quoteSources(prisma: PrismaClient, run: Pick<NodeRun, "userId" | "messageId" | "sessionId" | "jobId" | "planId" | "planStep">): Promise<Record<QuoteSource, string[]>> {
-  const out: Record<QuoteSource, string[]> = { owner: [], mission: [], step: [], constraints: [] };
+  const out: Record<QuoteSource, string[]> = { owner: [], mission: [], step: [], constraints: [], default: [] };
   const first = run.sessionId ? await prisma.nodeRun.findFirst({ where: { userId: run.userId, OR: [{ sessionId: run.sessionId }, { jobId: run.sessionId }] }, orderBy: { createdAt: "asc" }, select: { messageId: true } }) : null;
   const cardIds = [...new Set([run.messageId, first?.messageId, run.planId].filter((id): id is string => Boolean(id)))];
   const cards = cardIds.length ? await prisma.nodeMessage.findMany({ where: { id: { in: cardIds } }, select: { rootMessageId: true, kind: true, data: true } }) : [];
@@ -128,7 +145,7 @@ export const AnswerInput = z
     decision: z.string().uuid().describe("The question's id, from the attention note."),
     answer: z.string().min(1).max(500).describe("Your answer as the agent should read it. For a question with options: one of them, exactly."),
     quote: z.string().min(1).max(1000).describe("The words that state the answer, copied exactly from the source."),
-    source: z.enum(QUOTE_SOURCES).describe("Where the quote is: owner (your owner's own message that started this work), mission (its goal and requirements), step (your step's brief), constraints (the mission's constraints)."),
+    source: z.enum(QUOTE_SOURCES).describe("Where the quote is: owner (your owner's own message that started this work), mission (its goal and requirements), step (the step's brief), constraints (the mission's constraints), or default (a lead only, for its plan's question: the agent's own suggestion, quoted)."),
   })
   .strict();
 export type AnswerInput = z.infer<typeof AnswerInput>;
@@ -139,8 +156,12 @@ export async function answerQuestion(app: FastifyInstance, node: Pick<NodeAgent,
   const row = await prisma.agentDecision.findFirst({ where: { id: input.decision, userId: node.userId } });
   if (!row) throw new ToolBlockedError("There is no question with that id.", "Use the id from the attention note.");
   if (row.status !== "pending") throw new ToolBlockedError(closedRefusal(row));
-  const run = row.sessionId ? await prisma.nodeRun.findFirst({ where: { jobId: row.sessionId, nodeId: node.id } }) : null;
+  // Its own run's question, or, for a plan's lead, a question its plan's step handed to it.
+  const held = (row.detail as { heldForLead?: { nodeId?: unknown } } | null)?.heldForLead;
+  const asLead = held?.nodeId === node.id;
+  const run = row.sessionId ? await prisma.nodeRun.findFirst({ where: { jobId: row.sessionId, ...(asLead ? { userId: node.userId } : { nodeId: node.id }) } }) : null;
   if (!run) throw new ToolBlockedError("That question is not from one of your runs.", "Leave it for your owner.");
+  if (input.source === "default" && !asLead) throw new ToolBlockedError("Only a plan's lead takes the agent's own suggestion.", "Quote your owner, the mission, the step or its constraints, or leave the question for your owner.");
   const refusal = questionRefusal(row);
   if (refusal) throw new ToolBlockedError(refusal, "Leave it for your owner: it waits for them on the run's card in the chat. Say so in one line only if they should know.");
   const detail = record(row.detail);
@@ -152,9 +173,13 @@ export async function answerQuestion(app: FastifyInstance, node: Pick<NodeAgent,
     answer = picked;
   }
   const sources = await quoteSources(prisma, run);
+  if (input.source === "default" && !defaultAnswerable(detail)) throw new ToolBlockedError("The agent's own suggestion settles only a question with options, and one of them: quote your owner, the mission, the step or its constraints, or leave it for your owner.");
+  if (typeof detail.recommended === "string" && detail.recommended.trim()) sources.default = [detail.recommended];
+  if (input.source === "default" && normalizeQuote(answer) !== normalizeQuote(sources.default[0] ?? "")) throw new ToolBlockedError(sources.default.length ? `The agent suggested “${sources.default[0]}”: answer with it, or quote another source.` : NO_SOURCE.default);
   const texts = sources[input.source];
   if (!texts.length) throw new ToolBlockedError(NO_SOURCE[input.source], "Quote another source, or leave the question for your owner.");
-  if (!texts.some((text) => quoteFound(input.quote, text))) {
+  // The agent's own suggestion is taken as it is (often one word): the answer above is that suggestion.
+  if (input.source !== "default" && !texts.some((text) => quoteFound(input.quote, text))) {
     throw new ToolBlockedError(`That quote is not in ${SOURCE_WORDS[input.source]}, word for word.`, "Copy the words exactly as they are there, or leave the question for your owner.");
   }
   const answeredBy = { nodeId: node.id, handle: node.slug, source: input.source, quote: truncateText(input.quote.trim(), 1000), at: new Date().toISOString() };
@@ -186,7 +211,7 @@ export function questionTools(scope: Pick<SessionToolScope, "node" | "ownerOnly"
       name: "node_answer_question",
       area: "tasks",
       description:
-        "Answer a question one of your agents asked (from an attention note), only when the mission, your step's brief, the mission's constraints or your owner's own message that started the work states the answer: quote those words exactly and name the source. " +
+        "Answer a question one of your agents asked, or, as a plan's lead, one its step's agent asked (from a note), only when the mission, the step's brief, the mission's constraints or your owner's own message that started the work states the answer: quote those words exactly and name the source. A lead may also take the agent's own suggestion (source default). " +
         "Never for permissions, widening the scope, security, cost or anything destructive, and never from memory or a guess: leave those for your owner (they answer on the run's card in the chat).",
       input: AnswerInput,
       isWrite: false,

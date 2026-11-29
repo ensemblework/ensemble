@@ -282,9 +282,10 @@ export function appWithoutAgent(id: SubscriptionProvider, agents: readonly Pick<
  * owner), reports the agent's own calls, and takes a turn with no turn limit, 6 takes another message
  * of a turn in the session that took it (`session.resume: "only"`), never starting a new one, 7 runs a
  * turn someone other than its owner can steer (`others`) with none of the owner's own MCP servers, or
- * refuses it where the agent cannot leave them out.
+ * refuses it where the agent cannot leave them out, 8 sends a turn's reply as the agent's last message
+ * (Copilot and the ACP agents), its earlier messages being commentary.
  */
-export const ASSISTANT_TURNS_API = 7;
+export const ASSISTANT_TURNS_API = 8;
 /** The oldest `assistantTurns` that runs assistant turns at all. */
 export const ASSISTANT_TURNS_MIN = 1;
 /** The first `assistantTurns` that takes the message's files; older computers get Ensemble's text of them in the message. */
@@ -313,6 +314,12 @@ export const ASSISTANT_TURN_FOLLOW_UPS = 6;
  * (Claude Code never loads them).
  */
 export const ASSISTANT_TURN_OTHERS = 7;
+/**
+ * The first `assistantTurns` whose reply is the agent's last message on Copilot and the ACP agents. Older computers
+ * join every message of the turn, so the web takes the progress narration before an Ensemble Node's answer out
+ * (hub-api node/reply.ts `dropNarration`). Claude Code and Codex always sent the last message only.
+ */
+export const ASSISTANT_TURN_LAST_MESSAGE = 8;
 /**
  * The computer-side protocol that keeps a relayed turn through a lost connection (capabilities `assistantRelay`, a key
  * of its own apart from `assistantTurns`): 1 keeps each reply batch until the web has it and sends the turn's end again

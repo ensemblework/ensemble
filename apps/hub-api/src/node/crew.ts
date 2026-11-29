@@ -14,7 +14,7 @@ import type { NodeScope } from "./tools.js";
 
 export const CREW_ADD_CARD = "crew_add";
 
-type Db = Pick<PrismaClient, "nodeRoom" | "nodeRoomMember">;
+type Db = Pick<PrismaClient, "nodeRoom" | "nodeRoomMember" | "nodeAgent">;
 
 /** The crew a node's plans run in, when it has one: the one it leads, else the first it is in. Never makes one. */
 export async function findCrew(prisma: Db, node: Pick<NodeAgent, "id" | "userId">): Promise<NodeRoom | null> {
@@ -25,16 +25,26 @@ export async function findCrew(prisma: Db, node: Pick<NodeAgent, "id" | "userId"
   return rooms.find((room) => roomSettings(room).leadNodeIds.includes(node.id)) ?? rooms[0] ?? null;
 }
 
-/** The other nodes in a room, by handle (the lead itself left out). */
+/** The other nodes in a room that can take work, by handle (the lead itself left out): active, lasting nodes, not paused ones or helpers. */
 export async function memberHandles(prisma: Db, roomId: string, leadId: string): Promise<string[]> {
   const rows = await prisma.nodeRoomMember.findMany({ where: { roomId, nodeId: { not: null } }, orderBy: { joinedAt: "asc" }, select: { nodeId: true, handle: true } });
-  return rows.filter((row) => row.nodeId !== leadId).map((row) => row.handle);
+  const working = new Set(await workingNodes(prisma, rows.flatMap((row) => (row.nodeId && row.nodeId !== leadId ? [row.nodeId] : []))));
+  return rows.filter((row) => row.nodeId && working.has(row.nodeId)).map((row) => row.handle);
 }
 
-/** What a lead is told when it gives work to a node outside its crew. */
-export function notInCrew(handle: string, room: Pick<NodeRoom, "kind"> | null, members: readonly string[]): string {
+/** Of these nodes, those that can take work in a crew: active, lasting nodes (not paused, not helpers). */
+export async function workingNodes(prisma: Pick<PrismaClient, "nodeAgent">, nodeIds: ReadonlyArray<string | null>): Promise<string[]> {
+  const ids = [...new Set(nodeIds.filter((id): id is string => Boolean(id)))];
+  if (!ids.length) return [];
+  return (await prisma.nodeAgent.findMany({ where: { id: { in: ids }, status: "active", parentNodeId: null }, select: { id: true } })).map((row) => row.id);
+}
+
+/** What a lead is told when it gives work to a node outside its crew. `helpers: false`: a coordinating lead, which makes none (node/lead-tier.ts). */
+export function notInCrew(handle: string, room: Pick<NodeRoom, "kind"> | null, members: readonly string[], options: { helpers?: boolean } = {}): string {
   const where = !room ? "a crew with you" : room.kind === "crew" ? "this crew" : "this conversation";
-  const give = members.length ? `Give it to a member (${members.map((row) => `@${row}`).join(", ")}), make` : "Make";
+  const listed = members.map((row) => `@${row}`).join(", ");
+  if (options.helpers === false) return `@${handle} is not in ${where}. ${members.length ? `Give it to a member (${listed}), or ask` : "Ask"} your owner to add @${handle} (node_crew_add).`;
+  const give = members.length ? `Give it to a member (${listed}), make` : "Make";
   return `@${handle} is not in ${where}. ${give} a temporary helper (node_helper), or ask your owner to add @${handle} (node_crew_add).`;
 }
 

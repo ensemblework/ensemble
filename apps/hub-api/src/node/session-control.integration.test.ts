@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LightMyRequestResponse } from "fastify";
 import { createHttpHarness, type HttpUser } from "../test/http.js";
+import { crewPlan } from "../test/crew-plans.js";
 import type { RuntimeTurn } from "../lib/model-turn.js";
 
 const h = await createHttpHarness();
@@ -913,7 +914,7 @@ test("a watchdog note on a plan step's run reaches the step's own lane; its node
   const crew = json(made).room as { id: string };
   let session = "";
   script = (turn) => {
-    if (turn.slug === "manager" && turn.transcript.includes("build it")) return call("node_delegate", { to: "builder", brief: "Build it in the ensemble folder." }, "Planned.");
+    if (turn.slug === "manager" && turn.transcript.includes("build it")) return { calls: [crewPlan([{ to: "builder", brief: "Build it in the ensemble folder.", kind: "build" }])], then: "Planned." };
     if (turn.slug === "builder" && turn.transcript.includes("Attention:")) return call("node_session_send", { session, prompt: "Use the smaller migration instead.", delivery: "steer" });
     if (turn.slug === "builder" && turn.transcript.includes("Your step in")) return startCall("Build it", "Build it.");
     if (turn.slug === "builder" && turn.transcript.includes("stop the build")) return call("node_session_stop", { session });

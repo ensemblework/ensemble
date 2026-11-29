@@ -25,15 +25,19 @@ import { publishTo } from "./events.js";
 import { chatModelFor, fastChatModel, leadChatModel, type ChatModel } from "./model.js";
 import { canSee, postMessage, roomPeople, roomSettings, visibleWhere } from "./store.js";
 import { cleanReply, NO_REPLY } from "./reply.js";
+import { asksSomething, noteLine, postVerdict, type PostTurn } from "./budget.js";
+import { beginUnblockTurn, UNBLOCK_REASON } from "./escalation.js";
+import { ownerAsked } from "./missions-core.js";
+import { PLAN_TOOLS } from "./plan-tools.js";
 import { nodeTools, postAsNode, type Lineage } from "./tools.js";
 import { codeBuiltLog, nodeInstructions, packetSections, packetText, type NodeInstructions } from "./instructions.js";
 import { recordMetric } from "../lib/metrics.js";
 import { helperFolders, helperGrant } from "./helpers.js";
-import { AGENT_EXIT, RuntimeError } from "../lib/runtime-error.js";
+import { AGENT_EXIT, COMPUTER_OFFLINE, ComputerOffline, RuntimeError } from "../lib/runtime-error.js";
 import { addReceipt, allowSteering, closeSteering, CUT_OFF_NOTE, markActed, mayRetry, parkedFor, parkIfAsked, takeOffers, type CutOff, type DispatchOutcome } from "./queue.js";
 import { missionOf, modeFor } from "./device-tools.js";
 import { ownToolAsker } from "./own-tool-asks.js";
-import { afterReport, beginPlanTurn, currentPlan, finishStep, nudgeStep, startPlan, stepCardsWaiting, stepLive, stepPending, stepProgress, stepRow, stepRuns, stopPlans } from "./plans.js";
+import { afterReport, beginPlanTurn, currentPlan, finishStep, mutateMission, notePlan, nudgeStep, startPlan, stepCardsWaiting, stepLive, stepPending, stepProgress, stepRow, stepRuns, stopPlans } from "./plans.js";
 import { actsOnTheWorld, workBoard } from "./work-board.js";
 import { nodeSpaceGateway } from "./spaces.js";
 import { MAX_MEDIA, missionMedia, peekTurnMedia, takeTurnMedia, type Media } from "./media.js";
@@ -46,7 +50,7 @@ import { checkDelivery, deliveredWith, heldCaptures } from "./delivery-claims.js
 import { taskReplyData } from "./task-assignment.js";
 import type { OwnToolEvent } from "../subscriptions/bridge.js";
 import type { NodeTurnPolicy } from "../subscriptions/node-own-tools.js";
-import { saveTrace, setPlacement, TurnTrace } from "./trace.js";
+import { recordDecision, saveTrace, setPlacement, TurnTrace } from "./trace.js";
 import { inTurn } from "./turn-context.js";
 import { turnJournal, uncertainCallsOf } from "./journal.js";
 import { TurnCutOff, type OpenOwnCall } from "../subscriptions/relay.js";
@@ -54,9 +58,15 @@ import { settleSteers, steersHanded } from "./steering.js";
 import { activeHeuristics } from "./heuristics.js";
 import { botStreak } from "./router.js";
 import { independentRound } from "./groups.js";
+import { coordinates, leadWriteAreas, tierTools } from "./lead-tier.js";
+import { workingNodes } from "./crew.js";
+import { loadCrewBoard } from "./board.js";
 
 /** Turns that carry on work already under way: they keep every tool (node/skills.ts tiers apply to the others). */
-const CARRIES_ON = new Set(["approval", "run", "attention", "plan", "tool", "work"]);
+const CARRIES_ON = new Set(["approval", "run", "attention", "plan", "tool", "work", "unblock"]);
+
+/** What a coordinating lead is told when an agent run of its own ends (one it started before its crew had members). */
+const LEAD_RUN_NOTE = "You lead this crew now: report this run's result in one short message. Anything more it needs is a member's work: give it with node_assign; you no longer drive coding sessions yourself.";
 
 /** The owner's last words in this thread, for a turn that carries on without new ones. */
 async function ownerLastWords(prisma: PrismaClient, roomId: string, owner: string, where: Record<string, unknown>): Promise<string> {
@@ -78,6 +88,14 @@ function checklistModel(node: NodeAgent, settings: Parameters<typeof fastChatMod
   return "error" in own || isSubscriptionProvider(own.provider) ? null : own;
 }
 
+/**
+ * Turns that wait for their owner's computer when it is offline, rather than fail: a plan's turns (a step's, its
+ * lead's report, re-plan or unblock turn) and work nobody is watching live (a run's end, a watchdog note).
+ */
+function waitsForComputer(turn: Pick<NodeTurn, "planId" | "reason">): boolean {
+  return Boolean(turn.planId) || turn.reason === "run" || turn.reason === "attention" || turn.reason === UNBLOCK_REASON;
+}
+
 /** Whether this turn already made a plan (then it is not run again from the start). */
 async function madePlan(prisma: FastifyInstance["prisma"], nodeId: string, turnId: string): Promise<boolean> {
   return Boolean(await currentPlan(prisma, nodeId, turnId, null));
@@ -94,13 +112,16 @@ export const NODE_CORE_TOOLS = ["hub_list_pages", "hub_read_page", "hub_create_p
 /** coalesced: a newer message from the owner came before this turn acted; the next turn answers both. */
 /** parked: the turn waits for its owner's answer on a card; it ended without a reply, and the answer wakes the node. */
 /** cancelled: its owner stopped it (Stop, a pause, a plan's Stop) while it ran. */
+/** offline: its model runs on its owner's paired computer and none can take it now (`computer`); node/queue.ts parks it until one is back. */
 /**
  * `interrupted`: the computer running the owner's agent was cut off (subscriptions/relay.ts `TurnCutOff`), or the agent
  * exited (`AGENT_EXIT`), after the turn started acting; node/queue.ts resumes it with `resume`. `requeue`: cut off before it did anything; it runs again as it was.
  */
 export type TurnOutcome = {
-  status: "done" | "failed" | "skipped" | "retry" | "coalesced" | "parked" | "cancelled" | "interrupted" | "requeue";
+  status: "done" | "failed" | "skipped" | "retry" | "coalesced" | "parked" | "cancelled" | "interrupted" | "requeue" | "offline";
   model?: string;
+  /** `offline`: the computer the turn waits for. */
+  computer?: string;
   credits?: number | null;
   error?: string;
   /** `attempt`: the resumed turn's, when it counts as a try again (an agent that exited is tried once more). */
@@ -385,10 +406,13 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   // carries on that work (an answer to its card) takes its place and keeps its own note. One resumed after it was cut
   // off also keeps what may already have run (node/queue.ts `resumeTurn`), ahead of the plan's update.
   const planTurn = turn.reason === "plan";
-  const leadPlan = turn.planId && !turn.planStep ? await beginPlanTurn(app, turn.planId, turn.id, { carry: planTurn }) : undefined;
+  // A lead's unblock turn (node/escalation.ts) takes the stuck steps it is for, as its plan is now; never the plan's report or re-plan.
+  const unblock = turn.reason === UNBLOCK_REASON && turn.planId && !turn.planStep ? await beginUnblockTurn(app, turn.planId, turn.originTurnId ?? turn.id) : undefined;
+  if (unblock === null) return { status: "skipped" };
+  const leadPlan = turn.planId && !turn.planStep && !unblock ? await beginPlanTurn(app, turn.planId, turn.id, { carry: planTurn }) : undefined;
   if (leadPlan === null && planTurn) return { status: "skipped" };
-  const resumed = leadPlan && planTurn && turn.note?.startsWith(CUT_OFF_NOTE) ? turn.note : null;
-  const note = planTurn ? ([resumed, leadPlan?.note].filter(Boolean).join("\n\n") || turn.note) : turn.note;
+  const resumed = (leadPlan && planTurn) || unblock ? (turn.note?.startsWith(CUT_OFF_NOTE) ? turn.note : null) : null;
+  const note = unblock ? [resumed, unblock.note].filter(Boolean).join("\n\n") : planTurn ? ([resumed, leadPlan?.note].filter(Boolean).join("\n\n") || turn.note) : turn.note;
   const privateTo = thread.privateTo;
   const lineage: Lineage = {
     rootMessageId: trigger ? (trigger.rootMessageId ?? (trigger.authorKind === "human" ? trigger.id : null)) : null,
@@ -414,22 +438,44 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
     if (row.userId === owner && row.authorKind === "human") return ` [attached ${names}${bound || fromNonOwner || work ? "" : "; onto the computer: node_save_attachment"}]`;
     return ` [attached ${names}, which you cannot open: they are in that person's Files]`;
   };
-  const board = work || fromNonOwner || bound ? "" : await workBoard(prisma, node, room.id);
+  // A crew lead with members that can take work coordinates (node/lead-tier.ts): its tools and its board follow from that.
+  const coordinating = coordinates({
+    roomKind: room.kind,
+    leadNodeIds: roomSettings(room).leadNodeIds,
+    memberNodeIds: room.kind === "crew" ? [node.id, ...(await workingNodes(prisma, members.map((row) => row.nodeId)))] : [],
+    nodeId: node.id,
+    step: Boolean(step),
+    helper: Boolean(node.parentNodeId),
+    rules: activeHeuristics().crew,
+  });
+  // Its live plans in this room as a board (node/board.ts), in every turn it takes here while one is live; the work board leaves them out.
+  // A plan's own report or re-plan turn has that plan in full in its note: the board shows the room's other plans.
+  const crewBoard =
+    coordinating && !work && !fromNonOwner && !bound
+      ? await loadCrewBoard(prisma, node, room, { maxTokens: activeHeuristics().crew.boardTokens, except: leadPlan && turn.planId ? [turn.planId] : [] })
+      : null;
+  const board = work || fromNonOwner || bound ? "" : await workBoard(prisma, node, room.id, { leaveOut: crewBoard?.missions ?? [] });
   const shown = bound?.rows ?? transcriptRows;
   const line = (row: NodeMessage) => `[#${row.seq} ${who.label(row)}${row.visibleTo.length ? " · private" : ""}${replyMark(row, self.handle)}] ${truncateText(row.body, 4000)}${fileNote(row)}${fileQuoteContext(row.data)}`;
   // A node that was not called for a while gets a backlog: it is marked as context, apart from the message
   // it was called for, so it answers that one (a node once answered an old message instead of the new ask).
   const calledAt = trigger ? shown.findIndex((row) => row.id === trigger.id) : -1;
   const facts = work || room.kind === "dm" ? [] : await factsFor(app, { turn, room, members, self, trigger, lineage, ownerName, label: who.label });
-  const packet = packetSections({ work, note, room: room.title, lines: shown.map(line), calledAt, board, facts });
+  // A run it started before it led members ends: it has no sessions now, so it reports and hands what is left on.
+  const turnNote = coordinating && turn.reason === "run" && !turn.planId && note ? `${note}\n\n${LEAD_RUN_NOTE}` : note;
+  const packet = packetSections({ work, note: turnNote, room: room.title, lines: shown.map(line), calledAt, board, facts, ...(crewBoard?.text ? { crewBoard: crewBoard.text } : {}) });
   const transcript = packetText(packet);
 
   const settings = await loadSettings(prisma, spaceId);
-  const turnSettings = node.parentNodeId
+  const ownersSettings = node.parentNodeId
     ? { ...settings, assistant: { ...settings.assistant, allowedWriteAreas: [], connectedAppWrites: false } }
     : fromNonOwner && settings.assistant.writePolicy === "immediate"
       ? { ...settings, assistant: { ...settings.assistant, writePolicy: "preview" as const } }
       : settings;
+  // A coordinating lead reads Ensemble and writes only on its owner's board (node/lead-tier.ts).
+  const turnSettings = coordinating
+    ? { ...ownersSettings, assistant: { ...ownersSettings.assistant, allowedWriteAreas: leadWriteAreas(ownersSettings.assistant.allowedWriteAreas, true), connectedAppWrites: false } }
+    : ownersSettings;
   // A crew's lead planning or reporting thinks with the lead model, unless its owner chose one (model.ts).
   const lead = !step && !node.parentNodeId && (Boolean(turn.planId && !turn.planStep) || (await leadsACrew(prisma, node))) ? leadChatModel(node) : null;
   const choice = lead?.pick ?? chatModelFor(node, settings);
@@ -486,7 +532,8 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   const calledFrom = trigger ? Math.max(0, transcriptRows.findIndex((row) => row.id === trigger.id)) : 0;
   const ownerWords = transcriptRows.slice(calledFrom).filter((row) => row.authorKind === "human" && row.userId === owner).map((row) => row.body).join("\n");
   const carriesOn = CARRIES_ON.has(turn.reason);
-  const offered = draftingTools(
+  // A coordinating lead's own set of node tools; node_assign only for it (node/lead-tier.ts).
+  const offered = tierTools(draftingTools(
     turn,
     nodeTools({
       prisma,
@@ -501,8 +548,11 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
       plan: turn.planId ? { planId: turn.planId, planStep: turn.planStep } : null,
       signal: deps.signal,
       ownerWords: ownerWords || step || fromNonOwner ? ownerWords : await ownerLastWords(prisma, room.id, owner, thread.where),
+      coordinating,
+      // Only the owner's own message that started this turn is ever stored as their words (plans, amendments).
+      ownerMessage: trigger && trigger.authorKind === "human" && trigger.userId === owner && !fromNonOwner && !step ? ownerWords : "",
     }),
-  );
+  ), coordinating);
   // A conversation turn offers the advanced browser and capture tools only for that work (node/skills.ts).
   // On the owner's own AI plan the agent is the loop: web_task's sub-agent would spend Ensemble's model, so it drives the browser itself.
   const ownLoop = isSubscriptionProvider(choice.provider);
@@ -533,7 +583,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   // and only they read: the computer judges each call by the node's folder policy, and what that asks goes to the owner
   // on a card here (node/own-tool-asks.ts). Any other turn (room-bound, another person's, a disclosure draft) can carry
   // another person's instructions, which no check of a command's text can contain: it has Ensemble's tools only.
-  const ownTools = ownLoop && ownerOnly && !fromNonOwner && !bound && (!node.parentNodeId || helperGrant(node) === "computer");
+  const ownTools = ownLoop && ownerOnly && !fromNonOwner && !bound && !coordinating && (!node.parentNodeId || helperGrant(node) === "computer");
   // A turn other people can steer (their message, a room they read, a room-bound turn, a draft for someone else) runs on the
   // owner's plan with none of the owner's own MCP servers, or not at all (subscriptions/agents.ts `others`).
   const othersTurn = fromNonOwner || !ownerOnly || Boolean(bound);
@@ -876,6 +926,13 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   if (failure) {
     const error = failure;
     const aborted = deps.signal?.aborted || (error instanceof Error && error.name === "AbortError");
+    if (!aborted && !toolsRan && error instanceof RuntimeError && error.kind === COMPUTER_OFFLINE && waitsForComputer(turn) && !(await madePlan(prisma, node.id, turn.id))) {
+      // Its model runs on its owner's computer, and none can take it now: it waits for one (node/queue.ts `parkOffline`),
+      // its step showing so on the plan card. Nothing happened, so this try leaves no trace and the owner reads no error.
+      await prisma.assistantMessage.delete({ where: { id: userRow.id } }).catch(() => undefined);
+      trace.error = error.message;
+      return { status: "offline", error: error.message, computer: error instanceof ComputerOffline ? error.computer : "your computer" };
+    }
     if (!aborted && error instanceof RuntimeError && error.kind === AGENT_EXIT && turn.attempt === 0) {
       // The owner's agent exited with nothing said, or crashed: tried again once. Without a call that may have run (the
       // tool journal's, the agent's own that act) or a plan it made, it starts again and the journal answers its settled
@@ -1000,16 +1057,26 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
 
   // In its helper's room a node's reply goes to its owner, where it made the helper.
   const { room: replyRoom, privateTo: replyPrivateTo, ownerReads } = await replyTarget();
-  const text = cleanReply(result.content, ownerReads);
+  // On the owner's AI plan the reply is the agent's last message (subscriptions/copilot-output.ts); from a computer with an
+  // older Ensemble, which joins every message of the turn, the narration before the answer was taken out (assistant/agent.ts).
+  const replied = cleanReply(result.content, ownerReads);
   const scope = { prisma, node, lineage, dispatch: deps.dispatch };
   // A plan this turn made opens with this reply, as one card, when it is in the same conversation.
   const made = turn.planId ? null : await currentPlan(prisma, node.id, turn.id, null);
   const opensPlan = Boolean(made && made.data.status === "draft" && made.message.roomId === replyRoom.id && made.message.visibleTo.join() === (replyPrivateTo ?? []).join());
-  if (made && made.data.status === "draft") await startPlan(app, made.message.id, opensPlan && text !== NO_REPLY ? text : null);
+  if (made && made.data.status === "draft") await startPlan(app, made.message.id, opensPlan && replied !== NO_REPLY ? replied : null);
+  // The lead's report turn: the plan is done now, unless it added work (that starts now). Its words are the final
+  // report unless the plan went on; only then are they a note on the card (decided after, not from its tool calls).
+  const reporting = leadPlan?.kind === "report" && turn.planId && !turn.planStep ? turn.planId : null;
+  if (reporting) await afterReport(app, reporting, turn.id);
+  const wentOn = reporting ? (await prisma.nodeMission.findUnique({ where: { id: reporting }, select: { status: true } }))?.status === "running" : false;
+  // The crew's posting budget (node/budget.ts): while a plan runs, its lead talks through the plan card.
+  const text = replied && replied !== NO_REPLY && !opensPlan ? await budgeted(app, { node, turn, trigger, room: replyRoom, privateTo: replyPrivateTo, kind: leadPlan?.kind ?? (unblock ? "unblock" : undefined), made: made?.message.id ?? null, text: replied, tools: result.toolCalls, unblockSteps: unblock?.steps ?? [], wentOn }) : replied;
   // Files shown with the reply: what the node chose (node_show), and a plan's checked media in its report.
   // Only where only the owner reads, like tool chips: sharing them with others is the owner's own act.
   const media: Media[] = takeTurnMedia(turn.id);
-  if (ownerReads && turn.planId && !turn.planStep && leadPlan?.kind !== "replan" && text && text !== NO_REPLY) {
+  // A plan's checked media go with its report, never with a re-plan's or an unblock turn's words.
+  if (ownerReads && turn.planId && !turn.planStep && leadPlan?.kind !== "replan" && !unblock && text && text !== NO_REPLY) {
     for (const item of await missionMedia(prisma, turn.planId, owner)) if (!media.some((row) => row.evidenceId === item.evidenceId)) media.push(item);
   }
   // An answer the owner agreed to share reaches the room only as their draft (node/audience.ts).
@@ -1035,9 +1102,64 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   }
   if (released?.cards.length) await markRepliedWith(prisma, released.cards);
   if (held.length) await holdCalls(app, node, room, conversationId, fromNonOwner, turn.private, lineage, held, planTag);
-  // The lead's report turn: the plan is done, unless it added steps (they start now).
-  if (turn.planId && !turn.planStep) await afterReport(app, turn.planId, turn.id);
+  // The lead's re-plan turn ends here (its report turn ended above): the plan goes on.
+  if (turn.planId && !turn.planStep && !reporting) await afterReport(app, turn.planId, turn.id);
   return { status: "done", model: result.model, credits: result.credits };
+}
+
+/**
+ * What reaches the chat of a turn's reply in a crew (node/budget.ts): the reply itself, or nothing when it went
+ * on the plan card as its note or was dropped (the reply stays in the node's conversation and trace either way).
+ */
+async function budgeted(
+  app: FastifyInstance,
+  input: { node: NodeAgent; turn: NodeTurn; trigger: NodeMessage | null; room: NodeRoom; privateTo: string[] | null; kind: "report" | "replan" | "unblock" | undefined; made: string | null; text: string; tools: AssistantToolCall[]; unblockSteps: string[]; wentOn: boolean },
+): Promise<string> {
+  const { node, room } = input;
+  if (room.kind !== "crew") return input.text;
+  const prisma = app.prisma;
+  const lead = roomSettings(room).leadNodeIds.includes(node.id);
+  // The plan its card can take a note: this turn's own (a plan turn, or one it made), else the latest this lead runs here.
+  const live = { status: { in: ["running", "replanning", "reporting"] } };
+  const plan = lead
+    ? await prisma.nodeMission.findFirst({
+        where: { leadNodeId: node.id, ...live, OR: [{ id: { in: [input.turn.planId, input.made].filter((id): id is string => Boolean(id)) } }, { originRoomId: room.id, originPrivate: Boolean(input.privateTo) }] },
+        orderBy: { createdAt: "desc" },
+        select: { id: true },
+      })
+    : null;
+  const thread = input.privateTo ? { visibleTo: { has: node.userId } } : { visibleTo: { isEmpty: true } };
+  const owner = await prisma.nodeMessage.findFirst({ where: { roomId: room.id, authorKind: "human", kind: "text", ...thread }, orderBy: { seq: "desc" }, select: { seq: true } });
+  const since = await prisma.nodeMessage.findMany({ where: { roomId: room.id, authorKind: "node", kind: "text", seq: { gt: owner?.seq ?? 0 }, ...thread }, orderBy: { seq: "asc" }, take: 20, select: { body: true, authorNodeId: true } });
+  // An answer: to the owner's message, to their answer on a card, or the end of a run outside a plan, which reports to whoever asked for it.
+  const turnKind: PostTurn = input.kind ?? (input.trigger?.authorKind === "human" || input.turn.reason === "approval" || (input.turn.reason === "run" && !input.turn.planId) ? "answer" : "other");
+  const limits = activeHeuristics(app.log).posting;
+  // A report turn changed the plan only if the plan went on after it (its tools may record a note or a deferral).
+  const changedPlan = input.kind === "report" ? input.wentOn : input.tools.some((call) => call.state !== "failed" && PLAN_TOOLS.has(call.name));
+  // The owner's own message asked something: the answer is a direct reply, whatever else the turn did.
+  const asked = input.trigger?.authorKind === "human" && input.trigger.userId === node.userId && asksSomething(input.trigger.body);
+  const verdict = postVerdict({
+    crew: true,
+    lead,
+    planLive: Boolean(plan),
+    turn: turnKind,
+    changedPlan,
+    text: input.text,
+    since: since.map((row) => row.body),
+    mine: since.filter((row) => row.authorNodeId === node.id).map((row) => row.body),
+    asked,
+    limits,
+  });
+  if (verdict.action === "post") {
+    // An answer from a turn that also changed the plan: the card says so too.
+    if (asked && changedPlan && plan && lead) await notePlan(app, plan.id, noteLine(input.text));
+    // An unblock turn's question to the owner is its steps' one ask: no decision card for them follows (missions-core ownerAsked).
+    if (input.kind === "unblock" && input.turn.planId && input.unblockSteps.length) await mutateMission({ prisma, app }, input.turn.planId, (draft) => (ownerAsked(draft, input.unblockSteps, new Date().toISOString()).length ? undefined : false));
+    return input.text;
+  }
+  if (verdict.action === "note" && plan) await notePlan(app, plan.id, noteLine(input.text));
+  await recordDecision(app, { userId: node.userId, nodeId: node.id, turnId: input.turn.id, kind: "posting", inputs: { roomId: room.id, turn: turnKind, lead, planId: plan?.id ?? null, since: since.length, streak: limits.streak }, choice: { action: verdict.action, why: verdict.why } });
+  return "";
 }
 
 /** One owner-only card with the writes a turn held for approval. */

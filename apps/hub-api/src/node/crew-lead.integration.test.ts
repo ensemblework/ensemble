@@ -1,0 +1,511 @@
+/**
+ * A crew's lead end to end (docs/35 §6.1-6.4), against an in-memory database with the model scripted: with
+ * members it coordinates (its tools, its instructions, a roster with each member's role, model and workload,
+ * the crew board in its turns while a plan is live); node_assign gives one member one deliverable, whose task
+ * carries the member's role, the owner's own words and the crew; a plan that gives the lead member work is
+ * refused; an owner's change reaches a working step in its session, or redoes it after its attempt, never
+ * leaving it blocked; a working step can be replaced; the report turn asks for the short report.
+ */
+import assert from "node:assert/strict";
+import test, { after, afterEach } from "node:test";
+import { randomBytes } from "node:crypto";
+import type { LightMyRequestResponse } from "fastify";
+import { createHttpHarness, type HttpUser } from "../test/http.js";
+import type { RuntimeTurn } from "../lib/model-turn.js";
+import { crewPlan } from "../test/crew-plans.js";
+
+const h = await createHttpHarness();
+const { setAskRuntimeStreamForTests } = await import("../lib/model-turn.js");
+const { settleTurns } = await import("./queue.js");
+const { pollRuns } = await import("./runs.js");
+const { saveSettings } = await import("../lib/settings.js");
+const { RunProfile } = await import("@ensemble/shared-types");
+const { loadPlan } = await import("./plans.js");
+after(() => h.close());
+
+type Call = { name: string; arguments: Record<string, unknown> };
+type Step = { calls?: Call[]; text?: string; then?: string; hold?: Promise<void> };
+type Seen = { slug: string; transcript: string; system: string; tools: string[] };
+let script: (turn: Seen) => Step = () => ({ text: "ok" });
+const seen: Seen[] = [];
+const toolResults: string[] = [];
+/** The latest description each tool was offered with. */
+const described = new Map<string, string>();
+
+setAskRuntimeStreamForTests(async (args) => {
+  const messages = args.messages as Array<{ role?: string; content?: unknown }>;
+  const system = messages.filter((row) => row.role === "system").map((row) => String(row.content)).join("\n");
+  const slug = /You are .+? \(@([a-z0-9-]+)\), (?:an Ensemble Node|a temporary helper)/.exec(system)?.[1] ?? "?";
+  const last = messages.filter((row) => row.role === "user").at(-1)?.content;
+  const transcript = Array.isArray(last) ? last.map((part) => (part && typeof part === "object" && "text" in part ? String((part as { text: unknown }).text) : "")).join("\n") : String(last ?? "");
+  const second = messages.at(-1)?.role === "tool";
+  const current: Seen = { slug, transcript, system, tools: ((args.chatTools ?? []) as Array<{ function: { name: string } }>).map((spec) => spec.function.name) };
+  for (const spec of (args.chatTools ?? []) as Array<{ function: { name: string; description?: string } }>) described.set(spec.function.name, spec.function.description ?? "");
+  if (!second) seen.push(current);
+  else toolResults.push(String(messages.at(-1)?.content ?? ""));
+  const step = script(current);
+  if (!second && step.hold) await Promise.race([step.hold, new Promise<void>((resolve) => args.signal?.addEventListener("abort", () => resolve(), { once: true }))]);
+  const calls = second ? [] : (step.calls ?? []);
+  const text = second ? (step.then ?? "Done.") : calls.length ? "" : (step.text ?? "ok");
+  const turn: RuntimeTurn = {
+    text,
+    toolCalls: calls.map((call, index) => ({ id: `call-${randomBytes(4).toString("hex")}-${index}`, name: call.name, arguments: JSON.stringify(call.arguments) })),
+    model: "test-model",
+    credits: 0,
+    tokensIn: 10,
+    tokensOut: 5,
+    reasoning: "",
+    raw: {},
+    finishReason: "stop",
+    cutOff: false,
+  };
+  if (text) args.onDelta?.(text);
+  return turn;
+});
+
+afterEach(async () => {
+  await settleTurns();
+  seen.length = 0;
+  toolResults.length = 0;
+});
+
+const json = (response: LightMyRequestResponse) => response.json() as any;
+
+async function person(name: string): Promise<HttpUser> {
+  const user = await h.asUser();
+  await h.prisma.user.update({ where: { id: user.id }, data: { name, emailVerifiedAt: new Date() } });
+  return user;
+}
+
+async function crew(user: HttpUser, templates: string[]) {
+  const ids: string[] = [];
+  for (const templateId of templates) {
+    const response = await user.inject({ method: "POST", url: "/api/node/nodes", payload: { templateId } });
+    assert.equal(response.statusCode, 201, response.body);
+    ids.push(json(response).node.id);
+  }
+  const made = await user.inject({ method: "POST", url: "/api/node/crews", payload: { title: `Crew ${randomBytes(3).toString("hex")}`, nodeIds: ids, leadNodeId: ids[0] } });
+  assert.equal(made.statusCode, 201, made.body);
+  return { ids, room: json(made).room as { id: string } };
+}
+
+async function laptopFor(user: HttpUser) {
+  const key = await h.asToken(user, "device");
+  const laptop = await h.prisma.device.create({ data: { userId: user.id, name: "Laptop", platform: "linux", tokenId: key.id, capabilities: { folders: ["live-test"], engines: ["claude-code", "codex"], reports: 2 }, lastSeenAt: new Date() } });
+  await saveSettings(h.prisma, user.id, { runProfiles: [RunProfile.parse({ id: "careful", name: "Careful", engine: "claude-code", mode: "ask", delivery: "local", deviceId: laptop.id })], defaultRunProfileId: "careful" });
+  return laptop;
+}
+
+/** Posts the owner's message; `settle: false` leaves its turns running (a held turn would never settle). */
+async function post(user: HttpUser, roomId: string, body: string, options: { settle?: boolean } = {}) {
+  const response = await user.inject({ method: "POST", url: `/api/node/rooms/${roomId}/messages`, payload: { body } });
+  assert.equal(response.statusCode, 201, response.body);
+  if (options.settle !== false) await settleTurns();
+}
+
+async function read(user: HttpUser, roomId: string) {
+  const response = await user.inject({ method: "GET", url: `/api/node/rooms/${roomId}/messages` });
+  assert.equal(response.statusCode, 200, response.body);
+  return json(response).messages as Array<{ id: string; kind: string; body: string; authorKind: string; data: any }>;
+}
+
+async function until<T>(check: () => Promise<T | null | undefined | false> | T | null | undefined | false, what: string): Promise<T> {
+  for (let tries = 0; tries < 400; tries += 1) {
+    const value = await check();
+    if (value) return value;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error(`Timed out waiting for ${what}`);
+}
+
+function gate() {
+  let open: () => void = () => undefined;
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  return { open, opened };
+}
+
+async function finishJob(jobId: string, report: Record<string, unknown>) {
+  await h.prisma.workspaceJob.update({ where: { id: jobId }, data: { status: "succeeded", summary: "Done.", startedAt: new Date(), finishedAt: new Date(), report: report as never } });
+  await pollRuns(h.app);
+  await settleTurns();
+}
+
+const jobOf = async (planId: string, stepId: string, index = 0) => {
+  const runs = await h.prisma.nodeRun.findMany({ where: { planId, planStep: stepId }, orderBy: { createdAt: "asc" } });
+  assert.ok(runs[index], `run ${index} of step ${stepId}`);
+  const job = await h.prisma.workspaceJob.findUniqueOrThrow({ where: { id: runs[index]!.jobId }, include: { task: { select: { description: true } } } });
+  return { run: runs[index]!, job, told: [job.task?.description, job.instructions].filter(Boolean).join("\n\n") };
+};
+
+test("a crew's lead with members coordinates: coordination and read tools, the lead's charter, and a roster with roles, models and workload", async () => {
+  const mira = await person("Mira");
+  const { ids, room } = await crew(mira, ["manager", "feature-engineer", "tester"]);
+  await h.prisma.nodeAgent.update({ where: { id: ids[1]! }, data: { model: "gpt-6.1-terra" } });
+  script = (turn) => (turn.slug === "manager" ? { text: "Three of us: me, a builder and a tester." } : { text: "(no reply)" });
+  await post(mira, room.id, "@manager who is in the crew?");
+  const lead = seen.find((turn) => turn.slug === "manager")!;
+  for (const name of ["node_assign", "node_plan", "node_plan_revise", "node_crew_add", "node_remember", "hub_create_tasks"]) assert.ok(lead.tools.includes(name), `${name} is offered`);
+  for (const name of ["node_delegate", "node_session_start", "node_session_send", "computer_run", "computer_files_write", "node_work_start", "node_helper", "web_task", "browser_open", "hub_create_page"]) assert.ok(!lead.tools.includes(name), `${name} is the members' work`);
+  assert.match(lead.system, /You lead this crew and are its one voice/);
+  assert.doesNotMatch(lead.system, /Your agent sessions: node_sessions lists them|say in a line what you started/, "a solo node's sessions and its line about them");
+  assert.match(lead.system, /- @builder: your owner's node “Feature engineer” \(engineer\): builds and fixes code through a coding agent, tests it and commits it; gpt-6\.1-terra; free/);
+  assert.match(lead.system, /- @tester: your owner's node “Tester” \(tester\): tests others' work against the acceptance criteria, independently; the default model; free/);
+  // A member, mentioned alone, keeps its own tools.
+  script = (turn) => (turn.slug === "builder" ? { text: "Ready." } : { text: "(no reply)" });
+  await post(mira, room.id, "@builder are you there?");
+  assert.ok(seen.find((turn) => turn.slug === "builder")!.tools.includes("node_session_start"));
+});
+
+test("node_assign gives one member one deliverable: its task carries its role, the owner's words and the crew; the board shows the lead the work; the report is short", async () => {
+  const mira = await person("Mira");
+  const { room } = await crew(mira, ["manager", "researcher"]);
+  const ask = "@manager compare the three vendors' prices for me; a table with the source of each.";
+  const research = gate();
+  script = (turn) => {
+    if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) return { text: "Vendor B is cheapest at 89 euros a month.\nThree prices compared, each with its source." };
+    if (turn.slug === "manager" && turn.transcript.includes("how is it going")) return { text: "Still comparing the prices." };
+    if (turn.slug === "manager") return { calls: [{ name: "node_assign", arguments: { to: "researcher", deliverable: "Compare the three vendors' prices.", done: ["a table with each vendor's price and its source"] } }], then: "@researcher compares them." };
+    if (turn.slug === "researcher") return { calls: [{ name: "node_step_report", arguments: { outcome: "done", summary: "B 89, A 95, C 120 euros a month, each with its source." } }], then: "(no reply)", hold: research.opened };
+    return { text: "(no reply)" };
+  };
+  await post(mira, room.id, ask, { settle: false });
+  const step = await until(() => seen.find((turn) => turn.slug === "researcher"), "the research step");
+  const mission = await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id }, include: { steps: true } });
+  assert.equal(mission.steps.length, 1, "one row on the card");
+  assert.equal((mission.ownerWords as { request: string }).request, ask, "the owner's words, as written");
+  assert.match(step.transcript, /Your role:\nYou answer questions with sourced facts/);
+  assert.ok(step.transcript.includes(`Your owner's words:\nWhat your owner asked, as written (their words are the authority; your lead's brief is how this step serves them):\n“${ask}”`), step.transcript);
+  assert.match(step.transcript, /Crew: @manager \(lead\); @researcher \(researcher\), you\./);
+  assert.match(step.transcript, /Done when:\n- a table with each vendor's price and its source/);
+
+  // While it works, the lead's turn reads the board.
+  await post(mira, room.id, "@manager how is it going?", { settle: false });
+  const status = await until(() => seen.find((turn) => turn.slug === "manager" && turn.transcript.includes("how is it going")), "the lead's status turn");
+  assert.match(status.transcript, /The crew board \(live, built by Ensemble from your plans in this room/);
+  assert.match(status.transcript, new RegExp(`Plan \\[${mission.id}\\] “Compare the three vendors' prices\\.”: running, revision 0, \\d+ min\\. Your owner has seen 0 messages and 0 cards from the crew since they asked\\.`));
+  assert.match(status.transcript, /- s1-[0-9a-f]{6} research @researcher: working/);
+  assert.doesNotMatch(status.transcript, /- Plan \[/, "the work board leaves out what the crew board shows");
+
+  research.open();
+  await settleTurns();
+  const report = seen.find((turn) => turn.slug === "manager" && turn.transcript.includes("nothing left to run"))!;
+  assert.match(report.transcript, /Write your owner the final report, in at most 5 lines/);
+  assert.doesNotMatch(report.transcript, /The crew board/, "its note states the plan in full: no second copy");
+  assert.equal((await loadPlan(h.prisma, mission.id))!.data.status, "succeeded");
+});
+
+test("a plan that gives the lead building, writing, checking or reviewing is refused, with the member who could take it", async () => {
+  const mira = await person("Mira");
+  const { room } = await crew(mira, ["manager", "feature-engineer"]);
+  const plan = { goal: "Fix the build", steps: [{ id: "fix", to: "manager", kind: "build", brief: "Fix the failing build." }] };
+  script = (turn) => (turn.slug === "manager" && turn.transcript.includes("fix the build") ? { calls: [{ name: "node_plan", arguments: plan }], then: "(no reply)" } : { text: "(no reply)" });
+  await post(mira, room.id, "@manager fix the build yourself");
+  assert.match(toolResults.join("\n"), /Step “fix” gives build work to you, the lead: give it to the member whose role fits \(@builder\)/);
+  assert.equal(await h.prisma.nodeMission.count({ where: { userId: mira.id } }), 0);
+});
+
+test("an owner's change reaches a working step in its own session; the step finishes once, with the change in", async () => {
+  const mira = await person("Mira");
+  await laptopFor(mira);
+  const { room } = await crew(mira, ["manager", "feature-engineer"]);
+  const change = "@manager change of plan: titles may also contain backslashes.";
+  script = (turn) => {
+    if (turn.slug !== "manager") return { text: "(no reply)" };
+    if (turn.transcript.includes("nothing left to run")) return { text: "Titles with | and \\ render in one cell." };
+    if (turn.transcript.includes("change of plan")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, amend: {}, constraints: { notes: ["Backslashes stay as typed."] } } }], then: "@builder takes backslashes in too." };
+    return { calls: [{ name: "node_assign", arguments: { to: "builder", deliverable: "Escape | in record titles in Markdown tables.", kind: "build", folder: "~/ensemble-workspace/live-test" } }], then: "@builder fixes it." };
+  };
+  let planId = "";
+  await post(mira, room.id, "@manager fix the tables: titles with | break them.");
+  planId = (await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } })).id;
+  const build = await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: planId } });
+  const first = await jobOf(planId, build.id);
+  assert.match(first.told, /## The owner's words\nWhat your owner asked, as written[^\n]*\n“@manager fix the tables: titles with \| break them\.”/);
+
+  await post(mira, room.id, change);
+  assert.match(toolResults.join("\n"), /your owner's change reached 1 working step\(s\), in their session/);
+  const amended = await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: planId } });
+  assert.equal(amended.packetVersion, 2, "a new version of its task");
+  const header = (amended.packet as { header: { reason: string; owner: { changes: string[] } } }).header;
+  assert.deepEqual([header.reason, header.owner.changes], ["amend", [change]]);
+  // Its run had not started: the change is in its brief, and that same run carries it.
+  const same = await jobOf(planId, build.id);
+  assert.equal(same.job.id, first.job.id);
+  assert.match(same.told, /Update from your owner: ## Changes\nThis is version 2 of this task[\s\S]*## Owner's change\n[\s\S]*“@manager change of plan: titles may also contain backslashes\.”/);
+  assert.equal((amended.attempts as Array<{ amended?: { steered: string } }>)[0]!.amended!.steered, first.job.id);
+
+  await finishJob(first.job.id, { outcome: "done", summary: "Escaped | and \\.", subject: { commit: "abc1234" } });
+  const plan = (await loadPlan(h.prisma, planId))!.data;
+  assert.deepEqual(plan.steps[0]!.attempts.map((row) => row.reason), ["first"], "the change was taken in: no redo");
+  assert.equal(plan.status, "succeeded");
+  assert.deepEqual(plan.ownerWords?.changes.map((row) => row.text), [change]);
+  assert.deepEqual(plan.constraints.notes, ["Backslashes stay as typed."]);
+});
+
+test("a working step whose work could not hear the change is done again with it, and never stays blocked for it", async () => {
+  const mira = await person("Mira");
+  const { room } = await crew(mira, ["manager", "researcher"]);
+  const first = gate();
+  let planId = "";
+  let researcherTurns = 0;
+  script = (turn) => {
+    if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) return { text: "Compared, monthly prices included." };
+    if (turn.slug === "manager" && turn.transcript.includes("monthly prices")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, amend: { text: "Use monthly prices, not yearly." } } }], then: "(no reply)" };
+    if (turn.slug === "manager") return { calls: [{ name: "node_assign", arguments: { to: "researcher", deliverable: "Compare the three vendors' prices." } }], then: "On it." };
+    if (turn.slug === "researcher") {
+      researcherTurns += 1;
+      if (researcherTurns === 1) return { calls: [{ name: "node_step_report", arguments: { outcome: "blocked", summary: "Prices are yearly only; not sure which to use.", blockedBy: "needs_owner" } }], then: "(no reply)", hold: first.opened };
+      return { calls: [{ name: "node_step_report", arguments: { outcome: "done", summary: "Monthly: B 89, A 95, C 120." } }], then: "(no reply)" };
+    }
+    return { text: "(no reply)" };
+  };
+  await post(mira, room.id, "@manager compare the vendors", { settle: false });
+  await until(() => seen.find((turn) => turn.slug === "researcher"), "the research step");
+  planId = (await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } })).id;
+  await post(mira, room.id, "@manager use monthly prices", { settle: false });
+  await until(() => toolResults.find((text) => text.includes("owner's change reached")), "the change");
+  assert.match(toolResults.join("\n"), /1 working step\(s\), which redo with it when their attempt ends/);
+  first.open();
+  await settleTurns();
+  const plan = (await loadPlan(h.prisma, planId))!.data;
+  assert.deepEqual(plan.steps[0]!.attempts.map((row) => [row.reason, row.outcome]), [["first", "blocked"], ["amend", "done"]], "redone with the change instead of left blocked");
+  const redo = seen.filter((turn) => turn.slug === "researcher")[1]!;
+  // The change is the owner's own message as they wrote it, not the lead's rewording of it.
+  assert.match(redo.transcript, /Your owner changed what they asked for after your part was first given\. Their words, as written:\n“@manager use monthly prices”/);
+  assert.equal(plan.status, "succeeded");
+  assert.equal(seen.filter((turn) => turn.slug === "manager" && turn.transcript.includes("one re-plan turn")).length, 0, "no re-plan for a blocked step");
+});
+
+test("a working step can be replaced: its run stops and the new step takes its place", async () => {
+  const mira = await person("Mira");
+  await laptopFor(mira);
+  const { room } = await crew(mira, ["manager", "feature-engineer", "feature-engineer"]);
+  let planId = "";
+  let stepId = "";
+  script = (turn) => {
+    if (turn.slug !== "manager") return { text: "(no reply)" };
+    if (turn.transcript.includes("give it to the other builder")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, add: [{ id: "again", to: "builder-2", kind: "build", brief: "Escape | in record titles in Markdown tables.", replaces: stepId }] } }], then: "@builder-2 takes it." };
+    return { calls: [{ name: "node_assign", arguments: { to: "builder", deliverable: "Escape | in record titles in Markdown tables.", kind: "build", folder: "~/ensemble-workspace/live-test" } }], then: "@builder fixes it." };
+  };
+  await post(mira, room.id, "@manager fix the tables");
+  planId = (await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } })).id;
+  stepId = (await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: planId } })).id;
+  const old = await jobOf(planId, stepId);
+  await post(mira, room.id, "@manager give it to the other builder");
+  assert.match(toolResults.join("\n"), /1 replaced/);
+  const plan = (await loadPlan(h.prisma, planId))!.data;
+  assert.deepEqual(plan.steps.map((row) => [row.handle, row.status, row.supersededBy ?? null]), [["builder", "stopped", plan.steps[1]!.id], ["builder-2", "working", null]]);
+  const stopped = await h.prisma.workspaceJob.findUniqueOrThrow({ where: { id: old.job.id } });
+  assert.ok(stopped.status === "cancelled" || stopped.cancelRequestedAt, `the old run is stopped (${stopped.status})`);
+  assert.ok(await h.prisma.nodeRun.count({ where: { planId, planStep: plan.steps[1]!.id } }), "the new step has its own run");
+});
+
+test("only the owner's own message is stored as their words: a turn they did not start cannot amend from their old messages", async () => {
+  const mira = await person("Mira");
+  const { room } = await crew(mira, ["manager", "researcher"]);
+  let planId = "";
+  script = (turn) => {
+    if (turn.slug === "researcher") return { calls: [{ name: "node_step_report", arguments: { outcome: "blocked", summary: "The vendors' sites are down.", blockedBy: "missing_access" } }], then: "(no reply)" };
+    // The lead's re-plan turn (nobody wrote anything new) tries to pass a change on from the owner's earlier words.
+    if (turn.slug === "manager" && turn.transcript.includes("one re-plan turn")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, amend: {} } }], then: "(no reply)" };
+    if (turn.slug === "manager" && turn.transcript.includes("compare the vendors")) return { calls: [{ name: "node_assign", arguments: { to: "researcher", deliverable: "Compare the three vendors' prices." } }], then: "On it." };
+    return { text: "(no reply)" };
+  };
+  await post(mira, room.id, "@manager compare the vendors", { settle: false });
+  planId = (await until(() => h.prisma.nodeMission.findFirst({ where: { originRoomId: room.id } }), "the plan")).id;
+  await settleTurns();
+  assert.match(toolResults.join("\n"), /amend needs your owner's words/);
+  const plan = (await loadPlan(h.prisma, planId))!.data;
+  assert.deepEqual(plan.ownerWords?.changes ?? [], [], "the owner's request was not stored again as a change");
+  assert.deepEqual(plan.steps[0]!.attempts.map((row) => row.reason), ["first"], "and nothing was redone for it");
+});
+
+test("two revisions racing to replace the same working step: one takes it, the other is refused, and the old step ends replaced", async () => {
+  const mira = await person("Mira");
+  await laptopFor(mira);
+  const { room } = await crew(mira, ["manager", "feature-engineer", "feature-engineer"]);
+  script = (turn) => (turn.slug === "manager" ? { calls: [{ name: "node_assign", arguments: { to: "builder", deliverable: "Escape | in record titles in Markdown tables.", kind: "build", folder: "~/ensemble-workspace/live-test" } }], then: "@builder fixes it." } : { text: "(no reply)" });
+  await post(mira, room.id, "@manager fix the tables");
+  const planId = (await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } })).id;
+  const stepId = (await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: planId } })).id;
+  const old = await jobOf(planId, stepId);
+  const { revisePlan } = await import("./plans.js");
+  const { StepInput } = await import("./plan-contract.js");
+  const other = await h.prisma.nodeAgent.findFirstOrThrow({ where: { userId: mira.id, slug: "builder-2" } });
+  const change = (id: string) => ({ add: [StepInput.parse({ id, to: "builder-2", kind: "build", brief: "Escape | in record titles.", replaces: stepId })], nodes: new Map([["builder-2", { node: other, handle: "builder-2" }]]) });
+  const results = await Promise.allSettled([revisePlan(h.app, planId, change("a")), revisePlan(h.app, planId, change("b"))]);
+  assert.equal(results.filter((row) => row.status === "fulfilled").length, 1, "one revision takes the step");
+  assert.match(String((results.find((row) => row.status === "rejected") as PromiseRejectedResult | undefined)?.reason), /already replaced/);
+  await settleTurns();
+  const plan = (await loadPlan(h.prisma, planId))!.data;
+  assert.deepEqual(plan.steps.map((row) => [row.handle, row.status, Boolean(row.supersededBy)]), [["builder", "stopped", true], ["builder-2", "working", false]]);
+  // The old run's end, whenever it comes, wakes nobody and changes nothing.
+  await finishJob(old.job.id, { outcome: "done", summary: "Escaped |.", subject: { commit: "abc1234" } });
+  assert.equal(await h.prisma.nodeTurn.count({ where: { planId, planStep: stepId, createdAt: { gt: old.run.createdAt } } }), 0);
+  assert.equal((await loadPlan(h.prisma, planId))!.data.steps[0]!.status, "stopped");
+});
+
+test("an owner's change sent into a session as the step's attempt moves on is taken back: the queued message never reports onto the next attempt", async () => {
+  const mira = await person("Mira");
+  await laptopFor(mira);
+  const { room } = await crew(mira, ["manager", "feature-engineer"]);
+  script = (turn) => (turn.slug === "manager" ? { calls: [{ name: "node_assign", arguments: { to: "builder", deliverable: "Escape | in record titles in Markdown tables.", kind: "build", folder: "~/ensemble-workspace/live-test" } }], then: "@builder fixes it." } : { text: "(no reply)" });
+  await post(mira, room.id, "@manager fix the tables");
+  const planId = (await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } })).id;
+  const row = await h.prisma.nodeStep.findFirstOrThrow({ where: { missionId: planId } });
+  const first = await jobOf(planId, row.id);
+  await h.prisma.workspaceJob.update({ where: { id: first.job.id }, data: { status: "running", startedAt: new Date() } });
+  // The change reached the attempt, and its result took it in just as the change was being sent (the race).
+  const at = new Date().toISOString();
+  const attempts = (row.attempts as Array<Record<string, unknown>>).map((item) => ({ ...item, amended: { at, steered: null, taken: at, redone: null } }));
+  await h.prisma.nodeStep.update({ where: { missionId_id: { missionId: planId, id: row.id } }, data: { attempts: attempts as never } });
+  const { steerAmended } = await import("./amend.js");
+  const result = await steerAmended(h.app, planId, [row.id]);
+  assert.deepEqual(result.steered, []);
+  const sent = await h.prisma.workspaceJob.findMany({ where: { userId: mira.id, id: { not: first.job.id } } });
+  assert.ok(sent.length >= 1, "a message went into the session");
+  for (const job of sent) assert.ok(job.status === "cancelled" || job.cancelRequestedAt, `the message sent too late is taken back (${job.status})`);
+});
+
+test("a lead whose only member is paused does not coordinate: it keeps a solo node's tools and rules, and can still get the work done", async () => {
+  const mira = await person("Mira");
+  const { ids, room } = await crew(mira, ["manager", "researcher"]);
+  await h.prisma.nodeAgent.update({ where: { id: ids[1]! }, data: { status: "paused" } });
+  script = (turn) => (turn.slug === "manager" ? { text: "I can look that up myself." } : { text: "(no reply)" });
+  await post(mira, room.id, "@manager what do the three vendors charge?");
+  const lead = seen.find((turn) => turn.slug === "manager")!;
+  assert.ok(!lead.tools.includes("node_assign"), "nobody to assign to");
+  assert.ok(lead.tools.includes("node_delegate") || lead.tools.includes("node_session_start") || lead.tools.includes("node_work_start"), `its own hands: ${lead.tools.join(", ")}`);
+  assert.doesNotMatch(lead.system, /You lead this crew and are its one voice/);
+});
+
+test("a coordinating lead's own earlier run ends: it reports and hands what is left to a member; no tool text points it at sessions", async () => {
+  const mira = await person("Mira");
+  await laptopFor(mira);
+  const { ids, room } = await crew(mira, ["manager", "feature-engineer"]);
+  await h.prisma.nodeAgent.update({ where: { id: ids[0]! }, data: { autonomy: { computerFiles: true } } });
+  script = (turn) => (turn.slug === "manager" ? { text: "The migration finished; @builder can take the follow-up." } : { text: "(no reply)" });
+  const { enqueueTurn } = await import("./queue.js");
+  // A run it started on its own before the crew had members ends now.
+  await enqueueTurn(h.app, { nodeId: ids[0]!, roomId: room.id, reason: "run", note: "Your agent run ended (succeeded): Migrated the database." });
+  await settleTurns();
+  const lead = seen.find((turn) => turn.slug === "manager")!;
+  assert.ok(!lead.tools.includes("node_session_send") && !lead.tools.includes("node_session_start"), "no sessions in any of its turns");
+  assert.match(lead.transcript, /You lead this crew now: report this run's result[^\n]*node_assign/);
+  assert.ok(lead.tools.includes("node_computer_files"));
+  assert.doesNotMatch(described.get("node_computer_files") ?? "", /node_session_start|node_session_send/);
+  assert.match(described.get("node_computer_files") ?? "", /a member/);
+});
+
+test("the crew board shows this room's live plans, however many the lead runs in its other crews", async () => {
+  const mira = await person("Mira");
+  const { ids, room } = await crew(mira, ["manager", "researcher"]);
+  const elsewhere = await crew(mira, ["researcher"]);
+  const { postMessage } = await import("./store.js");
+  const { loadCrewBoard } = await import("./board.js");
+  const lead = await h.prisma.nodeAgent.findUniqueOrThrow({ where: { id: ids[0]! } });
+  const planIn = async (roomId: string, goal: string) => {
+    const { message } = await postMessage(h.prisma, { roomId, userId: mira.id, authorKind: "node", authorNodeId: lead.id, kind: "plan", body: goal, data: {} });
+    await h.prisma.nodeMission.create({ data: { id: message.id, userId: mira.id, leadNodeId: lead.id, originRoomId: roomId, status: "running", goal } });
+  };
+  await planIn(room.id, "Compare the vendors");
+  for (let index = 0; index < 7; index += 1) await planIn(elsewhere.room.id, `Other crew's plan ${index + 1}`);
+  const board = await loadCrewBoard(h.prisma, lead, room, { maxTokens: 600 });
+  assert.match(board.text, /Compare the vendors/);
+  assert.doesNotMatch(board.text, /Other crew's plan/);
+});
+
+test("a lead whose crew has no member that can take work may plan its own building, from its crew or its DM", async () => {
+  const mira = await person("Mira");
+  const { ids, room } = await crew(mira, ["manager", "researcher"]);
+  await h.prisma.nodeAgent.update({ where: { id: ids[1]! }, data: { status: "paused" } });
+  script = (turn) => (turn.slug === "manager" && turn.transcript.includes("write the summary") ? { calls: [crewPlan([{ to: "manager", kind: "write", brief: "Write the summary of the vendors' prices." }])], then: "I'll write it." } : { text: "(no reply)" });
+  await post(mira, room.id, "@manager write the summary");
+  assert.doesNotMatch(toolResults.join("\n"), /member who could take it|is a member's work/);
+  const mission = await h.prisma.nodeMission.findFirstOrThrow({ where: { leadNodeId: ids[0]! }, include: { steps: true } });
+  assert.deepEqual(mission.steps.map((row) => [row.handle, row.kind, row.executor]), [["manager", "write", "self"]]);
+});
+
+test("the owner asking how it is going mid-plan is never taken as a change of plan", async () => {
+  const mira = await person("Mira");
+  const { room } = await crew(mira, ["manager", "researcher"]);
+  const research = gate();
+  let planId = "";
+  script = (turn) => {
+    if (turn.slug === "researcher") return { calls: [{ name: "node_step_report", arguments: { outcome: "done", summary: "B 89, A 95, C 120." } }], then: "(no reply)", hold: research.opened };
+    // The lead wrongly passes the owner's question on as a change.
+    if (turn.slug === "manager" && turn.transcript.includes("how's it going")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, amend: {} } }], then: "Still comparing; about five minutes." };
+    if (turn.slug === "manager" && turn.transcript.includes("compare the vendors")) return { calls: [{ name: "node_assign", arguments: { to: "researcher", deliverable: "Compare the three vendors' prices." } }], then: "On it." };
+    return { text: "(no reply)" };
+  };
+  await post(mira, room.id, "@manager compare the vendors", { settle: false });
+  await until(() => seen.find((turn) => turn.slug === "researcher"), "the research step");
+  planId = (await h.prisma.nodeMission.findFirstOrThrow({ where: { originRoomId: room.id } })).id;
+  try {
+    await post(mira, room.id, "@manager how's it going?", { settle: false });
+    await until(() => toolResults.find((text) => text.includes("not a change")), "the amendment refused");
+  } finally {
+    research.open();
+    await settleTurns();
+  }
+  const plan = (await loadPlan(h.prisma, planId))!.data;
+  assert.deepEqual(plan.ownerWords?.changes ?? [], [], "no owner's change stored");
+  assert.deepEqual(plan.steps[0]!.attempts.map((row) => row.reason), ["first"], "nothing steered or redone");
+  assert.ok((await read(mira, room.id)).some((row) => row.kind === "text" && row.body.includes("Still comparing")), "the question got its answer");
+});
+
+test("the plan card opens with the lead's line; a lead that wrote none gets the plan's goal there, never a bare \"Plan\"", async () => {
+  const mira = await person("Mira");
+  const { room } = await crew(mira, ["manager", "researcher"]);
+  script = (turn) => (turn.slug === "manager" ? { calls: [{ name: "node_assign", arguments: { to: "researcher", deliverable: "Compare the three vendors' prices." } }], then: "(no reply)" } : { calls: [{ name: "node_step_report", arguments: { outcome: "done", summary: "B 89." } }], then: "(no reply)" });
+  await post(mira, room.id, "@manager compare the vendors");
+  const card = (await read(mira, room.id)).find((row) => row.kind === "plan")!;
+  assert.notEqual(card.body, "Plan");
+  assert.match(card.body, /Compare the three vendors' prices/);
+});
+
+test("a report turn that also calls a plan tool still posts the final report, unless the plan went on", async () => {
+  const mira = await person("Mira");
+  const { room } = await crew(mira, ["manager", "researcher"]);
+  let planId = "";
+  script = (turn) => {
+    if (turn.slug === "researcher") return { calls: [{ name: "node_step_report", arguments: { outcome: "done", summary: "B 89, A 95, C 120." } }], then: "(no reply)" };
+    if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) {
+      // It records a note on the plan as it reports: no new work.
+      return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, constraints: { notes: ["Prices are monthly, in euros."] } } }], then: "Vendor B is cheapest at 89 euros a month." };
+    }
+    if (turn.slug === "manager") return { calls: [{ name: "node_assign", arguments: { to: "researcher", deliverable: "Compare the three vendors' prices." } }], then: "@researcher compares them." };
+    return { text: "(no reply)" };
+  };
+  await post(mira, room.id, "@manager compare the vendors", { settle: false });
+  planId = (await until(() => h.prisma.nodeMission.findFirst({ where: { originRoomId: room.id } }), "the plan")).id;
+  await settleTurns();
+  assert.equal(seen.filter((turn) => turn.slug === "manager" && turn.transcript.includes("nothing left to run")).length, 1, "one report turn");
+  assert.ok((await read(mira, room.id)).some((row) => row.kind === "text" && row.body === "Vendor B is cheapest at 89 euros a month."), "the final report is posted");
+  assert.equal((await h.prisma.nodeMission.findUniqueOrThrow({ where: { id: planId } })).status, "succeeded");
+});
+
+test("a report turn that adds work is not the final report: its words go on the card and the plan goes on", async () => {
+  const mira = await person("Mira");
+  const { room } = await crew(mira, ["manager", "researcher"]);
+  let planId = "";
+  let stepId = "";
+  script = (turn) => {
+    if (turn.slug === "researcher") return { calls: [{ name: "node_step_report", arguments: { outcome: "done", summary: "B 89, A 95, C 120." } }], then: "(no reply)" };
+    if (turn.slug === "manager" && turn.transcript.includes("nothing left to run") && seen.filter((row) => row.slug === "manager" && row.transcript.includes("nothing left to run")).length === 1) {
+      return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, add: [{ id: "x1", to: "researcher", kind: "research", brief: "Check the yearly prices too.", after: [stepId] }] } }], then: "Adding a check of the yearly prices." };
+    }
+    if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) return { text: "Vendor B is cheapest, monthly and yearly." };
+    if (turn.slug === "manager") return { calls: [{ name: "node_assign", arguments: { to: "researcher", deliverable: "Compare the three vendors' prices." } }], then: "@researcher compares them." };
+    return { text: "(no reply)" };
+  };
+  await post(mira, room.id, "@manager compare the vendors", { settle: false });
+  const mission = await until(() => h.prisma.nodeMission.findFirst({ where: { originRoomId: room.id }, include: { steps: true } }), "the plan");
+  planId = mission.id;
+  stepId = mission.steps[0]!.id;
+  await settleTurns();
+  const texts = (await read(mira, room.id)).filter((row) => row.kind === "text").map((row) => row.body);
+  assert.ok(!texts.includes("Adding a check of the yearly prices."), "not posted as a report");
+  assert.equal((await h.prisma.nodeMission.findUniqueOrThrow({ where: { id: planId } })).note !== null, true, "it is the card's note");
+  assert.ok(texts.includes("Vendor B is cheapest, monthly and yearly."), "the final report came once the added work was done");
+});

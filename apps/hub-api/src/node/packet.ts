@@ -16,6 +16,7 @@ import type { AttemptReason, Conflict } from "./missions-core.js";
 import { integrationPart, placeLines, sameCandidate, type Place } from "./parallel.js";
 import type { PlanData, PlanStep } from "./plans.js";
 import { candidateKey, CHECKING_KINDS, type Candidate, type Check } from "./report.js";
+import { boundedWords, newestChange, type OwnerWords } from "./owner-words.js";
 
 /** The longest prompt a session call takes (StartInput and SendInput in node/sessions.ts). */
 export const PACKET_LIMIT = 6000;
@@ -59,6 +60,16 @@ export type PacketHeader = {
   provider: { agent: string | null; modelRequested: string | null; sessionId: string | null };
   target: { computerId: string | null; folder: string | null };
   returnChannel: { roomId: string; private: boolean };
+  /**
+   * The owner's own words (node/owner-words.ts), as bounded for the packet: the request and their changes so far.
+   * `times`: when each change was sent; `seen`: when the newest change the step's first version had was sent (null:
+   * it had none). A change sent after `seen` is its owner's change. `base`: how many of `changes` the first version
+   * had (packets from before `times` were kept go by it alone).
+   */
+  owner?: { request: string | null; changes: string[]; base: number; times?: string[]; seen?: string | null };
+  /** The worker's charter (node/templates.ts workCharter), and the crew in one line each. */
+  charter?: string | null;
+  crew?: string[];
   /** SHA-256 of the header without it and the body. */
   hash: string;
 };
@@ -88,9 +99,13 @@ export type PacketWho = {
   previous?: PacketHeader | null;
   /** The report format the worker's computer takes (node/report.ts reportFormatOf); 2 when Ensemble itself reads it. */
   reports?: 1 | 2;
+  /** The crew, one item per member: "@handle (role)" (node/dispatch.ts packetWho). */
+  roster?: string[];
+  /** Characters of the owner's words the packet carries (node/heuristics.ts `crew.ownerWordsChars`). */
+  ownerWordsChars?: number;
 };
 
-export type SectionName = "Changes" | "Goal" | "Your part" | "Constraints" | "Inputs" | "Settings" | "Who you are" | "Report" | "Task";
+export type SectionName = "Changes" | "Owner's change" | "Goal" | "Your part" | "The owner's words" | "Constraints" | "Inputs" | "Settings" | "Who you are" | "Your role" | "Crew" | "Report" | "Task";
 export type Packet = { title: string; prompt: string; sections: Array<{ name: SectionName; text: string }>; header: PacketHeader };
 
 const KIND_WORD: Record<string, string> = { build: "Build", verify: "Check", review: "Review", write: "Write", research: "Research", other: "Work" };
@@ -290,6 +305,67 @@ function inputLines(data: PlanData, step: PlanStep, who: PacketWho): string[] {
   return lines;
 }
 
+/** Which of the header's changes are its owner's changes since the step's first version (by when they were sent). */
+function splitChanges(owner: NonNullable<PacketHeader["owner"]>): { earlier: string[]; fresh: string[] } {
+  if (!owner.times || owner.times.length !== owner.changes.length || owner.seen === undefined) return { earlier: owner.changes.slice(0, owner.base), fresh: owner.changes.slice(owner.base) };
+  const seen = owner.seen;
+  const isFresh = (index: number) => seen === null || owner.times![index]! > seen;
+  return { earlier: owner.changes.filter((_, index) => !isFresh(index)), fresh: owner.changes.filter((_, index) => isFresh(index)) };
+}
+
+/** How much of the owner's changes one packet quotes, whatever `crew.ownerWordsChars` allows: the newest first. */
+export const OWNER_CHANGE_CHARS = 1_500;
+
+/** The owner's changes the step's first version did not have, verbatim: what to take in now. */
+export function ownerChangeSection(header: Pick<PacketHeader, "owner">): string {
+  const owner = header.owner;
+  const all = owner ? splitChanges(owner).fresh : [];
+  if (!all.length) return "";
+  // Within OWNER_CHANGE_CHARS, the newest changes first (each at least 200 characters), so the rules after it always fit.
+  const fresh: string[] = [];
+  let room = OWNER_CHANGE_CHARS;
+  for (const text of [...all].reverse()) {
+    if (room < 200) break;
+    const kept = truncateText(text, room);
+    fresh.unshift(kept);
+    room -= kept.length;
+  }
+  return [
+    `Your owner changed what they asked for after your part was first given${fresh.length > 1 ? " (oldest first)" : ""}${fresh.length < all.length ? ` (the ${all.length - fresh.length} oldest are left out here)` : ""}. Their words, as written:`,
+    ...fresh.map((text) => `“${text}”`),
+    "Take it into account from here: change what it says, keep what is done unless it asks to undo it, and do not do anything twice.",
+  ].join("\n");
+}
+
+/** The owner's request and the changes the step's first version already had, verbatim. */
+function ownerWordsSection(header: Pick<PacketHeader, "owner">): string {
+  const owner = header.owner;
+  if (!owner?.request && !owner?.changes.length) return "";
+  const earlier = splitChanges(owner).earlier;
+  return [
+    owner.request ? `What your owner asked, as written (their words are the authority; your lead's brief is how this step serves them):\n“${owner.request}”` : "",
+    earlier.length ? `Then they changed it:\n${earlier.map((text) => `“${text}”`).join("\n")}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** The crew in one line, the worker marked. */
+function crewSection(header: Pick<PacketHeader, "crew">, handle: string): string {
+  const crew = header.crew ?? [];
+  if (crew.length < 2) return "";
+  return `${crew.map((item) => (item.startsWith(`@${handle} `) || item === `@${handle}` ? `${item}, you` : item)).join("; ")}. Your lead coordinates; ask it, not your owner, unless only your owner can decide.`;
+}
+
+/** The text a working step's coding session is sent when its owner changes something (node/amend.ts): what changed, then their words. */
+export function amendmentText(header: PacketHeader): string {
+  return render([
+    { name: "Changes", text: changesSection(header) },
+    { name: "Owner's change", text: ownerChangeSection(header) },
+    { name: "Report", text: "Finish as before: report_result with what you did and how you checked it." },
+  ]);
+}
+
 function settingsSection(who: PacketWho): string {
   const settings = who.settings;
   if (!settings) return "";
@@ -381,7 +457,7 @@ const REASON_WORDS: Record<AttemptReason, string> = {
   repair: "a repair after a failed check",
   retest: "a retest of repaired work",
   nudge: "asked to report",
-  amend: "an update: what it works from changed",
+  amend: "an update: what it works from or what your owner asked changed",
   retry: "tried again, as your owner or lead decided",
 };
 
@@ -448,6 +524,12 @@ export function amendmentBetween(previous: PacketHeader, next: Omit<PacketHeader
   if (previous.target.computerId !== next.target.computerId || previous.target.folder !== next.target.folder) changes.push(`Where it runs: ${next.target.folder ?? "its node's choice"}${next.target.computerId ? ` on ${next.target.computerId}` : ""}.`);
   else keeps.push("where it runs");
   if (previous.returnChannel.roomId !== next.returnChannel.roomId || previous.returnChannel.private !== next.returnChannel.private) changes.push("Its result goes to a different conversation.");
+  // New changes: sent after the newest the previous version had (by count, for a previous version without times).
+  const heardAt = previous.owner?.times?.length ? previous.owner.times.reduce((newest, at) => (at > newest ? at : newest)) : null;
+  const heard = previous.owner?.changes.length ?? 0;
+  const said = next.owner?.times && (heardAt !== null || !heard) ? heard + next.owner.times.filter((at) => heardAt === null || at > heardAt).length : (next.owner?.changes.length ?? 0);
+  if (said > heard) changes.push(`Your owner changed what they asked for (${said - heard === 1 ? "their words are" : `${said - heard} changes, in their words, are`} under “Owner's change”).`);
+  else if (next.owner?.request) keeps.push("your owner's words");
   return { changes, keeps };
 }
 
@@ -519,7 +601,35 @@ function headerOf(data: PlanData, step: PlanStep, reason: AttemptReason, who: Pa
     provider: { agent: run.agent ?? data.constraints.agent ?? null, modelRequested: run.model ?? data.constraints.model ?? null, sessionId: who.sessionId ?? null },
     target: { computerId: who.computerId ?? data.constraints.computer ?? null, folder: who.folder ?? data.constraints.folder ?? null },
     returnChannel: { roomId: data.originRoomId, private: data.originPrivate },
+    ...ownerOf(data, who),
+    ...(who.node.charter?.trim() ? { charter: truncateText(who.node.charter.trim(), ROLE_CHARS) } : {}),
+    ...(who.roster && who.roster.length > 1 ? { crew: who.roster.slice(0, 12).map((item) => truncateText(oneLine(item), 120)) } : {}),
   };
+}
+
+/** How long the role's charter may be in a packet. */
+const ROLE_CHARS = 1_000;
+
+/**
+ * For a previous version stored before changes carried their times: the newest change it already had, by its words
+ * (a cut text by its start). None it had: none was seen (a change made since is the owner's change).
+ */
+function seenBefore(words: OwnerWords, previous: NonNullable<PacketHeader["owner"]> | undefined): string | null {
+  const had = (previous?.changes ?? []).map((text) => text.replace(/…$/, ""));
+  const known = words.changes.filter((change) => had.some((text) => text && change.text.startsWith(text)));
+  return known.length ? newestChange({ changes: known }) : null;
+}
+
+/** The owner's words for the header: bounded, with the changes the step's first version had (`base`). */
+function ownerOf(data: Pick<PlanData, "ownerWords">, who: PacketWho): Pick<PacketHeader, "owner"> | Record<string, never> {
+  const words = data.ownerWords;
+  if (!words || (!words.request && !words.changes.length)) return {};
+  const bounded = boundedWords(words, who.ownerWordsChars ?? 1_500);
+  // The first version has every change so far as its owner's words; a later one keeps when the newest of those was sent.
+  const previous = who.previous?.owner;
+  const seen = !who.previous ? newestChange(words) : previous?.seen !== undefined ? previous.seen : previous?.times?.length ? (previous.times[Math.min(previous.base, previous.times.length) - 1] ?? null) : seenBefore(words, previous);
+  const base = bounded.times.filter((at) => seen !== null && at <= seen).length;
+  return { owner: { request: bounded.request, changes: bounded.changes, base, times: bounded.times, seen } };
 }
 
 /**
@@ -537,12 +647,16 @@ export function compilePacket(data: PlanData, step: PlanStep, reason: AttemptRea
   const base = { format: PACKET_FORMAT, packetVersion, ...fields, amendmentOf: previous ? `${previous.taskId}@v${previous.packetVersion}` : null, amendment };
   const sections: Array<{ name: SectionName; text: string }> = [
     { name: "Changes", text: changesSection(base) },
+    { name: "Owner's change", text: ownerChangeSection(base) },
     { name: "Goal", text: goalSection(data, step) },
     { name: "Your part", text: partSection(data, step, reason) },
+    { name: "The owner's words", text: ownerWordsSection(base) },
     { name: "Constraints", text: constraints || "None beyond your part." },
     { name: "Inputs", text: inputLines(data, step, who).join("\n") },
     { name: "Settings", text: settingsSection(who) },
     { name: "Who you are", text: whoSection(data, step, who) },
+    { name: "Your role", text: base.charter ?? "" },
+    { name: "Crew", text: crewSection(base, who.node.handle) },
     { name: "Report", text: packetRules(step, fields.reportVersion).map((name) => renderSection(name)).join("\n") },
   ];
   // The header block's size, before its hash is known (a hash is always 64 characters).
@@ -561,8 +675,24 @@ export function compilePacket(data: PlanData, step: PlanStep, reason: AttemptRea
     body = render(sections);
     if (!others.length) break;
   }
+  // Then the crew line and the role's charter go, and the owner's words and change shrink, before the step's own part.
+  for (const [name, keep] of [["Crew", 0], ["Your role", 0], ["The owner's words", 600], ["Owner's change", 600]] as const) {
+    if (body.length <= room) break;
+    const section = sections.find((row) => row.name === name)!;
+    if (!section.text) continue;
+    section.text = keep && section.text.length > keep ? truncateText(section.text, Math.max(keep, section.text.length - (body.length - room) - 20)) : keep ? section.text : "";
+    body = render(sections);
+  }
   if (body.length > room) {
     part.text = truncateText(part.text, Math.max(500, part.text.length - (body.length - room) - 20)) + " …";
+    body = render(sections);
+  }
+  // Last, the owner's words and change to their shortest: the changes, constraints and report rules are never cut.
+  for (const [name, keep] of [["The owner's words", 200], ["Owner's change", 300]] as const) {
+    if (body.length <= room) break;
+    const section = sections.find((row) => row.name === name)!;
+    if (section.text.length <= keep) continue;
+    section.text = truncateText(section.text, Math.max(keep, section.text.length - (body.length - room) - 20));
     body = render(sections);
   }
   body = truncateText(body, room);
@@ -580,5 +710,16 @@ export function storedPacket(value: unknown): StoredPacket | null {
 /** Lines that tell a node which version of its step's task this is, and what changed (its step's update). */
 export function versionLines(header: PacketHeader): string[] {
   if (header.packetVersion < 2 || !header.amendment) return [];
-  return [changesSection(header)];
+  return [changesSection(header), ownerChangeSection(header)].filter(Boolean);
+}
+
+/**
+ * What a step's node is told about its role, its owner's words and its crew, at the end of its step's update
+ * (node/plans.ts stepNote), from the attempt's packet.
+ */
+export function contextLines(header: PacketHeader | null, handle: string): string[] {
+  if (!header) return [];
+  const words = ownerWordsSection(header);
+  const crew = crewSection(header, handle);
+  return [header.charter ? `Your role:\n${header.charter}` : "", words ? `Your owner's words:\n${words}` : "", crew ? `Crew: ${crew}` : ""].filter(Boolean);
 }

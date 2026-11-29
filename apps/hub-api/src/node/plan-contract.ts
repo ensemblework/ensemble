@@ -218,7 +218,18 @@ function parallelProblems(plan: PlanShape, steps: Map<string, StepLike>): string
     }
   }
   if (apart) {
-    const builds = plan.steps.filter((step) => step.kind === "build" && !step.integrates?.length);
+    // Tests written from the spec by a build step of their own would sit in another worktree than the build they test:
+    // with the plan's work apart, the check after the build writes and runs them (serial).
+    const specFirst = new Set<string>();
+    for (const check of plan.steps.filter((row) => CHECKING_KINDS.has(row.kind) && row.verifies)) {
+      for (const id of check.after) {
+        const tests = steps.get(id);
+        if (!tests || id === check.verifies || tests.kind !== "build" || tests.integrates?.length || specFirst.has(id)) continue;
+        specFirst.add(id);
+        problems.push(`Tests from the spec in “${id}” would be written apart from “${check.verifies}” (parallel ${plan.constraints.parallel}): leave out “${id}” and let the check “${check.id}” write and run them after “${check.verifies}”.`);
+      }
+    }
+    const builds = plan.steps.filter((step) => step.kind === "build" && !step.integrates?.length && !specFirst.has(step.id));
     const loose = builds.filter((step) => !integrated.has(step.id)).map((step) => step.id);
     if (builds.length > 1 && loose.length) {
       problems.push(
@@ -321,6 +332,42 @@ export function validatePlan(plan: PlanShape, options: PlanLimits = {}): string[
     }
   }
   return problems;
+}
+
+/** The work a crew's lead hands to a member and never does in its own turns (node/lead-tier.ts). */
+export const MEMBER_WORK: ReadonlySet<string> = new Set(["build", "write", "verify", "review"]);
+
+/**
+ * A coordinating lead's plan gives building, writing, checking and reviewing to its members: each step that
+ * gives such work to the lead itself (`worker` is the lead's id) is a problem naming who could take it.
+ * Research and other steps it may keep (it reads and looks things up).
+ */
+export function selfWorkProblems(steps: ReadonlyArray<Pick<StepLike, "id" | "kind" | "worker">>, leadId: string, members: readonly string[]): string[] {
+  const who = members.length ? ` (${members.map((handle) => `@${handle}`).join(", ")})` : "";
+  return steps
+    .filter((step) => step.worker === leadId && MEMBER_WORK.has(step.kind))
+    .map((step) => `Step “${step.id}” gives ${step.kind} work to you, the lead: give it to the member whose role fits${who}. You coordinate and read; members build, write, test and review.`);
+}
+
+/**
+ * One member, one deliverable (node_assign), as the contract's plan: one requirement, the member's step and,
+ * with a reviewer, its review. Without a reviewer nobody else judges it, so what done looks like is in the
+ * brief and not an acceptance criterion that must pass.
+ */
+export function assignmentPlan(input: { to: string; deliverable: string; done?: string[]; kind: "build" | "write" | "research" | "other"; folder?: string; reviewer?: string; notes?: string[] }): PlanInput {
+  const done = input.done ?? [];
+  const brief = [input.deliverable.trim(), !input.reviewer && done.length ? `Done when:\n${done.map((line) => `- ${line}`).join("\n")}` : ""].filter(Boolean).join("\n\n");
+  return PlanInput.parse({
+    goal: input.deliverable.replace(/\s+/g, " ").trim().slice(0, 500),
+    requirements: [{ id: "R1", text: input.deliverable.trim().slice(0, 1000), acceptance: input.reviewer ? done.map((text, index) => ({ id: `A${index + 1}`, text })) : [] }],
+    constraints: { ...(input.folder ? { folder: input.folder } : {}), ...(input.notes?.length ? { notes: input.notes } : {}) },
+    steps: [
+      { id: "work", to: input.to, kind: input.kind, requirementIds: ["R1"], brief: brief.slice(0, BRIEF_MAX) },
+      ...(input.reviewer
+        ? [{ id: "review", to: input.reviewer, kind: "review" as const, requirementIds: ["R1"], verifies: "work", after: ["work"], brief: `Review @${input.to}'s ${input.kind === "write" ? "writing" : "work"} against what done looks like and your owner's words; approve only when each point holds.` }]
+        : []),
+    ],
+  });
 }
 
 /** The constraints as lines for a worker's note: the authoritative rules for where and how to work. */

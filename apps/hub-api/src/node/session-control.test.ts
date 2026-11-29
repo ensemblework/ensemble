@@ -14,7 +14,7 @@ const { appliedLine, observedSettings, requestedSettings, resolvedSettings, sett
 const { cleanObserved, mergeObserved, observedFromEvents, observedUpdate, windowTier } = await import("../workspace/engines/observed.js");
 const { claudeWindow } = await import("../workspace/engines/claude-code.js");
 const { liveOrder, queuedOrder } = await import("../workspace/sessions.js");
-const { normalizeQuote, questionRefusal, quoteFound } = await import("./session-questions.js");
+const { defaultAnswerable, normalizeQuote, questionRefusal, quoteFound } = await import("./session-questions.js");
 const { errorSignature, explorationMiss, failures, failureText, outsidePath, repeatedFailure } = await import("./watchdog.js");
 const { closedRefusal, ENDED_WITH_WORK, WORK_ENDED } = await import("../lib/decisions.js");
 const { sessionState } = await import("./session-queue.js");
@@ -246,4 +246,15 @@ test("a node's sandboxed run goes to an agent that has a sandbox on that compute
   await assert.rejects(refuseUnsandboxable(prisma, "d1", "gemini-cli", true), /Gemini CLI/);
   device.platform = "macos";
   await refuseUnsandboxable(prisma, "d1", "gemini-cli", true);
+});
+
+test("pushing, committing, signing in, installing, publishing and deleting are its owner's to decide; a lead takes the agent's suggestion only among options", () => {
+  for (const title of ["Should I push the branch?", "Shall I commit these changes?", "Do you want me to sign in to npm?", "Should I log in with the CLI?", "Can I install pnpm globally?", "Publish the package now?", "Should I delete the old fixtures?", "Shall I upload the build?"]) {
+    assert.ok(questionRefusal(question(title)), title);
+  }
+  assert.equal(questionRefusal(question("Which test runner should I use?", { options: ["vitest", "jest"] })), null);
+  assert.equal(defaultAnswerable({ options: ["vitest", "jest"], recommended: "vitest" }), true);
+  assert.equal(defaultAnswerable({ options: [], recommended: "vitest" }), false, "an open question is not settled by the agent's own guess");
+  assert.equal(defaultAnswerable({ options: ["vitest", "jest"], recommended: "mocha" }), false, "the suggestion must be one of the options");
+  assert.equal(defaultAnswerable({ options: ["vitest", "jest"] }), false);
 });

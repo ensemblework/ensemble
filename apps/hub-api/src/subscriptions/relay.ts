@@ -14,7 +14,7 @@ import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { publishDeviceFrame } from "../devices/revoke-notify.js";
 import { redactArgs } from "../lib/redact.js";
-import { AGENT_EXIT, RuntimeError } from "../lib/runtime-error.js";
+import { AGENT_EXIT, ComputerOffline, RuntimeError } from "../lib/runtime-error.js";
 import { currentScope, runInScope } from "../sharing/context.js";
 import type { AgentTurnResult, AgentTurnSpec } from "./agents.js";
 import type { OwnAnswer, OwnAsk, OwnToolEvent, ToolAnswer } from "./bridge.js";
@@ -322,10 +322,7 @@ export function runOnComputer(input: {
       setTimeout(() => {
         if (!turn.picked) {
           turn.settle({
-            error: new RuntimeError(
-              `${input.device.name} did not pick this up. Check that it is awake and that Ensemble is open on it (the desktop app, or \`ensemble\` in a terminal), then try again.`,
-              503,
-            ),
+            error: new ComputerOffline(`${input.device.name} did not pick this up. Check that it is awake and that Ensemble is open on it (the desktop app, or \`ensemble\` in a terminal), then try again.`, input.device.name),
           });
         }
       }, PICKUP_MS),

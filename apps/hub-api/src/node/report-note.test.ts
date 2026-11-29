@@ -1,0 +1,111 @@
+/**
+ * What a crew's lead is told when its plan ends and when a step is stuck (node/plans.ts reportNote,
+ * replanNote), and what a step's node is told (stepNote): the final report's template (outcome first,
+ * evidence, what is not verified, at most one decision or next step), "not verified" for work whose
+ * evidence is recollection only or that no check covers, a re-plan turn that ends in silence, and a step
+ * note that carries the worker's role, the owner's words and the crew.
+ */
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { PlanData, PlanStep } from "./plans.js";
+
+// node/plans.ts loads the server's config, which wants a database address; these tests never use one.
+process.env.DATABASE_URL ??= "postgresql://localhost/unused";
+const { compilePacket } = await import("./packet.js");
+const { replanNote, reportNote, stepNote, unverifiedSteps } = await import("./plans.js");
+
+function step(over: Partial<PlanStep> & Pick<PlanStep, "id" | "kind">): PlanStep {
+  return {
+    nodeId: `node-${over.id}`,
+    handle: over.id,
+    name: over.id,
+    executor: "node",
+    brief: `Do ${over.id}.`,
+    after: [],
+    verifies: null,
+    requirementIds: [],
+    status: "done",
+    held: false,
+    heldBy: null,
+    outcome: "done",
+    attempt: 1,
+    attempts: [{ n: 1, reason: "first", outcome: "done", summary: "Done.", startedAt: null, endedAt: null }],
+    result: "Done.",
+    progress: null,
+    startedAt: null,
+    endedAt: null,
+    sessionId: null,
+    ...over,
+  };
+}
+
+function plan(steps: PlanStep[], over: Partial<PlanData> = {}): PlanData {
+  return {
+    type: "plan",
+    version: 3,
+    contract: 3,
+    missionId: "m1",
+    kind: "plan",
+    leadNodeId: "lead",
+    leadHandle: "techlead",
+    leadTurnId: null,
+    originRoomId: "room",
+    originPrivate: false,
+    status: "reporting",
+    revision: 0,
+    goal: "Build graphkit",
+    constraints: {},
+    requirements: [],
+    deferred: [],
+    steps,
+    routine: null,
+    ...over,
+  };
+}
+
+const passed = (strength: "A" | "B" | "C" | undefined) => [{ n: 1, reason: "first" as const, outcome: "pass" as const, summary: "53 of 53 pass.", checks: [{ name: "python3 -m unittest", verdict: "pass" as const, ...(strength ? { strength } : {}) }], startedAt: null, endedAt: null }];
+
+test("the report turn asks for the short report: outcome first, evidence, what is not verified, one decision or next step, no recap", () => {
+  const note = reportNote(plan([step({ id: "coder", kind: "build" }), step({ id: "tester", kind: "verify", verifies: "coder", outcome: "pass", attempts: passed("A") })]));
+  assert.match(note, /^Your plan has nothing left to run\. The steps:/);
+  assert.match(note, /Write your owner the final report, in at most 5 lines/);
+  assert.match(note, /First, the outcome in one sentence/);
+  assert.match(note, /Only if needed, one line: the one decision they must make, or one natural next step, never both\./);
+  assert.match(note, /No step recap, no step ids, no tool, session or agent names/);
+  assert.doesNotMatch(note, /Not verified|node_delegate|Tell your owner, in one message/);
+  assert.equal(unverifiedSteps(plan([step({ id: "coder", kind: "build" }), step({ id: "tester", kind: "verify", verifies: "coder", outcome: "pass", attempts: passed("A") })])).length, 0);
+});
+
+test("the report says not verified when a step's evidence is recollection only, or no check covers a build", () => {
+  const recalled = plan([step({ id: "coder", kind: "build" }), step({ id: "tester", kind: "verify", verifies: "coder", outcome: "pass", attempts: passed("C") })]);
+  assert.deepEqual(unverifiedSteps(recalled).map((row) => row.id), ["tester"]);
+  assert.match(reportNote(recalled), /Not verified \(say so in your report\):\n- @tester's verify: its evidence is recollection only/);
+  assert.deepEqual(unverifiedSteps(plan([step({ id: "coder", kind: "build" })])).map((row) => row.id), ["coder"], "a build nobody checked");
+  assert.match(reportNote(plan([step({ id: "coder", kind: "build" })])), /- @coder's build: no check covers it/);
+  assert.deepEqual(unverifiedSteps(plan([step({ id: "coder", kind: "build", attempts: [{ ...passed("B")[0]!, outcome: "done" }] })])), [], "a build with its own checks of strength B");
+  assert.deepEqual(unverifiedSteps(plan([step({ id: "scout", kind: "research" })])), [], "research without checks is not a build");
+  assert.deepEqual(unverifiedSteps(plan([step({ id: "coder", kind: "build", supersededBy: "s9" })])), [], "a replaced step does not count");
+});
+
+test("when work did not finish, the lead repairs it with node_plan_revise or reports it, and a re-plan turn ends in silence", () => {
+  const failed = plan([step({ id: "coder", kind: "build", status: "blocked", outcome: "blocked", result: "No folder." })]);
+  const note = reportNote(failed);
+  assert.match(note, /Some work did not finish\. To repair, redo or add work instead of reporting, call node_plan_revise/);
+  assert.match(note, /Otherwise write your owner the final report/);
+  const stuck = plan([step({ id: "coder", kind: "build", status: "blocked", outcome: "blocked", attempts: [{ n: 1, reason: "first", outcome: "blocked", summary: "No folder.", escalation: { replan: "t", why: "stuck" }, startedAt: null, endedAt: null }] })], { status: "replanning" });
+  const replan = replanNote(stuck);
+  assert.match(replan, /This is your one re-plan turn/);
+  assert.match(replan, /\nThen reply exactly \(no reply\)\.$/);
+  assert.doesNotMatch(replan, /one line for your owner/);
+});
+
+test("a step's update carries the worker's role, the owner's words and the crew, from its packet", () => {
+  const coder = step({ id: "coder", kind: "research", status: "working", outcome: "unknown", attempts: [{ n: 1, reason: "first", outcome: "unknown", summary: null, startedAt: null, endedAt: null }] });
+  const data = plan([coder], { status: "running", ownerWords: { request: "Compare three vendors' prices.", at: "t", changes: [] } });
+  const { header } = compilePacket(data, coder, "first", { ownerName: "Mira", node: { name: "Scout", handle: "coder", role: "researcher", charter: "You answer questions with sourced facts." }, roster: ["@techlead (lead)", "@coder (researcher)"] });
+  const note = stepNote(data, coder, "first", header);
+  assert.match(note, /Your role:\nYou answer questions with sourced facts\./);
+  assert.match(note, /Your owner's words:\nWhat your owner asked, as written[^\n]*\n“Compare three vendors' prices\.”/);
+  assert.match(note, /Crew: @techlead \(lead\); @coder \(researcher\), you\./);
+  assert.ok(note.indexOf("Crew:") < note.indexOf("How a step works"), "before the step rules");
+});

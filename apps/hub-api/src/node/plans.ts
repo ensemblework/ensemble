@@ -22,6 +22,8 @@ import { stopJob } from "../workspace/worker.js";
 import { stopPlanTurns } from "./queue.js";
 import { announce, postMessage, roomPeople, updateMessageData } from "./store.js";
 import {
+  amendSteps,
+  amendTaken,
   conclude,
   decide,
   draftOf,
@@ -35,7 +37,9 @@ import {
   openConflicts,
   raiseConflicts,
   ready,
+  redoAmended,
   replaceStep,
+  resultTakesChange,
   satisfied,
   settle,
   stepById,
@@ -53,7 +57,9 @@ import {
 } from "./missions-core.js";
 import { CHECKING_KINDS, parseReport, STEP_KINDS, withStrength, type StepKind, type StepOutcome } from "./report.js";
 import { renderConstraints, type ArtifactInput, type Constraints, type PlanInput, type ProofKind, type StepInput } from "./plan-contract.js";
-import { conflictsOf, reviewPart, storedPacket, versionLines, type MissionArtifact, type PacketHeader, type StoredPacket } from "./packet.js";
+import { conflictsOf, contextLines, reviewPart, storedPacket, versionLines, type MissionArtifact, type PacketHeader, type StoredPacket } from "./packet.js";
+import { ownerWordsOf, requestWords, withChange, type OwnerWords } from "./owner-words.js";
+import { weakestStrength } from "./board.js";
 import { activeHeuristics } from "./heuristics.js";
 import { missionOriginFor } from "./peer-requests.js";
 import { claimEvents, releaseIn, stepHolder } from "./claims.js";
@@ -139,7 +145,14 @@ export type PlanData = {
   routine: RoutineLink | null;
   /** What its steps work from, with hashes (node/packet.ts `MissionArtifact`). */
   artifacts?: MissionArtifact[];
+  /** The owner's own words it answers: the request and each change (node/owner-words.ts). */
+  ownerWords?: OwnerWords;
+  /** The lead's latest one-line note on the card (`notePlan`, node/budget.ts): what it said in a turn that changed or unblocked the plan. */
+  note?: PlanNote;
 };
+
+/** A plan card's note line, and when it was written. */
+export type PlanNote = { text: string; at: string };
 
 /** A routine's occurrence, on the mission it started: notify says when its result is posted. */
 export type RoutineLink = { id: string; runId: string; title: string; notify: "always" | "needed" | "never"; trigger?: string };
@@ -295,6 +308,8 @@ function project(mission: NodeMission, rows: NodeStep[], leadHandle: string): Pl
     deferred: storedDeferred(mission),
     routine: mission.routine && typeof mission.routine === "object" ? (mission.routine as RoutineLink) : null,
     ...(artifactsOf(mission).length ? { artifacts: artifactsOf(mission) } : {}),
+    ...(ownerWordsOf(mission).request || ownerWordsOf(mission).changes.length ? { ownerWords: ownerWordsOf(mission) } : {}),
+    ...(noteOf(mission) ? { note: noteOf(mission)! } : {}),
     steps: steps.map((step, index) => {
       const row = rows[index]!;
       const holder = heldBy(view, step);
@@ -372,6 +387,7 @@ function effectRow(effect: Effect, mission: NodeMission, steps: StepState[], ver
   if (effect.kind === "report") return { kind: "report", key: effect.key ?? `report:${version}`, payload: { judgement: effect.judgement, leadNodeId: mission.leadNodeId } };
   if (effect.kind === "replan") return { kind: "replan", key: effect.key ?? `replan:${version}`, payload: { steps: effect.steps, judgement: effect.judgement, leadNodeId: mission.leadNodeId } };
   if (effect.kind === "decide") return { kind: "decide", key: effect.key ?? `decide:${effect.stepId}:${effect.attempt}`, payload: { stepId: effect.stepId, attempt: effect.attempt, why: effect.why } };
+  if (effect.kind === "unblock") return { kind: "unblock", key: `unblock:${effect.stepId}:${effect.attempt}`, payload: { stepId: effect.stepId, attempt: effect.attempt, why: effect.why, leadNodeId: mission.leadNodeId } };
   return { kind: "expire_cards", key: `expire:${effect.steps?.join(",") ?? "all"}:${version}`, payload: { steps: effect.steps, why: effect.why } };
 }
 
@@ -395,7 +411,14 @@ export async function mutateMission(ctx: Ctx, planId: string, change: Change, op
       const card = await tx.nodeMessage.findUnique({ where: { id: planId } });
       return { mission, rows, leadHandle, card, changed: false, kicked: false };
     }
-    if (options.settle !== false) settle(draft, new Date().toISOString(), { replanTurns: activeHeuristics().escalation.replanTurns });
+    if (options.settle !== false) {
+      // A step that ended while its owner's change was on its way, without taking it in, is done again with it first.
+      if (!missionEnded(draft.mission.status) && redoAmended(draft, new Date().toISOString()).length && (draft.mission.status === "reporting" || draft.mission.status === "replanning")) {
+        draft.mission.status = "running";
+        draft.missionDirty = true;
+      }
+      settle(draft, new Date().toISOString(), activeHeuristics().escalation);
+    }
     const now = new Date();
     for (const step of draft.steps) {
       if (!draft.dirty.has(step.id)) continue;
@@ -491,7 +514,7 @@ export function kindFromRole(role: string | null | undefined): StepKind {
  */
 export async function addStep(
   db: PrismaClient,
-  input: { lead: NodeAgent; turnId: string; continuing: string | null; room: NodeRoom; originRoomId: string; originPrivate: boolean; visibleTo: string[]; step: NewStep; kind?: "plan" | "self"; goal?: string; routine?: RoutineLink },
+  input: { lead: NodeAgent; turnId: string; continuing: string | null; room: NodeRoom; originRoomId: string; originPrivate: boolean; visibleTo: string[]; step: NewStep; kind?: "plan" | "self"; goal?: string; routine?: RoutineLink; ownerWords?: string | null },
 ): Promise<{ planId: string; step: PlanStep; position: number }> {
   let plan = await currentPlan(db, input.lead.id, input.turnId, input.continuing);
   if ((input.step.executor ?? "node") === "node" && input.step.node.id !== input.lead.id) await assertInRoom(db, plan?.message.roomId ?? input.room.id, [input.step.node]);
@@ -524,6 +547,7 @@ export async function addStep(
         status: "draft",
         goal: input.goal ?? null,
         ...(input.routine ? { routine: input.routine as unknown as Prisma.InputJsonValue } : {}),
+        ...(input.ownerWords?.trim() ? { ownerWords: requestWords(input.ownerWords, new Date().toISOString()) as unknown as Prisma.InputJsonValue } : {}),
         ...(await missionOriginFor(db, input.turnId)),
       },
     });
@@ -610,12 +634,14 @@ export async function stepRow(db: Db, planId: string, stepId: string): Promise<N
 /** The lead's turn ended: its reply (when it was posted in the plan's room) opens the plan, and the steps that can start, start. */
 export async function startPlan(app: FastifyInstance, planId: string, intro: string | null): Promise<void> {
   const card = await app.prisma.nodeMessage.findUnique({ where: { id: planId }, select: { body: true } });
-  await mutateMission({ prisma: app.prisma, app }, planId, (draft) => {
+  await mutateMission({ prisma: app.prisma, app }, planId, (draft, mission) => {
     if (draft.mission.status !== "draft") return false;
     // A plan whose first step could not be added is never opened: it ends stopped, with nothing to report.
     draft.mission.status = draft.steps.length ? "running" : "stopped";
     draft.missionDirty = true;
-    return { body: intro?.trim() ? truncateText(intro.trim(), 6000) : card?.body || "Plan" };
+    // The lead's one line opens the card; a lead that wrote none gets the plan's goal there, never a bare "Plan".
+    const goal = mission.goal?.replace(/\s+/g, " ").trim();
+    return { body: intro?.trim() ? truncateText(intro.trim(), 6000) : card?.body?.trim() && card.body !== "Plan" ? card.body : goal ? truncateText(goal, 300) : "Plan" };
   });
 }
 
@@ -629,7 +655,7 @@ export async function advancePlan(app: FastifyInstance, planId: string): Promise
  * Once per attempt: a second result for it changes nothing. `claimRun`: the agent run whose end carried
  * the result is marked reported in the same transaction, so its end is taken once, whatever happens next.
  */
-export async function finishStep(app: FastifyInstance, planId: string, stepId: string, outcome: Finish, options: { claimRun?: string } = {}): Promise<boolean> {
+export async function finishStep(app: FastifyInstance, planId: string, stepId: string, outcome: Finish, options: { claimRun?: string; turnId?: string } = {}): Promise<boolean> {
   // Confirm before sending (B20): pictures the step's requirements asked for are judged before its report counts.
   if (outcome.report && outcome.status === "done") {
     const owner = (await app.prisma.nodeMission.findUnique({ where: { id: planId }, select: { userId: true } }))?.userId;
@@ -644,6 +670,16 @@ export async function finishStep(app: FastifyInstance, planId: string, stepId: s
     const now = new Date().toISOString();
     const step = stepById(draft, stepId);
     const row = rows.find((candidate) => candidate.id === stepId);
+    // An owner's change on its way to this attempt: only the session it was sent into has it (missions-core.ts `resultTakesChange`).
+    const amended = step?.attempts.find((item) => item.n === step.attempt)?.amended;
+    if (step && amended?.steered && !amended.taken && !amended.redone && outcome.status !== "stopped") {
+      const run = options.claimRun ? await tx.nodeRun.findUnique({ where: { id: options.claimRun }, select: { jobId: true, sessionId: true, createdAt: true } }) : null;
+      const turn = !run && options.turnId ? await tx.nodeTurn.findUnique({ where: { id: options.turnId }, select: { createdAt: true } }) : null;
+      const source = run ? { jobId: run.jobId, sessionId: run.sessionId, startedAt: run.createdAt.toISOString() } : turn ? { startedAt: turn.createdAt.toISOString() } : {};
+      const carried = await tx.nodeRun.findUnique({ where: { jobId: amended.steered }, select: { sessionId: true, status: true, createdAt: true, updatedAt: true } });
+      const carrier = carried ? { sessionId: carried.sessionId ?? amended.steered, startedAt: carried.createdAt.toISOString(), endedAt: (LIVE_JOB as readonly string[]).includes(carried.status) ? null : carried.updatedAt.toISOString() } : null;
+      if (resultTakesChange(amended, source, carrier)) amendTaken(draft, step.id, step.attempt, now);
+    }
     const stored = storedPacket(row?.packet);
     const header = step && stored && stored.header.attempt === step.attempt ? stored.header : null;
     // Conflicts: what this attempt's packet named has a new version now (node/packet.ts).
@@ -887,15 +923,19 @@ export async function stepCardsWaiting(db: Db, planId: string, stepId: string): 
 /** Whether a run belongs to an earlier attempt of its step than the current one (it started before the attempt). */
 export async function runIsStale(db: Db, run: { planId: string | null; planStep: string | null; createdAt: Date }): Promise<boolean> {
   if (!run.planId || !run.planStep) return false;
-  const { since } = await attemptStart(db, run.planId, run.planStep);
-  return Boolean(since && run.createdAt < since);
+  // A step another took over (its lead replaced it): its runs' ends change nothing.
+  const step = await db.nodeStep.findUnique({ where: { missionId_id: { missionId: run.planId, id: run.planStep } }, select: { startedAt: true, supersededBy: true } });
+  if (step?.supersededBy) return true;
+  return Boolean(step?.startedAt && run.createdAt < step.startedAt);
 }
 
 /**
  * Stops plans: their steps that have not ended, and the agent runs those steps started. By room (the
- * room's Stop), by node (pausing it: the plans it leads and its own steps), or one plan.
+ * room's Stop), by node (pausing it: the plans it leads and its own steps), or one plan. Returns how many
+ * missions it stopped work in; `counted` keeps the missions across calls (a stop of every node in a room),
+ * so a mission with steps of several nodes counts once.
  */
-export async function stopPlans(app: FastifyInstance, where: { roomId?: string; nodeId?: string; planId?: string; userId: string }): Promise<number> {
+export async function stopPlans(app: FastifyInstance, where: { roomId?: string; nodeId?: string; planId?: string; userId: string }, counted: Set<string> = new Set()): Promise<number> {
   const db = app.prisma;
   const cards = where.roomId ? await db.nodeMessage.findMany({ where: { kind: "plan", roomId: where.roomId, userId: where.userId }, select: { id: true } }) : [];
   const missions = await db.nodeMission.findMany({
@@ -942,7 +982,8 @@ export async function stopPlans(app: FastifyInstance, where: { roomId?: string; 
       }
       return undefined;
     }, { settle: !whole });
-    stopped += 1;
+    if (!counted.has(mission.id)) stopped += 1;
+    counted.add(mission.id);
   }
   return stopped;
 }
@@ -1027,6 +1068,9 @@ export function stepNote(data: PlanData, step: PlanStep, reason: Attempt["reason
   if (rules) lines.push(`\nConstraints from your owner (they apply to this step and override anything else):\n${rules}`);
   if (run) lines.push(`Agent runs for this step use ${run}. These settings are already applied when you start or continue a session; do not check them.`);
   if (before.length && reason === "first") lines.push(`\nDone before yours:\n${before.map((row) => resultLine(data, row)).join("\n")}`);
+  // Who it is in this crew, the owner's own words and the crew, from the attempt's packet (node/packet.ts).
+  const context = contextLines(header, step.handle);
+  if (context.length) lines.push("", ...context);
   lines.push("", STEP_RULES);
   return lines.filter((line) => line !== "").join("\n");
 }
@@ -1068,6 +1112,22 @@ function remainingLines(data: Pick<PlanData, "steps">): { remaining: string[]; o
   return { remaining, owner };
 }
 
+/**
+ * Counted steps whose result is not verified (R7.6): a pass or a done whose checks rest on recollection only
+ * (strength C), and a build no check of its own and no passing check of another step covers. The report says so.
+ */
+export function unverifiedSteps(data: Pick<PlanData, "steps">): PlanStep[] {
+  const counted = data.steps.filter((row) => !row.supersededBy);
+  return counted.filter((row) => {
+    if (row.outcome !== "done" && row.outcome !== "pass") return false;
+    const last = [...row.attempts].reverse().find((attempt) => attempt.outcome === row.outcome);
+    const strength = weakestStrength(last?.checks);
+    if (strength === "C") return true;
+    if (strength || row.kind !== "build") return false;
+    return !counted.some((check) => CHECKING_KINDS.has(check.kind) && check.verifies === row.id && check.outcome === "pass");
+  });
+}
+
 /** What the lead is told when its plan has nothing left to run (its report turn). */
 export function reportNote(data: PlanData, judgement: string[] = judgementOf(data)): string {
   const counted = data.steps.filter((row) => !row.supersededBy);
@@ -1083,6 +1143,7 @@ export function reportNote(data: PlanData, judgement: string[] = judgementOf(dat
   const conflicts = conflictLines(data);
   const decisions = decisionLines(data);
   const unfinished = counted.filter((row) => row.outcome === "partial" || row.outcome === "uncertain");
+  const unverified = unverifiedSteps(data);
   const left = remainingLines(data);
   const routine = data.routine
     ? [
@@ -1103,12 +1164,22 @@ export function reportNote(data: PlanData, judgement: string[] = judgementOf(dat
     ...(stale.length ? ["", "Passing checks a later change made stale (tell your owner; only a new check would cover it):", ...stale] : []),
     ...(data.requirements.length ? ["", "Requirements:", ...data.requirements.map((row) => `- ${row.status}: ${row.text}`)] : []),
     ...(judgement.length ? ["", "Needs your judgement:", ...judgement.map((line) => `- ${line}`)] : []),
+    ...(unverified.length ? ["", "Not verified (say so in your report):", ...unverified.map((row) => `- @${row.handle}'s ${row.kind}: ${row.kind === "build" && !weakestStrength(row.attempts.at(-1)?.checks) ? "no check covers it" : "its evidence is recollection only"}`)] : []),
     "",
-    ok
-      ? "Tell your owner, in one message, what was done and checked, and anything that needs them. Do not repeat each report; summarise."
-      : `Tell your owner, in one message, what was done, what ${held.length ? "is held and why" : "did not finish and why"}, what remains, and the one decision you need from them, if any. To repair, redo or add work, call node_delegate (it continues this plan); to ask your owner, say what you need in your one message.`,
+    ...(ok ? [] : [`${held.length ? "Some work is held" : "Some work did not finish"}. To repair, redo or add work instead of reporting, call node_plan_revise (add a step, or one that replaces a stuck step) and reply exactly (no reply).`]),
+    ...reportTemplate(!ok),
   ].join("\n");
 }
+
+/** How the lead's final report reads (docs/35 §6.4): the outcome first, the evidence, what is not verified, at most one decision or next step. */
+export const reportTemplate = (otherwise = false): string[] => [
+  `${otherwise ? "Otherwise write" : "Write"} your owner the final report, in at most 5 lines (a plan of several members may add one line per member's result):`,
+  "- First, the outcome in one sentence: what now exists or changed for them.",
+  "- Then the evidence, in one to three short lines (tests “41 passed at a1b2c3d” and the command that runs them, checked in the browser, the file attached).",
+  "- Only if true, one line: what is not done or not verified.",
+  "- Only if needed, one line: the one decision they must make, or one natural next step, never both.",
+  "No step recap, no step ids, no tool, session or agent names, no praise, no “let me know”.",
+];
 
 /** What the lead is told in its one re-plan turn: the stuck steps with why, and the rest of the plan. */
 export function replanNote(data: PlanData): string {
@@ -1141,7 +1212,7 @@ export function replanNote(data: PlanData): string {
     "- Replace it: node_plan_revise with a step that has replaces (the stuck step's id): another member, another agent or model, or a changed brief. The steps after it wait for the new one.",
     "- A conflict: node_plan_revise resolve [{step, how: forward}] redoes it with the new version; how: keep accepts its result as it is.",
     "- Leave it: your owner gets a card in the chat with the one decision it needs. Do not run the same thing again.",
-    "Then reply exactly (no reply), or one line for your owner; they hear the outcome when the plan ends.",
+    "Then reply exactly (no reply).",
   ].join("\n");
 }
 
@@ -1165,9 +1236,9 @@ function runFor(step: Pick<StepInput, "run">, constraints: Constraints): StepRun
  */
 export async function createPlan(
   db: PrismaClient,
-  input: { lead: NodeAgent; turnId: string; room: NodeRoom; originRoomId: string; originPrivate: boolean; visibleTo: string[]; plan: PlanInput; nodes: Map<string, PlanNode>; routine?: RoutineLink },
+  input: { lead: NodeAgent; turnId: string; room: NodeRoom; originRoomId: string; originPrivate: boolean; visibleTo: string[]; plan: PlanInput; nodes: Map<string, PlanNode>; routine?: RoutineLink; ownerWords?: string | null },
 ): Promise<{ planId: string; steps: Map<string, string> }> {
-  if (await currentPlan(db, input.lead.id, input.turnId, null)) throw new PlanError("This turn already made a plan; add to it with node_delegate or revise it with node_plan_revise.");
+  if (await currentPlan(db, input.lead.id, input.turnId, null)) throw new PlanError("This turn already made a plan; change it with node_plan_revise.");
   await assertInRoom(db, input.room.id, [...input.nodes.values()].map((row) => row.node).filter((row) => row.id !== input.lead.id));
   const { message } = await postMessage(db, {
     roomId: input.room.id,
@@ -1210,6 +1281,8 @@ export async function createPlan(
         deferred: input.plan.deferred as unknown as Prisma.InputJsonValue,
         artifacts: artifacts as unknown as Prisma.InputJsonValue,
         ...(input.routine ? { routine: input.routine as unknown as Prisma.InputJsonValue } : {}),
+        // The owner's request as they wrote it: every packet of the plan carries it (node/owner-words.ts).
+        ...(input.ownerWords?.trim() ? { ownerWords: requestWords(input.ownerWords, new Date().toISOString()) as unknown as Prisma.InputJsonValue } : {}),
         ...origin,
       },
     });
@@ -1253,7 +1326,16 @@ export type Revision = {
   resolve?: Array<{ step: string; how: "forward" | "keep" }>;
   /** Resolved nodes for added steps' `to` handles. */
   nodes?: Map<string, PlanNode>;
+  /**
+   * The owner changed what they asked for: their words, kept with the mission and carried by every packet from
+   * now on, and the steps it touches (empty: every step not finished yet). Working steps have it sent into their
+   * session or are done again with it; finished steps named here are done again with it (missions-core.ts `amendSteps`).
+   */
+  amend?: { text: string; steps: string[] };
 };
+
+/** What an owner's change reached (`Revision.amend`). */
+export type Amended = { working: string[]; restarted: string[]; waiting: string[] };
 
 /**
  * Revises a running plan (node_plan_revise): new constraints apply to every step's next note; added
@@ -1262,7 +1344,11 @@ export type Revision = {
  * version of an artifact raises a conflict on the finished steps that used the old one, and the lead
  * can resolve conflicts. The revision number goes up; the rules then settle.
  */
-export async function revisePlan(app: FastifyInstance, planId: string, change: Revision): Promise<{ revision: number; added: string[]; cancelled: string[]; replaced: string[]; conflicts: string[]; resolved: string[] }> {
+export async function revisePlan(
+  app: FastifyInstance,
+  planId: string,
+  change: Revision,
+): Promise<{ revision: number; added: string[]; cancelled: string[]; replaced: string[]; conflicts: string[]; resolved: string[]; amended: Amended | null }> {
   const added: string[] = [];
   const cancelled: string[] = [];
   const replaced: string[] = [];
@@ -1271,9 +1357,11 @@ export async function revisePlan(app: FastifyInstance, planId: string, change: R
   const replacing = new Map<string, string>();
   let changedRefs: string[] = [];
   let revision = 0;
+  let amended: Amended | null = null;
   const card = await app.prisma.nodeMessage.findUnique({ where: { id: planId }, select: { roomId: true } });
   const lead = (await app.prisma.nodeMission.findUnique({ where: { id: planId }, select: { leadNodeId: true } }))?.leadNodeId;
   if (card) await assertInRoom(app.prisma, card.roomId, [...(change.nodes?.values() ?? [])].map((row) => row.node).filter((row) => row.id !== lead));
+
   await app.prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM node_missions WHERE id = ${planId} FOR UPDATE`;
     const mission = await tx.nodeMission.findUniqueOrThrow({ where: { id: planId } });
@@ -1291,7 +1379,6 @@ export async function revisePlan(app: FastifyInstance, planId: string, change: R
       const old = step.replaces ? rows.find((row) => row.id === resolve(step.replaces!)) : undefined;
       if (step.replaces && !old) throw new PlanError(`Step “${step.id}” replaces “${step.replaces}”, which is not a step of this plan.`);
       if (old?.supersededBy) throw new PlanError(`Step “${old.id}” was already replaced by “${old.supersededBy}”.`);
-      if (old?.status === "working") throw new PlanError(`Step “${old.id}” is still working: replace it once it has ended.`);
       const given = step.after.map((ref) => {
         const id = resolve(ref);
         if (!id) throw new PlanError(`Step “${step.id}” comes after “${ref}”, which is not a step of this plan.`);
@@ -1322,10 +1409,15 @@ export async function revisePlan(app: FastifyInstance, planId: string, change: R
       });
       added.push(ids.get(step.id)!);
     }
+    // Each replaced step is claimed here, under the mission's lock: a revision racing this one finds it replaced and is
+    // refused, and a working one is stopped below only because its replacement is in.
+    for (const [next, old] of replacing) await tx.nodeStep.update({ where: { missionId_id: { missionId: planId, id: old } }, data: { supersededBy: next } });
     const requirements = [...storedRequirements(mission), ...(change.requirements ?? [])];
     const deferred = [...storedDeferred(mission), ...(change.defer ?? [])];
     const registered = registerArtifacts(artifactsOf(mission), change.artifacts ?? [], new Date().toISOString());
     changedRefs = registered.changed;
+    // The owner's change, in their words, joins what every packet carries from now on.
+    const words = change.amend?.text.trim() ? withChange(ownerWordsOf(mission), { text: change.amend.text, at: new Date().toISOString(), steps: change.amend.steps }) : null;
     const updated = await tx.nodeMission.update({
       where: { id: planId },
       data: {
@@ -1334,13 +1426,26 @@ export async function revisePlan(app: FastifyInstance, planId: string, change: R
         requirements: requirements as unknown as Prisma.InputJsonValue,
         deferred: deferred as unknown as Prisma.InputJsonValue,
         ...(change.artifacts?.length ? { artifacts: registered.registry as unknown as Prisma.InputJsonValue } : {}),
+        ...(words ? { ownerWords: words as unknown as Prisma.InputJsonValue } : {}),
       },
     });
     revision = updated.revision;
   });
+  // A working step that a new one replaces stops once the revision is in: its turn, its runs (their ends wake nobody); then the replacement takes its place.
+  // Every claimed step's turns and runs stop, also one the rules already ended stopped (missions-core rewireReplaced).
+  const working = replacing.size ? await app.prisma.nodeStep.findMany({ where: { missionId: planId, id: { in: [...replacing.values()] }, status: { in: ["working", "stopped"] } }, select: { id: true } }) : [];
+  if (working.length) await haltSteps(app, planId, working.map((row) => row.id));
   await mutateMission({ prisma: app.prisma, app }, planId, (draft, mission, { rows }) => {
     const now = new Date().toISOString();
-    for (const [next, old] of replacing) if (replaceStep(draft, old, next, now)) replaced.push(old);
+    for (const [next, old] of replacing) {
+      // Stopped above; a step still working here ends stopped, so its replacement takes its place.
+      if (stepById(draft, old)?.status === "working") finish(draft, old, { status: "stopped", result: `Replaced by step ${next}.` }, now);
+      if (replaceStep(draft, old, next, now)) replaced.push(old);
+    }
+    if (change.amend?.text.trim()) {
+      const touched = change.amend.steps.length ? change.amend.steps : draft.steps.filter((row) => !row.supersededBy && (row.status === "waiting" || row.status === "working")).map((row) => row.id);
+      amended = amendSteps(draft, touched.filter((id) => !added.includes(id)), now);
+    }
     // Finished steps whose packet named an artifact that now has a new version hold a conflict until it is resolved.
     if (changedRefs.length) {
       for (const row of rows) {
@@ -1372,7 +1477,27 @@ export async function revisePlan(app: FastifyInstance, planId: string, change: R
     }
     return undefined;
   });
-  return { revision, added, cancelled, replaced, conflicts: conflicted, resolved };
+  return { revision, added, cancelled, replaced, conflicts: conflicted, resolved, amended };
+}
+
+/**
+ * Stops steps' work at once, for a replacement: their queued and running turns, and the agent runs their
+ * current attempts started (whose ends wake nobody). Their state is left to the change that replaces them.
+ */
+export async function haltSteps(app: FastifyInstance, planId: string, stepIds: readonly string[]): Promise<void> {
+  if (!stepIds.length) return;
+  const db = app.prisma;
+  const mission = await db.nodeMission.findUnique({ where: { id: planId }, select: { userId: true } });
+  if (!mission) return;
+  // Their run cards go quiet first, so a run that ends as it is stopped wakes nobody (node/runs.ts).
+  const runs = await db.nodeRun.findMany({ where: { planId, planStep: { in: [...stepIds] }, reportedAt: null } });
+  for (const run of runs) {
+    const card = run.messageId ? await db.nodeMessage.findUnique({ where: { id: run.messageId } }) : null;
+    if (card && typeof (card.data as { quiet?: unknown }).quiet !== "string") await updateMessageData(db, card, { quiet: "replaced" });
+  }
+  await stopPlanTurns(app, planId, [...stepIds]);
+  const live = await db.workspaceJob.findMany({ where: { id: { in: runs.map((row) => row.jobId) }, status: { in: [...LIVE_JOB] }, cancelRequestedAt: null }, select: { id: true } });
+  for (const job of live) await stopJob(app, mission.userId, job.id);
 }
 
 /** The acceptance ids a verify or review step judges, and those that must pass (node_step_report's verdict). */
@@ -1400,13 +1525,22 @@ export function packetOrigin(mission: Pick<NodeMission, "id" | "routine" | "requ
  * redelivered start finds it stored). The packet's version follows the one before; its amendment is
  * computed from that one's header. Null when the attempt is no longer current.
  */
-export async function storeStepPacket(db: PrismaClient, planId: string, stepId: string, attempt: number, reason: Attempt["reason"], compile: (previous: PacketHeader | null, registry: MissionArtifact[], mission: NodeMission) => StoredPacket): Promise<StoredPacket | null> {
+export async function storeStepPacket(
+  db: PrismaClient,
+  planId: string,
+  stepId: string,
+  attempt: number,
+  reason: Attempt["reason"],
+  compile: (previous: PacketHeader | null, registry: MissionArtifact[], mission: NodeMission) => StoredPacket,
+  options: { force?: boolean } = {},
+): Promise<StoredPacket | null> {
   return db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM node_missions WHERE id = ${planId} FOR UPDATE`;
     const [mission, row] = await Promise.all([tx.nodeMission.findUnique({ where: { id: planId } }), tx.nodeStep.findUnique({ where: { missionId_id: { missionId: planId, id: stepId } } })]);
     if (!mission || !row || row.attempt !== attempt || ENDED.has(row.status as StepStatus)) return null;
     const stored = storedPacket(row.packet);
-    if (stored && stored.header.attempt === attempt && stored.header.reason === reason) return stored;
+    // `force`: an owner's change for the attempt under way is always a new version (node/amend.ts).
+    if (!options.force && stored && stored.header.attempt === attempt && stored.header.reason === reason) return stored;
     const packet = compile(stored?.header ?? null, artifactsOf(mission), mission);
     const attempts = (Array.isArray(row.attempts) ? (row.attempts as unknown as Attempt[]) : []).map((item) => (item.n === attempt ? { ...item, packet: { version: packet.header.packetVersion, hash: packet.header.hash } } : item));
     await tx.nodeStep.update({
@@ -1415,4 +1549,32 @@ export async function storeStepPacket(db: PrismaClient, planId: string, stepId: 
     });
     return packet;
   });
+}
+
+/** The lead's note as stored on its mission (node_missions.note), when there is one. */
+function noteOf(mission: Pick<NodeMission, "note">): PlanNote | null {
+  const note = mission.note as Partial<PlanNote> | null;
+  return note && typeof note.text === "string" && note.text.trim() && typeof note.at === "string" ? { text: note.text, at: note.at } : null;
+}
+
+/**
+ * The lead's one-line note on its plan card (node/budget.ts): while the plan runs, what it wrote in a turn that
+ * changed, re-planned or unblocked the plan shows here instead of as a message. The latest note replaces the one
+ * before; an empty one clears it. False when the mission has ended.
+ */
+export async function notePlan(app: FastifyInstance, planId: string, text: string): Promise<boolean> {
+  const line = truncateText(text.replace(/\s+/g, " ").trim(), 300);
+  let noted = false;
+  await mutateMission(
+    { prisma: app.prisma, app },
+    planId,
+    async (draft, _mission, { tx }) => {
+      if (missionEnded(draft.mission.status) || draft.mission.status === "draft") return false;
+      await tx.nodeMission.update({ where: { id: planId }, data: { note: line ? ({ text: line, at: new Date().toISOString() } satisfies PlanNote) : Prisma.DbNull } });
+      noted = true;
+      return undefined;
+    },
+    { settle: false },
+  );
+  return noted;
 }

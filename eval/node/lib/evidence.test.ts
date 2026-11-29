@@ -16,3 +16,12 @@ test("docText keeps one line per block, list item and table row, with mentions b
   };
   assert.equal(docText(doc), "Notes index\nSorted by TODO count.\nBook the venue due 28 Nov\nSend the invitations\nTitle | TODOs\nAmber ledger | 7");
 });
+
+test("a plan card's note counts as the server writes it: { text, at } on data.note (node/plans.ts notePlan)", async () => {
+  const { cardNotes } = await import("./evidence.js");
+  assert.equal(cardNotes({ note: { text: "Replaced @swe-1's step.", at: "2026-11-29T12:00:00.000Z" } }), 1);
+  assert.equal(cardNotes({ note: "A plain note." }), 1);
+  assert.equal(cardNotes({ notes: [{ text: "a" }, { text: "b" }] }), 2);
+  assert.equal(cardNotes({ note: { text: "  " } }), 0);
+  assert.equal(cardNotes({}), 0);
+});

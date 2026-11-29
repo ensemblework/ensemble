@@ -13,9 +13,9 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { agentScreenRoom, hermetic, LIVE_JOB } from "./world.js";
+import { agentScreenRoom, hermetic, LIVE_JOB, unmaskableLimits } from "./world.js";
 
-type Request = { id: number; op: string; apiBase?: string; code?: string; name?: string; label?: string; path?: string; access?: "read-write" | "review" };
+type Request = { id: number; op: string; apiBase?: string; code?: string; name?: string; label?: string; path?: string; access?: "read-write" | "review"; jobId?: string; title?: string; options?: string[]; recommended?: string | null };
 
 const root = process.argv[2];
 const restarted = process.argv[3] === "restart";
@@ -41,6 +41,7 @@ async function onDisk() {
     DATABASE_URL: "postgresql://eval_computer:eval_computer@127.0.0.1:1/ensemble_eval_computer",
   });
   process.env.ENSEMBLE_NODE_CHECKLIST_MODEL ??= "off";
+  process.env.ENSEMBLE_NODE_VISION_MODEL ??= "off";
   for (const bucket of ["LOGIN", "SIGNUP", "EMAIL", "MODEL", "TOKEN", "DEVICE", "CLI_START", "CLI_TOKEN", "MCP", "LINK_READ", "LINK_WRITE"]) process.env[`ENSEMBLE_RATE_${bucket}_LIMIT`] = "0";
   delete process.env.ENSEMBLE_DESKTOP_TOKEN;
   const { openDesktopDatabase, closeDesktopDatabase } = await import("../../../apps/hub-api/src/lib/pglite-engine.js");
@@ -60,6 +61,7 @@ async function onDisk() {
 }
 
 const harness = disk ? await onDisk() : await (await import("../../../apps/hub-api/src/test/http.js")).createHttpHarness({ logger: { level: "info", file: join(root, "computer.log") } });
+unmaskableLimits();
 if (!restarted && (await harness.prisma.user.count()) > 0) throw new Error("The computer starts only on a fresh database.");
 process.env.ENSEMBLE_DESKTOP = "1";
 await harness.app.listen({ port: 0, host: "127.0.0.1" });
@@ -76,7 +78,7 @@ const { startAgentQueue } = await import("../../../apps/hub-api/src/workspace/wo
 const { startCaptureRuntime } = await import("../../../apps/hub-api/src/capture/runtime.js");
 const { startRemote, wakeRemote } = await import("../../../apps/hub-api/src/remote/loop.js");
 const { pairComputer, enableRemote, unpairComputer } = await import("../../../apps/hub-api/src/remote/routes.js");
-const { loadSettings, updateSettings } = await import("../../../apps/hub-api/src/remote/store.js");
+const { loadHeld, loadSettings, updateSettings } = await import("../../../apps/hub-api/src/remote/store.js");
 const { resolveWorkFolder } = await import("../../../apps/hub-api/src/workspace/guard.js");
 const stopQueue = startAgentQueue(harness.app);
 const stopCapture = startCaptureRuntime(harness.app);
@@ -131,6 +133,38 @@ async function handle(request: Request): Promise<unknown> {
       wakeRemote();
     }
     return null;
+  }
+  /*
+   * A question from a run this computer holds, made as the run's agent makes one (workspace/tools.ts
+   * askPerson): a pending decision here with the run as its session. The remote loop then asks Ensemble
+   * through the same route a real question takes (/api/devices/self/jobs/:id/ask) and brings the answer
+   * back. Only the agent is not waiting on it. `jobId` is Ensemble's id of the run.
+   */
+  if (request.op === "ask") {
+    const held = Object.values(loadHeld()).find((row) => row.hostedId === request.jobId && row.phase === "active" && row.localJobId);
+    if (!held) throw new Error(`This computer holds no active run ${request.jobId}.`);
+    const local = await harness.prisma.workspaceJob.findUnique({ where: { id: held.localJobId! }, select: { id: true, userId: true, taskId: true, task: { select: { title: true } } } });
+    if (!local) throw new Error(`The run ${request.jobId} has no local job here.`);
+    const options = request.options ?? [];
+    const row = await harness.prisma.agentDecision.create({
+      data: {
+        userId: local.userId,
+        source: "ensemble",
+        event: "question",
+        toolName: "Question",
+        title: request.title!.slice(0, 300),
+        detail: { options, allowCustom: false, recommended: request.recommended && options.includes(request.recommended) ? request.recommended : null, command: null, input: {}, taskId: local.taskId, taskTitle: local.task?.title ?? "", jobId: local.id },
+        sessionId: local.id,
+        expiresAt: new Date(Date.now() + 24 * 3600_000),
+      },
+    });
+    wakeRemote();
+    return row.id;
+  }
+  // The local copy of an asked question: how it ended here (the answer comes back from Ensemble).
+  if (request.op === "decision") {
+    const row = await harness.prisma.agentDecision.findUnique({ where: { id: request.jobId! }, select: { status: true, decision: true, reason: true, decidedAt: true } });
+    return row ? { status: row.status, decision: row.decision, reason: row.reason, decidedAt: row.decidedAt?.toISOString() ?? null } : null;
   }
   // What the computer still holds once its work should be over: runs not ended, resource claims, leases.
   if (request.op === "inspect") {

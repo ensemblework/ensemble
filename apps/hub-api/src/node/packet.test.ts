@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { compilePacket, conflictsOf, dispatchable, PACKET_FORMAT, PACKET_LIMIT, storedPacket } from "./packet.js";
+import { amendmentText, compilePacket, conflictsOf, contextLines, dispatchable, PACKET_FORMAT, PACKET_LIMIT, storedPacket } from "./packet.js";
 import type { PlanData, PlanStep } from "./plans.js";
 
 function step(over: Partial<PlanStep> & Pick<PlanStep, "id" | "kind">): PlanStep {
@@ -325,4 +325,110 @@ test("a packet for a computer that takes only the first report format leaves the
   assert.match(older.prompt, /outcome: done \(you built or wrote it\), pass or fail \(you checked something\), or blocked/);
   assert.match(older.prompt, /Report one check for every acceptance criterion listed, named with its id/);
   assert.notEqual(older.header.instructionVersion, current.header.instructionVersion);
+});
+
+test("a crew packet carries the worker's role, the owner's own words and the crew in one line; a change after it began is its owner's change, verbatim", () => {
+  const charter = "You check someone else's work against its acceptance criteria, independently.\n- Write tests from the spec and your owner's words, not from the code.";
+  const crew = { ...who, node: { ...who.node, handle: "tester", role: "tester", charter }, roster: ["@lead (lead)", "@coder (developer)", "@tester (tester)", "@reviewer (reviewer)"] };
+  const request = "Build graphkit. Roles: @tester writes tests from this spec (not from the code) and sends failures to the coder.";
+  const test1 = step({ id: "tester", kind: "build", requirementIds: ["R1"], brief: "Write tests/test_graph.py from the spec." });
+  const data = plan([test1], { ownerWords: { request, at: "t0", changes: [] } });
+  const first = compilePacket(data, test1, "first", crew);
+  assert.deepEqual(
+    first.sections.map((section) => section.name),
+    ["Goal", "Your part", "The owner's words", "Constraints", "Inputs", "Settings", "Who you are", "Your role", "Crew", "Report", "Task"],
+  );
+  assert.match(first.prompt, /## The owner's words\nWhat your owner asked, as written[^\n]*\n“Build graphkit\. Roles: @tester writes tests from this spec \(not from the code\)/);
+  assert.match(first.prompt, /## Your role\nYou check someone else's work/);
+  assert.match(first.prompt, /## Crew\n@lead \(lead\); @coder \(developer\); @tester \(tester\), you; @reviewer \(reviewer\)\. Your lead coordinates/);
+  assert.deepEqual(first.header.owner, { request, changes: [], base: 0, times: [], seen: null });
+  assert.equal(first.header.charter, charter);
+  assert.ok(first.prompt.length <= PACKET_LIMIT);
+
+  // The owner changes the rules while the step works: the next version names the change and quotes it.
+  const change = "Change of plan: every traversal must visit neighbours in ascending order.";
+  const amended = plan([test1], { ownerWords: { request, at: "t0", changes: [{ text: change, at: "t1", steps: [] }] } });
+  const second = compilePacket(amended, test1, "amend", { ...crew, previous: first.header });
+  assert.equal(second.header.packetVersion, 2);
+  assert.match(second.header.amendment!.changes.join("\n"), /Your owner changed what they asked for \(their words are under “Owner's change”\)/);
+  assert.deepEqual(second.header.owner, { request, changes: [change], base: 0, times: ["t1"], seen: null });
+  assert.match(second.prompt, /## Owner's change\nYour owner changed what they asked for after your part was first given\. Their words, as written:\n“Change of plan: every traversal must visit neighbours in ascending order\.”/);
+  assert.doesNotMatch(second.prompt.split("## The owner's words")[1]!, /Change of plan/, "the change is said once, as the owner's change");
+  const text = amendmentText(second.header);
+  assert.match(text, /^## Changes\nThis is version 2 of this task\. Since version 1:/);
+  assert.match(text, /## Owner's change\nYour owner changed what they asked for/);
+  assert.match(text, /“Change of plan: every traversal must visit neighbours in ascending order\.”/);
+  assert.match(text, /report_result/);
+  // A step that starts after the change has it among the owner's words from its first version.
+  const later = compilePacket(amended, step({ id: "reviewer", kind: "build", brief: "Review." }), "first", crew);
+  assert.match(later.prompt, /## The owner's words[\s\S]*Then they changed it:\n“Change of plan/);
+  assert.doesNotMatch(later.prompt, /## Owner's change/);
+  // A step's node gets the same in its update.
+  const lines = contextLines(second.header, "tester").join("\n");
+  assert.match(lines, /^Your role:\nYou check someone else's work/);
+  assert.match(lines, /Your owner's words:\nWhat your owner asked, as written/);
+  assert.match(lines, /Crew: @lead \(lead\); .*@tester \(tester\), you/);
+});
+
+test("a packet with the owner's words, a role and a crew still fits: they shrink before the step's own part", () => {
+  const long = { ...who, node: { ...who.node, charter: "c".repeat(1_000) }, roster: Array.from({ length: 8 }, (_, index) => `@member-${index} (developer)`) };
+  const build = step({ id: "builder", kind: "build", brief: "z".repeat(1_500) });
+  const before = Array.from({ length: 6 }, (_, index) => step({ id: `s${index}`, kind: "research", status: "done", outcome: "done", attempts: [{ n: 1, reason: "first", outcome: "done", summary: "y".repeat(1_500), startedAt: null, endedAt: null }] }));
+  const data = plan([...before, { ...build, after: before.map((row) => row.id) }], { ownerWords: { request: "r".repeat(4_000), at: "t", changes: [{ text: "q".repeat(2_000), at: "t", steps: [] }] } });
+  const packet = compilePacket(data, data.steps.at(-1)!, "first", long);
+  assert.ok(packet.prompt.length <= PACKET_LIMIT, String(packet.prompt.length));
+  assert.ok(packet.prompt.includes("z".repeat(1_500)), "the step's own part is kept whole");
+  assert.match(packet.prompt, /report_result/);
+});
+
+test("a long owner's change, or one past the twentieth, still reaches a working step: changes are known by when they were sent, not by position", () => {
+  const crew = { ...who, node: { ...who.node, handle: "tester", role: "tester" }, roster: ["@lead (lead)", "@tester (tester)"] };
+  const test1 = step({ id: "tester", kind: "build", requirementIds: ["R1"], brief: "Write the tests." });
+  const at = (n: number) => `2026-11-01T10:${String(n).padStart(2, "0")}:00.000Z`;
+  const short = Array.from({ length: 4 }, (_, index) => ({ text: `Change ${index + 1}: keep it short.`, at: at(index + 1), steps: [] }));
+  const first = compilePacket(plan([test1], { ownerWords: { request: "Build graphkit.", at: at(0), changes: short } }), test1, "first", crew);
+  // A long change: bounding keeps it (cut) and drops the older ones, so it is the only change shown.
+  const long = { text: `Rewrite the API: ${"every function takes a graph and returns a new one, never mutating it. ".repeat(20)}`, at: at(5), steps: [] };
+  const second = compilePacket(plan([test1], { ownerWords: { request: "Build graphkit.", at: at(0), changes: [...short, long] } }), test1, "amend", { ...crew, previous: first.header });
+  assert.match(amendmentText(second.header), /## Owner's change\n[^\n]*\n“Rewrite the API: every function takes a graph/);
+  assert.match(second.header.amendment!.changes.join("\n"), /Your owner changed what they asked for/);
+  // Twenty changes stored, then one more: the oldest is dropped, the new one is the owner's change.
+  const twenty = Array.from({ length: 20 }, (_, index) => ({ text: `c${index + 1}`, at: at(index + 1), steps: [] }));
+  const before = compilePacket(plan([test1], { ownerWords: { request: "Build graphkit.", at: at(0), changes: twenty } }), test1, "first", crew);
+  const after = compilePacket(plan([test1], { ownerWords: { request: "Build graphkit.", at: at(0), changes: [...twenty.slice(1), { text: "c21: and add a CLI.", at: at(30), steps: [] }] } }), test1, "amend", { ...crew, previous: before.header });
+  const fresh = amendmentText(after.header);
+  assert.match(fresh, /“c21: and add a CLI\.”/);
+  assert.doesNotMatch(fresh, /“c20”/, "what the first version had is not the owner's change");
+});
+
+test("however many of the owner's words a packet may carry, the owner's change shrinks before the report rules are ever cut", () => {
+  const roomy = { ...who, ownerWordsChars: 6_000, node: { ...who.node, charter: "c".repeat(800) }, roster: ["@lead (lead)", "@builder (developer)"] };
+  const build = step({ id: "builder", kind: "build", requirementIds: ["R1"], brief: "z".repeat(1_500) });
+  const request = { request: "r".repeat(4_000), at: "2026-11-01T10:00:00.000Z" };
+  const first = compilePacket(plan([build], { ownerWords: { ...request, changes: [] } }), build, "first", roomy);
+  const changed = plan([build], { ownerWords: { ...request, changes: [{ text: "q".repeat(2_000), at: "2026-11-01T10:05:00.000Z", steps: [] }] } });
+  const second = compilePacket(changed, build, "amend", { ...roomy, previous: first.header });
+  assert.ok(second.prompt.length <= PACKET_LIMIT, String(second.prompt.length));
+  const report = compilePacket(plan([build]), build, "first", who).sections.find((section) => section.name === "Report")!.text;
+  assert.ok(second.prompt.includes(report.trim()), "the report rules are whole");
+  const change = second.sections.find((section) => section.name === "Owner's change")!.text;
+  assert.ok(change.length <= 1_700, String(change.length));
+  assert.match(change, /“q{200}/, "the owner's change is still there, shortened");
+  assert.ok(amendmentText(second.header).includes("q".repeat(200)));
+});
+
+test("a packet stored before changes carried their times does not announce the changes it already had", () => {
+  const crew = { ...who, node: { ...who.node, handle: "tester", role: "tester" }, roster: ["@lead (lead)", "@tester (tester)"] };
+  const test1 = step({ id: "tester", kind: "build", requirementIds: ["R1"], brief: "Write the tests." });
+  const at = (n: number) => `2026-11-01T10:0${n}:00.000Z`;
+  const first = compilePacket(plan([test1], { ownerWords: { request: "Build graphkit.", at: at(0), changes: [{ text: "Ascending order.", at: at(1), steps: [] }] } }), test1, "first", crew);
+  // As stored before: the changes and how many it had, no times.
+  const { times: _times, seen: _seen, ...older } = first.header.owner!;
+  const previous = { ...first.header, owner: older };
+  const same = compilePacket(plan([test1], { ownerWords: { request: "Build graphkit.", at: at(0), changes: [{ text: "Ascending order.", at: at(1), steps: [] }] } }), test1, "retry", { ...crew, previous });
+  assert.doesNotMatch(same.prompt, /## Owner's change/, "nothing new");
+  const later = compilePacket(plan([test1], { ownerWords: { request: "Build graphkit.", at: at(0), changes: [{ text: "Ascending order.", at: at(1), steps: [] }, { text: "Add a CLI.", at: at(2), steps: [] }] } }), test1, "amend", { ...crew, previous });
+  const change = later.sections.find((section) => section.name === "Owner's change")!.text;
+  assert.match(change, /“Add a CLI\.”/);
+  assert.doesNotMatch(change, /Ascending order/);
 });

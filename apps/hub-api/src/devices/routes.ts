@@ -8,7 +8,7 @@ import { workContext } from "../context/graph/packet.js";
 import { GraphError } from "../context/graph/neighbors.js";
 import { answerContextTool, answerRunAction, isContextTool, isRunActionTool, isRunAppTool, jobToolsOff, type ContextToolName, type RunActionToolName } from "../workspace/context-tools.js";
 import { backgroundJob, backgroundWaitMs } from "../node/routines.js";
-import { cardUrl, postRunDecisionCard } from "../node/run-decisions.js";
+import { cardUrl, runDecisionCard } from "../node/run-decisions.js";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -840,14 +840,16 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
         expiresAt: new Date(Date.now() + ((await backgroundJob(prisma, held.job.id)) ? backgroundWaitMs() : 24 * 3600_000)),
       },
     });
-    // A node's run asks in its chat, where the run's card is (node/run-decisions.ts); the notification opens it there.
-    const card = await postRunDecisionCard(app, row).catch((error: unknown) => {
+    // A node's run asks in its chat, where the run's card is (node/run-decisions.ts); the notification opens it there. A plan
+    // step's question of fact goes to the plan's lead first: its owner hears of it only if the lead leaves it.
+    const asked = await runDecisionCard(app, row).catch((error: unknown) => {
       app.log.warn({ err: error, decisionId: row.id }, "could not put a run's question in its node's chat");
-      return null;
+      return { card: null, lead: false };
     });
+    const card = asked.card;
     // A Code tab thread open now asks in the thread; closed, its alert opens the thread (lib/code-watch.ts).
     const thread = held.job.userId === device.userId ? await threadAlert(prisma, held.job.userId, held.job.taskId) : null;
-    if (!thread?.quiet) {
+    if (!thread?.quiet && !asked.lead) {
       await prisma.notification.create({
         data: {
           userId: device.userId,

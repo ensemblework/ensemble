@@ -53,8 +53,15 @@ export type NodeScope = {
   plan: PlanLink | null;
   /** The turn's own signal: it ends when the turn is stopped, merged or parked (web_task stops with it). */
   signal?: AbortSignal;
+  /** A crew lead that coordinates (node/lead-tier.ts): tool texts point it at its members, never at sessions or its own hands. */
+  coordinating?: boolean;
   /** What the owner wrote (this turn's new messages, or their last ones in this thread when it carries on work): web_task acts on a site by their words. */
   ownerWords?: string;
+  /**
+   * The owner's own message(s) this turn was started by, as written; empty when they did not start it (a plan's
+   * report, re-plan or unblock turn, a run's end, a routine). Only these are stored as the owner's words of a plan.
+   */
+  ownerMessage?: string;
 };
 
 /** Whether the owner let this node read files on their paired computers (off unless they turned it on). */
@@ -163,7 +170,7 @@ function computerFilesTool(scope: NodeScope): AnyHubTool {
     description:
       "Look at files on your owner's paired computer, inside the folders it shares with Ensemble. action folders: the folders you may use. " +
       "list: a folder's contents (path: a subfolder). read: a text file (path). search: lines containing `query` in a git folder. " +
-      "Read-only; files of keys and secrets are never shown. For anything outside these folders, or to change files, have a coding agent do it (node_session_start or node_session_send).",
+      `Read-only; files of keys and secrets are never shown. ${scope.coordinating ? "Anything outside these folders, and every change to files, is a member's work: give it with node_assign or node_plan." : "For anything outside these folders, or to change files, have a coding agent do it (node_session_start or node_session_send)."}`,
     input: z.object({
       action: z.enum(["folders", "list", "read", "search"]),
       computer: z.string().max(120).optional().describe("The computer's name, when your owner has more than one."),
@@ -320,7 +327,8 @@ export function nodeTools(scope: NodeScope): AnyHubTool[] {
       const verdict = verdictOf(row.kind, input, criteria.mandatory, criteria.judged);
       // A report that contradicts its own checks goes back to the worker to fix, rather than being guessed at.
       if (verdict.problem && input.outcome !== "blocked") throw new ToolBlockedError(verdict.problem, "Report again: name each check with its verdict, and choose the outcome they support.");
-      await finishStep(ctx.app, step.planId, step.stepId, { status: input.outcome === "blocked" ? "blocked" : "done", result: input.summary, report: input });
+      // The turn that reports: a result from a turn that began after an owner's change reached the step has it in (missions-core.ts).
+      await finishStep(ctx.app, step.planId, step.stepId, { status: input.outcome === "blocked" ? "blocked" : "done", result: input.summary, report: input }, { turnId: scope.turnId });
       // A helper's thread shows what it reported (posted by code: it wakes nobody).
       if (node.parentNodeId) {
         const thread = await helperRoomOf(prisma, node.id);
@@ -461,6 +469,7 @@ export function nodeTools(scope: NodeScope): AnyHubTool[] {
             originRoomId: scope.room.id,
             originPrivate: Boolean(scope.privateTo),
             visibleTo,
+            ownerWords: scope.ownerMessage || null,
             step: {
               node: target,
               handle: member.handle,

@@ -974,3 +974,15 @@ test("a computer that takes files gets them; an older one gets the fallback note
   assert.deepEqual(turnFiles({ local: false, id: "d", name: "PC", agent: null, turns: 1 }, "Hi", files), { prompt: "Hi\n\na.pdf could not be given to you." });
   assert.deepEqual(turnFiles({ local: false, id: "d", name: "PC", agent: null, turns: 1 }, "Hi", undefined), { prompt: "Hi" });
 });
+
+test("only a computer that joins every message of a turn has the narration taken out of a node's reply on the server", async () => {
+  const { joinsMessages } = await import("./turn.js");
+  const { ASSISTANT_TURN_LAST_MESSAGE } = await import("@ensemble/shared-types");
+  const older = { local: false as const, id: "d1", name: "Laptop", agent: null, turns: ASSISTANT_TURN_LAST_MESSAGE - 1 };
+  assert.equal(joinsMessages(older, "copilot-cli"), true);
+  assert.equal(joinsMessages(older, "cursor-agent"), true);
+  assert.equal(joinsMessages(older, "claude-code"), false, "Claude Code's reply was always its result");
+  assert.equal(joinsMessages(older, "codex"), false);
+  assert.equal(joinsMessages({ ...older, turns: ASSISTANT_TURN_LAST_MESSAGE }, "copilot-cli"), false, "a current computer sends the last message only");
+  assert.equal(joinsMessages({ local: true, name: "here", deviceId: null }, "copilot-cli"), false);
+});
