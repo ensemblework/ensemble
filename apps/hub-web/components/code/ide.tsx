@@ -64,7 +64,7 @@ import { SessionPanel } from "@/components/code/session-panel";
 import { agentHref, sessionsMinWidth, type IdeView } from "@/lib/code-agent";
 import { useCodeHome } from "@/lib/code-home";
 import { AgentIcon } from "@/components/agent-icon";
-import { IdeSpace, THEME_PICKER_EVENT } from "@/components/code/ide-theme";
+import { FONTS_PICKER_EVENT, IdeSpace, THEME_PICKER_EVENT } from "@/components/code/ide-theme";
 import type { ChunkCounts, ReviewEditorHandle, ReviewMode } from "@/components/code/review-editor";
 import { CommitPanel } from "@/components/code/commit-panel";
 import { SourceControl } from "@/components/code/source-control";
@@ -881,7 +881,8 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
       ...(!viewOnly && isReview && data.review?.completedAt && data.review.canPush ? [{ id: "push", label: `Push ${data.branch}`, run: () => push.mutate() }] : []),
       { id: "download-repo", label: "Download the repository as a zip", run: () => void downloadFromCode(code, source, "", toast) },
       { id: "copy-folder", label: "Copy the folder's path", run: () => void copyText(data.repo) },
-      { id: "theme", label: "Theme and fonts", run: () => window.dispatchEvent(new Event(THEME_PICKER_EVENT)) },
+      { id: "theme", label: "Color theme", run: () => window.dispatchEvent(new Event(THEME_PICKER_EVENT)) },
+        { id: "fonts", label: "Fonts", run: () => { layout.setSessionsOpen(true); window.setTimeout(() => window.dispatchEvent(new Event(FONTS_PICKER_EVENT)), 50); } },
       { id: "bigger", label: "Bigger text", keys: "mod+shift+=", run: () => setFontSize(Math.min(FONT_MAX, fontSize + 1)) },
       { id: "smaller", label: "Smaller text", keys: "mod+shift+-", run: () => setFontSize(Math.max(FONT_MIN, fontSize - 1)) },
       { id: "full", label: full ? "Leave full screen" : "Full screen", run: () => setFull(!full) },

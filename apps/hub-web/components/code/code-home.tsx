@@ -16,7 +16,7 @@ import { openContextMenu } from "@/components/context-menu/menu-store";
 import { desktopExport } from "@/lib/desktop-export";
 import { InlineError, ReviewItem } from "@/components/code/code-lists";
 import { CODE_SHORTCUTS_EVENT, CodeFrame, FONT_DEFAULT, FONT_MAX, FONT_MIN, FullscreenButton, OnlineDot, PanelAside, PanelHeader, SessionsAside, SideToggle, WorkTabs, useFullscreen, useIdeKeys, useIdeLayout, type PanelItem, type WorkTab } from "@/components/code/ide-chrome";
-import { THEME_PICKER_EVENT } from "@/components/code/ide-theme";
+import { FONTS_PICKER_EVENT, THEME_PICKER_EVENT } from "@/components/code/ide-theme";
 import { QuickOpen, useKeyLabel, useLinkNavigate, type QuickList } from "@/components/code/quick-open";
 import { RunCode } from "@/components/code/run-code";
 import { Terminal } from "@/components/code/terminal";
@@ -239,7 +239,8 @@ export function CodeHome({
         { id: "sessions", label: layout.sessionsOpen ? "Hide the sessions" : "Show the sessions", keys: "mod+b", run: () => layout.setSessionsOpen(!layout.sessionsOpen) },
         { id: "side", label: layout.sideOpen ? "Hide the right panel" : "Show the right panel", keys: "mod+alt+b", run: () => layout.setSideOpen(!layout.sideOpen) },
         ...(canTerminal ? [{ id: "terminal", label: "New terminal", keys: "ctrl+`", run: openTerminal }] : []),
-        { id: "theme", label: "Theme and fonts", run: () => window.dispatchEvent(new Event(THEME_PICKER_EVENT)) },
+        { id: "theme", label: "Color theme", run: () => window.dispatchEvent(new Event(THEME_PICKER_EVENT)) },
+        { id: "fonts", label: "Fonts", run: () => { layout.setSessionsOpen(true); window.setTimeout(() => window.dispatchEvent(new Event(FONTS_PICKER_EVENT)), 50); } },
         { id: "shortcuts", label: "Keyboard shortcuts", keys: "?", run: () => window.dispatchEvent(new Event(CODE_SHORTCUTS_EVENT)) },
         { id: "bigger", label: "Bigger text", keys: "mod+shift+=", run: () => setFontSize(Math.min(FONT_MAX, fontSize + 1)) },
         { id: "smaller", label: "Smaller text", keys: "mod+shift+-", run: () => setFontSize(Math.max(FONT_MIN, fontSize - 1)) },

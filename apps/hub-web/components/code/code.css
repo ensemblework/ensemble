@@ -1281,14 +1281,50 @@ html[data-ide-resizing="horizontal"] * {
 .agent-more:hover {
   color: var(--ink);
 }
-/* The sessions' foot: the theme and the shortcuts, icons side by side. */
+/* The sessions' foot: the theme, the fonts and the shortcuts on the left, the Bin on the right. */
 .code-sessions-foot {
   display: flex;
+  height: 44px;
   flex-shrink: 0;
   align-items: center;
-  gap: 4px;
-  padding: 6px 8px;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 8px;
   border-top: 1px solid var(--line);
+}
+.code-foot-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.code-foot-bin {
+  display: inline-flex;
+  height: 28px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  color: var(--muted);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.code-foot-bin:hover,
+.code-foot-bin.is-open {
+  background: var(--hover);
+  color: var(--ink);
+}
+.code-bin-row {
+  display: flex;
+  height: 32px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px 0 12px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.code-bin-row:hover {
+  background: var(--hover);
+  color: var(--ink);
 }
 /* New project, or one from Projects (project-picker.tsx). */
 .code-project-picker {
@@ -1327,23 +1363,47 @@ html[data-ide-resizing="horizontal"] * {
   white-space: nowrap;
   color: var(--faint);
 }
-/* A font in the theme window, written in itself (theme-picker.tsx). */
-.code-font-chip {
-  height: 26px;
-  padding: 0 9px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  font-size: 12.5px;
-  color: var(--muted);
-  transition: border-color 120ms ease, color 120ms ease;
+/* Fonts (ide-theme.tsx FontsControl): Interface or Code, each font written in itself, a sample under. */
+.code-fonts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
 }
-.code-font-chip:hover {
-  border-color: var(--line-strong);
+.code-font-list {
+  display: flex;
+  flex-direction: column;
+}
+.code-font-row {
+  display: flex;
+  height: 32px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 10px;
+  border-radius: 7px;
+  font-size: 13.5px;
+  color: var(--muted);
+  text-align: left;
+}
+.code-font-row:hover,
+.code-font-row[aria-checked="true"] {
+  background: var(--hover);
   color: var(--ink);
 }
-.code-font-chip[aria-checked="true"] {
-  border-color: rgb(var(--accent-rgb) / 0.7);
-  background: rgb(var(--accent-rgb) / 0.1);
+.code-font-default {
+  flex-shrink: 0;
+  font-family: var(--font-app);
+  font-size: 11px;
+  color: var(--faint);
+}
+.code-font-sample {
+  overflow: hidden;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--ink);
 }
 
@@ -1635,16 +1695,14 @@ html[data-ide-resizing="horizontal"] * {
 }
 
 /* The thread's message box, as Orca's (agent-view.tsx). */
-/* A new thread: the greeting, then where it works and what to try, over a message box low in the middle. */
-.agent-view.is-empty {
-  justify-content: flex-end;
-}
+/* A new thread: the greeting in the middle of the space over the message box, which stays at the bottom
+   where every thread has it, so nothing moves when the first message goes. */
 .agent-view.is-empty > .agent-scroll {
-  flex: none;
-  overflow: visible;
+  display: flex;
 }
-.agent-view.is-empty > .agent-composer-wrap {
-  padding-bottom: clamp(20px, 11vh, 104px);
+.agent-view.is-empty .agent-timeline {
+  min-height: 100%;
+  justify-content: center;
 }
 .agent-empty {
   display: flex;
@@ -1710,15 +1768,15 @@ html[data-ide-resizing="horizontal"] * {
 .agent-mode[data-mode="ask"] {
   color: var(--ok);
 }
-/* Over the message box: where the thread works on the left, what to try stacked on the right. A narrow
-   window puts the suggestions above. */
-.agent-above {
+/* Under the message box, as Claude's: where the thread works on the left, a note on the right. */
+.agent-below {
   display: flex;
-  flex-wrap: wrap-reverse;
-  align-items: flex-end;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: 8px 16px;
-  padding: 0 2px 8px;
+  gap: 2px 12px;
+  padding: 4px 2px 0;
 }
 .agent-placebar {
   display: flex;
@@ -1728,15 +1786,30 @@ html[data-ide-resizing="horizontal"] * {
   gap: 2px;
 }
 .agent-placebar .agent-chip {
-  height: 26px;
+  height: 24px;
+  padding: 0 6px;
   font-size: 12px;
 }
+.agent-placebar .icon-btn {
+  margin-left: -4px;
+}
+.agent-below-note {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+/* What to try, stacked on the right just over the message box. */
 .agent-suggestions {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 6px;
-  margin-left: auto;
+  padding-bottom: 8px;
 }
 .agent-suggestions .agent-suggestion {
   display: inline-flex;
