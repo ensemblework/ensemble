@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppDoodle, type AppearanceSettings, type MotionTheme } from "@ensemble/shared-types";
 import { colorTheme, colorThemeSurfaces } from "./color-themes";
 import { accentChoice, resolveAccent } from "@/lib/accent";
@@ -24,10 +24,14 @@ function read<T>(key: string, fallback: T): T {
  */
 export function usePersistentState<T>(key: string, fallback: T): [T, (value: T | ((prev: T) => T)) => void, boolean] {
   const [value, setValue] = useState<T>(fallback);
+  const latest = useRef(value);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    const load = () => setValue(storedPref(key, fallback, read(key, fallback)));
+    const load = () => {
+      latest.current = storedPref(key, fallback, read(key, fallback));
+      setValue(latest.current);
+    };
     load();
     setReady(true);
     const onStorage = (event: StorageEvent) => {
@@ -48,16 +52,16 @@ export function usePersistentState<T>(key: string, fallback: T): [T, (value: T |
 
   const update = useCallback(
     (next: T | ((prev: T) => T)) => {
-      setValue((prev) => {
-        const resolved = typeof next === "function" ? (next as (prev: T) => T)(prev) : next;
-        try {
-          window.localStorage.setItem(key, JSON.stringify(resolved));
-          window.dispatchEvent(new CustomEvent(EVENT, { detail: key }));
-        } catch {
-          // storage full or disabled
-        }
-        return resolved;
-      });
+      // Other mounted controls subscribe synchronously; never notify them inside a render-phase state updater.
+      const resolved = typeof next === "function" ? (next as (prev: T) => T)(latest.current) : next;
+      latest.current = resolved;
+      setValue(resolved);
+      try {
+        window.localStorage.setItem(key, JSON.stringify(resolved));
+        window.dispatchEvent(new window.CustomEvent(EVENT, { detail: key }));
+      } catch {
+        // storage full or disabled
+      }
     },
     [key],
   );

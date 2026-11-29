@@ -6,7 +6,7 @@ Sharing a space with other people, whole or one item at a time, is [29 · Sharin
 
 ## 6. The Hub
 
-Open the space menu at the top of the sidebar to switch spaces, create one or manage the spaces you own. It shows the current space's icon and name. In the collapsed sidebar, open the icon.
+On the web, open the Layers button beside the space name at the left of the top bar. In the packaged desktop app, open the space menu in the sidebar. Both menus switch spaces, create one or manage the spaces you own.
 
 ### Create a space
 

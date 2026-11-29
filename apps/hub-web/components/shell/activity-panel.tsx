@@ -8,6 +8,7 @@ import Link from "next/link";
 import { hasModule } from "@ensemble/shared-types/modules";
 import { activityPollInterval } from "@/lib/activity-poll";
 import { activityStatus } from "@/lib/activity-status";
+import { desktopExport } from "@/lib/desktop-export";
 import { api, type AgentCall, type AgentJob } from "@/lib/api";
 import { useElapsed } from "../agent/job-card";
 import { usePeek } from "./peek";
@@ -159,7 +160,7 @@ export function ActivityControls({ connected = true, serverError = false }: { co
         {count ? <span className="activity-pill-count">{count}</span> : null}
         {!paused && busy && queued.length ? <span className="activity-pill-more" title={`${queued.length} queued`}>+{queued.length}</span> : null}
       </button>
-      <button
+      {desktopExport() && <button
         type="button"
         onClick={() => kill.mutate()}
         disabled={kill.isPending || !data}
@@ -168,7 +169,7 @@ export function ActivityControls({ connected = true, serverError = false }: { co
         aria-label={paused ? "Resume model calls" : "Kill switch: pause every AI call and task"}
       >
         {kill.isPending ? <Spinner size={13} /> : paused ? <Play size={14} /> : <Pause size={14} />}
-      </button>
+      </button>}
       {open ? (
         <div data-activity-panel role="dialog" aria-label="Activity" className="activity-panel pop-in fixed inset-x-3 top-12 z-50 lg:absolute lg:inset-x-auto lg:right-0 lg:top-full lg:mt-2 lg:w-[380px]">
           <header className="activity-head">

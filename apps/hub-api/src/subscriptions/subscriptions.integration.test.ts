@@ -302,6 +302,31 @@ test("a chat message's attached file reaches the person's agent as the file itse
   }
 });
 
+test("the web shelf ranks distinct signed-in providers by this owner's recent runs in this space", async () => {
+  const me = await harness.asUser();
+  const other = await harness.asUser();
+  const ids = async () => {
+    const response = await me.inject({ method: "GET", url: "/api/subscriptions?view=shelf" });
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json().providers;
+  };
+  await pairedComputer(other, "Other laptop", { agents: [{ ...CLAUDE, id: "gemini-cli" }] });
+  assert.deepEqual(await ids(), []);
+  await pairedComputer(me, "Laptop", { agents: [CLAUDE, { ...CLAUDE, id: "opencode", signedIn: false }] });
+  assert.deepEqual(await ids(), ["claude-code"]);
+  await pairedComputer(me, "Second laptop", { agents: [CLAUDE, { ...CLAUDE, id: "codex" }] });
+  assert.deepEqual(await ids(), ["claude-code", "codex"]);
+  await pairedComputer(me, "Third laptop", { agents: [{ ...CLAUDE, id: "opencode" }] });
+  const task = await harness.prisma.task.create({ data: { userId: me.id, title: "Rank subscriptions" } });
+  const finishedAt = new Date();
+  const job = { userId: me.id, taskId: task.id, status: "succeeded" as const, model: "default", executionMode: "sandbox", delivery: "local", startedAt: finishedAt, finishedAt };
+  await harness.prisma.workspaceJob.createMany({ data: [
+    { ...job, provider: "opencode" }, { ...job, provider: "opencode" }, { ...job, provider: "codex" },
+    { ...job, provider: "claude-code", runnerAccountId: other.id }, { ...job, provider: "claude-code", finishedAt: new Date(0) },
+  ] });
+  assert.deepEqual(await ids(), ["opencode", "codex"]);
+});
+
 test("the web lists the person's computers and their subscriptions, and asks a computer to check again or sign in", async () => {
   const person = await harness.asUser();
   const stranger = await harness.asUser();

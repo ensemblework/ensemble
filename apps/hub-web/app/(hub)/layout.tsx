@@ -30,6 +30,7 @@ import { FeatureTour } from "@/components/features/tour";
 import dynamic from "next/dynamic";
 import "@/components/calendar/agenda.css";
 import "@/components/desk/desk.css";
+import "@/components/shell/workspace-shelf.css";
 import "@/components/onboarding/tour.css";
 import "@/components/assistant/assistant-work.css";
 import "@/components/history/version-history.css";
@@ -123,6 +124,7 @@ function Frame({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const openPalette = (event: Event) => {
+      setDrawer(false);
       const query = (event as CustomEvent<{ query?: string } | null>).detail?.query;
       setPaletteQuery(typeof query === "string" ? query.slice(0, 200) : "");
       setPalette(true);
@@ -133,11 +135,14 @@ function Frame({ children }: { children: React.ReactNode }) {
     window.addEventListener("ensemble:ask", openPalette);
     window.addEventListener("ensemble:capture", openCapture);
     window.addEventListener("ensemble:help", openHelp);
+    const closeNavigation = () => setDrawer(false);
+    window.addEventListener("ensemble:close-navigation", closeNavigation);
     return () => {
       window.removeEventListener("ensemble:palette", openPalette);
       window.removeEventListener("ensemble:ask", openPalette);
       window.removeEventListener("ensemble:capture", openCapture);
       window.removeEventListener("ensemble:help", openHelp);
+      window.removeEventListener("ensemble:close-navigation", closeNavigation);
     };
   }, []);
 

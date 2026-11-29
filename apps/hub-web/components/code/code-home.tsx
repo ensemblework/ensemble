@@ -28,8 +28,9 @@ import {
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ComponentType, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { openContextMenu } from "@/components/context-menu/menu-store";
+import { desktopExport } from "@/lib/desktop-export";
 import { InlineError, RepoList, ReviewItem } from "@/components/code/code-lists";
-import { ActivityBar, BottomPanel, FONT_DEFAULT, FONT_MAX, FONT_MIN, FontSizeControl, OnlineDot, useFullscreen, PanelHeader, ScrollTabs, SidePanel, StatusBar, StatusItem, useIdeKeys, useIdeLayout } from "@/components/code/ide-chrome";
+import { BottomPanel, FONT_DEFAULT, FONT_MAX, FONT_MIN, FontSizeControl, OnlineDot, useFullscreen, PanelHeader, ScrollTabs, SidePanel, StatusBar, StatusItem, useIdeKeys, useIdeLayout } from "@/components/code/ide-chrome";
 import { IdeSpace, THEME_PICKER_EVENT, ThemeControl } from "@/components/code/ide-theme";
 import { QuickOpen, useKeyLabel, useLinkNavigate, type QuickList } from "@/components/code/quick-open";
 import { RunCode } from "@/components/code/run-code";
@@ -119,12 +120,24 @@ export function CodeHome({
     [setViewState, setPanel],
   );
   useEffect(() => {
-    if (initialView) setView(initialView);
     if (initialThread) setHomeThread(initialThread === "new" ? null : initialThread);
     if (initialPlace) setDraft(initialPlace);
     // The address names them once, when Code opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  useEffect(() => {
+    if (!initialView) return;
+    setView(initialView);
+    if (initialView === "agent" && !desktopExport()) showSide();
+  }, [initialView, setView, showSide]);
+  useEffect(() => {
+    const open = (event: Event) => {
+      const view = (event as CustomEvent<IdeView>).detail;
+      if (view === "agent" || view === "editor") { setView(view); showSide(); }
+    };
+    window.addEventListener("ensemble:code-shelf", open);
+    return () => window.removeEventListener("ensemble:code-shelf", open);
+  }, [setView, showSide]);
   useEffect(() => {
     if (view === "agent") {
       setAgentMounted(true);
@@ -273,7 +286,8 @@ export function CodeHome({
   return (
     <IdeSpace className={cx("flex min-h-0 min-w-0 flex-col overflow-hidden bg-bg", full ? "fixed inset-0 z-[70]" : "relative h-full")} root>
       <div className="relative flex min-h-0 min-w-0 flex-1">
-        <ActivityBar
+        <SidePanel
+          layout={layout} maxShare={panel === "agent" ? SESSIONS_MAX_SHARE : undefined} minWidth={panel === "agent" ? sessionsMin : undefined}
           items={[
             {
               id: "agent",
@@ -306,9 +320,7 @@ export function CodeHome({
             })),
           ]}
           bottom={viewOnly ? [] : [{ id: "terminal", icon: TerminalSquare, label: canTerminal ? "Terminal (Ctrl+`)" : "Terminal (needs a computer that allows it)", active: terminal && canTerminal, onClick: () => (canTerminal ? setTerminal(!terminal) : undefined) }]}
-        />
-
-        <SidePanel layout={layout} maxShare={panel === "agent" ? SESSIONS_MAX_SHARE : undefined} minWidth={panel === "agent" ? sessionsMin : undefined}>
+        >
           {noComputer ? null : (
             <div className="shrink-0 px-2 pb-1 pt-2">
               <MachineSwitcher places={places} current={selected} onPick={pickMachine} />

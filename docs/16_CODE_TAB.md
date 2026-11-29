@@ -1,6 +1,6 @@
 # 16 · The Code tab: review, rewrite, commit, code with an agent and a guarded terminal
 
-Open **Code** in the sidebar, then **Open a folder** or a recent repository from **Welcome**. Review each change, edit files and use Source control to commit or push. Switch the window to **Agent** to work with your own coding agent in the same folder (§9). The guarded terminal lets you run supported commands on the selected computer.
+Open **All tools → Code** on the web, or **Code** in the desktop sidebar. Choose **Open a folder** or a recent repository from **Welcome**. Review each change, edit files and use Source control to commit or push. Switch the window to **Agent** to work with your own coding agent in the same folder (§9). The guarded terminal lets you run supported commands on the selected computer.
 
 ## 1. Using it
 
@@ -10,11 +10,13 @@ Open **Code** in the sidebar, then **Open a folder** or a recent repository from
 
 An editor theme colours the surfaces, text and status colours, never the accent: icons, the active tab and selections keep the accent picked in Settings › Appearance, adjusted for the theme's light or dark surfaces.
 
-**Editor | Agent.** Code's window, on the Welcome and in a repository or review, has one switch between the editor and the agent (§9). Ctrl+Alt+I, the *Agent* item on the activity bar, or *Code with the agent* in the command palette switches too. The agent's sessions take the side panel while the agent shows, and the explorer comes back with the editor; the activity bar, terminal and status bar stay as they are. Opening a file from the explorer, quick open or a thread shows the editor. The choice is kept in this browser (`ensemble.code.view`), and `?view=agent` or `?view=editor` in the address picks one.
+**Editor | Agent.** Code's window, on the Welcome and in a repository or review, has one switch between the editor and the agent (§9). Ctrl+Alt+I, the *Agents* control in the web navigator (*Agent* in the activity bar), or *Code with the agent* in the command palette switches too. The agent's sessions take the side panel while the agent shows, and the explorer comes back with the editor; the activity bar, terminal and status bar stay as they are. Opening a file from the explorer, quick open or a thread shows the editor. The choice is kept in this browser (`ensemble.code.view`), and `?view=agent` or `?view=editor` in the address picks one.
 
-#### Activity bar
+#### Navigator and activity bar
 
-*Agent*, *Explorer*, *Search* (in a repository: *Find in files*), *Source control* (*Changes to review* on the Welcome, with a count) and, at its foot, *Terminal*. There is no Home item: the Welcome is its own tab, and a repository's window goes back to it with the arrow in its title bar.
+On the web, opening the resizable side panel folds the Hub shelf to a rail and places **Browse**, **Changes**, **Agents** and repository **Search** across the panel, with **Terminal** at its foot. Closing it restores the Hub shelf preference. The controls remain in a slim activity bar when the panel is closed.
+
+In the packaged desktop app the activity bar contains *Agent*, *Explorer*, *Search* (in a repository: *Find in files*), *Source control* (*Changes to review* on the Welcome, with a count) and, at its foot, *Terminal*. There is no Home item: the Welcome is its own tab, and a repository's window goes back to it with the arrow in its title bar.
 
 **One computer at a time.** On the Welcome the side panel starts with the computer Code shows (`components/code/machine-switcher.tsx`): its name and an online dot. Opening it reads every paired computer's state again and lists them, online or when last seen; picking one shows its repositories, changes to review, threads and runs only (`useCodeHome(preferred)` in `lib/code-home.ts` reads only that computer). The choice is kept in this browser (`ensemble.code.computer`); a computer that is gone or unreadable gives way to the first that answers. With this computer's own Ensemble there is one, shown as a label.
 

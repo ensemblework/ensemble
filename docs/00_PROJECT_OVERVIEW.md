@@ -96,6 +96,7 @@ Client/plugin distribution assets are in `ensemblework/ensemble-integrations`; v
 
 | Surface | What works | Limits | Guide |
 | --- | --- | --- | --- |
+| Web navigation | Resizable shelf, paired Pages and board shortcuts, pinnable All tools and a profile-gated Agents shortcut | Pins stay in this browser; the packaged desktop shell keeps its own layout | [Hub](02_MODULE_INTERACTION_HUB_UI.md#customize-the-web-shelf) |
 | Landing site | Product pages, downloads and hosted policies with a support contact | Public, no sign-in | [ensemblework.com](https://ensemblework.com) |
 | Today | Profession desk with a day-at-a-glance header, briefing, focus and triage, reminders; pins in a horizontally scrollable row above every native desk; add, move and resize tiles (including Focus now, Your week, Agents at work) | Profile desk and alternate widget layout are separate systems | [02 §3.1](02_MODULE_INTERACTION_HUB_UI.md#31-today-morning-briefing) |
 | Board | Collapsible Ensemble Kanban with live agent-start status updates; custom page boards with named columns and board-scoped overview tiles, using the Ensemble board's cards, drag motion, hover delete and side peek | 1–20 columns per custom board; at most four overview tiles per board | [02 §3.2](02_MODULE_INTERACTION_HUB_UI.md#32-board-kanban) |
