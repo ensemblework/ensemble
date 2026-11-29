@@ -476,6 +476,25 @@ export function beginUnblock(draft: Draft, chain: string, now: string): string[]
   return taken;
 }
 
+/**
+ * The lead's unblock turn asked its owner the one question only they can answer, in the chat: that is the owner's
+ * rung for these steps (one ask per step), so the ladder posts no decision card for them. If nothing moves after,
+ * the watchdog's stalled-mission rule posts the card. Returns the steps it marked.
+ */
+export function ownerAsked(draft: Draft, stepIds: readonly string[], now: string): string[] {
+  const marked: string[] = [];
+  for (const id of stepIds) {
+    const step = stepById(draft, id);
+    const last = step && lastAttempt(step);
+    const why = step && stuck(step);
+    if (!step || !last || !why || last.decision || last.escalation?.owner) continue;
+    last.escalation = { ...last.escalation, owner: now, why: last.escalation?.why ?? why };
+    touch(draft, step);
+    marked.push(id);
+  }
+  return marked;
+}
+
 /** The lead's unblock turn chain ended: the ladder takes the next rung for what it left (true when it held one). */
 export function endUnblock(draft: Draft, chain: string, now: string): boolean {
   let ended = false;

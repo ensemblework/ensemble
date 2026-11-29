@@ -13,6 +13,7 @@ import {
   finalStatus,
   finish,
   heldBy,
+  ownerAsked,
   markDelivered,
   raiseConflicts,
   redoAmended,
@@ -597,4 +598,22 @@ test("a step the lead already had its turn for, stuck again while others work, g
   draft.effects = [];
   settle(draft, LATER);
   assert.deepEqual([...effects(draft, "unblock"), ...effects(draft, "decide")], [], "once");
+});
+
+test("the lead's unblock question to its owner is that step's one ask: no decision card for it afterwards", () => {
+  const draft = sideBySide();
+  settle(draft, NOW);
+  finish(draft, "s1", { status: "blocked", result: "No deploy key.", report: blocked("No deploy key.") }, NOW);
+  settle(draft, NOW);
+  beginUnblock(draft, "turn-a", NOW);
+  // The lead asked its owner the one question in its reply.
+  assert.deepEqual(ownerAsked(draft, ["s1"], NOW), ["s1"]);
+  endUnblock(draft, "turn-a", NOW);
+  finish(draft, "s2", { status: "done", result: "Built.", report: built("c9") }, NOW);
+  draft.effects = [];
+  settle(draft, LATER);
+  assert.deepEqual(effects(draft, "decide"), [], "asked once, in the chat");
+  assert.deepEqual(effects(draft, "replan"), []);
+  assert.equal(draft.mission.status, "running", "the plan waits for the owner's answer");
+  assert.deepEqual(ownerAsked(draft, ["s1"], LATER), [], "once");
 });

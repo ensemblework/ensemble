@@ -27,6 +27,7 @@ import { canSee, postMessage, roomPeople, roomSettings, visibleWhere } from "./s
 import { cleanReply, NO_REPLY } from "./reply.js";
 import { asksSomething, noteLine, postVerdict, type PostTurn } from "./budget.js";
 import { beginUnblockTurn, UNBLOCK_REASON } from "./escalation.js";
+import { ownerAsked } from "./missions-core.js";
 import { PLAN_TOOLS } from "./plan-tools.js";
 import { nodeTools, postAsNode, type Lineage } from "./tools.js";
 import { codeBuiltLog, nodeInstructions, packetSections, packetText, type NodeInstructions } from "./instructions.js";
@@ -36,7 +37,7 @@ import { AGENT_EXIT, COMPUTER_OFFLINE, ComputerOffline, RuntimeError } from "../
 import { addReceipt, allowSteering, closeSteering, CUT_OFF_NOTE, markActed, mayRetry, parkedFor, parkIfAsked, takeOffers, type CutOff, type DispatchOutcome } from "./queue.js";
 import { missionOf, modeFor } from "./device-tools.js";
 import { ownToolAsker } from "./own-tool-asks.js";
-import { afterReport, beginPlanTurn, currentPlan, finishStep, notePlan, nudgeStep, startPlan, stepCardsWaiting, stepLive, stepPending, stepProgress, stepRow, stepRuns, stopPlans } from "./plans.js";
+import { afterReport, beginPlanTurn, currentPlan, finishStep, mutateMission, notePlan, nudgeStep, startPlan, stepCardsWaiting, stepLive, stepPending, stepProgress, stepRow, stepRuns, stopPlans } from "./plans.js";
 import { actsOnTheWorld, workBoard } from "./work-board.js";
 import { nodeSpaceGateway } from "./spaces.js";
 import { MAX_MEDIA, missionMedia, peekTurnMedia, takeTurnMedia, type Media } from "./media.js";
@@ -1065,11 +1066,12 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   const opensPlan = Boolean(made && made.data.status === "draft" && made.message.roomId === replyRoom.id && made.message.visibleTo.join() === (replyPrivateTo ?? []).join());
   if (made && made.data.status === "draft") await startPlan(app, made.message.id, opensPlan && replied !== NO_REPLY ? replied : null);
   // The crew's posting budget (node/budget.ts): while a plan runs, its lead talks through the plan card.
-  const text = replied && replied !== NO_REPLY && !opensPlan ? await budgeted(app, { node, turn, trigger, room: replyRoom, privateTo: replyPrivateTo, kind: leadPlan?.kind ?? (unblock ? "unblock" : undefined), made: made?.message.id ?? null, text: replied, tools: result.toolCalls }) : replied;
+  const text = replied && replied !== NO_REPLY && !opensPlan ? await budgeted(app, { node, turn, trigger, room: replyRoom, privateTo: replyPrivateTo, kind: leadPlan?.kind ?? (unblock ? "unblock" : undefined), made: made?.message.id ?? null, text: replied, tools: result.toolCalls, unblockSteps: unblock?.steps ?? [] }) : replied;
   // Files shown with the reply: what the node chose (node_show), and a plan's checked media in its report.
   // Only where only the owner reads, like tool chips: sharing them with others is the owner's own act.
   const media: Media[] = takeTurnMedia(turn.id);
-  if (ownerReads && turn.planId && !turn.planStep && leadPlan?.kind !== "replan" && text && text !== NO_REPLY) {
+  // A plan's checked media go with its report, never with a re-plan's or an unblock turn's words.
+  if (ownerReads && turn.planId && !turn.planStep && leadPlan?.kind !== "replan" && !unblock && text && text !== NO_REPLY) {
     for (const item of await missionMedia(prisma, turn.planId, owner)) if (!media.some((row) => row.evidenceId === item.evidenceId)) media.push(item);
   }
   // An answer the owner agreed to share reaches the room only as their draft (node/audience.ts).
@@ -1106,7 +1108,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
  */
 async function budgeted(
   app: FastifyInstance,
-  input: { node: NodeAgent; turn: NodeTurn; trigger: NodeMessage | null; room: NodeRoom; privateTo: string[] | null; kind: "report" | "replan" | "unblock" | undefined; made: string | null; text: string; tools: AssistantToolCall[] },
+  input: { node: NodeAgent; turn: NodeTurn; trigger: NodeMessage | null; room: NodeRoom; privateTo: string[] | null; kind: "report" | "replan" | "unblock" | undefined; made: string | null; text: string; tools: AssistantToolCall[]; unblockSteps: string[] },
 ): Promise<string> {
   const { node, room } = input;
   if (room.kind !== "crew") return input.text;
@@ -1145,6 +1147,8 @@ async function budgeted(
   if (verdict.action === "post") {
     // An answer from a turn that also changed the plan: the card says so too.
     if (asked && changedPlan && plan && lead) await notePlan(app, plan.id, noteLine(input.text));
+    // An unblock turn's question to the owner is its steps' one ask: no decision card for them follows (missions-core ownerAsked).
+    if (input.kind === "unblock" && input.turn.planId && input.unblockSteps.length) await mutateMission({ prisma, app }, input.turn.planId, (draft) => (ownerAsked(draft, input.unblockSteps, new Date().toISOString()).length ? undefined : false));
     return input.text;
   }
   if (verdict.action === "note" && plan) await notePlan(app, plan.id, noteLine(input.text));
