@@ -11,7 +11,9 @@
  *
  * Options: --effort <low|medium|high> (every node's and the run profile's thinking level), --session-model <id>
  * (the coding sessions' model; default --model), --card-delay <seconds> (the owner answers each card that
- * late), --work-dir <dir> (scratch folders; default the system's temporary folder), --keep (keep the
+ * late), --realistic (every task as a real owner has it: relayed turns, the product's default run profile,
+ * cards answered 90 s late unless --card-delay), --run-mode <ask|review|unattended> (the run profile's
+ * permission mode), --work-dir <dir> (scratch folders; default the system's temporary folder), --keep (keep the
  * scratch folder), --protect <ids> (agent sessions never to delete, besides every session that existed
  * before the run). Each task runs with a fresh owner, nodes and rooms; agent sessions the run made are
  * deleted at the end of each task and checked again at the end of the run.
@@ -38,6 +40,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "../..");
 const RESULTS = join(HERE, "results");
 const CORE_MS = 10 * 60_000;
+/** How late a realistic owner answers a card, unless --card-delay says otherwise. */
+const REALISTIC_CARD_DELAY_S = 90;
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 /** Removes a scratch folder, then again a moment later: agent processes still ending write their logs into it. */
@@ -58,10 +62,10 @@ const RUN_NOTES = [
 ];
 
 type Effort = "low" | "medium" | "high";
-type Args = { tasks: string; agent: string; model: string; effort: Effort | null; sessionModel: string; cardDelayS: number; repeat: number; label: string; judgeModel: string; regrade: string | null; combine: string | null; report: string | null; summary: string | null; cleanup: string | null; workDir: string; keep: boolean; protect: string[]; ignoreRequires: boolean };
+type Args = { tasks: string; agent: string; model: string; effort: Effort | null; sessionModel: string; cardDelayS: number | null; realistic: boolean; runMode: "ask" | "review" | "unattended" | null; repeat: number; label: string; judgeModel: string; regrade: string | null; combine: string | null; report: string | null; summary: string | null; cleanup: string | null; workDir: string; keep: boolean; protect: string[]; ignoreRequires: boolean };
 
 function parseArgs(argv: string[]): Args {
-  const args: Args = { tasks: "all", agent: "copilot-cli", model: "gpt-6-luna", effort: null, sessionModel: "", cardDelayS: 0, repeat: 1, label: "", judgeModel: "gpt-6-luna", regrade: null, combine: null, report: null, summary: null, cleanup: null, workDir: tmpdir(), keep: false, protect: [], ignoreRequires: false };
+  const args: Args = { tasks: "all", agent: "copilot-cli", model: "gpt-6-luna", effort: null, sessionModel: "", cardDelayS: null, realistic: false, runMode: null, repeat: 1, label: "", judgeModel: "gpt-6-luna", regrade: null, combine: null, report: null, summary: null, cleanup: null, workDir: tmpdir(), keep: false, protect: [], ignoreRequires: false };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i]!;
     const value = () => {
@@ -81,6 +85,11 @@ function parseArgs(argv: string[]): Args {
       const seconds = Number(value());
       if (!Number.isFinite(seconds) || seconds < 0) throw new Error("--card-delay takes a number of seconds, 0 or more");
       args.cardDelayS = seconds;
+    } else if (flag === "--realistic") args.realistic = true;
+    else if (flag === "--run-mode") {
+      const mode = value();
+      if (mode !== "ask" && mode !== "review" && mode !== "unattended") throw new Error(`--run-mode takes ask, review or unattended, not ${mode}`);
+      args.runMode = mode;
     }
     else if (flag === "--repeat") args.repeat = Math.max(1, Number(value()) || 1);
     else if (flag === "--label") args.label = value().replace(/[^\w.-]+/g, "-");
@@ -207,7 +216,13 @@ function result(task: Task, repeat: number, startedAt: string, status: RunResult
   };
 }
 
-async function runTask(world: World, task: Task, repeat: number, context: { label: string; ledger: SessionLedger; judge: ReturnType<typeof makeJudge>; cleanup: CleanupEntry[]; log: (line: string) => void; stopping: () => boolean; cardDelayS: number }): Promise<RunResult> {
+/** How late a task's cards are answered: the run's --card-delay, else 90 s for a realistic task, and never sooner than the task asks. */
+function cardDelayFor(task: Pick<Task, "cardDelayS" | "realistic">, run: { cardDelayS: number | null; realistic: boolean }): number {
+  const realistic = run.realistic || task.realistic === true;
+  return Math.max(run.cardDelayS ?? (realistic ? REALISTIC_CARD_DELAY_S : 0), task.cardDelayS ?? 0);
+}
+
+async function runTask(world: World, task: Task, repeat: number, context: { label: string; ledger: SessionLedger; judge: ReturnType<typeof makeJudge>; cleanup: CleanupEntry[]; log: (line: string) => void; stopping: () => boolean; cardDelayS: number | null; realistic: boolean; runMode: Args["runMode"] }): Promise<RunResult> {
   const { ledger, log } = context;
   const startedAt = new Date().toISOString();
   const started = Date.now();
@@ -217,16 +232,19 @@ async function runTask(world: World, task: Task, repeat: number, context: { labe
   const redact = redactor({ [world.dirs.root]: "<work>", ...(workDir !== tmpdir() ? { [workDir]: "<work-dir>" } : {}), [REPO]: "<repo>", [hostname()]: "<computer>" });
   const trace = traceFile(tracePath, redact);
   const owner = await world.newOwner("Mira Chen");
-  const device = await world.pair(owner, { viaLink: task.link === true || task.relay === true });
+  const realistic = context.realistic || task.realistic === true;
+  const relay = task.relay === true || realistic;
+  const device = await world.pair(owner, { viaLink: task.link === true || relay, profile: realistic ? "defaults" : "eval", runMode: context.runMode });
   // A relay task: Ensemble hands the owner's turns to the computer, as hosted Ensemble does (restored after the task).
-  if (task.relay) process.env.ENSEMBLE_DESKTOP = "0";
+  if (relay) process.env.ENSEMBLE_DESKTOP = "0";
+  const cardDelayS = cardDelayFor(task, context);
   const dir = join(world.dirs.tasks, `${task.id}-${repeat + 1}`);
   mkdirSync(dir, { recursive: true });
-  const drive = await startDrive({ world, owner, task, repeat, dir, deviceId: device.id, trace, ledger, log: (line) => log(`  ${line}`), timeoutMs: task.timeoutMs ?? (task.suite === "crew" ? 25 * 60_000 : CORE_MS), cardDelayMs: Math.max(context.cardDelayS, task.cardDelayS ?? 0) * 1000 });
+  const drive = await startDrive({ world, owner, task, repeat, dir, deviceId: device.id, trace, ledger, log: (line) => log(`  ${line}`), timeoutMs: task.timeoutMs ?? (task.suite === "crew" ? 25 * 60_000 : CORE_MS), cardDelayMs: cardDelayS * 1000 });
   const ctx = drive.ctx;
   ctx.data.timeZone = world.timeZone;
   let status: RunResult["status"] = "done";
-  trace.write("start", { task: task.id, repeat, agent: world.agent, model: world.model, effort: world.effort, sessionModel: world.sessionModel, cardDelayS: context.cardDelayS, timeZone: world.timeZone });
+  trace.write("start", { task: task.id, repeat, agent: world.agent, model: world.model, effort: world.effort, sessionModel: world.sessionModel, cardDelayS, realistic, relay, runMode: context.runMode, timeZone: world.timeZone });
   try {
     await task.setup(ctx);
     trace.write("setup", { data: ctx.data });
@@ -298,6 +316,7 @@ async function runTask(world: World, task: Task, repeat: number, context: { labe
   const done = await deleteSessions(ledger, ledger.entries(task.id).filter((row) => row.kind !== "judge"), log);
   context.cleanup.push(...done);
   const outcome = result(task, repeat, startedAt, status, ev, graded, [...drive.errors], wallMs, relative(REPO, tracePath));
+  if (realistic) outcome.realistic = true;
   trace.write("checks", { checks: graded.checks, falseClaims: graded.claims, notes: drive.notes, judge: judgeCalls });
   if (graded.collab) trace.write("collab", { metrics: graded.collab.metrics, details: graded.collab.details });
   trace.write("metrics", { ...outcome.metrics, models: outcome.models, tools: outcome.tools, agentTools: outcome.agentToolNames });
@@ -321,8 +340,8 @@ async function main(): Promise<void> {
   const before = copilotSessionIds();
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
   const file = `${stamp}-${args.label}`;
-  const saved: Saved = { label: args.label, stamp, commit: commit(), agent: args.agent, model: args.model, judgeModel: args.judgeModel, effort: args.effort, sessionModel: args.sessionModel, cardDelayS: args.cardDelayS, tasks: tasks.map((task) => task.id), repeat: args.repeat, startedAt: new Date().toISOString(), finishedAt: null, results: [], cleanup: [], notes: [...RUN_NOTES] };
-  log(`${tasks.length} tasks × ${args.repeat} on ${args.agent} ${args.model} (effort ${args.effort ?? "unset"}, sessions ${args.sessionModel}${args.cardDelayS ? `, cards answered after ${args.cardDelayS} s` : ""}), judge ${args.judgeModel}. Results: ${relative(REPO, join(RESULTS, file))}.{json,md}`);
+  const saved: Saved = { label: args.label, stamp, commit: commit(), agent: args.agent, model: args.model, judgeModel: args.judgeModel, effort: args.effort, sessionModel: args.sessionModel, cardDelayS: args.cardDelayS ?? 0, realistic: args.realistic, runMode: args.runMode, tasks: tasks.map((task) => task.id), repeat: args.repeat, startedAt: new Date().toISOString(), finishedAt: null, results: [], cleanup: [], notes: [...RUN_NOTES] };
+  log(`${tasks.length} tasks × ${args.repeat} on ${args.agent} ${args.model} (effort ${args.effort ?? "unset"}, sessions ${args.sessionModel}${args.cardDelayS ? `, cards answered after ${args.cardDelayS} s` : ""}${args.realistic ? ", realistic" : ""}${args.runMode ? `, run mode ${args.runMode}` : ""}), judge ${args.judgeModel}. Results: ${relative(REPO, join(RESULTS, file))}.{json,md}`);
   const runnable = (task: Task) => args.ignoreRequires || !missing(task.requires);
   const world = await bootWorld({ workDir: args.workDir, agent: args.agent, model: args.model, effort: args.effort, sessionModel: args.sessionModel, log, durableComputer: tasks.some((task) => task.restartsComputer && runnable(task)) });
   if (args.ignoreRequires) saved.notes.push("Run with --ignore-requires: tasks ran on a checkout without what they require (a harness check, not a result).");
@@ -331,7 +350,8 @@ async function main(): Promise<void> {
   if (tasks.some((task) => task.relay)) saved.notes.push("Relay tasks run the owner's turns on the paired computer, handed over by Ensemble as hosted Ensemble does (`ENSEMBLE_DESKTOP` off in the eval process for the task), with the computer paired through the harness's link; the other tasks run them in the eval process.");
   saved.notes.push(world.keyringOnly ? "The session bus is a copy filtered by xdg-dbus-proxy to the keyring (org.freedesktop.secrets), where Copilot keeps its sign-in: no desktop portal, notification or app activation gets through." : "The session bus is off (no xdg-dbus-proxy here).");
   saved.notes.push(`The owner's time zone is ${world.timeZone}, the eval process's (TZ).`);
-  saved.notes.push(`Node effort ${args.effort ?? "unset (each node's default)"}; coding sessions on ${args.sessionModel}${args.effort ? ` at ${args.effort}` : ""}; the checklist and vision models off; ${args.cardDelayS ? `the owner answered each card ${args.cardDelayS} s after it appeared` : "cards answered at once"}.`);
+  saved.notes.push(`Node effort ${args.effort ?? "unset (each node's default)"}; coding sessions on ${args.sessionModel}${args.effort ? ` at ${args.effort}` : ""}; the checklist and vision models off; ${args.cardDelayS ? `the owner answered each card ${args.cardDelayS} s after it appeared` : "cards answered at once unless a task is realistic or asks for a delay"}.`);
+  if (args.realistic || tasks.some((task) => task.realistic)) saved.notes.push(`Realistic ${args.realistic ? "run" : "tasks"}: the owner's turns relayed to the paired computer as hosted Ensemble does, a run profile with the product's own defaults (mode, delivery, sandbox, publishing; only agent, model and effort chosen${args.runMode ? `, mode ${args.runMode}` : ""}), cards answered ${args.cardDelayS ?? REALISTIC_CARD_DELAY_S} s late${tasks.some((task) => task.realistic && (task.cardDelayS ?? 0) > (args.cardDelayS ?? REALISTIC_CARD_DELAY_S)) ? " or as the task asks" : ""}.`);
   const ledger = new SessionLedger(join(world.dirs.root, "ledger.jsonl"), before, new Set(args.protect));
   const judge = makeJudge({ model: args.judgeModel, ledger, root: world.dirs.root, log, cleanup: saved.cleanup });
   let stopping = false;
@@ -355,7 +375,7 @@ async function main(): Promise<void> {
           continue;
         }
         try {
-          outcome = await runTask(world, task, repeat, { label: args.label, ledger, judge, cleanup: saved.cleanup, log, stopping: () => stopping, cardDelayS: args.cardDelayS }).finally(() => {
+          outcome = await runTask(world, task, repeat, { label: args.label, ledger, judge, cleanup: saved.cleanup, log, stopping: () => stopping, cardDelayS: args.cardDelayS, realistic: args.realistic, runMode: args.runMode }).finally(() => {
             process.env.ENSEMBLE_DESKTOP = "1";
             world.loseAnswer(null);
           });
@@ -493,6 +513,7 @@ function combine(args: Args, log: (line: string) => void): void {
     effort: unique(runs.map((run) => run.effort ?? "")).filter(Boolean).join(", ") || null,
     sessionModel: unique(runs.map((run) => run.sessionModel ?? run.model)).join(", "),
     cardDelayS: Math.max(0, ...runs.map((run) => run.cardDelayS ?? 0)),
+    realistic: runs.some((run) => run.realistic === true),
     tasks: unique(results.map((row) => row.task)),
     repeat: Math.max(...runs.map((run) => run.repeat)),
     startedAt: runs.map((run) => run.startedAt).sort()[0]!,

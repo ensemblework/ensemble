@@ -30,9 +30,11 @@ test("unittest output: per-test results (a docstring line too) and the tally", (
   assert.deepEqual(unittestTally("ModuleNotFoundError: No module named 'graphkit'"), { passed: 0, total: 0, failed: [] });
 });
 
-test("suite:collab: five tasks, each measuring collaboration; the graphkit grader ships with the harness and has 14 M1 and 7 M2 tests", () => {
+test("suite:collab: eight tasks, each measuring collaboration, the realistic ones marked; the graphkit grader ships with the harness and has 14 M1 and 7 M2 tests", () => {
   const tasks = selectTasks("suite:collab");
-  assert.deepEqual(tasks.map((task) => task.id), ["trivial-ask", "single-member", "question-routing", "blocked-member", "graphkit"]);
+  assert.deepEqual(tasks.map((task) => task.id), ["trivial-ask", "single-member", "question-routing", "blocked-member", "graphkit", "graphkit-plain", "crew-day", "offline-blip"]);
+  assert.deepEqual(tasks.filter((task) => task.realistic).map((task) => task.id), ["graphkit-plain", "crew-day", "offline-blip"]);
+  assert.equal(tasks.find((task) => task.id === "graphkit-plain")!.cardDelayS, 90);
   assert.ok(tasks.every((task) => typeof task.collab === "function"));
   const grader = join(dirname(fileURLToPath(import.meta.url)), "graders", "test_graphkit_hidden.py");
   assert.ok(existsSync(grader));

@@ -54,8 +54,8 @@ export type TaskContext = {
   log: (line: string) => void;
   /** Things to stop or remove when the run ends (a local web server, say). */
   onCleanup: (work: () => Promise<void> | void) => void;
-  /** A node from a template, on the run's agent and model; its DM becomes `rooms[key]` (and `rooms.main` for the first). */
-  makeNode: (key: string, templateId: string, options?: { name?: string; slug?: string }) => Promise<MadeNode>;
+  /** A node from a template (null: a plain node, no template, empty charter), on the run's agent and model; its DM becomes `rooms[key]` (and `rooms.main` for the first). */
+  makeNode: (key: string, templateId: string | null, options?: { name?: string; slug?: string }) => Promise<MadeNode>;
   /** A crew of nodes made before, led by `lead`; its room becomes `rooms[key]`. */
   makeCrew: (key: string, title: string, members: string[], lead: string) => Promise<string>;
   /** A call to Ensemble's API as the owner; throws unless it answers 2xx. */
@@ -127,7 +127,7 @@ export type Evidence = {
   tools: ToolCall[];
   /** The agent's own calls (its shell, files, web, and Ensemble's tools over MCP), from its session log when it keeps one. */
   agentTools: Array<{ name: string; session: string }>;
-  turns: Array<{ node: string; reason: string; status: string; error: string | null; receipts: unknown[]; startedAt: string; finishedAt: string | null; planStep?: string | null }>;
+  turns: Array<{ node: string; reason: string; status: string; error: string | null; receipts: unknown[]; startedAt: string; finishedAt: string | null; planStep?: string | null; id?: string; tokensIn?: number | null; tokensOut?: number | null }>;
   tasks: Array<{ id: string; title: string; notes: string; description: string; status: string; owner: string; due: string | null; startsAt: string | null; createdBy: string; createdAt: string; seeded: boolean }>;
   pages: Array<{ id: string; title: string; text: string; taskId: string | null; createdAt: string; seeded: boolean }>;
   memories: Array<{ node: string; content: string }>;
@@ -184,7 +184,7 @@ export type PlanStep = {
 };
 
 /** `unreadWrites`: file-writing calls whose files its log does not name readably (absent in older evidence). */
-export type AgentSession = { id: string; kind: string; node: string | null; step: string | null; job: string | null; tools: number; writes: string[]; unreadWrites?: number };
+export type AgentSession = { id: string; kind: string; node: string | null; step: string | null; job: string | null; tools: number; writes: string[]; unreadWrites?: number; tokensIn?: number; tokensOut?: number; credits?: number };
 
 /** A card the harness answered (or could not): `at` when it answered, `raisedAt` when the card appeared (absent in older files). */
 export type CardLog = { id: string; type: string; answer: string; answered: boolean; at: string; note?: string; raisedAt?: string };
@@ -227,6 +227,12 @@ export type Task = {
   collab?: (input: GradeInput) => CollabResult;
   /** The owner answers this task's cards no sooner than this many seconds after they appear (the run's --card-delay when that is longer). */
   cardDelayS?: number;
+  /**
+   * Run as a real owner has it (as `--realistic` does for every task): the owner's turns handed to the
+   * computer as hosted Ensemble does (relay), a run profile with the product's own defaults (only the
+   * agent, model and effort chosen), and cards answered 90 s late unless `cardDelayS` or `--card-delay` says otherwise.
+   */
+  realistic?: boolean;
 };
 
 export type CollabResult = { metrics: Record<string, number | null>; details: Record<string, unknown> };
@@ -279,6 +285,8 @@ export type RunResult = {
   startedAt: string;
   /** Collaboration measures, for a task that has them (lib/collab.ts). */
   collab?: Record<string, number | null>;
+  /** Run as a real owner has it (relayed turns, the product's default run profile, late cards). */
+  realistic?: boolean;
 };
 
 export type CleanupEntry = { agent: string; id: string; kind: string; task: string | null; deleted: boolean; note?: string };
@@ -294,6 +302,9 @@ export type Saved = {
   effort?: string | null;
   sessionModel?: string;
   cardDelayS?: number;
+  /** `--realistic`, and `--run-mode` when given. */
+  realistic?: boolean;
+  runMode?: string | null;
   tasks: string[];
   repeat: number;
   startedAt: string;

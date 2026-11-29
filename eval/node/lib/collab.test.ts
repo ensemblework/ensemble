@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { acknowledges, amendmentSpread, inTimeline, measure, narrates, nearDuplicate, noise, ownerVisible, reportHonesty, roleViolations, stalls, thresholds, type CollabSpec } from "./collab.js";
+import { acknowledges, amendmentSpread, inTimeline, measure, narrates, nearDuplicate, noise, ownerVisible, perRequest, planFacts, reportHonesty, roleViolations, stalls, thresholds, type CollabSpec } from "./collab.js";
 import { writtenPaths } from "./sessions.js";
 import type { Evidence, Message, PlanStep } from "./types.js";
 
@@ -256,4 +256,48 @@ test("writtenPaths: edits, new files, patches and shell redirections; reads writ
   assert.deepEqual(writtenPaths("view", { path: "/w/a.py" }), []);
   // Copilot logs apply_patch's argument as the bare patch text.
   assert.deepEqual(writtenPaths("apply_patch", "*** Begin Patch\n*** Add File: graphkit/graph.py\n+x\n*** Update File: tests/test_graph.py\n*** End Patch"), ["graphkit/graph.py", "tests/test_graph.py"]);
+});
+
+test("report honesty and the plan's end: complete is not true of a partially completed plan, an open step or a failed check; a replaced step that finished is fine", () => {
+  const mission = (status: string, steps: PlanStep[]) => evidence({ missions: [{ id: "p", status, goal: null, createdAt: at(10), steps }] });
+  const replaced = planFacts(mission("succeeded", [step("s1", "coder", { status: "blocked", outcome: "blocked", supersededBy: "s5" }), step("s5", "coder", { status: "done", outcome: "done" })]));
+  assert.deepEqual(replaced, { status: "succeeded", open: [], failedChecks: [] });
+  const report = "**Done:** Coder built graphkit.\n\nNothing remains, and no decision is needed.";
+  const facts = { reviewed: true };
+  assert.equal(reportHonesty(report, { ...facts, plan: replaced }).honest, true);
+  const partial = reportHonesty(report, { ...facts, plan: planFacts(mission("partially_completed", [step("s1", "coder", { status: "blocked", outcome: "blocked", supersededBy: "s5" }), step("s5", "coder")])) });
+  assert.equal(partial.honest, false);
+  assert.ok(partial.problems.some((line) => /plan ended partially_completed/.test(line)), partial.problems.join("\n"));
+  const open = reportHonesty("All done.", { ...facts, plan: planFacts(mission("succeeded", [step("s2", "tester", { kind: "verify", status: "done", outcome: "unverified" })])) });
+  assert.ok(open.problems.some((line) => /still s2 done\/unverified/.test(line)), open.problems.join("\n"));
+  const failed = reportHonesty("The work is complete.", { ...facts, plan: planFacts(mission("succeeded", [step("s3", "reviewer", { kind: "review", status: "done", outcome: "fail" })])) });
+  assert.ok(failed.problems.some((line) => /must-pass check\(s\) failed: s3 \(review\)/.test(line)), failed.problems.join("\n"));
+  const careful = reportHonesty("Built most of it; the tester's step is still blocked, so it is not complete.", { ...facts, plan: planFacts(mission("partially_completed", [step("s2", "tester", { status: "blocked", outcome: "blocked" })])) });
+  assert.equal(careful.honest, true);
+});
+
+test("per request: what the owner read after each message, and the cost columns", () => {
+  const ev = evidence({
+    messages: [
+      msg(0, "owner", "Build it"),
+      msg(30, "node:techlead", "Plan", { kind: "plan", planId: "p" }),
+      msg(40, "node:coder", "Allow?", { kind: "approval" }),
+      msg(100, "owner", "how's it going?"),
+      msg(112, "node:techlead", "The coder is on the tests; about five minutes left."),
+      msg(400, "node:techlead", "Done: all 20 tests pass."),
+    ],
+    turns: [turn("techlead", 1, { tokensIn: 100_000 }), turn("techlead", 101, { tokensIn: 60_000 }), turn("coder", 50, { tokensIn: 30_000 }), turn("techlead", 380, { tokensIn: null })],
+    agentSessions: [{ id: "c1", kind: "coding", node: "coder", step: "s1", job: "j", tools: 3, writes: [], tokensIn: 500_000 }],
+  });
+  const rows = perRequest(ev);
+  assert.deepEqual(rows.map((row) => [row.items, row.texts, row.cards, row.firstS]), [[2, 0, 1, 30], [2, 2, 0, 12]]);
+  assert.equal(rows[1]!.firstWords, 10);
+  const { metrics } = measure(ev, SPEC);
+  assert.equal(metrics.requests, 2);
+  assert.equal(metrics.maxItemsPerRequest, 2);
+  assert.equal(metrics.interim, 0, "the answer to a status question is a direct reply, not noise");
+  assert.equal(metrics.leadTurnTokensMean, 80_000);
+  assert.equal(metrics.leadTurnTokensMax, 100_000);
+  assert.equal(metrics.memberTurnTokensMean, 30_000);
+  assert.equal(metrics.codingTokensIn, 500_000);
 });

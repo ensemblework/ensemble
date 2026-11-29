@@ -277,7 +277,13 @@ export async function bootWorld(options: { workDir: string; agent: string; model
    * agent signed in. The owner's default run profile then runs coding sessions there with that agent and
    * model. `viaLink`: the computer reaches Ensemble through the link a task can cut (lib/link.ts).
    */
-  async function pair(owner: Owner, pairing: { viaLink?: boolean } = {}): Promise<{ id: string; name: string }> {
+  /**
+   * `profile: "defaults"`: the run profile keeps the product's own defaults for everything but the agent,
+   * model and effort under test (mode, delivery, sandbox, publishing), as an owner who never opened its
+   * settings has; `runMode` sets its permission mode (ask, review, unattended) on top. The eval's own
+   * profile ("eval") runs in review mode and delivers locally.
+   */
+  async function pair(owner: Owner, pairing: { viaLink?: boolean; profile?: "eval" | "defaults"; runMode?: "ask" | "review" | "unattended" | null } = {}): Promise<{ id: string; name: string }> {
     const coded = await owner.inject({ method: "POST", url: "/api/devices/pair", payload: {} });
     if (coded.statusCode !== 201) throw new Error(`No pairing code: ${coded.statusCode} ${coded.body.slice(0, 200)}`);
     await computer.pair(pairing.viaLink ? link.base : base, (coded.json() as { code: string }).code, "Eval computer");
@@ -287,8 +293,13 @@ export async function bootWorld(options: { workDir: string; agent: string; model
       const agents = ((device?.capabilities ?? {}) as { agents?: Array<{ id: string; signedIn?: boolean | null }> }).agents ?? [];
       const signedIn = agents.find((row) => row.id === options.agent);
       if (device && deviceOnline(device.lastSeenAt) && signedIn && signedIn.signedIn !== false) {
+        const chosen = { engine: options.agent, model: sessionModel, ...(options.effort ? { effort: options.effort } : {}), deviceId: device.id };
+        const profile =
+          pairing.profile === "defaults"
+            ? RunProfile.parse({ id: "eval", name: "Default", kind: "code", ...chosen, ...(pairing.runMode ? { mode: pairing.runMode } : {}) })
+            : RunProfile.parse({ id: "eval", name: "Eval", kind: "code", ...chosen, mode: pairing.runMode ?? "review", delivery: "local", sandbox: false });
         await saveSettings(prisma, owner.id, {
-          runProfiles: [RunProfile.parse({ id: "eval", name: "Eval", kind: "code", engine: options.agent, model: sessionModel, ...(options.effort ? { effort: options.effort } : {}), mode: "review", delivery: "local", deviceId: device.id, sandbox: false })],
+          runProfiles: [profile],
           defaultRunProfileId: "eval",
         });
         return { id: device.id, name: device.name };
