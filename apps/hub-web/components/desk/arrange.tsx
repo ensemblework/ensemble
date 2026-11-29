@@ -43,12 +43,14 @@ export function useLayoutPreference(key: string) {
   const prefs = useQuery({ queryKey: ["preferences"], queryFn: api.preferences, staleTime: 30_000 });
   const layout = readLayout(prefs.data?.preferences.find((row) => row.key === key)?.value);
   const write = usePreferenceWrite(key);
+  /** `undo`: the change's label in the undo history, so Ctrl/Cmd+Z puts it back. Answers the entry's id. */
   const save = useCallback(
-    async (next: DeskLayout | null) => {
+    async (next: DeskLayout | null, undo?: string): Promise<string | null> => {
       try {
-        await write(next);
+        return await write(next, undo);
       } catch (error) {
         toast((error as Error).message, { tone: "error" });
+        return null;
       }
     },
     [write, toast],
@@ -173,10 +175,11 @@ export function useTileControls<S extends Arrangeable>({
   restoreHint,
   heights = true,
   resizable = true,
+  drawn,
 }: {
   shown: S[];
   hidden: string[];
-  save: (next: DeskLayout | null) => Promise<void>;
+  save: (next: DeskLayout | null, undo?: string) => Promise<string | null | void>;
   customized: boolean;
   mobile?: boolean;
   /** Where a hidden tile comes back from, for the toast. */
@@ -185,8 +188,13 @@ export function useTileControls<S extends Arrangeable>({
   heights?: boolean;
   /** False where the grid places tiles by itself (the board overview on a tablet): they move and come off, but keep their size. */
   resizable?: boolean;
+  /** The tiles on screen, where some are left out (a recap tile with nothing that week): keyboard moves step over these only. */
+  drawn?: ReadonlySet<string>;
 }) {
   const toast = useToast();
+  // The arrangement as it is now, for an Undo pressed after other changes.
+  const latest = useRef({ shown, hidden });
+  latest.current = { shown, hidden };
   // A space shared with you keeps its owner's arrangement: no grips, no resizing, no hiding.
   const access = useSpaceAccess();
   const fixed = Boolean(mobile) || access.guest;
@@ -275,7 +283,7 @@ export function useTileControls<S extends Arrangeable>({
       dismiss(outline, reduced);
       if (apply && (last.c !== start.c || last.r !== start.r)) {
         remember(grid);
-        void save(resizeTile(arranged, spec.key, last));
+        void save(resizeTile(arranged, spec.key, last), `Resized ${spec.title}`);
       }
     };
     const up = () => finish(true);
@@ -300,7 +308,7 @@ export function useTileControls<S extends Arrangeable>({
     const size = next.tiles.find((tile) => tile.key === spec.key);
     if (size) announce(`${spec.title} is ${size.c} columns by ${size.r} rows.`);
     remember(event.currentTarget.closest("section")?.parentElement);
-    void save(next);
+    void save(next, `Resized ${spec.title}`);
   }
 
   function startMove(event: ReactPointerEvent<HTMLElement>, spec: S) {
@@ -368,7 +376,7 @@ export function useTileControls<S extends Arrangeable>({
       const index = shown.findIndex((item) => item.key === target!.key);
       const before = target.after ? (shown[index + 1]?.key ?? null) : target.key;
       remember(grid);
-      void save(moveTile(arranged, spec.key, before));
+      void save(moveTile(arranged, spec.key, before), `Moved ${spec.title}`);
     };
     const up = () => finish(true);
     const cancel = () => finish(false);
@@ -385,28 +393,46 @@ export function useTileControls<S extends Arrangeable>({
   }
 
   function moveByKey(event: ReactKeyboardEvent<HTMLElement>, spec: S) {
-    const delta = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : 0;
+    let delta: number = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : 0;
     if (!delta) return;
     event.preventDefault();
     refocus.current = spec.key;
-    announce(moveAnnouncement(spec.title, shown.map((item) => item.key), spec.key, delta));
+    // Where some tiles are left out, a move steps past the next tile on screen and says its place among those.
+    const order = drawn ? shown.filter((item) => drawn.has(item.key)).map((item) => item.key) : shown.map((item) => item.key);
+    const target = order[order.indexOf(spec.key) + delta];
+    announce(moveAnnouncement(spec.title, order, spec.key, delta as -1 | 1));
+    if (!target) return;
+    delta = shown.findIndex((item) => item.key === target) - shown.findIndex((item) => item.key === spec.key);
     remember(event.currentTarget.closest("section")?.parentElement);
-    void save(stepTile(arranged, spec.key, delta));
+    void save(stepTile(arranged, spec.key, delta), `Moved ${spec.title}`);
   }
 
   function hide(spec: S) {
-    const before = customized ? { v: 1 as const, tiles: shown.map((item) => ({ key: item.key, c: item.c, r: item.r })), hidden } : null;
+    const following = shown.slice(shown.findIndex((item) => item.key === spec.key) + 1).map((item) => item.key);
     remember(document.querySelector(`[data-desk-key="${CSS.escape(spec.key)}"]`)?.parentElement);
-    void save(hideTile(arranged, spec.key));
+    // In the undo history, so Ctrl/Cmd+Z after the notice has gone still brings the tile back.
+    void save(hideTile(arranged, spec.key), `Removed ${spec.title}`);
     toast(`Removed ${spec.title}. ${restoreHint}`, {
-      action: { label: "Undo", run: () => void save(before ?? showTile({ shown: shown.filter((item) => item.key !== spec.key), hidden }, spec)) },
+      action: {
+        label: "Undo",
+        // This tile only, into the layout as it is now (other tiles may have moved or gone since), where it was.
+        run: () => {
+          const now = latest.current;
+          if (now.shown.some((item) => item.key === spec.key)) return;
+          const back = showTile(now, spec);
+          const before = following.find((key) => back.tiles.some((tile) => tile.key === key)) ?? null;
+          void save(before ? moveTile({ shown: back.tiles, hidden: back.hidden }, spec.key, before) : back, `Brought back ${spec.title}`);
+        },
+      },
     });
   }
+
 
   /** A tile's size. Resizing previews in an outline, so this is always the saved size. */
   const sizeOf = (spec: S): TileSize => spec;
 
-  const controls = (spec: S): TileControls => ({
+  /** `stretched`: drawn wider than its saved width (it fills a row), so its width is not offered. */
+  const controls = (spec: S, { stretched = false }: { stretched?: boolean } = {}): TileControls => ({
     deskKey: spec.key,
     // data-dragging, data-drop and data-resizing are set on the tile directly during a gesture.
     attrs: {},
@@ -422,7 +448,7 @@ export function useTileControls<S extends Arrangeable>({
         <GripVertical size={12} />
       </button>
     ),
-    corner: fixed || !resizable ? undefined : (
+    corner: fixed || !resizable || stretched ? undefined : (
       <TileResize
         className="tresize"
         label={heights ? `Resize ${spec.title}, ${sizeOf(spec).c} columns by ${sizeOf(spec).r} rows. Use the arrow keys.` : `Resize ${spec.title}, ${sizeOf(spec).c} of 12 columns wide. Use the left and right arrow keys.`}
@@ -431,18 +457,19 @@ export function useTileControls<S extends Arrangeable>({
         onKeyDown={(event) => resizeByKey(event, spec)}
       />
     ),
-    options: fixed && !mobile ? undefined : (
+    // A guest's arrangement is the owner's: no menu at all, on a phone too.
+    options: access.guest ? undefined : (
       <TileOptions
         title={spec.title}
         size={sizeOf(spec)}
         limits={tileLimits(spec)}
         heights={heights}
-        onResize={fixed || !resizable ? undefined : (size) => {
+        onResize={fixed || !resizable || stretched ? undefined : (size) => {
           const next = resizeTile(arranged, spec.key, size);
           const saved = next.tiles.find((tile) => tile.key === spec.key);
           if (saved) announce(`${spec.title} is ${saved.c} columns by ${saved.r} rows.`);
           remember(document.querySelector(`[data-desk-key="${CSS.escape(spec.key)}"]`)?.parentElement);
-          void save(next);
+          void save(next, `Resized ${spec.title}`);
         }}
         onRemove={() => hide(spec)}
       />

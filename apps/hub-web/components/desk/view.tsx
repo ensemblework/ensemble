@@ -13,7 +13,7 @@ import { resolveExtras } from "@/lib/desk-extras";
 import { DESKS, type DeskId } from "./desks";
 import { LiveBoard, liveCount, ownCount, PreviewTiles, useDeskLayout } from "./live-board";
 import { GlancePills, greeting, longDate } from "./glance";
-import { AddTileButton, AddedTiles } from "./add-tile";
+import { AddTileButton } from "./add-tile";
 import { sampleLive } from "../onboarding/sample";
 import { deskRole } from "./tile-catalog";
 import "./desk.css";
@@ -144,7 +144,6 @@ export function DeskView({
         ))}
       </div>
       {waiting ? <span className="sr-only" role="status">Loading your desk…</span> : null}
-      <AddedTiles />
     </div>
   );
 }

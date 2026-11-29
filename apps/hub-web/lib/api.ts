@@ -1,3 +1,4 @@
+import { browserTimeZone } from "./time-zones";
 import type { SecretAnswer, SecretTarget } from "./node-secret";
 import type { McpOAuthConnections, McpOAuthConsent, McpOAuthDecision, ToolCatalog } from "@ensemble/shared-types";
 import type { LoginAnswer, LoginTarget } from "./node-login";
@@ -235,6 +236,13 @@ export function withShare<T>(share: string | null, fn: () => T): T {
   }
 }
 
+/** The browser's zone on every request (`X-Time-Zone`): the API does that request's day maths in it. */
+function zoneHeader(): Record<string, string> {
+  if (typeof window === "undefined") return {};
+  const zone = browserTimeZone();
+  return zone ? { "X-Time-Zone": zone } : {};
+}
+
 export async function request<T>(path: string, init?: RequestInit & { json?: unknown; surviveNavigation?: boolean; direct?: boolean; base?: SaveObject }): Promise<T> {
   const { json, base, signal: explicit, surviveNavigation, direct, ...rest } = init ?? {};
   const startedAt = ++requestClock;
@@ -252,6 +260,7 @@ export async function request<T>(path: string, init?: RequestInit & { json?: unk
       body,
       headers: {
         ...placeHeaders(),
+        ...zoneHeader(),
         ...(json !== undefined ? { "Content-Type": "application/json" } : {}),
         ...(openShare ? { [SHARE_HEADER]: openShare } : {}),
         ...(openLink ? { [LINK_HEADER]: openLink, [VISITOR_HEADER]: visitorId() } : {}),
@@ -1330,8 +1339,11 @@ export type UsageCall = {
   tokensIn: number | null;
   tokensOut: number | null;
   estimatedUsd: number | null;
-  /** Ensemble credits, for included models only (their estimatedUsd is null). */
+  /** Credits, for providers that count them (`countsCredits`); their estimatedUsd is null. */
   credits: number | null;
+  /** 1 when the call has no dollar figure on a priced provider: no list price (`unpriced`) or no token counts (`unreported`). */
+  unpriced?: number;
+  unreported?: number;
   at: string;
 };
 
@@ -1339,10 +1351,16 @@ export type MetricsSummary = {
   windowDays?: number;
   truncated?: boolean;
   reporting?: { calls: number; withInput: number; withOutput: number };
-  days: Array<{ day: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null }>;
-  byModel: Array<{ model: string; provider: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null }>;
-  byPurpose: Array<{ purpose: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null }>;
+  /**
+   * Calls on a priced provider left out of `estimatedUsd`: `unpriced`, its model has no list price;
+   * `unreported`, it has one but the provider sent no token counts.
+   */
+  days: Array<{ day: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null; unpriced: number; unreported?: number }>;
+  byModel: Array<{ model: string; provider: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null; unpriced: number; unreported?: number }>;
+  byPurpose: Array<{ purpose: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null; unpriced: number; unreported?: number }>;
+  /** The latest calls of the period; `recentTotal` counts them all. */
   recent: UsageCall[];
+  recentTotal?: number;
   providers: string[];
   baselines: Array<{
     kind: string;
@@ -1585,6 +1603,8 @@ export const api = bindClient({
       decisions: number;
       /** Ensemble Node approval cards waiting for the signed-in person. */
       nodeApprovals?: number;
+      /** Everything Needs me holds (approvals, requests, waiting tasks, Node cards): the sidebar badge and Today's "need you". */
+      needsMe?: number;
       attention: number;
       canUndo: boolean;
       canRedo: boolean;
@@ -1814,8 +1834,9 @@ export const api = bindClient({
   patchRepo: (id: string, data: Record<string, unknown>) => patch(`/api/repos/${id}`, data),
   deleteRepo: (id: string) => del<void>(`/api/repos/${id}`),
   preferences: () => get<{ preferences: PreferenceRecord[] }>("/api/preferences"),
-  putPreference: (key: string, value: unknown) =>
-    put<{ preference: PreferenceRecord }>(preferencePath(key), { value }),
+  /** `undo`: a label for the undo history (a tile layout change); the answer then names the entry. */
+  putPreference: (key: string, value: unknown, undo?: string) =>
+    put<{ preference: PreferenceRecord; undoEntryId?: string | null }>(preferencePath(key), undo ? { value, undo } : { value }),
   setModules: (id: string, on: boolean) => put<{ modules: string }>("/api/settings/modules", { id, on }),
   deletePreference: (key: string) => serialWrite(preferencePath(key), () => del(preferencePath(key))),
   /** `exclude: "uploads"` leaves out uploaded files; `before` is the previous page's `nextCursor`. */
@@ -2015,7 +2036,8 @@ export const api = bindClient({
   codeSwitchBranch: (repo: string, branch: string) => post<{ current: string }>("/api/code/branches/switch", { repo, branch }),
 
   // metrics
-  metrics: (provider = "all", days = 14) => get<MetricsSummary>(`/api/metrics/summary${qs({ provider, days })}`),
+  /** Days are counted in `tz`, this computer's zone by default. */
+  metrics: (provider = "all", days = 14, tz = Intl.DateTimeFormat().resolvedOptions().timeZone) => get<MetricsSummary>(`/api/metrics/summary${qs({ provider, days, tz })}`),
   /** This account's included credits this month. `available` is false when the server has no included models. */
   includedUsage: () => get<IncludedUsage>("/api/metrics/credits"),
   verifyLedger: () => post<{ ok: boolean; checked: number; brokenAt?: string }>("/api/ledger/verify"),
@@ -2538,6 +2560,8 @@ export type OnboardingTemplateCard = {
 
 export type DeskLive = {
   today: string;
+  /** Today's header counts over every open task (absent from sample rows). */
+  counts?: { open: number; dueToday: number; overdue: number };
   pinnedTasks?: Array<{ id: string; title: string }>;
   tasks: Array<{
     id: string;
@@ -2559,6 +2583,8 @@ export type DeskLive = {
     rule: string | null;
     projectId: string | null;
     starter?: boolean;
+    /** A proposal put off with Later, until it returns. */
+    snoozed?: boolean;
   }>;
   deliverables: Array<{ id: string; title: string; due: string | null; status: string }>;
   people: Array<{ id: string; name: string; role: string | null; capacityHours: number | null; oneOnOneDays: number | null; lastInteraction: string | null }>;

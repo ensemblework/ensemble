@@ -604,7 +604,7 @@ export function AssistantDock() {
           ...(toolsDraftRef.current !== null ? { toolsOff: toolsDraftRef.current } : {}),
           ...(extra?.tier ? { tier: extra.tier } : picked ? { model: picked, provider: INCLUDED_PROVIDER, reasoningEffort: "default" } : tierOverride ? { tier: tierOverride } : {}),
           page: {
-            path: pathname + (() => { const params = new URLSearchParams(); const current = new URLSearchParams(window.location.search); for (const key of ["q", "search", "who", "ids", "status", "owner", "project", "projectId", "view", "tab", "run", "session", "note", "skill", "item", "space"]) { const value = current.get(key); if (value) params.set(key, value.slice(0, 200)); } return params.size ? `?${params}` : ""; })(),
+            path: pathname + (() => { const params = new URLSearchParams(); const current = new URLSearchParams(window.location.search); for (const key of ["q", "search", "who", "ids", "status", "owner", "project", "projectId", "view", "tab", "run", "session", "note", "skill", "item", "space", "provider", "days"]) { const value = current.get(key); if (value) params.set(key, value.slice(0, 200)); } return params.size ? `?${params}` : ""; })(),
             selection: window.getSelection()?.toString().slice(0, 2000) || undefined,
             surface: assistantSurface(pathname),
             taskId: peekId ?? undefined,

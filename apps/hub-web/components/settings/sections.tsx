@@ -10,6 +10,7 @@ import { api } from "@/lib/api";
 import { useHostCode, useModuleOn } from "@/lib/use-module";
 import { isApplePlatform } from "@/lib/platform";
 import { plural, relative } from "@/lib/format";
+import { useIncludedUsage } from "@/lib/included";
 import { useToast } from "../toast";
 import { TERMINAL_DESKTOP_BODY, TERMINAL_DESKTOP_TITLE, useDesktopShell } from "../code/terminal-desktop-note";
 import { currentTerminalAccess } from "../code/terminal-address";
@@ -19,7 +20,7 @@ import { confirmAction } from "@/components/ask-dialog";
 import { isEmailAddress } from "@ensemble/shared-types";
 import { Modal } from "./modal";
 import { TimeInput } from "../date-time";
-import { TimezonePicker } from "./timezone-picker";
+import { browserTimeZone, canonicalTimeZone, timeZoneLabel } from "@/lib/time-zones";
 import { NumberField } from "./number-field";
 import { askNotificationPermission, notificationNote, readNotificationState, refreshNotificationPermission, showNotification, type NotificationState } from "./reminders";
 
@@ -573,12 +574,10 @@ export function IdentitySection({ settings, patch }: Props) {
   useEffect(() => setEmail(settings.email), [settings.email]);
   const emailError = left && !isEmailAddress(email) ? "Enter an email address like name@example.com." : null;
   return (
-    <SectionCard title="Time zone and email" info="Your time zone sets due times, reminders, scheduled tasks, the morning brief and quiet hours. The email confirms sensitive workspace changes; it does not change the email you sign in with.">
+    <SectionCard title="Time zone and email" info="Ensemble follows this computer's time zone for today, due dates, weeks, reminders, scheduled tasks, the morning brief and quiet hours. The email confirms sensitive workspace changes; it does not change the email you sign in with.">
       <div className="divide-y divide-[var(--line)]">
-        <SettingRow title="Time zone" description="For due times, reminders and quiet hours.">
-          <div className="w-64 max-w-full">
-            <TimezonePicker value={settings.timezone} automatic={settings.timezoneMode === "auto"} onChange={(timezone, timezoneMode) => patch({ timezone, timezoneMode })} />
-          </div>
+        <SettingRow title="Time zone" description="Follows this computer.">
+          <span id="settings-timezone" className="w-64 max-w-full truncate text-right text-[13px] text-ink">{timeZoneLabel(browserTimeZone() ?? canonicalTimeZone(settings.timezone))}</span>
         </SettingRow>
         <SettingRow title="Email" description="Where sensitive changes are confirmed. Not your sign-in.">
           <div className="w-64 max-w-full">
@@ -705,13 +704,15 @@ export function DeleteDataSection({ settings: _settings, children }: { settings:
   const [step, setStep] = useState<"type" | "review" | null>(null);
   const phrase = scope === "everything" ? "delete everything" : "delete people and app information";
   const label = scope === "everything" ? "Everything in this space" : "People and app information";
+  // Monthly credits are Ensemble's included models' own: said only where this server offers them.
+  const credited = Boolean(useIncludedUsage().data?.available);
   const remove = useMutation({
     mutationFn: () => api.deleteMyData(scope, confirm),
     onMutate: () => client.cancelQueries(),
     onSuccess: () => {
       setStep(null);
       setConfirm("");
-      toast(scope === "context" ? "People and app information deleted." : "Workspace data deleted. Monthly credits are unchanged.");
+      toast(scope === "context" ? "People and app information deleted." : credited ? "Workspace data deleted. Monthly credits are unchanged." : "Workspace data deleted.");
       void client.resetQueries();
     },
   });
@@ -735,7 +736,7 @@ export function DeleteDataSection({ settings: _settings, children }: { settings:
           </label>)}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="flex items-center gap-1 text-[12px] text-muted">Stop active agent work first.<InfoTip text="Credits already used still count toward your monthly allowance." /></p>
+          <p className="flex items-center gap-1 text-[12px] text-muted">Stop active agent work first.{credited ? <InfoTip text="Credits already used still count toward your monthly allowance." /> : null}</p>
           <button type="button" className="btn border-danger/50 text-danger" onClick={() => { remove.reset(); setStep("type"); }}><Trash2 size={14} /> Delete selected data…</button>
         </div>
       </div>
@@ -745,7 +746,7 @@ export function DeleteDataSection({ settings: _settings, children }: { settings:
         <button type="button" className="btn" disabled={remove.isPending} onClick={close}>Cancel</button>
         {step === "type" ? <button type="button" className="btn border-danger/50 text-danger" disabled={confirm !== phrase} onClick={() => setStep("review")}>Review deletion</button> : <button type="button" className="btn border-danger bg-danger text-white" disabled={remove.isPending || confirm !== phrase} onClick={() => remove.mutate()}>{remove.isPending ? "Deleting…" : "Permanently delete"}</button>}
       </div>}>
-        <div className="flex items-start gap-3 rounded-lg border border-danger/30 bg-danger/5 p-3"><AlertTriangle size={20} className="mt-0.5 shrink-0 text-danger" /><div><p className="text-sm font-semibold">{label}</p><p className="mt-1 text-xs leading-5 text-muted">{scope === "everything" ? "Your workspace content and usage details will be removed permanently." : "Your saved people, files and imported app information will be removed permanently."} Monthly credit consumption will be retained.</p></div></div>
+        <div className="flex items-start gap-3 rounded-lg border border-danger/30 bg-danger/5 p-3"><AlertTriangle size={20} className="mt-0.5 shrink-0 text-danger" /><div><p className="text-sm font-semibold">{label}</p><p className="mt-1 text-xs leading-5 text-muted">{scope === "everything" ? "Your workspace content and usage details will be removed permanently." : "Your saved people, files and imported app information will be removed permanently."}{credited ? " Monthly credit consumption will be retained." : ""}</p></div></div>
         {step === "type" ? <label className="mt-4 block text-sm">Type <strong className="select-none font-mono">{phrase}</strong> to continue.
           <input aria-label="Deletion confirmation phrase" className="field mt-2 w-full" value={confirm} autoComplete="off" spellCheck={false} onChange={event => setConfirm(event.target.value)} onPaste={event => event.preventDefault()} onDrop={event => event.preventDefault()} />
           <span className="mt-2 block text-xs text-muted">Enter the phrase by hand. Pasting is disabled.</span>

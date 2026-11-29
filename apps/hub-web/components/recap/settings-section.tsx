@@ -7,7 +7,7 @@ import { useToast } from "@/components/toast";
 import { hideTile, showTile } from "@/components/desk/layout";
 import { api } from "@/lib/api";
 import { usePreferenceWrite } from "@/lib/preference-write";
-import { RECAP_LAYOUT_KEY, RECAP_TILES, recapArrangement, type RecapTileKey } from "./layout";
+import { RECAP_LAYOUT_KEY, RECAP_TILES, closeRowGap, recapArrangement, type RecapTileKey } from "./layout";
 
 /** Settings › Account › Weekly recap: which tiles the recap shows. Order and width are changed on the recap itself. */
 export function RecapTilesSection() {
@@ -42,7 +42,7 @@ export function RecapTilesSection() {
               label={`Show ${spec.title}`}
               checked={on.has(spec.key)}
               disabled={!prefs.isSuccess || busy !== null}
-              onChange={(value) => void save(spec.key, value ? showTile(arranged, spec) : hideTile(arranged, spec.key))}
+              onChange={(value) => void save(spec.key, value ? showTile(arranged, spec) : closeRowGap(shown, hideTile(arranged, spec.key)))}
             />
           </SettingRow>
         ))}

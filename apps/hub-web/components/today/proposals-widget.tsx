@@ -5,7 +5,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AgentIcon as Orbit } from "@/components/agent-icon";
 import { ArrowUpRight } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { api, type TaskRecord } from "@/lib/api";
 import { useSpaceAccess } from "@/lib/access";
 import { startOfDay } from "@/lib/format";
@@ -55,33 +55,40 @@ export function ProposalsWidget() {
     onError: (error: Error) => toast(error.message, { tone: "error" }),
   });
   const busy = quick.isPending || decide.isPending || answer.isPending;
-  useEffect(() => {
-    const key = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || busy || options || peek.peekId || document.querySelector("[data-modal-layer], [data-layout-editing], [data-desk-form]")) return;
-      if ((event.target as HTMLElement).closest("input, textarea, select, [contenteditable=true]")) return;
-      const task = proposals[Math.min(selected, proposals.length - 1)];
-      if (!task) return;
-      // A room request is answered with its own buttons, never M, A, L or D.
-      if (task.peerRequestId && ["m", "a", "d", "l"].includes(event.key.toLowerCase())) return;
-      switch (event.key.toLowerCase()) {
-        case "j": case "arrowdown": setSelected((index) => Math.min(index + 1, proposals.length - 1)); break;
-        case "k": case "arrowup": setSelected((index) => Math.max(index - 1, 0)); break;
-        case "m": decide.mutate({ task, action: "mine" }); break;
-        case "a": quick.mutate(task.id); break;
-        case "d": decide.mutate({ task, action: "drop" }); break;
-        case "l": decide.mutate({ task, action: "later" }); break;
-        case "o": case "enter": peek.open(task.id); break;
-        default: return;
-      }
-      event.preventDefault();
-    };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, [proposals, selected, busy, options, peek.peekId, decide.mutate, quick.mutate, peek.open]);
-  return <div className="proposal-inbox flex min-h-0 flex-1 flex-col overflow-y-auto" data-proposals-widget>
-    <p className="key-hint mb-2 text-[11px] text-muted">M · me &nbsp; A · default agent &nbsp; L · later &nbsp; D · drop</p>
+  const list = useRef<HTMLDivElement>(null);
+  const select = (index: number) => {
+    setSelected(index);
+    list.current?.querySelectorAll<HTMLButtonElement>("[data-proposal-open]")[index]?.focus();
+  };
+  // Keys act only while focus is inside this tile. Enter and Space on a button or link do what that control does;
+  // the arrows (and J, K) move between proposals from any of the tile's buttons; nothing fires from a text field.
+  const onKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || busy || options || peek.peekId) return;
+    const target = event.target as HTMLElement;
+    if (target.closest("input, textarea, select, [contenteditable=true]")) return;
+    const key = event.key.toLowerCase();
+    if (target.closest("button, a, [role=menuitem]") && ["enter", " "].includes(key)) return;
+    const index = Math.min(selected, proposals.length - 1);
+    const task = proposals[index];
+    if (!task) return;
+    // A room request is answered with its own buttons, never M, A, L or D.
+    if (task.peerRequestId && ["m", "a", "d", "l"].includes(key)) return;
+    switch (key) {
+      case "j": case "arrowdown": select(Math.min(index + 1, proposals.length - 1)); break;
+      case "k": case "arrowup": select(Math.max(index - 1, 0)); break;
+      case "m": decide.mutate({ task, action: "mine" }); break;
+      case "a": quick.mutate(task.id); break;
+      case "d": decide.mutate({ task, action: "drop" }); break;
+      case "l": decide.mutate({ task, action: "later" }); break;
+      case "o": peek.open(task.id); break;
+      default: return;
+    }
+    event.preventDefault();
+  };
+  return <div ref={list} className="proposal-inbox flex min-h-0 flex-1 flex-col overflow-y-auto" data-proposals-widget onKeyDown={onKey}>
+    {proposals.length ? <p className="key-hint mb-2 text-[11px] text-muted">M · me &nbsp; A · default agent &nbsp; L · later &nbsp; D · drop</p> : null}
     {!proposals.length ? <p className="py-2 text-[12px] text-muted">No proposals waiting. Snoozed work returns tomorrow.</p> : proposals.map((task, index) => <div key={task.id} className={cx("mb-2 rounded-lg border border-transparent p-2", selected === index && "border-line bg-raised")} onMouseEnter={() => setSelected(index)} onFocus={() => setSelected(index)}>
-      <button type="button" className="flex w-full items-start gap-2 text-left text-[13px] font-medium leading-5" onClick={() => peek.open(task.id)}><span className="min-w-0 flex-1">{task.title}</span><ArrowUpRight size={12} className="mt-1 shrink-0 text-faint" /></button>
+      <button type="button" data-proposal-open className="flex w-full items-start gap-2 text-left text-[13px] font-medium leading-5" onClick={() => peek.open(task.id)}><span className="min-w-0 flex-1">{task.title}</span><ArrowUpRight size={12} className="mt-1 shrink-0 text-faint" /></button>
       {task.rationale ? <p className="mt-1 line-clamp-2 text-[11.5px] leading-4 text-muted">{task.rationale}</p> : null}
       {task.peerRequestId ? <div className="mt-2 flex flex-wrap gap-1">
         {askedOfMe(task) ? <>

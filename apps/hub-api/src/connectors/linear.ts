@@ -77,7 +77,8 @@ export async function syncLinear(ctx: SyncContext): Promise<SyncResult> {
       sourceUrl: issue.url,
       excerpt: `${issue.team.name} · ${issue.state.name}`,
       priority: issue.priority === 1 ? "p0" : issue.priority === 2 ? "p1" : "p2",
-      due: issue.dueDate ? new Date(`${issue.dueDate}T17:00:00`) : null,
+      // Linear gives a day: stored date-only (midnight UTC), the same day in every zone.
+      due: issue.dueDate ? new Date(`${issue.dueDate}T00:00:00.000Z`) : null,
       artifactId: stored.id,
       rationale: "Assigned to you in Linear.",
     });

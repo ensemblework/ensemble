@@ -2,6 +2,7 @@
 /** @jsxRuntime automatic */
 /** @jsxImportSource react */
 
+import { dateOnlyDue, timedDue } from "@/lib/format";
 import { useMutation } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { DateTimeInput } from "../date-time";
@@ -18,6 +19,8 @@ export function CreateTaskDialog({ status = "todo", title: dialogTitle = "New ta
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState<Priority>("p1");
   const [due, setDue] = useState("");
+  // A time the person chose. Only a date picked: the due is that day, the same in every zone.
+  const [timed, setTimed] = useState(false);
   const submitting = useRef(false);
   const save = useMutation({
     mutationFn: async () => {
@@ -25,7 +28,7 @@ export function CreateTaskDialog({ status = "todo", title: dialogTitle = "New ta
       const date = due ? new Date(due) : null;
       if (date && !Number.isFinite(date.getTime())) throw new Error("Choose a valid due date and time.");
       return api.createTask({
-        title: title.trim(), description, priority, due: date?.toISOString() ?? null,
+        title: title.trim(), description, priority, due: !date ? null : timed ? timedDue(date) : dateOnlyDue(due.slice(0, 10)),
         status, owner: status === "proposed" ? "unassigned" : "me",
       });
     },
@@ -59,7 +62,12 @@ export function CreateTaskDialog({ status = "todo", title: dialogTitle = "New ta
         </label>
         <div className="block text-[13px] font-medium">
           <span className="mb-1 block">Due (optional)</span>
-          <DateTimeInput label="Due" value={due} defaultTime="17:00" onChange={setDue} />
+          <DateTimeInput label="Due" value={due} defaultTime="17:00" onChange={(next) => {
+            const [day, time] = next.split("T");
+            const [was, wasTime] = due.split("T");
+            setTimed(Boolean(next) && (timed || (day === was && time !== wasTime)));
+            setDue(next);
+          }} />
         </div>
         {save.error ? <p role="alert" className="text-[13px] text-danger">{save.error.message}</p> : null}
         <div className="flex justify-end gap-2">
