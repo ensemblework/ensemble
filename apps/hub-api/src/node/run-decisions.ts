@@ -200,8 +200,15 @@ async function askLead(app: FastifyInstance, row: AgentDecision): Promise<boolea
  */
 export async function releaseHeldQuestions(app: FastifyInstance, where: { turnId: string } | { olderThanMs: number }): Promise<number> {
   const prisma = app.prisma;
+  // Only questions held for a lead, oldest first: other people's waiting questions never crowd them out.
   const rows = await prisma.agentDecision.findMany({
-    where: { source: "ensemble", event: "question", status: "pending", ...("turnId" in where ? { detail: { path: ["heldForLead", "turnId"], equals: where.turnId } } : { requestedAt: { lt: new Date(Date.now() - where.olderThanMs) } }) },
+    where: {
+      source: "ensemble",
+      event: "question",
+      status: "pending",
+      ...("turnId" in where ? { detail: { path: ["heldForLead", "turnId"], equals: where.turnId } } : { detail: { path: ["heldForLead", "turnId"], string_starts_with: "" }, requestedAt: { lt: new Date(Date.now() - where.olderThanMs) } }),
+    },
+    orderBy: { requestedAt: "asc" },
     take: 100,
   });
   let posted = 0;

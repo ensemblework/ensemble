@@ -434,3 +434,21 @@ test("a run's end that gives up on an offline computer tells its owner, and a re
   const said = (await read(owner, crew.id)).filter((row) => row.kind === "error" && row.authorNodeId === ids[0]);
   assert.match(said.at(-1)?.body ?? "", /could not write the plan's report: Pia's laptop was offline/);
 });
+
+test("questions held for a lead are found however many other questions wait, oldest first", async () => {
+  const { releaseHeldQuestions } = await import("./run-decisions.js");
+  const ines = await person("Ines");
+  const { ids, crew } = await crewOf(ines, ["manager", "feature-engineer"]);
+  const old = new Date(Date.now() - 3_600_000);
+  const later = new Date(Date.now() + 86_400_000);
+  // Many questions of other people's runs wait, none held for a lead.
+  const other = await person("Otto");
+  await h.prisma.agentDecision.createMany({ data: Array.from({ length: 120 }, (_, index) => ({ userId: other.id, source: "ensemble", event: "question", toolName: "Question", title: `Other question ${index}`, status: "pending", requestedAt: old, expiresAt: later })) });
+  // One held for Ines's lead, whose turn is over: it goes to Ines now.
+  const jobId = `job-${randomBytes(4).toString("hex")}`;
+  await h.prisma.nodeRun.create({ data: { userId: ines.id, nodeId: ids[1]!, roomId: crew.id, jobId, taskId: `task-${jobId}` } });
+  const held = await h.prisma.agentDecision.create({ data: { userId: ines.id, source: "ensemble", event: "question", toolName: "Question", title: "Which test runner should I use?", sessionId: jobId, status: "pending", requestedAt: old, expiresAt: later, detail: { heldForLead: { nodeId: ids[0]!, turnId: "00000000-0000-4000-8000-000000000000" } } } });
+  assert.ok((await releaseHeldQuestions(h.app, { olderThanMs: 60_000 })) >= 1);
+  const cards = (await read(ines, crew.id)).filter((row) => row.kind === "approval" && JSON.stringify(row.data).includes(held.id));
+  assert.equal(cards.length, 1, "its owner's card");
+});
