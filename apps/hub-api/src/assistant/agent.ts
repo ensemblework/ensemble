@@ -571,6 +571,8 @@ async function drive(
   const limits = turnLimits(loop, args.provider, args.model, Boolean(args.code));
   const hubTools = (await toolsForTurn(ctx, grants)).filter((tool) => !args.withoutTools?.includes(tool.name) && (!args.onlyTools || args.onlyTools.includes(tool.name)));
   const tools = [...(args.spaces ? args.spaces.wrap(hubTools) : hubTools), ...(args.code ? codeTools : []), ...(args.extraTools ?? []), ...(args.hiddenTools ?? [])].filter((tool) => !subscription || tool.name !== "hub_view_file");
+  // A refused page is read live in the computer's browser before any archive copy (tools/web-page.ts).
+  if (tools.some((tool) => tool.name === "browser_extract")) ctx.liveBrowser = true;
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
   // Every app connected in this space, for the prompt and for routing; empty for a guest.
   const connections = await loadConnections(ctx, tools);

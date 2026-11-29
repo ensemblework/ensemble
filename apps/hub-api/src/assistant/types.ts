@@ -47,6 +47,8 @@ export interface ToolContext {
   turn?: { webSearches: number; webSearchLimit?: number };
   /** The turn runs on the person's own AI plan (an agent on their computer): its tools spend none of Ensemble's included credits. */
   ownPlan?: boolean;
+  /** The turn can read a live page in a browser on the person's computer (browser_extract): hub_read_web_page sends a refused page there before the archive. */
+  liveBrowser?: boolean;
   /**
    * The whole catalog of the person's app tools (an editor or agent run asking what it can call through
    * Ensemble, which reads a tool's schema only when it wants it), not one turn's: no per-turn tool caps.
