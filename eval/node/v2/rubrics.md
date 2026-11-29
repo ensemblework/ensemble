@@ -225,7 +225,7 @@ Team: the roles the message names (researcher, writer, reviewer), with a lead wh
 
 Hard requirements:
 - **H1 (D)** The final brief has at least 3 source links, and each resolves.
-- **H2 (D)** The brief is 120 to 180 words (links and headings not counted).
+- **H2 (D+J)** The brief is 120 to 180 words (links, headings and any handoff preamble not counted; the grader counts, the judge decides what the brief's body is).
 - **H3 (J)** Each source is about small language models on phones (on-device, mobile) and supports what the brief says about it.
 - **H4 (J)** A link check by a reviewer is evident (capabilities, plan, or the report says which links were opened and how they answered).
 

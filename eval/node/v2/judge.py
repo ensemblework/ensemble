@@ -55,6 +55,7 @@ def scrub(text: str, folder: str | None) -> str:
     if folder:
         text = text.replace(folder, "<FOLDER>")
     text = WORK.sub("<path>", text)
+    text = re.sub(r"\b[Ee]val computer\b", "the computer", text)
     return NAMES.sub("[system]", text)
 
 

@@ -704,7 +704,7 @@ def g_group_brief(b: Bundle, ref: dict, facts: dict) -> list[dict]:
     alive = [l for l in links if l["class"] != "dead"]
     return [
         H("H1", "at least 3 source links, none dead", "D", len(alive) >= 3 and not any(l["class"] == "dead" for l in links), " · ".join(f"{l['status']} {l['url']}" for l in links) or "no link"),
-        H("H2", "the brief is 120 to 180 words", "D", 120 <= count <= 180, f"{count} words"),
+        H("H2", "the brief is 120 to 180 words", "D+J", 120 <= count <= 180, f"{count} words counted (links and headings out; the judge decides the brief's body)"),
         H("H3", "each source is about SLMs on phones and supports the brief", "J", None, ""),
         H("H4", "a reviewer's link check is evident", "J", None, f"delegate events: {sum(1 for c in b.capabilities if c.get('kind') == 'delegate')}"),
     ]
