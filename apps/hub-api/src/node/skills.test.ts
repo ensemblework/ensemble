@@ -253,6 +253,11 @@ test("the research tools come with papers, a paper's code or licence, and stock 
     "Briefly compare SQLite and PostgreSQL for a small team's internal web app, and cite at least two sources.",
     "What are the 3 biggest tech news stories today? One line each, each with a link to its source.",
     "In /tmp/textkit, add a function slugify(text) to textkit.py and run the tests.",
+    // Words that only look like research: a white paper, a store's stock, a driver's licence, quotes from a meeting.
+    "Draft a white paper on our pricing.",
+    "Is the PS5 in stock at Croma?",
+    "My driver's licence expires next month, remind me.",
+    "Add some quotes from the meeting to the page.",
   ])
     assert.deepEqual(names(words), ["computer_run"], words);
   assert.ok(names("and then?", ["hub_search_papers"]).includes("hub_paper_code"), "a paper search just made keeps the others");

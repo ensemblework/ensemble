@@ -3,7 +3,7 @@ name: papers
 title: Papers, their code and repositories
 when: find research papers (newest first or by relevance), a paper's official code and its licence, related papers, or a public GitHub repository's facts
 tools: hub_search_papers, hub_paper_code, hub_related_papers, hub_github_repo, hub_read_web_page, hub_web_search
-match: \b(papers?|preprints?|arxiv|semantic scholar|related (work|papers?)|literature review|citations?|cited by|github (repo|repos|repository|repositories|stars|licen[cs]e)|official (code|repo|repository|implementation)|licen[cs]es?)\b
+match: \b((?<!white[\s-])papers?|preprints?|arxiv|semantic scholar|related (work|papers?)|literature review|citations?|cited by|github (repo|repos|repository|repositories|stars|licen[cs]e)|official (code|repo|repository|implementation)|(?<!(?:driver|driver['’]s|drivers|driving)\s)licen[cs]es?)\b
 ---
 Find papers
 - hub_search_papers with the topic words. Recent work ("latest", "2025 or 2026", "first posted in…"): sort: newest with fromYear and toYear. Otherwise relevance.

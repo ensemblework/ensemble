@@ -3,7 +3,7 @@ name: web-research
 title: Web research and facts
 when: look something up on the live web: facts, news, prices, stock quotes, specs, reviews and comparisons, with the sources cited
 tools: hub_web_search, hub_read_web_page, hub_stock_quote
-match: \b(look (it |this |that )?up|search the web|on the web|online|news|latest|newest|research|comparisons?|reviews?|specs|sources?|cite|citations?|release date|stocks?|stock (price|quote)s?|share prices?|tickers?)\b
+match: \b(look (it |this |that )?up|search the web|on the web|online|news|latest|newest|research|comparisons?|reviews?|specs|sources?|cite|citations?|release date|(?<!\b(?:in|out of)\s)stocks?|stock (price|quote)s?|share prices?|tickers?)\b
 ---
 Look it up
 - hub_web_search with a short query: the product, person or event, and the year when it matters. Add market (en-US, en-GB, en-IN…) when the answer depends on the country.

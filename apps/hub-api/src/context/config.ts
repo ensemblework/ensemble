@@ -66,9 +66,10 @@ export const DEFAULT_TOOL_TIERS = [
     name: "research",
     tools: ["hub_search_papers", "hub_paper_code", "hub_related_papers", "hub_github_repo", "hub_stock_quote"],
     words: [
-      String.raw`\b(?:papers?|preprints?|arxiv|semantic scholar|related work|literature review|citations?|cited by)\b`,
-      String.raw`\bgithub\s+(?:repo|repos|repository|repositories|stars|licen[cs]e)\b|github\.com/[\w.-]+/[\w.-]+|\b(?:official|its|their)\s+(?:code|repo|repository|implementation)\b|\blicen[cs](?:e|es|ed|ing)\b`,
-      String.raw`\b(?:stocks?|stock (?:price|quote)s?|share prices?|tickers?|quotes?|nasdaq|nyse|nse|bse|sensex|nifty|dow jones|market cap)\b|%\s*change|\b[a-z]{1,12}\.(?:ns|bo)\b|\b(?:nse|bse|nasdaq|nyse):[a-z]`,
+      // Not "a white paper", "in stock", "a driver's licence" or quotes from a meeting.
+      String.raw`(?<!white[\s-])\b(?:papers?|preprints?|arxiv|semantic scholar|related work|literature review|citations?|cited by)\b`,
+      String.raw`\bgithub\s+(?:repo|repos|repository|repositories|stars|licen[cs]e)\b|github\.com/[\w.-]+/[\w.-]+|\b(?:official|its|their)\s+(?:code|repo|repository|implementation)\b|(?<!(?:driver|driver['’]s|drivers|driving)\s)\blicen[cs](?:e|es|ed|ing)\b`,
+      String.raw`(?<!\b(?:in|out of)\s)\bstocks?\b|\b(?:stock (?:price|quote)s?|share prices?|tickers?|nasdaq|nyse|nse|bse|sensex|nifty|dow jones|market cap|trading at)\b|%\s*change|\b[a-z]{1,12}\.(?:ns|bo)\b|\b(?:nse|bse|nasdaq|nyse):[a-z]`,
     ],
   },
 ];
@@ -95,7 +96,7 @@ const count = (value: number, max = 1_000) => z.number().int().min(0).max(max).d
 
 export const ContextConfig = z.object({
   /** Change it with every change of the defaults; recorded with each turn's choices. */
-  version: z.string().max(40).default("2026-11-30.1"),
+  version: z.string().max(40).default("2026-11-30.2"),
   retrieval: z
     .object({
       enabled: z.boolean().default(true),

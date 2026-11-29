@@ -96,6 +96,8 @@ test("papers, a paper's code and licence route to the papers playbook, and stock
   assert.ok(routed("fetch the BMD-45 CVPR paper from CVF and add it to my Ensemble files").includes("web-files"), "saving a paper stays with web-files");
   for (const message of ["What are the current price and today's % change for NVIDIA (NVDA) and Reliance Industries (RELIANCE.NS)? Give the source and the time of each quote.", "what's the Nvidia stock price?", "What are the 3 biggest tech news stories today?"])
     assert.ok(routed(message).includes("web-research"), `${message} → ${routed(message).join(", ")}`);
+  for (const message of ["Is the PS5 in stock at Croma?", "Draft a white paper on our pricing.", "My driver's licence expires next month, remind me."])
+    assert.ok(!routed(message).some((name) => name === "web-research" || name === "papers"), `${message} → ${routed(message).join(", ")}`);
   const papers = findPlaybook("papers")!;
   for (const name of ["hub_search_papers", "hub_paper_code", "hub_related_papers", "hub_github_repo", "hub_read_web_page"]) assert.ok(papers.tools.includes(name), name);
   assert.match(papers.body, /Only confidence high is the official code/);
