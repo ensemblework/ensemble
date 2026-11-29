@@ -13,14 +13,12 @@ import { resolveExtras } from "@/lib/desk-extras";
 import { DESKS, type DeskId } from "./desks";
 import { LiveBoard, liveCount, ownCount, PreviewTiles, useDeskLayout } from "./live-board";
 import { GlancePills, greeting, longDate } from "./glance";
-import { ChartTypePanel, PlotsGalleryPanel } from "./plots-panel";
 import { AddTileButton } from "./add-tile";
 import { sampleLive } from "../onboarding/sample";
 import { deskRole } from "./tile-catalog";
 import "./desk.css";
 
 const SAMPLE_KEY = "desk.sample";
-const PLOTS_KEY = "desk.plots";
 
 function flagValue(preferences: Array<{ key: string; value: unknown }> | undefined, key: string) {
   return preferences?.find((row) => row.key === key)?.value === true;
@@ -28,15 +26,11 @@ function flagValue(preferences: Array<{ key: string; value: unknown }> | undefin
 
 export function DeskView({
   deskId,
-  plots: plotsQuery = false,
-  panel: panelQuery = null,
   apply = false,
   add = false,
   form = null,
 }: {
   deskId: DeskId;
-  plots?: boolean;
-  panel?: string | null;
   apply?: boolean;
   add?: boolean;
   form?: string | null;
@@ -44,7 +38,6 @@ export function DeskView({
   const desk = DESKS[deskId];
   const toast = useToast();
   const client = useQueryClient();
-  const [panel, setPanel] = useState<string | null>(panelQuery);
   const prefs = useQuery({ queryKey: ["preferences"], queryFn: api.preferences });
   const [phone, setPhone] = useState(false);
   const [banner, setBanner, bannerReady] = usePersistentState("ensemble.today.sample-hint", true);
@@ -52,7 +45,6 @@ export function DeskView({
   const sawLoader = useRef(false);
 
   const samplePref = flagValue(prefs.data?.preferences, SAMPLE_KEY);
-  const plots = plotsQuery || flagValue(prefs.data?.preferences, PLOTS_KEY);
   const liveQuery = useQuery({ queryKey: ["desk-live"], queryFn: api.deskLive, enabled: Boolean(prefs.data), staleTime: 15_000 });
 
   useLayoutEffect(() => {
@@ -66,8 +58,6 @@ export function DeskView({
   const shell = useQuery({ queryKey: ["shell"], queryFn: api.shell, staleTime: 30_000 });
   const sample = samplePref;
   const sampleData = useMemo(() => sampleLive(deskRole(deskId, shell.data?.onboardingTemplateId)), [deskId, shell.data?.onboardingTemplateId]);
-  const openPanel = plots ? panel : null;
-  useEffect(() => setPanel(panelQuery), [panelQuery]);
   const liveData = liveQuery.data;
   const ready = Boolean(prefs.data) && (sample || Boolean(liveData));
   const failure = !prefs.data ? prefs.error : !sample && !liveData ? liveQuery.error : null;
@@ -79,7 +69,7 @@ export function DeskView({
   if (showSkeleton) sawLoader.current = true;
 
   const spans = [
-    ...(plots ? desk.spans.on : desk.spans.off).map(([c, r]) => ({ c, r })),
+    ...desk.spans.off.map(([c, r]) => ({ c, r })),
     ...[...extras].map(() => ({ c: 6, r: 3 })),
   ];
 
@@ -105,7 +95,7 @@ export function DeskView({
   }
 
   return (
-    <div className="desk page" data-desk={deskId} data-enter={enter ? "1" : undefined} data-phone={phone ? "1" : undefined} data-plots={plots ? "1" : undefined} data-sample={sample ? "1" : undefined}>
+    <div className="desk page" data-desk={deskId} data-enter={enter ? "1" : undefined} data-phone={phone ? "1" : undefined} data-sample={sample ? "1" : undefined}>
       <div className="phead">
         <div className="min-w-0">
           <div className="kick" suppressHydrationWarning>
@@ -124,7 +114,7 @@ export function DeskView({
           )}
         </div>
         <div className="row gap8">
-          <AddTileButton deskId={deskId} plots={plots} startOpen={add} />
+          <AddTileButton deskId={deskId} startOpen={add} />
         </div>
       </div>
       {!sample && bannerReady && banner && liveData && !filled ? (
@@ -149,13 +139,11 @@ export function DeskView({
         </section>
       ) : null}
       <div className={`bento${apply ? " applying" : ""}`} data-enter={enter ? "1" : undefined} data-widget-grid="desk" aria-busy={waiting || undefined}>
-        {failure ? <LoadError className="col-span-full w-full" error={failure} what="your desk" retrying={prefs.isFetching || liveQuery.isFetching} onRetry={() => { void (prefs.data ? liveQuery.refetch() : prefs.refetch()); }} /> : sample && ready ? <SampleTiles deskId={deskId} mobile={phone} live={sampleData} /> : !sample && ready && liveData ? <LiveBoard deskId={deskId} live={liveData} mobile={phone} plots={plots} formKind={form} /> : spans.map((span, index) => (
+        {failure ? <LoadError className="col-span-full w-full" error={failure} what="your desk" retrying={prefs.isFetching || liveQuery.isFetching} onRetry={() => { void (prefs.data ? liveQuery.refetch() : prefs.refetch()); }} /> : sample && ready ? <SampleTiles deskId={deskId} mobile={phone} live={sampleData} /> : !sample && ready && liveData ? <LiveBoard deskId={deskId} live={liveData} mobile={phone} formKind={form} /> : spans.map((span, index) => (
           <div key={index} className="tile skel sk" data-span={phone ? 4 : span.c} data-visible={showSkeleton ? "1" : "0"} data-motion-loading={showSkeleton ? "1" : "0"} data-motion-slot="content.skeleton" data-state={showSkeleton ? "loading" : "ready"} style={{ gridColumn: `span ${phone ? 4 : span.c}`, gridRow: `span ${span.r}`, ["--i" as string]: index }} />
         ))}
       </div>
       {waiting ? <span className="sr-only" role="status">Loading your desk…</span> : null}
-      {openPanel === "plots" ? <PlotsGalleryPanel onClose={() => { setPanel(null); window.history.replaceState(null, "", window.location.pathname); }} /> : null}
-      {openPanel === "chart" ? <ChartTypePanel onClose={() => { setPanel(null); window.history.replaceState(null, "", window.location.pathname); }} /> : null}
     </div>
   );
 }

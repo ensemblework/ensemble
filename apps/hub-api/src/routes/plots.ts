@@ -59,10 +59,16 @@ export async function plotRoutes(app: FastifyInstance): Promise<void> {
     return rows.find((row) => isWorkspace(row.config)) ?? null;
   };
 
-  const checkWorkspaceDatasets = async (userId: string, config: ReturnType<typeof workspaceSchema.parse>) => {
+  /**
+   * The space's tables that are on the account. A table deleted since (by the assistant, or in another
+   * tab) leaves the space instead of failing every later save; another account's id never stays.
+   */
+  const liveDatasets = async <T extends ReturnType<typeof workspaceSchema.parse>>(userId: string, config: T): Promise<T> => {
     const ids = [...new Set(config.datasetIds)];
-    const count = await db.plotDataset.count({ where: { id: { in: ids }, userId, deletedAt: null } });
-    if (count !== ids.length) throw Object.assign(new Error("A dataset in this plot space is not on your account."), { statusCode: 404 });
+    if (!ids.length) return config;
+    const rows = await db.plotDataset.findMany({ where: { id: { in: ids }, userId, deletedAt: null }, select: { id: true } });
+    const live = new Set(rows.map((row) => row.id));
+    return live.size === ids.length && config.datasetIds.length === ids.length ? config : { ...config, datasetIds: ids.filter((id) => live.has(id)) };
   };
 
   app.get("/api/plots/workspace", async (request) => {
@@ -70,7 +76,7 @@ export async function plotRoutes(app: FastifyInstance): Promise<void> {
     const existing = await workspaceRow(request.userId, id);
     if (existing) {
       const config = workspaceSchema.safeParse(existing.config);
-      return { workspace: { id: existing.id, title: existing.title, config: config.success ? config.data : emptyWorkspace(), code: existing.code, updatedAt: existing.updatedAt.toISOString() } };
+      return { workspace: { id: existing.id, title: existing.title, config: config.success ? await liveDatasets(request.userId, config.data) : emptyWorkspace(), code: existing.code, updatedAt: existing.updatedAt.toISOString() } };
     }
     const row = await db.plot.create({
       data: { userId: request.userId, title: "Plots", config: emptyWorkspace() as unknown as Prisma.InputJsonValue },
@@ -79,8 +85,8 @@ export async function plotRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.put("/api/plots/workspace", async (request, reply) => {
-    const body = z.object({ id: z.string().uuid().optional(), config: workspaceSchema, code: z.string().max(100_000).optional(), title: z.string().max(200).optional() }).parse(request.body ?? {});
-    await checkWorkspaceDatasets(request.userId, body.config);
+    const parsedBody = z.object({ id: z.string().uuid().optional(), config: workspaceSchema, code: z.string().max(100_000).optional(), title: z.string().max(200).optional() }).parse(request.body ?? {});
+    const body = { ...parsedBody, config: await liveDatasets(request.userId, parsedBody.config) };
     const existing = await workspaceRow(request.userId, body.id);
     const data = {
       config: body.config as unknown as Prisma.InputJsonValue,
@@ -121,9 +127,9 @@ export async function plotRoutes(app: FastifyInstance): Promise<void> {
     const config = isWorkspace(body.config)
       ? workspaceSchema.parse(body.config)
       : plotConfigSchema.parse({ ...defaultPlotConfig(), ...plotConfigSchema.partial().parse(body.config ?? {}) });
-    if (isWorkspace(config)) await checkWorkspaceDatasets(request.userId, config);
+    const kept = isWorkspace(config) ? await liveDatasets(request.userId, config) : config;
     const row = await db.plot.create({
-      data: { userId: request.userId, title: body.title?.trim() || "Untitled plot", datasetId: body.datasetId, config: config as unknown as Prisma.InputJsonValue },
+      data: { userId: request.userId, title: body.title?.trim() || "Untitled plot", datasetId: body.datasetId, config: kept as unknown as Prisma.InputJsonValue },
       include: { dataset: { select: { id: true, name: true } } },
     });
     return reply.code(201).send({ plot: presentPlot(row) });
@@ -244,8 +250,8 @@ export async function plotRoutes(app: FastifyInstance): Promise<void> {
       const dataset = await db.plotDataset.findFirst({ where: { id: body.datasetId, userId: request.userId, deletedAt: null } });
       if (!dataset) return reply.code(404).send({ error: "That dataset is not on your account." });
     }
-    const parsed = body.config === undefined ? undefined : (isWorkspace(body.config) ? workspaceSchema.parse(body.config) : plotConfigSchema.parse(body.config));
-    if (parsed && isWorkspace(parsed)) await checkWorkspaceDatasets(request.userId, parsed);
+    const read = body.config === undefined ? undefined : (isWorkspace(body.config) ? workspaceSchema.parse(body.config) : plotConfigSchema.parse(body.config));
+    const parsed = read && isWorkspace(read) ? await liveDatasets(request.userId, read) : read;
     const row = await db.$transaction(async (tx) => {
       await lockSave(tx, "plots", request.userId, id);
       const latest = await tx.plot.findFirstOrThrow({ where: { id, userId: request.userId, deletedAt: null } });

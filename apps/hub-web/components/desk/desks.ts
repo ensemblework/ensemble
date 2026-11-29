@@ -12,8 +12,8 @@ export type DeskMeta = {
   line: string;
   empty: string;
   steps: Array<{ l: string; s: string }>;
-  /** Column, row. `on` includes the reserved Plots slot. */
-  spans: { off: Array<[number, number]>; on: Array<[number, number]> };
+  /** Column, row: the loading placeholders. */
+  spans: { off: Array<[number, number]> };
 };
 
 const pair = (rows: Array<[number, number]>) => rows;
@@ -33,7 +33,6 @@ export const DESKS: Record<DeskId, DeskMeta> = {
     ],
     spans: {
       off: pair([[8, 4], [4, 2], [4, 2], [6, 3], [6, 3], [4, 3], [4, 3], [4, 3]]),
-      on: pair([[8, 4], [4, 2], [4, 2], [6, 3], [6, 3], [3, 3], [3, 3], [3, 3], [3, 3]]),
     },
   },
   semester: {
@@ -51,7 +50,6 @@ export const DESKS: Record<DeskId, DeskMeta> = {
     ],
     spans: {
       off: pair([[12, 4], [4, 4], [8, 2], [5, 2], [3, 2], [4, 3], [4, 3], [4, 3]]),
-      on: pair([[12, 4], [4, 4], [8, 2], [5, 2], [3, 2], [3, 3], [3, 3], [3, 3], [3, 3]]),
     },
   },
   exam: {
@@ -69,7 +67,6 @@ export const DESKS: Record<DeskId, DeskMeta> = {
     ],
     spans: {
       off: pair([[8, 4], [4, 2], [4, 2], [6, 3], [6, 3], [5, 3], [4, 3], [3, 3]]),
-      on: pair([[8, 4], [4, 2], [4, 2], [6, 3], [6, 3], [5, 3], [4, 3], [3, 3]]),
     },
   },
   literature: {
@@ -87,7 +84,6 @@ export const DESKS: Record<DeskId, DeskMeta> = {
     ],
     spans: {
       off: pair([[12, 4], [4, 3], [4, 3], [4, 3], [6, 3], [3, 3], [3, 3]]),
-      on: pair([[12, 4], [3, 3], [3, 3], [3, 3], [3, 3], [6, 3], [3, 3], [3, 3]]),
     },
   },
   chambers: {
@@ -105,7 +101,6 @@ export const DESKS: Record<DeskId, DeskMeta> = {
     ],
     spans: {
       off: pair([[12, 4], [6, 3], [3, 3], [3, 3], [5, 4], [4, 4], [3, 2], [3, 2], [6, 3], [6, 3]]),
-      on: pair([[12, 4], [6, 3], [3, 3], [3, 3], [5, 4], [4, 4], [3, 2], [3, 2], [6, 3], [6, 3]]),
     },
   },
   classes: {
@@ -123,7 +118,6 @@ export const DESKS: Record<DeskId, DeskMeta> = {
     ],
     spans: {
       off: pair([[12, 4], [4, 3], [4, 3], [4, 3], [3, 2], [3, 2], [3, 2], [3, 2]]),
-      on: pair([[12, 4], [4, 3], [4, 3], [4, 3], [3, 2], [3, 2], [6, 4], [3, 2], [3, 2]]),
     },
   },
   staff: {
@@ -141,7 +135,6 @@ export const DESKS: Record<DeskId, DeskMeta> = {
     ],
     spans: {
       off: pair([[8, 4], [4, 4], [6, 3], [6, 3], [7, 3], [5, 3]]),
-      on: pair([[8, 4], [4, 4], [4, 3], [4, 3], [4, 3], [7, 3], [5, 3]]),
     },
   },
   branch: {
@@ -158,7 +151,6 @@ export const DESKS: Record<DeskId, DeskMeta> = {
     ],
     spans: {
       off: pair([[8, 4], [4, 2], [4, 2], [6, 3], [6, 3], [4, 2], [4, 2], [4, 2]]),
-      on: pair([[8, 4], [4, 2], [4, 2], [6, 3], [6, 3], [3, 2], [3, 2], [3, 2], [3, 2]]),
     },
   },
   bench: {
@@ -176,7 +168,6 @@ export const DESKS: Record<DeskId, DeskMeta> = {
     ],
     spans: {
       off: pair([[12, 4], [4, 4], [4, 4], [4, 4], [3, 2], [3, 2], [3, 2], [3, 2]]),
-      on: pair([[12, 4], [4, 4], [4, 4], [4, 4], [3, 2], [3, 2], [6, 4], [3, 2], [3, 2]]),
     },
   },
 };

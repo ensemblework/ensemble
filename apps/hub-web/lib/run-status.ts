@@ -1,3 +1,6 @@
+import { creditAmount } from "@/lib/included";
+import { usd } from "@/lib/run-trace";
+
 export type RunTone = "green" | "red" | "yellow" | "gray" | "orange" | "blue";
 export const RUN_OUTCOME: Record<string, { label: string; tone: RunTone }> = {
   success: { label: "Done", tone: "green" },
@@ -24,4 +27,11 @@ export function runPresentation({ outcome, endedAt, jobStatus, verified }: { out
   if (!jobStatus) return { label: "Open", tone: "gray", active: false };
   if (jobStatus === "running") return { label: "Running", tone: "blue", active: true };
   return { label: jobStatus === "interrupted" ? "Interrupted" : jobStatus === "failed" ? "Failed" : jobStatus === "cancelled" ? "Stopped" : "Ended", tone: jobStatus === "failed" ? "red" : "gray", active: false };
+}
+
+/** A run's cost, the same in its history row and its sheet: dollars or credits, as the server decided (hub-api `shownCost`); empty when neither applies. */
+export function runCostLabel(cost: { costUsd?: number | null; credits?: number | null } | null | undefined): string {
+  if (cost?.costUsd != null) return usd(cost.costUsd);
+  if (cost?.credits != null) return creditAmount(cost.credits);
+  return "";
 }

@@ -5,12 +5,14 @@ import { Workflow } from "lucide-react";
 import Link from "next/link";
 import { api } from "@/lib/api";
 import { useModuleOn } from "@/lib/use-module";
+import { useDiagramTheme } from "@/components/diagrams/glyph";
 
 const SAMPLE = ["System overview", "Release pipeline", "Data flow"].map((title, index) => ({ id: `sample-${index}`, title }));
 
 /** The newest block diagrams, as many as the tile's width holds. The preview draws sample cards and fetches nothing. */
 export function DiagramStrip({ c, preview = false }: { c: number; preview?: boolean }) {
   const on = useModuleOn("diagrams");
+  const theme = useDiagramTheme();
   const diagrams = useQuery({ queryKey: ["diagrams"], queryFn: api.diagrams, enabled: on && !preview });
   const rows = preview ? SAMPLE : (diagrams.data?.diagrams ?? []);
   const fit = Math.max(1, Math.min(6, Math.floor(c / 3)));
@@ -25,7 +27,7 @@ export function DiagramStrip({ c, preview = false }: { c: number; preview?: bool
             {preview ? (
               <span style={{ flex: 1, minHeight: 60, display: "grid", placeItems: "center", border: "1px dashed var(--line)", borderRadius: 8, color: "var(--faint)" }}><Workflow size={22} aria-hidden /></span>
             ) : (
-              <img alt="" src={`/api/diagrams/${row.id}/svg`} style={{ flex: 1, minHeight: 0, width: "100%", objectFit: "contain", background: "transparent" }} />
+              <img alt="" src={`/api/diagrams/${row.id}/svg?theme=${theme}&title=0`} style={{ flex: 1, minHeight: 0, width: "100%", objectFit: "contain", background: "transparent" }} />
             )}
             <span className="trunc" style={{ fontSize: 12.5 }}>{row.title}</span>
           </>

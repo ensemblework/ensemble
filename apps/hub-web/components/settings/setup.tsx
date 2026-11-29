@@ -187,7 +187,6 @@ export function GitHubGitCard() {
     mutationFn: () => api.saveGithubGit(token.trim()),
     onSuccess: () => {
       setToken("");
-      toast("GitHub token saved. It stays on the server.", { tone: "ok" });
       void client.invalidateQueries({ queryKey: ["github-git"] });
     },
     onError: (error) => toast((error as Error).message, { tone: "error" }),
@@ -226,7 +225,6 @@ export function AppSetup({ app, canEdit }: { app: ConnectorApp; canEdit: boolean
   const save = useMutation({
     mutationFn: () => api.saveConnectorApp(app.provider, { clientId, clientSecret }),
     onSuccess: () => {
-      toast("Saved. Press Connect to sign in.", { tone: "ok" });
       setOpen(false);
       void client.invalidateQueries({ queryKey: ["connector-apps"] });
       void client.invalidateQueries({ queryKey: ["connections"] });

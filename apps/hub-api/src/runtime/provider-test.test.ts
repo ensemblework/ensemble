@@ -38,7 +38,7 @@ test("POST /api/models/test reports the model that answered", async () => {
     );
   });
   const app = Fastify();
-  app.decorate("prisma", { preference: { findFirst: async () => null } } as never);
+  app.decorate("prisma", { preference: { findFirst: async () => null }, user: { findUnique: async () => null } } as never);
   app.addHook("onRequest", async (request) => {
     request.userId = "model-test-user";
   });

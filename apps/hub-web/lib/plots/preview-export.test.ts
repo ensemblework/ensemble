@@ -7,6 +7,10 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { chartFrame, matplotlibSource, paintedGrid, parseTableText, sampleTables, sampleTiles, seedSummaryFor, type PlotConfig } from "@ensemble/shared-types";
 import { chartOption } from "./option.js";
+import { PLOT_HELPER } from "./python-sources.js";
+
+/** The chart helpers of the runtime's `ensemble_plots` module, for the stub below. */
+const CHART_HELPERS = PLOT_HELPER.slice(PLOT_HELPER.indexOf("def short_number("), PLOT_HELPER.indexOf("\nimport matplotlib.pyplot as plt\nplt.show"));
 
 const IDS = {
   runs: "11111111-1111-4111-8111-111111111111",
@@ -119,6 +123,7 @@ function renderFigure(code: string, csv: string): FigureMeta {
     "        plt.rcParams['font.sans-serif'] = [font]",
     "    plt.rcParams['font.size'] = size",
     "    plt.rcParams['axes.unicode_minus'] = True",
+    ...CHART_HELPERS.split("\n"),
     "def save(fig):",
     "    caught = []",
     "    with warnings.catch_warnings(record=True) as caught:",

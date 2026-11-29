@@ -459,3 +459,86 @@ export function plottedRows(series: SeriesPoints[]): { columns: string[]; rows: 
   }
   return { columns, rows: [...keys.values()] };
 }
+
+/** The name an axis takes from its series: their one measure ("loss" for "loss · model a"), or none when they differ. */
+export function sharedMeasure(names: string[]): string {
+  const measures = new Set(names.map((name) => name.split(" · ")[0]!));
+  return measures.size === 1 ? [...measures][0]! : "";
+}
+
+/** Charts that draw each Y against a shared X, where rows that share an X become one point. */
+const SHARED_X = new Set<PlotConfig["chart"]>(["line", "area", "stacked-area", "bar", "stacked-bar", "stacked-bar-100", "bar-horizontal", "stacked-bar-horizontal", "step", "waterfall", "combo", "scatter"]);
+
+/** Whether several rows that are drawn share one X (and colour), so the chart combines them. */
+export function sharesX(frame: Frame, config: PlotConfig): boolean {
+  if (!config.x || config.chart === "scatter" || config.chart === "bubble") return false;
+  const filtered = applyFilter(frame, config.filter);
+  const xIndex = columnIndex(filtered, config.x);
+  if (xIndex < 0) return false;
+  const colorIndex = columnIndex(filtered, config.colorBy);
+  const yIndexes = config.series.map((series) => columnIndex(filtered, series.y)).filter((index) => index >= 0);
+  const seen = new Set<string>();
+  for (const row of filtered.rows) {
+    if (!yIndexes.some((index) => asNumber(row[index] ?? null) !== null)) continue;
+    const key = `${colorIndex >= 0 ? asLabel(row[colorIndex] ?? null) : ""}\0${String(row[xIndex] ?? "")}`;
+    if (seen.has(key)) return true;
+    seen.add(key);
+  }
+  return false;
+}
+
+/**
+ * The table a chart draws, for a script that must draw what the screen draws: the filter applied, rows
+ * that share an X combined, and colour-by split into a column per series (with its error beside it).
+ * Null when the rows can be drawn as they are.
+ */
+export function drawnTable(frame: Frame, config: PlotConfig): { columns: PlotColumn[]; rows: Row[]; config: PlotConfig } | null {
+  if (!config.x || !SHARED_X.has(config.chart) || columnIndex(frame, config.x) < 0) return null;
+  if (!config.filter && !config.colorBy && !sharesX(frame, config)) return null;
+  const xType = frame.columns[columnIndex(frame, config.x)]!.type;
+  const { series } = prepareSeries(frame, config);
+  const errored = series.map((item) => item.points.some((point) => point.error !== undefined));
+  const names = series.map((item, index) => [item.name, ...(errored[index] ? [`${item.name} error`] : [])]);
+  const width = 1 + names.reduce((sum, item) => sum + item.length, 0);
+  const rows: Row[] = [];
+  // A scatter keeps every point; other charts have one point per X in each series.
+  const byX = new Map<string, Row>();
+  let offset = 1;
+  series.forEach((item, index) => {
+    for (const point of item.points) {
+      const key = String(point.x);
+      let row = config.chart === "scatter" ? undefined : byX.get(key);
+      if (!row) {
+        row = new Array<Cell>(width).fill(null);
+        row[0] = point.x;
+        rows.push(row);
+        if (config.chart !== "scatter") byX.set(key, row);
+      }
+      row[offset] = point.y;
+      if (errored[index]) row[offset + 1] = point.error ?? null;
+    }
+    offset += names[index]!.length;
+  });
+  const encodingOf = (name: string) => config.series.find((encoding) => encoding.y === name || name.startsWith(`${encoding.y} · `));
+  return {
+    columns: [{ name: config.x, type: xType }, ...names.flat().map((name) => ({ name, type: "number" as const }))],
+    rows,
+    config: {
+      ...config,
+      filter: null,
+      colorBy: null,
+      agg: "none",
+      series: series.map((item, index) => {
+        const encoding = encodingOf(item.name);
+        const split = encoding ? encoding.y !== item.name : false;
+        return {
+          ...(encoding ?? { axis: item.axis }),
+          y: item.name,
+          axis: item.axis,
+          ...(split ? { color: undefined } : {}),
+          error: errored[index] ? `${item.name} error` : undefined,
+        };
+      }),
+    },
+  };
+}

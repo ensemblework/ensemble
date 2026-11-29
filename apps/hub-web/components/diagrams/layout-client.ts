@@ -1,5 +1,5 @@
 import type { DiagramModel } from "@ensemble/block-diagrams";
-import { layoutDiagram, type LayoutFit } from "@ensemble/block-diagrams/layout";
+import { layoutDiagram, needsPlacing, placeMissing, type LayoutFit } from "@ensemble/block-diagrams/layout";
 
 type Reply = { id: number; model?: DiagramModel; error?: string };
 
@@ -36,16 +36,20 @@ function ensureWorker(): Worker | null {
   }
 }
 
-/** ELK in a worker when the browser can start one, otherwise on this thread. */
-export function layoutInBackground(model: DiagramModel, fit?: LayoutFit): Promise<DiagramModel> {
+/**
+ * ELK in a worker when the browser can start one, otherwise on this thread. `missing` places only
+ * the blocks and text boxes that have no position and keeps every saved one.
+ */
+export function layoutInBackground(model: DiagramModel, fit?: LayoutFit, missing = false): Promise<DiagramModel> {
+  const run = () => (missing ? placeMissing(model) : layoutDiagram(model, fit));
   const current = ensureWorker();
-  if (!current) return layoutDiagram(model, fit);
+  if (!current) return run();
   const id = ++seq;
   return new Promise((resolve, reject) => {
     const timer = window.setTimeout(() => {
       if (!pending.has(id)) return;
       pending.delete(id);
-      layoutDiagram(model, fit).then(resolve, reject);
+      run().then(resolve, reject);
     }, 12_000);
     pending.set(id, {
       resolve: (next) => {
@@ -54,15 +58,15 @@ export function layoutInBackground(model: DiagramModel, fit?: LayoutFit): Promis
       },
       reject: (error) => {
         window.clearTimeout(timer);
-        layoutDiagram(model, fit).then(resolve, () => reject(error));
+        run().then(resolve, () => reject(error));
       },
     });
     try {
-      current.postMessage({ id, model, fit });
+      current.postMessage({ id, model, fit, missing });
     } catch (error) {
       pending.delete(id);
       window.clearTimeout(timer);
-      layoutDiagram(model, fit).then(resolve, reject);
+      run().then(resolve, reject);
       void error;
     }
   });
@@ -70,15 +74,14 @@ export function layoutInBackground(model: DiagramModel, fit?: LayoutFit): Promis
 
 /** True when a block or text box has no stored position yet. Diagrams written as text (by a person, an agent or the API) start that way. */
 export function needsLayout(model: DiagramModel): boolean {
-  const layout = model.layout ?? {};
-  return Object.keys(model.nodes ?? {}).some((id) => !layout[id]) || Object.keys(model.texts ?? {}).some((id) => !layout[id]);
+  return needsPlacing({ ...model, nodes: model.nodes ?? {}, texts: model.texts ?? {}, layout: model.layout ?? {} });
 }
 
-/** The model with every block placed. Pictures drawn outside the editor (list thumbnails, page cards, exports) use this. */
+/** The model with every block placed, saved positions kept. Pictures drawn outside the editor (list thumbnails, page cards, exports) use this. */
 export async function laidOut(model: DiagramModel): Promise<DiagramModel> {
   if (!needsLayout(model)) return model;
   try {
-    return await layoutInBackground(model);
+    return await layoutInBackground(model, undefined, true);
   } catch {
     return model;
   }

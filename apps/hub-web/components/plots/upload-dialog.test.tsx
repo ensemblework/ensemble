@@ -4,7 +4,7 @@ import test from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { MAX_UPLOAD_BYTES } from "@ensemble/shared-types";
-import { UploadDialog } from "./upload-dialog";
+import { freshName, UploadDialog } from "./upload-dialog";
 
 (globalThis as { React?: typeof React }).React = React;
 
@@ -116,4 +116,88 @@ test("a failed upload leaves the loading state and offers another attempt", asyn
     host.remove();
     globalThis.XMLHttpRequest = original;
   }
+});
+
+/** Types into a React-controlled field one key at a time, as a person does. */
+async function typeInto(field: HTMLInputElement | HTMLTextAreaElement, text: string) {
+  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!;
+  for (const key of text) {
+    await act(async () => {
+      setter.call(field, field.value + key);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+}
+
+test("typing in a field keeps the focus there, whatever the dialog re-renders", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<UploadDialog open existing={[]} onClose={() => {}} onAccept={() => {}} />));
+    const paste = document.querySelector<HTMLTextAreaElement>("#plot-paste")!;
+    paste.focus();
+    await typeInto(paste, "step,loss");
+    assert.equal(paste.value, "step,loss");
+    assert.equal(document.activeElement, paste, "focus did not jump to Close");
+    const link = document.querySelector<HTMLInputElement>("#plot-sheet-link")!;
+    link.focus();
+    await typeInto(link, "https");
+    assert.equal(document.activeElement, link);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+test("closing at the column review deletes the table, and a paste is named apart from the tables already there", async () => {
+  const originalXhr = globalThis.XMLHttpRequest;
+  const originalFetch = globalThis.fetch;
+  let request: PasteRequest | undefined;
+  class PasteRequest {
+    upload = { onprogress: null, onload: null };
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    status = 200;
+    responseText = JSON.stringify({ dataset: { id: "11111111-1111-4111-8111-111111111111", name: "pasted 2", columns: [{ name: "step", type: "number" }], rowCount: 2, warnings: [] } });
+    payload = "";
+    open() {}
+    setRequestHeader() {}
+    send(payload: string) { this.payload = payload; request = this; }
+  }
+  const deletes: string[] = [];
+  globalThis.XMLHttpRequest = PasteRequest as unknown as typeof XMLHttpRequest;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if ((init?.method ?? "GET") === "DELETE") deletes.push(String(input));
+    return new Response(null, { status: 204 });
+  }) as typeof fetch;
+  let closed = 0;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<UploadDialog open existing={[]} tableNames={["pasted"]} onClose={() => { closed += 1; }} onAccept={() => {}} />));
+    const paste = document.querySelector<HTMLTextAreaElement>("#plot-paste")!;
+    paste.focus();
+    await typeInto(paste, "step\n1\n2");
+    const use = [...document.querySelectorAll("button")].find((button) => button.textContent === "Use paste")!;
+    await act(async () => use.click());
+    assert.equal(JSON.parse(request!.payload).name, "pasted 2");
+    await act(async () => request!.onload?.());
+    assert.ok(document.querySelector("[data-column-summary]"));
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    assert.equal(closed, 1);
+    assert.equal(deletes.length, 1, "Esc at the review is Cancel");
+    assert.match(deletes[0]!, /\/api\/plots\/datasets\/11111111-1111-4111-8111-111111111111$/);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.XMLHttpRequest = originalXhr;
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("a new name gets a number only when the canvas already has it", () => {
+  assert.equal(freshName("pasted", []), "pasted");
+  assert.equal(freshName("pasted", ["pasted", "pasted 2"]), "pasted 3");
 });

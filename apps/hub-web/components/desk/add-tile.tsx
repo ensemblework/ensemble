@@ -15,7 +15,7 @@ import { sampleLive } from "../onboarding/sample";
 import { ROLES } from "../onboarding/roles";
 import { DeskPreviewProvider, Tile } from "./ui";
 
-export function AddTileButton({ deskId, plots, startOpen = false }: { deskId: DeskId; plots: boolean; startOpen?: boolean }) {
+export function AddTileButton({ deskId, startOpen = false }: { deskId: DeskId; startOpen?: boolean }) {
   const [open, setOpen] = useState(startOpen);
   useEffect(() => {
     if (startOpen) setOpen(true);
@@ -31,7 +31,7 @@ export function AddTileButton({ deskId, plots, startOpen = false }: { deskId: De
         <Plus size={13} />
         Add a tile
       </button>
-      {open ? <AddTileDialog deskId={deskId} plots={plots} onClose={() => setOpen(false)} /> : null}
+      {open ? <AddTileDialog deskId={deskId} onClose={() => setOpen(false)} /> : null}
     </>
   );
 }
@@ -42,7 +42,7 @@ export function AddTileButton({ deskId, plots, startOpen = false }: { deskId: De
  */
 const SAME_TILE: string[][] = [["blocked", "blockers"], ["checks", "tests", "result"], ["dels", "next"], ["focus", "focus-now"]];
 
-export function AddTileDialog({ deskId, onClose }: { deskId: DeskId; plots?: boolean; onClose: () => void }) {
+export function AddTileDialog({ deskId, onClose }: { deskId: DeskId; onClose: () => void }) {
   const client = useQueryClient();
   const gallery = useRef<HTMLDivElement>(null);
   const [pane, setPane] = useState("browse");
@@ -64,7 +64,8 @@ export function AddTileDialog({ deskId, onClose }: { deskId: DeskId; plots?: boo
   const catalog = new Map(specPool());
   for (const spec of layout.defaults) catalog.set(spec.key, spec);
   const diagramsOn = useModuleOn("diagrams");
-  const candidates = [...catalog.values()].filter((spec) => tileFitsRole(spec.key, role) && (spec.key !== "diagrams" || diagramsOn));
+  const plotsOn = useModuleOn("plots");
+  const candidates = [...catalog.values()].filter((spec) => tileFitsRole(spec.key, role) && (spec.key !== "diagrams" || diagramsOn) && (spec.key !== "plots" || plotsOn));
   // Prefer the current desk's version when two keys draw the same content.
   const native = new Set(layout.defaults.map((s) => s.key));
   const sameTitle = candidates.filter((spec) => !candidates.some((other) => other.key !== spec.key && other.title === spec.title && (native.has(other.key) && !native.has(spec.key) || native.has(other.key) === native.has(spec.key) && candidates.indexOf(other) < candidates.indexOf(spec))));

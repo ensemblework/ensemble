@@ -1,8 +1,9 @@
 "use client";
 
 import type { LinkChoice, PoolDataset, WorkspaceTile } from "@ensemble/shared-types";
-import { ClipboardCopy, Code2, Copy, Download, Image as ImageIcon, Maximize2, Trash2 } from "lucide-react";
+import { ClipboardCopy, Code2, Copy, Download, Image as ImageIcon, Maximize2, X } from "lucide-react";
 import { askItems, copyText } from "@/components/context-menu/builders";
+import { attachToAssistant } from "@/lib/assistant-attach";
 import type { MenuSpec } from "@/components/context-menu/menu-store";
 import { figureBytes } from "@/lib/plots/figure-file";
 import { renderPlot } from "@/lib/plots/render";
@@ -17,6 +18,8 @@ export type TileMenuDeps = {
   workspaceId: string | null;
   canvasTitle: string;
   readOnly: boolean;
+  /** False when the space already holds its most tiles. */
+  canDuplicate?: boolean;
   open: () => void;
   duplicate: () => void;
   remove: () => void;
@@ -40,8 +43,8 @@ function save(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** A tile's right-click menu on the Plots canvas: open, ask, download, copy, duplicate, delete. */
-export function plotTileMenu(deps: TileMenuDeps): MenuSpec {
+/** What a tile's menus do: its ⋯ menu and its right-click menu run the same actions. */
+export function plotTileActions(deps: TileMenuDeps) {
   const { tile, theme, workspaceId, toast } = deps;
   const title = tile.title || tile.chart;
   const script = () => tileScript(tile, tileSource(tile, { datasets: deps.datasets, links: deps.links, accent: theme.accent, dark: theme.dark })).code;
@@ -57,7 +60,33 @@ export function plotTileMenu(deps: TileMenuDeps): MenuSpec {
       toast(error instanceof Error ? error.message : "That chart could not be drawn.", { tone: "error" });
     }
   };
-  const attachment = { text: `Chart “${title}” (${tile.chart}) on the Plots canvas “${deps.canvasTitle}”. Its code:\n\`\`\`python\n${script()}\n\`\`\``, source: { kind: "plot" as const, id: workspaceId ?? "", title: deps.canvasTitle } };
+  const copyImage = async () => {
+    try {
+      const png = await render("png");
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": png.type === "image/png" ? png : new Blob([png], { type: "image/png" }) })]);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "The image could not be copied.", { tone: "error" });
+    }
+  };
+  const attachment = () => ({ text: `Chart “${title}” (${tile.chart}) on the Plots canvas “${deps.canvasTitle}”. Its code:\n\`\`\`python\n${script()}\n\`\`\``, source: { kind: "plot" as const, id: workspaceId ?? "", title: deps.canvasTitle } });
+  return {
+    title,
+    download,
+    copyImage,
+    canCopyImage: Boolean(workspaceId) && typeof ClipboardItem !== "undefined",
+    copyCode: () => copyText(script()),
+    copyTitle: () => copyText(title),
+    ask: () => attachToAssistant({ attachment: attachment() }),
+    attachment,
+  };
+}
+
+/** A tile's right-click menu on the Plots canvas: open, ask, download, copy, duplicate, remove. */
+export function plotTileMenu(deps: TileMenuDeps): MenuSpec {
+  const { workspaceId } = deps;
+  const actions = plotTileActions(deps);
+  const download = actions.download;
+  const attachment = actions.attachment();
   return {
     sections: [
       { items: [{ id: "tile-open", label: "Open", icon: Maximize2, hint: "Enter", run: deps.open }] },
@@ -81,22 +110,9 @@ export function plotTileMenu(deps: TileMenuDeps): MenuSpec {
               ],
             }),
           },
-          {
-            id: "tile-copy-image",
-            label: "Copy image",
-            icon: ImageIcon,
-            disabled: !workspaceId || typeof ClipboardItem === "undefined",
-            run: async () => {
-              try {
-                const png = await render("png");
-                await navigator.clipboard.write([new ClipboardItem({ "image/png": png.type === "image/png" ? png : new Blob([png], { type: "image/png" }) })]);
-              } catch (error) {
-                toast(error instanceof Error ? error.message : "The image could not be copied.", { tone: "error" });
-              }
-            },
-          },
-          { id: "tile-copy-code", label: "Copy code", icon: Code2, run: () => copyText(script()) },
-          { id: "tile-copy-title", label: "Copy title", icon: ClipboardCopy, run: () => copyText(title) },
+          { id: "tile-copy-image", label: "Copy image", icon: ImageIcon, disabled: !actions.canCopyImage, run: actions.copyImage },
+          { id: "tile-copy-code", label: "Copy code", icon: Code2, run: actions.copyCode },
+          { id: "tile-copy-title", label: "Copy title", icon: ClipboardCopy, run: actions.copyTitle },
         ],
       },
       ...(deps.readOnly
@@ -104,8 +120,8 @@ export function plotTileMenu(deps: TileMenuDeps): MenuSpec {
         : [
             {
               items: [
-                { id: "tile-duplicate", label: "Duplicate", icon: Copy, run: deps.duplicate },
-                { id: "tile-delete", label: "Delete", icon: Trash2, danger: true, hint: "Del", run: deps.remove },
+                { id: "tile-duplicate", label: "Duplicate", icon: Copy, disabled: deps.canDuplicate === false, run: deps.duplicate },
+                { id: "tile-delete", label: "Remove tile", icon: X, hint: "Del", run: deps.remove },
               ],
             },
           ]),

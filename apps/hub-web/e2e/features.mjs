@@ -87,17 +87,15 @@ async function main() {
     window.__stamp = 1;
   });
   await page.getByRole("button", { name: "Enable Code" }).click();
-  await page.locator("[data-tour-step=intro]").waitFor();
+  await page.locator("[data-tour-step=repos]").waitFor();
   assert.equal(await page.evaluate(() => window.__stamp), 1);
   await page.locator("aside a[href='/code']").waitFor();
   await page.getByRole("button", { name: "Not now", exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Skip", exact: true }).count(), 0);
   assert.equal(await page.getByRole("button", { name: "Cancel", exact: true }).count(), 0);
-  await page.getByRole("button", { name: "Show suggestions" }).click();
-  await page.locator("[data-tour-step=repos]").waitFor();
-  await page.getByRole("heading", { name: "Repos", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Add Repos to Today?", exact: true }).waitFor();
   await page.keyboard.press("Escape");
-  await page.getByRole("dialog", { name: "Starter tiles" }).waitFor({ state: "hidden" });
+  await page.locator("[data-feature-tour]").waitFor({ state: "detached" });
   await page.getByRole("heading", { name: "Code" }).waitFor();
   const open = await authed(session, "/api/code/reviews");
   assert.equal(open.status, 200, open.text);
@@ -117,13 +115,11 @@ async function main() {
   await page.goto(`${WEB}/code`, { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: "Enable Code" }).waitFor();
   await page.getByRole("button", { name: "Enable Code" }).click();
-  await page.locator("[data-tour-step=intro]").waitFor();
-  await page.getByRole("button", { name: "Show suggestions" }).click();
   await page.locator("[data-tour-step=repos]").waitFor();
-  await page.getByRole("button", { name: "Place", exact: true }).click();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
   await page.locator("[data-tour-step=review-queue]").waitFor();
   await page.getByRole("button", { name: "Not now", exact: true }).click();
-  await page.getByRole("dialog", { name: "Starter tiles" }).waitFor({ state: "hidden" });
+  await page.locator("[data-feature-tour]").waitFor({ state: "detached" });
 
   await page.goto(`${WEB}/today`, { waitUntil: "domcontentloaded" });
   await settled(page);
@@ -143,7 +139,7 @@ async function main() {
   assert.equal(hidden.status, 404);
   await diagrams.click();
   await page.locator("[data-tour-step=note]").waitFor();
-  await page.getByRole("dialog", { name: "Starter tiles" }).getByRole("button", { name: "Close", exact: true }).click();
+  await page.locator("[data-feature-tour]").getByRole("button", { name: "Close", exact: true }).click();
   await page.locator("aside a[href='/diagrams']").waitFor();
   const restored = await authed(session, "/api/diagrams");
   assert.equal(restored.status, 200, restored.text);

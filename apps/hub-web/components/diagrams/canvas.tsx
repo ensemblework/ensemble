@@ -24,12 +24,15 @@ import {
   closestPorts,
   minItemSize,
   nodeSize,
+  routeAll,
+  routeHints,
   textSize,
   type DiagramModel,
   type LayoutBox,
   type PortName,
+  type Waypoint,
 } from "@ensemble/block-diagrams";
-import { groupContents, isLocked, refitGroups } from "@ensemble/block-diagrams/layout";
+import { groupContents, isLocked, labelSpots, refitGroups } from "@ensemble/block-diagrams/layout";
 import { Minus, Plus, Scan } from "lucide-react";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import "@xyflow/react/dist/style.css";
@@ -51,6 +54,9 @@ type Handlers = {
   onRename: (id: string, label: string) => void;
   onLabel: (id: string, label: string) => void;
   onBend: (id: string, bend: number) => void;
+  onAt: (id: string, at: number) => void;
+  onVia: (id: string, via: Waypoint[] | null) => void;
+  onReconnect: (id: string, end: "from" | "to", target: { node: string; port: PortName | null }) => void;
   onEdit: (id: string | null) => void;
 };
 
@@ -134,6 +140,10 @@ function toFlow(model: DiagramModel, handlers: () => Handlers, markedId: string 
       } satisfies GroupNodeData,
     });
   }
+  // Stacking: React Flow's z for blocks (odd) and text boxes (even) runs 1 to 9, under line labels
+  // (10) and a selected block (1000+). Each `z` level the diagram uses gets its own step.
+  const levels = [...new Set([...Object.values(model.nodes), ...Object.values(model.texts)].map((item) => item.z ?? 0))].sort((a, b) => a - b);
+  const stack = (z: number | undefined, text: boolean) => Math.min(9, 1 + Math.min(levels.length - 1, levels.indexOf(z ?? 0)) * 2 + (text ? 1 : 0));
   for (const [id, node] of Object.entries(model.nodes)) {
     const size = place(id, nodeSize(node.shape, node.label, node.font));
     nodes.push({
@@ -142,13 +152,15 @@ function toFlow(model: DiagramModel, handlers: () => Handlers, markedId: string 
       position: { x: size.x, y: size.y },
       width: size.w,
       height: size.h,
-      zIndex: 1,
+      zIndex: stack(node.z, false),
       draggable: !readOnly && !isLocked(model, id),
       data: {
         label: node.label,
         shape: node.shape,
         color: node.color,
         font: node.font,
+        align: node.align,
+        valign: node.valign,
         locked: node.locked,
         held: isLocked(model, id),
         readOnly,
@@ -168,11 +180,12 @@ function toFlow(model: DiagramModel, handlers: () => Handlers, markedId: string 
       position: { x: size.x, y: size.y },
       width: size.w,
       height: size.h,
-      zIndex: 2,
+      zIndex: stack(text.z, true),
       draggable: !readOnly && !isLocked(model, id),
       data: {
         text: text.text,
         font: text.font,
+        align: text.align,
         locked: text.locked,
         held: isLocked(model, id),
         readOnly,
@@ -184,13 +197,19 @@ function toFlow(model: DiagramModel, handlers: () => Handlers, markedId: string 
       } satisfies TextNodeData,
     });
   }
+  // Lanes for lines between the same blocks, loops, a decision's second branch, and where each
+  // label that was not placed by hand sits clear of blocks.
+  const hints = routeHints(model, boxes);
+  // Elbow lines route around the blocks; the route holds while the blocks stay where they are.
+  const paths = routeAll(model, boxes, hints);
+  const spots = labelSpots(model, { ...frames, ...boxes }, hints, paths);
   const edges: Edge[] = Object.entries(model.edges).flatMap(([id, edge]) => {
     const from = model.nodes[edge.from.node];
     const to = model.nodes[edge.to.node];
     const fromBox = boxes[edge.from.node];
     const toBox = boxes[edge.to.node];
     if (!from || !to || !fromBox || !toBox) return [];
-    const picked = closestPorts({ shape: from.shape, ...fromBox }, { shape: to.shape, ...toBox });
+    const picked = hints[id]?.loop ? { from: "n", to: "e" } : closestPorts({ shape: from.shape, ...fromBox }, { shape: to.shape, ...toBox });
     return [
       {
         id,
@@ -204,10 +223,16 @@ function toFlow(model: DiagramModel, handlers: () => Handlers, markedId: string 
           fromShape: from.shape,
           toShape: to.shape,
           readOnly,
+          hint: hints[id] ?? { lane: 0, loop: false, spread: false },
+          spot: spots[id] ?? null,
+          path: paths[id] ? { points: paths[id]!, from: fromBox, to: toBox } : null,
           onEdit: () => handlers().onEdit(id),
           onEditEnd: () => handlers().onEdit(null),
           onLabel: (label) => handlers().onLabel(id, label),
           onBend: (bend) => handlers().onBend(id, bend),
+          onAt: (at) => handlers().onAt(id, at),
+          onVia: (via) => handlers().onVia(id, via),
+          onReconnect: (end, target) => handlers().onReconnect(id, end, target),
         } satisfies DiagramEdgeData,
       },
     ];
@@ -215,7 +240,10 @@ function toFlow(model: DiagramModel, handlers: () => Handlers, markedId: string 
   return { nodes, edges };
 }
 
-function Fit({ tick }: { tick: number }) {
+/** A phone-sized preview never opens smaller than this, so the labels can be read; pan to see the rest. */
+const READABLE_ZOOM = 0.75;
+
+function Fit({ tick, readable }: { tick: number; readable: boolean }) {
   const { fitView } = useReactFlow();
   const fitRef = useRef(fitView);
   fitRef.current = fitView;
@@ -223,10 +251,10 @@ function Fit({ tick }: { tick: number }) {
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     // The new nodes reach React Flow's store a frame or two after the model changes (a Reorganize).
     const timer = window.setTimeout(() => {
-      void fitRef.current({ padding: 0.25, maxZoom: 1.4, duration: reduce ? 0 : 180 });
+      void fitRef.current({ padding: 0.25, maxZoom: 1.4, ...(readable ? { minZoom: READABLE_ZOOM } : {}), duration: reduce ? 0 : 180 });
     }, 80);
     return () => window.clearTimeout(timer);
-  }, [tick]);
+  }, [tick, readable]);
   return null;
 }
 
@@ -267,12 +295,16 @@ type SurfaceProps = {
   markedId: string | null;
   diagramId?: string;
   readOnly?: boolean;
-  onMove: (moves: Array<{ id: string; x: number; y: number }>) => void;
+  readable?: boolean;
+  onMove: (moves: Array<{ id: string; x: number; y: number; w?: number; h?: number }>, nudge?: boolean) => void;
   onResize: (id: string, box: LayoutBox) => void;
   onConnect: (connection: Connection) => void;
   onRename: (id: string, label: string) => void;
   onLabel: (id: string, label: string) => void;
   onBend: (id: string, bend: number) => void;
+  onAt: (id: string, at: number) => void;
+  onVia: (id: string, via: Waypoint[] | null) => void;
+  onReconnect: (id: string, end: "from" | "to", target: { node: string; port: PortName | null }) => void;
   onSelection: (selection: { nodes: string[]; edges: string[] }) => void;
 };
 
@@ -287,6 +319,9 @@ function Surface(props: SurfaceProps) {
       onRename: (id, label) => propsRef.current.onRename(id, label),
       onLabel: (id, label) => propsRef.current.onLabel(id, label),
       onBend: (id, bend) => propsRef.current.onBend(id, bend),
+      onAt: (id, at) => propsRef.current.onAt(id, at),
+      onVia: (id, via) => propsRef.current.onVia(id, via),
+      onReconnect: (id, end, target) => propsRef.current.onReconnect(id, end, target),
       onEdit: (id) => setEditingEdge(id),
     }),
     [],
@@ -402,12 +437,13 @@ function Surface(props: SurfaceProps) {
       const keyed = origin
         ? []
         : changes.filter((change): change is Extract<NodeChange, { type: "position" }> => change.type === "position" && change.dragging === false && Boolean(change.position));
-      const keyMoves: Array<{ id: string; x: number; y: number }> = [];
+      const keyMoves: Array<{ id: string; x: number; y: number; w?: number; h?: number }> = [];
       if (keyed.length) {
         const moving = new Set(keyed.map((change) => change.id));
         const carried: NodeChange[] = [];
         for (const change of keyed) {
-          keyMoves.push({ id: change.id, x: Math.round(change.position!.x), y: Math.round(change.position!.y) });
+          const box = byId.get(change.id);
+          keyMoves.push({ id: change.id, x: Math.round(change.position!.x), y: Math.round(change.position!.y), w: box?.width ?? undefined, h: box?.height ?? undefined });
           const node = byId.get(change.id);
           if (node?.type !== "frame") continue;
           const dx = change.position!.x - node.position.x;
@@ -460,7 +496,7 @@ function Surface(props: SurfaceProps) {
         if (node) propsRef.current.onResize(id, boxOf(node));
       }
       if (finished.length) flushStale();
-      if (keyMoves.length) propsRef.current.onMove(keyMoves);
+      if (keyMoves.length) propsRef.current.onMove(keyMoves, true);
     },
     [flow, flushStale],
   );
@@ -476,7 +512,8 @@ function Surface(props: SurfaceProps) {
       // A frame's move stands for its members; the model shifts them with it.
       props.onMove(dragged.map((item) => {
         const node = byId.get(item.id) ?? item;
-        return { id: item.id, x: Math.round(node.position.x), y: Math.round(node.position.y) };
+        // The size goes along for a block the text has no position for yet.
+        return { id: item.id, x: Math.round(node.position.x), y: Math.round(node.position.y), w: node.width ?? undefined, h: node.height ?? undefined };
       }));
     }
     flushStale();
@@ -509,12 +546,13 @@ function Surface(props: SurfaceProps) {
       }}
       onConnect={readOnly ? undefined : props.onConnect}
       onSelectionChange={handleSelection}
-      isValidConnection={(connection) => connection.source !== connection.target}
+      // A block to itself is a loop, from one of its points to another.
+      isValidConnection={(connection) => connection.source !== connection.target || (Boolean(connection.sourceHandle) && connection.sourceHandle !== connection.targetHandle)}
       connectionMode={ConnectionMode.Loose}
       connectionLineType={ConnectionLineType.Straight}
       connectionLineStyle={{ stroke: "var(--diagram-line)", strokeWidth: 1.5 }}
       fitView
-      fitViewOptions={{ padding: 0.25, maxZoom: 1.4 }}
+      fitViewOptions={{ padding: 0.25, maxZoom: 1.4, ...(props.readable ? { minZoom: READABLE_ZOOM } : {}) }}
       minZoom={MIN_ZOOM}
       maxZoom={MAX_ZOOM}
       // Double-click edits a label; it does not zoom.
@@ -526,7 +564,7 @@ function Surface(props: SurfaceProps) {
       className="diagram-flow"
       tabIndex={0}
     >
-      <Fit tick={fitTick} />
+      <Fit tick={fitTick} readable={Boolean(props.readable)} />
       <Guides guides={guides} />
       {diagramId ? <LiveCursors diagramId={diagramId} /> : null}
       <Background variant={BackgroundVariant.Dots} gap={18} size={1.15} color="var(--diagram-dot)" />
@@ -570,6 +608,8 @@ export type DiagramCanvasHandle = {
   zoomIn: () => void;
   zoomOut: () => void;
   fit: () => void;
+  /** The middle of what the canvas shows, in diagram coordinates. */
+  centre: () => { x: number; y: number } | null;
   /** Open the label editor on a line. */
   editLabel: (edgeId: string) => void;
 };
@@ -581,6 +621,11 @@ function ZoomApi({ apiRef, editRef }: { apiRef: Ref<DiagramCanvasHandle>; editRe
     zoomIn: () => void flow.zoomIn({ duration: motion(140) }),
     zoomOut: () => void flow.zoomOut({ duration: motion(140) }),
     fit: () => void flow.fitView({ ...FIT, duration: motion(180) }),
+    centre: () => {
+      const pane = document.querySelector(".diagram-flow")?.getBoundingClientRect();
+      if (!pane) return null;
+      return flow.screenToFlowPosition({ x: pane.left + pane.width / 2, y: pane.top + pane.height / 2 });
+    },
   }), [flow, editRef]);
   return null;
 }
@@ -590,17 +635,22 @@ const ignore = () => undefined;
 export const DiagramCanvas = forwardRef<DiagramCanvasHandle, {
   model: DiagramModel;
   fitTick: number;
-  onMove: (moves: Array<{ id: string; x: number; y: number }>) => void;
+  onMove: (moves: Array<{ id: string; x: number; y: number; w?: number; h?: number }>, nudge?: boolean) => void;
   onConnect: (from: { node: string; port: PortName | null }, to: { node: string; port: PortName | null }) => void;
   onRename: (id: string, label: string) => void;
   onSelection: (selection: { nodes: string[]; edges: string[] }) => void;
   onResize?: (id: string, box: LayoutBox) => void;
   onLabel?: (id: string, label: string) => void;
   onBend?: (id: string, bend: number) => void;
+  onAt?: (id: string, at: number) => void;
+  onVia?: (id: string, via: Waypoint[] | null) => void;
+  onReconnect?: (id: string, end: "from" | "to", target: { node: string; port: PortName | null }) => void;
   markedId?: string | null;
   /** Set on a saved diagram: live cursors of others on it. */
   diagramId?: string;
   readOnly?: boolean;
+  /** A small read-only preview: open at a zoom where the text can be read. */
+  readable?: boolean;
   /** Floating controls over the canvas. They sit inside the canvas's React Flow context, so they can read the zoom. */
   overlay?: ReactNode;
 }>(function DiagramCanvas(props, ref) {
@@ -617,15 +667,23 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle, {
         markedId={props.markedId ?? null}
         diagramId={props.diagramId}
         readOnly={props.readOnly}
+        readable={props.readable}
         onMove={props.onMove}
         onResize={props.onResize ?? ignore}
         onLabel={props.onLabel ?? ignore}
         onBend={props.onBend ?? ignore}
+        onAt={props.onAt ?? ignore}
+        onVia={props.onVia ?? ignore}
+        onReconnect={props.onReconnect ?? ignore}
         onConnect={(connection) => {
-          if (!connection.source || !connection.target || connection.source === connection.target) return;
+          if (!connection.source || !connection.target) return;
+          // A new line picks the facing sides, so it follows the blocks when they move; drag an end
+          // onto a point to fix it there. A loop keeps the two points it was drawn between.
+          const loop = connection.source === connection.target;
+          if (loop && connection.sourceHandle === connection.targetHandle) return;
           props.onConnect(
-            { node: connection.source, port: isPort(connection.sourceHandle) ? connection.sourceHandle : null },
-            { node: connection.target, port: isPort(connection.targetHandle) ? connection.targetHandle : null },
+            { node: connection.source, port: loop && isPort(connection.sourceHandle) ? connection.sourceHandle : null },
+            { node: connection.target, port: loop && isPort(connection.targetHandle) ? connection.targetHandle : null },
           );
         }}
       />
