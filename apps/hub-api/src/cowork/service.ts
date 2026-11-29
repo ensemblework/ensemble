@@ -26,6 +26,7 @@ import { addCalendarDays, calendarLabel, weekBounds } from "./dates.js";
 import {
   CALENDAR_WRITE_MESSAGE,
   buildMeetingRecap,
+  currentRecap,
   decisionLines,
   extractiveAnswer,
   meetingPhase,
@@ -321,7 +322,7 @@ function sessionJson(row: {
     title: row.title,
     notes: row.notes,
     ...(withContent ? { content: meetingContent(row) } : {}),
-    recap: row.recap,
+    recap: currentRecap(row.recap),
     status: row.status,
     attachState: row.attachState,
     personIds: row.personIds,
@@ -519,8 +520,9 @@ export async function getMeetingSession(db: Db, userId: string, id: string) {
   const people = await db.person.findMany({ where: { userId, deletedAt: null, id: { in: session.personIds } }, select: { id: true, name: true, email: true } });
   const attendees = session.personIds.map((personId) => ({ id: personId, name: people.find((person) => person.id === personId)?.name ?? personId }));
   const prep = await prepBundle(db, userId, attendees);
-  // The calendar event and an imported transcript of it, however long ago the meeting was.
-  const event = session.artifactId ? await db.artifact.findFirst({ where: { id: session.artifactId, userId, kind: "event", deletedAt: null }, select: { id: true, title: true, ts: true, url: true, metadata: true } }) : null;
+  // The calendar event and an imported transcript of it, however long ago the meeting was. Only for the
+  // owner: their calendar stays private from anyone the space or the meeting is shared with (a join link can hold the passcode).
+  const event = session.artifactId && !isGuestIn(userId) ? await db.artifact.findFirst({ where: { id: session.artifactId, userId, kind: "event", deletedAt: null }, select: { id: true, title: true, ts: true, url: true, metadata: true } }) : null;
   const transcript = event ? await db.meetingNote.findFirst({ where: { userId, eventArtifactId: event.id, externalSource: { not: null }, deletedAt: null }, orderBy: { occurredAt: "desc" }, select: { id: true } }) : null;
   const joinUrl = event ? asRecord(event.metadata).joinUrl : null;
   return {

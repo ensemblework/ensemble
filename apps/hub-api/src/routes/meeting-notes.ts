@@ -63,26 +63,41 @@ function sourceLabel(row: Pick<NoteRow, "externalSource" | "source">, extraction
   return row.externalSource ? originLabel(row.externalSource) : row.source;
 }
 
-const askWords = (value: string) => new Set(normalisedName(value).split(" ").filter((word) => word.length > 2));
+/** Words that say nothing about what is asked: two asks that share only these are different asks. */
+const FILLER = new Set([
+  "the", "and", "for", "with", "from", "into", "onto", "about", "before", "after", "this", "that", "these", "those", "then", "than",
+  "will", "shall", "can", "could", "would", "should", "must", "need", "needs", "let", "lets", "get", "got", "yes", "okay", "please", "just", "also",
+  "you", "your", "our", "ours", "their", "they", "them", "she", "her", "his", "him", "its", "are", "was", "were", "has", "have", "had", "been",
+  "all", "any", "some", "out", "off", "not", "don", "won", "didn", "doesn", "isn", "aren",
+]);
 
-/** Two wordings of one ask: at least `share` of the shorter one's words are in the other. */
-export function sameAsk(a: string, b: string, share: number): boolean {
+const askWords = (value: string) => new Set(normalisedName(value).split(" ").filter((word) => word.length > 2 && !FILLER.has(word)));
+
+/** How alike two wordings of an ask are: the words they share, out of the longer one's words. */
+export function askOverlap(a: string, b: string): number {
   const left = askWords(a);
   const right = askWords(b);
-  if (!left.size || !right.size) return false;
+  if (!left.size || !right.size) return 0;
   let shared = 0;
   for (const word of left) if (right.has(word)) shared += 1;
-  return shared / Math.min(left.size, right.size) >= share;
+  return shared / Math.max(left.size, right.size);
 }
 
 /**
  * The task Ensemble's read proposed for an action item: the read quotes the sentence the item was
- * found in (most of its words), or its title is nearly the item's words.
+ * found in (most of its words), or its title is nearly the item's words. The closest one wins.
  */
 export function readTaskFor(textOfItem: string, ai: unknown): string | null {
   const items = ai && typeof ai === "object" ? list<Record<string, unknown>>((ai as Record<string, unknown>).items) : [];
-  const match = items.find((item) => typeof item.taskId === "string" && ((typeof item.quote === "string" && sameAsk(textOfItem, item.quote, 0.6)) || (typeof item.title === "string" && sameAsk(textOfItem, item.title, 0.8))));
-  return match ? (match.taskId as string) : null;
+  let best: { id: string; score: number } | null = null;
+  for (const item of items) {
+    if (typeof item.taskId !== "string") continue;
+    const quote = typeof item.quote === "string" ? askOverlap(textOfItem, item.quote) : 0;
+    const title = typeof item.title === "string" ? askOverlap(textOfItem, item.title) : 0;
+    const score = Math.max(quote >= 0.6 ? quote : 0, title >= 0.75 ? title : 0);
+    if (score && (!best || score > best.score)) best = { id: item.taskId, score };
+  }
+  return best?.id ?? null;
 }
 
 /** An imported note as the Meetings page and the assistant show it. */

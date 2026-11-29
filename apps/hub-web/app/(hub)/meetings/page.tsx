@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -21,6 +21,7 @@ import { TranscriptImportDialog, type ImportTarget } from "@/components/meetings
 import { RemoteMeetingsDialog } from "@/components/meetings/remote-dialog";
 import { FetchProblem } from "@/components/meetings/fetch-problem";
 import { NoteSourceMark } from "@/components/meetings/note-source";
+import { useImportedMeetings } from "@/components/meetings/imported-pages";
 import "@/components/meetings/meetings.css";
 import { markdownPlainText } from "@ensemble/shared-types";
 
@@ -112,9 +113,6 @@ function SessionProps({
   );
 }
 
-/** Imported meetings per page: the API's `IMPORTED_PAGE` (hub-api routes/meeting-notes.ts). */
-const IMPORTED_PAGE = 50;
-
 /** A meeting not on the pages loaded so far (an older one, or a link from search or a notification), read by id. */
 function NoteById({ id, onDelete }: { id: string; onDelete: (note: ImportedMeetingNote) => void }) {
   const note = useQuery({ queryKey: MEETING_QUERY.note(id), queryFn: () => connectedApi.meetingNote(id), retry: false });
@@ -135,12 +133,8 @@ function MeetingsBody() {
   const client = useQueryClient();
   const toast = useToast();
   const list = useQuery({ queryKey: ["meeting-sessions"], queryFn: api.meetingSessions });
-  const imported = useQuery({ queryKey: ["meetings-imported"], queryFn: () => connectedApi.importedMeetings() });
-  // Older imported meetings, a page at a time (the API sends 50).
-  const [olderPages, setOlderPages] = useState(0);
-  const older = useQueries({
-    queries: Array.from({ length: olderPages }, (_, index) => ({ queryKey: ["meetings-imported", "page", (index + 1) * IMPORTED_PAGE], queryFn: () => connectedApi.importedMeetings((index + 1) * IMPORTED_PAGE) })),
-  });
+  // Imported meetings, a page of 50 at a time.
+  const { query: imported, notes: importedNotes, more: moreImported, loadingOlder, showOlder } = useImportedMeetings();
   const zone = useMeetingZone();
   const sources = useQuery({ queryKey: MEETING_QUERY.sources, queryFn: meetingsApi.sources, staleTime: 60_000 });
   const calendar = useMeetingCalendar();
@@ -284,13 +278,6 @@ function MeetingsBody() {
   const sessionEvent: CalendarEvent | undefined = stripEvent ?? (ownEvent ? { id: ownEvent.id, title: ownEvent.title, start: ownEvent.start, end: null, allDay: false, joinUrl: ownEvent.joinUrl, location: null } : undefined);
   const sessionPeople = (detail.data?.attendees ?? []).filter((person) => person.name && person.name !== person.id);
   const sessions = useMemo(() => newestFirst(list.data?.sessions ?? []), [list.data]);
-  const olderData = older.map((page) => page.data);
-  // A meeting imported since the first page loaded shifts the pages by one; it is shown once.
-  const importedNotes = useMemo(() => [...(imported.data?.notes ?? []), ...olderData.flatMap((page) => page?.notes ?? [])].filter((row, index, all) => all.findIndex((other) => other.id === row.id) === index),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [imported.data, ...olderData]);
-  const moreImported = (olderPages ? older.at(-1)?.data?.more : imported.data?.more) ?? false;
-  const loadingOlder = older.some((page) => page.isLoading);
   const shelf = useMemo<ShelfItem[]>(
     () =>
       [
@@ -415,7 +402,7 @@ function MeetingsBody() {
               {!visible.length ? <li className="work-quiet-state">No meetings match “{search.trim()}”.</li> : null}
             </ul>
             {moreImported ? (
-              <button type="button" className="btn-ghost mt-2 w-full justify-center text-[12.5px]" disabled={loadingOlder} onClick={() => setOlderPages((pages) => pages + 1)}>
+              <button type="button" className="btn-ghost mt-2 w-full justify-center text-[12.5px]" disabled={loadingOlder} onClick={showOlder}>
                 {loadingOlder ? <Spinner size={12} /> : null}Show older meetings
               </button>
             ) : null}

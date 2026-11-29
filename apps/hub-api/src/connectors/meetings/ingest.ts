@@ -12,6 +12,7 @@ import { prisma } from "../../lib/prisma.js";
 import { seriesKeyFor } from "../../cowork/series.js";
 import { normalisedName } from "../../people/identity.js";
 import { placeholderName } from "./speakers.js";
+import { proposalsOf } from "./proposals.js";
 import { upsertArtifact, upsertPerson } from "../ingest.js";
 import type { Proposal, SyncContext, SyncResult } from "../types.js";
 import { decisionsFromMarkdown, dueDate, isMine, itemKey, meFrom, transcriptText, type Me } from "./actions.js";
@@ -230,6 +231,8 @@ export async function ingestMeetings(
     const note = existing
       ? await prisma.meetingNote.update({ where: { id: existing.id }, data, select: { id: true } })
       : await prisma.meetingNote.create({ data: { userId: ctx.userId, externalSource: vendor, externalId: record.id, ...data }, select: { id: true } });
+    // A deleted meeting imported again comes back with the proposed tasks it was deleted with.
+    if (existing?.deletedAt) await prisma.task.updateMany({ where: proposalsOf(ctx.userId, existing.id, existing.deletedAt), data: { deletedAt: null } });
     result.noteIds.push(note.id);
     await queueMeetingAi(prisma, ctx.userId, note.id);
 

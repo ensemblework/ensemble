@@ -58,6 +58,24 @@ export function buildMeetingRecap(input: {
   return lines.join("\n");
 }
 
+const RECAP_LINE = /^(With .*\.|Decisions: .*|Still open: .*)$/;
+
+/**
+ * A recap as it reads now. Recaps saved before this format began with the title and repeated the
+ * notes word for word; when read, they keep only who was there, the decisions and what is still open,
+ * the lines `buildMeetingRecap` adds after the notes.
+ */
+export function currentRecap(recap: string): string {
+  const lines = recap.trim().split("\n");
+  if (!recap.trim() || lines.every((line) => RECAP_LINE.test(line))) return recap.trim();
+  const kept: string[] = [];
+  if (lines.at(-1)?.startsWith("Still open: ")) kept.unshift(lines.pop()!);
+  if (lines.at(-1)?.startsWith("Decisions: ")) kept.unshift(lines.pop()!);
+  if (!kept.length) return "";
+  const people = lines[1] && /^With .*\.$/.test(lines[1]) ? lines[1] : null;
+  return [...(people ? [people] : []), ...kept].join("\n");
+}
+
 export interface CrossMeetingQuery {
   speaker: string | null;
   topic: string | null;

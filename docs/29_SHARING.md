@@ -84,7 +84,7 @@ The space owner's limits apply, whoever adds the person (an Ensemble Node room's
 
 **Context is shared, the owner's inbox is not.** Members see the space's people, projects, repos, meeting notes, documents and work artifacts (files, pull requests, issues, commits, transcripts).
 
-Mail, chat and channel messages and calendar events synced by the owner's apps (`PRIVATE_ARTIFACT_KINDS` in `sharing/context.ts`), and connector sync state, are left out of every list, search, graph and assistant answer a member reaches. Tasks proposed from those messages stay visible. Members read Files → From your apps (`GET /api/artifacts`, `/api/artifacts/:id`); only the owner removes an item.
+Mail, chat and channel messages and calendar events synced by the owner's apps (`PRIVATE_ARTIFACT_KINDS` in `sharing/context.ts`), and connector sync state, are left out of every list, search, graph and assistant answer a member reaches. Meeting notes opened by a member, a share or a link come without their calendar event, join link or transcript link. Tasks proposed from those messages stay visible. Members read Files → From your apps (`GET /api/artifacts`, `/api/artifacts/:id`); only the owner removes an item.
 
 **Trash.** Items in Trash are unavailable to members, recipients and link visitors (`resourceTitle` in `sharing/store.ts` and `pages/store.ts` check `deletedAt`). Restore brings the item back with its shares and links.
 

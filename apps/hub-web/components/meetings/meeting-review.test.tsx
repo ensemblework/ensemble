@@ -19,6 +19,7 @@ import { ImportMenu } from "./import-menu.js";
 import { CalendarMeetings } from "./calendar-meetings.js";
 import { TranscriptImportDialog } from "./import-dialog.js";
 import { MeetingCues } from "../today/meeting-cues.js";
+import { useImportedMeetings } from "./imported-pages.js";
 
 (globalThis as { React?: typeof React }).React = React;
 // next/link schedules its prefetch with self.requestIdleCallback.
@@ -220,6 +221,36 @@ test("the import dialog ticks only people the transcript lists as attendees, and
     assert.equal(state["Dana Whitfield"], false, "a speaker not listed: offered, not ticked");
     assert.equal(state["Unknown Speaker"], null, "a stand-in: nothing to add");
     assert.equal(state["Guest 1"], null);
+  } finally {
+    fetch.restore();
+    await view.done();
+  }
+});
+
+test("Show older meetings adds the next page to the list, and the button goes when there are no more", async () => {
+  const fetch = stubFetch((call) => {
+    if (call.path === "/api/meetings/imported") return json({ notes: [note({ id: "n1", title: "Replay review" })], more: true });
+    if (call.path === "/api/meetings/imported?skip=50") return json({ notes: [note({ id: "n2", title: "Partner kickoff" })], more: false });
+    return undefined;
+  });
+  function Shelf() {
+    const imported = useImportedMeetings();
+    return (
+      <div>
+        <ul>{imported.notes.map((row) => <li key={row.id}>{row.title}</li>)}</ul>
+        {imported.more ? <button type="button" onClick={imported.showOlder}>Show older meetings</button> : null}
+      </div>
+    );
+  }
+  const view = await mount(<Shelf />);
+  try {
+    await wait();
+    const titles = () => [...view.host.querySelectorAll("li")].map((row) => row.textContent);
+    assert.deepEqual(titles(), ["Replay review"]);
+    await act(async () => ([...view.host.querySelectorAll("button")].find((button) => button.textContent === "Show older meetings")!).click());
+    await wait();
+    assert.deepEqual(titles(), ["Replay review", "Partner kickoff"], "the older page is on the list");
+    assert.equal([...view.host.querySelectorAll("button")].some((button) => button.textContent === "Show older meetings"), false);
   } finally {
     fetch.restore();
     await view.done();
