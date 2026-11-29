@@ -95,7 +95,7 @@ async function proposePlan(scope: NodeScope, input: PlanInput, fix: string): Pro
   if (!found) for (const target of nodes.values()) target.handle = (await prisma.nodeRoomMember.findFirstOrThrow({ where: { roomId: room.id, nodeId: target.node.id } })).handle;
   const visibleTo = await planVisibility(prisma, node.userId, room, room.id === scope.room.id ? scope.privateTo : null);
   try {
-    return await createPlan(prisma, { lead: node, turnId: scope.turnId, room, originRoomId: scope.room.id, originPrivate: Boolean(scope.privateTo), visibleTo, plan: input, nodes, ownerWords: scope.ownerWords ?? null });
+    return await createPlan(prisma, { lead: node, turnId: scope.turnId, room, originRoomId: scope.room.id, originPrivate: Boolean(scope.privateTo), visibleTo, plan: input, nodes, ownerWords: scope.ownerMessage || null });
   } catch (error) {
     if (error instanceof PlanError) throw new ToolBlockedError(error.message);
     throw error;
@@ -181,7 +181,7 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
       name: "node_plan_revise",
       area: "tasks",
       description:
-        "Change a plan you lead while it runs, in one call. When your owner changes what they asked for: amend (text: their words as written, left out for the message you answer; steps: the step ids it touches, left out for every unfinished step): working steps get it in their session or redo with it, finished steps you name redo with it, and every packet carries it from now on; restate the rules it changes as constraints notes. " +
+        "Change a plan you lead while it runs, in one call. When your owner changes what they asked for: amend (their message this turn answers is taken as written; in a turn they did not start, text: their words quoted exactly; steps: the step ids it touches, left out for every unfinished step): working steps get it in their session or redo with it, finished steps you name redo with it, and every packet carries it from now on; restate the rules it changes as constraints notes. " +
         "Also: new constraints (they apply to every step's next instructions; an empty string clears one; notes replace the list; parallel changes only steps that have not started), " +
         "steps to add (after may name new step ids, existing step ids from the card, or @handle for that node's latest step; an integration step names its builds in integrates; replaces: the id of a step this one takes over, with another member, agent, model or brief; a working step is stopped first), waiting steps to cancel, requirements to add or defer with a reason, " +
         "artifacts with a new hash or version (finished steps that used the old one hold a conflict), and resolve for conflicts: forward redoes the step with the new version, keep accepts its result as it is.",
@@ -197,7 +197,7 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
           resolve: z.array(z.object({ step: z.string().max(60), how: z.enum(["forward", "keep"]) }).strict()).max(30).optional(),
           amend: z
             .object({
-              text: z.string().trim().min(1).max(4000).optional().describe("Your owner's change in their own words. Left out: the owner's message this turn answers."),
+              text: z.string().trim().min(1).max(4000).optional().describe("Only in a turn your owner did not start: their change, quoted exactly from their message. In a turn their message started, that message is taken as written."),
               steps: z.array(z.string().trim().min(1).max(60)).max(30).optional().describe("Step ids (or @handle for that member's latest step) the change touches. Left out: every step not finished yet."),
             })
             .strict()
@@ -245,8 +245,9 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
         });
         if (members) problems.push(...selfWorkProblems(added.map((step) => ({ id: step.id, kind: step.kind, worker: nodes.get(step.to)?.node.id ?? step.to })), node.id, members));
         // The owner's change: their words (as written, else the message this turn answers) and the steps it touches.
-        const amendText = input.amend ? (input.amend.text ?? scope.ownerWords ?? "").trim() : "";
-        if (input.amend && !amendText) problems.push("amend needs your owner's words (text): this turn has no message of theirs to take them from.");
+        // The owner's change: the message of theirs this turn answers, as written; in a turn they did not start, the words you quote.
+        const amendText = input.amend ? (scope.ownerMessage?.trim() || input.amend.text?.trim() || "") : "";
+        if (input.amend && !amendText) problems.push("amend needs your owner's words (text): this turn has no message of theirs to take them from. Quote the message in which they asked for the change.");
         const amendSteps = (input.amend?.steps ?? []).map((ref) => {
           const id = resolve(ref);
           if (!existing.has(id)) problems.push(`amend names “${ref}”, which is not a step of this plan.`);

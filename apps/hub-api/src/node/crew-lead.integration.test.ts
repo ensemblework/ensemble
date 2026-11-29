@@ -266,7 +266,8 @@ test("a working step whose work could not hear the change is done again with it,
   const plan = (await loadPlan(h.prisma, planId))!.data;
   assert.deepEqual(plan.steps[0]!.attempts.map((row) => [row.reason, row.outcome]), [["first", "blocked"], ["amend", "done"]], "redone with the change instead of left blocked");
   const redo = seen.filter((turn) => turn.slug === "researcher")[1]!;
-  assert.match(redo.transcript, /Your owner changed what they asked for after your part was first given\. Their words, as written:\n“Use monthly prices, not yearly\.”/);
+  // The change is the owner's own message as they wrote it, not the lead's rewording of it.
+  assert.match(redo.transcript, /Your owner changed what they asked for after your part was first given\. Their words, as written:\n“@manager use monthly prices”/);
   assert.equal(plan.status, "succeeded");
   assert.equal(seen.filter((turn) => turn.slug === "manager" && turn.transcript.includes("one re-plan turn")).length, 0, "no re-plan for a blocked step");
 });
@@ -293,4 +294,24 @@ test("a working step can be replaced: its run stops and the new step takes its p
   const stopped = await h.prisma.workspaceJob.findUniqueOrThrow({ where: { id: old.job.id } });
   assert.ok(stopped.status === "cancelled" || stopped.cancelRequestedAt, `the old run is stopped (${stopped.status})`);
   assert.ok(await h.prisma.nodeRun.count({ where: { planId, planStep: plan.steps[1]!.id } }), "the new step has its own run");
+});
+
+test("only the owner's own message is stored as their words: a turn they did not start cannot amend from their old messages", async () => {
+  const mira = await person("Mira");
+  const { room } = await crew(mira, ["manager", "researcher"]);
+  let planId = "";
+  script = (turn) => {
+    if (turn.slug === "researcher") return { calls: [{ name: "node_step_report", arguments: { outcome: "blocked", summary: "The vendors' sites are down.", blockedBy: "missing_access" } }], then: "(no reply)" };
+    // The lead's re-plan turn (nobody wrote anything new) tries to pass a change on from the owner's earlier words.
+    if (turn.slug === "manager" && turn.transcript.includes("one re-plan turn")) return { calls: [{ name: "node_plan_revise", arguments: { plan: planId, amend: {} } }], then: "(no reply)" };
+    if (turn.slug === "manager" && turn.transcript.includes("compare the vendors")) return { calls: [{ name: "node_assign", arguments: { to: "researcher", deliverable: "Compare the three vendors' prices." } }], then: "On it." };
+    return { text: "(no reply)" };
+  };
+  await post(mira, room.id, "@manager compare the vendors", { settle: false });
+  planId = (await until(() => h.prisma.nodeMission.findFirst({ where: { originRoomId: room.id } }), "the plan")).id;
+  await settleTurns();
+  assert.match(toolResults.join("\n"), /amend needs your owner's words/);
+  const plan = (await loadPlan(h.prisma, planId))!.data;
+  assert.deepEqual(plan.ownerWords?.changes ?? [], [], "the owner's request was not stored again as a change");
+  assert.deepEqual(plan.steps[0]!.attempts.map((row) => row.reason), ["first"], "and nothing was redone for it");
 });

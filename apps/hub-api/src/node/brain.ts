@@ -541,6 +541,8 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
       plan: turn.planId ? { planId: turn.planId, planStep: turn.planStep } : null,
       signal: deps.signal,
       ownerWords: ownerWords || step || fromNonOwner ? ownerWords : await ownerLastWords(prisma, room.id, owner, thread.where),
+      // Only the owner's own message that started this turn is ever stored as their words (plans, amendments).
+      ownerMessage: trigger && trigger.authorKind === "human" && trigger.userId === owner && !fromNonOwner && !step ? ownerWords : "",
     }),
   ), coordinating);
   // A conversation turn offers the advanced browser and capture tools only for that work (node/skills.ts).

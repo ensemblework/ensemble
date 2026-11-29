@@ -55,6 +55,11 @@ export type NodeScope = {
   signal?: AbortSignal;
   /** What the owner wrote (this turn's new messages, or their last ones in this thread when it carries on work): web_task acts on a site by their words. */
   ownerWords?: string;
+  /**
+   * The owner's own message(s) this turn was started by, as written; empty when they did not start it (a plan's
+   * report, re-plan or unblock turn, a run's end, a routine). Only these are stored as the owner's words of a plan.
+   */
+  ownerMessage?: string;
 };
 
 /** Whether the owner let this node read files on their paired computers (off unless they turned it on). */
@@ -462,7 +467,7 @@ export function nodeTools(scope: NodeScope): AnyHubTool[] {
             originRoomId: scope.room.id,
             originPrivate: Boolean(scope.privateTo),
             visibleTo,
-            ownerWords: scope.ownerWords ?? null,
+            ownerWords: scope.ownerMessage || null,
             step: {
               node: target,
               handle: member.handle,
