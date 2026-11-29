@@ -8,7 +8,9 @@
  *
  * Whether a call runs is the policy's (device-tools/policy.ts), like the node's other tools: opening
  * or capturing a public page does not ask (unless the owner turned `askBeforeBrowsing` on); this
- * computer's own or its network's addresses ask once per address (`browse`); starting an app asks
+ * computer's own or its network's addresses ask once per address (`browse`); a page file asks once
+ * per folder, like any use of it (`browse` in a folder the owner shares; never in the node's own
+ * folder), and opens only from that folder (browser/local-pages.ts); starting an app asks
  * once per folder (`run`, in the OS sandbox, capture/sandbox.ts), never in the node's own folder;
  * calls on the operation's own tabs, apps and files do not ask.
  */
@@ -16,7 +18,8 @@ import { mkdir } from "node:fs/promises";
 import type { FastifyInstance } from "fastify";
 import { env } from "../config.js";
 import { browserBroker, runningBroker } from "../browser/index.js";
-import { checkUrl } from "../browser/broker.js";
+import { BrowserError, checkUrl } from "../browser/broker.js";
+import { LocalPageError, localPagePath, resolveLocalPage } from "../browser/local-pages.js";
 import { isBrowserTool, runBrowserTool } from "../browser/tools.js";
 import { genericRecipe, recipeFor } from "../browser/shop/recipes.js";
 import { captureService } from "../capture/index.js";
@@ -30,7 +33,7 @@ import { capturedFiles, finishedFiles, recordCaptures, type CapturedFile } from 
 import { operationEvidenceDir } from "../evidence/files.js";
 import { evidencePayload } from "../evidence/upload.js";
 import type { PolicyInput } from "./policy.js";
-import { toolFolderFor, type ToolFolder } from "./folders.js";
+import { pageFolders, toolFolderFor, type ToolFolder } from "./folders.js";
 import { publicWebAddress } from "./http.js";
 import type { LoginInfo } from "../logins/requests.js";
 
@@ -51,11 +54,33 @@ function shopOrigins(input: Record<string, unknown>): string[] {
 }
 
 /**
- * What a call acts on, for the policy: a page's origin, the folder an app starts in, or nothing
- * (the operation's own tabs, apps and files). Throws for an address or folder the floor refuses.
+ * The folder a page file lies in, of those the node may open pages from (`pageFolders`): the innermost
+ * that holds it. Refused, naming the folders by their labels, outside them or for a file the floor keeps.
+ */
+async function pageFolder(request: CaptureRequest, page: string): Promise<ToolFolder> {
+  const folders = await pageFolders(request);
+  const label = (path: string) => folders.find((folder) => folder.path === path)?.label ?? path;
+  try {
+    const found = await resolveLocalPage(page, folders.map((folder) => folder.path), label);
+    return folders.find((folder) => folder.path === found.root)!;
+  } catch (error) {
+    if (error instanceof LocalPageError) throw new BrowserError(error.code, error.message);
+    throw error;
+  }
+}
+
+/**
+ * What a call acts on, for the policy: a page's origin, the folder a page file or an app is in, or
+ * nothing (the operation's own tabs, apps and files). Throws for an address or folder the floor refuses.
  */
 export async function captureScope(request: CaptureRequest): Promise<{ folder: ToolFolder | null; input: Omit<PolicyInput, "mission" | "attended" | "grants"> } | null> {
   const url = typeof request.input.url === "string" && URL_TOOLS.has(request.name) ? request.input.url : null;
+  // A page file, or the address this work's browser shows one at (copied from a snapshot): judged as its folder.
+  const page = url ? (localPagePath(url) ? url : (runningBroker()?.localFile(request.operation, url) ?? null)) : null;
+  if (page) {
+    const folder = await pageFolder(request, page);
+    return { folder, input: { capability: "browse", target: folder.path, label: folder.label, scope: "folder", own: folder.own } };
+  }
   if (url) {
     const origin = new URL(checkUrl(url)).origin;
     return { folder: null, input: { capability: "browse", target: origin, label: origin, scope: "origin", publicWeb: await publicWebAddress(origin) } };
@@ -131,10 +156,12 @@ export async function runNodeCapture(app: Pick<FastifyInstance, "prisma">, clien
   const input = folder && request.name === "capture_app_start" ? { ...request.input, cwd: folder.path } : request.input;
   // The node's run profile with the internet off: its browser opens only this computer's own addresses.
   const loopbackOnly = !request.network;
+  // A page file opens only from the folder the policy judged (`captureScope`).
+  const localRoots = folder && request.name !== "capture_app_start" ? [folder.path] : undefined;
   const result = isBrowserTool(request.name)
-    ? await runBrowserTool(browserBroker(), request.name, input, { operation, evidenceDir, loopbackOnly })
+    ? await runBrowserTool(browserBroker(), request.name, input, { operation, evidenceDir, loopbackOnly, ...(localRoots ? { localRoots } : {}) })
     : isCaptureTool(request.name)
-      ? await runCaptureTool(await captureService(), request.name, input, { operation, evidenceDir, network: request.network, loopbackOnly })
+      ? await runCaptureTool(await captureService(), request.name, input, { operation, evidenceDir, network: request.network, loopbackOnly, ...(localRoots ? { localRoots } : {}) })
       : { ok: false as const, error: { code: "bad_input", message: `Unknown tool ${request.name}.` } };
   const files = [...(result.ok ? capturedFiles(result.result) : []), ...finishedFiles(runningBroker()?.takeFinished(operation) ?? [])];
   const { evidence, refused } = await keepEvidence(app, client, { nodeId: request.nodeId, operation, uploadId: request.uploadId }, files);

@@ -25,6 +25,7 @@ import { truncateText } from "../lib/text.js";
 import { SELECT_API, LIVE_API, LOGIN_CHECKS_API, CodeAnswer, NODE_FILE_MAX_BYTES, NODE_FILES_API, NODE_TOOL_FOREGROUND_MS, NODE_TOOL_MAX_SECONDS, NODE_TOOL_WRITE_BYTES, NODE_TOOLS_OWN_FOLDER, NodeCaptureAnswer, NodeToolAsk, NodeToolRequest, WEB_TOOLS } from "../remote/contract.js";
 import { BROWSER_TOOLS } from "../browser/tool-specs.js";
 import { findInSnapshot } from "../browser/find.js";
+import { pageInFolders } from "../browser/local-pages.js";
 import { moneyClick, moneyClickMessage, moneyInForm, moneyOnPage, refLabel, unknownTargetMessage, unnamedOnPayment } from "../browser/risky.js";
 import { CAPTURE_TOOLS } from "../capture/tool-specs.js";
 import { dangerousCommand, dangerousMessage, needsAdministrator } from "../device-tools/dangerous.js";
@@ -1090,6 +1091,9 @@ function onlyIn(tool: AnyHubTool, folders: readonly string[]): AnyHubTool {
       const folder = tool.name === "capture_app_start" ? given?.cwd : given?.folder;
       if (typeof folder === "string" && !allowed(folder)) throw new ToolBlockedError(`You may only use ${named}.`, "Those are the folders your node gave you; report what needs another folder.");
       if (typeof folder !== "string" && FOLDER_TOOLS.has(tool.name)) throw new ToolBlockedError(`Name the folder: you may only use ${named}.`, "Those are the folders your node gave you.");
+      // A page file opens only from its own folders too (browser_wait's url is a pattern, not a page).
+      const url = (input as { url?: unknown } | null)?.url;
+      if (tool.name !== "browser_wait" && typeof url === "string" && pageInFolders(url, folders) === false) throw new ToolBlockedError(`You may only open page files in ${named}.`, "Those are the folders your node gave you; report what needs another folder.");
       return tool.run(ctx, input as never);
     },
   } as AnyHubTool;
