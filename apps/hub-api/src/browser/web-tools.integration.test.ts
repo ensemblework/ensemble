@@ -31,6 +31,29 @@ const LONG = "This page is about the PlayStation 5 and what it costs in shops ac
 const page = (title: string, body: string, head = "") => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>${head}</head><body style="margin:0;font:16px sans-serif">${body}</body></html>`;
 
 const PAGES: Record<string, string> = {
+  "/product": page(
+    "PS5 Slim",
+    `<main><h1>PlayStation 5 Slim (Disc)</h1><p id="loading">Loading offers…</p><div class="offer"><span>₹54,990</span>
+    <button onclick="document.title='CARTED'">Add to Cart</button> <button onclick="document.title='BOUGHT'">Buy Now</button></div>
+    <label>Delivery <select id="slot"><option value="std">Standard</option><option value="exp">Express (₹99)</option></select></label>
+    <a href="#specs" onclick="document.title='SPECS'">Specifications</a>
+    <button id="labelled" aria-labelledby="po-text" onclick="document.title='ORDERED'"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt=""></button><span id="po-text">Place your order</span>
+    <button id="icon" onclick="document.title='BOUGHT-ICON'"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="Buy now"></button>
+    <form onsubmit="document.title='SUBMITTED'; return false"><input aria-label="Card holder" id="holder"><button type="submit">Place order</button></form></main>
+    <script>setTimeout(() => document.getElementById("loading").remove(), 600)</script>`,
+  ),
+  // An app shell that scrolls inside its own box (the page is one screen tall), with the fares far down in it.
+  "/inner-scroll": page(
+    "Flights",
+    `<div style="position:fixed;inset:0;overflow:auto"><div style="height:2400px;background:#fafafa">Results load below.</div>
+    <table id="fares" style="width:600px"><tr><th>Airline</th><th>Fare</th></tr><tr><td>IndiGo</td><td>₹4,812</td></tr><tr><td>Air India</td><td>₹5,190</td></tr></table>
+    <div style="height:1200px"></div></div>`,
+  ),
+  // A table placed outside the document (a drawer below the fold): measured by the page, its clip had no height.
+  "/off-page": page(
+    "Hotels",
+    `<p>Results for next Friday. ${LONG}</p><table id="fares" style="position:fixed;top:900px;width:600px"><tr><th>Airline</th><th>Fare</th></tr><tr><td>IndiGo</td><td>₹4,812</td></tr></table>`,
+  ),
   "/hygiene": page(
     "Hygiene",
     `<h1>News</h1><p>${LONG}</p>
@@ -146,6 +169,7 @@ function store(request: IncomingMessage, response: ServerResponse, path: string,
 }
 
 let server: Server;
+let busy = 0;
 /** The server by its address: this computer's own, where page hygiene stays out of an app under test. */
 let base = "";
 /** The same server under a public-looking name (the browsers map it to 127.0.0.1), for pages a node browses. */
@@ -161,6 +185,17 @@ test.before(async () => {
     if (path === "/paper.pdf") {
       response.writeHead(200, { "content-type": "application/pdf", "content-length": String(PDF.length) });
       response.end(PDF);
+      return;
+    }
+    if (path === "/to-never" || path === "/to-never-pdf") {
+      response.writeHead(302, { location: `${site}${path === "/to-never" ? "/article" : "/paper.pdf"}` });
+      response.end();
+      return;
+    }
+    if (path === "/busy.pdf") {
+      busy += 1;
+      response.writeHead(busy === 1 ? 503 : 200, { "content-type": busy === 1 ? "text/html" : "application/pdf" });
+      response.end(busy === 1 ? "<html><body>Busy</body></html>" : PDF);
       return;
     }
     if (path === "/refused" && /(?:^|;\s*)pw=1/.test(request.headers.cookie ?? "")) {
@@ -328,9 +363,16 @@ test("browser_fetch keeps a PDF as a report and refuses a web page; browser_down
     assert.deepEqual(capturedFiles(file), [{ path: file.path, kind: "report", held: false }]);
     const named = resultOf<{ name: string }>(await runBrowserTool(broker, "browser_fetch", { url: `${base}/paper.pdf`, name: "BMD-45" }, context));
     assert.equal(named.name, "BMD-45.pdf", "the type's extension is added");
+    // A web page is read for its text rather than refused; a busy server is asked again.
     const html = await runBrowserTool(broker, "browser_fetch", { url: `${base}/article` }, context);
-    assert.equal(!html.ok && html.error.code, "bad_input");
-    assert.match(!html.ok ? html.error.message : "", /web page, not a file/);
+    const read = resultOf<{ page: boolean; text: string; title: string; note: string }>(html);
+    assert.equal(read.page, true);
+    assert.match(read.text, /825 GB/);
+    assert.match(read.note, /web page, not a file/);
+    assert.match(summaryOf(html), /is a web page/);
+    const again = resultOf<{ mime: string }>(await runBrowserTool(broker, "browser_fetch", { url: `${base}/busy.pdf` }, context));
+    assert.equal(again.mime, "application/pdf");
+    assert.equal(busy, 2);
     const missing = await runBrowserTool(broker, "browser_fetch", { url: `${base}/nothing.pdf` }, context);
     assert.match(!missing.ok ? missing.error.message : "", /404/);
 
@@ -436,6 +478,95 @@ test("browser_shop: Amazon's ZIP before its prices, a refusing store read cleanl
     assert.equal(capturedFiles(result).length, 5);
     // Only tabs kept for the owner stay open.
     assert.deepEqual((await broker.list(context.operation)).map((tab) => tab.tab), [target.tab]);
+  } finally {
+    await broker.shutdown();
+  }
+});
+
+test("a focus inside a box that scrolls itself is captured, never an empty clip; a closed tab falls back to the open one for a read; seconds are a wait", { skip, timeout: 90_000 }, async () => {
+  const { broker, context } = setup("inner");
+  try {
+    const opened = resultOf<{ tab: string }>(await runBrowserTool(broker, "browser_open", { url: `${base}/inner-scroll` }, context));
+    const shot = await runBrowserTool(broker, "browser_screenshot", { tab: opened.tab, focus: "the fares table" }, context);
+    const file = resultOf<{ path: string }>(shot);
+    assert.ok(pngSize(file.path).height > 0);
+    const offTab = resultOf<{ tab: string }>(await runBrowserTool(broker, "browser_open", { url: `${base}/off-page` }, context)).tab;
+    const off = await runBrowserTool(broker, "browser_screenshot", { tab: offTab, focus: "the fares table" }, context);
+    assert.ok(pngSize(resultOf<{ path: string }>(off).path).height > 0);
+
+    const stale = await runBrowserTool(broker, "browser_snapshot", { tab: "t9999", mode: "interactive" }, context);
+    assert.ok(stale.ok, JSON.stringify(stale));
+    assert.match(summaryOf(stale), /There is no tab t9999; this is t\d+, the tab you used last/);
+    // Acting on a tab that is gone is still refused: its refs belong to another page.
+    const click = await runBrowserTool(broker, "browser_click", { tab: "t9999", ref: "e1" }, context);
+    assert.equal(!click.ok && click.error.code, "not_found");
+
+    const waited = await runBrowserTool(broker, "browser_wait", { tab: opened.tab, seconds: 1 }, context);
+    assert.match(summaryOf(waited), /Done after \d+ ms/);
+  } finally {
+    await broker.shutdown();
+  }
+});
+
+test("on the computer: browser_find, choosing an option, waiting a text away, and never a click that buys or fills a cart", { skip, timeout: 90_000 }, async () => {
+  const { broker, context } = setup("actions");
+  try {
+    const tab = resultOf<{ tab: string }>(await runBrowserTool(broker, "browser_open", { url: `${base}/product` }, context)).tab;
+    const gone = await runBrowserTool(broker, "browser_wait", { tab, textGone: "Loading offers", timeoutMs: 5_000 }, context);
+    assert.match(summaryOf(gone), /Done after \d+ ms/);
+    const found = resultOf<{ total: number; lines: string[] }>(await runBrowserTool(broker, "browser_find", { tab, query: "54,990" }, context));
+    assert.equal(found.total, 1);
+    const snapshot = resultOf<{ snapshot: string }>(await runBrowserTool(broker, "browser_snapshot", { tab }, context)).snapshot;
+    const ref = (name: string) => new RegExp(`${name}[^\\n]*\\[ref=(e\\d+)\\]`).exec(snapshot)![1]!;
+    for (const button of ['button "Add to Cart"', 'button "Buy Now"']) {
+      const click = await runBrowserTool(broker, "browser_click", { tab, ref: ref(button) }, context);
+      assert.equal(!click.ok && click.error.code, "refused", `${button}: ${JSON.stringify(click)}`);
+    }
+    const page = broker.pageFor(context.operation, tab);
+    assert.equal(await page.title(), "PS5 Slim", "neither button was pressed");
+    const chose = await runBrowserTool(broker, "browser_select_option", { tab, ref: ref("combobox"), values: ["Express (₹99)"] }, context);
+    assert.match(summaryOf(chose), /Chose “exp”|Chose “Express/);
+    assert.equal(await page.locator("#slot").inputValue(), "exp");
+    // Named by aria-labelledby or an image's alt, the accessible name is what counts.
+    // An icon button: the snapshot names only its image; the button, and the image in it, are both the purchase.
+    const icon = /- button \[ref=(e\d+)\]:\n\s+- img "Buy now" \[ref=(e\d+)\]/.exec(snapshot)!;
+    for (const target of [ref('button "Place your order"'), icon[1]!, icon[2]!]) {
+      const click = await runBrowserTool(broker, "browser_click", { tab, ref: target }, context);
+      assert.equal(!click.ok && click.error.code, "refused", `${target}: ${JSON.stringify(click)}`);
+    }
+    // Enter in the form's field, or on its focused order button, is the same purchase.
+    const typed = await runBrowserTool(broker, "browser_type", { tab, ref: ref('textbox "Card holder"'), text: "Mira Chen", submit: true }, context);
+    assert.equal(!typed.ok && typed.error.code, "refused", JSON.stringify(typed));
+    await page.locator("form button").focus();
+    const pressed = await runBrowserTool(broker, "browser_press", { tab, key: "Enter" }, context);
+    assert.equal(!pressed.ok && pressed.error.code, "refused", JSON.stringify(pressed));
+    assert.equal(await page.title(), "PS5 Slim", "nothing was ordered");
+    // Typing without submit, and Enter where nothing buys, go through.
+    assert.ok((await runBrowserTool(broker, "browser_type", { tab, ref: ref('textbox "Card holder"'), text: "Mira Chen" }, context)).ok);
+    const specs = await runBrowserTool(broker, "browser_click", { tab, ref: ref('link "Specifications"') }, context);
+    assert.ok(specs.ok, JSON.stringify(specs));
+    assert.equal(await page.title(), "SPECS");
+  } finally {
+    await broker.shutdown();
+  }
+});
+
+test("browser_fetch follows a redirect only to where the work may go: never into a site the owner marked never captured, nor off this computer when the internet is off", { skip, timeout: 60_000 }, async () => {
+  const evidenceDir = join(root, "evidence", "redirects");
+  mkdirSync(evidenceDir, { recursive: true });
+  const broker = new BrowserBroker({ dataHome: join(root, "data-redirects"), args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`], privacy: () => ({ neverCapture: [HOST] }) });
+  const context = { operation: "job-redirects", evidenceDir };
+  const offline = { operation: "job-redirects-offline", evidenceDir, loopbackOnly: true };
+  broker.operation(context.operation, { evidenceDir });
+  try {
+    for (const path of ["/to-never", "/to-never-pdf"]) {
+      const fetched = await runBrowserTool(broker, "browser_fetch", { url: `${base}${path}` }, context);
+      assert.equal(!fetched.ok && fetched.error.code, "refused", `${path}: ${JSON.stringify(fetched)}`);
+      assert.match(!fetched.ok ? fetched.error.message : "", /never captured/);
+    }
+    const away = await runBrowserTool(broker, "browser_fetch", { url: `${base}/to-never-pdf` }, offline);
+    assert.equal(!away.ok && away.error.code, "refused", JSON.stringify(away));
+    assert.match(!away.ok ? away.error.message : "", /internet off/);
   } finally {
     await broker.shutdown();
   }
