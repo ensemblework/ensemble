@@ -1138,7 +1138,7 @@ export class BrowserBroker {
   }
 
   /** Starts or stops a video (screencast) or a Playwright trace of a tab. */
-  async record(operation: string, id: string, input: { kind: "video" | "trace"; action: "start" | "stop"; fps?: number; name?: string }): Promise<{ tab: string; recording: "video" | "trace" | null; file?: MediaFile }> {
+  async record(operation: string, id: string, input: { kind: "video" | "trace"; action: "start" | "stop"; fps?: number; name?: string }): Promise<{ tab: string; recording: "video" | "trace" | null; file?: MediaFile; note?: string }> {
     const tab = this.tab(operation, id, input.action === "start" ? "observe" : "close");
     const op = this.op(operation);
     if (input.action === "start") {
@@ -1148,7 +1148,7 @@ export class BrowserBroker {
       if (scan.site === "never") throw new BrowserError("refused", "The owner marked this site as never captured.");
       const dir = this.evidenceDir(operation);
       if (input.kind === "video") {
-        // Ensemble's own encoder is installed on first use when there is none (capture/encoder.ts).
+        // Ensemble's own encoder is installed on first use when there is none (capture/encoder.ts); `note` tells the install once.
         const found = await videoEncoder({ dataHome: this.dataHome(), offline: Boolean(op.options.loopbackOnly) });
         const choice = found.choice;
         if (!choice) throw new BrowserError("unavailable", found.message ?? "No video encoder on this computer.");
@@ -1180,7 +1180,7 @@ export class BrowserBroker {
           throw new BrowserError("failed", `Could not start recording: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`);
         }
         tab.recording = { kind: "video", video, watch };
-        return { tab: tab.id, recording: "video" };
+        return { tab: tab.id, recording: "video", ...(found.note ? { note: found.note } : {}) };
       }
       // A trace records every page of its context, so every page there must be this work's own.
       const foreign = tab.entry.context.pages().some((page) => {

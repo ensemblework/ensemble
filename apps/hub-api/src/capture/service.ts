@@ -375,10 +375,11 @@ export class CaptureService {
       return desktop.video(request.evidenceDir, durationMs / 1000, input.name);
     }
     if (target.kind === "gui") return this.guiVideo(request, target, durationMs, input);
-    // Ensemble's own encoder is installed on first use when there is none (capture/encoder.ts).
-    const encoder = await videoEncoder({ dataHome: this.dataHome(), offline: Boolean(request.loopbackOnly) });
-    const choice = encoder.choice;
-    if (!choice) throw new CaptureError("unavailable", encoder.message ?? "No video encoder on this computer.");
+    // Ensemble's own encoder is installed on first use when there is none (capture/encoder.ts); its note goes with the file, once.
+    const found = await videoEncoder({ dataHome: this.dataHome(), offline: Boolean(request.loopbackOnly) });
+    const choice = found.choice;
+    if (!choice) throw new CaptureError("unavailable", found.message ?? "No video encoder on this computer.");
+    const noted = (file: MediaFile): MediaFile => (found.note ? { ...file, note: found.note } : file);
     const truncatedByLimit = input.durationSec * 1000 > maxMs;
 
     let page: Page;
@@ -436,7 +437,7 @@ export class CaptureService {
           throw error;
         }
         const file = await encoder.finish();
-        return { ...file, held: Boolean(held), ...(held ? { reason: held } : {}), truncated: truncatedByLimit || file.truncated, url: hideSecrets(redactRequestUrl(page.url()), rules) };
+        return noted({ ...file, held: Boolean(held), ...(held ? { reason: held } : {}), truncated: truncatedByLimit || file.truncated, url: hideSecrets(redactRequestUrl(page.url()), rules) });
       }
 
       const fps = Math.min(30, Math.max(5, Math.round(input.fps ?? 25)));
@@ -457,9 +458,9 @@ export class CaptureService {
           throw failed;
         }
         const file = stopped.file!;
-        return { ...file, truncated: truncatedByLimit || file.truncated };
+        return noted({ ...file, truncated: truncatedByLimit || file.truncated });
       }
-      return await this.recordAppPage(request, page, { choice, fps, durationMs, maxMs, name, steps: input.steps ?? [], truncatedByLimit });
+      return noted(await this.recordAppPage(request, page, { choice, fps, durationMs, maxMs, name, steps: input.steps ?? [], truncatedByLimit }));
     } finally {
       if (release) await release();
     }
