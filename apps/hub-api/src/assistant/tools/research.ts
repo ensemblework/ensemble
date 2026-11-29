@@ -47,6 +47,8 @@ export const researchTools: AnyHubTool[] = [
     }),
     isWrite: false,
     risk: "low",
+    // Reads of public services for this call only: they run beside the step's other reads, wherever they are offered (a node offers them as its own).
+    parallelSafe: true,
     async run(_ctx, input) {
       const found = await guarded(
         () => searchPapers(input.query, { limit: input.limit ?? 6, fromYear: input.fromYear, toYear: input.toYear, sort: input.sort ?? "relevance", abstractChars: 320 }),
@@ -70,6 +72,7 @@ export const researchTools: AnyHubTool[] = [
     input: z.object({ paper: PaperRef }),
     isWrite: false,
     risk: "low",
+    parallelSafe: true,
     async run(_ctx, input) {
       const found = await guarded(() => paperCode(input.paper), "Pass the paper's arXiv id or link (find it with hub_search_papers), or try again in a minute.");
       const title = `“${found.paper.title}”`;
@@ -93,6 +96,7 @@ export const researchTools: AnyHubTool[] = [
     }),
     isWrite: false,
     risk: "low",
+    parallelSafe: true,
     async run(_ctx, input) {
       const found = await guarded(() => relatedPapers(input.paper, { kind: input.kind ?? "similar", limit: input.limit ?? 5 }), "Pass the paper's arXiv id or link (find it with hub_search_papers), or try again in a minute.");
       return toolOk(
@@ -110,6 +114,7 @@ export const researchTools: AnyHubTool[] = [
     input: z.object({ repo: z.string().min(3).max(300).describe("owner/name, or the repository's github.com link.") }),
     isWrite: false,
     risk: "low",
+    parallelSafe: true,
     async run(_ctx, input) {
       const name = parseRepo(input.repo);
       if (!name) throw new ToolBlockedError(`“${input.repo}” names no GitHub repository: pass owner/name or its github.com link.`, "For example Dao-AILab/flash-attention, or https://github.com/Dao-AILab/flash-attention.");
@@ -133,6 +138,7 @@ export const researchTools: AnyHubTool[] = [
     input: z.object({ symbols: z.array(z.string().min(1).max(30)).min(1).max(10).describe("Up to 10 symbols.") }),
     isWrite: false,
     risk: "low",
+    parallelSafe: true,
     async run(_ctx, input) {
       const { quotes, errors } = await guarded(() => stockQuotes(input.symbols), "Try again in a minute.");
       if (!quotes.length) throw new ToolBlockedError(errors.map((row) => row.error).filter((line, index, all) => all.indexOf(line) === index).join(" "), "Check the symbols (an Indian listing ends .NS or .BO), or try again in a minute.");
