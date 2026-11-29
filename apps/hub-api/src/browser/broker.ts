@@ -13,7 +13,7 @@ import { EventEmitter } from "node:events";
 import { constants as fsConstants } from "node:fs";
 import { open as openFile, realpath, rm, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, relative, sep } from "node:path";
-import { chromium, devices, type Browser, type BrowserContext, type Download, type ElementHandle, type Page } from "playwright-core";
+import { chromium, devices, type Browser, type BrowserContext, type Download, type ElementHandle, type Locator, type Page } from "playwright-core";
 import { redactRequestUrl } from "../lib/redact.js";
 import { chooseVideoEncoder, findFfmpegs } from "../capture/ffmpeg.js";
 import { RealtimeRecording } from "../capture/frames.js";
@@ -283,6 +283,39 @@ export function hasDisplay(env: NodeJS.ProcessEnv, platform: string): boolean {
   if (platform === "darwin" || platform === "win32") return true;
   return Boolean(env.DISPLAY?.trim() || env.WAYLAND_DISPLAY?.trim());
 }
+
+/** The accessible role and name of an element, as a function the page runs (see BrowserBroker.accessibleLabel). */
+const ACCESSIBLE_LABEL = `(el) => {
+  const clean = (value) => String(value || "").replace(/\\s+/g, " ").trim();
+  const textOf = (node) => clean(node && node.textContent);
+  const tag = el.tagName.toLowerCase();
+  const type = (el.getAttribute("type") || "").toLowerCase();
+  const role = el.getAttribute("role") || (tag === "a" ? "link" : tag === "button" || tag === "summary" || (tag === "input" && ["submit", "button", "image", "reset"].includes(type)) ? "button" : tag === "input" || tag === "textarea" ? "textbox" : tag === "select" ? "combobox" : tag === "img" ? "img" : tag);
+  let name = "";
+  const by = el.getAttribute("aria-labelledby");
+  if (by) name = clean(by.split(/\\s+/).map((id) => textOf(document.getElementById(id))).join(" "));
+  if (!name) name = clean(el.getAttribute("aria-label"));
+  if (!name && tag === "input" && ["submit", "button", "image", "reset"].includes(type)) name = clean(el.value || el.getAttribute("alt"));
+  if (!name && (tag === "input" || tag === "textarea" || tag === "select") && el.labels && el.labels[0]) name = textOf(el.labels[0]);
+  if (!name && tag === "img") name = clean(el.getAttribute("alt"));
+  if (!name && !(tag === "input" || tag === "textarea" || tag === "select")) {
+    const parts = [];
+    const walk = (node) => {
+      for (const child of node.childNodes) {
+        if (child.nodeType === 3) parts.push(child.textContent);
+        else if (child.nodeType === 1 && child.getAttribute("aria-hidden") !== "true") {
+          if (child.tagName === "IMG") parts.push(child.getAttribute("alt") || "");
+          else if (child.getAttribute("aria-label")) parts.push(child.getAttribute("aria-label"));
+          else walk(child);
+        }
+      }
+    };
+    walk(el);
+    name = clean(parts.join(" "));
+  }
+  if (!name) name = clean(el.getAttribute("title"));
+  return name ? role + " " + JSON.stringify(name.slice(0, 200)) : role;
+}`;
 
 export class BrowserBroker {
   /** `tabClosed` (`TabClosed`): a tab closed, and why. Live views end with their tab (takeover/session.ts, device-tools/terminal-sessions.ts). */
@@ -864,6 +897,64 @@ export class BrowserBroker {
     }
     await this.settle(tab.page);
     return this.describe(tab);
+  }
+
+  /**
+   * A control's role and accessible name (`button "Place your order"`): aria-labelledby, aria-label, a field's label,
+   * its text with its images' alt, then its title. Read in the page, since a fresh aria snapshot would renumber the
+   * refs the agent holds.
+   */
+  private async accessibleLabel(locator: Locator): Promise<string> {
+    // eslint-disable-next-line no-eval
+    const label = await locator.evaluate((element, source) => (0, eval)(source)(element) as unknown, ACCESSIBLE_LABEL, { timeout: 3_000 });
+    if (typeof label !== "string") throw new BrowserError("failed", "The element's name could not be read.");
+    return label;
+  }
+
+  /**
+   * What clicking `ref` would press: the accessible name of the element, or of the control it sits in (an icon in a
+   * button), and the page's address. Throws when it cannot be read; the caller then refuses.
+   */
+  async label(operation: string, id: string, ref: string): Promise<{ label: string; url: string }> {
+    const tab = this.tab(operation, id, "observe");
+    const element = tab.page.locator(`aria-ref=${checkRef(ref)}`);
+    const control = element.locator("xpath=ancestor-or-self::*[self::button or self::a or self::summary or @role='button' or @role='link' or @role='menuitem' or (self::input and (@type='submit' or @type='button' or @type='image'))][1]");
+    const label = (await control.count()) ? await this.accessibleLabel(control.first()) : await this.accessibleLabel(element);
+    return { label, url: tab.page.url() };
+  }
+
+  /**
+   * What Enter would press: the focused element (or `ref`) and every submit control of its form, by accessible
+   * name, and the page's address. Throws when it cannot be read; the caller then refuses.
+   */
+  async enterTargets(operation: string, id: string, ref?: string): Promise<{ labels: string[]; url: string }> {
+    const tab = this.tab(operation, id, "observe");
+    const target = ref ? tab.page.locator(`aria-ref=${checkRef(ref)}`) : tab.page.locator(":focus");
+    const labels: string[] = [];
+    if (await target.count()) {
+      const first = target.first();
+      labels.push(await this.accessibleLabel(first));
+      const controls = first.locator("xpath=ancestor-or-self::form[1]").locator("button:not([type=button]):not([type=reset]), input[type=submit], input[type=image]");
+      const count = Math.min(await controls.count(), 20);
+      for (let index = 0; index < count; index += 1) labels.push(await this.accessibleLabel(controls.nth(index)));
+    }
+    return { labels, url: tab.page.url() };
+  }
+
+  /** Chooses options of a <select> by label or value. */
+  async selectOption(operation: string, id: string, ref: string, values: string[]): Promise<TabInfo & { selected: string[] }> {
+    const tab = this.tab(operation, id);
+    const locator = tab.page.locator(`aria-ref=${checkRef(ref)}`);
+    let selected: string[];
+    try {
+      selected = await locator.selectOption(values.map((label) => ({ label })), { timeout: 5_000 }).catch(() => locator.selectOption(values, { timeout: 10_000 }));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/not a <select>|Element is not a <select>/i.test(message)) throw new BrowserError("bad_input", `${ref} is not a dropdown list (<select>): open it with browser_click and click the option.`);
+      throw this.actionError(error, ref);
+    }
+    await this.settle(tab.page);
+    return { ...(await this.describe(tab)), selected };
   }
 
   async type(operation: string, id: string, ref: string, text: string, input: { submit?: boolean; slowly?: boolean } = {}): Promise<TabInfo> {
@@ -1636,6 +1727,15 @@ export class BrowserOperation {
   }
   click(tab: string, ref: string, options?: { button?: "left" | "right" | "middle"; double?: boolean }) {
     return this.broker.click(this.id, tab, ref, options);
+  }
+  label(tab: string, ref: string) {
+    return this.broker.label(this.id, tab, ref);
+  }
+  enterTargets(tab: string, ref?: string) {
+    return this.broker.enterTargets(this.id, tab, ref);
+  }
+  selectOption(tab: string, ref: string, values: string[]) {
+    return this.broker.selectOption(this.id, tab, ref, values);
   }
   type(tab: string, ref: string, text: string, options?: { submit?: boolean; slowly?: boolean }) {
     return this.broker.type(this.id, tab, ref, text, options);

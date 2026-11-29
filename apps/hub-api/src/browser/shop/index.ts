@@ -19,7 +19,7 @@ import { amazonHostFor, resolveLocation, setAmazonLocation, setGeolocation, type
 import { hideSecrets, siteRule } from "../privacy.js";
 import { placeFor, REFUSED_LOAD, refusedPage, saveCleanShot } from "../web.js";
 import { rankOffers, storeOffers, type Offer } from "./offers.js";
-import { DEFAULT_STORES, genericRecipe, recipeFor, type StoreRecipe } from "./recipes.js";
+import { DEFAULT_STORES, INDIA_STORES, genericRecipe, recipeFor, type StoreRecipe } from "./recipes.js";
 
 export type ShopInput = { query: string; stores?: string[]; location?: string; max?: number; profile?: string };
 
@@ -65,11 +65,11 @@ type Store = { asked: string; recipe: StoreRecipe; base: string };
 
 /** The stores asked for, as recipes (unknown ones read generically); refuses a name that is no store. */
 export function storesFor(stores: readonly string[] | undefined, place: Place | null): Store[] {
-  const asked = stores?.length ? stores : [...DEFAULT_STORES];
+  const asked = stores?.length ? stores : place?.country === "IN" ? [...INDIA_STORES] : [...DEFAULT_STORES];
   const out: Store[] = [];
   for (const name of asked.slice(0, 9)) {
     let recipe = recipeFor(name) ?? genericRecipe(name);
-    if (!recipe) throw new BrowserError("bad_input", `“${name.slice(0, 60)}” is not a store: give a name such as amazon, walmart, target, bestbuy, costco, newegg, ebay, gamestop, bhphotovideo, or a site such as example.com.`);
+    if (!recipe) throw new BrowserError("bad_input", `“${name.slice(0, 60)}” is not a store: give a name such as amazon, walmart, target, bestbuy, costco, newegg, ebay, gamestop, bhphotovideo, flipkart, croma, or a site such as example.com.`);
     // Amazon for the place's country (amazon.in for India), unless amazon.com was named.
     if (recipe.id === "amazon" && place && place.country !== "US" && !/amazon\.com\b/i.test(name)) {
       const host = amazonHostFor(place.country);

@@ -1150,3 +1150,74 @@ test("a 0.6.0 computer gets the browser tools' older inputs, so a focused screen
   const command = { tool: "run", command: "ls", mode: "x" };
   assert.deepEqual(forComputer({ capabilities: { browser: 1 } }, command), command, "only browser calls change");
 });
+
+test("browser_find reads a snapshot on any computer; a click that would buy or add to a cart never reaches the computer; textGone waits as text hidden; choosing an option needs browser 3", async () => {
+  const mira = await person("Mira");
+  const { laptop, key } = await laptopFor(mira, "unattended", { nodeTools: 2, browser: 2, capture: { browser: true } });
+  const { node, room } = await createNode(mira);
+  const SNAPSHOT = `- main [ref=e1]:\n  - heading "PlayStation 5 Slim (Disc)" [ref=e2]\n  - group "Offer" [ref=e3]:\n    - text: ₹54,990\n    - button "Add to Cart" [ref=e4]\n    - button "Buy Now" [ref=e5]\n  - link "Specifications" [ref=e6]\n  - form "Checkout" [ref=e7]:\n    - textbox "Card holder" [ref=e8]\n    - button "Place order" [ref=e9]`;
+  const device = computer(laptop.id, key, (data) => {
+    if (data.name === "browser_snapshot") return { status: 200, body: { ok: true, summary: `PS5\n${SNAPSHOT}`, result: { tab: "t1", url: "https://shop.example/ps5", title: "PS5", snapshot: SNAPSHOT, truncated: false }, evidence: [], refused: [] } };
+    return { status: 200, body: { ok: true, summary: "Done.", result: { tab: "t1" }, evidence: [], refused: [] } };
+  });
+  try {
+    script = (turn) => (turn.transcript.includes("find the price") ? { calls: [{ name: "browser_find", arguments: { tab: "t1", query: "₹" } }], then: "₹54,990." } : { text: "ok" });
+    await say(mira, room.id, "find the price on that tab");
+    assert.deepEqual([device.heard[0]!.name, (device.heard[0]!.input as { tab: string }).tab], ["browser_snapshot", "t1"], "asked as a snapshot, which every computer answers");
+    let reply = (await replies(mira, room.id, node.id)).at(-1)!;
+    assert.match(reply.data.tools[0].summary, /1 line match “₹”:\n.*text: ₹54,990 {4}\(in: - group "Offer" \[ref=e3\]:\)/);
+
+    // The snapshot read is known: the click is judged on it and never sent.
+    const heard = device.heard.length;
+    script = (turn) => (turn.transcript.includes("add it to the cart") ? { calls: [{ name: "browser_click", arguments: { tab: "t1", ref: "e4" } }], then: "Could not." } : { text: "ok" });
+    await say(mira, room.id, "add it to the cart");
+    assert.equal(device.heard.length, heard, "nothing reached the computer");
+    reply = (await replies(mira, room.id, node.id)).at(-1)!;
+    assert.equal(reply.data.tools[0].state, "failed");
+    assert.match(reply.data.tools[0].summary, /This would add to a cart \(button "Add to Cart"\)\. The browser tools never add to a cart, buy on their own\..*live_view/);
+
+    // A harmless click goes through; textGone waits for the text to go.
+    script = (turn) => (turn.transcript.includes("open the specs") ? { calls: [{ name: "browser_click", arguments: { tab: "t1", ref: "e6" } }, { name: "browser_wait", arguments: { tab: "t1", textGone: "Loading" } }], then: "Opened." } : { text: "ok" });
+    await say(mira, room.id, "open the specs");
+    const [click, wait] = device.heard.slice(heard);
+    assert.deepEqual([click!.name, wait!.name, wait!.input], ["browser_click", "browser_wait", { tab: "t1", text: "Loading", state: "hidden" }]);
+
+    // Typing with submit in the checkout form presses its Place order: refused before it is sent.
+    let sent = device.heard.length;
+    script = (turn) => (turn.transcript.includes("fill the card holder") ? { calls: [{ name: "browser_type", arguments: { tab: "t1", ref: "e8", text: "Mira Chen", submit: true } }], then: "Could not." } : { text: "ok" });
+    await say(mira, room.id, "fill the card holder and submit");
+    assert.ok(!device.heard.slice(sent).some((data) => data.name === "browser_type"), "never sent");
+    reply = (await replies(mira, room.id, node.id)).at(-1)!;
+    assert.match(reply.data.tools.at(-1).summary, /This would buy or pay \(button "Place order"\)/);
+
+    // Enter where focus is not known, on a computer too old to check focus itself, with a buy button on the page: refused.
+    sent = device.heard.length;
+    script = (turn) => (turn.transcript.includes("press enter") ? { calls: [{ name: "browser_press", arguments: { tab: "t1", key: "Enter" } }], then: "Could not." } : { text: "ok" });
+    await say(mira, room.id, "press enter there");
+    assert.ok(!device.heard.slice(sent).some((data) => data.name === "browser_press"));
+    reply = (await replies(mira, room.id, node.id)).at(-1)!;
+    assert.match(reply.data.tools.at(-1).summary, /This would add to a cart/);
+
+    // A ref the page does not show cannot be named: nothing is pressed.
+    sent = device.heard.length;
+    script = (turn) => (turn.transcript.includes("click e99") ? { calls: [{ name: "browser_click", arguments: { tab: "t1", ref: "e99" } }], then: "Could not." } : { text: "ok" });
+    await say(mira, room.id, "click e99");
+    assert.ok(!device.heard.slice(sent).some((data) => data.name === "browser_click"));
+    reply = (await replies(mira, room.id, node.id)).at(-1)!;
+    assert.match(reply.data.tools.at(-1).summary, /What this would press could not be read/);
+
+    // After an action on the tab the page may be another: the next click reads it again.
+    sent = device.heard.length;
+    script = (turn) => (turn.transcript.includes("open the specs again") ? { calls: [{ name: "browser_click", arguments: { tab: "t1", ref: "e6" } }, { name: "browser_click", arguments: { tab: "t1", ref: "e6" } }], then: "Opened." } : { text: "ok" });
+    await say(mira, room.id, "open the specs again");
+    assert.deepEqual(device.heard.slice(sent).map((data) => data.name), ["browser_click", "browser_snapshot", "browser_click"], "the first click is judged on the page last read, the second on the page read again");
+
+    // A dropdown needs a computer that chooses options itself.
+    script = (turn) => (turn.transcript.includes("pick economy") ? { calls: [{ name: "browser_select_option", arguments: { tab: "t1", ref: "e9", values: ["Economy"] } }], then: "Picked." } : { text: "ok" });
+    await say(mira, room.id, "pick economy");
+    reply = (await replies(mira, room.id, node.id)).at(-1)!;
+    assert.match(reply.data.tools[0].summary, /Update Ensemble on Mira's laptop to use browser_select_option/);
+  } finally {
+    device.stop();
+  }
+});
