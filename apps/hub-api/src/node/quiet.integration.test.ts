@@ -490,3 +490,22 @@ test("one card for a plan's folder that two members asked about names both, each
   const again = await ask(2, "tester", "Run: pytest -k bfs");
   assert.deepEqual(((again.data as { askers?: Array<{ handle: string; call: string }> }).askers ?? []).map((row) => [row.handle, row.call]), [["tester", "Run: pytest -k bfs"], ["builder", "Write: graphkit/paths.py"]], "each member's latest");
 });
+
+test("a push asked about by an older computer as a folder question still gets Allow once only, and no answer covers the next one", async () => {
+  const { askOwner, grantScope } = await import("./device-tool-decisions.js");
+  const ines = await person("Ines");
+  const { ids, crew } = await crewOf(ines, ["manager", "feature-engineer"]);
+  const base = { nodeId: ids[1]!, nodeSlug: "builder", roomId: crew.id, private: false, planId: null, planStep: null, mission: "conversation", deviceId: "laptop", deviceName: "Laptop", target: "/home/ines/ensemble-workspace/graphkit", label: "graphkit", scope: "folder" as const };
+  // The computer's tools (CLI 0.9.3 asks for the folder, with the command in the call).
+  const device = await askOwner(h.app, ines.id, { ...base, capability: "run" as const }, "Run: git -C . push origin main", false);
+  assert.deepEqual((device.row.detail as { options: string[] }).options, ["Once"]);
+  // The agent's own shell on an older computer: a write ask for the folder whose operation is the push.
+  const own = await askOwner(h.app, ines.id, { ...base, capability: "run" as const, own: { what: "run commands", kind: "write" as const } }, "Run: npm publish\nIn: ~/ensemble-workspace/graphkit", false);
+  assert.deepEqual((own.row.detail as { options: string[] }).options, ["Allow once"]);
+  // Even an answer naming a wider choice is only for this call.
+  assert.equal(grantScope({ decision: "allow", reason: "Always for this folder", detail: device.row.detail }), "once");
+  assert.equal(grantScope({ decision: "allow", reason: "Allow changes and commands", detail: own.row.detail }), "once");
+  // A local command keeps its usual choices.
+  const local = await askOwner(h.app, ines.id, { ...base, capability: "run" as const, deviceId: "laptop-2" }, "Run: npm test", false);
+  assert.ok((local.row.detail as { options: string[] }).options.length > 1);
+});

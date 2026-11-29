@@ -18,7 +18,7 @@
 import type { AgentDecision, NodeAgent, NodeRoom, PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { OWN_ANSWER_DAYS, ownAskKind, type OwnAnswer, type OwnAsk } from "../subscriptions/bridge.js";
-import { askOwner, awaitAnswer, claimGrant, computerCard, grantScope, markGrantsUsed, NODE_TOOL_DECISION, noticeAsked, ownerName, ownPlace, permissionWaitMs, sharedTask, waitForOwner, watchDecision, type NodeToolCard } from "./device-tool-decisions.js";
+import { askOwner, awaitAnswer, callReachesOut, claimGrant, computerCard, grantScope, markGrantsUsed, NODE_TOOL_DECISION, noticeAsked, ownerName, ownPlace, permissionWaitMs, sharedTask, waitForOwner, watchDecision, type NodeToolCard } from "./device-tool-decisions.js";
 import { holdForCard, markActed, requestPark } from "./queue.js";
 import { missionOf } from "./device-tools.js";
 import type { Lineage } from "./tools.js";
@@ -59,6 +59,8 @@ function covers(known: string, target: string): boolean {
  */
 async function knownAnswer(prisma: Pick<PrismaClient, "agentDecision">, scope: OwnAskScope, deviceId: string, request: OwnAsk, mission: string): Promise<{ row: AgentDecision; card: NodeToolCard } | null> {
   const kind = ownAskKind(request);
+  // A push, a publish or a call out of the computer is answered for that call only: no earlier answer covers it.
+  const outward = Boolean(callReachesOut(request.operation));
   const rows = await prisma.agentDecision.findMany({
     where: { userId: scope.node.userId, toolName: NODE_TOOL_DECISION, status: "decided", decidedAt: { gte: new Date(Date.now() - OWN_ANSWER_DAYS * DAY_MS) } },
     orderBy: { decidedAt: "desc" },
@@ -74,7 +76,7 @@ async function knownAnswer(prisma: Pick<PrismaClient, "agentDecision">, scope: O
       if (same && !card.delivered && (await claimGrant(prisma, row.id))) return { row, card };
       continue;
     }
-    if (kind === "unnamed" || !covers(card.target, request.target)) continue;
+    if (kind === "unnamed" || outward || !covers(card.target, request.target)) continue;
     if (card.mission === mission || answer === "always") return { row, card };
   }
   return null;

@@ -36,6 +36,7 @@ import type { NodeToolAsk, NodeToolGrant } from "../remote/contract.js";
 import { publishTo } from "./events.js";
 import { enqueueTurn, waitingForOwner } from "./queue.js";
 import { postMessage, updateMessageDataIf } from "./store.js";
+import { commandReachesOut } from "../workspace/guard.js";
 
 /** `agent_decisions.tool_name` of these questions. */
 export const NODE_TOOL_DECISION = "Computer tools";
@@ -69,6 +70,17 @@ export const OWN_CHOICES: Record<OwnAskKind, { always?: string; run?: string; on
 const placeless = (target: string) => /^(?:program|tool|unnamed|publish):/.test(target);
 /** A push, a publish or a call out of the computer: answered for that call only (workspace/guard.ts `reachesOut`). */
 const reaching = (target: string) => target.startsWith("publish:");
+
+/**
+ * Whether the call a question is about sends something out of the computer, from its text ("Run: git push", "Run:
+ * npm publish\nIn: …", "Terminal screenshot: …", "git push …"). A computer from before it judged this itself asks
+ * about such a command as a folder question: the web still offers it once only (`onceOnly`).
+ */
+export function callReachesOut(call: string): string | null {
+  const line = call.split("\n")[0]!.trim();
+  const command = /^(?:Run|Terminal screenshot): /.test(line) ? line.slice(line.indexOf(": ") + 2) : /^git\s/.test(line) ? line : "";
+  return command ? commandReachesOut(command) : null;
+}
 
 /**
  * A question that is its crew plan's, not one node's: about the plan's own folder (changes and commands there, the
@@ -164,6 +176,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** What the card's answer covers: once, the mission, or always (the folder or the address); a question about the agent's own call only by its own answers. */
 export function grantScope(row: Pick<AgentDecision, "decision" | "reason" | "detail">): NodeToolGrant["scope"] | null {
   if (row.decision !== "allow") return null;
+  // A push, a publish or a call out of the computer: whatever the answer said, it covers this call only.
+  if ((row.detail as { onceOnly?: unknown } | null)?.onceOnly === true || reaching(detailOf(row).nodeTool?.target ?? "")) return "once";
   const reason = (row.reason ?? "").trim();
   const own = detailOf(row).nodeTool?.own;
   if (own) {
@@ -204,7 +218,9 @@ export function placeOf(card: Pick<NodeToolCard, "scope" | "label" | "deviceName
 export async function askOwner(app: Pick<FastifyInstance, "prisma">, owner: string, card: Omit<NodeToolCard, "delivered" | "announced" | "parked">, call: string, weak: boolean): Promise<{ row: AgentDecision; created: boolean }> {
   // Whether the folder is the one the plan names: only there does one answer cover the plan's work (`sharedTask`).
   const constraints = card.planId && card.scope === "folder" ? (await app.prisma.nodeMission.findUnique({ where: { id: card.planId }, select: { constraints: true } }))?.constraints : null;
-  const asked = { ...card, inPlanFolder: withinDeclared(card.target, (constraints as { folder?: string | null } | null)?.folder ?? null) };
+  // A command that sends something out is never the plan's to answer once for all.
+  const outward = reaching(card.target) || Boolean(callReachesOut(call));
+  const asked = { ...card, inPlanFolder: !outward && withinDeclared(card.target, (constraints as { folder?: string | null } | null)?.folder ?? null) };
   // One at a time per owner, in every process: calls that ask at once find one question.
   return (app.prisma as PrismaClient).$transaction(async (tx) => {
     await tx.$queryRaw`SELECT 1 AS held FROM pg_advisory_xact_lock(hashtext(${`ensemble:node-tool-ask:${owner}`}))`;
@@ -227,7 +243,11 @@ async function openQuestion(prisma: Pick<PrismaClient, "agentDecision">, owner: 
   // A sensitive app on the owner's screen is answered once per mission, never for good.
   const own = card.own ? OWN_CHOICES[card.own.kind ?? "write"] : null;
   const task = sharedTask(card);
-  const options = own
+  // A push, a publish or a call out of the computer, also from a computer that asks about it as a folder: once only.
+  const onceOnly = reaching(card.target) || Boolean(callReachesOut(call));
+  const options = onceOnly
+    ? [own ? (own.once ?? "Allow once") : CHOICES.once]
+    : own
     ? [own.always, own.once, task ? OWN_TASK : own.run].filter((option): option is string => Boolean(option))
     : card.scope === "app"
       ? [CHOICES.mission]
@@ -244,6 +264,7 @@ async function openQuestion(prisma: Pick<PrismaClient, "agentDecision">, owner: 
       cwd: card.scope === "folder" ? card.label : null,
       detail: {
         options,
+        ...(onceOnly ? { onceOnly: true } : {}),
         allowCustom: false,
         recommended: null,
         command: call.slice(0, 2000),
