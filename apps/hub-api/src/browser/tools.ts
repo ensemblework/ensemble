@@ -129,7 +129,8 @@ async function runCall(broker: BrowserBroker, name: string, input: unknown, cont
   if (!spec) return { ok: false, error: { code: "bad_input", message: `Unknown browser tool ${name}.` } };
   try {
     // Read the way the agent plainly meant it (assistant/forgiving-input.ts); what changed is said with the result.
-    const read = parseLeniently(spec.input, input ?? {}, { cutLong: Boolean((spec as ToolSpec).readOnly) });
+    const readOnly = Boolean((spec as ToolSpec).readOnly);
+    const read = parseLeniently(spec.input, input ?? {}, { cutLong: readOnly, write: !readOnly });
     if (!read.ok) return { ok: false, error: { code: "bad_input", message: read.message } };
     const a = read.data as Record<string, unknown>;
     const notes = out;

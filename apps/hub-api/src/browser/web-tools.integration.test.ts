@@ -184,6 +184,11 @@ test.before(async () => {
       response.end(PDF);
       return;
     }
+    if (path === "/to-never" || path === "/to-never-pdf") {
+      response.writeHead(302, { location: `${site}${path === "/to-never" ? "/article" : "/paper.pdf"}` });
+      response.end();
+      return;
+    }
     if (path === "/busy.pdf") {
       busy += 1;
       response.writeHead(busy === 1 ? 503 : 200, { "content-type": busy === 1 ? "text/html" : "application/pdf" });
@@ -522,6 +527,27 @@ test("on the computer: browser_find, choosing an option, waiting a text away, an
     const specs = await runBrowserTool(broker, "browser_click", { tab, ref: ref('link "Specifications"') }, context);
     assert.ok(specs.ok, JSON.stringify(specs));
     assert.equal(await page.title(), "SPECS");
+  } finally {
+    await broker.shutdown();
+  }
+});
+
+test("browser_fetch follows a redirect only to where the work may go: never into a site the owner marked never captured, nor off this computer when the internet is off", { skip, timeout: 60_000 }, async () => {
+  const evidenceDir = join(root, "evidence", "redirects");
+  mkdirSync(evidenceDir, { recursive: true });
+  const broker = new BrowserBroker({ dataHome: join(root, "data-redirects"), args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`], privacy: () => ({ neverCapture: [HOST] }) });
+  const context = { operation: "job-redirects", evidenceDir };
+  const offline = { operation: "job-redirects-offline", evidenceDir, loopbackOnly: true };
+  broker.operation(context.operation, { evidenceDir });
+  try {
+    for (const path of ["/to-never", "/to-never-pdf"]) {
+      const fetched = await runBrowserTool(broker, "browser_fetch", { url: `${base}${path}` }, context);
+      assert.equal(!fetched.ok && fetched.error.code, "refused", `${path}: ${JSON.stringify(fetched)}`);
+      assert.match(!fetched.ok ? fetched.error.message : "", /never captured/);
+    }
+    const away = await runBrowserTool(broker, "browser_fetch", { url: `${base}/to-never-pdf` }, offline);
+    assert.equal(!away.ok && away.error.code, "refused", JSON.stringify(away));
+    assert.match(!away.ok ? away.error.message : "", /internet off/);
   } finally {
     await broker.shutdown();
   }
