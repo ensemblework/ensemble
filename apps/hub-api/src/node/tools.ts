@@ -290,7 +290,7 @@ export function nodeTools(scope: NodeScope): AnyHubTool[] {
         const saved = memories[0]!;
         const pushedOut = memories.reduce((sum, each) => sum + each.archived, 0);
         const archived = pushedOut ? ` ${pushedOut} old unused memor${pushedOut === 1 ? "y was" : "ies were"} archived; your owner can bring them back.` : "";
-        const earlier = retired ? ` ${retired} earlier part${retired === 1 ? " of this key was" : "s of this key were"} archived.` : "";
+        const earlier = retired ? ` It replaces ${retired} earlier part${retired === 1 ? "" : "s"} of this note, kept as history.` : "";
         if (memories.length > 1) {
           return toolOk(`Remembered in ${memories.length} parts under “${String(memories[0]!.memory.key).replace(/ \(\d+\/\d+\)$/, "")}”.${earlier}${archived}`, { ids: memories.map((each) => each.memory.id), keys: memories.map((each) => each.memory.key), scope: saved.memory.scope, parts: memories.length });
         }

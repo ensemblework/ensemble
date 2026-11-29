@@ -46,6 +46,16 @@ const GONE = /answered (?:404|410)\./;
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** A link that may carry a signature, a session, a token or a private place (a query, a fragment, a user name): never sent to the archive. */
+export function privateLink(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    return Boolean(url.search || url.hash || url.username || url.password || raw.includes("#"));
+  } catch {
+    return true;
+  }
+}
+
 /** The page, asked once more when the server was busy or slow. */
 async function fetchPage(url: string) {
   try {
@@ -192,7 +202,8 @@ export const webPageTools: AnyHubTool[] = [
         const message = error.message.replace("That link", "That page");
         const refused = REFUSED.test(error.message);
         const gone = GONE.test(error.message);
-        const copy = refused || gone || TRANSIENT.test(error.message) ? await archivedCopy(input.url) : null;
+        const archivable = !privateLink(input.url);
+        const copy = (refused || gone || TRANSIENT.test(error.message)) && archivable ? await archivedCopy(input.url) : null;
         if (copy) {
           const why = refused ? `The site refused automated reads (${/answered (\d{3})/.exec(error.message)?.[1]})` : gone ? "The page is no longer at that address" : "The site did not answer in time";
           const page = await readFetched(copy.fetched, input.focus);
@@ -200,15 +211,16 @@ export const webPageTools: AnyHubTool[] = [
           const where = page.title ? `“${page.title}”` : new URL(page.url).hostname;
           return toolOk(`Read ${where} from the Internet Archive's copy of ${copy.day}.`, { ...page, source: "web-archive", archivedAt: copy.day, note: page.note ? `${note} ${page.note}` : note });
         }
+        const noArchive = archivable ? "" : " The Internet Archive is not asked for a link with a query, a fragment or a user name (it may be signed or private).";
         throw new ToolBlockedError(
           message,
-          refused
-            ? "The site refuses automated reads and the Internet Archive has no copy. Read it with browser_extract if you have the browser, use another source from the search, or say it could not be read."
+          `${refused
+            ? `The site refuses automated reads${archivable ? " and the Internet Archive has no copy" : ""}. Read it with browser_extract if you have the browser, use another source from the search, or say it could not be read.`
             : gone
               ? "Find its current address with hub_web_search, or use another source."
               : TRANSIENT.test(error.message)
                 ? "It failed twice. Use another source from the search, or try browser_extract if you have the browser."
-                : undefined,
+                : ""}${noArchive}`.trim() || undefined,
         );
       }
       const page = await readFetched(fetched, input.focus);

@@ -11,6 +11,9 @@
  * - Limits: a number past its bounds is clamped. A string or list past its bound is cut only when the tool
  *   writes nothing (`cutLong`); a write is refused with how long it is and what fits.
  * - A key the tool does not take is left out and named.
+ * - A tool that writes or acts (`write`) gets only exact key aliases (no unit conversion) and dates: any other
+ *   repair would guess at what it should do, so the call is refused with what the tool accepts (the values,
+ *   the limits, the closest option), and a key it does not take is refused, never dropped.
  *
  * Nothing here can widen what a tool may do: every value still passes the same schema, and the tool's own
  * checks, approvals and permissions run as before.
@@ -24,6 +27,8 @@ export type Leniency = {
   now?: Date;
   /** Cut strings and lists past their bound (tools that only read); otherwise they are refused. */
   cutLong?: boolean;
+  /** The tool writes or acts: only key aliases and dates are read differently; everything else is refused. */
+  write?: boolean;
 };
 
 export type Lenient<T> = { ok: true; data: T; notes: string[] } | { ok: false; error: z.ZodError; message: string; notes: string[] };
@@ -183,8 +188,8 @@ function renameFor(given: string, value: unknown, shape: Record<string, z.ZodTyp
   return null;
 }
 
-/** Renames keys the schema does not have to the keys they stand for, throughout. */
-function renameKeys(schema: z.ZodTypeAny, value: unknown, path: Path, notes: string[]): void {
+/** Renames keys the schema does not have to the keys they stand for, throughout; `unknown` collects the rest. */
+function renameKeys(schema: z.ZodTypeAny, value: unknown, path: Path, notes: string[], write = false, unknown: string[] = []): void {
   const { schema: node } = unwrap(schema);
   if (node instanceof z.ZodObject && isPlain(value)) {
     const shape = node.shape as Record<string, z.ZodTypeAny>;
@@ -192,7 +197,8 @@ function renameKeys(schema: z.ZodTypeAny, value: unknown, path: Path, notes: str
     for (const given of Object.keys(value)) {
       if (given in shape) continue;
       const rename = renameFor(given, value[given], shape, present);
-      if (!rename) continue;
+      // A conversion (seconds to milliseconds) is a guess at what was meant: an action takes only plain aliases.
+      if (!rename || (write && (rename.why || rename.value !== value[given]))) continue;
       value[rename.to] = rename.value;
       delete value[given];
       present.add(rename.to);
@@ -200,19 +206,18 @@ function renameKeys(schema: z.ZodTypeAny, value: unknown, path: Path, notes: str
     }
     // A strict object refuses the rest (and the repair below leaves it out); any other drops it unsaid.
     const rest = Object.keys(value).filter((key) => !(key in shape));
-    if (rest.length && (node._def as { unknownKeys?: string }).unknownKeys === "strip") {
-      notes.push(`Left out ${rest.map((key) => named([...path, key])).join(", ")}: not an input of this tool (it takes ${Object.keys(shape).join(", ")}).`);
+    const policy = (node._def as { unknownKeys?: string }).unknownKeys;
+    if (rest.length && policy !== "passthrough") {
+      if (write) unknown.push(`${rest.map((key) => named([...path, key])).join(", ")}: not an input of this tool (it takes ${Object.keys(shape).join(", ")}). Call again without it.`);
+      else if (policy === "strip") notes.push(`Left out ${rest.map((key) => named([...path, key])).join(", ")}: not an input of this tool (it takes ${Object.keys(shape).join(", ")}).`);
     }
-    for (const [key, child] of Object.entries(shape)) if (key in value) renameKeys(child, value[key], [...path, key], notes);
+    for (const [key, child] of Object.entries(shape)) if (key in value) renameKeys(child, value[key], [...path, key], notes, write, unknown);
   } else if (node instanceof z.ZodArray && Array.isArray(value)) {
-    value.forEach((item, index) => renameKeys(node.element as z.ZodTypeAny, item, [...path, index], notes));
+    value.forEach((item, index) => renameKeys(node.element as z.ZodTypeAny, item, [...path, index], notes, write, unknown));
   }
 }
 
 // ── values ──────────────────────────────────────────────────────────────────
-
-/** Fields cut to their bound with a note even for a tool that writes: titles, names and searches. */
-const CUT_ALWAYS = /^(?:title|name|label|subject|query|q|search|focus)$/i;
 
 const TRUE = new Set(["true", "yes", "y", "1", "on"]);
 const FALSE = new Set(["false", "no", "n", "0", "off"]);
@@ -254,6 +259,21 @@ function todayIn(timeZone: string, now: Date): Date {
 }
 
 const UNIT_DAYS: Record<string, number> = { day: 1, week: 7, fortnight: 14 };
+
+/** Whether a calendar day exists (no 31 February, no month 13). */
+function realDay(year: number, month: number, day: number): boolean {
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return month >= 1 && month <= 12 && date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+/** Text written as a date whose day does not exist ("2026-02-31", "Feb 31, 2026"), so it can be named as such. */
+export function impossibleDay(text: string): boolean {
+  const raw = text.trim();
+  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[t ](\d{1,2}):(\d{2})(?::(\d{2}))?)?/i.exec(raw);
+  if (iso) return !realDay(Number(iso[1]), Number(iso[2]), Number(iso[3])) || Number(iso[4] ?? 0) > 23 || Number(iso[5] ?? 0) > 59;
+  const written = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i.test(raw) && /\b\d{4}\b/.test(raw);
+  return written && readWhen(raw) === null && !Number.isNaN(Date.parse(`${raw} 00:00:00Z`));
+}
 const UNITS = "minute|min|hour|hr|day|week|fortnight|month|year";
 
 /**
@@ -277,6 +297,8 @@ export function readWhen(text: string, options: { timeZone?: string; now?: Date 
   const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[t ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?\s*(z|utc|[+-]\d{2}:?\d{2})?$/i.exec(raw);
   if (iso) {
     const [, y, mo, d, h, mi, s, zone] = iso;
+    // A day or time that does not exist (31 February, 25:00) is not rolled into the next one.
+    if (!realDay(Number(y), Number(mo), Number(d)) || Number(h ?? 0) > 23 || Number(mi ?? 0) > 59 || Number(s ?? 0) > 59) return null;
     if (zone) {
       const offset = /^(z|utc)$/i.test(zone) ? "Z" : zone.replace(/^([+-]\d{2}):?(\d{2})$/, "$1:$2");
       const at = new Date(Date.parse(`${y}-${pad(Number(mo))}-${pad(Number(d))}T${pad(Number(h ?? 0))}:${mi ?? "00"}:${pad(Number(s ?? 0))}${offset}`));
@@ -289,7 +311,11 @@ export function readWhen(text: string, options: { timeZone?: string; now?: Date 
   const today = todayIn(timeZone, now);
   const shift = (days: number) => new Date(today.getTime() + days * 86_400_000);
   if (lower === "now") return { at: now, day: dayOf(now) };
-  if (lower === "today" || lower === "this morning" || lower === "tonight") return midnight(today);
+  if (lower === "today" || lower === "this morning") return midnight(today);
+  if (lower === "tonight" || lower === "this evening") {
+    const at = zoned(today.getUTCFullYear(), today.getUTCMonth() + 1, today.getUTCDate(), 20, 0, 0, timeZone);
+    return { at, day: ymd(today) };
+  }
   if (lower === "yesterday") return midnight(shift(-1));
   if (lower === "tomorrow") return midnight(shift(1));
   const ago = new RegExp(`^(?:(?:the )?(?:last|past|previous) )?(a|an|one|\\d+(?:\\.\\d+)?) (${UNITS})s? ago$`).exec(lower) ?? new RegExp(`^(?:the )?(?:last|past|previous) (a|an|one|\\d+(?:\\.\\d+)?)? ?(${UNITS})s?$`).exec(lower);
@@ -323,6 +349,9 @@ export function readWhen(text: string, options: { timeZone?: string; now?: Date 
   const written = (/\b\d{4}\b/.test(raw) && /[a-z]/i.test(raw)) || /^\d{4}\/\d{1,2}\/\d{1,2}$/.test(raw);
   if (written) {
     const parsed = new Date(Date.parse(`${raw.replace(/(\d)(st|nd|rd|th)\b/gi, "$1")}${/\d:\d/.test(raw) ? "" : " 00:00:00Z"}`));
+    // The parser rolls 31 February into March: the day it read must be one the text names.
+    const days = (raw.replace(/\d{1,2}:\d{2}(:\d{2})?/g, " ").replace(/\b\d{4}\b/g, " ").match(/\b\d{1,2}(?=\D|$)/g) ?? []).map(Number);
+    if (!Number.isNaN(parsed.getTime()) && days.length && !days.includes(parsed.getUTCDate())) return null;
     if (!Number.isNaN(parsed.getTime())) {
       const hasTime = /\d:\d/.test(raw);
       if (!hasTime) return midnight(new Date(Date.UTC(parsed.getUTCFullYear(), parsed.getUTCMonth(), parsed.getUTCDate())));
@@ -348,6 +377,8 @@ function datePattern(schema: z.ZodTypeAny): boolean {
 /** Fixes `root` for one issue where it can be read another way; whether it changed. */
 function repair(issue: z.ZodIssue, root: unknown, leaf: Leaf | null, options: Leniency, notes: string[]): boolean {
   const path = issue.path;
+  // An action is told what it got wrong rather than guessed for; only a date's form is read for it.
+  if (options.write && !(issue.code === "invalid_string" && (issue.validation === "datetime" || (issue.validation === "regex" && leaf && datePattern(leaf.schema))))) return false;
   const where = named(path);
   const current = getAt(root, path);
   switch (issue.code) {
@@ -480,9 +511,7 @@ function repair(issue: z.ZodIssue, root: unknown, leaf: Leaf | null, options: Le
         notes.push(`${where}: ${current} is above the most this tool takes, so ${fixed}`);
         return true;
       }
-      // A name or a search is cut wherever it goes: a long one says nothing the first characters do not.
-      const label = typeof path.at(-1) === "string" && CUT_ALWAYS.test(String(path.at(-1)));
-      if (!options.cutLong && !(label && issue.type === "string")) return false;
+      if (!options.cutLong) return false;
       if (issue.type === "string" && typeof current === "string") {
         const max = Number(issue.maximum);
         setAt(root, path, current.slice(0, max));
@@ -529,10 +558,17 @@ export function explainIssues(issues: readonly z.ZodIssue[], value: unknown): st
       if (issue.code === "too_big" && issue.type === "array" && Array.isArray(current)) {
         return `${where}: ${current.length} items, and at most ${String(issue.maximum)} fit. Send the rest in another call.`;
       }
+      if (issue.code === "invalid_string" && (issue.validation === "datetime" || issue.validation === "regex") && typeof current === "string" && impossibleDay(current)) {
+        return `${where}: ${shown(current)} names a day that does not exist. Check the date and give a real one.`;
+      }
       if (issue.code === "invalid_string" && issue.validation === "datetime") {
         return `${where}: ${shown(current)} is not a date this tool can read. Give it as 2026-11-15, 2026-11-15T09:00:00Z or words such as “7 days ago”.`;
       }
       if (issue.code === "invalid_type" && issue.received === "undefined") return `${where}: required (${issue.expected}).`;
+      if (issue.code === "invalid_enum_value" && (typeof current === "string" || typeof current === "number")) {
+        const closest = closestOption(issue.options as (string | number)[], String(current));
+        return `${where}: ${issue.message}.${closest !== null ? ` Did you mean “${closest}”?` : ""}`;
+      }
       return `${where}: ${issue.message}`;
     })
     .join("; ");
@@ -542,9 +578,9 @@ export function explainIssues(issues: readonly z.ZodIssue[], value: unknown): st
  * A copy of `raw` with the keys the schema does not have renamed to the keys they stand for (each said in
  * `notes`); run before anything reads the input's fields by name (tools/lookup.ts).
  */
-export function alignKeys(schema: z.ZodTypeAny, raw: unknown, notes: string[]): unknown {
+export function alignKeys(schema: z.ZodTypeAny, raw: unknown, notes: string[], write = false): unknown {
   const value = raw === undefined || raw === null ? {} : structuredClone(raw);
-  renameKeys(schema, value, [], notes);
+  renameKeys(schema, value, [], notes, write);
   return value;
 }
 
@@ -564,7 +600,8 @@ export function parseLeniently<S extends z.ZodTypeAny>(schema: S, raw: unknown, 
       // Judged as it is.
     }
   }
-  value = alignKeys(schema, value, notes);
+  const unknown: string[] = [];
+  renameKeys(schema, value, [], notes, Boolean(options.write), unknown);
   let result = schema.safeParse(value);
   for (let round = 0; round < 6 && !result.success; round += 1) {
     let changed = false;
@@ -574,6 +611,9 @@ export function parseLeniently<S extends z.ZodTypeAny>(schema: S, raw: unknown, 
     if (!changed) break;
     result = schema.safeParse(value);
   }
-  if (result.success) return { ok: true, data: result.data as z.infer<S>, notes };
-  return { ok: false, error: result.error, message: explainIssues(result.error.issues, value), notes };
+  if (result.success && !unknown.length) return { ok: true, data: result.data as z.infer<S>, notes };
+  // An action is never run with a key left out: the model hears which, and what the tool takes.
+  const issues = result.success ? [] : result.error.issues.filter((issue) => !(options.write && issue.code === "unrecognized_keys"));
+  const message = [...unknown, ...(issues.length ? [explainIssues(issues, value)] : [])].join("; ");
+  return { ok: false, error: result.success ? new z.ZodError([]) : result.error, message, notes };
 }

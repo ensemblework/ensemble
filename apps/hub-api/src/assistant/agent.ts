@@ -1599,10 +1599,12 @@ async function runTool(
   try {
     // Keys and values read the way the model plainly meant them (forgiving-input.ts), then a page, task or
     // project named by its link or exact title is the same as by its id (tools/lookup.ts).
-    const raw = alignKeys(tool.input, JSON.parse(requested.arguments || "{}") as unknown, notes);
+    // A tool that writes or acts gets only key aliases and dates; anything else it is told, not guessed for.
+    const acts = !readsOnly(tool);
+    const raw = alignKeys(tool.input, JSON.parse(requested.arguments || "{}") as unknown, notes, acts);
     const fields = refFields(tool.input);
     const given = fields.length ? await inScope(base, tool, raw, (db, userId, value) => resolveRefs(db, userId, value, fields)) : raw;
-    const read = parseLeniently(tool.input, given, { timeZone: base.settings.timezone, cutLong: readsOnly(tool) });
+    const read = parseLeniently(tool.input, given, { timeZone: base.settings.timezone, cutLong: !acts, write: acts });
     for (const note of read.notes) if (!notes.includes(note)) notes.push(note);
     if (!read.ok) throw new InputProblem(read.message);
     input = read.data;

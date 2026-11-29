@@ -18,7 +18,7 @@ after(() => h.close());
 const { setAskRuntimeStreamForTests } = await import("../lib/model-turn.js");
 const { settleTurns } = await import("./queue.js");
 const { DEFAULT_CONTEXT_CONFIG } = await import("../context/config.js");
-const { MAX_MEMORIES, MEMORY_CHARS, MemoryRefused, memoriesForTurn, rememberAsNode, rememberLong } = await import("./memory.js");
+const { MAX_MEMORIES, MEMORY_CHARS, MEMORY_INPUT_CHARS, MemoryRefused, memoriesForTurn, rememberAsNode, rememberAsOwner, rememberLong } = await import("./memory.js");
 
 type Call = { name: string; arguments: Record<string, unknown> };
 let script: (prompt: string) => Call[] = () => [];
@@ -71,6 +71,7 @@ async function nodeOf(user: HttpUser, templateId = "assistant") {
 const remember = (node: { id: string; userId: string }, roomId: string, content: string, over: Partial<Parameters<typeof rememberAsNode>[1]> = {}) =>
   rememberAsNode(h.prisma, { node, roomId, turnId: "turn-1", sourceMessageId: "message-1", content, since: new Date(), ...over });
 
+const refusedAny = (pattern: RegExp) => (error: unknown) => error instanceof MemoryRefused && pattern.test(error.message);
 const refused = (pattern: RegExp) => (error: unknown) => error instanceof MemoryRefused && error.status === 409 && pattern.test(error.message);
 
 test("node_remember keeps where a fact came from, and the same key revises it: the old one is linked, never deleted", async () => {
@@ -337,7 +338,7 @@ test("deleting a node keeps the owner-wide memories it wrote, and every node's m
   assert.equal(await h.prisma.nodeMemory.count({ where: { userId: akash.id } }), 0);
 });
 
-test("a long memory is kept whole up to MEMORY_CHARS and in numbered parts past it; saving its key again retires the old parts", async () => {
+test("a long memory is kept whole up to MEMORY_CHARS and in numbered parts up to MEMORY_INPUT_CHARS; saving its key again replaces its old parts, in its scope only", async () => {
   const akash = await owner();
   const { node, roomId } = await nodeOf(akash);
   // What a crew lead tried to keep in production (742 characters), refused at the old 500.
@@ -349,24 +350,46 @@ test("a long memory is kept whole up to MEMORY_CHARS and in numbered parts past 
   const kept = await h.prisma.nodeMemory.findFirstOrThrow({ where: { scopeId: roomId, key: "crew roles" } });
   assert.equal(kept.content, roles);
 
-  // Past MEMORY_CHARS: paragraphs kept together, in parts under one key.
-  const paragraph = (n: number) => `Step ${n}: ${"work in the live-test worktree, follow its AGENTS.md, run the checks for the area you changed and write what you ran. ".repeat(4)}`.trim();
-  const workflow = Array.from({ length: 12 }, (_, index) => paragraph(index + 1)).join("\n\n");
-  assert.ok(workflow.length > MEMORY_CHARS * 2);
+  // The owner's own memory of the same key in a project: never touched by the node's notes.
+  const project = await h.prisma.project.create({ data: { userId: akash.id, name: "Ensemble" } });
+  const theirs = await rememberAsOwner(h.prisma, node, { content: "In Ensemble, build only in the cap worktrees.", key: "build workflow", scope: "project", scopeId: project.id });
+
+  // Past MEMORY_CHARS: paragraphs kept together, in parts under one key, written together.
+  const paragraph = (n: number) => `Step ${n}: ${"work in the live-test worktree, follow its AGENTS.md, run the checks for the area you changed and write what you ran. ".repeat(3)}`.trim();
+  const workflow = Array.from({ length: 10 }, (_, index) => paragraph(index + 1)).join("\n\n");
+  assert.ok(workflow.length > MEMORY_CHARS && workflow.length <= MEMORY_INPUT_CHARS, String(workflow.length));
   const parts = await rememberLong(h.prisma, { node, roomId, turnId: "turn-2", sourceMessageId: "message-2", content: workflow, key: "build workflow", since: new Date() });
-  assert.ok(parts.memories.length >= 3, String(parts.memories.length));
-  const rows = await h.prisma.nodeMemory.findMany({ where: { nodeId: node.id, key: { startsWith: "build workflow" }, supersededById: null, archivedAt: null }, orderBy: { key: "asc" } });
-  assert.deepEqual(
-    rows.map((row) => row.key),
-    rows.map((_, index) => `build workflow (${index + 1}/${rows.length})`),
-  );
+  assert.ok(parts.memories.length >= 2, String(parts.memories.length));
+  const live = () => h.prisma.nodeMemory.findMany({ where: { userId: akash.id, key: { startsWith: "build workflow" }, supersededById: null, archivedAt: null }, orderBy: { key: "asc" } });
+  const rows = (await live()).filter((row) => row.scope === "node");
+  assert.deepEqual(rows.map((row) => row.key), rows.map((_, index) => `build workflow (${index + 1}/${rows.length})`));
   assert.ok(rows.every((row) => row.content.length <= MEMORY_CHARS));
   assert.equal(rows.map((row) => row.content).join("\n\n"), workflow, "nothing is lost between the parts");
 
-  // The same key, shorter: one memory, and the old parts are archived (the owner can bring them back).
+  // A turn is given all of a long memory's parts, in order, or none of them.
+  const turn = (budgetTokens: number) => memoriesForTurn(h.prisma, { node, roomId, projectId: null, words: "build workflow worktree", config: { ...DEFAULT_CONTEXT_CONFIG.memory, budgetTokens } });
+  const roomy = await turn(4_000);
+  const given = roomy.lines.filter((line) => line.includes("(key “build workflow ("));
+  assert.equal(given.length, rows.length);
+  assert.ok(given[0]!.startsWith("Step 1:"));
+  const tight = await turn(Math.ceil((rows[0]!.content.length + 200) / 4));
+  assert.equal(tight.lines.filter((line) => line.includes("(key “build workflow (")).length, 0, "one part alone is never given");
+
+  // The same key, shorter: one memory replaces the node's parts; the owner's project memory stays.
   const short = await rememberLong(h.prisma, { node, roomId, turnId: "turn-3", sourceMessageId: "message-3", content: "Build in the live-test worktree and follow its AGENTS.md.", key: "build workflow", since: new Date() });
   assert.equal(short.memories.length, 1);
-  const live = await h.prisma.nodeMemory.findMany({ where: { nodeId: node.id, key: { startsWith: "build workflow" }, supersededById: null, archivedAt: null } });
-  assert.deepEqual(live.map((row) => row.key), ["build workflow"]);
-  assert.equal(await h.prisma.nodeMemory.count({ where: { nodeId: node.id, key: { startsWith: "build workflow (" }, archivedAt: { not: null } } }), rows.length);
+  assert.deepEqual((await live()).map((row) => [row.key, row.scope]).sort(), [["build workflow", "node"], ["build workflow", "project"]]);
+  assert.equal((await h.prisma.nodeMemory.findUniqueOrThrow({ where: { id: theirs.memory.id } })).supersededById, null);
+  const old = await h.prisma.nodeMemory.findMany({ where: { id: { in: rows.map((row) => row.id) } } });
+  assert.ok(old.every((row) => row.supersededById === short.memories[0]!.memory.id), "the old parts are history of the new memory");
+
+  // A part the owner pinned is theirs: a new long note under the key is refused whole, and nothing is written.
+  const again = await rememberLong(h.prisma, { node, roomId, turnId: "turn-4", sourceMessageId: "message-4", content: workflow, key: "build workflow", since: new Date() });
+  const second = again.memories[1]!.memory;
+  await h.prisma.nodeMemory.update({ where: { id: second.id }, data: { pinned: true } });
+  const before = (await live()).map((row) => row.id).sort();
+  await assert.rejects(rememberLong(h.prisma, { node, roomId, turnId: "turn-5", sourceMessageId: "message-5", content: "Build anywhere.", key: "build workflow", since: new Date() }), refusedAny(/Only they can change it/));
+  assert.deepEqual((await live()).map((row) => row.id).sort(), before, "all or nothing");
+  // The input is capped.
+  assert.equal(MEMORY_INPUT_CHARS, 4_000);
 });

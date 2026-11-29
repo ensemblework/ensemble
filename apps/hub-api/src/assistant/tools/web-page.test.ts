@@ -14,6 +14,7 @@ const { makePdf } = await import("../../files/testing.js");
 const SITE = "pages.example.test";
 const ARCHIVE = "archive.example.test";
 let flaky = 0;
+const archiveAsked: string[] = [];
 const INTRANET = "intranet.example.test";
 const PRODUCT = `<!doctype html><html><head><title>Kettle K2 | Shop</title>
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"Kettle K2","offers":{"@type":"Offer","price":"2499","priceCurrency":"INR","availability":"https://schema.org/InStock"}}</script>
@@ -35,9 +36,11 @@ const site = createServer((request, response) => {
   if (request.url === "/shop-blocked") return send(403, "text/html", "<html><body>Access denied</body></html>");
   if (request.url === "/flaky") return (flaky += 1) === 1 ? send(503, "text/html", "<html><body>Busy</body></html>") : send(200, "text/html", PRODUCT);
   // The Internet Archive's two doors, as archive.org answers them.
+  if (request.url?.startsWith("/shop-blocked?")) return send(403, "text/html", "<html><body>Access denied</body></html>");
   if (request.url?.startsWith("/wayback/available?url=")) {
+    archiveAsked.push(request.url);
     const asked = decodeURIComponent(request.url.slice("/wayback/available?url=".length));
-    const closest = asked.endsWith("/shop-blocked") ? { available: true, status: "200", timestamp: "20261002093000", url: `http://web.archive.org/web/20261002093000/${asked}` } : undefined;
+    const closest = asked.includes("/shop-blocked") ? { available: true, status: "200", timestamp: "20261002093000", url: `http://web.archive.org/web/20261002093000/${asked}` } : undefined;
     return send(200, "application/json", JSON.stringify({ url: asked, archived_snapshots: closest ? { closest } : {} }));
   }
   if (request.url?.startsWith("/web/20261002093000id_/")) return send(200, "text/html", PRODUCT);
@@ -150,4 +153,13 @@ test("hub_check_links says for each link whether it works: its status, where it 
   );
   assert.equal(links[0]!.title, "Kettle K2 | Shop");
   assert.equal(result.summary, "1 of 4 links work; 1 broken; 1 refuses automated reads (open it in a browser to be sure); 1 not checked.");
+});
+
+test("a link with a query, a fragment or a user name is never sent to the Internet Archive: it may be signed or private", async () => {
+  archiveAsked.length = 0;
+  await assert.rejects(read({ url: `${WEB}/shop-blocked?token=s3cr3t&expires=1764500000` }), (error: Error & { remedy?: string }) => /That page answered 403/.test(error.message) && /Internet Archive is not asked/.test(error.remedy ?? ""));
+  await assert.rejects(read({ url: `${WEB}/shop-blocked#account` }), /That page answered 403/);
+  assert.deepEqual(archiveAsked, [], "nothing went to the archive");
+  await read({ url: `${WEB}/shop-blocked` });
+  assert.equal(archiveAsked.length, 1, "a plain link is still read from the archive");
 });
