@@ -1,6 +1,8 @@
 import {
   applyFilter,
   boxStats,
+  maxOf,
+  minOf,
   buildSeries,
   histogram,
   kde,
@@ -98,7 +100,7 @@ function yTitleLayout(
   format: PlotConfig["tickFormat"],
   labelSize = Math.max(8, fontSize - 1),
 ): { nameGap: number; pad: number } {
-  const widest = Math.max(14, ...axisTickLabels(bounds, log, format).map((text) => Math.ceil([...text].length * labelSize * 0.7)));
+  const widest = Math.max(14, maxOf(axisTickLabels(bounds, log, format).map((text) => Math.ceil([...text].length * labelSize * 0.7))));
   const nameHalf = Math.ceil(fontSize * 0.75) + 2;
   const labelExtent = 8 + widest;
   const nameGap = labelExtent + nameHalf + 8;
@@ -412,7 +414,7 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
     }
     const series = stats.map((item, index) => {
       const density = kde(item.values);
-      const max = Math.max(...density.map((point) => point.y), 1e-9);
+      const max = Math.max(maxOf(density.map((point) => point.y)), 1e-9);
       return {
         type: "custom",
         name: item.name,
@@ -466,7 +468,7 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
       cells.push([xAt.get(x)!, yAt.get(y)!, value as number]);
     }
     const sequential = config.palette === "rdbu" ? paletteColors("rdbu") : paletteColors("viridis");
-    const peak = Math.max(...cells.map((cell) => cell[2]), 1);
+    const peak = Math.max(maxOf(cells.map((cell) => cell[2])), 1);
     const ink = theme.dark ? "#1a1814" : "#1c1915";
     const paper = theme.dark ? "#f4efe6" : "#f7f4ee";
     return {
@@ -474,7 +476,7 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
       grid: { left: 72, right: 16, top: showTitle ? 36 : 16, bottom: 36 },
       xAxis: { type: "category", data: xLabels, ...axis, name: xName || "", nameGap: compact ? 22 : 28, axisLabel: { ...axis.axisLabel, interval: 0, hideOverlap: false } },
       yAxis: { type: "category", data: yLabels, inverse: true, ...axis, name: yName || "", nameGap: compact ? 36 : 42, axisLabel: { ...axis.axisLabel, interval: 0, hideOverlap: false } },
-      visualMap: { show: false, min: Math.min(...cells.map((cell) => cell[2]), 0), max: peak, inRange: { color: sequential } },
+      visualMap: { show: false, min: Math.min(minOf(cells.map((cell) => cell[2])), 0), max: peak, inRange: { color: sequential } },
       series: [{
         type: "heatmap",
         data: cells.map(([x, y, value]) => ({ value: [x, y, value], label: { color: value > peak * 0.55 ? ink : paper } })),
@@ -567,8 +569,8 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
               if ((note.axis === "right" ? 1 : 0) !== axisIndex) return [];
               if (numericX) {
                 const xs = item.points.map((point) => point.x).filter((value): value is number => typeof value === "number");
-                const min = Math.min(...xs);
-                const max = Math.max(...xs);
+                const min = minOf(xs);
+                const max = maxOf(xs);
                 if (!Number.isFinite(min) || !Number.isFinite(max)) return [];
                 return [[{ coord: [min, note.m * min + note.c] }, { coord: [max, note.m * max + note.c] }]];
               }
@@ -669,8 +671,8 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
     if (log) return bounds;
     const values = nums(side);
     if (!values.length || !built.some((series) => series.points.some((point) => point.error !== undefined) && (series.axis === "right" ? "right" : "left") === side)) return bounds;
-    const high = Math.max(...values);
-    const low = Math.min(...values);
+    const high = maxOf(values);
+    const low = minOf(values);
     return {
       min: bounds.min ?? (low < 0 ? low : bounds.min),
       max: bounds.max ?? high + Math.abs(high || 1) * 0.08,
@@ -678,8 +680,8 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
   };
   const snap = (bounds: { min: number | null; max: number | null }, values: number[], log: boolean, explicitMin: number | null, explicitMax: number | null) => {
     if (log || !values.length) return { min: explicitMin, max: explicitMax };
-    const low = Math.min(...values);
-    const high = Math.max(...values);
+    const low = minOf(values);
+    const high = maxOf(values);
     const min = explicitMin ?? bounds.min ?? (low >= 0 ? 0 : low);
     const max = explicitMax ?? bounds.max ?? high;
     if (explicitMin != null && explicitMax != null) return { min: explicitMin, max: explicitMax };
@@ -692,7 +694,7 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
     if (axisZero(side)) values.push(0);
     const hasError = built.some((series) => series.points.some((point) => point.error !== undefined) && (series.axis === "right" ? "right" : "left") === side);
     if (hasError) {
-      const high = Math.max(...values);
+      const high = maxOf(values);
       values.push(high + Math.abs(high || 1) * 0.08);
     }
     return values;
