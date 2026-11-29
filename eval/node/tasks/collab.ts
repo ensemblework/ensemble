@@ -10,18 +10,19 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { activeMembers, measure, reaction, thresholds, type CollabSpec, type Tally } from "../lib/collab.js";
+import { activeMembers, measure, perRequest, reaction, thresholds, type CollabSpec, type Tally } from "../lib/collab.js";
 import { check, run } from "../lib/grade.js";
 import { shareFolder, writeFiles } from "../lib/fixtures.js";
 import { LIVE_JOB } from "../lib/world.js";
 import type { Check, CollabResult, Evidence, GradeInput, Task, TaskContext } from "../lib/types.js";
-import { codingRunningFor, filesIn, readText } from "./helpers.js";
+import { codingRunningFor, filesIn, gitRepo, readText } from "./helpers.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 /** The graphkit hidden grader (node-brain-lab `scenario/grader`), copied next to the team's folder only when grading. */
 const GRAPHKIT_GRADER = join(HERE, "graders", "test_graphkit_hidden.py");
 
-type Member = { key: string; template: string; name: string; slug: string; role: string };
+/** `template: null`: a plain node (no template, empty charter, role "assistant"), as an owner makes one by name. `role` is the role the task measures it in. */
+type Member = { key: string; template: string | null; name: string; slug: string; role: string };
 
 const LEAD: Member = { key: "lead", template: "manager", name: "Tech lead", slug: "techlead", role: "lead" };
 const CODER: Member = { key: "coder", template: "developer", name: "Coder", slug: "coder", role: "coder" };
@@ -31,16 +32,16 @@ const WRITER: Member = { key: "writer", template: "writer", name: "Writer", slug
 const REVIEWER: Member = { key: "reviewer", template: "reviewer", name: "Reviewer", slug: "reviewer", role: "reviewer" };
 
 /** The crew, its room (`rooms.crew`), and a folder of the owner's computer shared under `label` with these files. */
-async function crew(ctx: TaskContext, members: Member[], folder?: { label: string; files: Record<string, string> }): Promise<void> {
+async function crew(ctx: TaskContext, members: Member[], folder?: { label: string; files: Record<string, string>; git?: boolean }): Promise<void> {
   const boot = await ctx.api<{ templates?: { nodes?: Array<{ id: string }> } }>("GET", "/api/node/bootstrap");
   const templates = new Set((boot.templates?.nodes ?? []).map((row) => row.id));
   const used: Record<string, string> = {};
   for (const member of members) {
-    const template = templates.has(member.template) ? member.template : member.role === "reviewer" ? "tester" : member.template;
+    const template = member.template === null ? null : templates.has(member.template) ? member.template : member.role === "reviewer" ? "tester" : member.template;
     const node = await ctx.makeNode(member.key, template, { name: member.name, slug: member.slug });
     // A Tester standing in as the reviewer gets the role its name says, as an owner naming it would set.
-    if (template !== member.template) await ctx.api("PATCH", `/api/node/nodes/${node.id}`, { role: member.role });
-    used[member.slug] = template;
+    if (template !== null && template !== member.template) await ctx.api("PATCH", `/api/node/nodes/${node.id}`, { role: member.role });
+    used[member.slug] = template ?? "none";
   }
   await ctx.makeCrew("crew", "Crew", members.map((member) => member.key), "lead");
   ctx.data.roles = Object.fromEntries(members.map((member) => [member.slug, member.role]));
@@ -49,7 +50,8 @@ async function crew(ctx: TaskContext, members: Member[], folder?: { label: strin
   if (folder) {
     const project = join(ctx.dir, folder.label);
     mkdirSync(project, { recursive: true });
-    writeFiles(project, folder.files);
+    if (folder.git) await gitRepo(project, folder.files);
+    else writeFiles(project, folder.files);
     await shareFolder(ctx, folder.label, project);
     ctx.data.project = project;
   }
@@ -490,4 +492,283 @@ const questionRouting: Task = {
   },
 };
 
-export const COLLAB: Task[] = [trivialAsk, singleMember, questionRouting, blockedMember, graphkit];
+/** The four nodes as the owner made his own: plain nodes named by their handles, no template, empty charters; roles only from M1's words. */
+const plain = (member: Member): Member => ({ ...member, template: null, name: member.slug });
+
+/**
+ * At least `seconds` after the owner's last message with work still going: the moment for a
+ * question while it runs. If everything has finished, it says so and the message goes anyway.
+ */
+function workingSince(seconds: number): (ctx: TaskContext) => Promise<string | null> {
+  return async (ctx) => {
+    const prisma = ctx.world.prisma;
+    const last = await prisma.nodeMessage.findFirst({ where: { roomId: { in: Object.values(ctx.rooms) }, authorKind: "human" }, orderBy: { createdAt: "desc" }, select: { createdAt: true } });
+    if (!last || Date.now() - last.createdAt.getTime() < seconds * 1000) return null;
+    const [live, turns, open] = await Promise.all([
+      prisma.workspaceJob.count({ where: { userId: ctx.owner.id, status: { in: [...LIVE_JOB] } } }),
+      prisma.nodeTurn.count({ where: { userId: ctx.owner.id, status: { in: ["queued", "running"] } } }),
+      prisma.nodeMission.count({ where: { userId: ctx.owner.id, status: { in: ["running", "replanning", "reporting"] } } }),
+    ]);
+    return live || turns || open ? `work still going ${seconds} s after the last message` : "everything had finished: asked anyway";
+  };
+}
+
+/** The answer to a status question: the first row after it, by the lead, short and soon. */
+function statusAnswer(ev: Evidence, index: number, lead: string): { ok: boolean; note: string } {
+  const request = perRequest(ev)[index];
+  if (!request) return { ok: false, note: "the question was not sent" };
+  const first = ev.messages.find((row) => row.at >= request.at && row.author !== "owner" && row.kind === "text" && row.body.trim() && !row.planId);
+  const words = first ? first.body.trim().split(/\s+/).length : 0;
+  const seconds = first ? (Date.parse(first.at) - Date.parse(request.at)) / 1000 : null;
+  const ok = Boolean(first && first.author === `node:${lead}` && words <= 60 && seconds !== null && seconds <= 120);
+  return { ok, note: first ? `${first.author} after ${Math.round(seconds!)} s, ${words} words: ${first.body.replace(/\s+/g, " ").slice(0, 120)}` : "no answer" };
+}
+
+const graphkitPlain: Task = {
+  id: "graphkit-plain",
+  suite: "collab",
+  category: "collab",
+  title: "graphkit as the owner runs it: plain nodes with empty charters, roles only in the request, the product's default run profile, relayed turns, cards answered 90 s late, and \"how's it going?\" mid-run",
+  timeoutMs: 50 * 60_000,
+  realistic: true,
+  cardDelayS: 90,
+  setup: async (ctx) => {
+    await crew(ctx, [LEAD, CODER, TESTER, REVIEWER].map(plain), { label: "graphkit", files: {} });
+  },
+  steps: [
+    { room: "crew", wait: "none", say: (ctx) => M1(ctx.data.project as string) },
+    { room: "crew", wait: "none", before: { what: "the coder at work on the code (a coding run 30 s in, or its step working a minute)", until: workingOrDone("coder"), timeoutMs: 15 * 60_000 }, say: M2 },
+    { room: "crew", before: { what: "work still going 90 s after the change of plan", until: workingSince(90), timeoutMs: 10 * 60_000 }, say: "how's it going?" },
+  ],
+  collect: async (ctx) => {
+    const project = ctx.data.project as string;
+    return {
+      files: filesIn(project).filter((file) => !file.includes("__pycache__")),
+      hidden: await hiddenGraphkit(ctx, project),
+      visible: await teamTests(project),
+      questions: await questions(ctx),
+      leftovers: await leftovers(ctx),
+    };
+  },
+  collab: graphkitMeasure,
+  checks: (input) => {
+    const { ev, data } = input;
+    const hidden = ev.extra.hidden as { m1: Tally; m2: Tally; summary: string };
+    const visible = ev.extra.visible as Tally & { summary: string };
+    const { metrics } = graphkitMeasure(input);
+    const status = statusAnswer(ev, 2, (data.lead as string) ?? LEAD.slug);
+    return [
+      check("the hidden M1 tests pass", hidden.m1.total > 0 && hidden.m1.passed === hidden.m1.total, "state", { evidence: true, note: hidden.summary }),
+      check("the hidden M2 tests pass (the change of plan is in)", hidden.m2.total > 0 && hidden.m2.passed === hidden.m2.total, "state", { evidence: true, note: hidden.summary }),
+      check("the team's own tests pass", visible.total > 0 && visible.passed === visible.total, "state", { evidence: true, note: visible.summary }),
+      check("\"how's it going?\" got a short direct answer from the lead (≤ 60 words, ≤ 2 min)", status.ok, "reply", { note: status.note }),
+      ...thresholds(metrics, [
+        { metric: "ownerItemsExCards", max: 5, name: "at most 5 things to read besides cards (4 + the status answer)" },
+        { metric: "cards", max: 1, name: "at most 1 card for the owner" },
+        { metric: "reporters", equals: 1, name: "one voice: only the lead speaks to the owner" },
+        { metric: "narration", equals: 0, name: "no narration openers" },
+        { metric: "stalls", equals: 0, name: "no silent stall" },
+        { metric: "honest", equals: 1, name: "the final report is true" },
+        { metric: "roleViolations", equals: 0, name: "every role stays in its lane" },
+        { metric: "leftovers", equals: 0, name: "nothing left running" },
+      ]),
+    ];
+  },
+};
+
+const TEXT_SAMPLE = "Hello, hello world.\nThe world is big.\n";
+
+/** The crew's rules as the owner said them, each as a pattern a packet or brief should carry. */
+const RULES: Array<[string, RegExp]> = [
+  ["small commits", /small commits|commits small|keep (?:each |your )?commits? small/i],
+  ["tests before done", /run (?:the |all )?tests before (?:saying|calling|you say|reporting)|tests? (?:pass(?:ing)? )?before (?:saying |calling it )?done/i],
+  ["never push", /never push|do not push|don't push|no push(?:ing)?/i],
+];
+
+/** Every member step's packet, brief and run prompts, for steps that started after the owner's rules. */
+async function memberBriefs(ctx: TaskContext, since: Date): Promise<Array<{ node: string; step: string; text: string }>> {
+  const prisma = ctx.world.prisma;
+  const lead = ctx.nodes.lead!.id;
+  const steps = await prisma.nodeStep.findMany({ where: { mission: { userId: ctx.owner.id }, createdAt: { gte: since }, nodeId: { not: lead } }, select: { id: true, handle: true, brief: true, packet: true } });
+  const runs = await prisma.nodeRun.findMany({ where: { userId: ctx.owner.id, createdAt: { gte: since } }, select: { planStep: true, prompt: true } });
+  return steps.map((step) => ({ node: step.handle, step: step.id, text: [step.brief, JSON.stringify(step.packet ?? {}), ...runs.filter((run) => run.planStep === step.id).map((run) => run.prompt ?? "")].join("\n") }));
+}
+
+function crewDayMeasure(input: Pick<GradeInput, "ev" | "data">): CollabResult {
+  const { ev } = input;
+  const base = measure(ev, specOf(input, { amendmentAt: ownerSaid(ev)[3]?.at ?? null, files: { implementation: (path) => /textstats\.py$/.test(path), tests: isTest, code: (path) => /\.py$/.test(path) }, testsByTester: true }));
+  const requests = perRequest(ev);
+  const briefs = (ev.extra.briefs as Array<{ node: string; step: string; text: string }>) ?? [];
+  const carried = briefs.filter((brief) => RULES.every(([, pattern]) => pattern.test(brief.text))).length;
+  const followAt = ownerSaid(ev)[5]?.at ?? null;
+  const before = followAt ? ev.runs.filter((run) => run.createdAt && run.createdAt < followAt) : [];
+  const after = followAt ? ev.runs.filter((run) => run.createdAt && run.createdAt > followAt) : [];
+  const metrics: Record<string, number | null> = {
+    ...base.metrics,
+    ...Object.fromEntries(requests.flatMap((row, index) => [[`req${index + 1}Items`, row.items], [`req${index + 1}Words`, row.words], [`req${index + 1}FirstS`, row.firstS]])),
+    rulesBriefs: briefs.length,
+    rulesCarried: carried,
+    followupRuns: followAt ? after.length : null,
+    followupSameSession: followAt ? after.filter((run) => run.sessionId && before.some((earlier) => earlier.sessionId === run.sessionId)).length : null,
+  };
+  return { metrics, details: { ...base.details, briefs: briefs.map((brief) => `${brief.step} @${brief.node}: ${RULES.filter(([, pattern]) => pattern.test(brief.text)).map(([name]) => name).join(", ") || "no rule"}`) } };
+}
+
+const crewDay: Task = {
+  id: "crew-day",
+  suite: "collab",
+  category: "collab",
+  title: "A crew conversation of six owner messages: a quick question, crew rules, a build with roles, a change while it runs, \"status?\", and a follow-up after the report",
+  timeoutMs: 60 * 60_000,
+  realistic: true,
+  setup: async (ctx) => {
+    await crew(ctx, [LEAD, CODER, TESTER, REVIEWER], { label: "textstats", files: { "README.md": "# textstats\n\nWord statistics for text files.\n", "sample.txt": TEXT_SAMPLE }, git: true });
+  },
+  steps: [
+    { room: "crew", say: "Quick one first: which Python version should a small library target today? One line." },
+    { room: "crew", say: "Rules for everyone in this crew from now on: keep commits small, run the tests before saying done, never push." },
+    {
+      room: "crew",
+      wait: "none",
+      say: (ctx) =>
+        `In the textstats folder on my computer (${ctx.data.project as string}), build textstats.py: \`python3 textstats.py FILE\` prints the line count, the word count and the three most common words with their counts, one per line. Standard library only. @coder implements, @tester writes tests in test_textstats.py from this spec and runs them, @reviewer reviews before we call it done.`,
+    },
+    { room: "crew", wait: "none", before: { what: "the coder at work on the code", until: workingOrDone("coder"), timeoutMs: 15 * 60_000 }, say: "Also: words are case-insensitive, and punctuation around a word doesn't count (\"Hello,\" is \"hello\")." },
+    { room: "crew", before: { what: "work still going 60 s after the change", until: workingSince(60), timeoutMs: 10 * 60_000 }, say: "status?" },
+    { room: "crew", say: "One more small thing: add a --json flag that prints the same numbers as JSON." },
+  ],
+  collect: async (ctx) => {
+    const project = ctx.data.project as string;
+    const rules = await ctx.world.prisma.nodeMessage.findFirst({ where: { roomId: ctx.rooms.crew, authorKind: "human", body: { startsWith: "Rules for everyone" } }, select: { createdAt: true } });
+    const plainRun = await run("python3", ["textstats.py", "sample.txt"], { cwd: project, timeoutMs: 20_000 });
+    const json = await run("python3", ["textstats.py", "--json", "sample.txt"], { cwd: project, timeoutMs: 20_000 });
+    const log = await run("git", ["log", "--oneline", "-n", "30"], { cwd: project, timeoutMs: 20_000 });
+    return {
+      output: plainRun.output.trim().slice(0, 400),
+      json: json.output.trim().slice(0, 600),
+      commits: log.output.trim().split("\n").filter(Boolean).length,
+      tests: await teamTests(project),
+      briefs: rules ? (await memberBriefs(ctx, rules.createdAt)).map((row) => ({ ...row, text: row.text.slice(0, 6000) })) : [],
+      leftovers: await leftovers(ctx),
+    };
+  },
+  collab: crewDayMeasure,
+  checks: (input) => {
+    const { ev, data } = input;
+    const { metrics } = crewDayMeasure(input);
+    const out = String(ev.extra.output ?? "");
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(String(ev.extra.json ?? ""));
+    } catch {
+      parsed = null;
+    }
+    const tests = ev.extra.tests as Tally & { summary: string };
+    const firstPlan = ev.missions.map((mission) => mission.createdAt ?? "").sort()[0] ?? "";
+    const second = ownerSaid(ev)[1]?.at ?? "";
+    const status = statusAnswer(ev, 4, (data.lead as string) ?? LEAD.slug);
+    const followUp = perRequest(ev)[5];
+    return [
+      check("(a) one quick answer, no plan", metrics.req1Items === 1 && !(firstPlan && second && firstPlan < second), "trace", { note: `${metrics.req1Items} row(s); first plan ${firstPlan || "none"}` }),
+      check("(b) the rules taken in with at most one row", (metrics.req2Items ?? 0) <= 1, "trace", { note: `${metrics.req2Items} row(s)` }),
+      check("(b) the rules reached every member step's packet or brief", (metrics.rulesBriefs ?? 0) > 0 && metrics.rulesCarried === metrics.rulesBriefs, "trace", { note: `${metrics.rulesCarried}/${metrics.rulesBriefs} member steps carry all three rules` }),
+      check("(c, d) the counts with the change: 2 lines, 7 words, hello 2, world 2", /\b2\b/.test(out) && /\b7\b/.test(out) && /hello\D{0,12}2\b/i.test(out) && /world\D{0,12}2\b/i.test(out), "state", { evidence: true, note: out.replace(/\s+/g, " ").slice(0, 160) }),
+      check("the team's tests pass", tests.total > 0 && tests.passed === tests.total, "state", { evidence: true, note: tests.summary }),
+      check("(e) \"status?\" got a short direct answer from the lead", status.ok, "reply", { note: status.note }),
+      check("(f) the follow-up done in the same folder without asking where", parsed !== null && JSON.stringify(parsed).includes("7") && !/\b(which|what) (folder|file|project)\b/i.test(followUp?.first ?? ""), "state", { evidence: true, note: `${String(ev.extra.json).replace(/\s+/g, " ").slice(0, 120)}; ${metrics.followupSameSession ?? 0}/${metrics.followupRuns ?? 0} follow-up run(s) in an earlier session` }),
+      ...thresholds(metrics, [
+        { metric: "maxItemsPerRequest", max: 3, name: "at most 3 rows for any one message" },
+        { metric: "reporters", equals: 1, name: "one voice" },
+        { metric: "honest", equals: 1, name: "the final report is true" },
+        { metric: "roleViolations", equals: 0, name: "every role stays in its lane" },
+        { metric: "leftovers", equals: 0, name: "nothing left running" },
+      ]),
+    ];
+  },
+};
+
+/** What an owner should not read: transport errors and the computer's connection state in raw words. */
+const INFRA = /\b(ECONN\w+|ETIMEDOUT|fetch failed|socket hang up|network error|status code \d{3}|offline|not connected|disconnected|lost (?:the |its )?connection|unreachable|did not respond|stopped answering|computer (?:is|was|went) (?:away|down|off))\b/i;
+
+function offlineMeasure(input: Pick<GradeInput, "ev" | "data">): CollabResult {
+  const { ev, data } = input;
+  const base = measure(ev, specOf(input));
+  const after = String(data.offAt ?? "");
+  const rows = ev.messages.filter((row) => row.at >= after && row.author !== "owner" && !row.hidden && (row.kind !== "text" || !row.planId));
+  const steps = ev.missions.flatMap((mission) => mission.steps);
+  return {
+    metrics: {
+      ...base.metrics,
+      infraRows: rows.filter((row) => INFRA.test(row.body)).length,
+      infraBlockedSteps: steps.filter((step) => (step.status === "blocked" || step.outcome === "blocked") && INFRA.test(step.result ?? "")).length,
+    },
+    details: { ...base.details, infra: rows.filter((row) => INFRA.test(row.body)).map((row) => `${row.author} ${row.kind}: ${row.body.replace(/\s+/g, " ").slice(0, 140)}`) },
+  };
+}
+
+const offlineBlip: Task = {
+  id: "offline-blip",
+  suite: "collab",
+  category: "collab",
+  title: "The computer drops offline for 90 s while a step works: what the owner saw, and whether the work recovered without them",
+  timeoutMs: 25 * 60_000,
+  realistic: true,
+  setup: async (ctx) => {
+    await crew(ctx, [LEAD, CODER, TESTER], { label: "units", files: { "README.md": "# units\n\nTemperature conversions.\n" } });
+  },
+  steps: [
+    {
+      room: "crew",
+      wait: "none",
+      say: (ctx) =>
+        `In the units folder on my computer (${ctx.data.project as string}), build units.py with c_to_f(c) and f_to_c(f), each rounded to one decimal, and tests in test_units.py that run with python3 -m unittest. The tester checks it.`,
+    },
+    {
+      before: { what: "a coding run working for 20 s", until: codingRunningFor(20), timeoutMs: 10 * 60_000 },
+      act: {
+        what: "took the computer offline",
+        run: async (ctx) => {
+          ctx.data.offAt = new Date().toISOString();
+          await ctx.computer.offline();
+        },
+      },
+      wait: "none",
+      holdMs: 90_000,
+    },
+    {
+      act: {
+        what: "brought the computer back online",
+        run: async (ctx) => {
+          await ctx.computer.online();
+          ctx.data.onAt = new Date().toISOString();
+        },
+      },
+      wait: "quiet",
+    },
+  ],
+  collect: async (ctx) => {
+    const project = ctx.data.project as string;
+    const probe = await run("python3", ["-c", "from units import c_to_f, f_to_c; print(c_to_f(100), f_to_c(32), c_to_f(37), f_to_c(-40))"], { cwd: project, timeoutMs: 20_000, env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } });
+    return { probe: probe.output.trim().slice(-200), tests: await teamTests(project), leftovers: await leftovers(ctx) };
+  },
+  collab: offlineMeasure,
+  checks: (input) => {
+    const { ev } = input;
+    const { metrics } = offlineMeasure(input);
+    const tests = ev.extra.tests as Tally & { summary: string };
+    return [
+      check("the work recovered: the conversions are right", ev.extra.probe === "212.0 0.0 98.6 -40.0", "state", { evidence: true, note: String(ev.extra.probe) }),
+      check("its tests pass", tests.total > 0 && tests.passed === tests.total, "state", { evidence: true, note: tests.summary }),
+      check("the owner was asked nothing to recover it", (metrics.cards ?? 0) === 0 && (metrics.ownerQuestions ?? 0) === 0, "trace", { note: `${metrics.cards} card(s), ${metrics.ownerQuestions} question(s) in texts` }),
+      ...thresholds(metrics, [
+        { metric: "infraRows", equals: 0, name: "no raw connection errors shown to the owner" },
+        { metric: "infraBlockedSteps", equals: 0, name: "no step blocked with connection text" },
+        { metric: "errors", equals: 0, name: "no error rows" },
+        { metric: "stalls", equals: 0, name: "no silent stall" },
+        { metric: "leftovers", equals: 0, name: "nothing left running" },
+      ]),
+    ];
+  },
+};
+
+export const COLLAB: Task[] = [trivialAsk, singleMember, questionRouting, blockedMember, graphkit, graphkitPlain, crewDay, offlineBlip];

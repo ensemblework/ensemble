@@ -101,7 +101,19 @@ export async function collectEvidence(world: World, scope: Scope, ledger: Sessio
     startedAt: row.createdAt.toISOString(),
     finishedAt: row.finishedAt?.toISOString() ?? null,
     planStep: row.planStep,
+    id: row.id,
+    tokensIn: null as number | null,
+    tokensOut: null as number | null,
   }));
+  // Each turn's tokens, from Ensemble's own turn record where the checkout keeps one (node_turn_traces).
+  const traces = (prisma as unknown as { nodeTurnTrace?: { findMany(args: unknown): Promise<Array<{ turnId: string; tokensIn: number | null; tokensOut: number | null }>> } }).nodeTurnTrace;
+  if (traces) {
+    const rows = await traces.findMany({ where: { turnId: { in: turns.map((turn) => turn.id) } }, select: { turnId: true, tokensIn: true, tokensOut: true } }).catch(() => []);
+    for (const row of rows) {
+      const turn = turns.find((item) => item.id === row.turnId);
+      if (turn) Object.assign(turn, { tokensIn: row.tokensIn, tokensOut: row.tokensOut });
+    }
+  }
 
   // A failed or stopped turn leaves no assistant message: its tool calls are only in its receipts.
   for (const turn of turns) {
@@ -213,7 +225,7 @@ export async function collectEvidence(world: World, scope: Scope, ledger: Sessio
     const job = jobOf.get(session.id) ?? null;
     const run = job ? runs.find((row) => row.jobId === job) : undefined;
     const conversation = conversationOf.get(session.id);
-    agentSessions.push({ id: session.id, kind: session.kind, node: run?.node ?? (conversation ? (byConversation.get(conversation) ?? null) : null), step: run?.planStep ?? null, job, tools: used?.tools.length ?? 0, writes: (used?.writes ?? []).slice(0, 80), unreadWrites: used?.unreadWrites ?? 0 });
+    agentSessions.push({ id: session.id, kind: session.kind, node: run?.node ?? (conversation ? (byConversation.get(conversation) ?? null) : null), step: run?.planStep ?? null, job, tools: used?.tools.length ?? 0, writes: (used?.writes ?? []).slice(0, 80), unreadWrites: used?.unreadWrites ?? 0, tokensIn: used?.tokensIn ?? 0, tokensOut: used?.tokensOut ?? 0, credits: (used?.nanoAiu ?? 0) / 1e9 });
     if (!used) continue;
     usage.modelCalls += used.modelCalls;
     usage.tokensIn += used.tokensIn;

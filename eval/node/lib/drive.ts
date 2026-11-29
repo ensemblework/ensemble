@@ -115,7 +115,7 @@ export async function startDrive(input: { world: World; owner: Owner; task: Task
       },
     },
     makeNode: async (key, templateId, options = {}) => {
-      const made = await api<{ node: { id: string; slug: string }; room: { id: string } }>("POST", "/api/node/nodes", { templateId, ...(options.name ? { name: options.name } : {}), ...(options.slug ? { slug: options.slug } : {}) });
+      const made = await api<{ node: { id: string; slug: string }; room: { id: string } }>("POST", "/api/node/nodes", { ...(templateId ? { templateId } : {}), ...(options.name ? { name: options.name } : {}), ...(options.slug ? { slug: options.slug } : {}) });
       await world.prisma.nodeAgent.update({ where: { id: made.node.id }, data: { provider: world.agent, model: world.model } });
       // The run's thinking level, as the owner sets it in the node's settings.
       if (world.effort) await api("PATCH", `/api/node/nodes/${made.node.id}`, { effort: world.effort });
@@ -123,7 +123,7 @@ export async function startDrive(input: { world: World; owner: Owner; task: Task
       ctx.nodes[key] = node;
       ctx.rooms[key] = made.room.id;
       ctx.rooms.main ??= made.room.id;
-      trace.write("setup.node", { key, template: templateId, slug: node.slug });
+      trace.write("setup.node", { key, template: templateId ?? "none (plain node)", slug: node.slug });
       return node;
     },
     makeCrew: async (key, title, members, lead) => {

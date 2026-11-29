@@ -216,6 +216,15 @@ export const COLLAB_COLUMNS: Array<[string, string]> = [
   ["visibleTotal", "the team's own tests"],
   ["hiddenPass", "hidden tests passing"],
   ["hiddenTotal", "hidden tests"],
+  ["requests", "owner messages"],
+  ["maxItemsPerRequest", "most rows the owner read for one message"],
+  ["tokensIn", "input tokens, node turns and coding sessions"],
+  ["credits", "Copilot credits (AI units) the task used"],
+  ["leadTurnTokensMean", "input tokens per lead turn, mean"],
+  ["leadTurnTokensMax", "input tokens of the largest lead turn"],
+  ["memberTurnTokensMean", "input tokens per member turn, mean"],
+  ["memberTurnTokensMax", "input tokens of the largest member turn"],
+  ["codingTokensIn", "input tokens of coding sessions"],
   ["amendSignS", "seconds from the change of plan to its first sign"],
   ["amendLeadTurnS", "seconds to the lead's first turn after it"],
   ["amendNewSteps", "steps added after it"],
@@ -238,7 +247,7 @@ export function collabTable(results: RunResult[], repeats = 1): string[] {
   const extra = [...new Set(measured.flatMap((result) => Object.keys(result.collab!)))].filter((key) => !known.has(key)).map((key): [string, string] => [key, ""]);
   const columns = [...COLLAB_COLUMNS, ...extra].filter(([key]) => measured.some((result) => key in result.collab!));
   return [
-    "| measure | " + measured.map((result) => resultName(result, repeats)).join(" | ") + " | meaning |",
+    "| measure | " + measured.map((result) => `${resultName(result, repeats)}${result.realistic ? " (realistic)" : ""}`).join(" | ") + " | meaning |",
     "|---|" + measured.map(() => "---|").join("") + "---|",
     ...columns.map(([key, meaning]) => `| ${key} | ${measured.map((result) => shown(result.collab![key])).join(" | ")} | ${meaning} |`),
   ];
@@ -331,7 +340,7 @@ export function markdown(saved: Saved): string {
   const lines: string[] = [
     `# Ensemble Node eval: ${saved.label || saved.stamp}`,
     "",
-    `Commit \`${saved.commit}\` · agent ${saved.agent} · model ${saved.model}${saved.effort ? ` · effort ${saved.effort}` : ""}${saved.sessionModel && saved.sessionModel !== saved.model ? ` · sessions ${saved.sessionModel}` : ""}${saved.cardDelayS ? ` · cards answered after ${saved.cardDelayS} s` : ""} · judge ${saved.judgeModel} · repeat ${repeats} · started ${saved.startedAt}${saved.finishedAt ? ` · finished ${saved.finishedAt}` : " · unfinished"}.`,
+    `Commit \`${saved.commit}\` · agent ${saved.agent} · model ${saved.model}${saved.effort ? ` · effort ${saved.effort}` : ""}${saved.sessionModel && saved.sessionModel !== saved.model ? ` · sessions ${saved.sessionModel}` : ""}${saved.cardDelayS ? ` · cards answered after ${saved.cardDelayS} s` : ""}${saved.realistic ? " · realistic" : ""}${saved.runMode ? ` · run mode ${saved.runMode}` : ""} · judge ${saved.judgeModel} · repeat ${repeats} · started ${saved.startedAt}${saved.finishedAt ? ` · finished ${saved.finishedAt}` : " · unfinished"}.`,
     "",
     COLUMNS,
     "",
