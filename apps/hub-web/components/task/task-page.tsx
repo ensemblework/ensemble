@@ -735,23 +735,32 @@ export function TaskPage({
               trigger={(_open, toggle) => (
                 <ValueButton onClick={toggle} empty={!record.skillIds.length}>
                   {record.skillIds.length
-                    ? record.skillIds.map((id) => (
-                        <Tag key={id} tone="yellow">
-                          {skills.data?.skills.find((row) => row.id === id)?.name ?? "skill"}
-                        </Tag>
-                      ))
+                    ? record.skillIds.map((id) => {
+                        const linked = skills.data?.skills.find((row) => row.id === id);
+                        // A skill turned off on the Skills page is not given to the task's runs.
+                        return linked && !linked.enabled ? (
+                          <span key={id} title="Turned off on the Skills page: runs do not get it">
+                            <Tag tone="gray">{linked.name} · off</Tag>
+                          </span>
+                        ) : (
+                          <Tag key={id} tone="yellow">
+                            {linked?.name ?? "skill"}
+                          </Tag>
+                        );
+                      })
                     : "Empty"}
                 </ValueButton>
               )}
             >
               {() =>
-                (skills.data?.skills ?? []).map((row) => {
+                // Skills that are off are offered only to unlink them.
+                (skills.data?.skills ?? []).filter((row) => row.enabled || record.skillIds.includes(row.id)).map((row) => {
                   const on = record.skillIds.includes(row.id);
                   return (
                     <MenuItem
                       key={row.id}
                       active={on}
-                      hint={on ? "✓" : undefined}
+                      hint={on ? (row.enabled ? "✓" : "Off ✓") : undefined}
                       onClick={() =>
                         update.mutate({
                           skillIds: on ? record.skillIds.filter((id) => id !== row.id) : [...record.skillIds, row.id],

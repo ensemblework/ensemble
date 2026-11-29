@@ -18,6 +18,7 @@ import { join, resolve } from "node:path";
 import { SKILLS, type BundledSkill } from "@ensemble/prompts";
 import type { CodeEngine } from "@ensemble/shared-types";
 import { git } from "../../lib/git.js";
+import { skillInstructions } from "../../lib/skill-body.js";
 import { within } from "../guard.js";
 import { excludeInGit, folderIn, isFolder, readRegular, repositoryOf, writeSafely } from "../run-files.js";
 import type { OwnerSkill } from "../turn-packet.js";
@@ -103,7 +104,8 @@ export function skillsToWrite(bundled: readonly BundledSkill[], owner: readonly 
     if (taken.has(name)) continue;
     taken.add(name);
     const description = skill.description.trim() || `Use when the request fits ${skill.name}.`;
-    const text = skillFile({ name, description, metadata: { "ensemble.source": "owner", "ensemble.id": skill.id }, body: skill.body });
+    // One front matter block, Ensemble's: an old one in the owner's body would be a second.
+    const text = skillFile({ name, description, metadata: { "ensemble.source": "owner", "ensemble.id": skill.id }, body: skillInstructions(skill.body) });
     out.push({ name, source: "owner", id: skill.id, description, sha256: sha256(text), text });
   }
   return out;

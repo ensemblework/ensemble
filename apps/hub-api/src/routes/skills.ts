@@ -3,7 +3,7 @@ import { requireVerifiedUser } from "../lib/hosted-access.js";
 import { loadSettings } from "../lib/settings.js";
 import { complete } from "../lib/runtime.js";
 /**
- * Skill library (docs/05 §4). A skill is a SKILL.md body with frontmatter.
+ * Skill library (docs/04). A skill is a name, a description and a Markdown body of instructions.
  * Every body change is a new version; retrieval only ever reads the current
  * one, and the last three are kept for rollback.
  */
@@ -12,8 +12,37 @@ import type { FastifyInstance } from "fastify";
 import { appendLedger } from "../lib/ledger.js";
 import { declareModule } from "../lib/module-gate.js";
 import { guardedSave, saveBase } from "../lib/save-conflict.js";
+import { actorFor } from "../sharing/context.js";
+import type { Prisma } from "@prisma/client";
 
 const KEEP_VERSIONS = 3;
+
+/** A new skill's body: the two questions a person answers, nothing else (no front matter, no hidden rules). */
+export const NEW_SKILL_BODY = ["## When to use", "", "", "## How I like it done", "", ""].join("\n");
+
+/** `base`, or `base-2`, `base-3`… when the person already has a skill with that slug. */
+export function nextSlug(base: string, taken: Iterable<string>): string {
+  const used = new Set(taken);
+  if (!used.has(base)) return base;
+  for (let n = 2; ; n += 1) {
+    const candidate = `${base.slice(0, 60 - String(n).length - 1)}-${n}`;
+    if (!used.has(candidate)) return candidate;
+  }
+}
+
+/** Who edited, for version history: a guest by name; the space's owner as "edited". */
+async function editNote(prisma: FastifyInstance["prisma"], userId: string): Promise<string> {
+  const guest = actorFor(userId);
+  if (!guest) return "edited";
+  const row = await prisma.user.findUnique({ where: { id: guest }, select: { name: true } });
+  return `edited by ${row?.name.trim() || "a guest"}`;
+}
+
+/** Keeps the newest `KEEP_VERSIONS` versions. */
+async function trimVersions(tx: Prisma.TransactionClient, skillId: string): Promise<void> {
+  const stale = await tx.skillVersion.findMany({ where: { skillId }, orderBy: { version: "desc" }, skip: KEEP_VERSIONS, select: { id: true } });
+  if (stale.length) await tx.skillVersion.deleteMany({ where: { id: { in: stale.map((row) => row.id) } } });
+}
 
 function slugify(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 60) || "skill";
@@ -53,38 +82,33 @@ export async function skillRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post("/api/skills", async (request, reply) => {
-    const body = z.object({ name: z.string().min(1).max(200), description: z.string().max(2000).default(""), body: z.string().max(100_000).optional() }).parse(request.body);
-    const slug = slugify(body.name);
-    const skillBody = body.body ?? [
-      "---",
-      `id: ${slug}.declared`,
-      `name: ${body.name}`,
-      "version: 1",
-      "provenance: declared",
-      "scope:",
-      "  taskTypes: []",
-      "rules:",
-      "  - max-words: 250",
-      "---",
-      "",
-      "## When to use",
-      "",
-      "## How I like it done",
-      "",
-    ].join("\n");
-    const skill = await prisma.skill.create({
-      data: {
-        userId: request.userId,
-        slug,
-        name: body.name,
-        description: body.description,
-        body: skillBody,
-        provenance: "declared",
-        confidence: 0.5,
-        versions: { create: { version: 1, body: skillBody, note: "created" } },
-      },
-    });
-    return reply.code(201).send({ skill });
+    const body = z.object({ name: z.string().trim().min(1).max(200), description: z.string().max(2000).default(""), body: z.string().max(100_000).optional() }).parse(request.body);
+    const base = slugify(body.name);
+    const skillBody = body.body ?? NEW_SKILL_BODY;
+    // Two names can share a slug ("Release notes", "release notes!", or names in other scripts): the second gets a number.
+    for (let attempt = 0; ; attempt += 1) {
+      const taken = await prisma.skill.findMany({ where: { userId: request.userId, slug: { startsWith: base } }, select: { slug: true } });
+      const slug = nextSlug(base, taken.map((row) => row.slug));
+      try {
+        const skill = await prisma.skill.create({
+          data: {
+            userId: request.userId,
+            slug,
+            name: body.name,
+            description: body.description,
+            body: skillBody,
+            provenance: "declared",
+            confidence: 0.5,
+            versions: { create: { version: 1, body: skillBody, note: "created" } },
+          },
+          include: { versions: { orderBy: { version: "desc" }, take: KEEP_VERSIONS } },
+        });
+        return reply.code(201).send({ skill });
+      } catch (error) {
+        // Another request took the same slug between the read and the write.
+        if ((error as { code?: string }).code !== "P2002" || attempt >= 4) throw error;
+      }
+    }
   });
 
   app.patch("/api/skills/:id", async (request, reply) => {
@@ -102,6 +126,7 @@ export async function skillRoutes(app: FastifyInstance): Promise<void> {
     const skill = await prisma.skill.findFirst({ where: { id, userId: request.userId, deletedAt: null } });
     if (!skill) return reply.code(404).send({ error: "Skill not found." });
     let bodyChanged = false;
+    const note = body.note ?? (body.body !== undefined ? await editNote(prisma, request.userId) : "edited");
     const updated = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM skills WHERE id = ${id} AND user_id = ${request.userId} FOR UPDATE`;
       const current = await tx.skill.findFirstOrThrow({ where: { id, userId: request.userId, deletedAt: null } });
@@ -118,16 +143,8 @@ export async function skillRoutes(app: FastifyInstance): Promise<void> {
         },
       });
       if (bodyChanged) {
-        await tx.skillVersion.create({
-          data: { skillId: id, version: next.version, body: changed.body!, note: body.note ?? "edited by you" },
-        });
-        const stale = await tx.skillVersion.findMany({
-          where: { skillId: id },
-          orderBy: { version: "desc" },
-          skip: KEEP_VERSIONS,
-          select: { id: true },
-        });
-        if (stale.length) await tx.skillVersion.deleteMany({ where: { id: { in: stale.map((row) => row.id) } } });
+        await tx.skillVersion.create({ data: { skillId: id, version: next.version, body: changed.body!, note } });
+        await trimVersions(tx, id);
       }
       return next;
     });
@@ -137,15 +154,28 @@ export async function skillRoutes(app: FastifyInstance): Promise<void> {
     return { skill: updated };
   });
 
+  /**
+   * Publishes a kept version as a new one, under the same lock as an edit. `expectedVersion`, the
+   * version on the person's screen, refuses the restore (409) when the skill changed since.
+   */
   app.post("/api/skills/:id/restore", async (request, reply) => {
     const { id } = request.params as { id: string };
-    const { version } = z.object({ version: z.number().int() }).parse(request.body);
-    const target = await prisma.skillVersion.findFirst({ where: { skillId: id, version, skill: { userId: request.userId, deletedAt: null } } });
-    if (!target) return reply.code(404).send({ error: "Version not found." });
-    const skill = await prisma.skill.findFirstOrThrow({ where: { id } });
-    const next = await prisma.skill.update({ where: { id }, data: { body: target.body, version: skill.version + 1 } });
-    await prisma.skillVersion.create({ data: { skillId: id, version: next.version, body: target.body, note: `restored v${version}` } });
-    return { skill: next };
+    const { version, expectedVersion } = z.object({ version: z.number().int(), expectedVersion: z.number().int().positive().optional() }).parse(request.body);
+    const restored = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM skills WHERE id = ${id} AND user_id = ${request.userId} FOR UPDATE`;
+      const skill = await tx.skill.findFirst({ where: { id, userId: request.userId, deletedAt: null } });
+      if (!skill) return null;
+      if (expectedVersion !== undefined && expectedVersion !== skill.version) throw Object.assign(new Error("The skill changed. Read it again before restoring."), { statusCode: 409 });
+      const target = await tx.skillVersion.findFirst({ where: { skillId: id, version } });
+      if (!target) return null;
+      const next = await tx.skill.update({ where: { id }, data: { body: target.body, version: skill.version + 1 } });
+      await tx.skillVersion.create({ data: { skillId: id, version: next.version, body: target.body, note: `restored v${version}` } });
+      await trimVersions(tx, id);
+      return tx.skill.findUniqueOrThrow({ where: { id }, include: { versions: { orderBy: { version: "desc" }, take: KEEP_VERSIONS } } });
+    });
+    if (!restored) return reply.code(404).send({ error: "Version not found." });
+    await appendLedger({ userId: request.userId, actor: "me", action: "skill.restore", payload: { id, from: version, version: restored.version } });
+    return { skill: restored };
   });
 
   app.post("/api/skills/:id/test", async (request, reply) => {

@@ -15,6 +15,7 @@ import { PagePeople, PresenceInHeader } from "./page-people";
 import { Tag } from "@/components/ui";
 import { useToast } from "@/components/toast";
 import { MarkdownText } from "@/components/markdown-text";
+import { skillPreview } from "@/lib/skill-preview";
 import { markdownParagraphsText } from "@ensemble/shared-types";
 
 const NotePage = dynamic(() => import("@/components/pages/note-page").then((mod) => mod.NotePage), { ssr: false });
@@ -232,7 +233,7 @@ function SharedSkill({ id, role }: { id: string; role: "view" | "edit" }) {
         </>
       ) : (
         <>
-          <MarkdownText text={record.body} className="mt-5 space-y-2 rounded-lg border border-line bg-panel p-4 text-[13.5px] leading-6" />
+          <MarkdownText text={skillPreview(record.body).text} className="mt-5 space-y-2 rounded-lg border border-line bg-panel p-4 text-[13.5px] leading-6" />
           {role === "edit" ? (
             <button type="button" className="btn mt-3" onClick={() => setDraft(record.body)}>
               Edit
