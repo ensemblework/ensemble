@@ -8,6 +8,8 @@ import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { defineTool, toolOk, ToolBlockedError, type AnyHubTool } from "../assistant/types.js";
 import { zonedParts } from "../lib/clock.js";
+import { dayZoneOf } from "../lib/settings.js";
+import { dueDay } from "@ensemble/shared-types";
 import { ON_BOARD } from "../lib/node-tasks.js";
 import { nodeSpaces, type NodeSpace } from "./spaces.js";
 import type { NodeScope } from "./tools.js";
@@ -18,7 +20,12 @@ const MAX_TASKS = 40;
 const MAX_DUE = 30;
 const MAX_RUNS = 20;
 
-const day = (date: Date | null | undefined): string | null => (date ? date.toISOString().slice(0, 10) : null);
+/** `date` plus `days`, as YYYY-MM-DD. */
+const plusDays = (date: string, days: number): string => {
+  const at = new Date(`${date}T00:00:00.000Z`);
+  at.setUTCDate(at.getUTCDate() + days);
+  return at.toISOString().slice(0, 10);
+};
 
 /** Tasks that are the owner's in a space: theirs by default in their own spaces, assigned to them by name in others. */
 function mine(space: NodeSpace, accountId: string): Prisma.TaskWhereInput {
@@ -49,9 +56,13 @@ export function overviewTool(scope: Pick<NodeScope, "prisma" | "node" | "ownerOn
       const spaces = await nodeSpaces(prisma, owner);
       const byId = new Map(spaces.map((space) => [space.id, space]));
       const where = (id: string) => byId.get(id)?.name ?? "a space";
-      const today = zonedParts(ctx.settings.timezone).date;
-      const until = new Date(`${today}T23:59:59.999Z`);
-      until.setUTCDate(until.getUTCDate() + (input.days ?? 7));
+      // Days are the owner's: a timed due on their day, a date-only due on its own date (dueDay).
+      const zone = await dayZoneOf(prisma, owner);
+      const day = (date: Date | null | undefined): string | null => dueDay(date, zone);
+      const today = zonedParts(zone).date;
+      const last = plusDays(today, input.days ?? 7);
+      // A day later in UTC, so a timed due late on the last day west of UTC is read; its own day decides below.
+      const until = new Date(`${plusDays(last, 1)}T23:59:59.999Z`);
       const open = { deletedAt: null, status: { notIn: [...ENDED_TASK] }, ...ON_BOARD } satisfies Prisma.TaskWhereInput;
       const taskWhere: Prisma.TaskWhereInput = { ...open, OR: spaces.map((space) => ({ userId: space.id, ...mine(space, owner) })) };
       const own = spaces.filter((space) => space.role === "owner").map((space) => space.id);
@@ -65,7 +76,7 @@ export function overviewTool(scope: Pick<NodeScope, "prisma" | "node" | "ownerOn
         prisma.task.findMany({ where: { AND: [taskWhere, { due: { not: null, lte: until } }] }, orderBy: { due: "asc" }, take: MAX_DUE, select: { id: true, userId: true, title: true, status: true, due: true } }),
         // Deliverables and reminders are the space owner's: only the owner's own spaces bring theirs.
         prisma.deliverable.findMany({ where: { userId: { in: own }, deletedAt: null, status: "upcoming", due: { not: null, lte: until } }, orderBy: { due: "asc" }, take: MAX_DUE, select: { id: true, userId: true, title: true, due: true } }),
-        prisma.reminder.findMany({ where: { userId: { in: own }, deletedAt: null, dismissedAt: null, dueDate: { lte: day(until)! } }, orderBy: { dueDate: "asc" }, take: MAX_DUE, select: { id: true, userId: true, title: true, dueDate: true, dueTime: true } }),
+        prisma.reminder.findMany({ where: { userId: { in: own }, deletedAt: null, dismissedAt: null, dueDate: { lte: last } }, orderBy: { dueDate: "asc" }, take: MAX_DUE, select: { id: true, userId: true, title: true, dueDate: true, dueTime: true } }),
         prisma.workspaceJob.findMany({
           where: { status: { notIn: [...ENDED_RUN] }, OR: spaces.map((space) => ({ userId: space.id, ...theirRuns(space, owner) })) },
           orderBy: { createdAt: "desc" },
@@ -74,8 +85,8 @@ export function overviewTool(scope: Pick<NodeScope, "prisma" | "node" | "ownerOn
         }),
       ]);
       const due = [
-        ...dueTasks.map((row) => ({ kind: "task", id: row.id, title: row.title, due: day(row.due), status: row.status, space: where(row.userId), spaceId: row.userId })),
-        ...deliverables.map((row) => ({ kind: "deliverable", id: row.id, title: row.title, due: day(row.due), space: where(row.userId), spaceId: row.userId })),
+        ...dueTasks.filter((row) => (day(row.due) ?? "") <= last).map((row) => ({ kind: "task", id: row.id, title: row.title, due: day(row.due), status: row.status, space: where(row.userId), spaceId: row.userId })),
+        ...deliverables.filter((row) => (day(row.due) ?? "") <= last).map((row) => ({ kind: "deliverable", id: row.id, title: row.title, due: day(row.due), space: where(row.userId), spaceId: row.userId })),
         ...reminders.map((row) => ({ kind: "reminder", id: row.id, title: row.title, due: row.dueTime ? `${row.dueDate} ${row.dueTime}` : row.dueDate, space: where(row.userId), spaceId: row.userId })),
       ]
         .sort((a, b) => String(a.due).localeCompare(String(b.due)))
@@ -83,7 +94,7 @@ export function overviewTool(scope: Pick<NodeScope, "prisma" | "node" | "ownerOn
         .map((row) => ({ ...row, ...(row.due && row.due.slice(0, 10) < today ? { overdue: true } : {}) }));
       const data = {
         today,
-        dueUntil: day(until),
+        dueUntil: last,
         spaces: spaces.map((space) => ({ id: space.id, name: space.name, role: space.role, ...(space.ownerName ? { sharedBy: space.ownerName } : {}) })),
         tasks: tasks.map((row) => ({ id: row.id, title: row.title, status: row.status, priority: row.priority, ...(row.due ? { due: day(row.due) } : {}), space: where(row.userId), spaceId: row.userId })),
         due,

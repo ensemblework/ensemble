@@ -86,7 +86,7 @@ import {
   type ModelMessage,
   type RuntimeTurn,
 } from "../lib/model-turn.js";
-import { zonedParts } from "../lib/clock.js";
+import { dayZone, zonedParts } from "../lib/clock.js";
 import { headAndTail, safePublicError, truncateText } from "../lib/text.js";
 import { redactArgs } from "../lib/redact.js";
 import { ModelTimeoutError } from "../lib/model-timeout.js";
@@ -547,8 +547,10 @@ async function drive(
 ): Promise<AssistantTurnResult> {
   const { app, userId, settings } = args;
   const state = await buildHubState(app.prisma, userId, args.modules);
-  const clock = zonedParts(settings.timezone);
-  const openPage = await loadOpenPage(app.prisma, userId, args.page, settings.timezone, clock.date, clock.weekday, args.modules);
+  // The request's browser zone, as `hub_read_surface` uses in the same turn (dayZone, lib/clock.ts).
+  const zone = dayZone(settings.timezone);
+  const clock = zonedParts(zone);
+  const openPage = await loadOpenPage(app.prisma, userId, args.page, zone, clock.date, clock.weekday, args.modules);
   const ctx = toolContext(args);
   const grants = await loadAppGrants(ctx);
   // The per-turn list: Hub tools for these settings plus this person's connected-app tools,
