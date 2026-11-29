@@ -15,7 +15,7 @@ import { open as openFile, realpath, rm, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, relative, sep } from "node:path";
 import { chromium, devices, type Browser, type BrowserContext, type Download, type ElementHandle, type Page } from "playwright-core";
 import { redactRequestUrl } from "../lib/redact.js";
-import { chooseVideoEncoder, findFfmpegs } from "../capture/ffmpeg.js";
+import { videoEncoder } from "../capture/encoder.js";
 import { RealtimeRecording } from "../capture/frames.js";
 import { CaptureError, DEFAULT_MAX_DURATION_MS, reserveFile, slugName, stillFile, VideoEncoder, type MediaFile } from "../capture/media.js";
 import { findChromium, type ChromiumChoice } from "./chromium.js";
@@ -1148,8 +1148,10 @@ export class BrowserBroker {
       if (scan.site === "never") throw new BrowserError("refused", "The owner marked this site as never captured.");
       const dir = this.evidenceDir(operation);
       if (input.kind === "video") {
-        const choice = chooseVideoEncoder(await findFfmpegs());
-        if (!choice) throw new BrowserError("unavailable", "No video encoder on this computer. Run `ensemble capture setup`.");
+        // Ensemble's own encoder is installed on first use when there is none (capture/encoder.ts).
+        const found = await videoEncoder({ dataHome: this.dataHome(), offline: Boolean(op.options.loopbackOnly) });
+        const choice = found.choice;
+        if (!choice) throw new BrowserError("unavailable", found.message ?? "No video encoder on this computer.");
         const viewport = tab.page.viewportSize() ?? DEFAULT_VIEWPORT;
         const size = { width: Math.min(viewport.width, 1920), height: Math.min(viewport.height, 1920) };
         const fps = Math.min(30, Math.max(5, Math.round(input.fps ?? 25)));

@@ -25,6 +25,7 @@ import { startCommand, startElectron, virtualDisplayEnv, type CommandWrapper, ty
 import { captureCapabilities, type CaptureCapabilities } from "./capabilities.js";
 import { checkImage, checkTextIn, crashLine } from "./checks.js";
 import { cookieFolder, findDisplayTools, findWindow, processTree, VirtualDisplay, type DisplayTools, type FoundWindow } from "./display.js";
+import { videoEncoder } from "./encoder.js";
 import { chooseVideoEncoder, findFfmpegs, x11RecordArgs, x11ScreenshotArgs, type FfmpegInfo } from "./ffmpeg.js";
 import { MAX_FPS, RealtimeRecording, recordStepped } from "./frames.js";
 import { LEASE_ENV, LeaseTable, newLeaseId } from "./leases.js";
@@ -374,8 +375,10 @@ export class CaptureService {
       return desktop.video(request.evidenceDir, durationMs / 1000, input.name);
     }
     if (target.kind === "gui") return this.guiVideo(request, target, durationMs, input);
-    const choice = chooseVideoEncoder(await findFfmpegs());
-    if (!choice) throw new CaptureError("unavailable", "No video encoder on this computer. Run `ensemble capture setup`.");
+    // Ensemble's own encoder is installed on first use when there is none (capture/encoder.ts).
+    const encoder = await videoEncoder({ dataHome: this.dataHome(), offline: Boolean(request.loopbackOnly) });
+    const choice = encoder.choice;
+    if (!choice) throw new CaptureError("unavailable", encoder.message ?? "No video encoder on this computer.");
     const truncatedByLimit = input.durationSec * 1000 > maxMs;
 
     let page: Page;

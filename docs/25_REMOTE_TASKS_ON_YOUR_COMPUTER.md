@@ -802,6 +802,8 @@ When the runtime exits it kills them all. At start-up (`startCapture`, or the fi
 
 `ensemble capture setup` installs Playwright's Chromium and ffmpeg into `<data>/playwright` with Playwright's own installer and prints the one command for system packages, for example `sudo apt install xvfb ffmpeg openbox xdotool`; it never runs sudo ([26](26_CLI.md)).
 
+A recording (`browser_record` with a video, `capture_video` of a page or Electron app) that finds no video encoder installs Playwright's ffmpeg the same way on first use (`capture/encoder.ts`: no administrator rights, never a system package, one install at a time). A failed install is not tried again for ten minutes, a work with the internet off downloads nothing, and the error then says the owner runs `ensemble capture setup` (never sudo).
+
 ### 10.4 Live terminals and live views
 
 A node keeps terminals open on this computer between its calls, and its owner watches them, and the node's own browser tabs, live from Node ([35 §8.17](35_ENSEMBLE_NODE.md#817-live-terminal-and-browser)). The computer reports `capabilities.live: 1` (`LIVE_API`) and `takeover: 3`.
