@@ -8,6 +8,7 @@ import { hasModule } from "@ensemble/shared-types/modules";
 import { api, type DeskLive } from "@/lib/api";
 import { isoDate } from "@/lib/format";
 import { dayGlance } from "./tile-data";
+import { needsMeCount } from "@/lib/needs-me";
 
 /** "Good morning" until noon, "Good afternoon" until six, then "Good evening". */
 export function greeting(now = new Date(), name?: string | null): string {
@@ -49,7 +50,7 @@ export function GlancePills({ live, sample = false }: { live: DeskLive; sample?:
   const day = isoDate(start);
   const calendar = useQuery({ queryKey: ["calendar-day", day], queryFn: () => api.calendar(start.toISOString(), end.toISOString()), enabled: !sample, staleTime: 60_000 });
   const counts = dayGlance(live);
-  const needs = sample ? 1 : shell.data?.needsMe ?? (shell.data?.approvals ?? 0) + (shell.data?.decisions ?? 0) + (shell.data?.nodeApprovals ?? 0);
+  const needs = sample ? 1 : needsMeCount(shell.data);
   const meetings = (calendar.data?.events ?? []).filter((event) => !event.allDay).length;
   const pills: Pill[] = [
     { key: "open", icon: CircleDot, n: counts.open, one: "open", many: "open", href: "/board" },

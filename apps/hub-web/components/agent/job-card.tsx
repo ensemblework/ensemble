@@ -6,7 +6,7 @@ import { ArrowUpRight, ChevronRight, Code2, FileText, GitBranch, GitPullRequest,
 import { useRunnerName } from "@/lib/runner";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { api, type AgentJob, type JobEvent, type WaitingRunRequest } from "@/lib/api";
+import { api, type AgentJob, type JobEvent } from "@/lib/api";
 import { interruptedLabel, pullRequestNumber, rerunAssignInput } from "@/lib/device-copy";
 import { runPullRequest, runPullRequestLabel } from "@/lib/pull-request";
 import { plural, relative } from "@/lib/format";
@@ -272,31 +272,6 @@ export function JobCard({ job }: { job: AgentJob }) {
           </span>
         )}
       </div>
-    </div>
-  );
-}
-
-/** A run waiting for an approval, with no job on the board (Ensemble's own runs): the same card as a waiting job. */
-export function RunRequestCard({ request }: { request: WaitingRunRequest }) {
-  const peek = usePeek();
-  return (
-    <div
-      onClick={() => peek.open(request.taskId)}
-      data-active={peek.peekId === request.taskId || undefined}
-      data-request-card={request.id}
-      className={cx("tile min-w-0 cursor-pointer space-y-1.5 rounded-md bg-panel px-3 py-2.5 text-[12.5px] [overflow-wrap:anywhere]", CARD_FOCUS)}
-      data-motion-slot="needs.waiting"
-      data-state="waiting"
-    >
-      <CardTitle taskId={request.taskId} title={request.title} kind="research" />
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Tag tone="orange">Needs you</Tag>
-        <span className="text-[11.5px] text-faint">{relative(request.requestedAt)}</span>
-      </div>
-      <div className="line-clamp-2 text-[12.5px] leading-[18px] text-ink" title={request.text} data-testid="job-question">
-        {request.text}
-      </div>
-      <RequestActions runId={request.runId} />
     </div>
   );
 }

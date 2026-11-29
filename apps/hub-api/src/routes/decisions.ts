@@ -20,7 +20,7 @@ import { actorFor } from "../sharing/context.js";
 import { ownsOpenSpace } from "../lib/auth.js";
 import { takesRunAnswer } from "../remote/policy.js";
 import { ownerAnswering, recoverRunDecisions, settleRunDecisionCards } from "../node/run-decisions.js";
-import { decisionOrigins, hubDecisionsWhere, withoutHiddenNodeRequests } from "../node/needs-me.js";
+import { decisionOrigins, hubDecisionRows, hubDecisionsWhere, withoutHiddenNodeRequests } from "../node/needs-me.js";
 import { withoutWatchedThreads } from "../lib/code-watch.js";
 
 // In the repository, or copied into the packaged sidecar (scripts/assemble-desktop-sidecar.mjs).
@@ -296,7 +296,8 @@ export async function decisionRoutes(app: FastifyInstance): Promise<void> {
     await expireStale(request.userId);
     await closeStaleRunDecisions(prisma, request.userId);
     const hub = surface === "hub";
-    const rows = await prisma.agentDecision.findMany({
+    // The Hub's Needs me reads the rows its count reads (node/needs-me.ts), so the two agree.
+    const rows = hub && status === "pending" ? await hubDecisionRows(prisma, request.userId) : await prisma.agentDecision.findMany({
       where: {
         userId: request.userId,
         // People a space is shared with see its runs' questions, not the owner's own editors.
@@ -310,7 +311,7 @@ export async function decisionRoutes(app: FastifyInstance): Promise<void> {
     });
     // A node's runs' requests stay in the Node chat when the account turned that on (node/needs-me.ts).
     // A request of a Code tab thread open now is answered in the thread, not in Needs me (lib/code-watch.ts).
-    const shown = hub ? await withoutWatchedThreads(request.userId, await withoutHiddenNodeRequests(prisma, request.userId, rows)) : rows;
+    const shown = hub && status !== "pending" ? await withoutWatchedThreads(request.userId, await withoutHiddenNodeRequests(prisma, request.userId, rows)) : rows;
     // The Hub names the session that asks: its agent, folder and computer, and the node it works for.
     const origins = hub && ownsOpenSpace(request) ? await decisionOrigins(prisma, request.userId, shown) : null;
     return { decisions: shown.map((row) => ({ ...publicDecision(row), ...(origins ? { origin: origins.get(row.id) ?? null } : {}) })) };

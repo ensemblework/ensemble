@@ -497,9 +497,13 @@ test("Needs me removes status-only and ended approvals, and persists task dismis
   const key = `desk.needs-me.dismissed.${blocked.id}`;
   assert.equal((await user.inject({ method: "PUT", url: `/api/preferences/${key}`, payload: { value: blocked.updatedAt.toISOString() } })).statusCode, 200);
   assert.ok(!(await waiting()).some(row => row.id === blocked.id));
+  const counted = (await user.inject({ method: "GET", url: "/api/shell" })).json();
+  assert.equal(counted.needsMe, 0, "an Approval-table approval is not in Needs me's count: answering one moved no work");
+  assert.equal("approvals" in counted, false);
   const { loadSurfaceContext } = await import("../ensemble/surfaces.js");
   const context = await loadSurfaceContext(harness.prisma, user.id, { surface: "needs_me" });
-  assert.deepEqual(context.entities.map(row => row.id), [activeApproval.id], "inline context matches the visible queue");
+  assert.deepEqual(context.entities.map(row => row.id), [], "inline context matches the visible queue: no Approval-table rows, and the waiting task was removed");
+  assert.doesNotMatch(context.facts, /approval/i);
   const { listDecisions } = await import("../bridge/service.js");
   const bridge = await listDecisions(harness.prisma, user.id, { limit: 20 });
   assert.deepEqual(bridge.needsMe.approvals.map(row => row.id), [activeApproval.id], "bridge reads exclude ended and expired approvals too");
@@ -508,6 +512,13 @@ test("Needs me removes status-only and ended approvals, and persists task dismis
   const notification = await harness.prisma.notification.create({ data: { userId: user.id, kind: "agent", title: "Needs you", body: "", subject: `task:${blocked.id}`, url: `/tasks/${blocked.id}` } });
   const bell = (await user.inject({ method: "GET", url: "/api/notifications" })).json();
   assert.ok(!bell.notifications.some((row: { id: string }) => row.id === notification.id), "the bell follows the same dismissal");
+  const readBefore = await harness.prisma.notification.create({ data: { userId: user.id, kind: "agent", title: "Read earlier", body: "", subject: `task:${blocked.id}`, url: `/tasks/${blocked.id}`, readAt: new Date(Date.now() - 60_000) } });
+  // Undo of "Remove from Needs me": the task and its bell notice come back; a notice read before stays read.
+  assert.equal((await user.inject({ method: "DELETE", url: `/api/preferences/${key}` })).statusCode, 204);
+  assert.ok((await waiting()).some(row => row.id === blocked.id));
+  const back = (await user.inject({ method: "GET", url: "/api/notifications" })).json();
+  assert.ok(back.notifications.some((row: { id: string }) => row.id === notification.id), "Undo brings the bell's notice back");
+  assert.ok(!back.notifications.some((row: { id: string }) => row.id === readBefore.id));
   assert.equal((await b.inject({ method: "GET", url: "/api/tasks?needsMe=true" })).json().tasks.some((row: { id: string }) => row.id === blocked.id), false);
   await harness.prisma.task.update({ where: { id: blocked.id }, data: { notes: "A new blocker" } });
   assert.ok((await waiting()).some(row => row.id === blocked.id), "new task activity can need a new answer");
@@ -523,7 +534,27 @@ test("the sidebar's Needs me count holds what Needs me lists, waiting tasks incl
   assert.equal(shell.statusCode, 200, shell.body);
   assert.equal(shell.json().needsMe, 1, "the waiting task Needs me lists");
   const waiting = await user.inject({ method: "GET", url: "/api/tasks?needsMe=true" });
-  assert.equal(waiting.json().tasks.length, shell.json().needsMe - shell.json().approvals - shell.json().decisions - (shell.json().nodeApprovals ?? 0));
+  assert.equal(waiting.json().tasks.length, shell.json().needsMe - shell.json().decisions - (shell.json().nodeApprovals ?? 0));
+});
+
+test("Needs me lists every request it counts, and counts only the ones you can answer", async () => {
+  const user = await harness.asUser();
+  const expiresAt = new Date(Date.now() + 3_600_000);
+  await harness.prisma.agentDecision.createMany({
+    data: Array.from({ length: 120 }, (_, i) => ({ userId: user.id, source: "claude", event: "permission", toolName: "Bash", title: `Request ${i}`, detail: {}, expiresAt, requestedAt: new Date(Date.now() - (200 - i) * 1000) })),
+  });
+  // A run on someone else's computer in a shared space: listed so the owner sees it, answered only by that person.
+  await harness.prisma.agentDecision.create({ data: { userId: user.id, source: "ensemble", event: "question", toolName: "Question", title: "Their question", detail: { runnerAccountId: b.id }, expiresAt } });
+  const list = (await user.inject({ method: "GET", url: "/api/decisions?surface=hub" })).json().decisions as Array<{ title: string; canAnswer: boolean }>;
+  assert.equal(list.length, 121, "the list is not cut at 100 while the count goes on");
+  assert.equal(list[0]?.title, "Request 0", "oldest first");
+  assert.equal(list.find((row) => row.title === "Their question")?.canAnswer, false);
+  const shell = (await user.inject({ method: "GET", url: "/api/shell" })).json();
+  assert.equal(shell.decisions, 120);
+  assert.equal(shell.needsMe, 120, "a request only someone else can answer shows but does not count");
+  const { normalize } = await import("../lib/decisions.js");
+  assert.equal(normalize("claude", "permission", { tool_name: "mcp__github__create_pull_request", tool_input: { repo: "fieldnote/relay" } }).title, "Create pull request in GitHub", "a request's title names no tool");
+  assert.equal(normalize("cursor", "beforeMCPExecution", { tool_name: "create_issue" }).title, "Create issue");
 });
 
 test("a permission whose run is gone closes without answering the tool", async () => {

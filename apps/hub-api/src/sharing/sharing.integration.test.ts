@@ -390,6 +390,8 @@ test("runs: a member runs on their own computer; only they stop it or answer it"
   const needs = await ok<{ decisions: Array<{ id: string; canAnswer: boolean; detail: { deviceName: string | null } }> }>(as(mira, { method: "GET", url: "/api/decisions" }));
   const card = needs.decisions.find((row) => row.id === asked.decisionId);
   assert.deepEqual([card?.canAnswer, card?.detail.deviceName], [false, null], "the owner sees the question, not the computer, and cannot answer");
+  assert.equal((await ok<{ decisions: number }>(as(mira, { method: "GET", url: "/api/shell" }))).decisions, 0, "the owner does not count a question only Ben can answer");
+  assert.equal((await ok<{ decisions: number }>(as(ben, { method: "GET", url: "/api/shell" }, space))).decisions, 1, "Ben counts the question he answers");
   const miraAnswers = await as(mira, { method: "POST", url: `/api/decisions/${asked.decisionId}/decide`, payload: { decision: "allow", scope: "once", reason: "Yes" } });
   assert.equal(miraAnswers.statusCode, 403);
   assert.match(miraAnswers.body, /Only Ben/);
@@ -607,4 +609,20 @@ test("presence carries a text caret: kept between typing pulses, dropped on the 
 
   const bad = await as(cara, { method: "POST", url: "/api/presence", payload: { tabId: "cara-caret", caret: { anchor: -1, head: 2 } } }, { share });
   assert.equal(bad.statusCode, 400);
+});
+
+test("Ensemble Node's cards stay in your own space: another space's Needs me neither lists nor counts them", async () => {
+  const mira = await person("Mira Node");
+  const ben = await person("Ben Node");
+  await ok(as(mira, { method: "POST", url: `/api/sharing/spaces/${mira.id}/members`, payload: { personId: ben.id, role: "editor" } }), 201);
+  const room = await db.nodeRoom.create({ data: { userId: ben.id, kind: "dm", title: "Ben's node" } });
+  const card = await db.nodeMessage.create({
+    data: { roomId: room.id, seq: 1, userId: ben.id, authorKind: "node", kind: "approval", body: "Sign in to the site", data: { type: "login", jobId: "00000000-0000-4000-8000-000000000001", status: "pending" }, visibleTo: [ben.id] },
+  });
+  const own = await ok<{ approvals: Array<{ id: string }> }>(as(ben, { method: "GET", url: "/api/node/approvals" }));
+  assert.deepEqual(own.approvals.map((row) => row.id), [card.id]);
+  assert.equal((await ok<{ nodeApprovals: number }>(as(ben, { method: "GET", url: "/api/shell" }))).nodeApprovals, 1);
+  const elsewhere = await ok<{ approvals: unknown[] }>(as(ben, { method: "GET", url: "/api/node/approvals" }, { space: mira.id }));
+  assert.deepEqual(elsewhere.approvals, [], "not in Mira's space");
+  assert.equal((await ok<{ nodeApprovals: number }>(as(ben, { method: "GET", url: "/api/shell" }, { space: mira.id }))).nodeApprovals, 0);
 });
