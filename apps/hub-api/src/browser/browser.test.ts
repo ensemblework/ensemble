@@ -188,8 +188,12 @@ test("tool calls are validated before anything runs, and fail as results, not ex
   assert.ok(extra.ok);
   assert.match(extra.summary, /Left out evaluate: not an input of this tool/);
   assert.deepEqual((extra.result as { tabs: unknown[]; inputRead: string[] }).tabs, []);
+  // A file outside the work's folders (it has none here) is never opened, nor read.
   const file = await runBrowserTool(broker, "browser_open", { url: "file:///etc/passwd" }, context);
-  assert.deepEqual(file, { ok: false, error: { code: "refused", message: "The browser opens http and https pages only, not file: addresses." } });
+  assert.equal(!file.ok && file.error.code, "refused");
+  assert.match(!file.ok ? file.error.message : "", /^\/etc\/passwd is outside the folders this work may read/);
+  const scheme = await runBrowserTool(broker, "browser_open", { url: "chrome://settings" }, context);
+  assert.deepEqual(scheme, { ok: false, error: { code: "refused", message: "The browser opens http and https pages, and page files in the folders this work may read by their full path, not chrome: addresses." } });
   const missing = await runBrowserTool(broker, "browser_snapshot", { tab: "t42" }, context);
   assert.equal(!missing.ok && missing.error.code, "not_found");
   const tabs = await runBrowserTool(broker, "browser_tabs", {}, context);
@@ -234,4 +238,13 @@ test("human checks and pages that block automated browsing are told apart from o
   assert.equal(page({ title: "Maintenance", text: "We will be back soon.", status: 503 }), null);
   assert.equal(page({ title: "Access denied", text: "Ask your admin for access to this project." }), null);
   assert.equal(page({ title: "Laptop support", text: "Press and hold the power button for 10 seconds." }), null);
+});
+
+test("starting a recording says when Ensemble installed its video encoder for it", async () => {
+  const broker = new BrowserBroker({ dataHome: "/nonexistent/ensemble-test" });
+  const note = "Ensemble installed its video encoder for this: Playwright's ffmpeg build 1011 (about 2 MB) from https://playwright.download.prss.microsoft.com/x, SHA-256 checked, kept in /data/playwright/ffmpeg-1011.";
+  (broker as unknown as { record: () => Promise<unknown> }).record = async () => ({ tab: "t1", recording: "video", note });
+  const started = await runBrowserTool(broker, "browser_record", { tab: "t1", kind: "video", action: "start" }, { operation: "op-record" } as never);
+  assert.equal(started.ok, true);
+  if (started.ok) assert.equal(started.summary, `Recording video of t1. ${note}`);
 });

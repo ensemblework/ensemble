@@ -31,6 +31,8 @@ export type BrowserToolContext = {
   maxVideoMs?: number;
   /** The work has the internet off: only this computer's own addresses (`OperationOptions.loopbackOnly`). */
   loopbackOnly?: boolean;
+  /** Folders whose page files the work may open by path (`OperationOptions.localRoots`). */
+  localRoots?: string[];
 };
 
 export type BrowserToolName = (typeof BROWSER_TOOLS)[number]["name"];
@@ -165,6 +167,7 @@ async function runCall(broker: BrowserBroker, name: string, input: unknown, cont
       ...(context.onLiveFrame ? { onLiveFrame: context.onLiveFrame } : {}),
       ...(context.maxVideoMs ? { maxVideoMs: context.maxVideoMs } : {}),
       ...(context.loopbackOnly ? { loopbackOnly: true } : {}),
+      ...(context.localRoots ? { localRoots: context.localRoots } : {}),
     });
     if (typeof a.tab === "string" && READS_TAB.has(spec.name)) {
       const tabs = await op.tabs();
@@ -275,7 +278,9 @@ async function runCall(broker: BrowserBroker, name: string, input: unknown, cont
       case "browser_record": {
         const recorded = await op.record(a.tab as string, { kind: a.kind as "video", action: a.action as "start", fps: a.fps as number | undefined, name: a.name as string | undefined });
         const file = recorded.file;
-        return { ok: true, summary: file ? `Saved ${file.path}${file.durationMs ? ` (${(file.durationMs / 1000).toFixed(1)} s)` : ""}.${file.held ? ` Held for the owner to preview: ${file.reason}` : ""}` : `Recording ${a.kind as string} of ${recorded.tab}.`, result: recorded };
+        // The line about an encoder Ensemble installed for this comes with the call that started it: the model tells the owner.
+        const started = `Recording ${a.kind as string} of ${recorded.tab}.${recorded.note ? ` ${recorded.note}` : ""}`;
+        return { ok: true, summary: file ? `Saved ${file.path}${file.durationMs ? ` (${(file.durationMs / 1000).toFixed(1)} s)` : ""}.${file.held ? ` Held for the owner to preview: ${file.reason}` : ""}` : started, result: recorded };
       }
       case "browser_upload": {
         const sent = await op.upload(a.tab as string, a.ref as string, a.file as string);

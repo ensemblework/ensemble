@@ -10,6 +10,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { BrowserBroker, BrowserError, checkUrl, type LiveFrame } from "./broker.js";
 import { findChromium } from "./chromium.js";
@@ -122,6 +123,70 @@ test("only web pages open: file, javascript and other schemes are refused", () =
   assert.throws(() => checkUrl("chrome://settings"), (error: unknown) => error instanceof BrowserError && error.code === "refused");
   assert.throws(() => checkUrl("not a url"), (error: unknown) => error instanceof BrowserError && error.code === "bad_input");
   assert.equal(checkUrl("http://localhost:3000/a"), "http://localhost:3000/a");
+});
+
+test("a page file inside a folder the work may read opens without a server of its own: nothing outside the folder reaches it, and its address ends with the work's last tab", { skip, timeout: 90_000 }, async () => {
+  const site = join(root, "local-site");
+  const outside = join(root, "local-outside");
+  mkdirSync(site, { recursive: true });
+  mkdirSync(outside, { recursive: true });
+  const secret = pathToFileURL(join(outside, "secret.txt")).href;
+  writeFileSync(join(outside, "secret.txt"), "OUTSIDE-SECRET-TEXT");
+  writeFileSync(join(outside, "x.js"), "document.title = 'leaked';");
+  symlinkSync(outside, join(site, "out"));
+  writeFileSync(join(site, "app.js"), "document.getElementById('app').textContent = 'root-relative ok';");
+  writeFileSync(
+    join(site, "index.html"),
+    `<!doctype html><title>Counter</title><p id="app"></p><p id="count">Count: 0</p>
+    <button onclick="const p = document.getElementById('count'); p.textContent = 'Count: ' + (Number(p.textContent.split(': ')[1]) + 1)">Add one</button>
+    <img src="${secret}">
+    <script src="out/x.js"></script>
+    <script src="/app.js"></script>
+    <script>fetch(${JSON.stringify(secret)}).then((r) => r.text()).then((t) => { document.title = t; }, () => undefined);</script>`,
+  );
+  // What a hostile page in the folder would try: frames of a file outside it, through a link out, and above the folder's top.
+  writeFileSync(join(site, "probe.html"), `<!doctype html><title>Probe</title><iframe src="${secret}"></iframe><iframe id="linked" src="out/secret.txt"></iframe><iframe id="above" src="/../local-outside/secret.txt"></iframe>`);
+  const broker = newBroker();
+  try {
+    const operation = "job-local";
+    const opened = await runBrowserTool(broker, "browser_open", { url: join(site, "index.html") }, { operation, evidenceDir: evidence("local"), localRoots: [site] });
+    assert.ok(opened.ok, JSON.stringify(opened));
+    const tab = (opened.result as { tab: string }).tab;
+    const page = broker.pageFor(operation, tab);
+    const served = new URL(page.url());
+    assert.match(served.hostname, /^[0-9a-f]{32}\.localhost$/, "a one-off address of this computer, never file:");
+    assert.equal((opened.result as { url: string }).url, pathToFileURL(join(site, "index.html")).href, "the work reads the page's own path");
+    await page.waitForLoadState("load");
+    const op = broker.operation(operation);
+    for (let click = 0; click < 3; click += 1) await op.click(tab, refOf((await op.snapshot(tab)).snapshot, /button "Add one"[^\n]*\[ref=(\w+)\]/));
+    const snap = await op.snapshot(tab);
+    assert.match(snap.snapshot, /Count: 3/);
+    assert.match(snap.snapshot, /root-relative ok/, "an address from the folder's top works");
+    assert.equal(snap.title, "Counter", "no script from outside the folder ran, and no file: was read");
+    const shot = await op.screenshot(tab, { name: "counter" });
+    assert.ok(existsSync(shot.path));
+    assert.equal(shot.held, false);
+    assert.equal(shot.url, pathToFileURL(join(site, "index.html")).href);
+
+    const probe = await op.open(join(site, "probe.html"));
+    const frames = broker.pageFor(operation, probe.tab).frames().slice(1);
+    assert.equal(frames.length, 3);
+    assert.ok(frames.every((frame) => !frame.url().startsWith("file:")), "an http page loads no file:");
+    for (const frame of frames.filter((frame) => frame.url())) assert.doesNotMatch(await frame.content(), /OUTSIDE-SECRET-TEXT/, frame.url());
+
+    await rejects(op.open(join(outside, "secret.txt")), "refused");
+    await rejects(op.open(join(site, "out", "secret.txt")), "refused");
+    await rejects(broker.operation("job-no-folder").open(pathToFileURL(join(site, "index.html")).href), "refused");
+    const offline = await broker.operation("job-offline", { localRoots: [site], loopbackOnly: true }).open(join(site, "index.html"));
+    assert.equal(offline.status, 200, "this computer's own address, so work with the internet off opens it too");
+
+    await op.close(probe.tab);
+    assert.equal((await fetch(`${served.origin.replace(served.hostname, "127.0.0.1")}/index.html`)).status, 404, "still up while a tab of the work is open, and only for its own host name");
+    await op.close(tab);
+    await assert.rejects(fetch(`${served.origin.replace(served.hostname, "127.0.0.1")}/index.html`), "nothing listens there once the work's last tab closed");
+  } finally {
+    await broker.shutdown();
+  }
 });
 
 test("sites see a person's Chrome (no webdriver, no HeadlessChrome, the computer's language), and a human check is named", { skip, timeout: 90_000 }, async () => {
