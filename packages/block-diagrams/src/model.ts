@@ -191,6 +191,14 @@ export interface DiagramText {
   z?: number;
 }
 
+export interface Spacing {
+  node: number;
+  layer: number;
+}
+
+/** Layout's room between blocks in a row (`node`) and between rows (`layer`), and its limits. */
+export const SPACING = { node: 32, layer: 40, min: 8, max: 240 } as const;
+
 export interface LayoutBox {
   x: number;
   y: number;
@@ -204,7 +212,8 @@ export interface LayoutBox {
  */
 export interface DiagramModel {
   version: typeof DIAGRAM_VERSION;
-  meta: { title: string; direction: Direction; curve: Curve };
+  /** `spacing`: room between blocks in a row and between rows, in px, for layout. Absent is the default. */
+  meta: { title: string; direction: Direction; curve: Curve; spacing?: Spacing };
   nodes: Record<string, DiagramNode>;
   groups: Record<string, DiagramGroup>;
   edges: Record<string, DiagramEdge>;
@@ -227,6 +236,7 @@ export const diagramModelSchema = z.object({
     title: z.string(),
     direction: z.enum(DIRECTIONS),
     curve: z.enum(CURVES).default("straight"),
+    spacing: z.object({ node: z.number(), layer: z.number() }).optional(),
   }),
   nodes: z.record(
     z.string(),

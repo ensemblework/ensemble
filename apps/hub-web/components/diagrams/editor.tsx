@@ -8,6 +8,7 @@ import {
   addTextBox,
   alignItems,
   connectBlocks,
+  createGroup,
   currentPorts,
   distributeItems,
   errorCount,
@@ -24,7 +25,11 @@ import {
   setAlign,
   setColor,
   setEdgeLook,
+  setGroup,
   setShape,
+  setSpacing,
+  setDiagramCurve,
+  sameSize,
   setTextStyle,
   setTitle,
   nodeSize,
@@ -39,7 +44,7 @@ import {
 } from "@ensemble/block-diagrams";
 import { isLocked, layoutOverlaps } from "@ensemble/block-diagrams/layout";
 import { SHORTCUTS, eventMatchesChord } from "@ensemble/shared-types";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CloudOff, Copy, Download, Eye, LayoutGrid, Lock, LockOpen, Maximize2, Minimize2, MonitorSmartphone, MoveDown, MoveRight, RotateCw, Shapes, Type, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CloudOff, Copy, Download, Eye, LayoutGrid, Lock, LockOpen, Maximize2, Minimize2, MonitorSmartphone, MoveDown, MoveRight, RotateCw, Shapes, Type, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
@@ -67,6 +72,27 @@ const DiagramCode = dynamic(() => import("./diagram-code").then((mod) => mod.Dia
 });
 
 
+
+/** Which way Reorganize flows, from the Layout menu. */
+const FLOWS = [
+  { direction: "down", label: "Flow down", icon: ArrowDown },
+  { direction: "right", label: "Flow right", icon: ArrowRight },
+  { direction: "up", label: "Flow up", icon: ArrowUp },
+  { direction: "left", label: "Flow left", icon: ArrowLeft },
+] as const;
+
+const CURVE_CHOICES = [
+  { curve: "straight", label: "Straight" },
+  { curve: "curved", label: "Curved" },
+  { curve: "elbow", label: "Elbow" },
+] as const;
+
+/** Spacing presets: Normal is layout's own default (no `spacing` line). */
+const SPACINGS = [
+  { label: "Compact", spacing: { node: 20, layer: 28 } },
+  { label: "Normal", spacing: null },
+  { label: "Roomy", spacing: { node: 56, layer: 72 } },
+] as const;
 
 /** One click from the dock. Every shape is in Add block. */
 const QUICK_SHAPES: ShapeId[] = ["rectangle", "rounded", "diamond", "circle", "cylinder"];
@@ -439,12 +465,13 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
     }, 70);
   }
 
-  async function reorganize(fit?: "vertical" | "horizontal") {
+  /** Lay the diagram out again; `prepare` sets its direction or spacing first. */
+  async function reorganize(fit?: "vertical" | "horizontal", prepare?: (model: DiagramModel) => DiagramModel) {
     const current = modelRef.current;
     if (!current) return;
     setBusy(true);
     try {
-      commit(await layoutInBackground(current, fit));
+      commit(await layoutInBackground(prepare ? prepare(current) : current, fit));
       setFitTick((value) => value + 1);
     } catch (error) {
       toast(error instanceof Error ? error.message : "Couldn't reorganize the diagram.", { tone: "error" });
@@ -497,6 +524,21 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
     if (action.kind === "shape") commit(setShape(current, pick.nodes, action.shape));
     if (action.kind === "textAlign") commit(setAlign(current, pick.nodes, { align: action.align, valign: action.valign }));
     if (action.kind === "stack") commit(restack(current, pick.nodes, action.to));
+    if (action.kind === "box") commit(resizeItem(current, action.id, action.box));
+    if (action.kind === "sameSize") commit(sameSize(current, pick.nodes, action.axis));
+    if (action.kind === "group") {
+      const grouped = createGroup(current, pick.nodes);
+      if (!grouped.id) return;
+      commit(grouped.model);
+      const id = grouped.id;
+      // Name it straight away; the frame needs a frame of its own on the canvas first.
+      window.setTimeout(() => canvasRef.current?.renameGroup(id), 60);
+    }
+    if (action.kind === "ungroup") commit(removeItems(current, pick.nodes.filter((id) => current.groups[id])));
+    if (action.kind === "renameGroup") {
+      const id = pick.nodes.find((nodeId) => current.groups[nodeId]);
+      if (id) canvasRef.current?.renameGroup(id);
+    }
     if (action.kind === "distribute") commit(distributeItems(current, pick.nodes, action.axis));
   }
 
@@ -848,6 +890,64 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
               <MoveRight size={15} aria-hidden />
               <span className="dg-menu-text">Fit horizontally<small>Flow from left to right</small></span>
             </button>
+            <div className="dg-menu-section" role="group" aria-label="Flow">
+              <span className="dg-menu-label">Flow</span>
+              {FLOWS.map((flow) => (
+                <button
+                  key={flow.direction}
+                  type="button"
+                  role="menuitem"
+                  className="dg-menu-chip"
+                  aria-label={flow.label}
+                  title={flow.label}
+                  aria-pressed={model.meta.direction === flow.direction}
+                  onClick={() => {
+                    setMenu(null);
+                    void reorganize(undefined, (current) => ({ ...current, meta: { ...current.meta, direction: flow.direction } }));
+                  }}
+                >
+                  <flow.icon size={14} aria-hidden />
+                </button>
+              ))}
+            </div>
+            <div className="dg-menu-section" role="group" aria-label="Lines">
+              <span className="dg-menu-label">Lines</span>
+              {CURVE_CHOICES.map((choice) => (
+                <button
+                  key={choice.curve}
+                  type="button"
+                  role="menuitem"
+                  className="dg-menu-chip is-text"
+                  aria-pressed={model.meta.curve === choice.curve}
+                  title={`Every line drawn the usual way becomes ${choice.label.toLowerCase()}`}
+                  onClick={() => {
+                    setMenu(null);
+                    commit(setDiagramCurve(model, choice.curve));
+                  }}
+                >
+                  {choice.label}
+                </button>
+              ))}
+            </div>
+            <div className="dg-menu-section" role="group" aria-label="Spacing">
+              <span className="dg-menu-label">Spacing</span>
+              {SPACINGS.map((choice) => (
+                <button
+                  key={choice.label}
+                  type="button"
+                  role="menuitem"
+                  className="dg-menu-chip is-text"
+                  aria-pressed={(model.meta.spacing?.node ?? null) === (choice.spacing?.node ?? null)}
+                  title={`${choice.label} spacing, then reorganize`}
+                  onClick={() => {
+                    setMenu(null);
+                    void reorganize(undefined, (current) => setSpacing(current, choice.spacing));
+                  }}
+                >
+                  {choice.label}
+                </button>
+              ))}
+            </div>
           </FloatMenu>
         ) : null}
       </span>
@@ -979,7 +1079,12 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
             fitTick={fitTick}
             onSelection={select}
             onRename={(nodeId, label) => commit(renameItem(model, nodeId, label))}
-            onMove={(moves, nudge) => commit(moveItems(model, moves), nudge ? "nudge" : null)}
+            onMove={(moves, nudge) => {
+              // A block dropped into a group's frame joins it; dropped outside its own, it leaves. One undo step.
+              let next = moveItems(model, moves);
+              for (const move of moves) if (move.group !== undefined) next = setGroup(next, [move.id], move.group);
+              commit(next, nudge ? "nudge" : null);
+            }}
             onResize={(nodeId, box) => commit(resizeItem(model, nodeId, box))}
             onLabel={(edgeId, label) => commit(setEdgeLook(model, [edgeId], { label }))}
             onAt={(edgeId, at) => commit(setEdgeLook(model, [edgeId], { at }))}

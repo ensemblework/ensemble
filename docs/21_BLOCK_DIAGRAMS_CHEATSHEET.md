@@ -26,6 +26,7 @@ Use these statements to control the diagram’s direction, shapes, connections a
 title NAME
 direction down|up|left|right
 curve straight|curved|elbow
+spacing BLOCKS ROWS            room layout leaves, px
 
 node ID "Label" shape SHAPE [color COLOR] [align left|right] [valign top|bottom] [z N] [locked] [font PX] [bold] [italic] [underline]
 edge ID > ID [: "label"] [curve straight|curved|elbow] [dotted] [color COLOR] [width PX] [head PX] [bend PX] [at 0-1] [wrap PX] [via X Y, X Y] [font PX] [bold]

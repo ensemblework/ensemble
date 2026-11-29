@@ -1890,6 +1890,21 @@ span.mention:not(.mention-off) {
   outline: none;
   text-align: center;
 }
+/* Typing a group's name: the title tab is the one focus edge. */
+.diagram-group-label.is-editing {
+  border-color: rgb(var(--accent-rgb));
+  box-shadow: 0 0 0 1px rgb(var(--accent-rgb));
+  pointer-events: all;
+}
+.diagram-group-input {
+  min-width: 3ch;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  outline: none;
+}
 .diagram-edge-input::placeholder {
   color: var(--faint);
 }

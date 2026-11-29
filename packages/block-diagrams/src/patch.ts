@@ -1,7 +1,7 @@
 import { looksLikeMermaid } from "./mermaid.js";
 import type { DiagramModel } from "./model.js";
 import { parseDiagram, parseSource, type SourceParse, type SourceStatement } from "./parse.js";
-import { ownLock, printDiagram, printEdge, printGroup, printGroupHeader, printLayoutRow, printNode, printText, printTitle } from "./print.js";
+import { ownLock, printDiagram, printEdge, printGroup, printGroupHeader, printLayoutRow, printNode, printSpacing, printText, printTitle } from "./print.js";
 
 /** JSON with sorted keys and no undefined values, so two equal objects give the same string. */
 function stable(value: unknown): string {
@@ -119,7 +119,7 @@ function patch(source: string, parsed: SourceParse, next: DiagramModel, everyRef
   const lastOf = (list: SourceStatement[]) => list[list.length - 1];
 
   // Title, direction and the diagram's curve.
-  const meta = (kind: "title" | "direction" | "curve", text: string | null, after: SourceStatement | undefined) => {
+  const meta = (kind: "title" | "direction" | "curve" | "spacing", text: string | null, after: SourceStatement | undefined) => {
     const found = of(kind);
     if (found.length) {
       for (const item of found.slice(0, -1)) plan.drop(item.line);
@@ -132,6 +132,9 @@ function patch(source: string, parsed: SourceParse, next: DiagramModel, everyRef
   if (next.meta.direction !== before.meta.direction) meta("direction", `direction ${next.meta.direction}`, lastOf(of("title")));
   const curveChanged = next.meta.curve !== before.meta.curve;
   if (curveChanged) meta("curve", next.meta.curve === "straight" ? null : `curve ${next.meta.curve}`, lastOf(of("direction")) ?? lastOf(of("title")));
+  if (stable(next.meta.spacing) !== stable(before.meta.spacing)) {
+    meta("spacing", next.meta.spacing ? printSpacing(next.meta.spacing) : null, lastOf(of("curve")) ?? lastOf(of("direction")) ?? lastOf(of("title")));
+  }
 
   // Groups that go away keep their members where they are, one level up.
   const removedGroups = new Set(Object.keys(before.groups).filter((id) => !next.groups[id]));
