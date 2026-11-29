@@ -778,11 +778,19 @@ test("a held capture says what it shows: the app in front, other windows, and wh
   await owner.set({ apps: [], tree: { tree_id: "t2", app: { name: "Calculator", toolkit: "GTK", pid: 501, app_id: "org.gnome.Calculator", windows: [] }, window: { index: 0, title: "Calculator", role: "frame", active: true, extents: [0, 0, 400, 600] }, elements: [{ id: "e2", role: "text", name: "Result", states: [], actions: [], value: "saved-value-123" }], truncated: false, visited: 3 } });
   const secret = await share("owner");
   assert.equal(secret.shown?.flagged, "It shows text that looks like a saved secret or a key.", "a saved secret's value in the app's text");
+  // What the screen showed when the picture was taken, not when it is shared.
+  const looker = caller("node:n1:m1");
+  await agent.set({ apps: [{ name: "Calculator", toolkit: "GTK", pid: 501, app_id: "org.gnome.Calculator", windows: [{ index: 0, title: "Calculator", role: "frame", active: true, showing: true, iconified: false }] }] });
+  const look = await agent.service.observe(looker, { share: true });
+  await agent.set({ apps: [{ name: "Calculator", toolkit: "GTK", pid: 501, app_id: "org.gnome.Calculator", windows: [{ index: 0, title: "Calculator", role: "frame", active: true, showing: true, iconified: false }] }, { name: "KeePassXC", toolkit: "Qt", pid: 777, app_id: null, windows: [{ index: 0, title: "Passwords", role: "frame", active: false, showing: true, iconified: false }] }] });
+  const copy = await agent.service.shareCapture(looker, look.captureId, join(root, "evidence-frame"));
+  assert.deepEqual([copy.shown?.others, copy.shown?.flagged], [[], null], "the windows of the moment it was taken");
+  // A recording always waits for the preview: it says nothing for the server to release it by.
   const recorder = caller();
   await agent.service.recordStart(recorder, { evidenceDir: join(root, "evidence-shown") });
   const saved = await agent.service.recordSave(recorder, { name: "shown" });
   assert.equal(saved.held, true);
-  assert.deepEqual([saved.shown?.whole, saved.shown?.app, saved.shown?.flagged], [true, "Calculator", null]);
+  assert.equal((saved as { shown?: unknown }).shown, undefined);
 });
 
 test("desktop_status starts no helper for a screen that cannot work here", { timeout: 30_000 }, async () => {
