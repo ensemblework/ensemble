@@ -17,7 +17,7 @@ const limit = (value: number) => z.number().int().min(1).max(1_000).default(valu
 
 export const NodeHeuristics = z.object({
   /** Change it with every change of the defaults; recorded on each decision. */
-  version: z.string().max(40).default("2026-11-22.2"),
+  version: z.string().max(40).default("2026-11-29.1"),
   router: z
     .object({
       /** Node messages in a row in a room (not a helper's room) after which a node's message wakes nobody. */
@@ -62,6 +62,20 @@ export const NodeHeuristics = z.object({
       replanTurns: z.number().int().min(0).max(20).default(1),
     })
     .default({}),
+  /** A crew's lead (docs/35 §6.1; node/lead-tier.ts, node/board.ts, node/packet.ts). */
+  crew: z
+    .object({
+      /**
+       * read: a lead whose crew has members coordinates, with read-only hands: no computer writes, coding sessions,
+       * helpers or own work, and no build, writing, check or review steps of its own. full: it keeps every tool a solo node has.
+       */
+      leadHands: z.enum(["read", "full"]).default("read"),
+      /** About how many tokens the crew board a lead's turns read may take. */
+      boardTokens: z.number().int().min(100).max(4_000).default(600),
+      /** Characters of the owner's own words every task packet and step note carries: the request first, then the newest changes. */
+      ownerWordsChars: z.number().int().min(200).max(6_000).default(1_500),
+    })
+    .default({}),
   /** The watchdog's rules for work that stopped moving (node/watchdog.ts `checkWork`). */
   stall: z
     .object({
@@ -79,6 +93,7 @@ export const NodeHeuristics = z.object({
 export type NodeHeuristics = z.infer<typeof NodeHeuristics>;
 export type RouterBrakes = NodeHeuristics["router"];
 export type StallRules = NodeHeuristics["stall"];
+export type CrewRules = NodeHeuristics["crew"];
 
 export const DEFAULT_NODE_HEURISTICS: NodeHeuristics = NodeHeuristics.parse({});
 
