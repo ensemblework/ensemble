@@ -929,7 +929,7 @@ export class BrowserBroker {
   async snapshot(operation: string, id: string, input: { maxChars?: number; mode?: "full" | "interactive" } = {}): Promise<{ tab: string; url: string; title: string; snapshot: string; truncated: boolean; mode?: "interactive" }> {
     const tab = this.tab(operation, id, "observe");
     const rules = await this.rules();
-    if (siteRule(tab.page.url(), rules) === "never") throw new BrowserError("refused", "The owner marked this site as never captured, so it cannot be read either.");
+    if (siteRule(tab.page.url(), rules) === "never") throw new BrowserError("refused", "The owner marked this site as never captured, so it cannot be read either: do not read it any other way (no archive or third-party copy); tell your owner instead.");
     let text: string;
     try {
       text = await readableSnapshot(tab.page, rules);

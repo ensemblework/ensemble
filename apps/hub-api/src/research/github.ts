@@ -38,10 +38,10 @@ const RELEASES = [
   // "official implementation | code | repository"
   /\bofficial\s+(?:[\w-]+\s+){0,2}?(?:code(?:base)?|implementation|repository|repo)\b/i,
   // "Code: <link>", "Source code at <link>", "Code available at <link>", right before the link.
-  new RegExp(String.raw`\b(?:${CODE}|github|project code)\s*(?:(?:is\s+|are\s+)?available\s+)?(?:at|on|here|from)?\s*:?\s*\(?\s*$`, "i"),
+  new RegExp(String.raw`\b(?:${CODE}(?:\s*(?:,|and|&)\s*(?:the\s+)?[\w-]+){0,3}|github|project code)\s*(?:(?:is\s+|are\s+)?available\s+)?(?:at|on|here|from)?\s*:?\s*\(?\s*$`, "i"),
 ];
 /** Words between a release phrase and the link that make the link someone else's (what the paper builds on). */
-const NOT_THEIRS = /\b(?:based on|built (?:up)?on|build(?:s|ing)? (?:up)?on|extend(?:s|ing)?|following|follows?|using|uses|adapted from|forked from|derived from|on top of|instead of|unlike|compared? (?:to|with)|baselines?|benchmarks?|datasets?)\b/i;
+const NOT_THEIRS = /\b(?:based on|built (?:up)?on|build(?:s|ing)? (?:up)?on|extend(?:s|ing)?|following|follows?|using|uses|adapted from|forked from|derived from|on top of|instead of|unlike|compared? (?:to|with)|against|baselines?|benchmarks?|datasets?|prior|previous|existing|third[- ]party|others?')\b/i;
 
 /** A release phrase in this text before a link (its own sentence), close to the link and with nothing in between that gives it to another work. */
 function releasedBefore(sentence: string): boolean {
@@ -50,7 +50,8 @@ function releasedBefore(sentence: string): boolean {
     const last = matches.at(-1);
     if (!last) continue;
     const gap = sentence.slice(last.index! + last[0].length);
-    if (gap.length <= 80 && !NOT_THEIRS.test(gap) && !/github\.com\//i.test(gap)) return true;
+    // The phrase's own words count too: "prior implementations and benchmarks at" is someone else's code.
+    if (gap.length <= 80 && !NOT_THEIRS.test(gap) && !NOT_THEIRS.test(last[0]) && !/github\.com\//i.test(gap)) return true;
   }
   return false;
 }
