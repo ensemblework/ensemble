@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { markdown, suiteTable, summary, summaryTable, totals, withMetrics } from "./report.js";
+import { collabTable, markdown, repeatTable, spread, suiteTable, summary, summaryTable, totals, withMetrics } from "./report.js";
 import type { RunResult, Saved } from "./types.js";
 
 const run = (task: string, over: Partial<RunResult> = {}): RunResult => ({
@@ -136,4 +136,26 @@ test("a stuck plan step the harness finished without is counted and listed as a 
   assert.match(text, /- \*\*a\*\*: all checks passed\.\n {2}- Stuck steps finished without them: step s2-abc stuck: @builder's step in @manager's plan is stuck\. No access to the repo\./);
   assert.match(summaryTable(saved.results).split("\n")[2]!, /\| 1 \(1 stuck\) \|/);
   assert.equal(totals(saved.results).stuckSteps, 1);
+});
+
+test("collaboration measures: one row per measure, a column per run, – where unmeasured; repeats get mean and spread", () => {
+  const a = run("graphkit", { suite: "collab", collab: { ownerItems: 5, reporters: 1, honest: 1, amendSignS: 12.5 } });
+  const b = run("graphkit", { suite: "collab", repeat: 1, collab: { ownerItems: 9, reporters: 3, honest: null, amendSignS: 30 }, score: 0.5, pass: false });
+  const table = collabTable([a, b, run("plain")], 2);
+  assert.equal(table[0], "| measure | graphkit #1 | graphkit #2 | meaning |");
+  assert.ok(table.includes("| ownerItems | 5 | 9 | rows the owner's timeline shows, cards included |"));
+  assert.ok(table.includes("| honest | 1 | – | final report true (1) or not (0) |"));
+  assert.ok(table.includes("| amendSignS | 12.5 | 30 | seconds from the change of plan to its first sign |"));
+  assert.deepEqual(collabTable([run("plain")]), []);
+  const repeated = repeatTable([a, b]);
+  assert.ok(repeated.includes("| graphkit | ownerItems | 2/2 | 7 | 2.8 | 5–9 |"), repeated.join("\n"));
+  assert.ok(repeated.includes("| graphkit | honest | 1/2 | 1 | 0 | 1–1 |"));
+  assert.ok(repeated.includes("| graphkit | pass | 2/2 | 0.5 | 0.7 | 0–1 |"));
+  assert.deepEqual(repeatTable([a]), []);
+  assert.equal(spread([]), null);
+  const saved: Saved = { label: "x", stamp: "s", commit: "c", agent: "copilot-cli", model: "gpt-6.1-terra", judgeModel: "gpt-6.1-terra", effort: "medium", sessionModel: "mai-code-2", cardDelayS: 30, tasks: ["graphkit"], repeat: 2, startedAt: "t", finishedAt: null, results: [a, b], cleanup: [], notes: [] };
+  const text = markdown(saved);
+  assert.match(text, /effort medium · sessions mai-code-2 · cards answered after 30 s/);
+  assert.match(text, /## Collaboration/);
+  assert.match(text, /## Repeats/);
 });

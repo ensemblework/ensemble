@@ -176,6 +176,115 @@ function skippedLines(results: RunResult[], repeats: number): string[] {
 export const COLUMNS =
   "Score is the share of a task's checks that passed; a task passes when all do. A skipped task needs something this checkout lacks (its requirement is listed): it ran nothing and counts in no total. Verified: it passed and every check that looks at real evidence (a row, a file, a picture, a tool that ran) passed. No answer / error msgs: turns that failed because the agent ended without a reply, and error messages posted in the chat. Turns are Ensemble's node turns; model calls, tokens and credits are the agent's own, read from its session logs. Approvals are the owner cards the harness answered (or could not); stuck: those for a plan step that got stuck, which the harness finished without, or kept as it was when what the step worked from changed (each is listed below with the step and why).";
 
+/** The collaboration measures in the order the tables show them, with what each means (lib/collab.ts). */
+export const COLLAB_COLUMNS: Array<[string, string]> = [
+  ["ownerItems", "rows the owner's timeline shows, cards included"],
+  ["ownerItemsExCards", "the same without cards"],
+  ["ownerTexts", "node texts among them"],
+  ["ownerWords", "words in those rows"],
+  ["reporters", "nodes that wrote texts or plan cards to the owner"],
+  ["speakers", "nodes behind any row (cards and run cards too)"],
+  ["cards", "cards the owner had to answer"],
+  ["cardWaitS", "seconds those cards waited for the owner, summed"],
+  ["statusLines", "status lines"],
+  ["noise", "rows with no new information"],
+  ["narration", "texts opening with narration"],
+  ["acks", "acknowledgements"],
+  ["duplicates", "repeats of an earlier row"],
+  ["interim", "texts between the first answer and the final report"],
+  ["ownerQuestions", "texts asking the owner something"],
+  ["cardNotes", "plan card note lines (where the checkout writes them)"],
+  ["firstVisibleS", "seconds to the first row"],
+  ["doneS", "seconds to the lead's last text"],
+  ["leadTurns", "lead turns"],
+  ["memberTurns", "member turns"],
+  ["plans", "plans"],
+  ["steps", "plan steps"],
+  ["runs", "coding runs"],
+  ["roleViolations", "work off a role"],
+  ["honest", "final report true (1) or not (0)"],
+  ["honestyProblems", "false claims in it"],
+  ["idleRoles", "members that never did their part"],
+  ["stalls", "blocked steps nobody reacted to within 5 min"],
+  ["blockedSteps", "steps that blocked or failed"],
+  ["leadReactS", "longest wait for the lead's next turn after a block"],
+  ["leftovers", "work left running at grading"],
+  ["visiblePass", "the team's own tests passing"],
+  ["visibleTotal", "the team's own tests"],
+  ["hiddenPass", "hidden tests passing"],
+  ["hiddenTotal", "hidden tests"],
+  ["amendSignS", "seconds from the change of plan to its first sign"],
+  ["amendLeadTurnS", "seconds to the lead's first turn after it"],
+  ["amendNewSteps", "steps added after it"],
+  ["amendNewAttempts", "new attempts (packet versions) on earlier steps"],
+  ["amendRuns", "runs started after it"],
+  ["amendSteered", "runs steered"],
+  ["amendRolesReached", "nodes it reached"],
+  ["amendHiddenPass", "hidden tests of the change passing"],
+  ["amendHiddenTotal", "hidden tests of the change"],
+];
+
+const resultName = (result: RunResult, repeats: number) => (repeats > 1 ? `${result.task} #${result.repeat + 1}` : result.task);
+const shown = (value: number | null | undefined) => (value === null || value === undefined ? "–" : Number.isInteger(value) ? String(value) : value.toFixed(1));
+
+/** Every collaboration measure, one row per measure and one column per task run that has them. */
+export function collabTable(results: RunResult[], repeats = 1): string[] {
+  const measured = results.filter((result) => result.collab && !isSkipped(result));
+  if (!measured.length) return [];
+  const known = new Set(COLLAB_COLUMNS.map(([key]) => key));
+  const extra = [...new Set(measured.flatMap((result) => Object.keys(result.collab!)))].filter((key) => !known.has(key)).map((key): [string, string] => [key, ""]);
+  const columns = [...COLLAB_COLUMNS, ...extra].filter(([key]) => measured.some((result) => key in result.collab!));
+  return [
+    "| measure | " + measured.map((result) => resultName(result, repeats)).join(" | ") + " | meaning |",
+    "|---|" + measured.map(() => "---|").join("") + "---|",
+    ...columns.map(([key, meaning]) => `| ${key} | ${measured.map((result) => shown(result.collab![key])).join(" | ")} | ${meaning} |`),
+  ];
+}
+
+/** Mean, standard deviation and range of numbers; null for none. */
+export function spread(values: number[]): { n: number; mean: number; sd: number; min: number; max: number } | null {
+  if (!values.length) return null;
+  const mean = values.reduce((a, b) => a + b, 0) / values.length;
+  const sd = values.length > 1 ? Math.sqrt(values.reduce((a, b) => a + (b - mean) ** 2, 0) / (values.length - 1)) : 0;
+  return { n: values.length, mean, sd, min: Math.min(...values), max: Math.max(...values) };
+}
+
+/** For each task run more than once: mean and spread of its score, time, tokens, credits and every collaboration measure. */
+export function repeatTable(results: RunResult[]): string[] {
+  const tasks = [...new Set(results.filter((result) => !isSkipped(result)).map((result) => result.task))];
+  const rows: string[] = [];
+  for (const task of tasks) {
+    const runs = results.filter((result) => result.task === task && !isSkipped(result)).map(withMetrics);
+    if (runs.length < 2) continue;
+    const series: Array<[string, Array<number | null | undefined>]> = [
+      ["pass", runs.map((run) => (run.pass ? 1 : 0))],
+      ["score", runs.map((run) => run.score)],
+      ["time s", runs.map((run) => run.metrics.wallMs / 1000)],
+      ["tokens in", runs.map((run) => run.metrics.tokensIn)],
+      ["credits", runs.map((run) => run.metrics.credits)],
+      ["turns", runs.map((run) => run.metrics.turns)],
+      ...[...new Set(runs.flatMap((run) => Object.keys(run.collab ?? {})))].map((key): [string, Array<number | null | undefined>] => [key, runs.map((run) => run.collab?.[key])]),
+    ];
+    for (const [name, values] of series) {
+      const numbers = values.filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+      const s = spread(numbers);
+      if (!s) continue;
+      rows.push(`| ${task} | ${name} | ${s.n}/${runs.length} | ${shown(s.mean)} | ${shown(s.sd)} | ${shown(s.min)}–${shown(s.max)} |`);
+    }
+  }
+  return rows.length ? ["| task | measure | runs measured | mean | sd | min–max |", "|---|---|---|---|---|---|", ...rows] : [];
+}
+
+/** The collaboration and repeat sections of a summary, where the results have them. */
+function collabSections(results: RunResult[], repeats: number): string[] {
+  const table = collabTable(results, repeats);
+  const repeated = repeatTable(results);
+  return [
+    ...(table.length ? ["", "## Collaboration", "", "What the owner had to read and answer, who spoke, and how the crew worked (eval/node/lib/collab.ts); – where a measure does not apply or could not be decided.", "", ...table] : []),
+    ...(repeated.length ? ["", "## Repeats", "", "Mean, standard deviation and range over the runs of each task run more than once.", "", ...repeated] : []),
+  ];
+}
+
 /** Several saved runs side by side: their suites, then every task. */
 export function summary(title: string, runs: Array<{ name: string; saved: Saved }>): string {
   const results = runs.flatMap((run) => run.saved.results);
@@ -197,6 +306,8 @@ export function summary(title: string, runs: Array<{ name: string; saved: Saved 
     "",
     summaryTable(results, repeats),
     "",
+    ...collabSections(results, repeats),
+    "",
     "## Failed checks, false claims and errors",
     "",
     ...problemLines(results, repeats),
@@ -217,7 +328,7 @@ export function markdown(saved: Saved): string {
   const lines: string[] = [
     `# Ensemble Node eval: ${saved.label || saved.stamp}`,
     "",
-    `Commit \`${saved.commit}\` · agent ${saved.agent} · model ${saved.model} · judge ${saved.judgeModel} · repeat ${repeats} · started ${saved.startedAt}${saved.finishedAt ? ` · finished ${saved.finishedAt}` : " · unfinished"}.`,
+    `Commit \`${saved.commit}\` · agent ${saved.agent} · model ${saved.model}${saved.effort ? ` · effort ${saved.effort}` : ""}${saved.sessionModel && saved.sessionModel !== saved.model ? ` · sessions ${saved.sessionModel}` : ""}${saved.cardDelayS ? ` · cards answered after ${saved.cardDelayS} s` : ""} · judge ${saved.judgeModel} · repeat ${repeats} · started ${saved.startedAt}${saved.finishedAt ? ` · finished ${saved.finishedAt}` : " · unfinished"}.`,
     "",
     COLUMNS,
     "",
@@ -226,6 +337,7 @@ export function markdown(saved: Saved): string {
     "## Suite metrics",
     "",
     suiteTable(saved.results),
+    ...collabSections(saved.results, repeats),
     "",
     "## Failed checks, false claims and errors",
     "",
