@@ -430,7 +430,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   // A plan's own report or re-plan turn has that plan in full in its note: the board shows the room's other plans.
   const crewBoard =
     coordinating && !work && !fromNonOwner && !bound
-      ? await loadCrewBoard(prisma, node, room, { maxTokens: activeHeuristics().crew.boardTokens, except: turn.planId && !turn.planStep ? [turn.planId] : [] })
+      ? await loadCrewBoard(prisma, node, room, { maxTokens: activeHeuristics().crew.boardTokens, except: leadPlan && turn.planId ? [turn.planId] : [] })
       : null;
   const board = work || fromNonOwner || bound ? "" : await workBoard(prisma, node, room.id, { leaveOut: crewBoard?.missions ?? [] });
   const shown = bound?.rows ?? transcriptRows;
