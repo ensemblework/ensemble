@@ -113,3 +113,12 @@ test("the OS sandbox denies the data folder inside a folder the run was given, a
   }
   assert.ok(existsSync(join(data, "secret.key")));
 });
+
+test("a run never writes where consent and permissions are kept: the portal's permission store, dconf, macOS's TCC", () => {
+  const home = "/home/mira";
+  for (const path of [".local/share/flatpak/db/screenshot", ".local/share/flatpak/db/devices", ".config/dconf/user", ".local/share/xdg-desktop-portal/permissions", "Library/Application Support/com.apple.TCC/TCC.db"]) {
+    assert.match(outsideRefusal(join(home, path), true, home) ?? "", /consent and permissions/, path);
+  }
+  // Reading them to say what is allowed is fine.
+  assert.equal(outsideRefusal(join(home, ".local/share/flatpak/db/screenshot"), false, home), null);
+});

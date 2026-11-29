@@ -74,6 +74,7 @@ test("routing picks the playbook for the owner's example requests", () => {
     ["Create a page with an outline for the launch plan", "pages"],
     ["Summarise the contract PDF I uploaded", "files"],
     ["Look up the latest reviews of the Pixel 10 and cite your sources", "web-research"],
+    ["Open every link in the brief and check that it works", "web-research"],
   ];
   for (const [message, expected] of cases) assert.ok(routed(message).includes(expected), `${message} → ${routed(message).join(", ")}`);
   assert.deepEqual(routed("What is 17 times 23?"), [], "a plain question loads nothing");
@@ -84,6 +85,30 @@ test("routing picks the playbook for the owner's example requests", () => {
   assert.ok(routed("assign this task to an agent with my Careful profile").includes("agents"));
   assert.ok(routed("delete all tasks from the board").includes("tasks"));
   assert.ok(routed("x".repeat(10) + " diagram chart meeting email task recap").length <= 2, "at most two");
+});
+
+test("papers, a paper's code and licence route to the papers playbook, and stock quotes and news to web-research, with their tools", () => {
+  for (const message of [
+    "Find 3 papers on speculative decoding for LLMs first posted to arXiv in 2025 or 2026. For each: its title, its arXiv link, its official GitHub repository (or \"none\" if it has none), and one line on its idea.",
+    "For the FlashAttention-3 paper: what is its official GitHub repository, what is that repository's license, and what are 2 closely related papers? Give a link for each paper and for the repository.",
+    "any recent preprints on KV cache compression?",
+  ])
+    assert.equal(routed(message)[0], "papers", `${message} → ${routed(message).join(", ")}`);
+  assert.ok(routed("fetch the BMD-45 CVPR paper from CVF and add it to my Ensemble files").includes("web-files"), "saving a paper stays with web-files");
+  for (const message of ["What are the current price and today's % change for NVIDIA (NVDA) and Reliance Industries (RELIANCE.NS)? Give the source and the time of each quote.", "what's the Nvidia stock price?", "What are the 3 biggest tech news stories today?"])
+    assert.ok(routed(message).includes("web-research"), `${message} → ${routed(message).join(", ")}`);
+  for (const message of ["Is the PS5 in stock at Croma?", "Draft a white paper on our pricing.", "My driver's licence expires next month, remind me."])
+    assert.ok(!routed(message).some((name) => name === "web-research" || name === "papers"), `${message} → ${routed(message).join(", ")}`);
+  const papers = findPlaybook("papers")!;
+  for (const name of ["hub_search_papers", "hub_paper_code", "hub_related_papers", "hub_github_repo", "hub_read_web_page"]) assert.ok(papers.tools.includes(name), name);
+  assert.match(papers.body, /Only confidence high is the official code/);
+  assert.match(papers.body, /candidate/);
+  assert.match(papers.body, /sort: newest/);
+  assert.match(papers.body, /confidence/);
+  const research = findPlaybook("web-research")!;
+  assert.ok(research.tools.includes("hub_stock_quote"));
+  assert.match(research.body, /news: true/);
+  assert.match(research.body, /no investment advice/i);
 });
 
 test("a custom board, by its name or a pasted link, routes to the boards playbook; the Ensemble board stays with tasks", () => {
@@ -311,4 +336,13 @@ test("Ensemble Code can load another area's tools during a turn", async () => {
  assert.equal(seen[0]!.includes("hub_create_page"), false);
  assert.ok(seen[1]!.includes("hub_create_page"));
  assert.ok(seen[1]!.includes("ensemble_start_agent"));
+});
+
+test("a request to check links advertises hub_check_links, one call for all of them", () => {
+  const offered = TOOL_NAMES.map((name) => getTool(name)!).filter(Boolean) as AnyHubTool[];
+  for (const message of ["The reviewer opens every link to check that it works and supports the brief", "Are these 3 URLs still up?", "check the sources' links before you send it"]) {
+    const names = advertisedTools(offered, routePlaybooks({ message }, playbooksFor()), message).map((tool) => tool.name);
+    assert.ok(names.includes("hub_check_links"), message);
+  }
+  assert.match(findPlaybook("web-research")!.body, /hub_check_links with all of them in one call/);
 });
