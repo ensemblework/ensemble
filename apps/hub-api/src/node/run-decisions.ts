@@ -220,8 +220,12 @@ export async function releaseHeldQuestions(app: FastifyInstance, where: { turnId
       if (going) continue;
     }
     const existing = await prisma.nodeMessage.findFirst({ where: { userId: row.userId, ...waiting(row.id) }, select: { id: true } });
-    if (existing) continue;
-    const card = await postCard(app, row);
+    const card = existing ? null : await postCard(app, row);
+    // It is its owner's now: no longer held for the lead (the sweep never takes it again; anyone may answer it).
+    if (existing || card) {
+      const { heldForLead: _held, ...detail } = record(row.detail);
+      await prisma.agentDecision.updateMany({ where: { id: row.id, status: "pending" }, data: { detail: { ...detail, releasedToOwner: new Date().toISOString() } as Prisma.InputJsonValue } });
+    }
     if (!card) continue;
     posted += 1;
     await prisma.notification.create({

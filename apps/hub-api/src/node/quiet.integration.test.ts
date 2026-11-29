@@ -451,6 +451,10 @@ test("questions held for a lead are found however many other questions wait, old
   assert.ok((await releaseHeldQuestions(h.app, { olderThanMs: 60_000 })) >= 1);
   const cards = (await read(ines, crew.id)).filter((row) => row.kind === "approval" && JSON.stringify(row.data).includes(held.id));
   assert.equal(cards.length, 1, "its owner's card");
+  // It is its owner's now: no longer held for the lead, and never released again.
+  const after = await h.prisma.agentDecision.findUniqueOrThrow({ where: { id: held.id } });
+  assert.equal((after.detail as { heldForLead?: unknown }).heldForLead, undefined);
+  assert.equal(await releaseHeldQuestions(h.app, { olderThanMs: 60_000 }), 0);
 });
 
 test("a card inside a plan card counts as unread only while it waits for its owner; status lines never do", async () => {
