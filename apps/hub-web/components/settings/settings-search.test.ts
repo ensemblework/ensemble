@@ -41,3 +41,18 @@ test("the score prefers the label, then its start, then any word", () => {
   assert.equal(settingsScore("theme", "Accent", "Appearance › Theme"), 20);
   assert.equal(settingsScore("purple", "Accent", "Appearance › Theme"), 0);
 });
+
+test("search leads only to what Settings draws: no morning brief, real tier pickers, and sections that are there", () => {
+  assert.equal(searchSettings("morning brief").length, 0, "Notifications has no brief");
+  const thinking = searchSettings("low model thinking")[0]!;
+  assert.equal(SETTINGS_DESTINATION_BY_ID.get(thinking.anchor!)?.target, "Low model: thinking and context", "the picker's own label");
+  assert.equal(SETTINGS_DESTINATION_BY_ID.get(searchSettings("max model")[0]!.anchor!)?.target, "Max model: agent and model");
+  assert.equal(searchSettings("tools for agents")[0]?.tab, "connections");
+  const missing = new Set(["desktop", "watchers", "imports", "meetings"] as const);
+  for (const [query, label] of [["remote tasks", "Allow remote tasks"], ["watching for you", "Watching for you"], ["recent imports", "Recent imports"], ["brief before a meeting", "Brief before a meeting"]] as const) {
+    assert.ok(searchSettings(query).some((hit) => hit.label === label), `${label} when it is drawn`);
+    assert.ok(!searchSettings(query, { missing }).some((hit) => hit.label === label), `${label} left out when it is not`);
+  }
+  assert.ok(searchSettings("connected computers", { guest: true }).some((hit) => hit.tab === "connections"), "a guest finds their own computers");
+  assert.ok(!searchSettings("calendars on today", { guest: true }).some((hit) => hit.tab === "connections"), "the owner's apps stay out");
+});

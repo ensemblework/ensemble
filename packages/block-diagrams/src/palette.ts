@@ -127,3 +127,11 @@ export function paintFor(shape: ShapeId, color: string | null, theme: DiagramThe
   }
   return PALETTE[theme][SHAPE_COLOR[shape]];
 }
+
+/** A line's stroke: a palette name's border colour, a hex colour as written, or the diagram's line colour. */
+export function lineColor(color: string | null | undefined, theme: DiagramTheme): string {
+  const named = color?.trim().toLowerCase();
+  if (named && named in PALETTE[theme]) return PALETTE[theme][named as PaletteColor].stroke;
+  if (color && expandHex(color)) return expandHex(color)!;
+  return DIAGRAM_LINE[theme];
+}

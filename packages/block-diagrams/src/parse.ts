@@ -1,11 +1,12 @@
 import {
   ARROW_HEAD,
   FONT_LIMITS,
+  ALIGNS,
+  LABEL_WRAP_LIMITS,
   LINE_WIDTH,
-  edgeBetween,
+  VALIGNS,
   emptyModel,
   lookupId,
-  mergeEdgeInto,
   nextEdgeId,
   slugId,
   uniqueId,
@@ -17,6 +18,8 @@ import {
   type ParseResult,
   type PortName,
   type TextStyle,
+  type Align,
+  type VAlign,
 } from "./model.js";
 import { resolveColor, resolvePort, resolveShape, suggestColor } from "./shapes.js";
 import { importMermaid, looksLikeMermaid } from "./mermaid.js";
@@ -221,6 +224,10 @@ interface Props {
   font: Partial<TextStyle>;
   /** A font size outside 8–48, as written. */
   fontRaw: string | null;
+  /** `align left|center|right`, `valign top|middle|bottom`, `z 2`. */
+  align: Align | null;
+  valign: VAlign | null;
+  z: number | null;
 }
 
 const STYLE_WORDS = new Set(["bold", "italic", "underline"]);
@@ -245,7 +252,7 @@ function numberAt(tokens: Token[], at: number): { raw: string; used: number } | 
 /** `keepFirst`: the first word is the item's id, never a shape, colour or style (`node bold "Bold"`). */
 function takeProps(tokens: Token[], keepFirst = false): { props: Props; rest: Token[] } {
   const rest: Token[] = [];
-  const props: Props = { shapeRaw: null, colorRaw: null, locked: false, unclosed: false, unknown: [], font: {}, fontRaw: null };
+  const props: Props = { shapeRaw: null, colorRaw: null, locked: false, unclosed: false, unknown: [], font: {}, fontRaw: null, align: null, valign: null, z: null };
   const absorb = (list: Token[]) => {
     for (const token of list) {
       if (token.kind === "punct") continue;
@@ -284,6 +291,28 @@ function takeProps(tokens: Token[], keepFirst = false): { props: Props; rest: To
         i += 1;
       }
       continue;
+    }
+    if (token.kind === "word" && /^(align|valign)$/i.test(token.value)) {
+      const next = tokens[i + 1]?.value.toLowerCase();
+      const word = next === "centre" ? "center" : next;
+      if (token.value.toLowerCase() === "align" && word && (ALIGNS as readonly string[]).includes(word)) {
+        props.align = word as Align;
+        i += 1;
+        continue;
+      }
+      if (token.value.toLowerCase() === "valign" && word && (VALIGNS as readonly string[]).includes(word)) {
+        props.valign = word as VAlign;
+        i += 1;
+        continue;
+      }
+    }
+    if (token.kind === "word" && token.value.toLowerCase() === "z") {
+      const number = numberAt(tokens, i + 1);
+      if (number && Number.isFinite(Number(number.raw))) {
+        props.z = Math.round(Number(number.raw));
+        i += number.used;
+        continue;
+      }
     }
     if (token.kind === "word" && token.value.toLowerCase() === "color") {
       const next = tokens[i + 1];
@@ -362,17 +391,51 @@ function readEndpoint(raw: string): Endpoint | null {
   return { ref, port };
 }
 
+/**
+ * One statement line of the source and what it declared, so a canvas edit can change just the
+ * lines it touches (`patch.ts`). Blank lines and comments are not statements.
+ */
+export interface SourceStatement {
+  /** 1-based. */
+  line: number;
+  kind: "title" | "direction" | "curve" | "node" | "text" | "group" | "groupEnd" | "edge" | "layout" | "layoutRow" | "layoutEnd" | "other";
+  /** The block, text box or group declared, the lines drawn (edge ids), or the id a layout row places. */
+  ids: string[];
+  indent: number;
+  /** The group the line sits in. */
+  group: string | null;
+  /** A layout row that says `locked`. */
+  rowLocked?: boolean;
+}
+
+/** Where a group's lines are: its header, its last line, and its `}` when it uses braces. */
+export interface GroupSpan {
+  header: number;
+  end: number;
+  close: number | null;
+}
+
+export interface SourceParse extends ParseResult {
+  statements: SourceStatement[];
+  groupSpans: Record<string, GroupSpan>;
+  /** Edges that follow the diagram's `curve` because their line names none. */
+  inherited: Set<string>;
+}
+
 interface Context {
   model: DiagramModel;
   diagnostics: Diagnostic[];
   declared: Set<string>;
-  stack: Array<{ id: string; indent: number; brace: boolean; line: number }>;
+  stack: Array<{ id: string; indent: number; brace: boolean; line: number; last: number }>;
   inLayout: boolean;
   layoutBrace: boolean;
   source: string;
   lineStarts: number[];
   /** Edges that did not name a curve, so they follow the diagram default once the file is fully read. */
   inheritedEdges: Set<string>;
+  statements: SourceStatement[];
+  current: SourceStatement | null;
+  groupSpans: Record<string, GroupSpan>;
 }
 
 function lineStartsOf(source: string): number[] {
@@ -444,7 +507,15 @@ function closeIndent(ctx: Context, indent: number) {
     if (top.brace) break;
     if (top.indent < indent) break;
     ctx.stack.pop();
+    ctx.groupSpans[top.id] = { header: top.line, end: top.last, close: null };
   }
+}
+
+/** The statement being read declared these ids. */
+function declares(ctx: Context, kind: SourceStatement["kind"], ...ids: string[]) {
+  if (!ctx.current) return;
+  ctx.current.kind = kind;
+  ctx.current.ids.push(...ids);
 }
 
 function applyShape(ctx: Context, raw: string | null, line: number, target?: string): { shape: DiagramModel["nodes"][string]["shape"]; color: string | null } {
@@ -487,7 +558,7 @@ const CURVE_WORDS: Record<string, Curve> = {
 
 /** Pull `curve straight|curved|elbow` off an edge line. Words inside quotes stay labels. */
 function takeCurve(body: string): { body: string; curve: Curve | null; raw: string | null } {
-  const masked = body.replace(/"(?:\\.|[^"])*"|'(?:\\.|[^'])*'/g, (quoted) => " ".repeat(quoted.length));
+  const masked = body.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, (quoted) => " ".repeat(quoted.length));
   const match = /\bcurve\s+([A-Za-z-]+)/i.exec(masked);
   if (!match || match.index === undefined) return { body, curve: null, raw: null };
   const word = match[1]!.toLowerCase();
@@ -500,6 +571,11 @@ interface EdgeLook {
   width: number | null;
   head: number | null;
   bend: number | null;
+  at: number | null;
+  wrap: number | null;
+  color: string | null;
+  dotted: boolean;
+  via: Array<{ x: number; y: number }> | null;
   font: Partial<TextStyle>;
 }
 
@@ -514,13 +590,13 @@ const LOOK_LIMITS = {
  * unquoted label stay words.
  */
 function takeLook(ctx: Context, body: string, line: number): { body: string; look: EdgeLook } {
-  const look: EdgeLook = { width: null, head: null, bend: null, font: {} };
-  const masked = body.replace(/"(?:\\.|[^"])*"|'(?:\\.|[^'])*'/g, (quoted) => " ".repeat(quoted.length));
+  const look: EdgeLook = { width: null, head: null, bend: null, at: null, wrap: null, color: null, dotted: false, via: null, font: {} };
+  const masked = body.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, (quoted) => " ".repeat(quoted.length));
   const arrows = findArrows(body);
   const last = arrows.length ? arrows[arrows.length - 1]! : null;
   let start = last ? last.index + last.token.length : 0;
   // Skip the target block (or `b, c`), so a block named “bold” stays a block.
-  const target = /^\s*(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|[^\s:,]+)(?:\s*,\s*(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|[^\s:,]+))*/.exec(body.slice(start));
+  const target = /^\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s:,]+)(?:\s*,\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s:,]+))*/.exec(body.slice(start));
   if (target) start += target[0].length;
   let end = body.length;
   const colon = masked.indexOf(":", start);
@@ -536,10 +612,36 @@ function takeLook(ctx: Context, body: string, line: number): { body: string; loo
   }
   const cuts: Array<[number, number]> = [];
   const region = masked.slice(start, end);
-  const pattern = /\b(width|head|bend|font)\s+(-?\d+(?:\.\d+)?)(px)?\b|\b(bold|italic|underline)\b/gi;
+  // `via 120 40, 120 200`: the points the line passes through.
+  const number = "-?\\d+(?:\\.\\d+)?";
+  const via = new RegExp(`\\bvia\\s+(${number}\\s+${number}(?:\\s*,\\s*${number}\\s+${number})*)`, "i").exec(region);
+  if (via) {
+    const at = start + via.index;
+    cuts.push([at, at + via[0].length]);
+    look.via = via[1]!.split(",").map((pair) => {
+      const [x, y] = pair.trim().split(/\s+/).map(Number);
+      return { x: Math.round(x! * 100) / 100, y: Math.round(y! * 100) / 100 };
+    });
+  }
+  // `color red` or `color #336699` on the line itself.
+  const color = /\bcolor\s+(#[0-9a-fA-F]{3,6}\b|[A-Za-z]+)/i.exec(masked.slice(start, end));
+  if (color) {
+    const at = start + color.index;
+    cuts.push([at, at + color[0].length]);
+    const resolved = resolveColor(color[1]!);
+    if (resolved) look.color = resolved;
+    else warn(ctx, line, `I don’t know the colour “${color[1]}”. The line keeps its usual colour. Try blue, red, or a hex colour like #336699.`, { needle: color[1] });
+  }
+  const pattern = /\b(width|head|bend|font|at|wrap)\s+(-?\d+(?:\.\d+)?)(px)?\b|\b(bold|italic|underline|dotted)\b/gi;
   for (const match of region.matchAll(pattern)) {
     const at = start + (match.index ?? 0);
+    if (via && at >= start + via.index && at < start + via.index + via[0].length) continue;
+    if (color && at >= start + color.index && at < start + color.index + color[0].length) continue;
     cuts.push([at, at + match[0].length]);
+    if (match[4]?.toLowerCase() === "dotted") {
+      look.dotted = true;
+      continue;
+    }
     if (match[4]) {
       look.font[match[4].toLowerCase() as "bold" | "italic" | "underline"] = true;
       continue;
@@ -547,7 +649,15 @@ function takeLook(ctx: Context, body: string, line: number): { body: string; loo
     const key = match[1]!.toLowerCase();
     const value = Number(match[2]);
     if (key === "bend") look.bend = Math.round(value);
-    else if (key === "font") {
+    else if (key === "wrap") {
+      const kept = Math.min(LABEL_WRAP_LIMITS.max, Math.max(LABEL_WRAP_LIMITS.min, Math.round(value)));
+      if (kept !== value) report(ctx, "info", line, `Label widths go from ${LABEL_WRAP_LIMITS.min} to ${LABEL_WRAP_LIMITS.max}. I used ${kept}.`, { needle: match[0] });
+      look.wrap = kept;
+    } else if (key === "at") {
+      const kept = Math.min(1, Math.max(0, Math.round(value * 100) / 100));
+      if (kept !== value) report(ctx, "info", line, `A label sits from at 0 (the start of the line) to at 1 (its end). I used ${kept}.`, { needle: match[0] });
+      look.at = kept;
+    } else if (key === "font") {
       const size = fontSize(match[2]!);
       if (size != null) look.font.size = size;
       if (size !== value) report(ctx, "info", line, `Text sizes go from ${FONT_LIMITS.min} to ${FONT_LIMITS.max}. I used ${size}.`, { needle: match[0] });
@@ -559,47 +669,34 @@ function takeLook(ctx: Context, body: string, line: number): { body: string; loo
     }
   }
   let next = body;
-  for (const [from, to] of cuts.reverse()) next = `${next.slice(0, from)} ${next.slice(to)}`;
+  for (const [from, to] of cuts.sort((a, b) => a[0] - b[0]).reverse()) next = `${next.slice(0, from)} ${next.slice(to)}`;
   return { body: next.replace(/\s{2,}/g, " ").trim(), look };
 }
 
-/** Adds the line, or folds it into the line already joining the same two blocks. True when folded. */
-function addEdge(ctx: Context, from: Endpoint, to: Endpoint, style: ArrowStyle, label: string, line: number, curve: Curve | null, look: EdgeLook): boolean {
+/** Adds the line. Two blocks can have several lines between them; each is drawn in its own lane. */
+function addEdge(ctx: Context, from: Endpoint, to: Endpoint, style: ArrowStyle, label: string, line: number, curve: Curve | null, look: EdgeLook): void {
   const source = ensureNode(ctx, from.ref, line);
   const target = ensureNode(ctx, to.ref, line);
-  if (!source || !target) return false;
-  const edge = {
+  if (!source || !target) return;
+  const id = nextEdgeId(ctx.model);
+  ctx.model.edges[id] = {
     from: { node: source, port: from.port },
     to: { node: target, port: to.port },
     label,
-    line: style.line,
+    line: look.dotted ? "dotted" : style.line,
     arrow: { start: style.start, end: style.end },
     curve: curve ?? ctx.model.meta.curve,
     ...(look.width != null ? { width: look.width } : {}),
     ...(look.head != null ? { head: look.head } : {}),
     ...(look.bend ? { bend: look.bend } : {}),
+    ...(look.at != null ? { at: look.at } : {}),
+    ...(look.via?.length ? { via: look.via } : {}),
+    ...(look.color ? { color: look.color } : {}),
+    ...(look.wrap != null && look.wrap !== LABEL_WRAP_LIMITS.default ? { wrap: look.wrap } : {}),
     ...(Object.keys(look.font).length ? { font: { ...PLAIN_FONT, ...look.font } } : {}),
   };
-  const existing = edgeBetween(ctx.model, source, target);
-  if (existing) {
-    mergeEdgeInto(ctx.model.edges[existing]!, edge);
-    return true;
-  }
-  const id = nextEdgeId(ctx.model);
-  ctx.model.edges[id] = edge;
   if (!curve) ctx.inheritedEdges.add(id);
-  return false;
-}
-
-/** Two blocks have one line between them. A repeat is folded into the first and noted here. */
-function repeatNotice(ctx: Context, line: number, pairs: Array<[string, string]>, removable: boolean) {
-  if (!pairs.length) return;
-  const named = pairs.map(([a, b]) => `${a} and ${b}`).join("; ");
-  const span = lineSpan(ctx, line);
-  const end = ctx.lineStarts[line] ?? ctx.source.length;
-  report(ctx, "info", line, `${named} ${pairs.length === 1 ? "are" : "were"} already connected, and two blocks have one line between them. I merged this line into the first one.`, {
-    fixes: removable ? [{ title: "Remove this line", from: span.from, to: end, insert: "" }] : [],
-  });
+  declares(ctx, "edge", id);
 }
 
 function quoteFix(ctx: Context, line: number): DiagnosticFix {
@@ -677,12 +774,16 @@ function defineNode(ctx: Context, body: string, line: number, explicit: boolean)
       report(ctx, "info", line, `“${existingId}” was already declared. This later line replaces it.`, { needle: existingId, target: existingId });
     }
     existing.label = label || existing.label;
+    if (props.align) existing.align = props.align;
+    if (props.valign) existing.valign = props.valign;
+    if (props.z != null) existing.z = props.z;
     if (props.shapeRaw) existing.shape = shaped.shape;
     if (color) existing.color = color;
     if (props.locked) existing.locked = true;
     if (Object.keys(props.font).length) existing.font = { ...PLAIN_FONT, ...existing.font, ...props.font };
     existing.group = currentGroup(ctx) ?? existing.group;
     ctx.declared.add(existingId);
+    declares(ctx, "node", existingId);
     return;
   }
   ctx.model.nodes[id] = {
@@ -692,8 +793,12 @@ function defineNode(ctx: Context, body: string, line: number, explicit: boolean)
     group: currentGroup(ctx),
     locked: props.locked,
     ...(Object.keys(props.font).length ? { font: { ...PLAIN_FONT, ...props.font } } : {}),
+    ...(props.align && props.align !== "center" ? { align: props.align } : {}),
+    ...(props.valign && props.valign !== "middle" ? { valign: props.valign } : {}),
+    ...(props.z ? { z: props.z } : {}),
   };
   ctx.declared.add(id);
+  declares(ctx, "node", id);
 }
 
 const PLAIN_FONT: TextStyle = { size: null, bold: false, italic: false, underline: false };
@@ -727,7 +832,15 @@ function defineText(ctx: Context, body: string, line: number) {
     return;
   }
   fontNotice(ctx, line, props);
-  ctx.model.texts[id] = { text, group: currentGroup(ctx), locked: props.locked, ...(Object.keys(props.font).length ? { font: { ...PLAIN_FONT, ...props.font } } : {}) };
+  ctx.model.texts[id] = {
+    text,
+    group: currentGroup(ctx),
+    locked: props.locked,
+    ...(Object.keys(props.font).length ? { font: { ...PLAIN_FONT, ...props.font } } : {}),
+    ...(props.align && props.align !== "left" ? { align: props.align } : {}),
+    ...(props.z ? { z: props.z } : {}),
+  };
+  declares(ctx, "text", id);
 }
 
 function defineGroup(ctx: Context, body: string, line: number, indent: number) {
@@ -757,7 +870,8 @@ function defineGroup(ctx: Context, body: string, line: number, indent: number) {
     return;
   }
   ctx.model.groups[id] = { label: label || id, parent: currentGroup(ctx), locked: props.locked };
-  ctx.stack.push({ id, indent, brace, line });
+  ctx.stack.push({ id, indent, brace, line, last: line });
+  declares(ctx, "group", id);
 }
 
 function splitLabel(raw: string, line: number, ctx: Context): { endpoint: string; label: string } {
@@ -767,23 +881,27 @@ function splitLabel(raw: string, line: number, ctx: Context): { endpoint: string
     return { endpoint: surface(tokens.slice(0, colon)), label: wordsOf(tokens.slice(colon + 1)) };
   }
   const endpointTokens: Token[] = [];
-  const labelTokens: Token[] = [];
-  if (tokens[0]?.kind === "string") {
-    endpointTokens.push(tokens[0]);
-    if (tokens[1]?.kind === "punct" && tokens[1].value === "." ) {
-      endpointTokens.push(tokens[1]);
-      if (tokens[2]) endpointTokens.push(tokens[2]);
-      labelTokens.push(...tokens.slice(3));
-    } else labelTokens.push(...tokens.slice(1));
-  } else if (tokens[0]?.kind === "word") {
-    endpointTokens.push(tokens[0]);
-    let index = 1;
-    if (tokens[1]?.kind === "punct" && tokens[1].value === "." && tokens[2]?.kind === "word") {
-      endpointTokens.push(tokens[1], tokens[2]);
-      index = 3;
+  let index = 0;
+  // One endpoint (`b`, `"Label"`, `b.w`), then more after commas for a fan (`b, c`).
+  const take = () => {
+    const first = tokens[index];
+    if (!first || (first.kind !== "word" && first.kind !== "string")) return false;
+    endpointTokens.push(first);
+    index += 1;
+    if (tokens[index]?.kind === "punct" && tokens[index]!.value === "." && tokens[index + 1]?.kind === "word") {
+      endpointTokens.push(tokens[index]!, tokens[index + 1]!);
+      index += 2;
     }
-    labelTokens.push(...tokens.slice(index));
+    return true;
+  };
+  if (take()) {
+    while (tokens[index]?.kind === "punct" && tokens[index]!.value === "," && (tokens[index + 1]?.kind === "word" || tokens[index + 1]?.kind === "string")) {
+      endpointTokens.push(tokens[index]!);
+      index += 1;
+      take();
+    }
   }
+  const labelTokens = tokens.slice(index);
   const label = wordsOf(labelTokens);
   if (label) {
     const span = locate(ctx, line, label);
@@ -804,12 +922,7 @@ function parseEdge(ctx: Context, rawBody: string, line: number) {
   const body = styled.body;
   const look = styled.look;
   const curve = taken.curve;
-  const repeats: Array<[string, string]> = [];
-  let added = 0;
-  const connect = (from: Endpoint, to: Endpoint, style: ArrowStyle, label: string) => {
-    if (addEdge(ctx, from, to, style, label, line, curve, look)) repeats.push([from.ref, to.ref]);
-    else added += 1;
-  };
+  const connect = (from: Endpoint, to: Endpoint, style: ArrowStyle, label: string) => addEdge(ctx, from, to, style, label, line, curve, look);
   const arrows = findArrows(body);
   if (!arrows.length) {
     const words = body.trim().split(/\s+/).filter(Boolean);
@@ -848,7 +961,6 @@ function parseEdge(ctx: Context, rawBody: string, line: number) {
       }
       connect(source, end, arrowStyle(arrows[0]!.token), label);
     }
-    repeatNotice(ctx, line, repeats, added === 0);
     return;
   }
   for (let i = 0; i < arrows.length; i += 1) {
@@ -868,7 +980,6 @@ function parseEdge(ctx: Context, rawBody: string, line: number) {
     }
     connect(source, target, arrowStyle(arrows[i]!.token), label);
   }
-  repeatNotice(ctx, line, repeats, added === 0);
 }
 
 function parseLayoutEntry(ctx: Context, raw: string, line: number) {
@@ -894,6 +1005,8 @@ function parseLayoutEntry(ctx: Context, raw: string, line: number) {
   const w = ws ? Number(ws) : previous?.w ?? (node ? 160 : text ? 160 : 200);
   const h = hs ? Number(hs) : previous?.h ?? (node ? 64 : text ? 48 : 120);
   ctx.model.layout[found.id] = { x: Number(xs), y: Number(ys), w, h };
+  declares(ctx, "layoutRow", found.id);
+  if (ctx.current) ctx.current.rowLocked = Boolean(lock);
   if (lock) {
     if (node) node.locked = true;
     if (text) text.locked = true;
@@ -913,20 +1026,38 @@ function parseStatement(ctx: Context, rawLine: string, lineNo: number): "reproce
   const indent = indentOf(rawLine);
   const trimmed = rawLine.trim();
   if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("//")) return;
+  const statement: SourceStatement = { line: lineNo, kind: "other", ids: [], indent, group: null };
   if (ctx.inLayout) {
     if (trimmed === "}" && ctx.layoutBrace) {
       ctx.inLayout = false;
       ctx.layoutBrace = false;
+      ctx.statements.push({ ...statement, kind: "layoutEnd" });
       return;
     }
-    if (/^(title|direction|dir|curve|node|block|edge|connect|link|group|text|textbox|layout)\b/i.test(trimmed)) {
+    // A row is an id and two numbers, so a block whose id is a keyword (`block 40 80`) stays a row.
+    const row = /^[A-Za-z_][A-Za-z0-9_-]*\s+-?\d/.test(trimmed);
+    if (!row && /^(title|direction|dir|curve|node|block|edge|connect|link|group|text|textbox|layout)\b/i.test(trimmed)) {
       ctx.inLayout = false;
       ctx.layoutBrace = false;
       return "reprocess";
     }
+    ctx.statements.push(statement);
+    ctx.current = statement;
     parseLayoutEntry(ctx, trimmed, lineNo);
+    ctx.current = null;
     return;
   }
+  ctx.statements.push(statement);
+  ctx.current = statement;
+  try {
+    parseBody(ctx, trimmed, lineNo, indent);
+  } finally {
+    ctx.current = null;
+  }
+}
+
+function parseBody(ctx: Context, trimmed: string, lineNo: number, indent: number): void {
+  const statement = ctx.current!;
   if (trimmed === "}") {
     const top = ctx.stack[ctx.stack.length - 1];
     if (!top?.brace) {
@@ -938,23 +1069,32 @@ function parseStatement(ctx: Context, rawLine: string, lineNo: number): "reproce
       return;
     }
     ctx.stack.pop();
+    ctx.groupSpans[top.id] = { header: top.line, end: lineNo, close: lineNo };
+    statement.kind = "groupEnd";
+    statement.ids.push(top.id);
+    statement.group = currentGroup(ctx);
     return;
   }
   closeIndent(ctx, indent);
+  statement.group = currentGroup(ctx);
+  for (const frame of ctx.stack) frame.last = lineNo;
   const layoutBody = keyword(trimmed, ["layout"]);
   if (layoutBody !== null) {
+    statement.kind = "layout";
     ctx.inLayout = true;
     ctx.layoutBrace = layoutBody.trim().startsWith("{");
     return;
   }
   const titleBody = keyword(trimmed, ["title"]);
   if (titleBody !== null) {
+    statement.kind = "title";
     const { tokens } = tokenize(titleBody);
     ctx.model.meta.title = (tokens.length === 1 && tokens[0]!.kind === "string" ? tokens[0]!.value : titleBody).trim();
     return;
   }
   const directionBody = keyword(trimmed, ["direction", "dir"]);
   if (directionBody !== null) {
+    statement.kind = "direction";
     const word = directionBody.trim().toLowerCase().replace(/\s+/g, "-");
     const direction = DIRECTION_WORDS[word];
     if (!direction) {
@@ -984,6 +1124,7 @@ function parseStatement(ctx: Context, rawLine: string, lineNo: number): "reproce
   }
   const curveBody = keyword(trimmed, ["curve"]);
   if (curveBody !== null) {
+    statement.kind = "curve";
     const word = curveBody.trim().toLowerCase().split(/\s+/)[0] ?? "";
     const curve = CURVE_WORDS[word];
     if (!curve) {
@@ -1001,6 +1142,7 @@ function parseStatement(ctx: Context, rawLine: string, lineNo: number): "reproce
   }
   const groupBody = keyword(trimmed, ["group"]);
   if (groupBody !== null) {
+    statement.kind = "group";
     defineGroup(ctx, groupBody, lineNo, indent);
     return;
   }
@@ -1035,8 +1177,14 @@ function parseStatement(ctx: Context, rawLine: string, lineNo: number): "reproce
  * One bad line becomes a diagnostic and is skipped. Mermaid flowcharts are accepted too.
  */
 export function parseDiagram(text: string): ParseResult {
+  const { model, diagnostics } = parseSource(text);
+  return { model, diagnostics };
+}
+
+/** `parseDiagram`, plus which line declared what. Mermaid text has no statements. */
+export function parseSource(text: string): SourceParse {
   const source = text.replace(/^\uFEFF/, "");
-  if (looksLikeMermaid(source)) return importMermaid(source);
+  if (looksLikeMermaid(source)) return { ...importMermaid(source), statements: [], groupSpans: {}, inherited: new Set() };
   const ctx: Context = {
     model: emptyModel(),
     diagnostics: [],
@@ -1047,6 +1195,9 @@ export function parseDiagram(text: string): ParseResult {
     source,
     lineStarts: lineStartsOf(source),
     inheritedEdges: new Set(),
+    statements: [],
+    current: null,
+    groupSpans: {},
   };
   const lines = source.split(/\r?\n/);
   for (let i = 0; i < lines.length; i += 1) {
@@ -1054,6 +1205,7 @@ export function parseDiagram(text: string): ParseResult {
     if (action === "reprocess") i -= 1;
   }
   for (const frame of ctx.stack) {
+    ctx.groupSpans[frame.id] = { header: frame.line, end: frame.last, close: null };
     if (!frame.brace) continue;
     const end = source.length;
     warn(ctx, frame.line, `The group “${frame.id}” is missing its closing }.`, {
@@ -1066,7 +1218,7 @@ export function parseDiagram(text: string): ParseResult {
     const edge = ctx.model.edges[id];
     if (edge) edge.curve = ctx.model.meta.curve;
   }
-  return { model: ctx.model, diagnostics: ctx.diagnostics };
+  return { model: ctx.model, diagnostics: ctx.diagnostics, statements: ctx.statements, groupSpans: ctx.groupSpans, inherited: ctx.inheritedEdges };
 }
 
 function levenshtein(a: string, b: string): number {

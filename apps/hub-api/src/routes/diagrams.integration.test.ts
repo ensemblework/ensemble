@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import Fastify from "fastify";
+import { DIAGRAM_PAPER } from "@ensemble/block-diagrams";
 import { FULL_MODULE_SET } from "@ensemble/shared-types";
 import { ZodError } from "zod";
 import "../config.js";
@@ -152,6 +153,11 @@ test("agent diagram tools and links stay with the owner", async (t) => {
     assert.equal((patched.data as { id: string }).id, id);
     const read = await tool("hub_get_diagram").run(ctx(owner.id), { diagramId: id });
     assert.match((read.data as { source: string }).source, /Alpha/);
+    // Text the agent writes is kept as written: its comments and short forms stay.
+    const written = `title Owned\ndirection down\n\n# ask Jonah about the retry budget\nstart "Start" (circle)\nnode b "B" shape rectangle\n\nstart > b\n`;
+    await tool("hub_update_diagram").run(ctx(owner.id), { diagramId: id, text: written });
+    const kept = await tool("hub_get_diagram").run(ctx(owner.id), { diagramId: id });
+    assert.equal((kept.data as { source: string }).source, written);
 
     const dangling = "44444444-4444-4444-8444-444444444444";
     const rejected = await own.inject({
@@ -247,5 +253,32 @@ test("code off with diagrams on: diagram routes and bridge reads work", async (t
   } finally {
     await app.close();
     await prisma.user.delete({ where: { id: owner.id } }).catch(() => undefined);
+  }
+});
+
+test("the SVG places blocks that have no position, keeps saved ones, and follows the theme", async (t) => {
+  if (!(await databaseReady())) return t.skip("Postgres is not reachable");
+  const owner = await user("svg");
+  const own = await appFor(owner.id);
+  try {
+    const source = `title Relay\ndirection right\nnode a "Alpha" shape rectangle\nnode b "Beta" shape rectangle\nnode z "Zed" shape rectangle\nedge a > b\nedge b > z\n\nlayout\n  a 40 48 160 64\n  b 280 48 160 64\n`;
+    const created = await own.inject({ method: "POST", url: "/api/diagrams", payload: { source } });
+    const id = created.json().diagram.id as string;
+    const light = await own.inject({ method: "GET", url: `/api/diagrams/${id}/svg` });
+    assert.equal(light.statusCode, 200);
+    assert.match(light.body, new RegExp(`fill="${DIAGRAM_PAPER.light}"`));
+    assert.match(light.body, /translate\(40 48\)/, "a saved position stays");
+    assert.match(light.body, /translate\(280 48\)/);
+    const before = light.body.slice(0, light.body.indexOf(">Zed<"));
+    const zed = [...before.matchAll(/translate\((-?[\d.]+) (-?[\d.]+)\)/g)].pop();
+    assert.ok(zed && Number(zed[1]) > 280, "the unplaced block goes after the block it is joined to, not into a column");
+    assert.match(light.body, />Relay</);
+    const dark = await own.inject({ method: "GET", url: `/api/diagrams/${id}/svg?theme=dark&title=0` });
+    assert.match(dark.body, new RegExp(`fill="${DIAGRAM_PAPER.dark}"`));
+    assert.doesNotMatch(dark.body, />Relay</);
+  } finally {
+    await own.close();
+    await prisma.blockDiagram.deleteMany({ where: { userId: owner.id } });
+    await prisma.user.deleteMany({ where: { id: owner.id } });
   }
 });

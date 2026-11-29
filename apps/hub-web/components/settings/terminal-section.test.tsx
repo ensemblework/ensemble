@@ -157,7 +157,7 @@ function assertCommitSettingsStay(host: HTMLElement, label: string) {
 /** The terminal's folder list follows the same rule as the toggle: only where the terminal can open. */
 function assertFolders(view: { host: HTMLElement; calls: string[] }, shown: boolean, label: string) {
   assert.equal(text(view.host).includes("Folders the terminal can use"), shown, `${label}: folders heading`);
-  assert.equal(text(view.host).includes("Allow folder"), shown, `${label}: Allow folder button`);
+  assert.equal(view.host.querySelector('[data-testid="terminal-folder-add"]') !== null, shown, `${label}: Add folder button`);
   assert.equal(view.host.querySelector('input[placeholder="/Users/you/another-folder"]') !== null, shown, `${label}: folder field`);
   // The terminal's list shows the terminal's folders only, never the Code list.
   const block = terminalFolders(view.host);

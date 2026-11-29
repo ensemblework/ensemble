@@ -70,7 +70,7 @@ export const SECTION_TAB: Readonly<Record<string, SettingsTab>> = {
   brief: "notifications",
   routines: "notifications",
   nudges: "notifications",
-  capture: "notifications",
+  capture: "shortcuts",
   shortcuts: "shortcuts",
   keyboard: "shortcuts",
   spaces: "spaces",
@@ -96,6 +96,7 @@ const MOVED_FROM: Readonly<Record<string, SettingsTab>> = {
   "run-profiles": "assistant",
   terminal: "data",
   failed: "data",
+  capture: "notifications",
 };
 
 /** Dialogs that can be opened from the address: /settings?tab=assistant&dialog=keys. */

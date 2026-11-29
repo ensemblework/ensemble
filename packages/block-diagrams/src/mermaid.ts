@@ -1,7 +1,5 @@
 import {
-  edgeBetween,
   emptyModel,
-  mergeEdgeInto,
   nextEdgeId,
   type DiagramModel,
   type Diagnostic,
@@ -41,7 +39,7 @@ export function toMermaid(model: DiagramModel): string {
   const lines = [`flowchart ${MERMAID_DIR[model.meta.direction] ?? "TD"}`];
   for (const [id, node] of Object.entries(model.nodes)) lines.push(`  ${mermaidLabel(id, node.label, node.shape)}`);
   for (const edge of Object.values(model.edges)) {
-    const arrow = edge.line === "dashed" ? "-.->" : "-->";
+    const arrow = edge.line === "solid" ? "-->" : "-.->";
     const label = edge.label ? `|${edge.label.replace(/\|/g, "/")}|` : "";
     lines.push(`  ${edge.from.node} ${arrow}${label} ${edge.to.node}`);
   }
@@ -212,12 +210,6 @@ function addLink(builder: Builder, from: MermaidNode, to: MermaidNode, token: st
     arrow: { start: style.start, end: style.end },
     curve: builder.model.meta.curve,
   };
-  // One line per pair of blocks: a repeated or reversed Mermaid link folds into the first.
-  const existing = edgeBetween(builder.model, from.id, to.id);
-  if (existing) {
-    mergeEdgeInto(builder.model.edges[existing]!, edge);
-    return;
-  }
   builder.model.edges[nextEdgeId(builder.model)] = edge;
 }
 

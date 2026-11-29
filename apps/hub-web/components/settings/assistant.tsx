@@ -121,14 +121,11 @@ export function ChangesDialog({ open, onClose, settings, patch }: Props & { open
       <div className="mt-4 border-t border-line pt-2">
         <SettingRow
           title="Connected apps"
-          info="Allow changes in connected apps. Each still needs your Apply."
+          info="Allow changes in connected apps. Each still needs your Apply. Sending mail, opening a pull request or posting to chat always keeps its own approval."
         >
           <Toggle label="Connected apps" checked={assistant.connectedAppWrites !== false} onChange={(connectedAppWrites) => patch({ assistant: { connectedAppWrites } })} />
         </SettingRow>
       </div>
-      <p className="mt-2 text-[12px] text-muted">
-        Sending mail, opening a pull request or posting to chat always keeps its own approval.
-      </p>
     </Modal>
   );
 }

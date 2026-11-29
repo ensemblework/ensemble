@@ -378,7 +378,7 @@ function ComputerLine({ computer, computers, settings, patch }: { computer: Subs
         </span>
       </div>
       {!computer.online ? (
-        <p className="mt-2 text-[12.5px] text-warn">{computer.name} is offline. Open Ensemble on it (the desktop app, or `ensemble` in a terminal) so the assistant can use your subscriptions.</p>
+        <p className="mt-2 text-[12.5px] text-warn">{computer.name} is offline. Open Ensemble on it (the desktop app, or <code>ensemble</code> in a terminal) so the assistant can use your subscriptions.</p>
       ) : !computer.ready ? (
         <p className="mt-2 text-[12.5px] text-warn">Update Ensemble on {computer.name} to use your subscriptions (the CLI 0.3.10 or the desktop app 0.3.7, or newer).</p>
       ) : null}
