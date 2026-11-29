@@ -153,6 +153,7 @@ export function Spinner({ size = 16, active = true }: { size?: number; active?: 
 export function InfoTip({ text, label = "More information" }: { text: React.ReactNode; label?: string }) {
   const id = useId();
   const owner = useContext(ModalScope);
+  const codeLayer = useContext(CodeLayer);
   const z = useLayerZ(130);
   const anchor = useRef<HTMLSpanElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -209,7 +210,7 @@ export function InfoTip({ text, label = "More information" }: { text: React.Reac
         <Info size={14} />
       </button>
       {open && typeof document !== "undefined" ? createPortal(
-        <div ref={panel} id={id} role="tooltip" data-modal-owner={owner} onMouseEnter={keep} onMouseLeave={leave}
+        <div ref={panel} id={id} role="tooltip" data-modal-owner={owner} {...codeLayerProps(codeLayer)} onMouseEnter={keep} onMouseLeave={leave}
           className="rounded-lg border border-line-strong bg-raised px-3 py-2 text-[12.5px] font-normal leading-5 text-muted shadow-pop [overflow-wrap:anywhere]"
           style={{ position: "fixed", zIndex: z, ...box, width: box?.width ?? 300, visibility: box ? "visible" : "hidden", overflowY: "auto" }}>
           {text}
@@ -319,6 +320,14 @@ export function SectionCard({
 export const ModalScope = createContext<string | undefined>(undefined);
 
 /**
+ * True inside Code's window (`IdeSpace root`). A popover, tooltip or dialog opened there is drawn in
+ * `document.body`, outside the window's theme, so it marks itself `data-code-layer` and takes the
+ * window's colours and fonts from the rule the window writes (`components/code/ide-theme.tsx`).
+ */
+export const CodeLayer = createContext(false);
+export const codeLayerProps = (on: boolean) => (on ? { "data-code-layer": "" } : {});
+
+/**
  * The stacking floor for floating layers (menus, dialogs) opened inside a raised surface. The assistant
  * window sits above the page, so a menu or dialog it opens has to start above it, or it opens unseen behind it.
  */
@@ -421,6 +430,7 @@ export function Popover({
   maxHeight?: number;
 }) {
   const owner = useContext(ModalScope);
+  const codeLayer = useContext(CodeLayer);
   const z = useLayerZ(120);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -513,6 +523,7 @@ export function Popover({
               ref={panelRef}
               data-popover=""
               data-modal-owner={owner}
+              {...codeLayerProps(codeLayer)}
               className="pop-in overflow-auto rounded-lg bg-raised p-1 shadow-pop"
               style={{
                 position: "fixed",
@@ -581,12 +592,13 @@ export function Dialog({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  const codeLayer = useContext(CodeLayer);
   const z = useLayerZ(70);
   useModalFocus(ref, open, onClose);
   if (!open || typeof document === "undefined") return null;
   return createPortal(
     <ModalScope.Provider value={titleId}>
-    <div ref={ref} data-modal-layer={titleId} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId}
+    <div ref={ref} data-modal-layer={titleId} {...codeLayerProps(codeLayer)} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId}
       className="fixed inset-0 flex items-start justify-center bg-black/50 px-3 pt-[8dvh]"
       style={{ zIndex: z }}
       onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>

@@ -312,7 +312,7 @@ export function CodeHome({
         onVisibleSelected={setVisibleSession}
         viewOnly={viewOnly}
         machine={{ deviceId: selectedId, online: selected?.online }}
-        current={{ deviceId: selectedId, folder: agentDraft.folder }}
+        current={{ deviceId: selectedId, folder: agentDraft.project ? null : agentDraft.folder }}
         machineName={selected?.name ?? "this computer"}
         machineSwitch={noComputer ? null : <MachineSwitcher places={places} current={selected} onPick={pickMachine} />}
         repos={home.repos.map((repo) => ({ path: repo.path, name: repo.name, branch: shortBranch(repo.branch), at: repo.at, kind: repo.kind }))}
