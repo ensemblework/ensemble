@@ -110,7 +110,7 @@ async function teamTests(project: string): Promise<Tally & { summary: string }> 
   const a = unittestTally(top.output);
   const b = tests ? unittestTally(tests.output) : { passed: 0, total: 0, failed: [] };
   const best = b.total > a.total ? { ...b, output: tests!.output } : { ...a, output: top.output };
-  return { passed: best.passed, total: best.total, summary: `${best.passed}/${best.total}${best.failed.length ? ` (failing: ${best.failed.slice(0, 6).join(", ")})` : ""}${best.total ? "" : `: ${best.output.trim().split("\n").slice(-2).join(" ").slice(0, 200)}`}` };
+  return { passed: best.passed, total: best.total, summary: `${best.passed}/${best.total}${best.failed.length ? ` (failing: ${best.failed.slice(0, 6).join(", ")})` : ""}${best.total ? "" : `: tests not delivered to the folder (a product finding: unittest found none of the team's tests there; ${best.output.trim().split("\n").slice(-1).join(" ").slice(0, 120)})`}` };
 }
 
 /** The hidden grader, copied in at grading time to a folder of its own, run against the team's folder. */
