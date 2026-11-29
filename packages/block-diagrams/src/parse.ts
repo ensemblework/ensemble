@@ -1,7 +1,10 @@
 import {
   ARROW_HEAD,
   FONT_LIMITS,
+  ALIGNS,
+  LABEL_WRAP_LIMITS,
   LINE_WIDTH,
+  VALIGNS,
   emptyModel,
   lookupId,
   nextEdgeId,
@@ -15,6 +18,8 @@ import {
   type ParseResult,
   type PortName,
   type TextStyle,
+  type Align,
+  type VAlign,
 } from "./model.js";
 import { resolveColor, resolvePort, resolveShape, suggestColor } from "./shapes.js";
 import { importMermaid, looksLikeMermaid } from "./mermaid.js";
@@ -219,6 +224,10 @@ interface Props {
   font: Partial<TextStyle>;
   /** A font size outside 8–48, as written. */
   fontRaw: string | null;
+  /** `align left|center|right`, `valign top|middle|bottom`, `z 2`. */
+  align: Align | null;
+  valign: VAlign | null;
+  z: number | null;
 }
 
 const STYLE_WORDS = new Set(["bold", "italic", "underline"]);
@@ -243,7 +252,7 @@ function numberAt(tokens: Token[], at: number): { raw: string; used: number } | 
 /** `keepFirst`: the first word is the item's id, never a shape, colour or style (`node bold "Bold"`). */
 function takeProps(tokens: Token[], keepFirst = false): { props: Props; rest: Token[] } {
   const rest: Token[] = [];
-  const props: Props = { shapeRaw: null, colorRaw: null, locked: false, unclosed: false, unknown: [], font: {}, fontRaw: null };
+  const props: Props = { shapeRaw: null, colorRaw: null, locked: false, unclosed: false, unknown: [], font: {}, fontRaw: null, align: null, valign: null, z: null };
   const absorb = (list: Token[]) => {
     for (const token of list) {
       if (token.kind === "punct") continue;
@@ -282,6 +291,28 @@ function takeProps(tokens: Token[], keepFirst = false): { props: Props; rest: To
         i += 1;
       }
       continue;
+    }
+    if (token.kind === "word" && /^(align|valign)$/i.test(token.value)) {
+      const next = tokens[i + 1]?.value.toLowerCase();
+      const word = next === "centre" ? "center" : next;
+      if (token.value.toLowerCase() === "align" && word && (ALIGNS as readonly string[]).includes(word)) {
+        props.align = word as Align;
+        i += 1;
+        continue;
+      }
+      if (token.value.toLowerCase() === "valign" && word && (VALIGNS as readonly string[]).includes(word)) {
+        props.valign = word as VAlign;
+        i += 1;
+        continue;
+      }
+    }
+    if (token.kind === "word" && token.value.toLowerCase() === "z") {
+      const number = numberAt(tokens, i + 1);
+      if (number && Number.isFinite(Number(number.raw))) {
+        props.z = Math.round(Number(number.raw));
+        i += number.used;
+        continue;
+      }
     }
     if (token.kind === "word" && token.value.toLowerCase() === "color") {
       const next = tokens[i + 1];
@@ -541,6 +572,8 @@ interface EdgeLook {
   head: number | null;
   bend: number | null;
   at: number | null;
+  wrap: number | null;
+  color: string | null;
   dotted: boolean;
   via: Array<{ x: number; y: number }> | null;
   font: Partial<TextStyle>;
@@ -557,7 +590,7 @@ const LOOK_LIMITS = {
  * unquoted label stay words.
  */
 function takeLook(ctx: Context, body: string, line: number): { body: string; look: EdgeLook } {
-  const look: EdgeLook = { width: null, head: null, bend: null, at: null, dotted: false, via: null, font: {} };
+  const look: EdgeLook = { width: null, head: null, bend: null, at: null, wrap: null, color: null, dotted: false, via: null, font: {} };
   const masked = body.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, (quoted) => " ".repeat(quoted.length));
   const arrows = findArrows(body);
   const last = arrows.length ? arrows[arrows.length - 1]! : null;
@@ -590,10 +623,20 @@ function takeLook(ctx: Context, body: string, line: number): { body: string; loo
       return { x: Math.round(x! * 100) / 100, y: Math.round(y! * 100) / 100 };
     });
   }
-  const pattern = /\b(width|head|bend|font|at)\s+(-?\d+(?:\.\d+)?)(px)?\b|\b(bold|italic|underline|dotted)\b/gi;
+  // `color red` or `color #336699` on the line itself.
+  const color = /\bcolor\s+(#[0-9a-fA-F]{3,6}\b|[A-Za-z]+)/i.exec(masked.slice(start, end));
+  if (color) {
+    const at = start + color.index;
+    cuts.push([at, at + color[0].length]);
+    const resolved = resolveColor(color[1]!);
+    if (resolved) look.color = resolved;
+    else warn(ctx, line, `I don’t know the colour “${color[1]}”. The line keeps its usual colour. Try blue, red, or a hex colour like #336699.`, { needle: color[1] });
+  }
+  const pattern = /\b(width|head|bend|font|at|wrap)\s+(-?\d+(?:\.\d+)?)(px)?\b|\b(bold|italic|underline|dotted)\b/gi;
   for (const match of region.matchAll(pattern)) {
     const at = start + (match.index ?? 0);
     if (via && at >= start + via.index && at < start + via.index + via[0].length) continue;
+    if (color && at >= start + color.index && at < start + color.index + color[0].length) continue;
     cuts.push([at, at + match[0].length]);
     if (match[4]?.toLowerCase() === "dotted") {
       look.dotted = true;
@@ -606,7 +649,11 @@ function takeLook(ctx: Context, body: string, line: number): { body: string; loo
     const key = match[1]!.toLowerCase();
     const value = Number(match[2]);
     if (key === "bend") look.bend = Math.round(value);
-    else if (key === "at") {
+    else if (key === "wrap") {
+      const kept = Math.min(LABEL_WRAP_LIMITS.max, Math.max(LABEL_WRAP_LIMITS.min, Math.round(value)));
+      if (kept !== value) report(ctx, "info", line, `Label widths go from ${LABEL_WRAP_LIMITS.min} to ${LABEL_WRAP_LIMITS.max}. I used ${kept}.`, { needle: match[0] });
+      look.wrap = kept;
+    } else if (key === "at") {
       const kept = Math.min(1, Math.max(0, Math.round(value * 100) / 100));
       if (kept !== value) report(ctx, "info", line, `A label sits from at 0 (the start of the line) to at 1 (its end). I used ${kept}.`, { needle: match[0] });
       look.at = kept;
@@ -644,6 +691,8 @@ function addEdge(ctx: Context, from: Endpoint, to: Endpoint, style: ArrowStyle, 
     ...(look.bend ? { bend: look.bend } : {}),
     ...(look.at != null ? { at: look.at } : {}),
     ...(look.via?.length ? { via: look.via } : {}),
+    ...(look.color ? { color: look.color } : {}),
+    ...(look.wrap != null && look.wrap !== LABEL_WRAP_LIMITS.default ? { wrap: look.wrap } : {}),
     ...(Object.keys(look.font).length ? { font: { ...PLAIN_FONT, ...look.font } } : {}),
   };
   if (!curve) ctx.inheritedEdges.add(id);
@@ -725,6 +774,9 @@ function defineNode(ctx: Context, body: string, line: number, explicit: boolean)
       report(ctx, "info", line, `“${existingId}” was already declared. This later line replaces it.`, { needle: existingId, target: existingId });
     }
     existing.label = label || existing.label;
+    if (props.align) existing.align = props.align;
+    if (props.valign) existing.valign = props.valign;
+    if (props.z != null) existing.z = props.z;
     if (props.shapeRaw) existing.shape = shaped.shape;
     if (color) existing.color = color;
     if (props.locked) existing.locked = true;
@@ -741,6 +793,9 @@ function defineNode(ctx: Context, body: string, line: number, explicit: boolean)
     group: currentGroup(ctx),
     locked: props.locked,
     ...(Object.keys(props.font).length ? { font: { ...PLAIN_FONT, ...props.font } } : {}),
+    ...(props.align && props.align !== "center" ? { align: props.align } : {}),
+    ...(props.valign && props.valign !== "middle" ? { valign: props.valign } : {}),
+    ...(props.z ? { z: props.z } : {}),
   };
   ctx.declared.add(id);
   declares(ctx, "node", id);
@@ -777,7 +832,14 @@ function defineText(ctx: Context, body: string, line: number) {
     return;
   }
   fontNotice(ctx, line, props);
-  ctx.model.texts[id] = { text, group: currentGroup(ctx), locked: props.locked, ...(Object.keys(props.font).length ? { font: { ...PLAIN_FONT, ...props.font } } : {}) };
+  ctx.model.texts[id] = {
+    text,
+    group: currentGroup(ctx),
+    locked: props.locked,
+    ...(Object.keys(props.font).length ? { font: { ...PLAIN_FONT, ...props.font } } : {}),
+    ...(props.align && props.align !== "left" ? { align: props.align } : {}),
+    ...(props.z ? { z: props.z } : {}),
+  };
   declares(ctx, "text", id);
 }
 

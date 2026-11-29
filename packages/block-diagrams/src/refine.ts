@@ -1,6 +1,6 @@
 import { errorCount, parseDiagram } from "./parse.js";
 import { patchDiagram } from "./patch.js";
-import { setDiagramCurve, setEdgeLook } from "./edit.js";
+import { setAlign, setDiagramCurve, setEdgeLook } from "./edit.js";
 import {
   COLORS,
   CURVES,
@@ -21,7 +21,7 @@ export type DiagramOp =
   | { op: "add_edge"; from: string; to: string; label?: string; curve?: Curve }
   | { op: "remove_edge"; id?: string; from?: string; to?: string }
   | { op: "move_to_group"; id: string; group: string | null }
-  | { op: "set_node"; id: string; shape?: ShapeId; color?: string | null }
+  | { op: "set_node"; id: string; shape?: ShapeId; color?: string | null; align?: "left" | "center" | "right"; valign?: "top" | "middle" | "bottom" }
   | { op: "set_curve"; curve: Curve; edge?: string }
   | {
       op: "set_edge";
@@ -37,6 +37,10 @@ export type DiagramOp =
       autoSides?: boolean;
       /** Points the line passes through; an empty list removes them. */
       via?: Array<{ x: number; y: number }>;
+      /** The line's colour; null is the usual one. */
+      lineColor?: string | null;
+      /** How wide its label may get before it wraps, px; null is the default. */
+      wrap?: number | null;
       width?: number | null;
       head?: number | null;
     }
@@ -158,6 +162,7 @@ function applyOp(model: DiagramModel, op: Exclude<DiagramOp, { op: "patch" }>): 
       if (op.color && !colorOk(op.color)) throw new Error(`Unknown colour “${op.color}”.`);
       next.nodes[id]!.color = op.color;
     }
+    if (op.align || op.valign) return setAlign(next, [id], { align: op.align, valign: op.valign });
     return next;
   }
   if (op.op === "set_edge") {
@@ -171,6 +176,7 @@ function applyOp(model: DiagramModel, op: Exclude<DiagramOp, { op: "patch" }>): 
     }
     if (!id) throw new Error(op.id ? `No arrow “${op.id}”.` : "No arrow joins those blocks. Pass its id, or from and to.");
     if (op.curve && !(CURVES as readonly string[]).includes(op.curve)) throw new Error(`Unknown curve “${op.curve}”.`);
+    if (op.lineColor && !colorOk(op.lineColor)) throw new Error(`Unknown colour “${op.lineColor}”.`);
     const arrow = op.arrows
       ? { start: op.arrows === "start" || op.arrows === "both" ? ("arrow" as const) : ("none" as const), end: op.arrows === "end" || op.arrows === "both" ? ("arrow" as const) : ("none" as const) }
       : undefined;
@@ -182,6 +188,8 @@ function applyOp(model: DiagramModel, op: Exclude<DiagramOp, { op: "patch" }>): 
       width: op.width,
       head: op.head,
       ...(op.via ? { via: op.via } : {}),
+      ...(op.lineColor !== undefined ? { color: op.lineColor } : {}),
+      ...(op.wrap !== undefined ? { wrap: op.wrap } : {}),
       ...(op.autoSides ? { ports: { from: null, to: null } } : {}),
     });
   }

@@ -63,7 +63,7 @@ Every tool is a 32 px button (40 px on touch screens) with a tooltip that names 
 - **Add a block** inserts a `node` statement.
 - **Resize** a selected block or text box from its corners and sides. It cannot go smaller than its text needs: the label on at most three lines with its longest word unbroken, and about half the shape's default size (`minNodeSize` in `shapes.ts`; a circle stays round). The size is the block's `layout` width and height. Renaming keeps a size you chose unless the new text no longer fits.
 - **Alignment guides.** While you drag one block, its left, centre or right edge snaps to another block's (and its top, middle or bottom), within 6 screen pixels, and a red guide shows the match. While you resize, the edge you drag snaps the same way, and the width or height snaps to another block's, marked on both. Hold Alt to move or resize without snapping. Written for Ensemble (`components/diagrams/snap.ts`) after how Excalidraw (MIT) and draw.io (Apache-2.0) snap; React Flow's helper-lines example is a paid Pro example and is not used.
-- **The format bar** floats over the canvas while something is selected: text size (−/+), **B**, *I*, U for blocks, text boxes and line labels (also ⌘B / ⌘I / ⌘U, Ctrl on Windows and Linux); five colours for blocks (blue, green, amber, red, purple, each with a light and a dark version) and *A* for the shape's own colour; line width, arrowhead size, straight / curved / elbow, solid / dashed / dotted, the arrowheads (at the end, at the start, both ends, none), *Auto sides* or *Fixed sides*, *Straighten* (removes bends and waypoints) and the label for lines; and align left, centre, right, top, middle, bottom, and space evenly (three or more) for several blocks. Every change is written to the text like any other canvas edit.
+- **The format bar** floats over the canvas while something is selected: text size (−/+), **B**, *I*, U for blocks, text boxes and line labels (also ⌘B / ⌘I / ⌘U, Ctrl on Windows and Linux); for blocks the shape (every shape), five quick colours (blue, green, amber, red, purple, each with a light and a dark version), *A* for the shape's own colour and a menu with all ten palette colours and any hex colour; for blocks and text boxes the text's place (left, centre, right; and for blocks top, middle, bottom) and *Bring to front* / *Send to back*; line width, arrowhead size, straight / curved / elbow, the line's colour (the same menu), the label's width (−/+ by 20 px, when the line has a label), solid / dashed / dotted, the arrowheads (at the end, at the start, both ends, none), *Auto sides* or *Fixed sides*, *Straighten* (removes bends and waypoints) and the label for lines; and align left, centre, right, top, middle, bottom, and space evenly (three or more) for several blocks. Every change is written to the text like any other canvas edit.
 - **Line labels.** Double-click a line (or its label), or use the pen in the format bar, to type its label. Enter keeps it, Esc cancels. While typing, the label's pill is the one focus edge (accent border and a 1 px ring); the field inside draws none. A label longer than 160 px wraps onto more rows, at the same words on the canvas and in exports (`edgeLabelLines` in `layout.ts`). Select the line and drag its label to slide it along the line; that writes `at` (see [Lines](#lines)).
 - **A selected line's handles** (`components/diagrams/edge.tsx`): a filled dot at each end, its label, and its shape handles (see [Lines](#lines)). Drag an end onto another point of its block or onto another block to move it there; dropped inside a block away from its points, that end picks the side facing the other block. A line drawn from one block to another starts with both ends picking their sides (*Auto sides*), so it follows the blocks; a loop keeps the two points it was drawn between.
 - Lines are drawn by `edgeRoute` (`src/route.ts`), shared by the canvas and the SVG export, so a bent or thick line and its arrowhead look the same in both. Each end follows its block live while it is dragged or resized. The stroke stops under the arrowhead, so a thick line never pokes past the tip.
@@ -113,6 +113,8 @@ Choose one of the nineteen shapes below. You can use any alias in the first colu
 Unknown names become a rectangle, with a warning. A close miss (`dimond`) becomes the nearest shape, with a warning. Names shorter than 4 letters are not guessed, so `box` stays an alias and `red` stays a color.
 
 Colors: `slate` (also `gray` / `grey`), `red`, `orange`, `amber` (also `yellow`), `green`, `teal`, `blue`, `indigo`, `purple` (also `violet`), `pink`. A `#rgb` or `#rrggbb` value is also kept. Anything else is ignored, with a warning.
+
+A block's label sits in the middle of the block unless the block says `align left|right` (across) or `valign top|bottom` (down); a text box's words start at the left unless it says `align center|right`. `z 2` stacks a block or text box over those with a lower `z` (the default is 0, and among equals the one written later is on top); lines stay under the blocks and line labels over them.
 
 Leave `color` off and the shape picks its own soft fill, with a stronger border and readable text. The same names are drawn lighter on a light canvas and deeper on a dark one. `color red` (or any name, or a hex) replaces that default.
 
@@ -171,6 +173,8 @@ Rectangle points are the midpoints of the four sides and the four corners. Cylin
 | `edge a > b bend 40` | the middle of the line pulled 40 px to the side (negative is the other side); a straight line then turns once at that point, a curve bulges, and on an elbow line the middle run moves 40 px |
 | `edge a > b : "yes" at 0.3` | the label 30% of the way along the line (0 is the start, 1 the end); without `at` it finds a clear spot near the middle |
 | `edge a > b dotted` | a dotted line (with any arrow: `edge a <> b dotted`) |
+| `edge a > b color red` | the line and its arrowheads in a palette colour (or `color #336699`); the label stays in the diagram's ink |
+| `edge a > b : "a longer label" wrap 240` | the label wraps at 240 px instead of 160 (40 to 480) |
 | `edge a > b via 120 40, 120 200` | the line passes through these points (canvas px), in order; `bend` is ignored while it has any |
 | `edge a > a : "retry"` | a loop: out of the top of `a` and back into its right side, outside the block (`a.w > a.s` picks other points) |
 | `edge a > b : "yes" font 12 bold` | the label's size and emphasis (see [Text size and emphasis](#text-size-and-emphasis)) |
@@ -194,7 +198,7 @@ edge api > cache curve curved : "optional"
 
 **Several lines between two blocks.** A request and its answer, or a path and its retry, are separate lines: each keeps its own label and arrowheads, and they are drawn in their own lanes, 14 px apart, so they never sit on each other (`routeHints` in `route.ts`). Loops on one block nest outside each other. The canvas draws another line between joined blocks like any other; the assistant's `add_edge` adds a new line unless the same line (same way round, same label) is already there, which it then changes.
 
-`dotted`, `width`, `head`, `bend`, `at`, `via` and the text style come after the label (when the label is quoted) and are written by the printer in that order: `edge a > b : "calls" curve curved dotted width 2 head 14 bend -30 at 0.4 via 200 40 font 12 italic`. In an unquoted label, words such as `bold` stay part of the label.
+`dotted`, `color`, `width`, `head`, `bend`, `at`, `wrap`, `via` and the text style come after the label (when the label is quoted) and are written by the printer in that order: `edge a > b : "calls" curve curved dotted color red width 2 head 14 bend -30 at 0.4 wrap 200 via 200 40 font 12 italic`. In an unquoted label, words such as `bold` stay part of the label.
 
 A bend moves with the blocks: it is a distance from the straight line between the two ends, so the line keeps its curve when either block is dragged.
 
@@ -300,7 +304,7 @@ On the canvas, a locked block, text box or group, and everything in a locked gro
 
 A dragged block lands exactly where it is dropped. Nothing else is pushed aside; group frames refit around their members. Reorganize is what separates blocks.
 
-When a diagram opens with a saved layout whose blocks or group frames cover each other (`layoutOverlaps`), the editor shows *Some blocks overlap.* with **Tidy up**. Tidy up runs Reorganize as one undoable change and keeps locked items where they are. Dismissing the notice hides it until the diagram is opened again.
+When a diagram opens with a saved layout whose blocks or group frames cover each other (`layoutOverlaps`; a text box over a block, or a block with a stacking order `z`, is on top on purpose and does not count), the editor shows *Some blocks overlap.* with **Tidy up**. Tidy up runs Reorganize as one undoable change and keeps locked items where they are. Dismissing the notice hides it until the diagram is opened again.
 
 ```udl
 title Floor
@@ -587,14 +591,14 @@ node       = ( "node" | "block" ) id quoted-label { property }
 
 edge       = [ "edge" | "connect" | "link" ] endpoint { arrow endpoint } [ ":" label ] [ "curve" curve-name ] { line-look }
            | [ "edge" | "connect" | "link" ] endpoint arrow endpoint { "," endpoint } [ ":" label ] [ "curve" curve-name ] { line-look }
-line-look  = "width" number | "head" number | "bend" number | "at" number | "dotted" | "via" point { "," point } | text-style
+line-look  = "width" number | "head" number | "bend" number | "at" number | "wrap" number | "color" color | "dotted" | "via" point { "," point } | text-style
 point      = number number
 
 group      = "group" id [quoted-label] ["locked"] "{" { statement } "}"
            | "group" id [quoted-label] ["locked"] newline
                indented statements
 
-text       = ( "text" | "textbox" ) id quoted-label ["locked"] { text-style }
+text       = ( "text" | "textbox" ) id quoted-label [ "align" align ] [ "z" number ] ["locked"] { text-style }
 
 layout     = "layout" [ "{" ] { layout-line } [ "}" ]
 layout-line= id x y [width height] ["locked" | "pinned"]
@@ -605,9 +609,11 @@ arrow      = ">" | "->" | "=>" | "→" | "-->" | "~~>"
            | "--" | ".."
            | "<>" | "<->" | "<-->"
            | "<" | "<-" | "<--"
-property   = "shape" shape | "color" color | "locked" | "pinned" | text-style
+property   = "shape" shape | "color" color | "align" align | "valign" valign | "z" number | "locked" | "pinned" | text-style
            | "(" [shape-list] | "[" [shape-list]
 text-style = "font" number | "bold" | "italic" | "underline"
+align      = "left" | "center" | "centre" | "right"
+valign     = "top" | "middle" | "bottom"
 shape-list = value { "," value } [missing ")" or "]"]
 shape-marker = property that names a shape
 ```
@@ -643,7 +649,7 @@ Schema version is `1`. Do not author this by hand. It is the contract between th
   "meta": { "title": "Login flow", "direction": "down", "curve": "straight" },
   "nodes": {
     "start": { "label": "Start", "shape": "circle", "color": null, "group": null, "locked": false, "font": { "size": 16, "bold": true, "italic": false, "underline": false } },
-    "db": { "label": "Users DB", "shape": "cylinder", "color": null, "group": "backend", "locked": false }
+    "db": { "label": "Users DB", "shape": "cylinder", "color": null, "group": "backend", "locked": false, "align": "left", "valign": "top", "z": 1 }
   },
   "groups": {
     "backend": { "label": "Backend", "parent": null, "locked": false }
@@ -660,7 +666,9 @@ Schema version is `1`. Do not author this by hand. It is the contract between th
       "head": 14,
       "bend": -30,
       "at": 0.4,
-      "via": [{ "x": 120, "y": 40 }]
+      "via": [{ "x": 120, "y": 40 }],
+      "color": "red",
+      "wrap": 200
     }
   },
   "texts": {
@@ -672,7 +680,7 @@ Schema version is `1`. Do not author this by hand. It is the contract between th
 }
 ```
 
-`font` (on nodes, texts and edges), `width`, `head`, `bend`, `at` and `via` are optional; a document without them is plain text and default lines. `direction` is `down`, `up`, `left`, or `right`. `curve` is `straight`, `curved`, or `elbow`, on the diagram and on each line. A document saved before curves existed is read as `straight`. `line` is `solid`, `dashed` or `dotted`.
+`font` (on nodes, texts and edges), `align` and `z` (nodes and texts), `valign` (nodes), and `width`, `head`, `bend`, `at`, `via`, `color` and `wrap` (edges) are optional; a document without them is plain text and default lines. `direction` is `down`, `up`, `left`, or `right`. `curve` is `straight`, `curved`, or `elbow`, on the diagram and on each line. A document saved before curves existed is read as `straight`. `line` is `solid`, `dashed` or `dotted`.
 
 `color` is a palette name, a hex color, or `null`. `port` is one of the eight names, or `null`.
 

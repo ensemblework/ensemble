@@ -32,3 +32,26 @@ export function ShapeGlyph({ shape, size = 28 }: { shape: ShapeId; size?: number
     </svg>
   );
 }
+
+/** Every shape, with the name the dock, Add block and the format bar show. */
+export const SHAPES: Array<{ shape: ShapeId; label: string }> = [
+  { shape: "rectangle", label: "Rectangle" },
+  { shape: "rounded", label: "Rounded" },
+  { shape: "diamond", label: "Diamond" },
+  { shape: "circle", label: "Circle" },
+  { shape: "ellipse", label: "Ellipse" },
+  { shape: "cylinder", label: "Database" },
+  { shape: "server", label: "Server" },
+  { shape: "triangle", label: "Triangle" },
+  { shape: "parallelogram", label: "Parallelogram" },
+  { shape: "document", label: "Document" },
+  { shape: "cloud", label: "Cloud" },
+  { shape: "actor", label: "Person" },
+  { shape: "hexagon", label: "Hexagon" },
+  { shape: "note", label: "Note" },
+  { shape: "trapezoid", label: "Trapezoid" },
+  { shape: "queue", label: "Queue" },
+  { shape: "subroutine", label: "Subroutine" },
+  { shape: "browser", label: "Web app" },
+  { shape: "delay", label: "Delay" },
+];

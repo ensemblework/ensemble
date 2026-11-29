@@ -1,11 +1,13 @@
 import {
   ARROW_HEAD,
   FONT_LIMITS,
+  LABEL_WRAP_LIMITS,
   LINE_WIDTH,
   isPlainText,
   nextEdgeId,
   textStyle,
   uniqueId,
+  type Align,
   type Curve,
   type DiagramModel,
   type LayoutBox,
@@ -14,6 +16,7 @@ import {
   type Waypoint,
   type ShapeId,
   type TextStyle,
+  type VAlign,
 } from "./model.js";
 import { freeSpot, groupContents, isLocked, refitGroups } from "./layout.js";
 import { minNodeSize, minTextSize, nodeSize, textSize } from "./shapes.js";
@@ -219,6 +222,63 @@ export function setColor(model: DiagramModel, ids: string[], color: string | nul
   return changed ? next : model;
 }
 
+/** Change the shape of blocks. A block grows if its text no longer fits; a circle stays round. */
+export function setShape(model: DiagramModel, ids: string[], shape: ShapeId): DiagramModel {
+  const next = clone(model);
+  let changed = false;
+  for (const id of ids) {
+    const node = next.nodes[id];
+    if (!node || node.shape === shape) continue;
+    node.shape = shape;
+    const box = next.layout[id];
+    if (box && shape === "circle") next.layout[id] = { ...box, w: Math.max(box.w, box.h), h: Math.max(box.w, box.h) };
+    fitText(next, id);
+    changed = true;
+  }
+  return changed ? refitGroups(next) : model;
+}
+
+/** Where the text sits: across (blocks and text boxes) and down (blocks). The default is dropped from the text. */
+export function setAlign(model: DiagramModel, ids: string[], patch: { align?: Align; valign?: VAlign }): DiagramModel {
+  const next = clone(model);
+  let changed = false;
+  for (const id of ids) {
+    const node = next.nodes[id];
+    const text = next.texts[id];
+    if (node) {
+      if (patch.align) {
+        if (patch.align === "center") delete node.align;
+        else node.align = patch.align;
+      }
+      if (patch.valign) {
+        if (patch.valign === "middle") delete node.valign;
+        else node.valign = patch.valign;
+      }
+      changed = true;
+    } else if (text && patch.align) {
+      if (patch.align === "left") delete text.align;
+      else text.align = patch.align;
+      changed = true;
+    }
+  }
+  return changed ? next : model;
+}
+
+/** Bring blocks and text boxes over everything else, or send them under it. */
+export function restack(model: DiagramModel, ids: string[], to: "front" | "back"): DiagramModel {
+  const items = ids.filter((id) => model.nodes[id] || model.texts[id]);
+  if (!items.length) return model;
+  const next = clone(model);
+  const levels = [...Object.values(next.nodes), ...Object.values(next.texts)].map((item) => item.z ?? 0);
+  const level = to === "front" ? Math.max(...levels) + 1 : Math.min(...levels) - 1;
+  for (const id of items) {
+    const item = next.nodes[id] ?? next.texts[id]!;
+    if (level) item.z = level;
+    else delete item.z;
+  }
+  return next;
+}
+
 export interface EdgeLook {
   label?: string;
   curve?: Curve;
@@ -233,6 +293,10 @@ export interface EdgeLook {
   via?: Waypoint[] | null;
   /** The ports of both ends. Null lets the line pick the facing sides. */
   ports?: { from: PortName | null; to: PortName | null };
+  /** A palette name or hex colour; null is the diagram's line colour. */
+  color?: string | null;
+  /** How wide the label may get before it wraps; null is the default. */
+  wrap?: number | null;
 }
 
 /** Change lines: label, curve, dash, arrowheads, width, head size, bend, label spot. Null width or head is the default. */
@@ -271,6 +335,14 @@ export function setEdgeLook(model: DiagramModel, edgeIds: string[], look: EdgeLo
         edge.via = look.via.map((point) => ({ x: Math.round(point.x), y: Math.round(point.y) }));
         delete edge.bend;
       } else delete edge.via;
+    }
+    if (look.color !== undefined) {
+      if (look.color) edge.color = look.color;
+      else delete edge.color;
+    }
+    if (look.wrap !== undefined) {
+      if (look.wrap == null || look.wrap === LABEL_WRAP_LIMITS.default) delete edge.wrap;
+      else edge.wrap = Math.min(LABEL_WRAP_LIMITS.max, Math.max(LABEL_WRAP_LIMITS.min, Math.round(look.wrap)));
     }
     if (look.ports) {
       edge.from = { ...edge.from, port: look.ports.from };

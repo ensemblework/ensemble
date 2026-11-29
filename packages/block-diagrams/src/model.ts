@@ -100,6 +100,13 @@ export interface Diagnostic {
   fixes?: DiagnosticFix[];
 }
 
+export const ALIGNS = ["left", "center", "right"] as const;
+export type Align = (typeof ALIGNS)[number];
+export const VALIGNS = ["top", "middle", "bottom"] as const;
+export type VAlign = (typeof VALIGNS)[number];
+/** How wide a line's label may get before it wraps, in px. */
+export const LABEL_WRAP_LIMITS = { min: 40, max: 480, default: 160 } as const;
+
 /** A block. The id is the key in `DiagramModel.nodes`, not a field, so the map can become a Y.Map later. */
 export interface DiagramNode {
   label: string;
@@ -110,6 +117,12 @@ export interface DiagramNode {
   locked: boolean;
   /** Label size and emphasis. Absent is plain. */
   font?: TextStyle;
+  /** Where the label sits across the block. Absent is centred. */
+  align?: Align;
+  /** Where the label sits down the block. Absent is the middle. */
+  valign?: VAlign;
+  /** Stacking order among blocks and text boxes: higher is drawn over lower. Absent is 0. */
+  z?: number;
 }
 
 export interface DiagramGroup {
@@ -160,6 +173,10 @@ export interface DiagramEdge {
    * are when a block moves; `bend` is ignored while there are any.
    */
   via?: Waypoint[];
+  /** The line's colour: a palette name or a hex colour. Absent is the diagram's line colour. */
+  color?: string | null;
+  /** How wide its label may get before it wraps, in px. Absent is LABEL_WRAP_LIMITS.default. */
+  wrap?: number;
   font?: TextStyle;
 }
 
@@ -169,6 +186,9 @@ export interface DiagramText {
   group: string | null;
   locked: boolean;
   font?: TextStyle;
+  /** Left (the default), centred or right. */
+  align?: Align;
+  z?: number;
 }
 
 export interface LayoutBox {
@@ -217,6 +237,9 @@ export const diagramModelSchema = z.object({
       group: z.string().nullable(),
       locked: z.boolean(),
       font: TextStyleSchema.optional(),
+      align: z.enum(ALIGNS).optional(),
+      valign: z.enum(VALIGNS).optional(),
+      z: z.number().int().optional(),
     }),
   ),
   groups: z.record(
@@ -241,6 +264,8 @@ export const diagramModelSchema = z.object({
       bend: z.number().optional(),
       at: z.number().min(0).max(1).optional(),
       via: z.array(z.object({ x: z.number(), y: z.number() })).optional(),
+      color: z.string().nullable().optional(),
+      wrap: z.number().min(LABEL_WRAP_LIMITS.min).max(LABEL_WRAP_LIMITS.max).optional(),
       font: TextStyleSchema.optional(),
     }),
   ),
@@ -251,6 +276,8 @@ export const diagramModelSchema = z.object({
       group: z.string().nullable(),
       locked: z.boolean(),
       font: TextStyleSchema.optional(),
+      align: z.enum(ALIGNS).optional(),
+      z: z.number().int().optional(),
     }),
   ),
   layout: z.record(

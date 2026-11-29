@@ -1,8 +1,10 @@
 export {
+  ALIGNS,
   ARROW_HEAD,
   COLORS,
   CURVES,
   FONT_LIMITS,
+  LABEL_WRAP_LIMITS,
   LINE_STYLES,
   LINE_WIDTH,
   PLAIN_TEXT,
@@ -12,6 +14,7 @@ export {
   PORTS,
   SHAPE_IDS,
   STARTER_SOURCE,
+  VALIGNS,
   allIds,
   diagramModelSchema,
   edgeBetween,
@@ -24,6 +27,7 @@ export {
   uniqueId,
 } from "./model.js";
 export type {
+  Align,
   Curve,
   DiagramEdge,
   DiagramEndpoint,
@@ -41,6 +45,7 @@ export type {
   PortName,
   ShapeId,
   TextStyle,
+  VAlign,
   Waypoint,
 } from "./model.js";
 
@@ -82,7 +87,7 @@ export { applyDiagramEdits, diagramChanges } from "./refine.js";
 export type { DiagramOp } from "./refine.js";
 export { GROUP_PAD, LABEL_WRAP, edgeLabelLines, edgeLabelSize, freeSpot, groupContents, groupMinWidth, isLocked, labelSpots, layoutDiagram, layoutOverlaps, needsPlacing, placeMissing, refitGroups, withoutOverlappingLayout } from "./layout.js";
 export type { LayoutFit } from "./layout.js";
-export { DIAGRAM_DOT, DIAGRAM_LINE, DIAGRAM_PAPER, PALETTE, SHAPE_COLOR, SWATCHES, paintFor } from "./palette.js";
+export { DIAGRAM_DOT, DIAGRAM_LINE, DIAGRAM_PAPER, PALETTE, SHAPE_COLOR, SWATCHES, lineColor, paintFor } from "./palette.js";
 export { BEND_SNAP, LANE, bendFromPoint, currentPorts, drawLine, edgeEnds, edgeRoute, moveRun, nearestAlong, orthoThrough, pointAlong, portPoint, routeAll, routeHints } from "./route.js";
 export { routeAround } from "./avoid.js";
 export type { EdgeRoute, RouteHint, RouteInput } from "./route.js";
@@ -102,9 +107,12 @@ export {
   removeItems,
   renameItem,
   resizeItem,
+  restack,
+  setAlign,
   setColor,
   setDiagramCurve,
   setEdgeLook,
+  setShape,
   setTextStyle,
   setTitle,
   toggleLock,

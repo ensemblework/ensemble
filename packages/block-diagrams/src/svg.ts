@@ -1,5 +1,5 @@
-import { textStyle, type DiagramModel, type LayoutBox, type ShapeId, type TextStyle } from "./model.js";
-import { DIAGRAM_DOT, DIAGRAM_LINE, DIAGRAM_PAPER, PALETTE, paintFor, type DiagramTheme } from "./palette.js";
+import { textStyle, type Align, type DiagramModel, type LayoutBox, type ShapeId, type TextStyle, type VAlign } from "./model.js";
+import { DIAGRAM_DOT, DIAGRAM_LINE, DIAGRAM_PAPER, PALETTE, lineColor, paintFor, type DiagramTheme } from "./palette.js";
 import { edgeLabelLines, edgeLabelSize, labelSpots, refitGroups } from "./layout.js";
 import { drawLine, routeAll, routeHints } from "./route.js";
 import { LABEL_SIZE, labelMetrics, nodeSize, outlineSize, shapeGeometry, textFrame, textSize, wrapLabel } from "./shapes.js";
@@ -39,17 +39,20 @@ function fontAttrs(font: TextStyle | undefined, base: number, weight: number): s
   return parts.join(" ");
 }
 
-function labelBlock(label: string, shape: ShapeId, box: LayoutBox, fill: string, font: TextStyle | undefined): string {
+function labelBlock(label: string, shape: ShapeId, box: LayoutBox, fill: string, font: TextStyle | undefined, align: Align = "center", valign: VAlign = "middle"): string {
   const frame = textFrame(shape, box.w, box.h);
   const metrics = labelMetrics(font);
   const lines = wrapLabel(label, Math.max(20, frame.w), Math.max(2, Math.floor(frame.h / metrics.line)), font);
   const lineHeight = metrics.line;
-  const x = box.x + frame.x + frame.w / 2;
-  const start = box.y + frame.y + frame.h / 2 - ((lines.length - 1) * lineHeight) / 2;
+  const x = box.x + frame.x + (align === "left" ? 0 : align === "right" ? frame.w : frame.w / 2);
+  const anchor = align === "left" ? "start" : align === "right" ? "end" : "middle";
+  const height = (lines.length - 1) * lineHeight;
+  const top = box.y + frame.y + lineHeight / 2;
+  const start = valign === "top" ? top : valign === "bottom" ? box.y + frame.y + frame.h - lineHeight / 2 - height : box.y + frame.y + frame.h / 2 - height / 2;
   return lines
     .map(
       (line, index) =>
-        `<text x="${n(x)}" y="${n(start + index * lineHeight)}" text-anchor="middle" dominant-baseline="middle" ${fontAttrs(font, LABEL_SIZE.block, 560)} fill="${fill}">${escapeXml(line)}</text>`,
+        `<text x="${n(x)}" y="${n(start + index * lineHeight)}" text-anchor="${anchor}" dominant-baseline="middle" ${fontAttrs(font, LABEL_SIZE.block, 560)} fill="${fill}">${escapeXml(line)}</text>`,
     )
     .join("");
 }
@@ -116,12 +119,13 @@ export function renderDiagramSvg(model: DiagramModel, options: SvgOptions = {}):
     const { route } = drawLine(edge, { shape: fromNode.shape, box: fromBox }, { shape: toNode.shape, box: toBox }, hints[edgeId], { path: paths[edgeId], at: spots[edgeId] ?? edge.at });
     const dash = lineDash(edge.line, route.width);
     const pattern = dash ? ` stroke-dasharray="${dash}"` : "";
-    parts.push(`<path d="${route.d}" fill="none" stroke="${ink}" stroke-width="${n(route.width)}" stroke-linecap="round" stroke-linejoin="round"${pattern} />`);
-    for (const head of route.heads) parts.push(`<path d="${head}" fill="${ink}" stroke="${ink}" stroke-width="1" stroke-linejoin="round" />`);
+    const stroke = lineColor(edge.color, theme);
+    parts.push(`<path d="${route.d}" fill="none" stroke="${stroke}" stroke-width="${n(route.width)}" stroke-linecap="round" stroke-linejoin="round"${pattern} />`);
+    for (const head of route.heads) parts.push(`<path d="${head}" fill="${stroke}" stroke="${stroke}" stroke-width="1" stroke-linejoin="round" />`);
     if (edge.label) {
       const metrics = labelMetrics(edge.font, LABEL_SIZE.edge);
-      const rows = edgeLabelLines(edge.label, edge.font);
-      const pill = edgeLabelSize(edge.label, edge.font);
+      const rows = edgeLabelLines(edge.label, edge.font, edge.wrap);
+      const pill = edgeLabelSize(edge.label, edge.font, edge.wrap);
       const { x, y } = route.label;
       labels.push(`<rect x="${n(x - pill.w / 2)}" y="${n(y - pill.h / 2)}" width="${n(pill.w)}" height="${n(pill.h)}" rx="${n(Math.min(pill.h, metrics.line + 5) / 2)}" fill="${paper}" stroke="${DIAGRAM_DOT[theme]}" stroke-width="1" />`);
       const first = y - ((rows.length - 1) * metrics.line) / 2;
@@ -132,9 +136,21 @@ export function renderDiagramSvg(model: DiagramModel, options: SvgOptions = {}):
       );
     }
   }
-  for (const [id, node] of Object.entries(model.nodes)) {
+  // Blocks and text boxes in their stacking order: higher `z` over lower, then in the order written.
+  const stack = [
+    ...Object.entries(model.nodes).map(([id, node], index) => ({ id, z: node.z ?? 0, order: index })),
+    ...Object.entries(model.texts).map(([id, text], index) => ({ id, z: text.z ?? 0, order: 100_000 + index })),
+  ].sort((a, b) => a.z - b.z || a.order - b.order);
+  for (const { id } of stack) {
+    const node = model.nodes[id];
+    const text = model.texts[id];
     const box = layout[id];
     if (!box) continue;
+    if (text) {
+      parts.push(textBox(text, box));
+      continue;
+    }
+    if (!node) continue;
     const drawn = outlineSize(node.shape, box.w, box.h);
     const geometry = shapeGeometry(node.shape, drawn.w, drawn.h);
     const tone = paintFor(node.shape, node.color, theme);
@@ -143,15 +159,16 @@ export function renderDiagramSvg(model: DiagramModel, options: SvgOptions = {}):
     parts.push(`<path d="${geometry.outline}" fill="${fill}" stroke="${tone.stroke}" stroke-width="1.35" stroke-linejoin="round" stroke-linecap="round" />`);
     if (geometry.details) parts.push(`<path d="${geometry.details}" fill="none" stroke="${tone.stroke}" stroke-width="1.15" stroke-linecap="round" />`);
     parts.push(`</g>`);
-    parts.push(labelBlock(node.label, node.shape, box, tone.text, node.font));
+    parts.push(labelBlock(node.label, node.shape, box, tone.text, node.font, node.align, node.valign));
   }
-  for (const [id, text] of Object.entries(model.texts)) {
-    const box = layout[id];
-    if (!box) continue;
+  function textBox(text: DiagramModel["texts"][string], box: LayoutBox): string {
     const metrics = labelMetrics(text.font, LABEL_SIZE.text);
+    const align = text.align ?? "left";
+    const x = align === "left" ? box.x + 8 : align === "right" ? box.x + box.w - 8 : box.x + box.w / 2;
+    const anchor = align === "left" ? "start" : align === "right" ? "end" : "middle";
     const rows = text.text.split("\n").flatMap((row) => wrapLabel(row || " ", Math.max(20, box.w - 16), 99, text.font));
-    const lines = rows.map((row, index) => `<tspan x="${n(box.x + 8)}" dy="${index === 0 ? 0 : n(metrics.line * 1.25)}">${escapeXml(row)}</tspan>`).join("");
-    parts.push(`<text x="${n(box.x + 8)}" y="${n(box.y + 6 + metrics.size)}" ${fontAttrs(text.font, LABEL_SIZE.text, 560)} fill="${ink}">${lines}</text>`);
+    const lines = rows.map((row, index) => `<tspan x="${n(x)}" dy="${index === 0 ? 0 : n(metrics.line * 1.25)}">${escapeXml(row)}</tspan>`).join("");
+    return `<text x="${n(x)}" y="${n(box.y + 6 + metrics.size)}" text-anchor="${anchor}" ${fontAttrs(text.font, LABEL_SIZE.text, 560)} fill="${ink}">${lines}</text>`;
   }
   parts.push(...labels);
   return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${minX} ${minY} ${width} ${height}" font-family="ui-sans-serif, system-ui, sans-serif">${parts.join("")}</svg>\n`;
