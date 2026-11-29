@@ -183,8 +183,11 @@ test("tool calls are validated before anything runs, and fail as results, not ex
   const badTab = await runBrowserTool(broker, "browser_click", { tab: "../t1", ref: "e1" }, context);
   assert.equal(badTab.ok, false);
   assert.equal(!badTab.ok && badTab.error.code, "bad_input");
+  // A field a tool does not take is left out and named: it never reaches the browser.
   const extra = await runBrowserTool(broker, "browser_tabs", { evaluate: "document.cookie" }, context);
-  assert.equal(!extra.ok && extra.error.code, "bad_input", "unknown fields are refused");
+  assert.ok(extra.ok);
+  assert.match(extra.summary, /Left out evaluate: not an input of this tool/);
+  assert.deepEqual((extra.result as { tabs: unknown[]; inputRead: string[] }).tabs, []);
   const file = await runBrowserTool(broker, "browser_open", { url: "file:///etc/passwd" }, context);
   assert.deepEqual(file, { ok: false, error: { code: "refused", message: "The browser opens http and https pages only, not file: addresses." } });
   const missing = await runBrowserTool(broker, "browser_snapshot", { tab: "t42" }, context);

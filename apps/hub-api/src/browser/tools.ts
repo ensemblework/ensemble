@@ -12,7 +12,8 @@ import { HUMAN_CHECK_HINT } from "./human-check.js";
 import { dismissedNote } from "./hygiene.js";
 import { shopStores, shopSummary } from "./shop/index.js";
 import { BROWSER_TOOLS, inputSchema, type ToolSpec } from "./tool-specs.js";
-import { extractPage, fetchUrl, fileOnTab, setLocation, viewPage, type ExtractResult, type FetchResult, type ViewResult } from "./web.js";
+import { parseLeniently } from "../assistant/forgiving-input.js";
+import { extractPage, fetchUrl, fileOnTab, PageAnswered, readAnsweredPage, setLocation, viewPage, type ExtractResult, type FetchResult, type ViewResult } from "./web.js";
 
 export { BROWSER_TOOLS, inputSchema, type ToolSpec };
 
@@ -75,6 +76,9 @@ function fetchSummary(file: FetchResult): string {
   return `Downloaded ${file.name} (${file.mime}, ${size(file.size)}) from ${file.url}.`;
 }
 
+/** Tools that only read a tab: a tab id that is gone means the one the work used last. Acting tools never guess. */
+const READS_TAB = new Set(["browser_snapshot", "browser_screenshot", "browser_extract", "browser_wait", "browser_console", "browser_network_errors", "browser_login_check"]);
+
 /** Tools that act on a page: a window one of its pages opens meanwhile is reported. */
 const OPENS = new Set(["browser_open", "browser_click", "browser_type", "browser_press", "browser_wait", "browser_view", "browser_extract", "browser_download", "browser_upload"]);
 /** Actions after which a new window may take a moment to show up. */
@@ -111,10 +115,23 @@ export async function runBrowserTool(broker: BrowserBroker, name: string, input:
 }
 
 async function runOne(broker: BrowserBroker, name: string, input: unknown, context: BrowserToolContext): Promise<ToolCallResult> {
+  const notes: string[] = [];
+  const done = await runCall(broker, name, input, context, notes);
+  if (!notes.length || !done.ok) return done;
+  const result = done.result && typeof done.result === "object" && !Array.isArray(done.result) ? { ...(done.result as Record<string, unknown>), inputRead: notes } : done.result;
+  return { ok: true, summary: `${notes.join(" ")}\n${done.summary}`, result };
+}
+
+async function runCall(broker: BrowserBroker, name: string, input: unknown, context: BrowserToolContext, out: string[]): Promise<ToolCallResult> {
   const spec = BROWSER_TOOLS.find((item) => item.name === name);
   if (!spec) return { ok: false, error: { code: "bad_input", message: `Unknown browser tool ${name}.` } };
   try {
-    const a = spec.input.parse(input ?? {}) as Record<string, unknown>;
+    // Read the way the agent plainly meant it (assistant/forgiving-input.ts); what changed is said with the result.
+    const read = parseLeniently(spec.input, input ?? {}, { cutLong: Boolean((spec as ToolSpec).readOnly) });
+    if (!read.ok) return { ok: false, error: { code: "bad_input", message: read.message } };
+    const a = read.data as Record<string, unknown>;
+    const notes = out;
+    notes.push(...read.notes);
     const op = broker.operation(context.operation, {
       ...(context.evidenceDir ? { evidenceDir: context.evidenceDir } : {}),
       ...(context.uploadRoots ? { uploadRoots: context.uploadRoots } : {}),
@@ -122,6 +139,16 @@ async function runOne(broker: BrowserBroker, name: string, input: unknown, conte
       ...(context.maxVideoMs ? { maxVideoMs: context.maxVideoMs } : {}),
       ...(context.loopbackOnly ? { loopbackOnly: true } : {}),
     });
+    if (typeof a.tab === "string" && READS_TAB.has(spec.name)) {
+      const tabs = await op.tabs();
+      if (!tabs.some((item) => item.tab === a.tab)) {
+        const last = tabs.filter((item) => !item.sensitive).sort((x, y) => Date.parse(y.expiresAt) - Date.parse(x.expiresAt))[0];
+        if (last) {
+          notes.push(`There is no tab ${String(a.tab)}; this is ${last.tab}, the tab you used last (${last.title || last.url}).`);
+          a.tab = last.tab;
+        }
+      }
+    }
     // A page that wants the owner to sign in pauses its tab and asks them (logins/requests.ts); the result says so.
     const withLogin = async (done: { ok: true; summary: string; result: unknown }, tabId: string, input: { requested?: string; status?: number | null } = {}): Promise<ToolCallResult> => {
       const found = await checkForLogin(broker, context.operation, tabId, input);
@@ -230,8 +257,15 @@ async function runOne(broker: BrowserBroker, name: string, input: unknown, conte
         return view.tab && view.mode === "browser" && !view.humanCheck ? withLogin(done, view.tab, { requested: a.url as string, status: view.status ?? null }) : done;
       }
       case "browser_fetch": {
-        const fetched = await fetchUrl(broker, context.operation, { url: a.url as string, name: a.name as string | undefined, tab: a.tab as string | undefined });
-        return { ok: true, summary: fetchSummary(fetched), result: fetched };
+        try {
+          const fetched = await fetchUrl(broker, context.operation, { url: a.url as string, name: a.name as string | undefined, tab: a.tab as string | undefined });
+          return { ok: true, summary: fetchSummary(fetched), result: fetched };
+        } catch (error) {
+          // A web page where a file was expected: its text, so the call is not wasted.
+          if (!(error instanceof PageAnswered)) throw error;
+          const page = await readAnsweredPage(broker, error);
+          return { ok: true, summary: `${page.url} is a web page, not a file: its text follows (${page.title || "no title"}). ${page.note}\n${page.text || "(no readable text)"}`, result: page };
+        }
       }
       case "browser_extract": {
         if (Boolean(a.tab) === Boolean(a.url)) return { ok: false, error: { code: "bad_input", message: "Give a tab you have open, or a url to open (one of them)." } };

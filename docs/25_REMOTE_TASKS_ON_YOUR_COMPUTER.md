@@ -554,6 +554,8 @@ Recordings a closing tab finishes (a close, the work's end, an expired lease) ar
 
 #### Read websites and shop with browser tools
 
+Every browser tool's input is read the way the agent plainly meant it before it is checked (`parseLeniently`, [11 §4](11_HOW_THE_ASSISTANT_WORKS.md#4-tool-contract-and-execution)): `seconds` for `timeoutMs`, a tab by its number, a key it does not take left out and named in the result (`inputRead`). A tool that only reads a tab (`browser_snapshot`, `browser_screenshot`, `browser_extract`, `browser_wait`, `browser_console`, `browser_network_errors`, `browser_login_check`) given a tab that is gone reads the tab the work used last, and says so; a tool that acts on a tab never guesses one.
+
 **Web tools** (`browser/web.ts`, `browser/shop/`): one call each for what a small model would otherwise do in several. `browser_view`, `browser_fetch` and `browser_extract` with a `url` are judged like `browser_open` (public pages open without asking); `browser_shop` asks only for a shop named by an address on this computer's network.
 
 ##### View a website
@@ -564,13 +566,13 @@ Request: `browser_view {url, focus?, fullPage?, location?, name?}`.
 
 ##### Capture a focused screenshot
 
-Closes consent banners first. `focus` ("the stock chart", "price table", "search results") is found, scrolled into view below a fixed header and captured with a 16-pixel margin (`focusFound`, `focusOn`)
+Closes consent banners first. `focus` ("the stock chart", "price table", "search results") is found, scrolled into view below a fixed header and captured with a 16-pixel margin (`focusFound`, `focusOn`); one that scrolls inside a box of its own or sits outside the page is scrolled into view by its box (`placeForShot` in `browser/focus.ts`), and a clip with no area is the visible page instead
 
 Request: `browser_screenshot {focus?}`.
 
 ##### Fetch a file
 
-Downloads a file with the browser's cookies (`context.request`, at most 10 redirects): up to 100 MB, its type sniffed from its bytes. PDF, Markdown, text, CSV and JSON are kept as a report, images as images, videos as videos, anything else as a file. A web page is refused with a hint
+Downloads a file with the browser's cookies (`context.request`, at most 10 redirects): up to 100 MB, its type sniffed from its bytes. PDF, Markdown, text, CSV and JSON are kept as a report, images as images, videos as videos, anything else as a file. A busy server (408, 425, 5xx, a dropped connection or a time-out) is asked up to three times. A web page is not saved: its text comes back instead (`page: true`, read as `browser_extract` reads it, secrets hidden), with a note to fetch the file's own link
 
 Request: `browser_fetch {url, name?, tab?}`.
 

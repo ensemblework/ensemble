@@ -31,6 +31,18 @@ const LONG = "This page is about the PlayStation 5 and what it costs in shops ac
 const page = (title: string, body: string, head = "") => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>${head}</head><body style="margin:0;font:16px sans-serif">${body}</body></html>`;
 
 const PAGES: Record<string, string> = {
+  // An app shell that scrolls inside its own box (the page is one screen tall), with the fares far down in it.
+  "/inner-scroll": page(
+    "Flights",
+    `<div style="position:fixed;inset:0;overflow:auto"><div style="height:2400px;background:#fafafa">Results load below.</div>
+    <table id="fares" style="width:600px"><tr><th>Airline</th><th>Fare</th></tr><tr><td>IndiGo</td><td>₹4,812</td></tr><tr><td>Air India</td><td>₹5,190</td></tr></table>
+    <div style="height:1200px"></div></div>`,
+  ),
+  // A table placed outside the document (a drawer below the fold): measured by the page, its clip had no height.
+  "/off-page": page(
+    "Hotels",
+    `<p>Results for next Friday. ${LONG}</p><table id="fares" style="position:fixed;top:900px;width:600px"><tr><th>Airline</th><th>Fare</th></tr><tr><td>IndiGo</td><td>₹4,812</td></tr></table>`,
+  ),
   "/hygiene": page(
     "Hygiene",
     `<h1>News</h1><p>${LONG}</p>
@@ -146,6 +158,7 @@ function store(request: IncomingMessage, response: ServerResponse, path: string,
 }
 
 let server: Server;
+let busy = 0;
 /** The server by its address: this computer's own, where page hygiene stays out of an app under test. */
 let base = "";
 /** The same server under a public-looking name (the browsers map it to 127.0.0.1), for pages a node browses. */
@@ -161,6 +174,12 @@ test.before(async () => {
     if (path === "/paper.pdf") {
       response.writeHead(200, { "content-type": "application/pdf", "content-length": String(PDF.length) });
       response.end(PDF);
+      return;
+    }
+    if (path === "/busy.pdf") {
+      busy += 1;
+      response.writeHead(busy === 1 ? 503 : 200, { "content-type": busy === 1 ? "text/html" : "application/pdf" });
+      response.end(busy === 1 ? "<html><body>Busy</body></html>" : PDF);
       return;
     }
     if (path === "/refused" && /(?:^|;\s*)pw=1/.test(request.headers.cookie ?? "")) {
@@ -328,9 +347,16 @@ test("browser_fetch keeps a PDF as a report and refuses a web page; browser_down
     assert.deepEqual(capturedFiles(file), [{ path: file.path, kind: "report", held: false }]);
     const named = resultOf<{ name: string }>(await runBrowserTool(broker, "browser_fetch", { url: `${base}/paper.pdf`, name: "BMD-45" }, context));
     assert.equal(named.name, "BMD-45.pdf", "the type's extension is added");
+    // A web page is read for its text rather than refused; a busy server is asked again.
     const html = await runBrowserTool(broker, "browser_fetch", { url: `${base}/article` }, context);
-    assert.equal(!html.ok && html.error.code, "bad_input");
-    assert.match(!html.ok ? html.error.message : "", /web page, not a file/);
+    const read = resultOf<{ page: boolean; text: string; title: string; note: string }>(html);
+    assert.equal(read.page, true);
+    assert.match(read.text, /825 GB/);
+    assert.match(read.note, /web page, not a file/);
+    assert.match(summaryOf(html), /is a web page/);
+    const again = resultOf<{ mime: string }>(await runBrowserTool(broker, "browser_fetch", { url: `${base}/busy.pdf` }, context));
+    assert.equal(again.mime, "application/pdf");
+    assert.equal(busy, 2);
     const missing = await runBrowserTool(broker, "browser_fetch", { url: `${base}/nothing.pdf` }, context);
     assert.match(!missing.ok ? missing.error.message : "", /404/);
 
@@ -436,6 +462,31 @@ test("browser_shop: Amazon's ZIP before its prices, a refusing store read cleanl
     assert.equal(capturedFiles(result).length, 5);
     // Only tabs kept for the owner stay open.
     assert.deepEqual((await broker.list(context.operation)).map((tab) => tab.tab), [target.tab]);
+  } finally {
+    await broker.shutdown();
+  }
+});
+
+test("a focus inside a box that scrolls itself is captured, never an empty clip; a closed tab falls back to the open one for a read; seconds are a wait", { skip, timeout: 90_000 }, async () => {
+  const { broker, context } = setup("inner");
+  try {
+    const opened = resultOf<{ tab: string }>(await runBrowserTool(broker, "browser_open", { url: `${base}/inner-scroll` }, context));
+    const shot = await runBrowserTool(broker, "browser_screenshot", { tab: opened.tab, focus: "the fares table" }, context);
+    const file = resultOf<{ path: string }>(shot);
+    assert.ok(pngSize(file.path).height > 0);
+    const offTab = resultOf<{ tab: string }>(await runBrowserTool(broker, "browser_open", { url: `${base}/off-page` }, context)).tab;
+    const off = await runBrowserTool(broker, "browser_screenshot", { tab: offTab, focus: "the fares table" }, context);
+    assert.ok(pngSize(resultOf<{ path: string }>(off).path).height > 0);
+
+    const stale = await runBrowserTool(broker, "browser_snapshot", { tab: "t9999", mode: "interactive" }, context);
+    assert.ok(stale.ok, JSON.stringify(stale));
+    assert.match(summaryOf(stale), /There is no tab t9999; this is t\d+, the tab you used last/);
+    // Acting on a tab that is gone is still refused: its refs belong to another page.
+    const click = await runBrowserTool(broker, "browser_click", { tab: "t9999", ref: "e1" }, context);
+    assert.equal(!click.ok && click.error.code, "not_found");
+
+    const waited = await runBrowserTool(broker, "browser_wait", { tab: opened.tab, seconds: 1 }, context);
+    assert.match(summaryOf(waited), /Done after \d+ ms/);
   } finally {
     await broker.shutdown();
   }
