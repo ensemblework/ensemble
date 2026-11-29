@@ -194,7 +194,7 @@ export const CHECKLIST_PROMPT = [
 ].join("\n");
 
 /** Tools that hand the work on (a plan, a session, background work) or ask the owner first: the reply is not the deliverable yet. */
-const HANDED_OFF = new Set(["node_work_start", "node_delegate", "node_plan", "node_plan_revise", "node_helper", "node_session_start", "node_session_send", "node_routines", "node_create", "node_create_group", "node_crew_add"]);
+const HANDED_OFF = new Set(["node_work_start", "node_delegate", "node_assign", "node_plan", "node_plan_revise", "node_helper", "node_session_start", "node_session_send", "node_routines", "node_create", "node_create_group", "node_crew_add"]);
 const FILES_CLAIM = /\b(?:added|saved|uploaded|put|stored|imported)\b[^.?!\n]{0,60}\b(?:to|in|into)\s+(?:your\s+|the\s+)?(?:ensemble\s+)?files\b(?!\s+(?:folder|directory)\b)/i;
 const EXPLAINS = /\b(?:could ?n[o'’]t|can ?n[o'’]t|cannot|unable to|was ?n[o'’]t able|were ?n[o'’]t able|did ?n[o'’]t (?:load|work|show|return|find|open)|failed|blocked|not available|unavailable|not shown|no (?:prices?|results?|offers?) (?:shown|found|listed)|human check|captcha|robot or human|sign[ -]?in|log[ -]?in|refused|denied)\b/i;
 const TABLE_ROW = /^\s*\|.*\|\s*$/m;

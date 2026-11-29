@@ -1345,12 +1345,7 @@ export async function revisePlan(
   const card = await app.prisma.nodeMessage.findUnique({ where: { id: planId }, select: { roomId: true } });
   const lead = (await app.prisma.nodeMission.findUnique({ where: { id: planId }, select: { leadNodeId: true } }))?.leadNodeId;
   if (card) await assertInRoom(app.prisma, card.roomId, [...(change.nodes?.values() ?? [])].map((row) => row.node).filter((row) => row.id !== lead));
-  // A working step that a new one replaces stops first: its turn, its runs (their ends wake nobody), then the replacement takes its place.
-  const replacedIds = (change.add ?? []).map((step) => step.replaces).filter((id): id is string => Boolean(id));
-  if (replacedIds.length) {
-    const working = await app.prisma.nodeStep.findMany({ where: { missionId: planId, id: { in: replacedIds }, status: "working" }, select: { id: true } });
-    if (working.length) await haltSteps(app, planId, working.map((row) => row.id));
-  }
+
   await app.prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM node_missions WHERE id = ${planId} FOR UPDATE`;
     const mission = await tx.nodeMission.findUniqueOrThrow({ where: { id: planId } });
@@ -1417,6 +1412,9 @@ export async function revisePlan(
     });
     revision = updated.revision;
   });
+  // A working step that a new one replaces stops once the revision is in: its turn, its runs (their ends wake nobody); then the replacement takes its place.
+  const working = replacing.size ? await app.prisma.nodeStep.findMany({ where: { missionId: planId, id: { in: [...replacing.values()] }, status: "working" }, select: { id: true } }) : [];
+  if (working.length) await haltSteps(app, planId, working.map((row) => row.id));
   await mutateMission({ prisma: app.prisma, app }, planId, (draft, mission, { rows }) => {
     const now = new Date().toISOString();
     for (const [next, old] of replacing) {
