@@ -12,6 +12,8 @@
  *   it back.
  * - The owner's writes: a key is one fact per scope (and room or project); their edits replace a fact the same
  *   way and may change a pinned one.
+ * - A node's note longer than `MEMORY_CHARS` is kept in parts under one key, “key (1/3)”…, split at paragraphs, then
+ *   sentences (`rememberLong`); saving the key again archives the parts the new words no longer have.
  * - Past `MAX_MEMORIES` live memories (a node's own, or the owner's owner-wide ones), the least recently used or
  *   made (not pinned, never the one just written) are archived, never deleted.
  * - Reads (`memoriesForTurn`): pinned memories and the owner's preferences always (within `alwaysBytes`), then
@@ -26,7 +28,10 @@ import { truncateText } from "../lib/text.js";
 
 /** Live memories a node keeps, and owner-wide ones an owner keeps; past it the least recently used are archived. */
 export const MAX_MEMORIES = 200;
-export const MEMORY_CHARS = 500;
+/** The most one memory holds; a node's longer note is kept in numbered parts (`rememberLong`). */
+export const MEMORY_CHARS = 2_000;
+/** The most a node may ask to keep in one call. */
+export const MEMORY_INPUT_CHARS = 16_000;
 export const KEY_CHARS = 80;
 export const MEMORY_SCOPES = ["owner", "node", "room", "project"] as const;
 export type MemoryScope = (typeof MEMORY_SCOPES)[number];
@@ -427,4 +432,73 @@ export async function memoriesForTurn(
     selected: chosen.map((item) => ({ id: item.row.id, scope: item.row.scope, key: item.row.key, pinned: item.row.pinned, rank: Math.round(item.rank * 10_000) / 10_000, why: item.why })),
     left: rows.length - chosen.length,
   };
+}
+
+/** `text` in parts of at most `max` characters: whole paragraphs together, else sentences, else words. */
+export function splitMemory(text: string, max = MEMORY_CHARS): string[] {
+  const pieces: string[] = [];
+  const pack = (units: string[], joiner: string, smaller?: (unit: string) => string[]) => {
+    const out: string[] = [];
+    let current = "";
+    for (const unit of units) {
+      if (unit.length > max) {
+        if (current) out.push(current);
+        current = "";
+        out.push(...(smaller ? smaller(unit) : [unit.slice(0, max), ...splitMemory(unit.slice(max), max)]));
+        continue;
+      }
+      if (!current) current = unit;
+      else if (current.length + joiner.length + unit.length <= max) current += joiner + unit;
+      else {
+        out.push(current);
+        current = unit;
+      }
+    }
+    if (current) out.push(current);
+    return out;
+  };
+  const words = (sentence: string) => pack(sentence.split(/\s+/).filter(Boolean), " ");
+  const sentences = (paragraph: string) => pack(paragraph.split(/(?<=[.!?;:])\s+/).filter(Boolean), " ", words);
+  pieces.push(...pack(text.trim().split(/\n{2,}/).map((part) => part.trim()).filter(Boolean), "\n\n", sentences));
+  return pieces;
+}
+
+const PART = / \(\d+\/\d+\)$/;
+const partKey = (base: string, index: number, count: number) => `${base} (${index}/${count})`;
+
+/** A key for a long note saved without one: its first words. */
+const keyFromWords = (text: string) => text.replace(/\s+/g, " ").trim().split(" ").slice(0, 6).join(" ").replace(/[.,;:!?]+$/, "");
+
+/** Archives the node's own live memories of key `base` or its parts, except `keep` and pinned ones; how many. */
+async function retireParts(prisma: PrismaClient, node: Owner, base: string, keep: readonly string[], now: Date): Promise<number> {
+  const rows = await prisma.nodeMemory.findMany({
+    where: { userId: node.userId, OR: [{ nodeId: node.id }, { authorNodeId: node.id }], supersededById: null, archivedAt: null, pinned: false, key: { startsWith: base, mode: "insensitive" } },
+    select: { id: true, key: true },
+  });
+  const lower = base.toLowerCase();
+  const stale = rows.filter((row) => !keep.includes(row.id) && row.key && (row.key.toLowerCase() === lower || (row.key.toLowerCase().startsWith(lower) && PART.test(row.key) && row.key.slice(0, -row.key.match(PART)![0].length).toLowerCase() === lower)));
+  if (!stale.length) return 0;
+  await prisma.nodeMemory.updateMany({ where: { id: { in: stale.map((row) => row.id) } }, data: { archivedAt: now } });
+  return stale.length;
+}
+
+/**
+ * `node_remember` for a note of any length up to `MEMORY_INPUT_CHARS`: one memory up to `MEMORY_CHARS`, else
+ * numbered parts under one key (see the file's comment). The key's earlier parts the note no longer has are archived.
+ */
+export async function rememberLong(prisma: PrismaClient, input: NodeRemember): Promise<{ memories: Remembered[]; retired: number }> {
+  const content = input.content.trim();
+  const now = input.now ?? new Date();
+  const given = cleanKey(input.key);
+  if (content.length <= MEMORY_CHARS) {
+    const saved = await rememberAsNode(prisma, input);
+    const retired = given && !PART.test(given) ? await retireParts(prisma, input.node, given, [saved.memory.id], now) : 0;
+    return { memories: [saved], retired };
+  }
+  const base = (given?.replace(PART, "") ?? keyFromWords(content)).slice(0, KEY_CHARS - 10).trim();
+  const chunks = splitMemory(content);
+  const memories: Remembered[] = [];
+  for (const [index, chunk] of chunks.entries()) memories.push(await rememberAsNode(prisma, { ...input, content: chunk, key: partKey(base, index + 1, chunks.length), now }));
+  const retired = await retireParts(prisma, input.node, base, memories.map((saved) => saved.memory.id), now);
+  return { memories, retired };
 }

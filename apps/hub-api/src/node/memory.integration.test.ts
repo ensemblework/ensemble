@@ -18,7 +18,7 @@ after(() => h.close());
 const { setAskRuntimeStreamForTests } = await import("../lib/model-turn.js");
 const { settleTurns } = await import("./queue.js");
 const { DEFAULT_CONTEXT_CONFIG } = await import("../context/config.js");
-const { MAX_MEMORIES, MemoryRefused, memoriesForTurn, rememberAsNode } = await import("./memory.js");
+const { MAX_MEMORIES, MEMORY_CHARS, MemoryRefused, memoriesForTurn, rememberAsNode, rememberLong } = await import("./memory.js");
 
 type Call = { name: string; arguments: Record<string, unknown> };
 let script: (prompt: string) => Call[] = () => [];
@@ -335,4 +335,38 @@ test("deleting a node keeps the owner-wide memories it wrote, and every node's m
   const { deleteAccountData } = await import("../lib/account-data.js");
   await deleteAccountData(h.prisma, akash.id);
   assert.equal(await h.prisma.nodeMemory.count({ where: { userId: akash.id } }), 0);
+});
+
+test("a long memory is kept whole up to MEMORY_CHARS and in numbered parts past it; saving its key again retires the old parts", async () => {
+  const akash = await owner();
+  const { node, roomId } = await nodeOf(akash);
+  // What a crew lead tried to keep in production (742 characters), refused at the old 500.
+  const roles = `EnsembleWork crew roles: @techlead leads, plans, manages and reviews code (suggests edits and issues only, never writes code), reports to Akash. ${"@swe-1 and @swe-2 build features in their own worktrees, run the tests and open pull requests to main; @qa runs the battery and files what fails. ".repeat(5)}`.trim();
+  assert.ok(roles.length > 500 && roles.length <= MEMORY_CHARS, String(roles.length));
+  script = (prompt) => (prompt.includes("crew roles") ? [{ name: "node_remember", arguments: { key: "crew roles", scope: "room", content: roles } }] : []);
+  assert.equal((await akash.inject({ method: "POST", url: `/api/node/rooms/${roomId}/messages`, payload: { body: "remember the crew roles" } })).statusCode, 201);
+  await settleTurns();
+  const kept = await h.prisma.nodeMemory.findFirstOrThrow({ where: { scopeId: roomId, key: "crew roles" } });
+  assert.equal(kept.content, roles);
+
+  // Past MEMORY_CHARS: paragraphs kept together, in parts under one key.
+  const paragraph = (n: number) => `Step ${n}: ${"work in the live-test worktree, follow its AGENTS.md, run the checks for the area you changed and write what you ran. ".repeat(4)}`.trim();
+  const workflow = Array.from({ length: 12 }, (_, index) => paragraph(index + 1)).join("\n\n");
+  assert.ok(workflow.length > MEMORY_CHARS * 2);
+  const parts = await rememberLong(h.prisma, { node, roomId, turnId: "turn-2", sourceMessageId: "message-2", content: workflow, key: "build workflow", since: new Date() });
+  assert.ok(parts.memories.length >= 3, String(parts.memories.length));
+  const rows = await h.prisma.nodeMemory.findMany({ where: { nodeId: node.id, key: { startsWith: "build workflow" }, supersededById: null, archivedAt: null }, orderBy: { key: "asc" } });
+  assert.deepEqual(
+    rows.map((row) => row.key),
+    rows.map((_, index) => `build workflow (${index + 1}/${rows.length})`),
+  );
+  assert.ok(rows.every((row) => row.content.length <= MEMORY_CHARS));
+  assert.equal(rows.map((row) => row.content).join("\n\n"), workflow, "nothing is lost between the parts");
+
+  // The same key, shorter: one memory, and the old parts are archived (the owner can bring them back).
+  const short = await rememberLong(h.prisma, { node, roomId, turnId: "turn-3", sourceMessageId: "message-3", content: "Build in the live-test worktree and follow its AGENTS.md.", key: "build workflow", since: new Date() });
+  assert.equal(short.memories.length, 1);
+  const live = await h.prisma.nodeMemory.findMany({ where: { nodeId: node.id, key: { startsWith: "build workflow" }, supersededById: null, archivedAt: null } });
+  assert.deepEqual(live.map((row) => row.key), ["build workflow"]);
+  assert.equal(await h.prisma.nodeMemory.count({ where: { nodeId: node.id, key: { startsWith: "build workflow (" }, archivedAt: { not: null } } }), rows.length);
 });

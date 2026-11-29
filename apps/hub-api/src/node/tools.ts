@@ -29,7 +29,7 @@ import { overviewTool } from "./overview.js";
 import { routineTools } from "./routine-tools.js";
 import { attachToTurn, MAX_MEDIA, ownerMedia } from "./media.js";
 import { peerRequestTool } from "./peer-requests.js";
-import { KEY_CHARS, MEMORY_CHARS, MEMORY_SCOPES, MemoryRefused, rememberAsNode } from "./memory.js";
+import { KEY_CHARS, MEMORY_CHARS, MEMORY_INPUT_CHARS, MEMORY_SCOPES, MemoryRefused, rememberLong } from "./memory.js";
 import { skillTool } from "./skills.js";
 
 export type Lineage = { rootMessageId: string | null; botDepth: number; fromNonOwner: boolean };
@@ -258,12 +258,12 @@ export function nodeTools(scope: NodeScope): AnyHubTool[] {
     name: "node_remember",
     area: "tasks",
     description:
-      "Keep a short fact for later conversations: a preference, a convention, a decision your owner told you. Call it at once when they state a lasting preference (“only use the MAI model”, “always …”, “never …”, “from now on …”), in their words. " +
+      `Keep a fact for later conversations: a preference, a convention, a decision your owner told you. Call it at once when they state a lasting preference (“only use the MAI model”, “always …”, “never …”, “from now on …”), in their words. Short facts are read best; a longer note (up to ${MEMORY_INPUT_CHARS.toLocaleString("en-US")} characters) is kept in numbered parts of ${MEMORY_CHARS.toLocaleString("en-US")} under its key. ` +
       "key: what it is about, in a few words (“preferred model”); saving the same key again replaces that fact (the old one stays as history), so a changed preference is one call with its key. " +
       "scope: owner (about your owner, read by all their nodes), node (yours, the default), room (only in this conversation), project (only when that project is open; pass project). Your owner sees, edits, pins and deletes every memory; a pinned one only they change.",
     input: z
       .object({
-        content: z.string().min(1).max(MEMORY_CHARS),
+        content: z.string().min(1).max(MEMORY_INPUT_CHARS),
         key: z.string().min(1).max(KEY_CHARS).optional().describe("What the fact is about, a few words (“preferred model”): the same key replaces the fact."),
         scope: z.enum(MEMORY_SCOPES).optional().describe("owner, node (the default), room or project."),
         project: z.string().min(1).max(200).optional().describe("With scope project: the project's id, link or name."),
@@ -276,7 +276,7 @@ export function nodeTools(scope: NodeScope): AnyHubTool[] {
       const projectId = input.scope === "project" ? await projectNamed(prisma, node.userId, input.project) : null;
       const turn = await prisma.nodeTurn.findUnique({ where: { id: scope.turnId }, select: { triggerMessageId: true } });
       try {
-        const saved = await rememberAsNode(prisma, {
+        const { memories, retired } = await rememberLong(prisma, {
           node,
           roomId: scope.room.id,
           turnId: scope.turnId,
@@ -287,7 +287,13 @@ export function nodeTools(scope: NodeScope): AnyHubTool[] {
           projectId,
           since,
         });
-        const archived = saved.archived ? ` ${saved.archived} old unused memor${saved.archived === 1 ? "y was" : "ies were"} archived; your owner can bring them back.` : "";
+        const saved = memories[0]!;
+        const pushedOut = memories.reduce((sum, each) => sum + each.archived, 0);
+        const archived = pushedOut ? ` ${pushedOut} old unused memor${pushedOut === 1 ? "y was" : "ies were"} archived; your owner can bring them back.` : "";
+        const earlier = retired ? ` ${retired} earlier part${retired === 1 ? " of this key was" : "s of this key were"} archived.` : "";
+        if (memories.length > 1) {
+          return toolOk(`Remembered in ${memories.length} parts under “${String(memories[0]!.memory.key).replace(/ \(\d+\/\d+\)$/, "")}”.${earlier}${archived}`, { ids: memories.map((each) => each.memory.id), keys: memories.map((each) => each.memory.key), scope: saved.memory.scope, parts: memories.length });
+        }
         const said =
           saved.status === "same"
             ? "Already remembered."
@@ -296,7 +302,7 @@ export function nodeTools(scope: NodeScope): AnyHubTool[] {
               : saved.status === "revised" && saved.replaced
                 ? `Remembered. It replaces “${truncateText(saved.replaced.content, 120)}”, kept as history.`
                 : "Remembered.";
-        return toolOk(`${said}${archived}`, { id: saved.memory.id, key: saved.memory.key, scope: saved.memory.scope, status: saved.status });
+        return toolOk(`${said}${earlier}${archived}`, { id: saved.memory.id, key: saved.memory.key, scope: saved.memory.scope, status: saved.status });
       } catch (error) {
         if (error instanceof MemoryRefused) throw new ToolBlockedError(error.message, error.hint);
         throw error;
