@@ -3,7 +3,8 @@
  * same tool layer the node uses (`runBrowserTool`, `runCaptureTool`), for one operation, the run's job,
  * writing into the run's evidence folder. What the tools write is the run's evidence at once
  * (evidence/captures.ts): uploaded with its other files, or held for the owner's preview. A run with
- * the internet off browses only this computer's own addresses, and an app it starts for capture runs
+ * the internet off browses only this computer's own addresses; a page file in the run's folder (or one
+ * it was let into) opens by its path, served from this computer (browser/local-pages.ts). An app it starts for capture runs
  * in its folder, sandboxed as the run is. On Linux the desktop tools are here too (desktop/control/run-tools.ts):
  * the agent screen and the person's real screen, for this run. When the run ends, its recordings are finished and kept, and
  * its tabs, apps, displays and hold on the desktop end (`finishRunCapture`).
@@ -11,6 +12,7 @@
 import { realpath } from "node:fs/promises";
 import { BROWSER_TOOLS, browserToolDefinitions, isBrowserTool, runBrowserTool } from "../browser/tools.js";
 import { browserBroker, runningBroker } from "../browser/index.js";
+import { localPagePath } from "../browser/local-pages.js";
 import { captureService } from "../capture/index.js";
 import type { MediaFile } from "../capture/media.js";
 import { CAPTURE_TOOLS, captureToolDefinitions, isCaptureTool, runCaptureTool } from "../capture/tools.js";
@@ -60,8 +62,10 @@ export async function runRunCaptureTool(ctx: JobContext, name: string, input: un
   const operation = ctx.job.id;
   const evidenceDir = await prepareEvidenceDir(ctx.prisma, ctx.job.id);
   const loopbackOnly = !ctx.network;
+  // Page files in the run's folder, or one it was let into, open without a server (browser/local-pages.ts).
+  const localRoots = [ctx.root, ...(ctx.grants ?? []), ...(ctx.readGrants ?? [])];
   let args = (input && typeof input === "object" ? { ...(input as Record<string, unknown>) } : {}) as Record<string, unknown>;
-  if (loopbackOnly && URL_TOOLS.has(name) && typeof args.url === "string") {
+  if (loopbackOnly && URL_TOOLS.has(name) && typeof args.url === "string" && !localPagePath(args.url)) {
     const { isLoopbackUrl } = await import("../browser/broker.js");
     if (!isLoopbackUrl(args.url)) return { ok: false, text: "This run has the internet off: the browser opens only this computer's own addresses (localhost)." };
   }
@@ -73,8 +77,8 @@ export async function runRunCaptureTool(ctx: JobContext, name: string, input: un
     }
   }
   const result = isBrowserTool(name)
-    ? await runBrowserTool(browserBroker(), name, args, { operation, evidenceDir, loopbackOnly, onLiveFrame: liveFrameFor(ctx.job.id) })
-    : await runCaptureTool(await captureService(), name, args, { operation, evidenceDir, loopbackOnly, network: ctx.network, unsandboxedApps: !ctx.sandboxed });
+    ? await runBrowserTool(browserBroker(), name, args, { operation, evidenceDir, loopbackOnly, localRoots, onLiveFrame: liveFrameFor(ctx.job.id) })
+    : await runCaptureTool(await captureService(), name, args, { operation, evidenceDir, loopbackOnly, localRoots, network: ctx.network, unsandboxedApps: !ctx.sandboxed });
   const files = [...(result.ok ? capturedFiles(result.result) : []), ...finishedFiles(runningBroker()?.takeFinished(operation) ?? [])];
   const recorded = files.length ? await recordCaptures(ctx.prisma, { userId: ctx.userId, jobId: ctx.job.id }, files, await savedSecretValues(ctx.prisma, ctx.userId).catch(() => [])) : { rows: [], refused: [] };
   for (const row of recorded.rows) await ctx.event("evidence", { id: row.id, name: row.name, kind: row.kind, size: row.size, via: name, ...(row.held ? { held: true } : {}) });

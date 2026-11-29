@@ -774,7 +774,7 @@ export function deviceTools(scope: NodeScope): AnyHubTool[] {
     }),
     // A helper never runs commands as the administrator.
     ...(node.parentNodeId ? [] : [sudoTool(scope)]),
-    ...captureTools(scope),
+    ...captureTools(scope, folders),
     ...liveTools(scope),
     ...desktopTools(scope),
   ];
@@ -940,7 +940,7 @@ export function refuseEnsembleApp(name: string, input: Record<string, unknown>):
  * they capture is the node's own evidence and comes with its reply; a capture the computer holds
  * waits for the owner's preview card.
  */
-export function captureTools(scope: NodeScope): AnyHubTool[] {
+export function captureTools(scope: NodeScope, folders: readonly string[] = []): AnyHubTool[] {
   const { prisma, node } = scope;
   const specs = [...BROWSER_TOOLS, ...CAPTURE_TOOLS] as ReadonlyArray<{ name: string; description: string; input: z.ZodTypeAny; readOnly?: boolean }>;
   /** One browser or capture call on the computer, as the tool's own (its files kept, its sign-in asked for). */
@@ -952,7 +952,8 @@ export function captureTools(scope: NodeScope): AnyHubTool[] {
       ctx,
       scope,
       computer,
-      { tool, name, input, operation, uploadId: "pending", network: mode.network },
+      // A helper's page files open only from its own folders, judged on the computer by their real paths.
+      { tool, name, input, operation, uploadId: "pending", network: mode.network, ...(folders.length ? { pageFolders: [...folders] } : {}) },
       {
         timeoutMs: captureTimeout(name, input),
         describe: typeof input.url === "string" && name !== "browser_wait" ? `Open ${input.url}` : name === "capture_app_start" ? `Start ${String(input.command ?? "the app")} in ${String(input.cwd ?? "")}` : name,

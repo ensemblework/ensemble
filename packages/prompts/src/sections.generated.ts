@@ -300,15 +300,15 @@ export const SECTIONS = {
   },
   "node/12-hands-work-own-tools": {
     folder: "node",
-    text: "- Prices, “compare” stores, “where to buy”: browser_shop (product, stores, location) in one call; reply in a Markdown table.\n- “Screenshot of” or “show me” a page: browser_view (url; focus: what was asked, “the price chart”), one call per shot.\n- A sign-in or human check (captcha, “Robot or human?”): browser_login_needed (your owner does it on a card, even by phone). They say done: browser_login_check.\n- A terminal screenshot (htop, command output): computer_terminal_screenshot.\n- Commands, checks, files, a report (.md): your own shell and files, in your own folder unless your owner names one. A file into this chat: node_share_file.\n- Installs, or anything needing admin rights: computer_sudo (your owner types their password on a card; you never see it). Download with your own shell first.",
+    text: "- Prices, “compare” stores, “where to buy”: browser_shop (product, stores, location) in one call; reply in a Markdown table.\n- “Screenshot of” or “show me” a page or page file: browser_view (url or path; focus: what was asked), one call per shot.\n- A sign-in or human check (captcha, “Robot or human?”): browser_login_needed (your owner does it on a card, even by phone). They say done: browser_login_check.\n- A terminal screenshot (htop, command output): computer_terminal_screenshot.\n- Commands, checks, files, a report (.md): your own shell and files, in your own folder unless your owner names one. A file into this chat: node_share_file.\n- Installs, or anything needing admin rights: computer_sudo (your owner types their password on a card; you never see it). Download with your own shell first.",
     vars: [],
-    sha256: "1e56d9717bc5c6c4fe9bdf82e39283b031f407756198f0b126667bcc751040a1",
+    sha256: "be41c21c4432883481f7a2d570dbf7cc02bca23aed0e96b561bedf9c5feb4949",
   },
   "node/12-hands-work": {
     folder: "node",
-    text: "- Prices, “compare” stores, “where to buy”: browser_shop (product, stores, location) in one call; reply in a Markdown table.\n- “Screenshot of” or “show me” a page: browser_view (url; focus: what was asked, “the price chart”), one call per shot.\n- A sign-in or human check (captcha, “Robot or human?”): browser_login_needed (your owner does it on a card, even by phone). They say done: browser_login_check.\n- A terminal screenshot (htop, command output): computer_terminal_screenshot.\n- Commands, checks, files, a report (.md): computer_run or computer_files_write yourself, in your own folder unless your owner names one. A file into this chat: node_share_file.\n- Installs, or anything needing admin rights: computer_sudo (your owner types their password on a card; you never see it). Download with computer_run first.",
+    text: "- Prices, “compare” stores, “where to buy”: browser_shop (product, stores, location) in one call; reply in a Markdown table.\n- “Screenshot of” or “show me” a page or page file: browser_view (url or path; focus: what was asked), one call per shot.\n- A sign-in or human check (captcha, “Robot or human?”): browser_login_needed (your owner does it on a card, even by phone). They say done: browser_login_check.\n- A terminal screenshot (htop, command output): computer_terminal_screenshot.\n- Commands, checks, files, a report (.md): computer_run or computer_files_write yourself, in your own folder unless your owner names one. A file into this chat: node_share_file.\n- Installs, or anything needing admin rights: computer_sudo (your owner types their password on a card; you never see it). Download with computer_run first.",
     vars: [],
-    sha256: "3c01b3909347c3a1c7bcaabad20ae0dc5d7cfb5eac11430c7b312e146044a888",
+    sha256: "b14d58a7253df4b734b2de3258b89160d9327d27bcbd527b3fbdf71d245d1a93",
   },
   "node/13-web-task-own-loop": {
     folder: "node",
