@@ -33,13 +33,15 @@ import {
   type Waypoint,
 } from "@ensemble/block-diagrams";
 import { groupContents, isLocked, labelSpots, refitGroups } from "@ensemble/block-diagrams/layout";
-import { Minus, Plus, Scan } from "lucide-react";
+import { groupAt } from "@ensemble/block-diagrams";
+import { GRID, nextGridLine, setGridSnap, toGrid, useGridSnap } from "./grid";
+import { Grid3x3, Minus, Plus, Scan } from "lucide-react";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import "@xyflow/react/dist/style.css";
 import "./diagrams.css";
 import { DiagramEdgeView, type DiagramEdgeData } from "./edge";
 import { GroupNode, ShapeNode, TextNode, type GroupNodeData, type ShapeNodeData, type TextNodeData } from "./nodes";
-import { SNAP_PX, snapMove, snapResize, type Box, type Guide } from "./snap";
+import { SNAP_PX, snapResize, snapSelection, type Box, type Guide } from "./snap";
 import { LiveCursors, useCursorBroadcast } from "../sharing/live-cursors";
 import { ToolButton, ToolDivider, shortcutLabel } from "./toolbar";
 
@@ -58,6 +60,7 @@ type Handlers = {
   onVia: (id: string, via: Waypoint[] | null) => void;
   onReconnect: (id: string, end: "from" | "to", target: { node: string; port: PortName | null }) => void;
   onEdit: (id: string | null) => void;
+  onEditGroup: (id: string | null) => void;
 };
 
 /** Frames sit under lines and blocks; a nested frame sits just above its parent's. */
@@ -137,6 +140,8 @@ function toFlow(model: DiagramModel, handlers: () => Handlers, markedId: string 
         holdsLocked,
         readOnly,
         problem: id === markedId,
+        onRename: (label) => handlers().onRename(id, label),
+        onEditEnd: () => handlers().onEditGroup(null),
       } satisfies GroupNodeData,
     });
   }
@@ -290,13 +295,15 @@ function Guides({ guides }: { guides: Guide[] }) {
 type SurfaceProps = {
   /** Lets the format bar open a line's label editor. */
   editRef: { current: (id: string) => void };
+  /** Lets the format bar (and a new group) open a group's name for typing. */
+  groupRef: { current: (id: string) => void };
   model: DiagramModel;
   fitTick: number;
   markedId: string | null;
   diagramId?: string;
   readOnly?: boolean;
   readable?: boolean;
-  onMove: (moves: Array<{ id: string; x: number; y: number; w?: number; h?: number }>, nudge?: boolean) => void;
+  onMove: (moves: Array<{ id: string; x: number; y: number; w?: number; h?: number; group?: string | null }>, nudge?: boolean) => void;
   onResize: (id: string, box: LayoutBox) => void;
   onConnect: (connection: Connection) => void;
   onRename: (id: string, label: string) => void;
@@ -311,7 +318,9 @@ type SurfaceProps = {
 function Surface(props: SurfaceProps) {
   const { model, fitTick, markedId, diagramId, readOnly = false } = props;
   const [editingEdge, setEditingEdge] = useState<string | null>(null);
+  const [editingGroup, setEditingGroup] = useState<string | null>(null);
   props.editRef.current = setEditingEdge;
+  props.groupRef.current = setEditingGroup;
   const propsRef = useRef(props);
   propsRef.current = props;
   const handlers = useCallback(
@@ -323,6 +332,7 @@ function Surface(props: SurfaceProps) {
       onVia: (id, via) => propsRef.current.onVia(id, via),
       onReconnect: (id, end, target) => propsRef.current.onReconnect(id, end, target),
       onEdit: (id) => setEditingEdge(id),
+      onEditGroup: (id) => setEditingGroup(id),
     }),
     [],
   );
@@ -334,6 +344,12 @@ function Surface(props: SurfaceProps) {
   nodesRef.current = nodes;
   const resizing = useRef<Map<string, Box>>(new Map());
   const free = useRef(false);
+  const grid = useGridSnap();
+  const gridRef = useRef(grid);
+  gridRef.current = grid;
+  // Where each dragged node was last put, snapped. React Flow reports the pointer's own position
+  // when the drag ends; the drop keeps the snapped one.
+  const lastDrag = useRef<Map<string, { x: number; y: number }>>(new Map());
   const flow = useReactFlow();
   // Where every node was when a drag began, so a dragged frame can carry its members along.
   const dragOrigin = useRef<Map<string, { x: number; y: number }> | null>(null);
@@ -398,17 +414,37 @@ function Surface(props: SurfaceProps) {
       let shown: Guide[] | null = null;
       const finished: string[] = [];
 
-      const drags = changes.filter((change): change is Extract<NodeChange, { type: "position" }> => change.type === "position" && Boolean(change.dragging) && Boolean(change.position));
-      if (drags.length === 1 && snapping && byId.get(drags[0]!.id)?.type !== "frame") {
-        const change = drags[0]!;
-        const node = byId.get(change.id);
-        if (node) {
-          const box = { ...boxOf(node), x: change.position!.x, y: change.position!.y };
-          const snapped = snapMove(box, others(new Set([change.id])), threshold);
-          next = next.map((item) => (item === change ? { ...change, position: { x: snapped.x, y: snapped.y } } : item));
+      let drags = changes.filter((change): change is Extract<NodeChange, { type: "position" }> => change.type === "position" && Boolean(change.dragging) && Boolean(change.position));
+      if (drags.length && snapping) {
+        // One block, a selection or a group frame: the box around everything moving snaps to the
+        // other blocks' edges and centres, and to the grid where no edge is in reach.
+        const moving = new Set(drags.map((change) => change.id));
+        for (const change of drags) {
+          if (byId.get(change.id)?.type === "frame") for (const child of groupContents(propsRef.current.model, change.id)) moving.add(child);
+        }
+        const boxes = drags.flatMap((change) => {
+          const node = byId.get(change.id);
+          return node ? [{ ...boxOf(node), x: change.position!.x, y: change.position!.y }] : [];
+        });
+        if (boxes.length) {
+          const snapped = snapSelection(boxes, others(moving), threshold, gridRef.current ? GRID : null);
+          const { dx, dy } = snapped;
+          if (dx || dy) {
+            const adjusted = new Map(drags.map((change) => [change, { ...change, position: { x: change.position!.x + dx, y: change.position!.y + dy } }]));
+            next = next.map((item) => adjusted.get(item as Extract<NodeChange, { type: "position" }>) ?? item);
+            drags = drags.map((change) => adjusted.get(change)!);
+          }
           shown = snapped.guides;
         }
       } else if (drags.length) shown = [];
+      for (const change of drags) lastDrag.current.set(change.id, change.position!);
+      if (dragOrigin.current && lastDrag.current.size) {
+        next = next.map((item) => {
+          if (item.type !== "position" || item.dragging !== false || !item.position) return item;
+          const kept = lastDrag.current.get(item.id);
+          return kept ? { ...item, position: kept } : item;
+        });
+      }
       if (changes.some((change) => change.type === "position" && change.dragging === false)) shown = [];
 
       // A dragged frame carries everything inside it, by the same distance.
@@ -438,6 +474,16 @@ function Surface(props: SurfaceProps) {
         ? []
         : changes.filter((change): change is Extract<NodeChange, { type: "position" }> => change.type === "position" && change.dragging === false && Boolean(change.position));
       const keyMoves: Array<{ id: string; x: number; y: number; w?: number; h?: number }> = [];
+      if (keyed.length && gridRef.current) {
+        // With the grid on, an arrow key moves to the next grid line.
+        const stepped = new Map(keyed.map((change) => {
+          const before = byId.get(change.id)?.position ?? change.position!;
+          const position = { x: nextGridLine(before.x, change.position!.x - before.x), y: nextGridLine(before.y, change.position!.y - before.y) };
+          return [change, { ...change, position }] as const;
+        }));
+        next = next.map((item) => stepped.get(item as Extract<NodeChange, { type: "position" }>) ?? item);
+        keyed.splice(0, keyed.length, ...keyed.map((change) => stepped.get(change)!));
+      }
       if (keyed.length) {
         const moving = new Set(keyed.map((change) => change.id));
         const carried: NodeChange[] = [];
@@ -473,6 +519,9 @@ function Surface(props: SurfaceProps) {
           }
           const min = (node.data as { min?: { w: number; h: number } }).min ?? { w: 24, h: 24 };
           const snapped = snapResize(before, box, others(new Set([change.id])), threshold, min);
+          if (gridRef.current && !snapped.guides.length) {
+            snapped.box = { x: toGrid(snapped.box.x), y: toGrid(snapped.box.y), w: Math.max(min.w, toGrid(snapped.box.w)), h: Math.max(min.h, toGrid(snapped.box.h)) };
+          }
           shown = snapped.guides;
           next = next.map((item) => {
             if (item === change) return { ...change, dimensions: { width: snapped.box.w, height: snapped.box.h } };
@@ -503,23 +552,39 @@ function Surface(props: SurfaceProps) {
 
   const startDrag = () => {
     dragOrigin.current = new Map(nodesRef.current.map((node) => [node.id, { ...node.position }]));
+    lastDrag.current = new Map();
   };
   const endDrag = (dragged: Node[]) => {
     setGuides([]);
     dragOrigin.current = null;
+    lastDrag.current = new Map();
     if (!readOnly) {
       const byId = new Map(nodesRef.current.map((node) => [node.id, node]));
+      const model = propsRef.current.model;
+      // Blocks carried by a dragged frame stay in it.
+      const carried = new Set(dragged.filter((item) => item.type === "frame").flatMap((item) => groupContents(model, item.id)));
       // A frame's move stands for its members; the model shifts them with it.
       props.onMove(dragged.map((item) => {
         const node = byId.get(item.id) ?? item;
+        const at = { id: item.id, x: Math.round(node.position.x), y: Math.round(node.position.y), w: node.width ?? undefined, h: node.height ?? undefined };
+        // Dropped into a group's frame it joins that group; dropped outside its own, it leaves.
+        // Null is the top of the diagram; undefined is a frame, which keeps its members.
+        const current = model.nodes[item.id] ? model.nodes[item.id]!.group : model.texts[item.id] ? model.texts[item.id]!.group : undefined;
+        if (current === undefined || carried.has(item.id) || free.current) return at;
+        const centre = { x: node.position.x + (node.width ?? 0) / 2, y: node.position.y + (node.height ?? 0) / 2 };
+        const group = groupAt(model, centre, current);
         // The size goes along for a block the text has no position for yet.
-        return { id: item.id, x: Math.round(node.position.x), y: Math.round(node.position.y), w: node.width ?? undefined, h: node.height ?? undefined };
+        return group === current ? at : { ...at, group };
       }));
     }
     flushStale();
   };
 
   const cursors = useCursorBroadcast(diagramId ?? "");
+  const shownNodes = useMemo(
+    () => (editingGroup ? nodes.map((node) => (node.id === editingGroup ? { ...node, data: { ...(node.data as GroupNodeData), editing: true } } : node)) : nodes),
+    [nodes, editingGroup],
+  );
   const shownEdges = useMemo(
     () => edges.map((edge) => (edge.id === editingEdge ? { ...edge, data: { ...(edge.data as DiagramEdgeData), editing: true } } : edge)),
     [edges, editingEdge],
@@ -529,7 +594,7 @@ function Surface(props: SurfaceProps) {
       onMouseMove={diagramId ? cursors.onMouseMove : undefined}
       onMouseLeave={diagramId ? cursors.onMouseLeave : undefined}
       onMoveEnd={diagramId ? cursors.onMoveEnd : undefined}
-      nodes={nodes}
+      nodes={shownNodes}
       edges={shownEdges}
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}
@@ -567,7 +632,7 @@ function Surface(props: SurfaceProps) {
       <Fit tick={fitTick} readable={Boolean(props.readable)} />
       <Guides guides={guides} />
       {diagramId ? <LiveCursors diagramId={diagramId} /> : null}
-      <Background variant={BackgroundVariant.Dots} gap={18} size={1.15} color="var(--diagram-dot)" />
+      <Background variant={BackgroundVariant.Dots} gap={GRID} size={grid ? 1.6 : 1.15} color="var(--diagram-dot)" />
     </ReactFlow>
   );
 }
@@ -583,6 +648,7 @@ function motion(ms: number): number {
 /** Zoom out, the zoom level (click for 100%), zoom in and fit, in one small floating group. */
 export function ZoomPill() {
   const zoom = useStore((state) => state.transform[2]);
+  const grid = useGridSnap();
   const flow = useReactFlow();
   const percent = Math.round(zoom * 100);
   return (
@@ -600,6 +666,9 @@ export function ZoomPill() {
       <ToolButton label="Fit to screen" shortcut={shortcutLabel("diagram-zoom-fit")} tip="top" tipAlign="end" onClick={() => void flow.fitView({ ...FIT, duration: motion(180) })}>
         <Scan size={16} aria-hidden />
       </ToolButton>
+      <ToolButton label={grid ? "Snap to grid: on" : "Snap to grid: off"} hint="Snap to grid" tip="top" tipAlign="end" active={grid} aria-pressed={grid} onClick={() => setGridSnap(!grid)}>
+        <Grid3x3 size={16} aria-hidden />
+      </ToolButton>
     </div>
   );
 }
@@ -612,12 +681,15 @@ export type DiagramCanvasHandle = {
   centre: () => { x: number; y: number } | null;
   /** Open the label editor on a line. */
   editLabel: (edgeId: string) => void;
+  /** Open a group's name for typing. */
+  renameGroup: (groupId: string) => void;
 };
 
-function ZoomApi({ apiRef, editRef }: { apiRef: Ref<DiagramCanvasHandle>; editRef: { current: (id: string) => void } }) {
+function ZoomApi({ apiRef, editRef, groupRef }: { apiRef: Ref<DiagramCanvasHandle>; editRef: { current: (id: string) => void }; groupRef: { current: (id: string) => void } }) {
   const flow = useReactFlow();
   useImperativeHandle(apiRef, () => ({
     editLabel: (edgeId: string) => editRef.current(edgeId),
+    renameGroup: (groupId: string) => groupRef.current(groupId),
     zoomIn: () => void flow.zoomIn({ duration: motion(140) }),
     zoomOut: () => void flow.zoomOut({ duration: motion(140) }),
     fit: () => void flow.fitView({ ...FIT, duration: motion(180) }),
@@ -626,7 +698,7 @@ function ZoomApi({ apiRef, editRef }: { apiRef: Ref<DiagramCanvasHandle>; editRe
       if (!pane) return null;
       return flow.screenToFlowPosition({ x: pane.left + pane.width / 2, y: pane.top + pane.height / 2 });
     },
-  }), [flow, editRef]);
+  }), [flow, editRef, groupRef]);
   return null;
 }
 
@@ -635,7 +707,7 @@ const ignore = () => undefined;
 export const DiagramCanvas = forwardRef<DiagramCanvasHandle, {
   model: DiagramModel;
   fitTick: number;
-  onMove: (moves: Array<{ id: string; x: number; y: number; w?: number; h?: number }>, nudge?: boolean) => void;
+  onMove: (moves: Array<{ id: string; x: number; y: number; w?: number; h?: number; group?: string | null }>, nudge?: boolean) => void;
   onConnect: (from: { node: string; port: PortName | null }, to: { node: string; port: PortName | null }) => void;
   onRename: (id: string, label: string) => void;
   onSelection: (selection: { nodes: string[]; edges: string[] }) => void;
@@ -655,11 +727,13 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle, {
   overlay?: ReactNode;
 }>(function DiagramCanvas(props, ref) {
   const editRef = useRef<(id: string) => void>(ignore);
+  const groupRef = useRef<(id: string) => void>(ignore);
   return (
     <ReactFlowProvider>
-      <ZoomApi apiRef={ref} editRef={editRef} />
+      <ZoomApi apiRef={ref} editRef={editRef} groupRef={groupRef} />
       <Surface
         editRef={editRef}
+        groupRef={groupRef}
         model={props.model}
         fitTick={props.fitTick}
         onRename={props.onRename}

@@ -34,14 +34,19 @@ export function ProjectPage({ id, variant = "page" }: { id: string; variant?: "p
     enabled: !isBakedParam(id),
   });
   const people = useQuery({ queryKey: ["people"], queryFn: api.people });
+  // Only saved people can join a project: a task's assignee by name alone (`name:…`) is not one yet.
+  const pickable = (people.data?.people ?? []).filter((person) => !person.derived && !person.id.startsWith("name:"));
   const repos = useQuery({ queryKey: ["repos"], queryFn: api.repos });
   const save = useMutation({
     mutationFn: (data: Record<string, unknown>) => api.patchProject(id, data),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["project", id] });
       void client.invalidateQueries({ queryKey: ["projects"] });
-      void client.invalidateQueries({ queryKey: ["context-board"] });
       void client.invalidateQueries({ queryKey: ["desk-live"] });
+      // Context's Overview tile, the graph and side panels show the project too.
+      void client.invalidateQueries({ queryKey: ["widget-feed"] });
+      void client.invalidateQueries({ queryKey: ["graph"] });
+      void client.invalidateQueries({ queryKey: ["context-item"] });
     },
     onError: error => toast(error.message, { tone: "error" }),
   });
@@ -83,7 +88,7 @@ export function ProjectPage({ id, variant = "page" }: { id: string; variant?: "p
           >
             {() => (
               <>
-                {(people.data?.people ?? []).length ? (people.data?.people ?? []).map((person) => {
+                {pickable.length ? pickable.map((person) => {
                   const on = personIds.includes(person.id);
                   return (
                     <MenuItem key={person.id} active={on} hint={on ? "✓" : undefined}

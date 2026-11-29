@@ -46,3 +46,17 @@ test("every profile add-on has a data source even with Today extras turned off",
  const desk={engineer:"branch",student:"semester",teacher:"classes",lawyer:"chambers",manager:"staff",vibe:"bench"} as const;
  for(const role of Object.keys(PROFILE_CONTEXT) as Array<keyof typeof PROFILE_CONTEXT>)for(const label of PROFILE_CONTEXT[role].optional){if(label==="Mocks")continue;assert.ok(lensSections(desk[role],tabKey(label),live({present:0,absent:0})).length,`${role}: ${label}`);}
 });
+
+test("the Tests tab has one Tests tile, named like Today's, and Repos leads its tab with every repository", () => {
+  const data = live({ present: 0, absent: 0 });
+  data.tests = [{ id: "t1", name: "unit", status: "pass" }, { id: "t2", name: "e2e", status: "fail" }, { id: "t3", name: "lint", status: "pass" }] as DeskLive["tests"];
+  data.repos = Array.from({ length: 20 }, (_, index) => ({ id: `r${index}`, fullName: `fieldnote/repo-${index}` })) as DeskLive["repos"];
+  const tests = lensSections("branch", "tests", data);
+  assert.deepEqual(tests.map((section) => section.title), ["Tests"]);
+  assert.equal(tests[0]!.rows.length, 3);
+  const overview = lensSections("branch", "overview", data).map((section) => section.title);
+  assert.ok(overview.includes("Tests") && !overview.includes("Checks"), "Today's tile and the tab share one name");
+  const repos = lensSections("branch", "repos", data);
+  assert.equal(repos[0]!.title, "Repos");
+  assert.equal(repos[0]!.rows.length, 20, "the tile is not cut to six");
+});

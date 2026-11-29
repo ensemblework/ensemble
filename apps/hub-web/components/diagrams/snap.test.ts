@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { snapMove, snapResize } from "./snap.js";
+import { snapMove, snapResize, snapSelection } from "./snap.js";
 
 const others = [
   { x: 0, y: 0, w: 120, h: 50 },
@@ -28,4 +28,14 @@ test("a resized block snaps the edge being dragged, or matches another block's w
   assert.deepEqual([left.box.x, left.box.w], [220, 80], "dragging the left edge keeps the right edge put and matches the 80 wide block");
   const tiny = snapResize(before, { ...before, w: 44 }, [{ x: 600, y: 0, w: 38, h: 30 }], 8, { w: 42, h: 20 });
   assert.equal(tiny.box.w, 44, "never below the size the text needs");
+});
+
+test("a selection snaps as one box, and to the grid where no edge is in reach", () => {
+  const others = [{ x: 300, y: 0, w: 100, h: 50 }];
+  const moved = snapSelection([{ x: 3, y: 47, w: 50, h: 50 }, { x: 80, y: 110, w: 50, h: 50 }], others, 6, null);
+  assert.equal(moved.dx, 0);
+  assert.equal(moved.dy, 3, "the top of the pair meets the other block's bottom (50), within 6");
+  const gridded = snapSelection([{ x: 29, y: 200, w: 50, h: 50 }], others, 6, 18);
+  assert.equal(29 + gridded.dx, 36);
+  assert.equal(200 + gridded.dy, 198);
 });

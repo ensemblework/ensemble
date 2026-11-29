@@ -9,6 +9,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { PersonRecord } from "@/lib/api";
 import { emailProblem, findSamePerson } from "./person-match";
 import { PeopleTab } from "./people";
+import { ToastProvider } from "../toast";
 
 (globalThis as { React?: typeof React }).React = React;
 
@@ -43,10 +44,14 @@ function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
 }
 
-async function mount(initialSearch: string, records = PEOPLE) {
+async function mount(initialSearch: string, records = PEOPLE, link: { who?: string; onClearWho?: () => void } = {}) {
   const posts: unknown[] = [];
+  const calls: Array<{ method: string; path: string; body: unknown }> = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input), "http://localhost").pathname;
+    calls.push({ method: init?.method ?? "GET", path, body: init?.body ? JSON.parse(String(init.body)) : null });
+    if (path.startsWith("/api/people/") && init?.method === "DELETE") return json({ ok: true, undoEntryId: "undo-1" });
+    if (path === "/api/undo") return json({ label: "Remove person", entryId: "undo-1" });
     if (path === "/api/people" && init?.method === "POST") {
       posts.push(JSON.parse(String(init.body)));
       return json({ person: person("p9", "New", null) }, 201);
@@ -61,7 +66,9 @@ async function mount(initialSearch: string, records = PEOPLE) {
   await act(async () => {
     root.render(
       <QueryClientProvider client={client}>
-        <PeopleTab initialSearch={initialSearch} />
+        <ToastProvider>
+          <PeopleTab initialSearch={initialSearch} who={link.who} onClearWho={link.onClearWho} />
+        </ToastProvider>
       </QueryClientProvider>,
     );
   });
@@ -69,6 +76,7 @@ async function mount(initialSearch: string, records = PEOPLE) {
   return {
     host,
     posts,
+    calls,
     close: async () => {
       await act(async () => root.unmount());
       client.clear();
@@ -158,4 +166,52 @@ test("adding someone already there says so and offers to show them", async () =>
   assert.deepEqual(cards.map((card) => card.getAttribute("data-person-card")), ["p1"]);
   assert.match(cards[0]!.className, /ring-accent/);
   await view.close();
+});
+
+test("removing a person goes through a named menu, and the toast can undo it", async () => {
+  const view = await mount("");
+  try {
+    const card = [...view.host.querySelectorAll("[data-person-card]")].find((node) => node.textContent?.includes("Arjun Rao"))!;
+    assert.equal(card.querySelector("button[title='Remove person']"), null, "no bare one-click remove");
+    const menu = card.querySelector<HTMLButtonElement>("[data-card-menu]")!;
+    assert.equal(menu.getAttribute("aria-label"), "Actions for Arjun Rao");
+    assert.ok(!view.calls.some((call) => call.method === "DELETE"), "opening the menu removes nothing");
+    await act(async () => menu.click());
+    await act(async () => button("Remove person").click());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    assert.ok(view.calls.some((call) => call.method === "DELETE" && call.path === "/api/people/p1"));
+    assert.match(document.body.textContent ?? "", /Removed Arjun Rao/);
+    await act(async () => button("Undo").click());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    const undo = view.calls.find((call) => call.path === "/api/undo");
+    assert.deepEqual(undo?.body, { entryId: "undo-1" }, "Undo reverses exactly this removal");
+    const derived = [...view.host.querySelectorAll("[data-person-card]")].find((node) => node.textContent?.includes("Lena"))!;
+    assert.equal(derived.querySelector("[data-card-menu]"), null, "someone only seen in meetings has nothing to remove");
+  } finally { await view.close(); }
+});
+
+test("people from a link show as a chip that clears, matching names in any case", async () => {
+  let cleared = 0;
+  const view = await mount("", PEOPLE, { who: "arjun rao", onClearWho: () => { cleared += 1; } });
+  try {
+    const cards = view.host.querySelectorAll("[data-person-card]");
+    assert.equal(cards.length, 1);
+    assert.match(cards[0]!.textContent ?? "", /Arjun Rao/);
+    const chip = view.host.querySelector("[data-context-filter]")!;
+    assert.match(chip.textContent ?? "", /Showing Arjun Rao/);
+    await act(async () => chip.querySelector("button")!.click());
+    assert.equal(cleared, 1);
+  } finally { await view.close(); }
+});
+
+test("an empty relationship is an invitation shown on hover or focus, not a value", async () => {
+  const view = await mount("");
+  try {
+    const card = [...view.host.querySelectorAll("[data-person-card]")].find((node) => node.textContent?.includes("Priya Shah"))!;
+    assert.doesNotMatch(card.textContent ?? "", /To you:/, "no label for an empty value");
+    const row = [...card.querySelectorAll<HTMLElement>("[title^='How they relate']")][0]!;
+    assert.match(row.className, /opacity-0/);
+    assert.match(row.className, /group-hover:opacity-100/);
+    assert.match(row.className, /focus-within:opacity-100/);
+  } finally { await view.close(); }
 });

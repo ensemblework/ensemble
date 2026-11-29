@@ -403,7 +403,6 @@ async function main() {
       try {
         const targets = [
           { name: "board", url: `${WEB}/board`, locate: (p) => p.getByRole("searchbox", { name: "Search tasks" }) },
-          { name: "context", url: `${WEB}/context?view=board`, locate: (p) => p.getByRole("textbox", { name: "Filter context" }) },
           { name: "people", url: `${WEB}/context?tab=people`, locate: (p) => p.getByPlaceholder("Filter people…") },
           { name: "files", url: `${WEB}/files`, locate: (p) => p.getByRole("searchbox", { name: "Search files" }) },
           { name: "marketplace", url: `${WEB}/marketplace`, locate: (p) => p.getByRole("textbox", { name: "Search templates" }) },

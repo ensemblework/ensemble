@@ -431,11 +431,14 @@ export async function layoutDiagram(model: DiagramModel, fit?: LayoutFit): Promi
     return previous ? { w: previous.w, h: previous.h } : fallbackSize(working, id);
   };
   const elbow = working.meta.curve === "elbow" || Object.values(working.edges).some((edge) => edge.curve === "elbow");
-  const spacing = fit === "vertical"
-    ? { node: 24, layer: 32 }
-    : fit === "horizontal"
-      ? { node: 22, layer: 36 }
-      : { node: 32, layer: elbow ? 44 : 40 };
+  // The diagram's own `spacing` wins; otherwise the fit presets are compact and elbow lines get a little more room.
+  const spacing = working.meta.spacing
+    ? working.meta.spacing
+    : fit === "vertical"
+      ? { node: 24, layer: 32 }
+      : fit === "horizontal"
+        ? { node: 22, layer: 36 }
+        : { node: 32, layer: elbow ? 44 : 40 };
   const shared: Record<string, string> = {
     "elk.direction": DIRECTION[working.meta.direction],
     "elk.spacing.nodeNode": String(spacing.node),

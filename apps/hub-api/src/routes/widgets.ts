@@ -129,6 +129,8 @@ export async function widgetRoutes(app: FastifyInstance): Promise<void> {
         updatedAt: row.updatedAt.toISOString(),
       })),
       projects: projects.map((row) => ({ id: row.id, name: row.name, ...(progress.get(row.id) ?? { done: 0, total: 0 }) })),
+      // Every project, for counts that match the Projects tab; `projects` is the most recent few.
+      projectTotal: await prisma.project.count({ where: { userId, deletedAt: null } }),
       // Copies of one event from several calendars count once (calendar/dedupe.ts).
       events: collapseEventRows(events).slice(0, 8).map((row) => ({ id: row.id, title: row.title || "Untitled", start: row.ts.toISOString() })),
       pages: pages.flatMap((row) =>

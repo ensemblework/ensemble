@@ -57,7 +57,8 @@ test("a deleted project's Codex projects go from its computers once it has been 
   });
   try {
     const deleted = await mira.inject({ method: "DELETE", url: `/api/projects/${projectId}` });
-    assert.equal(deleted.statusCode, 204, deleted.body);
+    assert.equal(deleted.statusCode, 200, deleted.body);
+    assert.ok(deleted.json().undoEntryId, "one Undo step brings it back");
     assert.ok((await h.prisma.project.findUnique({ where: { id: projectId } }))?.deletedAt, "in Trash at once");
     await until(async () => Boolean((await pending(ben.id))[bens.row.id]), "the computers to be noted");
     assert.deepEqual(Object.keys(await pending(mira.id)).sort(), [laptop.row.id, desktop.row.id, old.row.id].sort(), "the account's paired computers");
@@ -106,7 +107,7 @@ test("a project back from Trash within the 10 minutes keeps its Codex projects; 
   });
   try {
     // Deleted, then restored from Trash: nothing goes.
-    assert.equal((await ana.inject({ method: "DELETE", url: `/api/projects/${back}` })).statusCode, 204);
+    assert.equal((await ana.inject({ method: "DELETE", url: `/api/projects/${back}` })).statusCode, 200);
     await noted(back);
     await h.prisma.project.update({ where: { id: back }, data: { deletedAt: null } });
 
