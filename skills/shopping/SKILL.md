@@ -10,8 +10,10 @@ metadata:
 ---
 - One call: browser_shop with the product (query), the stores your owner named (else leave stores out: Amazon, Walmart, Target, Best Buy, Costco; with location India, Amazon.in, Flipkart, Croma) and the location (a US state is enough; the tool picks a ZIP there).
 - Reply with a Markdown table: Store | Product | Price | Availability/delivery | Link. Then one line on the best deal.
+- Each offer says if it is the product (best match, close, not it) and why; a model number settles the model, so trust a match. A store that lists none: say so.
+- Stock as browser_shop says it: "Stock depends on your pincode"; "no stock mark" is listed, not out of stock.
 - Say which stores blocked automated browsing or showed a human check. Offer to open the check for your owner only if they want that store.
-- A store browser_shop could not read, when you have hub_web_search and browser_extract: one hub_web_search for the product at that store, then browser_extract on its product page (url), whose structured data carries the price. Never retry a page that blocked you.
+- A store browser_shop could not read, when you have hub_web_search and browser_extract: one hub_web_search for the product there, then browser_extract on its product page (url). Never retry a page that blocked you.
 - Never invent a price: write “not shown” when a store gave none.
 - The stores' screenshots come with your reply by themselves.
 - Never add to a cart, buy, book or subscribe: the browser refuses those clicks. If your owner wants it, give them the tab with live_view and let them do it.
