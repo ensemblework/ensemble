@@ -18,7 +18,8 @@ import { AGENT_EXIT, ComputerOffline, RuntimeError } from "../lib/runtime-error.
 import { currentScope, runInScope } from "../sharing/context.js";
 import type { AgentTurnResult, AgentTurnSpec } from "./agents.js";
 import type { OwnAnswer, OwnAsk, OwnToolEvent, ToolAnswer } from "./bridge.js";
-import { busyRefusal, COMPUTER_TURNS_AT_ONCE, SLOT_WAIT_MS, SlotTimeout, TurnSlots, waitingLine } from "./turn-slots.js";
+import { busyRefusal, COMPUTER_TURNS_AT_ONCE, SlotTimeout, TurnSlots, waitingLine, type TurnPriority } from "./turn-slots.js";
+import { activeHeuristics } from "../node/heuristics.js";
 
 /** The computer's request a relayed tool call came on: whether its answer reached the computer. */
 const relayedRequest = new AsyncLocalStorage<{ received: () => boolean }>();
@@ -58,16 +59,34 @@ export const PARK_GRACE_MS = 2_000;
 const PRESENCE_MS = 90_000;
 /** How long a turn the computer refused as one too many waits before it is handed over again. */
 const BUSY_RETRY_MS = 5_000;
-const timing = { presenceMs: PRESENCE_MS, busyRetryMs: BUSY_RETRY_MS, slotWaitMs: SLOT_WAIT_MS };
+const timing: { presenceMs: number; busyRetryMs: number; slotWaitMs: number | null } = { presenceMs: PRESENCE_MS, busyRetryMs: BUSY_RETRY_MS, slotWaitMs: null };
 
 /** Tests shorten the grace before a silent runtime's turns are cut off, and the waits for a busy computer; null puts the shipped values back. */
 export function setRelayTimingForTests(value: { presenceMs?: number; busyRetryMs?: number; slotWaitMs?: number } | null): void {
   timing.presenceMs = value?.presenceMs ?? PRESENCE_MS;
   timing.busyRetryMs = value?.busyRetryMs ?? BUSY_RETRY_MS;
-  timing.slotWaitMs = value?.slotWaitMs ?? SLOT_WAIT_MS;
+  timing.slotWaitMs = value?.slotWaitMs ?? null;
 }
 
-/** `kind` of a turn whose computer stayed busy with other turns for `SLOT_WAIT_MS` (subscriptions/turn-slots.ts). */
+/** How long a turn waits for its busy computer at most: as long as a node's turn waits for an offline one (`offline.waitMinutes`). */
+export function computerWaitMs(): number {
+  return timing.slotWaitMs ?? activeHeuristics().offline.waitMinutes * 60_000;
+}
+
+/**
+ * What a turn holds on this server while it waits for its computer (node/queue.ts): it gives that place back while it
+ * waits, so a busy computer never holds up another computer's turns, and takes it again before it runs. `priority`: a
+ * conversation's turn goes before work turns waiting for the same computer.
+ */
+export type ComputerWait = { give: () => void; take: () => Promise<void>; priority: TurnPriority };
+const computerWait = new AsyncLocalStorage<ComputerWait>();
+
+/** Runs `run` (a node's turn) with what it holds on this server, for the computer turns it starts (`runOnComputer`). */
+export function withComputerWait<T>(hooks: ComputerWait, run: () => Promise<T>): Promise<T> {
+  return computerWait.run(hooks, run);
+}
+
+/** `kind` of a turn whose computer stayed busy with other turns for its longest wait (`computerWaitMs`). */
 export const COMPUTER_BUSY = "computer_busy";
 
 /** The computer refused the turn: it was answering as many as it takes (an older computer says so in words). */
@@ -282,36 +301,62 @@ function stopWait(ms: number, signal: AbortSignal): Promise<void> {
 
 /**
  * A turn on the person's paired computer. The computer answers `COMPUTER_TURNS_AT_ONCE` turns at once: one more waits
- * here, says so in the turn's status line, and is handed over when one of them ends (first come, first served); a
- * turn the computer refuses anyway (turns the web did not count) waits a moment and goes again. Past
- * `SLOT_WAIT_MS` it ends with an error; it never asks the person to send their message again sooner.
+ * here, says so in the turn's status line, and is handed over when one of them ends (a conversation's turn before work
+ * turns, `TurnPriority`). A node's turn gives its place on this server back while it waits (`withComputerWait`). A turn
+ * the computer refuses anyway (turns the web did not count) waits a moment and goes again. Past `computerWaitMs` it
+ * ends with an error; it never asks the person to send their message again sooner.
  */
 export async function runOnComputer(input: ComputerTurn): Promise<AgentTurnResult> {
-  const deadline = Date.now() + timing.slotWaitMs;
+  const waitMs = computerWaitMs();
+  const deadline = Date.now() + waitMs;
+  const hooks = computerWait.getStore();
   const waiting = waitingLine(input.device.name);
+  const timedOut = () => new ComputerBusy(`${input.device.name} was answering other messages for ${Math.max(1, Math.round(waitMs / 60_000))} minutes, so this one could not start. Send it again once one of them has ended.`);
   let said = false;
-  const say = () => {
-    if (said) return;
-    said = true;
-    input.onStatus?.(waiting);
-  };
-  for (;;) {
-    let release: () => void;
-    try {
-      release = await slots.take(input.device.id, input.signal, deadline, say);
-    } catch (error) {
-      if (error instanceof SlotTimeout) throw new ComputerBusy(`${input.device.name} was answering other messages for ${Math.round(timing.slotWaitMs / 60_000)} minutes, so this one could not start. Send it again once one of them has ended.`);
-      throw error;
+  let gave = false;
+  /** It waits for its computer: it says so once, and gives its place on this server back. */
+  const wait = () => {
+    if (!said) {
+      said = true;
+      input.onStatus?.(waiting);
     }
+    if (hooks && !gave) {
+      gave = true;
+      hooks.give();
+    }
+  };
+  /** Its wait is over: it takes its place on this server again before it runs. */
+  const back = async () => {
+    if (!gave) return;
+    gave = false;
+    await hooks!.take();
+  };
+  let release: () => void;
+  try {
+    release = await slots.take(input.device.id, input.signal, deadline, wait, hooks?.priority ?? "talk");
+  } catch (error) {
+    await back();
+    if (error instanceof SlotTimeout) throw timedOut();
+    throw error;
+  }
+  for (;;) {
     try {
+      await back();
       return await runOnce(input);
     } catch (error) {
       if (!(error instanceof ComputerBusy) || Date.now() >= deadline || input.signal.aborted) throw error;
     } finally {
       release();
     }
-    say();
+    wait();
     await stopWait(timing.busyRetryMs, input.signal);
+    try {
+      release = await slots.take(input.device.id, input.signal, deadline, wait, hooks?.priority ?? "talk");
+    } catch (error) {
+      await back();
+      if (error instanceof SlotTimeout) throw timedOut();
+      throw error;
+    }
   }
 }
 

@@ -83,3 +83,121 @@ test("the web hands a computer at most its cap of turns: the fourth waits, says 
   await Promise.allSettled(runs);
   assert.equal(relay.liveTurnIdsForTests(device.id).length, 0);
 });
+
+test("a conversation turn waiting for a computer goes before the work turns waiting for it", async () => {
+  const slots = new TurnSlots(1);
+  const far = Date.now() + 60_000;
+  const held = await slots.take("laptop", undefined, far);
+  const order: string[] = [];
+  const granted: Array<() => void> = [];
+  const take = (label: string, priority: "talk" | "work") => slots.take("laptop", undefined, far, undefined, priority).then((release) => (order.push(label), granted.push(release)));
+  const queued = [take("work 1", "work"), take("work 2", "work"), take("talk", "talk")];
+  held();
+  for (let index = 0; index < 3; index += 1) {
+    await tick();
+    granted.shift()?.();
+  }
+  await Promise.all(queued);
+  assert.deepEqual(order, ["talk", "work 1", "work 2"]);
+});
+
+const until = async (check: () => boolean, what: string) => {
+  for (let tries = 0; tries < 400; tries += 1) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.fail(`timed out waiting for ${what}`);
+};
+
+/** This server's turns at once, as node/queue.ts gives and takes them: one place, for these tests. */
+function serverPlaces(size: number) {
+  let free = size;
+  const waiting: Array<() => void> = [];
+  const acquire = () => (free > 0 ? ((free -= 1), Promise.resolve()) : new Promise<void>((resolve) => waiting.push(resolve)));
+  const release = () => (waiting.length ? waiting.shift()!() : (free += 1));
+  const slot = () => {
+    let held = false;
+    return {
+      take: async () => {
+        if (held) return;
+        await acquire();
+        held = true;
+      },
+      give: () => {
+        if (!held) return;
+        held = false;
+        release();
+      },
+      held: () => held,
+    };
+  };
+  return { slot, free: () => free };
+}
+
+const spec = (prompt: string) => ({ system: "", prompt, tools: [] }) as never;
+const device = (name: string) => ({ id: `dev-${Math.random().toString(36).slice(2)}`, name });
+
+test("a turn waiting for its busy computer gives its place on this server back: another computer's turn runs meanwhile, and it takes the place again before it starts", async () => {
+  const laptop = device("Laptop");
+  const desktop = device("Desktop");
+  const stop = new AbortController();
+  const busy = [0, 1, 2].map((index) => relay.runOnComputer({ device: laptop, spec: spec(`busy ${index}`), call: async () => ({ text: "" }), onDelta: () => undefined, signal: stop.signal }));
+  for (const run of busy) run.catch(() => undefined);
+  const server = serverPlaces(1);
+  const waiting = server.slot();
+  await waiting.take();
+  const queued = relay.withComputerWait({ give: waiting.give, take: waiting.take, priority: "talk" }, () => relay.runOnComputer({ device: laptop, spec: spec("waits"), call: async () => ({ text: "" }), onDelta: () => undefined, signal: stop.signal }));
+  queued.catch(() => undefined);
+  await tick();
+  assert.equal(waiting.held(), false, "its place is given back while it waits");
+  // Another computer's turn takes the place and runs.
+  const other = server.slot();
+  await other.take();
+  const elsewhere = relay.runOnComputer({ device: desktop, spec: spec("elsewhere"), call: async () => ({ text: "" }), onDelta: () => undefined, signal: stop.signal });
+  await tick();
+  const [running] = relay.liveTurnIdsForTests(desktop.id);
+  assert.ok(running, "the desktop's turn was handed over");
+  relay.finishTurn(relay.liveTurn(running!, desktop.id)!, { result: { text: "done" } as never });
+  assert.equal((await elsewhere).text, "done");
+  other.give();
+  // One of the laptop's turns ends: the waiting turn takes its place on the server again, then starts.
+  const [first] = relay.liveTurnIdsForTests(laptop.id);
+  relay.finishTurn(relay.liveTurn(first!, laptop.id)!, { result: { text: "done" } as never });
+  await until(() => relay.liveTurnIdsForTests(laptop.id).some((id) => relay.liveTurn(id, laptop.id)!.spec.prompt === "waits"), "the waiting turn's start");
+  assert.equal(waiting.held(), true, "it holds its place on the server again");
+  stop.abort();
+  await Promise.allSettled([...busy, queued]);
+});
+
+test("a conversation turn is handed to a busy computer before the work turns that waited longer", async () => {
+  const laptop = device("Laptop");
+  const stop = new AbortController();
+  const run = (prompt: string) => relay.runOnComputer({ device: laptop, spec: spec(prompt), call: async () => ({ text: "" }), onDelta: () => undefined, signal: stop.signal });
+  const busy = [0, 1, 2].map((index) => run(`busy ${index}`));
+  const work = relay.withComputerWait({ give: () => undefined, take: async () => undefined, priority: "work" }, () => run("work"));
+  await tick();
+  const talk = relay.withComputerWait({ give: () => undefined, take: async () => undefined, priority: "talk" }, () => run("talk"));
+  for (const turn of [...busy, work, talk]) turn.catch(() => undefined);
+  await tick();
+  const [first] = relay.liveTurnIdsForTests(laptop.id);
+  relay.finishTurn(relay.liveTurn(first!, laptop.id)!, { result: { text: "done" } as never });
+  await until(() => relay.liveTurnIdsForTests(laptop.id).length === 3, "a turn handed over");
+  const prompts = relay.liveTurnIdsForTests(laptop.id).map((id) => relay.liveTurn(id, laptop.id)!.spec.prompt);
+  assert.ok(prompts.includes("talk"), prompts.join(", "));
+  assert.ok(!prompts.includes("work"));
+  stop.abort();
+  await Promise.allSettled([...busy, work, talk]);
+});
+
+test("a turn waits for its busy computer as long as a node waits for an offline one", async () => {
+  const { resetHeuristicsCache } = await import("../node/heuristics.js");
+  assert.equal(relay.computerWaitMs(), 30 * 60_000);
+  process.env.ENSEMBLE_NODE_HEURISTICS_CONFIG = JSON.stringify({ offline: { waitMinutes: 5 } });
+  resetHeuristicsCache();
+  try {
+    assert.equal(relay.computerWaitMs(), 5 * 60_000);
+  } finally {
+    delete process.env.ENSEMBLE_NODE_HEURISTICS_CONFIG;
+    resetHeuristicsCache();
+  }
+});

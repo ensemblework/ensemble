@@ -11,7 +11,9 @@
  * runs again.
  *
  * A turn can wait in a tool call for its owner's answer on a card in the chat (`waitingForOwner`):
- * meanwhile it gives its slot back, and a new message from its owner in its lane ends the wait. A
+ * meanwhile it gives its slot back, and a new message from its owner in its lane ends the wait. It
+ * gives it back too while it waits for its owner's busy computer (subscriptions/relay.ts `withComputerWait`),
+ * where a conversation turn goes before work turns. A
  * turn whose owner has not answered yet parks (`requestPark`): it ends after its current tool calls
  * without posting a reply, and the answer wakes it again.
  *
@@ -43,6 +45,7 @@ import { groupMode, recoverRounds, roundTurnEnded, startRound, type RoundTurn } 
 import { endUnblockTurn, UNBLOCK_REASON } from "./escalation.js";
 import { notePlan, stepProgress } from "./plans.js";
 import { ONLINE_MS } from "../devices/constants.js";
+import { withComputerWait } from "../subscriptions/relay.js";
 
 const PARALLEL = Math.max(1, Number(process.env.ENSEMBLE_NODE_PARALLEL ?? 4) || 4);
 /** Conversation turns in parallel on this server (kept apart from work, so talking never waits behind work). */
@@ -573,7 +576,10 @@ async function execute(app: FastifyInstance, turnId: string): Promise<void> {
       ran = true;
       if (claimHook) await claimHook(turnId);
       Object.assign(entry, liveFields(turn), { claimed: true });
-      const outcome = await runNodeTurn(app, turn, { dispatch: (message) => dispatchMessage(app, message), signal: controller.signal });
+      // While it waits for a busy computer, its place here goes to other turns (subscriptions/relay.ts `runOnComputer`).
+      const outcome = await withComputerWait({ give: () => slot.give(), take: () => slot.take(), priority: work ? "work" : "talk" }, () =>
+        runNodeTurn(app, turn, { dispatch: (message) => dispatchMessage(app, message), signal: controller.signal }),
+      );
       if (outcome.status === "retry") {
         // The model's rate limit, or the owner's agent exiting before anything acted: the same turn again a little later, without a message in the room.
         await prisma.nodeTurn.update({ where: { id: turnId }, data: { status: "failed", outcome: "retry", error: truncateText(outcome.error ?? "Rate limited.", 500), finishedAt: new Date() } });
