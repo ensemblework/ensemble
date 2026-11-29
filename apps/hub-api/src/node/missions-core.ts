@@ -426,8 +426,9 @@ export function settle(draft: Draft, now: string, rules: Rules = DEFAULT_RULES):
 
 /**
  * Steps that ended stuck while others still work (F1: a blocked step must not wait silently behind a long one):
- * each wakes its lead once per attempt with an unblock turn. A check that failed the same way three times is its
- * owner's at once, as the ladder says.
+ * each wakes its lead once per attempt with an unblock turn, while the lead has turns left for it
+ * (`escalation.replanTurns`, counted along the steps it replaced). A check that failed the same way three times,
+ * or a step whose lead's turns are spent, is its owner's at once, as the ladder says.
  */
 function unblockStuck(draft: Draft, now: string, rules: Rules): void {
   if (rules.unblock === false) return;
@@ -435,7 +436,9 @@ function unblockStuck(draft: Draft, now: string, rules: Rules): void {
     const why = stuck(step);
     const last = lastAttempt(step);
     if (!why || !last || last.decision || last.escalation?.unblock || last.escalation?.replan || last.escalation?.owner) continue;
-    if (last.repair === "owner") {
+    // The same failure three times, or a step whose lead already had its turns for it (along the steps it replaced):
+    // its owner decides now, once, rather than the lead again and again.
+    if (last.repair === "owner" || replans(draft, step) >= rules.replanTurns) {
       escalate(draft, step, why, now);
       continue;
     }
@@ -511,7 +514,7 @@ export function escalateRepeated(draft: Draft, stepId: string, now: string, rule
   const step = stepById(draft, stepId);
   const last = step && lastAttempt(step);
   if (!step || !last || !stuck(step) || last.decision || last.escalation?.owner) return null;
-  if (rules.unblock !== false && draft.mission.status === "running" && !last.escalation?.unblock && !last.escalation?.replan) {
+  if (rules.unblock !== false && draft.mission.status === "running" && !last.escalation?.unblock && !last.escalation?.replan && replans(draft, step) < rules.replanTurns) {
     last.escalation = { ...last.escalation, unblock: now, why: "same_error" };
     touch(draft, step);
     draft.effects.push({ kind: "unblock", stepId: step.id, attempt: step.attempt, why: "same_error" });

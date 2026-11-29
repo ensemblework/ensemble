@@ -577,3 +577,24 @@ test("an owner's change is taken only by the run that carried it into the sessio
   assert.equal(resultTakesChange(steered, { startedAt: "2026-11-01T10:06:00.000Z" }, carrier), false, "a turn that began while the change was still queued in the session");
   assert.equal(resultTakesChange(steered, { startedAt: "2026-11-01T10:08:00.000Z" }, { ...carrier, endedAt: null }), false, "the carrying run has not ended");
 });
+
+test("a step the lead already had its turn for, stuck again while others work, goes to its owner's card once: no endless unblock turns", () => {
+  const draft = sideBySide();
+  settle(draft, NOW);
+  finish(draft, "s1", { status: "blocked", result: "No access.", report: blocked("No access.") }, NOW);
+  settle(draft, NOW);
+  assert.deepEqual(beginUnblock(draft, "turn-a", NOW), ["s1"]);
+  // The lead tried it again; it ended blocked again while s2 still works.
+  assert.equal(decide(draft, "s1", { by: "lead", how: "retry", at: NOW }), true);
+  endUnblock(draft, "turn-a", NOW);
+  draft.effects = [];
+  settle(draft, LATER);
+  finish(draft, "s1", { status: "blocked", result: "Still no access.", report: blocked("Still no access.") }, LATER);
+  draft.effects = [];
+  settle(draft, LATER);
+  assert.deepEqual(effects(draft, "unblock"), [], "the lead's turn for this step was spent");
+  assert.deepEqual(effects(draft, "decide").map((row) => [row.stepId, row.attempt]), [["s1", 2]], "its owner decides, while s2 still works");
+  draft.effects = [];
+  settle(draft, LATER);
+  assert.deepEqual([...effects(draft, "unblock"), ...effects(draft, "decide")], [], "once");
+});
