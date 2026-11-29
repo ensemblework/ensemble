@@ -157,6 +157,9 @@ const ACTION_VERBS = new Set(["unsubscribe", "unsub", "optout", "resubscribe", "
 const ACTION_PAIRS: Array<[string, string]> = [["opt", "out"], ["one", "time"], ["magic", "link"], ["reset", "password"], ["password", "reset"], ["accept", "invite"], ["accept", "invitation"]];
 /** Query parameters that carry a token, a code or an action. */
 const TOKEN_PARAM = /^(?:token|.*[_-]token|otp|code|key|sig|signature|.*[_-]signature|nonce|ticket|hash|oobcode|magic|invite|invitation|confirm|confirmation|verify|verification|unsubscribe|reset|auth)$/i;
+/** A verify or confirm word, alone or with what it verifies (emailVerification, confirm-account), is an action. */
+const ACTION_WORD = /^(?:verif(?:y|ication|ications)|confirm(?:ation|ations)?|unsubscribe|unsub|activat(?:e|ion)|magiclink|optout|otp|onetime)$/;
+const ACTION_OBJECTS = new Set(["email", "e", "mail", "account", "subscription", "signup", "registration", "user", "address", "your", "login", "phone", "device", "identity", "code", "link"]);
 /** A path part after one of these that is an opaque string is a token. */
 const TOKEN_BEFORE = new Set(["t", "token", "tokens", "auth", "magic", "magic-link", "magiclink", "verify", "confirm", "reset", "invite", "invites", "invitation", "invitations", "unsubscribe", "activate", "activation", "otp", "login", "signin", "sign-in"]);
 const JWT = /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/;
@@ -181,11 +184,18 @@ export function oneTimeLink(raw: string): boolean {
       return segment;
     }
   });
+  const invite = (segment: string) => /^invit(?:e|es|ation|ations)$/i.test(segment);
   for (const [index, segment] of segments.entries()) {
-    const words = segment.toLowerCase().split(/[-_.\s]+/).filter(Boolean);
+    // Words as written, camelCase too (ConfirmSubscription, emailVerification).
+    const words = segment.replace(/([a-z\d])([A-Z])/g, "$1 $2").toLowerCase().split(/[-_.\s]+/).filter(Boolean);
+    const lower = segment.toLowerCase();
     if (ACTION_VERBS.has(words[0] ?? "") || ACTION_VERBS.has(words.join(""))) return true;
     if (words.some((word, at) => ACTION_PAIRS.some(([a, b]) => word === a && words[at + 1] === b))) return true;
-    if (/^invit(?:e|es|ation|ations)$/.test(segment.toLowerCase()) && segments[index + 1]?.toLowerCase() === "accept") return true;
+    if (words.length <= 3 && words.some((word) => ACTION_WORD.test(word)) && words.every((word) => ACTION_WORD.test(word) || ACTION_OBJECTS.has(word))) return true;
+    // A magic sign-in (/auth/magic?t=…), an invitation answered (/invitations/<id>/accept) or opened with its query.
+    if (lower === "magic" && ((index > 0 && /^(?:auth|login|signin|sign-in|account|session)$/i.test(segments[index - 1]!)) || url.search)) return true;
+    if (/^(?:accept|decline|join)$/.test(lower) && segments.slice(0, index).some(invite)) return true;
+    if (invite(segment) && index === segments.length - 1 && url.search) return true;
     if (index > 0 && TOKEN_BEFORE.has(segments[index - 1]!.toLowerCase()) && opaque(segment)) return true;
   }
   for (const [name, value] of url.searchParams) if (TOKEN_PARAM.test(name) || ACTION_VERBS.has(name.toLowerCase()) || opaque(value)) return true;

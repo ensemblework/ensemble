@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { findInSnapshot } from "./find.js";
-import { moneyClick, moneyInForm, moneyOnPage, refLabel, unnamedOnPayment } from "./risky.js";
+import { moneyClick, moneyClickAt, moneyInForm, moneyOnPage, refLabel, unnamedOnPayment } from "./risky.js";
 
 const PAGE = `- main [ref=e1]:
   - heading "PlayStation 5 Slim (Disc)" [level=1] [ref=e2]
@@ -40,6 +40,13 @@ test("a control that buys, books, pays, rents, donates, subscribes or fills a ca
     ['button "अभी खरीदें"', "buy or pay"],
     ['button "भुगतान करें"', "buy or pay"],
     ['menuitem "Buy it now"', "buy or pay"],
+    ['button "Jetzt bestellen"', "buy or pay"],
+    ['button "Pagar"', "buy or pay"],
+    ['button "Comprar"', "buy or pay"],
+    ['button "Finalizar pedido"', "buy or pay"],
+    ['button "Payer"', "buy or pay"],
+    ['button "Acquista"', "buy or pay"],
+    ['button "Reservar"', "book"],
   ];
   for (const [label, what] of commits) assert.equal(moneyClick(label), what, label);
 });
@@ -58,6 +65,9 @@ test("browsing controls, links to products, and cards are not purchases", () => 
     'button "Subscribe"',
     'group "PlayStation 5 Slim ₹54,990 Add to Cart"',
     'listitem "Buy now, pay later"',
+    'link "Buy now, pay later"',
+    'button "Buy now, pay later with Klarna"',
+    'link "Pagar más tarde"',
     'heading "Buy the PS5 Slim"',
     "",
   ]) {
@@ -90,4 +100,17 @@ test("browser_find gives the lines with every word, and the element each sits in
   assert.match(found.lines[0]!, /text: ₹54,990 {4}\(in: - group "Offer" \[ref=e3\]:\)/);
   assert.equal(findInSnapshot(PAGE, "buy").total, 2);
   assert.deepEqual(findInSnapshot(PAGE, "nothing here"), { lines: [], total: 0 });
+});
+
+test("on a payment page a clickable element with no role is judged by its words; elsewhere it is not a control", () => {
+  const checkout = "https://shop.example/checkout/payment";
+  assert.equal(moneyClickAt('generic "Pay ₹1,234"', checkout), "buy or pay");
+  assert.equal(moneyClickAt('div "Place order"', checkout), "buy or pay");
+  assert.equal(moneyClickAt('generic: Zahlungspflichtig bestellen', checkout), "buy or pay");
+  assert.equal(moneyClickAt('generic "Continue shopping"', checkout), null);
+  assert.equal(moneyClickAt('generic "Pay ₹1,234"', "https://shop.example/product/ps5"), null, "not a control off a payment page");
+  // The rest as before: a named control anywhere, an unnamed button on a payment page.
+  assert.equal(moneyClickAt('button "Buy Now"', "https://shop.example/product/ps5"), "buy or pay");
+  assert.equal(moneyClickAt("button", checkout), "buy or pay");
+  assert.equal(moneyClickAt('link "Buy now, pay later"', checkout), null);
 });
