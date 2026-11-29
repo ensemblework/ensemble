@@ -139,7 +139,12 @@ export type PlanData = {
   routine: RoutineLink | null;
   /** What its steps work from, with hashes (node/packet.ts `MissionArtifact`). */
   artifacts?: MissionArtifact[];
+  /** The lead's latest one-line note on the card (`notePlan`, node/budget.ts): what it said in a turn that changed or unblocked the plan. */
+  note?: PlanNote;
 };
+
+/** A plan card's note line, and when it was written. */
+export type PlanNote = { text: string; at: string };
 
 /** A routine's occurrence, on the mission it started: notify says when its result is posted. */
 export type RoutineLink = { id: string; runId: string; title: string; notify: "always" | "needed" | "never"; trigger?: string };
@@ -295,6 +300,7 @@ function project(mission: NodeMission, rows: NodeStep[], leadHandle: string): Pl
     deferred: storedDeferred(mission),
     routine: mission.routine && typeof mission.routine === "object" ? (mission.routine as RoutineLink) : null,
     ...(artifactsOf(mission).length ? { artifacts: artifactsOf(mission) } : {}),
+    ...(noteOf(mission) ? { note: noteOf(mission)! } : {}),
     steps: steps.map((step, index) => {
       const row = rows[index]!;
       const holder = heldBy(view, step);
@@ -372,6 +378,7 @@ function effectRow(effect: Effect, mission: NodeMission, steps: StepState[], ver
   if (effect.kind === "report") return { kind: "report", key: effect.key ?? `report:${version}`, payload: { judgement: effect.judgement, leadNodeId: mission.leadNodeId } };
   if (effect.kind === "replan") return { kind: "replan", key: effect.key ?? `replan:${version}`, payload: { steps: effect.steps, judgement: effect.judgement, leadNodeId: mission.leadNodeId } };
   if (effect.kind === "decide") return { kind: "decide", key: effect.key ?? `decide:${effect.stepId}:${effect.attempt}`, payload: { stepId: effect.stepId, attempt: effect.attempt, why: effect.why } };
+  if (effect.kind === "unblock") return { kind: "unblock", key: `unblock:${effect.stepId}:${effect.attempt}`, payload: { stepId: effect.stepId, attempt: effect.attempt, why: effect.why, leadNodeId: mission.leadNodeId } };
   return { kind: "expire_cards", key: `expire:${effect.steps?.join(",") ?? "all"}:${version}`, payload: { steps: effect.steps, why: effect.why } };
 }
 
@@ -395,7 +402,7 @@ export async function mutateMission(ctx: Ctx, planId: string, change: Change, op
       const card = await tx.nodeMessage.findUnique({ where: { id: planId } });
       return { mission, rows, leadHandle, card, changed: false, kicked: false };
     }
-    if (options.settle !== false) settle(draft, new Date().toISOString(), { replanTurns: activeHeuristics().escalation.replanTurns });
+    if (options.settle !== false) settle(draft, new Date().toISOString(), activeHeuristics().escalation);
     const now = new Date();
     for (const step of draft.steps) {
       if (!draft.dirty.has(step.id)) continue;
@@ -893,9 +900,11 @@ export async function runIsStale(db: Db, run: { planId: string | null; planStep:
 
 /**
  * Stops plans: their steps that have not ended, and the agent runs those steps started. By room (the
- * room's Stop), by node (pausing it: the plans it leads and its own steps), or one plan.
+ * room's Stop), by node (pausing it: the plans it leads and its own steps), or one plan. Returns how many
+ * missions it stopped work in; `counted` keeps the missions across calls (a stop of every node in a room),
+ * so a mission with steps of several nodes counts once.
  */
-export async function stopPlans(app: FastifyInstance, where: { roomId?: string; nodeId?: string; planId?: string; userId: string }): Promise<number> {
+export async function stopPlans(app: FastifyInstance, where: { roomId?: string; nodeId?: string; planId?: string; userId: string }, counted: Set<string> = new Set()): Promise<number> {
   const db = app.prisma;
   const cards = where.roomId ? await db.nodeMessage.findMany({ where: { kind: "plan", roomId: where.roomId, userId: where.userId }, select: { id: true } }) : [];
   const missions = await db.nodeMission.findMany({
@@ -942,7 +951,8 @@ export async function stopPlans(app: FastifyInstance, where: { roomId?: string; 
       }
       return undefined;
     }, { settle: !whole });
-    stopped += 1;
+    if (!counted.has(mission.id)) stopped += 1;
+    counted.add(mission.id);
   }
   return stopped;
 }
@@ -1415,4 +1425,32 @@ export async function storeStepPacket(db: PrismaClient, planId: string, stepId: 
     });
     return packet;
   });
+}
+
+/** The lead's note as stored on its mission (node_missions.note), when there is one. */
+function noteOf(mission: Pick<NodeMission, "note">): PlanNote | null {
+  const note = mission.note as Partial<PlanNote> | null;
+  return note && typeof note.text === "string" && note.text.trim() && typeof note.at === "string" ? { text: note.text, at: note.at } : null;
+}
+
+/**
+ * The lead's one-line note on its plan card (node/budget.ts): while the plan runs, what it wrote in a turn that
+ * changed, re-planned or unblocked the plan shows here instead of as a message. The latest note replaces the one
+ * before; an empty one clears it. False when the mission has ended.
+ */
+export async function notePlan(app: FastifyInstance, planId: string, text: string): Promise<boolean> {
+  const line = truncateText(text.replace(/\s+/g, " ").trim(), 300);
+  let noted = false;
+  await mutateMission(
+    { prisma: app.prisma, app },
+    planId,
+    async (draft, _mission, { tx }) => {
+      if (missionEnded(draft.mission.status) || draft.mission.status === "draft") return false;
+      await tx.nodeMission.update({ where: { id: planId }, data: { note: line ? ({ text: line, at: new Date().toISOString() } satisfies PlanNote) : Prisma.DbNull } });
+      noted = true;
+      return undefined;
+    },
+    { settle: false },
+  );
+  return noted;
 }

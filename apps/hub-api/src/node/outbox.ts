@@ -5,8 +5,9 @@
  * carries it as its client id.
  *
  * Kinds: turn (a step's attempt starts: straight to a coding agent, or a turn of its node), report (the
- * lead's report turn), replan (the lead's one re-plan turn for stuck steps), decide (the owner's card for
- * a stuck step), expire_cards, and wake (an agent run ended: its node's turn, written with the run's
+ * lead's report turn), replan (the lead's one re-plan turn for stuck steps), unblock (the lead's turn for a
+ * step that ended stuck while others still work, node/escalation.ts), decide (the owner's card for a stuck
+ * step), expire_cards, and wake (an agent run ended: its node's turn, written with the run's
  * reportedAt so the end is taken once).
  *
  * A change kicks the dispatcher right after its commit; a sweep every few seconds picks up rows a
@@ -22,6 +23,7 @@ import { closeComputerQuestion } from "./device-tool-decisions.js";
 import type { AttemptReason, Stuck } from "./missions-core.js";
 import { dispatchStep, packetWho, stepPacket } from "./dispatch.js";
 import { helperRoomOf } from "./helpers.js";
+import { UNBLOCK_REASON, unblockNote } from "./escalation.js";
 import { parseReport } from "./report.js";
 
 const CLAIM_MS = 60_000;
@@ -85,6 +87,7 @@ async function deliver(app: FastifyInstance, row: NodeOutbox): Promise<void> {
   if (row.kind === "turn") return deliverTurn(app, row, plan.data, plan.message.roomId, payload);
   if (row.kind === "report") return deliverReport(app, row, plan.data, payload);
   if (row.kind === "replan") return deliverReplan(app, row, plan.data);
+  if (row.kind === "unblock") return deliverUnblock(app, row, plan.data, payload);
   if (row.kind === "decide") return deliverDecide(app, row, plan.data, payload);
   if (row.kind === "expire_cards") await expireCards(app, planId, Array.isArray(payload.steps) ? (payload.steps as string[]) : null, String(payload.why ?? "Its work ended."));
 }
@@ -174,6 +177,29 @@ async function deliverReplan(app: FastifyInstance, row: NodeOutbox, data: PlanDa
     operationId: row.operationId,
   });
   if (!queued) await replanSkipped(app, data.missionId);
+}
+
+/**
+ * The lead's turn for a step that ended stuck while other steps still work (missions-core.ts `settle`). It is a
+ * plan's turn: never merged with a conversation, never stopped by a new message. Nothing to do once the step moved
+ * on or the mission stopped running (its re-plan or report turn carries the step then). A lead that cannot take it
+ * (paused or gone) leaves the step to the ladder: its owner is asked once nothing else can run.
+ */
+async function deliverUnblock(app: FastifyInstance, row: NodeOutbox, data: PlanData, payload: Record<string, unknown>): Promise<void> {
+  const stepId = String(payload.stepId ?? "");
+  const attempt = Number(payload.attempt ?? 0);
+  const step = data.steps.find((candidate) => candidate.id === stepId);
+  const last = step?.attempts.at(-1);
+  if (!step || !last || last.n !== attempt || last.decision || step.supersededBy || data.status !== "running") return;
+  await enqueueTurn(app, {
+    nodeId: data.leadNodeId,
+    roomId: data.originRoomId,
+    reason: UNBLOCK_REASON,
+    note: unblockNote(data, [step.id]),
+    planId: data.missionId,
+    private: data.originPrivate,
+    operationId: row.operationId,
+  });
 }
 
 /** What the owner's card for a stuck step asks, and what each answer does. */

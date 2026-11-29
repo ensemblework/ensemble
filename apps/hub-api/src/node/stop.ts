@@ -169,9 +169,11 @@ export async function stopWork(app: FastifyInstance, room: NodeRoom, accountId: 
   for (const member of memberships) {
     for (const conversationId of [member.conversationId, member.privateConversationId]) if (conversationId) abortAssistantTurn(conversationId);
   }
+  // Plans, not nodes: a mission with steps of several of these nodes counts once.
+  const counted = new Set<string>();
   let plans = 0;
-  if (scope === "all") for (const nodeId of nodeIds) plans += await stopPlans(app, { nodeId, userId: accountId });
-  else plans += await stopPlans(app, { roomId: room.id, userId: accountId });
+  if (scope === "all") for (const nodeId of nodeIds) plans += await stopPlans(app, { nodeId, userId: accountId }, counted);
+  else plans += await stopPlans(app, { roomId: room.id, userId: accountId }, counted);
   // Runs its plans had are stopped with them; the rest stop here.
   const runs = await liveRuns(app, nodeIds, roomId);
   await stopRuns(app, accountId, runs);

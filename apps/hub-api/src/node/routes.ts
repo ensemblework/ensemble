@@ -195,9 +195,10 @@ async function roomList(prisma: PrismaClient, accountId: string) {
     rooms.map(async (row) => {
       // A room with other people has two tabs, each with its own read mark: the Room (shared) and My crew (private).
       const tabs = row.room.kind === "room";
-      const notMine = { NOT: { authorKind: "human", userId: accountId } };
+      // Unread is news: not the reader's own messages, nor status lines (joins, stops, reminders).
+      const notMine = { NOT: [{ authorKind: "human", userId: accountId }, { kind: "status" }] };
       const [last, unread, crew, view] = await Promise.all([
-        // Cards inside a plan card are not separate messages: no preview, no unread.
+        // Cards inside a plan card (a step's run, permission or computer card) are not separate messages: no preview, no unread.
         prisma.nodeMessage.findFirst({ where: { roomId: row.roomId, planId: null, ...visibleWhere(accountId), ...joinedFilter(row.room.kind, row.joinedAt) }, orderBy: { seq: "desc" } }),
         prisma.nodeMessage.count({ where: { roomId: row.roomId, planId: null, seq: { gt: row.readSeq }, ...(tabs ? { visibleTo: { isEmpty: true } } : visibleWhere(accountId)), ...joinedFilter(row.room.kind, row.joinedAt), ...notMine } }),
         tabs ? prisma.nodeMessage.count({ where: { roomId: row.roomId, planId: null, seq: { gt: row.readSeqCrew }, visibleTo: { has: accountId }, ...joinedFilter(row.room.kind, row.joinedAt), ...notMine } }) : Promise.resolve(0),

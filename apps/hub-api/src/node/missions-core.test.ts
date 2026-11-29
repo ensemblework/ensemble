@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  beginUnblock,
   conclude,
   decide,
   draftOf,
+  endUnblock,
+  escalateRepeated,
   finalStatus,
   finish,
   heldBy,
@@ -359,4 +362,133 @@ test("re-plan turns count along a replacement: a replacement that gets stuck too
 test("a mission with no step done is never a success", () => {
   assert.equal(finalStatus([]), "stopped");
   assert.equal(finalStatus([step("s1", "research", [], { status: "done", outcome: "done" })]), "succeeded");
+});
+
+/** Two builders side by side, each checked: one of them gets stuck while the other works (the production crew of 26 Nov). */
+function sideBySide(): Draft {
+  return mission([step("s1", "build"), step("s2", "build"), step("t1", "verify", ["s1", "s2"], { verifies: "s1" })], 3, true);
+}
+const blocked = (summary: string): StepReport => ({ outcome: "blocked", summary, blockedBy: "missing_access" });
+const LATER = "2026-11-01T10:05:00.000Z";
+
+test("F1: a step that ends blocked while another still works wakes its lead at once, once per attempt", () => {
+  const draft = sideBySide();
+  settle(draft, NOW);
+  draft.effects = [];
+  finish(draft, "s1", { status: "blocked", result: "The computer went offline.", report: blocked("The computer went offline.") }, NOW);
+  settle(draft, NOW);
+  assert.equal(draft.mission.status, "running", "the plan goes on: s2 still works");
+  assert.deepEqual(effects(draft, "unblock").map((row) => [row.stepId, row.attempt, row.why]), [["s1", 1, "stuck"]]);
+  assert.equal(stepById(draft, "s1")!.attempts.at(-1)!.escalation?.unblock, NOW);
+  assert.deepEqual(effects(draft, "replan"), [], "no re-plan while other work runs");
+  // Settling again (another step's progress) does not wake the lead twice for the same attempt.
+  draft.effects = [];
+  settle(draft, LATER);
+  assert.deepEqual(effects(draft, "unblock"), []);
+});
+
+test("a check that failed beyond the automatic repair wakes the lead too; a scheduled repair does not", () => {
+  const draft = mission([step("b1", "build"), step("t1", "verify", ["b1"], { verifies: "b1" }), step("w1", "write")], 3, true);
+  settle(draft, NOW);
+  finish(draft, "b1", { status: "done", result: "Built.", report: built("c1") }, NOW);
+  settle(draft, NOW);
+  draft.effects = [];
+  finish(draft, "t1", { status: "done", result: "FAIL", report: fail("Row 3 lost a cell", "c1") }, NOW);
+  settle(draft, NOW);
+  assert.deepEqual(effects(draft, "unblock"), [], "the repair is automatic: nobody is woken");
+  finish(draft, "b1", { status: "done", result: "Fix 1", report: built("c2") }, NOW);
+  settle(draft, NOW);
+  draft.effects = [];
+  finish(draft, "t1", { status: "done", result: "FAIL", report: fail("Row 9 lost a cell", "c2") }, NOW);
+  settle(draft, NOW);
+  assert.equal(stepById(draft, "w1")!.status, "working");
+  assert.deepEqual(effects(draft, "unblock").map((row) => row.stepId), ["t1"], "the same failure twice: the lead judges it now");
+});
+
+test("the unblock turn takes its steps, the ladder waits for it, and once it ran it counts as the re-plan turn", () => {
+  const draft = sideBySide();
+  settle(draft, NOW);
+  finish(draft, "s1", { status: "blocked", result: "No access.", report: blocked("No access.") }, NOW);
+  settle(draft, NOW);
+  assert.deepEqual(beginUnblock(draft, "turn-a", NOW), ["s1"]);
+  assert.deepEqual(beginUnblock(draft, "turn-b", NOW), [], "another chain finds nothing to take");
+  assert.deepEqual(beginUnblock(draft, "turn-a", NOW), ["s1"], "the same chain (resumed, or tried again) takes it again");
+  // s2 finishes while the lead's turn still runs: the ladder waits for it rather than asking the owner now.
+  draft.effects = [];
+  finish(draft, "s2", { status: "done", result: "Built.", report: built("c9") }, NOW);
+  settle(draft, NOW);
+  assert.equal(draft.mission.status, "running");
+  assert.deepEqual(draft.effects.filter((row) => row.kind !== "expire_cards"), []);
+  // The lead left it: no second re-plan turn, its owner gets the card.
+  assert.equal(endUnblock(draft, "turn-a", LATER), true);
+  assert.equal(endUnblock(draft, "turn-a", LATER), false, "ended once");
+  settle(draft, LATER);
+  assert.deepEqual(effects(draft, "replan"), []);
+  assert.deepEqual(effects(draft, "decide").map((row) => [row.stepId, row.why]), [["s1", "stuck"]]);
+});
+
+test("an unblock turn that never ran leaves the re-plan rung; one that never ended is waited for only so long", () => {
+  const skipped = sideBySide();
+  settle(skipped, NOW);
+  finish(skipped, "s1", { status: "blocked", result: "No access.", report: blocked("No access.") }, NOW);
+  settle(skipped, NOW);
+  finish(skipped, "s2", { status: "done", result: "Built.", report: built("c9") }, NOW);
+  skipped.effects = [];
+  settle(skipped, NOW);
+  assert.equal(skipped.mission.status, "replanning", "the lead never had its turn: it gets the re-plan turn");
+  assert.deepEqual(beginUnblock(skipped, "late", NOW), [], "a mission that no longer runs has no unblock turn: the re-plan carries it");
+
+  const hung = sideBySide();
+  settle(hung, NOW);
+  finish(hung, "s1", { status: "blocked", result: "No access.", report: blocked("No access.") }, NOW);
+  settle(hung, NOW);
+  beginUnblock(hung, "turn-a", NOW);
+  finish(hung, "s2", { status: "done", result: "Built.", report: built("c9") }, NOW);
+  hung.effects = [];
+  settle(hung, "2026-11-01T10:20:00.000Z", { replanTurns: 1, unblock: true, unblockMinutes: 30 });
+  assert.deepEqual(effects(hung, "decide"), [], "20 minutes: still waiting for the lead");
+  settle(hung, "2026-11-01T10:31:00.000Z", { replanTurns: 1, unblock: true, unblockMinutes: 30 });
+  assert.deepEqual(effects(hung, "decide").map((row) => row.stepId), ["s1"], "30 minutes: the owner's card");
+});
+
+test("the same failure three times goes to the owner at once, other work running or not; unblocking can be turned off", () => {
+  const draft = mission([step("b1", "build"), step("t1", "verify", ["b1"], { verifies: "b1" }), step("w1", "write")], 3, true);
+  settle(draft, NOW);
+  finish(draft, "b1", { status: "done", result: "Built.", report: built("c1") }, NOW);
+  settle(draft, NOW);
+  finish(draft, "t1", { status: "done", result: "FAIL", report: fail("Row 1 lost a cell", "c1") }, NOW);
+  settle(draft, NOW);
+  finish(draft, "b1", { status: "done", result: "Fix 1", report: built("c2") }, NOW);
+  settle(draft, NOW);
+  finish(draft, "t1", { status: "done", result: "FAIL", report: fail("Row 2 lost a cell", "c2") }, NOW);
+  settle(draft, NOW);
+  assert.deepEqual(effects(draft, "unblock").map((row) => row.stepId), ["t1"]);
+  // The lead had it checked again as it was, and it failed the same way a third time.
+  assert.equal(decide(draft, "t1", { by: "lead", how: "retry", at: NOW }), true);
+  finish(draft, "t1", { status: "done", result: "FAIL", report: fail("Row 3 lost a cell", "c2") }, NOW);
+  draft.effects = [];
+  settle(draft, NOW);
+  assert.equal(stepById(draft, "w1")!.status, "working");
+  assert.deepEqual(effects(draft, "unblock"), []);
+  assert.deepEqual(effects(draft, "decide").map((row) => row.stepId), ["t1"], "its owner decides, now");
+
+  const off = sideBySide();
+  settle(off, NOW, { replanTurns: 1, unblock: false });
+  finish(off, "s1", { status: "blocked", result: "No access.", report: blocked("No access.") }, NOW);
+  settle(off, NOW, { replanTurns: 1, unblock: false });
+  assert.deepEqual(effects(off, "unblock"), []);
+});
+
+test("the watchdog's same-error rule goes to the lead first, its owner last", () => {
+  const draft = sideBySide();
+  settle(draft, NOW, { replanTurns: 1, unblock: false });
+  finish(draft, "s1", { status: "blocked", result: "npm install failed: EACCES", report: blocked("npm install failed: EACCES") }, NOW);
+  settle(draft, NOW, { replanTurns: 1, unblock: false });
+  draft.effects = [];
+  assert.equal(escalateRepeated(draft, "s1", NOW), "lead");
+  assert.deepEqual(effects(draft, "unblock").map((row) => [row.stepId, row.why]), [["s1", "same_error"]]);
+  assert.equal(escalateRepeated(draft, "s1", NOW), "owner", "the lead already heard it: its owner is asked");
+  assert.deepEqual(effects(draft, "decide").map((row) => [row.stepId, row.why]), [["s1", "same_error"]]);
+  assert.equal(escalateRepeated(draft, "s1", NOW), null, "once");
+  assert.equal(escalateRepeated(draft, "s2", NOW), null, "a working step is not stuck");
 });

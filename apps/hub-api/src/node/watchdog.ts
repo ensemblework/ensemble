@@ -11,7 +11,7 @@
  * Work (`checkWork`, numbers in node/heuristics.ts `stall`): plan steps and their node turns that stopped
  * moving, missions with no progress, the same failure again and again, and cards left waiting. Each
  * finding is acted on once: on the step's attempt, on `node_missions.watchdog` or on the card, claimed in
- * the transaction that acts.
+ * the transaction that acts. Findings about a plan go to its lead first (an unblock turn) and its owner last.
  */
 import { createHash } from "node:crypto";
 import type { FastifyInstance } from "fastify";
@@ -21,7 +21,8 @@ import { enqueueTurn } from "./queue.js";
 import { recordSessionEvent } from "./session-queue.js";
 import { answersQuestions, questionRefusal } from "./session-questions.js";
 import { laddered, mutateMission, PLAN_DECISION_CARD, runIsStale, stepCardsWaiting, stepLive, stepRuns } from "./plans.js";
-import { escalateToOwner, lastAttempt, sameErrors, stallStep, stuck, type Attempt, type Effect } from "./missions-core.js";
+import { escalateRepeated, lastAttempt, sameErrors, stallStep, stuck, type Attempt, type Effect } from "./missions-core.js";
+import { overdueUnblocks } from "./escalation.js";
 import { activeHeuristics, type StallRules } from "./heuristics.js";
 import { postMessage } from "./store.js";
 import { recordDecision } from "./trace.js";
@@ -382,7 +383,7 @@ export async function checkSessions(app: FastifyInstance, now = Date.now()): Pro
 // ---------------------------------------------------------------------------------------------
 // Work that stopped moving: plan steps, missions and the cards they wait on
 
-export type WorkFinding = { rule: "step_stalled" | "mission_stalled" | "same_error" | "card_waiting"; missionId: string; stepId?: string; action: string };
+export type WorkFinding = { rule: "step_stalled" | "mission_stalled" | "same_error" | "card_waiting" | "unblock_overdue"; missionId: string; stepId?: string; action: string };
 
 const shortHash = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 12);
 
@@ -474,23 +475,29 @@ async function stalledMission(app: FastifyInstance, mission: NodeMission & { ste
   return [{ rule: "mission_stalled", missionId: mission.id, action }];
 }
 
-/** The same failure `sameError` times in one mission: the stuck step's owner gets the card at once, once per failure. */
+/**
+ * The same failure `sameError` times in one mission, once per failure: the stuck step's lead hears it at once (an
+ * unblock turn) when it has not been woken for that attempt yet; otherwise its owner gets the card.
+ */
 async function repeatedErrors(app: FastifyInstance, mission: NodeMission & { steps: NodeStep[] }, rules: StallRules, now: number): Promise<WorkFinding[]> {
   if (!laddered(mission)) return [];
+  const ladder = activeHeuristics(app.log).escalation;
   const raised = record(mission.watchdog);
   const found: WorkFinding[] = [];
   for (const hit of sameErrors(mission.steps.map((row) => ({ id: row.id, attempts: (Array.isArray(row.attempts) ? row.attempts : []) as unknown as Attempt[] })), rules.sameError)) {
     const condition = `same_error:${shortHash(hit.signature)}`;
     if (condition in raised) continue;
-    let escalated = false;
+    let escalated: "lead" | "owner" | null = null;
     await mutateMission({ prisma: app.prisma, app }, mission.id, async (draft, _row, { tx }) => {
-      if (!escalateToOwner(draft, hit.stepId, "same_error", new Date(now).toISOString())) return false;
-      escalated = await claimMission(tx, mission.id, condition);
-      return escalated ? undefined : false;
+      const to = escalateRepeated(draft, hit.stepId, new Date(now).toISOString(), ladder);
+      if (!to || !(await claimMission(tx, mission.id, condition))) return false;
+      escalated = to;
+      return undefined;
     });
     if (!escalated) continue;
-    found.push({ rule: "same_error", missionId: mission.id, stepId: hit.stepId, action: "ask_owner" });
-    await recordDecision(app, { userId: mission.userId, nodeId: mission.leadNodeId, kind: "escalation", inputs: { rule: "same_error", missionId: mission.id, stepId: hit.stepId, count: hit.count, min: rules.sameError }, choice: { action: "ask_owner" } });
+    const action = escalated === "lead" ? "tell_lead" : "ask_owner";
+    found.push({ rule: "same_error", missionId: mission.id, stepId: hit.stepId, action });
+    await recordDecision(app, { userId: mission.userId, nodeId: mission.leadNodeId, kind: "escalation", inputs: { rule: "same_error", missionId: mission.id, stepId: hit.stepId, count: hit.count, min: rules.sameError }, choice: { action } });
   }
   return found;
 }
@@ -540,8 +547,11 @@ export async function checkWork(app: FastifyInstance, now = Date.now()): Promise
   const rules = activeHeuristics(app.log).stall;
   const missions = await app.prisma.nodeMission.findMany({ where: { status: { in: ["running", "replanning", "reporting"] } }, include: { steps: { orderBy: { position: "asc" } } }, orderBy: { updatedAt: "asc" }, take: 200 });
   const found: WorkFinding[] = [];
+  const ladder = activeHeuristics(app.log).escalation;
   for (const mission of missions) {
     try {
+      // An unblock turn of the lead that never said it ended: the ladder goes on without it.
+      if (mission.status === "running" && (await overdueUnblocks(app, mission, ladder.unblockMinutes, now))) found.push({ rule: "unblock_overdue", missionId: mission.id, action: "settle_again" });
       if (mission.status === "running") found.push(...(await stalledSteps(app, mission, rules, now)));
       found.push(...(await repeatedErrors(app, mission, rules, now)));
       found.push(...(await stalledMission(app, mission, rules, now)));

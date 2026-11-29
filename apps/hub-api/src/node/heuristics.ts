@@ -1,7 +1,8 @@
 /**
  * The numbers Ensemble Node decides with (docs/35 §4, §5.7, §6.2-6.3), in one versioned config: the
  * router's brakes, the group modes' deadline, how big a plan may be, how far a stuck step climbs before its
- * owner is asked, and the watchdog's stall rules. None is a limit of Ensemble's own on work: they are brakes
+ * owner is asked, the watchdog's stall rules, the crew's posting budget and how long a turn waits for an
+ * offline computer. None is a limit of Ensemble's own on work: they are brakes
  * on runaway planning and waiting, with generous defaults. Every decision it records (`node_decisions`,
  * node/trace.ts) names the config's version and hash, so a decision can be judged again under other numbers.
  *
@@ -17,7 +18,7 @@ const limit = (value: number) => z.number().int().min(1).max(1_000).default(valu
 
 export const NodeHeuristics = z.object({
   /** Change it with every change of the defaults; recorded on each decision. */
-  version: z.string().max(40).default("2026-11-22.2"),
+  version: z.string().max(40).default("2026-11-29.1"),
   router: z
     .object({
       /** Node messages in a row in a room (not a helper's room) after which a node's message wakes nobody. */
@@ -58,8 +59,28 @@ export const NodeHeuristics = z.object({
   /** The escalation ladder for a stuck step (node/missions-core.ts `settle`): re-plan turns of its lead before its owner gets a card. */
   escalation: z
     .object({
-      /** Re-plan turns the lead gets for one step that is blocked, failed the same way twice, or holds a conflict. */
+      /** Re-plan turns the lead gets for one step that is blocked, failed the same way twice, or holds a conflict (an unblock turn that ran counts as one). */
       replanTurns: z.number().int().min(0).max(20).default(1),
+      /** A step that ends stuck while other steps still work wakes its lead at once, once per attempt (an `unblock` turn, node/escalation.ts). */
+      unblock: z.boolean().default(true),
+      /** How long the ladder waits for an unblock turn that started and never said it ended, before it takes the next rung anyway. */
+      unblockMinutes: limit(30),
+    })
+    .default({}),
+  /** The crew's posting budget (node/budget.ts): node texts in a crew that reach the owner's chat as messages. */
+  posting: z
+    .object({
+      /** Node texts in a row, with no owner message in between, after which the next folds into the plan card's note (or is dropped when no plan runs). */
+      streak: limit(2),
+    })
+    .default({}),
+  /** A node turn whose model runs on its owner's paired computer while none is online (node/queue.ts `parkOffline`). */
+  offline: z
+    .object({
+      /** How long the turn waits for the computer to come back before its step ends blocked (its plan's lead decides then). */
+      waitMinutes: limit(30),
+      /** How often a waiting turn checks whether the computer is back. */
+      checkSeconds: z.number().int().min(5).max(3_600).default(30),
     })
     .default({}),
   /** The watchdog's rules for work that stopped moving (node/watchdog.ts `checkWork`). */
@@ -79,6 +100,7 @@ export const NodeHeuristics = z.object({
 export type NodeHeuristics = z.infer<typeof NodeHeuristics>;
 export type RouterBrakes = NodeHeuristics["router"];
 export type StallRules = NodeHeuristics["stall"];
+export type PostingRules = NodeHeuristics["posting"];
 
 export const DEFAULT_NODE_HEURISTICS: NodeHeuristics = NodeHeuristics.parse({});
 
