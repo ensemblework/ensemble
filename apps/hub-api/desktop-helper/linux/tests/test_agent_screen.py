@@ -264,12 +264,27 @@ class Services(unittest.TestCase):
             # Their profiles on the agent screen (its own config folder) are past their first run.
             self.assertTrue(os.path.isfile(os.path.join(config, "google-chrome", "First Run")))
             self.assertTrue(os.path.isfile(os.path.join(config, "chromium", "First Run")))
+            # No What's New page (Chrome's own pages have no address the agent can read) and a blank page to start on.
+            import json
+
+            with open(os.path.join(config, "google-chrome", "Local State")) as handle:
+                self.assertGreaterEqual(json.load(handle)["browser"]["last_whats_new_version"], 1000)
+            with open(os.path.join(config, "google-chrome", "Default", "Preferences")) as handle:
+                prefs = json.load(handle)
+            self.assertEqual(prefs["session"], {"restore_on_startup": 4, "startup_urls": ["about:blank"]})
+            # A profile already used keeps its other settings.
+            with open(os.path.join(config, "google-chrome", "Default", "Preferences"), "w") as handle:
+                json.dump({"session": {"restore_on_startup": 1}, "bookmark_bar": {"show_on_all_tabs": True}}, handle)
             self.assertFalse(os.path.exists(os.path.join(mine, "org.gnome.Calculator.desktop")))
             # Again: the flags once; a browser no longer installed loses its entry.
             os.unlink(os.path.join(system, "chromium.desktop"))
             self.assertEqual(screen.browser_entries([root], mine, config), ["google-chrome.desktop"])
             with open(os.path.join(mine, "google-chrome.desktop")) as handle:
                 self.assertEqual(handle.read().count("--no-first-run"), 3)
+            with open(os.path.join(config, "google-chrome", "Default", "Preferences")) as handle:
+                prefs = json.load(handle)
+            self.assertEqual(prefs["session"]["startup_urls"], ["about:blank"])
+            self.assertEqual(prefs["bookmark_bar"], {"show_on_all_tabs": True})
             self.assertFalse(os.path.exists(os.path.join(mine, "chromium.desktop")))
 
 

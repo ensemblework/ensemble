@@ -43,7 +43,7 @@ import signal
 import stat
 import subprocess
 import time
-from typing import Callable, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 from xml.sax.saxutils import escape
 
 from .apps import desktop_entry, exec_program, read_entry, sandbox_of
@@ -380,12 +380,35 @@ def _with_browser_flags(value: str) -> str:
     return f"{head.group(1)} {BROWSER_FLAGS}{value[head.end():]}" if head else value
 
 
+def _merge_json(path: str, values: Mapping[str, Mapping[str, Any]]) -> None:
+    """Sets `values` (one level of groups) in a browser's JSON settings file, keeping the rest. A file that is
+    not a JSON object is left alone."""
+    data: Any = {}
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except FileNotFoundError:
+        data = {}
+    except (OSError, ValueError):
+        return
+    if not isinstance(data, dict):
+        return
+    for group, entries in values.items():
+        current = data.get(group)
+        data[group] = {**(current if isinstance(current, dict) else {}), **entries}
+    temporary = f"{path}.{secrets.token_hex(4)}.part"
+    with open(temporary, "w", encoding="utf-8") as handle:
+        json.dump(data, handle)
+    os.replace(temporary, path)
+
+
 def browser_entries(data_dirs: Iterable[str], applications: str, config_home: str) -> list[str]:
     """Chromium-family browsers open on the agent screen on a page, not on their first-run screens (a "Sign in
     to Chrome" page the agent cannot read, so never clicks): for the agent session only, an entry of the same
     name in its own data folder, read first, whose every command line adds `--no-first-run
     --no-default-browser-check`, and each one's profile there (its own config folder) marked past its first
-    run. Snap and Flatpak browsers are not seen there at all. Entries of browsers that went are removed.
+    run, its What's New page seen, and `about:blank` its start page. Snap and Flatpak browsers are not seen
+    there at all. Entries of browsers that went are removed.
     Answers the names written."""
     os.makedirs(applications, mode=0o700, exist_ok=True)
     written = []
@@ -407,8 +430,12 @@ def browser_entries(data_dirs: Iterable[str], applications: str, config_home: st
             handle.write("\n".join(lines) + "\n")
         os.replace(temporary, os.path.join(applications, name))
         profile = os.path.join(config_home, folder)
-        os.makedirs(profile, mode=0o700, exist_ok=True)
+        os.makedirs(os.path.join(profile, "Default"), mode=0o700, exist_ok=True)
         open(os.path.join(profile, "First Run"), "a", encoding="utf-8").close()
+        # No What's New tab, and a blank page to start on: the browser's own pages have no address the agent can
+        # read, so the floor never lets it type there.
+        _merge_json(os.path.join(profile, "Local State"), {"browser": {"last_whats_new_version": 9999}})
+        _merge_json(os.path.join(profile, "Default", "Preferences"), {"session": {"restore_on_startup": 4, "startup_urls": ["about:blank"]}})
         written.append(name)
     for name in os.listdir(applications):
         if name.endswith(".desktop") and name not in written and BROWSER_MARK in read_entry(os.path.join(applications, name)):
