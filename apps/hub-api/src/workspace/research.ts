@@ -653,7 +653,7 @@ export async function newsSearch(
   const topSources = top.some((hit) => hit.featured) ? "Techmeme's front page and Google News's top stories" : "Google News's top stories";
   const topNote = () =>
     topic && top.length
-      ? `The first ${topCount} are ${topSources} for ${topic.name} now. The first ${bigCount} (big: true) are the day's main stories: on Techmeme (featured) or carried by two or more major outlets, those more outlets carry first (outlets: who carries each). Pick "the biggest" from these only${bigCount < 3 ? `; there are only ${bigCount}, so say the rest are smaller` : ""}; the top stories after them are carried by smaller outlets. Give each story's date and its original publisher (Google News links open through Google News, the publisher beside each).`
+      ? `The first ${topCount} are ${topSources} for ${topic.name} now. The first ${bigCount} (big: true) are the day's main stories: on Techmeme (featured) or carried by two or more major outlets, those more outlets carry first (outlets: who carries each). Pick "the biggest" from these only${bigCount < 3 ? `; there are only ${bigCount}, so say the rest are smaller` : ""}; the top stories after them are carried by smaller outlets. Give each story's date (its published date here when the article shows none) and its original publisher (Google News links open through Google News, the publisher beside each).`
       : "";
   const asked = withSites(query, options.sites);
   if (top.length >= 3) {
