@@ -34,6 +34,8 @@ const HOSTS = new Set([
   "www.bing.com",
   // The computer's keyless sources for web_search (browser/search/sources.ts): APIs made for programs.
   "hn.algolia.com",
+  // Techmeme's feed (RSS, published for syndication): the day's main tech stories, for "the biggest tech news".
+  "www.techmeme.com",
 ]);
 /** Wikipedia in any language (`en.wikipedia.org`, `pt-br.wikipedia.org`): its search API. */
 const WIKIPEDIA = /^[a-z]{2,3}(?:-[a-z]{2,4})?\.wikipedia\.org$/;
