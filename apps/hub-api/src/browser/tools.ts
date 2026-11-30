@@ -431,10 +431,10 @@ function readDeps(broker: BrowserBroker, operation: string): ReadDeps {
       // Every redirect hop is checked against the owner's rules too, not only where it lands.
       return fetchPublicFile(url, 10 * 1024 * 1024, undefined, 15_000, true, { signal, reader: true, refuseRedirect: (hop) => (ensembleAppOrigin(hop) ? "That is Ensemble itself, not a website to read." : never(hop, known)) });
     },
-    // The browser only on the public web (browser/broker.ts `publicOnly`): every request to a private address is
-    // aborted, and a page any of whose answers came from one is not read. No clean-browser fallback, which has no such guard.
+    // Ensemble's own profile, which reaches only the public web (browser/public-proxy.ts): no request of the page, its
+    // redirects, workers or sockets reaches this computer or its network. No clean-browser fallback, which has no such guard.
     browser: async (url, signal, maxChars) => {
-      const opened = await broker.open(operation, url, { profile: "search", ensembleProfile: true, publicOnly: true, clean: true });
+      const opened = await broker.open(operation, url, { profile: "search", ensembleProfile: true, clean: true });
       try {
         if (opened.error) throw new Error(`The page did not load: ${opened.error}`);
         const page = broker.pageFor(operation, opened.tab);
@@ -452,7 +452,7 @@ function readDeps(broker: BrowserBroker, operation: string): ReadDeps {
           extracted = await read();
         }
         const landed = page.url();
-        if (broker.reachedPrivate(operation, opened.tab) || !(await isPublicUrl(landed, names))) throw new Error("It led to an address on this computer or its network, which is never read.");
+        if (!broker.keptPublic(operation, opened.tab) || !(await isPublicUrl(landed, names))) throw new Error("It led to an address on this computer or its network, which is never read.");
         const known = await rules;
         return { url: landed, title: known ? hideSecrets(extracted.title, known) : extracted.title, markdown: known ? hideSecrets(extracted.markdown, known) : extracted.markdown, chars: extracted.chars, truncated: extracted.truncated };
       } finally {

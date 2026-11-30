@@ -236,6 +236,8 @@ test("human checks and pages that block automated browsing are told apart from o
   assert.equal(page({ title: "Log in", frames: ["https://newassets.hcaptcha.com/captcha/v1/abc/static/hcaptcha.html#frame=checkbox"] }), "an hCaptcha");
   assert.equal(page({ title: "Checkout", frames: ["https://challenges.cloudflare.com/cdn-cgi/challenge-platform/turnstile/if/ov2"] }), "Cloudflare's check");
   assert.equal(page({ title: "Forbidden", text: "Blocked: automated traffic is not allowed.", status: 403 }), "a block of automated browsing");
+  assert.equal(page({ title: "Captcha", text: "Verification required\nPlease complete the challenge to continue.\nI'm not a robot\nProtected by ALTCHA" }), "a captcha");
+  assert.equal(page({ title: "Search", text: "Verification required\nPlease complete the challenge to continue.\nI'm not a robot\nProtected by ALTCHA" }), "an ALTCHA check");
   // Ordinary pages: an invisible reCAPTCHA, a long article that mentions robots, a 503 that is not Amazon's, an access-denied page of an app.
   assert.equal(page({ title: "Contact us", text: "Write to us", frames: ["https://www.google.com/recaptcha/api2/anchor?ar=1&k=abc&size=invisible"] }), null);
   assert.equal(page({ title: "How captchas work", text: `${"Some sites ask: are you a robot? ".repeat(5)}${"x".repeat(5000)}` }), null);

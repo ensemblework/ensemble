@@ -101,6 +101,17 @@ test("robots.txt: only the rules for every crawler, the longest rule wins and Al
   assert.equal(robotsAllow("/private/x", rules), false);
   assert.equal(robotsAllow("/private/open/y", rules), true);
   assert.equal(robotsAllow("/data/a.json", rules), false);
+  // Percent-encoding compares as RFC 9309 says, on both sides: an encoded unreserved character is the character, hex case does not matter.
+  const encoded = robotsRules("User-agent: *\nDisallow: /%7Ejoe/\nDisallow: /a%2fb\nDisallow: /%E3%83%84\nAllow: /%62%61%7A$\nDisallow: /baz\n");
+  assert.equal(robotsAllow("/~joe/notes", encoded), false);
+  assert.equal(robotsAllow("/%7ejoe/notes", encoded), false);
+  assert.equal(robotsAllow("/a%2Fb", encoded), false, "an encoded slash stays encoded, in either case");
+  assert.equal(robotsAllow("/a/b", encoded), true, "and is not a real slash");
+  assert.equal(robotsAllow("/ツ", encoded), false);
+  assert.equal(robotsAllow("/%e3%83%84", encoded), false);
+  assert.equal(robotsAllow("/baz", encoded), true);
+  assert.equal(robotsAllow("/%62az", encoded), true);
+  assert.equal(robotsAllow("/baz/x", encoded), false);
 });
 
 test("a site's pages: from its sitemap index's sitemaps, robots.txt respected; else its links two levels down", async () => {

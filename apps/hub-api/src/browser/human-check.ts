@@ -1,6 +1,6 @@
 /**
  * Pages that are not the site but a check that a person is there, or a refusal of automated
- * browsing: captchas (reCAPTCHA, hCaptcha, Cloudflare Turnstile, DataDome, PerimeterX, Arkose),
+ * browsing: captchas (reCAPTCHA, hCaptcha, Cloudflare Turnstile, DataDome, PerimeterX, Arkose, ALTCHA),
  * "Robot or human?", Cloudflare's "Just a moment…", Google's "unusual traffic", Amazon's robot check
  * and its 503 page, Akamai's "Access Denied". A node cannot pass one and must not try; the tool's
  * answer says so (`HUMAN_CHECK_HINT`), so it hands the tab to its owner or uses another source.
@@ -38,6 +38,8 @@ const CHALLENGE_WORDS: Array<[RegExp, string]> = [
   [/\bchecking (if the site connection is secure|your browser before accessing)\b/i, "Cloudflare's check"],
   [/\benable javascript and cookies to continue\b/i, "Cloudflare's check"],
   [/\b(complete|solve) the (security check|captcha)\b/i, "a captcha"],
+  [/\bprotected by altcha\b/i, "an ALTCHA check"],
+  [/\bplease complete the challenge to continue\b/i, "a check"],
 ];
 
 /** Visible text shorter than this is a page that may be only a check. */
@@ -52,6 +54,7 @@ export function humanCheck(signs: PageSigns): string | null {
   }
   const title = signs.title.trim();
   if (/^just a moment\b/i.test(title) || /^attention required!? \| cloudflare/i.test(title)) return "Cloudflare's check";
+  if (/^captcha$/i.test(title)) return "a captcha";
   for (const [pattern, kind] of CHALLENGE_WORDS) if (pattern.test(title)) return kind;
   const text = signs.text.trim();
   if (/^access denied$/i.test(title) && /(permission to access|reference #)/i.test(text)) return "an Akamai block";

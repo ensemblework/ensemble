@@ -45,10 +45,6 @@ test("each engine's results: title, the link out of its redirect, snippet and da
     { title: "Second result", url: "https://b.example/two", snippet: "The second snippet." },
   ]);
 
-  const encoded = Buffer.from("https://d.example/bing").toString("base64").replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
-  const bing = read("bing", `<html><body><ol id="b_results"><li class="b_algo"><h2><a href="https://www.bing.com/ck/a?!&amp;&amp;p=1&amp;u=a1${encoded}&amp;ntb=1">A Bing result</a></h2><div class="b_caption"><p>Bing's snippet.</p></div></li></ol></body></html>`, "https://www.bing.com/search?q=x");
-  assert.deepEqual(bing.hits, [{ title: "A Bing result", url: "https://d.example/bing", snippet: "Bing's snippet." }]);
-
   const mojeek = read("mojeek", `<html><body><ul class="results-standard"><li><h2><a class="title" href="https://e.example/m">A Mojeek result</a></h2><p class="s">Mojeek's snippet.</p></li></ul></body></html>`, "https://www.mojeek.com/search?q=x");
   assert.deepEqual(mojeek.hits, [{ title: "A Mojeek result", url: "https://e.example/m", snippet: "Mojeek's snippet." }]);
 
@@ -57,6 +53,9 @@ test("each engine's results: title, the link out of its redirect, snippet and da
 test("a check, a refusal, a consent page, the engine's own 'no results' and a page its parser does not know are told apart", () => {
   assert.equal(read("duckduckgo", "<html><body><div class='anomaly-modal'>Unfortunately, bots use DuckDuckGo too.</div></body></html>", "https://html.duckduckgo.com/html/?q=x", 202).status, "challenge");
   assert.equal(read("mojeek", "<html><body>Forbidden</body></html>", "https://www.mojeek.com/search?q=x", 403).status, "challenge");
+  // Mojeek's ALTCHA page, a large one (its styles inline), is a check, not a page the parser does not know.
+  const altcha = `<html><head><title>Captcha</title><style>${":root{--altcha-border-width:1px}".repeat(800)}</style></head><body><h1>Verification required</h1><p>Please complete the challenge to continue.</p><label>I'm not a robot</label><p>Protected by ALTCHA</p></body></html>`;
+  assert.equal(read("mojeek", altcha, "https://www.mojeek.com/search?q=x", 200, "x").status, "challenge");
   assert.equal(read("duckduckgo", "<html><body><div class='no-results'>No results.</div></body></html>", "https://html.duckduckgo.com/html/?q=x").status, "empty");
   assert.equal(read("duckduckgo", `<html><body>${"<div class='something-new'>a result in markup nobody knows</div>".repeat(400)}</body></html>`, "https://html.duckduckgo.com/html/?q=x").status, "parser_stale");
   assert.equal(unwrapLink("javascript:alert(1)", "https://x.example/"), null);
@@ -152,18 +151,30 @@ test("sites keep the results to them, and the summary names each engine's outcom
   assert.match(webSearchSummary(none), /^No results about “quantum chromodynamics lattice”/);
 });
 
+test("when no engine can answer (each checking, paused or failing), the summary says search is not to be had here and where else to look", async () => {
+  const state = new SearchState(null);
+  const checking: LoadPage = async (_engine, url) => ({ html: JSON.stringify({ status: "challenge", hits: [], note: "an anomaly page" }), url, status: 202, check: null });
+  const first = await searchEngines({ query: "ps5 price" }, checking, { state, engines: [fake("a"), fake("b")], sleep: async () => undefined });
+  assert.match(webSearchSummary(first), /^No search engine is available on this computer right now \(a: challenge .*b: challenge/);
+  assert.match(webSearchSummary(first), /read them with web_read .*your own web search .*a search service with a key/);
+  // Both now paused: the next search asks none, and says the same.
+  const paused = await searchEngines({ query: "ps5 price today" }, checking, { state, engines: [fake("a"), fake("b")], sleep: async () => undefined });
+  assert.deepEqual(paused.tried.map((row) => row.status), ["paused", "paused"]);
+  assert.match(webSearchSummary(paused), /^No search engine is available on this computer right now/);
+});
+
 // Review of #434.
 
 test("a page that only repeats the query is not a check: a search for 'recaptcha' that finds nothing does not pause the engine", () => {
-  const bingEmpty = read("bing", `<html><body><form><input name="q" value="recaptcha v3 site:obscure.example"></form><p>There are no results for recaptcha v3 site:obscure.example</p></body></html>`, "https://www.bing.com/search?q=recaptcha", 200, "recaptcha v3 site:obscure.example");
-  assert.equal(bingEmpty.status, "empty");
+  const ddgEmpty = read("duckduckgo", `<html><body><form><input name="q" value="recaptcha v3 site:obscure.example"></form><div class="no-results">No results found for recaptcha v3 site:obscure.example</div></body></html>`, "https://html.duckduckgo.com/html/?q=recaptcha", 200, "recaptcha v3 site:obscure.example");
+  assert.equal(ddgEmpty.status, "empty");
   const mojeekEmpty = read("mojeek", `<html><body><input value="unusual fungi"><p>No results found for unusual fungi</p></body></html>`, "https://www.mojeek.com/search?q=unusual", 200, "unusual fungi");
   assert.equal(mojeekEmpty.status, "empty");
-  assert.equal(read("bing", `<html><body>Please verify you are a human to continue.</body></html>`, "https://www.bing.com/search?q=x", 200, "x").status, "challenge", "a real check still counts");
+  assert.equal(read("mojeek", `<html><body>Are you a robot? Please solve the captcha.</body></html>`, "https://www.mojeek.com/search?q=x", 200, "x").status, "challenge", "a real check still counts");
 });
 
-test("Google and Yahoo are not asked: their terms forbid automated queries", () => {
-  assert.deepEqual(SEARCH_ENGINES.map((row) => row.id), ["duckduckgo", "duckduckgo_lite", "mojeek", "bing"]);
+test("Google, Yahoo and Bing are not asked: their terms forbid automated queries or scraping", () => {
+  assert.deepEqual(SEARCH_ENGINES.map((row) => row.id), ["duckduckgo", "duckduckgo_lite", "mojeek"]);
 });
 
 test("parallel searches keep one engine's pace and budget: each asks only after the one before has", async () => {

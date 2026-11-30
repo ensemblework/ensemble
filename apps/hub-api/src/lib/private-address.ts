@@ -1,7 +1,7 @@
 /**
  * Addresses no web read may reach: private, loopback, link-local and the like (plots/ssrf.ts `isBlockedAddress`),
  * including IPv6 forms that carry an IPv4 address. Shared by the guarded fetch (assistant/tools/save-file.ts) and
- * the browser's public-only tabs (browser/broker.ts `publicOnly`).
+ * Ensemble's reading browser (browser/public-proxy.ts).
  */
 import { isBlockedAddress } from "../plots/ssrf.js";
 
