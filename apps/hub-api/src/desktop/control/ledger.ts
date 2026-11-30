@@ -8,7 +8,7 @@
  */
 import { randomBytes } from "node:crypto";
 import type { Region, Size } from "./mapping.js";
-import type { HelperElement } from "./protocol.js";
+import type { FocusInfo, HelperApp, HelperElement } from "./protocol.js";
 
 export type ScreenRef = { node: number; x: number; y: number; width: number; height: number; name: string | null; primary: boolean };
 
@@ -28,6 +28,12 @@ export type Capture = {
   /** The accessibility tree this observation read (its element ids), when it read one. */
   tree: { id: string; app: { name: string; id: string | null; pid: number | null; toolkit: string }; window: string; elements: Map<string, HelperElement> } | null;
   path: string | null;
+  /** What the desktop said was in front when it was taken (its app, window and browser pages): what a shared copy shows (owner-asked.ts). */
+  focus?: FocusInfo | null;
+  /** The apps with their windows when it was taken, read for a look the owner is to see (`share`); null when they could not be listed. */
+  apps?: HelperApp[] | null;
+  /** The same, read just before the picture: a difference holds a shared copy. */
+  appsBefore?: HelperApp[] | null;
   /** Elements only, no screenshot: its element ids may be aimed at, never coordinates. */
   treeOnly?: boolean;
 };

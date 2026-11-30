@@ -14,7 +14,7 @@ import { lstat, mkdir, readdir, realpath, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { JobEvidence, Prisma, PrismaClient } from "@prisma/client";
 import type { MediaFile, StillFile } from "../capture/media.js";
-import { EVIDENCE_KINDS, type EvidenceKind } from "../remote/contract.js";
+import { EVIDENCE_KINDS, type EvidenceKind, type ShownOnScreen } from "../remote/contract.js";
 import { within } from "../workspace/guard.js";
 import { evidenceDir, evidenceRoot, operationEvidenceDir, readEvidenceFile } from "./files.js";
 import { kindFor, MAX_EVIDENCE_PER_JOB, NODE_EVIDENCE_WINDOW_MS } from "./limits.js";
@@ -31,6 +31,8 @@ export type CapturedFile = {
   variants?: Array<{ path: string; variant: "poster" | "preview" }>;
   /** One line for the owner, what the file is (a file a node shares). */
   caption?: string;
+  /** A held capture of a screen: what it shows (desktop/control/owner-asked.ts). */
+  shown?: ShownOnScreen;
 };
 
 function details(file: MediaFile | StillFile): Record<string, number | string> {
@@ -64,7 +66,7 @@ export function capturedFiles(result: unknown): CapturedFile[] {
     const variants: CapturedFile["variants"] = [];
     if (media.poster?.path) variants.push({ path: media.poster.path, variant: "poster" });
     if (media.preview?.path) variants.push({ path: media.preview.path, variant: "preview" });
-    return [{ path: media.path, kind: KIND[media.kind], held: media.held, ...(media.reason ? { reason: media.reason } : {}), details: details(media), variants }];
+    return [{ path: media.path, kind: KIND[media.kind], held: media.held, ...(media.reason ? { reason: media.reason } : {}), ...(media.held && media.shown ? { shown: media.shown } : {}), details: details(media), variants }];
   }
   const download = result as { path?: unknown; mime?: unknown; name?: unknown; kind?: unknown } | null;
   if (download && typeof download.path === "string" && typeof download.mime === "string" && typeof download.name === "string") {
