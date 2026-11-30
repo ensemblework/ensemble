@@ -443,7 +443,7 @@ test("Ensemble's own reading profile: a tool call cannot open it; nothing in it 
 
     // web_search's own path through this profile: a (fake) engine page is opened and read.
     const engine = { id: "fake", name: "Fake", family: "fake", url: (query: string) => `${publicUrl}/engine?q=${encodeURIComponent(query)}`, read: SEARCH_ENGINES[0]!.read };
-    const found = await webSearch(broker, "job-web", { query: "small models phones" }, { engines: [engine], state: new SearchState(null) });
+    const found = await webSearch(broker, "job-web", { query: "small models phones" }, { engines: [engine], sources: [], state: new SearchState(null) });
     assert.deepEqual(found.hits.map((hit) => hit.url), ["https://docs.example.org/slm"], JSON.stringify(found.tried));
   } finally {
     await broker.shutdown();

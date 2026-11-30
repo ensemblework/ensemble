@@ -24,7 +24,11 @@ const HOSTS = new Set([
   "query2.finance.yahoo.com",
   "news.google.com",
   "www.bing.com",
+  // The computer's keyless sources for web_search (browser/search/sources.ts): APIs made for programs.
+  "hn.algolia.com",
 ]);
+/** Wikipedia in any language (`en.wikipedia.org`, `pt-br.wikipedia.org`): its search API. */
+const WIKIPEDIA = /^[a-z]{2,3}(?:-[a-z]{2,4})?\.wikipedia\.org$/;
 
 /** Answers past this are cut: a feed or an API page is far smaller. */
 const MAX_BYTES = 4_000_000;
@@ -43,6 +47,7 @@ const PACE: Record<string, { key: string; gapMs: number }> = {
   "export.arxiv.org": { key: "arXiv", gapMs: 3_000 },
   "arxiv.org": { key: "arXiv", gapMs: 3_000 },
   "api.semanticscholar.org": { key: "Semantic Scholar", gapMs: 1_100 },
+  "hn.algolia.com": { key: "Hacker News", gapMs: 1_000 },
 };
 /** A request that would wait longer than this for its turn is refused rather than queued. */
 const MAX_QUEUE_MS = 20_000;
@@ -113,11 +118,12 @@ export type ResearchRequest = {
   userAgent?: "research" | "browser";
 };
 
-const allowed = (url: URL) => url.protocol === "https:" && HOSTS.has(url.hostname);
+const allowed = (url: URL) => url.protocol === "https:" && (HOSTS.has(url.hostname) || WIKIPEDIA.test(url.hostname));
 
 /** Waits for this service's turn; refuses when the queue is already longer than `MAX_QUEUE_MS`. */
 async function paced(url: URL, service: string, signal?: AbortSignal): Promise<void> {
-  const pace = pacing ? PACE[url.hostname] : undefined;
+  // Wikimedia asks for one request at a time: about one a second here.
+  const pace = pacing ? (PACE[url.hostname] ?? (WIKIPEDIA.test(url.hostname) ? { key: "Wikipedia", gapMs: 1_000 } : undefined)) : undefined;
   if (!pace) return;
   const now = clock.now();
   const at = Math.max(now, nextSlot.get(pace.key) ?? 0);

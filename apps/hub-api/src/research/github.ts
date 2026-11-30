@@ -118,14 +118,15 @@ type ApiRepo = {
 
 const API = { service: "GitHub", accept: "application/vnd.github+json", headers: { "X-GitHub-Api-Version": "2022-11-28" } };
 
-/** GitHub's hourly limit without a sign-in is used up: when it resets. */
+/** GitHub's limit without a sign-in is used up (its search's is per minute, the rest per hour): when it resets. */
 function limitReached(reply: ResearchReply): string | null {
   if (![403, 429].includes(reply.status) || reply.headers.get("x-ratelimit-remaining") !== "0") return null;
   const reset = Number(reply.headers.get("x-ratelimit-reset"));
   const at = Number.isFinite(reset) && reset > 0 ? new Date(reset * 1000).toISOString() : null;
   const limit = reply.headers.get("x-ratelimit-limit") ?? "60";
   const whose = process.env.GITHUB_TOKEN?.trim() ? "for this server's token" : "without a sign-in";
-  return `GitHub's limit of ${limit} requests an hour ${whose} is used up${at ? ` until ${at.slice(11, 16)} UTC on ${at.slice(0, 10)}` : ""}.`;
+  const per = reply.headers.get("x-ratelimit-resource") === "search" ? "searches a minute" : "requests an hour";
+  return `GitHub's limit of ${limit} ${per} ${whose} is used up${at ? ` until ${at.slice(11, 16)} UTC on ${at.slice(0, 10)}` : ""}.`;
 }
 
 export class GitHubLimitError extends ResearchError {}

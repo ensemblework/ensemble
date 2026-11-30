@@ -95,7 +95,7 @@ test("the six skills that were regexes are bundled skills with their guidance an
     "web-files": { tool: "hub_save_file", says: /openaccess\.thecvf\.com/ },
     "sign-in": { tool: "browser_login_needed", says: /Never ask for passwords or codes in chat/ },
     "web-task": { tool: "web_task", says: /After a sign-in it goes on/ },
-    research: { tool: ["hub_web_search", "hub_deep_research"], says: /one search per thing, all in the same reply/ },
+    research: { tool: ["hub_web_search", "hub_deep_research"], says: /one search per thing, all in one reply/ },
   };
   for (const [name, { tool, says }] of Object.entries(guidance)) {
     const skill = SKILLS[name as keyof typeof SKILLS];

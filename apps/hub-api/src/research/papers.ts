@@ -5,7 +5,7 @@
  * is guessed. Neither service needs a key: Semantic Scholar without one is often busy, so arXiv carries on alone.
  * The arXiv and Semantic Scholar calls follow Hermes Agent's arxiv skill (MIT, skills/research/arxiv/SKILL.md).
  */
-import { githubRepo, linkedRepos, readmeOf, searchRepos, type RepoFacts } from "./github.js";
+import { githubRepo, linkedRepos, parseRepo, readmeOf, searchRepos, type RepoFacts } from "./github.js";
 import { decodeEntities, jsonOf, refusal, researchGet, ResearchError, xmlField } from "./http.js";
 
 export interface Paper {
@@ -456,6 +456,22 @@ async function searchedRepos(paper: Found, signal: AbortSignal | undefined, note
 }
 
 /** Links of the arXiv page as text: an anchor's address in place of its words ("this https URL"), tags dropped. */
+/**
+ * Links a paper's text gives as its own system's code by the system's name, which the general release phrases do not
+ * know: "We open-source FlashAttention-3 …", "FlashAttention-3 is available at <link>".
+ */
+export function namedReleases(text: string, name: string | null): Set<string> {
+  const found = new Set<string>();
+  if (!name || name.length < 3) return found;
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const own = new RegExp(String.raw`(?:\bwe\s+(?:will\s+|also\s+)?(?:release|open[- ]?source|publish)\s+${escaped}\b|\b${escaped}(?:'s\s+code)?\s+(?:is|are|will be|has been)\s+(?:publicly\s+|openly\s+|freely\s+)?(?:available|released|open[- ]?sourced|hosted)\b)[^.!?]{0,60}$`, "i");
+  for (const match of text.matchAll(/(?:https?:\/\/)?(?:www\.)?github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+/gi)) {
+    const repo = parseRepo(match[0]);
+    if (repo && own.test(text.slice(Math.max(0, match.index! - 160), match.index!))) found.add(`https://github.com/${repo}`.toLowerCase());
+  }
+  return found;
+}
+
 const pageText = (html: string) => decodeEntities(html.replace(/<a\b[^>]*\bhref="([^"]+)"[^>]*>[\s\S]*?<\/a>/gi, " $1 ").replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ");
 
 /**
@@ -466,7 +482,7 @@ const pageText = (html: string) => decodeEntities(html.replace(/<a\b[^>]*\bhref=
  * GitHub search on its name, judged by each README (`searchedRepos`). The chosen repository (high or medium) comes
  * with its licence and stars; `official` only at high. The rest are candidates.
  */
-export async function paperCode(reference: string, options: { signal?: AbortSignal } = {}): Promise<{ paper: Paper; repo: CodeRepo | null; candidates: CodeRepo[]; notes: string[] }> {
+export async function paperCode(reference: string, options: { signal?: AbortSignal } = {}): Promise<{ paper: Paper; repo: CodeRepo | null; candidates: CodeRepo[]; notes: string[]; checked: string[] }> {
   const { signal } = options;
   const { paper, notes } = await resolvePaper(reference, { signal });
   const soft = <T>(work: Promise<T>): Promise<T | null> =>
@@ -488,17 +504,31 @@ export async function paperCode(reference: string, options: { signal?: AbortSign
     return { ...row, confidence: "medium", how: `The paper links it ${where}, but not as its own code (it may be a benchmark, a dataset or a tool it uses).` };
   };
   const has = (level: Confidence) => candidates.some((row) => RANK[row.confidence] >= RANK[level]);
+  // Where it looked, in order, for the answer to say plainly (keyless sources first; GitHub's search, limited without a sign-in, last).
+  const checked = ["its abstract and arXiv comment"];
   let candidates: CodeRepo[] = await Promise.all([
     ...paper.codeLinks.map((url) => judged(url, true, "in its abstract or arXiv comment")),
     ...paper.otherLinks.slice(0, 3).map((url) => judged(url, false, "in its abstract or arXiv comment")),
   ]);
   if (!has("high") && paper.arxivId) {
     const page = await soft(researchGet(arxivAbs(paper.arxivId), { service: "arXiv", accept: "text/html", signal, timeoutMs: 15_000 }));
+    if (page?.status === 200) checked.push("its arXiv page");
     const fresh = page?.status === 200 ? linkedRepos(pageText(page.text)).filter((link) => !candidates.some((row) => row.url.toLowerCase() === link.url.toLowerCase())) : [];
     candidates = [...candidates, ...(await Promise.all(fresh.slice(0, 3).map((link) => judged(link.url, link.released, "on its arXiv page"))))];
   }
+  // The paper's own full text (arXiv's HTML version): "the code is available at …" is often only there. Only links it gives
+  // as its code count: the full text cites many other projects' repositories.
+  if (!has("high") && paper.arxivId) {
+    const full = await soft(researchGet(`https://arxiv.org/html/${encodeURIComponent(paper.arxivId)}`, { service: "arXiv", accept: "text/html", signal, timeoutMs: 20_000 }));
+    if (full?.status === 200) checked.push("its full text on arXiv");
+    const text = full?.status === 200 ? pageText(full.text) : "";
+    const named = namedReleases(text, name);
+    const released = text ? linkedRepos(text).filter((link) => (link.released || named.has(link.url.toLowerCase())) && !candidates.some((row) => row.url.toLowerCase() === link.url.toLowerCase())) : [];
+    candidates = [...candidates, ...(await Promise.all(released.slice(0, 2).map((link) => judged(link.url, true, "in its full text on arXiv"))))];
+  }
   if (!has("medium") && paper.arxivId) {
     const reply = await soft(researchGet(`https://huggingface.co/api/papers/${encodeURIComponent(paper.arxivId)}`, { service: "Hugging Face", signal, timeoutMs: 10_000 }));
+    if (reply?.status === 200) checked.push("Hugging Face's page for it");
     let named = "";
     try {
       named = reply?.status === 200 ? String((JSON.parse(reply.text || "{}") as { githubRepo?: unknown }).githubRepo ?? "") : "";
@@ -507,7 +537,11 @@ export async function paperCode(reference: string, options: { signal?: AbortSign
     }
     candidates = [...candidates, ...linkedRepos(named).map((link): CodeRepo => ({ fullName: repoOf(link.url), url: link.url, confidence: "medium", how: "Hugging Face's page for the paper links it as the paper's code." }))];
   }
-  if (!has("medium")) candidates = [...candidates, ...(await searchedRepos(paper, signal, notes))];
+  if (!has("medium")) {
+    const before = notes.length;
+    candidates = [...candidates, ...(await searchedRepos(paper, signal, notes))];
+    if (notes.length === before) checked.push("GitHub's search");
+  }
   candidates.sort((a, b) => RANK[b.confidence] - RANK[a.confidence] || (b.stars ?? 0) - (a.stars ?? 0));
   const best = candidates[0] && candidates[0].confidence !== "low" ? candidates[0] : null;
   let repo: CodeRepo | null = best ? { ...best, official: best.confidence === "high" } : null;
@@ -527,7 +561,7 @@ export async function paperCode(reference: string, options: { signal?: AbortSign
         description: facts.description,
       };
   }
-  return { paper: publicPaper(paper), repo, candidates: candidates.filter((row) => row !== best), notes };
+  return { paper: publicPaper(paper), repo, candidates: candidates.filter((row) => row !== best), notes, checked };
 }
 
 // Related papers

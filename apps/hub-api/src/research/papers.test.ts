@@ -108,6 +108,7 @@ test("FlashAttention-3 by name: found on arXiv by title; with no link in the pap
   network = fakeNetwork([
     { at: "export.arxiv.org/api/query", replies: [atomFeed([FA3, { id: "2603.19001v1", title: "Split Heuristics for FlashAttention-3 Decoding", published: "2026-03-19T11:44:20Z" }])] },
     { at: "arxiv.org/abs", replies: [text("<html><body><blockquote class=\"abstract\">Attention ...</blockquote><a href=\"https://github.com/arXiv/arxiv-browse\">source</a></body></html>", 200, "text/html")] },
+    { at: "arxiv.org/html", replies: [text("<html><body><p>We build on <a href=\"https://github.com/NVIDIA/cutlass\">CUTLASS</a>.</p></body></html>", 200, "text/html")] },
     { at: "huggingface.co/api/papers", replies: [json({ id: "2407.08608", title: FA3.title })] },
     {
       at: "api.github.com/search/repositories",
@@ -136,6 +137,37 @@ test("FlashAttention-3 by name: found on arXiv by title; with no link in the pap
   assert.match(data.repo.how, /Dao/);
   assert.equal(data.repo.license, "BSD-3-Clause");
   assert.ok(!data.candidates.some((row) => row.fullName === "arXiv/arxiv-browse"), "arXiv's own site links are not the paper's code");
+  assert.ok(!data.candidates.some((row) => row.fullName === "NVIDIA/cutlass"), "a project the full text builds on is not its code");
+});
+
+test("a paper's code named only in its full text (“FlashAttention-3 is available at …”) is its official code, found before any GitHub search; with none, the summary says what was checked and the limit met", async () => {
+  network = fakeNetwork([
+    { at: "export.arxiv.org/api/query", replies: [atomFeed([FA3])] },
+    { at: "arxiv.org/abs", replies: [text("<html><body>No code link.</body></html>", 200, "text/html")] },
+    { at: "arxiv.org/html", replies: [text("<html><body><p>We open-source FlashAttention-3 with a permissive license<sup>3</sup></p><div class=\"footnote\">FlashAttention-3 is available at <a href=\"https://github.com/Dao-AILab/flash-attention\">https://github.com/Dao-AILab/flash-attention</a> and plan to integrate it.</div><p>Prior work: <a href=\"https://github.com/HazyResearch/ThunderKittens\">ThunderKittens</a>.</p></body></html>", 200, "text/html")] },
+    { at: "raw.githubusercontent.com/Dao-AILab", replies: [text("# FlashAttention\nFlashAttention-3 is optimized for Hopper GPUs.")] },
+    { at: "api.github.com/repos/Dao-AILab/flash-attention", replies: [json({ full_name: "Dao-AILab/flash-attention", html_url: "https://github.com/Dao-AILab/flash-attention", stargazers_count: 25357, default_branch: "main", pushed_at: "2026-11-29T18:17:53Z", license: { spdx_id: "BSD-3-Clause", name: "BSD 3-Clause" } })] },
+  ]);
+  const result = await call("hub_paper_code", { paper: "https://arxiv.org/abs/2407.08608" });
+  const data = result.data as { repo: { fullName: string; confidence: string; official: boolean; how: string }; checked: string[] };
+  assert.equal(data.repo.fullName, "Dao-AILab/flash-attention");
+  assert.equal(data.repo.official, true);
+  assert.match(data.repo.how, /full text on arXiv/);
+  assert.match(result.summary, /official code/);
+  assert.equal(network.hits("api.github.com/search").length + network.hits("huggingface.co").length, 0, "no search needed");
+  assert.deepEqual(data.checked, ["its abstract and arXiv comment", "its arXiv page", "its full text on arXiv"]);
+
+  // Nowhere, and GitHub's search out of its hourly limit: the summary says both, plainly.
+  network.restore();
+  network = fakeNetwork([
+    { at: "export.arxiv.org/api/query", replies: [atomFeed([FA3])] },
+    { at: "arxiv.org/abs", replies: [text("<html></html>", 200, "text/html")] },
+    { at: "arxiv.org/html", replies: [text("<html></html>", 200, "text/html")] },
+    { at: "huggingface.co/api/papers", replies: [json({ id: "2407.08608" })] },
+    { at: "api.github.com/search/repositories", replies: [json({ message: "API rate limit exceeded" }, 403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.floor(Date.parse("2026-11-30T07:21:00Z") / 1000)), "x-ratelimit-limit": "10", "x-ratelimit-resource": "search" })] },
+  ]);
+  const none = await call("hub_paper_code", { paper: "https://arxiv.org/abs/2407.08608" });
+  assert.match(none.summary, /^No official code found for “FlashAttention-3: .*”\. Checked its abstract and arXiv comment, its arXiv page, its full text on arXiv and Hugging Face's page for it\. GitHub's limit of 10 searches a minute without a sign-in is used up until 07:21 UTC/);
 });
 
 test("Hugging Face's paper page names the repository when the paper does not", async () => {
