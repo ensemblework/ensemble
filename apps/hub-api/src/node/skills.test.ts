@@ -81,18 +81,18 @@ test("a skill read lately in this conversation counts for more; the catalogue ke
 });
 
 test("the six skills that were regexes are bundled skills with their guidance and their tools", () => {
-  const guidance: Record<string, { tool: string; says: RegExp }> = {
+  const guidance: Record<string, { tool: string | string[]; says: RegExp }> = {
     shopping: { tool: "browser_shop", says: /Markdown table: Store \| Product \| Price/ },
     screenshots: { tool: "browser_view", says: /“4 screenshots” is 4 calls/ },
     "web-files": { tool: "hub_save_file", says: /openaccess\.thecvf\.com/ },
     "sign-in": { tool: "browser_login_needed", says: /Never ask for passwords or codes in chat/ },
     "web-task": { tool: "web_task", says: /After a sign-in it goes on/ },
-    research: { tool: "hub_web_search", says: /one search per thing, all in the same reply/ },
+    research: { tool: ["hub_web_search", "hub_deep_research"], says: /one search per thing, all in the same reply/ },
   };
   for (const [name, { tool, says }] of Object.entries(guidance)) {
     const skill = SKILLS[name as keyof typeof SKILLS];
     assert.ok(skill, name);
-    assert.deepEqual(skill.tools, [tool], name);
+    assert.deepEqual(skill.tools, Array.isArray(tool) ? tool : [tool], name);
     assert.match(skill.body, says, name);
   }
 });

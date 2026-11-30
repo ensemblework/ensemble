@@ -56,10 +56,13 @@ export function privateLink(raw: string): boolean {
   }
 }
 
-/** A public page or PDF as the model reads it (hub_deep_research): its title, link and text about `focus`. */
-export async function readWebPage(url: string, focus?: string): Promise<{ url: string; title: string; text: string }> {
+/**
+ * A public page or PDF as the model reads it (hub_deep_research): its title, link and text about `focus`. Read under
+ * Ensemble's own name (EnsembleReader), not a browser's, and stopped when `signal` is.
+ */
+export async function readWebPage(url: string, focus?: string, options: { signal?: AbortSignal } = {}): Promise<{ url: string; title: string; text: string }> {
   try {
-    const page = await readFetched(await fetchPage(url), focus);
+    const page = await readFetched(await fetchPage(url, { signal: options.signal, reader: true }), focus);
     return { url: page.url, title: page.title, text: page.text };
   } catch (error) {
     if (error instanceof SaveFileError) throw new Error(error.message.replace("That link", "That page"));
@@ -67,14 +70,14 @@ export async function readWebPage(url: string, focus?: string): Promise<{ url: s
   }
 }
 
-/** The page, asked once more when the server was busy or slow. */
-async function fetchPage(url: string) {
+/** The page, asked once more when the server was busy or slow (not after the caller stopped). */
+async function fetchPage(url: string, options: { signal?: AbortSignal; reader?: boolean } = {}) {
   try {
-    return await fetchPublicFile(url, MAX_PAGE_BYTES, undefined, PAGE_TIMEOUT_MS, true);
+    return await fetchPublicFile(url, MAX_PAGE_BYTES, undefined, PAGE_TIMEOUT_MS, true, options);
   } catch (error) {
-    if (!(error instanceof SaveFileError) || !TRANSIENT.test(error.message)) throw error;
+    if (!(error instanceof SaveFileError) || !TRANSIENT.test(error.message) || options.signal?.aborted) throw error;
     await pause(700);
-    return fetchPublicFile(url, MAX_PAGE_BYTES, undefined, RETRY_TIMEOUT_MS, true);
+    return fetchPublicFile(url, MAX_PAGE_BYTES, undefined, RETRY_TIMEOUT_MS, true, options);
   }
 }
 
