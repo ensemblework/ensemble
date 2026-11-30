@@ -126,7 +126,7 @@ export async function captureScope(request: CaptureRequest): Promise<{ folder: T
   }
   if (request.name === "web_search") {
     // Only the public search engines (browser/search/engines.ts): one question for all of them, where the owner asks before browsing.
-    return { folder: null, input: { capability: "browse", target: "search-engines", label: "search engines (DuckDuckGo, Yahoo, Mojeek, Google, Bing) to search the web", scope: "origin", publicWeb: true } };
+    return { folder: null, input: { capability: "browse", target: "search-engines", label: "search engines (DuckDuckGo, Mojeek, Bing) to search the web", scope: "origin", publicWeb: true } };
   }
   if (request.name === "browser_flights") {
     // Only the public flight sites (browser/flights/parse.ts): one question for all of them, where the owner asks before browsing.

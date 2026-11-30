@@ -631,29 +631,32 @@ Request: `browser_flights {from, to, date, adults? = 1, cabin? = economy, max? =
 
 ##### Search the web
 
-`web_search` searches the web in this computer's browser, with no key and nothing paid on Ensemble's side, for any agent (`browser/search`). Each engine's page opens in a profile of its own (`search`) and is read from its HTML (`engines.ts`): DuckDuckGo (its html page, then its lite page), Yahoo, Mojeek, Google and Bing, in that order. The first engine that is not paused answers. Its results count when they are about the query: two of its words in the title or snippet, or for a `site:` query, the site (deep research's `aboutQuery`). With fewer than three such results, a check, an empty page or an error, the next engine is asked, three at most per search; DuckDuckGo's second page only when its first could not be read. Each result has its title, its link out of the engine's redirect (tracking parameters and fragment removed), its site, its snippet and its date when the engine shows one; the answer says how each engine answered.
+`web_search` searches the web in this computer's browser (`browser/search`). It needs no key, costs Ensemble nothing, and works for any agent. Each engine's page opens in Ensemble's own `search` profile, which no tool call may open or sign in to, and is read from its HTML (`engines.ts`). The engines are DuckDuckGo (its html page, then its lite page), Mojeek and Bing, in that order. Google and Yahoo are not asked: their terms forbid automated queries.
 
-A computer that searches a lot is soon refused by every engine, so the engines are asked sparingly (state in `<data>/web/engines.json`, kept across restarts):
+The first engine that is not paused answers. Its results count when they are about the query: two of its words in the title or snippet, or, for a `site:` query, the site (deep research's `aboutQuery`). With fewer than three such results, a check, an empty page or an error, the next engine is asked, three at most per search, all within 60 seconds. DuckDuckGo's second page is asked only when its first could not be read. Each result has its title, its link out of the engine's redirect (tracking parameters and fragment removed), its site, its snippet and its date when the engine shows one. The answer says how each engine answered.
 
-- The same search within 15 minutes is answered from a cache (500 searches).
-- One engine is asked at most every 4 seconds and 30 times an hour; all engines together, 120 times an hour.
-- A check (DuckDuckGo's anomaly page, Google's unusual-traffic page, a captcha the broker sees, a refusal) is never passed, waited out or clicked: the engine pauses 30 minutes, doubling with each check in a row up to 6 hours; an answer ends the run of checks.
+A computer that searches a lot is soon refused by every engine, so the engines are asked sparingly. Their state is kept in `<data>/web/engines.json` across restarts:
+
+- The same search within 15 minutes is answered from a cache of 500 searches, which keeps every result whatever `max` asked.
+- One engine is asked at most every 4 seconds and 30 times an hour, and all engines together 120 times an hour. Parallel searches take their turn per engine (`reserve`), so none skips the pace or the budget.
+- A check is never passed, waited out or clicked: DuckDuckGo's anomaly page, a captcha the broker sees, a refusal. The engine pauses 30 minutes, doubling with each check in a row up to 6 hours; an answer ends the run of checks. A page that only repeats the query (a search for "captcha" that finds nothing) is not a check: the page's own words are read without the query, never its markup.
 - A page with results the parser does not know is `parser_stale`, never read as "no results".
 
 Request: `web_search {query, freshness? (day, week, month), sites?, market?, max? = 8}`.
 
 ##### Read pages and map a site
 
-`web_read` reads public pages into clean Markdown on this computer (`browser/read`), Firecrawl's method without its service:
+`web_read` reads public pages into clean Markdown on this computer (`browser/read`). It follows Firecrawl's method without running its service:
 
-- **A plain fetch first,** through save-file.ts's guards under Ensemble's own name (`EnsembleReader`). This computer's browser (the `search` profile) reads the page instead when the site refuses the fetch (401, 403, 429, 451, 503, slow or unreachable) or the fetch gives under 400 characters of text, or a page that asks for JavaScript. A check in the browser is never passed: the page is named as not read.
-- **Links that do not read as pages** are rewritten first (Firecrawl's `rewriteUrl`): a Google Doc or Slides deck to its HTML export, a Sheet to its HTML table with its tab, a Drive file to its download; published ones (`/d/e/`) stay.
-- **Markdown** from `browser/extract.ts` with the page's furniture left out: its navigation, header, footer, cookie and ad blocks as for `browser_extract`, and also blocks named by their whole class or id as a sidebar, share or social bar, menu, breadcrumbs, widget, modal, pop-up or language selector (Firecrawl's `excludeNonMainTags`; `#main` always stays). With `focus`, the part about it comes with the main text.
-- **Metadata:** title, description, language, canonical link, site name, type, image, published and modified times, author. With `links`, the page's links, absolute and without tracking parameters or fragments, 200 at most.
-- **PDFs** as text through the file reader.
-- **Batches:** up to 10 pages, three at once, one site's pages a second apart, 45 seconds in all; a page not read says why. A site the owner never wants captured, Ensemble itself, and with the internet off anything but this computer's own addresses, are never read.
+- **A plain fetch first,** through save-file.ts's guards under Ensemble's own name (`EnsembleReader`). Every hop's address is checked as it connects, and every redirect hop against the owner's never-captured sites. This computer's browser reads the page instead when the site refuses the fetch (401, 403, 429, 451, 503, slow or unreachable) or the fetch gives under 400 characters of text, or a page that asks for JavaScript.
+- **The browser only on the public web.** It uses Ensemble's `search` profile with `publicOnly`. Every request of that tab is checked: an IP address as it is, a name by every address it resolves to, and one on this computer or its network (private, loopback, link-local, `localhost`, `.local`, `.internal`) is aborted. A page any of whose answers came from such an address (a name that resolved differently for the browser) is not read, nor one whose final address is one. There is no clean-browser fallback, which has no such guard. A check in the browser is never passed: the page is named as not read. A page its scripts are still filling is read again, three times at most, and secrets are hidden as in `browser_extract`.
+- **Links that do not read as pages** are rewritten first (Firecrawl's `rewriteUrl`). A Google Doc or Slides deck goes to its HTML export, a Sheet to its HTML table with its tab, a Drive file to its download. Published ones (`/d/e/`) stay as they are.
+- **Markdown** comes from `browser/extract.ts`, with the page's furniture left out: its navigation, header, footer, cookie and ad blocks as for `browser_extract`. Blocks named by their whole class or id as a sidebar, share or social bar, menu, breadcrumbs, widget, modal, pop-up or language selector are left out too (Firecrawl's `excludeNonMainTags`); `#main` always stays. With `focus`, the part about it comes with the main text, and `maxChars` holds for the browser path too.
+- **Metadata:** title, description, language, canonical link, site name, type, image, published and modified times, author. With `links`, the page's links too: absolute, without tracking parameters or fragments, 200 at most.
+- **PDFs** are read as text through the file reader. A PDF with no text fails with its reason.
+- **Batches:** up to 10 pages, three at once, one site's pages a second apart, 45 seconds in all. A page not read says why. These are never read: a site the owner never wants captured, Ensemble itself, an address on this computer or its network, and any web page in work with the internet off.
 
-`web_map` lists a site's pages: its sitemaps (robots.txt's, else `/sitemap.xml`; a sitemap index's sitemaps, five at most), else the links of the page given and of those pages, two levels, a second apart. Only what robots.txt allows every crawler (`User-agent: *`; the longest rule wins, Allow wins a tie), only the site's own pages, 100 at most, optionally only addresses holding `search`.
+`web_map` lists a site's pages. It reads the site's sitemaps (robots.txt's, else `/sitemap.xml`; `.gz` sitemaps unpacked, at most 20 MB; a sitemap index's sitemaps, five at most), else the links of the page given and of those pages, two levels deep, a second apart. Only what robots.txt allows every crawler (`User-agent: *`) is listed. The longest rule wins and Allow wins a tie. Wildcards are matched in linear time (`robotsMatch`), never by a regular expression a site's rule could make backtrack, with at most 500 rules of each kind and 512 characters a rule. It lists only the site's own pages, each checked against the never-captured sites, 100 at most, and optionally only addresses holding `search`.
 
 Requests: `web_read {url? | urls? (up to 10), focus?, maxChars? = 12,000, links?}`, `web_map {url, search?, max? = 100}`.
 
@@ -870,7 +873,7 @@ A recording (`browser_record` with a video, `capture_video` of a page or Electro
 - A finished install is written to the ledger (`capture.encoder_installed`: what, from which address, its SHA-256, where it lives; a refused one is `capture.encoder_refused`) and told once, as one line in the result of the recording that first uses it (`note`; for `browser_record`, in the summary of the call that starts it).
 - A failed install is not tried again for ten minutes (for that data folder), a work with the internet off downloads nothing, and the error then says the owner runs `ensemble capture setup` (never sudo).
 
-`ensemble capture setup` itself is unchanged: the owner runs Playwright's installer by hand, with their own environment.
+`ensemble capture setup` is separate: the owner runs Playwright's installer by hand, with their own environment.
 
 ### 10.4 Live terminals and live views
 

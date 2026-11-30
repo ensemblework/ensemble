@@ -106,6 +106,31 @@ export class SearchState {
     return { waitMs: state.lastAt === undefined ? 0 : Math.max(0, state.lastAt + ENGINE_GAP_MS - now) };
   }
 
+  private readonly locks = new Map<string, Promise<void>>();
+
+  /**
+   * One engine's pace and hourly budget checked and its query counted as one step, one search at a time per engine
+   * (parallel searches would otherwise all pass the check before any is counted). `waitMs`: the longest pace wait
+   * taken before the engine is skipped instead.
+   */
+  async reserve(family: string, waitMs: number, sleep: (ms: number) => Promise<void>): Promise<{ ok: true } | { refused: string }> {
+    const before = this.locks.get(family) ?? Promise.resolve();
+    let release!: () => void;
+    const mine = new Promise<void>((resolve) => (release = resolve));
+    this.locks.set(family, before.then(() => mine));
+    await before;
+    try {
+      const gate = await this.gate(family);
+      if ("refused" in gate) return gate;
+      if (gate.waitMs > waitMs) return { refused: "asked a moment ago" };
+      if (gate.waitMs > 0) await sleep(gate.waitMs);
+      await this.asked(family);
+      return { ok: true };
+    } finally {
+      release();
+    }
+  }
+
   async asked(family: string): Promise<void> {
     const state = this.family(family);
     state.lastAt = this.now();
@@ -169,12 +194,18 @@ const pauseText = (ms: number) => (ms >= HOUR ? `${Math.round(ms / HOUR)} h` : `
  * One search across the engines in turn (see the top of this file). `engines` limits and orders them (tests,
  * a measurement); `waitMs` is the longest pace wait taken before an engine is skipped instead.
  */
-export async function searchEngines(input: WebSearchInput, load: LoadPage, options: { state: SearchState; engines?: readonly SearchEngine[]; waitMs?: number; sleep?: (ms: number) => Promise<void> }): Promise<WebSearchResult> {
+export async function searchEngines(
+  input: WebSearchInput,
+  load: LoadPage,
+  options: { state: SearchState; engines?: readonly SearchEngine[]; waitMs?: number; sleep?: (ms: number) => Promise<void>; deadlineMs?: number },
+): Promise<WebSearchResult> {
+  const deadline = Date.now() + (options.deadlineMs ?? SEARCH_MS);
   const query = input.query.trim().replace(/\s+/g, " ");
   if (!query) throw new BrowserError("bad_input", "Say what to search for.");
   const filters: SearchFilters = { ...(input.freshness ? { freshness: input.freshness } : {}), ...(input.sites?.length ? { sites: input.sites } : {}) };
   const max = Math.min(Math.max(1, input.max ?? 8), 20);
   const key = JSON.stringify({ query: query.toLowerCase(), filters, market: input.market ?? null });
+  // The cache keeps every result: a search for one result, then for eight, gives eight.
   const kept = options.state.cached(key);
   if (kept) return { ...kept, hits: kept.hits.slice(0, max) };
   const asked = withSites(query, input.sites);
@@ -191,27 +222,29 @@ export async function searchEngines(input: WebSearchInput, load: LoadPage, optio
       tried.push({ engine: engine.id, status: "paused", note: `paused until ${new Date(pause.until).toISOString().slice(11, 16)} UTC after ${pause.why}` });
       continue;
     }
-    const gate = await options.state.gate(engine.family);
-    if ("refused" in gate) {
-      tried.push({ engine: engine.id, status: "budget", note: gate.refused });
+    if (deadline - Date.now() <= 0) break;
+    const reserved = await options.state.reserve(engine.family, options.waitMs ?? ENGINE_GAP_MS, sleep);
+    if ("refused" in reserved) {
+      tried.push({ engine: engine.id, status: "budget", note: reserved.refused });
       continue;
     }
-    if (gate.waitMs > (options.waitMs ?? ENGINE_GAP_MS)) {
-      tried.push({ engine: engine.id, status: "budget", note: "asked a moment ago" });
-      continue;
-    }
-    if (gate.waitMs > 0) await sleep(gate.waitMs);
-    await options.state.asked(engine.family);
     const url = engine.url(asked, filters, input.market ?? null);
     let page: Awaited<ReturnType<LoadPage>>;
     try {
-      page = await load(engine, url);
+      // The whole search ends in its time: an engine still loading then is named, and no other is asked.
+      let timer: NodeJS.Timeout | undefined;
+      const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("timeout: the search ran out of time")), Math.max(0, deadline - Date.now()))));
+      try {
+        page = await Promise.race([load(engine, url), late]);
+      } finally {
+        clearTimeout(timer);
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message.split("\n")[0]!.slice(0, 160) : String(error);
       tried.push({ engine: engine.id, status: /timeout|timed out/i.test(message) ? "timeout" : "error", note: message });
       continue;
     }
-    const read: EnginePage = page.check ? { status: "challenge", hits: [], note: page.check } : engine.read(page);
+    const read: EnginePage = page.check ? { status: "challenge", hits: [], note: page.check } : engine.read({ ...page, query: asked });
     if (read.status === "challenge") {
       const ms = await options.state.pause(engine.family, read.note ?? "a check");
       tried.push({ engine: engine.id, status: "challenge", note: `${read.note ?? "a check"}: paused ${pauseText(ms)}` });
@@ -228,14 +261,15 @@ export async function searchEngines(input: WebSearchInput, load: LoadPage, optio
     tried.push({ engine: engine.id, status: "ok", found: found.length, about: about.length, ...(about.length < found.length ? { note: `${found.length - about.length} not about the query` } : {}) });
     if (hits.length >= ENOUGH) break;
   }
-  hits = hits.slice(0, max);
   const result: WebSearchResult = { query, hits, tried, cached: false };
   if (hits.length) options.state.keep(key, result);
-  return result;
+  return { ...result, hits: hits.slice(0, max) };
 }
 
 /** How long one engine's page may take to load and show its results. */
 const PAGE_MS = 15_000;
+/** A whole search, at most: inside the server's wait for the computer's answer (75 s). */
+export const SEARCH_MS = 60_000;
 
 /**
  * `web_search` in the browser: each engine's page in the "search" profile (its own, apart from the owner's

@@ -24,7 +24,8 @@ export type SearchEngine = {
   /** Engines of one company share a pause and a budget (DuckDuckGo's two doors). */
   family: string;
   url(query: string, filters: SearchFilters, market: string | null): string;
-  read(page: { html: string; url: string; status: number | null }): EnginePage;
+  /** `query`: what was searched, which the page repeats (its search box, "no results for …"): never read as a check. */
+  read(page: { html: string; url: string; status: number | null; query?: string }): EnginePage;
 };
 
 const enc = encodeURIComponent;
@@ -108,10 +109,17 @@ function pageText(root: HtmlElement): string {
 /** No results, as an engine says it. */
 const NO_RESULTS = /\bno (?:results|web results|more results) (?:found|for)\b|\bdid not match any documents\b|\bwe did not find (?:any )?results\b|^no results\.?$/im;
 
-function verdict(hits: EngineHit[], root: HtmlElement, html: string, challenge: RegExp | null): EnginePage {
-  const text = pageText(root);
+/** A page's text without the query it repeats, so a search for "captcha" is never read as a check. */
+function withoutQuery(text: string, query: string | undefined): string {
+  const asked = (query ?? "").trim();
+  return asked ? text.split(new RegExp(asked.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi")).join(" ") : text;
+}
+
+function verdict(hits: EngineHit[], root: HtmlElement, html: string, challenge: RegExp | null, query?: string): EnginePage {
   if (hits.length) return { status: "ok", hits };
-  if (challenge && challenge.test(`${text}\n${html.slice(0, 50_000)}`)) return { status: "challenge", hits: [], note: "a check or a refusal" };
+  // Only the page's own words, without the query it repeats: never its markup, where the search box holds the query.
+  const text = withoutQuery(pageText(root), query);
+  if (challenge && challenge.test(text)) return { status: "challenge", hits: [], note: "a check or a refusal" };
   if (NO_RESULTS.test(text)) return { status: "empty", hits: [] };
   return { status: html.length > 15_000 ? "parser_stale" : "empty", hits: [], ...(html.length > 15_000 ? { note: "a page of results the parser does not know" } : {}) };
 }
@@ -124,23 +132,24 @@ function ddgRegion(market: string | null): string {
   return language && country ? `${country.toLowerCase()}-${language.toLowerCase()}` : "wt-wt";
 }
 
-/** DuckDuckGo refusing a browser it takes for a bot (its "anomaly" page, HTTP 202). */
-const DDG_CHECK = /anomaly-modal|bots use duckduckgo too|select all squares containing a duck|please complete the following challenge/i;
+/** DuckDuckGo refusing a browser it takes for a bot (its "anomaly" page, HTTP 202): its words, or its own modal's class. */
+const DDG_CHECK = /bots use duckduckgo too|select all squares containing a duck|please complete the following challenge/i;
+const DDG_MODAL = /class="[^"]*\banomaly-modal\b/i;
 
 const duckduckgo: SearchEngine = {
   id: "duckduckgo",
   name: "DuckDuckGo",
   family: "duckduckgo",
   url: (query, filters, market) => `https://html.duckduckgo.com/html/?q=${enc(query)}&kl=${ddgRegion(market)}${filters.freshness ? `&df=${DDG_FRESH[filters.freshness]}` : ""}`,
-  read({ html, url, status }) {
+  read({ html, url, status, query }) {
     const root = parseHtml(html);
     const blocks = querySelectorAll(root, "div.result").filter((block) => !classes(block).includes("result--ad"));
     const hits = fromBlocks(blocks, url, "duckduckgo", (block) => {
       const link = querySelector(block, "a.result__a");
       return link ? { title: collapse(textOf(link)), href: attr(link, "href"), snippet: collapse(textOf(querySelector(block, ".result__snippet"))) } : null;
     });
-    const page = verdict(hits, root, html, DDG_CHECK);
-    return status === 202 && !hits.length ? { status: "challenge", hits: [], note: "DuckDuckGo's anomaly page (202)" } : page;
+    const page = verdict(hits, root, html, DDG_CHECK, query);
+    return !hits.length && (status === 202 || DDG_MODAL.test(html)) ? { status: "challenge", hits: [], note: "DuckDuckGo's anomaly page (202)" } : page;
   },
 };
 
@@ -149,7 +158,7 @@ const duckduckgoLite: SearchEngine = {
   name: "DuckDuckGo Lite",
   family: "duckduckgo",
   url: (query, filters, market) => `https://lite.duckduckgo.com/lite/?q=${enc(query)}&kl=${ddgRegion(market)}${filters.freshness ? `&df=${DDG_FRESH[filters.freshness]}` : ""}`,
-  read({ html, url, status }) {
+  read({ html, url, status, query }) {
     const root = parseHtml(html);
     // A table of rows: a result's link, then its snippet; sponsored rows are marked.
     const cells = descendants(root).filter((node) => (node.tag === "a" && classes(node).includes("result-link")) || (node.tag === "td" && classes(node).includes("result-snippet")));
@@ -166,30 +175,8 @@ const duckduckgoLite: SearchEngine = {
       const dated = leadingDate(snippet);
       hits.push({ title: collapse(textOf(link)).slice(0, 300), url: target, snippet: dated.snippet.slice(0, 500), ...(dated.published ? { published: dated.published } : {}) });
     }
-    const page = verdict(hits, root, html, DDG_CHECK);
-    return status === 202 && !hits.length ? { status: "challenge", hits: [], note: "DuckDuckGo's anomaly page (202)" } : page;
-  },
-};
-
-const YAHOO_FRESH: Record<string, string> = { day: "d", week: "w", month: "m" };
-
-const yahoo: SearchEngine = {
-  id: "yahoo",
-  name: "Yahoo",
-  family: "yahoo",
-  url: (query, filters) => `https://search.yahoo.com/search?p=${enc(query)}&ei=UTF-8${filters.freshness ? `&btf=${YAHOO_FRESH[filters.freshness]}` : ""}`,
-  read({ html, url }) {
-    const root = parseHtml(html);
-    const blocks = querySelectorAll(root, "div.algo");
-    const hits = fromBlocks(blocks, url, "yahoo", (block) => {
-      const link = querySelector(block, ".compTitle a") ?? querySelector(block, "h3 a") ?? querySelector(block, "a");
-      const title = querySelector(block, "h3");
-      if (!link || !title) return null;
-      // The heading may start with the site's name and address before its title.
-      const heading = querySelector(title, "span") ?? title;
-      return { title: collapse(textOf(heading)), href: attr(link, "href"), snippet: collapse(textOf(querySelector(block, ".compText"))) };
-    });
-    return verdict(hits, root, html, /\bunusual traffic\b|\bare you a robot\b|captcha/i);
+    const page = verdict(hits, root, html, DDG_CHECK, query);
+    return !hits.length && (status === 202 || DDG_MODAL.test(html)) ? { status: "challenge", hits: [], note: "DuckDuckGo's anomaly page (202)" } : page;
   },
 };
 
@@ -201,14 +188,14 @@ const bing: SearchEngine = {
   family: "bing",
   url: (query, filters, market) =>
     `https://www.bing.com/search?q=${enc(query)}${market ? `&mkt=${enc(market)}&setlang=${enc(market)}` : "&setlang=en"}${filters.freshness ? `&filters=${enc(BING_FRESH[filters.freshness]!)}` : ""}`,
-  read({ html, url }) {
+  read({ html, url, query }) {
     const root = parseHtml(html);
     const blocks = querySelectorAll(root, "li.b_algo");
     const hits = fromBlocks(blocks, url, "bing", (block) => {
       const link = querySelector(block, "h2 a");
       return link ? { title: collapse(textOf(link)), href: attr(link, "href"), snippet: collapse(textOf(querySelector(block, ".b_caption p") ?? querySelector(block, "p"))) } : null;
     });
-    return verdict(hits, root, html, /\bverify you are a human\b|\bunusual traffic\b|captcha/i);
+    return verdict(hits, root, html, /\bverify you are a human\b|\bunusual traffic\b|\bcaptcha\b/i, query);
   },
 };
 
@@ -219,7 +206,7 @@ const mojeek: SearchEngine = {
   name: "Mojeek",
   family: "mojeek",
   url: (query, filters) => `https://www.mojeek.com/search?q=${enc(query)}${filters.freshness ? `&since=${MOJEEK_FRESH[filters.freshness]}` : ""}`,
-  read({ html, url, status }) {
+  read({ html, url, status, query }) {
     const root = parseHtml(html);
     const blocks = querySelectorAll(root, "ul.results-standard li");
     const hits = fromBlocks(blocks, url, "mojeek", (block) => {
@@ -227,45 +214,12 @@ const mojeek: SearchEngine = {
       return link ? { title: collapse(textOf(link)), href: attr(link, "href"), snippet: collapse(textOf(querySelector(block, "p.s"))) } : null;
     });
     if (status === 403 && !hits.length) return { status: "challenge", hits: [], note: "Mojeek refused (403)" };
-    return verdict(hits, root, html, /captcha|automated (?:queries|requests)|\bunusual\b/i);
+    return verdict(hits, root, html, /\bcaptcha\b|automated (?:queries|requests)|unusual traffic|\bare you a robot\b/i, query);
   },
 };
 
-const GOOGLE_FRESH: Record<string, string> = { day: "qdr:d", week: "qdr:w", month: "qdr:m" };
-
-const google: SearchEngine = {
-  id: "google",
-  name: "Google",
-  family: "google",
-  url: (query, filters, market) => `https://www.google.com/search?q=${enc(query)}&hl=${enc((market ?? "en").split("-")[0]!)}&num=10${filters.freshness ? `&tbs=${GOOGLE_FRESH[filters.freshness]}` : ""}`,
-  read({ html, url }) {
-    if (/\/sorry\//.test(url)) return { status: "challenge", hits: [], note: "Google's unusual-traffic page" };
-    if (/^https:\/\/consent\.google\./.test(url)) return { status: "consent", hits: [], note: "Google's consent page" };
-    const root = parseHtml(html);
-    const search = querySelector(root, "#search") ?? root;
-    // A result is a heading inside a link; its block holds the snippet.
-    const blocks: HtmlElement[] = [];
-    for (const heading of querySelectorAll(search, "h3")) {
-      let node: HtmlElement | null = heading.parent;
-      while (node && node.tag !== "a") node = node.parent;
-      if (!node) continue;
-      let block: HtmlElement | null = node;
-      for (let depth = 0; block?.parent && depth < 6; depth += 1) {
-        block = block.parent;
-        if (block.attrs["data-hveid"] !== undefined || classes(block).includes("g")) break;
-      }
-      if (block) blocks.push(block);
-    }
-    const hits = fromBlocks(blocks, url, "google", (block) => {
-      const heading = querySelector(block, "h3");
-      let link: HtmlElement | null = heading?.parent ?? null;
-      while (link && link.tag !== "a") link = link.parent;
-      const snippet = querySelector(block, ".VwiC3b") ?? querySelector(block, "[data-sncf]");
-      return heading && link ? { title: collapse(textOf(heading)), href: attr(link, "href"), snippet: collapse(textOf(snippet)) } : null;
-    });
-    return verdict(hits, root, html, /unusual traffic from your computer network|\bnot a robot\b/i);
-  },
-};
-
-/** Every engine, in the order they are asked (index.ts asks them in turn until enough results are about the query). */
-export const SEARCH_ENGINES: readonly SearchEngine[] = [duckduckgo, duckduckgoLite, yahoo, mojeek, google, bing];
+/**
+ * Every engine, in the order they are asked. Not Google or Yahoo: their terms forbid automated queries (the design's
+ * terms table, eval-v2/web-stack.md).
+ */
+export const SEARCH_ENGINES: readonly SearchEngine[] = [duckduckgo, duckduckgoLite, mojeek, bing];

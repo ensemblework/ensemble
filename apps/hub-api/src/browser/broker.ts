@@ -13,12 +13,15 @@
  * the work's tabs from a one-off address of this computer while they last (browser/local-pages.ts);
  * the work reads that address as the page's file: URL.
  */
+import { lookup as dnsLookup } from "node:dns/promises";
 import { EventEmitter } from "node:events";
+import { isIP } from "node:net";
 import { constants as fsConstants } from "node:fs";
 import { open as openFile, realpath, rm, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, relative, sep } from "node:path";
 import { chromium, devices, type Browser, type BrowserContext, type Download, type ElementHandle, type Locator, type Page } from "playwright-core";
 import { redactRequestUrl } from "../lib/redact.js";
+import { privateAddress } from "../lib/private-address.js";
 import { videoEncoder } from "../capture/encoder.js";
 import { RealtimeRecording } from "../capture/frames.js";
 import { CaptureError, DEFAULT_MAX_DURATION_MS, reserveFile, slugName, stillFile, VideoEncoder, type MediaFile } from "../capture/media.js";
@@ -97,7 +100,46 @@ export type OpenOptions = {
   clock?: boolean;
   /** Close cookie banners and pop-ups once it loads (browser/hygiene.ts). */
   clean?: boolean;
+  /**
+   * Only the public web (web_search, web_read): every request of the tab to a private, loopback or link-local address
+   * is aborted, and a response that came from one marks the tab (`reachedPrivate`). Ensemble's own reads only.
+   */
+  publicOnly?: boolean;
+  /** Ensemble's own profiles (`search`): never a name a tool call may give. */
+  ensembleProfile?: boolean;
 };
+
+/** Profiles only Ensemble's own reads use (web_search, web_read): a tool call cannot open them or sign in there. */
+export const ENSEMBLE_PROFILES = new Set(["search"]);
+
+/** Whether an address is on the public web (web_read's refusals), resolving its name now. */
+export function isPublicUrl(url: string, names: Map<string, Promise<boolean>> = new Map()): Promise<boolean> {
+  return publicRequest(url, names);
+}
+
+/** Whether a request's address is on the public web: an IP literal checked as it is, a name by every address it resolves to. */
+async function publicRequest(url: string, names: Map<string, Promise<boolean>>): Promise<boolean> {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol === "data:" || parsed.protocol === "blob:" || url === "about:blank") return true;
+  if (!/^(?:https?|wss?):$/.test(parsed.protocol)) return false;
+  const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (isIP(host)) return !privateAddress(host);
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) return false;
+  let known = names.get(host);
+  if (!known) {
+    known = dnsLookup(host, { all: true, verbatim: true }).then(
+      (rows) => rows.length > 0 && rows.every((row) => !privateAddress(row.address)),
+      () => false,
+    );
+    names.set(host, known);
+  }
+  return known;
+}
 
 export type ScreenshotOptions = {
   fullPage?: boolean;
@@ -335,6 +377,9 @@ export class BrowserBroker {
   private readonly launching = new Map<string, Promise<ContextEntry>>();
   private readonly tabs = new Map<string, Tab>();
   private readonly pageTabs = new WeakMap<Page, Tab>();
+  /** Tabs kept to the public web (`keepPublic`), and those of them that got an answer from a private address. */
+  private readonly publicTabs = new Set<string>();
+  private readonly privateTabs = new Set<string>();
   private readonly operations = new Map<string, Operation>();
   private readonly finished = new Map<string, MediaFile[]>();
   /** Page folders served to an operation's tabs (browser/local-pages.ts), by operation and folder. */
@@ -801,6 +846,8 @@ export class BrowserBroker {
   private forgetTab(tab: Tab, by: TabClosedBy = "page"): void {
     if (this.tabs.get(tab.id) !== tab) return;
     this.tabs.delete(tab.id);
+    this.publicTabs.delete(tab.id);
+    this.privateTabs.delete(tab.id);
     this.events.emit("tabClosed", { tab: tab.id, operation: tab.operation, by } satisfies TabClosed);
     if (tab.recording?.kind === "video") void tab.recording.video.stop().catch(() => undefined);
     if (![...this.tabs.values()].some((other) => other.entry === tab.entry)) tab.entry.idleSince = this.now();
@@ -845,8 +892,8 @@ export class BrowserBroker {
     } else {
       const profile = input.private ? null : (input.profile ?? "default");
       if (profile !== null && !isProfileName(profile)) throw new BrowserError("bad_input", `"${profile}" is not a browser profile name.`);
-      // Ensemble's own clean browsers keep these beside each profile (browser/clean-view.ts, sign-ins).
-      if (profile !== null && /-(?:clean|signin)$/i.test(profile)) throw new BrowserError("bad_input", `"${profile}" is the name of Ensemble's own browser profile. Use another name.`);
+      // Ensemble's own clean browsers keep these beside each profile (browser/clean-view.ts, sign-ins), and its own reads have theirs.
+      if (profile !== null && (/-(?:clean|signin)$/i.test(profile) || (ENSEMBLE_PROFILES.has(profile.toLowerCase()) && !input.ensembleProfile))) throw new BrowserError("bad_input", `"${profile}" is the name of Ensemble's own browser profile. Use another name.`);
       if (this.tabsOf(operation).length >= this.options.maxTabsPerOperation) throw new BrowserError("busy", `This work already has ${this.options.maxTabsPerOperation} tabs open. Close some first.`);
       const found = await this.contextFor(operation, { profile, headed: Boolean(input.headed), device: input.device, viewport: input.viewport });
       note = found.note;
@@ -857,6 +904,7 @@ export class BrowserBroker {
       if (ended) await restoreSessionCookies(found.entry.context, browserProfileDir(found.entry.profile!, this.dataHome()));
       if (input.viewport && profile !== null) await tab.page.setViewportSize(input.viewport);
       if (loopbackOnly) await tab.page.route("**/*", (route) => (isLoopbackUrl(route.request().url()) ? route.continue() : route.abort("blockedbyclient")));
+      if (input.publicOnly) await this.keepPublic(tab);
     }
     let status: number | null = null;
     let error: string | undefined;
@@ -1726,6 +1774,31 @@ export class BrowserBroker {
     return this.evidenceDir(operation);
   }
 
+  /**
+   * A tab of Ensemble's own reads kept to the public web (`OpenOptions.publicOnly`): its requests to private addresses are
+   * aborted before they are sent, and a response that came from one (a name that resolved differently for the browser)
+   * marks the tab, so its page is never read.
+   */
+  private async keepPublic(tab: Tab): Promise<void> {
+    const names = new Map<string, Promise<boolean>>();
+    this.publicTabs.add(tab.id);
+    await tab.page.route("**/*", async (route) => ((await publicRequest(route.request().url(), names)) ? route.continue() : route.abort("blockedbyclient")));
+    tab.page.on("response", (response) => {
+      void response.serverAddr().then(
+        (server) => {
+          if (server && privateAddress(server.ipAddress)) this.privateTabs.add(tab.id);
+        },
+        () => undefined,
+      );
+    });
+  }
+
+  /** Whether a public-only tab got a response from a private address (`keepPublic`): its page must not be read. */
+  reachedPrivate(operation: string, id: string): boolean {
+    this.tab(operation, id, "observe");
+    return this.privateTabs.has(id) || !this.publicTabs.has(id);
+  }
+
   /** Whether the operation browses only this computer's own addresses (`OperationOptions.loopbackOnly`). */
   loopbackOnly(operation: string): boolean {
     return this.op(operation).options.loopbackOnly === true;
@@ -1745,7 +1818,7 @@ export class BrowserBroker {
   async browserContext(operation: string, input: { tab?: string; profile?: string } = {}): Promise<BrowserContext> {
     if (input.tab) return this.tab(operation, input.tab, "observe").entry.context;
     const profile = input.profile ?? "default";
-    if (!isProfileName(profile) || /-(?:clean|signin)$/i.test(profile)) throw new BrowserError("bad_input", `"${profile}" is not a browser profile name.`);
+    if (!isProfileName(profile) || /-(?:clean|signin)$/i.test(profile) || ENSEMBLE_PROFILES.has(profile.toLowerCase())) throw new BrowserError("bad_input", `"${profile}" is not a browser profile name.`);
     this.op(operation);
     return (await this.contextFor(operation, { profile, headed: false })).entry.context;
   }

@@ -10,6 +10,7 @@
  * `web_map` lists a site's pages from its own sitemaps (robots.txt's, else /sitemap.xml), else the links of
  * its home page two levels down, 100 at most, keeping to what robots.txt allows everyone.
  */
+import { gunzipSync } from "node:zlib";
 import { attr, collapse, decodeEntities, parseHtml, querySelector, querySelectorAll, textOf, type HtmlElement } from "../html.js";
 import { cleanLink as cleanHref, extractHtml, cutMarkdown } from "../extract.js";
 
@@ -32,7 +33,7 @@ export type ReadResult = { pages: ReadPage[]; failed: ReadFailure[] };
 /** How pages are fetched, read in the browser and refused: the real ones (tools.ts) or a test's. */
 export type ReadDeps = {
   fetch(url: string, signal: AbortSignal): Promise<{ bytes: Buffer; url: string; contentType: string }>;
-  browser(url: string, signal: AbortSignal): Promise<{ url: string; title: string; markdown: string; chars: number; truncated: boolean }>;
+  browser(url: string, signal: AbortSignal, maxChars: number): Promise<{ url: string; title: string; markdown: string; chars: number; truncated: boolean }>;
   pdf(bytes: Buffer): Promise<{ text: string; pages: number | null }>;
   /** Why a page must not be read (a site the owner never wants captured, Ensemble itself), or null. */
   refuse(url: string): string | null | Promise<string | null>;
@@ -154,7 +155,7 @@ async function readOne(url: string, input: { focus?: string; maxChars: number; l
     }
   }
   // The browser: for a page its scripts build, or a site that refused the fetch.
-  const viewed = await deps.browser(asked, signal).catch((error: unknown) => {
+  const viewed = await deps.browser(asked, signal, input.maxChars).catch((error: unknown) => {
     throw new Error(refusedFetch ? `${refusedFetch.replace(/\.$/, "")}, and the browser could not read it either (${error instanceof Error ? error.message.split("\n")[0] : String(error)}).` : error instanceof Error ? error.message : String(error));
   });
   const refused = await deps.refuse(viewed.url);
@@ -238,9 +239,27 @@ export function readSummary(result: ReadResult): string {
 // ── web_map ─────────────────────────────────────────────────────────────────
 
 export type MapResult = { site: string; urls: Array<{ url: string; lastmod?: string }>; from: "sitemap" | "links"; note?: string };
-export type MapDeps = { fetchText(url: string, signal: AbortSignal): Promise<{ text: string; url: string; contentType: string } | null>; refuse(url: string): string | null | Promise<string | null> };
+export type MapDeps = { fetchText(url: string, signal: AbortSignal): Promise<{ text: string; bytes?: Buffer; url: string; contentType: string } | null>; refuse(url: string): string | null | Promise<string | null> };
+
+/** A sitemap's text: gunzipped when it is a .gz (at most 20 MB unpacked). */
+function sitemapText(answer: { text: string; bytes?: Buffer; url: string; contentType: string }): string {
+  const bytes = answer.bytes;
+  if (bytes && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    try {
+      return gunzipSync(bytes, { maxOutputLength: 20 * 1024 * 1024 }).toString("utf8");
+    } catch {
+      return "";
+    }
+  }
+  return answer.text;
+}
 
 /** The paths robots.txt keeps from every crawler (`User-agent: *`), and the sitemaps it names. */
+/** At most this many rules of each kind, sitemaps and characters per rule are kept from a robots.txt. */
+const ROBOTS_RULES = 500;
+const ROBOTS_SITEMAPS = 20;
+const ROBOTS_RULE_CHARS = 512;
+
 export function robotsRules(text: string): { disallow: string[]; allow: string[]; sitemaps: string[] } {
   const out = { disallow: [] as string[], allow: [] as string[], sitemaps: [] as string[] };
   let forAll = false;
@@ -251,25 +270,48 @@ export function robotsRules(text: string): { disallow: string[]; allow: string[]
     if (!match) continue;
     const [, key, value] = match;
     const field = key!.toLowerCase();
-    if (field === "sitemap") out.sitemaps.push(value!.trim());
+    if (field === "sitemap") {
+      if (out.sitemaps.length < ROBOTS_SITEMAPS) out.sitemaps.push(value!.trim());
+    }
     else if (field === "user-agent") {
       if (inGroup) forAll = false;
       inGroup = false;
       if (value!.trim() === "*") forAll = true;
     } else if (field === "disallow" || field === "allow") {
       inGroup = true;
-      if (forAll && value!.trim()) (field === "disallow" ? out.disallow : out.allow).push(value!.trim());
+      const rule = value!.trim();
+      const list = field === "disallow" ? out.disallow : out.allow;
+      if (forAll && rule && rule.length <= ROBOTS_RULE_CHARS && list.length < ROBOTS_RULES) list.push(rule);
     }
   }
   return out;
 }
 
+/**
+ * Whether a robots.txt rule matches a path: `*` any run of characters, a final `$` the path's end. In linear time,
+ * never a regular expression a site's rule could make backtrack: each piece between wildcards is found in turn,
+ * the earliest place it fits (which leaves the most room for the rest).
+ */
+export function robotsMatch(rule: string, path: string): boolean {
+  const anchored = rule.endsWith("$");
+  const pieces = (anchored ? rule.slice(0, -1) : rule).split("*");
+  const first = pieces[0]!;
+  if (!path.startsWith(first)) return false;
+  if (pieces.length === 1) return anchored ? path === first : true;
+  let at = first.length;
+  for (let index = 1; index < pieces.length - 1; index += 1) {
+    const found = path.indexOf(pieces[index]!, at);
+    if (found < 0) return false;
+    at = found + pieces[index]!.length;
+  }
+  const last = pieces[pieces.length - 1]!;
+  if (anchored) return path.length - last.length >= at && path.endsWith(last);
+  return path.indexOf(last, at) >= 0;
+}
+
 /** Whether robots.txt lets every crawler read this path (the longest matching rule wins; Allow wins a tie). */
 export function robotsAllow(path: string, rules: { disallow: string[]; allow: string[] }): boolean {
-  const matches = (rule: string) => {
-    const pattern = new RegExp(`^${rule.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\\\$$/, "$")}`);
-    return pattern.test(path);
-  };
+  const matches = (rule: string) => robotsMatch(rule, path);
   const deny = rules.disallow.filter(matches).sort((a, b) => b.length - a.length)[0];
   const allow = rules.allow.filter(matches).sort((a, b) => b.length - a.length)[0];
   return !deny || (allow !== undefined && allow.length >= deny.length);
@@ -312,17 +354,24 @@ export async function mapSite(input: { url: string; max?: number; search?: strin
     while (queue.length && read < 6 && found.size < max * 3 && !stop.signal.aborted) {
       const sitemap = queue.shift()!;
       read += 1;
+      if (await deps.refuse(sitemap)) continue;
       const answer = await deps.fetchText(sitemap, stop.signal).catch(() => null);
-      if (!answer || !/<(?:urlset|sitemapindex)\b/i.test(answer.text)) continue;
-      for (const block of answer.text.split(/<(?:url|sitemap)>/i).slice(1)) {
+      const text = answer ? sitemapText(answer) : "";
+      if (!/<(?:urlset|sitemapindex)\b/i.test(text)) continue;
+      for (const block of text.split(/<(?:url|sitemap)>/i).slice(1)) {
         const loc = /<loc>\s*(?:<!\[CDATA\[)?([^<\]]+)/i.exec(block)?.[1]?.trim();
         if (!loc || !sameSite(loc)) continue;
-        if (/<sitemapindex\b/i.test(answer.text)) {
+        if (/<sitemapindex\b/i.test(text)) {
           if (queue.length < 5) queue.push(loc);
         } else if (!found.has(loc)) found.set(loc, /<lastmod>\s*([^<]+)/i.exec(block)?.[1]?.trim().slice(0, 25));
       }
     }
-    const fromSitemap = [...found].filter(([url]) => allowed(url) && wanted(url)).slice(0, max);
+    // Each page against the owner's rules too: a subdomain they never want captured is left out.
+    const fromSitemap: Array<[string, string | undefined]> = [];
+    for (const row of found) {
+      if (fromSitemap.length >= max) break;
+      if (allowed(row[0]) && wanted(row[0]) && !(await deps.refuse(row[0]))) fromSitemap.push(row);
+    }
     if (fromSitemap.length) return { site, from: "sitemap", urls: fromSitemap.map(([url, lastmod]) => ({ url, ...(lastmod ? { lastmod } : {}) })) };
     // Links: the home page's, then theirs, two levels at most.
     const seen = new Set<string>();
@@ -331,12 +380,13 @@ export async function mapSite(input: { url: string; max?: number; search?: strin
     for (let depth = 0; depth < 2 && level.length && out.length < max && !stop.signal.aborted; depth += 1) {
       const nextLevel: string[] = [];
       for (const page of level.slice(0, 10)) {
-        if (stop.signal.aborted || !allowed(page)) continue;
+        if (stop.signal.aborted || !allowed(page) || (await deps.refuse(page))) continue;
         const answer = await deps.fetchText(page, stop.signal).catch(() => null);
         if (!answer || !/html/.test(answer.contentType)) continue;
         for (const link of pageLinks(parseHtml(answer.text), answer.url)) {
           if (!sameSite(link) || seen.has(link) || !allowed(link)) continue;
           seen.add(link);
+          if (await deps.refuse(link)) continue;
           if (wanted(link) && out.length < max) out.push(link);
           nextLevel.push(link);
         }

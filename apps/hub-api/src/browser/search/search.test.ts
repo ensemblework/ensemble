@@ -12,7 +12,7 @@ import { leadingDate, SEARCH_ENGINES, unwrapLink, type SearchEngine } from "./en
 import { ENGINE_PER_HOUR, SearchState, searchEngines, webSearchSummary, type LoadPage } from "./index.js";
 
 const engine = (id: string) => SEARCH_ENGINES.find((row) => row.id === id)!;
-const read = (id: string, html: string, url: string, status: number | null = 200) => engine(id).read({ html, url, status });
+const read = (id: string, html: string, url: string, status: number | null = 200, query = "") => engine(id).read({ html, url, status, query });
 const uddg = (target: string) => `//duckduckgo.com/l/?uddg=${encodeURIComponent(target)}&amp;rut=abc`;
 
 test("each engine's results: title, the link out of its redirect, snippet and date; its ads and own links left out", () => {
@@ -45,14 +45,6 @@ test("each engine's results: title, the link out of its redirect, snippet and da
     { title: "Second result", url: "https://b.example/two", snippet: "The second snippet." },
   ]);
 
-  const yahoo = read(
-    "yahoo",
-    `<html><body><div id="web"><div class="dd algo algo-sr"><div class="compTitle"><a href="https://r.search.yahoo.com/_ylt=x/RV=2/RE=1/RO=10/RU=${encodeURIComponent("https://c.example/page")}/RK=2/RS=y-"><h3 class="title"><span>A Yahoo result</span></h3></a></div>
-      <div class="compText"><p><span>Nov 9, 2026 · </span>Its snippet.</p></div></div></div></body></html>`,
-    "https://search.yahoo.com/search?p=x",
-  );
-  assert.deepEqual(yahoo.hits, [{ title: "A Yahoo result", url: "https://c.example/page", snippet: "Its snippet.", published: "2026-11-09" }]);
-
   const encoded = Buffer.from("https://d.example/bing").toString("base64").replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
   const bing = read("bing", `<html><body><ol id="b_results"><li class="b_algo"><h2><a href="https://www.bing.com/ck/a?!&amp;&amp;p=1&amp;u=a1${encoded}&amp;ntb=1">A Bing result</a></h2><div class="b_caption"><p>Bing's snippet.</p></div></li></ol></body></html>`, "https://www.bing.com/search?q=x");
   assert.deepEqual(bing.hits, [{ title: "A Bing result", url: "https://d.example/bing", snippet: "Bing's snippet." }]);
@@ -60,18 +52,10 @@ test("each engine's results: title, the link out of its redirect, snippet and da
   const mojeek = read("mojeek", `<html><body><ul class="results-standard"><li><h2><a class="title" href="https://e.example/m">A Mojeek result</a></h2><p class="s">Mojeek's snippet.</p></li></ul></body></html>`, "https://www.mojeek.com/search?q=x");
   assert.deepEqual(mojeek.hits, [{ title: "A Mojeek result", url: "https://e.example/m", snippet: "Mojeek's snippet." }]);
 
-  const google = read(
-    "google",
-    `<html><body><div id="search"><div class="g" data-hveid="1"><a href="/url?q=${encodeURIComponent("https://f.example/g")}&amp;sa=U"><h3>A Google result</h3></a><div class="VwiC3b">Google's snippet.</div></div></div></body></html>`,
-    "https://www.google.com/search?q=x",
-  );
-  assert.deepEqual(google.hits, [{ title: "A Google result", url: "https://f.example/g", snippet: "Google's snippet." }]);
 });
 
 test("a check, a refusal, a consent page, the engine's own 'no results' and a page its parser does not know are told apart", () => {
   assert.equal(read("duckduckgo", "<html><body><div class='anomaly-modal'>Unfortunately, bots use DuckDuckGo too.</div></body></html>", "https://html.duckduckgo.com/html/?q=x", 202).status, "challenge");
-  assert.equal(read("google", "<html><body>Our systems have detected unusual traffic</body></html>", "https://www.google.com/sorry/index?continue=x").status, "challenge");
-  assert.equal(read("google", "<html><body>Before you continue</body></html>", "https://consent.google.com/ml?continue=x").status, "consent");
   assert.equal(read("mojeek", "<html><body>Forbidden</body></html>", "https://www.mojeek.com/search?q=x", 403).status, "challenge");
   assert.equal(read("duckduckgo", "<html><body><div class='no-results'>No results.</div></body></html>", "https://html.duckduckgo.com/html/?q=x").status, "empty");
   assert.equal(read("duckduckgo", `<html><body>${"<div class='something-new'>a result in markup nobody knows</div>".repeat(400)}</body></html>`, "https://html.duckduckgo.com/html/?q=x").status, "parser_stale");
@@ -166,4 +150,51 @@ test("sites keep the results to them, and the summary names each engine's outcom
   assert.match(webSearchSummary(result), /^1 results for “gemini nano”, from this computer's browser \(a: ok \(1 of 2 about it\)\)/);
   const none = await searchEngines({ query: "quantum chromodynamics lattice" }, load, { state: new SearchState(null), engines: [fake("a")], sleep: async () => undefined });
   assert.match(webSearchSummary(none), /^No results about “quantum chromodynamics lattice”/);
+});
+
+// Review of #434.
+
+test("a page that only repeats the query is not a check: a search for 'recaptcha' that finds nothing does not pause the engine", () => {
+  const bingEmpty = read("bing", `<html><body><form><input name="q" value="recaptcha v3 site:obscure.example"></form><p>There are no results for recaptcha v3 site:obscure.example</p></body></html>`, "https://www.bing.com/search?q=recaptcha", 200, "recaptcha v3 site:obscure.example");
+  assert.equal(bingEmpty.status, "empty");
+  const mojeekEmpty = read("mojeek", `<html><body><input value="unusual fungi"><p>No results found for unusual fungi</p></body></html>`, "https://www.mojeek.com/search?q=unusual", 200, "unusual fungi");
+  assert.equal(mojeekEmpty.status, "empty");
+  assert.equal(read("bing", `<html><body>Please verify you are a human to continue.</body></html>`, "https://www.bing.com/search?q=x", 200, "x").status, "challenge", "a real check still counts");
+});
+
+test("Google and Yahoo are not asked: their terms forbid automated queries", () => {
+  assert.deepEqual(SEARCH_ENGINES.map((row) => row.id), ["duckduckgo", "duckduckgo_lite", "mojeek", "bing"]);
+});
+
+test("parallel searches keep one engine's pace and budget: each asks only after the one before has", async () => {
+  let clock = 0;
+  const state = new SearchState(null, () => clock);
+  const at: number[] = [];
+  const load: LoadPage = async (_engine, url) => {
+    at.push(clock);
+    return { html: JSON.stringify({ status: "ok", hits: [hit(1), hit(2), hit(3)] }), url, status: 200, check: null };
+  };
+  const sleep = async (ms: number) => {
+    clock += ms;
+  };
+  await Promise.all(["one", "two", "three", "four"].map((word) => searchEngines({ query: `small models phones ${word}` }, load, { state, engines: [fake("y")], sleep, waitMs: 60_000 })));
+  assert.equal(at.length, 4);
+  for (let index = 1; index < at.length; index += 1) assert.ok(at[index]! - at[index - 1]! >= 4_000, `asked at ${at.join(", ")}`);
+});
+
+test("the cache keeps every result: a search for one result, then for eight, gives eight", async () => {
+  const load: LoadPage = async (_engine, url) => ({ html: JSON.stringify({ status: "ok", hits: [hit(1), hit(2), hit(3), hit(4)] }), url, status: 200, check: null });
+  const state = new SearchState(null);
+  assert.equal((await searchEngines({ query: "small models phones", max: 1 }, load, { state, engines: [fake("a")], sleep: async () => undefined })).hits.length, 1);
+  const again = await searchEngines({ query: "small models phones", max: 8 }, load, { state, engines: [fake("a")], sleep: async () => undefined });
+  assert.equal(again.cached, true);
+  assert.equal(again.hits.length, 4);
+});
+
+test("a whole search ends within its time: an engine that hangs is named, the next is not waited for past it", async () => {
+  const load: LoadPage = async () => new Promise(() => undefined);
+  const started = Date.now();
+  const result = await searchEngines({ query: "small models phones" }, load, { state: new SearchState(null), engines: [fake("a"), fake("b")], sleep: async () => undefined, deadlineMs: 300 });
+  assert.ok(Date.now() - started < 1_500);
+  assert.deepEqual(result.tried.map((row) => [row.engine, row.status]), [["a", "timeout"]]);
 });
