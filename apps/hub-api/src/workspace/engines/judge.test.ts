@@ -462,7 +462,8 @@ test("Claude Code's own sandbox follows the outside-folder setting", () => {
 
 test("Ensemble's own board tools go ahead without a prompt, even in Ask in an untrusted folder; other MCP tools follow the mode", async () => {
   const asking = ctx({ trusted: false, job: { unattended: false }, accessMode: "read-only" as never });
-  for (const tool of ["mcp__ensemble__ensemble_list_tasks", "mcp__ensemble__ensemble_search", "mcp__ensemble__ensemble_create_task", "mcp__ensemble__ask_person"]) {
+  // web_search, web_read and web_map only read the public web, and refuse by themselves when the run has the internet off.
+  for (const tool of ["mcp__ensemble__ensemble_list_tasks", "mcp__ensemble__ensemble_search", "mcp__ensemble__ensemble_create_task", "mcp__ensemble__ask_person", "mcp__ensemble__web_search", "mcp__ensemble__web_read", "mcp__ensemble__web_map"]) {
     assert.equal((await judgeEngineCall(asking, { tool, input: {} })).decision, "allow", tool);
   }
   assert.equal((await judgeEngineCall(ctx({ accessMode: "review" }), { tool: "mcp__github__create_issue", input: {} })).decision, "deny");
