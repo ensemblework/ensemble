@@ -446,7 +446,7 @@ async function freshSearch(ctx: { app: { log: { warn: (obj: unknown, msg?: strin
       const found = await newsSearch(query, { market, ...filters, freshness: filters.freshness ?? (filters.after || filters.before ? undefined : "week") });
       if (found.failed?.length) ctx.app.log.warn({ failed: found.failed }, "the server's own search service did not answer");
       return toolOk(
-        found.hits.length ? `Found ${found.hits.length} news stories ${words}.` : `No news stories ${words}. Try other words, or a longer time.`,
+        found.hits.length ? `Found ${found.hits.length} news stories ${words}${found.hits.some((hit) => hit.big) ? `, the day's ${found.hits.filter((hit) => hit.big).length} main ones first (big)` : ""}.` : `No news stories ${words}. Try other words, or a longer time.`,
         {
           results: found.hits,
           provider: "news",

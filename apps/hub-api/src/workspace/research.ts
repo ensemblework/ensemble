@@ -92,6 +92,10 @@ export interface SearchHit {
   major?: boolean;
   /** One of Google News's top stories for the topic asked, in its order. */
   top?: boolean;
+  /** A curated list of the day's main stories that carries it ("Techmeme"). */
+  featured?: string;
+  /** For "the biggest … news": one of the day's main stories (on a curated list, or carried by two or more major outlets). */
+  big?: boolean;
   /** A news story's outlets when more than one carries it (its own first): Google News's coverage and the same story's other results, folded into one row. */
   outlets?: string[];
 }
@@ -528,6 +532,29 @@ async function googleTopStories(topic: string, market: string | null, signal?: A
   return googleItems(reply.text).map((hit) => ({ ...hit, top: true }));
 }
 
+/**
+ * Techmeme's front page as its feed gives it (RSS, published for syndication): the day's main tech stories as its
+ * editors pick them, each with its original article's link, publisher and date ("Headline (Publisher)").
+ */
+async function techmemeStories(signal?: AbortSignal): Promise<SearchHit[]> {
+  const reply = await researchGet("https://www.techmeme.com/feed.xml", { service: "Techmeme", accept: "application/rss+xml,application/xml;q=0.9,*/*;q=0.5", signal, timeoutMs: SEARCH_TIMEOUT_MS });
+  if (reply.status !== 200) throw new ResearchError(`Techmeme answered ${reply.status}.`);
+  const hits: SearchHit[] = [];
+  for (const item of reply.text.split(/<item>/i).slice(1)) {
+    const heading = decodeEntities(xmlField(item, "title"));
+    const publisher = /\(([^()]+)\)\s*$/.exec(heading)?.[1]?.trim();
+    const title = publisher ? heading.slice(0, heading.lastIndexOf("(")).trim() : heading;
+    const description = item.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1");
+    // The original article: the first link in the description that is not Techmeme's own.
+    const original = [...description.matchAll(/HREF="(https?:\/\/[^"]+)"/gi)].map((match) => match[1]!).find((link) => !/^https?:\/\/(?:www\.)?techmeme\.com\//i.test(link));
+    const link = original ?? xmlField(item, "link");
+    if (!title || !/^https?:\/\//i.test(link)) continue;
+    const published = isoDate(xmlField(item, "pubDate"));
+    hits.push({ title, url: link, snippet: "", ...(published ? { published } : {}), ...(publisher ? { source: publisher } : {}), top: true, featured: "Techmeme" });
+  }
+  return hits;
+}
+
 /** The stories of a Google News feed: its link, the title without " - Publisher", the publisher, its site and the date. */
 function googleItems(xml: string): SearchHit[] {
   const hits: SearchHit[] = [];
@@ -589,15 +616,21 @@ export async function newsSearch(
   const topic = (ranged && !nowRange) || options.sites?.length ? null : headlineTopic(query);
   let top: SearchHit[] = [];
   if (topic) {
-    try {
-      const since = Date.now() - FRESH_MS[freshness];
-      top = (await googleTopStories(topic.id, market, options.signal)).filter((hit) => (ranged ? fits(hit, filters) : !hit.published || Date.parse(hit.published) >= since)).slice(0, 8);
-    } catch (error) {
-      if (options.signal?.aborted) throw error;
-    }
+    const since = Date.now() - FRESH_MS[freshness];
+    const inTime = (hit: SearchHit) => (ranged ? fits(hit, filters) : !hit.published || Date.parse(hit.published) >= since);
+    // For technology, Techmeme's front page too: its editors' choice of the day's main stories, first.
+    const [curated, google] = await Promise.all([
+      topic.id === "TECHNOLOGY" ? techmemeStories(options.signal).catch((error: unknown) => (options.signal?.aborted ? Promise.reject(error) : [])) : Promise.resolve([] as SearchHit[]),
+      googleTopStories(topic.id, market, options.signal).catch((error: unknown) => (options.signal?.aborted ? Promise.reject(error) : [])),
+    ]);
+    top = [...curated.filter(inTime).slice(0, 10), ...google.filter(inTime).slice(0, 8)];
   }
   // The top stories, those more outlets carry first (a major one counting twice): Google's coverage of each, and the
   // word search's same story folded in (its outlets added, not listed again).
+  // The day's main stories come first (`big`): on a curated list (Techmeme), or carried by two or more major outlets.
+  // A top story only minor outlets carry (a leak on one gadget site, a hobby port) comes after them (finding 5).
+  const isBig = (story: Story) => !ROUNDUP.test(story.hits[0]!.title) && (story.hits.some((hit) => hit.featured) || story.outlets.filter(majorName).length >= 2);
+  let bigCount = 0;
   const withTop = (hits: SearchHit[]) => {
     const topStories = stories(top);
     const rest: SearchHit[] = [];
@@ -606,10 +639,22 @@ export async function newsSearch(
       if (story) addOutlets(story.outlets, hit.outlets?.length ? hit.outlets : [outletOf(hit)]);
       else rest.push(hit);
     }
-    return [...byCoverage(topStories), ...rest].slice(0, Math.max(limit, topStories.length + 3));
+    const big = topStories.filter(isBig);
+    bigCount = big.length;
+    const featuredOf = (story: Story) => story.hits.find((hit) => hit.featured)?.featured;
+    const lead = byCoverage(big).map((hit) => {
+      const story = big.find((row) => row.hits.some((seen) => seen.url === hit.url))!;
+      const featured = featuredOf(story);
+      return { ...hit, big: true, ...(featured ? { featured } : {}) };
+    });
+    return [...lead, ...byCoverage(topStories.filter((story) => !isBig(story))), ...rest].slice(0, Math.max(limit, topStories.length + 3));
   };
   const topCount = stories(top).length;
-  const topNote = topic && top.length ? `The first ${topCount} are Google News's top stories for ${topic.name} now, the ones more outlets carry first (major ones counting twice; outlets: who carries each); their links open through Google News, the publisher beside each.` : "";
+  const topSources = top.some((hit) => hit.featured) ? "Techmeme's front page and Google News's top stories" : "Google News's top stories";
+  const topNote = () =>
+    topic && top.length
+      ? `The first ${topCount} are ${topSources} for ${topic.name} now. The first ${bigCount} (big: true) are the day's main stories: on Techmeme (featured) or carried by two or more major outlets, those more outlets carry first (outlets: who carries each). Pick "the biggest" from these only${bigCount < 3 ? `; there are only ${bigCount}, so say the rest are smaller` : ""}; the top stories after them are carried by smaller outlets. Give each story's date and its original publisher (Google News links open through Google News, the publisher beside each).`
+      : "";
   const asked = withSites(query, options.sites);
   if (top.length >= 3) {
     let rest: SearchHit[] = [];
@@ -618,11 +663,16 @@ export async function newsSearch(
     } catch (error) {
       if (options.signal?.aborted) throw error;
     }
-    return withFailures({ hits: withTop(rest), engine: "google_news_top" as const, note: topNote });
+    const hits = withTop(rest);
+    return withFailures({ hits, engine: "google_news_top" as const, note: topNote() });
   }
   try {
     const hits = keep(await bingNews(asked, market, ranged ? null : freshness, options.signal));
-    if (hits.length) return withFailures({ hits: withTop(hits), engine: "bing_news" as const, ...(topNote ? { note: topNote } : {}) });
+    if (hits.length) {
+      const ranked = withTop(hits);
+      const note = topNote();
+      return withFailures({ hits: ranked, engine: "bing_news" as const, ...(note ? { note } : {}) });
+    }
     answered ??= "bing_news";
   } catch (error) {
     if (options.signal?.aborted) throw error;
@@ -630,7 +680,11 @@ export async function newsSearch(
   }
   try {
     const hits = keep(await googleNews(asked, market, ranged ? { after: wide.after, before: wide.before } : freshness, options.signal));
-    if (hits.length) return withFailures({ hits: withTop(hits), engine: "google_news" as const, note: `${topNote ? `${topNote} ` : ""}Google News links open each story through Google News; the publisher's site is beside each one.` });
+    if (hits.length) {
+      const ranked = withTop(hits);
+      const note = topNote();
+      return withFailures({ hits: ranked, engine: "google_news" as const, note: `${note ? `${note} ` : ""}Google News links open each story through Google News; the publisher's site is beside each one.` });
+    }
     answered ??= "google_news";
   } catch (error) {
     if (options.signal?.aborted) throw error;

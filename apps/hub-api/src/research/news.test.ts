@@ -261,7 +261,50 @@ test("top stories are ranked by how many outlets carry each, a major one countin
   assert.deepEqual(data.results[0]!.outlets, ["The Verge", "Reuters", "CNBC", "Android Central"]);
   assert.deepEqual(data.results[1]!.outlets, ["Reuters", "Bloomberg"]);
   assert.equal(data.results[2]!.outlets, undefined, "one outlet is not listed");
-  assert.match(data.note ?? "", /more outlets carry first \(major ones counting twice/);
+  assert.deepEqual(data.results.map((hit) => Boolean((hit as { big?: boolean }).big)), [true, true, false, false, false], "two or more major outlets make a story one of the day's main ones; a deals roundup never");
+  assert.match(data.note ?? "", /The first 2 \(big: true\) are the day's main stories: on Techmeme \(featured\) or carried by two or more major outlets/);
+  assert.match(data.note ?? "", /there are only 2, so say the rest are smaller/);
+});
+
+test("the biggest tech news: Techmeme's front page comes first with each story's original link and publisher; a top story only small outlets carry comes after (finding 5)", async () => {
+  const techmeme = text(
+    `<?xml version="1.0"?><rss version="2.0"><channel><title>Techmeme</title>${[
+      { title: "A potential SpaceX-Tesla merger will likely face scrutiny in the EU and China", publisher: "Bloomberg", link: "https://www.bloomberg.com/news/spacex-tesla", n: 1, at: ago(2) },
+      { title: "Japan overtakes the US in cyberattacks per capita", publisher: "Financial Times", link: "https://www.ft.com/content/japan-cyber", n: 2, at: ago(3) },
+      { title: "UAE fintech Ziina raised $52M at a $500M+ valuation", publisher: "Bloomberg", link: "https://www.bloomberg.com/news/ziina", n: 3, at: ago(4) },
+    ]
+      .map((item) => `<item><title>${item.title} (${item.publisher})</title><link>https://www.techmeme.com/261130/p${item.n}#a261130p${item.n}</link><description><![CDATA[<A HREF="${item.link}"><IMG SRC="http://www.techmeme.com/i.jpg"></A><P><A HREF="https://www.techmeme.com/261130/p${item.n}#a261130p${item.n}" TITLE="Techmeme permalink">#</A> <A HREF="https://publisher.example/">${item.publisher}</A>:<BR><A HREF="${item.link}">${item.title}</A></P>]]></description><pubDate>${item.at}</pubDate></item>`)
+      .join("")}</channel></rss>`,
+    200,
+    "application/rss+xml",
+  );
+  const google = text(
+    `<?xml version="1.0"?><rss version="2.0"><channel>${[
+      { title: "Qualcomm's next flagship Snapdragon takes a disappointing step backward", source: "Notebookcheck", site: "https://www.notebookcheck.net", outlets: ["Notebookcheck", "Wccftech", "Gizmochina", "Android Headlines", "PhoneArena"] },
+      { title: "iPod Nano Can Finally Run iOS", source: "MacRumors", site: "https://www.macrumors.com", outlets: ["MacRumors", "9to5Mac", "AppleInsider", "iDownloadBlog", "Cult of Mac"] },
+      { title: "RuneScape breached, dev says change your password ASAP", source: "The Verge", site: "https://www.theverge.com", outlets: ["The Verge", "PC Gamer", "Engadget", "Eurogamer", "TechRadar"] },
+    ]
+      .map((item, index) => `<item><title>${item.title} - ${item.source}</title><link>https://news.google.com/rss/articles/top${index}?oc=5</link><pubDate>${ago(index + 1)}</pubDate><description>${item.outlets.map((outlet) => `&lt;font color="#6f6f6f"&gt;${outlet}&lt;/font&gt;`).join("")}</description><source url="${item.site}">${item.source}</source></item>`)
+      .join("")}</channel></rss>`,
+    200,
+    "application/rss+xml",
+  );
+  network = fakeNetwork([
+    { at: "www.techmeme.com/feed.xml", replies: [techmeme] },
+    { at: "news.google.com/rss/headlines/section/topic/TECHNOLOGY", replies: [google] },
+    { at: "www.bing.com/news/search", replies: [BING_NEWS([])] },
+  ]);
+  const result = await run({ query: "What are the 3 biggest tech news stories today", news: true, freshness: "day" });
+  const data = result.data as { results: Array<{ title: string; url: string; source?: string; big?: boolean; featured?: string }>; note?: string };
+  const rows = data.results.map((hit) => [hit.source, Boolean(hit.big), hit.featured ?? null]);
+  // Techmeme's three, and RuneScape (The Verge and Engadget: two major outlets), are the day's main stories; the leak and the port are not.
+  assert.deepEqual(rows.slice(0, 4).map((row) => row[1]), [true, true, true, true]);
+  assert.deepEqual(rows.slice(4).map((row) => row[0]), ["Notebookcheck", "MacRumors"]);
+  assert.ok(rows.slice(4).every((row) => row[1] === false));
+  const spacex = data.results.find((hit) => /SpaceX/.test(hit.title))!;
+  assert.deepEqual([spacex.url, spacex.source, spacex.featured], ["https://www.bloomberg.com/news/spacex-tesla", "Bloomberg", "Techmeme"], "the original article, not Techmeme's page");
+  assert.match(data.note ?? "", /Techmeme's front page and Google News's top stories for technology now\. The first 4 \(big: true\) are the day's main stories/);
+  assert.match(result.summary, /the day's 4 main ones first \(big\)/);
 });
 
 test("a word search's results are one row per story: the same story from several outlets is folded in, and the stories more outlets carry come first; one outlet's piece does not lead a story five carry", async () => {
