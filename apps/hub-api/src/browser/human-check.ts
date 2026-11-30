@@ -28,6 +28,7 @@ const CHALLENGE_FRAMES: Array<[RegExp, string]> = [
 const CHALLENGE_WORDS: Array<[RegExp, string]> = [
   [/\brobot or human\b/i, "\u201cRobot or human?\u201d"],
   [/\bare you a (robot|human)\b/i, "a robot check"],
+  [/\bare you a (person|human) or a (robot|bot)\b/i, "a robot check"],
   [/\bverify (that )?you('re| are) (a )?human\b/i, "a human check"],
   [/\b(confirm|prove) (that )?you('re| are) (a )?human\b/i, "a human check"],
   [/\bpress (&|and) hold to confirm\b/i, "a press-and-hold check"],

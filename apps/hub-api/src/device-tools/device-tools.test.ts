@@ -484,6 +484,12 @@ test("a public page opens without asking, unless the owner asked to be asked her
     assert.equal((await ask(memoryDb(), { ...open, askBeforeBrowsing: true })).status, 428, "the owner's choice on the web");
     updateSettings({ askBeforeBrowsing: true });
     assert.equal((await ask(memoryDb(), open)).status, 428, "this computer's own choice");
+    // browser_flights opens only the public flight sites: one question for all of them, where the owner asked to be asked.
+    const flights = { tool: "browser", name: "browser_flights", input: { from: "BLR", to: "DEL", date: "2099-12-04" }, operation: `node:${NODE}:own`, uploadId: "u1" };
+    const asked = await ask(memoryDb(), flights);
+    assert.equal(asked.status, 428);
+    const card = (asked.body as { ask: { capability: string; target: string; label: string } }).ask;
+    assert.deepEqual([card.capability, card.target, card.label], ["browse", "flight-sites", "Google Flights, ixigo and Kayak (to look up fares)"]);
   } finally {
     updateSettings({ askBeforeBrowsing: false });
     setResolverForTests(null);
@@ -504,6 +510,8 @@ test("browser_shop asks only for a shop on this computer's network; the web tool
     assert.equal((await captureScope(request("browser_fetch", { url: "https://www.amazon.com/paper.pdf" })))?.input.publicWeb, true);
     assert.equal((await captureScope(request("browser_extract", { url: "https://www.walmart.com/ip/1" })))?.input.target, "https://www.walmart.com");
     assert.equal(await captureScope(request("browser_extract", { tab: "t1" })), null, "a tab of its own asks nothing");
+    const flights = await captureScope(request("browser_flights", { from: "BLR", to: "DEL", date: "2026-12-04" }));
+    assert.deepEqual([flights?.input.capability, flights?.input.target, flights?.input.publicWeb], ["browse", "flight-sites", true], "public sites: asked only where the owner asks before browsing");
   } finally {
     setResolverForTests(null);
   }

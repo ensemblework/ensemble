@@ -228,6 +228,22 @@ export const BROWSER_TOOLS = [
       })
       .strict(),
   },
+  {
+    name: "browser_flights",
+    readOnly: true,
+    description:
+      "Look up one-way flight fares for a route and a day, look only: never books, signs in or enters details. Reads Google Flights and ixigo (then Kayak if both fail) through their own links for the day, in this computer's browser, and returns the cheapest fares (airline, flight number when shown, departure and arrival times, stops, duration, price) with the site each came from, in one currency (another currency apart, never ranked against it). A site that shows a captcha, a sign-in wall, an error page, another route or another day, or no fares in time, is skipped and says why: never report a fare it did not give. For flights use this, not browser_shop. Example: {from: \"BLR\", to: \"DEL\", date: \"2026-12-04\"}.",
+    input: z
+      .object({
+        from: z.string().min(2).max(60).describe("Where from: an airport code (BLR) or a city (Bengaluru)."),
+        to: z.string().min(2).max(60).describe("Where to: an airport code (DEL) or a city."),
+        date: z.string().min(5).max(40).describe("The day of the flight, as 2026-12-04."),
+        adults: z.number().int().min(1).max(9).optional().describe("Adults (default 1)."),
+        cabin: z.enum(["economy", "premium", "business", "first"]).optional().describe("Default economy."),
+        max: z.number().int().min(1).max(10).optional().describe("Fares to give, cheapest first (default 5)."),
+      })
+      .strict(),
+  },
 ] as const satisfies readonly ToolSpec[];
 
 /** JSON Schema for a tool's input, as MCP and model APIs take it. */

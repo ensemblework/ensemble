@@ -22,9 +22,10 @@ import { openToolRun, quietRun, stopRunOnComputer, swapSignInRun, toolRunOf, too
 import { appendLedger } from "../lib/ledger.js";
 import { loadSettings } from "../lib/settings.js";
 import { truncateText } from "../lib/text.js";
-import { SELECT_API, LIVE_API, LOGIN_CHECKS_API, CodeAnswer, NODE_FILE_MAX_BYTES, NODE_FILES_API, NODE_TOOL_FOREGROUND_MS, NODE_TOOL_MAX_SECONDS, NODE_TOOL_WRITE_BYTES, NODE_TOOLS_OWN_FOLDER, NodeCaptureAnswer, NodeToolAsk, NodeToolRequest, WEB_TOOLS } from "../remote/contract.js";
+import { FLIGHTS_API, SELECT_API, LIVE_API, LOGIN_CHECKS_API, CodeAnswer, NODE_FILE_MAX_BYTES, NODE_FILES_API, NODE_TOOL_FOREGROUND_MS, NODE_TOOL_MAX_SECONDS, NODE_TOOL_WRITE_BYTES, NODE_TOOLS_OWN_FOLDER, NodeCaptureAnswer, NodeToolAsk, NodeToolRequest, WEB_TOOLS } from "../remote/contract.js";
 import { BROWSER_TOOLS } from "../browser/tool-specs.js";
 import { findInSnapshot } from "../browser/find.js";
+import { flightQuery, FLIGHTS_NOT_SHOP } from "../browser/flights/parse.js";
 import { moneyClick, moneyClickAt, moneyClickMessage, moneyInForm, moneyOnPage, refLabel, unknownTargetMessage } from "../browser/risky.js";
 import { CAPTURE_TOOLS } from "../capture/tool-specs.js";
 import { dangerousCommand, dangerousMessage, needsAdministrator } from "../device-tools/dangerous.js";
@@ -98,6 +99,12 @@ export async function toolComputer(prisma: PrismaClient, ownerId: string, name: 
     }
     if (need.browser === "browser_select_option" && caps.browser < SELECT_API) {
       throw new ToolBlockedError(`Update Ensemble on ${device.name} to use browser_select_option: it is too old for it.`, "Your owner updates it there (`ensemble update`, or the desktop app's update). Until then click the dropdown with browser_click and click the option.");
+    }
+    if (need.browser === "browser_flights" && caps.browser < FLIGHTS_API) {
+      throw new ToolBlockedError(
+        `Update Ensemble on ${device.name} to use browser_flights: it is too old for it.`,
+        "Your owner updates it there (`ensemble update`, or the desktop app's update). Until then read Google Flights for the day with browser_extract: https://www.google.com/travel/flights?q=Flights%20to%20DEL%20from%20BLR%20on%202026-12-04%20oneway (your route and day), look only.",
+      );
     }
     if (WEB_TOOLS.includes(need.browser) && caps.browser < 2) {
       throw new ToolBlockedError(`Update Ensemble on ${device.name} to use ${need.browser}: it is too old for it.`, "Your owner updates it there (`ensemble update`, or the desktop app's update). Until then use browser_open and browser_screenshot.");
@@ -849,6 +856,7 @@ function captureTimeout(name: string, input: Record<string, unknown>): number {
   const seconds = typeof input.durationSec === "number" ? Math.min(input.durationSec, 600) : 0;
   if (name === "capture_video") return 120_000 + seconds * 2_000;
   if (name === "browser_shop") return 190_000;
+  if (name === "browser_flights") return 150_000;
   if (name === "browser_view" || name === "browser_extract" || name === "browser_fetch" || name === "browser_set_location") return 120_000;
   return name === "capture_app_start" ? 90_000 : 75_000;
 }
@@ -1019,6 +1027,10 @@ export function captureTools(scope: NodeScope, folders: readonly string[] = []):
       async run(ctx, raw) {
         const { computer, ...given } = raw as Record<string, unknown> & { computer?: string };
         refuseEnsembleApp(spec.name, given);
+        // Flights are not a store's products, on a computer of any version: browser_flights reads their sites.
+        if (spec.name === "browser_shop" && typeof given.query === "string" && flightQuery(given.query, Array.isArray(given.stores) ? given.stores.filter((store): store is string => typeof store === "string") : [])) {
+          throw new ToolBlockedError(FLIGHTS_NOT_SHOP);
+        }
         let input = given;
         // Every computer understands a text waited away as a text and the state hidden.
         if (spec.name === "browser_wait" && typeof input.textGone === "string") {

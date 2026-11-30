@@ -27,6 +27,7 @@ test("a control that buys, books, pays, rents, donates, subscribes or fills a ca
     ['button "Place your order"', "buy or pay"],
     ['button "Continue to payment"', "buy or pay"],
     ['button "Make payment"', "buy or pay"],
+    ['button "Lock Price @₹519"', "buy or pay"],
     ['button "Submit payment"', "buy or pay"],
     ['button "Pay ₹54,990"', "buy or pay"],
     ['button "Rent now"', "buy or pay"],
