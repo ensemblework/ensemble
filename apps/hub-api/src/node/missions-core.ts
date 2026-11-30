@@ -50,6 +50,8 @@ export type Attempt = {
   repair?: "scheduled" | "judgement" | "owner";
   /** On a finished repair, amendment or retry: whether its checks were scheduled again, or the repair changed nothing. */
   retest?: "scheduled" | "no_progress";
+  /** amend: a retest its owner's change caused (the work it checks was redone with it): not counted against `Rules.maxChecks`. */
+  cause?: "amend";
   /** Why this attempt needs judgement, in words for its lead. */
   judgement?: string;
   /** From its report: what is left, the one decision only the owner can make, and who did it. */
@@ -110,6 +112,11 @@ export type StepState = {
   result: string | null;
   progress: string | null;
   nudged: boolean;
+  /**
+   * Added after the plan started, by a revision: `lead` in a turn its lead took on its own (a re-plan, unblock or report
+   * turn), counted against `Rules.maxAddedSteps`; `owner` in a turn its owner's message started. Absent: in the plan as made.
+   */
+  added?: "lead" | "owner";
   /** A re-plan replaced it with this step: it no longer counts for the plan. */
   supersededBy?: string | null;
   startedAt: string | null;
@@ -117,12 +124,20 @@ export type StepState = {
 };
 
 /** `ladder`: a stuck step climbs the escalation ladder before the lead reports (plans of contract 3, not a quiet routine's). */
-export type MissionState = { id: string; contract: number; status: MissionStatus; reportedAt: string | null; ladder?: boolean };
+/** `spent`: what the mission spent so far, as observed (node/plans.ts `missionSpent`), for its budget (`Rules.budget`). */
+export type MissionState = { id: string; contract: number; status: MissionStatus; reportedAt: string | null; ladder?: boolean; spent?: Spent };
+
+/** What a mission spent: its lead's turns for it, and the Ensemble credits and tokens of its turns and agent runs. */
+export type Spent = { leadTurns: number; credits: number; tokens: number };
+
+/** A mission's ceiling on what it spends (node/heuristics.ts `plans`, a crew's `planBudget` over it). */
+export type Budget = { leadTurns: number; credits: number; tokens: number };
 
 export type Effect =
   | { kind: "turn"; stepId: string; attempt: number; reason: AttemptReason }
   /** `key`: the outbox operation it is delivered under (a resume for results the lead's turn did not carry). */
-  | { kind: "report"; judgement: string[]; key?: string }
+  /** `stop`: why the plan stopped before its work was done (its budget, its growth), for an honest partial report. */
+  | { kind: "report"; judgement: string[]; key?: string; stop?: string }
   | { kind: "replan"; steps: string[]; judgement: string[]; key?: string }
   | { kind: "decide"; stepId: string; attempt: number; why: Stuck; key?: string }
   /** The lead's turn for a step that ended stuck while other steps still work (node/escalation.ts). */
@@ -137,7 +152,18 @@ export type Draft = { mission: MissionState; steps: StepState[]; effects: Effect
  * steps that replaced it) before its owner gets the card; `replanTurns`: that count when `unblock` is off;
  * `unblockMinutes`: how long the ladder waits for an unblock turn that started and never ended.
  */
-export type Rules = { replanTurns: number; unblock?: boolean; unblockTurns?: number; unblockMinutes?: number };
+export type Rules = {
+  replanTurns: number;
+  unblock?: boolean;
+  unblockTurns?: number;
+  unblockMinutes?: number;
+  /** Checks of one kind (verify, review) of one piece of work, its replacements and fresh checks and their retests and retries included. */
+  maxChecks?: number;
+  /** Steps its lead adds on its own after the plan started (`StepState.added`), before a stuck step goes into the report instead of a card. */
+  maxAddedSteps?: number;
+  /** The mission's ceiling: past it nothing new starts and its lead reports (`overBudget`). */
+  budget?: Budget;
+};
 export const DEFAULT_RULES: Rules = { replanTurns: 1, unblock: true, unblockTurns: 2, unblockMinutes: 30 };
 
 /** The lead's turns for one stuck step and the steps that replaced it, before its owner's card. */
@@ -364,7 +390,10 @@ export function settle(draft: Draft, now: string, rules: Rules = DEFAULT_RULES):
   if (draft.mission.status !== "running") return;
   rewireReplaced(draft, now);
   const judgement: string[] = [];
-  for (let round = 0; round < 50; round += 1) {
+  const ladder = Boolean(draft.mission.ladder) && draft.mission.contract >= 3;
+  // At its budget nothing new starts: no repair, retest, retry or step, and no turn of its lead but the report.
+  const over = ladder ? overBudget(draft.mission, rules) : null;
+  for (let round = 0; round < 50 && !over; round += 1) {
     let moved = false;
     if (draft.mission.contract >= 3) {
       for (const check of draft.steps) {
@@ -377,7 +406,10 @@ export function settle(draft: Draft, now: string, rules: Rules = DEFAULT_RULES):
           continue;
         }
         const streak = sameFailures(check);
+        const checked = checkAttempts(draft, work.id, check.kind);
+        const noun = check.kind === "review" ? "review" : "check";
         if (streak >= 2) judge(draft, check, failed, "owner", `@${check.handle}'s check failed the same way ${streak + 1} times. Ask your owner what to do; do not repair it again.`, judgement);
+        else if (rules.maxChecks && checked >= rules.maxChecks) judge(draft, check, failed, "judgement", `@${check.handle}'s ${noun} failed again after ${checked} ${noun}s of this work, the most a plan gives one piece of work: no more repairs. Report what passed and what failed.`, judgement);
         else if (streak === 1) judge(draft, check, failed, "judgement", `@${check.handle}'s check failed the same way twice after a repair. Decide: change the approach or the agent (a step that replaces it), ask your owner, or defer it.`, judgement);
         else {
           failed.repair = "scheduled";
@@ -414,23 +446,34 @@ export function settle(draft: Draft, now: string, rules: Rules = DEFAULT_RULES):
         touch(draft, work);
         for (const check of draft.steps) {
           if (!CHECKING_KINDS.has(check.kind) || check.verifies !== work.id || check.supersededBy || (check.status !== "done" && check.status !== "blocked")) continue;
-          startAttempt(draft, check, "retest", now, redo.candidate ? { candidate: redo.candidate } : {});
+          // An owner's change is checked again whatever the count; a retried work only while its checks have room.
+          if (redo.reason !== "amend" && checksFull(draft, check, rules)) continue;
+          startAttempt(draft, check, "retest", now, { ...(redo.candidate ? { candidate: redo.candidate } : {}), ...(redo.reason === "amend" ? { cause: "amend" as const } : {}) });
           moved = true;
         }
       }
     }
     for (const step of draft.steps) {
       // A waiting step its lead replaced never starts (the revision claimed it before the rules saw it skipped).
-      if (step.status !== "waiting" || step.supersededBy || !ready(draft, step)) continue;
+      if (step.status !== "waiting" || step.supersededBy || !ready(draft, step) || checksFull(draft, step, rules)) continue;
       startAttempt(draft, step, "first", now);
       moved = true;
     }
     if (!moved) break;
   }
-  const ladder = Boolean(draft.mission.ladder) && draft.mission.contract >= 3;
-  if (ladder) for (const step of draft.steps) tryAgain(draft, step, now, rules);
+  if (ladder && !over) for (const step of draft.steps) tryAgain(draft, step, now, rules);
   const working = draft.steps.some((row) => row.status === "working");
-  const startable = draft.steps.some((row) => row.status === "waiting" && !row.supersededBy && ready(draft, row));
+  const startable = draft.steps.some((row) => row.status === "waiting" && !row.supersededBy && ready(draft, row) && !checksFull(draft, row, rules));
+  if (over) {
+    // What is working finishes its attempt; then its lead reports, once, with the one decision: no card waits on its owner.
+    if (working) return;
+    const asked = draft.steps.filter((step) => stuck(step) && lastAttempt(step)?.escalation?.owner && !lastAttempt(step)?.decision).map((step) => step.id);
+    if (asked.length) draft.effects.push({ kind: "expire_cards", steps: asked, why: "Its plan stopped at its budget; its report asks instead." });
+    draft.mission.status = "reporting";
+    draft.missionDirty = true;
+    draft.effects.push({ kind: "report", judgement, stop: stopReason(draft, rules) });
+    return;
+  }
   if (working || startable) {
     if (ladder) unblockStuck(draft, now, rules);
     return;
@@ -456,12 +499,128 @@ export function settle(draft: Draft, now: string, rules: Rules = DEFAULT_RULES):
       draft.effects.push({ kind: "replan", steps: replan.map((step) => step.id), judgement });
       return;
     }
-    for (const step of climbing) escalate(draft, step, stuck(step)!, now);
-    if (open.length) return;
+    // Past the plan's growth, or a check of work checked as often as a plan allows: the report says so, no card.
+    const added = leadAdded(draft.steps);
+    const grown = rules.maxAddedSteps !== undefined && added >= rules.maxAddedSteps;
+    const final = (step: StepState) => grown || checksFull(draft, step, rules);
+    for (const step of climbing) if (!final(step)) escalate(draft, step, stuck(step)!, now);
+    if (open.some((step) => !final(step))) return;
+    if (open.length) {
+      draft.mission.status = "reporting";
+      draft.missionDirty = true;
+      draft.effects.push({ kind: "report", judgement, stop: stopReason(draft, rules) });
+      return;
+    }
   }
   draft.mission.status = "reporting";
   draft.missionDirty = true;
   draft.effects.push({ kind: "report", judgement });
+}
+
+/**
+ * Why a plan reports before its work is done (`settle`, and node/plans.ts `beginPlanTurn` for its report's update): its
+ * budget, its lead's additions (`maxAddedSteps`) with a step still stuck, or stuck checks of work checked `maxChecks` times.
+ */
+export function stopReason(draft: Draft, rules: Rules): string | undefined {
+  const over = overBudget(draft.mission, rules);
+  if (over) return `The plan stopped at its budget: ${over.words}. Nothing more was started.`;
+  const open = draft.steps.filter((step) => stuck(step) && !lastAttempt(step)?.decision);
+  if (!open.length) return undefined;
+  const added = leadAdded(draft.steps);
+  if (rules.maxAddedSteps !== undefined && added >= rules.maxAddedSteps) return `Its lead already added ${added} steps since it started, the most a plan takes: what is still stuck goes into this report, not to more work.`;
+  if (open.every((step) => checksFull(draft, step, rules))) return "Work in it was checked as often as a plan allows: what did not pass goes into this report, not to more checks.";
+  return undefined;
+}
+
+/** Steps its lead added on its own after the plan started (`StepState.added`). */
+export function leadAdded(steps: ReadonlyArray<Pick<StepState, "added">>): number {
+  return steps.filter((step) => step.added === "lead").length;
+}
+
+/** A step as the bounds read it: a plan's steps (`StepState`, or node/plans.ts `PlanStep`). */
+type Bounded = Pick<StepState, "id" | "kind" | "verifies" | "attempts" | "supersededBy" | "added">;
+
+/** A piece of work and every step along its replacements, both ways: the steps it replaced and those that replaced it. */
+export function lineageOf(draft: { steps: readonly Bounded[] }, stepId: string): Set<string> {
+  const found = new Set<string>();
+  const queue = [stepId];
+  while (queue.length) {
+    const id = queue.pop()!;
+    if (found.has(id)) continue;
+    found.add(id);
+    const step = draft.steps.find((row) => row.id === id);
+    if (step?.supersededBy) queue.push(step.supersededBy);
+    for (const row of draft.steps) if (row.supersededBy === id) queue.push(row.id);
+  }
+  return found;
+}
+
+/**
+ * How many checks of one kind (verify or review) one piece of work had, along its lineage (`lineageOf`): every attempt
+ * of every check of it, the checks a re-plan replaced, fresh checks and their retests and retries included. A retest
+ * its owner's change caused (`cause: "amend"`, an attempt redone for an amendment) is not counted.
+ */
+export function checkAttempts(draft: { steps: readonly Bounded[] }, workId: string, kind: string): number {
+  const lineage = lineageOf(draft, workId);
+  return draft.steps
+    .filter((step) => step.kind === kind && step.verifies && lineage.has(step.verifies))
+    .reduce((sum, step) => sum + step.attempts.filter((row) => row.reason !== "amend" && row.reason !== "nudge" && row.cause !== "amend").length, 0);
+}
+
+/**
+ * What a revision may add within its plan's bounds (node/plan-tools.ts `node_plan_revise`, node/plans.ts `revisePlan`):
+ * nothing at its budget; no more than `maxAddedSteps` its lead added on its own; no check of work checked `maxChecks`
+ * times. Each problem tells the lead to report what is done and what failed instead. `adding`: the new steps, a check
+ * with the work it checks (after any replacement); `by`: who adds them.
+ */
+export function boundsProblems(
+  plan: { steps: readonly Bounded[]; spent?: Spent },
+  adding: ReadonlyArray<{ id: string; kind: string; verifies?: string | null }>,
+  by: "lead" | "owner",
+  rules: Pick<Rules, "maxChecks" | "maxAddedSteps" | "budget">,
+): string[] {
+  if (!adding.length) return [];
+  const report = "Add none: leave what is stuck and end this turn with (no reply); the plan reports what is done, what failed and why it stopped once nothing else runs.";
+  const over = overBudget(plan, rules);
+  if (over) return [`This plan is at its budget (${over.words}). ${report}`];
+  const problems: string[] = [];
+  const added = leadAdded(plan.steps);
+  if (by === "lead" && rules.maxAddedSteps !== undefined && added + adding.length > rules.maxAddedSteps) {
+    problems.push(`You already added ${added} step(s) to this plan since it started, and ${adding.length} more would pass the most a plan takes (${rules.maxAddedSteps}). ${report}`);
+  }
+  const counted = new Map<string, number>();
+  for (const step of adding) {
+    if (!rules.maxChecks || !CHECKING_KINDS.has(step.kind) || !step.verifies) continue;
+    const key = `${step.kind}:${[...lineageOf(plan, step.verifies)].sort().join(",")}`;
+    const count = checkAttempts(plan, step.verifies, step.kind) + (counted.get(key) ?? 0);
+    counted.set(key, (counted.get(key) ?? 0) + 1);
+    if (count >= rules.maxChecks) {
+      problems.push(`Step “${step.id}” would be ${step.kind} number ${count + 1} of the same work (“${step.verifies}”, its replacements, earlier ${step.kind}s and their retests counted): a plan gives one piece of work at most ${rules.maxChecks}. ${report}`);
+    }
+  }
+  return problems;
+}
+
+/** Whether a check's work was checked as often as a plan allows (`Rules.maxChecks`): it starts no more attempts. */
+function checksFull(draft: Pick<Draft, "steps">, step: StepState, rules: Rules): boolean {
+  return Boolean(rules.maxChecks && CHECKING_KINDS.has(step.kind) && step.verifies && checkAttempts(draft, step.verifies, step.kind) >= rules.maxChecks);
+}
+
+const credits = (value: number) => String(Math.round(value * 10) / 10);
+const tokens = (value: number) => (value >= 1_000_000 ? `${Math.round(value / 100_000) / 10}M` : `${Math.round(value / 1_000)}K`);
+
+/**
+ * Whether a mission reached its budget (`Rules.budget`, against what it spent, `MissionState.spent`): its lead's turns,
+ * the Ensemble credits its turns reported, or the tokens of its turns and agent runs. Null when it did not, or either is unknown.
+ */
+export function overBudget(mission: Pick<MissionState, "spent">, rules: Pick<Rules, "budget">): { what: "lead_turns" | "credits" | "tokens"; words: string } | null {
+  const spent = mission.spent;
+  const budget = rules.budget;
+  if (!spent || !budget) return null;
+  if (budget.leadTurns && spent.leadTurns >= budget.leadTurns) return { what: "lead_turns", words: `${spent.leadTurns} of ${budget.leadTurns} lead turns` };
+  if (budget.credits && spent.credits >= budget.credits) return { what: "credits", words: `${credits(spent.credits)} of ${credits(budget.credits)} credits` };
+  if (budget.tokens && spent.tokens >= budget.tokens) return { what: "tokens", words: `${tokens(spent.tokens)} of ${tokens(budget.tokens)} tokens` };
+  return null;
 }
 
 /** Blocks only its owner can lift, as its worker reported them (report.ts `BLOCKED_BY`). */
@@ -479,12 +638,15 @@ function triedAgain(draft: Pick<Draft, "steps">, step: StepState, seen: Set<stri
  * Before any owner card, a step that ended blocked is tried once more by Ensemble (the same member, a fresh attempt whose
  * update says why it was stuck), once along the step and the steps it replaced, and never when its worker said only the
  * owner can unblock it (`OWNER_BLOCKS`, or the owner's decision it named), the owner was asked, the same failure went
- * to the owner, or its agent runs already failed as often as an attempt may (`spent`): `restart` at once, with no turn of its lead, when its worker never reported (`Infra`); `retry`
+ * to the owner, its agent runs already failed as often as an attempt may (`spent`), the mission is at its budget, or it
+ * is a check of work checked as often as a plan allows (`Rules.maxChecks`): `restart` at once, with no turn of its lead, when its worker never reported (`Infra`); `retry`
  * when its lead's turn (re-plan or unblock) ended and left it as it was, while the lead still has a turn for it
  * (`escalation.unblockTurns`) should that try be stuck too. Returns what it did.
  */
 export function tryAgain(draft: Draft, step: StepState, now: string, rules: Rules = DEFAULT_RULES): "restart" | "retry" | null {
   if (step.status !== "blocked" || step.supersededBy || stuck(step) !== "stuck") return null;
+  // Inside the bounds: never at the mission's budget, and never a check of work checked as often as a plan allows.
+  if (overBudget(draft.mission, rules) || checksFull(draft, step, rules)) return null;
   const last = lastAttempt(step);
   if (!last || last.decision || last.escalation?.owner || last.repair === "owner" || last.ownerDecision || last.spent) return null;
   if (OWNER_BLOCKS.has(step.report?.blockedBy ?? "") || triedAgain(draft, step)) return null;
@@ -507,7 +669,7 @@ export function tryAgain(draft: Draft, step: StepState, now: string, rules: Rule
  * spent, is its owner's at once, as the ladder says.
  */
 function unblockStuck(draft: Draft, now: string, rules: Rules): void {
-  if (rules.unblock === false) return;
+  if (rules.unblock === false || overBudget(draft.mission, rules)) return;
   for (const step of draft.steps) {
     const why = stuck(step);
     const last = lastAttempt(step);

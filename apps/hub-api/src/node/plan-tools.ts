@@ -13,10 +13,10 @@
 import { z } from "zod";
 import { Prisma, type NodeAgent, type NodeRoom, type PrismaClient } from "@prisma/client";
 import { defineTool, toolOk, ToolBlockedError, type AnyHubTool } from "../assistant/types.js";
-import { createPlan, kindFromRole, loadPlan, missionEnded, PlanError, planLimits, planVisibility, revisePlan, type PlanNode } from "./plans.js";
+import { createPlan, kindFromRole, laddered, loadPlan, missionBounds, missionEnded, missionSpent, PlanError, planLimits, planVisibility, revisePlan, type PlanNode } from "./plans.js";
 import { ArtifactInput, assignmentPlan, BRIEF_MAX, Constraints, Deferral, mergeConstraints, PlanInput, repointReplaced, RequirementInput, selfWorkProblems, specTestProblems, StepInput, validatePlan } from "./plan-contract.js";
 import { roleCharter } from "./charters.js";
-import { openConflicts } from "./missions-core.js";
+import { boundsProblems, openConflicts } from "./missions-core.js";
 import { crewRoomFor, type NodeScope } from "./tools.js";
 import { crewAddTool, findCrew, memberHandles, notInCrew } from "./crew.js";
 import { activeHeuristics } from "./heuristics.js";
@@ -362,9 +362,16 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
             { briefMax: BRIEF_MAX, maxSteps: limits.maxSteps, maxRequirements: limits.maxRequirements },
           ),
         );
+        // The plan's bounds (node/missions-core.ts `boundsProblems`): past them, nothing is added and the lead reports instead.
+        const addedBy = own ? "owner" : "lead";
+        if (added.length && laddered(plan.mission) && plan.mission.status !== "draft") {
+          const bounded = boundsProblems({ steps: plan.data.steps, spent: await missionSpent(prisma, plan.mission) }, added.map((step) => ({ id: step.id, kind: step.kind, verifies: step.verifies ?? null })), addedBy, await missionBounds(prisma, plan.mission));
+          if (bounded.length) throw new ToolBlockedError(`The revision is refused:\n- ${bounded.join("\n- ")}`, "Do not call node_plan_revise to add steps again in this plan.");
+        }
         if (problems.length) throw new ToolBlockedError(`The revision needs changes:\n- ${problems.join("\n- ")}${unknown ? `\n${stepList(steps)}` : ""}`, "Fix these and call node_plan_revise again.");
         try {
           const result = await revisePlan(ctx.app, plan.mission.id, {
+            addedBy,
             add: added,
             cancel,
             constraints: input.constraints ? constraints : undefined,

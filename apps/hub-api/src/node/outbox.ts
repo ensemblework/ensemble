@@ -156,7 +156,7 @@ async function deliverReport(app: FastifyInstance, row: NodeOutbox, data: PlanDa
     nodeId: data.leadNodeId,
     roomId: data.originRoomId,
     reason: "plan",
-    note: reportNote(data, judgement),
+    note: reportNote(data, judgement, typeof payload.stop === "string" ? payload.stop : undefined),
     planId: data.missionId,
     private: data.originPrivate,
     operationId: row.operationId,

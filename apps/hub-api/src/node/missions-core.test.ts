@@ -5,6 +5,8 @@ import {
   amendSteps,
   amendTaken,
   beginUnblock,
+  boundsProblems,
+  checkAttempts,
   conclude,
   decide,
   draftOf,
@@ -15,6 +17,7 @@ import {
   heldBy,
   ownerAsked,
   markDelivered,
+  overBudget,
   raiseConflicts,
   redoAmended,
   replaceStep,
@@ -24,6 +27,7 @@ import {
   settle,
   stallStep,
   stepById,
+  tryAgain,
   unseen,
   type Draft,
   type MissionState,
@@ -852,4 +856,127 @@ test("a step whose agent runs failed as often as an attempt may is not tried aga
   settle(draft, LATER);
   assert.deepEqual(turns(draft), []);
   assert.deepEqual(effects(draft, "decide").map((row) => row.stepId), ["b1"]);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Bounds: the plan's growth, checks of one piece of work, and the mission's budget (crew-day run 1: 54.5 min, 244 credits)
+
+const BOUNDS = { ...{ replanTurns: 1, unblock: true, unblockTurns: 2, unblockMinutes: 30 }, maxChecks: 2, maxAddedSteps: 4, budget: { leadTurns: 8, credits: 100, tokens: 6_000_000 } };
+
+test("checks of one piece of work are capped along its lineage: past maxChecks a failed review is judged, not repaired again", () => {
+  const draft = mission([step("b1", "build"), step("r1", "review", ["b1"], { verifies: "b1" })], 3, true);
+  settle(draft, NOW, BOUNDS);
+  finish(draft, "b1", { status: "done", result: "Built.", report: built("c1") }, NOW);
+  settle(draft, NOW, BOUNDS);
+  finish(draft, "r1", { status: "done", result: "Gap 1.", report: fail("Unicode separators untested", "c1") }, NOW);
+  settle(draft, NOW, BOUNDS);
+  assert.equal(stepById(draft, "b1")!.attempts.at(-1)!.reason, "repair", "the first failure is repaired");
+  finish(draft, "b1", { status: "done", result: "Fixed.", report: built("c2") }, NOW);
+  settle(draft, NOW, BOUNDS);
+  assert.equal(stepById(draft, "r1")!.attempts.at(-1)!.reason, "retest");
+  assert.equal(checkAttempts(draft, "b1", "review"), 2);
+  // A different failure: before, it was repaired again with no round limit (crew-day run 1's review loop).
+  finish(draft, "r1", { status: "done", result: "Gap 2.", report: fail("casefold variants untested", "c2") }, NOW);
+  draft.effects = [];
+  settle(draft, NOW, BOUNDS);
+  assert.deepEqual(turns(draft), [], "no third round");
+  const judged = stepById(draft, "r1")!.attempts.at(-1)!;
+  assert.equal(judged.repair, "judgement");
+  assert.match(judged.judgement ?? "", /failed again after 2 reviews of this work, the most a plan gives one piece of work/);
+  // A fresh review of the same build (the lead's, or a replacement's) never starts past the cap; nor does Ensemble's once-more.
+  draft.steps.push(step("r2", "review", ["b1"], { verifies: "b1", position: 3 }));
+  draft.mission.status = "running";
+  settle(draft, NOW, BOUNDS);
+  assert.equal(stepById(draft, "r2")!.status, "waiting");
+  assert.equal(checkAttempts(draft, "b1", "review"), 2);
+  // Retests an owner's change caused are not counted; a replacement's checks are.
+  const amended = mission([step("b1", "build", [], { status: "done", outcome: "done" }), step("b2", "build", [], { status: "done", outcome: "done", supersededBy: null }), step("r1", "review", ["b2"], { verifies: "b2", status: "done", outcome: "pass", attempts: [{ n: 1, reason: "first", outcome: "pass", summary: null, startedAt: NOW, endedAt: NOW }, { n: 2, reason: "retest", cause: "amend", outcome: "pass", summary: null, startedAt: NOW, endedAt: NOW }] }), step("r0", "review", ["b1"], { verifies: "b1", status: "done", outcome: "fail", supersededBy: "r1", attempts: [{ n: 1, reason: "first", outcome: "fail", summary: null, startedAt: NOW, endedAt: NOW }] })], 3, true);
+  stepById(amended, "b1")!.supersededBy = "b2";
+  assert.equal(checkAttempts(amended, "b2", "review"), 2, "b1's review and b2's first, not the owner's change's retest");
+  assert.equal(checkAttempts(amended, "b2", "verify"), 0);
+});
+
+test("the mission's budget: at its lead turns, credits or tokens nothing new starts, no lead turn, no card and no retry; once nothing works its lead reports why it stopped", () => {
+  for (const [label, spent] of [
+    ["lead turns", { leadTurns: 8, credits: 0, tokens: 0 }],
+    ["credits", { leadTurns: 1, credits: 101.5, tokens: 0 }],
+    ["tokens", { leadTurns: 1, credits: 0, tokens: 6_200_000 }],
+  ] as const) {
+    const draft = sideBySide();
+    settle(draft, NOW, BOUNDS);
+    draft.mission.spent = { ...spent };
+    assert.ok(overBudget(draft.mission, BOUNDS), label);
+    draft.effects = [];
+    finish(draft, "s1", { status: "blocked", result: "Stuck.", report: { outcome: "blocked", summary: "Stuck." } }, NOW);
+    settle(draft, NOW, BOUNDS);
+    assert.deepEqual([...effects(draft, "unblock"), ...effects(draft, "decide"), ...effects(draft, "turn")], [], `${label}: no lead turn, card or retry`);
+    assert.equal(draft.mission.status, "running", `${label}: s2 still works, and finishes its attempt`);
+    finish(draft, "s2", { status: "done", result: "Built.", report: built("c2") }, NOW);
+    draft.effects = [];
+    settle(draft, NOW, BOUNDS);
+    assert.equal(stepById(draft, "t1")!.status, "waiting", `${label}: the check does not start`);
+    assert.equal(draft.mission.status, "reporting", label);
+    const report = effects(draft, "report")[0] as { stop?: string };
+    assert.match(report.stop ?? "", new RegExp(`stopped at its budget: ${label === "lead turns" ? "8 of 8 lead turns" : label === "credits" ? "101.5 of 100 credits" : "6\\.2M of 6M tokens"}`), label);
+    assert.deepEqual(effects(draft, "decide"), []);
+  }
+  // A card already waiting for its owner is withdrawn: the report carries the one decision.
+  const waiting = mission([step("b1", "build")], 3, true);
+  settle(waiting, NOW, BOUNDS);
+  finish(waiting, "b1", { status: "blocked", result: "No key.", report: { outcome: "blocked", summary: "No key.", blockedBy: "missing_access" } }, NOW);
+  settle(waiting, NOW, BOUNDS);
+  waiting.mission.status = "running";
+  settle(waiting, NOW, BOUNDS);
+  assert.deepEqual(effects(waiting, "decide").map((row) => row.stepId), ["b1"]);
+  waiting.mission.spent = { leadTurns: 8, credits: 0, tokens: 0 };
+  waiting.effects = [];
+  settle(waiting, LATER, BOUNDS);
+  assert.equal(waiting.mission.status, "reporting");
+  assert.ok(effects(waiting, "expire_cards").some((row) => (row.steps as string[] | null)?.includes("b1")), "its card is withdrawn");
+});
+
+test("the plan's growth: once its lead added maxAddedSteps steps on its own, a step it leaves stuck goes into the report, not a card", () => {
+  const rules = { ...BOUNDS, unblockTurns: 1 };
+  const draft = mission([step("b1", "build"), step("v1", "verify", ["b1"], { verifies: "b1" }), ...[1, 2, 3, 4].map((n) => step(`x${n}`, "other", [], { position: 10 + n, added: "lead" as const, status: "done" as const, outcome: "done" as const }))], 3, true);
+  settle(draft, NOW, rules);
+  finish(draft, "b1", { status: "blocked", result: "Stuck.", report: { outcome: "blocked", summary: "Stuck." } }, NOW);
+  settle(draft, NOW, rules);
+  assert.equal(draft.mission.status, "replanning", "its lead still gets its turn");
+  draft.mission.status = "running";
+  draft.effects = [];
+  settle(draft, LATER, rules);
+  assert.deepEqual(effects(draft, "decide"), [], "no card");
+  assert.equal(draft.mission.status, "reporting");
+  assert.match((effects(draft, "report")[0] as { stop?: string }).stop ?? "", /Its lead already added 4 steps since it started, the most a plan takes/);
+  // Steps added in a turn its owner's message started do not count.
+  const owner = mission([step("b1", "build"), ...[1, 2, 3, 4].map((n) => step(`x${n}`, "other", [], { position: 10 + n, added: "owner" as const, status: "done" as const, outcome: "done" as const }))], 3, true);
+  settle(owner, NOW, rules);
+  finish(owner, "b1", { status: "blocked", result: "Stuck.", report: { outcome: "blocked", summary: "Stuck." } }, NOW);
+  settle(owner, NOW, rules);
+  owner.mission.status = "running";
+  owner.effects = [];
+  settle(owner, LATER, rules);
+  assert.deepEqual(effects(owner, "decide").map((row) => row.stepId), ["b1"], "the ladder as before");
+});
+
+test("Ensemble's once-more counts inside the bounds: never past the budget, and never for a check whose work was checked as often as a plan allows", () => {
+  const draft = mission([step("b1", "build", [], { status: "done", outcome: "done", attempts: [{ n: 1, reason: "first", outcome: "done", summary: null, startedAt: NOW, endedAt: NOW }] }), step("r0", "review", ["b1"], { verifies: "b1", status: "done", outcome: "fail", supersededBy: "r1", attempts: [{ n: 1, reason: "first", outcome: "fail", summary: null, startedAt: NOW, endedAt: NOW }] }), step("r1", "review", ["b1"], { verifies: "b1", status: "blocked", outcome: "blocked", attempts: [{ n: 1, reason: "first", outcome: "blocked", summary: "The session ended.", startedAt: NOW, endedAt: NOW, escalation: { replan: NOW, why: "stuck" } }] })], 3, true);
+  assert.equal(tryAgain(draft, stepById(draft, "r1")!, NOW, BOUNDS), null, "two reviews of b1 already");
+  const spent = sideBySide();
+  settle(spent, NOW, BOUNDS);
+  finish(spent, "s1", { status: "blocked", outcome: "unverified", result: "@s1 ended its step without a report.", infra: "no_report" }, NOW);
+  spent.mission.spent = { leadTurns: 0, credits: 100, tokens: 0 };
+  assert.equal(tryAgain(spent, stepById(spent, "s1")!, NOW, BOUNDS), null, "at its budget");
+});
+
+test("a revision past its plan's bounds is refused, each problem telling the lead to report instead", () => {
+  const plan = { steps: [step("b1", "build", [], { status: "done", outcome: "done" }), step("r1", "review", ["b1"], { verifies: "b1", status: "done", outcome: "fail", attempts: [{ n: 1, reason: "first", outcome: "fail", summary: null, startedAt: NOW, endedAt: NOW }] }), step("x1", "other", [], { added: "lead" }), step("x2", "other", [], { added: "lead" }), step("x3", "other", [], { added: "owner" })], spent: { leadTurns: 2, credits: 0, tokens: 0 } };
+  assert.deepEqual(boundsProblems(plan, [{ id: "fix", kind: "build" }, { id: "r2", kind: "review", verifies: "b1" }], "lead", BOUNDS), [], "4 added by the lead at most; a second review of b1");
+  const said = boundsProblems(plan, [{ id: "fix", kind: "build" }, { id: "r2", kind: "review", verifies: "b1" }, { id: "r3", kind: "review", verifies: "b1" }], "lead", BOUNDS).join("\n");
+  assert.match(said, /You already added 2 step\(s\) to this plan since it started, and 3 more would pass the most a plan takes \(4\)/);
+  assert.match(said, /Step “r3” would be review number 3 of the same work \(“b1”/);
+  assert.match(said, /Add none: leave what is stuck and end this turn with \(no reply\); the plan reports what is done, what failed and why it stopped/);
+  assert.deepEqual(boundsProblems(plan, [{ id: "a" }, { id: "b" }, { id: "c" }].map((row) => ({ ...row, kind: "build" })), "owner", BOUNDS), [], "its owner's own additions do not count");
+  assert.match(boundsProblems({ ...plan, spent: { leadTurns: 8, credits: 0, tokens: 0 } }, [{ id: "a", kind: "build" }], "owner", BOUNDS).join(" "), /This plan is at its budget \(8 of 8 lead turns\)/);
+  assert.deepEqual(boundsProblems({ ...plan, spent: { leadTurns: 8, credits: 0, tokens: 0 } }, [], "lead", BOUNDS), [], "a revision that adds nothing is never refused");
 });

@@ -20,10 +20,11 @@ import { sectionText } from "@ensemble/prompts";
 import { truncateText } from "../lib/text.js";
 import { stopJob } from "../workspace/worker.js";
 import { stopPlanTurns } from "./queue.js";
-import { announce, postMessage, roomPeople, updateMessageData } from "./store.js";
+import { announce, postMessage, roomPeople, roomSettings, updateMessageData } from "./store.js";
 import {
   amendSteps,
   amendTaken,
+  boundsProblems,
   conclude,
   decide,
   draftOf,
@@ -35,6 +36,7 @@ import {
   markDelivered,
   missionEnded,
   openConflicts,
+  overBudget,
   raiseConflicts,
   ready,
   redoAmended,
@@ -43,6 +45,7 @@ import {
   satisfied,
   settle,
   stepById,
+  stopReason,
   stuck,
   unseen,
   type Attempt,
@@ -53,6 +56,8 @@ import {
   type Infra,
   type MissionState,
   type MissionStatus,
+  type Rules,
+  type Spent,
   type StepState,
   type StepStatus,
 } from "./missions-core.js";
@@ -106,6 +111,8 @@ export type PlanStep = {
   integrates?: string[];
   /** spec: a tester's tests written from the spec while the build goes on, as the lead marked it (node/packet.ts `specTests`). */
   tests?: "spec";
+  /** Added after the plan started: by its lead on its own, or in a turn its owner's message started (missions-core.ts `StepState.added`). */
+  added?: "lead" | "owner";
   requirementIds: string[];
   status: StepStatus;
   held: boolean;
@@ -208,6 +215,7 @@ function stepState(row: NodeStep): StepState {
     verifies: row.verifies,
     requirementIds: [...row.requirementIds],
     ...(row.tests === "spec" ? { tests: "spec" as const } : {}),
+    ...(row.added === "lead" || row.added === "owner" ? { added: row.added } : {}),
     status: row.status as StepStatus,
     outcome: row.outcome as StepOutcome,
     attempt: row.attempt,
@@ -334,6 +342,7 @@ function project(mission: NodeMission, rows: NodeStep[], leadHandle: string): Pl
         ...(row.packetVersion ? { packetVersion: row.packetVersion } : {}),
         ...(integratesOf(row).length ? { integrates: integratesOf(row) } : {}),
         ...(row.tests === "spec" ? { tests: "spec" as const } : {}),
+        ...(step.added ? { added: step.added } : {}),
         requirementIds: step.requirementIds,
         status: step.status,
         held: Boolean(holder),
@@ -390,7 +399,7 @@ function effectRow(effect: Effect, mission: NodeMission, steps: StepState[], ver
     const step = stepById({ steps }, effect.stepId)!;
     return { kind: "turn", key: `turn:${effect.stepId}:${effect.attempt}:${effect.reason}`, payload: { stepId: effect.stepId, attempt: effect.attempt, reason: effect.reason, nodeId: step.nodeId } };
   }
-  if (effect.kind === "report") return { kind: "report", key: effect.key ?? `report:${version}`, payload: { judgement: effect.judgement, leadNodeId: mission.leadNodeId } };
+  if (effect.kind === "report") return { kind: "report", key: effect.key ?? `report:${version}`, payload: { judgement: effect.judgement, leadNodeId: mission.leadNodeId, ...(effect.stop ? { stop: effect.stop } : {}) } };
   if (effect.kind === "replan") return { kind: "replan", key: effect.key ?? `replan:${version}`, payload: { steps: effect.steps, judgement: effect.judgement, leadNodeId: mission.leadNodeId } };
   if (effect.kind === "decide") return { kind: "decide", key: effect.key ?? `decide:${effect.stepId}:${effect.attempt}`, payload: { stepId: effect.stepId, attempt: effect.attempt, why: effect.why } };
   if (effect.kind === "unblock") return { kind: "unblock", key: `unblock:${effect.stepId}:${effect.attempt}`, payload: { stepId: effect.stepId, attempt: effect.attempt, why: effect.why, leadNodeId: mission.leadNodeId } };
@@ -403,6 +412,41 @@ export type MutateResult = { data: PlanData; message: NodeMessage | null; change
  * Changes a mission under a row lock: `change` edits the draft (or returns false to leave it), the
  * rules settle it, and steps, mission, outbox and card are written together.
  */
+/** A crew's own ceiling on each of its plans (`settings.planBudget`, PATCH /api/node/rooms/:id), over node/heuristics.ts `plans`. */
+export type PlanBudget = { leadTurns?: number; credits?: number; tokens?: number };
+
+/** A crew plan's bounds (node/missions-core.ts `Rules`): the heuristics' `plans` numbers, with its crew's `planBudget` over the budget. */
+export async function missionBounds(db: Db, mission: Pick<NodeMission, "originRoomId">): Promise<Pick<Rules, "maxChecks" | "maxAddedSteps" | "budget">> {
+  const plans = activeHeuristics().plans;
+  const room = await db.nodeRoom.findUnique({ where: { id: mission.originRoomId }, select: { settings: true } });
+  const own = (room ? (roomSettings(room).planBudget as PlanBudget | undefined) : undefined) ?? {};
+  const pick = (value: unknown, fallback: number) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback);
+  return {
+    maxChecks: plans.maxChecks,
+    maxAddedSteps: plans.maxAddedSteps,
+    budget: { leadTurns: pick(own.leadTurns, plans.maxLeadTurns), credits: pick(own.credits, plans.maxCredits), tokens: pick(own.tokens, plans.maxTokens) },
+  };
+}
+
+/**
+ * What a mission spent so far, as Ensemble sees it: its lead's turns for it (each chain once: a retry or resume is the
+ * same turn; one merged into another or skipped is none), the Ensemble credits and the tokens its node turns reported
+ * (node_turn_traces), and the tokens its agent runs reported (workspace_jobs).
+ */
+export async function missionSpent(db: Db, mission: Pick<NodeMission, "id" | "leadNodeId">, options: { except?: string } = {}): Promise<Spent> {
+  const leadTurns = await db.nodeTurn.count({
+    where: { planId: mission.id, planStep: null, nodeId: mission.leadNodeId, originTurnId: null, OR: [{ outcome: null }, { outcome: { notIn: ["coalesced", "skipped", "cancelled"] } }], ...(options.except ? { id: { not: options.except } } : {}) },
+  });
+  const traces = await db.nodeTurnTrace.aggregate({ where: { turn: { planId: mission.id } }, _sum: { tokensIn: true, tokensOut: true, credits: true } });
+  const runs = await db.nodeRun.findMany({ where: { planId: mission.id }, select: { jobId: true } });
+  const jobs = runs.length ? await db.workspaceJob.aggregate({ where: { id: { in: runs.map((row) => row.jobId) } }, _sum: { tokensIn: true, tokensOut: true } }) : null;
+  return {
+    leadTurns,
+    credits: traces._sum.credits ?? 0,
+    tokens: (traces._sum.tokensIn ?? 0) + (traces._sum.tokensOut ?? 0) + (jobs?._sum.tokensIn ?? 0) + (jobs?._sum.tokensOut ?? 0),
+  };
+}
+
 export async function mutateMission(ctx: Ctx, planId: string, change: Change, options: { settle?: boolean } = {}): Promise<MutateResult | null> {
   const db = ctx.prisma;
   const result = await db.$transaction(async (tx) => {
@@ -411,6 +455,9 @@ export async function mutateMission(ctx: Ctx, planId: string, change: Change, op
     if (!mission) return null;
     const rows = await tx.nodeStep.findMany({ where: { missionId: planId }, orderBy: { position: "asc" } });
     const draft = draftOf(missionState(mission), rows.map(stepState));
+    // A crew plan's bounds: what it spent so far, against its budget (node/missions-core.ts `overBudget`).
+    const bounds = draft.mission.ladder ? await missionBounds(tx, mission) : null;
+    if (bounds) draft.mission.spent = await missionSpent(tx, mission);
     const verdict = await change(draft, mission, { tx, rows });
     const leadHandle = await leadHandleOf(tx, mission);
     if (verdict === false) {
@@ -423,7 +470,7 @@ export async function mutateMission(ctx: Ctx, planId: string, change: Change, op
         draft.mission.status = "running";
         draft.missionDirty = true;
       }
-      settle(draft, new Date().toISOString(), activeHeuristics().escalation);
+      settle(draft, new Date().toISOString(), { ...activeHeuristics().escalation, ...(bounds ?? {}) });
     }
     const now = new Date();
     for (const step of draft.steps) {
@@ -777,7 +824,9 @@ export async function afterReport(app: FastifyInstance, planId: string, turnId: 
       return undefined;
     }
     if (draft.mission.status !== "reporting") return false;
-    if (draft.steps.some((row) => row.status === "working" || (row.status === "waiting" && ready(draft, row)))) {
+    // At its budget a waiting step never starts: only work still going keeps the plan open.
+    const capped = Boolean(overBudget(draft.mission, await missionBounds(tx, mission)));
+    if (draft.steps.some((row) => row.status === "working" || (!capped && row.status === "waiting" && ready(draft, row)))) {
       draft.mission.status = "running";
       draft.missionDirty = true;
       return undefined;
@@ -807,13 +856,20 @@ export async function afterReport(app: FastifyInstance, planId: string, turnId: 
 export async function beginPlanTurn(app: FastifyInstance, planId: string, turnId: string, options: { carry?: boolean } = {}): Promise<{ kind: "report" | "replan"; note: string } | null> {
   const carry = options.carry !== false;
   let kind: "report" | "replan" | null = null;
+  let stop: string | undefined;
   const result = await mutateMission(
     { prisma: app.prisma, app },
     planId,
-    async (draft, _mission, { tx }) => {
+    async (draft, mission, { tx }) => {
       if (draft.mission.status !== "reporting" && draft.mission.status !== "replanning") return false;
       const now = new Date().toISOString();
       kind = draft.mission.status === "replanning" ? "replan" : "report";
+      // A plan that stopped at its bounds says so in its report's update (missions-core.ts `stopReason`).
+      if (kind === "report" && draft.mission.ladder) {
+        // As it stood when the plan stopped: this report turn is not one of the turns that spent its budget.
+        draft.mission.spent = await missionSpent(tx, mission, { except: turnId });
+        stop = stopReason(draft, { ...activeHeuristics().escalation, ...(await missionBounds(tx, mission)) });
+      }
       // What this turn is for is kept with the mission: its end acts on that alone (afterReport).
       await tx.nodeMission.update({ where: { id: planId }, data: { leadTurn: { id: turnId, kind, at: now } satisfies LeadTurn } });
       return carry && markDelivered(draft, turnId, now).length ? undefined : false;
@@ -821,7 +877,7 @@ export async function beginPlanTurn(app: FastifyInstance, planId: string, turnId
     { settle: false },
   );
   if (!kind || !result) return null;
-  return { kind, note: kind === "replan" ? replanNote(result.data) : reportNote(result.data) };
+  return { kind, note: kind === "replan" ? replanNote(result.data) : reportNote(result.data, judgementOf(result.data), stop) };
 }
 
 /** The owner's card for a stuck step (node/outbox.ts posts it): one decision, one press. */
@@ -1154,7 +1210,7 @@ export function unverifiedSteps(data: Pick<PlanData, "steps">): PlanStep[] {
 }
 
 /** What the lead is told when its plan has nothing left to run (its report turn). */
-export function reportNote(data: PlanData, judgement: string[] = judgementOf(data)): string {
+export function reportNote(data: PlanData, judgement: string[] = judgementOf(data), stop?: string): string {
   const counted = data.steps.filter((row) => !row.supersededBy);
   const ok = counted.every((row) => (row.outcome === "done" || row.outcome === "pass") && !openConflicts(row).length);
   const failed = counted.filter((row) => row.outcome === "fail");
@@ -1191,8 +1247,17 @@ export function reportNote(data: PlanData, judgement: string[] = judgementOf(dat
     ...(judgement.length ? ["", "Needs your judgement:", ...judgement.map((line) => `- ${line}`)] : []),
     ...(unverified.length ? ["", "Not verified (say so in your report):", ...unverified.map((row) => `- @${row.handle}'s ${row.kind}: ${row.kind === "build" && !weakestStrength(row.attempts.at(-1)?.checks) ? "no check covers it" : "its evidence is recollection only"}`)] : []),
     "",
-    ...(ok ? [] : [`${held.length ? "Some work is held" : "Some work did not finish"}. To repair, redo or add work instead of reporting, call node_plan_revise (add a step, or one that replaces a stuck step) and reply exactly (no reply).`]),
-    ...reportTemplate(!ok),
+    // A plan stopped at its bounds reports honestly what it has, and leaves going on to its owner.
+    ...(stop
+      ? [
+          `${stop} Do not add or redo work now: report.`,
+          "Say plainly that it stopped and why, what is done (with its evidence), and what failed or did not run.",
+          "End with the one decision for your owner: go on (you plan what is left; a higher budget for the crew if they want more), or stop here. No card asks it: your report does.",
+        ]
+      : ok
+        ? []
+        : [`${held.length ? "Some work is held" : "Some work did not finish"}. To repair, redo or add work instead of reporting, call node_plan_revise (add a step, or one that replaces a stuck step) and reply exactly (no reply).`]),
+    ...reportTemplate(!ok && !stop),
   ].join("\n");
 }
 
@@ -1359,6 +1424,8 @@ export type Revision = {
    * session or are done again with it; finished steps named here are done again with it (missions-core.ts `amendSteps`).
    */
   amend?: OwnerAmend;
+  /** Who adds its steps: the lead on its own (counted against `plans.maxAddedSteps`) or in a turn its owner's message started. */
+  addedBy?: "lead" | "owner";
 };
 
 /**
@@ -1413,6 +1480,16 @@ export async function revisePlan(
     for (const step of change.add ?? []) ids.set(step.id, `s${++position}-${randomUUID().slice(0, 6)}`);
     // An existing step's id comes before a new step's label (node/plan-tools.ts resolves names the same way).
     const resolve = (ref: string) => rows.find((row) => row.id === ref)?.id ?? ids.get(ref) ?? [...rows].reverse().find((row) => `@${row.handle}` === ref || row.handle === ref.replace(/^@/, ""))?.id;
+    // A crew plan's bounds, under its lock (node/plan-tools.ts says the same before it gets here).
+    if (change.add?.length && laddered(mission) && mission.status !== "draft") {
+      const states = rows.map(stepState);
+      const adding = change.add.map((step) => {
+        const old = step.replaces ? states.find((row) => row.id === resolve(step.replaces!)) : undefined;
+        return { id: step.id, kind: step.kind, verifies: step.verifies ? (resolve(step.verifies) ?? null) : (old?.verifies ?? null) };
+      });
+      const problems = boundsProblems({ steps: states, spent: await missionSpent(tx, mission) }, adding, change.addedBy ?? "lead", await missionBounds(tx, mission));
+      if (problems.length) throw new PlanError(problems.join("\n"));
+    }
     position = rows.length;
     for (const step of change.add ?? []) {
       const target = change.nodes?.get(step.to);
@@ -1447,6 +1524,7 @@ export async function revisePlan(
           acceptanceIds: step.acceptanceIds ?? old?.acceptanceIds ?? [],
           ...(step.tests ? { tests: step.tests } : {}),
           ...(run ? { run: run as Prisma.InputJsonValue } : {}),
+          ...(mission.status !== "draft" ? { added: change.addedBy ?? "lead" } : {}),
         },
       });
       added.push(ids.get(step.id)!);

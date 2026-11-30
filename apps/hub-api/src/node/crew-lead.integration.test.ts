@@ -763,3 +763,37 @@ test("graphkit-plain (finding 14): a stuck build whose lead's revision was refus
   const report = seen.filter((row) => row.slug === "manager").at(-1)!;
   assert.match(report.transcript, /@builder: it was stuck and was tried once more\./, "its report knows nobody chose that");
 });
+
+test("a crew's plan budget: at its lead turns the lead's additions are refused, nothing more is tried, no card, and one report says why it stopped and asks the one decision", async () => {
+  const mira = await person("Mira");
+  const { room } = await crew(mira, ["manager", "feature-engineer", "tester"]);
+  // One lead turn per plan for this crew (the defaults are node/heuristics.ts `plans`).
+  const set = await mira.inject({ method: "PATCH", url: `/api/node/rooms/${room.id}`, payload: { planBudget: { leadTurns: 1 } } });
+  assert.equal(set.statusCode, 200, set.body);
+  assert.deepEqual(json(set).room.planBudget, { leadTurns: 1 });
+  script = (turn) => {
+    if (turn.slug === "manager" && turn.transcript.includes("build the parser")) return { calls: [crewPlan([{ to: "builder", brief: "Build the parser.", kind: "build" }, { to: "tester", brief: "Test the parser.", after: ["builder"], kind: "verify" }])], then: "Plan: @builder builds, @tester tests." };
+    const stuck = /step (s1-[0-9a-f]+): @builder \(build, blocked\)/.exec(turn.transcript)?.[1];
+    const plan = /Plan \[([0-9a-f-]{36})\]/.exec(turn.transcript)?.[1];
+    if (turn.slug === "manager" && stuck) return { calls: [{ name: "node_plan_revise", arguments: { plan, add: [{ id: "again", to: "builder", kind: "build", brief: "Build the parser another way.", replaces: stuck }] } }], then: "(no reply)" };
+    if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) return { text: "The parser is not built: it stopped at its budget after the build got stuck on the grammar. Go on with a higher budget, or stop here?" };
+    if (turn.slug === "builder") return { calls: [{ name: "node_step_report", arguments: { outcome: "blocked", summary: "The grammar is ambiguous at `a - -b`." } }], then: "(no reply)" };
+    return { text: "unexpected" };
+  };
+  await post(mira, room.id, "@manager build the parser");
+  await until(async () => (await read(mira, room.id)).find((row) => row.kind === "plan" && ["succeeded", "partially_completed", "failed"].includes(row.data.status)), "the plan's end");
+  await settleTurns();
+  assert.ok(toolResults.some((text) => /This plan is at its budget \(1 of 1 lead turns\)/.test(text)), toolResults.join("\n---\n"));
+  assert.equal(seen.filter((row) => row.slug === "builder").length, 1, "no retry, no replacement");
+  const report = seen.filter((row) => row.slug === "manager").at(-1)!;
+  assert.match(report.transcript, /The plan stopped at its budget: 1 of 1 lead turns\. Nothing more was started\./);
+  assert.match(report.transcript, /End with the one decision for your owner: go on/);
+  const rows = await read(mira, room.id);
+  assert.ok(!rows.some((row) => row.kind === "approval"), "no card");
+  const texts = rows.filter((row) => row.kind === "text" && row.authorKind === "node").map((row) => row.body);
+  assert.deepEqual(texts, ["The parser is not built: it stopped at its budget after the build got stuck on the grammar. Go on with a higher budget, or stop here?"], "one message");
+  // Only the crew's maker sets it, and null goes back to the defaults.
+  const cleared = await mira.inject({ method: "PATCH", url: `/api/node/rooms/${room.id}`, payload: { planBudget: null } });
+  assert.equal(cleared.statusCode, 200, cleared.body);
+  assert.equal(json(cleared).room.planBudget, undefined);
+});

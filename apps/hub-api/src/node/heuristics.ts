@@ -18,7 +18,7 @@ const limit = (value: number) => z.number().int().min(1).max(1_000).default(valu
 
 export const NodeHeuristics = z.object({
   /** Change it with every change of the defaults; recorded on each decision. */
-  version: z.string().max(40).default("2026-11-30.1"),
+  version: z.string().max(40).default("2026-12-01.1"),
   router: z
     .object({
       /** Node messages in a row in a room (not a helper's room) after which a node's message wakes nobody. */
@@ -60,6 +60,24 @@ export const NodeHeuristics = z.object({
        * node/dispatch.ts `recentSession`). 0: always a new session.
        */
       continueSessionHours: z.number().int().min(0).max(168).default(6),
+      /**
+       * Steps a crew plan's lead may add on its own after the plan started (re-plan, unblock and report turns; steps added
+       * in a turn its owner's message started do not count). Past it `node_plan_revise` refuses more, and a stuck step its
+       * lead leaves goes into the report instead of a card (node/missions-core.ts `settle`).
+       */
+      maxAddedSteps: z.number().int().min(0).max(100).default(4),
+      /**
+       * Checks of one kind (verify or review) one piece of work gets in a crew plan, counted along its replacements:
+       * replaced and fresh checks, retests and retries (not a retest its owner's change caused). Past it a failed check is
+       * not repaired again, no further check of that work starts, and `node_plan_revise` refuses one (`checkAttempts`).
+       */
+      maxChecks: z.number().int().min(1).max(20).default(2),
+      /** A crew plan's budget (a crew's `planBudget` overrides each): its lead's turns for it (re-plan, unblock, report and the like). */
+      maxLeadTurns: limit(8),
+      /** Ensemble credits its turns report (models Ensemble bills; the owner's own AI plan reports none). 0: no limit. */
+      maxCredits: z.number().min(0).max(100_000).default(100),
+      /** Tokens in and out of its node turns and agent runs (what the owner's own AI plan reports). 0: no limit. */
+      maxTokens: z.number().int().min(0).max(1_000_000_000).default(6_000_000),
     })
     .default({}),
   /** The escalation ladder for a stuck step (node/missions-core.ts `settle`): turns of its lead before its owner gets a card. */
