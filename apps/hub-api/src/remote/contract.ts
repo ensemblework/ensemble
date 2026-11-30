@@ -1005,6 +1005,15 @@ export const SEARCH_API = 5;
 /** The `capabilities.browser` from which a computer reads pages and maps sites itself (`web_read`, `web_map`). */
 export const READ_API = 6;
 
+/**
+ * `capabilities.web`: this computer answers `web.request`, a Hub chat's web search or page read in its own browser
+ * (`web_search`, `web_read`, `web_map`, nothing else), so the Hub spends nothing on it (eval-v2/web-stack.md §2.3).
+ */
+export const WEB_API = 1;
+export const WEB_REQUEST_TOOLS = ["web_search", "web_read", "web_map"] as const;
+export const WebRequest = z.object({ id: z.string().min(1).max(100), name: z.enum(WEB_REQUEST_TOOLS), input: z.record(z.string(), z.unknown()) });
+export type WebRequest = z.infer<typeof WebRequest>;
+
 /** The browser tools a computer has from `capabilities.browser` 2 on. */
 export const WEB_TOOLS: readonly string[] = ["browser_view", "browser_fetch", "browser_extract", "browser_set_location", "browser_shop"];
 

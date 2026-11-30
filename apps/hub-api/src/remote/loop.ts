@@ -39,6 +39,7 @@ import { answerFileRequest, uploadChangedFiles } from "./files.js";
 import { answerTerminalRequest, stopWebTerminal } from "./terminal.js";
 import { answerAssistantTurn, stopAllAssistantTurns, stopAssistantTurn } from "./assistant.js";
 import { answerNodeToolRequest } from "../device-tools/answer.js";
+import { answerWebRequest } from "../device-tools/web-request.js";
 import { stopNodeCommands } from "../device-tools/run.js";
 import { sendEvidence } from "../evidence/upload.js";
 import { answerEvidenceRequest } from "../evidence/requests.js";
@@ -52,7 +53,7 @@ import { parseReport } from "../node/report.js";
 import { ASSISTANT_RELAY_API, ASSISTANT_SESSION_DELETE_API, ASSISTANT_TURNS_API, CODE_ENGINES, SUBSCRIPTION_PROVIDERS, type SubscriptionAgent, type SubscriptionProvider } from "@ensemble/shared-types";
 import { appPresence, cachedAgents, detectAgents } from "../subscriptions/detect.js";
 import { startSetUp, startSignIn } from "../subscriptions/signin.js";
-import { type ActivityPost, BROWSER_API, CLI_LOGINS_API, CODE_API, deviceOwnedEvents, LIVE_API, LOGINS_API, TAKEOVER_API, LEGACY_SUMMARY_CHARS, LOG_CHUNK_BYTES, LOG_JOB_BYTES, MAX_UPLOADED_STEPS, missionOf, NODE_FILES_API, NODE_TOOLS_API, ONLINE_WINDOW_MS, parseAnswer, PROJECT_DELETE_API, parseClaim, RUNTIME_REPLACED_EVENT, STEP_POST_BYTES, timing, type ObservedSettings, type RunTotals, type UploadedStep } from "./contract.js";
+import { type ActivityPost, BROWSER_API, WEB_API, CLI_LOGINS_API, CODE_API, deviceOwnedEvents, LIVE_API, LOGINS_API, TAKEOVER_API, LEGACY_SUMMARY_CHARS, LOG_CHUNK_BYTES, LOG_JOB_BYTES, MAX_UPLOADED_STEPS, missionOf, NODE_FILES_API, NODE_TOOLS_API, ONLINE_WINDOW_MS, parseAnswer, PROJECT_DELETE_API, parseClaim, RUNTIME_REPLACED_EVENT, STEP_POST_BYTES, timing, type ObservedSettings, type RunTotals, type UploadedStep } from "./contract.js";
 import { anyObserved, observedFromEvents, sameObserved } from "../workspace/engines/observed.js";
 import { actionHash, decisionOptions, judgeAnswer, publishedFolders, riskOf, scrubOutgoing, type LocalDecision } from "./policy.js";
 import { dropDeviceToken, installId, loadHeld, loadSettings, readDeviceToken, saveHeld, updateSettings, type HeldJob, type RemoteSettings } from "./store.js";
@@ -178,6 +179,8 @@ export async function deviceCapabilities(app: FastifyInstance): Promise<Record<s
     ...credentialCapabilities(settings),
     // A node's browser and capture tools run here (protocol 7), and what this computer can capture.
     browser: BROWSER_API,
+    // A Hub chat's web searches and page reads run in this browser (`web.request`).
+    web: WEB_API,
     // Sign-ins and human checks handed to the owner: the card's answers (`login.resolve`), saved logins here, seen done here (B11, protocol 8; 2: purpose, codes, checks).
     logins: LOGINS_API,
     // The owner can control a tab of this computer's browser from the web, end to end (B21, protocol 8; 2: sign-ins in a clean browser; 3: live views, control and extend).
@@ -402,6 +405,8 @@ async function session(app: FastifyInstance, base: string, token: string, parent
         if (event === "terminal.request") void answerTerminalRequest(app, client, data).catch(() => undefined);
         // A node's own tool call (protocol 6): judged and run here; a lost answer times out on the web.
         if (event === "node.tool.request") void answerNodeToolRequest(app, client, data).catch(() => undefined);
+        // A Hub chat's web search or page read, in this browser: free for the Hub (web_search, web_read, web_map only).
+        if (event === "web.request") void answerWebRequest(client, data).catch(() => undefined);
         // A secret typed on the web for this computer's runs: kept here only.
         if (event === "secret.save") void answerSecretSave(client, data).catch(() => undefined);
         // The owner's answer to a sign-in card (B11, protocol 8).

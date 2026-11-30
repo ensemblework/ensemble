@@ -24,6 +24,10 @@ import { loadSettings } from "../lib/settings.js";
 import { truncateText } from "../lib/text.js";
 import { FLIGHTS_API, READ_API, SEARCH_API, SELECT_API, LIVE_API, LOGIN_CHECKS_API, CodeAnswer, NODE_FILE_MAX_BYTES, NODE_FILES_API, NODE_TOOL_FOREGROUND_MS, NODE_TOOL_MAX_SECONDS, NODE_TOOL_WRITE_BYTES, NODE_TOOLS_OWN_FOLDER, NodeCaptureAnswer, NodeToolAsk, NodeToolRequest, WEB_TOOLS } from "../remote/contract.js";
 import { BROWSER_TOOLS } from "../browser/tool-specs.js";
+import { graphTools } from "../assistant/tools/graph.js";
+import { webPageTools } from "../assistant/tools/web-page.js";
+import { trustForIngested } from "../bridge/text.js";
+import { COMPUTER_FOUND, COMPUTER_NOTHING, computerSearchInput, computerSearchResults, LOCAL_ONLY_NOTHING, webLocalOnly } from "../assistant/tools/computer-web.js";
 import { findInSnapshot } from "../browser/find.js";
 import { flightQuery, FLIGHTS_NOT_SHOP } from "../browser/flights/parse.js";
 import { moneyClick, moneyClickAt, moneyClickMessage, moneyInForm, moneyOnPage, refLabel, unknownTargetMessage } from "../browser/risky.js";
@@ -1023,7 +1027,7 @@ export function captureTools(scope: NodeScope, folders: readonly string[] = []):
     const refusal = moneyClickMessage(what, label);
     return new ToolBlockedError(refusal.message, refusal.remedy);
   };
-  return specs.map((spec) =>
+  const tools = specs.map((spec) =>
     defineTool({
       name: spec.name,
       area: "tasks",
@@ -1160,6 +1164,75 @@ export function captureTools(scope: NodeScope, folders: readonly string[] = []):
       },
     }),
   );
+  return [...tools, ...computerFirstWebTools(send)];
+}
+
+/**
+ * `hub_web_search` and `hub_read_web_page` on the owner's computer first (eval-v2/web-stack.md §2.3): its own browser's
+ * `web_search` and `web_read` through this node's own call (the owner's rules for the node apply), free and keyless
+ * whichever agent the node runs on, and none of Ensemble's included search spent. Same names and inputs as the Hub's,
+ * so a node uses them as it always has. News stays on the server's feeds; a day range that ends today becomes the
+ * computer's freshness (assistant/tools/computer-web.ts). When no computer answers (none online, one too old, a
+ * refusal) or it finds nothing, the Hub's own path answers, as before; `ENSEMBLE_WEB_LOCAL_ONLY=1` keeps it to the computer.
+ */
+function computerFirstWebTools(send: (ctx: ToolContext, computer: string | undefined, name: string, input: Record<string, unknown>, raw: unknown) => Promise<Called | ToolResult>): AnyHubTool[] {
+  const hubSearch = graphTools.find((tool) => tool.name === "hub_web_search")!;
+  const hubRead = webPageTools.find((tool) => tool.name === "hub_read_web_page")!;
+  type Asked = { kind: "answer"; summary: string; result: Record<string, unknown> } | { kind: "as-is"; value: ToolResult };
+  /** The computer's answer, a result to give as it is (a card the owner answers), or null when no computer answered. */
+  const ask = async (ctx: ToolContext, name: string, input: Record<string, unknown>): Promise<Asked | null> => {
+    try {
+      const done = await send(ctx, undefined, name, input, input);
+      if (isResult(done)) return { kind: "as-is", value: done };
+      const answer = NodeCaptureAnswer.safeParse(done.body);
+      if (!answer.success || !answer.data.ok) return null;
+      return { kind: "answer", summary: answer.data.summary ?? "", result: (answer.data.result ?? {}) as Record<string, unknown> };
+    } catch (error) {
+      if (error instanceof ToolBlockedError && !webLocalOnly()) return null;
+      throw error;
+    }
+  };
+  // The Hub's own path, without asking the computer a second time.
+  const hubPath = (tool: AnyHubTool, ctx: ToolContext, raw: unknown) => tool.run({ ...ctx, noComputerWeb: true }, raw as never);
+  const search = defineTool({
+    ...hubSearch,
+    // Searches and reads, here or on the computer: it changes nothing.
+    readOnly: true,
+    async run(ctx, raw) {
+      const local = computerSearchInput(raw as Parameters<typeof computerSearchInput>[0]);
+      if (local) {
+        const answer = await ask(ctx, "web_search", local);
+        if (answer?.kind === "as-is") return answer.value;
+        const results = answer?.kind === "answer" ? computerSearchResults(answer.result) : [];
+        if (answer?.kind === "answer" && (results.length || webLocalOnly())) {
+          return toolOk(results.length ? COMPUTER_FOUND(results.length) : COMPUTER_NOTHING, { results, provider: "computer", tried: answer.result.tried, note: answer.summary, ...trustForIngested("web") });
+        }
+        if (webLocalOnly()) return toolOk(LOCAL_ONLY_NOTHING, { results: [], provider: "unavailable" });
+      }
+      return hubPath(hubSearch, ctx, raw);
+    },
+  });
+  const read = defineTool({
+    ...hubRead,
+    readOnly: true,
+    async run(ctx, raw) {
+      const input = raw as { url: string; focus?: string; archive?: boolean };
+      if (!input.archive) {
+        const answer = await ask(ctx, "web_read", { url: input.url, ...(input.focus ? { focus: input.focus } : {}) });
+        if (answer?.kind === "as-is") return answer.value;
+        const page = answer?.kind === "answer" ? ((answer.result.pages as Array<Record<string, unknown>> | undefined) ?? [])[0] : undefined;
+        if (page) {
+          return toolOk(`Read “${String(page.title || page.landed)}” on this computer (${String(page.via)}).`, { url: page.landed, title: page.title, text: page.markdown, truncated: page.truncated, chars: page.chars, metadata: page.metadata, provider: "computer", ...trustForIngested("web") });
+        }
+        if (webLocalOnly()) {
+          const why = answer?.kind === "answer" ? ((answer.result.failed as Array<{ why?: string }> | undefined) ?? [])[0]?.why : undefined;
+          return toolOk(`This computer could not read that page${why ? `: ${why}` : ""}.`, { provider: "computer" });
+        }
+      }
+      return hubPath(hubRead, ctx, raw);
+    },
+  });
+  return [search, read];
 }
 
 /** The tools that take a folder: a helper names one of its own each time. */

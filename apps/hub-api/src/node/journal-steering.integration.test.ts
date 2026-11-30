@@ -733,6 +733,7 @@ test("a computer tool that runs a command is never read-only, and every read-onl
     "capture_apps", "capture_check", "capture_screenshot", "capture_status",
     "computer_git", "computer_run_output",
     "desktop_apps", "desktop_observe", "desktop_status", "desktop_zoom",
+    "hub_read_web_page", "hub_web_search",
     "terminal_read",
     "web_map", "web_read", "web_search",
   ], "every read-only flag on the computer tools, checked by hand");

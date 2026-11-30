@@ -783,7 +783,8 @@ async function drive(
     // A chat, Ask Ensemble or a routine keeps the agent's own tools; a node's turn keeps them with its node's policy (node/brain.ts).
     const node = args.subscription?.node === true;
     const nodeTools = node && args.subscription?.ownTools ? args.subscription.nodeTools : undefined;
-    const how = { ownWeb: args.subscription?.ownWeb !== false, node, ownTools: node ? Boolean(nodeTools) : args.subscription?.ownTools !== false };
+    // A run that keeps the web to the computer's own search (ENSEMBLE_WEB_LOCAL_ONLY, the free-path measurement) turns the agent's own web off too.
+    const how = { ownWeb: args.subscription?.ownWeb !== false && process.env.ENSEMBLE_WEB_LOCAL_ONLY !== "1", node, ownTools: node ? Boolean(nodeTools) : args.subscription?.ownTools !== false };
     const conversation = agentConversation(messages, agent, how);
     const pendingProjectNames: string[] = [];
     let used = 0;

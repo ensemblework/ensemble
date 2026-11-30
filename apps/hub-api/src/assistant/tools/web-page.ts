@@ -15,6 +15,8 @@ import { z } from "zod";
 import { extractHtml } from "../../browser/extract.js";
 import { defineTool, toolOk, ToolBlockedError, type AnyHubTool } from "../types.js";
 import { fetchPublicFile, probePublicLink, SaveFileError, type Probed } from "./save-file.js";
+import { askComputerWeb, webLocalOnly } from "./computer-web.js";
+import { trustForIngested } from "../../bridge/text.js";
 
 /** UTF-8, or UTF-16 when a byte order mark says so (as files/extract.ts decodeText). */
 function decodeText(bytes: Uint8Array): string {
@@ -368,6 +370,18 @@ export const webPageTools: AnyHubTool[] = [
     isWrite: false,
     risk: "low",
     async run(ctx, input) {
+      // The person's own computer first: its web_read (fetch, else its browser), free (computer-web.ts).
+      if (!(input as { archive?: boolean }).archive) {
+        const answer = await askComputerWeb(ctx, "web_read", { url: (input as { url: string }).url, ...((input as { focus?: string }).focus ? { focus: (input as { focus?: string }).focus } : {}) });
+        const page = ((answer?.result.pages as Array<Record<string, unknown>> | undefined) ?? [])[0];
+        if (answer && page) {
+          return toolOk(`Read “${String(page.title || page.landed)}” on ${answer.computer} (${String(page.via)}).`, { url: page.landed, title: page.title, text: page.markdown, truncated: page.truncated, chars: page.chars, metadata: page.metadata, provider: "computer", ...trustForIngested("web") });
+        }
+        if (webLocalOnly()) {
+          const why = ((answer?.result.failed as Array<{ why?: string }> | undefined) ?? [])[0]?.why;
+          return toolOk(answer ? `Your computer could not read that page${why ? `: ${why}` : ""}.` : "No computer of yours answered, and this run keeps page reads to the computer.", { provider: answer ? "computer" : "unavailable" });
+        }
+      }
       let fetched;
       try {
         fetched = await fetchPage(input.url);

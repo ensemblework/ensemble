@@ -395,7 +395,7 @@ async function nodeFacts(prisma: PrismaClient, input: NodeTurnInput, config: Con
     fromNonOwner: input.fromNonOwner,
     ownerOnly: input.ownerOnly,
     ownLoop,
-    ownWeb: ownLoop && OWN_WEB_AGENTS.has(input.provider as SubscriptionProvider),
+    ownWeb: ownLoop && OWN_WEB_AGENTS.has(input.provider as SubscriptionProvider) && process.env.ENSEMBLE_WEB_LOCAL_ONLY !== "1",
     ownTools: ownLoop && input.ownTools === true,
     origin: input.origin,
   };

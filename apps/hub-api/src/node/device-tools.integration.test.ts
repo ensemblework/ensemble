@@ -585,6 +585,46 @@ test("web_search and web_read run in the computer's own browser as browser tools
   }
 });
 
+test("hub_web_search and hub_read_web_page ask the owner's computer first (free, keyless); news stays on the server's feeds; an older computer falls back to the server's search", async () => {
+  const mira = await person("Mira");
+  const { laptop, key } = await laptopFor(mira, "unattended", { nodeTools: 2, browser: 6, capture: { browser: true } });
+  const { room } = await createNode(mira);
+  const nodeId = (await h.prisma.nodeAgent.findFirstOrThrow({ where: { userId: mira.id } })).id;
+  const device = computer(laptop.id, key, (request) =>
+    request.name === "web_search"
+      ? { status: 200, body: { ok: true, summary: "2 results.", result: { query: "node.js 24 lts", hits: [{ title: "Node.js 24 (LTS)", url: "https://nodejs.org/en/blog/release/v24.11.0", snippet: "The LTS release.", published: "2025-10-28", source: "nodejs.org", engine: "duckduckgo" }], tried: [{ engine: "duckduckgo", status: "ok", found: 8, about: 1 }], cached: false }, evidence: [], refused: [] } }
+      : { status: 200, body: { ok: true, summary: "Read 1 page.", result: { pages: [{ url: "https://nodejs.org/en/about/previous-releases", landed: "https://nodejs.org/en/about/previous-releases", title: "Node.js Releases", markdown: "# Node.js Releases\n\nv24 is LTS.", truncated: false, chars: 30, metadata: {}, via: "fetch" }], failed: [] }, evidence: [], refused: [] } },
+  );
+  try {
+    script = (turn) =>
+      turn.transcript.includes("find the lts")
+        ? { calls: [{ name: "hub_web_search", arguments: { query: "node.js 24 lts", site: "nodejs.org", date_after: new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10) } }, { name: "hub_read_web_page", arguments: { url: "https://nodejs.org/en/about/previous-releases" } }], then: "Found." }
+        : { text: "ok" };
+    await say(mira, room.id, "find the lts");
+    assert.deepEqual(device.heard.map((row) => [row.tool, row.name]), [["browser", "web_search"], ["browser", "web_read"]]);
+    assert.deepEqual(device.heard[0]!.input, { query: "node.js 24 lts", sites: ["nodejs.org"], freshness: "week" }, "a range that ends today is the computer's freshness");
+    const tools = (await replies(mira, room.id, nodeId)).at(-1)!.data.tools as Array<{ name: string; summary: string; state: string }>;
+    assert.deepEqual(tools.map((row) => [row.name, row.state]), [["hub_web_search", "ok"], ["hub_read_web_page", "ok"]]);
+    assert.match(tools[0]!.summary, /1 result.*this computer's search/i);
+
+    // News stays on the server's feeds: the computer is not asked.
+    script = (turn) => (turn.transcript.includes("tech news") ? { calls: [{ name: "hub_web_search", arguments: { query: "tech news", news: true } }], then: "News." } : { text: "ok" });
+    await say(mira, room.id, "tech news");
+    assert.equal(device.heard.length, 2);
+
+    // A computer too old for web_search: the server's own search answers, as before.
+    await h.prisma.device.update({ where: { id: laptop.id }, data: { capabilities: { folders: ["app"], engines: ["claude-code"], nodeTools: 2, browser: 4, capture: { browser: true } } } });
+    script = (turn) => (turn.transcript.includes("search again") ? { calls: [{ name: "hub_web_search", arguments: { query: "node.js 24 lts" } }], then: "Done." } : { text: "ok" });
+    await say(mira, room.id, "search again");
+    assert.equal(device.heard.length, 2, "the older computer is not asked");
+    const again = (await replies(mira, room.id, nodeId)).at(-1)!.data.tools as Array<{ name: string; summary: string }>;
+    assert.equal(again[0]!.name, "hub_web_search");
+    assert.doesNotMatch(again[0]!.summary, /this computer's search/i);
+  } finally {
+    device.stop();
+  }
+});
+
 /** Evidence the computer uploaded for the node's operation, as the evidence route would keep it. */
 async function uploaded(owner: string, nodeId: string, laptopId: string, kind: string, name: string, mime = "image/png") {
   const id = randomUUID();
