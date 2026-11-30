@@ -24,7 +24,7 @@ import { turnOrigin } from "./peer-requests.js";
 import { NO_REPLY } from "./reply.js";
 import { agentDefaults, computerWorkAsks } from "./sessions.js";
 import { nodeSpace } from "./spaces.js";
-import { BUNDLED_SKILLS, chooseSkills, inlineGuidance, ownerSkills, recentSkillReads, type CatalogueSkill, type SkillChoice, type SkillGuidance } from "./skills.js";
+import { BUNDLED_SKILLS, chooseSkills, inlineGuidance, OWN_WEB_SEARCH, ownerSkills, recentSkillReads, type CatalogueSkill, type SkillChoice, type SkillGuidance } from "./skills.js";
 import { roomSettings } from "./store.js";
 import { taskOfOperation } from "./task-assignment.js";
 import { charterOf, soloCharter, workCharter } from "./templates.js";
@@ -487,7 +487,7 @@ async function nodeFacts(prisma: PrismaClient, input: NodeTurnInput, config: Con
           ownTurn ? ownerSkills(prisma, node.userId, input.modules) : Promise.resolve([] as CatalogueSkill[]),
           recentSkillReads(prisma, input.conversationId ?? null, config.skills.recentReplies),
         ])
-          .then(([own, recent]) => chooseSkills({ text: [text, input.turn?.note ?? ""].join("\n"), skills: [...BUNDLED_SKILLS, ...own], has: input.has ?? (() => true), recent, config: config.skills }))
+          .then(([own, recent]) => chooseSkills({ text: [text, input.turn?.note ?? ""].join("\n"), skills: [...BUNDLED_SKILLS, ...own], has: (tool) => (tool === OWN_WEB_SEARCH ? agentWeb : (input.has ?? (() => true))(tool)), recent, config: config.skills }))
           .catch(quietly(log, "skills", [] as SkillChoice[])),
   ]);
   const guidance: SkillGuidance | null = inlineGuidance(catalogue, config.skills);

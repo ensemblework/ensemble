@@ -13,6 +13,7 @@ import { AGENT_EXIT, ComputerOffline, RuntimeError } from "../lib/runtime-error.
 import { loadSettings as computerSettings } from "../remote/store.js";
 import { currentScope, keysFor } from "../sharing/context.js";
 import { AgentTurnError, OWN_WEB_AGENTS, PARK_STOP, runAgentTurn, type AgentTurnResult, type AgentTurnSpec } from "./agents.js";
+import { OWN_WEB_CALL_AGENTS } from "./own-web.js";
 import type { OwnAnswer, OwnAsk, OwnToolEvent, ToolAnswer, ToolSpec } from "./bridge.js";
 import type { NodeTurnPolicy } from "./node-own-tools.js";
 import { PARK_GRACE_MS, runOnComputer } from "./relay.js";
@@ -65,12 +66,15 @@ const since = (date: Date | null): string => {
 
 /**
  * Whether the person's agent searches and reads the web itself in a turn (Ensemble's web beta off, node/web-beta.ts):
- * Claude Code, Codex and Copilot always (`OWN_WEB_AGENTS`); Cursor's agent and the ACP agents where every online
- * computer of the person's that has the agent checks their fetches (`ASSISTANT_TURN_ALL_WEB`), or on this computer.
- * An older one keeps today's turn, with Ensemble's web tools, so there is no gap while it updates.
+ * Claude Code, Codex and Copilot always (`OWN_WEB_AGENTS`); Cursor's agent and OpenCode, whose web calls the computer
+ * recognises (own-web.ts `OWN_WEB_CALL_AGENTS`), where every online computer of the person's that has the agent checks
+ * them (`ASSISTANT_TURN_ALL_WEB`), or on this computer. Any other agent, or an older computer, keeps today's turn, with
+ * Ensemble's web tools, so no agent loses web search.
  */
 export async function agentSearchesItself(prisma: Prismaish, userId: string, agent: SubscriptionProvider): Promise<boolean> {
   if (OWN_WEB_AGENTS.has(agent)) return true;
+  // Only the agents whose web calls the computer recognises (own-web.ts); any other keeps Ensemble's web tools.
+  if (!OWN_WEB_CALL_AGENTS.has(agent)) return false;
   if (isDesktopRuntime()) return true;
   const devices = await prisma.device.findMany({ where: { userId: { in: deviceOwners(userId) }, revokedAt: null } });
   const able = devices.filter((device) => deviceOnline(device.lastSeenAt) && computerAgents(device).agents.some((row) => row.id === agent));
@@ -304,7 +308,7 @@ export async function runSubscriptionTurn(input: SubscriptionTurnInput): Promise
     ...(turn.session ? { session: turn.session } : {}),
     tools: input.tools,
     ...(maxTurns ? { maxTurns } : {}),
-    ...(input.ownWeb && (OWN_WEB_AGENTS.has(input.agent) || (input.allWeb === true && (computer.local || computer.turns >= ASSISTANT_TURN_ALL_WEB))) ? { ownWeb: true } : {}),
+    ...(input.ownWeb && (OWN_WEB_AGENTS.has(input.agent) || (input.allWeb === true && OWN_WEB_CALL_AGENTS.has(input.agent) && (computer.local || computer.turns >= ASSISTANT_TURN_ALL_WEB))) ? { ownWeb: true } : {}),
     ...(ownTools ? { ownTools: true } : {}),
     ...(ownTools && input.node ? { node: input.node } : {}),
     ...(input.others ? { others: true } : {}),
@@ -422,7 +426,7 @@ export type RunHow = { ownWeb?: boolean; allWeb?: boolean; ownTools?: boolean; n
 export function howYouRun(agent: SubscriptionProvider, how: RunHow = {}): string {
   const label = SUBSCRIPTION_INFO[agent].label;
   // Said only where the turn really turns them on.
-  how = { ...how, ownWeb: how.ownWeb === true && (OWN_WEB_AGENTS.has(agent) || how.allWeb === true), ownTools: how.ownTools === true };
+  how = { ...how, ownWeb: how.ownWeb === true && (OWN_WEB_AGENTS.has(agent) || (how.allWeb === true && OWN_WEB_CALL_AGENTS.has(agent))), ownTools: how.ownTools === true };
   const tools = `Ensemble's tools (the "ensemble" MCP server, so hub_list_tasks may appear as mcp__ensemble__hub_list_tasks)`;
   const goesOn = "This conversation goes on from one message to the next: what you did and found earlier is above, so build on it instead of doing it again.";
   if (how.ownTools && how.node) {

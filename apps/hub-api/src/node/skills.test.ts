@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { SKILLS } from "@ensemble/prompts";
 import { DEFAULT_CONTEXT_CONFIG } from "../context/config.js";
-import { ADVANCED_TOOLS, BUNDLED_SKILLS, chooseSkills, chooseTiers, inlineGuidance, skillTool, tieredTools, wantsAdvancedTools, type CatalogueSkill } from "./skills.js";
+import { ADVANCED_TOOLS, BUNDLED_SKILLS, chooseSkills, OWN_WEB_SEARCH, chooseTiers, inlineGuidance, skillTool, tieredTools, wantsAdvancedTools, type CatalogueSkill } from "./skills.js";
 
 const config = DEFAULT_CONTEXT_CONFIG.skills;
 const every = () => true;
@@ -51,10 +51,14 @@ test("what happened recently brings recent-pulse; web-research is for coding age
   assert.equal(first("what's new with Bun in the last 30 days, and how did the community react?"), "recent-pulse");
   assert.equal(first("give me a roundup of the reaction to the Pixel 10 launch this month"), "recent-pulse");
   assert.ok(!BUNDLED_SKILLS.some((skill) => skill.name === "web-research"), "the node has the research skill");
-  // Listed with Ensemble's web beta off too (node/web-beta.ts): the agent's own web tools do the searching then.
-  assert.deepEqual(SKILLS["recent-pulse"].tools, ["hub_web_search", "web_search", "hub_search_papers", "hub_stock_quote"]);
-  const webOff = (tool: string) => !["hub_web_search", "web_search", "hub_deep_research"].includes(tool);
-  assert.equal(choose("what's new with Bun in the last 30 days, and how did the community react?", { has: webOff })[0]?.skill.name, "recent-pulse");
+  // With Ensemble's web beta off (node/web-beta.ts) it is listed where the agent searches the web itself
+  // (`own:web_search`), and not in a turn with no web search at all.
+  assert.deepEqual(SKILLS["recent-pulse"].tools, ["hub_web_search", "web_search", OWN_WEB_SEARCH]);
+  const ensembleOff = (tool: string) => !["hub_web_search", "web_search", "hub_deep_research"].includes(tool);
+  const pulse = "what's new with Bun in the last 30 days, and how did the community react?";
+  assert.equal(choose(pulse, { has: ensembleOff })[0]?.skill.name, "recent-pulse", "the agent's own web search");
+  const noWeb = (tool: string) => ensembleOff(tool) && tool !== OWN_WEB_SEARCH;
+  assert.ok(!choose(pulse, { has: noWeb }).some((choice) => choice.skill.name === "recent-pulse"), "no web search at all");
   assert.match(SKILLS["recent-pulse"].body, /with your own web search, or hub_web_search \{news: true\} and web_search when listed/);
   assert.ok(SKILLS["recent-pulse"].body.length <= config.inline.chars, "its guidance comes in full");
 });

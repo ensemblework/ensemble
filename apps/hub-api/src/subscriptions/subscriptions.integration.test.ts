@@ -583,6 +583,17 @@ test("with Ensemble's web beta off, a Cursor node searches the web itself on a c
     assert.equal(older.ownWeb, undefined, "an older computer would refuse Cursor's own web calls");
     assert.match(older.system, /hub_web_search/, "so the node keeps Ensemble's web search, as before the beta");
     assert.doesNotMatch(older.system, /no web search or page reading here/);
+
+    // An agent whose web calls the computer does not recognise (Gemini CLI, own-web.ts) keeps Ensemble's web tools, even on a current computer.
+    const GEMINI = { ...CLAUDE, id: "gemini-cli", plan: "free", models: [{ id: "gemini-3-pro", label: "Gemini 3 Pro" }] };
+    await harness.prisma.device.update({ where: { id: device.id }, data: { capabilities: { assistantTurns: ASSISTANT_TURN_ALL_WEB, agents: [CURSOR, GEMINI] } } });
+    await harness.prisma.nodeAgent.update({ where: { id: node.id }, data: { provider: "gemini-cli", model: "gemini-3-pro" } });
+    await postTo(mira, room.id, "Search the web: and the Pompidou's?");
+    await settleTurns();
+    const gemini = specs[2]!;
+    assert.equal(gemini.agent, "gemini-cli");
+    assert.equal(gemini.ownWeb, undefined, "its own web calls stay refused");
+    assert.match(gemini.system, /hub_web_search/, "so it keeps Ensemble's web search");
     assert.deepEqual(simulated.failures, []);
   } finally {
     simulated.stop();

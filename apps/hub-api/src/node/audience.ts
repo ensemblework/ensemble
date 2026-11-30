@@ -288,7 +288,8 @@ export async function roomBoundTurn(
           ...args,
           settings: { ...args.settings, assistant: { ...args.settings.assistant, writePolicy: "preview", connectedAppWrites: false } },
           modules,
-          withoutTools,
+          // Added to the brain's (Ensemble's web tools while that beta is off, node/web-beta.ts), never in place of them.
+          withoutTools: [...new Set([...(args.withoutTools ?? []), ...withoutTools])],
           spaces,
           extraTools: tools,
           // Only the room's tools: none of the owner's held back for words (node/skills.ts tiers) is within reach here.

@@ -1250,6 +1250,7 @@ test("a node's agent run gets only the secrets it names: none by default, a save
   await say(mira, room.id, "run the payment tests");
   const first = await h.prisma.workspaceJob.findFirstOrThrow({ where: { userId: mira.id }, orderBy: { createdAt: "desc" } });
   assert.deepEqual((first.context as { secrets?: unknown }).secrets, [], "no saved secret by default");
+  assert.equal((first.context as { webOff?: unknown }).webOff, true, "made here, the node's run leaves Ensemble's web tools out itself (a desktop runtime runs it with no claim)");
   const claim = await key.inject({ method: "POST", url: "/api/devices/self/claim" });
   assert.equal(claim.statusCode, 200, claim.body);
   assert.deepEqual(json(claim).secrets, [], "the computer is told: none");

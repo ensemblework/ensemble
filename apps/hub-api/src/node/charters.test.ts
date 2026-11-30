@@ -153,9 +153,15 @@ test("a reviewer checks links with hub_check_links, one call for all; so does a 
   assert.match(charterFor("reviewer"), /hub_check_links in one call/);
   const writer = nodeTemplate("research-writer")!;
   assert.match(writer.charter, /hub_check_links checks all the links in one call/);
-  const before = writer.charter.replace(" (hub_check_links checks all the links in one call)", "");
+  // As it shipped before link checks: Ensemble's web search named alone, as it was then.
+  const before = writer.charter.replace(" (hub_check_links checks all the links in one call)", "").replace("your web search (your own, or hub_web_search when you have it)", "hub_web_search");
   assert.equal(charterOf({ charter: before, templateId: "research-writer" }), writer.charter, "an unedited research writer from before reads the new line");
+  // As it shipped just before Ensemble's web search and reading became a beta (node/web-beta.ts).
+  const beforeBeta = writer.charter.replace("your web search (your own, or hub_web_search when you have it)", "hub_web_search");
+  assert.notEqual(beforeBeta, writer.charter);
+  assert.equal(charterOf({ charter: beforeBeta, templateId: "research-writer" }), writer.charter, "an unedited research writer from before the beta reads the new line");
   assert.match(charterFor("reviewer"), /never page by page; read a source only for a claim the work makes from it, once per source/);
+  assert.doesNotMatch(charterFor("reviewer"), /hub_read_web_page/, "a tool it has only with Ensemble's web beta on is not named");
   for (const name of ["node/85-task-review", "node/85-task-review-basic"] as const) {
     assert.match(sectionText(name), /hub_check_links/, name);
     assert.match(sectionText(name), /never open a page just to see that it works\. Read a source only for a claim the work makes from it, once per source/, name);
@@ -163,8 +169,12 @@ test("a reviewer checks links with hub_check_links, one call for all; so does a 
 });
 
 test("a researcher takes several sources in one call with hub_deep_research; a researcher node from before reads the new line", () => {
-  assert.match(charterFor("researcher"), /Several sources at once: hub_deep_research \(2 to 6 queries in one call\)/);
-  const before = charterFor("researcher").replace(". Several sources at once: hub_deep_research (2 to 6 queries in one call); else search", ", then search");
+  // hub_deep_research is there only with Ensemble's web beta on (node/web-beta.ts).
+  assert.match(charterFor("researcher"), /Several sources at once: hub_deep_research when you have it \(2 to 6 queries in one call\)/);
+  const before = charterFor("researcher").replace(". Several sources at once: hub_deep_research when you have it (2 to 6 queries in one call); else search", ", then search");
   assert.notEqual(before, charterFor("researcher"));
   assert.equal(charterOf({ charter: before, templateId: "researcher" }), charterFor("researcher"));
+  const beforeBeta = charterFor("researcher").replace("hub_deep_research when you have it (", "hub_deep_research (");
+  assert.notEqual(beforeBeta, charterFor("researcher"));
+  assert.equal(charterOf({ charter: beforeBeta, templateId: "researcher" }), charterFor("researcher"), "a researcher made just before the beta reads the new line");
 });

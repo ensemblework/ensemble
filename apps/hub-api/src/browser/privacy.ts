@@ -51,6 +51,8 @@ export function matchesSite(url: string, entry: string): boolean {
   } catch {
     return false;
   }
+  // A fully qualified name ("example.com.") is the same site, for an origin rule too.
+  if (page.hostname.endsWith(".")) page.hostname = page.hostname.replace(/\.+$/, "");
   const rule = entry.trim().toLowerCase();
   if (!rule) return false;
   if (/^[a-z][a-z0-9+.-]*:\/\//.test(rule)) {

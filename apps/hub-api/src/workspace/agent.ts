@@ -6,6 +6,7 @@
  * stops on finish(), on a plain answer, at a limit, or the moment Stop or the
  * kill switch aborts its signal — including the command it is running.
  */
+import { webOffOf } from "../node/web-beta.js";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -1013,7 +1014,7 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
 
     // Every attached file goes to the model; a provider's refusal narrows them (lib/vision.ts).
     ctx.viewFiles = !isCodeEngine(job.provider);
-    const specs = toolSpecs(job.kind, ctx.network, opensFiles(ctx));
+    const specs = toolSpecs(job.kind, ctx.network, opensFiles(ctx), webOffOf(job.context));
     let stage: AttachStage = 0;
     const verified = { images: modelReadsImages(job.provider, job.model), files: documentsFor(job.provider, job.model) };
     const files = await filesOnTask(prisma, userId, job.taskId).catch(() => []);

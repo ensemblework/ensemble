@@ -28,6 +28,12 @@ export const SECTIONS = {
     vars: [],
     sha256: "eb8cf58b1eaac8b520f1d94b4d14686e6540bebe99b40083b9c33d896b5a17e0",
   },
+  "assistant/10-facts-own-web": {
+    folder: "assistant",
+    text: "- Facts that change (versions, dates, prices, news) come from your own web search and the page itself, never from memory; with no web search here, say you cannot look them up.",
+    vars: [],
+    sha256: "1720b73963025cef71e5d2199567a863ce1fc68507894e62a244145cd429d25a",
+  },
   "assistant/10-facts": {
     folder: "assistant",
     text: "- Facts that change (versions, dates, prices, news) come from hub_web_search and the page itself (hub_read_web_page), never from memory.",

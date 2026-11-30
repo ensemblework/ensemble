@@ -170,6 +170,9 @@ export function catalogueLine(skill: CatalogueSkill, max: number): string {
   return `- ${skill.name}${skill.source === "owner" ? " (your owner's skill)" : ""}: ${when(skill.description || "Your owner's own instructions.", max)}`;
 }
 
+/** In a skill's tools: the agent's own web search, which a turn has where its agent searches the web itself (node/instructions.ts). */
+export const OWN_WEB_SEARCH = "own:web_search";
+
 /**
  * The catalogue for a turn: the skills it can use (the tools they need are offered; an owner's skill hides a
  * bundled one of the same name and is found by its keywords too), scored against the request, the best `max`

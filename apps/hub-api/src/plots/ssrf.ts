@@ -28,7 +28,8 @@ export function isBlockedAddress(address: string): boolean {
   if (mapped.includes(":")) {
     const lower = mapped.toLowerCase();
     if (lower === "::1" || lower === "::") return true;
-    if (lower.startsWith("fc") || lower.startsWith("fd") || lower.startsWith("fe80")) return true;
+    // fc00::/7 (unique local) and fe80::/10 (link-local: fe80 to febf).
+    if (lower.startsWith("fc") || lower.startsWith("fd") || /^fe[89ab]/.test(lower)) return true;
     return false;
   }
   const parts = mapped.split(".").map((part) => Number(part));

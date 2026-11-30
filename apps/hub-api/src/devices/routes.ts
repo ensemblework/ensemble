@@ -543,6 +543,11 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
       const nodeId = typeof (runContext.node as { nodeId?: unknown } | undefined)?.nodeId === "string" ? ((runContext.node as { nodeId: string }).nodeId) : null;
       const nodeFresh = Boolean(nodeId) && next.kind === "code" && isCodeEngine(next.provider) && runContext.chat !== true && !missionOf(next.context) && !next.repoUrl && !next.folderLabel && !next.continueFromJobId;
       const nodeSettings = nodeFresh ? await loadSettings(prisma, next.userId) : null;
+      // Whose web beta decides (node/web-beta.ts): a node's run follows the node's owner, any other run its own person.
+      const webSettingsOwner = async (node: string | null) => {
+        const owner = node ? ((await prisma.nodeAgent.findUnique({ where: { id: node }, select: { userId: true } }))?.userId ?? next.userId) : next.userId;
+        return owner === next.userId ? (runSettings ?? nodeSettings ?? (await loadSettings(prisma, owner))) : loadSettings(prisma, owner);
+      };
       const project =
         runSettings && next.task.projectId && runSettings.orchestration.projectFolders !== false
           ? await projectBrief(prisma, next.userId, next.task.projectId).catch(() => null)
@@ -616,7 +621,7 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
         // Ensemble's web search and reading, a beta off unless the person turned it on (node/web-beta.ts): off, the run's
         // Ensemble tools leave out the computer's web_search, web_read and web_map (a node's sessions and plan steps,
         // and any other run of theirs). Older computers ignore it.
-        ensembleWeb: ensembleWebOn(runSettings ?? nodeSettings ?? (await loadSettings(prisma, next.userId))),
+        ensembleWeb: ensembleWebOn(await webSettingsOwner(nodeId)),
         // Older computers ignore it and work in a new folder, as before.
         ...(project ? { project } : {}),
         // Older computers ignore these and start a new session, as before.

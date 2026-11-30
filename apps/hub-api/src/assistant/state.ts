@@ -100,6 +100,8 @@ export type InstructionsInput = {
   where?: string;
   /** False when the turn's own instructions carry the shared rules (an Ensemble Node turn, node/instructions.ts). */
   rules?: boolean;
+  /** False when the turn has none of Ensemble's web search (a node's room-bound turn with that beta off, node/web-beta.ts). */
+  ensembleWeb?: boolean;
   /** False when the turn lists the person's skills itself (an Ensemble Node turn's skills catalogue, node/skills.ts). */
   skills?: boolean;
 };
@@ -133,7 +135,7 @@ export function assistantInstructions(state: HubState, input: InstructionsInput)
     // What a small model gets wrong most (measured in node-agent's playground and scripts/assistant-eval.ts): it says it did or
     // will do something instead of calling the tool, answers changing facts from memory, and drops a part of the request.
     rules ? renderSection("constitution/03-acting") : "",
-    rules ? renderSection("assistant/10-facts") : "",
+    rules ? renderSection(input.ensembleWeb === false ? "assistant/10-facts-own-web" : "assistant/10-facts") : "",
     rules ? renderSection("constitution/12-records") : "",
     input.writeMode ? `- ${input.writeMode}` : "",
     renderSection("assistant/20-dates", { timezone: input.timezone }),

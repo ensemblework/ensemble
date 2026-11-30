@@ -136,6 +136,15 @@ test("with Ensemble's web beta off for the person, a run's MCP server lists none
   const refused = await fetch(`http://127.0.0.1:${port}/api/engine/tool`, { method: "POST", headers: { "content-type": "application/json", "x-ensemble-run": off.credential }, body: JSON.stringify({ name: "web_search", input: { query: "x" } }) });
   assert.equal(refused.status, 403);
   assert.match(((await refused.json()) as { error: string }).error, /search and read with your own web tools/);
+  // Ensemble's own coding agent leaves its web_search and fetch_url out too, and refuses them if named (workspace/tools.ts).
+  const { runTool, toolSpecs } = await import("../workspace/tools.js");
+  const names = (webOff: boolean) => toolSpecs("code", true, false, webOff).map((spec) => spec.name);
+  assert.ok(names(false).includes("web_search") && names(false).includes("fetch_url"));
+  assert.ok(!names(true).includes("web_search") && !names(true).includes("fetch_url"));
+  assert.ok(names(true).includes("search_papers"), "the papers search stays");
+  assert.ok(!toolSpecs("research", false, false, true).some((spec) => spec.name === "web_search"), "a research run too");
+  const ownRefused = await runTool(off.ctx, "web_search", { query: "x" });
+  assert.equal(ownRefused.ok, false, "named anyway, it is refused");
 });
 
 test("captures are the run's evidence at once: kept, checked, held on a preview-first site", { skip: noBrowser, timeout: 120_000 }, async () => {

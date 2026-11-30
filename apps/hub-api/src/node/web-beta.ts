@@ -23,3 +23,6 @@ export const ensembleWebOn = (settings: { node?: Partial<Settings["node"]> | nul
 export function withoutEnsembleWeb<T extends { name: string }>(tools: readonly T[], on: boolean): T[] {
   return on ? [...tools] : tools.filter((tool) => !ENSEMBLE_WEB_TOOLS.has(tool.name));
 }
+
+/** Whether a coding run's owner has the beta off (`webOff` in its job's context: remote/accept.ts, workspace/assign.ts). */
+export const webOffOf = (context: unknown): boolean => typeof context === "object" && context !== null && (context as { webOff?: unknown }).webOff === true;

@@ -632,6 +632,8 @@ async function drive(
     ...(args.where ? { where: args.where } : {}),
     // A node's own instructions carry the shared rules (packages/prompts constitution), and its owner's skills in its catalogue (node/skills.ts).
     ...(args.nodeInstructions ? { rules: false, skills: false } : {}),
+    // A turn without Ensemble's web search (a node's room-bound turn with that beta off) is told to use its own, or to say it has none.
+    ...(args.withoutTools?.includes("hub_web_search") ? { ensembleWeb: false } : {}),
   });
   const context = turnContext(openPage, {
     today: clock.date,

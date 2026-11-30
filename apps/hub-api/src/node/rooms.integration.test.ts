@@ -153,7 +153,7 @@ async function twoPeople(options: { builder?: boolean; tester?: boolean } = {}) 
   return { akash, ben, lead, builder, bensLead, tester, room, dm, handle };
 }
 
-const ROOM_TOOLS = ["node_room_history", "node_owner_status", "node_shared_items", "node_ask_owner", "node_peer_request", "hub_web_search"];
+const ROOM_TOOLS = ["node_room_history", "node_owner_status", "node_shared_items", "node_ask_owner", "node_peer_request"];
 const PRIVATE_TOOLS = ["hub_search_context", "hub_read_page", "hub_list_pages", "hub_list_tasks", "hub_create_tasks", "node_remember", "node_overview", "node_sessions", "node_session_start", "node_delegate", "node_plan", "node_post", "node_work_start", "node_helper", "node_secret_request", "node_computer_files"];
 
 // ── C1 audience-bound turns ───────────────────────────────────────────────────────────────────
@@ -185,6 +185,9 @@ test("a room-bound turn never sees its owner's private page, memories or other c
   const turn = seen.find((row) => row.slug === "manager")!;
   for (const name of ROOM_TOOLS) assert.ok(turn.tools.includes(name), `${name} is offered`);
   for (const name of PRIVATE_TOOLS) assert.ok(!turn.tools.includes(name), `${name} is not offered`);
+  assert.ok(!turn.tools.includes("hub_web_search"), "Ensemble's web search is a beta, off by default: a room-bound turn has none either (node/web-beta.ts)");
+  assert.match(turn.system, /come from your own web search and the page itself/, "and is not told it has it");
+  assert.doesNotMatch(turn.system, /come from hub_web_search/);
   assert.ok(!turn.tools.includes("hub_use_tool"), "nothing held back for it to reach");
   assert.ok(inputs.length >= 2 && inputs.every((text) => !/CANARY-|Initech in May/.test(text)), "no private page, memory or chat in anything the model was sent");
   assert.doesNotMatch(turn.system, /Your owner's standing preferences|Your rooms:|Your owner's other nodes|Your work board/);
@@ -198,6 +201,17 @@ test("a room-bound turn never sees its owner's private page, memories or other c
   assert.deepEqual(calls.slice(3).map((call) => call.name), ["node_plan", "desktop_status"], "hub_use_tool reaches only what the turn has");
   assert.equal(await h.prisma.nodeMemory.count({ where: { nodeId: lead.id } }), 1, "nothing remembered from someone else");
   assert.ok((await read(ben, room.id)).every((message) => !/CANARY-/.test(message.body)));
+
+  // With the beta on, a room-bound turn has the public web through Ensemble's search, as before it.
+  const { saveSettings } = await import("../lib/settings.js");
+  await saveSettings(h.prisma, akash.id, { node: { ensembleWeb: true } });
+  seen.length = 0;
+  script = (turn) => (turn.slug === "manager" ? { text: "Noted." } : { text: "(no reply)" });
+  await say(ben, room.id, "@manager what is the latest Node.js LTS?");
+  const on = seen.find((row) => row.slug === "manager")!;
+  assert.ok(on.tools.includes("hub_web_search"), "the beta on: hub_web_search is offered");
+  assert.match(on.system, /come from hub_web_search/);
+  for (const name of PRIVATE_TOOLS) assert.ok(!on.tools.includes(name), `${name} is still not offered`);
 });
 
 test("the owner asking their own lead in the Room gets a room-bound answer; My crew stays private", async () => {
@@ -1563,8 +1577,9 @@ test("C7: the room's steward, only on request, writes notes whose action items b
   };
   await say(ben, room.id, `@${steward} notes please: Ben writes the docs, Akash fixes the export`);
   const turn = seen.find((row) => row.slug === steward)!;
-  for (const name of ["node_steward_notes", "node_room_board", "node_room_history", "hub_web_search"]) assert.ok(turn.tools.includes(name), `${name} is offered`);
-  for (const name of ["node_owner_status", "node_ask_owner", "node_peer_request", "node_shared_items", "hub_list_tasks", "node_plan", "node_remember"]) assert.ok(!turn.tools.includes(name), `${name} is not`);
+  for (const name of ["node_steward_notes", "node_room_board", "node_room_history"]) assert.ok(turn.tools.includes(name), `${name} is offered`);
+  // hub_web_search: Ensemble's web search is a beta, off by default (node/web-beta.ts).
+  for (const name of ["node_owner_status", "node_ask_owner", "node_peer_request", "node_shared_items", "hub_list_tasks", "node_plan", "node_remember", "hub_web_search"]) assert.ok(!turn.tools.includes(name), `${name} is not`);
   assert.match(turn.system, /the steward of the room “Room [^”]+”, sponsored by Akash/);
   assert.ok(!seen.some((row) => row.slug === "manager"), "Akash's lead stays quiet");
   const page = await h.prisma.taskPage.findFirstOrThrow({ where: { userId: spaceId, title: "Kick-off notes" } });
@@ -1830,6 +1845,9 @@ test("follow-up #2: a room-bound turn's instructions name no space of its owner'
   turn = seen.find((row) => row.slug === "manager")!;
   assert.match(turn.system, /^You're working in an Ensemble room with other people; the room's shared space “Launch space” is the only space you can reach\./);
   assert.ok(inputs.every((text) => !text.includes("CANARY-SPACE") && !text.includes(akash.email)));
+  // The space's tools come in, but none of Ensemble's web search and reading while that beta is off (node/web-beta.ts).
+  assert.ok(turn.tools.includes("hub_search_context"), "the shared space's tools are there");
+  for (const name of ["hub_web_search", "hub_read_web_page", "hub_deep_research"]) assert.ok(!turn.tools.includes(name), `${name} is not offered`);
 
   // His own chats keep naming his space.
   seen.length = 0;

@@ -5,7 +5,7 @@ license: FSL-1.1-MIT
 metadata:
   priority: p1
   keywords: last 30 days, past month, this month, past week, recently, recent news, latest developments, what's new, what is new, trending, pulse, buzz, reaction to, reception, what people say, community reaction, how did it land, roundup
-  tools: hub_web_search, web_search, hub_search_papers, hub_stock_quote
+  tools: hub_web_search, web_search, own:web_search
   source: Ensemble. The method of last30days-skill (mvanhorn, MIT, see THIRD_PARTY_NOTICES): several sources at once, duplicates merged, ranked by how many carry a story, a cited brief; here with keyless search only.
 ---
 1. Turn the topic into 3 to 5 short queries: the topic itself, its official name, and the words people use for it.
