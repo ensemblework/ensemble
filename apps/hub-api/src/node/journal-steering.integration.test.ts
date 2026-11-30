@@ -734,6 +734,7 @@ test("a computer tool that runs a command is never read-only, and every read-onl
     "computer_git", "computer_run_output",
     "desktop_apps", "desktop_observe", "desktop_status", "desktop_zoom",
     "terminal_read",
+    "web_search",
   ], "every read-only flag on the computer tools, checked by hand");
 });
 

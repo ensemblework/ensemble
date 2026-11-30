@@ -11,6 +11,7 @@ import { askForLogin, checkForLogin, checkLoginOfTab, waitingNote, type LoginPur
 import { HUMAN_CHECK_HINT } from "./human-check.js";
 import { dismissedNote } from "./hygiene.js";
 import { flightsSummary, searchFlights } from "./flights/index.js";
+import { webSearch, webSearchSummary } from "./search/index.js";
 import { flightQuery, FLIGHTS_NOT_SHOP } from "./flights/parse.js";
 import { shopStores, shopSummary } from "./shop/index.js";
 import { BROWSER_TOOLS, inputSchema, type ToolSpec } from "./tool-specs.js";
@@ -368,6 +369,10 @@ async function runCall(broker: BrowserBroker, name: string, input: unknown, cont
         if (flightQuery(a.query as string, (a.stores as string[] | undefined) ?? [])) return { ok: false, error: { code: "bad_input", message: FLIGHTS_NOT_SHOP } };
         const result = await shopStores(broker, context.operation, { query: a.query as string, stores: a.stores as string[] | undefined, location: a.location as string | undefined, max: a.max as number | undefined });
         return { ok: true, summary: shopSummary(result), result };
+      }
+      case "web_search": {
+        const result = await webSearch(broker, context.operation, { query: a.query as string, freshness: a.freshness as "day" | undefined, sites: a.sites as string[] | undefined, market: (a.market as string | undefined) ?? null, max: a.max as number | undefined });
+        return { ok: true, summary: webSearchSummary(result), result };
       }
       case "browser_flights": {
         const result = await searchFlights(broker, context.operation, { from: a.from as string, to: a.to as string, date: a.date as string, adults: a.adults as number | undefined, cabin: a.cabin as "economy" | undefined, max: a.max as number | undefined });

@@ -629,6 +629,19 @@ A page is read until its fare list stops growing (Google Flights at most 15 seco
 
 Request: `browser_flights {from, to, date, adults? = 1, cabin? = economy, max? = 5}`.
 
+##### Search the web
+
+`web_search` searches the web in this computer's browser, with no key and nothing paid on Ensemble's side, for any agent (`browser/search`). Each engine's page opens in a profile of its own (`search`) and is read from its HTML (`engines.ts`): DuckDuckGo (its html page, then its lite page), Yahoo, Mojeek, Google and Bing, in that order. The first engine that is not paused answers. Its results count when they are about the query: two of its words in the title or snippet, or for a `site:` query, the site (deep research's `aboutQuery`). With fewer than three such results, a check, an empty page or an error, the next engine is asked, three at most per search; DuckDuckGo's second page only when its first could not be read. Each result has its title, its link out of the engine's redirect (tracking parameters and fragment removed), its site, its snippet and its date when the engine shows one; the answer says how each engine answered.
+
+A computer that searches a lot is soon refused by every engine, so the engines are asked sparingly (state in `<data>/web/engines.json`, kept across restarts):
+
+- The same search within 15 minutes is answered from a cache (500 searches).
+- One engine is asked at most every 4 seconds and 30 times an hour; all engines together, 120 times an hour.
+- A check (DuckDuckGo's anomaly page, Google's unusual-traffic page, a captcha the broker sees, a refusal) is never passed, waited out or clicked: the engine pauses 30 minutes, doubling with each check in a row up to 6 hours; an answer ends the run of checks.
+- A page with results the parser does not know is `parser_stale`, never read as "no results".
+
+Request: `web_search {query, freshness? (day, week, month), sites?, market?, max? = 8}`.
+
 ##### Read interactive controls
 
 Only controls with their refs (links with where they go), headings, landmarks and short texts, at most 8,000 characters
@@ -664,7 +677,7 @@ The clean browser for read-only views (`browser/clean-view.ts`) is a `CleanBrows
 
 It only navigates, takes a screenshot and reads the HTML through the DOM domain; its screenshot is evidence like any capture, held when its text shows a saved secret or the site is preview-first. Work with the internet off never uses it.
 
-A computer reports `capabilities.browser: 2` for these tools (4 for `browser_flights`); the server tells a node to update Ensemble on an older one.
+A computer reports `capabilities.browser: 2` for these tools (4 for `browser_flights`, 5 for `web_search`); the server tells a node to update Ensemble on an older one.
 
 #### Control what captures may show
 

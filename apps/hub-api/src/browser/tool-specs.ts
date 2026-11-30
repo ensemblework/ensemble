@@ -245,6 +245,21 @@ export const BROWSER_TOOLS = [
       })
       .strict(),
   },
+  {
+    name: "web_search",
+    readOnly: true,
+    description:
+      "Search the web in this computer's own browser: free, no key, for any agent. Asks DuckDuckGo, then Yahoo, Mojeek, Google and Bing in turn (three at most) and returns the results about the query, each with its title, link, site, snippet and date when shown, and how each engine answered. An engine that shows a check is never passed: it pauses and the next one answers. Searches are paced and the same search within 15 minutes comes from a cache. For news use hub_web_search with news: true; to read a result, browser_extract with its link. Example: {query: \"node.js 24 lts release date\", freshness: \"month\"}.",
+    input: z
+      .object({
+        query: z.string().min(1).max(300).describe("A few plain words, as a person types; site:example.com keeps to a site."),
+        freshness: z.enum(["day", "week", "month"]).optional().describe("Only results from the past day, week or month."),
+        sites: z.array(z.string().min(3).max(120)).max(5).optional().describe("Keep to these sites (nodejs.org): their subdomains count too."),
+        market: z.string().max(10).optional().describe("A market such as en-US or en-IN when results depend on the country."),
+        max: z.number().int().min(1).max(20).optional().describe("Results to give (default 8)."),
+      })
+      .strict(),
+  },
 ] as const satisfies readonly ToolSpec[];
 
 /** JSON Schema for a tool's input, as MCP and model APIs take it. */

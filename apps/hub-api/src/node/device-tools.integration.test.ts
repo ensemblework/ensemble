@@ -550,6 +550,30 @@ test("the computer decides about public pages; the owner's choice to be asked go
   }
 });
 
+test("web_search runs in the computer's own browser as a browser tool; a computer too old for it is told to update", async () => {
+  const mira = await person("Mira");
+  const { laptop, key } = await laptopFor(mira, "unattended", { nodeTools: 2, browser: 5, capture: { browser: true } });
+  const { room } = await createNode(mira);
+  const device = computer(laptop.id, key, () => ({ status: 200, body: { ok: true, summary: "3 results for “node.js 24 lts”, from this computer's browser (duckduckgo: ok (3 of 8 about it)).", result: { hits: [] }, evidence: [], refused: [] } }));
+  try {
+    script = (turn) => (turn.transcript.includes("search the web") ? { calls: [{ name: "web_search", arguments: { query: "node.js 24 lts", freshness: "month" } }], then: "Found." } : { text: "ok" });
+    await say(mira, room.id, "search the web for node.js 24 lts");
+    const heard = device.heard[0]!;
+    assert.equal(heard.tool, "browser");
+    assert.equal(heard.name, "web_search");
+    assert.deepEqual(heard.input, { query: "node.js 24 lts", freshness: "month" });
+    assert.equal((await replies(mira, room.id, (await h.prisma.nodeAgent.findFirstOrThrow({ where: { userId: mira.id } })).id)).at(-1)!.data.tools[0].state, "ok");
+
+    await h.prisma.device.update({ where: { id: laptop.id }, data: { capabilities: { folders: ["app"], engines: ["claude-code"], nodeTools: 2, browser: 4, capture: { browser: true } } } });
+    await say(mira, room.id, "search the web again for node.js 24 lts");
+    const calls = (await replies(mira, room.id, (await h.prisma.nodeAgent.findFirstOrThrow({ where: { userId: mira.id } })).id)).at(-1)!.data.tools as Array<{ summary: string }>;
+    assert.match(calls[0]!.summary, /Update Ensemble on Mira's laptop to use web_search/);
+    assert.equal(device.heard.length, 1, "an older computer is not asked");
+  } finally {
+    device.stop();
+  }
+});
+
 /** Evidence the computer uploaded for the node's operation, as the evidence route would keep it. */
 async function uploaded(owner: string, nodeId: string, laptopId: string, kind: string, name: string, mime = "image/png") {
   const id = randomUUID();

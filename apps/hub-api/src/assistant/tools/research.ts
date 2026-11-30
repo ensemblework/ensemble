@@ -81,6 +81,8 @@ function deepResearchTool(own: { deepResearchCalls?: number } | null) {
     }),
     isWrite: false,
     risk: "low",
+    // Searches and reads public pages, and changes nothing.
+    readOnly: true,
     async run(ctx: ToolContext, input) {
       const counted = own ?? ctx?.turn ?? null;
       if (counted && (counted.deepResearchCalls ?? 0) >= DEEP_CALLS_PER_TURN) {

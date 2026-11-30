@@ -374,7 +374,8 @@ export class BrowserBroker {
     return this.rules();
   }
 
-  private dataHome(): string {
+  /** The folder this broker keeps its profiles in, and the web search its engines' state (browser/search). */
+  dataHome(): string {
     return this.options.dataHome ?? ensembleDataHome(this.options.env);
   }
 
