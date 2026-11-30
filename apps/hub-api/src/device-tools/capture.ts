@@ -98,7 +98,8 @@ async function pageFolder(request: CaptureRequest, page: string): Promise<ToolFo
  * nothing (the operation's own tabs, apps and files). Throws for an address or folder the floor refuses.
  */
 export async function captureScope(request: CaptureRequest): Promise<{ folder: ToolFolder | null; input: Omit<PolicyInput, "mission" | "attended" | "grants"> } | null> {
-  const url = typeof request.input.url === "string" && URL_TOOLS.has(request.name) ? request.input.url : null;
+  // A blank tab (a recording's start) opens nothing to ask about: its origin would read as "null" on the card.
+  const url = typeof request.input.url === "string" && URL_TOOLS.has(request.name) && request.input.url.trim().toLowerCase() !== "about:blank" ? request.input.url : null;
   // A page file, or the address this work's browser shows one at (copied from a snapshot): judged as its folder.
   const page = url ? (localPagePath(url) ? url : (runningBroker()?.localFile(request.operation, url) ?? null)) : null;
   if (page) {
