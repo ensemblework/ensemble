@@ -269,3 +269,23 @@ test("recording a page opening on the computer: a blank tab is recorded first, t
   const missing = await runBrowserTool(broker, "browser_record", { kind: "video", action: "start" }, { operation: "op-open" } as never);
   assert.equal(missing.ok, false);
 });
+
+test("a recording for so many seconds stops by itself and returns the file in the same call", async () => {
+  const broker = new BrowserBroker({ dataHome: "/nonexistent/ensemble-test" });
+  const calls: string[] = [];
+  const stub = broker as unknown as { open: (operation: string, url: string, input: { tab?: string }) => Promise<unknown>; record: (operation: string, tab: string, input: { action: string }) => Promise<unknown> };
+  stub.open = async (_operation, url, input) => {
+    calls.push(`open ${url}${input.tab ? ` in ${input.tab}` : ""}`);
+    return { tab: "t4", url, title: url === "about:blank" ? "" : "Example Domain", status: url === "about:blank" ? null : 200 };
+  };
+  stub.record = async (_operation, tab, input) => {
+    calls.push(`record ${input.action} ${tab}`);
+    return input.action === "stop" ? { tab, recording: null, file: { path: "/evidence/example.webm", durationMs: 2_100, held: false } } : { tab, recording: "video" };
+  };
+  const started = Date.now();
+  const done = await runBrowserTool(broker, "browser_record", { kind: "video", action: "start", url: "https://example.com", seconds: 2 }, { operation: "op-seconds" } as never);
+  assert.ok(Date.now() - started >= 1_900);
+  assert.deepEqual(calls, ["open about:blank", "record start t4", "open https://example.com in t4", "record stop t4"]);
+  assert.equal(done.ok, true);
+  if (done.ok) assert.match(done.summary, /Saved \/evidence\/example\.webm \(2\.1 s\)/);
+});

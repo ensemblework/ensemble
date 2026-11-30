@@ -1052,7 +1052,9 @@ export function captureTools(scope: NodeScope, folders: readonly string[] = []):
           if ("done" in opened) return opened.done;
           const newTab = opened.answer.result?.tab;
           if (typeof newTab !== "string") throw new ToolBlockedError("The computer opened no tab to record in.", "Open a tab with browser_open, then start the recording with its tab.");
-          const recording = await step("browser_record", { ...rest, tab: newTab, action: "start" });
+          const { seconds: _seconds, ...recordArgs } = rest;
+          const recording = await step("browser_record", { ...recordArgs, tab: newTab, action: "start" });
+          const recordedAt = Date.now();
           if ("done" in recording) return recording.done;
           const started = recording.answer;
           const stop = `Stop it with browser_record {tab: "${newTab}", action: "stop"}.`;
@@ -1065,7 +1067,23 @@ export function captureTools(scope: NodeScope, folders: readonly string[] = []):
           if ("done" in page) return page.done;
           const loaded = page.answer;
           for (const known of [...SNAPSHOTS.keys()]) if (known.endsWith(`|${newTab}`)) SNAPSHOTS.delete(known);
-          return toolOk(`${started.summary ?? "Recording."} It started on a blank page, then ${(loaded.summary ?? "opened the page.").replace(/^Opened/, "opened")} ${stop}`, { tab: newTab, recording: "video", opened: loaded.result ?? null });
+          // With seconds, the clip is the length asked: wait out the rest here, then stop it as any stop (its file is kept below).
+          if (typeof input.seconds === "number") {
+            const left = Math.max(0, input.seconds * 1000 - (Date.now() - recordedAt));
+            if (left > 0) await new Promise((resolve) => setTimeout(resolve, left));
+            input = { tab: newTab, kind: rest.kind, action: "stop" };
+          } else {
+            return toolOk(`${started.summary ?? "Recording."} It started on a blank page, then ${(loaded.summary ?? "opened the page.").replace(/^Opened/, "opened")} ${stop}`, { tab: newTab, recording: "video", opened: loaded.result ?? null });
+          }
+        }
+        // A recording of a tab for so many seconds: started, waited out here, then stopped as any stop (every computer answers these).
+        if (spec.name === "browser_record" && input.action === "start" && typeof input.seconds === "number" && typeof input.tab === "string") {
+          const { seconds, ...rest } = input;
+          const started = await send(ctx, computer, "browser_record", rest, raw);
+          if (isResult(started)) return started;
+          if ((started.body as { ok?: boolean }).ok === false) throw new ToolBlockedError(((started.body as { error?: { message?: string } }).error?.message) ?? "The recording did not start.");
+          await new Promise((resolve) => setTimeout(resolve, Math.max(0, (seconds as number) * 1000)));
+          input = { tab: input.tab, kind: rest.kind, action: "stop" };
         }
         // browser_find is a snapshot read here, so a computer of any version answers it.
         if (spec.name === "browser_find") {

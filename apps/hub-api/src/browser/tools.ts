@@ -284,9 +284,23 @@ async function runCall(broker: BrowserBroker, name: string, input: unknown, cont
           const started = await op.record(blank.tab, { kind: a.kind as "video", action: "start", fps: a.fps as number | undefined, name: a.name as string | undefined });
           const loaded = await op.open(a.url, { tab: blank.tab, clean: true });
           const line = loaded.error ? `the page could not load: ${loaded.error}` : `opened ${blank.tab}: ${loaded.title || loaded.url}${loaded.status ? ` (${loaded.status})` : ""}`;
+          if (typeof a.seconds === "number") {
+            // The length asked, counted from the blank page: then stopped and saved in this call.
+            await new Promise((resolve) => setTimeout(resolve, Math.max(0, a.seconds as number) * 1000));
+            const stopped = await op.record(blank.tab, { kind: a.kind as "video", action: "stop" });
+            const file = stopped.file;
+            return { ok: true, summary: `${started.note ? `${started.note} ` : ""}Recorded ${blank.tab} from a blank page while it ${line.replace(/^opened [^:]+: /, "opened ")}. ${file ? `Saved ${file.path}${file.durationMs ? ` (${(file.durationMs / 1000).toFixed(1)} s)` : ""}.${file.held ? ` Held for the owner to preview: ${file.reason}` : ""}` : "Nothing was saved."}`, result: { ...stopped, opened: loaded } };
+          }
           return { ok: true, summary: `Recording ${a.kind as string} of ${blank.tab}.${started.note ? ` ${started.note}` : ""} It started on a blank page, then ${line}. Stop it with browser_record {tab: "${blank.tab}", action: "stop"}.`, result: { ...started, opened: loaded } };
         }
         if (!a.tab) return { ok: false, error: { code: "bad_input", message: "Give the tab to record, or url (with action start) to record a page opening." } };
+        if (a.action === "start" && typeof a.seconds === "number") {
+          await op.record(a.tab as string, { kind: a.kind as "video", action: "start", fps: a.fps as number | undefined, name: a.name as string | undefined });
+          await new Promise((resolve) => setTimeout(resolve, Math.max(0, a.seconds as number) * 1000));
+          const stopped = await op.record(a.tab as string, { kind: a.kind as "video", action: "stop" });
+          const file = stopped.file;
+          return { ok: true, summary: file ? `Recorded ${a.tab as string} for ${a.seconds as number} s. Saved ${file.path}${file.durationMs ? ` (${(file.durationMs / 1000).toFixed(1)} s)` : ""}.${file.held ? ` Held for the owner to preview: ${file.reason}` : ""}` : "Nothing was saved.", result: stopped };
+        }
         const recorded = await op.record(a.tab as string, { kind: a.kind as "video", action: a.action as "start", fps: a.fps as number | undefined, name: a.name as string | undefined });
         const file = recorded.file;
         // The line about an encoder Ensemble installed for this comes with the call that started it: the model tells the owner.

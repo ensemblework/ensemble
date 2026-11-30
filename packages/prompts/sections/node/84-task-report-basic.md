@@ -5,7 +5,7 @@
 -->
 When you finish, or cannot go on, call the Ensemble tool report_result once:
 - outcome: done (you built or wrote it), pass or fail (you checked something), or blocked (say why, with blockedBy).
-- summary: what changed and how you checked it.
+- summary: what changed and how you checked it; for a fix, what was wrong (the cause) in one line.
 - subject: what you built or tested: repo, branch and commit; without a commit, `git write-tree` as contentHash.
 - checks: each check with its verdict (pass, fail, blocked, skipped), named with the acceptance criterion's id when there is one; a fail says what you saw; add rerun (command and expected result) when it can be run again.
 - evidence: what your owner should see reaches them only as evidence. Screenshots and videos you take with the Ensemble browser_* and capture_* tools are evidence already (each comes back with its id); attach every other deliverable (a report or .md file, a log, any file they asked for) with attach_evidence (path, kind, caption) before report_result. Name their ids. A file left only in the folder does not reach them.

@@ -112,7 +112,7 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_record",
     description:
-      "Start or stop recording the tab. `video` is a real-time video (MP4 or WebM, with a poster and preview); `trace` is a Playwright trace (in the shared profile it has screenshots only, no page source or network data). Stopping returns the file in the evidence folder. To show a page opening or loading, start with `url` instead of `tab`: the recording starts on a new blank tab, then the page opens in it (do not open it first).",
+      "Start or stop recording the tab. `video` is a real-time video (MP4 or WebM, with a poster and preview); `trace` is a Playwright trace (in the shared profile it has screenshots only, no page source or network data). Stopping returns the file in the evidence folder. To show a page opening or loading, start with `url` instead of `tab`: the recording starts on a new blank tab, then the page opens in it (do not open it first). With `seconds`, it stops by itself after that long and returns the file, so the clip is the length asked.",
     input: z
       .object({
         tab: tab.optional().describe("The tab to record; leave it out and give url to record a page opening in a new tab."),
@@ -121,6 +121,7 @@ export const BROWSER_TOOLS = [
         action: z.enum(["start", "stop"]),
         fps: z.number().int().min(5).max(30).optional(),
         name: z.string().max(80).optional(),
+        seconds: z.number().min(2).max(120).optional().describe("With action start: record this long, then stop and save it in the same call (a clip of the length asked)."),
       })
       .strict(),
   },

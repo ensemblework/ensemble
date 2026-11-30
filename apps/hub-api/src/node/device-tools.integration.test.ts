@@ -1260,3 +1260,24 @@ test("recording a page opening starts on a blank tab, then opens the page in it,
     device.stop();
   }
 });
+
+test("a recording for so many seconds is waited out by the node and stopped as any stop, on any computer", async () => {
+  const mira = await person("Seconds owner");
+  const { laptop, key } = await laptopFor(mira, "unattended", { nodeTools: 2, browser: 2, capture: { browser: true } });
+  const { node, room } = await createNode(mira);
+  const device = computer(laptop.id, key, (data) => {
+    const input = data.input as Record<string, unknown>;
+    if (data.name === "browser_open") return { status: 200, body: { ok: true, summary: `Opened t5: ${String(input.url)}.`, result: { tab: "t5", url: input.url, title: "" }, evidence: [], refused: [] } };
+    return { status: 200, body: { ok: true, summary: input.action === "stop" ? "Saved /e/clip.webm (2.0 s)." : "Recording video of t5.", result: { tab: "t5", recording: input.action === "stop" ? null : "video" }, evidence: [], refused: [] } };
+  });
+  try {
+    script = (turn) => (turn.transcript.includes("record example for 2 seconds") ? { calls: [{ name: "browser_record", arguments: { action: "start", kind: "video", url: "https://example.com", seconds: 2 } }], then: "Recorded." } : { text: "ok" });
+    await say(mira, room.id, "record example for 2 seconds");
+    const heard = device.heard.map((data) => [data.name, (data.input as Record<string, unknown>).action ?? null, "seconds" in (data.input as Record<string, unknown>)]);
+    assert.deepEqual(heard, [["browser_open", null, false], ["browser_record", "start", false], ["browser_open", null, false], ["browser_record", "stop", false]], "no computer is sent seconds");
+    const reply = (await replies(mira, room.id, node.id)).at(-1)!;
+    assert.match(reply.data.tools[0].summary, /Saved \/e\/clip\.webm/);
+  } finally {
+    device.stop();
+  }
+});

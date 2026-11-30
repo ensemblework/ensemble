@@ -70,6 +70,7 @@ test("the report turn asks for the short report: outcome first, evidence, what i
   assert.match(note, /^Your plan has nothing left to run\. The steps:/);
   assert.match(note, /Write your owner the final report, in at most 5 lines/);
   assert.match(note, /First, the outcome in one sentence/);
+  assert.match(note, /for a fix, also what was wrong \(the cause\)/, "a fix's report names its cause");
   assert.match(note, /Only if needed, one line: the one decision they must make, or one natural next step, never both\./);
   assert.match(note, /No step recap, no step ids, no tool, session or agent names/);
   assert.doesNotMatch(note, /Not verified|node_delegate|Tell your owner, in one message/);
