@@ -31,6 +31,9 @@ import { ownerAsked } from "./missions-core.js";
 import { PLAN_TOOLS } from "./plan-tools.js";
 import { nodeTools, postAsNode, type Lineage } from "./tools.js";
 import { ENSEMBLE_WEB_TOOLS, ensembleWebOn } from "./web-beta.js";
+import { OWN_WEB_AGENTS } from "../subscriptions/agents.js";
+import { agentSearchesItself } from "../subscriptions/turn.js";
+import { agentOwnWeb } from "../assistant/tools/computer-web.js";
 import { codeBuiltLog, nodeInstructions, packetSections, packetText, type NodeInstructions } from "./instructions.js";
 import { recordMetric } from "../lib/metrics.js";
 import { helperFolders, helperGrant } from "./helpers.js";
@@ -508,6 +511,12 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
     return { status: "failed", error: choice.error };
   }
   await setPlacement(app, turn.id, trace.placement);
+  // With the beta off, the owner's agent searches and reads with its own web tools. Cursor's agent and the ACP agents do
+  // so only on a computer whose Ensemble checks each of their web calls (subscriptions/turn.ts `agentSearchesItself`);
+  // on an older one they keep Ensemble's web tools, as before the beta, until it updates.
+  const selfSearching = isSubscriptionProvider(choice.provider) && !OWN_WEB_AGENTS.has(choice.provider) && !ensembleWeb && (await agentSearchesItself(prisma, node.userId, choice.provider));
+  const agentWeb = isSubscriptionProvider(choice.provider) && agentOwnWeb(OWN_WEB_AGENTS.has(choice.provider) || selfSearching);
+  const webTools = ensembleWeb || (isSubscriptionProvider(choice.provider) && !OWN_WEB_AGENTS.has(choice.provider) && !agentWeb);
   if (choice.provider === INCLUDED_PROVIDER) {
     try {
       await assertIncludedOpen(owner, choice.model);
@@ -573,7 +582,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
       ownerMessage: trigger && trigger.authorKind === "human" && trigger.userId === owner && !fromNonOwner && !step ? ownerWords : "",
       ...(trigger && trigger.authorKind === "human" && trigger.userId === owner && !fromNonOwner && !step ? { ownerMessageId: trigger.id } : {}),
     }),
-  ), coordinating).filter((tool) => (!question || QUESTION_NODE_TOOLS.has(tool.name)) && sessionStepTools([tool], onSession).length > 0 && (ensembleWeb || !ENSEMBLE_WEB_TOOLS.has(tool.name)));
+  ), coordinating).filter((tool) => (!question || QUESTION_NODE_TOOLS.has(tool.name)) && sessionStepTools([tool], onSession).length > 0 && (webTools || !ENSEMBLE_WEB_TOOLS.has(tool.name)));
   // A conversation turn offers the advanced browser and capture tools only for that work (node/skills.ts).
   // On the owner's own AI plan the agent is the loop: web_task's sub-agent would spend Ensemble's model, so it drives the browser itself.
   const ownLoop = isSubscriptionProvider(choice.provider);
@@ -599,7 +608,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   const gateway = nodeSpaceGateway(app, node, { homeSpaceId: turn.spaceId, reach: ownerOnly ? "all" : "home" });
   // A skill whose tools are held back is still listed: they are within reach.
   const offeredNames = new Set([...extraTools, ...hiddenTools].map((tool) => tool.name));
-  const has = (name: string) => (ensembleWeb || !ENSEMBLE_WEB_TOOLS.has(name)) && (offeredNames.has(name) || Boolean(getTool(name)));
+  const has = (name: string) => (webTools || !ENSEMBLE_WEB_TOOLS.has(name)) && (offeredNames.has(name) || Boolean(getTool(name)));
   // On the owner's AI plan the agent keeps its own tools (a helper only with a computer grant) in a turn its owner started
   // and only they read: the computer judges each call by the node's folder policy, and what that asks goes to the owner
   // on a card here (node/own-tool-asks.ts). Any other turn (room-bound, another person's, a disclosure draft) can carry
@@ -624,7 +633,8 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   // A turn the room reads keeps its room-bound persona (node/audience.ts); any other is assembled from packages/prompts.
   const roomBound = bound ? await bound.persona() : null;
   const instructionsInput = {
-    ensembleWeb,
+    ensembleWeb: webTools,
+    agentWeb,
     node,
     room,
     members,
@@ -766,7 +776,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
       ...(given ? { nodeInstructions: given } : { agentPersona: roomBound!.text }),
       instructionsRef: given?.log ?? assembled,
       extraRefs: given?.refs ?? roomBound!.rooms,
-      withoutTools: ensembleWeb ? NODE_REPLACED_TOOLS : [...NODE_REPLACED_TOOLS, ...ENSEMBLE_WEB_TOOLS],
+      withoutTools: webTools ? NODE_REPLACED_TOOLS : [...NODE_REPLACED_TOOLS, ...ENSEMBLE_WEB_TOOLS],
       spaces: gateway,
       // The node's own versions of Hub tools (hub_save_file with a path) take a space like the rest.
       extraTools: (isSubscriptionProvider(pick.provider) ? extraTools : tiered).map((tool) => (tool.name.startsWith("hub_") ? gateway.wrap([tool])[0]! : tool)),
@@ -787,6 +797,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
               group: { id: node.id, name: `${node.name} (Ensemble Node)` },
               keepDays: NODE_SESSION_KEEP_DAYS,
               ...(othersTurn ? { others: true } : {}),
+              ...(selfSearching ? { allWeb: true } : {}),
               ...(ownPolicy && given?.withoutOwnTools
                 ? {
                     ownTools: true,

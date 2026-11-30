@@ -10,7 +10,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
-import { ASSISTANT_TURNS_API } from "@ensemble/shared-types";
+import { ASSISTANT_TURN_ALL_WEB, ASSISTANT_TURNS_API } from "@ensemble/shared-types";
 import type { Prisma } from "@prisma/client";
 import { createHttpHarness, type HttpHarness, type HttpUser } from "../test/http.js";
 import { subscriptionRouteCoverage, type RouteCheck } from "../test/route-coverage.js";
@@ -544,6 +544,45 @@ test("a node's turn on its owner's plan keeps the agent's own tools where the co
     assert.match(older.system, /reached only through Ensemble's tools/);
     assert.doesNotMatch(older.system, /your own shell/, "nothing in its instructions says it has a shell of its own");
     assert.match(older.system, /computer_run or computer_files_write yourself/);
+    assert.deepEqual(simulated.failures, []);
+  } finally {
+    simulated.stop();
+  }
+});
+
+test("with Ensemble's web beta off, a Cursor node searches the web itself on a computer that checks each call; an older one keeps Ensemble's web tools", async () => {
+  const { settleTurns } = await import("../node/queue.js");
+  const mira = await harness.asUser();
+  const CURSOR = { ...CLAUDE, id: "cursor-agent", plan: "pro", models: [{ id: "gpt-5.5", label: "GPT-5.5" }] };
+  const { key, device } = await pairedComputer(mira, "Mira's laptop", { assistantTurns: ASSISTANT_TURN_ALL_WEB, agents: [CURSOR] });
+  const { room, node } = await nodeOnPlan(mira);
+  await harness.prisma.nodeAgent.update({ where: { id: node.id }, data: { provider: "cursor-agent", model: "gpt-5.5" } });
+  const specs: Array<NodeSpec & { tools: Array<{ name: string }> }> = [];
+  const simulated = computer(device.id, async (event, data) => {
+    if (event !== "assistant.turn") return;
+    const id = String(data.id);
+    specs.push(((await key.inject({ method: "GET", url: `/api/devices/self/assistant-turns/${id}` })).json() as { spec: (typeof specs)[number] }).spec);
+    await key.inject({ method: "POST", url: `/api/devices/self/assistant-turns/${id}/done`, payload: finished("Done.") });
+  });
+  const ensembleWeb = (spec: (typeof specs)[number]) => spec.tools.map((tool) => tool.name).filter((name) => ["web_search", "web_read", "web_map", "hub_web_search", "hub_read_web_page", "hub_deep_research", "hub_use_tool"].includes(name));
+  try {
+    await postTo(mira, room.id, "Search the web: what are the Louvre's opening hours today?");
+    await settleTurns();
+    assert.deepEqual(simulated.failures, []);
+    const searching = specs[0]!;
+    assert.equal(searching.agent, "cursor-agent");
+    assert.equal(searching.ownWeb, true, "Cursor's own web search and page reading, each call checked on the computer");
+    assert.deepEqual(ensembleWeb(searching), ["hub_use_tool"], "none of Ensemble's web tools");
+    assert.match(searching.system, /your own web search and page reading/);
+    assert.doesNotMatch(searching.system, /hub_web_search/);
+
+    await harness.prisma.device.update({ where: { id: device.id }, data: { capabilities: { assistantTurns: ASSISTANT_TURN_ALL_WEB - 1, agents: [CURSOR] } } });
+    await postTo(mira, room.id, "Search the web: and the Musée d'Orsay's?");
+    await settleTurns();
+    const older = specs[1]!;
+    assert.equal(older.ownWeb, undefined, "an older computer would refuse Cursor's own web calls");
+    assert.match(older.system, /hub_web_search/, "so the node keeps Ensemble's web search, as before the beta");
+    assert.doesNotMatch(older.system, /no web search or page reading here/);
     assert.deepEqual(simulated.failures, []);
   } finally {
     simulated.stop();

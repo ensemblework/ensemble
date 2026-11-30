@@ -505,6 +505,11 @@ test("in a chat, Ask Ensemble or a routine the agent keeps all its own tools, an
   for (const tool of ["browser_\\*", "capture_\\*", "node_share_file", "computer_sudo", "node_session_start"]) assert.match(node, new RegExp(tool));
   assert.match(node, /can go to a coding-agent session when your owner wants to review it/);
   assert.doesNotMatch(node, /reached only through Ensemble's tools|hub_assign_to_agent/);
+  // Cursor's agent and the ACP agents are told of their own web search only where the turn turns it on (`allWeb`).
+  for (const agent of ["cursor-agent", "opencode"] as const) {
+    assert.match(howYouRun(agent, { ownWeb: true, allWeb: true, node: true }), /your own web search and page reading/, agent);
+    assert.match(howYouRun(agent, { ownWeb: true, node: true }), /no shell, files or web of your own/, agent);
+  }
 });
 
 test("the agent's own calls reach a node's chat by what they do, the same for every agent", () => {

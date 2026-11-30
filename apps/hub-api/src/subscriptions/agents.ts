@@ -38,6 +38,7 @@ import { createInterface } from "node:readline";
 import { checkEffort, claudeLaunch, SUBSCRIPTION_INFO, type AcpEngine, type SubscriptionProvider } from "@ensemble/shared-types";
 import { acpCalls, ACP_AGENTS, configChoices, type ConfigOption, optionValues, pickOption } from "../workspace/engines/acp.js";
 import { antigravityAuthLink } from "./antigravity.js";
+import { answerOwnWeb } from "./own-web.js";
 import { RpcConnection } from "../workspace/engines/rpc.js";
 import { hookScriptPath, localApiUrl } from "../workspace/engines/registry.js";
 import { openBridge, type OwnAnswer, type OwnAsk, type OwnJudge, type OwnToolEvent, type ToolAnswer, type ToolSpec } from "./bridge.js";
@@ -82,7 +83,8 @@ export type AgentTurnSpec = {
   session?: { key: string; history: string; position?: number; group?: SessionGroup; keepDays?: number; title?: string; resume?: "only" } | null;
   /**
    * The agent's own web search and page reading (Claude Code's WebSearch and WebFetch, Codex's live
-   * web_search, Copilot's web_search and web_fetch): on the person's plan, so a node reads the web
+   * web_search, Copilot's web_search and web_fetch; from `assistantTurns` 9 Cursor's agent's and the ACP
+   * agents' web calls, each checked by own-web.ts): on the person's plan, so a node reads the web
    * without Ensemble's search. Never a shell, files or writes. Older computers ignore it.
    */
   ownWeb?: boolean;
@@ -626,7 +628,8 @@ async function reopen(rpc: RpcConnection, method: "session/load" | "session/resu
 /**
  * The agents whose own web search and page reading a turn turns on (`ownWeb`): Claude Code (WebSearch,
  * WebFetch), Codex (`web_search`), Copilot (`web_search`, `web_fetch`). Cursor's agent and the ACP agents
- * get every tool of their own refused in a turn, so they read the web through Ensemble's tools.
+ * get every tool of their own refused in a turn, so they read the web through Ensemble's tools; in a node's
+ * turn while Ensemble's web beta is off (subscriptions/turn.ts `allWeb`) their web calls are allowed, each checked (own-web.ts).
  */
 export const OWN_WEB_AGENTS: ReadonlySet<SubscriptionProvider> = new Set(["claude-code", "codex", "copilot-cli"]);
 
@@ -690,7 +693,8 @@ const runCursor: Driver = async ({ spec, io, bin, folder, mcp, files, session, j
   /** The message this turn sent to the agent, which the session holds however the turn then ends. */
   let sent = 0;
   const tools = new OwnToolLog("cursor-agent", io.onOwnTool, verdicts);
-  rpc.onRequest = async (method, params) => (judge ? answerAcpOwnTools(judge, method, params) : answerCursorTurn(method, params, server));
+  // Its own web search and page reading, when the turn turns them on, each call checked (own-web.ts); every other tool of its own is refused.
+  rpc.onRequest = async (method, params) => (judge ? answerAcpOwnTools(judge, method, params) : ((spec.ownWeb ? await answerOwnWeb(method, params) : null) ?? answerCursorTurn(method, params, server)));
   rpc.onNotification = (method, params) => {
     if (method !== "session/update") return;
     if (replaying) {
@@ -973,7 +977,8 @@ const runAcpTurn =
     /** The message this turn sent to the agent, which the session holds however the turn then ends. */
     let sent = 0;
     const tools = new OwnToolLog(id, io.onOwnTool, verdicts);
-    rpc.onRequest = async (method, params) => (judge ? answerAcpOwnTools(judge, method, params) : answerAcpTurn(method, params));
+    // Its own web search and page reading, when the turn turns them on, each call checked (own-web.ts); every other tool of its own is refused.
+    rpc.onRequest = async (method, params) => (judge ? answerAcpOwnTools(judge, method, params) : ((spec.ownWeb ? await answerOwnWeb(method, params) : null) ?? answerAcpTurn(method, params)));
     rpc.onNotification = (method, params) => {
       if (method !== "session/update") return;
       if (replaying) {

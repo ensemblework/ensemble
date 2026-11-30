@@ -1,4 +1,5 @@
 import { claimQueuedJob } from "../workspace/queue-policy.js";
+import { ensembleWebOn } from "../node/web-beta.js";
 /**
  * Device routes from docs/25 §4.1. Shapes here are the contract the desktop
  * client codes against. A device token reaches only `/api/devices/self/*`,
@@ -612,6 +613,10 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
         ...(missionOf(next.context) ? { mission: missionOf(next.context) } : {}),
         // A node's session run outside a plan keeps what its agent left running (engines/registry.ts `stopsLeftovers`).
         ...(stopsLeftovers(next.context) ? {} : { keepsProcesses: true }),
+        // Ensemble's web search and reading, a beta off unless the person turned it on (node/web-beta.ts): off, the run's
+        // Ensemble tools leave out the computer's web_search, web_read and web_map (a node's sessions and plan steps,
+        // and any other run of theirs). Older computers ignore it.
+        ensembleWeb: ensembleWebOn(runSettings ?? nodeSettings ?? (await loadSettings(prisma, next.userId))),
         // Older computers ignore it and work in a new folder, as before.
         ...(project ? { project } : {}),
         // Older computers ignore these and start a new session, as before.

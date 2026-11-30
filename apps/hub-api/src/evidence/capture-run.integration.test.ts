@@ -59,10 +59,10 @@ after(async () => {
   }
 });
 
-async function runFor(options: { network?: boolean; chat?: boolean } = {}) {
+async function runFor(options: { network?: boolean; chat?: boolean; webOff?: boolean } = {}) {
   const user = await h.asUser();
   const task = await h.prisma.task.create({ data: { userId: user.id, title: "Check the export page" } });
-  const job = await h.prisma.workspaceJob.create({ data: { userId: user.id, taskId: task.id, executionMode: "native", model: "default", status: "running", repoPath: work, context: (options.chat ? { chat: true } : {}) as never } });
+  const job = await h.prisma.workspaceJob.create({ data: { userId: user.id, taskId: task.id, executionMode: "native", model: "default", status: "running", repoPath: work, context: { ...(options.chat ? { chat: true } : {}), ...(options.webOff ? { webOff: true } : {}) } as never } });
   const events: Array<{ kind: string; data: Record<string, unknown> }> = [];
   const ctx = {
     prisma: h.prisma,
@@ -122,6 +122,20 @@ test("a task run's MCP server lists the browser and capture tools; Chat gets non
   assert.ok(!chatTools.some((name) => name.startsWith("browser_") || name.startsWith("capture_")));
   const refused = await fetch(`http://127.0.0.1:${port}/api/engine/tool`, { method: "POST", headers: { "content-type": "application/json", "x-ensemble-run": chat.credential }, body: JSON.stringify({ name: "browser_open", input: { url: base } }) });
   assert.equal(refused.status, 403);
+});
+
+test("with Ensemble's web beta off for the person, a run's MCP server lists none of the computer's web_search, web_read and web_map, and refuses them; on, it lists them", { skip: noBrowser }, async () => {
+  const web = ["web_search", "web_read", "web_map"];
+  const on = await runFor();
+  const listed = ((await mcp(on.credential, "tools/list")).tools as Array<{ name: string }>).map((tool) => tool.name);
+  assert.deepEqual(web.filter((name) => listed.includes(name)), web);
+  const off = await runFor({ webOff: true });
+  const offListed = ((await mcp(off.credential, "tools/list")).tools as Array<{ name: string }>).map((tool) => tool.name);
+  assert.deepEqual(web.filter((name) => offListed.includes(name)), []);
+  assert.ok(offListed.includes("browser_open"), "the browser tools stay");
+  const refused = await fetch(`http://127.0.0.1:${port}/api/engine/tool`, { method: "POST", headers: { "content-type": "application/json", "x-ensemble-run": off.credential }, body: JSON.stringify({ name: "web_search", input: { query: "x" } }) });
+  assert.equal(refused.status, 403);
+  assert.match(((await refused.json()) as { error: string }).error, /search and read with your own web tools/);
 });
 
 test("captures are the run's evidence at once: kept, checked, held on a preview-first site", { skip: noBrowser, timeout: 120_000 }, async () => {

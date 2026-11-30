@@ -5,7 +5,7 @@
  * computer and turns its problems into words.
  */
 import type { Device } from "@prisma/client";
-import { ASSISTANT_RELAY_API, ASSISTANT_TURN_FILES, ASSISTANT_TURN_LAST_MESSAGE, ASSISTANT_TURN_FOLLOW_UPS, ASSISTANT_TURN_MAX_TURNS, ASSISTANT_TURN_NODE_TOOLS, ASSISTANT_TURN_OTHERS, ASSISTANT_TURN_OWN_TOOLS, ASSISTANT_TURN_SESSIONS, ASSISTANT_TURNS_MIN, parseSubscriptionAgents, SUBSCRIPTION_INFO, SUBSCRIPTION_PROVIDERS, type Settings, type SubscriptionAgent, type SubscriptionProvider } from "@ensemble/shared-types";
+import { ASSISTANT_RELAY_API, ASSISTANT_TURN_ALL_WEB, ASSISTANT_TURN_FILES, ASSISTANT_TURN_LAST_MESSAGE, ASSISTANT_TURN_FOLLOW_UPS, ASSISTANT_TURN_MAX_TURNS, ASSISTANT_TURN_NODE_TOOLS, ASSISTANT_TURN_OTHERS, ASSISTANT_TURN_OWN_TOOLS, ASSISTANT_TURN_SESSIONS, ASSISTANT_TURNS_MIN, parseSubscriptionAgents, SUBSCRIPTION_INFO, SUBSCRIPTION_PROVIDERS, type Settings, type SubscriptionAgent, type SubscriptionProvider } from "@ensemble/shared-types";
 import { deviceOnline } from "../devices/constants.js";
 import { logAi } from "../lib/ai-activity.js";
 import { prisma as defaultPrisma } from "../lib/prisma.js";
@@ -62,6 +62,20 @@ const since = (date: Date | null): string => {
   if (hours < 48) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
   return `${Math.round(hours / 24)} days ago`;
 };
+
+/**
+ * Whether the person's agent searches and reads the web itself in a turn (Ensemble's web beta off, node/web-beta.ts):
+ * Claude Code, Codex and Copilot always (`OWN_WEB_AGENTS`); Cursor's agent and the ACP agents where every online
+ * computer of the person's that has the agent checks their fetches (`ASSISTANT_TURN_ALL_WEB`), or on this computer.
+ * An older one keeps today's turn, with Ensemble's web tools, so there is no gap while it updates.
+ */
+export async function agentSearchesItself(prisma: Prismaish, userId: string, agent: SubscriptionProvider): Promise<boolean> {
+  if (OWN_WEB_AGENTS.has(agent)) return true;
+  if (isDesktopRuntime()) return true;
+  const devices = await prisma.device.findMany({ where: { userId: { in: deviceOwners(userId) }, revokedAt: null } });
+  const able = devices.filter((device) => deviceOnline(device.lastSeenAt) && computerAgents(device).agents.some((row) => row.id === agent));
+  return able.length > 0 && able.every((device) => computerAgents(device).turns >= ASSISTANT_TURN_ALL_WEB);
+}
 
 /** The paired computer for this agent: the chosen one when it can, else the most recently seen that can; or why none can. */
 export async function pickComputer(prisma: Prismaish, userId: string, agent: SubscriptionProvider, preferred: string | null): Promise<TurnComputer> {
@@ -139,6 +153,11 @@ export type SubscriptionTurnInput = {
   title?: string;
   /** The agent's own web search and page reading, on the person's plan. */
   ownWeb?: boolean;
+  /**
+   * ...for Cursor's agent and the ACP agents too, on a computer that checks their fetches (`ASSISTANT_TURN_ALL_WEB`):
+   * Ensemble's web beta is off (node/web-beta.ts), so the agent's own web is the node's only one.
+   */
+  allWeb?: boolean;
   /**
    * All the agent's own tools (its shell, files and web): judged only by Ensemble's hard floor in a chat, Ask
    * Ensemble or a routine; by the node's folder policy in an Ensemble Node's turn (`node`).
@@ -285,7 +304,7 @@ export async function runSubscriptionTurn(input: SubscriptionTurnInput): Promise
     ...(turn.session ? { session: turn.session } : {}),
     tools: input.tools,
     ...(maxTurns ? { maxTurns } : {}),
-    ...(input.ownWeb && OWN_WEB_AGENTS.has(input.agent) ? { ownWeb: true } : {}),
+    ...(input.ownWeb && (OWN_WEB_AGENTS.has(input.agent) || (input.allWeb === true && (computer.local || computer.turns >= ASSISTANT_TURN_ALL_WEB))) ? { ownWeb: true } : {}),
     ...(ownTools ? { ownTools: true } : {}),
     ...(ownTools && input.node ? { node: input.node } : {}),
     ...(input.others ? { others: true } : {}),
@@ -393,7 +412,7 @@ async function runHere(spec: AgentTurnSpec, io: Parameters<typeof runAgentTurn>[
  * (`ownTools`: a chat, Ask Ensemble, a routine, or an Ensemble Node's turn on a computer that judges them
  * by the node's policy), and whether it is an Ensemble Node's turn.
  */
-export type RunHow = { ownWeb?: boolean; ownTools?: boolean; node?: boolean };
+export type RunHow = { ownWeb?: boolean; allWeb?: boolean; ownTools?: boolean; node?: boolean };
 
 /**
  * What differs on the person's own agent: Ensemble's tools, and its own (all of them in a chat, Ask
@@ -403,7 +422,7 @@ export type RunHow = { ownWeb?: boolean; ownTools?: boolean; node?: boolean };
 export function howYouRun(agent: SubscriptionProvider, how: RunHow = {}): string {
   const label = SUBSCRIPTION_INFO[agent].label;
   // Said only where the turn really turns them on.
-  how = { ...how, ownWeb: how.ownWeb === true && OWN_WEB_AGENTS.has(agent), ownTools: how.ownTools === true };
+  how = { ...how, ownWeb: how.ownWeb === true && (OWN_WEB_AGENTS.has(agent) || how.allWeb === true), ownTools: how.ownTools === true };
   const tools = `Ensemble's tools (the "ensemble" MCP server, so hub_list_tasks may appear as mcp__ensemble__hub_list_tasks)`;
   const goesOn = "This conversation goes on from one message to the next: what you did and found earlier is above, so build on it instead of doing it again.";
   if (how.ownTools && how.node) {
@@ -429,7 +448,7 @@ export function howYouRun(agent: SubscriptionProvider, how: RunHow = {}): string
   }
   const lines = [
     how.ownWeb
-      ? `You run on their own ${label} subscription, on their computer, with ${tools} and your own web search and page reading, which their plan pays for: use those for facts, docs and articles before Ensemble's hub_web_search. You have no shell or files of your own.`
+      ? `You run on their own ${label} subscription, on their computer, with ${tools} and your own web search and page reading, which their plan pays for: use those for facts, docs and articles, before Ensemble's hub_web_search where you have it. You have no shell or files of your own.`
       : `You run on their own ${label} subscription, on their computer, with only ${tools}: no shell, files or web of your own.`,
     "A tool you need but cannot see: call hub_use_tool with its name and input.",
   ];

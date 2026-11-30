@@ -328,6 +328,8 @@ export type NodeTurnInput = {
   provider: string;
   /** The owner turned Ensemble's web search and page reading on (node/web-beta.ts); off unless they did. */
   ensembleWeb?: boolean;
+  /** The owner's agent searches and reads the web itself this turn (node/brain.ts); else as `OWN_WEB_AGENTS` says. */
+  agentWeb?: boolean;
   /** The agent keeps its own tools where the computer that runs the turn can (node/brain.ts). */
   ownTools?: boolean;
   /** A helper's room: where the node's reply goes (node/brain.ts `originLine`). */
@@ -401,6 +403,8 @@ function quietly<T>(log: Log, what: string, fallback: T) {
 async function nodeFacts(prisma: PrismaClient, input: NodeTurnInput, config: ContextConfig, log: Log): Promise<{ facts: NodeFacts; refs: AssistantRef[]; selected: Selected | null }> {
   const { node, room, members } = input;
   const ownLoop = isSubscriptionProvider(input.provider);
+  // A fallback on Ensemble's own loop has no web of the agent's, whatever the owner's agent had.
+  const agentWeb = ownLoop && agentOwnWeb(input.agentWeb ?? OWN_WEB_AGENTS.has(input.provider as SubscriptionProvider));
   const base = {
     owner: input.ownerName,
     name: node.name,
@@ -411,8 +415,8 @@ async function nodeFacts(prisma: PrismaClient, input: NodeTurnInput, config: Con
     fromNonOwner: input.fromNonOwner,
     ownerOnly: input.ownerOnly,
     ownLoop,
-    ownWeb: agentOwnWeb(ownLoop && OWN_WEB_AGENTS.has(input.provider as SubscriptionProvider)),
-    web: webFor(input.ensembleWeb === true, agentOwnWeb(ownLoop && OWN_WEB_AGENTS.has(input.provider as SubscriptionProvider))),
+    ownWeb: agentWeb,
+    web: webFor(input.ensembleWeb === true, agentWeb),
     ownTools: ownLoop && input.ownTools === true,
     origin: input.origin,
   };

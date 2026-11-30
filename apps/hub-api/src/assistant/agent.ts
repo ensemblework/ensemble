@@ -251,6 +251,8 @@ export interface AssistantTurnArgs {
     group?: { id: string; name: string };
     keepDays?: number;
     ownWeb?: boolean;
+    /** ...for Cursor's agent and the ACP agents too: Ensemble's web beta is off for this node (subscriptions/turn.ts `allWeb`). */
+    allWeb?: boolean;
     ownTools?: boolean;
     /** The node's stable instructions for a computer that runs the turn with Ensemble's tools only: they name no shell or files of the agent's own. */
     stableWithoutOwnTools?: string;
@@ -785,7 +787,7 @@ async function drive(
     const node = args.subscription?.node === true;
     const nodeTools = node && args.subscription?.ownTools ? args.subscription.nodeTools : undefined;
     // A run that keeps the web to the computer's own search (ENSEMBLE_WEB_LOCAL_ONLY, the free-path measurement) turns the agent's own web off too.
-    const how = { ownWeb: agentOwnWeb(args.subscription?.ownWeb !== false), node, ownTools: node ? Boolean(nodeTools) : args.subscription?.ownTools !== false };
+    const how = { ownWeb: agentOwnWeb(args.subscription?.ownWeb !== false), ...(args.subscription?.allWeb ? { allWeb: true } : {}), node, ownTools: node ? Boolean(nodeTools) : args.subscription?.ownTools !== false };
     const conversation = agentConversation(messages, agent, how);
     const pendingProjectNames: string[] = [];
     let used = 0;
@@ -843,6 +845,7 @@ async function drive(
         sessionKey,
         tools: offeredSpecs,
         ownWeb: how.ownWeb,
+        ...(how.allWeb ? { allWeb: true } : {}),
         ownTools: how.ownTools,
         ...(nodeTools && onOwnTool ? { node: nodeTools.policy, ask: nodeTools.ask, onOwnTool, onPark: nodeTools.park, parked: () => Boolean(nodeTools.parking()) } : {}),
         ...(args.subscription?.others ? { others: true } : {}),

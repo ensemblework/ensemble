@@ -299,9 +299,16 @@ export function appWithoutAgent(id: SubscriptionProvider, agents: readonly Pick<
  * of a turn in the session that took it (`session.resume: "only"`), never starting a new one, 7 runs a
  * turn someone other than its owner can steer (`others`) with none of the owner's own MCP servers, or
  * refuses it where the agent cannot leave them out, 8 sends a turn's reply as the agent's last message
- * (Copilot and the ACP agents), its earlier messages being commentary.
+ * (Copilot and the ACP agents), its earlier messages being commentary, 9 lets Cursor's agent and the ACP agents
+ * search and read the web with their own tools in a turn that asks for it (`ownWeb`, Ensemble's web beta off), each
+ * fetch only to a public address not on a site the owner never wants captured.
  */
-export const ASSISTANT_TURNS_API = 8;
+export const ASSISTANT_TURNS_API = 9;
+/**
+ * The first `assistantTurns` where Cursor's agent and the ACP agents search and read the web with their own tools
+ * (`ownWeb`); older computers refuse every tool of theirs, so a node there keeps Ensemble's web tools (node/web-beta.ts).
+ */
+export const ASSISTANT_TURN_ALL_WEB = 9;
 /** The oldest `assistantTurns` that runs assistant turns at all. */
 export const ASSISTANT_TURNS_MIN = 1;
 /** The first `assistantTurns` that takes the message's files; older computers get Ensemble's text of them in the message. */
