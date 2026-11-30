@@ -437,3 +437,25 @@ Read of the runs:
 - **`graphkit-plain`: no card.** The coder's build ended blocked again; the lead's re-plan turn replaced it with the same member ("finish and report the existing package"), which the revision took first time, and the check and review passed. Ensemble's own once-more did not fire in these runs (no step was left by its lead, none ended without a report).
 - **Cards in `crew-day`:** one per run, neither from a stuck step: run 1 a reviewer's agent question during a repair that the lead could not answer (`run_question`), run 2 a coding agent's command permission (`run_permission`). Main's run had none; single runs.
 - **Cost:** run 1 took 54.5 minutes and 244 credits: in the main plan the reviewer failed the review three times, each time on gaps in the tester's tests while every behaviour passed, and the lead answered by replacing the check once and twice adding a tester step to close the gaps with a fresh check and review after it (17 steps over the day, 6 blocked or failed, 23 runs), the shape the new "stuck on another member's part" line describes. Run 2 (17.2 minutes, 69 credits, one blocked build replaced once) is closer to main's 9.9 minutes and 50 credits and round 2's 12 minutes and 57. A bound on how many times a review is replaced, or a review that may pass with test gaps noted, is the next step for that loop.
+
+## Round 2b with bounds: the plan's growth, checks of one piece of work, and a budget
+
+After round 2b's first `crew-day` run (54.5 minutes, 244 credits: a reviewer failing on gaps in the tester's tests, a repair loop with no round limit, the lead adding tester fixes and fresh reviews), a crew plan got bounds (6f4a91f2): at most 4 steps its lead adds on its own (`plans.maxAddedSteps`), at most 2 checks of each kind of one piece of work along its replacements (`plans.maxChecks`), and a budget of 8 lead turns, 100 Ensemble credits and 6M tokens (`plans.maxLeadTurns`, `maxCredits`, `maxTokens`, per crew `planBudget`), with Ensemble's once-more counted inside them; past them nothing more is added or started and one report says what is done, what failed and why it stopped. Same settings again: `crew-day` twice ([`collab-r2b-bounds-real-crew-day`](2026-11-30T00-46-00-collab-r2b-bounds-real-crew-day.md)) and `graphkit-plain` once ([`collab-r2b-bounds-real-graphkit-plain`](2026-11-30T00-50-42-collab-r2b-bounds-real-graphkit-plain.md)).
+
+| | `main` 42a9b9c0 | round 2b | round 2b with bounds |
+| --- | --- | --- | --- |
+| `crew-day`: pass, score | fail, 83% | 2 of 2, 100% | 2 of 2, 100% |
+| `crew-day`: nodes that wrote to the owner | 2 | 1, 1 | 1, 1 |
+| `crew-day`: rows besides cards, cards | 8, 0 | 7, 1 / 7, 1 | 7, 0 / 7, 0 |
+| `crew-day`: time | 9.9 min | 54.5 / 17.2 min | 13.7 / 11.7 min |
+| `crew-day`: credits | 50.5 | 244.0 / 69.4 | 70.7 / 53.9 |
+| `graphkit-plain`: pass; hidden, team's tests | pass; 21/21, 26/26 | pass; 21/21, 28/28 | pass; 21/21, 25/25 |
+| `graphkit-plain`: cards (stuck) | 1 (1) | 0 | 0 |
+| `graphkit-plain`: time, credits | 11.1 min, 43.0 | 13.9 min, 48.0 | 9.3 min, 45.2 |
+
+Read of the runs:
+
+- **No bound was reached in these three runs:** no plan added more than one step of its lead's, no work had more than two checks of a kind, and no plan came near its budget (none used more than 2 of its 8 lead turns). The bounds are what stops a run like round 2b's first `crew-day` from costing five times as much; these runs show they leave ordinary work alone. Their behaviour is in the unit tests (`missions-core.test.ts`) and in `crew-lead.integration.test.ts`'s crew budget test.
+- **Ensemble's once-more, live:** in `crew-day` run 2 the reviewer's first review ended blocked; the lead's re-plan turn left it, Ensemble ran the same review again with why it was stuck ("Retry: …"), it passed, and the lead reported. No card reached the owner.
+- **One voice held** in both runs (one node wrote to the owner, no role violation), and no card in any of the three runs.
+- **Cost:** `crew-day` 70.7 and 53.9 credits, `graphkit-plain` 45.2, against main's 50.5 and 43.0; `crew-day` run 1's follow-up also had a review and a final check its lead added after it (5 steps against run 2's 3).
