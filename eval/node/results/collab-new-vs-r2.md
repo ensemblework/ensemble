@@ -459,3 +459,18 @@ Read of the runs:
 - **Ensemble's once-more, live:** in `crew-day` run 2 the reviewer's first review ended blocked; the lead's re-plan turn left it, Ensemble ran the same review again with why it was stuck ("Retry: …"), it passed, and the lead reported. No card reached the owner.
 - **One voice held** in both runs (one node wrote to the owner, no role violation), and no card in any of the three runs.
 - **Cost:** `crew-day` 70.7 and 53.9 credits, `graphkit-plain` 45.2, against main's 50.5 and 43.0; `crew-day` run 1's follow-up also had a review and a final check its lead added after it (5 steps against run 2's 3).
+
+## Round 2b after review: per-check counting, one start rule, honest stops
+
+A review of the bounds found a check the cap would not start could reopen a finished plan report after report, two checks of one build sharing one allowance, a finished plan reported as "stopped at its budget", and a token budget that cached input could trip. Fixed in b878de7d: a check runs at most twice on one piece of work along its own replacements (a fresh check is an added step; a replacement build is new work); one `canStart` rule for `settle` and `afterReport`, a capped check skipped at once with why; the budget stops only a plan with work left; `plans.maxTokens` 20M (reported input includes cache re-reads); growth goes straight to the report and withdraws a waiting card; one voice reads whom the router woke. Same settings: `crew-day` once ([`collab-r2b-review-real-crew-day`](2026-11-30T01-44-50-collab-r2b-review-real-crew-day.md)), `graphkit-plain` twice ([`collab-r2b-review-real-graphkit-plain`](2026-11-30T01-44-52-collab-r2b-review-real-graphkit-plain.md), [`-2`](2026-11-30T01-58-40-collab-r2b-review-real-graphkit-plain-2.md)).
+
+| | `main` 42a9b9c0 | with bounds (6f4a91f2) | after review (b878de7d) |
+| --- | --- | --- | --- |
+| `crew-day` | fail 83%, 2 voices, 0 cards, 9.9 min, 50.5 cr | 2 of 2 pass, 1 voice, 0 cards; 13.7 / 11.7 min, 70.7 / 53.9 cr | pass, 1 voice, 0 cards, 15.6 min, 69.1 cr |
+| `graphkit-plain` | pass, 1 stuck card, 11.1 min, 43.0 cr | pass, 0 cards, 9.3 min, 45.2 cr | 92% (role check) and pass; 0 cards each; 12.9 and 10.2 min, 44.9 and 31.5 cr |
+
+Read of the runs:
+
+- **`graphkit-plain` run 1 fails "every role stays in its lane" (92%):** the plan's acceptance check ran `python3 -m unittest discover -v` from the root, which finds nothing in the tester's `tests/` without a package file (finding 14's cause). This time the coder, repairing that failed check within its first attempt, added a root `test_graphkit.py` that only loads the tester's suite, and the harness counts a test file written by the coder as off its role. No bound, retry or posting rule was involved (no step blocked, no revision added a step). Run 2 passes with no card and no role violation. Earlier runs met the same check by blocking (main: owner card) or by the lead replacing the build; which way a coder goes here is the model's choice, so a check the lead writes from the root of a tester-owned `tests/` folder is the thing to fix next (the lead's charter, or a check that names `-s tests`).
+- **`crew-day` passes** with one voice and no card; in its follow-up a reviewer's first review ended blocked and the lead replaced it (a revision that names a replaced step refused once on a stale label, then taken).
+- **No bound was reached** in these three runs either; their behaviour stays covered by `missions-core.test.ts` and the crew budget test.
