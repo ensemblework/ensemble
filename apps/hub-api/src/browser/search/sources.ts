@@ -20,6 +20,10 @@ export type KeylessSource = {
   sites: readonly string[];
   /** Asked, on no site, when no search engine could answer. */
   fallback?: boolean;
+  /** Whether it keeps to `freshness` (its API's date filter, or its results' dates checked); else the answer says it does not. */
+  dates: boolean;
+  /** Every host it reads for a search, its API's included (Algolia's for Hacker News): a site the owner never wants captured is not asked. */
+  hosts(filters: SearchFilters, market: string | null): string[];
   search(query: string, filters: SearchFilters, market: string | null, signal: AbortSignal): Promise<EngineHit[]>;
 };
 
@@ -31,6 +35,8 @@ const hackerNews: KeylessSource = {
   id: "hacker_news",
   name: "Hacker News",
   sites: ["news.ycombinator.com"],
+  dates: true,
+  hosts: () => ["news.ycombinator.com", "hn.algolia.com"],
   async search(query, filters, _market, signal) {
     const url = new URL("https://hn.algolia.com/api/v1/search");
     url.searchParams.set("query", query);
@@ -57,14 +63,22 @@ const github: KeylessSource = {
   id: "github",
   name: "GitHub",
   sites: ["github.com"],
-  async search(query, _filters, _market, signal) {
-    const repos = await searchRepos(query, { signal, perPage: 8 });
+  dates: true,
+  hosts: () => ["github.com", "api.github.com"],
+  async search(query, filters, _market, signal) {
+    // GitHub's own date filter: repositories pushed to within the time asked.
+    const since = filters.freshness ? new Date(Date.now() - FRESH_DAYS[filters.freshness]! * DAY).toISOString().slice(0, 10) : null;
+    const repos = await searchRepos(since ? `${query} pushed:>${since}` : query, { signal, perPage: 8 });
     return repos.map((repo) => ({ title: repo.fullName, url: repo.url, snippet: `${repo.description ?? "No description."} ${repo.stars} stars.` }));
   },
 };
 
-/** Wikipedia's language for a market ("pt-BR" is pt), English without one. */
-const wikiLanguage = (market: string | null) => {
+/** Wikipedia's language: the site's when one is asked (de.wikipedia.org), else the market's ("pt-BR" is pt), else English. */
+const wikiLanguage = (filters: SearchFilters, market: string | null) => {
+  for (const site of filters.sites ?? []) {
+    const named = /^([a-z]{2,3}(?:-[a-z]{2,4})?)\.(?:m\.)?wikipedia\.org$/i.exec(site.replace(/^www\./, ""));
+    if (named) return named[1]!.toLowerCase();
+  }
   const language = (market ?? "en").split("-")[0]!.toLowerCase();
   return /^[a-z]{2,3}$/.test(language) ? language : "en";
 };
@@ -74,8 +88,11 @@ const wikipedia: KeylessSource = {
   name: "Wikipedia",
   sites: ["wikipedia.org"],
   fallback: true,
-  async search(query, _filters, market, signal) {
-    const language = wikiLanguage(market);
+  // Its search has no date filter.
+  dates: false,
+  hosts: (filters, market) => [`${wikiLanguage(filters, market)}.wikipedia.org`, "wikipedia.org"],
+  async search(query, filters, market, signal) {
+    const language = wikiLanguage(filters, market);
     const url = new URL(`https://${language}.wikipedia.org/w/api.php`);
     for (const [key, value] of Object.entries({ action: "query", list: "search", srsearch: query, srlimit: "8", format: "json", utf8: "1" })) url.searchParams.set(key, value);
     const reply = await researchGet(url, { service: "Wikipedia", signal, timeoutMs: 10_000 });
@@ -89,9 +106,13 @@ const arxiv: KeylessSource = {
   id: "arxiv",
   name: "arXiv",
   sites: ["arxiv.org"],
+  dates: true,
+  hosts: () => ["arxiv.org", "export.arxiv.org"],
   async search(query, filters, _market, signal) {
     const found = await searchPapers(query, { limit: 8, sort: filters.freshness ? "newest" : "relevance", abstractChars: 300, signal });
-    return found.papers.map((paper) => ({ title: paper.title, url: paper.absUrl ?? paper.url, snippet: `${paper.authors}. ${paper.abstract}`.trim(), ...(paper.date ? { published: paper.date } : {}) }));
+    // Newest first, then kept to the time asked by each paper's date.
+    const since = filters.freshness ? new Date(Date.now() - FRESH_DAYS[filters.freshness]! * DAY).toISOString().slice(0, 10) : null;
+    return found.papers.filter((paper) => !since || (paper.date !== null && paper.date >= since)).map((paper) => ({ title: paper.title, url: paper.absUrl ?? paper.url, snippet: `${paper.authors}. ${paper.abstract}`.trim(), ...(paper.date ? { published: paper.date } : {}) }));
   },
 };
 

@@ -12,6 +12,14 @@
 
 export class ResearchError extends Error {}
 
+/**
+ * The GitHub token configured for Ensemble: `ENSEMBLE_GITHUB_TOKEN`, or on the server its `GITHUB_TOKEN`. On the owner's
+ * computer (`ENSEMBLE_DESKTOP=1`) a `GITHUB_TOKEN` in their shell is theirs for other tools and is never sent.
+ */
+export function githubToken(): string | undefined {
+  return process.env.ENSEMBLE_GITHUB_TOKEN?.trim() || (process.env.ENSEMBLE_DESKTOP === "1" ? undefined : process.env.GITHUB_TOKEN?.trim()) || undefined;
+}
+
 /** The services these tools call. A redirect elsewhere is refused. */
 const HOSTS = new Set([
   "export.arxiv.org",
@@ -167,8 +175,8 @@ async function once(url: URL, request: ResearchRequest): Promise<ResearchReply> 
   const signal = request.signal ? AbortSignal.any([request.signal, timeout]) : timeout;
   for (let hop = 0; hop < 4; hop += 1) {
     await paced(current, request.service, request.signal);
-    // The server's own token, only for GitHub's API; it never appears in an answer or a log line.
-    const token = current.hostname === "api.github.com" ? process.env.GITHUB_TOKEN?.trim() : undefined;
+    // A token configured for Ensemble, only for GitHub's API; it never appears in an answer or a log line.
+    const token = current.hostname === "api.github.com" ? githubToken() : undefined;
     const response = await impl(current, {
       headers: {
         "User-Agent": request.userAgent === "browser" ? BROWSER_UA : RESEARCH_UA,

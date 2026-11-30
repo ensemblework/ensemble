@@ -9,8 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { leadingDate, SEARCH_ENGINES, unwrapLink, type EngineHit, type SearchEngine } from "./engines.js";
-import type { KeylessSource } from "./sources.js";
-import { ENGINE_PER_HOUR, SearchState, searchEngines, webSearchSummary, type LoadPage } from "./index.js";
+import { KEYLESS_SOURCES, type KeylessSource } from "./sources.js";
+import { ENGINE_PER_HOUR, queryWords, sameMarks, SearchState, searchEngines, webSearchSummary, type LoadPage } from "./index.js";
 
 const engine = (id: string) => SEARCH_ENGINES.find((row) => row.id === id)!;
 const read = (id: string, html: string, url: string, status: number | null = 200, query = "") => engine(id).read({ html, url, status, query });
@@ -196,22 +196,18 @@ test("parallel searches keep one engine's pace and budget: each asks only after 
 
   // Searches of one family at once (a model's rewordings): the first asks; the others, waiting their turn, take its results.
   at.length = 0;
-  const family = await Promise.all(["small models phones one", "small models phones two", "phones small models three"].map((query) => searchEngines({ query }, load, { state: new SearchState(null, () => clock), engines: [fake("y")], sleep, waitMs: 60_000 })));
-  assert.ok(at.length >= 1);
   const shared = new SearchState(null, () => clock);
-  at.length = 0;
-  const words = await Promise.all(["small models phones one", "small models phones two", "phones small models three"].map((query) => searchEngines({ query }, load, { state: shared, engines: [fake("y")], sleep, waitMs: 60_000 })));
+  const words = await Promise.all(["small models phones", "phones small models", "small models for phones"].map((query) => searchEngines({ query }, load, { state: shared, engines: [fake("y")], sleep, waitMs: 60_000 })));
   assert.equal(at.length, 1, "one engine query for the family");
   assert.deepEqual(words.map((row) => row.cached), [false, true, true]);
-  assert.match(words[1]!.tried[0]!.note!, /from the search for “small models phones one”/);
-  assert.equal(family.length, 3);
+  assert.match(words[1]!.tried[0]!.note!, /from the search for “small models phones”/);
 });
 
 test("a search in the family of a recent one is answered from it when its results are about it; one whose results are not, asks", async () => {
   const asked: string[] = [];
   const load: LoadPage = async (engine, url) => {
     asked.push(url);
-    return { html: JSON.stringify({ status: "ok", hits: [hit(1, "British Museum opening hours"), hit(2, "Visit the British Museum: opening times"), hit(3, "British Museum hours and tickets")] }), url, status: 200, check: null };
+    return { html: JSON.stringify({ status: "ok", hits: [{ ...hit(1, "British Museum opening hours"), snippet: "Open daily, Monday to Sunday." }, hit(2, "Visit the British Museum: opening times"), hit(3, "British Museum hours and tickets")] }), url, status: 200, check: null };
   };
   const state = new SearchState(null);
   await searchEngines({ query: "British Museum opening hours" }, load, { state, engines: [fake("a")], sleep: async () => undefined });
@@ -224,6 +220,33 @@ test("a search in the family of a recent one is answered from it when its result
   assert.equal(asked.length, 2);
 });
 
+test("a search is never answered by another question's results: numbers, versions, symbols, negations, opposites and tiers keep them apart", async () => {
+  const pairs = [
+    ["python list sort ascending", "python list sort descending"],
+    ["price of iPhone 15", "price of iPhone 15 Pro"],
+    ["iPhone 15 Pro price", "iPhone 15 price"],
+    ["iPhone 15 price", "iPhone 16 price"],
+    ["node.js 22 lts release date", "node.js 24 lts release date"],
+    ["python 2 string formatting", "python 3 string formatting"],
+    ["sort a list in c++", "sort a list in c#"],
+    ["is ibuprofen safe in pregnancy", "is ibuprofen not safe in pregnancy"],
+  ];
+  for (const [first, second] of pairs) {
+    const asked: string[] = [];
+    // Results that carry both searches' words: only the marks keep them apart.
+    const both = `${first} ${second}`;
+    const load: LoadPage = async (_engine, url) => (asked.push(url), { html: JSON.stringify({ status: "ok", hits: [1, 2, 3].map((n) => ({ title: `${both} ${n}`, url: `https://site${n}.example/${asked.length}`, snippet: both })) }), url, status: 200, check: null });
+    const state = new SearchState(null);
+    await searchEngines({ query: first! }, load, { state, engines: [fake("a")], sleep: async () => undefined });
+    const again = await searchEngines({ query: second! }, load, { state, engines: [fake("a")], sleep: async () => undefined });
+    assert.equal(asked.length, 2, `“${second}” is asked afresh after “${first}”`);
+    assert.equal(again.cached, false);
+  }
+  assert.deepEqual(queryWords("Sort a list in C++ and C# with node.js 22, Python 2"), ["sort", "list", "c++", "c#", "node.js", "22", "python", "2"]);
+  assert.ok(sameMarks(queryWords("British Museum opening hours"), queryWords("British Museum opening times Monday")));
+  assert.ok(!sameMarks(queryWords("is ibuprofen safe"), queryWords("is ibuprofen unsafe")));
+});
+
 test("keyless sources: a search on their site asks them first and no engine when they cover it; Wikipedia answers when no engine can; their failures are said plainly", async () => {
   const asked: string[] = [];
   const source = (id: string, sites: string[], hits: EngineHit[] | Error, fallback = false): KeylessSource => ({
@@ -231,6 +254,8 @@ test("keyless sources: a search on their site asks them first and no engine when
     name: id.toUpperCase(),
     sites,
     fallback,
+    dates: true,
+    hosts: () => sites,
     search: async (query) => {
       asked.push(`${id} ${query}`);
       if (hits instanceof Error) throw hits;
@@ -256,6 +281,59 @@ test("keyless sources: a search on their site asks them first and no engine when
   const none = await searchEngines({ query: "gemini nano phones" }, async (_row, url) => ({ html: JSON.stringify({ status: "challenge", hits: [], note: "a check" }), url, status: 202, check: null }), { state: new SearchState(null), engines: [fake("a")], sources: failing, sleep: async () => undefined });
   assert.match(webSearchSummary(none), /^No search engine is available on this computer right now: a showed a check; .*; WIKI: Wikipedia's search answered 503\./);
   assert.ok(asked.length >= 3);
+});
+
+test("the owner's never-captured sites: no result from one, and no source that reads one (Algolia's copy of Hacker News counts); site: in the words routes like sites", async () => {
+  const asked: string[] = [];
+  const source = (id: string, sites: string[], hosts: string[], hits: EngineHit[], extra: Partial<KeylessSource> = {}): KeylessSource => ({
+    id, name: id, sites, dates: true, hosts: () => hosts,
+    search: async (query, filters) => (asked.push(`${id} ${query} ${(filters.sites ?? []).join(",")}`), hits),
+    ...extra,
+  });
+  const hn = source("Hacker News", ["news.ycombinator.com"], ["news.ycombinator.com", "hn.algolia.com"], [{ title: "Gemini Nano on phones", url: "https://news.ycombinator.com/item?id=1", snippet: "" }]);
+  const wiki = source("Wikipedia", ["wikipedia.org"], ["en.wikipedia.org", "wikipedia.org"], [{ title: "Gemini Nano", url: "https://en.wikipedia.org/wiki/Gemini_Nano", snippet: "Gemini Nano phones" }], { fallback: true, dates: false });
+  const load: LoadPage = async (_row, url) => ({ html: JSON.stringify({ status: "ok", hits: [{ title: "Gemini Nano phones", url: "https://private-notes.example/gemini", snippet: "" }, { title: "Gemini Nano phones guide", url: "https://developer.android.com/ai/gemini-nano", snippet: "" }] }), url, status: 200, check: null });
+  const neverSite = (url: string) => /news\.ycombinator\.com|private-notes\.example|wikipedia\.org/.test(url);
+  // site: in the words is a site to search: Hacker News's source, which the owner's rule keeps from being asked.
+  const onHn = await searchEngines({ query: "gemini nano site:news.ycombinator.com" }, load, { state: new SearchState(null), engines: [fake("a")], sources: [hn, wiki], neverSite, sleep: async () => undefined });
+  assert.equal(onHn.query, "gemini nano");
+  assert.deepEqual(asked, [], "not asked: its site is never captured");
+  assert.match(webSearchSummary(onHn), /Hacker News was not asked: your owner never wants its site captured/);
+  // On no site: the never-captured result is left out, and Wikipedia (never captured too) is not the fallback.
+  const general = await searchEngines({ query: "gemini nano phones", freshness: "week" }, load, { state: new SearchState(null), engines: [fake("a")], sources: [hn, wiki], neverSite, sleep: async () => undefined });
+  assert.deepEqual(general.hits.map((row) => row.url), ["https://developer.android.com/ai/gemini-nano"]);
+  assert.deepEqual(asked, []);
+  // Asked, a source without a date filter says so.
+  const dated = await searchEngines({ query: "gemini nano phones", freshness: "week" }, async (_row, url) => ({ html: JSON.stringify({ status: "challenge", hits: [], note: "a check" }), url, status: 202, check: null }), { state: new SearchState(null), engines: [fake("a")], sources: [wiki], sleep: async () => undefined });
+  assert.match(webSearchSummary(dated), /Wikipedia has no date filter, so its results are not kept to the time asked/);
+});
+
+test("Wikipedia is searched in the language of the site asked (de.wikipedia.org), else the market's; a search's engine wait never runs past its time, and a turn too late spends nothing", async () => {
+  const { setResearchFetchForTests } = await import("../../research/http.js");
+  const hosts: string[] = [];
+  setResearchFetchForTests(async (input) => {
+    hosts.push(new URL(String(input)).hostname);
+    return new Response(JSON.stringify({ query: { search: [{ title: "Berlin", snippet: "Berlin ist die Hauptstadt" }] } }), { status: 200, headers: { "content-type": "application/json" } });
+  });
+  try {
+    const wikipedia = KEYLESS_SOURCES.find((row) => row.id === "wikipedia")!;
+    await wikipedia.search("Berlin", { sites: ["de.wikipedia.org"] }, "en-US", AbortSignal.timeout(5_000));
+    await wikipedia.search("Lisboa", {}, "pt-BR", AbortSignal.timeout(5_000));
+    assert.deepEqual(hosts, ["de.wikipedia.org", "pt.wikipedia.org"]);
+  } finally {
+    setResearchFetchForTests(null);
+  }
+
+  let now = 0;
+  const state = new SearchState(null, () => now);
+  await state.asked("a");
+  const slept: number[] = [];
+  const result = await searchEngines({ query: "small models phones" }, async () => {
+    throw new Error("not asked");
+  }, { state, engines: [fake("a")], sleep: async (ms) => void slept.push(ms), deadlineMs: 300 });
+  assert.deepEqual(slept, [], "no wait past the search's time");
+  assert.match(result.tried[0]!.note!, /^a was not asked: it was asked a moment ago/);
+  assert.equal(((await state.gate("a")) as { waitMs: number }).waitMs, 10_000, "nothing counted for the search that did not ask");
 });
 
 test("the cache keeps every result: a search for one result, then for eight, gives eight", async () => {

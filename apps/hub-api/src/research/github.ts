@@ -4,7 +4,7 @@
  * server `GITHUB_TOKEN` raises that (research/http.ts sends it to the API only). A README comes from
  * raw.githubusercontent.com, outside that count.
  */
-import { jsonOf, refusal, researchGet, ResearchError, type ResearchReply } from "./http.js";
+import { githubToken, jsonOf, refusal, ResearchError, researchGet, type ResearchReply } from "./http.js";
 
 const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const NAME = /^[A-Za-z0-9._-]{1,100}$/;
@@ -41,7 +41,7 @@ const RELEASES = [
   new RegExp(String.raw`\b(?:${CODE}(?:\s*(?:,|and|&)\s*(?:the\s+)?[\w-]+){0,3}|github|project code)\s*(?:(?:is\s+|are\s+)?available\s+)?(?:at|on|here|from)?\s*:?\s*\(?\s*$`, "i"),
 ];
 /** Words between a release phrase and the link that make the link someone else's (what the paper builds on). */
-const NOT_THEIRS = /\b(?:based on|built (?:up)?on|build(?:s|ing)? (?:up)?on|extend(?:s|ing)?|following|follows?|using|uses|adapted from|forked from|derived from|on top of|instead of|unlike|compared? (?:to|with)|against|baselines?|benchmarks?|datasets?|prior|previous|existing|third[- ]party|others?')\b/i;
+export const NOT_THEIRS = /\b(?:based on|built (?:up)?on|build(?:s|ing)? (?:up)?on|extend(?:s|ing)?|following|follows?|using|uses|adapted from|forked from|derived from|on top of|instead of|unlike|compared? (?:to|with)|against|baselines?|benchmarks?|datasets?|prior|previous|existing|third[- ]party|others?')\b/i;
 
 /** A release phrase in this text before a link (its own sentence), close to the link and with nothing in between that gives it to another work. */
 function releasedBefore(sentence: string): boolean {
@@ -124,7 +124,7 @@ function limitReached(reply: ResearchReply): string | null {
   const reset = Number(reply.headers.get("x-ratelimit-reset"));
   const at = Number.isFinite(reset) && reset > 0 ? new Date(reset * 1000).toISOString() : null;
   const limit = reply.headers.get("x-ratelimit-limit") ?? "60";
-  const whose = process.env.GITHUB_TOKEN?.trim() ? "for this server's token" : "without a sign-in";
+  const whose = githubToken() ? "for Ensemble's token" : "without a sign-in";
   const per = reply.headers.get("x-ratelimit-resource") === "search" ? "searches a minute" : "requests an hour";
   return `GitHub's limit of ${limit} ${per} ${whose} is used up${at ? ` until ${at.slice(11, 16)} UTC on ${at.slice(0, 10)}` : ""}.`;
 }

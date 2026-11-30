@@ -107,6 +107,26 @@ test("a server GITHUB_TOKEN goes to GitHub's API only, and never into an answer"
   assert.doesNotMatch(`${error.message} ${error.remedy ?? ""}`, /ghp_secret/);
 });
 
+test("on the owner's computer only a token configured for Ensemble goes to GitHub, never a GITHUB_TOKEN from their shell", async () => {
+  const before = { desktop: process.env.ENSEMBLE_DESKTOP, own: process.env.ENSEMBLE_GITHUB_TOKEN };
+  process.env.ENSEMBLE_DESKTOP = "1";
+  process.env.GITHUB_TOKEN = "ghp_the_owners_own_token";
+  try {
+    const net = fake(() => json({ items: [] }));
+    await researchGet("https://api.github.com/search/repositories?q=x", { service: "GitHub" });
+    assert.equal(net.seen[0]!.headers.get("authorization"), null, "the shell's token is theirs");
+    process.env.ENSEMBLE_GITHUB_TOKEN = "ghp_for_ensemble";
+    await researchGet("https://api.github.com/search/repositories?q=y", { service: "GitHub" });
+    assert.equal(net.seen[1]!.headers.get("authorization"), "Bearer ghp_for_ensemble");
+  } finally {
+    if (before.desktop === undefined) delete process.env.ENSEMBLE_DESKTOP;
+    else process.env.ENSEMBLE_DESKTOP = before.desktop;
+    if (before.own === undefined) delete process.env.ENSEMBLE_GITHUB_TOKEN;
+    else process.env.ENSEMBLE_GITHUB_TOKEN = before.own;
+    delete process.env.GITHUB_TOKEN;
+  }
+});
+
 test("Retry-After is honoured up to 3 seconds; a longer one is not waited for, and the answer says how long", async () => {
   const short = fake(() => json({}, 429, { "retry-after": "2" }));
   await researchGet("https://api.semanticscholar.org/graph/v1/paper/a", { service: "Semantic Scholar" });

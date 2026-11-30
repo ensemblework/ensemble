@@ -181,8 +181,9 @@ export class SearchState {
   }
 
   /**
-   * Recent searches in the same family as this one (the same filters and market, and at least 60% of this one's
-   * telling words, two at least), the most like it first: their results may answer this one without asking an engine.
+   * Recent searches in the same family as this one, the most like it first: the same filters and market, at least 60%
+   * of this one's telling words (two at least), and the same marks (`sameMarks`: numbers, versions, symbols,
+   * negations, opposites, tiers). Their results may answer this one without asking an engine; when in doubt, not.
    */
   relatives(query: string, scope: string): WebSearchResult[] {
     const words = queryWords(query);
@@ -190,7 +191,7 @@ export class SearchState {
     const now = this.now();
     const rows: Array<{ score: number; result: WebSearchResult }> = [];
     for (const row of this.cache.values()) {
-      if (row.scope !== scope || !row.words || now - row.at > CACHE_MS) continue;
+      if (row.scope !== scope || !row.words || now - row.at > CACHE_MS || !sameMarks(words, row.words)) continue;
       // Most of this search's own words: "British Museum opening times Monday" is in the family of "British Museum opening
       // hours", "British Museum Elgin marbles" is not.
       const shared = row.words.filter((word) => words.includes(word)).length;
@@ -220,12 +221,31 @@ const siteOf = (url: string) => {
 /** A time on this computer's clock, as the owner reads it ("14:20"). */
 const clockTime = (at: number) => new Date(at).toTimeString().slice(0, 5);
 
-const STOP_WORDS = new Set(["the", "a", "an", "of", "in", "on", "for", "and", "or", "to", "is", "are", "what", "how", "when", "which", "who", "with", "by", "at", "from", "does", "do", "vs", "about"]);
-/** A query's telling words, for its family: lower case, no stop words or `site:` terms, each once. */
+const STOP_WORDS = new Set(["the", "a", "an", "of", "in", "on", "for", "and", "or", "to", "is", "are", "what", "how", "when", "which", "who", "with", "by", "at", "from", "does", "do", "about"]);
+/** Words that change what a search asks: a negation, one of a pair of opposites, a product's tier. */
+const DECISIVE = new Set([
+  ...["not", "no", "without", "never", "cannot", "can't", "isn't", "aren't", "don't", "doesn't", "won't", "shouldn't", "unsafe", "non", "vs", "versus"],
+  ...["ascending", "descending", "asc", "desc", "min", "max", "minimum", "maximum", "best", "worst", "highest", "lowest", "cheapest", "most", "least", "increase", "decrease", "before", "after", "first", "last", "oldest", "newest", "latest", "earliest"],
+  ...["buy", "sell", "add", "remove", "enable", "disable", "install", "uninstall", "upgrade", "downgrade", "start", "stop", "open", "close", "pros", "cons", "against"],
+  ...["pro", "plus", "mini", "ultra", "lite", "se", "air", "light", "premium", "basic", "free", "paid", "enterprise", "standard"],
+]);
+/**
+ * A query's telling words, for its family: lower case, no stop words or `site:` terms, each once. One-letter words and
+ * words with symbols stay ("2", "c", "c++", "c#", "node.js").
+ */
 export function queryWords(query: string): string[] {
-  const words = query.toLowerCase().replace(/\bsite:\S+/g, " ").split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 1 && !STOP_WORDS.has(word));
-  return [...new Set(words)];
+  const text = query.toLowerCase().replace(/\bsite:\S+/g, " ");
+  const tokens = text.match(/[\p{L}\p{N}][\p{L}\p{N}'’]*(?:[.+#][\p{L}\p{N}+#]*)*|\.[\p{L}\p{N}]+/gu) ?? [];
+  return [...new Set(tokens.map((token) => token.replace(/\.+$/, "").replace(/['’]s$/, "")).filter((token) => token && !STOP_WORDS.has(token)))];
 }
+/** Whether a word marks the question: a number or version, a symbol (c++, c#, .js), or a decisive word. */
+const marks = (word: string) => /\p{N}/u.test(word) || /[.+#]/.test(word) || DECISIVE.has(word);
+/** Two queries ask the same only when each has every mark of the other: "iPhone 15 price" is not "iPhone 16 price", nor "… 15 Pro …". */
+export function sameMarks(a: readonly string[], b: readonly string[]): boolean {
+  return a.filter(marks).every((word) => b.includes(word)) && b.filter(marks).every((word) => a.includes(word));
+}
+/** Whether a word is in a text as a word ("2" in "Python 2", not in "2026"). */
+const hasWord = (text: string, word: string) => (/^[\p{L}\p{N}'’]+$/u.test(word) ? new RegExp(`(?:^|[^\\p{L}\\p{N}])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "u").test(text) : text.includes(word));
 
 /**
  * One search across the keyless sources and the engines in turn (see the top of this file). `engines` and `sources`
@@ -234,25 +254,41 @@ export function queryWords(query: string): string[] {
 export async function searchEngines(
   input: WebSearchInput,
   load: LoadPage,
-  options: { state: SearchState; engines?: readonly SearchEngine[]; sources?: readonly KeylessSource[]; waitMs?: number; sleep?: (ms: number) => Promise<void>; deadlineMs?: number },
+  options: {
+    state: SearchState;
+    engines?: readonly SearchEngine[];
+    sources?: readonly KeylessSource[];
+    /** A site the owner never wants captured (browser/privacy.ts): no result from it, and no source that reads it. */
+    neverSite?: (url: string) => boolean;
+    waitMs?: number;
+    sleep?: (ms: number) => Promise<void>;
+    deadlineMs?: number;
+  },
 ): Promise<WebSearchResult> {
   const deadline = Date.now() + (options.deadlineMs ?? SEARCH_MS);
-  const query = input.query.trim().replace(/\s+/g, " ");
-  if (!query) throw new BrowserError("bad_input", "Say what to search for.");
-  const filters: SearchFilters = { ...(input.freshness ? { freshness: input.freshness } : {}), ...(input.sites?.length ? { sites: input.sites } : {}) };
+  // `site:` written in the query counts as `sites` does.
+  const written = [...input.query.matchAll(/(?:^|\s)site:(\S+)/gi)].map((match) => match[1]!.toLowerCase().replace(/^https?:\/\//, "").replace(/[/?#].*$/, "").replace(/^www\./, "")).filter(Boolean);
+  const sites = [...new Set([...(input.sites ?? []).map((site) => site.toLowerCase()), ...written])];
+  const query = input.query.replace(/(?:^|\s)site:\S+/gi, " ").trim().replace(/\s+/g, " ");
+  if (!query) throw new BrowserError("bad_input", "Say what to search for, besides the site.");
+  const never = options.neverSite ?? (() => false);
+  const filters: SearchFilters = { ...(input.freshness ? { freshness: input.freshness } : {}), ...(sites.length ? { sites } : {}) };
   const max = Math.min(Math.max(1, input.max ?? 8), 20);
   const scope = JSON.stringify({ filters, market: input.market ?? null });
   const key = JSON.stringify({ query: query.toLowerCase(), filters, market: input.market ?? null });
   // The cache keeps every result: a search for one result, then for eight, gives eight.
   const kept = options.state.cached(key);
   if (kept) return { ...kept, hits: kept.hits.slice(0, max) };
-  const asked = withSites(query, input.sites);
-  const onSites = (url: string) => !input.sites?.length || input.sites.some((site) => siteOf(url) === site || siteOf(url).endsWith(`.${site}`));
+  const asked = withSites(query, sites);
+  const onSites = (url: string) => !never(url) && (!sites.length || sites.some((site) => siteOf(url) === site || siteOf(url).endsWith(`.${site}`)));
   // A search in the family of a recent one (its words mostly the same) whose results are enough about it: no engine is asked.
   const fromFamily = (): WebSearchResult | null => {
+    const words = queryWords(query);
     for (const earlier of options.state.relatives(query, scope)) {
       const about = aboutQuery(earlier.hits, asked).filter((hit) => onSites(hit.url));
-      if (about.length >= ENOUGH) return { query, hits: about, tried: [{ engine: "cache", status: "ok", found: earlier.hits.length, about: about.length, note: `from the search for “${earlier.query}” a few minutes ago` }], cached: true };
+      // Every word of this search is in what is reused, or it is asked afresh.
+      const text = about.map((hit) => `${hit.title} ${hit.snippet}`).join(" ").toLowerCase();
+      if (about.length >= ENOUGH && words.every((word) => hasWord(text, word))) return { query, hits: about, tried: [{ engine: "cache", status: "ok", found: earlier.hits.length, about: about.length, note: `from the search for “${earlier.query}” a few minutes ago` }], cached: true };
     }
     return null;
   };
@@ -271,19 +307,25 @@ export async function searchEngines(
   const sources = options.sources ?? [];
   const askSource = async (source: KeylessSource) => {
     if (tried.some((row) => row.engine === source.id) || deadline - Date.now() <= 0) return;
+    // A source that reads a site the owner never wants captured (Algolia's copy of Hacker News counts as Hacker News) is not asked.
+    if (source.hosts(filters, input.market ?? null).some((host) => never(`https://${host}/`))) {
+      tried.push({ engine: source.id, name: source.name, status: "budget", note: `${source.name} was not asked: your owner never wants its site captured` });
+      return;
+    }
     const stop = AbortSignal.timeout(Math.max(1, Math.min(15_000, deadline - Date.now())));
     try {
       const counted = add(await source.search(query, filters, input.market ?? null, stop), source.id);
-      tried.push({ engine: source.id, name: source.name, status: counted.found ? "ok" : "empty", found: counted.found, about: counted.about, ...(counted.found ? {} : { note: `${source.name} found nothing` }) });
+      const undated = filters.freshness && !source.dates ? `; ${source.name} has no date filter, so its results are not kept to the time asked` : "";
+      tried.push({ engine: source.id, name: source.name, status: counted.found ? "ok" : "empty", found: counted.found, about: counted.about, ...(counted.found ? (undated ? { note: undated.slice(2) } : {}) : { note: `${source.name} found nothing${undated}` }) });
     } catch (error) {
       const message = error instanceof Error ? error.message.split("\n")[0]!.slice(0, 200) : String(error);
       tried.push({ engine: source.id, name: source.name, status: /timeout|timed out|did not answer/i.test(message) ? "timeout" : "error", note: `${source.name}: ${message}` });
     }
   };
   // A search on sites the keyless sources cover asks them first; when they cover every site asked, no engine is needed.
-  const siteSources = input.sites?.length ? sources.filter((source) => input.sites!.some((site) => sourceCovers(source, site))) : [];
+  const siteSources = sites.length ? sources.filter((source) => sites.some((site) => sourceCovers(source, site))) : [];
   for (const source of siteSources) await askSource(source);
-  const covered = siteSources.length > 0 && input.sites!.every((site) => siteSources.some((source) => sourceCovers(source, site)));
+  const covered = siteSources.length > 0 && sites.every((site) => siteSources.some((source) => sourceCovers(source, site)));
   const engines = options.engines ?? SEARCH_ENGINES;
   const engineIds = new Set(engines.map((engine) => engine.id));
   for (const engine of hits.length >= ENOUGH || (covered && hits.length > 0) ? [] : engines) {
@@ -297,9 +339,12 @@ export async function searchEngines(
     }
     if (deadline - Date.now() <= 0) break;
     let reused: WebSearchResult | null = null;
-    const reserved = await options.state.reserve(engine.family, options.waitMs ?? ENGINE_GAP_MS, sleep, () => !(reused = hits.length ? null : fromFamily()));
+    // The pace wait is capped at the time left, and a turn that comes too late asks nothing and spends nothing.
+    const wait = Math.min(options.waitMs ?? ENGINE_GAP_MS, Math.max(0, deadline - Date.now()));
+    const reserved = await options.state.reserve(engine.family, wait, sleep, () => deadline - Date.now() > 0 && !(reused = hits.length ? null : fromFamily()));
     if ("skipped" in reserved) {
       if (reused) return { ...(reused as WebSearchResult), hits: (reused as WebSearchResult).hits.slice(0, max) };
+      tried.push({ engine: engine.id, name: engine.name, status: "timeout", note: `${engine.name} was not asked: the search ran out of time waiting for its turn` });
       continue;
     }
     if ("refused" in reserved) {
@@ -340,7 +385,7 @@ export async function searchEngines(
     if (hits.length >= ENOUGH) break;
   }
   // Too little from the engines (none answering, each paused or checking): the keyless fallbacks, for a search on no site.
-  if (hits.length < ENOUGH && !input.sites?.length) {
+  if (hits.length < ENOUGH && !sites.length) {
     for (const source of sources.filter((row) => row.fallback && !siteSources.includes(row))) await askSource(source);
   }
   const result: WebSearchResult = { query, hits, tried, cached: false };
@@ -358,7 +403,7 @@ export const SEARCH_MS = 25_000;
  * sign-ins and the agent's other tabs), read once it has loaded, then closed. A check the broker sees
  * (browser/human-check.ts) counts as the engine's own.
  */
-export async function webSearch(broker: BrowserBroker, operation: string, input: WebSearchInput, options: { state?: SearchState; engines?: readonly SearchEngine[]; sources?: readonly KeylessSource[] } = {}): Promise<WebSearchResult> {
+export async function webSearch(broker: BrowserBroker, operation: string, input: WebSearchInput, options: { state?: SearchState; engines?: readonly SearchEngine[]; sources?: readonly KeylessSource[]; neverSite?: (url: string) => boolean } = {}): Promise<WebSearchResult> {
   if (broker.loopbackOnly(operation)) throw new BrowserError("refused", "This work has the internet off: the browser opens only this computer's own addresses (localhost).");
   const load: LoadPage = async (_engine, url) => {
     // Ensemble's own profile, which a tool call cannot open and which reaches only the public web (browser/public-proxy.ts).
@@ -374,7 +419,7 @@ export async function webSearch(broker: BrowserBroker, operation: string, input:
       await broker.close(operation, opened.tab).catch(() => undefined);
     }
   };
-  return searchEngines(input, load, { state: options.state ?? searchState(broker.dataHome()), sources: options.sources ?? KEYLESS_SOURCES, ...(options.engines ? { engines: options.engines } : {}) });
+  return searchEngines(input, load, { state: options.state ?? searchState(broker.dataHome()), sources: options.sources ?? KEYLESS_SOURCES, ...(options.neverSite ? { neverSite: options.neverSite } : {}), ...(options.engines ? { engines: options.engines } : {}) });
 }
 
 /** An engine's or a source's name as people know it. */
@@ -383,7 +428,7 @@ const nameOf = (row: EngineTry) => row.name ?? (row.engine === "cache" ? "Earlie
 /** The answer as the model reads it: numbered results with their link, site, date and snippet, then each engine's outcome. */
 export function webSearchSummary(result: WebSearchResult): string {
   // Each engine's and source's outcome in its own plain words, which the model can quote as they are.
-  const outcome = result.tried.map((row) => (row.status === "ok" ? `${nameOf(row)}: ${row.about ?? 0} of ${row.found ?? 0} results about it${row.note && row.engine === "cache" ? `, ${row.note}` : ""}` : (row.note ?? `${nameOf(row)}: ${row.status}`))).join("; ");
+  const outcome = result.tried.map((row) => (row.status === "ok" ? `${nameOf(row)}: ${row.about ?? 0} of ${row.found ?? 0} results about it${row.note && !/^\d+ not about the query$/.test(row.note) ? `, ${row.note}` : ""}` : (row.note ?? `${nameOf(row)}: ${row.status}`))).join("; ");
   // Not one engine or source answered (all paused, checking, failing): search is not to be had here for now, so the model
   // is told where else to look rather than to try other words.
   if (!result.hits.length && !result.tried.some((row) => row.status === "ok" || row.status === "empty")) {

@@ -635,12 +635,14 @@ Request: `browser_flights {from, to, date, adults? = 1, cabin? = economy, max? =
 
 Keyless sources made for programs come first where they cover the search (`browser/search/sources.ts`), asked from this computer under the name Ensemble-Research with its address, each at its own pace (`research/http.ts`):
 
-- A search on `news.ycombinator.com` asks Hacker News's search (Algolia's API: each story's discussion link, points, comments and date).
-- One on `github.com` asks GitHub's repository search.
-- One on `arxiv.org` asks arXiv's API, one request every 3 seconds.
-- One on a `wikipedia.org` site asks Wikipedia's search API, one request at a time.
+- A search on `news.ycombinator.com` asks Hacker News's search (Algolia's API: each story's discussion link, points, comments and date; `freshness` as its date filter).
+- One on `github.com` asks GitHub's repository search (`freshness` as `pushed:>`), with no token unless one is configured for Ensemble (`ENSEMBLE_GITHUB_TOKEN`; a `GITHUB_TOKEN` in the owner's shell is never sent).
+- One on `arxiv.org` asks arXiv's API, one request every 3 seconds (`freshness`: newest first, kept to the time asked by each paper's date).
+- One on a `wikipedia.org` site asks Wikipedia's search API, one request at a time, in the site's language (`de.wikipedia.org`), else the market's. It has no date filter, and the answer says so when `freshness` is asked.
+- `site:` written in the query counts as `sites` does.
 - When they cover every site asked and find something, no engine is asked.
 - On no site, Wikipedia also answers when the engines give fewer than three results about the query (none answering, each paused or checking).
+- The owner's sites never captured: no result from one is given, and no source that reads one is asked (its site or its API's host: Algolia's copy of Hacker News counts as `news.ycombinator.com`); the answer says it was not asked.
 - Marginalia is not used: its public key is for experiments and its data is licensed for non-commercial use.
 
 When no engine or source can answer, the answer says search is not available on this computer for now, and to read the sources for the question with `web_read`, use the agent's own web search, or a search service with a key.
@@ -650,8 +652,12 @@ The first engine that is not paused answers. Its results count when they are abo
 A computer that searches a lot is soon refused by every engine, so the engines are asked sparingly. Their state is kept in `<data>/web/engines.json` across restarts:
 
 - The same search within 15 minutes is answered from a cache of 500 searches, which keeps every result whatever `max` asked.
-- So is a search in the same family: the same filters and market, and at least 60% of its telling words (two at least) in a recent search, whose results are enough about it (three, by `aboutQuery`). “British Museum opening times Monday” takes the results of “British Museum opening hours”; “British Museum Elgin marbles” asks afresh. A search waiting its turn for an engine checks again when its turn comes, so a model's rewordings sent at once ask once.
-- One engine is asked at most every 10 seconds and 20 times an hour, and all engines together 60 times an hour. Parallel searches take their turn per engine (`reserve`), so none skips the pace or the budget.
+- So is a search in the same family, when in no doubt. The same filters and market are needed, and at least 60% of its telling words (two at least) in a recent search. Words keep their symbols, and one-letter words stay (“c++”, “c#”, “node.js”, “2”).
+  - Both must have the same marks (`sameMarks`): numbers and versions, words with symbols, negations (not, no, without, never), opposites (ascending and descending, min and max, best and worst, before and after…) and tiers (pro, plus, mini, ultra, lite, se…).
+  - Every word of the new search must be in the results reused, three of which are about it (`aboutQuery`).
+  - “British Museum opening times Monday” takes the results of “British Museum opening hours”. These are asked afresh: “iPhone 16 price” after “iPhone 15 price”, “… 15 Pro” after “… 15”, “descending” after “ascending”, “c#” after “c++”, “not safe” after “safe”, “British Museum Elgin marbles”.
+  - A search waiting its turn for an engine checks again when its turn comes, so a model's rewordings sent at once ask once.
+- One engine is asked at most every 10 seconds and 20 times an hour, and all engines together 60 times an hour. Parallel searches take their turn per engine (`reserve`), so none skips the pace or the budget. The wait for a turn never runs past the search's time, and a turn that comes too late asks nothing and counts nothing.
 - A check is never passed, waited out or clicked: DuckDuckGo's anomaly page, Mojeek's ALTCHA page, a captcha the broker sees, a refusal. The engine pauses 30 minutes, doubling with each check in a row up to 6 hours; an answer ends the run of checks. A page that only repeats the query (a search for "captcha" that finds nothing) is not a check: the page's own words are read without the query, never its markup.
 - A page with results the parser does not know is `parser_stale`, never read as "no results".
 
