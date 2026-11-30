@@ -1042,3 +1042,74 @@ test("a revision past its plan's bounds is refused: the plan's limits tell the l
   assert.match(boundsProblems({ ...plan, spent: { leadTurns: 8, credits: 0, tokens: 0 } }, [{ id: "a", kind: "build" }], "owner", BOUNDS)[0]!.text, /This plan is at its budget \(8 of 8 lead turns\)/);
   assert.deepEqual(boundsProblems({ ...plan, spent: { leadTurns: 8, credits: 0, tokens: 0 } }, [], "lead", BOUNDS), [], "a revision that adds nothing is never refused");
 });
+
+test("code-team-mini (finding 17): a verify blocked on what it could not prove never holds the review of finished work", () => {
+  const plan = () =>
+    mission(
+      [
+        step("s1", "build", [], { requirementIds: ["R1"] }),
+        step("s2", "build", ["s1"], { requirementIds: ["R1"] }),
+        step("s3", "verify", ["s1", "s2"], { verifies: "s2", requirementIds: ["R1"] }),
+        step("s4", "review", ["s3"], { verifies: "s2", requirementIds: ["R1"] }),
+        step("s5", "write", ["s3"]),
+      ],
+      3,
+      true,
+    );
+  const draft = plan();
+  settle(draft, NOW);
+  finish(draft, "s1", { status: "done", result: "Tests written; 3 fail as expected.", report: built("t1") }, NOW);
+  settle(draft, NOW);
+  finish(draft, "s2", { status: "done", result: "JSON flag added.", report: built("c1") }, NOW);
+  settle(draft, NOW);
+  // The checks of the work passed, its own outcome check could not run: not a fail of the build.
+  finish(draft, "s3", { status: "done", result: "Behaviour passed; could not check one thing.", report: { outcome: "uncertain", summary: "Could not check it.", checks: [{ name: "json-behavior", verdict: "pass" }, { name: "legacy output", verdict: "skipped" }] } }, NOW);
+  assert.equal(stepById(draft, "s3")!.status, "blocked");
+  draft.effects = [];
+  settle(draft, NOW);
+  assert.equal(stepById(draft, "s4")!.status, "working", "the review of the finished build starts");
+  assert.equal(heldBy(draft, stepById(draft, "s5")!), "s3", "other work after the check still waits for it");
+  assert.equal(stepById(draft, "s5")!.status, "waiting");
+  // A check that failed sends the build back for repair: the review waits for the repaired build's check.
+  const failed = plan();
+  settle(failed, NOW);
+  finish(failed, "s1", { status: "done", result: "Tests.", report: built("t1") }, NOW);
+  settle(failed, NOW);
+  finish(failed, "s2", { status: "done", result: "Built.", report: built("c1") }, NOW);
+  settle(failed, NOW);
+  finish(failed, "s3", { status: "done", result: "JSON broke.", report: fail("no array", "c1") }, NOW);
+  settle(failed, NOW);
+  assert.equal(stepById(failed, "s2")!.status, "working", "a repair");
+  assert.equal(stepById(failed, "s4")!.status, "waiting");
+  assert.ok(heldBy(failed, stepById(failed, "s4")!));
+  // A check of other work is no reason to start.
+  const other = mission([step("b1", "build"), step("b2", "build"), step("v1", "verify", ["b1"], { verifies: "b1" }), step("r2", "review", ["b2", "v1"], { verifies: "b2" })], 3, true);
+  settle(other, NOW);
+  finish(other, "b1", { status: "done", result: "Built.", report: built("c1") }, NOW);
+  finish(other, "b2", { status: "done", result: "Built.", report: built("c2") }, NOW);
+  settle(other, NOW);
+  finish(other, "v1", { status: "blocked", result: "No browser.", report: { outcome: "blocked", summary: "No browser." } }, NOW);
+  settle(other, NOW);
+  assert.equal(stepById(other, "r2")!.status, "waiting");
+  assert.equal(heldBy(other, stepById(other, "r2")!), "v1");
+});
+
+test("a verify whose checks of the work pass ends done, whatever it could not prove about how the work was made", () => {
+  const draft = mission([step("b1", "build"), step("v1", "verify", ["b1"], { verifies: "b1", requirementIds: ["R1"] })], 3, true);
+  settle(draft, NOW);
+  finish(draft, "b1", { status: "done", result: "Built.", report: built("c1") }, NOW);
+  settle(draft, NOW);
+  const report: StepReport = { outcome: "pass", summary: "Independent verification passed.", checks: [{ id: "json-behavior", name: "json-behavior", verdict: "pass" }, { id: "legacy-output", name: "legacy-output", verdict: "pass" }] };
+  // Before: the plan's “spec-first” criterion was mandatory for this check, so a pass/pass report ended blocked, silently.
+  finish(draft, "v1", { status: "done", result: report.summary, report, mandatory: ["json-behavior", "legacy-output"], record: ["spec-first"] }, NOW);
+  assert.equal(stepById(draft, "v1")!.status, "done");
+  assert.equal(stepById(draft, "v1")!.outcome, "pass");
+  // A report its checks do not support says why it was not taken as given.
+  const short = mission([step("b1", "build"), step("v1", "verify", ["b1"], { verifies: "b1" })], 3, true);
+  settle(short, NOW);
+  finish(short, "b1", { status: "done", result: "Built.", report: built("c1") }, NOW);
+  settle(short, NOW);
+  finish(short, "v1", { status: "done", result: report.summary, report, mandatory: ["json-behavior", "legacy-output", "totals"] }, NOW);
+  assert.equal(stepById(short, "v1")!.status, "blocked");
+  assert.match(stepById(short, "v1")!.result!, /Not taken as pass: No passing check for “totals”/);
+});

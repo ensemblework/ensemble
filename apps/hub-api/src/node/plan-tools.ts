@@ -14,7 +14,7 @@ import { z } from "zod";
 import { Prisma, type NodeAgent, type NodeRoom, type PrismaClient } from "@prisma/client";
 import { defineTool, toolOk, ToolBlockedError, type AnyHubTool } from "../assistant/types.js";
 import { createPlan, kindFromRole, laddered, loadPlan, missionBounds, missionEnded, missionSpent, PlanError, planLimits, planVisibility, revisePlan, type PlanNode } from "./plans.js";
-import { ArtifactInput, assignmentPlan, BRIEF_MAX, Constraints, Deferral, mergeConstraints, PlanInput, repointReplaced, RequirementInput, selfWorkProblems, specTestProblems, StepInput, validatePlan } from "./plan-contract.js";
+import { ArtifactInput, assignmentPlan, BRIEF_MAX, Constraints, Deferral, mergeConstraints, PlanInput, proofOf, repointReplaced, RequirementInput, selfWorkProblems, specTestProblems, StepInput, validatePlan } from "./plan-contract.js";
 import { roleCharter } from "./charters.js";
 import { boundsProblems, openConflicts } from "./missions-core.js";
 import { crewRoomFor, type NodeScope } from "./tools.js";
@@ -200,6 +200,7 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
       description:
         "Propose a whole plan for work by several nodes in one call; code checks it before anything starts. " +
         "goal: one line. requirements: one per deliverable your owner asked for, with acceptance criteria (each with a unique id, and its proof: test, browser, preference, route, capture, delivery or inspection) when it must be checked; every criterion that must pass (mandatory, the default) is judged by a verify or review step. " +
+        "Criteria say what the work does, never how it was made: an order of work (spec-first, tests before the code) is the steps' after, which Ensemble keeps a record of (proof record: no check judges it, and a check never blocks on it). " +
         "artifacts: what the work is based on (a file's evidence id, a URL, a commit), with a hash or version when you know it. " +
         "constraints: written once for every step (computer, folder, repos, branch, publish none|commit|push|pr, environment, agent, model, effort, context, substitution, order serial when each feature must pass its check before the next starts, parallel serial|worktrees|snapshots for how builds share the folder (serial, the default: one checkout in turn; worktrees: a git worktree and local branch each; snapshots: a detached copy each), integrate merge|rebase|patch, notes). " +
         "steps: each with an id, to (a node's handle; your own handle for work you do yourself), kind (build, verify, review, write, research, other), the requirementIds it covers, a short brief with only its own objective, after (step ids), and for a verify or review step verifies (the step it checks) and optionally acceptanceIds (the criteria it judges). " +
@@ -388,7 +389,7 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
               id: row.id,
               text: row.text,
               status: "open" as const,
-              acceptance: row.acceptance.map((item) => ({ id: item.id, text: item.text, mandatory: item.mandatory !== false, ...(item.proof ? { proof: item.proof } : {}) })),
+              acceptance: row.acceptance.map((item) => ({ id: item.id, text: item.text, mandatory: item.mandatory !== false, ...(proofOf(item) ? { proof: proofOf(item) } : {}) })),
               ...(row.evidence?.length ? { evidence: row.evidence } : {}),
             })),
             defer: input.defer,

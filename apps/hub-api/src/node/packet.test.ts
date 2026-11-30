@@ -635,3 +635,38 @@ test("every packet kind keeps its report rules at the cap, in both report format
     }
   }
 });
+
+test("code-team-mini (finding 17): a check judges the work's outcome; how the work was made comes from the plan's record", () => {
+  const tests = step({ id: "tester", kind: "build", status: "done", outcome: "done", attempts: [{ n: 1, reason: "first", outcome: "done", summary: "Tests written; 3 fail.", startedAt: "2026-11-30T04:37:58.000Z", endedAt: "2026-11-30T04:38:23.000Z" }] });
+  const build = step({ id: "coder", kind: "build", after: ["tester"], status: "done", outcome: "done", attempts: [{ n: 1, reason: "first", outcome: "done", summary: "JSON flag.", startedAt: "2026-11-30T04:38:24.000Z", endedAt: "2026-11-30T04:42:01.000Z" }] });
+  const verify = step({ id: "checker", kind: "verify", verifies: "coder", after: ["tester", "coder"], requirementIds: ["R1"] });
+  const review = step({ id: "reviewer", kind: "review", verifies: "coder", after: ["checker"], requirementIds: ["R1"] });
+  const data = plan([tests, build, verify, review], {
+    requirements: [
+      {
+        id: "R1",
+        text: "wc_tool.py takes --json",
+        status: "in_progress",
+        acceptance: [
+          { id: "json-behavior", text: "--json prints only a JSON array", mandatory: true, proof: "test" },
+          { id: "spec-first", text: "The tester writes the tests before the coder changes wc_tool.py", mandatory: true, proof: "record" },
+        ],
+      },
+    ],
+  });
+  for (const check of [verify, review]) {
+    const packet = compilePacket(data, check, "first", who);
+    assert.match(packet.prompt, /Judge the work's outcome/, check.kind);
+    assert.match(packet.prompt, /never report a check blocked, or your step uncertain or blocked, for it/i, check.kind);
+    assert.match(packet.prompt, /Shown by the plan's own record, not by your checks/, check.kind);
+    assert.match(packet.prompt, /spec-first: The tester writes the tests before the coder changes wc_tool\.py/, check.kind);
+    assert.match(packet.prompt, /@tester's build 04:37:58 to 04:38:23 UTC, then @coder's build 04:38:24 to 04:42:01 UTC/, check.kind);
+    assert.ok(packet.prompt.length <= PACKET_LIMIT);
+  }
+  const reviewPacket = compilePacket(data, review, "first", who);
+  assert.doesNotMatch(reviewPacket.prompt, /- spec-first \(must pass/, "a review is not asked to pass it with a check");
+  // Without a record criterion, the record is left out; the outcome rule stays.
+  const plain = compilePacket(plan([tests, build, verify]), verify, "first", who);
+  assert.doesNotMatch(plain.prompt, /plan's own record/);
+  assert.match(plain.prompt, /Judge the work's outcome/);
+});

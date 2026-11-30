@@ -139,3 +139,30 @@ test("a reviewer's update carries the writing it reviews whole; a result too lon
   assert.ok(!big.includes(" END"));
   assert.match(big, /6004 characters in all, sha256 [0-9a-f]{12}: read it whole with node_step_result \{step: "s2-ab12cd"\} before you judge or build on it/);
 });
+
+test("code-team-mini (finding 17): the report says plainly what did not run and why, and what could not be verified about how the work was made", () => {
+  const tests = step({ id: "tester", kind: "build", attempts: [{ n: 1, reason: "first", outcome: "done", summary: "Tests written.", startedAt: "2026-11-30T04:37:58.000Z", endedAt: "2026-11-30T04:38:23.000Z" }] });
+  const build = step({ id: "coder", kind: "build", after: ["tester"], attempts: [{ n: 1, reason: "first", outcome: "done", summary: "Built.", startedAt: "2026-11-30T04:38:24.000Z", endedAt: "2026-11-30T04:42:01.000Z" }] });
+  const verify = step({
+    id: "checker",
+    kind: "verify",
+    verifies: "coder",
+    requirementIds: ["R1"],
+    status: "blocked",
+    outcome: "blocked",
+    result: "Independent verification passed.",
+    attempts: [{ n: 1, reason: "first", outcome: "blocked", summary: "Independent verification passed.", checks: [{ name: "json-behavior", verdict: "pass" }, { name: "spec-first", verdict: "blocked", detail: "No git history in the folder." }], startedAt: null, endedAt: null }],
+  });
+  const review = step({ id: "reviewer", kind: "review", verifies: "coder", after: ["checker"], requirementIds: ["R1"], status: "waiting", outcome: "unknown", held: true, heldBy: "checker", result: null, attempts: [] });
+  const data = plan([tests, build, verify, review], {
+    requirements: [{ id: "R1", text: "JSON flag", status: "in_progress", acceptance: [{ id: "spec-first", text: "Tests before the code", mandatory: true, proof: "record" }] }],
+  });
+  const note = reportNote(data, []);
+  assert.match(note, /Did not run \(say so plainly in your report, with why\):\n- @reviewer's review: held by @checker's verify, which ended blocked/);
+  assert.match(note, /How the work was made \(not a check of the work: report it as not verified unless the plan's record shows it\):/);
+  assert.match(note, /- @checker could not check spec-first \(blocked\): No git history in the folder\./);
+  assert.match(note, /The plan's record: @tester's build 04:37:58 to 04:38:23 UTC, then @coder's build 04:38:24 to 04:42:01 UTC\./);
+  const stopped = reportNote(data, [], "The plan stopped at its budget: 8 of 8 lead turns. Nothing more was started.");
+  assert.match(stopped, /Did not run/);
+  assert.match(stopped, /what failed or did not run, and why/);
+});

@@ -11,7 +11,7 @@
 import { createHash } from "node:crypto";
 import { assemble, renderSection, type SectionName as PromptSection } from "@ensemble/prompts";
 import { truncateText } from "../lib/text.js";
-import { renderConstraints } from "./plan-contract.js";
+import { recordCriterion, renderConstraints } from "./plan-contract.js";
 import type { AttemptReason, Conflict } from "./missions-core.js";
 import { integrationPart, placeLines, sameCandidate, type Place } from "./parallel.js";
 import type { PlanData, PlanStep } from "./plans.js";
@@ -203,6 +203,46 @@ export function acceptanceOf(data: Pick<PlanData, "requirements">, step: Pick<Pl
     );
 }
 
+/**
+ * What every check (verify or review) is told about its verdict (docs/35 §6.2): it judges the work's outcome, and a claim
+ * about how the work was made that it cannot check from the work is a limitation in its summary, never a block.
+ */
+export function outcomeRule(reports: 1 | 2 = 2): string {
+  return `Judge the work's outcome: whether its tests pass and it does what the spec says. How it was made (the order of the steps, who wrote what, a baseline from before your step) is not yours to prove: when you cannot check such a claim from the work itself, say so in your summary and give your verdict on the work. Never report a check blocked, or your step ${reports === 2 ? "uncertain or blocked" : "blocked"}, for it.`;
+}
+
+const clock = (iso: string) => new Date(iso).toISOString().slice(11, 19);
+
+/**
+ * The plan's own record of how the work was made, for a check whose criteria it proves (proof record, plan-contract.ts
+ * `recordCriterion`): those criteria, and when each finished step of the work ran (its first start, its last finish), in
+ * order. Empty when the check judges none of them.
+ */
+export function recordLines(data: Pick<PlanData, "requirements" | "steps">, step: Pick<PlanStep, "kind" | "requirementIds" | "acceptanceIds">): string[] {
+  if (!CHECKING_KINDS.has(step.kind)) return [];
+  const items = acceptanceOf(data, step).filter((item) => recordCriterion(item));
+  if (!items.length) return [];
+  const order = workOrder(data);
+  return [
+    "Shown by the plan's own record, not by your checks (how the work was made; Ensemble ran the steps in this order):",
+    ...items.map((item) => `- ${item.id}: ${item.text}`),
+    ...(order ? [`The record: ${order}.`] : []),
+  ];
+}
+
+/** When each finished step of the work (not its checks) ran, in order: its first start and its last finish. Null when none has both. */
+export function workOrder(data: Pick<PlanData, "steps">): string | null {
+  const ran = data.steps
+    .filter((row) => !row.supersededBy && !CHECKING_KINDS.has(row.kind))
+    .flatMap((row) => {
+      const start = row.attempts.find((attempt) => attempt.startedAt)?.startedAt;
+      const end = row.attempts.filter((attempt) => (attempt.outcome === "done" || attempt.outcome === "pass") && attempt.endedAt).at(-1)?.endedAt;
+      return start && end ? [{ start, text: `@${row.handle}'s ${row.kind} ${clock(start)} to ${clock(end)} UTC` }] : [];
+    })
+    .sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+  return ran.length ? ran.map((row) => row.text).join(", then ") : null;
+}
+
 function acceptanceLine(item: PacketAcceptance): string {
   const notes = [item.mandatory ? "must pass" : "", item.proof ? `proof: ${item.proof}` : ""].filter(Boolean).join("; ");
   return `${item.id}${notes ? ` (${notes})` : ""}: ${item.text}`;
@@ -213,7 +253,10 @@ function coverLines(data: PlanData, step: PlanStep): string[] {
   const only = step.acceptanceIds?.length ? new Set(step.acceptanceIds) : null;
   for (const requirement of data.requirements.filter((row) => step.requirementIds.includes(row.id))) {
     lines.push(`- ${requirement.id}: ${truncateText(oneLine(requirement.text), 400)}`);
-    for (const item of acceptanceOf({ requirements: [requirement] }, { requirementIds: [requirement.id], acceptanceIds: only ? [...only] : [] })) lines.push(`  - ${acceptanceLine(item)}`);
+    for (const item of acceptanceOf({ requirements: [requirement] }, { requirementIds: [requirement.id], acceptanceIds: only ? [...only] : [] })) {
+      // A check is not asked to pass what the plan's record proves (`recordLines`).
+      if (!(CHECKING_KINDS.has(step.kind) && recordCriterion(item))) lines.push(`  - ${acceptanceLine(item)}`);
+    }
     if (requirement.evidence?.length) lines.push(`  - Evidence to attach: ${requirement.evidence.join(", ")}.`);
   }
   return lines;
@@ -251,18 +294,21 @@ export function rerunLines(data: Pick<PlanData, "steps">, step: Pick<PlanStep, "
  * with its proof, and the commands that checked it before, to run again. Also a review step's update
  * when its node takes the turn (node/plans.ts stepNote).
  */
-export function reviewPart(data: PlanData, step: PlanStep, reason: AttemptReason): string {
+export function reviewPart(data: PlanData, step: PlanStep, reason: AttemptReason, reports: 1 | 2 = 2): string {
   const target = data.steps.find((row) => row.id === step.verifies);
   const candidate = candidateLine(checkedCandidate(data, step));
-  const criteria = acceptanceOf(data, step);
+  const criteria = acceptanceOf(data, step).filter((item) => !recordCriterion(item));
   const previous = step.attempts.filter((row) => row.n < step.attempt && row.outcome === "fail").at(-1);
   const reruns = rerunLines(data, step);
+  const record = recordLines(data, step);
   return [
     reason === "retest"
       ? `The work you reviewed was repaired. Review the new candidate${candidate ? `: ${candidate}` : ""}, and judge every criterion again.`
       : `You review ${target ? `@${target.handle}'s ${target.kind}` : "the work"} independently${candidate ? `, at ${candidate}` : ""}. Its builder's report and green tests are input, not proof.`,
     reason === "retest" && checkLines(previous?.checks).length ? `What failed last time:\n${checkLines(previous?.checks).join("\n")}` : "",
     criteria.length ? `Judge each of these, one check each named with its id:\n${criteria.map((item) => `- ${acceptanceLine(item)}`).join("\n")}` : "Judge the work against its brief, one check per thing you judged.",
+    outcomeRule(reports),
+    record.join("\n"),
     reruns.length ? `Run these again yourself:\n${reruns.join("\n")}` : "",
     reason === "retest" ? `Your part as first given, for reference: ${truncateText(oneLine(step.brief), 900)}` : truncateText(step.brief.trim(), 1500),
   ]
@@ -308,12 +354,12 @@ export function retryLines(step: Pick<PlanStep, "attempt" | "attempts">): string
   ].filter(Boolean);
 }
 
-function partSection(data: PlanData, step: PlanStep, reason: AttemptReason, earlier: ReadonlyArray<{ handle: string; step: string }> = []): string {
+function partSection(data: PlanData, step: PlanStep, reason: AttemptReason, earlier: ReadonlyArray<{ handle: string; step: string }> = [], reports: 1 | 2 = 2): string {
   const current = step.attempts.find((row) => row.n === step.attempt);
   const covers = coverLines(data, step);
   const tests = testsLine(data, step, reason, earlier);
   const again = reason === "retry" ? retryLines(step) : [];
-  if (step.kind === "review" && reason !== "repair") return [...again, reviewPart(data, step, reason)].join("\n");
+  if (step.kind === "review" && reason !== "repair") return [...again, reviewPart(data, step, reason, reports)].join("\n");
   if (reason === "repair") {
     const verify = data.steps.find((row) => row.id === current?.forVerify);
     const failed = verify?.attempts.filter((row) => row.outcome === "fail").at(-1);
@@ -335,8 +381,10 @@ function partSection(data: PlanData, step: PlanStep, reason: AttemptReason, earl
     return [
       `The work you checked was repaired. Check the new candidate${candidate ? `: ${candidate}` : ""}.`,
       "Run the same checks again (re-run each one you recorded), plus anything the repair could have broken. It passes only if every check passes. Do not fix what you test.",
+      outcomeRule(reports),
       checkLines(previous?.checks).length ? `What failed last time:\n${checkLines(previous?.checks).join("\n")}` : "",
       covers.length ? `Acceptance criteria:\n${covers.join("\n")}` : "",
+      recordLines(data, step).join("\n"),
       `Your part as first given, for reference: ${truncateText(oneLine(step.brief), 900)}`,
     ]
       .filter(Boolean)
@@ -352,6 +400,8 @@ function partSection(data: PlanData, step: PlanStep, reason: AttemptReason, earl
     lines.push(
       `\nYou check ${target ? `@${target.handle}'s work` : "the work"} independently${candidate ? `, at ${candidate}` : ""}. Do not fix what you test: report what fails and what you saw.`,
       covers.length ? "Report one check per acceptance criterion, named with its id." : "Report each check you ran, with its verdict.",
+      outcomeRule(reports),
+      ...recordLines(data, step),
     );
   } else if (data.steps.some((row) => CHECKING_KINDS.has(row.kind) && row.verifies === step.id)) {
     lines.push("\nAn independent check follows your work. Make it checkable: commit it (unless the constraints say not to) and say how to run it.");
@@ -785,7 +835,7 @@ export function compilePacket(data: PlanData, step: PlanStep, reason: AttemptRea
     { name: "Changes", text: changesSection(base) },
     { name: "Owner's change", text: ownerChangeSection(base) },
     { name: "Goal", text: goalSection(data, step) },
-    { name: "Your part", text: partSection(data, step, reason, fields.testsBy ?? []) },
+    { name: "Your part", text: partSection(data, step, reason, fields.testsBy ?? [], fields.reportVersion) },
     { name: "The owner's words", text: ownerWordsSection(base) },
     { name: "Crew rules", text: crewRulesText(base.rules) },
     { name: "Constraints", text: constraints || "None beyond your part." },

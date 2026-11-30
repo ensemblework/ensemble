@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assignmentPlan, BRIEF_MAX, mergeConstraints, renderConstraints, repointReplaced, selfWorkProblems, specTestProblems, StepInput, validatePlan, type PlanShape } from "./plan-contract.js";
+import { assignmentPlan, BRIEF_MAX, mergeConstraints, PROOF_KINDS, proofOf, recordCriterion, renderConstraints, repointReplaced, selfWorkProblems, specTestProblems, StepInput, validatePlan, type PlanShape } from "./plan-contract.js";
 
 const req = (id: string, acceptance: string[] = []) => ({ id, acceptance: acceptance.map((a) => ({ id: a })) });
 const step = (id: string, kind: string, requirementIds: string[], after: string[] = [], verifies?: string) => ({ id, kind, requirementIds, after, ...(verifies ? { verifies } : {}) });
@@ -239,4 +239,28 @@ test("graphkit-plain (finding 14): a revision that hands the stuck build to the 
       { id: "again", after: ["fix"], replaces: "s9" },
     ],
   );
+});
+
+test("an acceptance criterion about how the work is made is proven by the plan's record, never by a check", () => {
+  // code-team-mini on the real site: “spec-first” was a criterion a verify step had to pass, with no history to prove it from.
+  const specFirst = { id: "spec-first", text: "The tester writes the tests from the spec before the coder changes wc_tool.py" };
+  assert.equal(recordCriterion(specFirst), true, "its words say it is the order of work");
+  assert.equal(recordCriterion({ id: "a3", text: "Tests come first", proof: "record" }), true, "or the lead said so");
+  assert.equal(recordCriterion({ id: "json", text: "--json prints only a JSON array, in the order given", proof: "test" }), false);
+  assert.equal(recordCriterion({ id: "order", text: "Output keeps the order of the files" }), false);
+  assert.equal(proofOf(specFirst), "record");
+  assert.equal(proofOf({ id: "spec-first", text: "Spec-first order", proof: "inspection" }), "record", "what a check cannot see is not inspected");
+  assert.equal(proofOf({ id: "json", text: "JSON output", proof: "test" }), "test");
+  // A plan with only build steps and a record criterion needs no check for it; its outcome criteria still do.
+  const plan: PlanShape = {
+    requirements: [{ id: "R1", acceptance: [{ id: "json", text: "--json prints a JSON array" }, specFirst] }],
+    deferred: [],
+    constraints: {},
+    steps: [step("tests", "build", ["R1"]), step("code", "build", ["R1"], ["tests"])],
+  };
+  const problems = validatePlan(plan).join(" ");
+  assert.match(problems, /Acceptance “json” of “R1” must be checked/);
+  assert.doesNotMatch(problems, /“spec-first” of “R1” must be checked/);
+  assert.deepEqual(validatePlan({ ...plan, steps: [...plan.steps, step("t1", "verify", ["R1"], ["code"], "code")] }), []);
+  assert.ok(PROOF_KINDS.includes("record"));
 });
