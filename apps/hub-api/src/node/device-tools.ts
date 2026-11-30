@@ -27,7 +27,7 @@ import { BROWSER_TOOLS } from "../browser/tool-specs.js";
 import { graphTools } from "../assistant/tools/graph.js";
 import { webPageTools } from "../assistant/tools/web-page.js";
 import { trustForIngested } from "../bridge/text.js";
-import { COMPUTER_FOUND, COMPUTER_NOTHING, computerSearchInput, computerSearchResults, LOCAL_ONLY_NOTHING, webLocalOnly } from "../assistant/tools/computer-web.js";
+import { COMPUTER_FOUND, computerNothing, computerSearchInput, computerSearchResults, LOCAL_ONLY_NOTHING, webLocalOnly } from "../assistant/tools/computer-web.js";
 import { findInSnapshot } from "../browser/find.js";
 import { flightQuery, FLIGHTS_NOT_SHOP } from "../browser/flights/parse.js";
 import { moneyClick, moneyClickAt, moneyClickMessage, moneyInForm, moneyOnPage, refLabel, unknownTargetMessage } from "../browser/risky.js";
@@ -1205,7 +1205,7 @@ function computerFirstWebTools(send: (ctx: ToolContext, computer: string | undef
         if (answer?.kind === "as-is") return answer.value;
         const results = answer?.kind === "answer" ? computerSearchResults(answer.result) : [];
         if (answer?.kind === "answer" && (results.length || webLocalOnly())) {
-          return toolOk(results.length ? COMPUTER_FOUND(results.length) : COMPUTER_NOTHING, { results, provider: "computer", tried: answer.result.tried, note: answer.summary, ...trustForIngested("web") });
+          return toolOk(results.length ? COMPUTER_FOUND(results.length) : computerNothing(answer.summary), { results, provider: "computer", tried: answer.result.tried, note: answer.summary, ...trustForIngested("web") });
         }
         if (webLocalOnly()) return toolOk(LOCAL_ONLY_NOTHING, { results: [], provider: "unavailable" });
       }

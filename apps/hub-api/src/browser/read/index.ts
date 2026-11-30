@@ -281,7 +281,7 @@ export function robotsRules(text: string): { disallow: string[]; allow: string[]
       inGroup = true;
       const rule = value!.trim();
       const list = field === "disallow" ? out.disallow : out.allow;
-      if (forAll && rule && rule.length <= ROBOTS_RULE_CHARS && list.length < ROBOTS_RULES) list.push(rule);
+      if (forAll && rule && rule.length <= ROBOTS_RULE_CHARS && list.length < ROBOTS_RULES) list.push(robotsPath(rule));
     }
   }
   return out;
@@ -309,9 +309,30 @@ export function robotsMatch(rule: string, path: string): boolean {
   return path.indexOf(last, at) >= 0;
 }
 
-/** Whether robots.txt lets every crawler read this path (the longest matching rule wins; Allow wins a tie). */
+/**
+ * A path, or a robots.txt rule, in the form RFC 9309 §2.2.2 compares them: anything outside printable ASCII
+ * percent-encoded as UTF-8, an encoded unreserved character decoded (`%7E` is `~`, `%62` is `b`) and the hex of the
+ * rest in capitals (`%e3` is `%E3`). A rule's `*` and `$` stay as they are.
+ */
+export function robotsPath(value: string): string {
+  return value
+    .replace(/[^\x21-\x7e]/gu, (char) => {
+      try {
+        return encodeURIComponent(char);
+      } catch {
+        return "";
+      }
+    })
+    .replace(/%([0-9a-f]{2})/gi, (_whole, hex: string) => {
+      const char = String.fromCharCode(Number.parseInt(hex, 16));
+      return /^[A-Za-z0-9\-._~]$/.test(char) ? char : `%${hex.toUpperCase()}`;
+    });
+}
+
+/** Whether robots.txt lets every crawler read this path (the longest matching rule wins; Allow wins a tie). Rules from `robotsRules`. */
 export function robotsAllow(path: string, rules: { disallow: string[]; allow: string[] }): boolean {
-  const matches = (rule: string) => robotsMatch(rule, path);
+  const normal = robotsPath(path);
+  const matches = (rule: string) => robotsMatch(rule, normal);
   const deny = rules.disallow.filter(matches).sort((a, b) => b.length - a.length)[0];
   const allow = rules.allow.filter(matches).sort((a, b) => b.length - a.length)[0];
   return !deny || (allow !== undefined && allow.length >= deny.length);

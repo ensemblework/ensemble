@@ -13,15 +13,12 @@
  * the work's tabs from a one-off address of this computer while they last (browser/local-pages.ts);
  * the work reads that address as the page's file: URL.
  */
-import { lookup as dnsLookup } from "node:dns/promises";
 import { EventEmitter } from "node:events";
-import { isIP } from "node:net";
 import { constants as fsConstants } from "node:fs";
 import { open as openFile, realpath, rm, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, relative, sep } from "node:path";
 import { chromium, devices, type Browser, type BrowserContext, type Download, type ElementHandle, type Locator, type Page } from "playwright-core";
 import { redactRequestUrl } from "../lib/redact.js";
-import { privateAddress } from "../lib/private-address.js";
 import { videoEncoder } from "../capture/encoder.js";
 import { RealtimeRecording } from "../capture/frames.js";
 import { CaptureError, DEFAULT_MAX_DURATION_MS, reserveFile, slugName, stillFile, VideoEncoder, type MediaFile } from "../capture/media.js";
@@ -34,6 +31,7 @@ import { interactiveSnapshot } from "./interactive.js";
 import { LocalPageError, LocalPageServer, localPagePath, resolveLocalPage, type LocalPage } from "./local-pages.js";
 import { browserLook, HIDE_WEBDRIVER, IGNORED_DEFAULT_ARGS, LAUNCH_ARGS } from "./launch.js";
 import { readableSnapshot, scanPage, sensitiveMasks } from "./page-scan.js";
+import { publicAddress, startPublicProxy, type PublicProxy } from "./public-proxy.js";
 import { browserProfileDir, ensembleDataHome, isProfileName, signInProfileDir } from "./paths.js";
 import { hasSecrets, hideSecrets, holdReason, SECRET_MIN_LENGTH, siteRule, type PrivacyRules } from "./privacy.js";
 import { restoreSessionCookies, saveSessionCookies, SESSION_COOKIES_EVERY_MS } from "./session-cookies.js";
@@ -101,24 +99,22 @@ export type OpenOptions = {
   /** Close cookie banners and pop-ups once it loads (browser/hygiene.ts). */
   clean?: boolean;
   /**
-   * Only the public web (web_search, web_read): every request of the tab to a private, loopback or link-local address
-   * is aborted, and a response that came from one marks the tab (`reachedPrivate`). Ensemble's own reads only.
+   * Ensemble's own profiles (`ENSEMBLE_PROFILES`), for web_search and web_read: never a name a tool call may give.
+   * Such a profile reaches only the public web (browser/public-proxy.ts).
    */
-  publicOnly?: boolean;
-  /** Ensemble's own profiles (`search`): never a name a tool call may give. */
   ensembleProfile?: boolean;
 };
 
-/** Profiles only Ensemble's own reads use (web_search, web_read): a tool call cannot open them or sign in there. */
+/**
+ * Profiles only Ensemble's own reads use (web_search, web_read): a tool call cannot open them or sign in there, and
+ * their browser reaches only the public web. Every request it makes, redirect hops, popups, WebSockets and workers
+ * included, goes through a proxy that connects to public addresses only (browser/public-proxy.ts); service workers are
+ * blocked, and a popup closes at once.
+ */
 export const ENSEMBLE_PROFILES = new Set(["search"]);
 
-/** Whether an address is on the public web (web_read's refusals), resolving its name now. */
-export function isPublicUrl(url: string, names: Map<string, Promise<boolean>> = new Map()): Promise<boolean> {
-  return publicRequest(url, names);
-}
-
-/** Whether a request's address is on the public web: an IP literal checked as it is, a name by every address it resolves to. */
-async function publicRequest(url: string, names: Map<string, Promise<boolean>>): Promise<boolean> {
+/** Whether an address is on the public web (web_read's refusals), resolving its name now (browser/public-proxy.ts). */
+export async function isPublicUrl(url: string, names: Map<string, Promise<boolean>> = new Map()): Promise<boolean> {
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -127,15 +123,10 @@ async function publicRequest(url: string, names: Map<string, Promise<boolean>>):
   }
   if (parsed.protocol === "data:" || parsed.protocol === "blob:" || url === "about:blank") return true;
   if (!/^(?:https?|wss?):$/.test(parsed.protocol)) return false;
-  const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  if (isIP(host)) return !privateAddress(host);
-  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) return false;
+  const host = parsed.hostname.toLowerCase();
   let known = names.get(host);
   if (!known) {
-    known = dnsLookup(host, { all: true, verbatim: true }).then(
-      (rows) => rows.length > 0 && rows.every((row) => !privateAddress(row.address)),
-      () => false,
-    );
+    known = publicAddress(host).then((address) => address !== null);
     names.set(host, known);
   }
   return known;
@@ -197,6 +188,8 @@ export type BrokerOptions = {
   platform?: string;
   now?: () => number;
   log?: (message: string) => void;
+  /** Tests only: hosts on this computer that Ensemble's own profile may reach as if public (a fake site on 127.0.0.1). */
+  publicHostsForTests?: string[];
 };
 
 type ContextEntry = {
@@ -209,6 +202,8 @@ type ContextEntry = {
   tracing: { operation: string; tab: string; held: string | null; timer: NodeJS.Timeout } | null;
   /** A profile's session cookies are written this often (browser/session-cookies.ts). */
   cookieTimer?: NodeJS.Timeout;
+  /** Ensemble's own profile: the proxy that keeps it to the public web (browser/public-proxy.ts). */
+  proxy?: PublicProxy;
 };
 
 type Recording = { kind: "video"; video: RealtimeRecording; watch: { held: string | null; never: boolean; rules: PrivacyRules } } | { kind: "trace" };
@@ -377,9 +372,6 @@ export class BrowserBroker {
   private readonly launching = new Map<string, Promise<ContextEntry>>();
   private readonly tabs = new Map<string, Tab>();
   private readonly pageTabs = new WeakMap<Page, Tab>();
-  /** Tabs kept to the public web (`keepPublic`), and those of them that got an answer from a private address. */
-  private readonly publicTabs = new Set<string>();
-  private readonly privateTabs = new Set<string>();
   private readonly operations = new Map<string, Operation>();
   private readonly finished = new Map<string, MediaFile[]>();
   /** Page folders served to an operation's tabs (browser/local-pages.ts), by operation and folder. */
@@ -645,6 +637,11 @@ export class BrowserBroker {
   private async launchProfile(key: string, profile: string, headless: boolean): Promise<ContextEntry> {
     const platform = this.options.platform ?? process.platform;
     const args = [...LAUNCH_ARGS, ...(!headless && platform === "linux" ? ["--ozone-platform-hint=auto"] : []), ...(this.options.args ?? [])];
+    // Ensemble's own profile: all of its network through the public-only proxy, this computer's own addresses too
+    // (`<-loopback>`), and no WebRTC that would go around it.
+    const ensembleOwn = ENSEMBLE_PROFILES.has(profile.toLowerCase());
+    const proxy = ensembleOwn ? await startPublicProxy({ allowForTests: this.options.publicHostsForTests, log: (line) => this.log(`search profile: ${line}`) }) : undefined;
+    if (proxy) args.push(`--proxy-server=${proxy.url}`, "--proxy-bypass-list=<-loopback>", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp");
     let context: BrowserContext;
     try {
       const executablePath = this.executable(headless);
@@ -652,7 +649,8 @@ export class BrowserBroker {
         executablePath,
         headless,
         viewport: DEFAULT_VIEWPORT,
-        acceptDownloads: true,
+        acceptDownloads: !ensembleOwn,
+        ...(ensembleOwn ? { serviceWorkers: "block" as const } : {}),
         args,
         ignoreDefaultArgs: IGNORED_DEFAULT_ARGS,
         ...browserLook({ executablePath, platform }),
@@ -661,6 +659,7 @@ export class BrowserBroker {
         handleSIGHUP: false,
       });
     } catch (error) {
+      await proxy?.close();
       if (error instanceof BrowserError) throw error;
       const message = error instanceof Error ? error.message.split("\n")[0]! : String(error);
       throw new BrowserError("unavailable", /ProcessSingleton|SingletonLock|profile.*in use/i.test(message) ? `The browser profile "${profile}" is open in another Chromium. Close it first.` : `The browser did not start: ${message}`);
@@ -669,7 +668,7 @@ export class BrowserBroker {
     // Sign-ins for the session only survive a restart: their cookies come back, and are kept as they change.
     const profileDir = browserProfileDir(profile, this.dataHome());
     const restored = await restoreSessionCookies(context, profileDir);
-    const entry: ContextEntry = { key, profile, owner: null, context, headless, idleSince: this.now(), tracing: null };
+    const entry: ContextEntry = { key, profile, owner: null, context, headless, idleSince: this.now(), tracing: null, ...(proxy ? { proxy } : {}) };
     entry.cookieTimer = setInterval(() => void saveSessionCookies(entry.context, profileDir), SESSION_COOKIES_EVERY_MS);
     entry.cookieTimer.unref();
     this.watchContext(entry);
@@ -707,6 +706,7 @@ export class BrowserBroker {
     this.contexts.set(entry.key, entry);
     entry.context.on("close", () => {
       if (entry.cookieTimer) clearInterval(entry.cookieTimer);
+      void entry.proxy?.close();
       if (this.contexts.get(entry.key) === entry) this.contexts.delete(entry.key);
       for (const tab of [...this.tabs.values()]) if (tab.entry === entry && !tab.moving) this.lost(tab, "browser");
     });
@@ -786,7 +786,9 @@ export class BrowserBroker {
       if (tab.downloads.length > 10) tab.downloads.shift();
     });
     page.on("popup", (popup) => {
-      if (this.tabsOf(operation).length < this.options.maxTabsPerOperation) this.register(popup, operation, tab.entry, tab);
+      // Ensemble's own reads open no other page.
+      if (tab.entry.proxy) void popup.close().catch(() => undefined);
+      else if (this.tabsOf(operation).length < this.options.maxTabsPerOperation) this.register(popup, operation, tab.entry, tab);
       else void popup.close().catch(() => undefined);
     });
     page.on("close", () => {
@@ -846,8 +848,6 @@ export class BrowserBroker {
   private forgetTab(tab: Tab, by: TabClosedBy = "page"): void {
     if (this.tabs.get(tab.id) !== tab) return;
     this.tabs.delete(tab.id);
-    this.publicTabs.delete(tab.id);
-    this.privateTabs.delete(tab.id);
     this.events.emit("tabClosed", { tab: tab.id, operation: tab.operation, by } satisfies TabClosed);
     if (tab.recording?.kind === "video") void tab.recording.video.stop().catch(() => undefined);
     if (![...this.tabs.values()].some((other) => other.entry === tab.entry)) tab.entry.idleSince = this.now();
@@ -904,7 +904,6 @@ export class BrowserBroker {
       if (ended) await restoreSessionCookies(found.entry.context, browserProfileDir(found.entry.profile!, this.dataHome()));
       if (input.viewport && profile !== null) await tab.page.setViewportSize(input.viewport);
       if (loopbackOnly) await tab.page.route("**/*", (route) => (isLoopbackUrl(route.request().url()) ? route.continue() : route.abort("blockedbyclient")));
-      if (input.publicOnly) await this.keepPublic(tab);
     }
     let status: number | null = null;
     let error: string | undefined;
@@ -1774,29 +1773,9 @@ export class BrowserBroker {
     return this.evidenceDir(operation);
   }
 
-  /**
-   * A tab of Ensemble's own reads kept to the public web (`OpenOptions.publicOnly`): its requests to private addresses are
-   * aborted before they are sent, and a response that came from one (a name that resolved differently for the browser)
-   * marks the tab, so its page is never read.
-   */
-  private async keepPublic(tab: Tab): Promise<void> {
-    const names = new Map<string, Promise<boolean>>();
-    this.publicTabs.add(tab.id);
-    await tab.page.route("**/*", async (route) => ((await publicRequest(route.request().url(), names)) ? route.continue() : route.abort("blockedbyclient")));
-    tab.page.on("response", (response) => {
-      void response.serverAddr().then(
-        (server) => {
-          if (server && privateAddress(server.ipAddress)) this.privateTabs.add(tab.id);
-        },
-        () => undefined,
-      );
-    });
-  }
-
-  /** Whether a public-only tab got a response from a private address (`keepPublic`): its page must not be read. */
-  reachedPrivate(operation: string, id: string): boolean {
-    this.tab(operation, id, "observe");
-    return this.privateTabs.has(id) || !this.publicTabs.has(id);
+  /** Whether the tab is in Ensemble's own profile, which reaches only the public web (`ENSEMBLE_PROFILES`). */
+  keptPublic(operation: string, id: string): boolean {
+    return Boolean(this.tab(operation, id, "observe").entry.proxy);
   }
 
   /** Whether the operation browses only this computer's own addresses (`OperationOptions.loopbackOnly`). */
