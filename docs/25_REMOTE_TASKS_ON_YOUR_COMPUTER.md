@@ -596,7 +596,15 @@ Request: `browser_extract {tab? \| url?, focus?, maxChars? = 12,000}`.
 
 ##### Set the browser location
 
-Resolves "Wisconsin", "Madison, WI", "53703", "US", "India" (`browser/location.ts`: a state is its capital's ZIP, about 45 cities their own, a ZIP its state, two letters a US state first, countries by name), sets the browser's geolocation, and on Amazon its "Deliver to" ZIP (its dialog, else the endpoint the dialog calls; read back from the header), on Best Buy its US site
+Resolves "Wisconsin", "Madison, WI", "53703", "US", "India" and world cities, "London" and "Paris, France" (`browser/location.ts`).
+
+- A US state is its capital's ZIP, about 45 US cities their own, a ZIP its state, and two letters a US state first.
+- Countries resolve by name.
+- About 80 major cities outside the US resolve as their country, with their own coordinates and time zone (`WORLD_CITIES`; the result names the time zone). US places come first: "Paris, TX" is Texas.
+- A city in a named country that is not known here ("Leeds, England") takes the country's coordinates, and says so.
+- A place it does not know is refused with what to give instead, and says a place is optional: without it, read the page as it is and answer, and mention the place only if it changed the answer (eval-v2 finding 21).
+
+It sets the browser's geolocation, and on Amazon its "Deliver to" ZIP (its dialog, else the endpoint the dialog calls; read back from the header), on Best Buy its US site
 
 Request: `browser_set_location {location, site?, tab?}`.
 

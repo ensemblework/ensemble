@@ -85,7 +85,12 @@ export type ViewResult = {
 /** The place for a location the owner named, or a clear refusal. */
 export function placeFor(location: string): Place {
   const place = resolveLocation(location);
-  if (!place) throw new BrowserError("bad_input", `“${location.slice(0, 80)}” is not a place Ensemble knows: give a US state, city or ZIP (“Wisconsin”, “Madison, WI”, “53703”) or a country (“India”).`);
+  if (!place) {
+    throw new BrowserError(
+      "bad_input",
+      `“${location.slice(0, 80)}” is not a place Ensemble knows: give a city (“London”, “Madison, WI”), a US state or ZIP (“Wisconsin”, “53703”), or a country (“India”). A place is optional: it only changes what stores and some sites show by place. Without it, read the page as it is and answer; mention the place only if it changed the answer.`,
+    );
+  }
   return place;
 }
 
@@ -443,12 +448,12 @@ export function siteHome(site: string, place: Place): string {
   return checkUrl(/^https?:\/\//i.test(site.trim()) ? site.trim() : `https://${site.trim()}`);
 }
 
-export type SetLocationResult = { location: string; zip?: string; city?: string; state?: string; country: string; shown: string; site?: string; tab?: string; how: string; ok: boolean; note?: string };
+export type SetLocationResult = { location: string; zip?: string; city?: string; state?: string; country: string; timeZone?: string; shown: string; site?: string; tab?: string; how: string; ok: boolean; note?: string };
 
 /** browser_set_location: the place for a tab's site, a named site (opened first), or the browser's location only. */
 export async function setLocation(broker: BrowserBroker, operation: string, input: { tab?: string; location: string; site?: string; profile?: string }): Promise<SetLocationResult> {
   const place = placeFor(input.location);
-  const base = { location: place.label, ...(place.zip ? { zip: place.zip } : {}), ...(place.city ? { city: place.city } : {}), ...(place.state ? { state: place.state } : {}), country: place.country };
+  const base = { location: place.label, ...(place.zip ? { zip: place.zip } : {}), ...(place.city ? { city: place.city } : {}), ...(place.state ? { state: place.state } : {}), country: place.country, ...(place.timeZone ? { timeZone: place.timeZone } : {}), ...(place.note ? { note: place.note } : {}) };
   let tab = input.tab;
   if (!tab && input.site) {
     const home = siteHome(input.site, place);

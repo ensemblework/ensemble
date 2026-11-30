@@ -366,7 +366,8 @@ async function runCall(broker: BrowserBroker, name: string, input: unknown, cont
       case "browser_set_location": {
         const set = await setLocation(broker, context.operation, { tab: a.tab as string | undefined, location: a.location as string, site: a.site as string | undefined });
         const where = set.shown ? ` ${set.site === "amazon" ? "Amazon shows" : "The site shows"} “${set.shown}”.` : "";
-        return { ok: true, summary: `${set.ok ? "Set" : "Could not fully set"} the place to ${set.location}${set.tab ? ` in tab ${set.tab}` : ""}.${where}${set.note ? ` ${set.note}` : ""}`, result: set };
+        const zone = set.timeZone ? ` Its local time zone is ${set.timeZone}.` : "";
+        return { ok: true, summary: `${set.ok ? "Set" : "Could not fully set"} the place to ${set.location}${set.tab ? ` in tab ${set.tab}` : ""}.${where}${zone}${set.note ? ` ${set.note}` : ""}`, result: set };
       }
       case "browser_shop": {
         // Flights are not a store's products: their search sites answer browser_flights, look only.
