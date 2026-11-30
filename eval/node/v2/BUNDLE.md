@@ -60,7 +60,7 @@ Approvals, questions, plan cards and status rows the owner had to look at are ro
 {"t": "00:11:40", "kind": "coding_agent", "detail": "copilot-cli mai-code-2: fix counter", "by": "coder"}
 ```
 
-`kind` is one of: `search` (a web search), `fetch` (a page read without a browser), `browser` (a real browser page: open, click, read), `desktop` (an app opened or driven on a screen), `screenshot`, `recording`, `coding_agent` (a coding session started; `detail` names the agent and model), `shell` (a command run on the computer), `file_write`, `file_read`, `artifact` (a file, picture or video sent to the owner), `card` (the owner was asked to approve or answer), `delegate` (work handed to another agent or member), `memory`, `other`. `by` is the role (assistant, lead, coder, tester, reviewer, researcher, writer), never a product name.
+`kind` is one of: `search` (a web search), `fetch` (a page read through a reading tool: `hub_read_web_page`, or the computer's `web_read` and `web_map`, which may render the page in a browser behind the scenes), `browser` (a real browser page: open, click, read), `desktop` (an app opened or driven on a screen), `screenshot`, `recording`, `coding_agent` (a coding session started; `detail` names the agent and model), `shell` (a command run on the computer), `file_write`, `file_read`, `artifact` (a file, picture or video sent to the owner), `card` (the owner was asked to approve or answer), `delegate` (work handed to another agent or member), `memory`, `other`. `by` is the role (assistant, lead, coder, tester, reviewer, researcher, writer), never a product name.
 
 ## metrics.json
 
