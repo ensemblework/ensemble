@@ -729,7 +729,7 @@ test("a computer tool that runs a command is never read-only, and every read-onl
   assert.equal(readsOnly(tools.find((tool) => tool.name === "computer_terminal_screenshot")), false, "it runs any command");
   const reads = tools.filter((tool) => readsOnly(tool)).map((tool) => tool.name).sort();
   assert.deepEqual(reads, [
-    "browser_console", "browser_extract", "browser_fetch", "browser_find", "browser_login_check", "browser_network_errors", "browser_screenshot", "browser_shop", "browser_snapshot", "browser_tabs", "browser_view", "browser_wait",
+    "browser_console", "browser_extract", "browser_fetch", "browser_find", "browser_flights", "browser_login_check", "browser_network_errors", "browser_screenshot", "browser_shop", "browser_snapshot", "browser_tabs", "browser_view", "browser_wait",
     "capture_apps", "capture_check", "capture_screenshot", "capture_status",
     "computer_git", "computer_run_output",
     "desktop_apps", "desktop_observe", "desktop_status", "desktop_zoom",

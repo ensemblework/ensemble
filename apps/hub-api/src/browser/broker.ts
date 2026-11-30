@@ -8,6 +8,10 @@
  * can drive or read it. Leases end with inactivity: the janitor closes expired tabs and browsers
  * left idle. A tab marked sensitive (a sign-in or a takeover) refuses every capture and every
  * action except waiting for a URL, and its live view pauses.
+ *
+ * A page file in a folder the work may read (`localRoots`) opens by its path or file: URL, served to
+ * the work's tabs from a one-off address of this computer while they last (browser/local-pages.ts);
+ * the work reads that address as the page's file: URL.
  */
 import { EventEmitter } from "node:events";
 import { constants as fsConstants } from "node:fs";
@@ -24,6 +28,7 @@ import { chartDrawn, findFocus, placeForShot, usableClip, type FocusShot } from 
 import { humanCheck } from "./human-check.js";
 import { cleanPage } from "./hygiene.js";
 import { interactiveSnapshot } from "./interactive.js";
+import { LocalPageError, LocalPageServer, localPagePath, resolveLocalPage, type LocalPage } from "./local-pages.js";
 import { browserLook, HIDE_WEBDRIVER, IGNORED_DEFAULT_ARGS, LAUNCH_ARGS } from "./launch.js";
 import { readableSnapshot, scanPage, sensitiveMasks } from "./page-scan.js";
 import { browserProfileDir, ensembleDataHome, isProfileName, signInProfileDir } from "./paths.js";
@@ -126,6 +131,11 @@ export type OperationOptions = {
    * (localhost, 127.0.0.0/8, ::1); every other request is aborted.
    */
   loopbackOnly?: boolean;
+  /**
+   * Folders whose page files the work may open by path or file: URL (a run's folder, a folder the
+   * owner shares): each is served to the work's tabs alone, never as file: (browser/local-pages.ts).
+   */
+  localRoots?: string[];
 };
 
 export type BrokerOptions = {
@@ -244,16 +254,16 @@ function within(root: string, path: string): boolean {
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel) && !rel.startsWith(`..${sep}`));
 }
 
-/** Only web pages: `file:`, `chrome:`, `javascript:` and the like would reach past the browser. */
+/** Only web pages: `file:`, `chrome:`, `javascript:` and the like would reach past the browser (page files open through `open`'s folders instead). */
 export function checkUrl(url: string): string {
   if (url === "about:blank") return url;
   let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
-    throw new BrowserError("bad_input", `"${url.slice(0, 200)}" is not a full URL. Give one starting with http:// or https://.`);
+    throw new BrowserError("bad_input", `"${url.slice(0, 200)}" is not a full URL. Give one starting with http:// or https://, or a page file's full path.`);
   }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new BrowserError("refused", `The browser opens http and https pages only, not ${parsed.protocol} addresses.`);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new BrowserError("refused", `The browser opens http and https pages, and page files in the folders this work may read by their full path, not ${parsed.protocol} addresses.`);
   return parsed.toString();
 }
 
@@ -327,6 +337,8 @@ export class BrowserBroker {
   private readonly pageTabs = new WeakMap<Page, Tab>();
   private readonly operations = new Map<string, Operation>();
   private readonly finished = new Map<string, MediaFile[]>();
+  /** Page folders served to an operation's tabs (browser/local-pages.ts), by operation and folder. */
+  private readonly localServers = new Map<string, { operation: string; starting: Promise<LocalPageServer>; server?: LocalPageServer }>();
   private privateBrowser: Promise<Browser> | null = null;
   private reader: CleanReader | null = null;
   private janitor: NodeJS.Timeout | null = null;
@@ -462,7 +474,68 @@ export class BrowserBroker {
 
   /** A page address as an agent may read it: secret query values, saved secrets and key shapes hidden. */
   private safeUrl(url: string, rules: PrivacyRules): string {
-    return hideSecrets(redactRequestUrl(url), rules);
+    return hideSecrets(redactRequestUrl(this.shownLocal(url)), rules);
+  }
+
+  // ── page files (browser/local-pages.ts) ──────────────────────────────────
+
+  /** The page a path or file: URL names, in one of the operation's folders; refused with what to do instead. */
+  private async localPage(operation: string, address: string): Promise<LocalPage> {
+    try {
+      return await resolveLocalPage(address, this.op(operation).options.localRoots ?? []);
+    } catch (error) {
+      if (error instanceof LocalPageError) throw new BrowserError(error.code, error.message);
+      throw error;
+    }
+  }
+
+  /** The address a page is served at for this operation: its folder's server, started on first use. */
+  private async serveLocal(operation: string, page: LocalPage): Promise<string> {
+    const key = `${operation}\0${page.root}`;
+    let entry = this.localServers.get(key);
+    if (!entry) {
+      const started: { operation: string; starting: Promise<LocalPageServer>; server?: LocalPageServer } = { operation, starting: LocalPageServer.start(page.root) };
+      started.starting.then(
+        (server) => (started.server = server),
+        () => this.localServers.delete(key),
+      );
+      this.localServers.set(key, started);
+      entry = started;
+    }
+    return (await entry.starting).url(page);
+  }
+
+  /** Stops the operation's page servers once none of its tabs is left. */
+  private async stopLocal(operation: string): Promise<void> {
+    if (this.tabsOf(operation).length) return;
+    for (const [key, entry] of [...this.localServers]) {
+      if (entry.operation !== operation) continue;
+      this.localServers.delete(key);
+      await (await entry.starting.catch(() => null))?.stop().catch(() => undefined);
+    }
+  }
+
+  /** A served page's address as the file: URL of what it shows; any other address as it is. */
+  private shownLocal(url: string): string {
+    if (!this.localServers.size || !/^http:\/\/[0-9a-f]{32}\.localhost:/i.test(url)) return url;
+    for (const entry of this.localServers.values()) {
+      const file = entry.server?.fileUrl(url);
+      if (file) return file;
+    }
+    return url;
+  }
+
+  /**
+   * The file a served address of this operation shows, or null: an address the work copied from a
+   * snapshot is the same page file, judged as its folder (device-tools/capture.ts).
+   */
+  localFile(operation: string, url: string): string | null {
+    for (const entry of this.localServers.values()) {
+      if (entry.operation !== operation) continue;
+      const file = entry.server?.fileUrl(url);
+      if (file) return file;
+    }
+    return null;
   }
 
   private info(tab: Tab, rules: PrivacyRules = {}): TabInfo {
@@ -651,16 +724,16 @@ export class BrowserBroker {
     const at = () => new Date(this.now()).toISOString();
     page.on("console", (message) => {
       const location = message.location();
-      push(tab.consoleLog, { at: at(), type: message.type(), text: message.text().slice(0, 4_000), location: location.url ? `${redactRequestUrl(location.url)}:${location.lineNumber}` : undefined });
+      push(tab.consoleLog, { at: at(), type: message.type(), text: message.text().slice(0, 4_000), location: location.url ? `${redactRequestUrl(this.shownLocal(location.url))}:${location.lineNumber}` : undefined });
     });
     page.on("pageerror", (error) => push(tab.consoleLog, { at: at(), type: "pageerror", text: `${error.name}: ${error.message}`.slice(0, 4_000) }));
     page.on("requestfailed", (request) => {
-      push(tab.network, { at: at(), method: request.method(), url: redactRequestUrl(request.url()).slice(0, 2_000), failure: request.failure()?.errorText ?? "failed", resourceType: request.resourceType() });
+      push(tab.network, { at: at(), method: request.method(), url: redactRequestUrl(this.shownLocal(request.url())).slice(0, 2_000), failure: request.failure()?.errorText ?? "failed", resourceType: request.resourceType() });
     });
     page.on("response", (response) => {
       if (response.status() < 400) return;
       const request = response.request();
-      push(tab.network, { at: at(), method: request.method(), url: redactRequestUrl(response.url()).slice(0, 2_000), status: response.status(), resourceType: request.resourceType() });
+      push(tab.network, { at: at(), method: request.method(), url: redactRequestUrl(this.shownLocal(response.url())).slice(0, 2_000), status: response.status(), resourceType: request.resourceType() });
     });
     page.on("download", (download) => {
       tab.downloads.push(download);
@@ -732,6 +805,7 @@ export class BrowserBroker {
     if (![...this.tabs.values()].some((other) => other.entry === tab.entry)) tab.entry.idleSince = this.now();
     const op = this.operations.get(tab.operation);
     if (op) this.updateLive(op);
+    void this.stopLocal(tab.operation);
   }
 
   private async closeTab(tab: Tab, by: TabClosedBy): Promise<void> {
@@ -756,9 +830,11 @@ export class BrowserBroker {
   }
 
   async open(operation: string, url: string, input: OpenOptions = {}): Promise<TabInfo & { status: number | null; error?: string; note?: string; dismissed?: string[] }> {
-    const target = checkUrl(url);
+    // A page file opens from its folder's address on this computer (browser/local-pages.ts), never as file:.
+    const local = localPagePath(url) ? await this.localPage(operation, url) : null;
+    const target = local ? "" : checkUrl(url);
     const loopbackOnly = this.op(operation).options.loopbackOnly === true;
-    if (loopbackOnly && target !== "about:blank" && !isLoopbackUrl(target)) {
+    if (!local && loopbackOnly && target !== "about:blank" && !isLoopbackUrl(target)) {
       throw new BrowserError("refused", "This work has the internet off: the browser opens only this computer's own addresses (localhost).");
     }
     let tab: Tab;
@@ -783,18 +859,19 @@ export class BrowserBroker {
     }
     let status: number | null = null;
     let error: string | undefined;
+    const address = local ? await this.serveLocal(operation, local) : target;
     // Capture's frame-stepped video controls the page's time from its first script.
     if (input.clock) await tab.page.clock.install();
-    if (target !== "about:blank") {
+    if (address !== "about:blank") {
       try {
-        const response = await tab.page.goto(target, { waitUntil: "domcontentloaded", timeout: 30_000 });
+        const response = await tab.page.goto(address, { waitUntil: "domcontentloaded", timeout: 30_000 });
         status = response?.status() ?? null;
       } catch (failure) {
         error = (failure instanceof Error ? failure.message : String(failure)).split("\n")[0]!.replace(/^page\.goto: /, "");
       }
     }
     // This computer's own addresses are apps under test: their dialogs stay as they are.
-    const dismissed = input.clean && target !== "about:blank" && !error && !isLoopbackUrl(target) ? (await cleanPage(tab.page, { moment: "load" })).dismissed : [];
+    const dismissed = input.clean && address !== "about:blank" && !error && !isLoopbackUrl(address) ? (await cleanPage(tab.page, { moment: "load" })).dismissed : [];
     return { ...(await this.describe(tab)), status, ...(error ? { error } : {}), ...(note ? { note } : {}), ...(dismissed.length ? { dismissed } : {}) };
   }
 
@@ -852,7 +929,7 @@ export class BrowserBroker {
   async snapshot(operation: string, id: string, input: { maxChars?: number; mode?: "full" | "interactive" } = {}): Promise<{ tab: string; url: string; title: string; snapshot: string; truncated: boolean; mode?: "interactive" }> {
     const tab = this.tab(operation, id, "observe");
     const rules = await this.rules();
-    if (siteRule(tab.page.url(), rules) === "never") throw new BrowserError("refused", "The owner marked this site as never captured, so it cannot be read either.");
+    if (siteRule(tab.page.url(), rules) === "never") throw new BrowserError("refused", "The owner marked this site as never captured, so it cannot be read either: do not read it any other way (no archive or third-party copy); tell your owner instead.");
     let text: string;
     try {
       text = await readableSnapshot(tab.page, rules);
@@ -1609,6 +1686,7 @@ export class BrowserBroker {
       this.privateBrowser = null;
       await (await browser.catch(() => null))?.close().catch(() => undefined);
     }
+    for (const operation of new Set([...this.localServers.values()].map((entry) => entry.operation))) await this.stopLocal(operation);
     for (const op of [...this.operations.values()]) {
       if (!this.tabsOf(op.id).length && now - op.lastUsed >= this.options.leaseMs) {
         this.stopLive(op);
@@ -1697,6 +1775,8 @@ export class BrowserBroker {
     const browser = this.privateBrowser;
     this.privateBrowser = null;
     if (browser) await (await browser.catch(() => null))?.close().catch(() => undefined);
+    for (const entry of [...this.localServers.values()]) await (await entry.starting.catch(() => null))?.stop().catch(() => undefined);
+    this.localServers.clear();
     this.operations.clear();
   }
 }

@@ -782,6 +782,8 @@ const CaptureCall = {
   uploadId: text(100).min(1),
   /** Whether it may use the internet (the node's run profile): without, only this computer's own addresses. */
   network: z.boolean().default(true),
+  /** A helper's folders (labels or full paths): its page files open only from these, judged here by real paths. */
+  pageFolders: z.array(text(1000)).max(20).optional(),
 };
 
 /**
@@ -989,13 +991,37 @@ export type NodeToolRequest = z.infer<typeof NodeToolRequest>;
  * `capabilities.browser`: this computer answers a node's browser and capture tools (`node.tool.request`,
  * protocol 7). 2: the web tools too (`WEB_TOOLS`), focused screenshots, interactive snapshots and page hygiene.
  * 3: `browser_select_option`, `browser_find` and `textGone` on the computer itself, and its own buy/book click check.
+ * 4: `browser_flights`, and `browser_shop` refuses flights.
  */
-export const BROWSER_API = 3;
+export const BROWSER_API = 4;
 /** The `capabilities.browser` from which a computer chooses dropdown options. */
 export const SELECT_API = 3;
+/** The `capabilities.browser` from which a computer looks up flights (`browser_flights`). */
+export const FLIGHTS_API = 4;
 
 /** The browser tools a computer has from `capabilities.browser` 2 on. */
 export const WEB_TOOLS: readonly string[] = ["browser_view", "browser_fetch", "browser_extract", "browser_set_location", "browser_shop"];
+
+/**
+ * What a desktop screenshot shows, as the computer read it at the moment of its picture when it held it
+ * for its owner's preview (desktop/control/owner-asked.ts `shownOnScreen`): the screen, whether all of it,
+ * the app in front and its window, whether that app is a browser, the other apps with a window showing,
+ * the sensitive apps among them, and why it stays held whatever the owner asked (`flagged`). The server
+ * releases it without the preview only when the owner's own message this turn asked for exactly it
+ * (`ownerAskedFor`). A recording carries none: it always keeps the preview.
+ */
+export const ShownOnScreen = z.object({
+  screen: z.enum(["agent", "owner"]),
+  whole: z.boolean(),
+  app: text(200).nullable(),
+  appId: text(200).nullable(),
+  window: text(300).nullable(),
+  browser: z.boolean(),
+  others: z.array(text(200)).max(40),
+  sensitive: z.array(z.object({ name: text(200), category: text(40) })).max(40),
+  flagged: text(300).nullable(),
+});
+export type ShownOnScreen = z.infer<typeof ShownOnScreen>;
 
 /** What a node's browser, capture or desktop tool call answers: the tool's summary and result, and the files it kept as evidence. */
 export const NodeCaptureAnswer = z.object({
@@ -1004,7 +1030,7 @@ export const NodeCaptureAnswer = z.object({
   result: z.unknown().optional(),
   error: z.object({ code: text(40), message: text(2000) }).optional(),
   evidence: z
-    .array(z.object({ id: z.string().uuid(), name: text(200), kind: text(20), held: z.boolean(), holdReason: text(300).nullish(), local: z.boolean(), variantOf: z.string().uuid().nullish() }))
+    .array(z.object({ id: z.string().uuid(), name: text(200), kind: text(20), held: z.boolean(), holdReason: text(300).nullish(), local: z.boolean(), variantOf: z.string().uuid().nullish(), shown: ShownOnScreen.optional() }))
     .max(40)
     .default([]),
   /** Files the computer did not keep (a saved secret's value in it, too large), with why. */

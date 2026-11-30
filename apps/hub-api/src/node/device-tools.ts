@@ -22,14 +22,16 @@ import { openToolRun, quietRun, stopRunOnComputer, swapSignInRun, toolRunOf, too
 import { appendLedger } from "../lib/ledger.js";
 import { loadSettings } from "../lib/settings.js";
 import { truncateText } from "../lib/text.js";
-import { SELECT_API, LIVE_API, LOGIN_CHECKS_API, CodeAnswer, NODE_FILE_MAX_BYTES, NODE_FILES_API, NODE_TOOL_FOREGROUND_MS, NODE_TOOL_MAX_SECONDS, NODE_TOOL_WRITE_BYTES, NODE_TOOLS_OWN_FOLDER, NodeCaptureAnswer, NodeToolAsk, NodeToolRequest, WEB_TOOLS } from "../remote/contract.js";
+import { FLIGHTS_API, SELECT_API, LIVE_API, LOGIN_CHECKS_API, CodeAnswer, NODE_FILE_MAX_BYTES, NODE_FILES_API, NODE_TOOL_FOREGROUND_MS, NODE_TOOL_MAX_SECONDS, NODE_TOOL_WRITE_BYTES, NODE_TOOLS_OWN_FOLDER, NodeCaptureAnswer, NodeToolAsk, NodeToolRequest, WEB_TOOLS } from "../remote/contract.js";
 import { BROWSER_TOOLS } from "../browser/tool-specs.js";
 import { findInSnapshot } from "../browser/find.js";
+import { flightQuery, FLIGHTS_NOT_SHOP } from "../browser/flights/parse.js";
 import { moneyClick, moneyClickAt, moneyClickMessage, moneyInForm, moneyOnPage, refLabel, unknownTargetMessage } from "../browser/risky.js";
 import { CAPTURE_TOOLS } from "../capture/tool-specs.js";
 import { dangerousCommand, dangerousMessage, needsAdministrator } from "../device-tools/dangerous.js";
 import { grantUpload } from "../evidence/grants.js";
-import { postPreviewCard } from "../evidence/held.js";
+import { claimOwnerAsked, postPreviewCard, settleHeld } from "../evidence/held.js";
+import { ownerAskedFor, type OwnerAsked } from "../desktop/control/owner-asked.js";
 import { postLoginCard } from "./logins.js";
 import { replaceSignInRun } from "./device-codes.js";
 import { nodeSaveFileTool, sizeText } from "../assistant/tools/save-file.js";
@@ -97,6 +99,12 @@ export async function toolComputer(prisma: PrismaClient, ownerId: string, name: 
     }
     if (need.browser === "browser_select_option" && caps.browser < SELECT_API) {
       throw new ToolBlockedError(`Update Ensemble on ${device.name} to use browser_select_option: it is too old for it.`, "Your owner updates it there (`ensemble update`, or the desktop app's update). Until then click the dropdown with browser_click and click the option.");
+    }
+    if (need.browser === "browser_flights" && caps.browser < FLIGHTS_API) {
+      throw new ToolBlockedError(
+        `Update Ensemble on ${device.name} to use browser_flights: it is too old for it.`,
+        "Your owner updates it there (`ensemble update`, or the desktop app's update). Until then read Google Flights for the day with browser_extract: https://www.google.com/travel/flights?q=Flights%20to%20DEL%20from%20BLR%20on%202026-12-04%20oneway (your route and day), look only.",
+      );
     }
     if (WEB_TOOLS.includes(need.browser) && caps.browser < 2) {
       throw new ToolBlockedError(`Update Ensemble on ${device.name} to use ${need.browser}: it is too old for it.`, "Your owner updates it there (`ensemble update`, or the desktop app's update). Until then use browser_open and browser_screenshot.");
@@ -774,7 +782,7 @@ export function deviceTools(scope: NodeScope): AnyHubTool[] {
     }),
     // A helper never runs commands as the administrator.
     ...(node.parentNodeId ? [] : [sudoTool(scope)]),
-    ...captureTools(scope),
+    ...captureTools(scope, folders),
     ...liveTools(scope),
     ...desktopTools(scope),
   ];
@@ -848,6 +856,7 @@ function captureTimeout(name: string, input: Record<string, unknown>): number {
   const seconds = typeof input.durationSec === "number" ? Math.min(input.durationSec, 600) : 0;
   if (name === "capture_video") return 120_000 + seconds * 2_000;
   if (name === "browser_shop") return 190_000;
+  if (name === "browser_flights") return 150_000;
   if (name === "browser_view" || name === "browser_extract" || name === "browser_fetch" || name === "browser_set_location") return 120_000;
   return name === "capture_app_start" ? 90_000 : 75_000;
 }
@@ -887,8 +896,25 @@ export async function keepCaptures(ctx: ToolContext, scope: NodeScope, done: Cal
   if (!parsed.success) throw new ToolBlockedError(`${done.device.name} sent an answer that could not be read.`);
   const answer = parsed.data;
   const main = answer.evidence.filter((item) => !item.variantOf);
-  const held = main.filter((item) => item.held);
-  const kept = main.filter((item) => !item.held);
+  // A screenshot skips the preview only when the owner's own message this turn asked for exactly it, one per message (desktop/control/owner-asked.ts).
+  const decided = new Map<string, OwnerAsked>();
+  for (const item of main) if (item.held && item.shown) decided.set(item.id, ownerAskedFor(scope.ownerMessage, { kind: item.kind === "video" ? "video" : "screenshot", shown: item.shown }));
+  const candidates = main.filter((item) => decided.get(item.id)?.release);
+  const released = new Set<string>();
+  if (candidates.length) {
+    const ownerMessageId = (await prisma.nodeTurn.findUnique({ where: { id: scope.turnId }, select: { triggerMessageId: true } }).catch(() => null))?.triggerMessageId ?? null;
+    // One per owner message, claimed in the ledger (`claimOwnerAsked`): the database's record, not this process's.
+    const first = (await claimOwnerAsked(prisma, node.userId, { ownerMessageId, turnId: scope.turnId, evidenceId: candidates[0]!.id, why: decided.get(candidates[0]!.id)!.why }).catch(() => false)) ? candidates[0] : undefined;
+    for (const item of candidates) if (item !== first) decided.set(item.id, { release: false, why: "Only one screenshot per message of your owner goes without the preview; this one waits for it." });
+    if (first) {
+      const settled = await settleHeld(ctx.app, node.userId, [first.id], "approve", { why: decided.get(first.id)!.why, ownerMessageId });
+      for (const id of settled.released) released.add(id);
+      for (const failed of settled.failed) decided.set(failed.id, { release: false, why: `It could not be sent without the preview: ${failed.error}` });
+    }
+  }
+  const held = main.filter((item) => item.held && !released.has(item.id));
+  // Released: uploaded from the computer like any capture, so it shows with the reply.
+  const kept = main.filter((item) => !item.held || released.has(item.id)).map((item) => (released.has(item.id) ? { ...item, held: false, local: false } : item));
   if (held.length) {
     const rows = await prisma.jobEvidence.findMany({ where: { id: { in: held.map((item) => item.id) }, userId: node.userId } });
     await postPreviewCard(ctx.app, {
@@ -910,7 +936,8 @@ export async function keepCaptures(ctx: ToolContext, scope: NodeScope, done: Cal
     answer.ok ? (answer.summary ?? "Done.") : `It did not work: ${answer.error?.message ?? "the tool failed"}`,
     kept.length ? `Kept as your evidence: ${kept.map((item) => `${item.kind} “${item.name}” [${item.id}]${item.local ? " (kept on the computer: evidence upload is off there)" : ""}`).join("; ")}.` : "",
     media.length === 1 ? `This ${NOUNS[media[0]!.kind] ?? "file"} will appear with your reply.` : media.length > 1 ? `These ${media.length} files will appear with your reply (node_show to choose fewer).` : "",
-    held.length ? `Held for your owner to preview first, on a card in this chat: nothing is shown or sent until they send it from the card, and then it shows in this chat by itself. The card asks them; do not ask in your reply.` : "",
+    released.size ? `Sent without your owner's preview: ${[...released].map((id) => decided.get(id)!.why).join(" ")}` : "",
+    held.length ? `Held for your owner to preview first, on a card in this chat: nothing is shown or sent until they send it from the card, and then it shows in this chat by itself. The card asks them; do not ask in your reply.${held.map((item) => decided.get(item.id)).filter((why): why is OwnerAsked => Boolean(why)).map((why) => ` Not sent without the preview: ${why.why}`).join("")}` : "",
     expects && answer.ok && !media.length && !held.length ? `No ${expects} came back, so nothing will show with your reply: never say one is attached or shown. Try again, or tell your owner it did not work.` : "",
     show === "none" && kept.length
       ? `It is in your evidence, not yet in your owner's Ensemble Files: to put it there, call hub_save_file with evidence "${kept[0]!.id}"; to show it in this chat, node_show. Never write a link to it yourself.`
@@ -918,7 +945,7 @@ export async function keepCaptures(ctx: ToolContext, scope: NodeScope, done: Cal
     answer.refused.length ? `Not kept: ${answer.refused.map((item) => `“${item.name}”: ${item.reason}`).join("; ")}.` : "",
   ].filter(Boolean);
   if (!answer.ok) throw new ToolBlockedError(lines.join("\n"));
-  return { answer, lines, evidence: main.map((item) => ({ id: item.id, name: item.name, kind: item.kind, held: item.held })) };
+  return { answer, lines, evidence: main.map((item) => ({ id: item.id, name: item.name, kind: item.kind, held: item.held && !released.has(item.id), ...(decided.has(item.id) ? { ownerAsked: decided.get(item.id)!.release && released.has(item.id), why: decided.get(item.id)!.why } : {}) })) };
 }
 
 /**
@@ -940,7 +967,7 @@ export function refuseEnsembleApp(name: string, input: Record<string, unknown>):
  * they capture is the node's own evidence and comes with its reply; a capture the computer holds
  * waits for the owner's preview card.
  */
-export function captureTools(scope: NodeScope): AnyHubTool[] {
+export function captureTools(scope: NodeScope, folders: readonly string[] = []): AnyHubTool[] {
   const { prisma, node } = scope;
   const specs = [...BROWSER_TOOLS, ...CAPTURE_TOOLS] as ReadonlyArray<{ name: string; description: string; input: z.ZodTypeAny; readOnly?: boolean }>;
   /** One browser or capture call on the computer, as the tool's own (its files kept, its sign-in asked for). */
@@ -952,7 +979,8 @@ export function captureTools(scope: NodeScope): AnyHubTool[] {
       ctx,
       scope,
       computer,
-      { tool, name, input, operation, uploadId: "pending", network: mode.network },
+      // A helper's page files open only from its own folders, judged on the computer by their real paths.
+      { tool, name, input, operation, uploadId: "pending", network: mode.network, ...(folders.length ? { pageFolders: [...folders] } : {}) },
       {
         timeoutMs: captureTimeout(name, input),
         describe: typeof input.url === "string" && name !== "browser_wait" ? `Open ${input.url}` : name === "capture_app_start" ? `Start ${String(input.command ?? "the app")} in ${String(input.cwd ?? "")}` : name,
@@ -999,11 +1027,45 @@ export function captureTools(scope: NodeScope): AnyHubTool[] {
       async run(ctx, raw) {
         const { computer, ...given } = raw as Record<string, unknown> & { computer?: string };
         refuseEnsembleApp(spec.name, given);
+        // Flights are not a store's products, on a computer of any version: browser_flights reads their sites.
+        if (spec.name === "browser_shop" && typeof given.query === "string" && flightQuery(given.query, Array.isArray(given.stores) ? given.stores.filter((store): store is string => typeof store === "string") : [])) {
+          throw new ToolBlockedError(FLIGHTS_NOT_SHOP);
+        }
         let input = given;
         // Every computer understands a text waited away as a text and the state hidden.
         if (spec.name === "browser_wait" && typeof input.textGone === "string") {
           const { textGone, ...rest } = input;
           input = { ...rest, text: textGone, state: "hidden" };
+        }
+        // A page opening is recorded from a blank tab, as three calls every computer answers: a blank tab, the recording, the page.
+        if (spec.name === "browser_record" && input.action === "start" && typeof input.url === "string" && !input.tab) {
+          const { url, ...rest } = input;
+          type Answer = { ok?: boolean; summary?: string; result?: Record<string, unknown>; error?: { message?: string } };
+          const step = async (name: string, args: Record<string, unknown>): Promise<{ answer: Answer } | { done: ToolResult }> => {
+            const called = await send(ctx, computer, name, args, raw);
+            if (isResult(called)) return { done: called };
+            const answer = called.body as Answer;
+            if (answer.ok === false) throw new ToolBlockedError(answer.error?.message ?? `The computer could not do ${name}.`);
+            return { answer };
+          };
+          const opened = await step("browser_open", { url: "about:blank" });
+          if ("done" in opened) return opened.done;
+          const newTab = opened.answer.result?.tab;
+          if (typeof newTab !== "string") throw new ToolBlockedError("The computer opened no tab to record in.", "Open a tab with browser_open, then start the recording with its tab.");
+          const recording = await step("browser_record", { ...rest, tab: newTab, action: "start" });
+          if ("done" in recording) return recording.done;
+          const started = recording.answer;
+          const stop = `Stop it with browser_record {tab: "${newTab}", action: "stop"}.`;
+          let page: { answer: Answer } | { done: ToolResult };
+          try {
+            page = await step("browser_open", { url, tab: newTab });
+          } catch (error) {
+            return toolOk(`${started.summary ?? "Recording."} It started on a blank page, but the page did not open: ${error instanceof Error ? error.message : String(error)} ${stop}`, { tab: newTab, recording: "video" });
+          }
+          if ("done" in page) return page.done;
+          const loaded = page.answer;
+          for (const known of [...SNAPSHOTS.keys()]) if (known.endsWith(`|${newTab}`)) SNAPSHOTS.delete(known);
+          return toolOk(`${started.summary ?? "Recording."} It started on a blank page, then ${(loaded.summary ?? "opened the page.").replace(/^Opened/, "opened")} ${stop}`, { tab: newTab, recording: "video", opened: loaded.result ?? null });
         }
         // browser_find is a snapshot read here, so a computer of any version answers it.
         if (spec.name === "browser_find") {

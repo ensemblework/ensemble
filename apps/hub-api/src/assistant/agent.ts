@@ -99,6 +99,7 @@ import { formatEntityText, linkedRefs, refLink, refsInText, type AssistantRef } 
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { Assembled } from "@ensemble/prompts";
 import type { Redis } from "ioredis";
+import { webSearchLimit } from "./tools/graph.js";
 
 /** Bodies handed back to the model, so one long note cannot eat the window. */
 export const MAX_TOOL_RESULT_CHARS = 6000;
@@ -570,6 +571,8 @@ async function drive(
   const limits = turnLimits(loop, args.provider, args.model, Boolean(args.code));
   const hubTools = (await toolsForTurn(ctx, grants)).filter((tool) => !args.withoutTools?.includes(tool.name) && (!args.onlyTools || args.onlyTools.includes(tool.name)));
   const tools = [...(args.spaces ? args.spaces.wrap(hubTools) : hubTools), ...(args.code ? codeTools : []), ...(args.extraTools ?? []), ...(args.hiddenTools ?? [])].filter((tool) => !subscription || tool.name !== "hub_view_file");
+  // A refused page is read live in the computer's browser before any archive copy (tools/web-page.ts).
+  if (tools.some((tool) => tool.name === "browser_extract")) ctx.liveBrowser = true;
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
   // Every app connected in this space, for the prompt and for routing; empty for a guest.
   const connections = await loadConnections(ctx, tools);
@@ -1958,7 +1961,7 @@ function toolContext(args: AssistantTurnArgs): ToolContext {
     ...(args.code ? { code: args.code } : {}),
     ...(args.toolsOff?.length ? { toolsOff: args.toolsOff } : {}),
     // A node's turn may research at length; the Hub chat's searches are counted (graph.ts, hub_web_search).
-    ...(args.agentPersona === undefined && args.nodeInstructions === undefined ? { turn: { webSearches: 0 } } : {}),
+    ...(args.agentPersona === undefined && args.nodeInstructions === undefined ? { turn: { webSearches: 0, webSearchLimit: webSearchLimit(args.message) } } : {}),
     ...(isSubscriptionProvider(args.provider) ? { ownPlan: true } : {}),
   };
 }

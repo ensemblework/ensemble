@@ -20,7 +20,7 @@ const step = z
   .strict();
 
 const where = {
-  url: z.string().max(4000).optional().describe("web: a page to open in a private tab (a localhost dev server is fine)."),
+  url: z.string().max(4000).optional().describe("web: a page to open in a private tab (a localhost dev server is fine), or a static page file's full path in a folder you work in (no server needed)."),
   tab: z.string().max(20).optional().describe("web: one of this work's browser tabs instead of a URL."),
   app: z.string().max(40).optional().describe("electron or gui: the handle from capture_app_start."),
   window: z.string().max(200).optional().describe("electron or gui: part of the window title, when the app has several."),
@@ -35,7 +35,7 @@ export const CAPTURE_TOOLS = [
     name: "capture_screenshot",
     readOnly: true,
     description:
-      "Save a screenshot to this work's evidence folder. Targets: web (a URL or tab; viewport, device, fullPage, element), electron and gui (an app from capture_app_start, on a private virtual display), terminal (a transcript rendered as PNG or HTML, secrets hidden), desktop (the owner's real screen, through desktop control on Linux; the computer asks them the first time). Password and code fields are masked; an image that may show a secret, a desktop app's window or the owner's screen comes back held for the owner to preview.",
+      "Save a screenshot to this work's evidence folder. Targets: web (a URL or tab; viewport, device, fullPage, element), electron and gui (an app from capture_app_start, on a private virtual display), terminal (a transcript rendered as PNG or HTML, secrets hidden), desktop (the owner's real screen, through desktop control on Linux; the computer asks them the first time). Password and code fields are masked; an image that may show a secret, a desktop app's window or the owner's screen comes back held for the owner to preview (a screenshot of a screen their own message asked for, with nothing flagged, is sent at once; the result says which).",
     input: z
       .object({
         target: z.enum(["web", "electron", "gui", "terminal", "desktop"]),

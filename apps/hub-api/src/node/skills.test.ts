@@ -127,6 +127,11 @@ test("every phrase the old regex skills matched still selects the same skill, by
   assert.equal(first("log into my bank and download last month's statement"), "sign-in");
   assert.equal(first("I logged into Azure but the page is blank"), "sign-in");
   assert.equal(first("send me a screengrab of the pricing page"), "screenshots");
+  // Flights are travel, not shopping, even when the cheapest is asked for.
+  const flights = "Find the cheapest one-way economy flights from Bengaluru (BLR) to Delhi (DEL) for 1 adult next Friday, Friday 4 December 2026: the 3 cheapest options with airline, departure and arrival times, and price in ₹, and the site you got them from. Look only: don't book, sign in, or enter any details.";
+  assert.equal(first(flights), "travel");
+  assert.notEqual(first(flights, (tool) => tool !== "browser_flights"), "travel", "offered only with browser_flights");
+  assert.equal(inlineGuidance(choose(flights), config)?.name, "travel", "its guidance comes in full");
   // The old tests' requests keep their skills, the strongest first.
   const old: Array<[string, string[]]> = [
     ["compare the PS5 prices in Wisconsin at Amazon, Walmart and Best Buy, with screenshots of each store and a table", ["shopping", "screenshots"]],

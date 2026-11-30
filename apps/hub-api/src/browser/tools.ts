@@ -10,6 +10,8 @@ import { BrowserError, type BrowserBroker, type LiveFrame, type TabInfo } from "
 import { askForLogin, checkForLogin, checkLoginOfTab, waitingNote, type LoginPurpose } from "../logins/requests.js";
 import { HUMAN_CHECK_HINT } from "./human-check.js";
 import { dismissedNote } from "./hygiene.js";
+import { flightsSummary, searchFlights } from "./flights/index.js";
+import { flightQuery, FLIGHTS_NOT_SHOP } from "./flights/parse.js";
 import { shopStores, shopSummary } from "./shop/index.js";
 import { BROWSER_TOOLS, inputSchema, type ToolSpec } from "./tool-specs.js";
 import { parseLeniently } from "../assistant/forgiving-input.js";
@@ -31,6 +33,8 @@ export type BrowserToolContext = {
   maxVideoMs?: number;
   /** The work has the internet off: only this computer's own addresses (`OperationOptions.loopbackOnly`). */
   loopbackOnly?: boolean;
+  /** Folders whose page files the work may open by path (`OperationOptions.localRoots`). */
+  localRoots?: string[];
 };
 
 export type BrowserToolName = (typeof BROWSER_TOOLS)[number]["name"];
@@ -165,6 +169,7 @@ async function runCall(broker: BrowserBroker, name: string, input: unknown, cont
       ...(context.onLiveFrame ? { onLiveFrame: context.onLiveFrame } : {}),
       ...(context.maxVideoMs ? { maxVideoMs: context.maxVideoMs } : {}),
       ...(context.loopbackOnly ? { loopbackOnly: true } : {}),
+      ...(context.localRoots ? { localRoots: context.localRoots } : {}),
     });
     if (typeof a.tab === "string" && READS_TAB.has(spec.name)) {
       const tabs = await op.tabs();
@@ -273,6 +278,15 @@ async function runCall(broker: BrowserBroker, name: string, input: unknown, cont
         return { ok: true, summary: log.errors.length ? log.errors.map((entry) => `${entry.method} ${entry.url} → ${entry.status ?? entry.failure}`).join("\n") : "No failed requests.", result: log };
       }
       case "browser_record": {
+        // A page opening: a new blank tab is recorded first, then the page opens in it, so the video shows it load.
+        if (a.action === "start" && typeof a.url === "string" && !a.tab) {
+          const blank = await op.open("about:blank", {});
+          const started = await op.record(blank.tab, { kind: a.kind as "video", action: "start", fps: a.fps as number | undefined, name: a.name as string | undefined });
+          const loaded = await op.open(a.url, { tab: blank.tab, clean: true });
+          const line = loaded.error ? `the page could not load: ${loaded.error}` : `opened ${blank.tab}: ${loaded.title || loaded.url}${loaded.status ? ` (${loaded.status})` : ""}`;
+          return { ok: true, summary: `Recording ${a.kind as string} of ${blank.tab}.${started.note ? ` ${started.note}` : ""} It started on a blank page, then ${line}. Stop it with browser_record {tab: "${blank.tab}", action: "stop"}.`, result: { ...started, opened: loaded } };
+        }
+        if (!a.tab) return { ok: false, error: { code: "bad_input", message: "Give the tab to record, or url (with action start) to record a page opening." } };
         const recorded = await op.record(a.tab as string, { kind: a.kind as "video", action: a.action as "start", fps: a.fps as number | undefined, name: a.name as string | undefined });
         const file = recorded.file;
         // The line about an encoder Ensemble installed for this comes with the call that started it: the model tells the owner.
@@ -336,8 +350,14 @@ async function runCall(broker: BrowserBroker, name: string, input: unknown, cont
         return { ok: true, summary: `${set.ok ? "Set" : "Could not fully set"} the place to ${set.location}${set.tab ? ` in tab ${set.tab}` : ""}.${where}${set.note ? ` ${set.note}` : ""}`, result: set };
       }
       case "browser_shop": {
+        // Flights are not a store's products: their search sites answer browser_flights, look only.
+        if (flightQuery(a.query as string, (a.stores as string[] | undefined) ?? [])) return { ok: false, error: { code: "bad_input", message: FLIGHTS_NOT_SHOP } };
         const result = await shopStores(broker, context.operation, { query: a.query as string, stores: a.stores as string[] | undefined, location: a.location as string | undefined, max: a.max as number | undefined });
         return { ok: true, summary: shopSummary(result), result };
+      }
+      case "browser_flights": {
+        const result = await searchFlights(broker, context.operation, { from: a.from as string, to: a.to as string, date: a.date as string, adults: a.adults as number | undefined, cabin: a.cabin as "economy" | undefined, max: a.max as number | undefined });
+        return { ok: true, summary: flightsSummary(result), result };
       }
     }
     return { ok: false, error: { code: "bad_input", message: `Unknown browser tool ${name}.` } };

@@ -20,7 +20,8 @@ import type { Device, JobEvidence, NodeMessage } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { deviceOnline } from "../devices/constants.js";
 import { askDeviceFor } from "../devices/file-relay.js";
-import { appendLedger } from "../lib/ledger.js";
+import { appendLedger, appendLedgerInTransaction } from "../lib/ledger.js";
+import { lockUserTransaction } from "../lib/user-lock.js";
 import { CodeAnswer } from "../remote/contract.js";
 import { MAX_MEDIA, ownerMedia, type Media } from "../node/media.js";
 import { postMessage, roomPeople, updateMessageData, updateMessageDataIf } from "../node/store.js";
@@ -83,9 +84,11 @@ export type Settled = { released: string[]; discarded: string[]; failed: Array<{
 
 /**
  * The owner releases (uploads, then usable everywhere evidence is) or discards held files: each with
- * its poster and preview. Files of another account, or not held, are left as they are.
+ * its poster and preview. Files of another account, or not held, are left as they are. `asked`: a
+ * desktop screenshot the owner's own message asked for, released without the preview (node/device-tools.ts
+ * `keepCaptures`, desktop/control/owner-asked.ts); the ledger says so, with why and that message's id.
  */
-export async function settleHeld(app: App, accountId: string, ids: readonly string[], decision: "approve" | "discard"): Promise<Settled> {
+export async function settleHeld(app: App, accountId: string, ids: readonly string[], decision: "approve" | "discard", asked?: { why: string; ownerMessageId: string | null }): Promise<Settled> {
   const settled: Settled = { released: [], discarded: [], failed: [] };
   const jobs = new Set<string>();
   for (const id of new Set(ids)) {
@@ -118,7 +121,7 @@ export async function settleHeld(app: App, accountId: string, ids: readonly stri
         if (answer.status !== 200 || now?.held) throw new HeldError(answer.error ?? `${device.name} did not send “${item.name}”.`, 409);
       }
       settled.released.push(row.id);
-      await appendLedger({ userId: accountId, actor: "me", action: "evidence.release", payload: { evidenceId: row.id, jobId: row.jobId, nodeId: row.nodeId, deviceId: device.id } }).catch(() => undefined);
+      await appendLedger({ userId: accountId, actor: asked ? "system" : "me", action: "evidence.release", payload: { evidenceId: row.id, jobId: row.jobId, nodeId: row.nodeId, deviceId: device.id, ...(asked ? { ownerAsked: asked.why, ownerMessageId: asked.ownerMessageId } : {}) } }).catch(() => undefined);
     } catch (error) {
       settled.failed.push({ id: row.id, name: row.name, error: error instanceof Error ? error.message : String(error), status: error instanceof HeldError ? error.statusCode : 409 });
     }
@@ -126,6 +129,22 @@ export async function settleHeld(app: App, accountId: string, ids: readonly stri
   for (const jobId of jobs) await refreshRunCard(app.prisma as never, jobId).catch(() => undefined);
   await settleCards(app, accountId, settled);
   return settled;
+}
+
+/**
+ * Claims the one screenshot an owner's message may send without the preview (desktop/control/owner-asked.ts):
+ * an `evidence.owner_asked` ledger entry for that message, made only when there is none yet, under the
+ * account's ledger lock, so neither a restart nor another server instance sends a second.
+ */
+export async function claimOwnerAsked(prisma: App["prisma"], accountId: string, claim: { ownerMessageId: string | null; turnId: string; evidenceId: string; why: string }): Promise<boolean> {
+  const key = claim.ownerMessageId ? `message:${claim.ownerMessageId}` : `turn:${claim.turnId}`;
+  return prisma.$transaction(async (tx) => {
+    await lockUserTransaction(tx, accountId);
+    const seen = await tx.auditLedger.findFirst({ where: { userId: accountId, action: "evidence.owner_asked", payload: { path: ["key"], equals: key } }, select: { id: true } });
+    if (seen) return false;
+    await appendLedgerInTransaction(tx, { userId: accountId, actor: "system", action: "evidence.owner_asked", payload: { key, ownerMessageId: claim.ownerMessageId, turnId: claim.turnId, evidenceId: claim.evidenceId, why: claim.why } });
+    return true;
+  });
 }
 
 const CARD_TYPE = "media_preview";

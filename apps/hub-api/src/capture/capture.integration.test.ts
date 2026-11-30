@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -216,6 +216,33 @@ test("a page showing a saved secret is held, never sent in clear; a never-captur
   } finally {
     rules.neverCapture = [];
   }
+});
+
+test("a page file in the work's folders is captured without a server, by the same privacy rules; outside them it is refused", { skip, timeout: 90_000 }, async () => {
+  const site = join(root, "page-site");
+  mkdirSync(site, { recursive: true });
+  writeFileSync(join(site, "index.html"), `<!doctype html><title>Counter</title><p style="font-size:40px">Count: 3</p>`);
+  writeFileSync(join(site, "keys.html"), `<!doctype html><title>Keys</title><p>API key: ${SECRET}</p>`);
+  const req = request("page-file", { localRoots: [site] });
+  const shot = await runCaptureTool(service, "capture_screenshot", { target: "web", url: join(site, "index.html") }, req);
+  assert.ok(shot.ok, JSON.stringify(shot));
+  const file = shot.result as { path: string; held: boolean };
+  assert.equal(file.held, false);
+  assert.match(file.path, /index[^/]*\.png$/, "named after the page file");
+  const check = await service.checkText(req, { url: join(site, "index.html") }, ["Count: 3"]);
+  assert.equal(check.verdict, "pass");
+  const secret = await service.screenshot(req, { kind: "web", url: join(site, "keys.html") });
+  assert.equal(secret.held, true, "a page file showing a saved secret is held like any page");
+  rules.neverCapture = ["localhost"];
+  try {
+    await assert.rejects(service.screenshot(req, { kind: "web", url: join(site, "index.html") }), (error: unknown) => error instanceof CaptureError && error.code === "refused", "the owner's never-captured localhost covers page files");
+  } finally {
+    rules.neverCapture = [];
+  }
+  const outside = await runCaptureTool(service, "capture_screenshot", { target: "web", url: join(root, "data", "x.html") }, req);
+  assert.equal(outside.ok, false);
+  const none = await runCaptureTool(service, "capture_screenshot", { target: "web", url: join(site, "index.html") }, request("page-file-no-folder"));
+  assert.equal(!none.ok && none.error.code, "refused", "work without folders opens no page file");
 });
 
 test("a terminal transcript becomes HTML or an image, with secrets hidden", { skip, timeout: 60_000 }, async () => {

@@ -97,7 +97,7 @@ export async function runNodeDesktop(app: App, client: HostedClient, request: De
   const share = (request.name === "desktop_observe" || request.name === "desktop_zoom") && input.share === true;
   if (share && input.screenshot === false) return answer(200, { ok: false, error: { code: "bad_input", message: "share sends a screenshot, so it needs one: drop screenshot false." }, evidence: [], refused: [] });
   if (share && !request.uploadId) return answer(400, { error: "Sharing a screenshot needs its upload id. Update Ensemble on the web." });
-  /** The look's screenshot as the node's evidence, for its owner (held for their preview). */
+  /** The look's screenshot as the node's evidence, for its owner (held for their preview, with what it shows: owner-asked.ts). */
   const shared = async (look: Observation) =>
     keepEvidence(app, client, { nodeId: request.nodeId, operation: request.operation, uploadId: request.uploadId! }, capturedFiles({ file: await service.shareCapture(caller, look.captureId, operationEvidenceDir(request.operation)) }));
   try {

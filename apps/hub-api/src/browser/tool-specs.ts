@@ -17,7 +17,7 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_open",
     description:
-      "Open a web page (http or https) in a new tab of this computer's Ensemble browser, or in an existing tab with `tab`, to act on it (click, type). To just show or read a page, browser_view and browser_extract do it in one call. The default profile keeps sign-ins between tasks; `private: true` opens a clean, separate context that can also emulate a device (Playwright device names such as \"iPhone 13\"). Cookie banners and pop-ups are closed after it loads (`clean: false` keeps them). Returns the tab id.",
+      "Open a web page (http or https) in a new tab of this computer's Ensemble browser, or in an existing tab with `tab`, to act on it (click, type). A static page file in a folder you work in opens by its full path (or file:// URL), with no server to start. To just show or read a page, browser_view and browser_extract do it in one call. The default profile keeps sign-ins between tasks; `private: true` opens a clean, separate context that can also emulate a device (Playwright device names such as \"iPhone 13\"). Cookie banners and pop-ups are closed after it loads (`clean: false` keeps them). Returns the tab id.",
     input: z
       .object({
         url: z.string().min(1).max(4000),
@@ -112,8 +112,17 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_record",
     description:
-      "Start or stop recording the tab. `video` is a real-time video (MP4 or WebM, with a poster and preview); `trace` is a Playwright trace (in the shared profile it has screenshots only, no page source or network data). Stopping returns the file in the evidence folder.",
-    input: z.object({ tab, kind: z.enum(["video", "trace"]), action: z.enum(["start", "stop"]), fps: z.number().int().min(5).max(30).optional(), name: z.string().max(80).optional() }).strict(),
+      "Start or stop recording the tab. `video` is a real-time video (MP4 or WebM, with a poster and preview); `trace` is a Playwright trace (in the shared profile it has screenshots only, no page source or network data). Stopping returns the file in the evidence folder. To show a page opening or loading, start with `url` instead of `tab`: the recording starts on a new blank tab, then the page opens in it (do not open it first).",
+    input: z
+      .object({
+        tab: tab.optional().describe("The tab to record; leave it out and give url to record a page opening in a new tab."),
+        url: z.string().min(8).max(2000).optional().describe("With action start: a new tab records from blank, then opens this page, so the video shows it load."),
+        kind: z.enum(["video", "trace"]),
+        action: z.enum(["start", "stop"]),
+        fps: z.number().int().min(5).max(30).optional(),
+        name: z.string().max(80).optional(),
+      })
+      .strict(),
   },
   {
     name: "browser_upload",
@@ -155,7 +164,7 @@ export const BROWSER_TOOLS = [
     name: "browser_view",
     readOnly: true,
     description:
-      "Show a web page in one call: opens it, closes cookie banners and pop-ups, takes a screenshot and returns the page's text. `focus` names what the screenshot should show (\"the stock chart\", \"the price table\", \"search results\"); without it, the top of the page. Call it once per screenshot asked for. Example: {url: \"https://www.google.com/finance/quote/GOOG:NASDAQ?window=5D\", focus: \"price chart\"}. `location` (\"Wisconsin\", \"Madison, WI\", \"53703\") sets the delivery place first (Amazon's ZIP). A site that blocks automated browsing is shown read-only from a clean browser (mode \"clean\"); a human check says humanCheck.",
+      "Show a web page in one call: opens it, closes cookie banners and pop-ups, takes a screenshot and returns the page's text. A static page file in a folder you work in opens by its full path, with no server. `focus` names what the screenshot should show (\"the stock chart\", \"the price table\", \"search results\"); without it, the top of the page. Call it once per screenshot asked for. Example: {url: \"https://www.google.com/finance/quote/GOOG:NASDAQ?window=5D\", focus: \"price chart\"}. `location` (\"Wisconsin\", \"Madison, WI\", \"53703\") sets the delivery place first (Amazon's ZIP). A site that blocks automated browsing is shown read-only from a clean browser (mode \"clean\"); a human check says humanCheck.",
     input: z
       .object({
         url: z.string().min(1).max(4000),
@@ -209,13 +218,29 @@ export const BROWSER_TOOLS = [
     name: "browser_shop",
     readOnly: true,
     description:
-      "Compare a product's prices across stores in one call. Searches each store (default amazon, walmart, target, bestbuy, costco; in India amazon.in, flipkart, croma; also newegg, ebay, gamestop, bhphotovideo, or any shop's domain), up to three at once, with the delivery place set (a US state is enough: \"Wisconsin\" → ZIP 53703), and returns each store's best offers (title, price, availability, delivery, link), a screenshot of its results, and its status: ok, human_check, blocked (the site refuses automated browsing), no_results or error. Example: {query: \"PS5 console\", location: \"Wisconsin\"}. Report \"not shown\" for a store without prices; never guess one.",
+      "Compare a product's prices across stores in one call. Searches each store (default amazon, walmart, target, bestbuy, costco; in India amazon.in, flipkart, croma; also newegg, ebay, gamestop, bhphotovideo, or any shop's domain), up to three at once, with the delivery place set (a US state is enough: \"Wisconsin\" → ZIP 53703), and returns each store's best offers (title, price, availability, delivery, link), each marked match, close or not it with why (a model number such as CFI-2116A01Y is the Slim with a disc drive; bundles and accessories are not it), a screenshot of its results, and its status: ok, human_check, blocked (the site refuses automated browsing), no_results (none of its listings could be confirmed: the closest, with why) or error. Put the owner's words in query, \"not a bundle\" too. Example: {query: \"PS5 console\", location: \"Wisconsin\"}. Report \"not shown\" for a store without prices; never guess one.",
     input: z
       .object({
         query: z.string().min(1).max(200),
         stores: z.array(z.string().min(2).max(200)).min(1).max(9).optional(),
         location: z.string().min(2).max(80).optional().describe("Where to buy: a US state, city or ZIP, or a country. Default: New York 10001."),
         max: z.number().int().min(1).max(10).optional().describe("Offers per store (default 3)."),
+      })
+      .strict(),
+  },
+  {
+    name: "browser_flights",
+    readOnly: true,
+    description:
+      "Look up one-way flight fares for a route and a day, look only: never books, signs in or enters details. Reads Google Flights and ixigo (then Kayak if both fail) through their own links for the day, in this computer's browser, and returns the cheapest fares (airline, flight number when shown, departure and arrival times, stops, duration, price) with the site each came from, in one currency (another currency apart, never ranked against it). A site that shows a captcha, a sign-in wall, an error page, another route or another day, or no fares in time, is skipped and says why: never report a fare it did not give. For flights use this, not browser_shop. Example: {from: \"BLR\", to: \"DEL\", date: \"2026-12-04\"}.",
+    input: z
+      .object({
+        from: z.string().min(2).max(60).describe("Where from: an airport code (BLR) or a city (Bengaluru)."),
+        to: z.string().min(2).max(60).describe("Where to: an airport code (DEL) or a city."),
+        date: z.string().min(5).max(40).describe("The day of the flight, as 2026-12-04."),
+        adults: z.number().int().min(1).max(9).optional().describe("Adults (default 1)."),
+        cabin: z.enum(["economy", "premium", "business", "first"]).optional().describe("Default economy."),
+        max: z.number().int().min(1).max(10).optional().describe("Fares to give, cheapest first (default 5)."),
       })
       .strict(),
   },

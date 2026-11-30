@@ -51,7 +51,9 @@ export const STORE_RECIPES: readonly StoreRecipe[] = [
     search: (query) => `/s?k=${q(query)}`,
     results: ".s-main-slot, [data-component-type='s-search-results'], #search",
     card: "div[data-component-type='s-search-result']",
-    title: "[data-cy='title-recipe'] h2, h2",
+    // Amazon.in puts the brand in an h2 of its own above the title's.
+    title: "[data-cy='title-recipe'] h2[aria-label], [data-cy='title-recipe'] a h2",
+    titleFallback: "h2",
     price: "[data-cy='price-recipe'] .a-price:not(.a-text-price) .a-offscreen, .a-price:not(.a-text-price) .a-offscreen, [data-cy='price-recipe'] .a-color-base",
     link: "[data-cy='title-recipe'] a[href], h2 a[href], a.a-link-normal.s-no-outline[href]",
     delivery: "[data-cy='delivery-recipe']",
@@ -202,6 +204,8 @@ export const STORE_RECIPES: readonly StoreRecipe[] = [
     title: "h3.product-title",
     price: "[data-testid='new-price']",
     link: "h3.product-title a[href], a[href*='/p/']",
+    // Its stock at the pincode it uses (Croma's own default until one is set).
+    availability: ".not-available-text",
     noResults: /sorry,? (?:we )?(?:could not|couldn.t) find|no products? found/i,
   },
 ];

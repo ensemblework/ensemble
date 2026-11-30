@@ -1,7 +1,7 @@
 /**
  * The capture service (ensemble-node design B19): screenshots and video of web pages, Electron
  * apps, other desktop apps on a private virtual display, terminal transcripts and screens, and the
- * owner's real screen (through desktop control, `DesktopCapture`, always held for their preview),
+ * owner's real screen (through desktop control, `DesktopCapture`, held for their preview; a screenshot their own message asked for exactly may skip it: desktop/control/owner-asked.ts),
  * written into the caller's evidence folder with the checks that come before sending them. Its
  * callers, the node's device tools and a coding agent's run MCP server, reach it through
  * `capture/tools.ts`; a node's terminal screens come through `htmlScreenshot`.
@@ -17,6 +17,7 @@ import { basename, dirname, extname, join } from "node:path";
 import type { Page } from "playwright-core";
 import type { Check } from "../node/report.js";
 import { BrowserBroker, BrowserError, elementSelector } from "../browser/broker.js";
+import { localPagePath } from "../browser/local-pages.js";
 import { readableSnapshot, scanPage, sensitiveMasks } from "../browser/page-scan.js";
 import { captureStateDir, ensembleDataHome } from "../browser/paths.js";
 import { hasSecrets, hideSecrets, holdReason, SECRET_MIN_LENGTH, siteRule, type PrivacyRules } from "../browser/privacy.js";
@@ -51,6 +52,8 @@ export type CaptureRequest = {
   network?: boolean;
   /** The work has the internet off: pages it captures open and load only this computer's own addresses. */
   loopbackOnly?: boolean;
+  /** Folders whose page files a capture may open by path (`OperationOptions.localRoots`, browser/local-pages.ts). */
+  localRoots?: string[];
 };
 
 export type WebTarget = {
@@ -217,7 +220,7 @@ export class CaptureService {
   /** A broker operation for capture's own private tabs, separate from the agent's tabs. */
   private internal(request: CaptureRequest): string {
     const id = `${request.operation}#capture-${(this.counter += 1)}`;
-    this.broker.operation(id, { evidenceDir: request.evidenceDir, maxVideoMs: this.maxVideoMs(request), ...(request.loopbackOnly ? { loopbackOnly: true } : {}) });
+    this.broker.operation(id, { evidenceDir: request.evidenceDir, maxVideoMs: this.maxVideoMs(request), ...(request.loopbackOnly ? { loopbackOnly: true } : {}), ...(request.localRoots ? { localRoots: request.localRoots } : {}) });
     return id;
   }
 
@@ -789,8 +792,10 @@ export class CaptureService {
   }
 }
 
-/** A file name for a page: its host, with loopback addresses called localhost. */
+/** A file name for a page: its host, with loopback addresses called localhost; a page file's own name. */
 function pageName(url: string): string {
+  const local = localPagePath(url);
+  if (local) return slugName(basename(local.path, extname(local.path)), "page");
   try {
     const host = new URL(url).hostname;
     return /^(localhost|127(\.\d+){3}|\[::1\])$/.test(host) ? "localhost" : slugName(host.replace(/\./g, "-"), "page");

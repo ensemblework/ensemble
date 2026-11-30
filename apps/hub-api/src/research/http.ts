@@ -88,7 +88,12 @@ export function setResearchFetchForTests(
   clock = fn ? { now: options.now ?? (() => Date.now()), sleep: options.sleep ?? (() => Promise.resolve()) } : REAL_CLOCK;
   nextSlot.clear();
   kept.clear();
+  seam += 1;
 }
+
+/** Bumped each time tests set the fetch, so answers kept elsewhere (workspace/research.ts) start afresh too. */
+let seam = 0;
+export const researchSeam = (): number => seam;
 
 /** The fetch in use, for the web search's engines (workspace/research.ts), which share the test seam. */
 export function researchFetch(input: string | URL, init?: RequestInit): Promise<Response> {

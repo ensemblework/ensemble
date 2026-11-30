@@ -158,7 +158,7 @@ test("the tool sets: typed inputs as JSON Schema, and no evaluate or raw CDP too
   const browser = browserToolDefinitions();
   assert.deepEqual(
     browser.map((tool) => tool.name),
-    ["browser_open", "browser_tabs", "browser_close", "browser_snapshot", "browser_find", "browser_select_option", "browser_click", "browser_type", "browser_press", "browser_wait", "browser_screenshot", "browser_console", "browser_network_errors", "browser_record", "browser_upload", "browser_login_needed", "browser_login_check", "browser_download", "browser_view", "browser_fetch", "browser_extract", "browser_set_location", "browser_shop"],
+    ["browser_open", "browser_tabs", "browser_close", "browser_snapshot", "browser_find", "browser_select_option", "browser_click", "browser_type", "browser_press", "browser_wait", "browser_screenshot", "browser_console", "browser_network_errors", "browser_record", "browser_upload", "browser_login_needed", "browser_login_check", "browser_download", "browser_view", "browser_fetch", "browser_extract", "browser_set_location", "browser_shop", "browser_flights"],
   );
   const capture = captureToolDefinitions();
   assert.deepEqual(capture.map((tool) => tool.name), ["capture_screenshot", "capture_video", "capture_app_start", "capture_app_stop", "capture_apps", "capture_check", "capture_status"]);
@@ -169,11 +169,12 @@ test("the tool sets: typed inputs as JSON Schema, and no evaluate or raw CDP too
     assert.doesNotMatch(tool.name, /eval|script|cdp|devtools/i);
   }
   assert.deepEqual((browser.find((tool) => tool.name === "browser_click")!.inputSchema.required as string[]).sort(), ["ref", "tab"]);
-  assert.equal(BROWSER_TOOLS.length + CAPTURE_TOOLS.length, 30);
+  assert.equal(BROWSER_TOOLS.length + CAPTURE_TOOLS.length, 31);
   // Every input is a plain object the node's tools can extend with `computer`.
   for (const spec of BROWSER_TOOLS) assert.equal(typeof (spec.input as unknown as { extend?: unknown }).extend, "function", spec.name);
   assert.deepEqual((browser.find((tool) => tool.name === "browser_shop")!.inputSchema.required as string[]).sort(), ["query"]);
   assert.deepEqual((browser.find((tool) => tool.name === "browser_view")!.inputSchema.required as string[]).sort(), ["url"]);
+  assert.deepEqual((browser.find((tool) => tool.name === "browser_flights")!.inputSchema.required as string[]).sort(), ["date", "from", "to"]);
 });
 
 test("tool calls are validated before anything runs, and fail as results, not exceptions", async () => {
@@ -188,8 +189,12 @@ test("tool calls are validated before anything runs, and fail as results, not ex
   assert.ok(extra.ok);
   assert.match(extra.summary, /Left out evaluate: not an input of this tool/);
   assert.deepEqual((extra.result as { tabs: unknown[]; inputRead: string[] }).tabs, []);
+  // A file outside the work's folders (it has none here) is never opened, nor read.
   const file = await runBrowserTool(broker, "browser_open", { url: "file:///etc/passwd" }, context);
-  assert.deepEqual(file, { ok: false, error: { code: "refused", message: "The browser opens http and https pages only, not file: addresses." } });
+  assert.equal(!file.ok && file.error.code, "refused");
+  assert.match(!file.ok ? file.error.message : "", /^\/etc\/passwd is outside the folders this work may read/);
+  const scheme = await runBrowserTool(broker, "browser_open", { url: "chrome://settings" }, context);
+  assert.deepEqual(scheme, { ok: false, error: { code: "refused", message: "The browser opens http and https pages, and page files in the folders this work may read by their full path, not chrome: addresses." } });
   const missing = await runBrowserTool(broker, "browser_snapshot", { tab: "t42" }, context);
   assert.equal(!missing.ok && missing.error.code, "not_found");
   const tabs = await runBrowserTool(broker, "browser_tabs", {}, context);
@@ -243,4 +248,24 @@ test("starting a recording says when Ensemble installed its video encoder for it
   const started = await runBrowserTool(broker, "browser_record", { tab: "t1", kind: "video", action: "start" }, { operation: "op-record" } as never);
   assert.equal(started.ok, true);
   if (started.ok) assert.equal(started.summary, `Recording video of t1. ${note}`);
+});
+
+test("recording a page opening on the computer: a blank tab is recorded first, then the page opens in it", async () => {
+  const broker = new BrowserBroker({ dataHome: "/nonexistent/ensemble-test" });
+  const calls: string[] = [];
+  const stub = broker as unknown as { open: (operation: string, url: string, input: { tab?: string }) => Promise<unknown>; record: (operation: string, tab: string, input: { action: string }) => Promise<unknown> };
+  stub.open = async (_operation, url, input) => {
+    calls.push(`open ${url}${input.tab ? ` in ${input.tab}` : ""}`);
+    return url === "about:blank" ? { tab: "t3", url, title: "", status: null } : { tab: "t3", url, title: "Example Domain", status: 200 };
+  };
+  stub.record = async (_operation, tab, input) => {
+    calls.push(`record ${input.action} ${tab}`);
+    return { tab, recording: "video" };
+  };
+  const started = await runBrowserTool(broker, "browser_record", { kind: "video", action: "start", url: "https://example.com" }, { operation: "op-open" } as never);
+  assert.deepEqual(calls, ["open about:blank", "record start t3", "open https://example.com in t3"]);
+  assert.equal(started.ok, true);
+  if (started.ok) assert.match(started.summary, /Recording video of t3\. It started on a blank page, then opened t3: Example Domain \(200\)\. Stop it with browser_record \{tab: "t3", action: "stop"\}\./);
+  const missing = await runBrowserTool(broker, "browser_record", { kind: "video", action: "start" }, { operation: "op-open" } as never);
+  assert.equal(missing.ok, false);
 });
