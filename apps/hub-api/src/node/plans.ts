@@ -1267,7 +1267,7 @@ export function reportNote(data: PlanData, judgement: string[] = judgementOf(dat
 /** How the lead's final report reads (docs/35 §6.4): the outcome first, the evidence, what is not verified, at most one decision or next step. */
 export const reportTemplate = (otherwise = false): string[] => [
   `${otherwise ? "Otherwise write" : "Write"} your owner the final report, in at most 5 lines (a plan of several members may add one line per member's result):`,
-  "- First, the outcome in one sentence: what now exists or changed for them.",
+  "- First, the outcome in one sentence: what now exists or changed for them; for a fix, also what was wrong (the cause).",
   "- Then the evidence, in one to three short lines (tests “41 passed at a1b2c3d” and the command that runs them, checked in the browser, the file attached).",
   "- Only if true, one line: what is not done or not verified.",
   "- Only if needed, one line: the one decision they must make, or one natural next step, never both.",

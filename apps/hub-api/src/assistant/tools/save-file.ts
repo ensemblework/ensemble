@@ -110,11 +110,13 @@ const FILE_ACCEPT = "application/pdf,application/octet-stream,image/*,text/plain
 const PAGE_ACCEPT = "text/html,application/xhtml+xml,text/plain;q=0.9,application/json;q=0.8,*/*;q=0.5";
 /** A browser's name for page reads: many sites answer a bot's name with a block page. */
 const PAGE_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+/** Ensemble's own name for the pages it reads by itself (hub_deep_research): a site may tell it apart and refuse it. */
+const READER_AGENT = "Mozilla/5.0 (compatible; EnsembleReader/1.0; +https://ensemblework.com)";
 
-function open(url: URL, lookup: LookupFunction, signal: AbortSignal, page = false, method: "GET" | "HEAD" = "GET"): Promise<IncomingMessage> {
+function open(url: URL, lookup: LookupFunction, signal: AbortSignal, page = false, method: "GET" | "HEAD" = "GET", reader = false): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
     const send = url.protocol === "https:" ? httpsRequest : httpRequest;
-    const headers = page ? { "user-agent": PAGE_AGENT, accept: PAGE_ACCEPT, "accept-language": "en-US,en;q=0.9" } : { "user-agent": USER_AGENT, accept: FILE_ACCEPT };
+    const headers = page ? { "user-agent": reader ? READER_AGENT : PAGE_AGENT, accept: PAGE_ACCEPT, "accept-language": "en-US,en;q=0.9" } : { "user-agent": USER_AGENT, accept: FILE_ACCEPT };
     const request = send(url, { method, lookup, agent: false, signal, headers }, resolve);
     request.on("error", reject);
     request.end();
@@ -146,9 +148,17 @@ export type Fetched = { bytes: Buffer; url: string; contentType: string; disposi
  * unless `page` asks for one (hub_read_web_page, tools/web-page.ts).
  * Calendar subscriptions (calendar/feeds.ts) fetch through here too.
  */
-export async function fetchPublicFile(raw: string, maxBytes = maxFileBytes(), deps: SaveFetchDeps = testDeps ?? {}, timeoutMs = TIMEOUT_MS, page = false): Promise<Fetched> {
-  const signal = AbortSignal.timeout(timeoutMs);
-  const { response, url, contentType } = await follow(raw, { deps, signal, page, method: "GET" });
+export async function fetchPublicFile(
+  raw: string,
+  maxBytes = maxFileBytes(),
+  deps: SaveFetchDeps = testDeps ?? {},
+  timeoutMs = TIMEOUT_MS,
+  page = false,
+  options: { signal?: AbortSignal; reader?: boolean } = {},
+): Promise<Fetched> {
+  // The caller's signal too: a call that ends (hub_deep_research's time) stops its reads.
+  const signal = options.signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs), options.signal]) : AbortSignal.timeout(timeoutMs);
+  const { response, url, contentType } = await follow(raw, { deps, signal, page, method: "GET", reader: options.reader === true });
   if (!page && /^(text\/html|application\/xhtml\+xml)$/.test(contentType)) {
     response.destroy();
     throw new SaveFileError(WEB_PAGE_HINT, undefined, 415);
@@ -209,7 +219,7 @@ async function readFirst(response: IncomingMessage, max: number): Promise<{ byte
 /** Follows a link to its 2xx answer, every hop guarded (its address checked when it connects, at most 5 redirects); a non-2xx answer throws. */
 async function follow(
   raw: string,
-  options: { deps: SaveFetchDeps; signal: AbortSignal; page: boolean; method: "GET" | "HEAD"; refuseRedirect?: (url: string) => string | null },
+  options: { deps: SaveFetchDeps; signal: AbortSignal; page: boolean; method: "GET" | "HEAD"; refuseRedirect?: (url: string) => string | null; reader?: boolean },
 ): Promise<{ response: IncomingMessage; url: URL; contentType: string }> {
   const { deps, signal, page, method } = options;
   const allowed = deps.allowAddress ?? ((address: string) => !privateAddress(address));
@@ -220,7 +230,7 @@ async function follow(
     if (isIP(host) && !allowed(host, host)) throw new SaveFileError("That link points at a private address, which Ensemble does not fetch.");
     let response: IncomingMessage;
     try {
-      response = await open(url, lookup, signal, page, method);
+      response = await open(url, lookup, signal, page, method, options.reader === true);
     } catch (error) {
       if (error instanceof SaveFileError) throw error;
       const cause = (error as { cause?: unknown }).cause;
