@@ -110,3 +110,36 @@ test("hub_deep_research answers with numbered sources, counts each query as a se
     setDeepResearchForTests(null);
   }
 });
+
+test("search pages and home pages are not sources; a page with nothing about the question is named, not quoted; the question may be left to the queries", async () => {
+  const read: string[] = [];
+  const deps: DeepDeps = {
+    search: async () => [
+      { title: "Google", url: "https://www.google.com/", snippet: "" },
+      { title: "Bing", url: "https://www.bing.com/search?q=x", snippet: "" },
+      { title: "A site's home", url: "https://example.org/", snippet: "" },
+      { title: "Off topic", url: "https://example.net/cooking", snippet: "" },
+      { title: "On topic", url: "https://example.com/slm-phones", snippet: "" },
+    ],
+    read: async (url) => {
+      read.push(url);
+      return url.includes("cooking") ? { url, title: "Cooking", text: "How to bake bread at home with a sourdough starter." } : { url, title: "SLMs", text: "Small language models run on phones with quantization." };
+    },
+  };
+  const found = await deepResearch({ question: "small language models on phones", queries: ["small language models phones"], perQuery: 3 }, deps);
+  assert.deepEqual(read.sort(), ["https://example.com/slm-phones", "https://example.net/cooking"], "no search page or home page is read");
+  assert.deepEqual(found.sources.map((source) => source.url), ["https://example.com/slm-phones"]);
+  assert.deepEqual(found.unread, [{ url: "https://example.net/cooking", why: "Nothing on the page about the question." }]);
+
+  const { researchTools, setDeepResearchForTests } = await import("../assistant/tools/research.js");
+  const tool = researchTools.find((entry) => entry.name === "hub_deep_research")!;
+  setDeepResearchForTests(deps);
+  try {
+    const parsed = tool.input.safeParse({ queries: ["small language models phones"] });
+    assert.equal(parsed.success, true, "a call without question is taken");
+    const result = await tool.run({} as never, parsed.data as never);
+    assert.match(result.summary, /\[1\] SLMs — example\.com/);
+  } finally {
+    setDeepResearchForTests(null);
+  }
+});

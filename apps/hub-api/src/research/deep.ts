@@ -48,6 +48,15 @@ function cut(text: string): string {
  * the question's words each holds, the best three kept within PAGE_EXCERPT_CHARS. A page with none: its opening.
  */
 export function passages(text: string, about: string): string[] {
+  return pickPassages(text, about, true);
+}
+
+/** The parts of a page about the question, or none: a page with nothing about it is not quoted (hub_deep_research). */
+export function relevantPassages(text: string, about: string): string[] {
+  return pickPassages(text, about, false);
+}
+
+function pickPassages(text: string, about: string, openingWhenNone: boolean): string[] {
   const terms = termsOf(about);
   const chunks = text
     .split(/\n\s*\n|\n(?=#{1,6}\s|[-*•]\s)/)
@@ -62,6 +71,7 @@ export function passages(text: string, about: string): string[] {
     .sort((a, b) => b.score - a.score || a.order - b.order)
     .slice(0, 3)
     .sort((a, b) => a.order - b.order);
+  if (!best.length && !openingWhenNone) return [];
   const kept: string[] = [];
   let used = 0;
   for (const row of best.length ? best : scored.slice(0, 1)) {
@@ -70,7 +80,19 @@ export function passages(text: string, about: string): string[] {
     kept.push(passage);
     used += passage.length;
   }
-  return kept.length ? kept : text.trim() ? [cut(text.trim().replace(/\s+/g, " "))] : [];
+  return kept.length ? kept : openingWhenNone && text.trim() ? [cut(text.trim().replace(/\s+/g, " "))] : [];
+}
+
+/** Search engines' pages and a site's home page are not sources: what is read is a page about something. */
+const SEARCH_SITES = /(?:^|\.)(?:google|bing|duckduckgo|yahoo|baidu|yandex|ask|ecosia|startpage)\.[a-z.]+$/i;
+function sourceLike(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (SEARCH_SITES.test(parsed.hostname)) return false;
+    return !((parsed.pathname === "/" || parsed.pathname === "") && !parsed.search);
+  } catch {
+    return false;
+  }
 }
 
 const siteOf = (url: string) => {
@@ -131,7 +153,8 @@ export async function deepResearch(input: { question: string; queries: string[];
     for (const { query, hits } of found) {
       const taken = picked.filter((row) => row.query === query).length;
       if (taken >= perQuery || picked.length >= maxPages) continue;
-      const hit = hits[rank];
+      // Each query's next page that is a source (not a search page or a home page), not taken yet.
+      const hit = hits.filter((row) => sourceLike(row.url))[rank];
       if (!hit || seen.has(hit.url)) continue;
       const site = siteOf(hit.url);
       if ((perSite.get(site) ?? 0) >= PER_SITE) continue;
@@ -160,8 +183,9 @@ export async function deepResearch(input: { question: string; queries: string[];
         );
         if (!reading) return void unread.push({ url: hit.url, why: "Not read in the time allowed." });
         if ("error" in reading) return void unread.push({ url: hit.url, why: `${reading.error.replace(/\s+$/, "")} Open it with browser_extract if you have the browser.` });
-        const excerpts = passages(reading.text, `${input.question} ${query}`);
-        if (!excerpts.length) return void unread.push({ url: hit.url, why: "No readable text (it may need a browser)." });
+        if (!reading.text.trim()) return void unread.push({ url: hit.url, why: "No readable text (it may need a browser)." });
+        const excerpts = relevantPassages(reading.text, `${input.question} ${query}`);
+        if (!excerpts.length) return void unread.push({ url: hit.url, why: "Nothing on the page about the question." });
         sources.push({
           order: start + index,
           title: (reading.title || hit.title || reading.url).slice(0, 200),

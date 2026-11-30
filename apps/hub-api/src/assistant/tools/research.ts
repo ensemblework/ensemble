@@ -176,12 +176,12 @@ export const researchTools: AnyHubTool[] = [
     name: "hub_deep_research",
     area: "context",
     description:
-      "Research across several sources in one call: give the question and 2 to 6 short search queries that cover it (different angles, the official source's name, the year when it matters). " +
+      "Research across several sources in one call: give the question and 2 to 6 short search queries that cover it (3 to 8 words each, as a person types: different angles, the official source's name, the year when it matters). " +
       "It runs the searches at once, reads the best pages (two per query by default, at most two per site, eight in all, within 45 seconds) and returns, numbered, each page's title, link, date and its passages about the question. " +
       "Answer from them, citing each source by its link; call again with new queries for what is still open. Use it for a brief, a comparison or several sources; one fact needs only hub_web_search.",
     input: z.object({
-      question: z.string().min(10).max(500).describe("What the research must answer, in a sentence or two."),
-      queries: z.array(z.string().min(2).max(200)).min(1).max(6).describe("2 to 6 search queries, each a different angle on the question."),
+      question: z.string().min(3).max(500).optional().describe("What the research must answer, in a sentence or two (default: the queries)."),
+      queries: z.array(z.string().min(2).max(200)).min(1).max(6).describe("2 to 6 short search queries (3 to 8 words, as a person types), each a different angle on the question."),
       perQuery: z.number().int().min(1).max(3).optional().describe("Pages read per query (default 2)."),
       news: z.boolean().optional().describe("true to search the news (dated stories) instead of the web."),
       freshness: z.enum(["day", "week", "month"]).optional().describe("Only results from the past day, week or month."),
@@ -204,7 +204,7 @@ export const researchTools: AnyHubTool[] = [
           input.news ? (await newsSearch(query, { market, freshness: input.freshness ?? "week" })).hits : (await webSearchFrom(query, { market, ...(input.freshness ? { freshness: input.freshness } : {}) })).hits,
         read: (url, focus) => readWebPage(url, focus),
       };
-      const found = await deepResearch({ question: input.question, queries: input.queries, perQuery: input.perQuery }, deps);
+      const found = await deepResearch({ question: input.question ?? input.queries.join("; "), queries: input.queries, perQuery: input.perQuery }, deps);
       return toolOk(formatDeepResearch(found), { ...found, ...WEB });
     },
   }),
