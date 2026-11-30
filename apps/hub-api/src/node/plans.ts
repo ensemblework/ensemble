@@ -62,8 +62,8 @@ import {
   type StepState,
   type StepStatus,
 } from "./missions-core.js";
-import { CHECKING_KINDS, parseReport, processCheck, STEP_KINDS, withStrength, type StepKind, type StepOutcome } from "./report.js";
-import { proofOf, recordCriterion, renderConstraints, type ArtifactInput, type Constraints, type PlanInput, type ProofKind, type StepInput } from "./plan-contract.js";
+import { CHECKING_KINDS, criterionOf, howMade, parseReport, STEP_KINDS, withStrength, type StepKind, type StepOutcome } from "./report.js";
+import { recordCriterion, renderConstraints, type ArtifactInput, type Constraints, type PlanInput, type ProofKind, type StepInput } from "./plan-contract.js";
 import { conflictsOf, contextLines, handoff, HANDOFF, outcomeRule, recordLines, workOrder, retryLines, reviewPart, specTests, storedPacket, testsLine, versionLines, type MissionArtifact, type PacketHeader, type StoredPacket } from "./packet.js";
 import { OWNER_WORDS_STORED, ownerWordsOf, requestWords, withChange, type OwnerWords } from "./owner-words.js";
 import { weakestStrength } from "./board.js";
@@ -287,10 +287,12 @@ export function ledger(requirements: Requirement[], deferred: PlanData["deferred
     if (deferredIds.has(requirement.id)) return { ...requirement, status: "deferred" };
     const covering = steps.filter((step) => !step.supersededBy && step.requirementIds.includes(requirement.id));
     const met = covering.length > 0 && covering.every((step) => satisfied(step));
-    // What the plan's record proves (how the work was made) is not a check's to pass.
+    // What the plan's record proves (how the work was made) is not a check's to pass, but a check that found it failed is heard.
     const checked = !requirement.acceptance?.some((item) => item.mandatory !== false && !recordCriterion(item)) || covering.some((step) => CHECKING_KINDS.has(step.kind) && step.outcome === "pass");
+    const record = (requirement.acceptance ?? []).filter((item) => recordCriterion(item)).map((item) => item.id);
+    const recordFailed = record.length > 0 && covering.some((step) => CHECKING_KINDS.has(step.kind) && (lastAttempt(step)?.checks ?? []).some((check) => check.verdict === "fail" && record.includes(criterionOf(check, record) ?? "")));
     let status: RequirementStatus;
-    if (met && checked) status = "accepted";
+    if (met && checked && !recordFailed) status = "accepted";
     else if (ended) status = "failed";
     else if (covering.some((step) => step.status !== "waiting")) status = "in_progress";
     else status = "open";
@@ -1238,21 +1240,61 @@ function notRunLines(data: Pick<PlanData, "steps">): string[] {
 }
 
 /**
- * What checks reported about how the work was made (report.ts `processCheck`: an order of work, who wrote what) and did
- * not pass, set aside from their verdicts; and when the plan has criteria its record proves, the order its steps ran in.
+ * What the plan's record shows about how the work was made, for the report: each criterion it proves (never verified by a
+ * check), what checks found about it (failed, or could not check), when each step of the work ran, and where those times
+ * contradict a claim that tests were written first (`orderContradictions`).
  */
 function processLines(data: Pick<PlanData, "steps" | "requirements">): string[] {
-  const record = data.requirements.flatMap((row) => row.acceptance.filter((item) => recordCriterion(item)).map((item) => item.id));
+  const criteria = data.requirements.flatMap((row) => row.acceptance.filter((item) => recordCriterion(item)));
+  const record = new Set(criteria.map((item) => item.id));
   const outcome = data.requirements.flatMap((row) => row.acceptance.filter((item) => !recordCriterion(item)).map((item) => item.id));
-  const lines = data.steps
+  const found = data.steps
     .filter((row) => !row.supersededBy && CHECKING_KINDS.has(row.kind))
     .flatMap((row) =>
       (row.attempts.at(-1)?.checks ?? [])
-        .filter((check) => check.verdict !== "pass" && processCheck(check, outcome, new Set(record)))
-        .map((check) => `- @${row.handle} could not check ${check.name} (${check.verdict})${check.detail ? `: ${truncateText(check.detail.replace(/\s+/g, " "), 300)}` : "."}`),
+        .filter((check) => check.verdict !== "pass" && howMade(check, outcome, record))
+        .map((check) => {
+          const detail = check.detail ? `: ${truncateText(check.detail.replace(/\s+/g, " "), 300)}` : ".";
+          return check.verdict === "fail" ? `- @${row.handle} found ${check.name} failed${detail}` : `- @${row.handle} could not check ${check.name} (${check.verdict})${detail}`;
+        }),
     );
-  const order = record.length ? workOrder(data) : null;
-  return [...lines, ...(order ? [`The plan's record: ${order}.`] : [])];
+  const order = criteria.length ? workOrder(data) : null;
+  return [
+    ...criteria.map((item) => `- Not verified by a check, shown only by the plan's record: “${truncateText(item.text, 300)}”`),
+    ...found,
+    ...(order ? [`The plan's record: ${order}.`] : []),
+    ...orderContradictions(data, criteria),
+  ];
+}
+
+/**
+ * Where the plan's own step times contradict a record criterion that says tests (or a spec) came first: a build that
+ * started before the tests a check of it runs had finished (the tests are a step of another member that the check comes
+ * after). One line per such pair.
+ */
+function orderContradictions(data: Pick<PlanData, "steps">, criteria: ReadonlyArray<{ text: string }>): string[] {
+  const claims = criteria.filter((item) => /\b(?:first|before|prior to|ahead of)\b/i.test(item.text));
+  if (!claims.length) return [];
+  const live = data.steps.filter((row) => !row.supersededBy);
+  const startOf = (row: PlanStep) => row.attempts.find((attempt) => attempt.startedAt)?.startedAt ?? null;
+  const endOf = (row: PlanStep) => row.attempts.filter((attempt) => (attempt.outcome === "done" || attempt.outcome === "pass") && attempt.endedAt).at(0)?.endedAt ?? null;
+  const clock = (iso: string) => new Date(iso).toISOString().slice(11, 19);
+  const lines: string[] = [];
+  const seen = new Set<string>();
+  for (const check of live.filter((row) => CHECKING_KINDS.has(row.kind) && row.verifies)) {
+    const build = live.find((row) => row.id === check.verifies);
+    if (!build) continue;
+    for (const id of check.after) {
+      const tests = live.find((row) => row.id === id);
+      if (!tests || tests.id === build.id || CHECKING_KINDS.has(tests.kind) || tests.nodeId === build.nodeId || seen.has(`${tests.id}>${build.id}`)) continue;
+      seen.add(`${tests.id}>${build.id}`);
+      const started = startOf(build);
+      const finished = endOf(tests);
+      if (!started || !finished || started >= finished) continue;
+      for (const claim of claims) lines.push(`The plan's record contradicts “${truncateText(claim.text, 300)}”: @${build.handle}'s ${build.kind} started ${clock(started)} UTC, before @${tests.handle}'s ${tests.kind} finished ${clock(finished)} UTC.`);
+    }
+  }
+  return lines;
 }
 
 /** What the lead is told when its plan has nothing left to run (its report turn). */
@@ -1398,7 +1440,7 @@ export async function createPlan(
     id: row.id,
     text: row.text,
     status: "open",
-    acceptance: row.acceptance.map((item) => ({ id: item.id, text: item.text, mandatory: item.mandatory !== false, ...(proofOf(item) ? { proof: proofOf(item) } : {}) })),
+    acceptance: row.acceptance.map((item) => ({ id: item.id, text: item.text, mandatory: item.mandatory !== false, ...(item.proof ? { proof: item.proof } : {}) })),
     ...(row.evidence?.length ? { evidence: row.evidence } : {}),
   }));
   const artifacts = registerArtifacts([], input.plan.artifacts ?? [], new Date().toISOString()).registry;

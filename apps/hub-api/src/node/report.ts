@@ -140,25 +140,23 @@ export function parseReport(value: unknown): StepReport | null {
 export type Verdict = { outcome: Exclude<StepOutcome, "unknown">; problem: string | null; process?: Check[] };
 
 /**
- * Words about how the work was made rather than what it does: its order (spec-first, tests before the code, a red run
- * first), who made which part, or a history only the plan's own record holds (docs/35 §6.3, proof `record`). A check
- * judges the work in front of it, and an order of work leaves no trace there.
+ * Words saying who made the work's tests or spec, or that they were written before the code they test (spec-first,
+ * tests written before the change, written by the tester): how the work was made, which the plan's order of steps
+ * shows and no check of the finished work can see. Narrow on purpose: an outcome about history, order or tests
+ * ("git log shows the fix commit", "the order of steps in the wizard", "the guide explains test-driven development",
+ * "the migration runs the tests before changes") is never one.
  */
 const PROCESS: readonly RegExp[] = [
-  /\b(?:specs?|tests?)[- ]?first\b/i,
-  /\btest[- ]driven\b|\btdd\b/i,
-  /\bred[- ](?:run|phase)\b/i,
-  /\b(?:written|authored|created|made) by (?:the )?(?:tester|coder|builder|reviewer|lead)\b/i,
-  /\b(?:git|commit) (?:history|log|order)\b/i,
-  /\border of (?:the )?(?:work|steps|commits|changes)\b/i,
+  /\b(?:specs?|tests?)[- ]first\b/i,
+  // tests or a spec written (made, added, committed) … before …
+  /\b(?:specs?|tests?)\b[^.;]{0,40}?\b(?:written|authored|created|added|committed)\b[^.;]{0,60}?\b(?:before|prior to|ahead of)\b/i,
+  // writes (makes, adds) the tests or spec … before …
+  /\b(?:writes?|wrote|authors?|creates?|adds?|commits?)\b[^.;]{0,20}?\b(?:specs?|tests?)\b[^.;]{0,60}?\b(?:before|prior to|ahead of)\b/i,
+  /\b(?:tests?|specs?)\b[^.;]{0,20}?\b(?:written|authored|created|made) by (?:the )?(?:tester|coder|builder|reviewer|lead)\b/i,
 ];
-/** Tests or a spec, then before, then the code or its change: tests made before the work they test. */
-const BEFORE_THE_CODE =
-  /\b(?:spec|specs|tests?)\b[^.;]{0,80}?\b(?:before|prior to|ahead of)\b[^.;]{0,60}?\b(?:implementation|implementing|implemented|the code|any code|coding|the coder|the builder|(?:the |a |any )?(?:code )?changes?|edit(?:s|ing|ed)?|editing)\b/i;
 
 export function aboutProcess(text: string): boolean {
-  if (PROCESS.some((pattern) => pattern.test(text))) return true;
-  return !/\bbefore (?:and|or) after\b/i.test(text) && BEFORE_THE_CODE.test(text);
+  return !/\bbefore (?:and|or) after\b/i.test(text) && PROCESS.some((pattern) => pattern.test(text));
 }
 
 /** The acceptance criterion a check covers: its id, else one of `ids` its name starts with (the packet asks for each check named with its id). */
@@ -172,10 +170,16 @@ export function criterionOf(check: Pick<Check, "id" | "name">, ids: readonly str
 }
 
 /**
- * Whether a check is about how the work was made: it covers a criterion the plan's record proves (`record`), or it covers
- * no criterion of the work and its words say so (`aboutProcess`).
+ * Whether a check is about how the work was made and may be set aside from a verdict: it did not fail (a failed check is
+ * never set aside), and it covers a criterion the plan's record proves (`record`), or covers no criterion of the work
+ * and its words say so (`aboutProcess`).
  */
-export function processCheck(check: Pick<Check, "id" | "name">, ids: readonly string[], record: ReadonlySet<string>): boolean {
+export function processCheck(check: Pick<Check, "id" | "name" | "verdict">, ids: readonly string[], record: ReadonlySet<string>): boolean {
+  return check.verdict !== "fail" && howMade(check, ids, record);
+}
+
+/** Whether a check is about how the work was made, whatever its verdict: a criterion the plan's record proves, or no criterion of the work and words that say so. */
+export function howMade(check: Pick<Check, "id" | "name">, ids: readonly string[], record: ReadonlySet<string>): boolean {
   const criterion = criterionOf(check, [...ids, ...record]);
   if (criterion && record.has(criterion)) return true;
   if (criterion && ids.includes(criterion)) return false;
@@ -195,8 +199,9 @@ export function processCheck(check: Pick<Check, "id" | "name">, ids: readonly st
  * `tests`: the step is a tester's tests from the spec (node/packet.ts `specTests`): its tests failing against the build
  * are what the check after both judges, so they leave it done; a real block is still one.
  * `record`: the criteria the plan's own record proves (node/plan-contract.ts `recordCriterion`). A check (verify or
- * review) judges the work's outcome: its checks of how the work was made (`processCheck`) are set aside (`process`),
- * whatever their verdict, and a report uncertain or partial only because of them is judged by its other checks.
+ * review) judges the work's outcome: its checks of how the work was made that did not fail (`processCheck`) are set
+ * aside (`process`), and a report uncertain or partial only because of them is judged by its other checks. A failing
+ * check fails the step, even one reported blocked.
  */
 export function verdictOf(kind: string, report: StepReport, mandatory: readonly string[] = [], judged: readonly string[] = [], options: { tests?: boolean; record?: readonly string[] } = {}): Verdict {
   if (!CHECKING_KINDS.has(kind)) return judge(kind, report, report.checks ?? [], mandatory, judged, options);
@@ -227,10 +232,11 @@ function judge(kind: string, report: StepReport, checks: readonly Check[], manda
   const missing = mandatory.filter((id) => !passed.has(id));
   if (report.outcome === "stopped") return { outcome: "stopped", problem: null };
   if (CHECKING_KINDS.has(kind)) {
-    if (report.outcome === "blocked") return { outcome: "blocked", problem: null };
+    // A failing check of the work fails it, whatever outcome was reported, so the work is repaired.
     if (failing.length) {
       return { outcome: "fail", problem: report.outcome === "fail" ? null : `It reported ${report.outcome}, but ${failing.map((check) => `“${check.name}”`).join(", ")} failed.` };
     }
+    if (report.outcome === "blocked") return { outcome: "blocked", problem: null };
     if (report.outcome === "fail") return { outcome: "fail", problem: "A fail needs at least one failing check, named." };
     if (report.outcome === "partial" || report.outcome === "uncertain") return { outcome: report.outcome, problem: null };
     const review = kind === "review";

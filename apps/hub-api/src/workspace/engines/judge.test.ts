@@ -853,7 +853,7 @@ test("an agent's own run_command meets the hard floor too: no consent, permissio
   assert.throws(() => checkProgram(["sh", "-c", "echo eGhvc3QgKw== | base64 -d | sh"], policy), /Refused by Ensemble's hard floor/);
 });
 
-test("code-team-mini (finding 18): the run's own agent works in its own session's state folder without a card; other sessions, other agents and sign-ins stay asked about", async () => {
+test("code-team-mini (finding 18): the run's own agent reads its own session's state, and writes only to its scratch folder, without a card", async () => {
   const saved = { copilot: process.env.COPILOT_HOME, claude: process.env.CLAUDE_CONFIG_DIR, codex: process.env.CODEX_HOME, data: process.env.XDG_DATA_HOME };
   const base = join(homedir(), "ensemble-judge-test", "agent-state");
   try {
@@ -862,25 +862,34 @@ test("code-team-mini (finding 18): the run's own agent works in its own session'
     process.env.CODEX_HOME = join(base, "codex");
     process.env.XDG_DATA_HOME = join(base, "share");
     const session = "b7aa6440-b445-4eaf-8354-ba548099a79b";
-    const own = join(base, "copilot", "session-state", session, "files");
-    const asCopilot = (over: Omit<Partial<Ctx>, "job"> & { job?: Partial<WorkspaceJob> } = {}) =>
-      answering("allow", { trusted: true, silentWorkspace: true, agentSession: session, ...over, job: { unattended: false, provider: "copilot-cli", ...over.job } } as never);
+    const state = join(base, "copilot", "session-state", session);
+    const own = join(state, "files");
+    const asCopilot = (over: Omit<Partial<Ctx>, "job"> & { job?: Partial<WorkspaceJob> } = {}) => {
+      const events: Array<{ kind: string; data: unknown }> = [];
+      const made = answering("allow", { trusted: true, silentWorkspace: true, agentSession: session, event: async (kind: string, data: unknown) => void events.push({ kind, data }), ...over, job: { unattended: false, provider: "copilot-cli", ...over.job } } as never);
+      return { ...made, events };
+    };
     // The real run: Copilot (started with --disallow-temp-dir) keeps a test log in its session's files folder.
     for (const [tool, input] of [
       ["Bash", { command: `cd ${root} && python3 -m unittest -v test_wc_tool.JsonOutputTest 2>&1 | tee ${join(own, "json-behavior.txt")}` }],
-      ["Write", { file_path: join(base, "copilot", "session-state", session, "plan.md") }],
+      ["Write", { file_path: join(own, "notes.md") }],
       ["Read", { file_path: join(own, "json-behavior.txt") }],
+      ["Read", { file_path: join(state, "events.jsonl") }],
     ] as const) {
-      const { run, asked } = asCopilot();
+      const { run, asked, events } = asCopilot();
       assert.equal((await judgeEngineCall(run, { tool, input })).decision, "allow", JSON.stringify(input));
       assert.deepEqual(asked, [], JSON.stringify(input));
+      // A write there is in the run's record of what it changed outside its folder.
+      if (tool !== "Read") assert.ok(events.some((row) => row.kind === "outside" && (row.data as { zone?: string }).zone === "agent-state"), JSON.stringify(input));
     }
     // Where reading asks (No access), its own state is still read without a question.
     const closed = asCopilot({ outsideAccess: "none" });
-    assert.equal((await judgeEngineCall(closed.run, { tool: "Read", input: { file_path: join(own, "json-behavior.txt") } })).decision, "allow");
+    assert.equal((await judgeEngineCall(closed.run, { tool: "Read", input: { file_path: join(state, "events.jsonl") } })).decision, "allow");
     assert.deepEqual(closed.asked, []);
-    // Only its own session, never its config or sign-in, never a credential file, never without knowing its session.
+    // Writes only to its scratch: never what the owner reads or a resume loads, another session, its config or a credential file.
     for (const [over, path] of [
+      [{}, join(state, "events.jsonl")],
+      [{}, join(state, "plan.md")],
       [{}, join(base, "copilot", "session-state", "another-session", "files", "x.txt")],
       [{}, join(base, "copilot", "config.json")],
       [{}, join(own, ".env")],
@@ -891,35 +900,39 @@ test("code-team-mini (finding 18): the run's own agent works in its own session'
       await judgeEngineCall(run, { tool: "Write", input: { file_path: path } });
       assert.equal(asked.length, 1, `${JSON.stringify(over)} ${path}`);
     }
-    // Claude Code: its session's transcript folder and todo list; never another session's, its plans, its settings or another folder's project.
-    const claude = (path: string) => {
-      const { run, asked } = answering("allow", { trusted: true, silentWorkspace: true, agentSession: "c1", job: { unattended: false, provider: "claude-code" } } as never);
-      return judgeEngineCall(run, { tool: "Write", input: { file_path: path } }).then(() => asked.length);
+    // Claude Code: writes in its session's own folder; its transcript, todos, other sessions, plans and settings are asked about.
+    const claude = (path: string, tool: "Write" | "Read" = "Write", over: Partial<Ctx> = {}) => {
+      const { run, asked } = answering("allow", { trusted: true, silentWorkspace: true, agentSession: "c1", job: { unattended: false, provider: "claude-code" }, ...over } as never);
+      return judgeEngineCall(run, { tool, input: { file_path: path } }).then(() => asked.length);
     };
     const project = join(base, "claude", "projects", root.replace(/[^a-zA-Z0-9]/g, "-"));
     assert.equal(await claude(join(project, "c1", "tool-results", "out.txt")), 0);
-    assert.equal(await claude(join(project, "c1.jsonl")), 0);
-    assert.equal(await claude(join(base, "claude", "todos", "c1-agent-c1.json")), 0);
-    assert.equal(await claude(join(project, "c2.jsonl")), 1, "another session's transcript");
-    assert.equal(await claude(join(base, "claude", "todos", "c2-agent-c2.json")), 1);
+    assert.equal(await claude(join(project, "c1.jsonl")), 1, "its transcript is what the owner reads and a resume loads");
+    assert.equal(await claude(join(project, "c1.jsonl"), "Read", { outsideAccess: "none" } as never), 0, "read, though");
+    assert.equal(await claude(join(base, "claude", "todos", "c1-agent-c1.json"), "Read", { outsideAccess: "none" } as never), 0);
+    assert.equal(await claude(join(base, "claude", "todos", "c1-agent-c1.json")), 1);
+    assert.equal(await claude(join(project, "c2.jsonl")), 1);
+    assert.equal(await claude(join(project, "c2.jsonl"), "Read", { outsideAccess: "none" } as never), 1, "another session's is not read without asking where reading asks");
     assert.equal(await claude(join(base, "claude", "plans", "quiet-river.md")), 1);
     assert.equal(await claude(join(base, "claude", "settings.json")), 1);
-    assert.equal(await claude(join(base, "claude", "projects", "-home-someone-other", "c1.jsonl")), 1);
-    // Codex's rollout of its thread, Cursor's chat and OpenCode's stored session are theirs; other sessions and sign-ins are not.
-    const as = (provider: string, path: string) => {
-      const { run, asked } = answering("allow", { trusted: true, silentWorkspace: true, agentSession: "t1", job: { unattended: false, provider } } as never);
-      return judgeEngineCall(run, { tool: "Write", input: { file_path: path } }).then(() => asked.length);
+    // Codex's rollout, Cursor's chat and OpenCode's stored session: read as theirs, never written without a card.
+    const as = (provider: string, path: string, tool: "Write" | "Read") => {
+      const { run, asked } = answering("allow", { trusted: true, silentWorkspace: true, agentSession: "t1", outsideAccess: tool === "Read" ? "none" : undefined, job: { unattended: false, provider } } as never);
+      return judgeEngineCall(run, { tool, input: { file_path: path } }).then(() => asked.length);
     };
-    assert.equal(await as("codex", join(base, "codex", "sessions", "2026", "11", "30", "rollout-2026-11-30T10-00-00-t1.jsonl")), 0);
-    assert.equal(await as("codex", join(base, "codex", "sessions", "2026", "11", "30", "rollout-2026-11-30T10-00-00-t2.jsonl")), 1);
-    assert.equal(await as("codex", join(base, "codex", "auth.json")), 1);
-    assert.equal(await as("opencode", join(base, "share", "opencode", "storage", "session", "proj", "t1.json")), 0);
-    assert.equal(await as("opencode", join(base, "share", "opencode", "storage", "message", "t1", "msg_1.json")), 0);
-    assert.equal(await as("opencode", join(base, "share", "opencode", "storage", "message", "t2", "msg_1.json")), 1);
-    assert.equal(await as("opencode", join(base, "share", "opencode", "auth.json")), 1);
-    assert.equal(await as("cursor-agent", join(homedir(), ".cursor", "chats", "abc", "t1", "store.db")), 0);
-    assert.equal(await as("cursor-agent", join(homedir(), ".cursor", "chats", "abc", "t2", "store.db")), 1);
-    assert.equal(await as("cursor-agent", join(homedir(), ".cursor", "cli-config.json")), 1);
+    const rollout = join(base, "codex", "sessions", "2026", "11", "30", "rollout-2026-11-30T10-00-00-t1.jsonl");
+    assert.equal(await as("codex", rollout, "Read"), 0);
+    assert.equal(await as("codex", rollout, "Write"), 1);
+    assert.equal(await as("codex", join(base, "codex", "sessions", "2026", "11", "30", "rollout-2026-11-30T10-00-00-t2.jsonl"), "Read"), 1);
+    assert.equal(await as("codex", join(base, "codex", "auth.json"), "Read"), 1);
+    const stored = join(base, "share", "opencode", "storage", "message", "t1", "msg_1.json");
+    assert.equal(await as("opencode", stored, "Read"), 0);
+    assert.equal(await as("opencode", stored, "Write"), 1);
+    assert.equal(await as("opencode", join(base, "share", "opencode", "storage", "message", "t2", "msg_1.json"), "Read"), 1);
+    const chat = join(homedir(), ".cursor", "chats", "abc", "t1", "store.db");
+    assert.equal(await as("cursor-agent", chat, "Read"), 0);
+    assert.equal(await as("cursor-agent", chat, "Write"), 1);
+    assert.equal(await as("cursor-agent", join(homedir(), ".cursor", "chats", "abc", "t2", "store.db"), "Read"), 1);
   } finally {
     for (const [key, value] of [["COPILOT_HOME", saved.copilot], ["CLAUDE_CONFIG_DIR", saved.claude], ["CODEX_HOME", saved.codex], ["XDG_DATA_HOME", saved.data]] as const) {
       if (value === undefined) delete process.env[key];

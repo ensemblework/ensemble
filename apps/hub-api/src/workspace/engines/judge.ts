@@ -66,8 +66,12 @@ async function outside(ctx: JobContext, path: string, write: boolean, options: {
   if (harmlessPath(real) || harmlessPath(path)) return ALLOW;
   // The agents' own skill folders are read in every mode, as the agent reads them when it loads a skill.
   if (!write && inSkillFolder(real) && !outsideRefusal(real, false)) return ALLOW;
-  // The run's own agent's state for its own session (Copilot's session-state files, Claude Code's project folder), like its temporary folder.
-  if (inAgentState(ctx, real) && !(await floorRefusal(real, write))) return ALLOW;
+  // The run's own agent's state for its own session, like its temporary folder: read anywhere in it, written only in its
+  // scratch (Copilot's session-state files, Claude Code's folder for the session), and each write kept with the run's outside changes.
+  if (inAgentState(ctx, real, write) && !(await floorRefusal(real, write))) {
+    if (write) await ctx.event("outside", { action: "outside", path: real, zone: "agent-state" });
+    return ALLOW;
+  }
   const verdict = await outsidePath(ctx, real, write, options);
   return verdict.held ? { ...refused(verdict.held), asked: verdict.asked } : { decision: "allow", asked: verdict.asked };
 }

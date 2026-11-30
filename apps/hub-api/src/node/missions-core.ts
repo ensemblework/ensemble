@@ -239,7 +239,8 @@ function replans(draft: Pick<Draft, "steps">, step: StepState, seen: Set<string>
 
 /**
  * Whether a step it comes after lets it start: that step is done or passed, or it is another check (verify or review) of
- * the same finished work that ended without failing it (blocked, not verified, partial or uncertain). A check that
+ * the same finished work that ended without failing it (blocked, not verified, partial or uncertain, with no failing
+ * check in its last attempt). A check that
  * could not finish never holds an independent look at work that is done; one that failed sends the work back for repair,
  * and the checks after it wait for the repaired work's check.
  */
@@ -247,6 +248,8 @@ function lets(draft: Pick<Draft, "steps">, step: StepState, before: StepState): 
   if (satisfied(before)) return true;
   if (!CHECKING_KINDS.has(step.kind) || !CHECKING_KINDS.has(before.kind) || !step.verifies || before.verifies !== step.verifies || before.supersededBy) return false;
   if (before.status !== "blocked" || before.outcome === "fail" || before.outcome === "stopped") return false;
+  // A check of the work that failed in its last attempt holds it, whatever the attempt's outcome says.
+  if ((lastAttempt(before)?.checks ?? []).some((check) => check.verdict === "fail")) return false;
   const work = stepById(draft, step.verifies);
   return Boolean(work && satisfied(work));
 }

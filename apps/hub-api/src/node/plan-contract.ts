@@ -50,17 +50,13 @@ export const PROOF_KINDS = ["test", "browser", "preference", "route", "capture",
 export type ProofKind = (typeof PROOF_KINDS)[number];
 
 /**
- * A criterion about how the work is made (spec-first, tests before the code, who wrote which part): the lead marked it
- * `record`, or its words say so (report.ts `aboutProcess`). The plan's order of steps makes it so and Ensemble's record
- * of the plan shows it; a check judges the finished work's outcome and never blocks on it.
+ * A criterion the plan's own record proves: the lead marked it `record`, and it is about how the work is made (who wrote
+ * the tests or spec, or that they were written before the code: report.ts `aboutProcess`). The plan's order of steps
+ * makes it so and Ensemble's record of the plan shows it; no check judges it. Words alone never make a criterion one,
+ * and `record` on a criterion about what the work does is refused (`validatePlan`).
  */
 export function recordCriterion(item: { id: string; text?: string | null; proof?: string | null }): boolean {
-  return item.proof === "record" || aboutProcess(`${item.id} ${item.text ?? ""}`);
-}
-
-/** The proof a criterion is kept with: `record` for one about how the work is made (`recordCriterion`), else the lead's. */
-export function proofOf(item: { id: string; text?: string | null; proof?: ProofKind | null }): ProofKind | undefined {
-  return recordCriterion(item) ? "record" : (item.proof ?? undefined);
+  return item.proof === "record" && aboutProcess(`${item.id} ${item.text ?? ""}`);
 }
 
 /** Shapes far above any plan: they keep a request bounded. How big a plan may be is config (node/heuristics.ts `plans`). */
@@ -328,6 +324,13 @@ export function validatePlan(plan: PlanShape, options: PlanLimits = {}): string[
     if (!steps.length) {
       problems.push(`No step covers requirement “${requirement.id}”: add a step for it, or defer it with a reason.`);
       continue;
+    }
+    for (const item of requirement.acceptance) {
+      if (item.proof === "record" && !recordCriterion(item)) {
+        problems.push(`Acceptance “${item.id}” has proof record, but it says what the work does: record is only for how the work is made (tests or a spec written before the code, who wrote them). Give it a proof that checks it.`);
+      } else if (item.proof !== "record" && item.mandatory !== false && aboutProcess(`${item.id} ${item.text ?? ""}`)) {
+        problems.push(`Acceptance “${item.id}” of “${requirement.id}” is about how the work is made, which no check of the finished work can see: set proof: record (the plan's order of steps makes it so, and Ensemble's record of the plan shows it), or say what the work must do instead.`);
+      }
     }
     // What the plan's record proves (the order of its steps) needs no check: the steps' order is the lead's to set.
     for (const item of requirement.acceptance.filter((row) => row.mandatory !== false && !recordCriterion(row))) {

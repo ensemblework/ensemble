@@ -4,7 +4,8 @@
  * project's, stay. The web's request is answered with what happened.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -69,7 +70,8 @@ test("the web's request is answered with what happened, and a bad one is refused
 test("finding 19: a deleted node's project folder goes with its index entry, only while it holds nothing but Ensemble's own files", async () => {
   const { projectFolder, removeProjectFolder, syncProjectFiles } = await import("../workspace/agent-projects.js");
   const workspace = mkdtempSync(join(tmpdir(), "node-folder-delete-"));
-  const node = (id: string, name: string) => ({ id, name: `${name} (Ensemble Node)`, brief: `# ${name}`, hash: "a1b2c3d4e5f6a7b8" });
+  // As nodeProjectBrief makes it: the hash is the brief's own.
+  const node = (id: string, name: string) => ({ id, name: `${name} (Ensemble Node)`, brief: `# ${name}`, hash: createHash("sha256").update(`# ${name}`).digest("hex").slice(0, 16) });
   const index = () => JSON.parse(readFileSync(join(workspace, "projects", ".ensemble-projects.json"), "utf8")) as Record<string, { folder: string }>;
   try {
     const empty = node("1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e", "ev2-tester");
@@ -95,15 +97,34 @@ test("finding 19: a deleted node's project folder goes with its index entry, onl
     assert.deepEqual(await removeProjectFolder(workspace, "5b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"), { folder: null, result: "none" });
     const outside = mkdtempSync(join(tmpdir(), "node-folder-outside-"));
     try {
+      writeFileSync(join(outside, "AGENTS.md"), "@AGENTS.md\n");
       const linked = node("6b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e", "ev2-linked");
       const folder = await projectFolder(workspace, linked);
       rmSync(folder, { recursive: true });
       symlinkSync(outside, folder);
       assert.equal((await removeProjectFolder(workspace, linked.id)).result, "kept");
-      assert.equal(existsSync(outside), true);
+      assert.equal(existsSync(join(outside, "AGENTS.md")), true, "what the link leads to is untouched");
+      assert.equal(lstatSync(folder).isSymbolicLink(), true, "the link is back where it was");
+      assert.equal(existsSync(join(workspace, "projects", `.removing-${linked.id}`)), false);
     } finally {
       rmSync(outside, { recursive: true, force: true });
     }
+    // An Ensemble block the owner edited is theirs: the folder stays.
+    const tuned = node("7b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e", "ev2-tuned");
+    const tunedFolder = await projectFolder(workspace, tuned);
+    await syncProjectFiles(workspace, tunedFolder, tuned);
+    writeFileSync(join(tunedFolder, "AGENTS.md"), readFileSync(join(tunedFolder, "AGENTS.md"), "utf8").replace("# ev2-tuned", "# ev2-tuned\nAlways answer in French."));
+    const tunedKept = await removeProjectFolder(workspace, tuned.id);
+    assert.equal(tunedKept.result, "kept");
+    assert.match(tunedKept.why ?? "", /AGENTS\.md/);
+    assert.match(readFileSync(join(tunedFolder, "AGENTS.md"), "utf8"), /Always answer in French/);
+    assert.ok(index()[tuned.id]);
+    // A folder that cannot be looked at (not missing) keeps its entry.
+    const unreadable = node("8b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e", "ev2-unreadable");
+    await projectFolder(workspace, unreadable);
+    const denied = await removeProjectFolder(workspace, unreadable.id, { lstat: async () => Promise.reject(Object.assign(new Error("permission denied"), { code: "EACCES" })) });
+    assert.equal(denied.result, "kept");
+    assert.ok(index()[unreadable.id], "its entry stays");
     // A folder already gone loses its entry.
     rmSync(folders[2]!, { recursive: true });
     assert.equal((await removeProjectFolder(workspace, worked.id)).result, "removed");

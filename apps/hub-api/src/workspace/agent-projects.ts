@@ -240,8 +240,11 @@ async function findOrMake(workspace: string, project: Pick<AgentProject, "id" | 
 /** Ensemble's own files in a project folder, as `syncProjectFiles` writes them, and what `writeSafely` leaves when cut off. */
 const LEFTOVER = /^\.(?:AGENTS|CLAUDE|GEMINI)\.md\.[0-9a-f]{12}\.tmp$/;
 
-/** Whether a file of a project folder is only what Ensemble wrote there: its brief's block, a pointer to it, or a leftover of writing one. */
-async function ownFile(folder: string, name: string): Promise<boolean> {
+/**
+ * Whether a file of a project folder is only what Ensemble wrote there: its brief's block as the index last recorded it
+ * (`hash`; an edited block is the owner's), a pointer to it, or a leftover of writing one.
+ */
+async function ownFile(folder: string, name: string, hash: string | null): Promise<boolean> {
   if (LEFTOVER.test(name)) return true;
   if (!OWN_FILES.includes(name)) return false;
   const text = await readRegular(join(folder, name));
@@ -249,29 +252,39 @@ async function ownFile(folder: string, name: string): Promise<boolean> {
   if (name !== "AGENTS.md") return text.trim() === POINTER;
   const start = text.indexOf(BLOCK_START);
   const end = text.indexOf(BLOCK_END);
-  return start >= 0 && end > start && `${text.slice(0, start)}${text.slice(end + BLOCK_END.length)}`.trim() === "";
+  if (start < 0 || end <= start || `${text.slice(0, start)}${text.slice(end + BLOCK_END.length)}`.trim() !== "") return false;
+  const brief = text.slice(start + BLOCK_START.length, end).replace(/^\n/, "").replace(/\n$/, "");
+  return hash !== null && createHash("sha256").update(brief).digest("hex").slice(0, 16) === hash;
 }
 
 export type FolderRemoval = { folder: string | null; result: "removed" | "kept" | "none"; why?: string };
+/** The file system calls removal makes, so a test can stand in for one that fails. */
+export type RemovalOps = { lstat: typeof lstat; rename: typeof rename };
+
+const ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,99}$/;
 
 /**
  * Removes the folder Ensemble made for a project (a node's, once the node is deleted) and its entry in the index: only a
- * folder the index has for that project, never through a link, and only while it holds nothing but Ensemble's own files
- * (its brief and the pointers to it). A folder with anything else in it (the owner's or an agent's files, a repository)
- * is kept with its entry, and `why` says so. One whose folder is gone loses its entry.
+ * folder the index has for that project, and only while it holds nothing but Ensemble's own files (its brief as Ensemble
+ * wrote it, and the pointers to it). The folder is first moved aside (`.removing-<id>`, a name no project folder has),
+ * which moves a link in its place rather than following it, so nothing can be swapped in while it is looked at; what
+ * is not Ensemble's alone (a link, the owner's or an agent's files, an edited brief) is moved back and kept with its
+ * entry, and `why` says so. One whose folder is gone loses its entry; one that cannot be looked at keeps it.
  */
-export function removeProjectFolder(workspace: string, projectId: string): Promise<FolderRemoval> {
+export function removeProjectFolder(workspace: string, projectId: string, ops: Partial<RemovalOps> = {}): Promise<FolderRemoval> {
   // In turn with `projectFolder`, so a run that is making the folder now never loses it.
-  const next = making.then(() => removeIfOwn(workspace, projectId));
+  const next = making.then(() => removeIfOwn(workspace, projectId, { lstat, rename, ...ops }));
   making = next.catch(() => undefined);
   return next;
 }
 
-async function removeIfOwn(workspace: string, projectId: string): Promise<FolderRemoval> {
+const missing = (error: unknown) => (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
+
+async function removeIfOwn(workspace: string, projectId: string, ops: RemovalOps): Promise<FolderRemoval> {
+  if (!ID.test(projectId)) return { folder: null, result: "none" };
   const base = join(workspace, "projects");
   if (!(await isFolder(base))) return { folder: null, result: "none" };
-  const index = await readIndex(base);
-  const known = index[projectId];
+  const known = (await readIndex(base))[projectId];
   if (!known) return { folder: null, result: "none" };
   const folder = join(base, known.folder);
   const forget = async () => {
@@ -279,19 +292,37 @@ async function removeIfOwn(workspace: string, projectId: string): Promise<Folder
     delete rest[projectId];
     await writeIndex(base, rest);
   };
-  const info = await lstat(folder).catch(() => null);
-  if (!info) {
+  const keep = (why: string): FolderRemoval => ({ folder, result: "kept", why });
+  const looked = await ops.lstat(folder).then(() => null, (error: unknown) => error);
+  if (looked) {
+    if (!missing(looked)) return keep(`${folder} could not be looked at: ${looked instanceof Error ? looked.message : String(looked)}.`);
     await forget();
     return { folder, result: "removed" };
   }
-  if (!info.isDirectory() || info.isSymbolicLink()) return { folder, result: "kept", why: `${folder} is not a folder Ensemble made.` };
-  const entries = await readdir(folder, { withFileTypes: true });
+  const aside = join(base, `.removing-${projectId}`);
+  const moved = await ops.rename(folder, aside).then(() => null, (error: unknown) => error);
+  if (moved) {
+    if (!missing(moved)) return keep(`${folder} could not be moved aside: ${moved instanceof Error ? moved.message : String(moved)}.`);
+    await forget();
+    return { folder, result: "removed" };
+  }
+  const back = async (why: string): Promise<FolderRemoval> => {
+    const restored = await ops.rename(aside, folder).then(() => true, () => false);
+    return keep(restored ? why : `${why} It is at ${aside}, as the folder's name is taken now.`);
+  };
+  const info = await ops.lstat(aside).catch(() => null);
+  if (!info || !info.isDirectory() || info.isSymbolicLink()) return back(`${folder} is not a folder Ensemble made.`);
+  const entries = await readdir(aside, { withFileTypes: true }).catch(() => null);
+  if (!entries) return back(`${folder} could not be read.`);
   const others: string[] = [];
-  for (const entry of entries) if (!entry.isFile() || !(await ownFile(folder, entry.name))) others.push(entry.name);
-  if (others.length) return { folder, result: "kept", why: `${folder} holds files that are not Ensemble's (${others.slice(0, 3).join(", ")}${others.length > 3 ? ", …" : ""}).` };
-  for (const entry of entries) await unlink(join(folder, entry.name));
+  for (const entry of entries) if (!entry.isFile() || !(await ownFile(aside, entry.name, known.hash))) others.push(entry.name);
+  if (others.length) {
+    const edited = others.filter((name) => OWN_FILES.includes(name));
+    return back(`${folder} holds ${edited.length === others.length ? `Ensemble's files with the owner's edits (${edited.join(", ")})` : `files that are not Ensemble's (${others.slice(0, 3).join(", ")}${others.length > 3 ? ", …" : ""})`}.`);
+  }
+  for (const entry of entries) await unlink(join(aside, entry.name));
   // Something written there meanwhile keeps it.
-  if (!(await rmdir(folder).then(() => true, () => false))) return { folder, result: "kept", why: `${folder} is not empty.` };
+  if (!(await rmdir(aside).then(() => true, () => false))) return back(`${folder} is not empty.`);
   await forget();
   return { folder, result: "removed" };
 }

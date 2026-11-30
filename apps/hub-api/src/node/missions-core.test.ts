@@ -1113,3 +1113,38 @@ test("a verify whose checks of the work pass ends done, whatever it could not pr
   assert.equal(stepById(short, "v1")!.status, "blocked");
   assert.match(stepById(short, "v1")!.result!, /Not taken as pass: No passing check for “totals”/);
 });
+
+test("review finding: a review never runs on a build whose check failed, however that check ended", () => {
+  const plan = () =>
+    mission(
+      [
+        step("b1", "build", [], { requirementIds: ["R1"] }),
+        step("v1", "verify", ["b1"], { verifies: "b1", requirementIds: ["R1"] }),
+        step("r1", "review", ["v1"], { verifies: "b1", requirementIds: ["R1"] }),
+      ],
+      3,
+      true,
+    );
+  // A check reported blocked with a failing check of the work fails: the build is repaired first.
+  const reported = plan();
+  settle(reported, NOW);
+  finish(reported, "b1", { status: "done", result: "Built.", report: built("c1") }, NOW);
+  settle(reported, NOW);
+  finish(reported, "v1", { status: "blocked", result: "Gave up.", report: { outcome: "blocked", summary: "Gave up.", checks: [{ name: "renders", verdict: "fail", detail: "blank" }, { name: "links", verdict: "blocked" }] } }, NOW);
+  assert.equal(stepById(reported, "v1")!.outcome, "fail");
+  settle(reported, NOW);
+  assert.equal(stepById(reported, "b1")!.status, "working", "a repair");
+  assert.equal(stepById(reported, "r1")!.status, "waiting");
+  // A blocked check whose last attempt has a failing check holds the review, whatever its outcome says.
+  const held = plan();
+  settle(held, NOW);
+  finish(held, "b1", { status: "done", result: "Built.", report: built("c1") }, NOW);
+  settle(held, NOW);
+  finish(held, "v1", { status: "blocked", result: "No progress.", outcome: "blocked" }, NOW);
+  const v1 = stepById(held, "v1")!;
+  v1.attempts.at(-1)!.checks = [{ name: "renders", verdict: "fail" }];
+  held.effects = [];
+  settle(held, NOW);
+  assert.equal(stepById(held, "r1")!.status, "waiting");
+  assert.equal(heldBy(held, stepById(held, "r1")!), "v1");
+});

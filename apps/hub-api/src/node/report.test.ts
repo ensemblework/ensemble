@@ -106,8 +106,34 @@ test("a check judges the work's outcome: one it could not run on how the work wa
   assert.equal(verdictOf("verify", real, ["json-behavior", "legacy-output"]).outcome, "pass");
   assert.equal(verdictOf("verify", report({ checks: [{ name: "renders", verdict: "pass" }, { name: "Tests were written before the implementation", verdict: "skipped" }] })).outcome, "pass");
   assert.equal(verdictOf("review", report({ checks: [{ id: "a1", name: "json", verdict: "pass", strength: "A" }, { name: "test-first order", verdict: "blocked" }] }), ["a1"], ["a1"]).outcome, "pass");
-  // A process finding is reported, never a failure to repair: the build cannot be redone in another order.
-  assert.equal(verdictOf("verify", report({ checks: [{ name: "renders", verdict: "pass" }, { name: "spec-first", verdict: "fail", detail: "The coder edited first." }] })).outcome, "pass");
+  // A check that failed is never set aside, whatever it is about.
+  assert.equal(verdictOf("verify", report({ checks: [{ name: "renders", verdict: "pass" }, { name: "spec-first", verdict: "fail", detail: "The coder edited first." }] })).outcome, "fail");
+  assert.equal(verdictOf("verify", real, ["json-behavior", "legacy-output"], [], { record: ["spec-first"] }).outcome, "pass");
+  assert.equal(verdictOf("verify", report({ checks: [...real.checks!.slice(0, 2), { ...real.checks![2]!, verdict: "fail" }] }), ["json-behavior", "legacy-output"], [], { record: ["spec-first"] }).outcome, "fail", "a failed check of a record criterion too");
+});
+
+test("review finding: outcome criteria about history, order or test-driven work stay outcome criteria, and their failing checks fail", () => {
+  const outcomes = [
+    "git history is a single squashed commit after the rebase",
+    "git log shows the fix commit on main",
+    "The order of steps in the checkout wizard matches the design",
+    "The guide explains test-driven development",
+    "Migration runs the tests before changes are applied to production",
+    "CHANGELOG lists the order of changes newest first",
+  ];
+  for (const text of outcomes) {
+    assert.equal(aboutProcess(text), false, text);
+    // Unattached and blocked, it still blocks; it is no process claim.
+    assert.equal(verdictOf("verify", report({ checks: [{ id: "AC-1", name: "builds", verdict: "pass" }, { name: text, verdict: "blocked" }] }), ["AC-1"]).outcome, "blocked", text);
+  }
+  assert.equal(verdictOf("verify", report({ checks: [{ id: "AC-1", name: "builds", verdict: "pass" }, { name: "git history is linear", verdict: "fail" }] }), ["AC-1"]).outcome, "fail");
+});
+
+test("review finding: a check reported blocked with a failing check of the work fails, so the work is repaired", () => {
+  const blocked = verdictOf("verify", report({ outcome: "blocked", summary: "Could not finish.", checks: [{ name: "renders", verdict: "fail", detail: "blank page" }, { name: "links", verdict: "blocked" }] }));
+  assert.equal(blocked.outcome, "fail");
+  assert.match(blocked.problem!, /It reported blocked, but “renders” failed/);
+  assert.equal(verdictOf("review", report({ outcome: "blocked", summary: "No browser." })).outcome, "blocked", "a block with nothing failing stays one");
 });
 
 test("process checks never stand in for the work: outcome checks still decide", () => {
@@ -134,10 +160,10 @@ test("a check named with an acceptance id covers that criterion", () => {
 });
 
 test("aboutProcess: the order or authorship of the work, not what it does", () => {
-  for (const text of ["spec-first", "Spec first order", "Tests are written from the spec before the coder changes wc_tool.py", "TDD", "test-driven", "Tests written by the tester", "The red run is recorded before the change", "git history shows the tests came first", "the order of the commits"]) {
+  for (const text of ["spec-first", "Spec first order", "Tests are written from the spec before the coder changes wc_tool.py", "the tester writes the tests for --json from this spec before the coder changes wc_tool.py", "Tests written by the tester", "test-first"]) {
     assert.equal(aboutProcess(text), true, text);
   }
-  for (const text of ["--json prints a JSON array", "Plain output stays exactly as it is", "Existing tests pass before and after the change", "--json before or after the file names", "Output keeps the order of the files", "The migration runs before the server starts", "A regression test fails without the fix"]) {
+  for (const text of ["--json prints a JSON array", "Plain output stays exactly as it is", "Existing tests pass before and after the change", "--json before or after the file names", "Output keeps the order of the files", "The migration runs before the server starts", "A regression test fails without the fix", "TDD", "the order of the commits", "git history shows the tests came first", "The red run is recorded before the change"]) {
     assert.equal(aboutProcess(text), false, text);
   }
 });
