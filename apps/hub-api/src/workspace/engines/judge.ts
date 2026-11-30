@@ -35,8 +35,12 @@ export type EngineAnswer = { decision: "allow" | "deny"; message?: string; updat
  * reference, where the owner's allowed destinations and the run's scope decide (credentials/secret-http.ts).
  * The run's browser and capture tools follow its mode, like any MCP tool.
  */
-/** The run's own Ensemble tools that pass without a prompt; ensemble_act and ensemble_app_call change things and are asked about like a command. */
-export const ENSEMBLE_OWN_TOOLS = ["ask_person", "report_result", "attach_evidence", "ensemble_list_tasks", "ensemble_search", "ensemble_create_task", "ensemble_context", "ensemble_actions", "ensemble_apps", "secret_http"] as const;
+/**
+ * The run's own Ensemble tools that pass without a prompt; ensemble_act and ensemble_app_call change things and are
+ * asked about like a command. web_search, web_read and web_map only read the public web, in this computer's own browser,
+ * and refuse by themselves when the run has the internet off (its browser operation is loopback-only).
+ */
+export const ENSEMBLE_OWN_TOOLS = ["ask_person", "report_result", "attach_evidence", "ensemble_list_tasks", "ensemble_search", "ensemble_create_task", "ensemble_context", "ensemble_actions", "ensemble_apps", "secret_http", "web_search", "web_read", "web_map"] as const;
 
 const ALLOW: EngineAnswer = { decision: "allow" };
 const READS = new Set(["Read", "Glob", "Grep", "LS", "NotebookRead"]);
