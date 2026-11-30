@@ -206,7 +206,7 @@ export const BROWSER_TOOLS = [
   {
     name: "browser_set_location",
     description:
-      "Set where the browser shops from: \"Wisconsin\", \"Madison, WI\", \"53703\", \"US\" or \"India\" (a US state uses a ZIP in its capital: Wisconsin → 53703). With `site: \"amazon\"` (or a `tab` on Amazon) it sets Amazon's \"Deliver to\" ZIP, so Amazon shows prices; Best Buy gets its US site; other sites get the browser's location only (their prices are national). browser_shop and browser_view take `location` themselves.",
+      "Set where the browser shops from: \"Wisconsin\", \"Madison, WI\", \"53703\", \"US\", \"India\", or a world city (\"London\", \"Paris, France\": its country, coordinates and time zone). A US state uses a ZIP in its capital: Wisconsin → 53703. With `site: \"amazon\"` (or a `tab` on Amazon) it sets Amazon's \"Deliver to\" ZIP, so Amazon shows prices; Best Buy gets its US site; other sites get the browser's location only (their prices are national). browser_shop and browser_view take `location` themselves. Only for what a site shows by place (prices, delivery, stock): a page's own facts (opening hours, news) need none. It is optional: if it fails, go on without it and answer; mention it only if it changed the answer.",
     input: z
       .object({
         location: z.string().min(2).max(80),

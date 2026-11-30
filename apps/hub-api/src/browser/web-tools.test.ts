@@ -16,7 +16,7 @@ import { amazonHostFor, bestBuyUrl, resolveLocation, zipState } from "./location
 import { priceCardOffers, rankOffers, recipeOffers, relevance, storeOffers, structuredOffers, type Offer } from "./shop/offers.js";
 import { genericRecipe, recipeFor, STORE_RECIPES } from "./shop/recipes.js";
 import { emptyArea, pageExplains, shownPlace, storesFor, targetLocationCookie } from "./shop/index.js";
-import { fetchedKind, fetchedName, siteHome } from "./web.js";
+import { fetchedKind, fetchedName, placeFor, siteHome } from "./web.js";
 import { withEvidenceIds } from "../device-tools/capture.js";
 
 test("HTML: implied end tags, void and raw-text elements, character references, attributes without quotes", () => {
@@ -123,6 +123,25 @@ test("links lose their tracking: Amazon's /dp/ASIN, Walmart's tracked clicks, eB
   assert.equal(cleanLink("https://shop.example/item?id=5&utm_source=mail&gclid=1", undefined), "https://shop.example/item?id=5");
   assert.equal(cleanLink("javascript:void(0)", "https://x.example"), null);
   assert.equal(cleanLink("#top", "https://x.example"), null);
+});
+
+test("places outside the US: a world city is its country with its own coordinates and time zone; a city in a named country without coordinates here is that country's; an unknown place says a place is optional (finding 21)", () => {
+  const london = resolveLocation("London")!;
+  assert.deepEqual([london.kind, london.country, london.countryName, london.city, london.label, london.timeZone, london.zip], ["city", "GB", "United Kingdom", "London", "London, United Kingdom", "Europe/London", undefined]);
+  assert.equal(resolveLocation("London, UK")!.timeZone, "Europe/London");
+  assert.equal(resolveLocation("london, england")!.city, "London");
+  assert.deepEqual([resolveLocation("Paris, France")!.country, resolveLocation("Paris")!.timeZone], ["FR", "Europe/Paris"]);
+  assert.equal(resolveLocation("Bangalore")!.city, "Bengaluru");
+  assert.equal(resolveLocation("München")!.city, "Munich");
+  assert.equal(resolveLocation("Tokyo")!.timeZone, "Asia/Tokyo");
+  assert.equal(resolveLocation("Prague")!.countryName, "Czechia");
+  const leeds = resolveLocation("Leeds, England")!;
+  assert.deepEqual([leeds.country, leeds.city, leeds.label], ["GB", "Leeds", "Leeds, United Kingdom"]);
+  assert.match(leeds.note!, /Leeds's own coordinates are not known here: United Kingdom's are used/);
+  // US places first: a US state's town of the same name stays American.
+  assert.equal(resolveLocation("Paris, TX")!.state, "TX");
+  assert.equal(resolveLocation("Madison")!.country, "US");
+  assert.throws(() => placeFor("Narnia"), /give a city \(“London”, “Madison, WI”\).*A place is optional: .* read the page as it is and answer; mention the place only if it changed the answer/);
 });
 
 test("places: a state is its capital's ZIP, a city its own, a ZIP its state; two letters are a US state; countries by name", () => {

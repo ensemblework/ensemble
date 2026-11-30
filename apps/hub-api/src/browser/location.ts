@@ -19,8 +19,10 @@ export type Place = {
   state?: string;
   lat: number;
   lon: number;
-  /** "Madison, WI 53703", "India". */
+  /** "Madison, WI 53703", "India", "London, United Kingdom". */
   label: string;
+  /** A world city's IANA time zone ("Europe/London"): its local time, for what the answer says. */
+  timeZone?: string;
   note?: string;
 };
 
@@ -184,6 +186,94 @@ const COUNTRIES: readonly Country[] = [
   { code: "CO", name: "Colombia", aliases: [], lat: 4.711, lon: -74.0721 },
 ];
 
+type WorldCity = { name: string; country: string; countryName?: string; lat: number; lon: number; timeZone: string; aliases?: string[] };
+
+/**
+ * Major cities outside the US, with their country, coordinates and time zone (finding 21: "London" was refused). A site
+ * that shows by place gets the city's coordinates; a store, the country's.
+ */
+const WORLD_CITIES: readonly WorldCity[] = [
+  { name: "London", country: "GB", lat: 51.5074, lon: -0.1278, timeZone: "Europe/London" },
+  { name: "Manchester", country: "GB", lat: 53.4808, lon: -2.2426, timeZone: "Europe/London" },
+  { name: "Birmingham", country: "GB", lat: 52.4862, lon: -1.8904, timeZone: "Europe/London" },
+  { name: "Edinburgh", country: "GB", lat: 55.9533, lon: -3.1883, timeZone: "Europe/London" },
+  { name: "Glasgow", country: "GB", lat: 55.8642, lon: -4.2518, timeZone: "Europe/London" },
+  { name: "Dublin", country: "IE", lat: 53.3498, lon: -6.2603, timeZone: "Europe/Dublin" },
+  { name: "Paris", country: "FR", lat: 48.8566, lon: 2.3522, timeZone: "Europe/Paris" },
+  { name: "Lyon", country: "FR", lat: 45.764, lon: 4.8357, timeZone: "Europe/Paris" },
+  { name: "Marseille", country: "FR", lat: 43.2965, lon: 5.3698, timeZone: "Europe/Paris" },
+  { name: "Berlin", country: "DE", lat: 52.52, lon: 13.405, timeZone: "Europe/Berlin" },
+  { name: "Munich", country: "DE", lat: 48.1351, lon: 11.582, timeZone: "Europe/Berlin", aliases: ["münchen", "muenchen"] },
+  { name: "Hamburg", country: "DE", lat: 53.5511, lon: 9.9937, timeZone: "Europe/Berlin" },
+  { name: "Frankfurt", country: "DE", lat: 50.1109, lon: 8.6821, timeZone: "Europe/Berlin" },
+  { name: "Madrid", country: "ES", lat: 40.4168, lon: -3.7038, timeZone: "Europe/Madrid" },
+  { name: "Barcelona", country: "ES", lat: 41.3874, lon: 2.1686, timeZone: "Europe/Madrid" },
+  { name: "Rome", country: "IT", lat: 41.9028, lon: 12.4964, timeZone: "Europe/Rome", aliases: ["roma"] },
+  { name: "Milan", country: "IT", lat: 45.4642, lon: 9.19, timeZone: "Europe/Rome", aliases: ["milano"] },
+  { name: "Amsterdam", country: "NL", lat: 52.3676, lon: 4.9041, timeZone: "Europe/Amsterdam" },
+  { name: "Brussels", country: "BE", lat: 50.8503, lon: 4.3517, timeZone: "Europe/Brussels" },
+  { name: "Vienna", country: "AT", lat: 48.2082, lon: 16.3738, timeZone: "Europe/Vienna", aliases: ["wien"] },
+  { name: "Zurich", country: "CH", lat: 47.3769, lon: 8.5417, timeZone: "Europe/Zurich", aliases: ["zürich"] },
+  { name: "Geneva", country: "CH", lat: 46.2044, lon: 6.1432, timeZone: "Europe/Zurich" },
+  { name: "Stockholm", country: "SE", lat: 59.3293, lon: 18.0686, timeZone: "Europe/Stockholm" },
+  { name: "Oslo", country: "NO", lat: 59.9139, lon: 10.7522, timeZone: "Europe/Oslo" },
+  { name: "Copenhagen", country: "DK", lat: 55.6761, lon: 12.5683, timeZone: "Europe/Copenhagen" },
+  { name: "Helsinki", country: "FI", lat: 60.1699, lon: 24.9384, timeZone: "Europe/Helsinki" },
+  { name: "Lisbon", country: "PT", lat: 38.7223, lon: -9.1393, timeZone: "Europe/Lisbon", aliases: ["lisboa"] },
+  { name: "Athens", country: "GR", lat: 37.9838, lon: 23.7275, timeZone: "Europe/Athens" },
+  { name: "Warsaw", country: "PL", lat: 52.2297, lon: 21.0122, timeZone: "Europe/Warsaw" },
+  { name: "Prague", country: "CZ", countryName: "Czechia", lat: 50.0755, lon: 14.4378, timeZone: "Europe/Prague" },
+  { name: "Budapest", country: "HU", countryName: "Hungary", lat: 47.4979, lon: 19.0402, timeZone: "Europe/Budapest" },
+  { name: "Istanbul", country: "TR", lat: 41.0082, lon: 28.9784, timeZone: "Europe/Istanbul" },
+  { name: "Abu Dhabi", country: "AE", lat: 24.4539, lon: 54.3773, timeZone: "Asia/Dubai" },
+  { name: "Doha", country: "QA", countryName: "Qatar", lat: 25.2854, lon: 51.531, timeZone: "Asia/Qatar" },
+  { name: "Riyadh", country: "SA", lat: 24.7136, lon: 46.6753, timeZone: "Asia/Riyadh" },
+  { name: "Tel Aviv", country: "IL", lat: 32.0853, lon: 34.7818, timeZone: "Asia/Jerusalem" },
+  { name: "Cairo", country: "EG", lat: 30.0444, lon: 31.2357, timeZone: "Africa/Cairo" },
+  { name: "Lagos", country: "NG", lat: 6.5244, lon: 3.3792, timeZone: "Africa/Lagos" },
+  { name: "Nairobi", country: "KE", lat: -1.2921, lon: 36.8219, timeZone: "Africa/Nairobi" },
+  { name: "Johannesburg", country: "ZA", lat: -26.2041, lon: 28.0473, timeZone: "Africa/Johannesburg" },
+  { name: "Cape Town", country: "ZA", lat: -33.9249, lon: 18.4241, timeZone: "Africa/Johannesburg" },
+  { name: "Mumbai", country: "IN", lat: 19.076, lon: 72.8777, timeZone: "Asia/Kolkata", aliases: ["bombay"] },
+  { name: "New Delhi", country: "IN", lat: 28.6139, lon: 77.209, timeZone: "Asia/Kolkata", aliases: ["delhi"] },
+  { name: "Bengaluru", country: "IN", lat: 12.9716, lon: 77.5946, timeZone: "Asia/Kolkata", aliases: ["bangalore"] },
+  { name: "Chennai", country: "IN", lat: 13.0827, lon: 80.2707, timeZone: "Asia/Kolkata", aliases: ["madras"] },
+  { name: "Hyderabad", country: "IN", lat: 17.385, lon: 78.4867, timeZone: "Asia/Kolkata" },
+  { name: "Kolkata", country: "IN", lat: 22.5726, lon: 88.3639, timeZone: "Asia/Kolkata", aliases: ["calcutta"] },
+  { name: "Pune", country: "IN", lat: 18.5204, lon: 73.8567, timeZone: "Asia/Kolkata" },
+  { name: "Karachi", country: "PK", lat: 24.8607, lon: 67.0011, timeZone: "Asia/Karachi" },
+  { name: "Dhaka", country: "BD", lat: 23.8103, lon: 90.4125, timeZone: "Asia/Dhaka" },
+  { name: "Hong Kong", country: "HK", countryName: "Hong Kong", lat: 22.3193, lon: 114.1694, timeZone: "Asia/Hong_Kong" },
+  { name: "Tokyo", country: "JP", lat: 35.6762, lon: 139.6503, timeZone: "Asia/Tokyo" },
+  { name: "Osaka", country: "JP", lat: 34.6937, lon: 135.5023, timeZone: "Asia/Tokyo" },
+  { name: "Seoul", country: "KR", lat: 37.5665, lon: 126.978, timeZone: "Asia/Seoul" },
+  { name: "Beijing", country: "CN", lat: 39.9042, lon: 116.4074, timeZone: "Asia/Shanghai" },
+  { name: "Shanghai", country: "CN", lat: 31.2304, lon: 121.4737, timeZone: "Asia/Shanghai" },
+  { name: "Shenzhen", country: "CN", lat: 22.5431, lon: 114.0579, timeZone: "Asia/Shanghai" },
+  { name: "Taipei", country: "TW", countryName: "Taiwan", lat: 25.033, lon: 121.5654, timeZone: "Asia/Taipei" },
+  { name: "Bangkok", country: "TH", lat: 13.7563, lon: 100.5018, timeZone: "Asia/Bangkok" },
+  { name: "Kuala Lumpur", country: "MY", lat: 3.139, lon: 101.6869, timeZone: "Asia/Kuala_Lumpur" },
+  { name: "Jakarta", country: "ID", lat: -6.2088, lon: 106.8456, timeZone: "Asia/Jakarta" },
+  { name: "Manila", country: "PH", lat: 14.5995, lon: 120.9842, timeZone: "Asia/Manila" },
+  { name: "Ho Chi Minh City", country: "VN", lat: 10.8231, lon: 106.6297, timeZone: "Asia/Ho_Chi_Minh", aliases: ["saigon"] },
+  { name: "Hanoi", country: "VN", lat: 21.0278, lon: 105.8342, timeZone: "Asia/Ho_Chi_Minh" },
+  { name: "Sydney", country: "AU", lat: -33.8688, lon: 151.2093, timeZone: "Australia/Sydney" },
+  { name: "Melbourne", country: "AU", lat: -37.8136, lon: 144.9631, timeZone: "Australia/Melbourne" },
+  { name: "Brisbane", country: "AU", lat: -27.4698, lon: 153.0251, timeZone: "Australia/Brisbane" },
+  { name: "Perth", country: "AU", lat: -31.9505, lon: 115.8605, timeZone: "Australia/Perth" },
+  { name: "Auckland", country: "NZ", lat: -36.8485, lon: 174.7633, timeZone: "Pacific/Auckland" },
+  { name: "Toronto", country: "CA", lat: 43.6532, lon: -79.3832, timeZone: "America/Toronto" },
+  { name: "Vancouver", country: "CA", lat: 49.2827, lon: -123.1207, timeZone: "America/Vancouver" },
+  { name: "Montreal", country: "CA", lat: 45.5017, lon: -73.5673, timeZone: "America/Toronto", aliases: ["montréal"] },
+  { name: "Mexico City", country: "MX", lat: 19.4326, lon: -99.1332, timeZone: "America/Mexico_City", aliases: ["ciudad de mexico", "cdmx"] },
+  { name: "São Paulo", country: "BR", lat: -23.5505, lon: -46.6333, timeZone: "America/Sao_Paulo", aliases: ["sao paulo"] },
+  { name: "Rio de Janeiro", country: "BR", lat: -22.9068, lon: -43.1729, timeZone: "America/Sao_Paulo", aliases: ["rio"] },
+  { name: "Buenos Aires", country: "AR", lat: -34.6037, lon: -58.3816, timeZone: "America/Argentina/Buenos_Aires" },
+  { name: "Santiago", country: "CL", lat: -33.4489, lon: -70.6693, timeZone: "America/Santiago" },
+  { name: "Bogotá", country: "CO", lat: 4.711, lon: -74.0721, timeZone: "America/Bogota", aliases: ["bogota"] },
+  { name: "Lima", country: "PE", countryName: "Peru", lat: -12.0464, lon: -77.0428, timeZone: "America/Lima" },
+];
+
 /** A US ZIP's state, by its first three digits. */
 const ZIP3: ReadonlyArray<[number, number, string]> = [
   [5, 5, "NY"],
@@ -286,6 +376,24 @@ function cityBy(name: string, state?: string): City | State | undefined {
   return STATES.find((row) => norm(row.capital) === key && (!state || row.abbr === state));
 }
 
+/** A world city by its name ("London", "münchen"), in a country when one is named ("London, UK"). */
+function worldCityBy(name: string, country?: Country): WorldCity | undefined {
+  const key = norm(name).replace(/\./g, "");
+  if (!key) return undefined;
+  return WORLD_CITIES.find((city) => (!country || city.country === country.code) && (norm(city.name) === key || (city.aliases ?? []).some((alias) => norm(alias) === key)));
+}
+
+/** The country a name or alias names ("UK", "England", "Deutschland"), or undefined. */
+const countryBy = (value: string): Country | undefined => {
+  const key = norm(value);
+  return key ? COUNTRIES.find((row) => norm(row.name) === key || row.aliases.includes(key)) : undefined;
+};
+
+function fromWorldCity(city: WorldCity): Place {
+  const countryName = city.countryName ?? COUNTRIES.find((row) => row.code === city.country)?.name ?? city.country;
+  return { kind: "city", country: city.country, countryName, city: city.name, lat: city.lat, lon: city.lon, label: `${city.name}, ${countryName}`, timeZone: city.timeZone };
+}
+
 /** A place from what the owner said, or null when it names none. */
 export function resolveLocation(input: string): Place | null {
   let text = norm(input)
@@ -334,6 +442,16 @@ export function resolveLocation(input: string): Place | null {
   }
   const city = cityBy(text);
   if (city) return "capital" in city ? { ...fromState(city), kind: "city" } : fromCity(city);
+  // Outside the US: a known city ("London"), or a city in a named country ("London, UK", "Leeds, England").
+  const world = worldCityBy(text);
+  if (world) return fromWorldCity(world);
+  for (const [cityName, countryName] of tries) {
+    const country = countryBy(countryName);
+    if (!country || country.code === "US") continue;
+    const known = worldCityBy(cityName, country);
+    if (known) return fromWorldCity(known);
+    return { kind: "city", country: country.code, countryName: country.name, city: titleCase(cityName), lat: country.lat, lon: country.lon, label: `${titleCase(cityName)}, ${country.name}`, note: `${titleCase(cityName)}'s own coordinates are not known here: ${country.name}'s are used.` };
+  }
   if (saidUs) return { kind: "country", country: "US", countryName: "United States", zip: "10001", city: "New York", state: "NY", lat: us().lat, lon: us().lon, label: "New York, NY 10001", note: `“${input.trim()}” is not a place known here; New York's 10001 is used.` };
   return null;
 }
