@@ -27,7 +27,11 @@ export type PageMetadata = {
   author?: string;
 };
 export type ReadPage = { url: string; landed: string; title: string; markdown: string; truncated: boolean; chars: number; metadata: PageMetadata; links?: string[]; via: "fetch" | "browser" | "pdf" };
-export type ReadFailure = { url: string; why: string };
+/** `refused`: the owner's rules (a site never captured, Ensemble itself, the internet off), never read anywhere else either. */
+export type ReadFailure = { url: string; why: string; refused?: true };
+
+/** A page the owner's rules keep from being read (`ReadDeps.refuse`, or a redirect hop the fetch refused for them). */
+export class ReadRefused extends Error {}
 export type ReadResult = { pages: ReadPage[]; failed: ReadFailure[] };
 
 /** How pages are fetched, read in the browser and refused: the real ones (tools.ts) or a test's. */
@@ -129,7 +133,7 @@ async function readOne(url: string, input: { focus?: string; maxChars: number; l
   }
   if (fetched) {
     const refused = await deps.refuse(fetched.url);
-    if (refused) throw new Error(refused);
+    if (refused) throw new ReadRefused(refused);
     const pdf = fetched.contentType === "application/pdf" || fetched.bytes.subarray(0, 1024).toString("latin1").includes("%PDF-");
     if (pdf) {
       const read = await deps.pdf(fetched.bytes);
@@ -159,7 +163,7 @@ async function readOne(url: string, input: { focus?: string; maxChars: number; l
     throw new Error(refusedFetch ? `${refusedFetch.replace(/\.$/, "")}, and the browser could not read it either (${error instanceof Error ? error.message.split("\n")[0] : String(error)}).` : error instanceof Error ? error.message : String(error));
   });
   const refused = await deps.refuse(viewed.url);
-  if (refused) throw new Error(refused);
+  if (refused) throw new ReadRefused(refused);
   return { url, landed: viewed.url, title: viewed.title, markdown: viewed.markdown, truncated: viewed.truncated, chars: viewed.chars, metadata: viewed.title ? { title: viewed.title } : {}, via: "browser" };
 }
 
@@ -197,7 +201,7 @@ export async function readPages(input: { urls: string[]; focus?: string; maxChar
         const url = urls[order]!;
         try {
           const refused = await deps.refuse(url);
-          if (refused) throw new Error(refused);
+          if (refused) throw new ReadRefused(refused);
           // One site's pages a second apart, whichever worker reads them.
           const site = siteOf(url);
           const now = Date.now();
@@ -210,7 +214,7 @@ export async function readPages(input: { urls: string[]; focus?: string; maxChar
           ended.catch(() => undefined);
           pages.push({ ...(await Promise.race([readOne(url, { focus: input.focus, maxChars, links: input.links === true }, deps, stop.signal), ended])), order });
         } catch (error) {
-          failed.push({ url, why: stop.signal.aborted ? "Not read in the time allowed." : (error instanceof Error ? error.message : String(error)).split("\n")[0]!.slice(0, 300), order });
+          failed.push({ url, why: stop.signal.aborted ? "Not read in the time allowed." : (error instanceof Error ? error.message : String(error)).split("\n")[0]!.slice(0, 300), ...(error instanceof ReadRefused ? { refused: true as const } : {}), order });
         }
       }
     };

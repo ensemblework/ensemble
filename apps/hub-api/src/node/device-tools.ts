@@ -27,7 +27,7 @@ import { BROWSER_TOOLS } from "../browser/tool-specs.js";
 import { graphTools } from "../assistant/tools/graph.js";
 import { webPageTools } from "../assistant/tools/web-page.js";
 import { trustForIngested } from "../bridge/text.js";
-import { COMPUTER_FOUND, computerNothing, computerSearchInput, computerSearchResults, LOCAL_ONLY_NOTHING, webLocalOnly } from "../assistant/tools/computer-web.js";
+import { COMPUTER_FOUND, computerNothing, computerReadFailure, computerReadNotRead, computerSearchInput, computerSearchResults, LOCAL_ONLY_NOTHING, webLocalOnly } from "../assistant/tools/computer-web.js";
 import { findInSnapshot } from "../browser/find.js";
 import { flightQuery, FLIGHTS_NOT_SHOP } from "../browser/flights/parse.js";
 import { moneyClick, moneyClickAt, moneyClickMessage, moneyInForm, moneyOnPage, refLabel, unknownTargetMessage } from "../browser/risky.js";
@@ -1203,7 +1203,7 @@ function computerFirstWebTools(send: (ctx: ToolContext, computer: string | undef
       if (local) {
         const answer = await ask(ctx, "web_search", local);
         if (answer?.kind === "as-is") return answer.value;
-        const results = answer?.kind === "answer" ? computerSearchResults(answer.result) : [];
+        const results = answer?.kind === "answer" ? computerSearchResults(answer.result, raw as { date_after?: string; date_before?: string }) : [];
         if (answer?.kind === "answer" && (results.length || webLocalOnly())) {
           return toolOk(results.length ? COMPUTER_FOUND(results.length) : computerNothing(answer.summary), { results, provider: "computer", tried: answer.result.tried, note: answer.summary, ...trustForIngested("web") });
         }
@@ -1224,10 +1224,12 @@ function computerFirstWebTools(send: (ctx: ToolContext, computer: string | undef
         if (page) {
           return toolOk(`Read “${String(page.title || page.landed)}” on this computer (${String(page.via)}).`, { url: page.landed, title: page.title, text: page.markdown, truncated: page.truncated, chars: page.chars, metadata: page.metadata, provider: "computer", ...trustForIngested("web") });
         }
-        if (webLocalOnly()) {
-          const why = answer?.kind === "answer" ? ((answer.result.failed as Array<{ why?: string }> | undefined) ?? [])[0]?.why : undefined;
-          return toolOk(`This computer could not read that page${why ? `: ${why}` : ""}.`, { provider: "computer" });
+        // The computer answered without the page: its reason is final, and an owner's refusal is never read on the Hub instead.
+        if (answer?.kind === "answer") {
+          const told = computerReadNotRead("This computer", computerReadFailure(answer.result));
+          throw new ToolBlockedError(told.message, told.remedy);
         }
+        if (webLocalOnly()) return toolOk("No computer answered, and this run keeps page reads to the computer.", { provider: "unavailable" });
       }
       return hubPath(hubRead, ctx, raw);
     },

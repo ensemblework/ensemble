@@ -12,7 +12,7 @@ import { HUMAN_CHECK_HINT } from "./human-check.js";
 import { dismissedNote } from "./hygiene.js";
 import { flightsSummary, searchFlights } from "./flights/index.js";
 import { webSearch, webSearchSummary } from "./search/index.js";
-import { mapSite, mapSummary, readPages, readSummary, THIN_PAGE_CHARS, type ReadDeps } from "./read/index.js";
+import { mapSite, mapSummary, ReadRefused, readPages, readSummary, THIN_PAGE_CHARS, type ReadDeps } from "./read/index.js";
 import { hideSecrets, siteRule } from "./privacy.js";
 import { extractHtml } from "./extract.js";
 import { ensembleAppOrigin } from "../lib/ensemble-origins.js";
@@ -428,8 +428,18 @@ function readDeps(broker: BrowserBroker, operation: string): ReadDeps {
     fetch: async (url, signal) => {
       const { fetchPublicFile } = await import("../assistant/tools/save-file.js");
       const known = await rules;
-      // Every redirect hop is checked against the owner's rules too, not only where it lands.
-      return fetchPublicFile(url, 10 * 1024 * 1024, undefined, 15_000, true, { signal, reader: true, refuseRedirect: (hop) => (ensembleAppOrigin(hop) ? "That is Ensemble itself, not a website to read." : never(hop, known)) });
+      // Every redirect hop is checked against the owner's rules too, not only where it lands: a refused hop is the owner's refusal.
+      let hopRefused: string | null = null;
+      const refuseRedirect = (hop: string) => {
+        hopRefused = ensembleAppOrigin(hop) ? "That is Ensemble itself, not a website to read." : never(hop, known);
+        return hopRefused;
+      };
+      try {
+        return await fetchPublicFile(url, 10 * 1024 * 1024, undefined, 15_000, true, { signal, reader: true, refuseRedirect });
+      } catch (error) {
+        if (hopRefused) throw new ReadRefused(hopRefused);
+        throw error;
+      }
     },
     // Ensemble's own profile, which reaches only the public web (browser/public-proxy.ts): no request of the page, its
     // redirects, workers or sockets reaches this computer or its network. No clean-browser fallback, which has no such guard.

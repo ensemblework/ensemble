@@ -15,7 +15,7 @@ import { z } from "zod";
 import { extractHtml } from "../../browser/extract.js";
 import { defineTool, toolOk, ToolBlockedError, type AnyHubTool } from "../types.js";
 import { fetchPublicFile, probePublicLink, SaveFileError, type Probed } from "./save-file.js";
-import { askComputerWeb, webLocalOnly } from "./computer-web.js";
+import { askComputerWeb, computerReadFailure, computerReadNotRead, webLocalOnly } from "./computer-web.js";
 import { trustForIngested } from "../../bridge/text.js";
 
 /** UTF-8, or UTF-16 when a byte order mark says so (as files/extract.ts decodeText). */
@@ -377,10 +377,12 @@ export const webPageTools: AnyHubTool[] = [
         if (answer && page) {
           return toolOk(`Read “${String(page.title || page.landed)}” on ${answer.computer} (${String(page.via)}).`, { url: page.landed, title: page.title, text: page.markdown, truncated: page.truncated, chars: page.chars, metadata: page.metadata, provider: "computer", ...trustForIngested("web") });
         }
-        if (webLocalOnly()) {
-          const why = ((answer?.result.failed as Array<{ why?: string }> | undefined) ?? [])[0]?.why;
-          return toolOk(answer ? `Your computer could not read that page${why ? `: ${why}` : ""}.` : "No computer of yours answered, and this run keeps page reads to the computer.", { provider: answer ? "computer" : "unavailable" });
+        // The computer answered without the page: its reason is final, and an owner's refusal is never read here instead.
+        if (answer) {
+          const told = computerReadNotRead(answer.computer, computerReadFailure(answer.result));
+          throw new ToolBlockedError(told.message, told.remedy);
         }
+        if (webLocalOnly()) return toolOk("No computer of yours answered, and this run keeps page reads to the computer.", { provider: "unavailable" });
       }
       let fetched;
       try {
