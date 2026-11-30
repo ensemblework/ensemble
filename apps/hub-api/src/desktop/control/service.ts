@@ -215,7 +215,15 @@ export type SavedRecording = {
   held: boolean;
   reason?: string;
   truncated?: boolean;
+  /** Its last frame, kept as a screenshot the agent looks at (`captureId`, in `captureDir`): how the clip ends. */
+  last?: { captureId: string; path: string; width: number; height: number };
 };
+
+/**
+ * A recording asked for `maxSec` keeps going this much longer before it stops by itself, so what the agent does after
+ * starting it (opening an app, typing an address, a page loading) is not cut off before it saves.
+ */
+export const recordingCapSec = (maxSec: number) => Math.min(600, maxSec + Math.max(15, Math.round(maxSec / 2)));
 
 export type DesktopStatus = {
   screen: ScreenName;
@@ -1506,7 +1514,7 @@ export class DesktopService {
 
   // ── recording ────────────────────────────────────────────────────────────
 
-  async recordStart(caller: Caller, input: { display?: string | number; maxSec?: number; evidenceDir: string }): Promise<{ screen: ScreenName; id: string; display: string; container: string; maxSec: number }> {
+  async recordStart(caller: Caller, input: { display?: string | number; maxSec?: number; evidenceDir: string }): Promise<{ screen: ScreenName; id: string; display: string; container: string; maxSec: number; capSec: number }> {
     return this.runAs(caller, async (deadline) => {
       await this.guard(deadline, "look");
       const prior = this.recording;
@@ -1523,13 +1531,14 @@ export class DesktopService {
       await mkdir(input.evidenceDir, { recursive: true, mode: 0o700 });
       const temp = join(input.evidenceDir, `.desktop-recording-${randomBytes(6).toString("hex")}.part`);
       const maxSec = Math.min(600, Math.max(1, input.maxSec ?? 120));
-      const started = await this.call<{ id: string; container: string; codec: string; mime: string }>("record.start", { display: screen.node, path: temp, max_ms: maxSec * 1000, fps: 30 }, deadline, { maxMs: 15_000 });
+      const capSec = recordingCapSec(maxSec);
+      const started = await this.call<{ id: string; container: string; codec: string; mime: string }>("record.start", { display: screen.node, path: temp, max_ms: capSec * 1000, fps: 30 }, deadline, { maxMs: 15_000 });
       const startedAt = this.now();
-      this.recording = { id: started.id, owner: caller.key, node: screen.node, temp, dir: input.evidenceDir, startedAt, maxMs: maxSec * 1000, mime: started.mime, container: started.container, codec: started.codec, ended: null, endedAt: null, lost: false, counter: this.lease.counter };
+      this.recording = { id: started.id, owner: caller.key, node: screen.node, temp, dir: input.evidenceDir, startedAt, maxMs: capSec * 1000, mime: started.mime, container: started.container, codec: started.codec, ended: null, endedAt: null, lost: false, counter: this.lease.counter };
       this.dropped.delete(caller.key);
-      this.controllers.pin(caller.key, startedAt + maxSec * 1000 + RECORDING_STOP_GRACE_MS + RECORDING_SAVE_MS);
+      this.controllers.pin(caller.key, startedAt + capSec * 1000 + RECORDING_STOP_GRACE_MS + RECORDING_SAVE_MS);
       const index = session.screens.indexOf(screen);
-      return { screen: this.screenName, id: started.id, display: displayId(screen, index), container: started.container, maxSec };
+      return { screen: this.screenName, id: started.id, display: displayId(screen, index), container: started.container, maxSec, capSec };
     });
   }
 
@@ -1596,9 +1605,13 @@ export class DesktopService {
     }
     if (!stem) throw new DesktopError("failed", "Too many recordings with that name.", "no");
     const final = `${stem}.${extension}`;
-    let checked: { frames: number; duration_ms: number; width: number; height: number; codec: string | null; size: number; poster?: { path: string; width: number; height: number }; preview?: { path: string; width: number; height: number } };
+    let checked: { frames: number; duration_ms: number; width: number; height: number; codec: string | null; size: number; poster?: { path: string; width: number; height: number }; preview?: { path: string; width: number; height: number }; last?: { path: string; width: number; height: number } };
+    // Its last frame as a screenshot the agent looks at before sending it (an older helper writes none).
+    const lastId = newCaptureId();
+    const lastPath = join(this.options.captureDir, `${lastId}.jpg`);
+    await mkdir(this.options.captureDir, { recursive: true, mode: 0o700 }).catch(() => undefined);
     try {
-      checked = await this.call("media.check", { path: recording.temp, poster_path: `${stem}.poster.jpg`, preview_path: `${stem}.preview.jpg` }, deadline, { maxMs: 60_000 });
+      checked = await this.call("media.check", { path: recording.temp, poster_path: `${stem}.poster.jpg`, preview_path: `${stem}.preview.jpg`, last_path: lastPath }, deadline, { maxMs: 60_000 });
     } catch (error) {
       await Promise.all([recording.temp, `${stem}.poster.jpg`, `${stem}.preview.jpg`].map((path) => rm(path, { force: true }).catch(() => undefined)));
       throw fromHelper(error);
@@ -1642,6 +1655,7 @@ export class DesktopService {
       held: true,
       reason: takenOver ? `${DESKTOP_HOLD_REASON} You also used the computer while it recorded.` : DESKTOP_HOLD_REASON,
       ...(reason === "max_duration" ? { truncated: true } : {}),
+      ...(checked.last && (await stat(checked.last.path).then(() => true, () => false)) ? { last: { captureId: lastId, path: checked.last.path, width: checked.last.width, height: checked.last.height } } : {}),
     };
   }
 

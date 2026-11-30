@@ -166,7 +166,8 @@ const methods = {
   "record.start": (params) => {
     if (Object.values(state.recordings).some((recording) => recording.active)) fail("recording_active", "A recording is already running.");
     const id = `r${Object.keys(state.recordings).length + 1}`;
-    state.recordings[id] = { path: params.path, active: true };
+    state.recordings[id] = { path: params.path, active: true, maxMs: params.max_ms };
+    state.lastRecordMaxMs = params.max_ms;
     writeFileSync(params.path, Buffer.from("webm-bytes"), { flag: "wx" });
     return { id, display: params.display, container: "webm", codec: "vp8", mime: "video/webm", size: [1920, 1080] };
   },
@@ -174,7 +175,7 @@ const methods = {
     const recording = state.recordings[params.id];
     if (!recording) fail("no_recording", "There is no such recording.");
     recording.active = false;
-    return { id: params.id, path: recording.path, size: 10, wall_ms: 5000, frames_in: 150, reason: "stopped", container: "webm", codec: "vp8" };
+    return { id: params.id, path: recording.path, size: 10, wall_ms: 5000, frames_in: 150, reason: state.recordStopReason ?? "stopped", container: "webm", codec: "vp8" };
   },
   "record.discard": (params) => {
     delete state.recordings[params.id];
@@ -183,7 +184,9 @@ const methods = {
   "media.check": (params) => {
     if (params.poster_path) writeFileSync(params.poster_path, JPEG, { flag: "wx" });
     if (params.preview_path) writeFileSync(params.preview_path, JPEG, { flag: "wx" });
-    return { frames: 150, duration_ms: 5000, container_duration_ms: 5000, width: 1920, height: 1080, codec: "vp8dec", size: 10, poster: { path: params.poster_path, width: 1920, height: 1080 }, preview: { path: params.preview_path, width: 320, height: 180 } };
+    // Its last frame, when asked (the helper of this version writes it).
+    if (params.last_path) writeFileSync(params.last_path, JPEG, { flag: "wx" });
+    return { frames: 150, duration_ms: 5000, container_duration_ms: 5000, width: 1920, height: 1080, codec: "vp8dec", size: 10, poster: { path: params.poster_path, width: 1920, height: 1080 }, preview: { path: params.preview_path, width: 320, height: 180 }, ...(params.last_path ? { last: { path: params.last_path, width: 960, height: 540 } } : {}) };
   },
   "test.set": (params) => {
     Object.assign(state, params);

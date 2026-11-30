@@ -116,12 +116,20 @@ export function openText(opened: OpenResult): string {
   return `${opened.app.name} (${opened.app.id}) ${state} on ${SCREEN_WORDS[opened.screen]}. Reached: ${done.join(", ") || "nothing"}. Look with desktop_observe before acting.`;
 }
 
-export function recordStartText(started: { screen: ScreenName; display: string; container: string; maxSec: number }): string {
-  return `Recording ${SCREEN_WORDS[started.screen]} (monitor ${started.display}, ${started.container}), for at most ${started.maxSec} s. Save it with desktop_record save, or discard it.`;
+export function recordStartText(started: { screen: ScreenName; display: string; container: string; maxSec: number; capSec?: number }): string {
+  const cap = started.capSec && started.capSec > started.maxSec ? `about ${started.maxSec} s; it keeps going up to ${started.capSec} s, so what you do before saving is not cut off` : `at most ${started.maxSec} s`;
+  return `Recording ${SCREEN_WORDS[started.screen]} (monitor ${started.display}, ${started.container}), for ${cap}. Save it with desktop_record save once what was asked is on screen, or discard it.`;
 }
 
 export function recordingText(file: SavedRecording, screen: ScreenName = "owner"): string {
-  return `Saved the recording of ${SCREEN_WORDS[screen]}: ${(file.durationMs / 1000).toFixed(1)} s, ${file.width}×${file.height}, ${file.codec}, ${Math.max(1, Math.round(file.size / 1024))} KB${file.truncated ? ", stopped at its length limit" : ""}. It is held for your owner to preview before it is shown or sent.`;
+  const saved = `Saved the recording of ${SCREEN_WORDS[screen]}: ${(file.durationMs / 1000).toFixed(1)} s, ${file.width}×${file.height}, ${file.codec}, ${Math.max(1, Math.round(file.size / 1024))} KB${file.truncated ? ", stopped at its length limit" : ""}. It is held for your owner to preview before it is shown or sent.`;
+  // How it ends decides whether it shows what was asked: the agent looks before sending.
+  const ends = file.truncated
+    ? " It stopped at its length limit, so it may end before what was asked is on screen. Its last frame is below: if it does not show the result (the page loaded, the app's window), discard this, get everything ready first, and record again, starting just before the step to show; never send a clip cut off before the result."
+    : file.last
+      ? " Its last frame is below: send it only if it shows what was asked; else record again."
+      : "";
+  return `${saved}${ends}`;
 }
 
 /** A failed call, in words, with what to do about it. */
