@@ -12,7 +12,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
-import { BrowserBroker, BrowserError, checkUrl, type LiveFrame } from "./broker.js";
+import { BrowserBroker, isPublicUrl, BrowserError, checkUrl, type LiveFrame } from "./broker.js";
+import { SEARCH_ENGINES } from "./search/engines.js";
+import { SearchState, webSearch } from "./search/index.js";
 import { findChromium } from "./chromium.js";
 import { runBrowserTool } from "./tools.js";
 import type { PrivacyRules } from "./privacy.js";
@@ -369,6 +371,86 @@ test("uploads only regular files from the evidence folder; downloads land in it"
     assert.equal(readFileSync(saved.path, "utf8"), "quarterly numbers\n");
   } finally {
     await broker.shutdown();
+  }
+});
+
+test("Ensemble's own reading profile: a tool call cannot open it; nothing in it reaches this computer's network, by any redirect, popup, socket or worker; web_search reads an engine there", { skip, timeout: 120_000 }, async () => {
+  // A "public" site on 127.0.0.1 (public for this test only) and a private one on 127.0.0.2 that must never be reached.
+  const reached: string[] = [];
+  const lan = createServer((request, response) => {
+    reached.push(String(request.url));
+    response.end("private");
+  });
+  lan.on("upgrade", (request, socket) => {
+    reached.push(`ws ${String(request.url)}`);
+    socket.destroy();
+  });
+  await new Promise<void>((resolve) => lan.listen(0, "127.0.0.2", resolve));
+  const privateUrl = `http://127.0.0.2:${(lan.address() as AddressInfo).port}`;
+  const site = createServer((request, response) => {
+    const path = new URL(request.url ?? "/", "http://x").pathname;
+    const send = (body: string) => (response.writeHead(200, { "content-type": "text/html" }), response.end(body));
+    if (path === "/to-lan") return void (response.writeHead(302, { location: `${privateUrl}/redirected` }), response.end());
+    if (path === "/hop1") return void (response.writeHead(302, { location: "/hop2" }), response.end());
+    if (path === "/hop2") return void (response.writeHead(302, { location: `${privateUrl}/second-hop` }), response.end());
+    if (path === "/hop-public") return void (response.writeHead(302, { location: "/landed" }), response.end());
+    if (path === "/pixel") return void (response.writeHead(302, { location: `${privateUrl}/pixel` }), response.end());
+    if (path === "/landed") return send("<title>Landed</title><p>a public page after a public hop</p>");
+    if (path === "/sw.js") return void (response.writeHead(200, { "content-type": "text/javascript" }), response.end("self.addEventListener('fetch', () => {});"));
+    if (path === "/engine") return send(`<div class="result results_links"><h2><a class="result__a" href="https://docs.example.org/slm">Small models on phones</a></h2><a class="result__snippet">How small models run on phones.</a></div>`);
+    send(`<title>Busy page</title><img src="/pixel"><script>
+      window.open(${JSON.stringify(`${privateUrl}/popup`)});
+      try { new WebSocket(${JSON.stringify(`${privateUrl.replace("http", "ws")}/socket`)}); } catch {}
+      fetch(${JSON.stringify(`${privateUrl}/fetch`)}).catch(() => {});
+      navigator.serviceWorker && navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+    </script>`);
+  });
+  await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+  const publicUrl = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+  const broker = newBroker({ publicHostsForTests: ["127.0.0.1"] });
+  try {
+    broker.operation("job-web");
+    await assert.rejects(broker.open("job-web", `${base}/plain`, { profile: "search" }), /Ensemble's own browser profile/);
+    const open = await runBrowserTool(broker, "browser_open", { url: `${base}/plain`, profile: "search" }, { operation: "job-web" });
+    assert.equal(open.ok, false, "browser_open cannot use it either");
+    const guarded = (url: string) => broker.open("job-web", url, { profile: "search", ensembleProfile: true });
+
+    for (const path of ["/to-lan", "/hop1", "/"]) {
+      const tab = await guarded(`${publicUrl}${path}`);
+      await broker.pageFor("job-web", tab.tab).waitForTimeout(1_500);
+      await broker.close("job-web", tab.tab);
+    }
+    assert.deepEqual(reached, [], `no redirect, second hop, subresource, popup, socket or fetch reached the private server: ${reached.join(", ")}`);
+
+    const hop = await guarded(`${publicUrl}/hop-public`);
+    const page = broker.pageFor("job-web", hop.tab);
+    await page.waitForURL("**/landed", { timeout: 5_000 });
+    assert.match(await page.title(), /Landed/, "a public hop is followed");
+    assert.equal(broker.keptPublic("job-web", hop.tab), true);
+    await broker.close("job-web", hop.tab);
+
+    const busy = await guarded(`${publicUrl}/`);
+    await broker.pageFor("job-web", busy.tab).waitForTimeout(1_500);
+    assert.equal(await broker.pageFor("job-web", busy.tab).evaluate("navigator.serviceWorker.getRegistrations().then((rows) => rows.length)"), 0, "no service worker in Ensemble's own profile");
+    assert.equal((await broker.list("job-web")).length, 1, "its popup closed at once");
+    assert.equal(broker.pageFor("job-web", busy.tab).context().pages().length, 1);
+    await broker.close("job-web", busy.tab);
+
+    assert.equal(await isPublicUrl(`${base}/plain`), false);
+    assert.equal(await isPublicUrl("http://192.168.1.1/"), false);
+    assert.equal(await isPublicUrl("http://[::ffff:7f00:1]/"), false);
+    assert.equal(await isPublicUrl("http://router.local/"), false);
+
+    // web_search's own path through this profile: a (fake) engine page is opened and read.
+    const engine = { id: "fake", name: "Fake", family: "fake", url: (query: string) => `${publicUrl}/engine?q=${encodeURIComponent(query)}`, read: SEARCH_ENGINES[0]!.read };
+    const found = await webSearch(broker, "job-web", { query: "small models phones" }, { engines: [engine], state: new SearchState(null) });
+    assert.deepEqual(found.hits.map((hit) => hit.url), ["https://docs.example.org/slm"], JSON.stringify(found.tried));
+  } finally {
+    await broker.shutdown();
+    lan.closeAllConnections();
+    lan.close();
+    site.closeAllConnections();
+    site.close();
   }
 });
 

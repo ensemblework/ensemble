@@ -31,6 +31,7 @@ import { interactiveSnapshot } from "./interactive.js";
 import { LocalPageError, LocalPageServer, localPagePath, resolveLocalPage, type LocalPage } from "./local-pages.js";
 import { browserLook, HIDE_WEBDRIVER, IGNORED_DEFAULT_ARGS, LAUNCH_ARGS } from "./launch.js";
 import { readableSnapshot, scanPage, sensitiveMasks } from "./page-scan.js";
+import { publicAddress, startPublicProxy, type PublicProxy } from "./public-proxy.js";
 import { browserProfileDir, ensembleDataHome, isProfileName, signInProfileDir } from "./paths.js";
 import { hasSecrets, hideSecrets, holdReason, SECRET_MIN_LENGTH, siteRule, type PrivacyRules } from "./privacy.js";
 import { restoreSessionCookies, saveSessionCookies, SESSION_COOKIES_EVERY_MS } from "./session-cookies.js";
@@ -97,7 +98,39 @@ export type OpenOptions = {
   clock?: boolean;
   /** Close cookie banners and pop-ups once it loads (browser/hygiene.ts). */
   clean?: boolean;
+  /**
+   * Ensemble's own profiles (`ENSEMBLE_PROFILES`), for web_search and web_read: never a name a tool call may give.
+   * Such a profile reaches only the public web (browser/public-proxy.ts).
+   */
+  ensembleProfile?: boolean;
 };
+
+/**
+ * Profiles only Ensemble's own reads use (web_search, web_read): a tool call cannot open them or sign in there, and
+ * their browser reaches only the public web. Every request it makes, redirect hops, popups, WebSockets and workers
+ * included, goes through a proxy that connects to public addresses only (browser/public-proxy.ts); service workers are
+ * blocked, and a popup closes at once.
+ */
+export const ENSEMBLE_PROFILES = new Set(["search"]);
+
+/** Whether an address is on the public web (web_read's refusals), resolving its name now (browser/public-proxy.ts). */
+export async function isPublicUrl(url: string, names: Map<string, Promise<boolean>> = new Map()): Promise<boolean> {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol === "data:" || parsed.protocol === "blob:" || url === "about:blank") return true;
+  if (!/^(?:https?|wss?):$/.test(parsed.protocol)) return false;
+  const host = parsed.hostname.toLowerCase();
+  let known = names.get(host);
+  if (!known) {
+    known = publicAddress(host).then((address) => address !== null);
+    names.set(host, known);
+  }
+  return known;
+}
 
 export type ScreenshotOptions = {
   fullPage?: boolean;
@@ -155,6 +188,8 @@ export type BrokerOptions = {
   platform?: string;
   now?: () => number;
   log?: (message: string) => void;
+  /** Tests only: hosts on this computer that Ensemble's own profile may reach as if public (a fake site on 127.0.0.1). */
+  publicHostsForTests?: string[];
 };
 
 type ContextEntry = {
@@ -167,6 +202,8 @@ type ContextEntry = {
   tracing: { operation: string; tab: string; held: string | null; timer: NodeJS.Timeout } | null;
   /** A profile's session cookies are written this often (browser/session-cookies.ts). */
   cookieTimer?: NodeJS.Timeout;
+  /** Ensemble's own profile: the proxy that keeps it to the public web (browser/public-proxy.ts). */
+  proxy?: PublicProxy;
 };
 
 type Recording = { kind: "video"; video: RealtimeRecording; watch: { held: string | null; never: boolean; rules: PrivacyRules } } | { kind: "trace" };
@@ -374,7 +411,8 @@ export class BrowserBroker {
     return this.rules();
   }
 
-  private dataHome(): string {
+  /** The folder this broker keeps its profiles in, and the web search its engines' state (browser/search). */
+  dataHome(): string {
     return this.options.dataHome ?? ensembleDataHome(this.options.env);
   }
 
@@ -599,6 +637,11 @@ export class BrowserBroker {
   private async launchProfile(key: string, profile: string, headless: boolean): Promise<ContextEntry> {
     const platform = this.options.platform ?? process.platform;
     const args = [...LAUNCH_ARGS, ...(!headless && platform === "linux" ? ["--ozone-platform-hint=auto"] : []), ...(this.options.args ?? [])];
+    // Ensemble's own profile: all of its network through the public-only proxy, this computer's own addresses too
+    // (`<-loopback>`), and no WebRTC that would go around it.
+    const ensembleOwn = ENSEMBLE_PROFILES.has(profile.toLowerCase());
+    const proxy = ensembleOwn ? await startPublicProxy({ allowForTests: this.options.publicHostsForTests, log: (line) => this.log(`search profile: ${line}`) }) : undefined;
+    if (proxy) args.push(`--proxy-server=${proxy.url}`, "--proxy-bypass-list=<-loopback>", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp");
     let context: BrowserContext;
     try {
       const executablePath = this.executable(headless);
@@ -606,7 +649,8 @@ export class BrowserBroker {
         executablePath,
         headless,
         viewport: DEFAULT_VIEWPORT,
-        acceptDownloads: true,
+        acceptDownloads: !ensembleOwn,
+        ...(ensembleOwn ? { serviceWorkers: "block" as const } : {}),
         args,
         ignoreDefaultArgs: IGNORED_DEFAULT_ARGS,
         ...browserLook({ executablePath, platform }),
@@ -615,6 +659,7 @@ export class BrowserBroker {
         handleSIGHUP: false,
       });
     } catch (error) {
+      await proxy?.close();
       if (error instanceof BrowserError) throw error;
       const message = error instanceof Error ? error.message.split("\n")[0]! : String(error);
       throw new BrowserError("unavailable", /ProcessSingleton|SingletonLock|profile.*in use/i.test(message) ? `The browser profile "${profile}" is open in another Chromium. Close it first.` : `The browser did not start: ${message}`);
@@ -623,7 +668,7 @@ export class BrowserBroker {
     // Sign-ins for the session only survive a restart: their cookies come back, and are kept as they change.
     const profileDir = browserProfileDir(profile, this.dataHome());
     const restored = await restoreSessionCookies(context, profileDir);
-    const entry: ContextEntry = { key, profile, owner: null, context, headless, idleSince: this.now(), tracing: null };
+    const entry: ContextEntry = { key, profile, owner: null, context, headless, idleSince: this.now(), tracing: null, ...(proxy ? { proxy } : {}) };
     entry.cookieTimer = setInterval(() => void saveSessionCookies(entry.context, profileDir), SESSION_COOKIES_EVERY_MS);
     entry.cookieTimer.unref();
     this.watchContext(entry);
@@ -661,6 +706,7 @@ export class BrowserBroker {
     this.contexts.set(entry.key, entry);
     entry.context.on("close", () => {
       if (entry.cookieTimer) clearInterval(entry.cookieTimer);
+      void entry.proxy?.close();
       if (this.contexts.get(entry.key) === entry) this.contexts.delete(entry.key);
       for (const tab of [...this.tabs.values()]) if (tab.entry === entry && !tab.moving) this.lost(tab, "browser");
     });
@@ -740,7 +786,9 @@ export class BrowserBroker {
       if (tab.downloads.length > 10) tab.downloads.shift();
     });
     page.on("popup", (popup) => {
-      if (this.tabsOf(operation).length < this.options.maxTabsPerOperation) this.register(popup, operation, tab.entry, tab);
+      // Ensemble's own reads open no other page.
+      if (tab.entry.proxy) void popup.close().catch(() => undefined);
+      else if (this.tabsOf(operation).length < this.options.maxTabsPerOperation) this.register(popup, operation, tab.entry, tab);
       else void popup.close().catch(() => undefined);
     });
     page.on("close", () => {
@@ -844,8 +892,8 @@ export class BrowserBroker {
     } else {
       const profile = input.private ? null : (input.profile ?? "default");
       if (profile !== null && !isProfileName(profile)) throw new BrowserError("bad_input", `"${profile}" is not a browser profile name.`);
-      // Ensemble's own clean browsers keep these beside each profile (browser/clean-view.ts, sign-ins).
-      if (profile !== null && /-(?:clean|signin)$/i.test(profile)) throw new BrowserError("bad_input", `"${profile}" is the name of Ensemble's own browser profile. Use another name.`);
+      // Ensemble's own clean browsers keep these beside each profile (browser/clean-view.ts, sign-ins), and its own reads have theirs.
+      if (profile !== null && (/-(?:clean|signin)$/i.test(profile) || (ENSEMBLE_PROFILES.has(profile.toLowerCase()) && !input.ensembleProfile))) throw new BrowserError("bad_input", `"${profile}" is the name of Ensemble's own browser profile. Use another name.`);
       if (this.tabsOf(operation).length >= this.options.maxTabsPerOperation) throw new BrowserError("busy", `This work already has ${this.options.maxTabsPerOperation} tabs open. Close some first.`);
       const found = await this.contextFor(operation, { profile, headed: Boolean(input.headed), device: input.device, viewport: input.viewport });
       note = found.note;
@@ -1725,6 +1773,11 @@ export class BrowserBroker {
     return this.evidenceDir(operation);
   }
 
+  /** Whether the tab is in Ensemble's own profile, which reaches only the public web (`ENSEMBLE_PROFILES`). */
+  keptPublic(operation: string, id: string): boolean {
+    return Boolean(this.tab(operation, id, "observe").entry.proxy);
+  }
+
   /** Whether the operation browses only this computer's own addresses (`OperationOptions.loopbackOnly`). */
   loopbackOnly(operation: string): boolean {
     return this.op(operation).options.loopbackOnly === true;
@@ -1744,7 +1797,7 @@ export class BrowserBroker {
   async browserContext(operation: string, input: { tab?: string; profile?: string } = {}): Promise<BrowserContext> {
     if (input.tab) return this.tab(operation, input.tab, "observe").entry.context;
     const profile = input.profile ?? "default";
-    if (!isProfileName(profile) || /-(?:clean|signin)$/i.test(profile)) throw new BrowserError("bad_input", `"${profile}" is not a browser profile name.`);
+    if (!isProfileName(profile) || /-(?:clean|signin)$/i.test(profile) || ENSEMBLE_PROFILES.has(profile.toLowerCase())) throw new BrowserError("bad_input", `"${profile}" is not a browser profile name.`);
     this.op(operation);
     return (await this.contextFor(operation, { profile, headed: false })).entry.context;
   }

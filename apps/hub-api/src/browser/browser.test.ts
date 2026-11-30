@@ -158,7 +158,7 @@ test("the tool sets: typed inputs as JSON Schema, and no evaluate or raw CDP too
   const browser = browserToolDefinitions();
   assert.deepEqual(
     browser.map((tool) => tool.name),
-    ["browser_open", "browser_tabs", "browser_close", "browser_snapshot", "browser_find", "browser_select_option", "browser_click", "browser_type", "browser_press", "browser_wait", "browser_screenshot", "browser_console", "browser_network_errors", "browser_record", "browser_upload", "browser_login_needed", "browser_login_check", "browser_download", "browser_view", "browser_fetch", "browser_extract", "browser_set_location", "browser_shop", "browser_flights"],
+    ["browser_open", "browser_tabs", "browser_close", "browser_snapshot", "browser_find", "browser_select_option", "browser_click", "browser_type", "browser_press", "browser_wait", "browser_screenshot", "browser_console", "browser_network_errors", "browser_record", "browser_upload", "browser_login_needed", "browser_login_check", "browser_download", "browser_view", "browser_fetch", "browser_extract", "browser_set_location", "browser_shop", "browser_flights", "web_search", "web_read", "web_map"],
   );
   const capture = captureToolDefinitions();
   assert.deepEqual(capture.map((tool) => tool.name), ["capture_screenshot", "capture_video", "capture_app_start", "capture_app_stop", "capture_apps", "capture_check", "capture_status"]);
@@ -169,12 +169,15 @@ test("the tool sets: typed inputs as JSON Schema, and no evaluate or raw CDP too
     assert.doesNotMatch(tool.name, /eval|script|cdp|devtools/i);
   }
   assert.deepEqual((browser.find((tool) => tool.name === "browser_click")!.inputSchema.required as string[]).sort(), ["ref", "tab"]);
-  assert.equal(BROWSER_TOOLS.length + CAPTURE_TOOLS.length, 31);
+  assert.equal(BROWSER_TOOLS.length + CAPTURE_TOOLS.length, 34);
   // Every input is a plain object the node's tools can extend with `computer`.
   for (const spec of BROWSER_TOOLS) assert.equal(typeof (spec.input as unknown as { extend?: unknown }).extend, "function", spec.name);
   assert.deepEqual((browser.find((tool) => tool.name === "browser_shop")!.inputSchema.required as string[]).sort(), ["query"]);
   assert.deepEqual((browser.find((tool) => tool.name === "browser_view")!.inputSchema.required as string[]).sort(), ["url"]);
   assert.deepEqual((browser.find((tool) => tool.name === "browser_flights")!.inputSchema.required as string[]).sort(), ["date", "from", "to"]);
+  assert.deepEqual(browser.find((tool) => tool.name === "web_search")!.inputSchema.required, ["query"]);
+  assert.deepEqual(browser.find((tool) => tool.name === "web_map")!.inputSchema.required, ["url"]);
+  assert.equal(browser.find((tool) => tool.name === "web_read")!.inputSchema.required, undefined, "url or urls, checked when it runs");
 });
 
 test("tool calls are validated before anything runs, and fail as results, not exceptions", async () => {
@@ -233,6 +236,8 @@ test("human checks and pages that block automated browsing are told apart from o
   assert.equal(page({ title: "Log in", frames: ["https://newassets.hcaptcha.com/captcha/v1/abc/static/hcaptcha.html#frame=checkbox"] }), "an hCaptcha");
   assert.equal(page({ title: "Checkout", frames: ["https://challenges.cloudflare.com/cdn-cgi/challenge-platform/turnstile/if/ov2"] }), "Cloudflare's check");
   assert.equal(page({ title: "Forbidden", text: "Blocked: automated traffic is not allowed.", status: 403 }), "a block of automated browsing");
+  assert.equal(page({ title: "Captcha", text: "Verification required\nPlease complete the challenge to continue.\nI'm not a robot\nProtected by ALTCHA" }), "a captcha");
+  assert.equal(page({ title: "Search", text: "Verification required\nPlease complete the challenge to continue.\nI'm not a robot\nProtected by ALTCHA" }), "an ALTCHA check");
   // Ordinary pages: an invisible reCAPTCHA, a long article that mentions robots, a 503 that is not Amazon's, an access-denied page of an app.
   assert.equal(page({ title: "Contact us", text: "Write to us", frames: ["https://www.google.com/recaptcha/api2/anchor?ar=1&k=abc&size=invisible"] }), null);
   assert.equal(page({ title: "How captchas work", text: `${"Some sites ask: are you a robot? ".repeat(5)}${"x".repeat(5000)}` }), null);

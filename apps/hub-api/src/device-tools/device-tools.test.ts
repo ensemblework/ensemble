@@ -910,3 +910,10 @@ test("a push, publish or sign-in is seen however the command is written", async 
   const local = ["git -C . status", "git -c core.pager=cat log --oneline", "pnpm --filter graphkit test", "npm -w pkg run build", "cargo +nightly test", "gh pr view 12", "gh -R owner/repo issue list", "pytest -q && npm test"];
   for (const command of local) assert.equal(commandReachesOut(command), null, command);
 });
+
+test("a node's web_search, web_read and web_map are requests this computer reads, like its browser tools", async () => {
+  const { NodeToolRequest } = await import("../remote/contract.js");
+  const request = (name: string) => ({ tool: "browser", name, input: { query: "x" }, operation: `node:${NODE}:own`, uploadId: "u1", network: true, id: randomUUID(), nodeId: NODE, mission: "m1", attended: true, grants: [] });
+  for (const name of ["web_search", "web_read", "web_map", "browser_open", "capture_screenshot"]) assert.equal(NodeToolRequest.safeParse(request(name)).success, true, name);
+  for (const name of ["web_anything", "computer_run", "browser_"]) assert.equal(NodeToolRequest.safeParse(request(name)).success, false, name);
+});

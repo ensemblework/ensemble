@@ -63,7 +63,7 @@ function siteParts(query: string): { sites: string[]; words: string } {
  * The results about the query: their title and snippet share two of its words (one for a query of one word). A
  * query that names a site keeps to it (a free engine does not always), and there one shared word is enough.
  */
-function aboutQuery(hits: SearchHit[], query: string): SearchHit[] {
+export function aboutQuery<T extends { title: string; snippet: string; url: string }>(hits: T[], query: string): T[] {
   const { sites, words: asked } = siteParts(query);
   const terms = termsOf(asked);
   const need = Math.min(sites.length ? 1 : 2, terms.length);

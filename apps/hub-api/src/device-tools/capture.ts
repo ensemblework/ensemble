@@ -42,7 +42,7 @@ import type { LoginInfo } from "../logins/requests.js";
 export type CaptureRequest = Extract<NodeToolRequest, { tool: "browser" | "capture" }>;
 
 /** The tools that take a page address: opening or capturing it asks once per address. */
-const URL_TOOLS = new Set(["browser_open", "browser_view", "browser_fetch", "browser_extract", "capture_screenshot", "capture_video", "capture_check"]);
+const URL_TOOLS = new Set(["browser_open", "browser_view", "browser_fetch", "browser_extract", "capture_screenshot", "capture_video", "capture_check", "web_map"]);
 
 /** The sites a browser_shop call searches: the known stores' and any shop named by its address. */
 function shopOrigins(input: Record<string, unknown>): string[] {
@@ -117,6 +117,17 @@ export async function captureScope(request: CaptureRequest): Promise<{ folder: T
       if (!(await publicWebAddress(origin))) return { folder: null, input: { capability: "browse", target: origin, label: origin, scope: "origin", publicWeb: false } };
     }
     return null;
+  }
+  if (request.name === "web_read") {
+    // Public pages only: a page at a private address is judged as its own origin; several public sites, as one question.
+    const origins = [...new Set([request.input.url, ...(Array.isArray(request.input.urls) ? request.input.urls : [])].filter((item): item is string => typeof item === "string").map((item) => new URL(checkUrl(item)).origin))];
+    for (const origin of origins) if (!(await publicWebAddress(origin))) return { folder: null, input: { capability: "browse", target: origin, label: origin, scope: "origin", publicWeb: false } };
+    if (origins.length === 1) return { folder: null, input: { capability: "browse", target: origins[0]!, label: origins[0]!, scope: "origin", publicWeb: true } };
+    return origins.length ? { folder: null, input: { capability: "browse", target: origins.join(" "), label: `${origins.length} public sites (${origins.map((origin) => new URL(origin).hostname).join(", ")})`, scope: "origin", publicWeb: true } } : null;
+  }
+  if (request.name === "web_search") {
+    // Only the public search engines (browser/search/engines.ts): one question for all of them, where the owner asks before browsing.
+    return { folder: null, input: { capability: "browse", target: "search-engines", label: "search engines (DuckDuckGo, Mojeek) to search the web", scope: "origin", publicWeb: true } };
   }
   if (request.name === "browser_flights") {
     // Only the public flight sites (browser/flights/parse.ts): one question for all of them, where the owner asks before browsing.

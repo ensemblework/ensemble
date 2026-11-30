@@ -245,6 +245,49 @@ export const BROWSER_TOOLS = [
       })
       .strict(),
   },
+  {
+    name: "web_search",
+    readOnly: true,
+    description:
+      "Search the web in this computer's own browser: free, no key, for any agent. Asks DuckDuckGo, then Mojeek in turn (three pages at most) and returns the results about the query, each with its title, link, site, snippet and date when shown, and how each engine answered. An engine that shows a check is never passed: it pauses and the next one answers. When none can answer, it says so: then read the sources with web_read or use your own web search. Searches are paced and the same search within 15 minutes comes from a cache. For news use hub_web_search with news: true; to read results, web_read with their links. Example: {query: \"node.js 24 lts release date\", freshness: \"month\"}.",
+    input: z
+      .object({
+        query: z.string().min(1).max(300).describe("A few plain words, as a person types; site:example.com keeps to a site."),
+        freshness: z.enum(["day", "week", "month"]).optional().describe("Only results from the past day, week or month."),
+        sites: z.array(z.string().min(3).max(120)).max(5).optional().describe("Keep to these sites (nodejs.org): their subdomains count too."),
+        market: z.string().max(10).optional().describe("A market such as en-US or en-IN when results depend on the country."),
+        max: z.number().int().min(1).max(20).optional().describe("Results to give (default 8)."),
+      })
+      .strict(),
+  },
+  {
+    name: "web_read",
+    readOnly: true,
+    description:
+      "Read public web pages into clean Markdown on this computer: free, no key, for any agent. A plain fetch first, this computer's browser when the page needs it (it refuses the fetch, or its scripts build it). Leaves out a page's furniture (navigation, sidebars, share bars, cookie banners), and gives its title, metadata (description, language, canonical link, site, dates) and, with links, its links. PDFs are read as text; Google Docs, Slides and Sheets links read as their export. Up to 10 pages in one call, three at once, 45 seconds in all; a page that could not be read says why. Example: {urls: [\"https://nodejs.org/en/about/previous-releases\"], focus: \"release schedule\"}.",
+    input: z
+      .object({
+        url: z.string().url().optional().describe("One page to read."),
+        urls: z.array(z.string().url()).min(1).max(10).optional().describe("Several pages to read at once (up to 10)."),
+        focus: z.string().max(200).optional().describe("Words naming the part wanted (\"release schedule\"): that part comes with the page's main text."),
+        maxChars: z.number().int().min(1_000).max(50_000).optional().describe("Markdown per page (default 12,000)."),
+        links: z.boolean().optional().describe("true to give each page's links too."),
+      })
+      .strict(),
+  },
+  {
+    name: "web_map",
+    readOnly: true,
+    description:
+      "List a website's pages: from its own sitemaps (robots.txt's, else /sitemap.xml), else the links of its home page two levels down; only what robots.txt allows every crawler; 100 at most. Then read the ones you need with web_read. Example: {url: \"https://docs.example.com\", search: \"install\"}.",
+    input: z
+      .object({
+        url: z.string().url().describe("The site, or a page of it."),
+        search: z.string().max(100).optional().describe("Only pages whose address holds these characters (\"install\")."),
+        max: z.number().int().min(1).max(100).optional().describe("Pages to give (default 100)."),
+      })
+      .strict(),
+  },
 ] as const satisfies readonly ToolSpec[];
 
 /** JSON Schema for a tool's input, as MCP and model APIs take it. */
