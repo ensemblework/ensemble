@@ -33,6 +33,7 @@ import { roleCharter } from "./charters.js";
 import { crewRulesOf, rulesList } from "./crew-rules.js";
 import { coordinates } from "./lead-tier.js";
 import { activeHeuristics } from "./heuristics.js";
+import { agentOwnWeb } from "../assistant/tools/computer-web.js";
 
 /** Tokens per tier. The stable tier's is above any real node's (an 8,000-character charter included), so a rule is never left out. */
 export const NODE_BUDGETS = { stable: 6_000, context: 4_000 } as const;
@@ -395,7 +396,7 @@ async function nodeFacts(prisma: PrismaClient, input: NodeTurnInput, config: Con
     fromNonOwner: input.fromNonOwner,
     ownerOnly: input.ownerOnly,
     ownLoop,
-    ownWeb: ownLoop && OWN_WEB_AGENTS.has(input.provider as SubscriptionProvider),
+    ownWeb: agentOwnWeb(ownLoop && OWN_WEB_AGENTS.has(input.provider as SubscriptionProvider)),
     ownTools: ownLoop && input.ownTools === true,
     origin: input.origin,
   };

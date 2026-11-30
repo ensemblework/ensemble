@@ -45,6 +45,8 @@ export interface ToolContext {
   refs?: ReadonlyMap<string, AssistantRef>;
   /** What this turn has used so far, shared by every call in it (Hub chat only; hub_web_search stops at `webSearchLimit`, else WEB_SEARCHES_PER_TURN). */
   turn?: { webSearches: number; webSearchLimit?: number; deepResearchCalls?: number };
+  /** A node's own computer route already asked the computer for this web call (node/device-tools.ts): the Hub's path answers it. */
+  noComputerWeb?: boolean;
   /** The turn runs on the person's own AI plan (an agent on their computer): its tools spend none of Ensemble's included credits. */
   ownPlan?: boolean;
   /** The turn can read a live page in a browser on the person's computer (browser_extract): hub_read_web_page sends a refused page there before the archive. */

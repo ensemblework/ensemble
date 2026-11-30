@@ -1,7 +1,8 @@
 /**
  * Research tools for the Hub assistant and Ensemble Node: papers (arXiv and Semantic Scholar), a paper's official
  * code and its licence, related papers, public GitHub repositories, and stock quotes. Each only reads public
- * services on Ensemble's server (research/*.ts): nothing runs on a paired computer, nothing is written. A node's
+ * services on Ensemble's server (research/*.ts), nothing is written; deep research's web searches and page reads run
+ * on the person's own computer first (computer-web.ts). A node's
  * turn shows them when its words are about this work (the `research` tier, context/config.ts); otherwise
  * hub_use_tool names them.
  */
@@ -14,6 +15,7 @@ import { stockQuotes } from "../../research/quotes.js";
 import { deepNote, deepResearch, deepSummary, type DeepDeps } from "../../research/deep.js";
 import { newsSearch, searchMarket, webSearchFrom } from "../../workspace/research.js";
 import { readWebPage } from "./web-page.js";
+import { askComputerWeb, computerReadFailure, computerSearchResults, webLocalOnly } from "./computer-web.js";
 import { WEB_SEARCHES_PER_TURN } from "./graph.js";
 import { defineTool, toolOk, ToolBlockedError, type AnyHubTool, type ToolContext } from "../types.js";
 
@@ -99,12 +101,26 @@ function deepResearchTool(own: { deepResearchCalls?: number } | null) {
       }
       if (counted) counted.deepResearchCalls = (counted.deepResearchCalls ?? 0) + 1;
       const market = searchMarket(input.market);
+      // The person's own computer first for web searches and page reads, as hub_web_search and hub_read_web_page do
+      // (computer-web.ts); the Hub's own only when no computer answers, never in a run that keeps the web to the computer.
+      // News stays on the Hub's keyless feeds, which no engine gives.
       const deps: DeepDeps = deepDeps?.({ market, news: input.news === true, freshness: input.freshness }) ?? {
-        search: async (query, signal) =>
-          input.news
-            ? (await newsSearch(query, { market, freshness: input.freshness ?? "week", signal })).hits
-            : (await webSearchFrom(query, { market, signal, ...(input.freshness ? { freshness: input.freshness } : {}) })).hits,
-        read: (url, focus, signal) => readWebPage(url, focus, { signal }),
+        search: async (query, signal) => {
+          if (input.news) return (await newsSearch(query, { market, freshness: input.freshness ?? "week", signal })).hits;
+          const answer = await askComputerWeb(ctx, "web_search", { query, ...(input.freshness ? { freshness: input.freshness } : {}), ...(input.market ? { market: input.market } : {}) });
+          const hits = answer ? computerSearchResults(answer.result) : [];
+          if (hits.length || webLocalOnly()) return hits.map((hit) => ({ title: String(hit.title ?? ""), url: String(hit.url ?? ""), snippet: String(hit.snippet ?? ""), ...(typeof hit.published === "string" ? { published: hit.published } : {}) }));
+          return (await webSearchFrom(query, { market, signal, ...(input.freshness ? { freshness: input.freshness } : {}) })).hits;
+        },
+        read: async (url, focus, signal) => {
+          const answer = await askComputerWeb(ctx, "web_read", { url, focus });
+          const page = ((answer?.result.pages as Array<Record<string, unknown>> | undefined) ?? [])[0];
+          if (page) return { url: String(page.landed ?? url), title: String(page.title ?? ""), text: String(page.markdown ?? "") };
+          // The computer's reason is final (an owner's refusal above all): no read on the Hub instead.
+          if (answer) throw new Error(computerReadFailure(answer.result).why);
+          if (webLocalOnly()) throw new Error("No computer of yours answered, and this run keeps page reads to the computer.");
+          return readWebPage(url, focus, { signal });
+        },
         refuse: await neverCaptured(),
       };
       const question = input.question ?? input.queries.join("; ");

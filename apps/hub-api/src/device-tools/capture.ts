@@ -94,6 +94,23 @@ async function pageFolder(request: CaptureRequest, page: string): Promise<ToolFo
 }
 
 /**
+ * What web_search, web_read or web_map acts on, for the policy (a node's call, or a Hub chat's `web.request`): the
+ * search engines as one question, or the pages' origins. A page at a private address is judged as its own origin;
+ * several public sites, as one question. Throws for an address that is not a web page (a file, `javascript:`).
+ */
+export async function webToolScope(name: string, input: Record<string, unknown>): Promise<Omit<PolicyInput, "mission" | "attended" | "grants"> | null> {
+  if (name === "web_search") {
+    // Only the public search engines (browser/search/engines.ts): one question for all of them, where the owner asks before browsing.
+    return { capability: "browse", target: "search-engines", label: "search engines (DuckDuckGo, Mojeek) to search the web", scope: "origin", publicWeb: true };
+  }
+  const urls = name === "web_read" ? [input.url, ...(Array.isArray(input.urls) ? input.urls : [])] : name === "web_map" ? [input.url] : [];
+  const origins = [...new Set(urls.filter((item): item is string => typeof item === "string").map((item) => new URL(checkUrl(item)).origin))];
+  for (const origin of origins) if (!(await publicWebAddress(origin))) return { capability: "browse", target: origin, label: origin, scope: "origin", publicWeb: false };
+  if (origins.length === 1) return { capability: "browse", target: origins[0]!, label: origins[0]!, scope: "origin", publicWeb: true };
+  return origins.length ? { capability: "browse", target: origins.join(" "), label: `${origins.length} public sites (${origins.map((origin) => new URL(origin).hostname).join(", ")})`, scope: "origin", publicWeb: true } : null;
+}
+
+/**
  * What a call acts on, for the policy: a page's origin, the folder a page file or an app is in, or
  * nothing (the operation's own tabs, apps and files). Throws for an address or folder the floor refuses.
  */
@@ -118,16 +135,9 @@ export async function captureScope(request: CaptureRequest): Promise<{ folder: T
     }
     return null;
   }
-  if (request.name === "web_read") {
-    // Public pages only: a page at a private address is judged as its own origin; several public sites, as one question.
-    const origins = [...new Set([request.input.url, ...(Array.isArray(request.input.urls) ? request.input.urls : [])].filter((item): item is string => typeof item === "string").map((item) => new URL(checkUrl(item)).origin))];
-    for (const origin of origins) if (!(await publicWebAddress(origin))) return { folder: null, input: { capability: "browse", target: origin, label: origin, scope: "origin", publicWeb: false } };
-    if (origins.length === 1) return { folder: null, input: { capability: "browse", target: origins[0]!, label: origins[0]!, scope: "origin", publicWeb: true } };
-    return origins.length ? { folder: null, input: { capability: "browse", target: origins.join(" "), label: `${origins.length} public sites (${origins.map((origin) => new URL(origin).hostname).join(", ")})`, scope: "origin", publicWeb: true } } : null;
-  }
-  if (request.name === "web_search") {
-    // Only the public search engines (browser/search/engines.ts): one question for all of them, where the owner asks before browsing.
-    return { folder: null, input: { capability: "browse", target: "search-engines", label: "search engines (DuckDuckGo, Mojeek) to search the web", scope: "origin", publicWeb: true } };
+  if (request.name === "web_read" || request.name === "web_search") {
+    const input = await webToolScope(request.name, request.input);
+    return input ? { folder: null, input } : null;
   }
   if (request.name === "browser_flights") {
     // Only the public flight sites (browser/flights/parse.ts): one question for all of them, where the owner asks before browsing.

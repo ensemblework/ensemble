@@ -19,6 +19,7 @@ import { zonedParts } from "../../lib/clock.js";
 import { dueDay } from "../../context/retrieve.js";
 import { noteProjectDeleted } from "../../workspace/project-delete.js";
 import { trustForIngested } from "../../bridge/text.js";
+import { askComputerWeb, COMPUTER_FOUND, computerNothing, computerSearchInput, computerSearchResults, LOCAL_ONLY_NOTHING, webLocalOnly } from "./computer-web.js";
 
 /** Searches one Hub chat turn may make for a quick question; then the model reads what it found or answers (web-research playbook). */
 export const WEB_SEARCHES_PER_TURN = 3;
@@ -362,6 +363,16 @@ export const graphTools = [
       }
       if (ctx.turn && ++ctx.turn.webSearches > (ctx.turn.webSearchLimit ?? WEB_SEARCHES_PER_TURN)) {
         return toolOk("No more searches in this turn.", { results: [], note: SEARCHES_USED });
+      }
+      // The person's own computer first: free and keyless, in its own browser (computer-web.ts). News stays on the feeds.
+      const local = computerSearchInput({ ...input, ...(sites.length ? { site: sites } : {}) });
+      if (local) {
+        const answer = await askComputerWeb(ctx, "web_search", local);
+        const results = answer ? computerSearchResults(answer.result, input) : [];
+        if (answer && (results.length || webLocalOnly())) {
+          return toolOk(results.length ? COMPUTER_FOUND(results.length) : computerNothing(answer.summary), { results, provider: "computer", computer: answer.computer, tried: answer.result.tried, note: answer.summary, ...trustForIngested("web") });
+        }
+        if (webLocalOnly()) return toolOk(LOCAL_ONLY_NOTHING, { results: [], provider: "unavailable" });
       }
       const market = searchMarket(input.market);
       const filters: SearchFilters = { freshness: input.freshness, after: input.date_after, before: input.date_before, ...(sites.length ? { sites } : {}), timeZone: ctx.settings?.timezone || "UTC" };
