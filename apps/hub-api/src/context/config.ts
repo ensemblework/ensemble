@@ -73,10 +73,11 @@ export const DEFAULT_TOOL_TIERS = [
     ],
   },
   {
-    // Research across several sources in one call (hub_deep_research): a brief, a comparison with sources, a survey.
+    // Research across several sources in one call (hub_deep_research): research phrasing only, not every comparison,
+    // survey or "versus" (slides, a form, a price check).
     name: "deep-research",
     tools: ["hub_deep_research"],
-    words: [String.raw`\b(?:research(?:es|ed|ing)?|deep[- ]dive|in[- ]depth|survey|landscape|state of the art|compare|comparison|versus|(?:good|several|\d+|two|three|four|five) (?:good )?sources|sources (?:on|about|for)|brief(?:ing)? (?:on|about))\b`],
+    words: [String.raw`\b(?:research(?:es|ed|ing)?|deep[- ]dive|in[- ]depth (?:look|review|research|report)|literature review|(?:good|several|multiple|\d+|two|three|four|five) (?:good |reliable |credible )?sources|sources (?:on|about|for)|with sources|cite (?:your |the )?sources|brief(?:ing)? (?:on|about))\b`],
   },
 ];
 

@@ -296,4 +296,8 @@ test("research across several sources brings hub_deep_research alone; a quick fa
     assert.deepEqual(names(words), ["computer_run", "hub_deep_research"], words);
   }
   assert.deepEqual(names("What is the newest Node.js LTS release?"), ["computer_run"]);
+  // Not research phrasing: slides, a form, a photo, a price check.
+  for (const words of ["Make slides comparing the iPhone versus the Pixel", "Send the customer survey to the team", "Crop the landscape photo", "Compare these two prices for me", "What is the state of the art build?"]) {
+    assert.deepEqual(names(words), ["computer_run"], words);
+  }
 });
