@@ -29,6 +29,9 @@ async function guarded<T>(work: () => Promise<T>, remedy: string): Promise<T> {
   }
 }
 
+/** "a, b and c". */
+const listed = (items: readonly string[]) => (items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : (items[0] ?? "nothing"));
+
 /** A paper as the model reads it: no empty fields. */
 const shown = (paper: Paper) =>
   Object.fromEntries(Object.entries(paper).filter(([key, value]) => key === "arxivId" || key === "absUrl" || (value !== null && value !== "" && !(Array.isArray(value) && !value.length))));
@@ -191,8 +194,8 @@ export const researchTools: AnyHubTool[] = [
           ? found.repo.official
             ? `${title}: official code ${repoLine(found.repo)}.`
             : `${title}: candidate code ${repoLine(found.repo)}, not confirmed as the paper's own: say it is likely, not official.`
-          : `No official code found for ${title}${found.candidates.length ? `; ${found.candidates.length} low-confidence candidate(s)` : ""}.`,
-        { paper: shown(found.paper), repo: found.repo, candidates: found.candidates, ...(found.notes.length ? { notes: found.notes } : {}), ...WEB },
+          : `No official code found for ${title}${found.candidates.length ? `; ${found.candidates.length} low-confidence candidate(s)` : ""}. Checked ${listed(found.checked)}.${found.notes.length ? ` ${found.notes.join(" ")}` : ""}`,
+        { paper: shown(found.paper), repo: found.repo, candidates: found.candidates, checked: found.checked, ...(found.notes.length ? { notes: found.notes } : {}), ...WEB },
         found.repo ? { href: found.repo.url } : {},
       );
     },

@@ -375,7 +375,10 @@ async function runCall(broker: BrowserBroker, name: string, input: unknown, cont
         return { ok: true, summary: shopSummary(result), result };
       }
       case "web_search": {
-        const result = await webSearch(broker, context.operation, { query: a.query as string, freshness: a.freshness as "day" | undefined, sites: a.sites as string[] | undefined, market: (a.market as string | undefined) ?? null, max: a.max as number | undefined });
+        // The owner's sites never captured: none in the results, and no source that reads one.
+        const known = await broker.privacyRules().catch(() => null);
+        const neverSite = (url: string) => Boolean(known && siteRule(url, known) === "never");
+        const result = await webSearch(broker, context.operation, { query: a.query as string, freshness: a.freshness as "day" | undefined, sites: a.sites as string[] | undefined, market: (a.market as string | undefined) ?? null, max: a.max as number | undefined }, { neverSite });
         return { ok: true, summary: webSearchSummary(result), result };
       }
       case "web_read": {
