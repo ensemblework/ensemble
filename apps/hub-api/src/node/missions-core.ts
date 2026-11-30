@@ -237,11 +237,28 @@ function replans(draft: Pick<Draft, "steps">, step: StepState, seen: Set<string>
   return own + draft.steps.filter((row) => row.supersededBy === step.id).reduce((sum, row) => sum + replans(draft, row, seen), 0);
 }
 
+/**
+ * Whether a step it comes after lets it start: that step is done or passed, or it is another check (verify or review) of
+ * the same finished work that ended without failing it (blocked, not verified, partial or uncertain, with no failing
+ * check in its last attempt). A check that
+ * could not finish never holds an independent look at work that is done; one that failed sends the work back for repair,
+ * and the checks after it wait for the repaired work's check.
+ */
+function lets(draft: Pick<Draft, "steps">, step: StepState, before: StepState): boolean {
+  if (satisfied(before)) return true;
+  if (!CHECKING_KINDS.has(step.kind) || !CHECKING_KINDS.has(before.kind) || !step.verifies || before.verifies !== step.verifies || before.supersededBy) return false;
+  if (before.status !== "blocked" || before.outcome === "fail" || before.outcome === "stopped") return false;
+  // A check of the work that failed in its last attempt holds it, whatever the attempt's outcome says.
+  if ((lastAttempt(before)?.checks ?? []).some((check) => check.verdict === "fail")) return false;
+  const work = stepById(draft, step.verifies);
+  return Boolean(work && satisfied(work));
+}
+
 /** Whether every step this one comes after has an outcome that lets it start. */
 export function ready(draft: Pick<Draft, "steps">, step: StepState): boolean {
   return step.after.every((id) => {
     const before = stepById(draft, id);
-    return !before || satisfied(before);
+    return !before || lets(draft, step, before);
   });
 }
 
@@ -252,6 +269,7 @@ export function heldBy(draft: Pick<Draft, "steps">, step: StepState, seen: Set<s
   for (const id of step.after) {
     const before = stepById(draft, id);
     if (!before) continue;
+    if (lets(draft, step, before)) continue;
     if ((ENDED.has(before.status) && !satisfied(before)) || HOLDING.has(before.outcome)) return before.id;
     const deeper = heldBy(draft, before, seen);
     if (deeper) return deeper;
@@ -286,6 +304,8 @@ export type Finish = {
   mandatory?: readonly string[];
   /** Every acceptance id a review judges. */
   judged?: readonly string[];
+  /** Acceptance ids the plan's record proves (how the work was made): a check of them never decides the verdict (report.ts `verdictOf`). */
+  record?: readonly string[];
   /** Artifacts that changed after this attempt's packet named them (node/packet.ts `conflictsOf`). */
   conflicts?: readonly Conflict[];
   /** A tester's tests from the spec (node/packet.ts `specTests`): its tests failing against the build leave it done (report.ts `verdictOf`). */
@@ -311,11 +331,14 @@ export function finish(draft: Draft, stepId: string, input: Finish, now: string)
   const current = lastAttempt(step);
   if (current && current.n === step.attempt && current.reportedAt) return false;
   let outcome: StepOutcome;
+  let problem: string | null = null;
   let status: StepStatus = input.status;
   const ends = (value: StepOutcome, otherwise: StepStatus): StepStatus => (value === "stopped" ? "stopped" : value === "blocked" || value === "unverified" ? "blocked" : otherwise);
   if (input.status === "stopped") outcome = step.outcome === "unknown" ? "unknown" : step.outcome;
   else if (input.report) {
-    outcome = verdictOf(step.kind, input.report, input.mandatory ?? [], input.judged ?? [], { tests: input.tests === true }).outcome;
+    const verdict = verdictOf(step.kind, input.report, input.mandatory ?? [], input.judged ?? [], { tests: input.tests === true, record: input.record ?? [] });
+    outcome = verdict.outcome;
+    problem = verdict.problem;
     status = ends(outcome, "done");
   } else if (input.outcome) {
     outcome = input.outcome;
@@ -326,6 +349,9 @@ export function finish(draft: Draft, stepId: string, input: Finish, now: string)
   step.status = status;
   step.outcome = outcome;
   step.result = input.result.trim() || (input.report?.summary ?? "Finished.");
+  // A report whose checks do not support the outcome it gave (a coding agent's report_result is not sent back to fix):
+  // its result says why it was not taken as given, so its lead and owner never read a pass on a blocked step.
+  if (problem && input.report && input.report.outcome !== outcome) step.result = `${step.result}\nNot taken as ${input.report.outcome}: ${problem}`;
   step.report = input.report ?? null;
   step.progress = null;
   step.endedAt = now;

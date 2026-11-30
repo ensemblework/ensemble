@@ -388,6 +388,8 @@ export async function runCopilot(
     }
     sessionId = typeof session.sessionId === "string" ? session.sessionId : null;
     if (!sessionId) throw new Error("GitHub Copilot did not start a session.");
+    // Its session-state folder for this session is its own (agent-state.ts): with --disallow-temp-dir it keeps scratch files there.
+    ctx.agentSession = sessionId;
     // Copilot's own approve-everything switches would keep every call from the judge: back to asking, or not started.
     let config = await askingCopilot(rpc, sessionId, Array.isArray(session.configOptions) ? (session.configOptions as ConfigOption[]) : []);
     const current = config.find((option) => option.id === "model")?.currentValue ?? null;

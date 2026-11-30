@@ -8,7 +8,7 @@
  * instead of being copied into briefs by a model.
  */
 import { z } from "zod";
-import { CHECKING_KINDS, STEP_KINDS } from "./report.js";
+import { aboutProcess, CHECKING_KINDS, STEP_KINDS } from "./report.js";
 
 const Id = z.string().trim().min(1).max(60).regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/, "Use letters, digits, dots, dashes or underscores.");
 const Handle = z.string().min(1).max(60).transform((value) => value.trim().replace(/^@/, "").toLowerCase());
@@ -42,10 +42,22 @@ export type Constraints = z.infer<typeof Constraints>;
  * How an acceptance criterion is proven (docs/35 §6.3): test (logic), browser (behaviour sampled in a real
  * browser), preference (an emulated preference such as reduced motion, with the invariant sampled),
  * route (the documented steps followed as written, in a clean place), capture (a real recording, only for
- * visible proof), delivery (the file reached the chat and opens there), inspection (read and judged).
+ * visible proof), delivery (the file reached the chat and opens there), inspection (read and judged),
+ * record (how the work was made: the order of its steps and who did each, which the plan's own record holds
+ * and no check of the finished work can see; never judged by a verify or review step).
  */
-export const PROOF_KINDS = ["test", "browser", "preference", "route", "capture", "delivery", "inspection"] as const;
+export const PROOF_KINDS = ["test", "browser", "preference", "route", "capture", "delivery", "inspection", "record"] as const;
 export type ProofKind = (typeof PROOF_KINDS)[number];
+
+/**
+ * A criterion the plan's own record proves: the lead marked it `record`, and it is about how the work is made (who wrote
+ * the tests or spec, or that they were written before the code: report.ts `aboutProcess`). The plan's order of steps
+ * makes it so and Ensemble's record of the plan shows it; no check judges it. Words alone never make a criterion one,
+ * and `record` on a criterion about what the work does is refused (`validatePlan`).
+ */
+export function recordCriterion(item: { id: string; text?: string | null; proof?: string | null }): boolean {
+  return item.proof === "record" && aboutProcess(`${item.id} ${item.text ?? ""}`);
+}
 
 /** Shapes far above any plan: they keep a request bounded. How big a plan may be is config (node/heuristics.ts `plans`). */
 const CEILING = { steps: 500, requirements: 200, acceptance: 50, deferred: 200, artifacts: 30 } as const;
@@ -176,7 +188,7 @@ function hasCycle(steps: Map<string, StepLike>): string | null {
 }
 
 export type PlanShape = {
-  requirements: Array<{ id: string; acceptance: Array<{ id: string; mandatory?: boolean }> }>;
+  requirements: Array<{ id: string; acceptance: Array<{ id: string; mandatory?: boolean; text?: string; proof?: string }> }>;
   deferred: Array<{ requirementId: string }>;
   constraints: Pick<Constraints, "order" | "parallel" | "integrate" | "folder">;
   steps: StepLike[];
@@ -313,7 +325,15 @@ export function validatePlan(plan: PlanShape, options: PlanLimits = {}): string[
       problems.push(`No step covers requirement “${requirement.id}”: add a step for it, or defer it with a reason.`);
       continue;
     }
-    for (const item of requirement.acceptance.filter((row) => row.mandatory !== false)) {
+    for (const item of requirement.acceptance) {
+      if (item.proof === "record" && !recordCriterion(item)) {
+        problems.push(`Acceptance “${item.id}” has proof record, but it says what the work does: record is only for how the work is made (tests or a spec written before the code, who wrote them). Give it a proof that checks it.`);
+      } else if (item.proof !== "record" && item.mandatory !== false && aboutProcess(`${item.id} ${item.text ?? ""}`)) {
+        problems.push(`Acceptance “${item.id}” of “${requirement.id}” is about how the work is made, which no check of the finished work can see: set proof: record (the plan's order of steps makes it so, and Ensemble's record of the plan shows it), or say what the work must do instead.`);
+      }
+    }
+    // What the plan's record proves (the order of its steps) needs no check: the steps' order is the lead's to set.
+    for (const item of requirement.acceptance.filter((row) => row.mandatory !== false && !recordCriterion(row))) {
       const judged = steps.some((step) => CHECKING_KINDS.has(step.kind) && (!step.acceptanceIds?.length || step.acceptanceIds.includes(item.id)));
       if (!judged) {
         problems.push(`Acceptance “${item.id}” of “${requirement.id}” must be checked, but no verify or review step judges it: add one that covers “${requirement.id}” (or names “${item.id}” in acceptanceIds), or set mandatory: false when it need not be checked.`);

@@ -223,7 +223,7 @@ Requests it missed while away are sent when its event stream (`GET /api/devices/
 
 #### Remove a deleted project from Codex
 
-A computer that reports `projectDelete: 1` (`PROJECT_DELETE_API` in `remote/contract.ts`) takes the frame `project.delete {id, projectId}` once an Ensemble project has been in Trash 10 minutes (`workspace/project-delete.ts`), removes the Codex projects Ensemble made for it there from the ChatGPT app's sidebar and from Codex (`remote/project-delete.ts`; [41 §3](41_AGENT_SESSIONS.md#3-in-the-agents-own-apps)) and answers through `POST /api/devices/self/code-requests/:id` with `{ deleted: true, found, owed }`.
+A computer that reports `projectDelete: 1` (`PROJECT_DELETE_API` in `remote/contract.ts`) takes the frame `project.delete {id, projectId}` once an Ensemble project has been in Trash 10 minutes (`workspace/project-delete.ts`), removes the Codex projects Ensemble made for it there from the ChatGPT app's sidebar and from Codex (`remote/project-delete.ts`; [41 §3](41_AGENT_SESSIONS.md#3-in-the-agents-own-apps)) and answers through `POST /api/devices/self/code-requests/:id` with `{ deleted: true, found, owed }`. One that reports `projectDelete: 2` also takes `project.delete {id, projectId, folder: true}` at once when an Ensemble Node is deleted: it removes the node's Codex projects, then its project folder and index entry while the folder holds only Ensemble's own files, and adds `folder` (`removed`, `kept` with why in `kept`, or `none`) to its answer ([41 §6](41_AGENT_SESSIONS.md#6-deleting-and-cleaning-up)).
 
 `owed`: the ChatGPT app is open, or Codex has not deleted one yet, so the computer keeps the removal and finishes it itself (every 2 minutes, and when its runtime starts).
 

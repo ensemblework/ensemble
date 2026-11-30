@@ -139,3 +139,62 @@ test("a reviewer's update carries the writing it reviews whole; a result too lon
   assert.ok(!big.includes(" END"));
   assert.match(big, /6004 characters in all, sha256 [0-9a-f]{12}: read it whole with node_step_result \{step: "s2-ab12cd"\} before you judge or build on it/);
 });
+
+test("code-team-mini (finding 17): the report says plainly what did not run and why, and what could not be verified about how the work was made", () => {
+  const tests = step({ id: "tester", kind: "build", attempts: [{ n: 1, reason: "first", outcome: "done", summary: "Tests written.", startedAt: "2026-11-30T04:37:58.000Z", endedAt: "2026-11-30T04:38:23.000Z" }] });
+  const build = step({ id: "coder", kind: "build", after: ["tester"], attempts: [{ n: 1, reason: "first", outcome: "done", summary: "Built.", startedAt: "2026-11-30T04:38:24.000Z", endedAt: "2026-11-30T04:42:01.000Z" }] });
+  const verify = step({
+    id: "checker",
+    kind: "verify",
+    verifies: "coder",
+    after: ["tester", "coder"],
+    requirementIds: ["R1"],
+    status: "blocked",
+    outcome: "blocked",
+    result: "Independent verification passed.",
+    attempts: [{ n: 1, reason: "first", outcome: "blocked", summary: "Independent verification passed.", checks: [{ name: "json-behavior", verdict: "pass" }, { name: "spec-first", verdict: "blocked", detail: "No git history in the folder." }], startedAt: null, endedAt: null }],
+  });
+  const review = step({ id: "reviewer", kind: "review", verifies: "coder", after: ["checker"], requirementIds: ["R1"], status: "waiting", outcome: "unknown", held: true, heldBy: "checker", result: null, attempts: [] });
+  const data = plan([tests, build, verify, review], {
+    requirements: [{ id: "R1", text: "JSON flag", status: "in_progress", acceptance: [{ id: "spec-first", text: "The tester writes the tests before the coder changes the code", mandatory: true, proof: "record" }] }],
+  });
+  const note = reportNote(data, []);
+  assert.match(note, /Did not run \(say so plainly in your report, with why\):\n- @reviewer's review: held by @checker's verify, which ended blocked/);
+  assert.match(note, /How the work was made \(not a check of the work: report it as not verified unless the plan's record shows it\):/);
+  assert.match(note, /- @checker could not check spec-first \(blocked\): No git history in the folder\./);
+  assert.match(note, /- Not verified by a check, shown only by the plan's record: “The tester writes the tests before the coder changes the code”/);
+  assert.match(note, /The plan's record: @tester's build 04:37:58 to 04:38:23 UTC, then @coder's build 04:38:24 to 04:42:01 UTC\./);
+  assert.doesNotMatch(note, /contradicts/);
+  const stopped = reportNote(data, [], "The plan stopped at its budget: 8 of 8 lead turns. Nothing more was started.");
+  assert.match(stopped, /Did not run/);
+  assert.match(stopped, /what failed or did not run, and why/);
+});
+
+test("review finding: a record check that failed says failed, its requirement is not accepted, and step times that contradict “written before” are named", async () => {
+  const { ledger } = await import("./plans.js");
+  // The coder's build started before the tester's tests were done.
+  const tests = step({ id: "tester", kind: "build", attempts: [{ n: 1, reason: "first", outcome: "done", summary: "Tests written.", startedAt: "2026-11-30T04:37:58.000Z", endedAt: "2026-11-30T04:40:00.000Z" }] });
+  const build = step({ id: "coder", kind: "build", attempts: [{ n: 1, reason: "first", outcome: "done", summary: "Built.", startedAt: "2026-11-30T04:38:10.000Z", endedAt: "2026-11-30T04:42:01.000Z" }] });
+  const verify = step({
+    id: "checker",
+    kind: "verify",
+    verifies: "coder",
+    after: ["tester", "coder"],
+    requirementIds: ["R1"],
+    outcome: "pass",
+    attempts: [{ n: 1, reason: "first", outcome: "pass", summary: "Checked.", checks: [{ id: "json", name: "json", verdict: "pass" }, { id: "spec-first", name: "spec-first", verdict: "fail", detail: "The code changed first." }], startedAt: null, endedAt: null }],
+  });
+  const acceptance = [
+    { id: "json", text: "--json prints a JSON array", mandatory: true },
+    { id: "spec-first", text: "The tester writes the tests before the coder changes the code", mandatory: true, proof: "record" as const },
+  ];
+  const data = plan([tests, build, verify], { requirements: [{ id: "R1", text: "JSON flag", status: "in_progress", acceptance }] });
+  const note = reportNote(data, []);
+  assert.match(note, /- @checker found spec-first failed: The code changed first\./);
+  assert.doesNotMatch(note, /could not check spec-first/);
+  assert.match(note, /The plan's record contradicts “The tester writes the tests before the coder changes the code”: @coder's build started 04:38:10 UTC, before @tester's build finished 04:40:00 UTC\./);
+  const states = data.steps.map((row) => ({ ...row, position: 1, executor: "node", report: null, nudged: false, status: row.status as never }));
+  assert.equal(ledger(data.requirements, [], states as never, true)[0]!.status, "failed", "a failed record check is not accepted");
+  const passed = states.map((row) => (row.id === "checker" ? { ...row, attempts: [{ ...row.attempts[0]!, checks: [row.attempts[0]!.checks![0]!] }] } : row));
+  assert.equal(ledger(data.requirements, [], passed as never, true)[0]!.status, "accepted");
+});

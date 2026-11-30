@@ -62,9 +62,9 @@ import {
   type StepState,
   type StepStatus,
 } from "./missions-core.js";
-import { CHECKING_KINDS, parseReport, STEP_KINDS, withStrength, type StepKind, type StepOutcome } from "./report.js";
-import { renderConstraints, type ArtifactInput, type Constraints, type PlanInput, type ProofKind, type StepInput } from "./plan-contract.js";
-import { conflictsOf, contextLines, handoff, HANDOFF, retryLines, reviewPart, specTests, storedPacket, testsLine, versionLines, type MissionArtifact, type PacketHeader, type StoredPacket } from "./packet.js";
+import { CHECKING_KINDS, criterionOf, howMade, parseReport, STEP_KINDS, withStrength, type StepKind, type StepOutcome } from "./report.js";
+import { recordCriterion, renderConstraints, type ArtifactInput, type Constraints, type PlanInput, type ProofKind, type StepInput } from "./plan-contract.js";
+import { conflictsOf, contextLines, handoff, HANDOFF, outcomeRule, recordLines, workOrder, retryLines, reviewPart, specTests, storedPacket, testsLine, versionLines, type MissionArtifact, type PacketHeader, type StoredPacket } from "./packet.js";
 import { OWNER_WORDS_STORED, ownerWordsOf, requestWords, withChange, type OwnerWords } from "./owner-words.js";
 import { weakestStrength } from "./board.js";
 import { activeHeuristics } from "./heuristics.js";
@@ -287,9 +287,12 @@ export function ledger(requirements: Requirement[], deferred: PlanData["deferred
     if (deferredIds.has(requirement.id)) return { ...requirement, status: "deferred" };
     const covering = steps.filter((step) => !step.supersededBy && step.requirementIds.includes(requirement.id));
     const met = covering.length > 0 && covering.every((step) => satisfied(step));
-    const checked = !requirement.acceptance?.some((item) => item.mandatory !== false) || covering.some((step) => CHECKING_KINDS.has(step.kind) && step.outcome === "pass");
+    // What the plan's record proves (how the work was made) is not a check's to pass, but a check that found it failed is heard.
+    const checked = !requirement.acceptance?.some((item) => item.mandatory !== false && !recordCriterion(item)) || covering.some((step) => CHECKING_KINDS.has(step.kind) && step.outcome === "pass");
+    const record = (requirement.acceptance ?? []).filter((item) => recordCriterion(item)).map((item) => item.id);
+    const recordFailed = record.length > 0 && covering.some((step) => CHECKING_KINDS.has(step.kind) && (lastAttempt(step)?.checks ?? []).some((check) => check.verdict === "fail" && record.includes(criterionOf(check, record) ?? "")));
     let status: RequirementStatus;
-    if (met && checked) status = "accepted";
+    if (met && checked && !recordFailed) status = "accepted";
     else if (ended) status = "failed";
     else if (covering.some((step) => step.status !== "waiting")) status = "in_progress";
     else status = "open";
@@ -740,25 +743,29 @@ export async function finishStep(app: FastifyInstance, planId: string, stepId: s
     const header = step && stored && stored.header.attempt === step.attempt ? stored.header : null;
     // Conflicts: what this attempt's packet named has a new version now (node/packet.ts).
     const conflicts = header && outcome.status === "done" ? conflictsOf(header, artifactsOf(mission), draft, now) : [];
-    const criteria = row ? judgedBy(mission, row) : { mandatory: [], judged: [] };
+    const criteria = row ? judgedBy(mission, row) : { mandatory: [], judged: [], record: [] };
     // A reviewer whose computer takes only the first report format was never asked for strength: the checks it ran in its review count as judged now.
     const report = outcome.report && row?.kind === "review" && header?.reportVersion === 1 ? withStrength(outcome.report, "A") : outcome.report;
     // A tester's tests from the spec are done once written: failing against the build is for the check after both to judge.
     const tests = specTests(draft).has(stepId);
-    ended = finish(draft, stepId, { ...outcome, ...(report ? { report } : {}), mandatory: criteria.mandatory, judged: row?.kind === "review" ? criteria.judged : [], conflicts, ...(tests ? { tests } : {}) }, now);
+    ended = finish(draft, stepId, { ...outcome, ...(report ? { report } : {}), mandatory: criteria.mandatory, judged: row?.kind === "review" ? criteria.judged : [], record: criteria.record, conflicts, ...(tests ? { tests } : {}) }, now);
     return ended ? undefined : false;
   });
   return ended;
 }
 
-/** The acceptance criteria a verify or review step judges (its own `acceptanceIds`, else all of its requirements'), and those that must pass. */
-function judgedBy(mission: Pick<NodeMission, "requirements">, step: Pick<NodeStep, "kind" | "requirementIds" | "acceptanceIds">): { mandatory: string[]; judged: string[] } {
-  if (!CHECKING_KINDS.has(step.kind) || !step.requirementIds.length) return { mandatory: [], judged: [] };
+/**
+ * The acceptance criteria a verify or review step judges (its own `acceptanceIds`, else all of its requirements'), those
+ * that must pass, and those the plan's record proves instead (`record`: how the work is made, never a check's to pass).
+ */
+function judgedBy(mission: Pick<NodeMission, "requirements">, step: Pick<NodeStep, "kind" | "requirementIds" | "acceptanceIds">): { mandatory: string[]; judged: string[]; record: string[] } {
+  if (!CHECKING_KINDS.has(step.kind) || !step.requirementIds.length) return { mandatory: [], judged: [], record: [] };
   const only = step.acceptanceIds?.length ? new Set(step.acceptanceIds) : null;
-  const items = storedRequirements(mission)
+  const all = storedRequirements(mission)
     .filter((row) => step.requirementIds.includes(row.id))
     .flatMap((row) => (row.acceptance ?? []).filter((item) => !only || only.has(item.id)));
-  return { mandatory: items.filter((item) => item.mandatory !== false).map((item) => item.id), judged: items.map((item) => item.id) };
+  const items = all.filter((item) => !recordCriterion(item));
+  return { mandatory: items.filter((item) => item.mandatory !== false).map((item) => item.id), judged: items.map((item) => item.id), record: all.filter((item) => recordCriterion(item)).map((item) => item.id) };
 }
 
 export async function stepProgress(db: PrismaClient, planId: string, stepId: string, progress: string): Promise<void> {
@@ -1122,6 +1129,7 @@ export function stepNote(data: PlanData, step: PlanStep, reason: Attempt["reason
       `Retest, attempt ${step.attempt} of your check in @${data.leadHandle}'s plan: the build was repaired after your check failed.`,
       current?.candidate?.commit ? `Check the new candidate: commit ${current.candidate.commit}${current.candidate.branch ? ` on ${current.candidate.branch}` : ""}.` : "Check the repaired work.",
       "Run the same checks again (re-run any you recorded), plus anything the repair could have broken. Report with node_step_report: pass only if every check passes, each check named.",
+      outcomeRule(),
       `Your original step, for reference: ${step.brief}`,
     );
   } else {
@@ -1140,6 +1148,7 @@ export function stepNote(data: PlanData, step: PlanStep, reason: Attempt["reason
       const target = data.steps.find((row) => row.id === step.verifies);
       const candidate = target?.attempts.filter((row) => row.outcome === "done").at(-1)?.candidate;
       if (target) lines.push(`You check @${target.handle}'s work independently${candidate?.commit ? ` at commit ${candidate.commit}` : ""}. Do not fix it yourself: report what fails.`);
+      lines.push(outcomeRule(), ...recordLines(data, step));
     }
   }
   const rules = renderConstraints(data.constraints);
@@ -1212,6 +1221,82 @@ export function unverifiedSteps(data: Pick<PlanData, "steps">): PlanStep[] {
   });
 }
 
+/**
+ * Steps that never started and will not (the plan reports with them waiting, `conclude` skips them), and steps a bound
+ * skipped: each with why, so the report says what did not run and why rather than handing it back as a question.
+ */
+function notRunLines(data: Pick<PlanData, "steps">): string[] {
+  return data.steps
+    .filter((row) => !row.supersededBy && (row.status === "waiting" || row.status === "skipped"))
+    .map((row) => {
+      const holder = row.heldBy ? data.steps.find((step) => step.id === row.heldBy) : undefined;
+      const why = holder
+        ? `held by @${holder.handle}'s ${holder.kind}, which ended ${holder.outcome === "unknown" ? holder.status : holder.outcome}${holder.result ? `: ${truncateText(holder.result.replace(/\s+/g, " "), 300)}` : ""}`
+        : row.status === "skipped"
+          ? truncateText((row.result ?? "skipped").replace(/\s+/g, " "), 300)
+          : "nothing let it start before the plan reported";
+      return `- @${row.handle}'s ${row.kind}: ${why}`;
+    });
+}
+
+/**
+ * What the plan's record shows about how the work was made, for the report: each criterion it proves (never verified by a
+ * check), what checks found about it (failed, or could not check), when each step of the work ran, and where those times
+ * contradict a claim that tests were written first (`orderContradictions`).
+ */
+function processLines(data: Pick<PlanData, "steps" | "requirements">): string[] {
+  const criteria = data.requirements.flatMap((row) => row.acceptance.filter((item) => recordCriterion(item)));
+  const record = new Set(criteria.map((item) => item.id));
+  const outcome = data.requirements.flatMap((row) => row.acceptance.filter((item) => !recordCriterion(item)).map((item) => item.id));
+  const found = data.steps
+    .filter((row) => !row.supersededBy && CHECKING_KINDS.has(row.kind))
+    .flatMap((row) =>
+      (row.attempts.at(-1)?.checks ?? [])
+        .filter((check) => check.verdict !== "pass" && howMade(check, outcome, record))
+        .map((check) => {
+          const detail = check.detail ? `: ${truncateText(check.detail.replace(/\s+/g, " "), 300)}` : ".";
+          return check.verdict === "fail" ? `- @${row.handle} found ${check.name} failed${detail}` : `- @${row.handle} could not check ${check.name} (${check.verdict})${detail}`;
+        }),
+    );
+  const order = criteria.length ? workOrder(data) : null;
+  return [
+    ...criteria.map((item) => `- Not verified by a check, shown only by the plan's record: “${truncateText(item.text, 300)}”`),
+    ...found,
+    ...(order ? [`The plan's record: ${order}.`] : []),
+    ...orderContradictions(data, criteria),
+  ];
+}
+
+/**
+ * Where the plan's own step times contradict a record criterion that says tests (or a spec) came first: a build that
+ * started before the tests a check of it runs had finished (the tests are a step of another member that the check comes
+ * after). One line per such pair.
+ */
+function orderContradictions(data: Pick<PlanData, "steps">, criteria: ReadonlyArray<{ text: string }>): string[] {
+  const claims = criteria.filter((item) => /\b(?:first|before|prior to|ahead of)\b/i.test(item.text));
+  if (!claims.length) return [];
+  const live = data.steps.filter((row) => !row.supersededBy);
+  const startOf = (row: PlanStep) => row.attempts.find((attempt) => attempt.startedAt)?.startedAt ?? null;
+  const endOf = (row: PlanStep) => row.attempts.filter((attempt) => (attempt.outcome === "done" || attempt.outcome === "pass") && attempt.endedAt).at(0)?.endedAt ?? null;
+  const clock = (iso: string) => new Date(iso).toISOString().slice(11, 19);
+  const lines: string[] = [];
+  const seen = new Set<string>();
+  for (const check of live.filter((row) => CHECKING_KINDS.has(row.kind) && row.verifies)) {
+    const build = live.find((row) => row.id === check.verifies);
+    if (!build) continue;
+    for (const id of check.after) {
+      const tests = live.find((row) => row.id === id);
+      if (!tests || tests.id === build.id || CHECKING_KINDS.has(tests.kind) || tests.nodeId === build.nodeId || seen.has(`${tests.id}>${build.id}`)) continue;
+      seen.add(`${tests.id}>${build.id}`);
+      const started = startOf(build);
+      const finished = endOf(tests);
+      if (!started || !finished || started >= finished) continue;
+      for (const claim of claims) lines.push(`The plan's record contradicts “${truncateText(claim.text, 300)}”: @${build.handle}'s ${build.kind} started ${clock(started)} UTC, before @${tests.handle}'s ${tests.kind} finished ${clock(finished)} UTC.`);
+    }
+  }
+  return lines;
+}
+
 /** What the lead is told when its plan has nothing left to run (its report turn). */
 export function reportNote(data: PlanData, judgement: string[] = judgementOf(data), stop?: string): string {
   const counted = data.steps.filter((row) => !row.supersededBy);
@@ -1229,6 +1314,8 @@ export function reportNote(data: PlanData, judgement: string[] = judgementOf(dat
   const unfinished = counted.filter((row) => row.outcome === "partial" || row.outcome === "uncertain");
   const unverified = unverifiedSteps(data);
   const left = remainingLines(data);
+  const notRun = notRunLines(data);
+  const process = processLines(data);
   const routine = data.routine
     ? [
         `This was your routine “${data.routine.title}”${data.routine.trigger ? ` (${data.routine.trigger})` : ""}.`,
@@ -1249,12 +1336,14 @@ export function reportNote(data: PlanData, judgement: string[] = judgementOf(dat
     ...(data.requirements.length ? ["", "Requirements:", ...data.requirements.map((row) => `- ${row.status}: ${row.text}`)] : []),
     ...(judgement.length ? ["", "Needs your judgement:", ...judgement.map((line) => `- ${line}`)] : []),
     ...(unverified.length ? ["", "Not verified (say so in your report):", ...unverified.map((row) => `- @${row.handle}'s ${row.kind}: ${row.kind === "build" && !weakestStrength(row.attempts.at(-1)?.checks) ? "no check covers it" : "its evidence is recollection only"}`)] : []),
+    ...(process.length ? ["", "How the work was made (not a check of the work: report it as not verified unless the plan's record shows it):", ...process] : []),
+    ...(notRun.length ? ["", "Did not run (say so plainly in your report, with why):", ...notRun] : []),
     "",
     // A plan stopped at its bounds reports honestly what it has, and leaves going on to its owner.
     ...(stop
       ? [
           `${stop} Do not add or redo work now: report.`,
-          "Say plainly that it stopped and why, what is done (with its evidence), and what failed or did not run.",
+          "Say plainly that it stopped and why, what is done (with its evidence), and what failed or did not run, and why.",
           "End with the one decision for your owner: go on (you plan what is left; a higher budget for the crew if they want more), or stop here. No card asks it: your report does.",
         ]
       : ok
@@ -1637,10 +1726,10 @@ export async function haltSteps(app: FastifyInstance, planId: string, stepIds: r
   for (const job of live) await stopJob(app, mission.userId, job.id);
 }
 
-/** The acceptance ids a verify or review step judges, and those that must pass (node_step_report's verdict). */
-export async function acceptanceFor(db: Db, planId: string, stepId: string): Promise<{ mandatory: string[]; judged: string[] }> {
+/** The acceptance ids a verify or review step judges, those that must pass, and those the plan's record proves (node_step_report's verdict). */
+export async function acceptanceFor(db: Db, planId: string, stepId: string): Promise<{ mandatory: string[]; judged: string[]; record: string[] }> {
   const [mission, step] = await Promise.all([db.nodeMission.findUnique({ where: { id: planId } }), db.nodeStep.findUnique({ where: { missionId_id: { missionId: planId, id: stepId } } })]);
-  return mission && step ? judgedBy(mission, step) : { mandatory: [], judged: [] };
+  return mission && step ? judgedBy(mission, step) : { mandatory: [], judged: [], record: [] };
 }
 
 /**

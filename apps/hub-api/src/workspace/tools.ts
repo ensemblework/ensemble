@@ -104,6 +104,8 @@ export interface JobContext {
   claims?: string[];
   /** Folders another run was changing, each with the git worktree this run works in instead (folder-claims.ts). */
   copies?: Array<{ from: string; folder: string; branch: string; holder: string }>;
+  /** The run's agent's own id for its session, once the agent started it: its state folder for that session is its own (engines/agent-state.ts). */
+  agentSession?: string | null;
   /** Waits on another run (not the person): the time is not the run's, and the engine is not stuck. */
   waitForRun?: <T>(work: () => Promise<T>) => Promise<T>;
 }

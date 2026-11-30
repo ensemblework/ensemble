@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assignmentPlan, BRIEF_MAX, mergeConstraints, renderConstraints, repointReplaced, selfWorkProblems, specTestProblems, StepInput, validatePlan, type PlanShape } from "./plan-contract.js";
+import { assignmentPlan, BRIEF_MAX, mergeConstraints, PROOF_KINDS, recordCriterion, renderConstraints, repointReplaced, selfWorkProblems, specTestProblems, StepInput, validatePlan, type PlanShape } from "./plan-contract.js";
 
 const req = (id: string, acceptance: string[] = []) => ({ id, acceptance: acceptance.map((a) => ({ id: a })) });
 const step = (id: string, kind: string, requirementIds: string[], after: string[] = [], verifies?: string) => ({ id, kind, requirementIds, after, ...(verifies ? { verifies } : {}) });
@@ -239,4 +239,48 @@ test("graphkit-plain (finding 14): a revision that hands the stuck build to the 
       { id: "again", after: ["fix"], replaces: "s9" },
     ],
   );
+});
+
+test("an acceptance criterion about how the work is made is proven by the plan's record when the lead marks it so, never by a check", () => {
+  // code-team-mini on the real site: “spec-first” was a criterion a verify step had to pass, with no history to prove it from.
+  const specFirst = { id: "spec-first", text: "The tester writes the tests from the spec before the coder changes wc_tool.py" };
+  assert.equal(recordCriterion({ ...specFirst, proof: "record" }), true);
+  assert.equal(recordCriterion(specFirst), false, "the words alone never make it one: the lead marks it");
+  assert.equal(recordCriterion({ id: "a3", text: "Output keeps the order of the files", proof: "record" }), false, "record is only for how the work is made");
+  const plan: PlanShape = {
+    requirements: [{ id: "R1", acceptance: [{ id: "json", text: "--json prints a JSON array" }, { ...specFirst, proof: "record" }] }],
+    deferred: [],
+    constraints: {},
+    steps: [step("tests", "build", ["R1"]), step("code", "build", ["R1"], ["tests"])],
+  };
+  const problems = validatePlan(plan).join(" ");
+  assert.match(problems, /Acceptance “json” of “R1” must be checked/);
+  assert.doesNotMatch(problems, /“spec-first” of “R1” must be checked/);
+  assert.deepEqual(validatePlan({ ...plan, steps: [...plan.steps, step("t1", "verify", ["R1"], ["code"], "code")] }), []);
+  // Unmarked, it is asked about: the lead marks it record or says what the work does.
+  const unmarked = validatePlan({ ...plan, requirements: [{ id: "R1", acceptance: [{ id: "json", text: "--json prints a JSON array" }, specFirst] }], steps: [...plan.steps, step("t1", "verify", ["R1"], ["code"], "code")] }).join(" ");
+  assert.match(unmarked, /Acceptance “spec-first” of “R1” is about how the work is made.*proof: record/);
+  assert.ok(PROOF_KINDS.includes("record"));
+});
+
+test("review finding: criteria about history, order or test-driven work stay outcome criteria; record on one of them is refused", () => {
+  const outcomes = [
+    "git history is a single squashed commit after the rebase",
+    "git log shows the fix commit on main",
+    "The order of steps in the checkout wizard matches the design",
+    "The guide explains test-driven development",
+    "Migration runs the tests before changes are applied to production",
+    "CHANGELOG lists the order of changes newest first",
+  ];
+  outcomes.forEach((text, index) => {
+    const id = `AC-${index + 1}`;
+    assert.equal(recordCriterion({ id, text }), false, text);
+    assert.equal(recordCriterion({ id, text, proof: "record" }), false, text);
+    const plan: PlanShape = { requirements: [{ id: "R1", acceptance: [{ id, text }] }], deferred: [], constraints: {}, steps: [step("b1", "build", ["R1"])] };
+    assert.match(validatePlan(plan).join(" "), new RegExp(`Acceptance “${id}” of “R1” must be checked`), text);
+    assert.doesNotMatch(validatePlan(plan).join(" "), /about how the work is made/, text);
+    const marked = validatePlan({ ...plan, requirements: [{ id: "R1", acceptance: [{ id, text, proof: "record" }] }] }).join(" ");
+    assert.match(marked, new RegExp(`Acceptance “${id}” has proof record, but it says what the work does`), text);
+    assert.match(marked, new RegExp(`Acceptance “${id}” of “R1” must be checked`), text);
+  });
 });

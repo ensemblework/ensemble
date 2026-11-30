@@ -312,6 +312,7 @@ export async function runClaudeCode(
         started = true;
         result.model = typeof message.model === "string" ? message.model : null;
         sessionId = typeof message.session_id === "string" ? message.session_id : null;
+        ctx.agentSession = sessionId;
         // What Claude Code says it runs (node/settings.ts observed): its model; the window comes with the result.
         await ctx.event("engine", { engine: "claude-code", model: result.model, session: message.session_id ?? null, observed: { ...(result.model ? { model: result.model } : {}) } });
         await ctx.progress(`Claude Code started${result.model ? ` (${result.model})` : ""}`);
