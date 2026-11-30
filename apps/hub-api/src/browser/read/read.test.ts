@@ -121,3 +121,29 @@ test("a site's pages: from its sitemap index's sitemaps, robots.txt respected; e
   assert.equal(map.from, "links");
   assert.deepEqual(map.urls.map((row) => row.url), ["https://links.example/one", "https://links.example/two", "https://links.example/one/deeper"]);
 });
+
+test("a crafted robots.txt rule cannot stall the matcher: wildcards are matched in linear time, and rules and their length are capped", () => {
+  const rules = robotsRules(`User-agent: *\nDisallow: /${"*a".repeat(12)}*b\n`);
+  const started = Date.now();
+  assert.equal(robotsAllow(`/${"a".repeat(200)}`, rules), true);
+  assert.equal(robotsAllow(`/${"a".repeat(30)}b`, rules), false);
+  assert.ok(Date.now() - started < 50, `took ${Date.now() - started} ms`);
+  const many = robotsRules(`User-agent: *\n${Array.from({ length: 2_000 }, (_, index) => `Disallow: /p${index}`).join("\n")}\nDisallow: /${"x".repeat(5_000)}\n`);
+  assert.ok(many.disallow.length <= 500, `${many.disallow.length} rules kept`);
+  assert.ok(many.disallow.every((rule) => rule.length <= 512));
+});
+
+test("a site map leaves out pages of sites the owner never wants captured, and reads a gzipped sitemap", async () => {
+  const { gzipSync } = await import("node:zlib");
+  const xml = `<urlset><url><loc>https://site.example/docs/a</loc></url><url><loc>https://private.site.example/b</loc></url></urlset>`;
+  const fake: MapDeps = {
+    fetchText: async (url) =>
+      url === "https://site.example/robots.txt"
+        ? { text: "Sitemap: https://site.example/sm.xml.gz\n", url, contentType: "text/plain" }
+        : url === "https://site.example/sm.xml.gz"
+          ? { text: "", bytes: gzipSync(Buffer.from(xml)), url, contentType: "application/gzip" }
+          : null,
+    refuse: (url) => (url.includes("private.site.example") ? "A site your owner never wants captured: not read." : null),
+  };
+  assert.deepEqual((await mapSite({ url: "https://site.example/" }, fake)).urls, [{ url: "https://site.example/docs/a" }]);
+});

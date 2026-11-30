@@ -249,7 +249,7 @@ export const BROWSER_TOOLS = [
     name: "web_search",
     readOnly: true,
     description:
-      "Search the web in this computer's own browser: free, no key, for any agent. Asks DuckDuckGo, then Yahoo, Mojeek, Google and Bing in turn (three at most) and returns the results about the query, each with its title, link, site, snippet and date when shown, and how each engine answered. An engine that shows a check is never passed: it pauses and the next one answers. Searches are paced and the same search within 15 minutes comes from a cache. For news use hub_web_search with news: true; to read a result, browser_extract with its link. Example: {query: \"node.js 24 lts release date\", freshness: \"month\"}.",
+      "Search the web in this computer's own browser: free, no key, for any agent. Asks DuckDuckGo, then Mojeek and Bing in turn (three at most) and returns the results about the query, each with its title, link, site, snippet and date when shown, and how each engine answered. An engine that shows a check is never passed: it pauses and the next one answers. Searches are paced and the same search within 15 minutes comes from a cache. For news use hub_web_search with news: true; to read results, web_read with their links. Example: {query: \"node.js 24 lts release date\", freshness: \"month\"}.",
     input: z
       .object({
         query: z.string().min(1).max(300).describe("A few plain words, as a person types; site:example.com keeps to a site."),

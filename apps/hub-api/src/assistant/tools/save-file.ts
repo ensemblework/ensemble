@@ -23,7 +23,7 @@ import { ORIGINAL_SELECT, originalBytes } from "../../files/originals.js";
 import { assertNewFile, FILE_SELECT, fileRecord, maxFileBytes, safeFilename, saveFile } from "../../files/store.js";
 import { requireVerifiedUser } from "../../lib/hosted-access.js";
 import { HostedLimitError } from "../../lib/hosted-limits.js";
-import { isBlockedAddress } from "../../plots/ssrf.js";
+import { privateAddress } from "../../lib/private-address.js";
 import { actorFor } from "../../sharing/context.js";
 import { defineTool, toolOk, ToolBlockedError, type AnyHubTool, type ToolContext, type ToolResult } from "../types.js";
 
@@ -61,18 +61,8 @@ export function setSaveFileNetworkForTests(deps: SaveFetchDeps | null): void {
   testDeps = deps;
 }
 
-/** Private, loopback, link-local and other addresses no web link may reach, including IPv6 forms that carry an IPv4 address. */
-export function privateAddress(address: string): boolean {
-  if (isBlockedAddress(address)) return true;
-  const lower = address.toLowerCase();
-  if (!lower.includes(":")) return false;
-  const mapped = /^(?:::ffff:|::ffff:0:|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(lower);
-  if (mapped) {
-    const value = (parseInt(mapped[1]!, 16) << 16) | parseInt(mapped[2]!, 16);
-    return isBlockedAddress([value >>> 24, (value >>> 16) & 255, (value >>> 8) & 255, value & 255].join("."));
-  }
-  return lower.startsWith("::ffff:") || lower.startsWith("64:ff9b:") || lower.startsWith("2002:") || lower.startsWith("fec") || lower.startsWith("ff") || lower.startsWith("::");
-}
+/** Private, loopback, link-local and other addresses no web link may reach (lib/private-address.ts). */
+export { privateAddress };
 
 const defaultLookup: LookupFn = async (hostname) => (await dnsLookup(hostname, { all: true, verbatim: true })).map((row) => row.address);
 
@@ -154,11 +144,11 @@ export async function fetchPublicFile(
   deps: SaveFetchDeps = testDeps ?? {},
   timeoutMs = TIMEOUT_MS,
   page = false,
-  options: { signal?: AbortSignal; reader?: boolean } = {},
+  options: { signal?: AbortSignal; reader?: boolean; refuseRedirect?: (url: string) => string | null } = {},
 ): Promise<Fetched> {
   // The caller's signal too: a call that ends (hub_deep_research's time) stops its reads.
   const signal = options.signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs), options.signal]) : AbortSignal.timeout(timeoutMs);
-  const { response, url, contentType } = await follow(raw, { deps, signal, page, method: "GET", reader: options.reader === true });
+  const { response, url, contentType } = await follow(raw, { deps, signal, page, method: "GET", reader: options.reader === true, ...(options.refuseRedirect ? { refuseRedirect: options.refuseRedirect } : {}) });
   if (!page && /^(text\/html|application\/xhtml\+xml)$/.test(contentType)) {
     response.destroy();
     throw new SaveFileError(WEB_PAGE_HINT, undefined, 415);

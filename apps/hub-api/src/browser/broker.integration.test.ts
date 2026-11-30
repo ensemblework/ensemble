@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
-import { BrowserBroker, BrowserError, checkUrl, type LiveFrame } from "./broker.js";
+import { BrowserBroker, isPublicUrl, BrowserError, checkUrl, type LiveFrame } from "./broker.js";
 import { findChromium } from "./chromium.js";
 import { runBrowserTool } from "./tools.js";
 import type { PrivacyRules } from "./privacy.js";
@@ -367,6 +367,25 @@ test("uploads only regular files from the evidence folder; downloads land in it"
     assert.equal(saved.name, "report.txt");
     assert.equal(saved.path, join(dir, "report.txt"));
     assert.equal(readFileSync(saved.path, "utf8"), "quarterly numbers\n");
+  } finally {
+    await broker.shutdown();
+  }
+});
+
+test("Ensemble's own reading profile: a tool call cannot open it; its public-only tabs reach nothing on this computer or its network", { skip, timeout: 60_000 }, async () => {
+  const broker = newBroker();
+  try {
+    broker.operation("job-web");
+    await assert.rejects(broker.open("job-web", `${base}/plain`, { profile: "search" }), /Ensemble's own browser profile/);
+    const opened = await broker.open("job-web", `${base}/plain`, { profile: "search", ensembleProfile: true, publicOnly: true });
+    assert.match(String(opened.error), /ERR_BLOCKED_BY_CLIENT/, "the local server is never reached");
+    assert.equal(broker.reachedPrivate("job-web", opened.tab), false, "nothing answered from a private address");
+    assert.equal(await isPublicUrl(`${base}/plain`), false);
+    assert.equal(await isPublicUrl("http://192.168.1.1/"), false);
+    assert.equal(await isPublicUrl("http://[::ffff:7f00:1]/"), false);
+    assert.equal(await isPublicUrl("http://router.local/"), false);
+    const open = await runBrowserTool(broker, "browser_open", { url: `${base}/plain`, profile: "search" }, { operation: "job-web" });
+    assert.equal(open.ok, false, "browser_open cannot use it either");
   } finally {
     await broker.shutdown();
   }
