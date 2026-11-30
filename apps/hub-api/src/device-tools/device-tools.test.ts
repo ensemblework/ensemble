@@ -489,7 +489,7 @@ test("a public page opens without asking, unless the owner asked to be asked her
     const asked = await ask(memoryDb(), flights);
     assert.equal(asked.status, 428);
     const card = (asked.body as { ask: { capability: string; target: string; label: string } }).ask;
-    assert.deepEqual([card.capability, card.target, card.label], ["browse", "flight-sites", "Google Flights, ixigo, Kayak and Skyscanner (to look up fares)"]);
+    assert.deepEqual([card.capability, card.target, card.label], ["browse", "flight-sites", "Google Flights, ixigo and Kayak (to look up fares)"]);
   } finally {
     updateSettings({ askBeforeBrowsing: false });
     setResolverForTests(null);
