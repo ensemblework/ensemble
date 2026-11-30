@@ -44,6 +44,8 @@ export type ExtractOptions = {
   links?: boolean;
   /** Read the whole page, not only its main content. */
   whole?: boolean;
+  /** Also leave out blocks named as a page's furniture (`NON_MAIN`: sidebars, share and social bars, menus, breadcrumbs, widgets, pop-ups): `web_read`. */
+  nonMain?: boolean;
 };
 
 const DEFAULT_MAX = 12_000;
@@ -175,6 +177,17 @@ function isChrome(node: HtmlElement): boolean {
 function inChrome(node: HtmlElement): boolean {
   for (let at: HtmlElement | null = node; at && at.tag !== "#document"; at = at.parent) if (isChrome(at) && at.tag !== "form") return true;
   return false;
+}
+
+/**
+ * Blocks a page names as its furniture by their whole class or id (Firecrawl's `excludeNonMainTags`,
+ * apps/api/src/scraper/scrapeURL/lib/removeUnwantedElements.ts, AGPL-3.0): left out by `web_read`, never `#main`.
+ */
+const NON_MAIN = new Set(["header", "top", "navbar", "footer", "bottom", "sidebar", "side", "aside", "modal", "popup", "overlay", "lang-selector", "language", "language-selector", "social", "social-media", "social-links", "menu", "navigation", "nav", "breadcrumbs", "breadcrumb", "share", "widget"]);
+function nonMainBlock(node: HtmlElement): boolean {
+  if (node.tag === "main" || node.attrs.id === "main") return false;
+  const id = (node.attrs.id ?? "").toLowerCase();
+  return NON_MAIN.has(id) || classes(node).some((name) => NON_MAIN.has(name.toLowerCase()));
 }
 
 function isNoise(node: HtmlElement): boolean {
@@ -313,7 +326,7 @@ function headingOf(node: HtmlElement): string {
 
 // ── Markdown ────────────────────────────────────────────────────────────────
 
-type RenderContext = { base?: string; links: boolean; keepChrome: boolean };
+type RenderContext = { base?: string; links: boolean; keepChrome: boolean; nonMain?: boolean };
 
 function escapeInline(text: string): string {
   return text.replace(/([\\`*_[\]])/g, "\\$1");
@@ -439,7 +452,7 @@ function blocks(root: HtmlElement, ctx: RenderContext, inner = false): string[] 
       return;
     }
     if (SKIP.has(node.tag) || hiddenByMarkup(node)) return;
-    if (!ctx.keepChrome && (isChrome(node) || isNoise(node))) return;
+    if (!ctx.keepChrome && (isChrome(node) || isNoise(node) || (ctx.nonMain && nonMainBlock(node)))) return;
     const tag = node.tag;
     if (/^h[1-6]$/.test(tag) || node.attrs.role === "heading") {
       flush();
@@ -517,8 +530,8 @@ function textOfPre(node: HtmlElement): string {
 }
 
 /** An element as Markdown. */
-export function toMarkdown(node: HtmlElement, options: { url?: string; links?: boolean; keepChrome?: boolean } = {}): string {
-  const ctx: RenderContext = { base: options.url, links: options.links !== false, keepChrome: Boolean(options.keepChrome) };
+export function toMarkdown(node: HtmlElement, options: { url?: string; links?: boolean; keepChrome?: boolean; nonMain?: boolean } = {}): string {
+  const ctx: RenderContext = { base: options.url, links: options.links !== false, keepChrome: Boolean(options.keepChrome), nonMain: Boolean(options.nonMain) };
   const parts = blocks(node, ctx, node.tag === "#document" || node.tag === "body");
   // Repeated blocks (a menu printed twice, "Add to cart" on every card) say nothing new.
   const seen = new Map<string, number>();
@@ -794,10 +807,10 @@ export function extractHtml(html: string | HtmlElement, options: ExtractOptions 
     if (node) target = { node, part: "focus" };
   }
   target ??= options.whole ? { node: querySelector(doc, "body") ?? doc, part: "page" } : mainContent(doc);
-  let markdown = toMarkdown(target.node, { url: options.url, links: options.links, keepChrome: target.part === "focus" });
+  let markdown = toMarkdown(target.node, { url: options.url, links: options.links, keepChrome: target.part === "focus", nonMain: options.nonMain });
   // A main element that says little (a shell the page fills elsewhere): read the whole page.
   if (markdown.length < 200 && (target.part === "main" || target.part === "article")) {
-    const whole = toMarkdown(querySelector(doc, "body") ?? doc, { url: options.url, links: options.links });
+    const whole = toMarkdown(querySelector(doc, "body") ?? doc, { url: options.url, links: options.links, nonMain: options.nonMain });
     if (whole.length > Math.max(markdown.length * 3, 200)) {
       markdown = whole;
       target = { node: target.node, part: "page" };

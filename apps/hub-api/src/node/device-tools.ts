@@ -22,7 +22,7 @@ import { openToolRun, quietRun, stopRunOnComputer, swapSignInRun, toolRunOf, too
 import { appendLedger } from "../lib/ledger.js";
 import { loadSettings } from "../lib/settings.js";
 import { truncateText } from "../lib/text.js";
-import { FLIGHTS_API, SEARCH_API, SELECT_API, LIVE_API, LOGIN_CHECKS_API, CodeAnswer, NODE_FILE_MAX_BYTES, NODE_FILES_API, NODE_TOOL_FOREGROUND_MS, NODE_TOOL_MAX_SECONDS, NODE_TOOL_WRITE_BYTES, NODE_TOOLS_OWN_FOLDER, NodeCaptureAnswer, NodeToolAsk, NodeToolRequest, WEB_TOOLS } from "../remote/contract.js";
+import { FLIGHTS_API, READ_API, SEARCH_API, SELECT_API, LIVE_API, LOGIN_CHECKS_API, CodeAnswer, NODE_FILE_MAX_BYTES, NODE_FILES_API, NODE_TOOL_FOREGROUND_MS, NODE_TOOL_MAX_SECONDS, NODE_TOOL_WRITE_BYTES, NODE_TOOLS_OWN_FOLDER, NodeCaptureAnswer, NodeToolAsk, NodeToolRequest, WEB_TOOLS } from "../remote/contract.js";
 import { BROWSER_TOOLS } from "../browser/tool-specs.js";
 import { findInSnapshot } from "../browser/find.js";
 import { flightQuery, FLIGHTS_NOT_SHOP } from "../browser/flights/parse.js";
@@ -108,6 +108,9 @@ export async function toolComputer(prisma: PrismaClient, ownerId: string, name: 
     }
     if (need.browser === "web_search" && caps.browser < SEARCH_API) {
       throw new ToolBlockedError(`Update Ensemble on ${device.name} to use web_search: it is too old for it.`, "Your owner updates it there (`ensemble update`, or the desktop app's update). Until then search with hub_web_search.");
+    }
+    if ((need.browser === "web_read" || need.browser === "web_map") && caps.browser < READ_API) {
+      throw new ToolBlockedError(`Update Ensemble on ${device.name} to use ${need.browser}: it is too old for it.`, "Your owner updates it there (`ensemble update`, or the desktop app's update). Until then read a page with browser_extract, or hub_read_web_page.");
     }
     if (WEB_TOOLS.includes(need.browser) && caps.browser < 2) {
       throw new ToolBlockedError(`Update Ensemble on ${device.name} to use ${need.browser}: it is too old for it.`, "Your owner updates it there (`ensemble update`, or the desktop app's update). Until then use browser_open and browser_screenshot.");
@@ -861,6 +864,7 @@ function captureTimeout(name: string, input: Record<string, unknown>): number {
   if (name === "browser_shop") return 190_000;
   if (name === "browser_flights") return 150_000;
   if (name === "web_search") return 75_000;
+  if (name === "web_read" || name === "web_map") return 75_000;
   if (name === "browser_view" || name === "browser_extract" || name === "browser_fetch" || name === "browser_set_location") return 120_000;
   return name === "capture_app_start" ? 90_000 : 75_000;
 }
@@ -976,7 +980,7 @@ export function captureTools(scope: NodeScope, folders: readonly string[] = []):
   const specs = [...BROWSER_TOOLS, ...CAPTURE_TOOLS] as ReadonlyArray<{ name: string; description: string; input: z.ZodTypeAny; readOnly?: boolean }>;
   /** One browser or capture call on the computer, as the tool's own (its files kept, its sign-in asked for). */
   const send = async (ctx: ToolContext, computer: string | undefined, name: string, input: Record<string, unknown>, raw: unknown) => {
-    const tool = name.startsWith("browser_") || name === "web_search" ? ("browser" as const) : ("capture" as const);
+    const tool = name.startsWith("browser_") || name.startsWith("web_") ? ("browser" as const) : ("capture" as const);
     const operation = captureOperation(scope);
     const mode = await modeFor(prisma, node);
     return callComputer(

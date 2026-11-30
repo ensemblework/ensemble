@@ -550,7 +550,7 @@ test("the computer decides about public pages; the owner's choice to be asked go
   }
 });
 
-test("web_search runs in the computer's own browser as a browser tool; a computer too old for it is told to update", async () => {
+test("web_search and web_read run in the computer's own browser as browser tools; a computer too old for one is told to update", async () => {
   const mira = await person("Mira");
   const { laptop, key } = await laptopFor(mira, "unattended", { nodeTools: 2, browser: 5, capture: { browser: true } });
   const { room } = await createNode(mira);
@@ -569,6 +569,17 @@ test("web_search runs in the computer's own browser as a browser tool; a compute
     const calls = (await replies(mira, room.id, (await h.prisma.nodeAgent.findFirstOrThrow({ where: { userId: mira.id } })).id)).at(-1)!.data.tools as Array<{ summary: string }>;
     assert.match(calls[0]!.summary, /Update Ensemble on Mira's laptop to use web_search/);
     assert.equal(device.heard.length, 1, "an older computer is not asked");
+
+    // web_read from browser 6 on.
+    await h.prisma.device.update({ where: { id: laptop.id }, data: { capabilities: { folders: ["app"], engines: ["claude-code"], nodeTools: 2, browser: 5, capture: { browser: true } } } });
+    script = (turn) => (turn.transcript.includes("read the release page") ? { calls: [{ name: "web_read", arguments: { url: "https://nodejs.org/en/about/previous-releases" } }], then: "Read." } : { text: "ok" });
+    await say(mira, room.id, "read the release page");
+    const read = (await replies(mira, room.id, (await h.prisma.nodeAgent.findFirstOrThrow({ where: { userId: mira.id } })).id)).at(-1)!.data.tools as Array<{ summary: string }>;
+    assert.match(read[0]!.summary, /Update Ensemble on Mira's laptop to use web_read/);
+    await h.prisma.device.update({ where: { id: laptop.id }, data: { capabilities: { folders: ["app"], engines: ["claude-code"], nodeTools: 2, browser: 6, capture: { browser: true } } } });
+    await say(mira, room.id, "read the release page");
+    assert.equal(device.heard.at(-1)!.name, "web_read");
+    assert.equal(device.heard.at(-1)!.tool, "browser");
   } finally {
     device.stop();
   }

@@ -642,6 +642,21 @@ A computer that searches a lot is soon refused by every engine, so the engines a
 
 Request: `web_search {query, freshness? (day, week, month), sites?, market?, max? = 8}`.
 
+##### Read pages and map a site
+
+`web_read` reads public pages into clean Markdown on this computer (`browser/read`), Firecrawl's method without its service:
+
+- **A plain fetch first,** through save-file.ts's guards under Ensemble's own name (`EnsembleReader`). This computer's browser (the `search` profile) reads the page instead when the site refuses the fetch (401, 403, 429, 451, 503, slow or unreachable) or the fetch gives under 400 characters of text, or a page that asks for JavaScript. A check in the browser is never passed: the page is named as not read.
+- **Links that do not read as pages** are rewritten first (Firecrawl's `rewriteUrl`): a Google Doc or Slides deck to its HTML export, a Sheet to its HTML table with its tab, a Drive file to its download; published ones (`/d/e/`) stay.
+- **Markdown** from `browser/extract.ts` with the page's furniture left out: its navigation, header, footer, cookie and ad blocks as for `browser_extract`, and also blocks named by their whole class or id as a sidebar, share or social bar, menu, breadcrumbs, widget, modal, pop-up or language selector (Firecrawl's `excludeNonMainTags`; `#main` always stays). With `focus`, the part about it comes with the main text.
+- **Metadata:** title, description, language, canonical link, site name, type, image, published and modified times, author. With `links`, the page's links, absolute and without tracking parameters or fragments, 200 at most.
+- **PDFs** as text through the file reader.
+- **Batches:** up to 10 pages, three at once, one site's pages a second apart, 45 seconds in all; a page not read says why. A site the owner never wants captured, Ensemble itself, and with the internet off anything but this computer's own addresses, are never read.
+
+`web_map` lists a site's pages: its sitemaps (robots.txt's, else `/sitemap.xml`; a sitemap index's sitemaps, five at most), else the links of the page given and of those pages, two levels, a second apart. Only what robots.txt allows every crawler (`User-agent: *`; the longest rule wins, Allow wins a tie), only the site's own pages, 100 at most, optionally only addresses holding `search`.
+
+Requests: `web_read {url? | urls? (up to 10), focus?, maxChars? = 12,000, links?}`, `web_map {url, search?, max? = 100}`.
+
 ##### Read interactive controls
 
 Only controls with their refs (links with where they go), headings, landmarks and short texts, at most 8,000 characters
@@ -677,7 +692,7 @@ The clean browser for read-only views (`browser/clean-view.ts`) is a `CleanBrows
 
 It only navigates, takes a screenshot and reads the HTML through the DOM domain; its screenshot is evidence like any capture, held when its text shows a saved secret or the site is preview-first. Work with the internet off never uses it.
 
-A computer reports `capabilities.browser: 2` for these tools (4 for `browser_flights`, 5 for `web_search`); the server tells a node to update Ensemble on an older one.
+A computer reports `capabilities.browser: 2` for these tools (4 for `browser_flights`, 5 for `web_search`, 6 for `web_read` and `web_map`); the server tells a node to update Ensemble on an older one.
 
 #### Control what captures may show
 

@@ -6,12 +6,15 @@
  */
 import { z } from "zod";
 import { CaptureError } from "../capture/media.js";
-import { BrowserError, type BrowserBroker, type LiveFrame, type TabInfo } from "./broker.js";
+import { BrowserError, isLoopbackUrl, type BrowserBroker, type LiveFrame, type TabInfo } from "./broker.js";
 import { askForLogin, checkForLogin, checkLoginOfTab, waitingNote, type LoginPurpose } from "../logins/requests.js";
 import { HUMAN_CHECK_HINT } from "./human-check.js";
 import { dismissedNote } from "./hygiene.js";
 import { flightsSummary, searchFlights } from "./flights/index.js";
 import { webSearch, webSearchSummary } from "./search/index.js";
+import { mapSite, mapSummary, readPages, readSummary, type ReadDeps } from "./read/index.js";
+import { siteRule } from "./privacy.js";
+import { ensembleAppOrigin } from "../lib/ensemble-origins.js";
 import { flightQuery, FLIGHTS_NOT_SHOP } from "./flights/parse.js";
 import { shopStores, shopSummary } from "./shop/index.js";
 import { BROWSER_TOOLS, inputSchema, type ToolSpec } from "./tool-specs.js";
@@ -374,6 +377,23 @@ async function runCall(broker: BrowserBroker, name: string, input: unknown, cont
         const result = await webSearch(broker, context.operation, { query: a.query as string, freshness: a.freshness as "day" | undefined, sites: a.sites as string[] | undefined, market: (a.market as string | undefined) ?? null, max: a.max as number | undefined });
         return { ok: true, summary: webSearchSummary(result), result };
       }
+      case "web_read": {
+        const urls = [...(typeof a.url === "string" ? [a.url] : []), ...((a.urls as string[] | undefined) ?? [])];
+        if (!urls.length) return { ok: false, error: { code: "bad_input", message: "Give url (one page) or urls (up to 10)." } };
+        const result = await readPages({ urls, focus: a.focus as string | undefined, maxChars: a.maxChars as number | undefined, links: a.links === true }, readDeps(broker, context.operation));
+        return { ok: true, summary: readSummary(result), result };
+      }
+      case "web_map": {
+        const deps = readDeps(broker, context.operation);
+        const result = await mapSite({ url: a.url as string, search: a.search as string | undefined, max: a.max as number | undefined }, {
+          refuse: deps.refuse,
+          fetchText: async (url, signal) => {
+            const fetched = await deps.fetch(url, signal).catch(() => null);
+            return fetched ? { text: fetched.bytes.toString("utf8"), url: fetched.url, contentType: fetched.contentType } : null;
+          },
+        });
+        return { ok: true, summary: mapSummary(result), result };
+      }
       case "browser_flights": {
         const result = await searchFlights(broker, context.operation, { from: a.from as string, to: a.to as string, date: a.date as string, adults: a.adults as number | undefined, cabin: a.cabin as "economy" | undefined, max: a.max as number | undefined });
         return { ok: true, summary: flightsSummary(result), result };
@@ -383,4 +403,38 @@ async function runCall(broker: BrowserBroker, name: string, input: unknown, cont
   } catch (error) {
     return toolError(error);
   }
+}
+
+/**
+ * How `web_read` and `web_map` reach pages on this computer: a fetch through save-file.ts's guards under
+ * Ensemble's own name (`EnsembleReader`), this browser's "search" profile for a page that needs scripts, PDFs
+ * through the file reader, and the owner's rules (a site never captured, Ensemble itself, work with the
+ * internet off) refused before anything is asked.
+ */
+function readDeps(broker: BrowserBroker, operation: string): ReadDeps {
+  const refuse = async (url: string): Promise<string | null> => {
+    if (ensembleAppOrigin(url)) return "That is Ensemble itself, not a website to read.";
+    if (broker.loopbackOnly(operation) && !isLoopbackUrl(url)) return "This work has the internet off: only this computer's own addresses (localhost) are read.";
+    const rules = await broker.privacyRules().catch(() => null);
+    return rules && siteRule(url, rules) === "never" ? "A site your owner never wants captured: not read." : null;
+  };
+  return {
+    refuse,
+    fetch: async (url, signal) => {
+      const { fetchPublicFile } = await import("../assistant/tools/save-file.js");
+      return fetchPublicFile(url, 10 * 1024 * 1024, undefined, 15_000, true, { signal, reader: true });
+    },
+    browser: async (url) => {
+      const read = await extractPage(broker, operation, { url, profile: "search", maxChars: 12_000 });
+      if (read.tab) await broker.close(operation, read.tab).catch(() => undefined);
+      // A check is never passed: the page is named as not read.
+      if (read.humanCheck) throw new Error(`It showed ${read.humanCheckKind ?? "a human check"}.`);
+      return { url: read.url || url, title: read.title, markdown: read.markdown, chars: read.chars, truncated: read.truncated };
+    },
+    pdf: async (bytes) => {
+      const { binaryText } = await import("../files/extract.js");
+      const read = await binaryText("pdf", bytes);
+      return { text: read.text, pages: read.pageCount };
+    },
+  };
 }
