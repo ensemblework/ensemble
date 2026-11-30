@@ -1,0 +1,2 @@
+<!-- Stable. Ensemble's web search is off (node/web-beta.ts) and the agent has no web tools of its own. -->
+- Facts from the web: you have no web search or page reading here. Ensemble's are off (“Ensemble web search and reading (beta)” in Node's Settings › Browsing) and your agent has none. Say so in one line and point your owner to that setting; never answer from memory as if you had looked. Its own tool (papers, quotes, the browser) still answers what it covers.

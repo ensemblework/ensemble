@@ -8,6 +8,7 @@ import { askDeviceFor } from "../../devices/file-relay.js";
 import { deviceOnline } from "../../devices/constants.js";
 import { CodeAnswer, READ_API, SEARCH_API, WEB_API, type WEB_REQUEST_TOOLS } from "../../remote/contract.js";
 import { deviceOwners } from "../../subscriptions/turn.js";
+import { ensembleWebOn } from "../../node/web-beta.js";
 import type { ToolContext } from "../types.js";
 
 export type ComputerWebAnswer = { computer: string; summary: string; result: Record<string, unknown> };
@@ -31,6 +32,8 @@ export const webLocalOnly = () => process.env.ENSEMBLE_WEB_LOCAL_ONLY === "1";
  */
 export async function askComputerWeb(ctx: ToolContext, name: (typeof WEB_REQUEST_TOOLS)[number], input: Record<string, unknown>): Promise<ComputerWebAnswer | null> {
   if (ctx.noComputerWeb) return null;
+  // The computer's search and reading are Ensemble's web beta (node/web-beta.ts): off, the Hub chat keeps its own path only.
+  if (!ensembleWebOn(ctx.settings)) return null;
   if (answerFor) return answerFor(name, input);
   if (!ctx.prisma || !ctx.app?.redis) return null;
   try {

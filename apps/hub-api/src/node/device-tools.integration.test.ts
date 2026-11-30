@@ -550,8 +550,42 @@ test("the computer decides about public pages; the owner's choice to be asked go
   }
 });
 
+test("Ensemble's web search and reading is a beta, off unless the owner turns it on: off, a node gets none of its tools (the computer's web_search, web_read and web_map, hub_web_search, hub_read_web_page, hub_deep_research) and the computer is never asked; on, today's", async () => {
+  const { Settings } = await import("@ensemble/shared-types");
+  assert.equal(Settings.parse({}).node.ensembleWeb, false, "off for a new account");
+  assert.equal(Settings.parse({ node: { askBeforeBrowsing: true } }).node.ensembleWeb, false, "and for one saved before the setting");
+  const mira = await person("Mira");
+  const { laptop, key } = await laptopFor(mira, "unattended", { nodeTools: 2, browser: 6, capture: { browser: true } });
+  const { room } = await createNode(mira);
+  const web = ["web_search", "web_read", "web_map", "hub_web_search", "hub_read_web_page", "hub_deep_research"];
+  const device = computer(laptop.id, key, () => ({ status: 200, body: { ok: true, summary: "Found.", result: { hits: [] }, evidence: [], refused: [] } }));
+  const offered: string[][] = [];
+  try {
+    script = (turn) => {
+      offered.push(turn.tools);
+      return turn.transcript.includes("look up") ? { calls: [{ name: "hub_use_tool", arguments: { name: "hub_web_search", input: { query: "node.js 24 lts" } } }], then: "Done." } : { text: "ok" };
+    };
+    await say(mira, room.id, "look up the node.js 24 lts release date on the web");
+    assert.ok(offered.length > 0);
+    for (const tools of offered) assert.deepEqual(tools.filter((name) => web.includes(name)), [], "none of the beta's tools, not even held back");
+    assert.equal(device.heard.length, 0, "the computer's search is never asked");
+    assert.ok(offered.flat().includes("browser_open"), "the browser tools that act on sites stay");
+
+    // On: today's set, the computer's search among it.
+    await saveSettings(h.prisma, mira.id, { node: { ensembleWeb: true } });
+    offered.length = 0;
+    script = (turn) => (offered.push(turn.tools), turn.transcript.includes("search again") ? { calls: [{ name: "hub_web_search", arguments: { query: "node.js 24 lts" } }], then: "Found." } : { text: "ok" });
+    await say(mira, room.id, "search again on the web for the node.js 24 lts release");
+    assert.ok(offered.flat().includes("hub_web_search"));
+    assert.deepEqual(device.heard.map((row) => row.name), ["web_search"]);
+  } finally {
+    device.stop();
+  }
+});
+
 test("web_search and web_read run in the computer's own browser as browser tools; a computer too old for one is told to update", async () => {
   const mira = await person("Mira");
+  await saveSettings(h.prisma, mira.id, { node: { ensembleWeb: true } });
   const { laptop, key } = await laptopFor(mira, "unattended", { nodeTools: 2, browser: 5, capture: { browser: true } });
   const { room } = await createNode(mira);
   const device = computer(laptop.id, key, () => ({ status: 200, body: { ok: true, summary: "3 results for “node.js 24 lts”, from this computer's browser (duckduckgo: ok (3 of 8 about it)).", result: { hits: [] }, evidence: [], refused: [] } }));
@@ -587,6 +621,7 @@ test("web_search and web_read run in the computer's own browser as browser tools
 
 test("hub_web_search and hub_read_web_page ask the owner's computer first (free, keyless); news stays on the server's feeds; an older computer falls back to the server's search", async () => {
   const mira = await person("Mira");
+  await saveSettings(h.prisma, mira.id, { node: { ensembleWeb: true } });
   const { laptop, key } = await laptopFor(mira, "unattended", { nodeTools: 2, browser: 6, capture: { browser: true } });
   const { room } = await createNode(mira);
   const nodeId = (await h.prisma.nodeAgent.findFirstOrThrow({ where: { userId: mira.id } })).id;
@@ -1207,6 +1242,26 @@ test("a model call past its limit ends the turn with which model and how long, n
   assert.equal(notice.body, "GPT-6.1 Sol did not answer within 15 minutes, so I stopped waiting. Ask again, or try a narrower question.");
 });
 
+test("Ensemble Node's web beta is a node's: a Hub research run on a computer keeps web_search and fetch_url with the setting at its default", async () => {
+  const mira = await person("Mira");
+  const { key, laptop } = await laptopFor(mira);
+  const task = await h.prisma.task.create({ data: { userId: mira.id, title: "Compare the two vector databases", owner: "agent", status: "todo", createdBy: "agent" } });
+  const assigned = await mira.inject({ method: "POST", url: "/api/agent/assign", payload: { taskId: task.id, kind: "research", deviceId: laptop.id } });
+  assert.ok(assigned.statusCode < 300, assigned.body);
+  const job = await h.prisma.workspaceJob.findFirstOrThrow({ where: { userId: mira.id, taskId: task.id } });
+  assert.equal((job.context as { webOff?: unknown } | null)?.webOff, undefined, "not a node's run: nothing turns Ensemble's web off");
+  const claim = await key.inject({ method: "POST", url: "/api/devices/self/claim" });
+  assert.equal(claim.statusCode, 200, claim.body);
+  assert.equal(json(claim).kind, "research");
+  assert.equal(json(claim).ensembleWeb, undefined, "the claim carries no web beta for a run that is not a node's");
+  // What the computer makes of it (remote/accept.ts: webOff only for ensembleWeb false), and the tools Ensemble's own agent then has.
+  const { webOffOf } = await import("./web-beta.js");
+  const { toolSpecs } = await import("../workspace/tools.js");
+  const context = json(claim).ensembleWeb === false ? { webOff: true } : {};
+  const names = toolSpecs("research", true, false, webOffOf(context)).map((spec) => spec.name);
+  for (const name of ["web_search", "fetch_url", "search_papers"]) assert.ok(names.includes(name), `${name} stays`);
+});
+
 test("a node's agent run gets only the secrets it names: none by default, a saved request's name once saved", async () => {
   const mira = await person("Mira");
   const { key } = await laptopFor(mira, "ask", { secrets: 1 });
@@ -1215,10 +1270,12 @@ test("a node's agent run gets only the secrets it names: none by default, a save
   await say(mira, room.id, "run the payment tests");
   const first = await h.prisma.workspaceJob.findFirstOrThrow({ where: { userId: mira.id }, orderBy: { createdAt: "desc" } });
   assert.deepEqual((first.context as { secrets?: unknown }).secrets, [], "no saved secret by default");
+  assert.equal((first.context as { webOff?: unknown }).webOff, true, "made here, the node's run leaves Ensemble's web tools out itself (a desktop runtime runs it with no claim)");
   const claim = await key.inject({ method: "POST", url: "/api/devices/self/claim" });
   assert.equal(claim.statusCode, 200, claim.body);
   assert.deepEqual(json(claim).secrets, [], "the computer is told: none");
   assert.equal(json(claim).keepsProcesses, true, "a node's session run outside a plan keeps what its agent left running, there too");
+  assert.equal(json(claim).ensembleWeb, false, "Ensemble's web beta is off: the run's Ensemble tools leave out web_search, web_read and web_map there");
 
   await postMessage(h.prisma, { roomId: room.id, userId: mira.id, authorKind: "node", authorNodeId: node.id, kind: "approval", body: "To call the payments API.", data: { type: "secret", status: "saved", name: "STRIPE_KEY", deviceId: "x", computer: "Mira's laptop" }, visibleTo: [mira.id] });
   await say(mira, room.id, "run them again with the key");

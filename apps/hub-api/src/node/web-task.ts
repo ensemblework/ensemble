@@ -165,7 +165,7 @@ export function webTaskTool(scope: NodeScope): AnyHubTool {
       "Give the goal (and url to start, or the tab). It reads the page, clicks and types step by step (at most 8 steps) and returns status (done, sign_in_needed, human_check, blocked, gave_up), the answer, the steps and any screenshots. " +
       "When a click opens a new window (a payment or sign-in popup) it goes on there, and the result names that tab. " +
       "It never types passwords or codes: a sign-in goes to your owner on a card in this chat, and you go on (call it again with the same tab) when they are done. It never clicks to buy, pay, subscribe, delete, send or post: it stops there and tells you the button, for you to ask your owner and click after their yes. " +
-      "For a screenshot of a page use browser_view; for prices browser_shop; for facts hub_web_search.",
+      "For a screenshot of a page use browser_view; for prices browser_shop; for facts a web search.",
     input: Input,
     isWrite: false,
     risk: "medium",

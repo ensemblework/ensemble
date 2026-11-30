@@ -4,6 +4,7 @@
  * person's token, so it lives outside the workspace module gate. The request
  * stays open until the run's rules or the person on Needs me decide.
  */
+import { webOffOf } from "../node/web-beta.js";
 import { z } from "zod";
 import type { FastifyInstance } from "fastify";
 import { bridgeFor, callThroughBridge } from "../subscriptions/bridge.js";
@@ -81,6 +82,8 @@ export async function engineRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
+  /** The computer's own web search and reading tools of a run (`ensembleWeb` off: left out, docs/25). */
+  const RUN_WEB_TOOLS: ReadonlySet<string> = new Set(["web_search", "web_read", "web_map"]);
   // The browser and capture tools a task run's MCP server offers (evidence/capture-tools.ts): listed by this computer.
   app.get("/api/engine/tools", async (request, reply) => {
     const host = request.ip.replace(/^::ffff:/, "");
@@ -90,7 +93,8 @@ export async function engineRoutes(app: FastifyInstance): Promise<void> {
     if (!run) return reply.code(401).send({ error: "This run has ended." });
     if (isChatTurn(run.ctx.job.context)) return { tools: [] };
     const { runCaptureToolList } = await import("../evidence/capture-tools.js");
-    return { tools: runCaptureToolList() };
+    // Ensemble's web search and reading is a beta the person turned off (node/web-beta.ts): the run's agent uses its own.
+    return { tools: runCaptureToolList().filter((tool) => !webOffOf(run.ctx.job.context) || !RUN_WEB_TOOLS.has(tool.name)) };
   });
 
   // The person's board for their own agent in Chat, a task run's or Code tab turn's report and evidence (evidence/run-tools.ts), and a task run's browser and capture tools: the same run secret.
@@ -104,6 +108,7 @@ export async function engineRoutes(app: FastifyInstance): Promise<void> {
     const { CAPTURE_RUN_TOOLS, isRunCaptureTool, runRunCaptureTool } = await import("../evidence/capture-tools.js");
     const known = new Set<string>([...CHAT_TOOLS, ...RUN_TOOLS, ...CREDENTIAL_TOOLS, ...CAPTURE_RUN_TOOLS, ...CONTEXT_TOOLS, ...RUN_ACTION_TOOLS]);
     const body = z.object({ name: z.string().refine((name) => known.has(name), "Unknown tool."), input: z.record(z.string(), z.unknown()).default({}) }).parse(request.body);
+    if (RUN_WEB_TOOLS.has(body.name) && webOffOf(run.ctx.job.context)) return reply.code(403).send({ error: "Ensemble's web search and reading is off for this account (a beta in Node's settings): search and read with your own web tools." });
     const chat = isChatTurn(run.ctx.job.context);
     // A turn of the Code tab's agent: Ensemble's actions and the ranked search, as a task run has them.
     const codeAgent = isCodeAgentTurn(run.ctx.job.context);

@@ -3,11 +3,12 @@ import test from "node:test";
 import { fetchPublicTable, isBlockedAddress, normalizeSheetUrl, SsrfError } from "./ssrf.js";
 
 test("private and metadata addresses are blocked", () => {
-  for (const address of ["127.0.0.1", "10.1.2.3", "192.168.0.4", "172.16.0.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "fd00::1", "::ffff:127.0.0.1"]) {
+  for (const address of ["127.0.0.1", "10.1.2.3", "192.168.0.4", "172.16.0.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "fd00::1", "::ffff:127.0.0.1", "fe80::1", "fe90::1", "fea0::1", "febf::1"]) {
     assert.equal(isBlockedAddress(address), true, address);
   }
   assert.equal(isBlockedAddress("8.8.8.8"), false);
   assert.equal(isBlockedAddress("1.1.1.1"), false);
+  assert.equal(isBlockedAddress("2606:4700::1111"), false);
 });
 
 test("google sheets and drive links become export urls", () => {

@@ -284,6 +284,12 @@ export const JobSpec = z
     /** The run keeps what its agent left running when it ends (a node's session run, a chat turn): `stopsLeftovers`. */
     keepsProcesses: z.boolean().optional(),
     /**
+     * The person's Ensemble web search and reading beta (node/web-beta.ts): false while it is off, when the run's
+     * Ensemble tools leave out web_search, web_read and web_map (routes/engine.ts). Older servers omit it and older
+     * computers ignore it, keeping the tools, as before.
+     */
+    ensembleWeb: z.boolean().optional(),
+    /**
      * The Ensemble project of a task for the person's own coding agent: its id, name, brief (Markdown)
      * and the brief's hash (workspace/agent-projects.ts). The computer runs the task in the project's
      * folder and keeps AGENTS.md there current. Older servers omit it; read with `agentProjectOf`, so a

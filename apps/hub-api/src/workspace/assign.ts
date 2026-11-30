@@ -18,6 +18,7 @@ import { requireHostAccess, requireVerifiedUser } from "../lib/hosted-access.js"
 import { createCappedJob } from "../lib/hosted-limits.js";
 import { ModelChoiceError, providerForModel } from "../lib/model-choice.js";
 import { loadSettings } from "../lib/settings.js";
+import { ensembleWebOn } from "../node/web-beta.js";
 import { sseHub } from "../lib/sse.js";
 import { GuardError, resolveWorkFolder, sandboxAvailable, sandboxRefusal, within, workspaceRoot } from "./guard.js";
 import { PATH_RULE_SOURCE, PATH_RULE_TOOL, storedMode, type RunMode } from "./trust.js";
@@ -461,7 +462,7 @@ async function createDeviceJob(
   }, { space: userId, runner });
   // Trust is checked on that computer, where the folder is; Review only and unattended wait there for it.
   const mode = requestedMode(body);
-  const baseContext = contextWith(withCodeTurn(withToolsOff(withSecrets(body.newSession ? withNewSession(options.context) : options.context, body.secrets), body.toolsOff), cloudAgent ? { ...body, fork: false } : body), body.outsideAccess ?? orchestration.outsideAccess, codeTurn ? { surface: "code", ...(codeFolder ? { codeFolder } : {}) } : null, body.contextTier, body.pullRequest, body.fast === true);
+  const baseContext = contextWith(withWebOff(withCodeTurn(withToolsOff(withSecrets(body.newSession ? withNewSession(options.context) : options.context, body.secrets), body.toolsOff), cloudAgent ? { ...body, fork: false } : body), await nodeWebOff(prisma, options.context)), body.outsideAccess ?? orchestration.outsideAccess, codeTurn ? { surface: "code", ...(codeFolder ? { codeFolder } : {}) } : null, body.contextTier, body.pullRequest, body.fast === true);
   const job = await createCappedJob(prisma, owner, {
     data: {
       ...(options.operationId ? { operationId: options.operationId } : {}),
@@ -592,6 +593,25 @@ function nodeOf(context: unknown): string | null | undefined {
   if (!value.node && !value.mission) return undefined;
   if (value.mission) return null;
   return typeof value.node?.nodeId === "string" ? value.node.nodeId : null;
+}
+
+/**
+ * A node's run made here whose owner has Ensemble's web search and reading off (node/web-beta.ts): its tools leave the
+ * computer's web_search, web_read and web_map out (routes/engine.ts), and Ensemble's own agent its web_search and
+ * fetch_url (workspace/tools.ts). The owner is the node's. A run a paired computer took from the web gets this from the
+ * claim instead (remote/accept.ts), never from this computer's own settings.
+ */
+async function nodeWebOff(prisma: PrismaClient, context: unknown): Promise<boolean> {
+  if (!nodeRun(context) || jobOrigin(context) === "web") return false;
+  const nodeId = (context as { node?: { nodeId?: unknown } }).node?.nodeId;
+  const owner = typeof nodeId === "string" ? (await prisma.nodeAgent.findUnique({ where: { id: nodeId }, select: { userId: true } }))?.userId : null;
+  return owner ? !ensembleWebOn(await loadSettings(prisma, owner)) : false;
+}
+
+function withWebOff(context: Prisma.InputJsonValue | undefined, off: boolean): Prisma.InputJsonValue | undefined {
+  if (!off) return context;
+  const base = typeof context === "object" && context !== null && !Array.isArray(context) ? (context as Record<string, unknown>) : {};
+  return { ...base, webOff: true } as Prisma.InputJsonValue;
 }
 
 /** A run Ensemble Node plans (its own sessions and folders), not one a person or the assistant assigns. */
@@ -832,7 +852,7 @@ export async function createJob(prisma: PrismaClient, userId: string, input: Ass
       maxMinutes: body.maxMinutes ?? runLimits(settings.orchestration).maxMinutes,
       maxTurns: body.maxTurns ?? runLimits(settings.orchestration).maxTurns,
       maxToolCalls: body.maxToolCalls ?? 80,
-      context: contextWith(withCodeTurn(withToolsOff(withDecided(withSecrets(options.context, body.secrets), null, project), body.toolsOff), body), body.outsideAccess ?? settings.orchestration.outsideAccess, body.chat === true ? (body.surface === "code" ? { surface: "code" } : {}) : null, body.contextTier, body.pullRequest, body.fast === true),
+      context: contextWith(withWebOff(withCodeTurn(withToolsOff(withDecided(withSecrets(options.context, body.secrets), null, project), body.toolsOff), body), await nodeWebOff(prisma, options.context)), body.outsideAccess ?? settings.orchestration.outsideAccess, body.chat === true ? (body.surface === "code" ? { surface: "code" } : {}) : null, body.contextTier, body.pullRequest, body.fast === true),
     },
   });
   // The decision and every candidate's signals, kept to calibrate the weights (session-choice/config.ts).

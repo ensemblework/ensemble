@@ -8,7 +8,7 @@ metadata:
   tools: hub_save_file
   source: Ensemble Node's files from the web skill.
 ---
-- Find the official source: CVPR, ICCV, WACV → openaccess.thecvf.com; ACL, EMNLP, NAACL → aclanthology.org; NeurIPS → proceedings.neurips.cc; ICLR → openreview.net; else the publisher or the authors' page. arXiv only if your owner allows it.
+- Find the official source (your own web search, or hub_web_search when listed): CVPR, ICCV, WACV → openaccess.thecvf.com; ACL, EMNLP, NAACL → aclanthology.org; NeurIPS → proceedings.neurips.cc; ICLR → openreview.net; else the publisher or the authors' page. arXiv only if your owner allows it.
 - Into your owner's Ensemble Files: hub_save_file with url, the direct PDF link (not the paper's page). When the site needs the browser: browser_fetch, then hub_save_file with its evidence id.
 - Link only what hub_save_file returned (its ensemble://file/… link); never write a link yourself.
 - Into this chat instead: node_share_file (a file on the computer); it comes with your reply.

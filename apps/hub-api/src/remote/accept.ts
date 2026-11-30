@@ -113,6 +113,8 @@ export async function acceptClaimed(app: FastifyInstance, client: HostedClient, 
       ...(mission ? { mission: { ...mission, ...(tree?.folder ? { root: tree.folder } : {}) } } : {}),
       // A node's session run keeps what its agent left running here too (engines/registry.ts `stopsLeftovers`).
       ...(spec.keepsProcesses === true ? { keepsProcesses: true } : {}),
+      // Ensemble's web search and reading is off for this person: the run's Ensemble tools leave it out (routes/engine.ts).
+      ...(spec.ensembleWeb === false ? { webOff: true } : {}),
       // The project's brief: createJob puts a new session in the project's folder here (agent-projects.ts).
       ...(agentProjectOf(spec.project) ? { agentProject: agentProjectOf(spec.project) } : {}),
       // The task's facts as the web knows them, kept so later runs here can be matched against this one (session-choice).

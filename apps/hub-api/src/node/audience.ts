@@ -288,7 +288,8 @@ export async function roomBoundTurn(
           ...args,
           settings: { ...args.settings, assistant: { ...args.settings.assistant, writePolicy: "preview", connectedAppWrites: false } },
           modules,
-          withoutTools,
+          // Added to the brain's (Ensemble's web tools while that beta is off, node/web-beta.ts), never in place of them.
+          withoutTools: [...new Set([...(args.withoutTools ?? []), ...withoutTools])],
           spaces,
           extraTools: tools,
           // Only the room's tools: none of the owner's held back for words (node/skills.ts tiers) is within reach here.
@@ -355,7 +356,7 @@ async function roomPersona(ctx: BoundCtx, extra: { spaceName: string | null; sha
       ? `- ${ownerName}'s status: ${ownerName} asks to be asked first (node_ask_owner).`
       : `- ${ownerName}'s status card for this room, at the detail ${ownerName} chose (${trust.statusDetail}): node_owner_status.`,
     `- Items ${ownerName} marked shareable in this room: node_shared_items.`,
-    "- The public web: hub_web_search.",
+    "- The public web: your own web search, or hub_web_search when you have it.",
     extra.spaceName ? `- The room's shared space “${extra.spaceName}”: Ensemble's tools act there as ${ownerName}; any change waits for ${ownerName}'s approval.` : "",
     extra.sharedSpaceAsks ? `- The room's shared space: ${ownerName} asks to be asked before you share from it (node_ask_owner).` : "",
     "",

@@ -3,6 +3,7 @@
  * again, whatever the prompt said. A refusal comes back to the model as a
  * plain result, so it can report it instead of retrying around it.
  */
+import { webOffOf } from "../node/web-beta.js";
 import { CONTEXT_TOOL_SPECS, runContextTool } from "./context-tools.js";
 import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -253,10 +254,14 @@ const CODE: ToolSpec[] = [
  */
 const CONTEXT: ToolSpec[] = CONTEXT_TOOL_SPECS.map((spec) => ({ name: spec.name, description: spec.description, parameters: spec.parameters as unknown as Record<string, unknown> }));
 
-export function toolSpecs(kind: string, network: boolean, opens = false): ToolSpec[] {
+/** Ensemble's own web search and page reading: left out of a run whose owner has that beta off (`webOff`, node/web-beta.ts). */
+const RUN_WEB: ReadonlySet<string> = new Set(["web_search", "fetch_url"]);
+
+export function toolSpecs(kind: string, network: boolean, opens = false, webOff = false): ToolSpec[] {
   const files = [...(EXTRACTED_TEXT_TO_MODELS ? [READ_ATTACHMENT] : []), ...(opens ? [VIEW_ATTACHMENT] : [])];
-  if (kind === "research") return [...RESEARCH, SAVE_ATTACHMENT, READ_PAGE, READ_DIAGRAM, ...files, ...CONTEXT, ...COMMON];
-  return [...CODE, SAVE_ATTACHMENT, READ_PAGE, READ_DIAGRAM, ...files, ...CONTEXT, ...(network ? RESEARCH : []), ...COMMON];
+  const research = webOff ? RESEARCH.filter((spec) => !RUN_WEB.has(spec.name)) : RESEARCH;
+  if (kind === "research") return [...research, SAVE_ATTACHMENT, READ_PAGE, READ_DIAGRAM, ...files, ...CONTEXT, ...COMMON];
+  return [...CODE, SAVE_ATTACHMENT, READ_PAGE, READ_DIAGRAM, ...files, ...CONTEXT, ...(network ? research : []), ...COMMON];
 }
 
 export const chatSpecs = (specs: ToolSpec[]) => specs.map((spec) => ({ type: "function", function: spec }));
@@ -1182,7 +1187,7 @@ export async function runTool(ctx: JobContext, name: string, raw: Record<string,
   const s = (key: string) => (typeof raw[key] === "string" ? (raw[key] as string) : "");
   const n = (key: string, fallback: number) => (typeof raw[key] === "number" ? (raw[key] as number) : fallback);
   // A tool the model was not given (no network, a research job) is refused even if it names it.
-  if (ctx.job && !toolSpecs(ctx.job.kind, ctx.network, opensFiles(ctx)).some((spec) => spec.name === name)) {
+  if (ctx.job && !toolSpecs(ctx.job.kind, ctx.network, opensFiles(ctx), webOffOf(ctx.job.context)).some((spec) => spec.name === name)) {
     return { ok: false, result: { error: `${name} is not available in this run.`, refused: true }, summary: `Refused: ${name} is not available` };
   }
   try {

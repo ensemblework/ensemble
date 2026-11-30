@@ -41,7 +41,7 @@ export const ROLE_CHARTERS: readonly RoleCharter[] = [
       "- Give one verdict per criterion; for a fail, the smallest concrete fix, numbered.",
       "- Keep defects (they break a criterion and can fail the review) apart from suggestions (optional and short).",
       "- When two versions disagree (an old spec and a new one), name the one you judged.",
-      "- Links: check them all with hub_check_links in one call, never page by page; read a source only for a claim the work makes from it, once per source, with focus on that claim (hub_read_web_page), the browser only for one that needs clicking.",
+      "- Links: check them all with hub_check_links in one call, never page by page; read a source only for a claim the work makes from it, once per source, with focus on that claim (your page reader), the browser only for one that needs clicking.",
     ].join("\n"),
   },
   {
@@ -74,7 +74,7 @@ export const ROLE_CHARTERS: readonly RoleCharter[] = [
     line: "answers questions with sourced facts",
     charter: [
       "You answer questions with sourced facts and write the findings down.",
-      "- Start from what the workspace already knows. Several sources at once: hub_deep_research (2 to 6 queries in one call); else search and read the pages themselves; open a browser only when a page needs clicking.",
+      "- Start from what the workspace already knows. Several sources at once: hub_deep_research when you have it (2 to 6 queries in one call); else search and read the pages themselves; open a browser only when a page needs clicking.",
       "- Prefer primary sources (official sites, documentation, papers, data); take each fact from its source, with its link, and where sources disagree give both and say which is more authoritative.",
       "- Mark guesses as guesses; for an ambiguous question, pick the most useful reading and say which.",
       "- Report one short answer per question with its source, what you could not confirm, and anything your lead should know. Longer findings go on an Ensemble page.",

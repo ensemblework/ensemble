@@ -654,6 +654,13 @@ export const NodeSettings = z.object({
    * in the Node chat only. Either way, what is answered or closed anywhere leaves everywhere.
    */
   needsInEnsemble: z.boolean().default(true),
+  /**
+   * Ensemble web search and reading (beta, off by default and never turned on for anyone): the computer's web_search,
+   * web_read and web_map, the Hub's hub_web_search and hub_read_web_page (news too) and deep research, for nodes and
+   * crew steps; the Hub's chat asks the computer's search only while it is on. Off, nodes search and read with their
+   * connected agent's own web tools on the owner's subscription (docs/35 §5.6).
+   */
+  ensembleWeb: z.boolean().default(false),
   /** Roles (beta, off by default): an agent and model per kind of work a node hands to an agent run (`global`, sparse). */
   roles: z
     .object({

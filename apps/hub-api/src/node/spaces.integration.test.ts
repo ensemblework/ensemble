@@ -22,6 +22,7 @@ const { TOOL_NAMES, chatToolSpecs } = await import("../assistant/registry.js");
 const { nodeSpaceGateway } = await import("./spaces.js");
 const { toolsForTurn } = await import("../assistant/apps.js");
 const { NODE_REPLACED_TOOLS } = await import("./brain.js");
+const { ENSEMBLE_WEB_TOOLS } = await import("./web-beta.js");
 const { createSpaceUser, SPACE_COOKIE } = await import("../spaces/store.js");
 const { nodeRequestHeaders } = await import("../lib/auth.js");
 after(() => h.close());
@@ -143,18 +144,25 @@ test("parity: a node can call every assistant tool but the two its session tools
   // Arguments that are not JSON: a tool the turn has refuses them before running; one it lacks is unknown.
   const toolsets = process.env.ENSEMBLE_ASSISTANT_TOOLSETS;
   process.env.ENSEMBLE_ASSISTANT_TOOLSETS = "off";
-  try {
+  const missingNow = async () => {
     script = (_turn, step) => (step === 0 ? { calls: names.map((name) => ({ name, raw: "{" })) } : { text: "Checked." });
     await say(mira, room.id, "check every tool you have");
+    const calls = await receipts(node.id, room.id);
+    assert.equal(calls.length, names.length);
+    assert.ok(calls.every((call) => call.state === "failed"), "nothing ran on arguments that are not JSON");
+    return calls.filter((call) => /^There is no tool called/.test(call.error ?? "")).map((call) => call.name).sort();
+  };
+  try {
+    // Ensemble's web search and reading is a beta, off by default (node/web-beta.ts): its Hub tools are missing too.
+    const beta = names.filter((name) => ENSEMBLE_WEB_TOOLS.has(name));
+    assert.deepEqual(beta.sort(), ["hub_deep_research", "hub_read_web_page", "hub_web_search"]);
+    assert.deepEqual(await missingNow(), [...NODE_REPLACED_TOOLS, ...beta].sort(), "only the tools the session tools replace, and the beta's, are missing");
+    await saveSettings(h.prisma, mira.id, { node: { ensembleWeb: true } });
+    assert.deepEqual(await missingNow(), [...NODE_REPLACED_TOOLS].sort(), "with the beta on, only the tools the session tools replace are missing");
   } finally {
     if (toolsets === undefined) delete process.env.ENSEMBLE_ASSISTANT_TOOLSETS;
     else process.env.ENSEMBLE_ASSISTANT_TOOLSETS = toolsets;
   }
-  const calls = await receipts(node.id, room.id);
-  assert.equal(calls.length, names.length);
-  assert.ok(calls.every((call) => call.state === "failed"), "nothing ran on arguments that are not JSON");
-  const missing = calls.filter((call) => /^There is no tool called/.test(call.error ?? "")).map((call) => call.name);
-  assert.deepEqual(missing.sort(), [...NODE_REPLACED_TOOLS].sort(), "only the tools the session tools replace are missing");
 
   // Every Hub tool the turn has takes a space; the node's own tools do not.
   const wrapped = nodeSpaceGateway(h.app, { id: node.id, userId: mira.id, spaceId: null }).wrap(assistant);
@@ -451,7 +459,8 @@ test("where other people read, a node reaches none of its owner's spaces, only t
   // Rooms v2: the answer goes to the room, so the turn is room-bound: no space of Akash's, not even his own (docs/35 §12).
   await say(ben, group.id, `@${handle} what is Akash working on in Fieldnote?`);
   const turn = seen.find((row) => row.slug === node.slug)!;
-  assert.ok(!turn.tools.includes("hub_list_tasks") && !turn.tools.includes("node_overview") && turn.tools.includes("hub_web_search"));
+  // hub_web_search: Ensemble's web search is a beta, off by default (node/web-beta.ts).
+  assert.ok(!turn.tools.includes("hub_list_tasks") && !turn.tools.includes("node_overview") && !turn.tools.includes("hub_web_search"));
   assert.match(turn.system, /Spaces: none of your owner's Ensemble spaces is reachable in this conversation/);
   assert.doesNotMatch(turn.system, /Fieldnote|Only this space is reachable/);
   const [elsewhere, home, overview] = await receipts(node.id, group.id);

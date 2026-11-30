@@ -18,6 +18,9 @@ import { CAPTURE_TOOLS, captureToolDefinitions } from "../capture/tools.js";
 test("site rules: an origin matches exactly; a host covers its subdomains on any scheme or port", () => {
   assert.equal(matchesSite("https://mail.example.com/inbox", "https://mail.example.com"), true);
   assert.equal(matchesSite("http://mail.example.com/inbox", "https://mail.example.com"), false);
+  // A fully qualified name (a trailing dot) is the same site.
+  assert.equal(matchesSite("https://EXAMPLE.COM./x", "example.com"), true);
+  assert.equal(matchesSite("https://mail.example.com./inbox", "https://mail.example.com"), true);
   assert.equal(matchesSite("https://mail.example.com:8443/", "https://mail.example.com"), false);
   assert.equal(matchesSite("https://www.mybank.com/login", "mybank.com"), true);
   assert.equal(matchesSite("https://mybank.com/", "*.mybank.com"), true);

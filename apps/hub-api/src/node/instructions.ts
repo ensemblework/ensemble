@@ -24,7 +24,7 @@ import { turnOrigin } from "./peer-requests.js";
 import { NO_REPLY } from "./reply.js";
 import { agentDefaults, computerWorkAsks } from "./sessions.js";
 import { nodeSpace } from "./spaces.js";
-import { BUNDLED_SKILLS, chooseSkills, inlineGuidance, ownerSkills, recentSkillReads, type CatalogueSkill, type SkillChoice, type SkillGuidance } from "./skills.js";
+import { BUNDLED_SKILLS, chooseSkills, inlineGuidance, OWN_WEB_SEARCH, ownerSkills, recentSkillReads, type CatalogueSkill, type SkillChoice, type SkillGuidance } from "./skills.js";
 import { roomSettings } from "./store.js";
 import { taskOfOperation } from "./task-assignment.js";
 import { charterOf, soloCharter, workCharter } from "./templates.js";
@@ -63,6 +63,11 @@ export type NodeFacts = {
   ownLoop: boolean;
   /** ...and that agent searches the web itself (subscriptions/agents.ts `OWN_WEB_AGENTS`). */
   ownWeb: boolean;
+  /**
+   * Which web search the turn has: Ensemble's (the beta on, node/web-beta.ts), Ensemble's beside the agent's own
+   * (`own`), only the agent's own (the beta off), or none (the beta off and an agent without web tools).
+   */
+  web?: "ensemble" | "own" | "agent" | "none";
   /**
    * ...and keeps its own shell and files, judged on the computer by the node's folder policy
    * (subscriptions/node-own-tools.ts), where the computer that runs the turn can: they do its commands and files.
@@ -118,7 +123,7 @@ export function nodeSections(facts: NodeFacts): SectionRequest[] {
     stable("node/60-helper-role", { parent, parent_name: parentName });
     if (facts.charter) stable("node/61-helper-brief", { brief: facts.charter });
     stable(step ? "node/62-helper-step" : "node/62-helper-messages", { parent });
-    stable(facts.ownWeb ? "node/63-helper-facts-own-web" : "node/63-helper-facts");
+    stable(({ ensemble: "node/63-helper-facts", own: "node/63-helper-facts-own-web", agent: "node/63-helper-facts-agent-web", none: "node/63-helper-facts-no-web" } as const)[webOf(facts)]);
     const computer = facts.ownTools ? "node/64-helper-computer-own-tools" : facts.ownLoop ? "node/64-helper-computer-own-loop" : "node/64-helper-computer";
     stable(grant === "sessions" ? "node/64-helper-sessions" : grant === "computer" ? computer : "node/64-helper-read");
     stable("node/65-helper-cards");
@@ -139,7 +144,8 @@ export function nodeSections(facts: NodeFacts): SectionRequest[] {
   stable("node/00-role");
   if (facts.charter) stable("node/01-charter", { charter: facts.charter });
   if (hands) stable("node/03-hands");
-  stable(hands ? (facts.ownWeb ? "node/10-facts-hands-own-web" : "node/10-facts-hands") : facts.ownWeb ? "node/10-facts-own-web" : "node/10-facts");
+  const web = webOf(facts);
+  stable(web === "none" ? "node/10-facts-no-web" : hands ? ({ ensemble: "node/10-facts-hands", own: "node/10-facts-hands-own-web", agent: "node/10-facts-hands-agent-web" } as const)[web] : ({ ensemble: "node/10-facts", own: "node/10-facts-own-web", agent: "node/10-facts-agent-web" } as const)[web]);
   stable("node/11-owner-work");
   if (hands) {
     stable(facts.ownTools ? "node/12-hands-work-own-tools" : "node/12-hands-work");
@@ -320,6 +326,10 @@ export type NodeTurnInput = {
   modules?: string | null;
   /** The provider of the model the turn runs on. */
   provider: string;
+  /** The owner turned Ensemble's web search and page reading on (node/web-beta.ts); off unless they did. */
+  ensembleWeb?: boolean;
+  /** The owner's agent searches and reads the web itself this turn (node/brain.ts); else as `OWN_WEB_AGENTS` says. */
+  agentWeb?: boolean;
   /** The agent keeps its own tools where the computer that runs the turn can (node/brain.ts). */
   ownTools?: boolean;
   /** A helper's room: where the node's reply goes (node/brain.ts `originLine`). */
@@ -329,6 +339,13 @@ export type NodeTurnInput = {
 };
 
 type Log = Pick<FastifyInstance["log"], "warn">;
+
+/** The turn's web search, from the beta and whether the agent has its own (`NodeFacts.web`). */
+export function webFor(ensembleWeb: boolean, ownWeb: boolean): NonNullable<NodeFacts["web"]> {
+  return ensembleWeb ? (ownWeb ? "own" : "ensemble") : ownWeb ? "agent" : "none";
+}
+/** Facts made before `web` (tests, older callers): Ensemble's, as before the beta. */
+const webOf = (facts: Pick<NodeFacts, "web" | "ownWeb">) => facts.web ?? (facts.ownWeb ? "own" : "ensemble");
 
 /**
  * Loads what a node turn's instructions say (its room, roster, crew, rooms, settings, and the skills,
@@ -386,6 +403,8 @@ function quietly<T>(log: Log, what: string, fallback: T) {
 async function nodeFacts(prisma: PrismaClient, input: NodeTurnInput, config: ContextConfig, log: Log): Promise<{ facts: NodeFacts; refs: AssistantRef[]; selected: Selected | null }> {
   const { node, room, members } = input;
   const ownLoop = isSubscriptionProvider(input.provider);
+  // A fallback on Ensemble's own loop has no web of the agent's, whatever the owner's agent had.
+  const agentWeb = ownLoop && agentOwnWeb(input.agentWeb ?? OWN_WEB_AGENTS.has(input.provider as SubscriptionProvider));
   const base = {
     owner: input.ownerName,
     name: node.name,
@@ -396,7 +415,8 @@ async function nodeFacts(prisma: PrismaClient, input: NodeTurnInput, config: Con
     fromNonOwner: input.fromNonOwner,
     ownerOnly: input.ownerOnly,
     ownLoop,
-    ownWeb: agentOwnWeb(ownLoop && OWN_WEB_AGENTS.has(input.provider as SubscriptionProvider)),
+    ownWeb: agentWeb,
+    web: webFor(input.ensembleWeb === true, agentWeb),
     ownTools: ownLoop && input.ownTools === true,
     origin: input.origin,
   };
@@ -467,7 +487,7 @@ async function nodeFacts(prisma: PrismaClient, input: NodeTurnInput, config: Con
           ownTurn ? ownerSkills(prisma, node.userId, input.modules) : Promise.resolve([] as CatalogueSkill[]),
           recentSkillReads(prisma, input.conversationId ?? null, config.skills.recentReplies),
         ])
-          .then(([own, recent]) => chooseSkills({ text: [text, input.turn?.note ?? ""].join("\n"), skills: [...BUNDLED_SKILLS, ...own], has: input.has ?? (() => true), recent, config: config.skills }))
+          .then(([own, recent]) => chooseSkills({ text: [text, input.turn?.note ?? ""].join("\n"), skills: [...BUNDLED_SKILLS, ...own], has: (tool) => (tool === OWN_WEB_SEARCH ? agentWeb : (input.has ?? (() => true))(tool)), recent, config: config.skills }))
           .catch(quietly(log, "skills", [] as SkillChoice[])),
   ]);
   const guidance: SkillGuidance | null = inlineGuidance(catalogue, config.skills);

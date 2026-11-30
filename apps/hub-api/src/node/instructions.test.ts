@@ -12,7 +12,8 @@ import type { NodeFacts } from "./instructions.js";
 // The modules below load the server's config, which wants a database address; these tests never use one.
 process.env.DATABASE_URL ??= "postgresql://localhost/unused";
 const { DEFAULT_CONTEXT_CONFIG } = await import("../context/config.js");
-const { assembleNode, NODE_BUDGETS, packetSections } = await import("./instructions.js");
+const instructionsModule = await import("./instructions.js");
+const { assembleNode, NODE_BUDGETS, packetSections } = instructionsModule;
 const { StepReport } = await import("./report.js");
 const { NODE_TEMPLATES } = await import("./templates.js");
 
@@ -189,6 +190,22 @@ test("on the owner's AI plan the agent drives the browser itself, and searches t
   const noWeb = assembleNode(facts({ ownLoop: true, ownWeb: false })).tiers.stable;
   assert.doesNotMatch(noWeb, /web_task/);
   assert.ok(noWeb.includes(sectionText("node/10-facts-hands")), "an agent whose own web search is refused uses Ensemble's");
+});
+
+test("Ensemble's web beta: off, the agent searches and reads with its own web tools (news too), or, with none, says so and points to the setting; on, today's sections", () => {
+  const { webFor } = instructionsModule;
+  assert.deepEqual([webFor(false, true), webFor(false, false), webFor(true, true), webFor(true, false)], ["agent", "none", "own", "ensemble"]);
+  const agent = assembleNode(facts({ ownLoop: true, ownWeb: true, web: "agent" })).tiers.stable;
+  assert.ok(agent.includes(sectionText("node/10-facts-hands-agent-web")));
+  assert.doesNotMatch(agent, /hub_web_search/, "no tool it does not have");
+  const none = assembleNode(facts({ ownLoop: false, ownWeb: false, web: "none" })).tiers.stable;
+  assert.ok(none.includes(sectionText("node/10-facts-no-web")));
+  assert.match(none, /Ensemble web search and reading \(beta\)” in Node's Settings › Browsing/);
+  const helper = assembleNode(facts({ web: "agent", helper: { parent: "lead", parentName: "Lead", grant: "read" } })).tiers.stable;
+  assert.ok(helper.includes(sectionText("node/63-helper-facts-agent-web")));
+  // On: as before the beta.
+  assert.ok(assembleNode(facts({ ownLoop: true, ownWeb: true, web: "own" })).tiers.stable.includes(sectionText("node/10-facts-hands-own-web")));
+  assert.ok(assembleNode(facts({ web: "ensemble" })).tiers.stable.includes(sectionText("node/10-facts-hands")));
 });
 
 test("the stable tier stays the same byte for byte when only messages, memories, skills or the room change", () => {
