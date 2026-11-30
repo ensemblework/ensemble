@@ -117,6 +117,10 @@ export async function captureScope(request: CaptureRequest): Promise<{ folder: T
     }
     return null;
   }
+  if (request.name === "browser_flights") {
+    // Only the public flight sites (browser/flights/parse.ts): one question for all of them, where the owner asks before browsing.
+    return { folder: null, input: { capability: "browse", target: "flight-sites", label: "Google Flights, ixigo and Kayak (to look up fares)", scope: "origin", publicWeb: true } };
+  }
   if (request.name === "capture_app_start") {
     // No cwd: the app starts in the node's own folder.
     const folder = await toolFolderFor({ folder: typeof request.input.cwd === "string" ? request.input.cwd : undefined, nodeId: request.nodeId, nodeSlug: request.nodeSlug });

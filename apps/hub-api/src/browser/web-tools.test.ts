@@ -106,8 +106,13 @@ test("products from JSON-LD (Product, AggregateOffer, ItemList, @graph) and micr
   assert.equal(priceNumber("$1,299.99"), 1299.99);
   assert.equal(priceNumber("1.299,99 €"), 1299.99);
   assert.equal(priceNumber("₹49,990"), 49990);
+  assert.equal(priceNumber("Rs. 1,24,199"), 124199, "the dot of “Rs.” is no decimal point");
+  assert.equal(priceNumber("Rs.54,990.50"), 54990.5);
+  assert.equal(shownPrices("Price: Rs. 1,24,199 only")[0]!.amount, 124199);
   assert.equal(priceNumber("free"), null);
   assert.deepEqual(shownPrices("Now $599.99 (was $649.99)\n₹ 54,990 in India\n89,99 €").map((price) => [price.amount, price.currency]), [[599.99, "USD"], [649.99, "USD"], [54990, "INR"], [89.99, "EUR"]]);
+  // Indian grouping: lakhs in twos after the first thousand (a PS5 Pro combo on Flipkart).
+  assert.deepEqual(shownPrices("₹1,24,199\nRs. 12,34,567.50\n$1,234,567").map((price) => [price.text, price.amount]), [["₹1,24,199", 124199], ["Rs. 12,34,567.50", 1234567.5], ["$1,234,567", 1234567]]);
 });
 
 test("links lose their tracking: Amazon's /dp/ASIN, Walmart's tracked clicks, eBay items, utm_* and ref parameters", () => {
@@ -380,6 +385,8 @@ test("browser_shop says the place each store shows, sets Target's ZIP, and sends
   assert.equal(shownPlace("Ship to 57002 Brookings Target Circle"), "Ship to 57002");
   assert.equal(shownPlace("Pickup or delivery? Sacramento, 95829 • Sacramento Supercenter"), "Pickup or delivery Sacramento, 95829");
   assert.equal(shownPlace("PlayStation 5 Console $499.99"), null);
+  assert.equal(shownPlace(".in Delivering to Bengaluru 560076 Update location"), "Delivering to Bengaluru 560076", "an Indian pincode");
+  assert.equal(shownPlace("₹69,990 Not Available at pincode Mumbai, 400049 Compare"), "Pincode Mumbai, 400049", "Croma's own default pincode");
   const madison = { kind: "zip" as const, country: "US", countryName: "United States", zip: "53703", city: "Madison", state: "WI", lat: 43.0747, lon: -89.3844, label: "Madison, WI 53703" };
   assert.deepEqual(targetLocationCookie(madison), { name: "GuestLocation", value: "53703|43.075|-89.384|WI|US", domain: ".target.com", path: "/", secure: true, sameSite: "Lax" });
   assert.equal(targetLocationCookie({ ...madison, country: "IN", zip: undefined }), null);
