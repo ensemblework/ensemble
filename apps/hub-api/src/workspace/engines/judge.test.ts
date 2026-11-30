@@ -891,26 +891,34 @@ test("code-team-mini (finding 18): the run's own agent works in its own session'
       await judgeEngineCall(run, { tool: "Write", input: { file_path: path } });
       assert.equal(asked.length, 1, `${JSON.stringify(over)} ${path}`);
     }
-    // Claude Code: its project folder for this run's folder, its todos and plans; never its settings or another folder's project.
+    // Claude Code: its session's transcript folder and todo list; never another session's, its plans, its settings or another folder's project.
     const claude = (path: string) => {
       const { run, asked } = answering("allow", { trusted: true, silentWorkspace: true, agentSession: "c1", job: { unattended: false, provider: "claude-code" } } as never);
       return judgeEngineCall(run, { tool: "Write", input: { file_path: path } }).then(() => asked.length);
     };
-    assert.equal(await claude(join(base, "claude", "projects", root.replace(/[^a-zA-Z0-9]/g, "-"), "c1", "tool-results", "out.txt")), 0);
+    const project = join(base, "claude", "projects", root.replace(/[^a-zA-Z0-9]/g, "-"));
+    assert.equal(await claude(join(project, "c1", "tool-results", "out.txt")), 0);
+    assert.equal(await claude(join(project, "c1.jsonl")), 0);
     assert.equal(await claude(join(base, "claude", "todos", "c1-agent-c1.json")), 0);
-    assert.equal(await claude(join(base, "claude", "plans", "quiet-river.md")), 0);
+    assert.equal(await claude(join(project, "c2.jsonl")), 1, "another session's transcript");
+    assert.equal(await claude(join(base, "claude", "todos", "c2-agent-c2.json")), 1);
+    assert.equal(await claude(join(base, "claude", "plans", "quiet-river.md")), 1);
     assert.equal(await claude(join(base, "claude", "settings.json")), 1);
-    assert.equal(await claude(join(base, "claude", "projects", "-home-someone-other", "x.jsonl")), 1);
-    // Codex's sessions and OpenCode's storage are theirs; Codex's auth.json and OpenCode's are not.
+    assert.equal(await claude(join(base, "claude", "projects", "-home-someone-other", "c1.jsonl")), 1);
+    // Codex's rollout of its thread, Cursor's chat and OpenCode's stored session are theirs; other sessions and sign-ins are not.
     const as = (provider: string, path: string) => {
       const { run, asked } = answering("allow", { trusted: true, silentWorkspace: true, agentSession: "t1", job: { unattended: false, provider } } as never);
       return judgeEngineCall(run, { tool: "Write", input: { file_path: path } }).then(() => asked.length);
     };
-    assert.equal(await as("codex", join(base, "codex", "sessions", "2026", "11", "30", "rollout-t1.jsonl")), 0);
+    assert.equal(await as("codex", join(base, "codex", "sessions", "2026", "11", "30", "rollout-2026-11-30T10-00-00-t1.jsonl")), 0);
+    assert.equal(await as("codex", join(base, "codex", "sessions", "2026", "11", "30", "rollout-2026-11-30T10-00-00-t2.jsonl")), 1);
     assert.equal(await as("codex", join(base, "codex", "auth.json")), 1);
-    assert.equal(await as("opencode", join(base, "share", "opencode", "storage", "session", "t1.json")), 0);
+    assert.equal(await as("opencode", join(base, "share", "opencode", "storage", "session", "proj", "t1.json")), 0);
+    assert.equal(await as("opencode", join(base, "share", "opencode", "storage", "message", "t1", "msg_1.json")), 0);
+    assert.equal(await as("opencode", join(base, "share", "opencode", "storage", "message", "t2", "msg_1.json")), 1);
     assert.equal(await as("opencode", join(base, "share", "opencode", "auth.json")), 1);
     assert.equal(await as("cursor-agent", join(homedir(), ".cursor", "chats", "abc", "t1", "store.db")), 0);
+    assert.equal(await as("cursor-agent", join(homedir(), ".cursor", "chats", "abc", "t2", "store.db")), 1);
     assert.equal(await as("cursor-agent", join(homedir(), ".cursor", "cli-config.json")), 1);
   } finally {
     for (const [key, value] of [["COPILOT_HOME", saved.copilot], ["CLAUDE_CONFIG_DIR", saved.claude], ["CODEX_HOME", saved.codex], ["XDG_DATA_HOME", saved.data]] as const) {

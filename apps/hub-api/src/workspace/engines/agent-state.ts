@@ -1,46 +1,63 @@
 /**
- * The folders where a coding agent keeps the state of its own sessions (docs/24 §3): GitHub Copilot's session-state
- * folder for the run's session (its `files/` scratch, since Ensemble starts it with `--disallow-temp-dir`), Claude Code's
- * project folder for the run's folder with its todos and plans, Codex's sessions, Cursor's chats and OpenCode's storage.
- * A run's own agent reads and writes there for itself without a card, as it does in its temporary folder. Never another
- * agent's folders, never an agent's config, sign-in or plugins, and never a key or credential file inside them
- * (`credentialPathReason`); the hard floor is checked first (judge.ts).
+ * Where a coding agent keeps the state of the session a run works in (docs/24 §3): GitHub Copilot's session-state folder
+ * for the session (its `files/` scratch, since Ensemble starts it with `--disallow-temp-dir`), Claude Code's transcript
+ * folder and todo list for the session, Codex's rollout of the thread, Cursor's chat and OpenCode's stored session. A
+ * run's own agent reads and writes there for itself without a card, as it does in its temporary folder. Only for the
+ * session the agent reported (`JobContext.agentSession`): never another session's state (the person's own included),
+ * another agent's folders, an agent's config, sign-in or plugins, or a key or credential file (`credentialPathReason`);
+ * the hard floor is checked first (judge.ts).
  */
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { credentialPathReason } from "../../evidence/limits.js";
 import { expandHome, within } from "../guard.js";
 
 const dir = (value: string | undefined, fallback: string) => (value?.trim() ? resolve(expandHome(value.trim())) : fallback);
-/** A session id as a folder name: never a path of its own. */
+/** A session id as a folder or file name: never a path of its own. */
 const SESSION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
 /** Claude Code's name for a working folder's project (subscriptions/session-touch.ts `claudeProjectName`). */
 const claudeProject = (folder: string) => folder.replace(/[^a-zA-Z0-9]/g, "-");
 
+/** Where an agent keeps a session's state: folders wholly the session's, and folders holding a file or folder named for it. */
+export type AgentState = { folders: string[]; named: Array<{ under: string; match: (path: string) => boolean }> };
+
 /**
- * The state folders of one agent's session in a run: `engine` is the run's agent, `root` its folder, `session` the agent's
- * own id for the session (empty until the agent started it). Folders whose agent needs the session's id have none without it.
+ * The state of one agent's session in a run: `engine` is the run's agent, `root` its folder, `session` the agent's own id
+ * for the session (none until the agent started it, and then nothing is its state).
  */
-export function agentStateRoots(engine: string | null | undefined, input: { root: string; session?: string | null }, home = homedir(), env: NodeJS.ProcessEnv = process.env): string[] {
+export function agentState(engine: string | null | undefined, input: { root: string; session?: string | null }, home = homedir(), env: NodeJS.ProcessEnv = process.env): AgentState {
+  const none: AgentState = { folders: [], named: [] };
   const session = input.session && SESSION.test(input.session) ? input.session : null;
+  if (!session) return none;
+  // A path under `under` whose own path there names the session as a whole segment (a chat's folder, a stored session).
+  const segment = (under: string) => ({ under, match: (path: string) => relative(under, path).split(/[\\/]/).some((part) => part === session || part === `${session}.json`) });
   switch (engine) {
     case "copilot-cli":
-      return session ? [join(dir(env.COPILOT_HOME, join(home, ".copilot")), "session-state", session)] : [];
+      return { folders: [join(dir(env.COPILOT_HOME, join(home, ".copilot")), "session-state", session)], named: [] };
     case "claude-code": {
       const claude = dir(env.CLAUDE_CONFIG_DIR, join(home, ".claude"));
-      return [join(claude, "projects", claudeProject(input.root)), join(claude, "todos"), join(claude, "plans")];
+      const project = join(claude, "projects", claudeProject(input.root));
+      const todos = join(claude, "todos");
+      return {
+        folders: [join(project, session)],
+        named: [
+          { under: project, match: (path) => path === join(project, `${session}.jsonl`) },
+          { under: todos, match: (path) => dirname(path) === todos && basename(path).startsWith(`${session}-`) },
+        ],
+      };
     }
-    case "codex":
-      return [join(dir(env.CODEX_HOME, join(home, ".codex")), "sessions")];
+    case "codex": {
+      // A thread's rollout: sessions/<year>/<month>/<day>/rollout-<time>-<thread id>.jsonl.
+      const sessions = join(dir(env.CODEX_HOME, join(home, ".codex")), "sessions");
+      return { folders: [], named: [{ under: sessions, match: (path) => basename(path).endsWith(`-${session}.jsonl`) }] };
+    }
     case "cursor-agent":
-      return [join(home, ".cursor", "chats")];
-    case "opencode": {
-      const data = join(dir(env.XDG_DATA_HOME, join(home, ".local", "share")), "opencode");
-      return [join(data, "storage"), join(data, "tool-output")];
-    }
+      return { folders: [], named: [segment(join(home, ".cursor", "chats"))] };
+    case "opencode":
+      return { folders: [], named: [segment(join(dir(env.XDG_DATA_HOME, join(home, ".local", "share")), "opencode", "storage"))] };
     default:
-      return [];
+      return none;
   }
 }
 
@@ -54,7 +71,12 @@ function real(path: string): string | null {
 
 /** A path (already followed through links) in the run's own agent's state for its session, and not a key or credential file. */
 export function inAgentState(ctx: { root: string; job: { provider?: string | null }; agentSession?: string | null }, realPath: string, home = homedir(), env: NodeJS.ProcessEnv = process.env): boolean {
-  const roots = agentStateRoots(ctx.job.provider, { root: ctx.root, session: ctx.agentSession }, home, env);
-  if (!roots.length || credentialPathReason(realPath)) return false;
-  return [...roots, ...roots.map(real).filter((path): path is string => Boolean(path))].some((root) => within(root, realPath, false));
+  const state = agentState(ctx.job.provider, { root: ctx.root, session: ctx.agentSession }, home, env);
+  if ((!state.folders.length && !state.named.length) || credentialPathReason(realPath)) return false;
+  // Each place as configured and, where it is a link, where it leads.
+  const places = (path: string) => [path, ...[real(path)].filter((found): found is string => Boolean(found) && found !== path)];
+  if (state.folders.some((folder) => places(folder).some((place) => within(place, realPath, false)))) return true;
+  return state.named.some(({ under, match }) =>
+    places(under).some((place) => within(place, realPath, false) && match(join(under, relative(place, realPath)))),
+  );
 }
