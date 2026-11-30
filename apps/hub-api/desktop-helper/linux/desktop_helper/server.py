@@ -903,6 +903,10 @@ class Helper:
         else:
             self.check(deadline, request_id, "no")
             launch_file = path_
+            # On the agent screen, the session's own entry where it has one (a browser's, past its first-run screens).
+            own = self.agent.own_entry(os.path.basename(path_)) if self.agent is not None and path_ else None
+            if own:
+                launch_file = own
             if appmod.dbus_activatable(entry):
                 launch_file = appmod.exec_entry(text, os.path.basename(path_ or ""), os.path.join(self.state_dir, "launchers")) if path_ else None
             if launch_file is None:

@@ -237,6 +237,59 @@ class Services(unittest.TestCase):
             seen = subprocess.run([sys.executable, "-c", probe], env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": own, "XDG_DATA_HOME": own, "XDG_DATA_DIRS": root}, capture_output=True, text=True, timeout=30)
             self.assertEqual(seen.stdout.split(), ["False", "True"], seen.stderr[-300:])
 
+    def test_chromium_browsers_open_on_a_page_not_on_their_first_run_screens(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as own:
+            system = os.path.join(root, "applications")
+            mine = os.path.join(own, "data", "applications")
+            config = os.path.join(own, "config")
+            os.makedirs(system)
+            entries = {
+                "google-chrome": "[Desktop Entry]\nType=Application\nName=Google Chrome\nExec=/usr/bin/google-chrome-stable %U\nActions=new-window;new-private-window;\n\n[Desktop Action new-window]\nName=New Window\nExec=/usr/bin/google-chrome-stable\n\n[Desktop Action new-private-window]\nName=New Incognito Window\nExec=/usr/bin/google-chrome-stable --incognito\n",
+                "chromium": "[Desktop Entry]\nType=Application\nName=Chromium\nExec=env BAMF_DESKTOP_FILE_HINT=x chromium %U\n",
+                "chromium_chromium": "[Desktop Entry]\nType=Application\nName=Chromium (snap)\nExec=/snap/bin/chromium %U\n",
+                "org.gnome.Calculator": "[Desktop Entry]\nType=Application\nName=Calculator\nExec=gnome-calculator\n",
+            }
+            for name, text in entries.items():
+                with open(os.path.join(system, f"{name}.desktop"), "w") as handle:
+                    handle.write(text)
+            self.assertEqual(screen.browser_entries([root], mine, config), ["chromium.desktop", "google-chrome.desktop"])
+            with open(os.path.join(mine, "google-chrome.desktop")) as handle:
+                chrome = handle.read()
+            flags = "--no-first-run --no-default-browser-check --force-renderer-accessibility"
+            self.assertIn(f"Exec=/usr/bin/google-chrome-stable {flags} %U\n", chrome)
+            self.assertIn(f"Exec=/usr/bin/google-chrome-stable {flags}\n", chrome)
+            self.assertIn(f"Exec=/usr/bin/google-chrome-stable {flags} --incognito\n", chrome)
+            with open(os.path.join(mine, "chromium.desktop")) as handle:
+                self.assertIn(f"Exec=env BAMF_DESKTOP_FILE_HINT=x chromium {flags} %U\n", handle.read())
+            # Their profiles on the agent screen (its own config folder) are past their first run.
+            self.assertTrue(os.path.isfile(os.path.join(config, "google-chrome", "First Run")))
+            self.assertTrue(os.path.isfile(os.path.join(config, "chromium", "First Run")))
+            # No What's New page and a blank page of its own to start on: neither the browser's own pages nor about:blank have an address the agent can read.
+            import json
+
+            with open(os.path.join(config, "google-chrome", "Local State")) as handle:
+                self.assertGreaterEqual(json.load(handle)["browser"]["last_whats_new_version"], 1000)
+            with open(os.path.join(config, "google-chrome", "Default", "Preferences")) as handle:
+                prefs = json.load(handle)
+            start = os.path.join(config, "google-chrome", "start.html")
+            self.assertEqual(prefs["session"], {"restore_on_startup": 4, "startup_urls": [f"file://{start}"]})
+            with open(start) as handle:
+                self.assertIn("<title>New page</title>", handle.read())
+            # A profile already used keeps its other settings.
+            with open(os.path.join(config, "google-chrome", "Default", "Preferences"), "w") as handle:
+                json.dump({"session": {"restore_on_startup": 1}, "bookmark_bar": {"show_on_all_tabs": True}}, handle)
+            self.assertFalse(os.path.exists(os.path.join(mine, "org.gnome.Calculator.desktop")))
+            # Again: the flags once; a browser no longer installed loses its entry.
+            os.unlink(os.path.join(system, "chromium.desktop"))
+            self.assertEqual(screen.browser_entries([root], mine, config), ["google-chrome.desktop"])
+            with open(os.path.join(mine, "google-chrome.desktop")) as handle:
+                self.assertEqual(handle.read().count("--no-first-run"), 3)
+            with open(os.path.join(config, "google-chrome", "Default", "Preferences")) as handle:
+                prefs = json.load(handle)
+            self.assertEqual(prefs["session"]["startup_urls"], [f"file://{start}"])
+            self.assertEqual(prefs["bookmark_bar"], {"show_on_all_tabs": True})
+            self.assertFalse(os.path.exists(os.path.join(mine, "chromium.desktop")))
+
 
 class Leftovers(unittest.TestCase):
     def test_a_reused_pid_is_never_signalled_and_the_folder_goes(self):
