@@ -133,6 +133,14 @@ export function statusQuestion(text: string): boolean {
   });
 }
 
+/**
+ * Whether the owner's message asks for a change (the rule amendments follow, node/plan-tools.ts): any words but a question
+ * about how the work is going. Steps added in a turn such a message started are the owner's, not its lead's growth.
+ */
+export function asksForChange(text: string | null | undefined): boolean {
+  return Boolean(text?.trim()) && !statusQuestion(text!);
+}
+
 /** The card's note: the reply's first paragraph on one line, at most `max` characters. */
 export function noteLine(text: string, max = 240): string {
   const first = text.trim().split(/\n\s*\n/)[0] ?? "";

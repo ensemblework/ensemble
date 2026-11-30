@@ -3,7 +3,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { asksOwner, noteLine, normaliseText, postVerdict, type PostInput } from "./budget.js";
+import { asksForChange, asksOwner, noteLine, normaliseText, postVerdict, type PostInput } from "./budget.js";
 
 const base: PostInput = { crew: true, lead: true, planLive: false, turn: "answer", changedPlan: false, text: "The two easiest are #12 and #31.", since: [], limits: { streak: 2 } };
 const verdict = (over: Partial<PostInput>) => postVerdict({ ...base, ...over });
@@ -92,4 +92,12 @@ test("one voice: in a crew a member speaks to the owner only when their message 
   assert.deepEqual(verdict({ ...member, turn: "answer", addressed: true, planLive: true, since: ["one", "two", "three"] }), { action: "post" });
   // The lead is the crew's voice: the rule is the members'.
   assert.deepEqual(verdict({ lead: true, member: false, turn: "answer", addressed: false }), { action: "post" });
+});
+
+test("an owner's message asks for a change unless it is only a question about how the work goes (the amendment rule): steps added in such a turn are the owner's", () => {
+  assert.equal(asksForChange("Also add a --json flag."), true);
+  assert.equal(asksForChange("how's it going?"), false, "a status question adds nothing of theirs");
+  assert.equal(asksForChange("status?"), false);
+  assert.equal(asksForChange(""), false);
+  assert.equal(asksForChange(null), false);
 });

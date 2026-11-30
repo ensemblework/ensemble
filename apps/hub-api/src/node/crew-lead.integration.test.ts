@@ -792,8 +792,28 @@ test("a crew's plan budget: at its lead turns the lead's additions are refused, 
   assert.ok(!rows.some((row) => row.kind === "approval"), "no card");
   const texts = rows.filter((row) => row.kind === "text" && row.authorKind === "node").map((row) => row.body);
   assert.deepEqual(texts, ["The parser is not built: it stopped at its budget after the build got stuck on the grammar. Go on with a higher budget, or stop here?"], "one message");
+  // Lead turns are at least 1; credits and tokens may be 0, no limit.
+  assert.equal((await mira.inject({ method: "PATCH", url: `/api/node/rooms/${room.id}`, payload: { planBudget: { leadTurns: 0 } } })).statusCode, 400);
+  const unlimited = await mira.inject({ method: "PATCH", url: `/api/node/rooms/${room.id}`, payload: { planBudget: { leadTurns: 3, credits: 0, tokens: 0 } } });
+  assert.equal(unlimited.statusCode, 200, unlimited.body);
   // Only the crew's maker sets it, and null goes back to the defaults.
   const cleared = await mira.inject({ method: "PATCH", url: `/api/node/rooms/${room.id}`, payload: { planBudget: null } });
   assert.equal(cleared.statusCode, 200, cleared.body);
   assert.equal(json(cleared).room.planBudget, undefined);
+});
+
+test("one voice reads whom the router woke: a member it woke alone answers in the chat; two named (one of them paused) go to the lead", async () => {
+  const mira = await person("Mira");
+  const { ids, room } = await crew(mira, ["manager", "feature-engineer", "tester"]);
+  await h.prisma.nodeAgent.update({ where: { id: ids[2]! }, data: { status: "paused" } });
+  script = (turn) => (turn.slug === "builder" ? { text: "On it: the parser's edge cases next." } : turn.slug === "manager" ? { text: "@builder takes over the tests' part once @tester is back." } : { text: "unexpected" });
+  // Two named: a paused node its owner names is woken too (and resumed), so the router hands it to the lead.
+  await post(mira, room.id, "@builder pick up what @tester left");
+  // One named: the router woke @builder alone (its turn, not a re-reading of the message), so it answers itself.
+  await post(mira, room.id, "@builder fix the parser's edge cases");
+  const turns = await h.prisma.nodeTurn.findMany({ where: { userId: mira.id }, orderBy: { createdAt: "asc" }, select: { reason: true, nodeId: true } });
+  assert.deepEqual(turns.map((row) => [row.reason, row.nodeId]), [["lead", ids[0]], ["mentioned", ids[1]]]);
+  const texts = (await read(mira, room.id)).filter((row) => row.kind === "text" && row.authorKind === "node").map((row) => row.body);
+  assert.deepEqual(texts, ["@builder takes over the tests' part once @tester is back.", "On it: the parser's edge cases next."]);
+  assert.equal(await h.prisma.nodeDecision.count({ where: { userId: mira.id, kind: "posting" } }), 0);
 });

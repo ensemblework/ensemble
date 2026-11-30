@@ -76,8 +76,12 @@ export const NodeHeuristics = z.object({
       maxLeadTurns: limit(8),
       /** Ensemble credits its turns report (models Ensemble bills; the owner's own AI plan reports none). 0: no limit. */
       maxCredits: z.number().min(0).max(100_000).default(100),
-      /** Tokens in and out of its node turns and agent runs (what the owner's own AI plan reports). 0: no limit. */
-      maxTokens: z.number().int().min(0).max(1_000_000_000).default(6_000_000),
+      /**
+       * Tokens in and out of its node turns and agent runs (what the owner's own AI plan reports), as reported: input read
+       * again from the agent's cache counts in full, so it sits well above a plan's usual 2-4M (a long coding session alone
+       * can pass 6M). 0: no limit.
+       */
+      maxTokens: z.number().int().min(0).max(1_000_000_000).default(20_000_000),
     })
     .default({}),
   /** The escalation ladder for a stuck step (node/missions-core.ts `settle`): turns of its lead before its owner gets a card. */

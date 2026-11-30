@@ -25,6 +25,7 @@ import {
   amendSteps,
   amendTaken,
   boundsProblems,
+  canStart,
   conclude,
   decide,
   draftOf,
@@ -824,9 +825,11 @@ export async function afterReport(app: FastifyInstance, planId: string, turnId: 
       return undefined;
     }
     if (draft.mission.status !== "reporting") return false;
-    // At its budget a waiting step never starts: only work still going keeps the plan open.
-    const capped = Boolean(overBudget(draft.mission, await missionBounds(tx, mission)));
-    if (draft.steps.some((row) => row.status === "working" || (!capped && row.status === "waiting" && ready(draft, row)))) {
+    // What keeps the plan open is what settle would start (missions-core.ts `canStart`): never a check over its allowance,
+    // and at its budget nothing waiting, only work still going.
+    const rules = { ...activeHeuristics().escalation, ...(await missionBounds(tx, mission)) };
+    const capped = Boolean(overBudget(draft.mission, rules));
+    if (draft.steps.some((row) => row.status === "working" || (!capped && canStart(draft, row, rules)))) {
       draft.mission.status = "running";
       draft.missionDirty = true;
       return undefined;
@@ -1485,10 +1488,10 @@ export async function revisePlan(
       const states = rows.map(stepState);
       const adding = change.add.map((step) => {
         const old = step.replaces ? states.find((row) => row.id === resolve(step.replaces!)) : undefined;
-        return { id: step.id, kind: step.kind, verifies: step.verifies ? (resolve(step.verifies) ?? null) : (old?.verifies ?? null) };
+        return { id: step.id, kind: step.kind, verifies: step.verifies ? (resolve(step.verifies) ?? null) : (old?.verifies ?? null), replaces: old?.id ?? null };
       });
       const problems = boundsProblems({ steps: states, spent: await missionSpent(tx, mission) }, adding, change.addedBy ?? "lead", await missionBounds(tx, mission));
-      if (problems.length) throw new PlanError(problems.join("\n"));
+      if (problems.length) throw new PlanError(problems.map((row) => row.text).join("\n"));
     }
     position = rows.length;
     for (const step of change.add ?? []) {

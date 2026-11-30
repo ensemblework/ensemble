@@ -1207,23 +1207,26 @@ async function budgeted(
 }
 
 /**
- * Whether the owner's message behind a crew member's turn named that member alone (in an independent round, among
- * those it named), or the owner answered the member's own card: then the member answers them itself (node/budget.ts,
- * one voice). The message is the turn's trigger, or for the end of a run outside a plan, the one its run card answered.
+ * Whether the owner's message behind a crew member's turn addressed that member alone, as the router decided it (the
+ * nodes it woke by name for that message, node/router.ts: a paused or inactive node named beside it is not woken), or
+ * among several in an independent round; or the owner answered the member's own card. Then the member answers them itself
+ * (node/budget.ts, one voice). The message is the turn's trigger, or for the end of a run outside a plan, the one its run
+ * card answered.
  */
 async function addressedAlone(prisma: PrismaClient, node: NodeAgent, turn: NodeTurn, trigger: NodeMessage | null): Promise<boolean> {
   if (turn.reason === "approval") return true;
-  let message: Pick<NodeMessage, "authorKind" | "userId" | "kind" | "mentions" | "data"> | null = trigger?.authorKind === "human" ? trigger : null;
+  let message: Pick<NodeMessage, "id" | "authorKind" | "userId" | "kind" | "data"> | null = trigger?.authorKind === "human" ? trigger : null;
   const runId = turn.reason === "run" && !turn.planId ? /^run:([0-9a-f-]{36}):end$/.exec(turn.operationId ?? "")?.[1] : undefined;
   if (!message && runId) {
     const run = await prisma.nodeRun.findUnique({ where: { id: runId }, select: { messageId: true, nodeId: true } });
     const card = run?.messageId && run.nodeId === node.id ? await prisma.nodeMessage.findUnique({ where: { id: run.messageId }, select: { rootMessageId: true } }) : null;
-    message = card?.rootMessageId ? await prisma.nodeMessage.findUnique({ where: { id: card.rootMessageId }, select: { authorKind: true, userId: true, kind: true, mentions: true, data: true } }) : null;
+    message = card?.rootMessageId ? await prisma.nodeMessage.findUnique({ where: { id: card.rootMessageId }, select: { id: true, authorKind: true, userId: true, kind: true, data: true } }) : null;
   }
   if (!message || message.authorKind !== "human" || message.userId !== node.userId || message.kind !== "text") return false;
-  const named = (Array.isArray(message.mentions) ? (message.mentions as Array<{ kind?: unknown; id?: unknown }>) : []).filter((row) => row.kind === "node").map((row) => String(row.id));
-  if (!named.includes(node.id)) return false;
-  return named.length === 1 || Boolean(independentRound(message)?.nodeIds.includes(node.id));
+  // The router's decision: the nodes it woke by name for that message (each once, whatever retries its turns had).
+  const woken = new Set((await prisma.nodeTurn.findMany({ where: { triggerMessageId: message.id, reason: "mentioned" }, select: { nodeId: true } })).map((row) => row.nodeId));
+  if (!woken.has(node.id)) return false;
+  return woken.size === 1 || Boolean(independentRound(message)?.nodeIds.includes(node.id));
 }
 
 /** A crew member's working step in a live plan of this conversation (the latest), whose line can take its words. */

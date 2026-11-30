@@ -52,6 +52,8 @@ export type Attempt = {
   retest?: "scheduled" | "no_progress";
   /** amend: a retest its owner's change caused (the work it checks was redone with it): not counted against `Rules.maxChecks`. */
   cause?: "amend";
+  /** A verify's or review's attempt: the work it checked (its `verifies` when it started); a replacement build is new work. */
+  work?: string;
   /** Why this attempt needs judgement, in words for its lead. */
   judgement?: string;
   /** From its report: what is left, the one decision only the owner can make, and who did it. */
@@ -267,7 +269,7 @@ export function startAttempt(draft: Draft, step: StepState, reason: AttemptReaso
   step.nudged = false;
   step.startedAt = now;
   step.endedAt = null;
-  step.attempts.push({ n: step.attempt, reason, outcome: "unknown", summary: null, startedAt: now, endedAt: null, ...extra });
+  step.attempts.push({ n: step.attempt, reason, outcome: "unknown", summary: null, startedAt: now, endedAt: null, ...(CHECKING_KINDS.has(step.kind) && step.verifies ? { work: step.verifies } : {}), ...extra });
   touch(draft, step);
   draft.effects.push({ kind: "turn", stepId: step.id, attempt: step.attempt, reason });
 }
@@ -406,10 +408,10 @@ export function settle(draft: Draft, now: string, rules: Rules = DEFAULT_RULES):
           continue;
         }
         const streak = sameFailures(check);
-        const checked = checkAttempts(draft, work.id, check.kind);
+        const checked = checkAttempts(draft, check.id);
         const noun = check.kind === "review" ? "review" : "check";
         if (streak >= 2) judge(draft, check, failed, "owner", `@${check.handle}'s check failed the same way ${streak + 1} times. Ask your owner what to do; do not repair it again.`, judgement);
-        else if (rules.maxChecks && checked >= rules.maxChecks) judge(draft, check, failed, "judgement", `@${check.handle}'s ${noun} failed again after ${checked} ${noun}s of this work, the most a plan gives one piece of work: no more repairs. Report what passed and what failed.`, judgement);
+        else if (rules.maxChecks && checked >= rules.maxChecks) judge(draft, check, failed, "judgement", `@${check.handle}'s ${noun} failed again after ${checked} runs on this work, the most one check gets: no more repairs. Report what passed and what failed.`, judgement);
         else if (streak === 1) judge(draft, check, failed, "judgement", `@${check.handle}'s check failed the same way twice after a repair. Decide: change the approach or the agent (a step that replaces it), ask your owner, or defer it.`, judgement);
         else {
           failed.repair = "scheduled";
@@ -446,8 +448,9 @@ export function settle(draft: Draft, now: string, rules: Rules = DEFAULT_RULES):
         touch(draft, work);
         for (const check of draft.steps) {
           if (!CHECKING_KINDS.has(check.kind) || check.verifies !== work.id || check.supersededBy || (check.status !== "done" && check.status !== "blocked")) continue;
-          // An owner's change is checked again whatever the count; a retried work only while its checks have room.
-          if (redo.reason !== "amend" && checksFull(draft, check, rules)) continue;
+          // An owner's change, or their own "try again", is checked again whatever the count; other redone work only while the check has room.
+          const ownerRetry = work.attempts.at(-2)?.decision?.by === "owner";
+          if (redo.reason !== "amend" && !ownerRetry && checksFull(draft, check, rules)) continue;
           startAttempt(draft, check, "retest", now, { ...(redo.candidate ? { candidate: redo.candidate } : {}), ...(redo.reason === "amend" ? { cause: "amend" as const } : {}) });
           moved = true;
         }
@@ -455,7 +458,13 @@ export function settle(draft: Draft, now: string, rules: Rules = DEFAULT_RULES):
     }
     for (const step of draft.steps) {
       // A waiting step its lead replaced never starts (the revision claimed it before the rules saw it skipped).
-      if (step.status !== "waiting" || step.supersededBy || !ready(draft, step) || checksFull(draft, step, rules)) continue;
+      // A check that already ran as often as one may on its work never starts: it ends skipped, with why, at once.
+      if (step.status === "waiting" && !step.supersededBy && ready(draft, step) && checksFull(draft, step, rules)) {
+        skipChecked(draft, step, now);
+        moved = true;
+        continue;
+      }
+      if (!canStart(draft, step, rules)) continue;
       startAttempt(draft, step, "first", now);
       moved = true;
     }
@@ -463,7 +472,7 @@ export function settle(draft: Draft, now: string, rules: Rules = DEFAULT_RULES):
   }
   if (ladder && !over) for (const step of draft.steps) tryAgain(draft, step, now, rules);
   const working = draft.steps.some((row) => row.status === "working");
-  const startable = draft.steps.some((row) => row.status === "waiting" && !row.supersededBy && ready(draft, row) && !checksFull(draft, row, rules));
+  const startable = draft.steps.some((row) => canStart(draft, row, rules));
   if (over) {
     // What is working finishes its attempt; then its lead reports, once, with the one decision: no card waits on its owner.
     if (working) return;
@@ -471,7 +480,8 @@ export function settle(draft: Draft, now: string, rules: Rules = DEFAULT_RULES):
     if (asked.length) draft.effects.push({ kind: "expire_cards", steps: asked, why: "Its plan stopped at its budget; its report asks instead." });
     draft.mission.status = "reporting";
     draft.missionDirty = true;
-    draft.effects.push({ kind: "report", judgement, stop: stopReason(draft, rules) });
+    const stop = stopReason(draft, rules);
+    draft.effects.push({ kind: "report", judgement, ...(stop ? { stop } : {}) });
     return;
   }
   if (working || startable) {
@@ -483,8 +493,11 @@ export function settle(draft: Draft, now: string, rules: Rules = DEFAULT_RULES):
     // The lead's unblock turn for one of them is still going: its end settles the mission again.
     if (open.some((step) => unblocking(lastAttempt(step), now, rules))) return;
     const climbing = open.filter((step) => !lastAttempt(step)?.escalation?.owner);
+    // Past the plan's growth its lead could only add: no re-plan turn, what is stuck goes straight into the report.
+    const added = leadAdded(draft.steps);
+    const grown = rules.maxAddedSteps !== undefined && added >= rules.maxAddedSteps;
     // An attempt the lead already had a turn for (a re-plan, or an unblock turn that ran and left it) is its owner's now.
-    const replan = climbing.filter((step) => {
+    const replan = grown ? [] : climbing.filter((step) => {
       const escalation = lastAttempt(step)?.escalation;
       return !escalation?.replan && !escalation?.unblockTurn && lastAttempt(step)?.repair !== "owner" && replans(draft, step) < leadTurnBudget(rules);
     });
@@ -499,22 +512,36 @@ export function settle(draft: Draft, now: string, rules: Rules = DEFAULT_RULES):
       draft.effects.push({ kind: "replan", steps: replan.map((step) => step.id), judgement });
       return;
     }
-    // Past the plan's growth, or a check of work checked as often as a plan allows: the report says so, no card.
-    const added = leadAdded(draft.steps);
-    const grown = rules.maxAddedSteps !== undefined && added >= rules.maxAddedSteps;
+    // Past the plan's growth, or a check that ran as often as one may on its work: the report says so, no card.
     const final = (step: StepState) => grown || checksFull(draft, step, rules);
     for (const step of climbing) if (!final(step)) escalate(draft, step, stuck(step)!, now);
     if (open.some((step) => !final(step))) return;
-    if (open.length) {
-      draft.mission.status = "reporting";
-      draft.missionDirty = true;
-      draft.effects.push({ kind: "report", judgement, stop: stopReason(draft, rules) });
-      return;
-    }
+    // A card already waiting on such a step is withdrawn: the report asks instead.
+    const asked = open.filter((step) => lastAttempt(step)?.escalation?.owner).map((step) => step.id);
+    if (asked.length) draft.effects.push({ kind: "expire_cards", steps: asked, why: "Its plan reports instead: it reached its bounds." });
   }
   draft.mission.status = "reporting";
   draft.missionDirty = true;
-  draft.effects.push({ kind: "report", judgement });
+  const stop = ladder ? stopReason(draft, rules) : undefined;
+  draft.effects.push({ kind: "report", judgement, ...(stop ? { stop } : {}) });
+}
+
+/**
+ * Whether a waiting step may start now (`settle`, and node/plans.ts `afterReport` deciding whether a plan goes on): it
+ * was not replaced, what it comes after lets it, and it is not a check that already ran as often as one may on its work.
+ */
+export function canStart(draft: Pick<Draft, "steps">, step: StepState, rules: Rules = DEFAULT_RULES): boolean {
+  return step.status === "waiting" && !step.supersededBy && ready(draft, step) && !checksFull(draft, step, rules);
+}
+
+/** A waiting check over its allowance ends skipped, with why (`stopReason` gives it to the report). */
+function skipChecked(draft: Draft, step: StepState, now: string): void {
+  const work = stepById(draft, step.verifies);
+  step.status = "skipped";
+  step.outcome = "unknown";
+  step.result = `Not started: this ${step.kind === "review" ? "review" : "check"} already ran ${checkAttempts(draft, step.id)} times on @${work?.handle ?? "its"}'s work, the most one check gets.`;
+  step.endedAt = now;
+  touch(draft, step);
 }
 
 /**
@@ -522,13 +549,19 @@ export function settle(draft: Draft, now: string, rules: Rules = DEFAULT_RULES):
  * budget, its lead's additions (`maxAddedSteps`) with a step still stuck, or stuck checks of work checked `maxChecks` times.
  */
 export function stopReason(draft: Draft, rules: Rules): string | undefined {
-  const over = overBudget(draft.mission, rules);
-  if (over) return `The plan stopped at its budget: ${over.words}. Nothing more was started.`;
   const open = draft.steps.filter((step) => stuck(step) && !lastAttempt(step)?.decision);
-  if (!open.length) return undefined;
+  // Waiting steps nothing holds: only the budget kept them from starting (one held by a stuck or finished-without step is not).
+  const waiting = draft.steps.filter((step) => step.status === "waiting" && !step.supersededBy && ready(draft, step));
+  const skipped = draft.steps.filter((step) => step.status === "skipped" && !step.supersededBy && checksFull(draft, step, rules));
+  // Its budget stopped it only if work was left: a plan whose last step's spend crossed the line reports as usual.
+  const over = overBudget(draft.mission, rules);
+  if (over && (open.length || waiting.length)) return `The plan stopped at its budget: ${over.words}. Nothing more was started.`;
   const added = leadAdded(draft.steps);
-  if (rules.maxAddedSteps !== undefined && added >= rules.maxAddedSteps) return `Its lead already added ${added} steps since it started, the most a plan takes: what is still stuck goes into this report, not to more work.`;
-  if (open.every((step) => checksFull(draft, step, rules))) return "Work in it was checked as often as a plan allows: what did not pass goes into this report, not to more checks.";
+  if (open.length && rules.maxAddedSteps !== undefined && added >= rules.maxAddedSteps) return `Its lead already added ${added} steps since it started, the most a plan takes: what is still stuck goes into this report, not to more work.`;
+  if (skipped.length || (open.length && open.every((step) => checksFull(draft, step, rules)))) {
+    const times = rules.maxChecks === 2 ? "twice" : `${rules.maxChecks} times`;
+    return `Work in it was checked as often as a plan allows (each check runs at most ${times} on one piece of work): what did not pass, and any check that did not run again, goes into this report.`;
+  }
   return undefined;
 }
 
@@ -556,54 +589,61 @@ export function lineageOf(draft: { steps: readonly Bounded[] }, stepId: string):
 }
 
 /**
- * How many checks of one kind (verify or review) one piece of work had, along its lineage (`lineageOf`): every attempt
- * of every check of it, the checks a re-plan replaced, fresh checks and their retests and retries included. A retest
- * its owner's change caused (`cause: "amend"`, an attempt redone for an amendment) is not counted.
+ * How many times a check ran on one piece of work (its `verifies` unless given): every attempt along the check's own
+ * replacements (`lineageOf`: the checks it replaced and those that replaced it), retests and retries included, that
+ * checked that work (`Attempt.work`). A retest its owner's change caused (`cause: "amend"`) is not counted. Another check
+ * of the same work has its own count (a fresh check is an added step, under `maxAddedSteps`), and a replacement build is
+ * new work: the checks re-pointed at it start counting again.
  */
-export function checkAttempts(draft: { steps: readonly Bounded[] }, workId: string, kind: string): number {
-  const lineage = lineageOf(draft, workId);
+export function checkAttempts(draft: { steps: readonly Bounded[] }, checkId: string, workId?: string): number {
+  const check = draft.steps.find((row) => row.id === checkId);
+  const work = workId ?? check?.verifies;
+  if (!check || !work) return 0;
+  const chain = lineageOf(draft, checkId);
   return draft.steps
-    .filter((step) => step.kind === kind && step.verifies && lineage.has(step.verifies))
-    .reduce((sum, step) => sum + step.attempts.filter((row) => row.reason !== "amend" && row.reason !== "nudge" && row.cause !== "amend").length, 0);
+    .filter((row) => chain.has(row.id))
+    .reduce((sum, row) => sum + row.attempts.filter((attempt) => (attempt.work ?? row.verifies) === work && attempt.reason !== "amend" && attempt.reason !== "nudge" && attempt.cause !== "amend").length, 0);
 }
+
+/** A revision's problem with its plan's bounds: `plan`, the plan takes no more additions; `check`, only that check is refused. */
+export type BoundsProblem = { text: string; scope: "plan" | "check" };
 
 /**
  * What a revision may add within its plan's bounds (node/plan-tools.ts `node_plan_revise`, node/plans.ts `revisePlan`):
- * nothing at its budget; no more than `maxAddedSteps` its lead added on its own; no check of work checked `maxChecks`
- * times. Each problem tells the lead to report what is done and what failed instead. `adding`: the new steps, a check
- * with the work it checks (after any replacement); `by`: who adds them.
+ * nothing at its budget; no more than `maxAddedSteps` its lead added on its own; no replacement of a check that already
+ * ran `maxChecks` times on its work (a fresh check of it is an added step, under the growth cap). `adding`: the new
+ * steps, a check with the work it checks (after any replacement) and the step it replaces; `by`: who adds them.
  */
 export function boundsProblems(
   plan: { steps: readonly Bounded[]; spent?: Spent },
-  adding: ReadonlyArray<{ id: string; kind: string; verifies?: string | null }>,
+  adding: ReadonlyArray<{ id: string; kind: string; verifies?: string | null; replaces?: string | null }>,
   by: "lead" | "owner",
   rules: Pick<Rules, "maxChecks" | "maxAddedSteps" | "budget">,
-): string[] {
+): BoundsProblem[] {
   if (!adding.length) return [];
   const report = "Add none: leave what is stuck and end this turn with (no reply); the plan reports what is done, what failed and why it stopped once nothing else runs.";
   const over = overBudget(plan, rules);
-  if (over) return [`This plan is at its budget (${over.words}). ${report}`];
-  const problems: string[] = [];
+  if (over) return [{ scope: "plan", text: `This plan is at its budget (${over.words}). ${report}` }];
+  const problems: BoundsProblem[] = [];
   const added = leadAdded(plan.steps);
   if (by === "lead" && rules.maxAddedSteps !== undefined && added + adding.length > rules.maxAddedSteps) {
-    problems.push(`You already added ${added} step(s) to this plan since it started, and ${adding.length} more would pass the most a plan takes (${rules.maxAddedSteps}). ${report}`);
+    problems.push({ scope: "plan", text: `You already added ${added} step(s) to this plan since it started, and ${adding.length} more would pass the most a plan takes (${rules.maxAddedSteps}). ${report}` });
   }
-  const counted = new Map<string, number>();
   for (const step of adding) {
-    if (!rules.maxChecks || !CHECKING_KINDS.has(step.kind) || !step.verifies) continue;
-    const key = `${step.kind}:${[...lineageOf(plan, step.verifies)].sort().join(",")}`;
-    const count = checkAttempts(plan, step.verifies, step.kind) + (counted.get(key) ?? 0);
-    counted.set(key, (counted.get(key) ?? 0) + 1);
+    const old = step.replaces ? plan.steps.find((row) => row.id === step.replaces) : undefined;
+    if (!rules.maxChecks || !old || !CHECKING_KINDS.has(old.kind)) continue;
+    const work = step.verifies ?? old.verifies;
+    const count = work ? checkAttempts(plan, old.id, work) : 0;
     if (count >= rules.maxChecks) {
-      problems.push(`Step “${step.id}” would be ${step.kind} number ${count + 1} of the same work (“${step.verifies}”, its replacements, earlier ${step.kind}s and their retests counted): a plan gives one piece of work at most ${rules.maxChecks}. ${report}`);
+      problems.push({ scope: "check", text: `Step “${step.id}” replaces “${old.id}”, which already ran ${count} times on “${work}”, the most one check gets: do not replace it. Leave it as it is; the report says what did not pass. Other changes to the plan are fine.` });
     }
   }
   return problems;
 }
 
-/** Whether a check's work was checked as often as a plan allows (`Rules.maxChecks`): it starts no more attempts. */
-function checksFull(draft: Pick<Draft, "steps">, step: StepState, rules: Rules): boolean {
-  return Boolean(rules.maxChecks && CHECKING_KINDS.has(step.kind) && step.verifies && checkAttempts(draft, step.verifies, step.kind) >= rules.maxChecks);
+/** Whether a check already ran as often as one may on its work (`Rules.maxChecks`): it starts no more attempts. */
+function checksFull(draft: { steps: readonly Bounded[] }, step: Bounded, rules: Pick<Rules, "maxChecks">): boolean {
+  return Boolean(rules.maxChecks && CHECKING_KINDS.has(step.kind) && step.verifies && checkAttempts(draft, step.id) >= rules.maxChecks);
 }
 
 const credits = (value: number) => String(Math.round(value * 10) / 10);

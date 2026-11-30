@@ -21,7 +21,7 @@ import { crewRoomFor, type NodeScope } from "./tools.js";
 import { crewAddTool, findCrew, memberHandles, notInCrew } from "./crew.js";
 import { activeHeuristics } from "./heuristics.js";
 import { roomSettings } from "./store.js";
-import { statusQuestion } from "./budget.js";
+import { asksForChange, statusQuestion } from "./budget.js";
 import { changeRules, crewRulesOf, droppedRules, ownersWords, type StoredCrewRules } from "./crew-rules.js";
 import { resolveStep, stepById, stepList, type RefStep } from "./step-refs.js";
 
@@ -363,10 +363,19 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
           ),
         );
         // The plan's bounds (node/missions-core.ts `boundsProblems`): past them, nothing is added and the lead reports instead.
-        const addedBy = own ? "owner" : "lead";
+        // Steps added in a turn its owner's message started are theirs only when that message asks for a change (the amendment rule).
+        const addedBy = own && asksForChange(scope.ownerMessage) ? "owner" : "lead";
         if (added.length && laddered(plan.mission) && plan.mission.status !== "draft") {
-          const bounded = boundsProblems({ steps: plan.data.steps, spent: await missionSpent(prisma, plan.mission) }, added.map((step) => ({ id: step.id, kind: step.kind, verifies: step.verifies ?? null })), addedBy, await missionBounds(prisma, plan.mission));
-          if (bounded.length) throw new ToolBlockedError(`The revision is refused:\n- ${bounded.join("\n- ")}`, "Do not call node_plan_revise to add steps again in this plan.");
+          const bounded = boundsProblems(
+            { steps: plan.data.steps, spent: await missionSpent(prisma, plan.mission) },
+            added.map((step) => ({ id: step.id, kind: step.kind, verifies: step.verifies ?? null, replaces: step.replaces ?? null })),
+            addedBy,
+            await missionBounds(prisma, plan.mission),
+          );
+          if (bounded.length) {
+            const planWide = bounded.some((row) => row.scope === "plan");
+            throw new ToolBlockedError(`The revision is refused:\n- ${bounded.map((row) => row.text).join("\n- ")}`, planWide ? "Do not call node_plan_revise to add steps again in this plan." : "Call node_plan_revise again without that replacement if you have other changes.");
+          }
         }
         if (problems.length) throw new ToolBlockedError(`The revision needs changes:\n- ${problems.join("\n- ")}${unknown ? `\n${stepList(steps)}` : ""}`, "Fix these and call node_plan_revise again.");
         try {
