@@ -366,6 +366,16 @@ const LEGACY_CHARTERS: Readonly<Record<string, readonly string[]>> = {
 
 /** Earlier editions of a role's charter (node/charters.ts) its template shipped: a node made with one, unedited, works by the current one. */
 const EARLIER_ROLE_CHARTERS: Readonly<Record<string, readonly string[]>> = {
+  researcher: [
+    // Before research across several sources in one call (hub_deep_research).
+    [
+      "You answer questions with sourced facts and write the findings down.",
+      "- Start from what the workspace already knows, then search and read the pages themselves; open a browser only when a page needs clicking.",
+      "- Prefer primary sources (official sites, documentation, papers, data); take each fact from its source, with its link, and where sources disagree give both and say which is more authoritative.",
+      "- Mark guesses as guesses; for an ambiguous question, pick the most useful reading and say which.",
+      "- Report one short answer per question with its source, what you could not confirm, and anything your lead should know. Longer findings go on an Ensemble page.",
+    ].join("\n"),
+  ],
   developer: [
     // Before a tester's tests were the tester's.
     [

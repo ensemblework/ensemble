@@ -105,7 +105,7 @@ OAuth clients use the same Context Bridge grants and allowlist through named `en
 | Needs me | Reads what waits (`hub_list_approvals`) | Same, and its own cards in the chat | MCP: `ensemble_decisions`, `hub_list_approvals` (read); a run: `ask_person` |
 | Code folders and agent changes | Reads them | Same, plus its own hands on the computer | MCP reads them; a run: its own folder |
 | Trash and Completed | Read them; restore a trashed record | Same | Allowlist: restore a trashed record |
-| The web | `hub_web_search` (with `news` and `freshness`), `hub_read_web_page` (public pages and PDFs, no sign-in or scripts), the research tools `hub_search_papers`, `hub_paper_code`, `hub_related_papers`, `hub_github_repo`, `hub_stock_quote` | Same (the research tools in their tier), plus the browser and capture tools, `web_task`, `browser_shop` | A run: the computer's browser and capture tools |
+| The web | `hub_web_search` (with `news` and `freshness`), `hub_read_web_page` (public pages and PDFs, no sign-in or scripts), the research tools `hub_deep_research` (several sources at once), `hub_search_papers`, `hub_paper_code`, `hub_related_papers`, `hub_github_repo`, `hub_stock_quote` | Same (the research tools in their tier), plus the browser and capture tools, `web_task`, `browser_shop` | A run: the computer's browser and capture tools |
 | Ensemble Node itself | None | Rooms, crews, nodes, routines, memories (`node_*`) | None |
 | Ensemble's web app in a browser | None | Refused (§4) | Told not to (§4) |
 

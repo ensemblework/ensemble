@@ -161,3 +161,10 @@ test("a reviewer checks links with hub_check_links, one call for all; so does a 
     assert.match(sectionText(name), /never open a page just to see that it works\. Read a source only for a claim the work makes from it, once per source/, name);
   }
 });
+
+test("a researcher takes several sources in one call with hub_deep_research; a researcher node from before reads the new line", () => {
+  assert.match(charterFor("researcher"), /Several sources at once: hub_deep_research \(2 to 6 queries in one call\)/);
+  const before = charterFor("researcher").replace(". Several sources at once: hub_deep_research (2 to 6 queries in one call); else search", ", then search");
+  assert.notEqual(before, charterFor("researcher"));
+  assert.equal(charterOf({ charter: before, templateId: "researcher" }), charterFor("researcher"));
+});
