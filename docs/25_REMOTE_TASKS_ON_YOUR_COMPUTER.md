@@ -660,6 +660,8 @@ Request: `web_search {query, freshness? (day, week, month), sites?, market?, max
 
 Requests: `web_read {url? | urls? (up to 10), focus?, maxChars? = 12,000, links?}`, `web_map {url, search?, max? = 100}`.
 
+A Hub chat reaches the same three tools through `web.request` (`capabilities.web` 1, `device-tools/web-request.ts`): `{id, name: web_search | web_read | web_map, input}`, answered once with the tool's result, run in operation `web:chat`; any other name is refused (400), and a computer whose browser is not running says so (503). The Hub asks it before its own search (docs/11).
+
 ##### Read interactive controls
 
 Only controls with their refs (links with where they go), headings, landmarks and short texts, at most 8,000 characters

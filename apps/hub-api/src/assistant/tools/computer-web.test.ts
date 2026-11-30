@@ -8,7 +8,7 @@ import { afterEach, test } from "node:test";
 import "../../runtime/test-env.js";
 import { DEFAULT_SETTINGS } from "@ensemble/shared-types";
 import { fakeNetwork, text, type FakeNetwork } from "../../research/testing.js";
-import { computerSearchInput, setComputerWebForTests } from "./computer-web.js";
+import { agentOwnWeb, computerSearchInput, setComputerWebForTests } from "./computer-web.js";
 
 const { graphTools } = await import("./graph.js");
 const { webPageTools } = await import("./web-page.js");
@@ -78,4 +78,11 @@ test("the computer answers a web.request with web_search, web_read or web_map on
   await answerWebRequest(client, { id: "r1", name: "browser_open", input: { url: "https://example.org" } }, null);
   await answerWebRequest(client, { id: "r2", name: "web_search", input: { query: "x" } }, null);
   assert.deepEqual(answers.map(([id, answer]) => [id, answer.status]), [["r1", 400], ["r2", 503]]);
+});
+
+test("a run that keeps the web to the computer turns the agent's own web tools off too", () => {
+  assert.equal(agentOwnWeb(true), true);
+  assert.equal(agentOwnWeb(false), false);
+  process.env.ENSEMBLE_WEB_LOCAL_ONLY = "1";
+  assert.equal(agentOwnWeb(true), false);
 });

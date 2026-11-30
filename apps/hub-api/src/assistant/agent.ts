@@ -100,6 +100,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import type { Assembled } from "@ensemble/prompts";
 import type { Redis } from "ioredis";
 import { webSearchLimit } from "./tools/graph.js";
+import { agentOwnWeb } from "./tools/computer-web.js";
 
 /** Bodies handed back to the model, so one long note cannot eat the window. */
 export const MAX_TOOL_RESULT_CHARS = 6000;
@@ -784,7 +785,7 @@ async function drive(
     const node = args.subscription?.node === true;
     const nodeTools = node && args.subscription?.ownTools ? args.subscription.nodeTools : undefined;
     // A run that keeps the web to the computer's own search (ENSEMBLE_WEB_LOCAL_ONLY, the free-path measurement) turns the agent's own web off too.
-    const how = { ownWeb: args.subscription?.ownWeb !== false && process.env.ENSEMBLE_WEB_LOCAL_ONLY !== "1", node, ownTools: node ? Boolean(nodeTools) : args.subscription?.ownTools !== false };
+    const how = { ownWeb: agentOwnWeb(args.subscription?.ownWeb !== false), node, ownTools: node ? Boolean(nodeTools) : args.subscription?.ownTools !== false };
     const conversation = agentConversation(messages, agent, how);
     const pendingProjectNames: string[] = [];
     let used = 0;
