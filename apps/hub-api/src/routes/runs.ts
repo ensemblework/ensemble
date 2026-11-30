@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { basename } from "node:path";
 import type { FastifyInstance } from "fastify";
-import { MODULE_DENIED, moduleForPath, hasModule } from "@ensemble/shared-types";
+import { MODULE_DENIED, moduleForPath, hasModule, runPlanUsageOf, usageChanges, type SubscriptionProvider, type UsageChange } from "@ensemble/shared-types";
 import { appendLedger } from "../lib/ledger.js";
 import { hasPrice, providerFor, shownCost, UNPRICED_PROVIDERS } from "../lib/pricing.js";
 import { loadSettings } from "../lib/settings.js";
@@ -140,10 +140,19 @@ function jobFacts(job: JobFactsRow) {
     costUsd: typeof evidence.costUsd === "number" && Number.isFinite(evidence.costUsd) ? evidence.costUsd : null,
     files: (Array.isArray(evidence.files) ? evidence.files : []).slice(0, 200) as Array<{ path: string; added: number; removed: number }>,
     results: Array.isArray(job.results) ? job.results : [],
+    planUsage: runPlanUsage(evidence.planUsage),
     createdAt: job.createdAt.toISOString(),
     startedAt: job.startedAt?.toISOString() ?? null,
     finishedAt: job.finishedAt?.toISOString() ?? null,
   };
+}
+
+/** What a coding agent's run used of the person's plan: each window's change between its readings (docs/30 §8.1). */
+function runPlanUsage(value: unknown): { agent: SubscriptionProvider; changes: UsageChange[]; startedAt: string; endedAt: string } | null {
+  const usage = runPlanUsageOf(value);
+  if (!usage) return null;
+  const changes = usageChanges(usage);
+  return changes.length ? { agent: usage.agent, changes, startedAt: usage.startedAt, endedAt: usage.endedAt } : null;
 }
 
 function median(values: number[]): number | null {

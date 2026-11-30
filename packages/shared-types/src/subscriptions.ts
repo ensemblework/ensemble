@@ -173,15 +173,27 @@ export const SubscriptionModel = z.object({
 });
 export type SubscriptionModel = z.infer<typeof SubscriptionModel>;
 
-/** One of the plan's usage windows as the agent reports it (Codex's 5-hour and weekly limits). */
+/** What a usage window is: the plan's rolling session (Claude's and Codex's 5 hours), a day, a week, a month or billing period, or something else. */
+export const USAGE_KINDS = ["session", "daily", "weekly", "monthly", "other"] as const;
+export type UsageKind = (typeof USAGE_KINDS)[number];
+
+/** One of the plan's usage windows as the agent or its vendor reports it (docs/30 §8.1). */
 export const UsageWindow = z.object({
   id: z.string().min(1).max(40),
-  /** "5-hour limit", "Weekly limit", "Monthly limit". */
+  /** "5-hour limit", "Weekly limit", "Monthly premium requests". */
   label: z.string().min(1).max(60),
   usedPercent: z.number().min(0).max(100),
   /** When the window starts over (ISO time). */
   resetsAt: z.string().max(40).optional(),
   minutes: z.number().int().positive().max(100_000).optional(),
+  /** Older computers leave it out: `usageKind` reads it from `minutes`. */
+  kind: z.enum(USAGE_KINDS).optional(),
+  /** Counted use, when the vendor counts (Copilot's premium requests or AI credits). */
+  used: z.number().min(0).max(1e12).optional(),
+  limit: z.number().min(0).max(1e12).optional(),
+  unit: z.string().min(1).max(40).optional(),
+  /** The window covers one model or pool only ("Opus", "Cursor models"); unset: the whole plan. */
+  scope: z.string().min(1).max(60).optional(),
 });
 export type UsageWindow = z.infer<typeof UsageWindow>;
 
@@ -202,8 +214,12 @@ export const SubscriptionAgent = z.object({
   typedModels: z.boolean().optional(),
   /** Thinking levels the tool takes (Claude Code's --effort), when not per model. */
   efforts: z.array(z.string().max(20)).max(10).optional(),
-  /** How much of the plan's usage windows is used, when the agent reports it. */
-  limits: z.array(UsageWindow).max(6).optional(),
+  /** How much of the plan's usage windows is used, when the agent or its vendor reports it. */
+  limits: z.array(UsageWindow).max(12).optional(),
+  /** When `limits` was read; older computers read it with the check (`checkedAt`). */
+  limitsAt: z.string().max(40).optional(),
+  /** Why there are no `limits`, in words for the person ("Grok did not report usage for this account."). */
+  usageNote: z.string().max(200).nullable().optional(),
   /** Why the check could not finish, in words for the person. */
   problem: z.string().max(300).nullable().optional(),
   checkedAt: z.string().max(40),

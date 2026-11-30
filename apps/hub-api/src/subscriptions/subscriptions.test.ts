@@ -182,11 +182,14 @@ test("Claude's usage windows from get_usage: 5-hour, weekly and per model, in th
     extra_usage: { is_enabled: false, utilization: 3 },
   });
   assert.deepEqual(limits, [
-    { id: "five_hour", label: "5-hour limit", usedPercent: 37.5, minutes: 300, resetsAt: "2026-10-26T05:00:00.000Z" },
-    { id: "seven_day", label: "Weekly limit", usedPercent: 12, minutes: 10_080 },
-    { id: "model:fable", label: "Weekly Fable limit", usedPercent: 80, minutes: 10_080, resetsAt: "2026-10-30T00:00:00.000Z" },
+    { id: "five_hour", label: "5-hour limit", usedPercent: 37.5, kind: "session", minutes: 300, resetsAt: "2026-10-26T05:00:00.000Z" },
+    { id: "seven_day", label: "Weekly limit", usedPercent: 12, kind: "weekly", minutes: 10_080 },
+    { id: "model:fable", label: "Weekly Fable limit", usedPercent: 80, kind: "weekly", minutes: 10_080, scope: "Fable", resetsAt: "2026-10-30T00:00:00.000Z" },
   ]);
   assert.deepEqual(claudeLimits(null), [], "an API key or a cloud provider has no plan windows");
+  const extra = claudeLimits({ extra_usage: { is_enabled: true, used_credits: 1250, monthly_limit: 5000, utilization: 24 } });
+  assert.deepEqual([extra[0]!.id, extra[0]!.usedPercent, extra[0]!.kind], ["extra_usage", 25, "monthly"], "extra usage: its credits against the month's cap");
+  assert.deepEqual(claudeLimits({ extra_usage: { is_enabled: true, monthly_limit: 0, utilization: 0 } }), [], "a zero cap has no share to show");
 });
 
 test("Grok's sign-in and models come from `grok models`; OpenCode's sign-ins from `opencode auth list`; Codex's fast tier from model/list", () => {
@@ -205,9 +208,11 @@ test("Grok's sign-in and models come from `grok models`; OpenCode's sign-ins fro
 test("Codex's usage windows: the 5-hour and weekly limits, the month on Free, and none for one model only", () => {
   const paid = codexLimits({ rateLimits: { limitId: "codex", planType: "plus", primary: { usedPercent: 42.5, resetsAt: 1_800_000_000 }, secondary: { usedPercent: 120, windowDurationMins: 10_080 } } });
   assert.deepEqual(paid, [
-    { id: "primary", label: "5-hour limit", usedPercent: 42.5, minutes: 300, resetsAt: "2027-01-15T08:00:00.000Z" },
-    { id: "secondary", label: "Weekly limit", usedPercent: 100, minutes: 10_080 },
+    { id: "primary", label: "5-hour limit", kind: "session", usedPercent: 42.5, minutes: 300, resetsAt: "2027-01-15T08:00:00.000Z" },
+    { id: "secondary", label: "Weekly limit", kind: "weekly", usedPercent: 100, minutes: 10_080 },
   ]);
+  const member = codexLimits({ rateLimits: { limitId: "codex", primary: { usedPercent: 10 }, individualLimit: { remainingPercent: 70, resetsAt: 1_800_000_000 } } });
+  assert.deepEqual([member[1]!.id, member[1]!.usedPercent, member[1]!.kind], ["individual", 30, "monthly"], "a workspace member's own monthly credit limit");
   assert.equal(codexLimits({ rateLimits: { planType: "free", primary: { usedPercent: 5 } } })[0]!.label, "Monthly limit");
   assert.deepEqual(codexLimits({ rateLimits: { limitId: "gpt-6-astra", primary: { usedPercent: 5 } } }), []);
   assert.equal(codexLimits({ rateLimits: { limitId: "other" }, rateLimitsByLimitId: { codex: { primary: { usedPercent: 7 } } } })[0]!.usedPercent, 7);

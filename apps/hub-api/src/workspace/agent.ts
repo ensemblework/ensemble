@@ -82,6 +82,7 @@ import { appendLive, dropLive } from "./live-log.js";
 import { codeTurnOf, contextTierOf, fastOf, isChatTurn, isCodeAgentTurn, isFolderTrusted, outsideAccessOf, pathCovers, PATH_RULE_SOURCE, PATH_RULE_TOOL, rulesForJob, runModeOf, steerOf, type SandboxStrength } from "./trust.js";
 import { trustChanged } from "./trust-share.js";
 import { askPerson, chatSpecs, DANGEROUS_GIT_CONFIG, loadGrants, opensFiles, outsideReadAllowed, plantedIn, realOutside, refTips, responsesSpecs, runTool, toolSpecs, undoUnapprovedCommits, type JobContext } from "./tools.js";
+import { END_WAIT_MS, planUsageWithin, watchPlanUsage, type PlanUsageWatch } from "./plan-usage.js";
 
 export interface JobControl {
   signal: AbortSignal;
@@ -912,6 +913,8 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
   const counts = { turns: 0, tools: 0, tokensIn: 0, tokensOut: 0 };
   /** What an engine reported at the end: the model that answered and its own cost estimate. */
   let engineTotals: { model: string | null; costUsd: number | null } | null = null;
+  /** A coding agent's readings of the person's plan before and after the run (plan-usage.ts). */
+  let planWatch: PlanUsageWatch | null = null;
   /** Files the run changed, with lines added and removed (no contents): the run's evidence. */
   let changedFiles: ChangedFile[] = [];
   /** An assigned run's acceptance checks' own files and scripts as it started (check-files.ts). */
@@ -1027,6 +1030,7 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
     const engine = job.kind === "code" && isCodeEngine(job.provider);
     const engineName = isCodeEngine(job.provider) ? ENGINE_LABELS[job.provider] : "Claude Code";
     if (engine) {
+      planWatch = watchPlanUsage(job.provider);
       // Local only: a commit made any way (a script, say) is undone at the end. Commits the run may make were judged as they happened.
       const watch = job.delivery === "local" ? await refTips(ctx) : null;
       let enginePromptText: string;
@@ -1236,6 +1240,8 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
       }
       if (!ran) throw new Error(`${engineName} did not run.`);
       notePrompts = null;
+      // The plan's reading after the run, beside the wrap-up.
+      void planWatch?.finish();
       if (codeTurn) {
         await keepCodeTurn(prisma, run.id, codeTurn);
         codeTurnKept = true;
@@ -1458,6 +1464,7 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
   } catch (failure) {
     // An engine that did not return: its session's prompts are noted alongside the wrap-up, never holding it up.
     promptsNote = notePrompts?.().catch(() => undefined) ?? null;
+    void planWatch?.finish();
     const interrupted = interruptionMessage(control.signal);
     if (interrupted) {
       outcome = "interrupted";
@@ -1660,6 +1667,9 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
   if (completion) await saveCompletion(prisma, run.id, completion).catch((failure: unknown) => app.log.warn({ err: failure }, "could not keep the turn's completion record"));
   // The note on the session's prompts lands before the run ends: the next run in the session starts only then.
   await promptsNote;
+  // An interrupted run (the runtime is stopping) does not wait for its reading after; others wait a few seconds.
+  const planUsage = outcome === "interrupted" ? null : await planUsageWithin(planWatch, END_WAIT_MS);
+  const evidence = { files: changedFiles, model: engineTotals?.model ?? answeredBy, costUsd: engineTotals?.costUsd ?? estimatedUsd };
   await prisma.workspaceJob.update({
     where: { id: job.id },
     data: {
@@ -1667,7 +1677,7 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
       finishedAt: new Date(),
       error,
       summary: truncateText(summary, 20_000),
-      evidence: { files: changedFiles, model: engineTotals?.model ?? answeredBy, costUsd: engineTotals?.costUsd ?? estimatedUsd },
+      evidence: { ...evidence, ...(planUsage ? { planUsage } : {}) },
       progress: outcome === "success" ? "Finished" : outcome === "interrupted" ? "Interrupted" : error ? truncateText(error, 200) : "Stopped",
       turns: counts.turns,
       toolCalls: counts.tools,
@@ -1676,6 +1686,12 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
       activeProcess: undefined,
     },
   });
+  // A reading that came after the run ended is kept on the job here (a paired computer's complete has gone already).
+  if (planWatch && !planUsage && outcome !== "interrupted") {
+    void planUsageWithin(planWatch)
+      .then((late) => (late ? prisma.workspaceJob.update({ where: { id: job.id }, data: { evidence: { ...evidence, planUsage: late } } }) : null))
+      .catch((failure: unknown) => harnessWarn(failure, "could not keep the run's plan usage"));
+  }
   dropLive(job.id);
   await endActivity(redis, userId, activityId);
   await recordChoiceOutcome(prisma, job.id).catch(() => undefined);

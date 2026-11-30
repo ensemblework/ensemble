@@ -20,7 +20,7 @@ export type ClaudeRateLimits = {
   seven_day_opus?: Window;
   seven_day_sonnet?: Window;
   model_scoped?: Array<{ display_name?: string; utilization?: number | null; resets_at?: string | null }>;
-  extra_usage?: { is_enabled?: boolean; utilization?: number | null } | null;
+  extra_usage?: { is_enabled?: boolean; utilization?: number | null; used_credits?: number | null; monthly_limit?: number | null } | null;
 } | null;
 
 export type ClaudeControl = {
@@ -28,6 +28,8 @@ export type ClaudeControl = {
   /** The plan Claude Code reports ("pro", "max", "team"), null for an API key or a cloud provider. */
   subscription: string | null;
   limits: UsageWindow[];
+  /** Whether Claude Code answered `get_usage` at all (false: a Claude Code without it, or no answer in time). */
+  usageRead?: boolean;
 };
 
 const HOURS_5 = 5 * 60;
@@ -37,21 +39,26 @@ const WEEK = 7 * 24 * 60;
 export function claudeLimits(rateLimits: ClaudeRateLimits | undefined): UsageWindow[] {
   if (!rateLimits) return [];
   const out: UsageWindow[] = [];
-  const add = (id: string, label: string, window: Window, minutes?: number) => {
+  const add = (id: string, label: string, window: Window, extra: Pick<UsageWindow, "kind" | "minutes" | "scope">) => {
     if (!window || typeof window.utilization !== "number" || !Number.isFinite(window.utilization)) return;
     const resetsAt = typeof window.resets_at === "string" && !Number.isNaN(Date.parse(window.resets_at)) ? new Date(window.resets_at).toISOString() : undefined;
-    out.push({ id: id.slice(0, 40), label: label.slice(0, 60), usedPercent: Math.min(100, Math.max(0, window.utilization)), ...(minutes ? { minutes } : {}), ...(resetsAt ? { resetsAt } : {}) });
+    out.push({ id: id.slice(0, 40), label: label.slice(0, 60), usedPercent: Math.min(100, Math.max(0, window.utilization)), ...extra, ...(resetsAt ? { resetsAt } : {}) });
   };
-  add("five_hour", "5-hour limit", rateLimits.five_hour, HOURS_5);
-  add("seven_day", "Weekly limit", rateLimits.seven_day, WEEK);
-  add("seven_day_opus", "Weekly Opus limit", rateLimits.seven_day_opus, WEEK);
-  add("seven_day_sonnet", "Weekly Sonnet limit", rateLimits.seven_day_sonnet, WEEK);
+  add("five_hour", "5-hour limit", rateLimits.five_hour, { kind: "session", minutes: HOURS_5 });
+  add("seven_day", "Weekly limit", rateLimits.seven_day, { kind: "weekly", minutes: WEEK });
+  add("seven_day_opus", "Weekly Opus limit", rateLimits.seven_day_opus, { kind: "weekly", minutes: WEEK, scope: "Opus" });
+  add("seven_day_sonnet", "Weekly Sonnet limit", rateLimits.seven_day_sonnet, { kind: "weekly", minutes: WEEK, scope: "Sonnet" });
   for (const row of rateLimits.model_scoped ?? []) {
-    const name = (row.display_name ?? "").trim();
-    if (name) add(`model:${name.toLowerCase()}`, `Weekly ${name} limit`, row, WEEK);
+    const name = (row.display_name ?? "").trim().slice(0, 40);
+    if (name && !out.some((window) => window.scope?.toLowerCase() === name.toLowerCase())) add(`model:${name.toLowerCase()}`, `Weekly ${name} limit`, row, { kind: "weekly", minutes: WEEK, scope: name });
   }
-  if (rateLimits.extra_usage?.is_enabled) add("extra_usage", "Extra usage this month", { utilization: rateLimits.extra_usage.utilization ?? null, resets_at: null });
-  return out.slice(0, 6);
+  const extra = rateLimits.extra_usage;
+  if (extra?.is_enabled && extra.monthly_limit !== 0) {
+    // Its credits against the month's cap when both are reported, else Claude's own percentage.
+    const share = typeof extra.used_credits === "number" && typeof extra.monthly_limit === "number" && extra.monthly_limit > 0 ? (extra.used_credits / extra.monthly_limit) * 100 : (extra.utilization ?? null);
+    add("extra_usage", "Extra usage this month", { utilization: share, resets_at: null }, { kind: "monthly" });
+  }
+  return out.slice(0, 12);
 }
 
 /** Asks Claude Code for its models and the plan's usage. Null when it does not answer in time. */
@@ -91,7 +98,7 @@ export function claudeControl(path: string, timeoutMs = 20_000): Promise<ClaudeC
       } else if (message.response.request_id === "ensemble-usage") {
         const usage = message.response.subtype === "success" ? body : {};
         const subscription = typeof usage.subscription_type === "string" && usage.subscription_type.trim() ? usage.subscription_type.trim().slice(0, 60) : null;
-        finish({ models, subscription, limits: usage.rate_limits_available === true ? claudeLimits(usage.rate_limits as ClaudeRateLimits) : [] });
+        finish({ models, subscription, limits: usage.rate_limits_available === true ? claudeLimits(usage.rate_limits as ClaudeRateLimits) : [], usageRead: message.response.subtype === "success" });
       }
     });
     send({ type: "control_request", request_id: "ensemble-init", request: { subtype: "initialize", hooks: null } });

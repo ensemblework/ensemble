@@ -12,6 +12,7 @@ import { LIVE_DEVICE_STATUSES } from "./constants.js";
 import { announceClosedDecisions, expireDeviceDecisions, wakeQueuedDevices } from "./settle.js";
 import { requireVerifiedUser } from "../lib/hosted-access.js";
 import type { RunTotals } from "../remote/contract.js";
+import { runPlanUsageOf } from "@ensemble/shared-types";
 import { observedUpdate } from "../workspace/engines/observed.js";
 import type { StepReport } from "../node/report.js";
 import { keepCodeTurnResult, type CodeTurnResult } from "../workspace/code-turn.js";
@@ -107,7 +108,7 @@ export async function finishDeviceJob(
               toolCalls: totals.toolCalls ?? 0,
               tokensIn: totals.tokensIn ?? 0,
               tokensOut: totals.tokensOut ?? 0,
-              evidence: { files: totals.files.map((file) => ({ ...file, path: redactText(file.path).slice(0, 500) })), model: totals.model ?? null, costUsd: totals.costUsd ?? null, ...(totals.reviewId ? { reviewId: totals.reviewId } : {}) } as Prisma.InputJsonValue,
+              evidence: { files: totals.files.map((file) => ({ ...file, path: redactText(file.path).slice(0, 500) })), model: totals.model ?? null, costUsd: totals.costUsd ?? null, ...(totals.reviewId ? { reviewId: totals.reviewId } : {}), ...(runPlanUsageOf(totals.planUsage) ? { planUsage: runPlanUsageOf(totals.planUsage) } : {}) } as Prisma.InputJsonValue,
               ...observedUpdate(totals.observed),
             }
           : {}),

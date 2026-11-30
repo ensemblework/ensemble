@@ -209,6 +209,32 @@ test("tool JSON renders readable newlines, raw/copy preserve the record, and Sai
   }
 });
 
+test("inside a run: what it used of the person's plan, from the agent's readings before and after; nothing without them", async () => {
+  for (const [planUsage, expected] of [
+    [{ agent: "claude-code", startedAt: "", endedAt: "", changes: [{ id: "five_hour", label: "5-hour limit", kind: "session", points: 3, startedOver: false }, { id: "seven_day", label: "Weekly limit", kind: "weekly", points: 1, startedOver: false }] }, "5-hour 3% · Weekly 1%"],
+    [null, null],
+  ] as const) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: Infinity } } });
+    client.setQueryData(["run", "run-1"], { run, job: { ...job, planUsage } });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <RunPreview runId="run-1" onClose={() => undefined} />
+        </QueryClientProvider>,
+      );
+    });
+    const fact = document.querySelector("[data-run-plan-usage]");
+    assert.equal(fact?.textContent ?? null, expected);
+    if (expected) assert.match(fact!.closest("[title]")?.getAttribute("title") ?? "", /your Claude plan/);
+    await act(async () => root.unmount());
+    host.remove();
+    client.clear();
+  }
+});
+
 test("the checkout fact handles Windows paths, unprepared runs and existing UUID folders without changing the task title", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: Infinity } } });
   const host = document.createElement("div");

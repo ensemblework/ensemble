@@ -50,8 +50,8 @@ import { setAiActivitySink, type AiActivityRow } from "../lib/ai-activity.js";
 import { answerLoginResolve } from "../logins/answer.js";
 import { answerTakeoverControl, answerTakeoverEnd, answerTakeoverStart, endAllTakeovers, takeoverExtend, takeoverInput } from "../takeover/session.js";
 import { parseReport } from "../node/report.js";
-import { ASSISTANT_RELAY_API, ASSISTANT_SESSION_DELETE_API, ASSISTANT_TURNS_API, CLOUD_RUNS_API, CODE_ENGINES, SUBSCRIPTION_PROVIDERS, type CloudAgentState, type SubscriptionAgent, type SubscriptionProvider } from "@ensemble/shared-types";
-import { appPresence, cachedAgents, detectAgents } from "../subscriptions/detect.js";
+import { AGENT_USAGE_API, ASSISTANT_RELAY_API, ASSISTANT_SESSION_DELETE_API, ASSISTANT_TURNS_API, CLOUD_RUNS_API, CODE_ENGINES, runPlanUsageOf, SUBSCRIPTION_PROVIDERS, type CloudAgentState, type SubscriptionAgent, type SubscriptionProvider } from "@ensemble/shared-types";
+import { appPresence, cachedAgents, detectAgents, refreshUsage } from "../subscriptions/detect.js";
 import { cachedCloudAgents, detectCloudAgents } from "../cloud/computer/detect.js";
 import { cloudSpecOf, startCloudRun, syncCloudRuns, webCloudSink } from "../cloud/computer/run.js";
 import { startSetUp, startSignIn } from "../subscriptions/signin.js";
@@ -143,6 +143,8 @@ export async function deviceCapabilities(app: FastifyInstance): Promise<Record<s
     // A deleted Ensemble project's Codex projects here go too (docs/30, In the agents' own apps).
     projectDelete: PROJECT_DELETE_API,
     agents: await agentsNow(),
+    // The plans' usage is read again on its own (`agents.usage`), and each run reports its readings before and after.
+    agentUsage: AGENT_USAGE_API,
     // Runs in the agents' own clouds start here and are synced from here (docs/43), and which clouds can start one now.
     cloudRuns: CLOUD_RUNS_API,
     cloudAgents: await cloudAgentsNow(),
@@ -463,6 +465,8 @@ async function session(app: FastifyInstance, base: string, token: string, parent
         // The person deleted a project 10 minutes ago: the Codex projects Ensemble made for it here go too.
         if (event === "project.delete") void answerProjectDelete(client, data).catch(() => undefined);
         if (event === "agents.refresh") void detectAgents({ force: true }).then(() => detectCloudAgents({ force: true })).then(() => beat(app, client, signal)).catch(fail);
+        // The plans' usage only, read again for the web's usage views (docs/30 §8.1).
+        if (event === "agents.usage") void refreshUsage().then(() => beat(app, client, signal)).catch(fail);
         if (event === "agents.signin") {
           const agent = typeof data === "object" && data !== null ? (data as { agent?: unknown }).agent : null;
           if (SUBSCRIPTION_PROVIDERS.includes(agent as SubscriptionProvider)) {
@@ -956,6 +960,7 @@ async function runTotals(local: WorkspaceJob): Promise<RunTotals> {
     files?: Array<{ path?: unknown; added?: unknown; removed?: unknown; status?: unknown; binary?: unknown }>;
     model?: unknown;
     costUsd?: unknown;
+    planUsage?: unknown;
   };
   const files = (Array.isArray(evidence.files) ? evidence.files : [])
     .filter((file) => typeof file.path === "string")
@@ -981,6 +986,7 @@ async function runTotals(local: WorkspaceJob): Promise<RunTotals> {
     reviewId: (await prisma.codeReview.findUnique({ where: { jobId: local.id }, select: { id: true } }).catch(() => null))?.id ?? null,
     files,
     observed: await observedHere(prisma, local.id).catch(() => ({})),
+    ...(runPlanUsageOf(evidence.planUsage) ? { planUsage: runPlanUsageOf(evidence.planUsage)! } : {}),
   };
 }
 

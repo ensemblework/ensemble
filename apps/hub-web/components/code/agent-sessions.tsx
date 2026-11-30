@@ -7,7 +7,8 @@
  * a thread works in, with its branch; the window's own folder while a thread there is not sent yet), "No
  * folder" and the agent's worktrees. Each thread shows its state, agent, model and how long ago it
  * worked; a running one turns Ensemble's open infinity. Right-click a thread, a project or a folder for what
- * fits it; double-click or F2 renames a thread. At the foot: the theme, the fonts, the shortcuts and the Bin.
+ * fits it; double-click or F2 renames a thread. Above the foot, the AI plans' usage on that computer
+ * (`components/usage/plan-usage.tsx`); at the foot: the theme, the fonts, the shortcuts and the Bin.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isCodeEngine } from "@ensemble/shared-types";
@@ -28,6 +29,7 @@ import { useKeyLabel, useLinkNavigate } from "./quick-open";
 import { refreshThreads, threadMenu, threadState, useCodeThreads, useDeleteThread, useRenameThread, useSeenThreads } from "./agent-actions";
 import { FolderPicker } from "./folder-picker";
 import { ShortcutsButton } from "./ide-chrome";
+import { PlanUsageStrip } from "@/components/usage/plan-usage";
 import { FontsControl, ThemeControl } from "./ide-theme";
 import { ProjectPicker, type ProjectChoice } from "./project-picker";
 
@@ -373,6 +375,7 @@ export function AgentSessions({
         {threads.data && !groups.length && !loading ? <p className="px-3 py-1 text-[12.5px] text-muted">{needle ? "No thread matches." : "No threads yet. Start one above."}</p> : null}
         {worktrees.length && !needle ? <Worktrees rows={worktrees} /> : null}
       </div>
+      {viewOnly ? null : <PlanUsageStrip deviceId={machine?.deviceId ?? null} />}
       <div className="code-sessions-foot">
         <div className="code-foot-tools" role="group" aria-label="Look and keys">
           <ThemeControl compact />

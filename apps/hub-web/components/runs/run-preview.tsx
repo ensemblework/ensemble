@@ -52,6 +52,8 @@ import { duration, modelsSeen, readableTraceValue, sameModel, toolStats, traceEn
 export { RUN_OUTCOME } from "@/lib/run-status";
 import { runCostLabel, runPresentation } from "@/lib/run-status";
 import { TurnStates } from "@/components/code/turn-states";
+import { runUsageText } from "@/components/usage/plan-usage";
+import { SUBSCRIPTION_INFO } from "@ensemble/shared-types";
 
 const LIVE = new Set(["queued", "claimed", "running", "stopping", "waiting_approval"]);
 
@@ -279,6 +281,11 @@ function Facts({ run, job, entries }: { run: RunDetail; job: RunJob | null; entr
       <Fact label="Cost" hint="An estimate: the harness's own, or from token counts and list prices">
         {runCostLabel(run.cost) || "Not reported"}
       </Fact>
+      {job?.planUsage ? (
+        <Fact label="Plan usage" hint={`How much of your ${SUBSCRIPTION_INFO[job.planUsage.agent].label} plan's limits this run used, from the agent's own readings at its start and end. Other use of the plan meanwhile counts too.`}>
+          <span data-run-plan-usage>{runUsageText(job.planUsage)}</span>
+        </Fact>
+      ) : null}
     </div>
   );
 }

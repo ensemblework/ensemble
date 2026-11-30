@@ -12,6 +12,7 @@
  */
 import { z } from "zod";
 import { SealedShape } from "../credentials/seal.js";
+import { RunPlanUsage } from "@ensemble/shared-types";
 
 export const ROUTES = {
   register: "/api/devices/register",
@@ -518,6 +519,8 @@ export const RunTotals = z.object({
     .default([]),
   /** What the engine reported it ran with. */
   observed: ObservedSettings.optional(),
+  /** The agent's readings of the person's plan before and after the run (`agentUsage` 1; workspace/plan-usage.ts). */
+  planUsage: RunPlanUsage.optional().catch(undefined),
 });
 export type RunTotals = z.infer<typeof RunTotals>;
 

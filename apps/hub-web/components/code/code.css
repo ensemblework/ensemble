@@ -1281,6 +1281,35 @@ html[data-ide-resizing="horizontal"] * {
 .agent-more:hover {
   color: var(--ink);
 }
+/* The AI plans' usage above the sessions' foot, as Orca's status bar: mark, bar, "42% 2h 48m · 59% 4d 6h" (plan-usage.tsx). */
+.code-usage {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 10px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  font-size: 11.5px;
+  color: var(--muted);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.code-usage:hover,
+.code-usage.is-open {
+  background: var(--hover);
+  color: var(--ink);
+}
+.code-usage-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+}
+.code-usage-more {
+  padding-left: 23px;
+  font-size: 11px;
+  color: var(--faint);
+}
 /* The sessions' foot: the theme, the fonts and the shortcuts on the left, the Bin on the right. */
 .code-sessions-foot {
   display: flex;
