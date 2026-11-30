@@ -660,7 +660,7 @@ Request: `web_search {query, freshness? (day, week, month), sites?, market?, max
 
 Requests: `web_read {url? | urls? (up to 10), focus?, maxChars? = 12,000, links?}`, `web_map {url, search?, max? = 100}`.
 
-A Hub chat reaches the same three tools through `web.request` (`capabilities.web` 1, `device-tools/web-request.ts`): `{id, name: web_search | web_read | web_map, input}`, answered once with the tool's result, run in operation `web:chat`; any other name is refused (400), and a computer whose browser is not running says so (503). The Hub asks it before its own search (docs/11).
+A Hub chat reaches the same three tools through `web.request` (`capabilities.web` 1, `device-tools/web-request.ts`): `{id, name: web_search | web_read | web_map, input}`, answered once with the tool's result, run in operation `web:chat`. The Hub asks only the acting person's own computer (docs/11). Any other name is refused (400). The computer's policy judges each request as it does a node's call (`webToolScope`, `decide`): public pages pass, unless the owner asks before browsing; then, or for an address on this computer's network, the request is declined (428), since a chat cannot ask there, and the Hub uses its own search. Each request is in the ledger (`web.request.run`, `web.request.declined`) with its tool and target, never its output. The browser starts when first needed; a computer without one says so (503).
 
 ##### Read interactive controls
 

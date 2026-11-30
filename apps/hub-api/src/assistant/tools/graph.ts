@@ -368,7 +368,7 @@ export const graphTools = [
       const local = computerSearchInput({ ...input, ...(sites.length ? { site: sites } : {}) });
       if (local) {
         const answer = await askComputerWeb(ctx, "web_search", local);
-        const results = answer ? computerSearchResults(answer.result) : [];
+        const results = answer ? computerSearchResults(answer.result, input) : [];
         if (answer && (results.length || webLocalOnly())) {
           return toolOk(results.length ? COMPUTER_FOUND(results.length) : computerNothing(answer.summary), { results, provider: "computer", computer: answer.computer, tried: answer.result.tried, note: answer.summary, ...trustForIngested("web") });
         }

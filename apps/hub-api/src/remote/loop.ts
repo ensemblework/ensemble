@@ -406,7 +406,7 @@ async function session(app: FastifyInstance, base: string, token: string, parent
         // A node's own tool call (protocol 6): judged and run here; a lost answer times out on the web.
         if (event === "node.tool.request") void answerNodeToolRequest(app, client, data).catch(() => undefined);
         // A Hub chat's web search or page read, in this browser: free for the Hub (web_search, web_read, web_map only).
-        if (event === "web.request") void answerWebRequest(client, data).catch(() => undefined);
+        if (event === "web.request") void answerWebRequest(app, client, data).catch(() => undefined);
         // A secret typed on the web for this computer's runs: kept here only.
         if (event === "secret.save") void answerSecretSave(client, data).catch(() => undefined);
         // The owner's answer to a sign-in card (B11, protocol 8).

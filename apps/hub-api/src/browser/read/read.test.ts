@@ -74,7 +74,7 @@ test("the browser reads a page its scripts build, or one that refused the fetch;
   const result = await readPages({ urls: ["https://app.example.com/", "https://shop.example.com/item", "https://papers.example.org/p.pdf", "https://private.example/notes"] }, fake);
   assert.deepEqual(result.pages.map((page) => [page.url, page.via]), [["https://app.example.com/", "browser"], ["https://shop.example.com/item", "browser"], ["https://papers.example.org/p.pdf", "pdf"]]);
   assert.equal(result.pages[2]!.markdown, "Page one of the PDF.\n\nPage two.");
-  assert.deepEqual(result.failed, [{ url: "https://private.example/notes", why: "A site your owner never wants captured: not read." }]);
+  assert.deepEqual(result.failed, [{ url: "https://private.example/notes", why: "A site your owner never wants captured: not read.", refused: true }], "marked as the owner's refusal: final wherever it is asked");
   assert.ok(!fake.fetched.includes("https://private.example/notes"), "never fetched");
 });
 

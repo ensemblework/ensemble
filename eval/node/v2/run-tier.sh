@@ -4,7 +4,7 @@
 #
 #   NODE_EVAL_LAB=<eval-v2 folder> eval/node/v2/run-tier.sh [--checkout <dir>] [--tasks <ids>] [--lab <dir>] [--card-delay <s>] [--free-web | --own-web]
 #
-# --free-web: the web only through the paired computer's own search and reading (ENSEMBLE_WEB_LOCAL_ONLY=1): no
+# --free-web: the web only through the paired computer's own search and reading (ENSEMBLE_WEB_LOCAL_ONLY=1, deep research too; news still from the Hub's keyless feeds): no
 # keyed search service, none of the Hub's own search, and the agent's own web tools off (eval-v2/web-stack.md §2.4).
 # --own-web: no keyed search service either, but the rest of the free path on: the computer's own search and reading
 # first, then the Hub's keyless search and the agent's own web tools (what an owner without keys has).

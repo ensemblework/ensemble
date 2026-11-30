@@ -591,8 +591,10 @@ test("hub_web_search and hub_read_web_page ask the owner's computer first (free,
   const { room } = await createNode(mira);
   const nodeId = (await h.prisma.nodeAgent.findFirstOrThrow({ where: { userId: mira.id } })).id;
   const device = computer(laptop.id, key, (request) =>
-    request.name === "web_search"
-      ? { status: 200, body: { ok: true, summary: "2 results.", result: { query: "node.js 24 lts", hits: [{ title: "Node.js 24 (LTS)", url: "https://nodejs.org/en/blog/release/v24.11.0", snippet: "The LTS release.", published: "2025-10-28", source: "nodejs.org", engine: "duckduckgo" }], tried: [{ engine: "duckduckgo", status: "ok", found: 8, about: 1 }], cached: false }, evidence: [], refused: [] } }
+    request.name === "web_read" && String((request.input as { url?: unknown }).url).includes("private.example")
+      ? { status: 200, body: { ok: true, summary: "Read 0 pages.", result: { pages: [], failed: [{ url: (request.input as { url?: unknown }).url, why: "A site your owner never wants captured: not read.", refused: true }] }, evidence: [], refused: [] } }
+      : request.name === "web_search"
+      ? { status: 200, body: { ok: true, summary: "2 results.", result: { query: "node.js 24 lts", hits: [{ title: "Node.js 24 (LTS)", url: "https://nodejs.org/en/blog/release/v24.11.0", snippet: "The LTS release.", published: new Date().toISOString().slice(0, 10), source: "nodejs.org", engine: "duckduckgo" }, { title: "Node.js 24 (LTS) is out", url: "https://nodejs.org/en/blog/announcements/v24", snippet: "Older.", published: "2025-10-28", source: "nodejs.org", engine: "duckduckgo" }], tried: [{ engine: "duckduckgo", status: "ok", found: 8, about: 1 }], cached: false }, evidence: [], refused: [] } }
       : { status: 200, body: { ok: true, summary: "Read 1 page.", result: { pages: [{ url: "https://nodejs.org/en/about/previous-releases", landed: "https://nodejs.org/en/about/previous-releases", title: "Node.js Releases", markdown: "# Node.js Releases\n\nv24 is LTS.", truncated: false, chars: 30, metadata: {}, via: "fetch" }], failed: [] }, evidence: [], refused: [] } },
   );
   try {
@@ -605,18 +607,27 @@ test("hub_web_search and hub_read_web_page ask the owner's computer first (free,
     assert.deepEqual(device.heard[0]!.input, { query: "node.js 24 lts", sites: ["nodejs.org"], freshness: "week" }, "a range that ends today is the computer's freshness");
     const tools = (await replies(mira, room.id, nodeId)).at(-1)!.data.tools as Array<{ name: string; summary: string; state: string }>;
     assert.deepEqual(tools.map((row) => [row.name, row.state]), [["hub_web_search", "ok"], ["hub_read_web_page", "ok"]]);
-    assert.match(tools[0]!.summary, /1 result.*this computer's search/i);
+    assert.match(tools[0]!.summary, /1 result.*this computer's search/i, "the one dated before the days asked is left out");
+
+    // A page the owner's rules refuse on the computer is not read on the server instead: the refusal is final.
+    script = (turn) => (turn.transcript.includes("read the notes") ? { calls: [{ name: "hub_read_web_page", arguments: { url: "https://private.example/notes" } }], then: "Not read." } : { text: "ok" });
+    await say(mira, room.id, "read the notes");
+    const refused = (await replies(mira, room.id, nodeId)).at(-1)!.data.tools as Array<{ name: string; summary: string; state: string }>;
+    assert.equal(refused[0]!.name, "hub_read_web_page");
+    assert.notEqual(refused[0]!.state, "ok");
+    assert.match(refused[0]!.summary, /Not read: A site your owner never wants captured/);
+    assert.equal(device.heard.length, 3, "asked once, on the computer only");
 
     // News stays on the server's feeds: the computer is not asked.
     script = (turn) => (turn.transcript.includes("tech news") ? { calls: [{ name: "hub_web_search", arguments: { query: "tech news", news: true } }], then: "News." } : { text: "ok" });
     await say(mira, room.id, "tech news");
-    assert.equal(device.heard.length, 2);
+    assert.equal(device.heard.length, 3);
 
     // A computer too old for web_search: the server's own search answers, as before.
     await h.prisma.device.update({ where: { id: laptop.id }, data: { capabilities: { folders: ["app"], engines: ["claude-code"], nodeTools: 2, browser: 4, capture: { browser: true } } } });
     script = (turn) => (turn.transcript.includes("search again") ? { calls: [{ name: "hub_web_search", arguments: { query: "node.js 24 lts" } }], then: "Done." } : { text: "ok" });
     await say(mira, room.id, "search again");
-    assert.equal(device.heard.length, 2, "the older computer is not asked");
+    assert.equal(device.heard.length, 3, "the older computer is not asked");
     const again = (await replies(mira, room.id, nodeId)).at(-1)!.data.tools as Array<{ name: string; summary: string }>;
     assert.equal(again[0]!.name, "hub_web_search");
     assert.doesNotMatch(again[0]!.summary, /this computer's search/i);
