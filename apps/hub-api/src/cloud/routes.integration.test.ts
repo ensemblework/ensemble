@@ -226,7 +226,8 @@ test("a tier set to its agent's cloud sends Auto's tasks there when the computer
     return { token: body.token, id: body.device.id };
   };
   try {
-    const studio = await register("Studio", { ...cloudCapabilities([{ id: "codex", ready: true, checkedAt: now() }]), codeAgent: 1 });
+    const studio = await register("Studio", { ...cloudCapabilities([{ id: "codex", ready: true, checkedAt: now() }]), cloudRuns: 2, codeAgent: 1 });
+    const level1 = await register("Laptop", { ...cloudCapabilities([{ id: "codex", ready: true, checkedAt: now() }]), codeAgent: 1 });
     const old = await register("Old laptop", { folders: ["App"], engines: [...CODE_ENGINES] });
     await saveSettings(prisma, user.id, { models: { medium: { provider: "codex", model: "default", effort: "default", cloud: true } } });
     const task = await prisma.task.create({ data: { userId: user.id, title: "Fix login", createdBy: "me", status: "todo" } });
@@ -248,6 +249,8 @@ test("a tier set to its agent's cloud sends Auto's tasks there when the computer
     const thread = await prisma.task.create({ data: { userId: user.id, title: "Login thread", createdBy: "me", status: "todo", sourceRef: `code:${randomBytes(6).toString("hex")}` } });
     const earlier = await prisma.workspaceJob.create({ data: { userId: user.id, taskId: thread.id, kind: "code", status: "succeeded", executionMode: "native", model: "default", provider: "codex", deviceId: studio.id, instructions: "Find the login bug", summary: "It is the redirect in auth.ts." } });
     const turn = { kind: "code", engine: "codex", instructions: "Fix it and add a test", deviceId: studio.id, target: "cloud", cloud: {}, chat: true, surface: "code", folder: "~/app", markDone: false, branchMode: "as-is" };
+    const tooOld = await app.inject({ method: "POST", url: "/api/agent/assign", headers, payload: { ...turn, deviceId: level1.id, taskId: thread.id, continueFromJobId: earlier.id } });
+    assert.match(tooOld.json().error, /Laptop is too old to start Codex cloud from the Agents tab/, "a computer that starts cloud runs but not a thread's");
     const sent = await app.inject({ method: "POST", url: "/api/agent/assign", headers, payload: { ...turn, taskId: thread.id, continueFromJobId: earlier.id } });
     assert.equal(sent.statusCode, 201, sent.body);
     const cloudTurn = await prisma.workspaceJob.findUniqueOrThrow({ where: { id: (sent.json() as { jobId: string }).jobId } });

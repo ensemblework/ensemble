@@ -18,7 +18,7 @@
  * drawn with Ensemble's own components.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CLOUD_OFFERS, isCloudAgent, isCodeEngine, type CodeEngine, type PageMention } from "@ensemble/shared-types";
+import { CLOUD_OFFERS, computerStartsCloudTurns, isCloudAgent, isCodeEngine, type CodeEngine, type PageMention } from "@ensemble/shared-types";
 import { cloudJobTone, cloudSetupNeed, cloudStarters } from "@/lib/cloud-runs";
 import { CloudRunLine } from "@/components/agent/cloud-run";
 import {
@@ -1262,7 +1262,8 @@ function Composer({
   const cloudOffer = cloudEngine ? CLOUD_OFFERS[cloudEngine] : null;
   const cloudOn = Boolean(cloudEngine) && !forking && (savedCloud ?? (profile?.target === "cloud" && profile.engine === cloudEngine));
   const pairedDevices = devices.data?.devices ?? [];
-  const starters = cloudEngine ? cloudStarters(cloudEngine, pairedDevices) : [];
+  // An Agents-tab message needs a computer whose Ensemble starts one in a cloud (cloudRuns 2).
+  const starters = cloudEngine ? cloudStarters(cloudEngine, pairedDevices.filter((row) => computerStartsCloudTurns(row.capabilities))) : [];
   const starter = starters.find((row) => row.id === deviceId) ?? starters.find((row) => row.state?.ready !== false && row.online) ?? starters[0] ?? null;
   const cloudBlocker = !cloudOn || !cloudOffer || !devices.data
     ? null

@@ -440,9 +440,9 @@ async function createDeviceJob(
   const owner = runner ?? userId;
   // A cloud run (docs/43): the computer only starts it and follows it, so it holds no folder and takes no turn with other runs.
   const cloudAgent = body.target === "cloud" && isCloudAgent(body.engine) ? body.engine : null;
-  if (cloudAgent) await cloudComputer(prisma, owner, body.deviceId!, cloudAgent);
   // A turn of the Code tab's agent names the folder it works in there by its path, or none: a new folder in that computer's workspace.
   const codeTurn = body.chat === true && body.surface === "code";
+  if (cloudAgent) await cloudComputer(prisma, owner, body.deviceId!, cloudAgent, codeTurn);
   const codeFolder = codeTurn && body.folder?.trim() ? codeFolderPath(body.folder) : undefined;
   // In its cloud, a thread's next message starts a new session there with the thread so far; nothing continues on the computer.
   const continueFromJobId = cloudAgent ? undefined : body.continueFromJobId;

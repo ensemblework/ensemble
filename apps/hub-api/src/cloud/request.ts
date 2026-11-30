@@ -11,6 +11,7 @@ import {
   CloudPlace,
   ENGINE_LABELS,
   computerStartsCloudRuns,
+  computerStartsCloudTurns,
   githubRepoOf,
   isCloudAgent,
   isCodeEngine,
@@ -76,13 +77,16 @@ export function cloudRefusal(body: CloudAssign, local = process.env.ENSEMBLE_DES
   return null;
 }
 
-/** The computer that starts the run: it must take cloud runs, and its check of the agent must not say it cannot. */
-export async function cloudComputer(prisma: PrismaClient, ownerId: string, deviceId: string, agent: CloudAgent): Promise<{ name: string }> {
+/**
+ * The computer that starts the run: it must take cloud runs (an Agents-tab message's too, for `turn`), and its check
+ * of the agent must not say it cannot.
+ */
+export async function cloudComputer(prisma: PrismaClient, ownerId: string, deviceId: string, agent: CloudAgent, turn = false): Promise<{ name: string }> {
   const device = await prisma.device.findFirst({ where: { id: deviceId, userId: ownerId, revokedAt: null }, select: { name: true, capabilities: true } });
   if (!device) throw new GuardError("That computer is not paired.");
   const offer = CLOUD_OFFERS[agent];
-  if (!computerStartsCloudRuns(device.capabilities)) {
-    throw new GuardError(`Ensemble on ${device.name} is too old to start ${offer.name}. Update it there (\`ensemble update\`), then assign again.`);
+  if (!(turn ? computerStartsCloudTurns(device.capabilities) : computerStartsCloudRuns(device.capabilities))) {
+    throw new GuardError(`Ensemble on ${device.name} is too old to start ${offer.name}${turn ? " from the Agents tab" : ""}. Update it there (\`ensemble update\`), then ${turn ? "send" : "assign"} again.`);
   }
   const state = parseCloudAgents(device.capabilities).find((row) => row.id === agent);
   if (state && !state.ready) throw new GuardError(`${device.name} cannot start ${offer.name} yet: ${(state.problem ?? offer.needs).replace(/\.$/, "")}.`);

@@ -4,6 +4,8 @@ import { CODE_ENGINES } from "./subscriptions.js";
 import { RunProfile } from "./assistant.js";
 import {
   CLOUD_OFFERS,
+  computerStartsCloudRuns,
+  computerStartsCloudTurns,
   CloudPlace,
   cloudOutcome,
   cloudRunOf,
@@ -69,4 +71,12 @@ test("a cloud run's state and a profile's cloud choice are validated", () => {
   const profile = RunProfile.parse({ id: "p", name: "Cloud", engine: "codex", target: "cloud", cloud: { environment: "octo/app" } });
   assert.equal(profile.target, "cloud");
   assert.equal(RunProfile.parse({ id: "p", name: "Local" }).target, undefined);
+});
+
+test("a computer starts cloud runs from cloudRuns 1, and an Agents-tab message's from 2", () => {
+  assert.equal(computerStartsCloudRuns({ cloudRuns: 1 }), true);
+  assert.equal(computerStartsCloudTurns({ cloudRuns: 1 }), false);
+  assert.equal(computerStartsCloudTurns({ cloudRuns: 2 }), true);
+  assert.equal(computerStartsCloudRuns({}), false);
+  assert.equal(computerStartsCloudRuns(null), false);
 });
