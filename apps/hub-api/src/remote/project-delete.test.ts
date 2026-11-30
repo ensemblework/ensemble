@@ -149,4 +149,11 @@ test("a node's deletion asks for its folder too, and the answer says what happen
     { id: "req-3", answer: { status: 200, body: { deleted: true, found: 0, owed: false } } },
   ]);
   assert.equal(folders.length, 2, "a project's own deletion leaves its folder");
+
+  // The folder goes first, in a moment, and Codex failing (it can take a minute) never keeps it.
+  const order: string[] = [];
+  const slowCodex = async () => (order.push("codex"), Promise.reject(new Error("The agent did not confirm deletion in time.")));
+  await answerProjectDelete(client as never, { id: "req-4", projectId: PROJECT, folder: true }, slowCodex, async (projectId) => (order.push("folder"), removeFolder(projectId)));
+  assert.deepEqual(order, ["folder", "codex"]);
+  assert.deepEqual(answers.at(-1), { id: "req-4", answer: { status: 409, body: { error: "The agent did not confirm deletion in time.", folder: "removed" } } });
 });

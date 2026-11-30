@@ -2,7 +2,7 @@
  * The person deleted an Ensemble project (docs/30, In the agents' own apps): the Codex projects Ensemble
  * made for it on this computer, found by Ensemble's id in their metadata, leave the ChatGPT app's sidebar
  * and then Codex (`removeCodexAppProjects`). The project's folder and its agents' sessions stay. For a
- * deleted Ensemble Node (`folder`), its project folder in the workspace goes too, with its entry in the
+ * deleted Ensemble Node (`folder`), its project folder in the workspace goes too, first and whatever Codex answers, with its entry in the
  * index, while it holds nothing but Ensemble's own files (workspace/agent-projects.ts `removeProjectFolder`).
  */
 import { z } from "zod";
@@ -58,13 +58,24 @@ export async function answerProjectDelete(
   if (!id) return;
   if (parsed.success && !(await claimedHere(client, id))) return;
   let answer: CodeAnswer;
+  // A deleted node's folder goes first, in a moment: the Codex projects can take a while (Codex starts twice), and
+  // their failing never keeps the folder (the web asks again for them; the folder is gone by then, `none`).
+  let folder: FolderRemoval | null = null;
+  let folderError: string | null = null;
+  if (parsed.success && parsed.data.folder) {
+    try {
+      folder = await removeFolder(parsed.data.projectId);
+    } catch (error) {
+      folderError = error instanceof Error ? error.message : "The project folder could not be removed.";
+    }
+  }
+  const said = folder ? { folder: folder.result, ...(folder.why ? { kept: folder.why } : {}) } : folderError ? { folder: "failed", kept: folderError } : {};
   try {
     if (!parsed.success) throw new Error("Invalid project deletion request.");
     const removed = await remove(parsed.data.projectId);
-    const folder = parsed.data.folder ? await removeFolder(parsed.data.projectId) : null;
-    answer = { status: 200, body: { deleted: true, ...removed, ...(folder ? { folder: folder.result, ...(folder.why ? { kept: folder.why } : {}) } : {}) } };
+    answer = { status: 200, body: { deleted: true, ...removed, ...said } };
   } catch (error) {
-    answer = { status: 409, body: { error: error instanceof Error ? error.message : "This computer could not delete the project's Codex projects." } };
+    answer = { status: 409, body: { error: error instanceof Error ? error.message : "This computer could not delete the project's Codex projects.", ...said } };
   }
   await client.answerCode(id, answer);
 }
