@@ -1030,7 +1030,8 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
     // A failed turn after it started a run leaves the step to that run.
     if (step && result.interrupted) await finishStep(app, step.planId, step.stepId, { status: "stopped", result: "Stopped." });
     else if (step && (await stepPending(prisma, step.planId, step.stepId))) await stepProgress(prisma, step.planId, step.stepId, "Waiting for its agent run.");
-    else if (step) await finishStep(app, step.planId, step.stepId, { status: "blocked", result: `@${node.slug} could not do its step: ${result.content}` });
+    // Its turn failed (its session or model ended it): the step starts again once by itself (missions-core.ts `tryAgain`).
+    else if (step) await finishStep(app, step.planId, step.stepId, { status: "blocked", result: `@${node.slug} could not do its step: ${result.content}`, infra: "turn_failed" });
     else {
       // What the turn captured before it failed still reaches its owner (where only they read).
       const captured = !result.interrupted && room.kind !== "task" ? takeTurnMedia(turn.id) : [];
@@ -1076,7 +1077,8 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
       } else if (!stepRecord?.nudged && (await nudgeStep(app, step.planId, step.stepId))) {
         if (said) await stepProgress(prisma, step.planId, step.stepId, said);
       } else {
-        await finishStep(app, step.planId, step.stepId, { status: "blocked", outcome: "unverified", result: said ? `Not reported (prose only): ${said}` : `@${node.slug} ended its step without a report.` });
+        // Asked once and still nothing: with no words at all the step starts again once by itself (missions-core.ts `tryAgain`).
+        await finishStep(app, step.planId, step.stepId, said ? { status: "blocked", outcome: "unverified", result: `Not reported (prose only): ${said}` } : { status: "blocked", outcome: "unverified", result: `@${node.slug} ended its step without a report.`, infra: "no_report" });
       }
     }
     if (held.length) await holdCalls(app, node, room, conversationId, fromNonOwner, turn.private, lineage, held, planTag);
@@ -1166,6 +1168,9 @@ async function budgeted(
   const changedPlan = input.kind === "report" ? input.wentOn : input.tools.some((call) => call.state !== "failed" && PLAN_TOOLS.has(call.name));
   // The owner's own message asked something: the answer is a direct reply, whatever else the turn did.
   const asked = input.trigger?.authorKind === "human" && input.trigger.userId === node.userId && asksSomething(input.trigger.body);
+  // One voice: a member speaks to the owner only when their message named it alone; else its working step's line takes its words.
+  const addressed = lead || (await addressedAlone(prisma, node, input.turn, input.trigger));
+  const memberStep = lead || addressed ? null : await memberWorkingStep(prisma, node, room, input.privateTo);
   const verdict = postVerdict({
     crew: true,
     lead,
@@ -1176,6 +1181,9 @@ async function budgeted(
     since: since.map((row) => row.body),
     mine: since.filter((row) => row.authorNodeId === node.id).map((row) => row.body),
     asked,
+    member: !lead,
+    addressed,
+    memberStep: Boolean(memberStep),
     limits,
   });
   if (verdict.action === "post") {
@@ -1185,9 +1193,50 @@ async function budgeted(
     if (input.kind === "unblock" && input.turn.planId && input.unblockSteps.length) await mutateMission({ prisma, app }, input.turn.planId, (draft) => (ownerAsked(draft, input.unblockSteps, new Date().toISOString()).length ? undefined : false));
     return input.text;
   }
-  if (verdict.action === "note" && plan) await notePlan(app, plan.id, noteLine(input.text));
-  await recordDecision(app, { userId: node.userId, nodeId: node.id, turnId: input.turn.id, kind: "posting", inputs: { roomId: room.id, turn: turnKind, lead, planId: plan?.id ?? null, since: since.length, streak: limits.streak }, choice: { action: verdict.action, why: verdict.why } });
+  if (verdict.action === "note" && verdict.why === "member" && memberStep) await stepProgress(prisma, memberStep.planId, memberStep.stepId, input.text);
+  else if (verdict.action === "note" && plan) await notePlan(app, plan.id, noteLine(input.text));
+  await recordDecision(app, {
+    userId: node.userId,
+    nodeId: node.id,
+    turnId: input.turn.id,
+    kind: "posting",
+    inputs: { roomId: room.id, turn: turnKind, lead, planId: plan?.id ?? memberStep?.planId ?? null, since: since.length, streak: limits.streak, ...(lead ? {} : { addressed, step: memberStep?.stepId ?? null }) },
+    choice: { action: verdict.action, why: verdict.why },
+  });
   return "";
+}
+
+/**
+ * Whether the owner's message behind a crew member's turn addressed that member alone, as the router decided it (the
+ * nodes it woke by name for that message, node/router.ts: a paused or inactive node named beside it is not woken), or
+ * among several in an independent round; or the owner answered the member's own card. Then the member answers them itself
+ * (node/budget.ts, one voice). The message is the turn's trigger, or for the end of a run outside a plan, the one its run
+ * card answered.
+ */
+async function addressedAlone(prisma: PrismaClient, node: NodeAgent, turn: NodeTurn, trigger: NodeMessage | null): Promise<boolean> {
+  if (turn.reason === "approval") return true;
+  let message: Pick<NodeMessage, "id" | "authorKind" | "userId" | "kind" | "data"> | null = trigger?.authorKind === "human" ? trigger : null;
+  const runId = turn.reason === "run" && !turn.planId ? /^run:([0-9a-f-]{36}):end$/.exec(turn.operationId ?? "")?.[1] : undefined;
+  if (!message && runId) {
+    const run = await prisma.nodeRun.findUnique({ where: { id: runId }, select: { messageId: true, nodeId: true } });
+    const card = run?.messageId && run.nodeId === node.id ? await prisma.nodeMessage.findUnique({ where: { id: run.messageId }, select: { rootMessageId: true } }) : null;
+    message = card?.rootMessageId ? await prisma.nodeMessage.findUnique({ where: { id: card.rootMessageId }, select: { id: true, authorKind: true, userId: true, kind: true, data: true } }) : null;
+  }
+  if (!message || message.authorKind !== "human" || message.userId !== node.userId || message.kind !== "text") return false;
+  // The router's decision: the nodes it woke by name for that message (each once, whatever retries its turns had).
+  const woken = new Set((await prisma.nodeTurn.findMany({ where: { triggerMessageId: message.id, reason: "mentioned" }, select: { nodeId: true } })).map((row) => row.nodeId));
+  if (!woken.has(node.id)) return false;
+  return woken.size === 1 || Boolean(independentRound(message)?.nodeIds.includes(node.id));
+}
+
+/** A crew member's working step in a live plan of this conversation (the latest), whose line can take its words. */
+async function memberWorkingStep(prisma: PrismaClient, node: NodeAgent, room: NodeRoom, privateTo: string[] | null): Promise<{ planId: string; stepId: string } | null> {
+  const step = await prisma.nodeStep.findFirst({
+    where: { nodeId: node.id, status: "working", mission: { originRoomId: room.id, originPrivate: Boolean(privateTo), status: { in: ["running", "replanning", "reporting"] } } },
+    orderBy: { startedAt: "desc" },
+    select: { missionId: true, id: true },
+  });
+  return step ? { planId: step.missionId, stepId: step.id } : null;
 }
 
 /** One owner-only card with the writes a turn held for approval. */

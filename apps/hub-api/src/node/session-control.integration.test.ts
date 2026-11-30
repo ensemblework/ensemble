@@ -968,6 +968,46 @@ test("a watchdog note on a plan step's run reaches the step's own lane; its node
   assert.deepEqual([step.status, step.result], ["blocked", "Stopped, as my owner asked."]);
 });
 
+test("one voice (crew-day): a watchdog note on a member's plan-step run that already ended reaches the member in the crew's conversation, and its words go on its step's line, never in the chat", async () => {
+  const mira = await person("Mira");
+  const { key } = await laptopFor(mira, "Mira's laptop");
+  const lead = await createNode(mira, "manager");
+  const coder = await createNode(mira, "feature-engineer");
+  const made = await mira.inject({ method: "POST", url: "/api/node/crews", payload: { title: "Day crew", nodeIds: [lead.node.id, coder.node.id], leadNodeId: lead.node.id } });
+  assert.equal(made.statusCode, 201, made.body);
+  const crew = json(made).room as { id: string };
+  const unasked = "Implementation is queued, and the tester is working. Verification and review are still waiting.";
+  script = (turn) => {
+    if (turn.slug === "manager" && turn.transcript.includes("build textstats")) return { calls: [crewPlan([{ to: "builder", brief: "Build textstats.py in the ensemble folder.", kind: "build" }])], then: "Planned." };
+    if (turn.slug === "manager" && turn.transcript.includes("status?")) return { text: "In progress: @builder is building it." };
+    if (turn.slug === "builder" && turn.transcript.includes("Your step in")) return startCall("Build textstats", "Build textstats.py.");
+    // The coder's watchdog note in the crew's conversation: it reads the owner's "status?" there and answers it.
+    if (turn.slug === "builder" && turn.transcript.includes("changed files outside its folder")) return { text: unasked };
+    return { text: "(no reply)" };
+  };
+  await say(mira, crew.id, "build textstats");
+  const job = await newestJob(mira);
+  const run = await h.prisma.nodeRun.findUniqueOrThrow({ where: { jobId: job.id } });
+  assert.ok(run.planId && run.planStep, "the run does the coder's plan step");
+  const spec = (await claim(key))!;
+  await say(mira, crew.id, "status?");
+  // The run ends having written a scratch file in /tmp (crew-day: /tmp/textstats-missing.out); its end is not read yet,
+  // so the step still works, as the coder's did while its change run waited.
+  await complete(key, spec, "succeeded", { files: [{ path: "/tmp/textstats-missing.out", added: 1, removed: 0 }, { path: "textstats.py", added: 40, removed: 0 }] });
+  await checkSessions(h.app);
+  await settleTurns();
+  const attention = await h.prisma.nodeTurn.findFirstOrThrow({ where: { nodeId: coder.node.id, reason: "attention" } });
+  assert.deepEqual([attention.roomId, attention.planId, attention.planStep], [crew.id, null, null], "the path of finding 13: a conversation turn of the member in the crew's room, not its step's lane");
+  assert.ok(seen.some((row) => row.slug === "builder" && row.transcript.includes("changed files outside its folder")), "the member took the note");
+  const texts = (await read(mira, crew.id)).filter((row) => row.kind === "text" && row.authorNodeId);
+  assert.deepEqual(texts.map((row) => row.authorNodeId), [lead.node.id], "one voice: only the lead wrote to the owner");
+  assert.ok(!texts.some((row) => row.body === unasked));
+  const step = await h.prisma.nodeStep.findUniqueOrThrow({ where: { missionId_id: { missionId: run.planId!, id: run.planStep! } } });
+  assert.equal(step.progress, unasked, "its words are on its step's line, which its lead's board and the plan card show");
+  const posting = await h.prisma.nodeDecision.findFirst({ where: { nodeId: coder.node.id, kind: "posting" } });
+  assert.deepEqual(posting?.choice, { action: "note", why: "member" }, "recorded as a posting decision");
+});
+
 async function ask(key: Device, spec: Spec, title: string, extra: Record<string, unknown> = {}) {
   const response = await key.inject({ method: "POST", url: `/api/devices/self/jobs/${spec.id}/ask`, payload: { leaseToken: spec.leaseToken, title, event: "question", tier: "ordinary", ...extra } });
   assert.equal(response.statusCode, 201, response.body);

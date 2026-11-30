@@ -11,7 +11,11 @@ import { ResearchError } from "../../research/http.js";
 import { trustForIngested } from "../../bridge/text.js";
 import { paperCode, relatedPapers, searchPapers, type CodeRepo, type Paper } from "../../research/papers.js";
 import { stockQuotes } from "../../research/quotes.js";
-import { defineTool, toolOk, ToolBlockedError, type AnyHubTool } from "../types.js";
+import { deepNote, deepResearch, deepSummary, type DeepDeps } from "../../research/deep.js";
+import { newsSearch, searchMarket, webSearchFrom } from "../../workspace/research.js";
+import { readWebPage } from "./web-page.js";
+import { WEB_SEARCHES_PER_TURN } from "./graph.js";
+import { defineTool, toolOk, ToolBlockedError, type AnyHubTool, type ToolContext } from "../types.js";
 
 /** A service's refusal as the model reads it: what failed, and what to do instead. */
 async function guarded<T>(work: () => Promise<T>, remedy: string): Promise<T> {
@@ -33,6 +37,88 @@ const repoLine = (repo: CodeRepo) => `${repo.fullName} (${repo.confidence}${repo
 const WEB = trustForIngested("web");
 
 const PaperRef = z.string().min(3).max(400).describe("The paper: its arXiv id (2407.08608), an arxiv.org link, a DOI, or its title.");
+
+/** Tests stand in for the searches and the page reads of hub_deep_research. */
+let deepDeps: ((input: { market: string | null; news: boolean; freshness?: "day" | "week" | "month" }) => DeepDeps) | null = null;
+export function setDeepResearchForTests(deps: DeepDeps | null): void {
+  deepDeps = deps ? () => deps : null;
+}
+
+/** Deep research calls one turn may make: each is up to 12 searches and 8 page reads. */
+export const DEEP_CALLS_PER_TURN = 2;
+
+/** The sites the owner never wants captured, on their own computer (remote.json); none on a server without them. */
+async function neverCaptured(): Promise<(url: string) => string | null> {
+  try {
+    const [{ loadSettings }, { siteRule }] = await Promise.all([import("../../remote/store.js"), import("../../browser/privacy.js")]);
+    const never = loadSettings().captureSites.never;
+    if (!never.length) return () => null;
+    return (url) => (siteRule(url, { neverCapture: never }) === "never" ? "A site your owner never wants captured: not read." : null);
+  } catch {
+    return () => null;
+  }
+}
+
+/**
+ * hub_deep_research with its count of calls: a turn's own (a node's turn builds its tools afresh, node/tools.ts),
+ * else the Hub chat turn's (`ctx.turn`). Without either, no count (a test, a catalog listing).
+ */
+function deepResearchTool(own: { deepResearchCalls?: number } | null) {
+  return defineTool({
+    name: "hub_deep_research",
+    area: "context",
+    description:
+      "Research across several sources in one call: give the question and 2 to 6 short search queries that cover it (3 to 8 words each, as a person types: different angles, the official source's name, the year when it matters). " +
+      `It runs the searches at once, reads the best pages (two per query by default, at most two per site, eight in all, within 45 seconds) and returns, numbered, each page's title, link, date and its passages about the question. Two calls a turn at most. ` +
+      "Answer from them, citing each source by its link; call again with new queries for what is still open. Use it for a brief, a comparison or several sources; one fact needs only hub_web_search.",
+    input: z.object({
+      question: z.string().min(3).max(500).optional().describe("What the research must answer, in a sentence or two (default: the queries)."),
+      queries: z.array(z.string().min(2).max(200)).min(1).max(6).describe("2 to 6 short search queries (3 to 8 words, as a person types), each a different angle on the question; one may name a site (site:developer.apple.com foundation models)."),
+      perQuery: z.number().int().min(1).max(3).optional().describe("Pages read per query (default 2)."),
+      news: z.boolean().optional().describe("true to search the news (dated stories) instead of the web."),
+      freshness: z.enum(["day", "week", "month"]).optional().describe("Only results from the past day, week or month."),
+      market: z.string().max(10).optional().describe("A market such as en-US or en-IN when results depend on the country."),
+    }),
+    isWrite: false,
+    risk: "low",
+    async run(ctx: ToolContext, input) {
+      const counted = own ?? ctx?.turn ?? null;
+      if (counted && (counted.deepResearchCalls ?? 0) >= DEEP_CALLS_PER_TURN) {
+        return toolOk(`That is two deep research calls this turn already: answer from what they found, or read a page you know with hub_read_web_page.`, { sources: [] });
+      }
+      // In the Hub chat every engine search counts against the turn's searches, a retry too.
+      let maxSearches: number | undefined;
+      if (ctx?.turn) {
+        const limit = ctx.turn.webSearchLimit ?? WEB_SEARCHES_PER_TURN;
+        maxSearches = Math.max(0, limit - ctx.turn.webSearches);
+        if (input.queries.length > maxSearches) {
+          return toolOk(`That is more searches than this turn has left (${maxSearches}). Use fewer queries, or answer with what you found.`, { sources: [] });
+        }
+      }
+      if (counted) counted.deepResearchCalls = (counted.deepResearchCalls ?? 0) + 1;
+      const market = searchMarket(input.market);
+      const deps: DeepDeps = deepDeps?.({ market, news: input.news === true, freshness: input.freshness }) ?? {
+        search: async (query, signal) =>
+          input.news
+            ? (await newsSearch(query, { market, freshness: input.freshness ?? "week", signal })).hits
+            : (await webSearchFrom(query, { market, signal, ...(input.freshness ? { freshness: input.freshness } : {}) })).hits,
+        read: (url, focus, signal) => readWebPage(url, focus, { signal }),
+        refuse: await neverCaptured(),
+      };
+      const question = input.question ?? input.queries.join("; ");
+      const found = await deepResearch({ question, queries: input.queries, perQuery: input.perQuery, ...(maxSearches !== undefined ? { maxSearches } : {}) }, deps);
+      if (ctx?.turn) ctx.turn.webSearches += found.searched;
+      // The passages only in the data, marked untrusted; the summary is Ensemble's own line.
+      return toolOk(deepSummary(found, question), { ...found, note: deepNote(found), ...WEB });
+    },
+  });
+}
+
+/** Ensemble's research tools for one node turn: its own count of deep research calls. */
+export function nodeResearchTools(): AnyHubTool[] {
+  const own = { deepResearchCalls: 0 };
+  return researchTools.map((tool) => (tool.name === "hub_deep_research" ? deepResearchTool(own) : tool));
+}
 
 export const researchTools: AnyHubTool[] = [
   defineTool({
@@ -162,6 +248,7 @@ export const researchTools: AnyHubTool[] = [
       });
     },
   }),
+  deepResearchTool(null),
 ];
 
 export const RESEARCH_TOOL_NAMES: readonly string[] = researchTools.map((tool) => tool.name);

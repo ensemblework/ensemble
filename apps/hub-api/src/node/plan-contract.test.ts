@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assignmentPlan, BRIEF_MAX, mergeConstraints, renderConstraints, selfWorkProblems, specTestProblems, StepInput, validatePlan, type PlanShape } from "./plan-contract.js";
+import { assignmentPlan, BRIEF_MAX, mergeConstraints, renderConstraints, repointReplaced, selfWorkProblems, specTestProblems, StepInput, validatePlan, type PlanShape } from "./plan-contract.js";
 
 const req = (id: string, acceptance: string[] = []) => ({ id, acceptance: acceptance.map((a) => ({ id: a })) });
 const step = (id: string, kind: string, requirementIds: string[], after: string[] = [], verifies?: string) => ({ id, kind, requirementIds, after, ...(verifies ? { verifies } : {}) });
@@ -204,4 +204,39 @@ test("with parallel worktrees or snapshots, tests from the spec are written by t
   // Serial: the check writes and runs the tests after the build.
   const serial: PlanShape = { requirements: [req("graphkit", ["bfs"])], deferred: [], constraints: { parallel: "worktrees", folder: "~/graphkit" }, steps: [step("b1", "build", ["graphkit"]), step("v1", "verify", ["graphkit"], ["b1"], "b1")] } as PlanShape;
   assert.deepEqual(validatePlan(serial), []);
+});
+
+test("graphkit-plain (finding 14): a revision that hands the stuck build to the tests' own author says how to keep it the builder's; its new steps follow a step it replaces to the replacement", () => {
+  // The lead's re-plan: the tester makes tests/ discoverable, replacing @coder's blocked build; the plan's check of the build follows it.
+  const steps = [
+    { id: "s2", kind: "build", after: [], verifies: null, who: "tester", role: "tester", tests: "spec" as const },
+    { id: "s3", kind: "verify", after: ["fix", "s2"], verifies: "fix", who: "tester", role: "tester" },
+    { id: "fix", kind: "build", after: [], verifies: null, who: "tester", role: "tester", replaces: { id: "s1", who: "coder" } },
+  ];
+  const said = specTestProblems(steps).join(" ");
+  assert.match(said, /Step “fix” replaces @coder's build “s1” with @tester's work, so the tests from the spec \(“s2”\) would check their own author's work/);
+  assert.match(said, /add @tester's fix as a step of its own \(no replaces\), and try “s1” again after it \(a step with replaces: “s1”, to: “coder”, after: \[“fix”\]\)/);
+  // That shape passes: the fix, then @coder's build again after it, which the check now verifies.
+  assert.deepEqual(
+    specTestProblems([
+      steps[0]!,
+      { id: "s3", kind: "verify", after: ["s1b", "s2"], verifies: "s1b", who: "tester", role: "tester" },
+      { id: "fix", kind: "build", after: [], verifies: null, who: "tester", role: "tester" },
+      { id: "s1b", kind: "build", after: ["fix"], verifies: null, who: "coder", role: "developer", replaces: { id: "s1", who: "coder" } },
+    ]),
+    [],
+  );
+  // Its third try named the replaced step in a new step's after and verifies: they follow it to its replacement.
+  assert.deepEqual(
+    repointReplaced([
+      { id: "fix", after: [], replaces: "s1" },
+      { id: "check", after: ["s1", "s2"], verifies: "s1" },
+      { id: "again", after: ["s1"], replaces: "s9" },
+    ]),
+    [
+      { id: "fix", after: [], replaces: "s1" },
+      { id: "check", after: ["fix", "s2"], verifies: "fix" },
+      { id: "again", after: ["fix"], replaces: "s9" },
+    ],
+  );
 });

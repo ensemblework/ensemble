@@ -6,8 +6,9 @@
  * writes otherwise goes on the plan card as a note (node/budget.ts). A turn chain takes its steps when it
  * starts (`beginUnblockTurn`) and gives them back when it ends (`endUnblockTurn`, from node/queue.ts): the
  * ladder waits for it meanwhile. An unblock turn that ran is one of the lead's turns for that step and the steps that
- * replaced it (`escalation.unblockTurns`): a step it leaves goes to its owner's card once nothing else can run, and a
- * replacement or retry stuck again gets the lead's next turn until they are spent.
+ * replaced it (`escalation.unblockTurns`): a step it leaves is tried once more by Ensemble (missions-core.ts `tryAgain`)
+ * while the lead has a turn left for it, and a replacement or retry stuck again gets the lead's next turn until they
+ * are spent; then its owner's card, once nothing else can run.
  */
 import type { FastifyInstance } from "fastify";
 import { truncateText } from "../lib/text.js";
@@ -51,9 +52,10 @@ export function unblockNote(data: PlanData, stepIds: readonly string[]): string 
     "",
     `For each stuck step, choose one now:`,
     "- Try it again, or give it to someone else: node_plan_revise with a step that has replaces (the stuck step's id): the same member to try again, another member, agent or model, or a brief that fixes what went wrong.",
+    `- Stuck on another member's part (their files or their step): add a step for that member that fixes it, and try the stuck step again after it (a step with replaces: the stuck step's id, the same member, after: [the fix]). The stuck step stays its member's.`,
     "- A conflict: node_plan_revise resolve [{step, how: forward}] redoes it with the new version; how: keep accepts its result as it is.",
     "- Only your owner can decide it (a sign-in, money, a secret, a matter of taste, something that cannot be undone): ask them that one question in your reply, in a line or two, ending with a question mark. Answer anything else yourself, from their words, the plan or a sensible default.",
-    "- Leave it: the rest goes on, and your owner gets a card for it once nothing else can run. Do not run the same thing again.",
+    "- Leave it: the rest goes on, and Ensemble tries it once more as it is, telling its member why it was stuck (unless its report says only your owner can unblock it); if that is stuck too you hear of it again, and then your owner gets a card.",
     `Your reply reaches your owner only when it asks them that question; anything else becomes one line on the plan card. With nothing to add, reply exactly ${NO_REPLY}.`,
   ].join("\n");
 }

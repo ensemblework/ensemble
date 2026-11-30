@@ -33,7 +33,7 @@ import { attachToTurn, MAX_MEDIA, ownerMedia } from "./media.js";
 import { peerRequestTool } from "./peer-requests.js";
 import { KEY_CHARS, MEMORY_CHARS, MEMORY_INPUT_CHARS, MEMORY_SCOPES, MemoryRefused, rememberLong } from "./memory.js";
 import { skillTool } from "./skills.js";
-import { researchTools } from "../assistant/tools/research.js";
+import { nodeResearchTools } from "../assistant/tools/research.js";
 
 export type Lineage = { rootMessageId: string | null; botDepth: number; fromNonOwner: boolean };
 
@@ -429,8 +429,9 @@ export function nodeTools(scope: NodeScope): AnyHubTool[] {
     show,
     skill,
     // Ensemble's research tools as the node's own, so its conversation turns tier them (the `research` tier, context/config.ts):
-    // shown when the words are about papers, a paper's code or stock quotes, otherwise named by hub_use_tool.
-    ...researchTools,
+    // shown when the words are about papers, a paper's code or stock quotes, otherwise named by hub_use_tool. Built for
+    // this turn: two deep research calls a turn.
+    ...nodeResearchTools(),
     ...helperTools({ ...scope, dispatch: async (message) => void (await scope.dispatch(message)) }),
     ...planTools(scope),
     ...routineTools(scope),

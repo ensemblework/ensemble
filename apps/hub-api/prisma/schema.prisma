@@ -3479,6 +3479,8 @@ model NodeStep {
   acceptanceIds  String[]    @default([]) @map("acceptance_ids")
   /// spec: a tester's tests written from the spec while the build goes on, as the lead marked it (node/packet.ts specTests).
   tests          String?
+  /// Added after the plan started by a revision: lead (its lead on its own, counted against plans.maxAddedSteps) | owner (a turn its owner's message started). Null: in the plan as made.
+  added          String?
   /// Agent run settings the lead gave: { agent, model, effort, context }.
   run            Json?
   /// waiting | working | done | blocked | skipped | stopped

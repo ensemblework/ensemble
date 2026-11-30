@@ -355,8 +355,11 @@ export function selfWorkProblems(steps: ReadonlyArray<Pick<StepLike, "id" | "kin
     .map((step) => `Step “${step.id}” gives ${step.kind} work to you, the lead: give it to the member whose role fits${who}. You coordinate and read; members build, write, test and review.`);
 }
 
-/** A step as `specTestProblems` judges it: `who` names its member, `role` is its role's id (node/charters.ts), when known. */
-export type SpecStep = Pick<StepLike, "id" | "kind" | "after" | "verifies" | "tests"> & { who: string; role?: string | null };
+/**
+ * A step as `specTestProblems` judges it: `who` names its member, `role` is its role's id (node/charters.ts), when known;
+ * `replaces`, for a revision's step that takes over another, that step and its member.
+ */
+export type SpecStep = Pick<StepLike, "id" | "kind" | "after" | "verifies" | "tests"> & { who: string; role?: string | null; replaces?: { id: string; who: string } };
 
 /**
  * The steps the lead marked as a tester's tests from the spec (`tests: "spec"`): each is a build (tests are code) of the
@@ -371,12 +374,33 @@ export function specTestProblems(steps: readonly SpecStep[]): string[] {
     if (tests.role && tests.role !== "tester") problems.push(`Step “${tests.id}” is tests from the spec, but @${tests.who} is not the crew's tester: give it to the tester, or leave out tests.`);
     const check = steps.find((row) => CHECKING_KINDS.has(row.kind) && row.after.includes(tests.id) && row.verifies && row.verifies !== tests.id && steps.some((build) => build.id === row.verifies && build.kind === "build" && build.who !== tests.who));
     if (!check) {
-      problems.push(`Step “${tests.id}” is tests from the spec: add the check that runs them against the build, after both (kind verify, verifies the build, after: [the build, “${tests.id}”]).`);
+      // A revision that hands the build these tests check to their own author (graphkit-plain: the tester's fix replacing
+      // the coder's stuck build): the build stays its builder's, tried again after the fix.
+      const handed = steps.find((row) => row.replaces && row.kind === "build" && row.who === tests.who && row.replaces.who !== tests.who && steps.some((other) => CHECKING_KINDS.has(other.kind) && other.after.includes(tests.id) && other.verifies === row.id));
+      if (handed?.replaces) {
+        const { id, who } = handed.replaces;
+        problems.push(
+          `Step “${handed.id}” replaces @${who}'s build “${id}” with @${tests.who}'s work, so the tests from the spec (“${tests.id}”) would check their own author's work. Keep the build @${who}'s: add @${tests.who}'s fix as a step of its own (no replaces), and try “${id}” again after it (a step with replaces: “${id}”, to: “${who}”, after: [“${handed.id}”]).`,
+        );
+      } else problems.push(`Step “${tests.id}” is tests from the spec: add the check that runs them against the build, after both (kind verify, verifies the build, after: [the build, “${tests.id}”]).`);
       continue;
     }
     if (ancestors(byId, tests.id).has(check.verifies!)) problems.push(`Tests from the spec start at once: “${tests.id}” comes after “${check.verifies}”, the build they test; leave it out of after.`);
   }
   return problems;
+}
+
+/**
+ * A revision's new steps that name a step the same revision replaces come after (and check) its replacement, as the
+ * plan's own steps do (missions-core.ts `replaceStep`): the stuck step is no longer the plan's once it is replaced.
+ */
+export function repointReplaced<T extends { id: string; after: string[]; verifies?: string | null; replaces?: string }>(steps: readonly T[]): T[] {
+  const replaced = new Map(steps.flatMap((step) => (step.replaces ? [[step.replaces, step.id] as const] : [])));
+  return steps.map((step) => {
+    const to = (id: string) => (id === step.replaces ? id : (replaced.get(id) ?? id));
+    const after = [...new Set(step.after.map(to))].filter((id) => id !== step.id);
+    return { ...step, after, ...(step.verifies ? { verifies: to(step.verifies) } : {}) };
+  });
 }
 
 /**

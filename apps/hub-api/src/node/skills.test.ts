@@ -81,18 +81,18 @@ test("a skill read lately in this conversation counts for more; the catalogue ke
 });
 
 test("the six skills that were regexes are bundled skills with their guidance and their tools", () => {
-  const guidance: Record<string, { tool: string; says: RegExp }> = {
+  const guidance: Record<string, { tool: string | string[]; says: RegExp }> = {
     shopping: { tool: "browser_shop", says: /Markdown table: Store \| Product \| Price/ },
     screenshots: { tool: "browser_view", says: /“4 screenshots” is 4 calls/ },
     "web-files": { tool: "hub_save_file", says: /openaccess\.thecvf\.com/ },
     "sign-in": { tool: "browser_login_needed", says: /Never ask for passwords or codes in chat/ },
     "web-task": { tool: "web_task", says: /After a sign-in it goes on/ },
-    research: { tool: "hub_web_search", says: /one search per thing, all in the same reply/ },
+    research: { tool: ["hub_web_search", "hub_deep_research"], says: /one search per thing, all in the same reply/ },
   };
   for (const [name, { tool, says }] of Object.entries(guidance)) {
     const skill = SKILLS[name as keyof typeof SKILLS];
     assert.ok(skill, name);
-    assert.deepEqual(skill.tools, [tool], name);
+    assert.deepEqual(skill.tools, Array.isArray(tool) ? tool : [tool], name);
     assert.match(skill.body, says, name);
   }
 });
@@ -278,9 +278,26 @@ test("tool tiers are rules of the versioned context config: each decision says w
   assert.equal(decided("and then?", ["desktop_observe"]).desktop, "recent");
   assert.equal(decided("docs first after all", ["node_session_send"]).sessions, "recent", "a tier's `follows` used lately keeps it");
   assert.equal(decided("hello", [], { crew: true }).crew, "situation");
-  assert.deepEqual(decided("hello"), { advanced: null, desktop: null, crew: null, sessions: null, terminal: null, maker: null, research: null });
+  assert.deepEqual(decided("hello"), { advanced: null, desktop: null, crew: null, sessions: null, terminal: null, maker: null, research: null, "deep-research": null });
   const custom = ContextConfig.parse({ tools: { tiers: [{ name: "desktop", tools: ["desktop_*"], words: ["\\bhello\\b"] }] } });
   assert.deepEqual(chooseTiers(tools, "hello", [], {}, custom.tools.tiers).kept.map((tool) => tool.name), tools.map((tool) => tool.name), "only the tiers the config names hold anything back");
   assert.notEqual(contextConfigRef(custom).hash, contextConfigRef(DEFAULT_CONTEXT_CONFIG).hash, "a turn's record names the rules it ran under");
   assert.equal(ContextConfig.safeParse({ tools: { tiers: [{ name: "x", tools: ["a"], words: ["(unclosed"] }] } }).success, false, "a rule that is no regular expression is refused");
+});
+
+test("research across several sources brings hub_deep_research alone; a quick fact does not", () => {
+  const tools = ["computer_run", "hub_deep_research", "hub_search_papers", "hub_stock_quote"].map((name) => ({ name }));
+  const names = (words: string) => tieredTools(tools, words, []).map((tool) => tool.name);
+  for (const words of [
+    "Team: the researcher finds 3 good sources on running small language models on phones; the writer writes a brief of about 150 words from them.",
+    "Briefly compare SQLite and PostgreSQL for a small team's internal web app, and cite at least two sources.",
+    "Do a deep dive on vector databases",
+  ]) {
+    assert.deepEqual(names(words), ["computer_run", "hub_deep_research"], words);
+  }
+  assert.deepEqual(names("What is the newest Node.js LTS release?"), ["computer_run"]);
+  // Not research phrasing: slides, a form, a photo, a price check.
+  for (const words of ["Make slides comparing the iPhone versus the Pixel", "Send the customer survey to the team", "Crop the landscape photo", "Compare these two prices for me", "What is the state of the art build?"]) {
+    assert.deepEqual(names(words), ["computer_run"], words);
+  }
 });
