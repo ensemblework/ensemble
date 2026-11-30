@@ -199,18 +199,21 @@ test("prose is not a result: the worker is asked once to report, then the step i
     return { text: "unexpected" };
   };
   await say(kofi, crew.id, "@manager look into it and write it up");
-  assert.deepEqual(seen.map((row) => row.slug), ["manager", "researcher", "researcher", "manager"]);
+  // Asked once to report; still prose: stuck, its lead's re-plan turn leaves it, so it is tried once more with why
+  // (missions-core.ts `tryAgain`); prose again: its lead's second turn, and then its owner's card.
+  assert.deepEqual(seen.map((row) => row.slug), ["manager", "researcher", "researcher", "manager", "researcher", "researcher", "manager"]);
   assert.match(seen[2]!.transcript, /not reported yet\. Report it now with node_step_report/);
-  // The unreported step is stuck: its lead had its one re-plan turn, and the plan waits for its owner's card.
   assert.match(seen[3]!.transcript, /your re-plan turn[\s\S]*@researcher \(research, blocked, unverified\)/);
+  assert.match(seen[4]!.transcript, /Attempt 2: your last attempt was stuck: Not reported \(prose only\): I looked around and it seems fine\.\nIts lead left it as it was, so it is tried once more/);
+  assert.match(seen[6]!.transcript, /your re-plan turn/);
   assert.equal((await planCard(kofi, crew.id)).data.status, "running");
   const card = await decideStuck(kofi, crew.id, "discard");
   assert.match(card.body, /@researcher's step in @manager's plan is stuck\. Not reported \(prose only\)[\s\S]*Try it again, or finish the plan without it\?/);
   const plan = await planCard(kofi, crew.id);
   assert.deepEqual(plan.data.steps.map((row: { status: string; outcome: string }) => [row.status, row.outcome]), [["blocked", "unverified"], ["skipped", "unknown"]]);
   assert.equal(plan.data.status, "partially_completed");
-  assert.match(seen[4]!.transcript, /held by @researcher's step/);
-  assert.match(seen[4]!.transcript, /your owner chose to finish without it/);
+  assert.match(seen[7]!.transcript, /held by @researcher's step/);
+  assert.match(seen[7]!.transcript, /your owner chose to finish without it/);
 });
 
 test("a verification that passes with a skipped check is refused, and the tool asks for a consistent report", async () => {

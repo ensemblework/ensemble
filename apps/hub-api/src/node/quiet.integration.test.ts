@@ -150,7 +150,8 @@ test("F1: a step that blocks while another works wakes the lead at once; its wor
     if (turn.slug === "manager" && turn.transcript.includes("your re-plan turn")) return { text: "A second turn for the same step." };
     if (turn.slug === "manager" && turn.transcript.includes("nothing left to run")) return { text: "A is in. B is not: it needs the deploy key." };
     if (turn.slug === "builder") return { ...report("done", "A is in."), wait: slowA.promise };
-    if (turn.slug === "builder-2") return report("blocked", "No access to the repository: the deploy key is missing.");
+    // Only the owner can give the key (blockedBy missing_access): left by the lead, it goes to the owner without another try.
+    if (turn.slug === "builder-2") return { calls: [{ name: "node_step_report", arguments: { outcome: "blocked", summary: "No access to the repository: the deploy key is missing.", blockedBy: "missing_access" } }], then: "(no reply)" };
     return { text: "unexpected" };
   };
   const asked = await post(ines, crew.id, "@manager two parts, A and B, side by side");

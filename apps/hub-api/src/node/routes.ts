@@ -166,6 +166,7 @@ async function roomView(prisma: PrismaClient, accountId: string, room: NodeRoom)
     pinned: settings.pinned,
     // How a crew or a room answers a message that names several nodes (node/groups.ts).
     ...(room.kind === "crew" || room.kind === "room" ? { mode: groupMode(room) } : {}),
+    ...(room.kind === "crew" && settings.planBudget ? { planBudget: settings.planBudget } : {}),
     // A helper's task room: whose helper it is and where its parent was asked, so the site shows it there.
     ...(room.kind === "task" ? { helper: helperOf(room) } : {}),
     // A room with people: the space that holds its work, if linked (GET /api/node/rooms/:id/space for details).
@@ -747,9 +748,16 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
       responsibility: z.string().max(300).nullable().optional(),
       /** independent: each node a message names answers on its own, then one brings the answers together; coordinated (default): one answers, the lead coordinates. */
       mode: z.enum(GROUP_MODES).optional(),
+      /** A crew's ceiling on each of its plans (node/plans.ts `missionBounds`), over the defaults: its lead's turns, Ensemble credits, tokens (0: no limit). Null: the defaults. */
+      planBudget: z
+        .object({ leadTurns: z.number().int().min(1).max(1_000).optional(), credits: z.number().min(0).max(100_000).optional(), tokens: z.number().int().min(0).max(1_000_000_000).optional() })
+        .strict()
+        .nullable()
+        .optional(),
     }).strict().parse(request.body ?? {});
     if ((body.title !== undefined || body.leadNodeIds !== undefined || body.mode !== undefined) && room.userId !== accountId) throw fail(403, "Only the person who made this room can rename it, pick its lead or change how it answers.");
     if (body.mode !== undefined && room.kind !== "crew" && room.kind !== "room") throw fail(400, "Only a crew or a room has a group mode.");
+    if (body.planBudget !== undefined && (room.kind !== "crew" || room.userId !== accountId)) throw fail(room.kind !== "crew" ? 400 : 403, "Only the person who made a crew sets its plans' budget.");
     // In a room with other people each person's lead is their own, and the steward is chosen by its sponsor (node/steward.ts).
     if (body.leadNodeIds !== undefined && room.kind === "room") throw fail(400, "Each person picks their own lead here; the room's steward is set with PUT /api/node/rooms/:id/steward.");
     const title = body.title?.trim();
@@ -768,6 +776,8 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
       else delete settings.responsibilities[accountId];
     }
     if (body.mode !== undefined) settings.mode = body.mode;
+    if (body.planBudget === null) delete settings.planBudget;
+    else if (body.planBudget) settings.planBudget = body.planBudget;
     const updated = await prisma.nodeRoom.update({
       where: { id: room.id },
       data: { ...(title ? { title } : {}), settings: settings as Prisma.InputJsonValue },

@@ -289,11 +289,31 @@ export function testsLine(data: Pick<PlanData, "steps">, step: Pick<PlanStep, "i
   return `The tests for this work are ${whose}, written from the spec while you build. Do not write or edit test files; run them if you like, and say in your report if one looks wrong.`;
 }
 
+/**
+ * A retry's reason, for its packet and its node's update: why the attempt before it was stuck, who tried it again, and
+ * what to do with that (node/missions-core.ts `tryAgain`: once by Ensemble when it was left stuck or never reported).
+ */
+export function retryLines(step: Pick<PlanStep, "attempt" | "attempts">): string[] {
+  const before = step.attempts.filter((row) => row.n < step.attempt).at(-1);
+  if (!before) return [];
+  const decision = before.decision;
+  const checks = checkLines(before.checks);
+  const who = decision?.by === "owner" ? "Your owner" : decision?.by === "lead" ? "Your lead" : null;
+  return [
+    `Attempt ${step.attempt}: your last attempt was stuck${before.summary ? `: ${truncateText(oneLine(before.summary), 900)}` : "."}`,
+    checks.length ? `Its checks:\n${checks.join("\n")}` : "",
+    decision?.auto === "restart"
+      ? "It ended without a report, so it starts again: do the step, and report it with your result."
+      : `${who ? `${who} asked to try it again` : "Its lead left it as it was, so it is tried once more"}: get past what stopped it if you can, another way within your part and the constraints. If you cannot, report it blocked with exactly what would unblock it and who can (blockedBy needs_owner when only your owner can).`,
+  ].filter(Boolean);
+}
+
 function partSection(data: PlanData, step: PlanStep, reason: AttemptReason, earlier: ReadonlyArray<{ handle: string; step: string }> = []): string {
   const current = step.attempts.find((row) => row.n === step.attempt);
   const covers = coverLines(data, step);
   const tests = testsLine(data, step, reason, earlier);
-  if (step.kind === "review" && reason !== "repair") return reviewPart(data, step, reason);
+  const again = reason === "retry" ? retryLines(step) : [];
+  if (step.kind === "review" && reason !== "repair") return [...again, reviewPart(data, step, reason)].join("\n");
   if (reason === "repair") {
     const verify = data.steps.find((row) => row.id === current?.forVerify);
     const failed = verify?.attempts.filter((row) => row.outcome === "fail").at(-1);
@@ -322,7 +342,7 @@ function partSection(data: PlanData, step: PlanStep, reason: AttemptReason, earl
       .filter(Boolean)
       .join("\n");
   }
-  const lines = [truncateText(step.brief.trim(), 1500)];
+  const lines = [...(again.length ? [...again, ""] : []), truncateText(step.brief.trim(), 1500)];
   if (tests) lines.push(`\n${tests}`);
   if (step.integrates?.length) lines.push(`\n${integrationPart(data, step)}`);
   if (covers.length) lines.push(`\nIt covers:\n${covers.join("\n")}`);
@@ -565,7 +585,7 @@ const REASON_WORDS: Record<AttemptReason, string> = {
   retest: "a retest of repaired work",
   nudge: "asked to report",
   amend: "an update: what it works from or what your owner asked changed",
-  retry: "tried again, as your owner or lead decided",
+  retry: "tried again, as your owner or lead decided, or once by Ensemble when it was left stuck",
 };
 
 const short = (hash: string | null) => (hash ? hash.slice(0, 12) : "none");

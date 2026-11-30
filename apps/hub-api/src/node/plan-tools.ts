@@ -13,15 +13,15 @@
 import { z } from "zod";
 import { Prisma, type NodeAgent, type NodeRoom, type PrismaClient } from "@prisma/client";
 import { defineTool, toolOk, ToolBlockedError, type AnyHubTool } from "../assistant/types.js";
-import { createPlan, kindFromRole, loadPlan, missionEnded, PlanError, planLimits, planVisibility, revisePlan, type PlanNode } from "./plans.js";
-import { ArtifactInput, assignmentPlan, BRIEF_MAX, Constraints, Deferral, mergeConstraints, PlanInput, RequirementInput, selfWorkProblems, specTestProblems, StepInput, validatePlan } from "./plan-contract.js";
+import { createPlan, kindFromRole, laddered, loadPlan, missionBounds, missionEnded, missionSpent, PlanError, planLimits, planVisibility, revisePlan, type PlanNode } from "./plans.js";
+import { ArtifactInput, assignmentPlan, BRIEF_MAX, Constraints, Deferral, mergeConstraints, PlanInput, repointReplaced, RequirementInput, selfWorkProblems, specTestProblems, StepInput, validatePlan } from "./plan-contract.js";
 import { roleCharter } from "./charters.js";
-import { openConflicts } from "./missions-core.js";
+import { boundsProblems, openConflicts } from "./missions-core.js";
 import { crewRoomFor, type NodeScope } from "./tools.js";
 import { crewAddTool, findCrew, memberHandles, notInCrew } from "./crew.js";
 import { activeHeuristics } from "./heuristics.js";
 import { roomSettings } from "./store.js";
-import { statusQuestion } from "./budget.js";
+import { asksForChange, statusQuestion } from "./budget.js";
 import { changeRules, crewRulesOf, droppedRules, ownersWords, type StoredCrewRules } from "./crew-rules.js";
 import { resolveStep, stepById, stepList, type RefStep } from "./step-refs.js";
 
@@ -292,7 +292,7 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
         const exact = { destructive: true } as const;
         // A replacement takes the place of a stuck step: what it covers and checks, unless it says otherwise.
         const replaced = new Map<string, string>();
-        const added = (input.add ?? []).map((step) => {
+        const asGiven = (input.add ?? []).map((step) => {
           const oldId = step.replaces ? resolve(step.replaces, `Step “${step.id}” replaces “${step.replaces}”`, exact) : null;
           const old = oldId ? plan.data.steps.find((row) => row.id === oldId) : undefined;
           if (old?.supersededBy) problems.push(`Step “${old.id}” was already replaced by “${old.supersededBy}”.`);
@@ -309,6 +309,8 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
             ...(step.integrates ? { integrates: step.integrates.map((ref) => resolve(ref, `Step “${step.id}” integrates “${ref}”`, { prefer: "latest" })).filter((id): id is string => Boolean(id)) } : {}),
           };
         });
+        // A new step naming a step this revision replaces follows it to its replacement, as the plan's own steps do.
+        const added = repointReplaced(asGiven);
         const cancel = (input.cancel ?? []).map((ref) => resolve(ref, `cancel names “${ref}”`, exact)).filter((id): id is string => Boolean(id));
         if (members) problems.push(...selfWorkProblems(added.map((step) => ({ id: step.id, kind: step.kind, worker: nodes.get(step.to)?.node.id ?? step.to })), node.id, members));
         // The owner's change: the message of theirs this turn answers, as written; in a turn they did not start, the words you
@@ -333,7 +335,10 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
           problems.push(
             ...specTestProblems([
               ...plan.data.steps.filter((row) => !row.supersededBy && !replaced.has(row.id) && !cancel.includes(row.id)).map((row) => ({ id: row.id, kind: row.kind, after: row.after.map(repoint), verifies: row.verifies ? repoint(row.verifies) : null, tests: row.tests ?? null, who: row.handle, role: null })),
-              ...added.map((step) => ({ id: step.id, kind: step.kind, after: step.after, verifies: step.verifies ?? null, tests: step.tests ?? null, who: nodes.get(step.to)?.handle ?? step.to, role: roleOf(nodes.get(step.to)?.row) })),
+              ...added.map((step) => {
+                const old = step.replaces ? plan.data.steps.find((row) => row.id === step.replaces) : undefined;
+                return { id: step.id, kind: step.kind, after: step.after, verifies: step.verifies ?? null, tests: step.tests ?? null, who: nodes.get(step.to)?.handle ?? step.to, role: roleOf(nodes.get(step.to)?.row), ...(old ? { replaces: { id: old.id, who: old.handle } } : {}) };
+              }),
             ]),
           );
         }
@@ -357,9 +362,25 @@ export function planTools(scope: NodeScope): AnyHubTool[] {
             { briefMax: BRIEF_MAX, maxSteps: limits.maxSteps, maxRequirements: limits.maxRequirements },
           ),
         );
+        // The plan's bounds (node/missions-core.ts `boundsProblems`): past them, nothing is added and the lead reports instead.
+        // Steps added in a turn its owner's message started are theirs only when that message asks for a change (the amendment rule).
+        const addedBy = own && asksForChange(scope.ownerMessage) ? "owner" : "lead";
+        if (added.length && laddered(plan.mission) && plan.mission.status !== "draft") {
+          const bounded = boundsProblems(
+            { steps: plan.data.steps, spent: await missionSpent(prisma, plan.mission) },
+            added.map((step) => ({ id: step.id, kind: step.kind, verifies: step.verifies ?? null, replaces: step.replaces ?? null })),
+            addedBy,
+            await missionBounds(prisma, plan.mission),
+          );
+          if (bounded.length) {
+            const planWide = bounded.some((row) => row.scope === "plan");
+            throw new ToolBlockedError(`The revision is refused:\n- ${bounded.map((row) => row.text).join("\n- ")}`, planWide ? "Do not call node_plan_revise to add steps again in this plan." : "Call node_plan_revise again without that replacement if you have other changes.");
+          }
+        }
         if (problems.length) throw new ToolBlockedError(`The revision needs changes:\n- ${problems.join("\n- ")}${unknown ? `\n${stepList(steps)}` : ""}`, "Fix these and call node_plan_revise again.");
         try {
           const result = await revisePlan(ctx.app, plan.mission.id, {
+            addedBy,
             add: added,
             cancel,
             constraints: input.constraints ? constraints : undefined,
