@@ -1006,6 +1006,36 @@ export function captureTools(scope: NodeScope, folders: readonly string[] = []):
           const { textGone, ...rest } = input;
           input = { ...rest, text: textGone, state: "hidden" };
         }
+        // A page opening is recorded from a blank tab, as three calls every computer answers: a blank tab, the recording, the page.
+        if (spec.name === "browser_record" && input.action === "start" && typeof input.url === "string" && !input.tab) {
+          const { url, ...rest } = input;
+          type Answer = { ok?: boolean; summary?: string; result?: Record<string, unknown>; error?: { message?: string } };
+          const step = async (name: string, args: Record<string, unknown>): Promise<{ answer: Answer } | { done: ToolResult }> => {
+            const called = await send(ctx, computer, name, args, raw);
+            if (isResult(called)) return { done: called };
+            const answer = called.body as Answer;
+            if (answer.ok === false) throw new ToolBlockedError(answer.error?.message ?? `The computer could not do ${name}.`);
+            return { answer };
+          };
+          const opened = await step("browser_open", { url: "about:blank" });
+          if ("done" in opened) return opened.done;
+          const newTab = opened.answer.result?.tab;
+          if (typeof newTab !== "string") throw new ToolBlockedError("The computer opened no tab to record in.", "Open a tab with browser_open, then start the recording with its tab.");
+          const recording = await step("browser_record", { ...rest, tab: newTab, action: "start" });
+          if ("done" in recording) return recording.done;
+          const started = recording.answer;
+          const stop = `Stop it with browser_record {tab: "${newTab}", action: "stop"}.`;
+          let page: { answer: Answer } | { done: ToolResult };
+          try {
+            page = await step("browser_open", { url, tab: newTab });
+          } catch (error) {
+            return toolOk(`${started.summary ?? "Recording."} It started on a blank page, but the page did not open: ${error instanceof Error ? error.message : String(error)} ${stop}`, { tab: newTab, recording: "video" });
+          }
+          if ("done" in page) return page.done;
+          const loaded = page.answer;
+          for (const known of [...SNAPSHOTS.keys()]) if (known.endsWith(`|${newTab}`)) SNAPSHOTS.delete(known);
+          return toolOk(`${started.summary ?? "Recording."} It started on a blank page, then ${(loaded.summary ?? "opened the page.").replace(/^Opened/, "opened")} ${stop}`, { tab: newTab, recording: "video", opened: loaded.result ?? null });
+        }
         // browser_find is a snapshot read here, so a computer of any version answers it.
         if (spec.name === "browser_find") {
           const page = await snapshotNow(ctx, computer, String(input.tab), raw);

@@ -173,9 +173,9 @@ test("a helper's turn: its brief, its parent, its grant, and the agent's own bro
   const computer = assembleNode(helper({ helper: { parent: "assistant", parentName: "Assistant", grant: "computer" } }));
   assert.match(computer.tiers.stable, /several steps on a site: web_task/);
   const ownPlan = assembleNode(helper({ helper: { parent: "assistant", parentName: "Assistant", grant: "computer" }, ownLoop: true, ownWeb: true }));
-  assert.doesNotMatch(ownPlan.tiers.stable, /web_task|hub_web_search first/);
+  assert.doesNotMatch(ownPlan.tiers.stable, /web_task|or hub_web_search;/);
   assert.match(ownPlan.tiers.stable, /several steps on a site: drive the browser yourself/);
-  assert.match(ownPlan.tiers.stable, /your own web search first \(or hub_web_search\), then read the source page itself/);
+  assert.match(ownPlan.tiers.stable, /Facts, (?:prices, )?news(?:, “compare”)? \(“today”: past 24 h\): its own tool or your web search, but news: Ensemble's hub_web_search with news: true, not your own search; all items asked, one primary source each, read and linked; stop\./);
   const ownTools = assembleNode(helper({ helper: { parent: "assistant", parentName: "Assistant", grant: "computer" }, ownLoop: true, ownWeb: true, ownTools: true }));
   assert.match(ownTools.tiers.stable, /commands and files \(your own shell and files\)/, "where the computer keeps the agent's own tools");
   assert.doesNotMatch(ownTools.tiers.stable, /computer_run, computer_files_write/);

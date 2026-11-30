@@ -248,3 +248,23 @@ test("starting a recording says when Ensemble installed its video encoder for it
   assert.equal(started.ok, true);
   if (started.ok) assert.equal(started.summary, `Recording video of t1. ${note}`);
 });
+
+test("recording a page opening on the computer: a blank tab is recorded first, then the page opens in it", async () => {
+  const broker = new BrowserBroker({ dataHome: "/nonexistent/ensemble-test" });
+  const calls: string[] = [];
+  const stub = broker as unknown as { open: (operation: string, url: string, input: { tab?: string }) => Promise<unknown>; record: (operation: string, tab: string, input: { action: string }) => Promise<unknown> };
+  stub.open = async (_operation, url, input) => {
+    calls.push(`open ${url}${input.tab ? ` in ${input.tab}` : ""}`);
+    return url === "about:blank" ? { tab: "t3", url, title: "", status: null } : { tab: "t3", url, title: "Example Domain", status: 200 };
+  };
+  stub.record = async (_operation, tab, input) => {
+    calls.push(`record ${input.action} ${tab}`);
+    return { tab, recording: "video" };
+  };
+  const started = await runBrowserTool(broker, "browser_record", { kind: "video", action: "start", url: "https://example.com" }, { operation: "op-open" } as never);
+  assert.deepEqual(calls, ["open about:blank", "record start t3", "open https://example.com in t3"]);
+  assert.equal(started.ok, true);
+  if (started.ok) assert.match(started.summary, /Recording video of t3\. It started on a blank page, then opened t3: Example Domain \(200\)\. Stop it with browser_record \{tab: "t3", action: "stop"\}\./);
+  const missing = await runBrowserTool(broker, "browser_record", { kind: "video", action: "start" }, { operation: "op-open" } as never);
+  assert.equal(missing.ok, false);
+});
