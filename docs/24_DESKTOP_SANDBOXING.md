@@ -57,6 +57,8 @@ The coding agents' own skill folders (`~/.agents/skills`, `~/.claude/skills`, `~
 
 Writing there is a change like any other folder's.
 
+The run's own agent keeps the state of its own session where it always does, read and written in every mode without a question, as its temporary folder (`agentStateRoots` in `workspace/engines/agent-state.ts`, once the agent reported its session's id as `agentSession`): GitHub Copilot's `session-state/<its session>` in `COPILOT_HOME` (else `~/.copilot`), where it keeps scratch files since Ensemble starts it with `--disallow-temp-dir`; Claude Code's project folder for the run's folder, `todos` and `plans` in `CLAUDE_CONFIG_DIR` (else `~/.claude`); Codex's `sessions` in `CODEX_HOME` (else `~/.codex`); Cursor's `~/.cursor/chats`; OpenCode's `storage` and `tool-output` in its data folder (`XDG_DATA_HOME`, else `~/.local/share`, then `opencode`). Only that agent's, only those folders: another session's state, another agent's folders, an agent's config, sign-in or plugins, and key, credential or `.env` files inside them (`credentialPathReason`) are judged as usual, after the hard floor.
+
 `outsideAccess` (Settings → Assistant, or per run under Assign → More options) covers folders beyond the workspace:
 
 | Value | Behaviour |

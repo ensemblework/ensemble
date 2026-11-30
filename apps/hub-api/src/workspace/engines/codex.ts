@@ -406,6 +406,7 @@ export async function runCodex(
     ) as { thread?: { id?: string }; model?: string; reasoningEffort?: string | null };
     threadId = thread.thread?.id ?? null;
     if (!threadId) throw new Error("Codex did not start a thread.");
+    ctx.agentSession = threadId;
     // Named after the task in the Codex app, not after its prompt.
     if (!options.resume && !options.chat) await nameCodexThread(server, threadId, sessionTitle(ctx.taskTitle));
     // The project, with this thread, in the ChatGPT app's sidebar: now, or once the app is closed (app-sessions.ts).

@@ -22,6 +22,7 @@ import { gitWrites } from "../git-read.js";
 import type { ShellSegment } from "../shell-parse.js";
 import { dangerousCommand, dangerousMessage } from "../../device-tools/dangerous.js";
 import { inSkillFolder, skillRootsHere, skillScript } from "./skills.js";
+import { inAgentState } from "./agent-state.js";
 
 /** `signal` aborts when the agent stops waiting for this answer (its call timed out or was cancelled): a question it asked is withdrawn. */
 export type EngineCall = { tool: string; input: Record<string, unknown>; signal?: AbortSignal };
@@ -65,6 +66,8 @@ async function outside(ctx: JobContext, path: string, write: boolean, options: {
   if (harmlessPath(real) || harmlessPath(path)) return ALLOW;
   // The agents' own skill folders are read in every mode, as the agent reads them when it loads a skill.
   if (!write && inSkillFolder(real) && !outsideRefusal(real, false)) return ALLOW;
+  // The run's own agent's state for its own session (Copilot's session-state files, Claude Code's project folder), like its temporary folder.
+  if (inAgentState(ctx, real) && !(await floorRefusal(real, write))) return ALLOW;
   const verdict = await outsidePath(ctx, real, write, options);
   return verdict.held ? { ...refused(verdict.held), asked: verdict.asked } : { decision: "allow", asked: verdict.asked };
 }

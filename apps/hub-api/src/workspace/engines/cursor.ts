@@ -291,6 +291,7 @@ export async function runCursor(
     }
     sessionId = typeof session.sessionId === "string" ? session.sessionId : null;
     if (!sessionId) throw new Error("Cursor's agent did not start a session.");
+    ctx.agentSession = sessionId;
     // What Cursor's session says it runs (node/settings.ts observed): its current model, when it reports one.
     const current = (session.models as { currentModelId?: unknown } | undefined)?.currentModelId;
     await ctx.event("engine", { engine: "cursor", model: result.model, session: sessionId, observed: typeof current === "string" && current ? { model: current } : {} });

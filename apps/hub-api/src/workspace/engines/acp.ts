@@ -576,6 +576,7 @@ export async function runAcp(
     }
     sessionId = typeof session.sessionId === "string" ? session.sessionId : null;
     if (!sessionId) throw new Error(`${label} did not start a session.`);
+    ctx.agentSession = sessionId;
     // Antigravity can start in a mode that acts without asking: back to the one that asks.
     const modes = record(session.modes) as { currentModeId?: string; availableModes?: Array<{ id?: string }> };
     if (launch.askingMode && modes.currentModeId && modes.currentModeId !== launch.askingMode) {
