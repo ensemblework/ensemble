@@ -10,6 +10,7 @@ import { mkdir, open, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { chooseStillTool, encodeFramesArgs, findFfmpegs, previewArgs, type FfmpegInfo, type VideoChoice } from "./ffmpeg.js";
 import { imageInfo, probeVideo } from "./probe.js";
+import type { ShownOnScreen } from "../remote/contract.js";
 
 export const DEFAULT_MAX_DURATION_MS = 120_000;
 export const PREVIEW_WIDTH = 320;
@@ -40,6 +41,8 @@ export type MediaFile = {
   title?: string;
   /** One line for the tool result: what Ensemble installed to make this file (capture/encoder.ts). */
   note?: string;
+  /** A held capture of a screen: what it shows, for the server's check that the owner asked for exactly it (desktop/control/owner-asked.ts). */
+  shown?: ShownOnScreen;
 };
 
 export class CaptureError extends Error {

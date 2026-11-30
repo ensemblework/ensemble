@@ -318,14 +318,16 @@ export const webPageTools: AnyHubTool[] = [
       "Read a public web page or PDF by its link: its main text as Markdown, and the products and prices it publishes. " +
       "Use it after hub_web_search to read the source itself before you answer (versions, dates, prices, specs, what a page says), or on a link the person gave. " +
       "focus: a few words naming the part you need (\"release schedule\", \"specifications\", \"pricing\"). " +
-      "It cannot sign in, click or run the page's scripts; a page that comes back nearly empty needs another source.",
+      "It cannot sign in, click or run the page's scripts; a page that comes back nearly empty needs another source. " +
+      "A site that refuses automated reads: read it live with browser_extract when you have the browser; archive: true reads the Internet Archive's dated copy only when the live page cannot be read.",
     input: z.object({
       url: z.string().min(8).max(2000).describe("The page's full http(s) link, from search results or the person."),
       focus: z.string().max(120).optional().describe("Words naming the part of the page to read."),
+      archive: z.boolean().optional().describe("true: the live page could not be read (browser_extract too), so read the Internet Archive's latest copy, with its date."),
     }),
     isWrite: false,
     risk: "low",
-    async run(_ctx, input) {
+    async run(ctx, input) {
       let fetched;
       try {
         fetched = await fetchPage(input.url);
@@ -335,13 +337,22 @@ export const webPageTools: AnyHubTool[] = [
         const refused = REFUSED.test(error.message);
         const gone = GONE.test(error.message);
         const archivable = !privateLink(input.url);
+        // With the computer's browser, a page the site keeps from scripts (or that did not answer) is read live there first:
+        // the archive's copy may be weeks old, and the official page beats any third-party guide.
+        if (ctx?.liveBrowser && (refused || TRANSIENT.test(error.message)) && !input.archive) {
+          throw new ToolBlockedError(
+            message,
+            `Read the live page with browser_extract {url: ${JSON.stringify(input.url)}${input.focus ? `, focus: ${JSON.stringify(input.focus)}` : ""}}: the computer's browser renders it as a person sees it. Cite the official page; a third-party page only alongside it, never instead. Only if the live page cannot be read either, call hub_read_web_page again with archive: true for the Internet Archive's dated copy; never when the browser says your owner does not want the site captured: then do not read it at all.`,
+          );
+        }
         const copy = (refused || gone || TRANSIENT.test(error.message)) && archivable ? await archivedCopy(input.url) : null;
         if (copy) {
           const why = refused ? `The site refused automated reads (${/answered (\d{3})/.exec(error.message)?.[1]})` : gone ? "The page is no longer at that address" : "The site did not answer in time";
           const page = await readFetched(copy.fetched, input.focus);
-          const note = `${why}, so this is the Internet Archive's copy of ${copy.day}: prices, hours and stock may have changed since. Say it comes from that copy, or read the live page with browser_extract if you have it.`;
+          const age = Math.max(0, Math.floor((Date.now() - Date.parse(`${copy.day}T00:00:00Z`)) / 86_400_000));
+          const note = `${why}, so this is the Internet Archive's copy of ${copy.day}, ${age} days old, not the live page: today's hours, prices, stock or anything current may have changed since. Say it comes from that copy and how old it is${ctx?.liveBrowser ? "" : ", or read the live page with browser_extract if you have it"}.`;
           const where = page.title ? `“${page.title}”` : new URL(page.url).hostname;
-          return toolOk(`Read ${where} from the Internet Archive's copy of ${copy.day}.`, { ...page, source: "web-archive", archivedAt: copy.day, note: page.note ? `${note} ${page.note}` : note });
+          return toolOk(`Read ${where} from the Internet Archive's copy of ${copy.day} (${age} days old).`, { ...page, source: "web-archive", archivedAt: copy.day, ageDays: age, note: page.note ? `${note} ${page.note}` : note });
         }
         const noArchive = archivable ? "" : " The Internet Archive is not asked for a link with a query, a fragment or a user name (it may be signed or private).";
         throw new ToolBlockedError(

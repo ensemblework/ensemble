@@ -391,6 +391,46 @@ test("the owner's pointer and keyboard, and a sensitive app, are each asked once
   assert.equal(rules.length, 2);
 });
 
+test("an app the node opened is one app however the desktop names it: Settings, then gnome-control-center, is asked about once per mission", { timeout: 40_000 }, async () => {
+  const owner = harness();
+  const agent = harness({ agent: "up" });
+  const { runNodeDesktop } = await import("./device.js");
+  const rules: Array<{ userId: string; source: string; toolName: string; pattern: string; decision: string; sessionId: string | null }> = [];
+  const match = (where: Record<string, unknown>) => (rule: (typeof rules)[number]) => Object.entries(where).every(([key, value]) => (rule as Record<string, unknown>)[key] === value);
+  const prisma = {
+    decisionRule: {
+      findFirst: async ({ where }: { where: Record<string, unknown> }) => rules.find(match(where)) ?? null,
+      findMany: async ({ where }: { where: Record<string, unknown> }) => rules.filter(match(where)),
+      create: async ({ data }: { data: (typeof rules)[number] }) => (rules.push(data), data),
+    },
+  };
+  await agent.set({
+    catalog: [{ id: "org.gnome.Settings", name: "Settings", exec: "gnome-control-center", running: "gnome-control-center", pid: 4242 }],
+    focus: { app: { name: "gnome-control-center", toolkit: "GTK", pid: 4242, app_id: null }, window: { index: 0, title: "Settings", role: "frame" }, shell: false, prompt: null, focused: { role: "push button", name: "System", editable: false }, documents: [] },
+  });
+  const screens = new Desktops(owner.service, () => agent.service);
+  const call = (name: string, input: Record<string, unknown>, grants: unknown[] = []) => runNodeDesktop({ prisma } as never, {} as never, { id: "q1", nodeId: "n1", nodeSlug: "helper", mission: "plan-1", attended: true, grants, tool: "desktop", name, input, operation: "node:n1:own", inlineImage: false } as never, screens);
+  const opening = await call("desktop_open", { app: "org.gnome.Settings", screen: "agent" });
+  assert.equal(opening.status, 428);
+  assert.deepEqual(opening.body.ask, { capability: "desktop", target: "org.gnome.Settings", label: "Settings", scope: "app", weak: false, screen: "agent" });
+  const opened = await call("desktop_open", { app: "org.gnome.Settings", screen: "agent" }, [{ id: "g1", scope: "mission", target: "org.gnome.Settings" }]);
+  assert.equal(opened.status, 200, JSON.stringify(opened.body));
+  const acted = await call("desktop_act", { screen: "agent", foreground: true, steps: [{ action: "type", text: "About" }] });
+  assert.equal(acted.status, 200, `no second card for the same app: ${JSON.stringify(acted.body.ask ?? acted.body)}`);
+  assert.equal(rules.length, 1);
+  // Shared, it goes by the id it was launched as (never by its window's title): the server can match "Settings".
+  const look = await call("desktop_observe", { screen: "agent", share: true });
+  assert.equal(look.status, 400, "no upload id here: what it shows is checked below through the service");
+  const seen = await agent.service.observe(caller("node:n1:plan-1"), { share: true });
+  const shared = await agent.service.shareCapture(caller("node:n1:plan-1"), seen.captureId, join(root, "evidence-settings"));
+  assert.deepEqual([shared.shown?.app, shared.shown?.appId], ["gnome-control-center", "org.gnome.Settings"]);
+  // Another program with that kind of name is still asked about on its own.
+  await agent.set({ focus: { app: { name: "Terminal", toolkit: "GTK", pid: 66, app_id: "org.gnome.Ptyxis" }, window: { index: 0, title: "~", role: "frame" }, shell: false, prompt: null, focused: { role: "terminal", name: "", editable: true }, documents: [] } });
+  const terminal = await call("desktop_act", { screen: "agent", foreground: true, steps: [{ action: "type", text: "ls" }] });
+  assert.equal(terminal.status, 428);
+  assert.equal((terminal.body.ask as { target: string }).target, "org.gnome.Ptyxis");
+});
+
 test("a sensitive app on the agent screen is asked about as the node's own screen", { timeout: 40_000 }, async () => {
   const owner = harness();
   const agent = harness({ agent: "up" });
@@ -713,6 +753,61 @@ test("a look with share true becomes held evidence for the chat, on either scree
   assert.equal(noGrant.status, 400);
   const blind = await runNodeDesktop({ prisma } as never, client as never, request({ screen: "agent", share: true, screenshot: false, app: "Calculator" }), screens);
   assert.equal((blind.body.error as { code: string }).code, "bad_input", "a look at elements only has no picture to share");
+});
+
+test("a held capture says what it shows: the app in front, other windows, and what flags it, through to the evidence answer", { timeout: 40_000 }, async () => {
+  const { runNodeDesktop } = await import("./device.js");
+  const agent = harness({ agent: "up" });
+  const owner = harness();
+  await owner.set({ idle: 300_000 });
+  const screens = new Desktops(owner.service, () => agent.service);
+  const prisma = {
+    jobEvidence: {
+      count: async () => 0,
+      findFirst: async () => null,
+      findMany: async () => [],
+      create: async ({ data }: { data: Record<string, unknown> }) => ({ id: `0b5c2f4e-0000-4000-8000-${String(Math.floor(Math.random() * 1e12)).padStart(12, "0")}`, createdAt: new Date(), updatedAt: new Date(), ...data }),
+    },
+  };
+  const client = { uploadEvidenceFile: async () => ({ result: "stored" }) };
+  const share = async (screen: "agent" | "owner") => {
+    const done = await runNodeDesktop({ prisma } as never, client as never, { id: "q1", nodeId: "n1", nodeSlug: "helper", mission: "m1", attended: true, grants: [], tool: "desktop", name: "desktop_observe", input: { screen, share: true }, operation: "node:n1:own", inlineImage: false, uploadId: "up1" } as never, screens);
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    return (done.body.evidence as Array<{ held: boolean; shown?: Record<string, unknown> }>)[0]!;
+  };
+  const calculator = await share("agent");
+  assert.equal(calculator.held, true);
+  assert.deepEqual(calculator.shown, { screen: "agent", whole: true, app: "Calculator", appId: "org.gnome.Calculator", window: "Calculator", browser: false, others: [], sensitive: [], flagged: null });
+  await owner.set({ apps: [{ name: "Calculator", toolkit: "GTK", pid: 501, app_id: "org.gnome.Calculator", windows: [{ index: 0, title: "Calculator", role: "frame", active: true, showing: true, iconified: false }] }, { name: "KeePassXC", toolkit: "Qt", pid: 777, app_id: null, windows: [{ index: 0, title: "Passwords", role: "frame", active: false, showing: true, iconified: false }] }] });
+  const flagged = await share("owner");
+  assert.deepEqual([flagged.shown?.screen, flagged.shown?.others, flagged.shown?.flagged], ["owner", ["KeePassXC"], "It shows KeePassXC, a password manager."]);
+  await owner.set({ apps: [], tree: { tree_id: "t2", app: { name: "Calculator", toolkit: "GTK", pid: 501, app_id: "org.gnome.Calculator", windows: [] }, window: { index: 0, title: "Calculator", role: "frame", active: true, extents: [0, 0, 400, 600] }, elements: [{ id: "e2", role: "text", name: "Result", states: [], actions: [], value: "saved-value-123" }], truncated: false, visited: 3 } });
+  const secret = await share("owner");
+  assert.equal(secret.shown?.flagged, "It shows text that looks like a saved secret or a key.", "a saved secret's value in the app's text");
+  // What the screen showed when the picture was taken, not when it is shared.
+  const looker = caller("node:n1:m1");
+  await agent.set({ apps: [{ name: "Calculator", toolkit: "GTK", pid: 501, app_id: "org.gnome.Calculator", windows: [{ index: 0, title: "Calculator", role: "frame", active: true, showing: true, iconified: false }] }] });
+  const look = await agent.service.observe(looker, { share: true });
+  await agent.set({ apps: [{ name: "Calculator", toolkit: "GTK", pid: 501, app_id: "org.gnome.Calculator", windows: [{ index: 0, title: "Calculator", role: "frame", active: true, showing: true, iconified: false }] }, { name: "KeePassXC", toolkit: "Qt", pid: 777, app_id: null, windows: [{ index: 0, title: "Passwords", role: "frame", active: false, showing: true, iconified: false }] }] });
+  const copy = await agent.service.shareCapture(looker, look.captureId, join(root, "evidence-frame"));
+  assert.deepEqual([copy.shown?.others, copy.shown?.flagged], [[], null], "the windows of the moment it was taken");
+  // Windows that came or went while the picture was taken hold it: they are read just before and just after it.
+  const calculatorOnly = [{ name: "Calculator", toolkit: "GTK", pid: 501, app_id: "org.gnome.Calculator", windows: [{ index: 0, title: "Calculator", role: "frame", active: true, showing: true, iconified: false }] }];
+  await agent.set({ apps: calculatorOnly, appsNext: [[...calculatorOnly, { name: "Signal", toolkit: "GTK", pid: 888, app_id: null, windows: [{ index: 0, title: "Signal", role: "frame", active: false, showing: true, iconified: false }] }], calculatorOnly] });
+  const moving = await agent.service.observe(looker, { share: true });
+  const moved = await agent.service.shareCapture(looker, moving.captureId, join(root, "evidence-frame"));
+  assert.equal(moved.shown?.flagged, "The windows on the screen changed while the picture was taken, so it cannot be checked.");
+  // A notification of the desktop (a banner with a code) holds it.
+  await agent.set({ apps: [...calculatorOnly, { name: "gnome-shell", toolkit: "St", pid: 2, app_id: null, windows: [{ index: 0, title: "Your code is 424242", role: "notification", active: false, showing: true, iconified: false }] }] });
+  const banner = await agent.service.observe(looker, { share: true });
+  assert.equal((await agent.service.shareCapture(looker, banner.captureId, join(root, "evidence-frame"))).shown?.flagged, "A notification of the desktop shows on the screen, and it cannot be checked.");
+  await agent.set({ apps: calculatorOnly });
+  // A recording always waits for the preview: it says nothing for the server to release it by.
+  const recorder = caller();
+  await agent.service.recordStart(recorder, { evidenceDir: join(root, "evidence-shown") });
+  const saved = await agent.service.recordSave(recorder, { name: "shown" });
+  assert.equal(saved.held, true);
+  assert.equal((saved as { shown?: unknown }).shown, undefined);
 });
 
 test("desktop_status starts no helper for a screen that cannot work here", { timeout: 30_000 }, async () => {

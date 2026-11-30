@@ -2,7 +2,8 @@
  * The capture tools' `desktop` target (capture/service.ts `DesktopCapture`): a screenshot or a
  * recording of the owner's real screen into the work's evidence folder, through the desktop service.
  * It needs no controller (it sends no input) but waits while the owner has the computer, and what it
- * makes is always held for the owner's preview.
+ * makes is held for the owner's preview. A screenshot carries what it shows (owner-asked.ts): the server
+ * sends it without the preview only when the owner's own message this turn asked for exactly it.
  */
 import { CaptureError, type MediaFile } from "../../capture/media.js";
 import type { DesktopCapture } from "../../capture/service.js";
@@ -21,7 +22,7 @@ export function desktopCapture(): DesktopCapture | null {
     async screenshot(evidenceDir: string, name?: string): Promise<MediaFile> {
       try {
         const shot = await desktopService().evidenceScreenshot({ evidenceDir, name: name ?? "screen" });
-        return { path: shot.path, kind: "image", mime: shot.mime, size: shot.size, width: shot.width, height: shot.height, held: true, reason: shot.reason };
+        return { path: shot.path, kind: "image", mime: shot.mime, size: shot.size, width: shot.width, height: shot.height, held: true, reason: shot.reason, ...(shot.shown ? { shown: shot.shown } : {}) };
       } catch (error) {
         throw captureError(error);
       }

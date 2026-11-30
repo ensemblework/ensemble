@@ -30,7 +30,8 @@ import { moneyClick, moneyClickAt, moneyClickMessage, moneyInForm, moneyOnPage, 
 import { CAPTURE_TOOLS } from "../capture/tool-specs.js";
 import { dangerousCommand, dangerousMessage, needsAdministrator } from "../device-tools/dangerous.js";
 import { grantUpload } from "../evidence/grants.js";
-import { postPreviewCard } from "../evidence/held.js";
+import { claimOwnerAsked, postPreviewCard, settleHeld } from "../evidence/held.js";
+import { ownerAskedFor, type OwnerAsked } from "../desktop/control/owner-asked.js";
 import { postLoginCard } from "./logins.js";
 import { replaceSignInRun } from "./device-codes.js";
 import { nodeSaveFileTool, sizeText } from "../assistant/tools/save-file.js";
@@ -895,8 +896,25 @@ export async function keepCaptures(ctx: ToolContext, scope: NodeScope, done: Cal
   if (!parsed.success) throw new ToolBlockedError(`${done.device.name} sent an answer that could not be read.`);
   const answer = parsed.data;
   const main = answer.evidence.filter((item) => !item.variantOf);
-  const held = main.filter((item) => item.held);
-  const kept = main.filter((item) => !item.held);
+  // A screenshot skips the preview only when the owner's own message this turn asked for exactly it, one per message (desktop/control/owner-asked.ts).
+  const decided = new Map<string, OwnerAsked>();
+  for (const item of main) if (item.held && item.shown) decided.set(item.id, ownerAskedFor(scope.ownerMessage, { kind: item.kind === "video" ? "video" : "screenshot", shown: item.shown }));
+  const candidates = main.filter((item) => decided.get(item.id)?.release);
+  const released = new Set<string>();
+  if (candidates.length) {
+    const ownerMessageId = (await prisma.nodeTurn.findUnique({ where: { id: scope.turnId }, select: { triggerMessageId: true } }).catch(() => null))?.triggerMessageId ?? null;
+    // One per owner message, claimed in the ledger (`claimOwnerAsked`): the database's record, not this process's.
+    const first = (await claimOwnerAsked(prisma, node.userId, { ownerMessageId, turnId: scope.turnId, evidenceId: candidates[0]!.id, why: decided.get(candidates[0]!.id)!.why }).catch(() => false)) ? candidates[0] : undefined;
+    for (const item of candidates) if (item !== first) decided.set(item.id, { release: false, why: "Only one screenshot per message of your owner goes without the preview; this one waits for it." });
+    if (first) {
+      const settled = await settleHeld(ctx.app, node.userId, [first.id], "approve", { why: decided.get(first.id)!.why, ownerMessageId });
+      for (const id of settled.released) released.add(id);
+      for (const failed of settled.failed) decided.set(failed.id, { release: false, why: `It could not be sent without the preview: ${failed.error}` });
+    }
+  }
+  const held = main.filter((item) => item.held && !released.has(item.id));
+  // Released: uploaded from the computer like any capture, so it shows with the reply.
+  const kept = main.filter((item) => !item.held || released.has(item.id)).map((item) => (released.has(item.id) ? { ...item, held: false, local: false } : item));
   if (held.length) {
     const rows = await prisma.jobEvidence.findMany({ where: { id: { in: held.map((item) => item.id) }, userId: node.userId } });
     await postPreviewCard(ctx.app, {
@@ -918,7 +936,8 @@ export async function keepCaptures(ctx: ToolContext, scope: NodeScope, done: Cal
     answer.ok ? (answer.summary ?? "Done.") : `It did not work: ${answer.error?.message ?? "the tool failed"}`,
     kept.length ? `Kept as your evidence: ${kept.map((item) => `${item.kind} “${item.name}” [${item.id}]${item.local ? " (kept on the computer: evidence upload is off there)" : ""}`).join("; ")}.` : "",
     media.length === 1 ? `This ${NOUNS[media[0]!.kind] ?? "file"} will appear with your reply.` : media.length > 1 ? `These ${media.length} files will appear with your reply (node_show to choose fewer).` : "",
-    held.length ? `Held for your owner to preview first, on a card in this chat: nothing is shown or sent until they send it from the card, and then it shows in this chat by itself. The card asks them; do not ask in your reply.` : "",
+    released.size ? `Sent without your owner's preview: ${[...released].map((id) => decided.get(id)!.why).join(" ")}` : "",
+    held.length ? `Held for your owner to preview first, on a card in this chat: nothing is shown or sent until they send it from the card, and then it shows in this chat by itself. The card asks them; do not ask in your reply.${held.map((item) => decided.get(item.id)).filter((why): why is OwnerAsked => Boolean(why)).map((why) => ` Not sent without the preview: ${why.why}`).join("")}` : "",
     expects && answer.ok && !media.length && !held.length ? `No ${expects} came back, so nothing will show with your reply: never say one is attached or shown. Try again, or tell your owner it did not work.` : "",
     show === "none" && kept.length
       ? `It is in your evidence, not yet in your owner's Ensemble Files: to put it there, call hub_save_file with evidence "${kept[0]!.id}"; to show it in this chat, node_show. Never write a link to it yourself.`
@@ -926,7 +945,7 @@ export async function keepCaptures(ctx: ToolContext, scope: NodeScope, done: Cal
     answer.refused.length ? `Not kept: ${answer.refused.map((item) => `“${item.name}”: ${item.reason}`).join("; ")}.` : "",
   ].filter(Boolean);
   if (!answer.ok) throw new ToolBlockedError(lines.join("\n"));
-  return { answer, lines, evidence: main.map((item) => ({ id: item.id, name: item.name, kind: item.kind, held: item.held })) };
+  return { answer, lines, evidence: main.map((item) => ({ id: item.id, name: item.name, kind: item.kind, held: item.held && !released.has(item.id), ...(decided.has(item.id) ? { ownerAsked: decided.get(item.id)!.release && released.has(item.id), why: decided.get(item.id)!.why } : {}) })) };
 }
 
 /**

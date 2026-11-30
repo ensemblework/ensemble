@@ -142,7 +142,7 @@ function computerDatabase() {
  * Mira's computer: it hears its event stream and answers with the real device code (the tool layer, the
  * answer and evidence modules), posting back through the real device routes with its device key.
  */
-async function computerFor(user: HttpUser, capabilities: Record<string, unknown> = { nodeTools: 1, browser: 1, capture: { browser: true } }) {
+async function computerFor(user: HttpUser, capabilities: Record<string, unknown> = { nodeTools: 1, browser: 1, capture: { browser: true } }, answers: (request: Record<string, unknown>) => boolean = () => true) {
   const key = await h.asToken(user, "device");
   const laptop = await h.prisma.device.create({ data: { userId: user.id, name: "Mira's laptop", platform: "linux", tokenId: key.id, lastSeenAt: new Date(), capabilities: { folders: ["app"], engines: ["claude-code"], ...capabilities } as never } });
   await saveSettings(h.prisma, user.id, { runProfiles: [RunProfile.parse({ id: "main", name: "Main", engine: "claude-code", mode: "unattended", delivery: "local", deviceId: laptop.id })], defaultRunProfileId: "main" });
@@ -169,7 +169,7 @@ async function computerFor(user: HttpUser, capabilities: Record<string, unknown>
     if (userId !== `device:${laptop.id}`) return;
     const data = frame.data as Record<string, unknown>;
     heard.push({ event: frame.event, data });
-    if (frame.event === "node.tool.request") void answerNodeToolRequest({ prisma: db } as never, client as never, data);
+    if (frame.event === "node.tool.request" && answers(data)) void answerNodeToolRequest({ prisma: db } as never, client as never, data);
     if (frame.event === "evidence.request") void answerEvidenceRequest({ prisma: db } as never, client as never, data);
   });
   return { key, laptop, db, heard, stop };
@@ -492,6 +492,86 @@ test("discarding a held capture deletes it on the computer and on the web", { sk
     assert.equal(existsSync(file), false, "the file is gone from the computer");
     assert.equal((await messages(mira, room.id)).find((row) => row.id === card.id)!.data.status, "discarded");
   } finally {
+    computer.stop();
+  }
+});
+
+test("a desktop screenshot the owner's own message this turn asked for is sent without the preview; any other stays held, and the node hears why", async () => {
+  const { keepEvidence } = await import("../device-tools/capture.js");
+  const { capturedFiles } = await import("../evidence/captures.js");
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const { DESKTOP_HOLD_REASON } = await import("../desktop/control/service.js");
+  const mira = await person("Mira");
+  // Its desktop answers come from this test (no desktop helper starts); everything else from the real device code.
+  const computer = await computerFor(mira, { nodeTools: 1, browser: 1, capture: { browser: true }, desktop: 1, desktopReadiness: { ready: true, session: "wayland", agentScreen: { ready: true, version: "GNOME Shell 50.1" } } }, (request) => request.tool !== "desktop");
+  const { node, room } = await createNode(mira);
+  // What the computer's desktop reports with the shared look: Settings alone on the agent screen, unless a case says otherwise.
+  let shown: Record<string, unknown> = { screen: "agent", whole: true, app: "gnome-control-center", appId: "org.gnome.Settings", window: "Settings", browser: false, others: [], sensitive: [{ name: "gnome-control-center", category: "system_settings" }], flagged: null };
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+  let shots = 0;
+  const { key } = computer;
+  const stop = sseHub.onFrame(({ userId, frame }) => {
+    const data = frame.data as Record<string, unknown>;
+    if (userId !== `device:${computer.laptop.id}` || frame.event !== "node.tool.request" || data.tool !== "desktop") return;
+    void (async () => {
+      const operation = String(data.operation);
+      const dir = operationEvidenceDir(operation);
+      mkdirSync(dir, { recursive: true });
+      const path = join(dir, `screenshot-${(shots += 1)}.png`);
+      writeFileSync(path, png);
+      const client = { uploadEvidenceFile: async (uploadId: string, meta: unknown, bytes: Uint8Array) => {
+        const response = await key.inject({ method: "POST", url: `/api/devices/self/evidence-uploads/${uploadId}`, headers: { "content-type": "application/octet-stream", "x-ensemble-evidence": Buffer.from(JSON.stringify(meta)).toString("base64url") }, ...(bytes.byteLength ? { payload: Buffer.from(bytes) } : {}) });
+        return response.statusCode >= 400 ? { result: "refused" as const, error: json(response).error } : { result: "stored" as const, evidence: json(response).evidence };
+      } };
+      const kept = await keepEvidence({ prisma: computer.db } as never, client as never, { nodeId: String(data.nodeId), operation, uploadId: String(data.uploadId) }, capturedFiles({ file: { path, kind: "image", mime: "image/png", size: png.length, width: 1, height: 1, held: true, reason: DESKTOP_HOLD_REASON, shown } }));
+      await key.inject({ method: "POST", url: `/api/devices/self/code-requests/${String(data.id)}`, payload: { status: 200, body: { ok: true, summary: "Screenshot cap_0123456789ab of the agent screen.", ...kept } } as never });
+    })();
+  });
+  const share = { name: "desktop_observe", arguments: { screen: "agent", share: true } };
+  const lastReply = async () => (await messages(mira, room.id)).filter((row) => row.authorNodeId === node.id && row.kind !== "approval").at(-1)!;
+  const cards = async () => (await messages(mira, room.id)).filter((row) => row.kind === "approval" && row.data.type === "media_preview");
+  try {
+    script = (turn) => (/screenshot|Settings/.test(turn.transcript) ? { calls: [share], then: "Here it is." } : { text: "ok" });
+    await say(mira, room.id, "Open the About page of the system Settings on my computer, tell me the exact OS version it shows, and send me a screenshot of that page.");
+    let row = await h.prisma.jobEvidence.findFirstOrThrow({ where: { nodeId: node.id }, orderBy: { createdAt: "desc" } });
+    assert.deepEqual([row.held, row.local], [false, false], "released: uploaded with no preview");
+    assert.equal(computer.db.evidence.find((item) => item.id === row.id)!.held, false, "released on the computer too");
+    let reply = await lastReply();
+    assert.match(reply.data.tools![0]!.summary ?? "", /Sent without your owner's preview: Your owner asked for a screenshot of gnome-control-center \(Settings\)/);
+    assert.ok(reply.data.media?.some((item) => item.evidenceId === row.id), "it comes with the reply");
+    assert.equal((await cards()).length, 0, "no preview card");
+
+    // One message of the owner's releases one screenshot: a second in the same turn waits for the preview.
+    script = (turn) => (/twice/.test(turn.transcript) ? { calls: [share, share], then: "Here they are." } : { text: "ok" });
+    await say(mira, room.id, "Send me a screenshot of Settings, twice");
+    const both = await h.prisma.jobEvidence.findMany({ where: { nodeId: node.id }, orderBy: { createdAt: "desc" }, take: 2 });
+    assert.deepEqual(both.map((item) => item.held).sort(), [false, true]);
+    assert.match((await lastReply()).data.tools![1]!.summary ?? "", /Not sent without the preview: Only one screenshot per message of your owner goes without the preview/);
+    assert.equal((await cards()).length, 1);
+    // The one release is the database's record, not this process's: a restart or another server finds it.
+    const { claimOwnerAsked } = await import("../evidence/held.js");
+    const asked = (await messages(mira, room.id)).filter((row) => row.authorNodeId === null && row.body.includes("twice")).at(-1)!;
+    const claims = await h.prisma.auditLedger.findMany({ where: { userId: mira.id, action: "evidence.owner_asked" } });
+    assert.ok(claims.some((row) => (row.payload as { ownerMessageId?: string }).ownerMessageId === asked.id), "kept in the ledger with the owner's message");
+    assert.equal(await claimOwnerAsked(h.prisma, mira.id, { ownerMessageId: asked.id, turnId: "another-turn", evidenceId: both[0]!.id, why: "again" }), false);
+    script = (turn) => (/screenshot|Settings/.test(turn.transcript) ? { calls: [share], then: "Here it is." } : { text: "ok" });
+
+    // The owner did not ask for a screenshot: held, on a card, and the node hears why.
+    await say(mira, room.id, "What OS version does Settings show?");
+    row = await h.prisma.jobEvidence.findFirstOrThrow({ where: { nodeId: node.id }, orderBy: { createdAt: "desc" } });
+    assert.equal(row.held, true);
+    reply = await lastReply();
+    assert.match(reply.data.tools![0]!.summary ?? "", /Held for your owner to preview first[\s\S]*Not sent without the preview: Their message did not ask for a screenshot\./);
+    assert.equal((await cards()).length, 1, "the pending card takes it too");
+
+    // Asked for, but the computer flagged it: held whatever was asked.
+    shown = { ...shown, flagged: "It shows text that looks like a saved secret or a key." };
+    await say(mira, room.id, "Send me a screenshot of Settings");
+    row = await h.prisma.jobEvidence.findFirstOrThrow({ where: { nodeId: node.id }, orderBy: { createdAt: "desc" } });
+    assert.equal(row.held, true);
+    assert.match((await lastReply()).data.tools![0]!.summary ?? "", /saved secret or a key\. It stays held for their preview whatever they asked/);
+  } finally {
+    stop();
     computer.stop();
   }
 });

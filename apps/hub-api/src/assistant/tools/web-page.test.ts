@@ -166,7 +166,7 @@ test("a busy server is asked again once; a site that refuses automated reads is 
   assert.equal(page.source, "web-archive");
   assert.equal(page.archivedAt, "2026-10-02");
   assert.match(page.text, /# Kettle K2/);
-  assert.match(page.note, /refused automated reads \(403\).*Internet Archive's copy of 2026-10-02.*prices, hours and stock may have changed/);
+  assert.match(page.note, /refused automated reads \(403\).*Internet Archive's copy of 2026-10-02, \d+ days old, not the live page: today's hours, prices, stock or anything current may have changed/);
   assert.match(archived.summary, /Internet Archive's copy/);
   // No copy: the refusal says what to do next.
   await assert.rejects(read({ url: `${WEB}/blocked` }), (error: Error & { remedy?: string }) => /That page answered 403/.test(error.message) && /browser_extract/.test(error.remedy ?? ""));
@@ -291,6 +291,30 @@ test("a link with a query, a fragment or a user name is never sent to the Intern
   assert.deepEqual(archiveAsked, [], "nothing went to the archive");
   await read({ url: `${WEB}/shop-blocked` });
   assert.equal(archiveAsked.length, 1, "a plain link is still read from the archive");
+});
+
+test("with a browser on the turn, a refused or silent site is read live with browser_extract first; the archive only when asked, dated and called stale", async () => {
+  const withBrowser = (input: Record<string, unknown>) => tool.run({ liveBrowser: true } as never, tool.input.parse(input));
+  archiveAsked.length = 0;
+  await assert.rejects(
+    withBrowser({ url: `${WEB}/shop-blocked`, focus: "opening hours" }),
+    (error: Error & { remedy?: string }) =>
+      /That page answered 403/.test(error.message) && /browser_extract \{url: "http:\/\/[^"]+\/shop-blocked", focus: "opening hours"\}/.test(error.remedy ?? "") && /official page/.test(error.remedy ?? "") && /archive: true/.test(error.remedy ?? ""),
+  );
+  assert.deepEqual(archiveAsked, [], "the archive is not read before the live page is tried");
+
+  // The live page could not be read either: the archive copy, asked for, with its date and age, called not the live page.
+  const copy = await withBrowser({ url: `${WEB}/shop-blocked`, archive: true });
+  const page = copy.data as { source: string; archivedAt: string; note: string };
+  assert.equal(page.source, "web-archive");
+  assert.equal(page.archivedAt, "2026-10-02");
+  assert.match(page.note, /\d+ days old, not the live page/);
+  assert.match(page.note, /today's hours, prices, stock or anything current/);
+  assert.match(copy.summary, /Internet Archive's copy of 2026-10-02 \(\d+ days old\)/);
+
+  // Without a browser, the copy is read at once, said the same way.
+  const plain = await read({ url: `${WEB}/shop-blocked` });
+  assert.match((plain.data as { note: string }).note, /days old, not the live page/);
 });
 
 test("one-time links in their other common shapes are never opened; pages that only mention the words are", () => {

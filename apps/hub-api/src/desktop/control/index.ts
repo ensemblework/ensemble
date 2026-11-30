@@ -283,9 +283,9 @@ export function helperCommand(env: NodeJS.ProcessEnv = process.env, platform: st
 }
 
 let shared: Desktops | null = null;
-let settings: { log?: (message: string) => void; secretValues?: () => Promise<readonly string[]> } = {};
+let settings: { log?: (message: string) => void; secretValues?: () => Promise<readonly string[]>; captureSites?: () => { never: readonly string[]; preview: readonly string[] } } = {};
 
-/** The runtime's logger and the owner's saved secret values (for the floor). Takes effect when the services are next created. */
+/** The runtime's logger, the owner's saved secret values (for the floor) and the sites they never capture or preview first. Takes effect when the services are next created. */
 export function configureDesktop(options: typeof settings): void {
   settings = { ...settings, ...options };
 }
@@ -306,7 +306,7 @@ export function desktops(): Desktops {
     : windows
       ? new WindowsCuaDriver({ spawn: () => helperCommand(), version: windowsCuaDriverPin().version, workDir: join(desktopDataDir(), "cua"), probe: new HelperProcess({ spawn: () => windowsProbeCommand(), log: settings.log, helloTimeoutMs: 30_000 }), ffmpeg: () => windowsFfmpeg(), log: settings.log })
       : new HelperProcess({ spawn: () => helperCommand(), log: settings.log });
-  const owner = new DesktopService({ helper, captureDir: join(desktopDataDir(), "captures"), log: settings.log, secretValues: settings.secretValues, platform: mac ? "darwin" : windows ? "win32" : "linux" });
+  const owner = new DesktopService({ helper, captureDir: join(desktopDataDir(), "captures"), log: settings.log, secretValues: settings.secretValues, captureSites: settings.captureSites, platform: mac ? "darwin" : windows ? "win32" : "linux" });
   const idle = agentScreenIdleMs();
   shared = new Desktops(
     owner,
@@ -318,6 +318,7 @@ export function desktops(): Desktops {
         captureDir: join(desktopDataDir(), "captures"),
         log: settings.log,
         secretValues: settings.secretValues,
+        captureSites: settings.captureSites,
         // The agent screen is its helper: it ends as a whole when idle.
         helperIdleMs: idle,
         sessionIdleMs: idle,
