@@ -270,7 +270,7 @@ Every agent session the run starts is recorded in the scratch folder's `ledger.j
 
 ## Limitations
 
-- **Subscription turns run in the eval process**, as on a computer's own runtime, not relayed from a hosted API to the computer, except in relay tasks: elsewhere the relay's limits (20 minutes per turn, 64 turns per spec) do not apply.
+- **Subscription turns run in the eval process**, as on a computer's own runtime, not relayed from a hosted API to the computer, except in relay tasks and with `--realistic`: elsewhere the relay's limits (20 minutes per turn, 64 turns per spec) do not apply.
 - **One agent and one model.** A switch within the subscription changes the thinking level (`effort`), not the model; `rejected-switch` switches to a subscription this computer cannot run (it refuses to start if every candidate is signed in here); the Code handoff is a fork into a new session of the same agent, which takes the same handoff path as a switch of agent.
 - **A restart is the computer's**: the API runs in the eval process on an in-memory database, so `restart-reconciliation` kills and restarts the computer's process (with the turn on it, as a relay task), not the API's. Killing the process tree reads `/proc`, so it runs on Linux only.
 - **No included models and no checklist model**: Ensemble's own model calls (the turn checklist, picture checks, Ensemble's own agent) fail at once, as in the HTTP test harness.
