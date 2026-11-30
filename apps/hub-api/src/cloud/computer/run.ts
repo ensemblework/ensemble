@@ -32,7 +32,11 @@ export function webCloudSink(client: HostedClient): CloudSink {
   };
 }
 /** The claim fields a cloud run is started from; a run of this computer's own Hub names its folder by path. */
-export type CloudStart = Pick<JobSpec, "id" | "leaseToken" | "title" | "task" | "instructions" | "attachments" | "repoUrl" | "folderLabel"> & { folder?: string | null };
+export type CloudStart = Pick<JobSpec, "id" | "leaseToken" | "title" | "task" | "instructions" | "attachments" | "repoUrl" | "folderLabel"> & {
+  folder?: string | null;
+  /** Why the folder a turn named cannot be read here (remote/accept.ts `cloudTurnFolder`): the run ends with it. */
+  folderProblem?: string;
+};
 import type { JobSpec, ResultLink, RunTotals } from "../../remote/contract.js";
 import { stateDir } from "../../remote/store.js";
 import { cloudPrompt } from "./prompt.js";
@@ -115,8 +119,9 @@ export async function startCloudRun(client: CloudSink, spec: CloudStart, request
   let state: CloudRunState;
   let summary = "";
   try {
+    if (spec.folderProblem) throw new CloudStartError(spec.folderProblem);
     const repo = await cloudRepo({ repoUrl: spec.repoUrl, folderLabel: spec.folderLabel, folder: spec.folder, taskRepo: request.repo, base: request.base });
-    const prompt = cloudPrompt(spec, request.agent, repo.repo);
+    const prompt = cloudPrompt(spec, request.agent, repo.repo, request.thread);
     if (request.agent === "codex") {
       const known = cachedCloudAgents()?.find((row) => row.id === "codex")?.environments ?? [];
       state = await startCodexCloud({ prompt, repo, environment: request.environment, known });

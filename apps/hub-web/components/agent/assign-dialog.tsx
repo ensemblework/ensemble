@@ -20,8 +20,8 @@ import { BetaTag, Dialog, InfoTip, Spinner, Toggle, cx } from "../ui";
 import { activeComputer } from "../settings/subscriptions";
 import { AgentPicker, TuningPicker, agentOptions, choiceLabel, modelOf, type AgentChoice } from "./agent-picker";
 import { ToolsPicker } from "./tools-picker";
-import { CloudPlaceFields, CloudRunNote } from "./cloud-run";
-import { cleanCloudPlace, cloudBlocker, cloudStarters } from "@/lib/cloud-runs";
+import { CloudPlaceFields, CloudRunNote, CloudSetupNote } from "./cloud-run";
+import { cleanCloudPlace, cloudBlocker, cloudSetupNeed, cloudStarters, suggestedCloudAgent } from "@/lib/cloud-runs";
 import { FolderPicker } from "../code/folder-picker";
 
 type Place = "fresh" | "continue" | "folder";
@@ -410,6 +410,8 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
   const [profileId, setProfileId] = useState("");
   // In the agent's own cloud (docs/43), started from the computer in `runOn`: only for an agent whose vendor has one.
   const [target, setTarget] = useState<"computer" | "cloud">("computer");
+  // Runs on chosen here: a tier set to run in its agent's cloud (Settings → Models) no longer picks it.
+  const [runOnPicked, setRunOnPicked] = useState(false);
   const [cloudPlace, setCloudPlace] = useState<CloudPlace>({});
 
   const tasks = useQuery({ queryKey: ["tasks"], queryFn: api.tasks, enabled: open && !fixedTaskId });
@@ -435,16 +437,23 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
   const tierChoice: AgentChoice | null = tier ? { provider: tier.provider, model: tier.model, effort: tier.effort, ...(tier.context === "long_context" ? { context: "long_context" as const } : {}) } : null;
   const effective = agent ?? tierChoice;
   const codeEngine: CodeEngine | null = effective && isCodeEngine(effective.provider) ? effective.provider : null;
-  // The agent's own cloud: offered when its vendor has one and a computer here can start it.
+  // The agent's own cloud: offered for every agent whose vendor has one; a computer here starts it.
   const cloudEngine = codeEngine && isCloudAgent(codeEngine) ? codeEngine : null;
   const starters = cloudEngine ? cloudStarters(cloudEngine, devices) : [];
-  const cloudAgent = target === "cloud" && cloudEngine && starters.length ? cloudEngine : null;
+  // Chosen under Runs on (the form is the cloud's), and sendable once a computer here can start it.
+  const cloudPick = target === "cloud" && cloudEngine ? cloudEngine : null;
+  const cloudAgent = cloudPick && starters.length ? cloudPick : null;
   const starter = cloudAgent ? (starters.find((row) => row.id === runOn) ?? null) : null;
   // A cloud profile saved without a computer, or one no longer paired: the computer that can start it now.
   const bestStarter = cloudAgent && !starter ? (starters.find((row) => row.state?.ready !== false && row.online) ?? starters[0])?.id ?? null : null;
   useEffect(() => {
     if (bestStarter) setRunOn(bestStarter);
   }, [bestStarter]);
+  // Auto, with a tier that runs its tasks in its agent's cloud: the cloud, until Runs on is chosen here.
+  const tierCloud = !agent && Boolean(tier?.cloud) && Boolean(cloudEngine) && starters.length > 0;
+  useEffect(() => {
+    if (open && tierCloud && !runOnPicked) setTarget("cloud");
+  }, [open, tierCloud, runOnPicked]);
   // Another agent, without a cloud: back to its computer.
   useEffect(() => {
     if (target === "cloud" && !cloudEngine && settings.data) setTarget("computer");
@@ -565,7 +574,8 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
     pullRequest: prOn ? { base: pullRequest.base.trim(), merge: pullRequest.merge } : null,
     ...(profileSecrets.length ? { secrets: profileSecrets } : {}),
     ...(toolsOff.length ? { toolsOff } : {}),
-    ...(target === "cloud" && cloudEngine ? { target: "cloud" as const, cloud: cleanCloudPlace(cloudEngine, cloudPlace), place: folderLabel ? { kind: "folder" as const, label: folderLabel } : { kind: "checkout" as const } } : {}),
+    // The tier's cloud under Auto is the tier's, not the profile's: no change to the profile.
+    ...(target === "cloud" && cloudEngine && !(tierCloud && !runOnPicked) ? { target: "cloud" as const, cloud: cleanCloudPlace(cloudEngine, cloudPlace), place: folderLabel ? { kind: "folder" as const, label: folderLabel } : { kind: "checkout" as const } } : {}),
   };
 
   const applyProfile = (profile: RunProfile) => {
@@ -601,6 +611,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
     setProfileSecrets(profile.secrets ?? []);
     setToolsOff(profile.toolsOff ?? []);
     setTarget(profile.target === "cloud" && isCloudAgent(profile.engine) ? "cloud" : "computer");
+    setRunOnPicked(false);
     setCloudPlace(profile.cloud ?? {});
   };
 
@@ -684,7 +695,11 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
     ? { text: (settings.error ?? computers.error)!.message, field: "run-on" }
     : !settings.data || !computers.data ? { text: "Loading run profiles and computers…", field: "run-on" }
     : !taskId ? { text: "Choose a task first.", field: "task" }
-    : target === "cloud" && cloudEngine && !starters.length ? { text: `${CLOUD_OFFERS[cloudEngine].name} starts from one of your computers. Update Ensemble there (\`ensemble update\`), then assign.`, field: "run-on" }
+    : cloudPick && !starters.length
+      ? (() => {
+          const need = cloudSetupNeed(devices);
+          return { text: need.kind === "pair" ? `${CLOUD_OFFERS[cloudPick].name} starts from one of your computers. Pair one first.` : `Update Ensemble on ${need.computers} to start ${CLOUD_OFFERS[cloudPick].name}: run \`ensemble update\` there.`, field: "run-on" };
+        })()
     : cloudAgent ? cloudBlocker({ agent: cloudAgent, starter, folderLabel, repo, place: cloudPlace }) : assignBlocker({
     taskId,
     kind,
@@ -741,6 +756,8 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
             ? engineAssign(named.provider as CodeEngine, { model: named.model, effort: named.effort, context: named.context, fast: named.fast }, chosenModel ? { model: null, efforts: chosenModel.levels, defaultEffort: chosenModel.defaultEffort, contexts: chosenModel.contexts, fast: chosenModel.fast } : undefined)
             : { engine: "ensemble" as const, provider: named.provider, model: named.model, ...(named.effort !== "default" ? { reasoningEffort: named.effort } : {}) }
           : { engine: "ensemble" as const }),
+        // On the computer, as chosen here: the server would otherwise follow a tier set to run in its agent's cloud.
+        ...(!named && tier?.cloud ? { target: "computer" as const } : {}),
         markDone,
         maxMinutes: limitValue(maxMinutes, "maxMinutes"),
         maxToolCalls: limitValue(maxToolCalls, "maxToolCalls"),
@@ -850,17 +867,23 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
     ...(serverRunner ? [{ id: "server", label: desktopShell() ? "This computer" : "This server", icon: "computer" as const, online: true }] : []),
     ...(cloud && !codeEngine ? [{ id: "server", label: "Ensemble", detail: "research and writing, no folder", icon: "cloud" as const, online: true }] : []),
     ...devices.map((device) => ({ id: device.id, label: device.name, icon: "computer" as const, online: device.online, detail: device.online ? "online" : "offline: starts when it is back" })),
-    // The agent's own cloud, on the person's plan: started from one of their computers (docs/43).
-    ...(cloudEngine && starters.length ? [{ id: "agent-cloud", label: CLOUD_OFFERS[cloudEngine].name, icon: "agent-cloud" as const, online: true, detail: `In ${CLOUD_OFFERS[cloudEngine].name}, on your plan. Keeps going when your computer is off.` }] : []),
+    // The agent's own cloud, on the person's plan: started from one of their computers (docs/43). Another agent: the cloud of one that has it.
+    ...(!access.guest || cloudEngine
+      ? [
+          cloudEngine
+            ? { id: "agent-cloud", label: CLOUD_OFFERS[cloudEngine].name, icon: "agent-cloud" as const, online: true, detail: `In ${CLOUD_OFFERS[cloudEngine].name}, on your plan. Keeps going when your computer is off.` }
+            : { id: "agent-cloud", label: "Agent's cloud", icon: "agent-cloud" as const, online: true, detail: "In Codex cloud, Copilot cloud agent, Cursor or Claude Code on the web, on your plan." },
+        ]
+      : []),
   ];
   const moreSummary = [
     instructions.trim() ? "instructions" : null,
-    cloudAgent ? null : prOn ? "pull request" : delivery === "local" ? "git: local only" : delivery === "commit" ? "git: no push" : null,
-    !prOn && !cloudAgent && branchMode !== "as-is" ? `branch: ${branch.trim() || branchMode}` : null,
-    codeRun && !runSandboxed && !cloudAgent ? "no sandbox" : null,
-    !network && !prOn && !cloudAgent ? "internet off" : null,
-    outside && !cloudAgent ? `outside: ${outside}` : null,
-    toolsOff.length && !cloudAgent ? "some apps off" : null,
+    cloudPick ? null : prOn ? "pull request" : delivery === "local" ? "git: local only" : delivery === "commit" ? "git: no push" : null,
+    !prOn && !cloudPick && branchMode !== "as-is" ? `branch: ${branch.trim() || branchMode}` : null,
+    codeRun && !runSandboxed && !cloudPick ? "no sandbox" : null,
+    !network && !prOn && !cloudPick ? "internet off" : null,
+    outside && !cloudPick ? `outside: ${outside}` : null,
+    toolsOff.length && !cloudPick ? "some apps off" : null,
     appMode ? `opens in ${chosen?.name ?? "its app"}` : null,
   ].filter(Boolean);
 
@@ -970,10 +993,17 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
                   onClick={() => {
                     if (option.icon === "agent-cloud") {
                       setTarget("cloud");
+                      setRunOnPicked(true);
+                      // Another agent has no cloud: switch to one that does (its default model; the cloud picks its own).
+                      const next = cloudEngine ?? suggestedCloudAgent(devices, subscriptions.data?.computers ?? []);
+                      if (!cloudEngine) setAgent({ provider: next, model: "", effort: "default" });
                       // The computer that starts it: one that can now and is online, else the first.
-                      setRunOn((starters.find((row) => row.state?.ready !== false && row.online) ?? starters[0])!.id);
+                      const from = cloudStarters(next, devices);
+                      const pick = from.find((row) => row.state?.ready !== false && row.online) ?? from[0];
+                      if (pick) setRunOn(pick.id);
                     } else {
                       setTarget("computer");
+                      setRunOnPicked(true);
                       setRunOn(option.id);
                     }
                     setFolderLabel("");
@@ -982,11 +1012,11 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
                     setPickingFolder(false);
                   }}
                   title={option.detail}
-                  aria-pressed={option.icon === "agent-cloud" ? Boolean(cloudAgent) : !cloudAgent && runOn === option.id}
+                  aria-pressed={option.icon === "agent-cloud" ? Boolean(cloudPick) : !cloudPick && runOn === option.id}
                   data-testid={option.icon === "agent-cloud" ? "assign-agent-cloud" : undefined}
                   className={cx(
                     "flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-left transition-colors",
-                    (option.icon === "agent-cloud" ? cloudAgent : !cloudAgent && runOn === option.id) ? "border-accent bg-[var(--accent-soft)]" : "border-line bg-raised hover:border-line-strong",
+                    (option.icon === "agent-cloud" ? cloudPick : !cloudPick && runOn === option.id) ? "border-accent bg-[var(--accent-soft)]" : "border-line bg-raised hover:border-line-strong",
                   )}
                 >
                   {option.icon === "computer" ? <Monitor size={13} className="shrink-0 text-muted" /> : <Cloud size={13} className={cx("shrink-0", option.icon === "agent-cloud" ? "text-accent" : "text-muted")} />}
@@ -1008,6 +1038,8 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
                 limits={[...(reportedAgent?.limits ?? []), ...(starter?.state?.limits ?? [])]}
                 startedToday={subscriptions.data?.cloudStarted?.[cloudAgent]}
               />
+            ) : cloudPick ? (
+              <CloudSetupNote agent={cloudPick} devices={devices} />
             ) : null}
             {access.guest ? (
               <p className="mt-2 rounded-md bg-panel px-2.5 py-2 text-[12px] leading-[18px] text-muted">
@@ -1018,13 +1050,13 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
           </div>
         ) : null}
 
-        {cloudAgent ? (
+        {cloudPick ? (
           <div {...attentionProps("place")}>
-            <Label tip={`${CLOUD_OFFERS[cloudAgent].name} clones the repository from GitHub; nothing runs in a folder on your computer.`}>Where it works</Label>
+            <Label tip={`${CLOUD_OFFERS[cloudPick].name} clones the repository from GitHub; nothing runs in a folder on your computer.`}>Where it works</Label>
             <CloudPlaceFields
-              agent={cloudAgent}
-              computer={starter?.name ?? "your computer"}
-              folders={selectedDevice?.folders ?? []}
+              agent={cloudPick}
+              computer={starter?.name ?? (devices.length === 1 ? devices[0]!.name : "your computer")}
+              folders={(selectedDevice ?? (devices.length === 1 ? devices[0] : null))?.folders ?? []}
               folderLabel={folderLabel}
               onFolder={setFolderLabel}
               repo={repo}
@@ -1130,7 +1162,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
           </div>
         ) : null}
 
-        {codeRun && !appMode && !cloudAgent ? (
+        {codeRun && !appMode && !cloudPick ? (
           <div {...attentionProps("mode")}>
             <Label tip="Choosing a mode is your trust: nothing it covers is refused. Keys, system files and Ensemble's own code are always off limits.">Mode</Label>
             <div role="radiogroup" aria-label="Mode" className="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -1170,7 +1202,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
           </button>
           {more ? (
             <div className="space-y-4 border-t border-line px-3 pb-3 pt-3" data-testid="assign-more">
-              {!cloudAgent ? (
+              {!cloudPick ? (
                 <div>
                   <Label tip="Which connected apps this run may use. Starts from the run profile; a change here is for this run only. Save it to the profile with Save to.">Connected-app tools</Label>
                   <ToolsPicker scope="run" variant="field" value={toolsOff} onChange={setToolsOff} />
@@ -1188,14 +1220,14 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
                 />
               </div>
 
-              {codeRun && !appMode && !cloudAgent && codeEngine && place === "fresh" && !prOn ? (
+              {codeRun && !appMode && !cloudPick && codeEngine && place === "fresh" && !prOn ? (
                 <label className="flex items-center gap-2 text-[12.5px] text-muted" title="Without it, the agent may continue one of its sessions on that computer when the task fits it (same project, a task it mentions, the same files or topic).">
                   <input type="checkbox" checked={newSession} onChange={(event) => setNewSession(event.target.checked)} />
                   Always start a new agent session
                 </label>
               ) : null}
 
-              {codeRun && !appMode && !cloudAgent ? (
+              {codeRun && !appMode && !cloudPick ? (
                 <>
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-[auto_minmax(0,1fr)]">
                     <div>
@@ -1382,7 +1414,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
                 </div>
               ) : null}
 
-              {!cloudAgent ? (
+              {!cloudPick ? (
               <div>
                 <Label>Limits</Label>
                 <div className="grid grid-cols-3 gap-3">
@@ -1409,7 +1441,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
               </div>
               ) : null}
 
-              {cloudAgent !== "claude-code" ? (
+              {cloudPick !== "claude-code" ? (
                 <label className="flex items-center gap-2 text-[12.5px]">
                   <input type="checkbox" checked={markDone} onChange={(event) => setMarkDone(event.target.checked)} />
                   Move the task to Done when it finishes

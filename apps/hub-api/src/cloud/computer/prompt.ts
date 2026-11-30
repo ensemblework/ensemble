@@ -9,7 +9,7 @@ import { PAGE_HEADING, withoutPageSection, type JobSpec } from "../../remote/con
 /** Claude Code on the web takes the task on its command line, in a terminal window: kept short. */
 const LIMIT: Record<CloudAgent, number> = { codex: 30_000, "copilot-cli": 30_000, "cursor-agent": 30_000, "claude-code": 8_000 };
 
-export function cloudPrompt(spec: Pick<JobSpec, "title" | "task" | "instructions" | "attachments">, agent: CloudAgent, repo: string): string {
+export function cloudPrompt(spec: Pick<JobSpec, "title" | "task" | "instructions" | "attachments">, agent: CloudAgent, repo: string, thread = ""): string {
   const title = (spec.task?.title ?? spec.title ?? "Task").trim();
   const page = spec.task?.page?.trim() ?? "";
   const description = page ? withoutPageSection(spec.task?.description ?? "", page) : (spec.task?.description ?? "").replace(PAGE_HEADING, "## The task page").trim();
@@ -21,7 +21,9 @@ export function cloudPrompt(spec: Pick<JobSpec, "title" | "task" | "instructions
     "Ensemble's tools and the person's computer are not reachable from here: decide what you can, and list any question you would have asked.",
     files.length ? `Files attached to the task in Ensemble are not here: ${files.join(", ")}.` : "",
   ].filter(Boolean);
-  const parts = [`# ${title}`, page, description, instructions ? `## For this attempt\n${instructions}` : "", `## How this run works\n${notes.join("\n")}`].filter(Boolean);
+  // A turn of an Agents-tab thread: the conversation so far, then the message to act on now.
+  const asked = thread.trim() ? [`## Earlier in this conversation\n${thread.trim()}`, instructions ? `## Now\n${instructions}` : ""] : [instructions ? `## For this attempt\n${instructions}` : ""];
+  const parts = [`# ${title}`, page, description, ...asked, `## How this run works\n${notes.join("\n")}`].filter(Boolean);
   const text = parts.join("\n\n");
   const limit = LIMIT[agent];
   if (text.length <= limit) return text;

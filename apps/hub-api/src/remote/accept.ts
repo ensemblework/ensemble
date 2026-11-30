@@ -281,3 +281,17 @@ export function resultLinks(job: { branch: string; summary: string | null }): Re
   if (!/^https:\/\//.test(job.branch)) return [];
   return [{ kind: "branch", url: job.branch }];
 }
+
+/**
+ * The folder a cloud turn of the Agents tab names by its path (docs/43): the cloud clones its GitHub remote, so
+ * this computer only reads it, and only when Code may use it here, as for a turn that runs here (`codeFolderHere`).
+ */
+export async function cloudTurnFolder(app: FastifyInstance, spec: Pick<JobSpec, "chat" | "surface" | "codeFolder">): Promise<{ folder?: string; folderProblem?: string }> {
+  if (!spec.chat || spec.surface !== "code" || !spec.codeFolder?.trim()) return {};
+  try {
+    return { folder: await allowedRepo(expandHome(spec.codeFolder.trim()), await codeRepoRoots(app.prisma, env.ENSEMBLE_DEV_USER_ID)) };
+  } catch (error) {
+    if (error instanceof GitError) return { folderProblem: `${error.message} Add the folder under Settings, Folders Code can use, on this computer.` };
+    return { folderProblem: "This computer could not read that folder." };
+  }
+}

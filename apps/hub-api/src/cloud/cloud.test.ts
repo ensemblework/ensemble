@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cloudRefusal } from "./request.js";
+import { cloudRefusal, threadRecord } from "./request.js";
 import { codexEnvironments, codexTaskFrom, diffFiles, parseCodexList, pickCodexEnvironment } from "./computer/codex.js";
 import { copilotCreated, ghVersionOk, parseCopilotSessions, sessionForJob } from "./computer/copilot.js";
 import { cursorLog } from "./computer/cursor.js";
@@ -97,4 +97,24 @@ test("a cloud run is refused where it cannot be one, with what to change", () =>
   assert.match(cloudRefusal({ engine: "claude-code", deviceId: "d" }, false) ?? "", /folder/);
   assert.equal(cloudRefusal({ engine: "claude-code", deviceId: "d", folderLabel: "app" }, false), null);
   assert.equal(cloudRefusal({ engine: "copilot-cli", deviceId: "d" }, false), null);
+  // A message in an Agents-tab thread may run in the cloud: it starts a new run there instead of continuing.
+  assert.equal(cloudRefusal({ engine: "codex", deviceId: "d", chat: true, surface: "code", continueFromJobId: "x", folder: "~/app" }, false), null);
+  assert.match(cloudRefusal({ engine: "codex", deviceId: "d", chat: true }, false) ?? "", /chat message stays on your computer/);
+  assert.match(cloudRefusal({ engine: "codex", deviceId: "d", chat: true, surface: "code", session: "s" }, false) ?? "", /cannot continue/);
+});
+
+test("a cloud turn takes the thread so far, oldest first, newest kept when it is long", () => {
+  const turns = [
+    { instructions: "Find the login bug", summary: "It is the redirect in auth.ts.", status: "succeeded" },
+    { instructions: "Fix it", summary: null, status: "cancelled" },
+    { instructions: "Try again with a test", summary: "Done: a test and the fix.", status: "succeeded" },
+  ];
+  assert.equal(threadRecord(turns), "You: Find the login bug\nAgent: It is the redirect in auth.ts.\n\nYou: Fix it\nAgent: (stopped)\n\nYou: Try again with a test\nAgent: Done: a test and the fix.");
+  assert.equal(threadRecord(turns, 60), "You: Try again with a test\nAgent: Done: a test and the fix.");
+  assert.equal(threadRecord([]), "");
+  const spec = { title: "Login", task: { title: "Login", description: "" }, instructions: "Now open a PR", attachments: [] };
+  const prompt = cloudPrompt(spec, "copilot-cli", "octo/app", threadRecord(turns));
+  assert.match(prompt, /## Earlier in this conversation\nYou: Find the login bug/);
+  assert.match(prompt, /## Now\nNow open a PR/);
+  assert.doesNotMatch(prompt, /For this attempt/);
 });

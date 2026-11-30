@@ -6,7 +6,7 @@ import { ASSISTANT_UNAVAILABLE, assistantErrorText } from "@ensemble/shared-type
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRound } from "lucide-react";
 import Link from "next/link";
-import { INCLUDED_LABEL, INCLUDED_PROVIDER, isSubscriptionProvider, SUBSCRIPTION_INFO, type IncludedUsage, type ModelMeta, type ModelProvider, type Settings, type SubscriptionAgent } from "@ensemble/shared-types";
+import { CLOUD_OFFERS, INCLUDED_LABEL, INCLUDED_PROVIDER, isCloudAgent, isSubscriptionProvider, SUBSCRIPTION_INFO, type IncludedUsage, type ModelMeta, type ModelProvider, type Settings, type SubscriptionAgent } from "@ensemble/shared-types";
 import { api, type Complexity, type ModelCatalog } from "@/lib/api";
 import { relative } from "@/lib/format";
 import { contextSizes } from "@/lib/engine-models";
@@ -16,7 +16,7 @@ import { useQuotaMarks } from "@/lib/model-quota";
 import { FetchGlyph } from "@/components/motion/slot";
 import { ProviderLogo } from "../connectors/provider-logo";
 import { useToast } from "../toast";
-import { InfoTip, SectionCard, Tag } from "../ui";
+import { InfoTip, SectionCard, Segmented, Tag } from "../ui";
 import { AgentPicker, TuningPicker, agentOptions, modelOf } from "../agent/agent-picker";
 import { KEY_PROVIDERS } from "./setup";
 import { ApiKeysDialog } from "./api-keys-dialog";
@@ -204,7 +204,8 @@ export function ModelsSection({ settings, patch }: Props) {
                     value={{ provider: value.provider, model: value.model, effort: value.effort, ...(value.context === "long_context" ? { context: "long_context" as const } : {}) }}
                     onChange={(next) => {
                       if (!next) return;
-                      patch({ models: { [tier.id]: { provider: next.provider, model: next.model || (isSubscriptionProvider(next.provider) ? "default" : value.model), effort: next.effort, context: next.context ?? "default" } } });
+                      // An agent without a cloud of its own runs the tier's tasks on the computer.
+                      patch({ models: { [tier.id]: { provider: next.provider, model: next.model || (isSubscriptionProvider(next.provider) ? "default" : value.model), effort: next.effort, context: next.context ?? "default", ...(isCloudAgent(next.provider) ? {} : { cloud: false }) } } });
                     }}
                   />
                 </div>
@@ -217,6 +218,22 @@ export function ModelsSection({ settings, patch }: Props) {
                   onChange={(next) => patch({ models: { [tier.id]: { effort: next.effort, context: next.context ?? "default" } } })}
                 />
               </div>
+              {isCloudAgent(value.provider) ? (
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-[12.5px] text-muted" data-tier-cloud>
+                  <span className="flex items-center gap-1.5">
+                    Runs tasks in
+                    <InfoTip
+                      text={`Tasks this tier's agent does, with Auto (Assign, Quick assign, the assistant and its routines): on your computer, or in ${CLOUD_OFFERS[value.provider].name} on your plan, started from a computer that starts cloud runs and kept going when it is off. Without one that can start it now, they run on the computer. Chats and automations that use this model are unchanged.`}
+                    />
+                  </span>
+                  <Segmented
+                    label={`${tier.label}: runs tasks in`}
+                    value={value.cloud ? "cloud" : "computer"}
+                    options={[{ id: "computer", label: "Your computer" }, { id: "cloud", label: CLOUD_OFFERS[value.provider].name }]}
+                    onChange={(where) => patch({ models: { [tier.id]: { cloud: where === "cloud" } } })}
+                  />
+                </div>
+              ) : null}
               {/* A model that takes no thinking level simply ignores the stored one: nothing to act on, so nothing is said. */}
               {tierModel?.levels.length && value.effort !== "default" && !(tierModel.levels as string[]).includes(value.effort) ? (
                 <p className="mt-1 text-[12px] text-warn" role="status">

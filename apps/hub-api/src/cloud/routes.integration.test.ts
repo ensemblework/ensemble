@@ -205,3 +205,87 @@ test("a cloud run of this computer's own Hub starts at once, ends with why when 
     await prisma.user.delete({ where: { id: user.id } }).catch(() => undefined);
   }
 });
+
+test("a tier set to its agent's cloud sends Auto's tasks there when the computer can start it, and an Agents-tab message runs there with its thread", async (t) => {
+  if (!(await databaseReady())) return t.skip("Postgres is not reachable");
+  const { codeThreadRoutes } = await import("../routes/code-threads.js");
+  const user = await prisma.user.create({ data: { email: `cloud-tier-${Date.now()}-${randomBytes(3).toString("hex")}@ensemble.test`, name: "Tier" } });
+  const raw = randomBytes(32).toString("base64url");
+  await prisma.session.create({ data: { id: sha256(raw), userId: user.id, expiresAt: new Date(Date.now() + DAY), modules: "code,diagrams,metrics,runs,skills,workspace" } });
+  const headers = { cookie: `ensemble_session=${raw}` };
+  const app = Fastify();
+  app.decorate("prisma", prisma);
+  app.decorate("redis", { get: async () => null, set: async () => "OK", del: async () => 1, sadd: async () => 1 } as unknown as Redis);
+  install(app);
+  await app.register(deviceRoutes);
+  await app.register(agentRoutes);
+  await app.register(codeThreadRoutes);
+  const register = async (name: string, capabilities: Record<string, unknown>) => {
+    const code = ((await app.inject({ method: "POST", url: "/api/devices/pair", headers })).json() as { code: string }).code;
+    const body = (await app.inject({ method: "POST", url: "/api/devices/register", payload: { code, name, platform: "macos", appVersion: "0.9.11", capabilities } })).json() as { token: string; device: { id: string } };
+    return { token: body.token, id: body.device.id };
+  };
+  try {
+    const studio = await register("Studio", { ...cloudCapabilities([{ id: "codex", ready: true, checkedAt: now() }]), cloudRuns: 2, codeAgent: 1 });
+    const level1 = await register("Laptop", { ...cloudCapabilities([{ id: "codex", ready: true, checkedAt: now() }]), codeAgent: 1 });
+    const old = await register("Old laptop", { folders: ["App"], engines: [...CODE_ENGINES] });
+    await saveSettings(prisma, user.id, { models: { medium: { provider: "codex", model: "default", effort: "default", cloud: true } } });
+    const task = await prisma.task.create({ data: { userId: user.id, title: "Fix login", createdBy: "me", status: "todo" } });
+    const auto = async (payload: Record<string, unknown>) => {
+      const made = await app.inject({ method: "POST", url: "/api/agent/assign", headers, payload: { taskId: task.id, kind: "code", repoUrl: "octo/app", ...payload } });
+      assert.equal(made.statusCode, 201, made.body);
+      return prisma.workspaceJob.findUniqueOrThrow({ where: { id: (made.json() as { jobId: string }).jobId } });
+    };
+    const inCloud = (job: { context: unknown }) => (job.context as { cloudRun?: { agent: string } } | null)?.cloudRun?.agent ?? null;
+
+    const tiered = await auto({ deviceId: studio.id });
+    assert.equal(tiered.provider, "codex");
+    assert.equal(inCloud(tiered), "codex", "Auto follows the tier to Codex cloud");
+    assert.equal(inCloud(await auto({ deviceId: old.id })), null, "a computer that cannot start it runs it itself");
+    assert.equal(inCloud(await auto({ deviceId: studio.id, target: "computer" })), null, "the computer, when chosen");
+    assert.equal(inCloud(await auto({ deviceId: studio.id, engine: "codex" })), null, "a named agent follows its own choice, not the tier's");
+
+    // The Agents tab: a thread's next message in Codex cloud starts a new run there, with the thread so far.
+    const thread = await prisma.task.create({ data: { userId: user.id, title: "Login thread", createdBy: "me", status: "todo", sourceRef: `code:${randomBytes(6).toString("hex")}` } });
+    const earlier = await prisma.workspaceJob.create({ data: { userId: user.id, taskId: thread.id, kind: "code", status: "succeeded", executionMode: "native", model: "default", provider: "codex", deviceId: studio.id, instructions: "Find the login bug", summary: "It is the redirect in auth.ts." } });
+    const turn = { kind: "code", engine: "codex", instructions: "Fix it and add a test", deviceId: studio.id, target: "cloud", cloud: {}, chat: true, surface: "code", folder: "~/app", markDone: false, branchMode: "as-is" };
+    const tooOld = await app.inject({ method: "POST", url: "/api/agent/assign", headers, payload: { ...turn, deviceId: level1.id, taskId: thread.id, continueFromJobId: earlier.id } });
+    assert.match(tooOld.json().error, /Laptop is too old to start Codex cloud from the Agents tab/, "a computer that starts cloud runs but not a thread's");
+    const sent = await app.inject({ method: "POST", url: "/api/agent/assign", headers, payload: { ...turn, taskId: thread.id, continueFromJobId: earlier.id } });
+    assert.equal(sent.statusCode, 201, sent.body);
+    const cloudTurn = await prisma.workspaceJob.findUniqueOrThrow({ where: { id: (sent.json() as { jobId: string }).jobId } });
+    assert.equal(cloudTurn.instructions, "Fix it and add a test", "the person's message stays as they wrote it");
+    assert.equal(cloudTurn.continueFromJobId, null, "nothing continues on the computer");
+    const request = (cloudTurn.context as { cloudRun: { agent: string; thread?: string }; codeFolder?: string }).cloudRun;
+    assert.equal(request.agent, "codex");
+    assert.match(request.thread ?? "", /You: Find the login bug\nAgent: It is the redirect in auth\.ts\./);
+
+    const device = { authorization: `Bearer ${studio.token}` };
+    let spec: { id: string; cloud?: { thread?: string }; chat?: boolean; codeFolder?: string } | null = null;
+    for (let tries = 0; tries < 8 && spec?.id !== cloudTurn.id; tries += 1) {
+      const claimed = await app.inject({ method: "POST", url: "/api/devices/self/claim", headers: device });
+      if (claimed.statusCode !== 200) break;
+      spec = claimed.json();
+    }
+    assert.equal(spec?.id, cloudTurn.id);
+    assert.equal(spec?.chat, true);
+    assert.equal(spec?.codeFolder, "~/app", "the computer reads the folder's GitHub remote");
+    assert.match(spec?.cloud?.thread ?? "", /Find the login bug/);
+
+    const steer = await app.inject({ method: "POST", url: `/api/agent/threads/${thread.id}/steer`, headers, payload: { jobId: cloudTurn.id, turn } });
+    assert.equal(steer.statusCode, 409, steer.body);
+    assert.match(steer.json().error, /Codex cloud takes no steer/);
+  } finally {
+    await app.close();
+    await prisma.workspaceEvent.deleteMany({ where: { job: { userId: user.id } } });
+    await prisma.workspaceJob.deleteMany({ where: { userId: user.id } });
+    await prisma.task.deleteMany({ where: { userId: user.id } });
+    await prisma.device.deleteMany({ where: { userId: user.id } });
+    await prisma.taskTransition.deleteMany({ where: { userId: user.id } });
+    await prisma.auditLedger.deleteMany({ where: { userId: user.id } });
+    await prisma.preference.deleteMany({ where: { userId: user.id } });
+    await prisma.devicePairing.deleteMany({ where: { userId: user.id } });
+    await prisma.session.deleteMany({ where: { userId: user.id } });
+    await prisma.user.delete({ where: { id: user.id } }).catch(() => undefined);
+  }
+});

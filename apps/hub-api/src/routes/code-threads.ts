@@ -11,7 +11,8 @@
  */
 import { z } from "zod";
 import type { FastifyInstance } from "fastify";
-import { ENGINE_LABELS, isCodeEngine, threadTitle } from "@ensemble/shared-types";
+import { CLOUD_OFFERS, ENGINE_LABELS, isCodeEngine, threadTitle } from "@ensemble/shared-types";
+import { cloudRequestOf } from "../cloud/request.js";
 import { MODULE_DENIED, hasModule } from "@ensemble/shared-types/modules";
 import { markCodePresent, unwatchThread, watchThread } from "../lib/code-watch.js";
 import { publicDecision } from "../lib/decisions.js";
@@ -291,8 +292,11 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
     if (!input.chat || input.surface !== "code") return reply.code(400).send({ error: "Steer works on a message to the Code tab's agent." });
     const thread = await prisma.task.findFirst({ where: { id, userId: request.userId, deletedAt: null, sourceRef: { startsWith: CODE_THREAD_PREFIX } }, select: { id: true } });
     if (!thread) return reply.code(404).send({ error: "That thread is gone." });
-    const active = await prisma.workspaceJob.findFirst({ where: { id: body.jobId, userId: request.userId, taskId: id }, select: { id: true, status: true, instructions: true, cancelRequestedAt: true } });
+    const active = await prisma.workspaceJob.findFirst({ where: { id: body.jobId, userId: request.userId, taskId: id }, select: { id: true, status: true, instructions: true, cancelRequestedAt: true, context: true } });
     if (!active) return reply.code(404).send({ error: "That turn is not in this thread." });
+    // A turn in the agent's own cloud takes no message from outside it (docs/43): steer it there, or wait for it.
+    const cloud = cloudRequestOf(active.context);
+    if (cloud) return reply.code(409).send({ error: `${CLOUD_OFFERS[cloud.agent].name} takes no steer from Ensemble. Steer it there, or send your message when it is done.` });
     if (active.status === "queued") {
       const instructions = await withMentionedContent(prisma, request.userId, amendedMessage(active.instructions, input.instructions));
       const changed = await prisma.workspaceJob.updateMany({ where: { id: active.id, status: "queued" }, data: { instructions } });
