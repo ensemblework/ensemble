@@ -15,6 +15,7 @@
  * calls on the operation's own tabs, apps and files do not ask.
  */
 import { mkdir, realpath } from "node:fs/promises";
+import { basename } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { env } from "../config.js";
 import { browserBroker, runningBroker } from "../browser/index.js";
@@ -139,6 +140,8 @@ export async function keepEvidence(app: Pick<FastifyInstance, "prisma">, client:
   const recorded = await recordCaptures(app.prisma, { userId, nodeId: keep.nodeId, operation: keep.operation }, files, secrets);
   const upload = loadSettings().evidenceUpload;
   const evidence: NodeCaptureAnswer["evidence"] = [];
+  // What a held screen capture shows goes with it, for the server's check that the owner asked for it (desktop/control/owner-asked.ts).
+  const shownBy = new Map(files.filter((file) => file.held && file.shown).map((file) => [basename(file.path), file.shown!]));
   for (const row of recorded.rows) {
     const payload = await evidencePayload(row, { upload, protocol: PROTOCOL, secrets });
     const sent = client.uploadEvidenceFile ? await client.uploadEvidenceFile(keep.uploadId, payload.meta, payload.bytes).catch(() => null) : null;
@@ -146,7 +149,8 @@ export async function keepEvidence(app: Pick<FastifyInstance, "prisma">, client:
       recorded.refused.push({ name: row.name, reason: sent?.error ?? "The web did not take it." });
       continue;
     }
-    evidence.push({ id: row.id, name: row.name, kind: row.kind, held: row.held, holdReason: row.holdReason, local: payload.meta.local, variantOf: row.variantOf });
+    const shown = row.held && !row.variantOf && row.storageKey ? shownBy.get(row.storageKey) : undefined;
+    evidence.push({ id: row.id, name: row.name, kind: row.kind, held: row.held, holdReason: row.holdReason, local: payload.meta.local, variantOf: row.variantOf, ...(shown ? { shown } : {}) });
   }
   return { evidence, refused: recorded.refused };
 }

@@ -43,10 +43,12 @@ export interface ToolContext {
   space?: CallSpace;
   /** Records the turn knows by id, so a preview can name them by title. */
   refs?: ReadonlyMap<string, AssistantRef>;
-  /** What this turn has used so far, shared by every call in it (Hub chat only; hub_web_search stops at WEB_SEARCHES_PER_TURN). */
-  turn?: { webSearches: number };
+  /** What this turn has used so far, shared by every call in it (Hub chat only; hub_web_search stops at `webSearchLimit`, else WEB_SEARCHES_PER_TURN). */
+  turn?: { webSearches: number; webSearchLimit?: number };
   /** The turn runs on the person's own AI plan (an agent on their computer): its tools spend none of Ensemble's included credits. */
   ownPlan?: boolean;
+  /** The turn can read a live page in a browser on the person's computer (browser_extract): hub_read_web_page sends a refused page there before the archive. */
+  liveBrowser?: boolean;
   /**
    * The whole catalog of the person's app tools (an editor or agent run asking what it can call through
    * Ensemble, which reads a tool's schema only when it wants it), not one turn's: no per-turn tool caps.
