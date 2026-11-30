@@ -505,6 +505,9 @@ test("browser_shop asks only for a shop on this computer's network; the web tool
     assert.equal(await captureScope(request("browser_shop", { query: "ps5", stores: ["amazon", "walmart"] })), null);
     const lan = await captureScope(request("browser_shop", { query: "ps5", stores: ["amazon", "http://192.168.1.5/find?q={query}"] }));
     assert.deepEqual([lan?.input.capability, lan?.input.target, lan?.input.publicWeb], ["browse", "http://192.168.1.5", false]);
+    // A blank tab (a recording's start) opens nothing: no card asking to open "null", its origin.
+    assert.equal(await captureScope(request("browser_open", { url: "about:blank" })), null);
+    assert.equal(await captureScope(request("browser_record", { url: "about:blank", kind: "video", action: "start" })), null);
     const view = await captureScope(request("browser_view", { url: "http://localhost:3000/app" }));
     assert.deepEqual([view?.input.target, view?.input.publicWeb], ["http://localhost:3000", false]);
     assert.equal((await captureScope(request("browser_fetch", { url: "https://www.amazon.com/paper.pdf" })))?.input.publicWeb, true);
