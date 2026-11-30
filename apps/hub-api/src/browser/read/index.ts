@@ -10,7 +10,7 @@
  * `web_map` lists a site's pages from its own sitemaps (robots.txt's, else /sitemap.xml), else the links of
  * its home page two levels down, 100 at most, keeping to what robots.txt allows everyone.
  */
-import { attr, collapse, parseHtml, querySelector, querySelectorAll, textOf, type HtmlElement } from "../html.js";
+import { attr, collapse, decodeEntities, parseHtml, querySelector, querySelectorAll, textOf, type HtmlElement } from "../html.js";
 import { cleanLink as cleanHref, extractHtml, cutMarkdown } from "../extract.js";
 
 export type PageMetadata = {
@@ -71,7 +71,7 @@ const meta = (doc: HtmlElement, key: string): string | undefined => {
   for (const node of querySelectorAll(doc, "meta")) {
     const name = (node.attrs.name ?? node.attrs.property ?? node.attrs.itemprop ?? "").toLowerCase();
     if (name === key) {
-      const value = collapse(node.attrs.content ?? "");
+      const value = collapse(decodeEntities(node.attrs.content ?? ""));
       if (value) return value.slice(0, 400);
     }
   }

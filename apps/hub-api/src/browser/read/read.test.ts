@@ -49,7 +49,7 @@ test("a page is fetched and read: its main text without the furniture a page nam
       bytes: html(
         `<div class="breadcrumbs">Home › Docs › Guide</div><div class="share">Share on X</div><div class="sidebar"><a href="/other">Other guides</a></div>
          <main><h1>The guide</h1>${long("Small models run on phones with quantized weights.")}<a href="/next?utm_source=x#top">Next part</a></main>`,
-        `<meta name="description" content="How small models run on phones."><meta property="og:site_name" content="Docs"><meta property="article:published_time" content="2026-11-02"><link rel="canonical" href="https://docs.example.org/guide">`,
+        `<meta name="description" content="How small models run on phones&#39; chips."><meta property="og:site_name" content="Docs"><meta property="article:published_time" content="2026-11-02"><link rel="canonical" href="https://docs.example.org/guide">`,
       ),
     },
   });
@@ -58,7 +58,7 @@ test("a page is fetched and read: its main text without the furniture a page nam
   assert.equal(page!.via, "fetch");
   assert.match(page!.markdown, /^# The guide/);
   assert.doesNotMatch(page!.markdown, /Share on X|Home › Docs|Other guides/);
-  assert.deepEqual(page!.metadata, { title: "A page", description: "How small models run on phones.", language: "en", canonical: "https://docs.example.org/guide", siteName: "Docs", published: "2026-11-02" });
+  assert.deepEqual(page!.metadata, { title: "A page", description: "How small models run on phones' chips.", language: "en", canonical: "https://docs.example.org/guide", siteName: "Docs", published: "2026-11-02" });
   assert.ok(page!.links!.includes("https://docs.example.org/next"), "links absolute, without tracking or fragment");
   assert.deepEqual(fake.browsed, []);
   assert.match(readSummary(result), /^Read 1 page: A page \(docs\.example\.org, [\d,]+ characters, by fetch\)\./);

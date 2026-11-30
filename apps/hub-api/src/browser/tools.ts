@@ -12,7 +12,7 @@ import { HUMAN_CHECK_HINT } from "./human-check.js";
 import { dismissedNote } from "./hygiene.js";
 import { flightsSummary, searchFlights } from "./flights/index.js";
 import { webSearch, webSearchSummary } from "./search/index.js";
-import { mapSite, mapSummary, readPages, readSummary, type ReadDeps } from "./read/index.js";
+import { mapSite, mapSummary, readPages, readSummary, THIN_PAGE_CHARS, type ReadDeps } from "./read/index.js";
 import { siteRule } from "./privacy.js";
 import { ensembleAppOrigin } from "../lib/ensemble-origins.js";
 import { flightQuery, FLIGHTS_NOT_SHOP } from "./flights/parse.js";
@@ -424,9 +424,17 @@ function readDeps(broker: BrowserBroker, operation: string): ReadDeps {
       const { fetchPublicFile } = await import("../assistant/tools/save-file.js");
       return fetchPublicFile(url, 10 * 1024 * 1024, undefined, 15_000, true, { signal, reader: true });
     },
-    browser: async (url) => {
-      const read = await extractPage(broker, operation, { url, profile: "search", maxChars: 12_000 });
-      if (read.tab) await broker.close(operation, read.tab).catch(() => undefined);
+    browser: async (url, signal) => {
+      let read = await extractPage(broker, operation, { url, profile: "search", maxChars: 12_000 });
+      try {
+        // A page its scripts build may still be empty when it has loaded: read it again as it fills, three times at most.
+        for (let again = 0; again < 3 && read.tab && !read.humanCheck && read.chars < THIN_PAGE_CHARS && !signal.aborted; again += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 1_500));
+          read = { ...(await extractPage(broker, operation, { tab: read.tab, maxChars: 12_000 })), tab: read.tab };
+        }
+      } finally {
+        if (read.tab) await broker.close(operation, read.tab).catch(() => undefined);
+      }
       // A check is never passed: the page is named as not read.
       if (read.humanCheck) throw new Error(`It showed ${read.humanCheckKind ?? "a human check"}.`);
       return { url: read.url || url, title: read.title, markdown: read.markdown, chars: read.chars, truncated: read.truncated };
