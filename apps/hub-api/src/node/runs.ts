@@ -213,6 +213,8 @@ async function followRun(app: FastifyInstance, run: NodeRun, job: JobView | null
       job?.error ? `Error: ${truncateText(job.error, 800)}` : "",
       run.settings ? `Run settings: ${settingsLine(storedSettings((await prisma.nodeRun.findUnique({ where: { id: run.id }, select: { settings: true } }))?.settings ?? run.settings))}.` : "",
       next.length ? `Still queued in this session: ${next.map((row) => `“${row.task.title}”`).join(", ")}; it goes on by itself.` : "",
+      // A fix's report names what was wrong, so the owner learns the cause, not only that it works now.
+      status === "succeeded" && !step ? "When this was a fix, your reply names what was wrong (the cause) in one line." : "",
       planStep ? `Your step (${planStep.kind}), which Ensemble handed straight to the agent: ${truncateText(planStep.brief.replace(/\s+/g, " "), 800)}` : "",
       crewStep
         ? "This run was for your plan step. Go on in its coding session, never on the computer yourself: if it finished the step, report it with node_step_report (outcome, summary, commit, checks); if it did not say what it did, or work is left, send its session the next message (node_session_send: “Report your result with report_result”, or the remaining work) and reply (no reply); if the step cannot be done, report it blocked with why, for your lead."

@@ -205,7 +205,7 @@ const REPORT_TOOL = {
     type: "object",
     properties: {
       outcome: { type: "string", enum: ["done", "pass", "fail", "blocked", "partial", "stopped", "uncertain"] },
-      summary: { type: "string", maxLength: 2000, description: "One paragraph: what you did and what came of it." },
+      summary: { type: "string", maxLength: 2000, description: "One paragraph: what you did and what came of it; for a fix, what was wrong (the cause) in one line." },
       checks: {
         type: "array",
         maxItems: 50,

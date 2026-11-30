@@ -256,7 +256,7 @@ export function workingNotes(ctx: JobContext): string {
     "How this run works (Ensemble checks every tool call; a refusal is the person's setting, not an error to work around):",
     ...engineRules(ctx),
     reportingNote(ctx),
-    "- Finish with a short summary (2–5 sentences): what you changed, how you checked it, and anything left open.",
+    "- End with a short summary (2–5 sentences): what you changed, for a fix the cause, how you checked it, what is left.",
   ].join("\n");
 }
 
