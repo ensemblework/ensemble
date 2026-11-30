@@ -626,8 +626,11 @@ export type CodeAnswer = z.infer<typeof CodeAnswer>;
  * `capabilities.projectDelete`: 1: `project.delete {id, projectId}` on the event stream, once an Ensemble
  * project has been in Trash 10 minutes: the Codex projects Ensemble made for it on this computer go
  * (`remote/project-delete.ts`). Answered on `ROUTES.codeAnswer` with `{deleted: true, found, owed}`.
+ * 2: also `project.delete {id, projectId, folder: true}` for a deleted Ensemble Node: its project folder in the
+ * workspace and its index entry go too while it holds only Ensemble's own files, answered with `folder`
+ * (`removed`, `kept` with why in `kept`, or `none`).
  */
-export const PROJECT_DELETE_API = 1;
+export const PROJECT_DELETE_API = 2;
 
 /**
  * `terminal.request` on the event stream: the web terminal, from the person's signed-in browser. `status`

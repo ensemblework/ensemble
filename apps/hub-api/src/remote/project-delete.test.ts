@@ -4,7 +4,7 @@
  * project's, stay. The web's request is answered with what happened.
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -64,4 +64,68 @@ test("the web's request is answered with what happened, and a bad one is refused
     { id: "req-2", answer: { status: 409, body: { error: "Invalid project deletion request." } } },
     { id: "req-3", answer: { status: 409, body: { error: "The agent did not confirm deletion in time." } } },
   ]);
+});
+
+test("finding 19: a deleted node's project folder goes with its index entry, only while it holds nothing but Ensemble's own files", async () => {
+  const { projectFolder, removeProjectFolder, syncProjectFiles } = await import("../workspace/agent-projects.js");
+  const workspace = mkdtempSync(join(tmpdir(), "node-folder-delete-"));
+  const node = (id: string, name: string) => ({ id, name: `${name} (Ensemble Node)`, brief: `# ${name}`, hash: "a1b2c3d4e5f6a7b8" });
+  const index = () => JSON.parse(readFileSync(join(workspace, "projects", ".ensemble-projects.json"), "utf8")) as Record<string, { folder: string }>;
+  try {
+    const empty = node("1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e", "ev2-tester");
+    const briefed = node("2b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e", "ev2-coder");
+    const worked = node("3b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e", "ev2-reviewer");
+    const edited = node("4b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e", "ev2-lead");
+    const folders = await Promise.all([empty, briefed, worked, edited].map((row) => projectFolder(workspace, row)));
+    for (const [row, folder] of [[briefed, folders[1]!], [worked, folders[2]!], [edited, folders[3]!]] as const) await syncProjectFiles(workspace, folder, row);
+    writeFileSync(join(folders[2]!, "notes.md"), "the owner's notes");
+    writeFileSync(join(folders[3]!, "AGENTS.md"), `${readFileSync(join(folders[3]!, "AGENTS.md"), "utf8")}\nMy own rules for this agent.\n`);
+    // An empty folder, and one with only Ensemble's brief and pointers, go with their entries.
+    assert.equal((await removeProjectFolder(workspace, empty.id)).result, "removed");
+    assert.equal((await removeProjectFolder(workspace, briefed.id)).result, "removed");
+    assert.equal(existsSync(folders[0]!), false);
+    assert.equal(existsSync(folders[1]!), false);
+    // Files that are not Ensemble's keep the folder and its entry, and say why.
+    const kept = await removeProjectFolder(workspace, worked.id);
+    assert.equal(kept.result, "kept");
+    assert.match(kept.why ?? "", /holds files that are not Ensemble's \(notes\.md\)/);
+    assert.equal((await removeProjectFolder(workspace, edited.id)).result, "kept", "an AGENTS.md the owner added to is theirs");
+    assert.deepEqual(Object.keys(index()).sort(), [worked.id, edited.id].sort());
+    // A project the index does not know, or a folder that is a link: nothing is touched.
+    assert.deepEqual(await removeProjectFolder(workspace, "5b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"), { folder: null, result: "none" });
+    const outside = mkdtempSync(join(tmpdir(), "node-folder-outside-"));
+    try {
+      const linked = node("6b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e", "ev2-linked");
+      const folder = await projectFolder(workspace, linked);
+      rmSync(folder, { recursive: true });
+      symlinkSync(outside, folder);
+      assert.equal((await removeProjectFolder(workspace, linked.id)).result, "kept");
+      assert.equal(existsSync(outside), true);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+    // A folder already gone loses its entry.
+    rmSync(folders[2]!, { recursive: true });
+    assert.equal((await removeProjectFolder(workspace, worked.id)).result, "removed");
+    assert.equal(index()[worked.id], undefined);
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test("a node's deletion asks for its folder too, and the answer says what happened to it", async () => {
+  const answers: Array<{ id: string; answer: unknown }> = [];
+  const client = { answerCode: async (id: string, answer: unknown) => void answers.push({ id, answer }) };
+  const folders: string[] = [];
+  const removeFolder = async (projectId: string) => (folders.push(projectId), projectId === PROJECT ? { folder: "/w/projects/ev2-tester-ensemble-node", result: "removed" as const } : { folder: "/w/projects/x", result: "kept" as const, why: "/w/projects/x holds files that are not Ensemble's (notes.md)." });
+  const none = async () => ({ found: 0, owed: false });
+  await answerProjectDelete(client as never, { id: "req-1", projectId: PROJECT, folder: true }, none, removeFolder);
+  await answerProjectDelete(client as never, { id: "req-2", projectId: OTHER.replace(/^01a1d4f6/, "11a1d4f6"), folder: true }, none, removeFolder);
+  await answerProjectDelete(client as never, { id: "req-3", projectId: PROJECT }, none, removeFolder);
+  assert.deepEqual(answers, [
+    { id: "req-1", answer: { status: 200, body: { deleted: true, found: 0, owed: false, folder: "removed" } } },
+    { id: "req-2", answer: { status: 200, body: { deleted: true, found: 0, owed: false, folder: "kept", kept: "/w/projects/x holds files that are not Ensemble's (notes.md)." } } },
+    { id: "req-3", answer: { status: 200, body: { deleted: true, found: 0, owed: false } } },
+  ]);
+  assert.equal(folders.length, 2, "a project's own deletion leaves its folder");
 });

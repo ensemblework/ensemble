@@ -15,7 +15,7 @@
  */
 import { constants } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
-import { lstat, mkdir, open, rename, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, rename, rmdir, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
@@ -235,6 +235,65 @@ async function findOrMake(workspace: string, project: Pick<AgentProject, "id" | 
     return folder;
   }
   throw new Error("Could not make the project's folder.");
+}
+
+/** Ensemble's own files in a project folder, as `syncProjectFiles` writes them, and what `writeSafely` leaves when cut off. */
+const LEFTOVER = /^\.(?:AGENTS|CLAUDE|GEMINI)\.md\.[0-9a-f]{12}\.tmp$/;
+
+/** Whether a file of a project folder is only what Ensemble wrote there: its brief's block, a pointer to it, or a leftover of writing one. */
+async function ownFile(folder: string, name: string): Promise<boolean> {
+  if (LEFTOVER.test(name)) return true;
+  if (!OWN_FILES.includes(name)) return false;
+  const text = await readRegular(join(folder, name));
+  if (text === null) return false;
+  if (name !== "AGENTS.md") return text.trim() === POINTER;
+  const start = text.indexOf(BLOCK_START);
+  const end = text.indexOf(BLOCK_END);
+  return start >= 0 && end > start && `${text.slice(0, start)}${text.slice(end + BLOCK_END.length)}`.trim() === "";
+}
+
+export type FolderRemoval = { folder: string | null; result: "removed" | "kept" | "none"; why?: string };
+
+/**
+ * Removes the folder Ensemble made for a project (a node's, once the node is deleted) and its entry in the index: only a
+ * folder the index has for that project, never through a link, and only while it holds nothing but Ensemble's own files
+ * (its brief and the pointers to it). A folder with anything else in it (the owner's or an agent's files, a repository)
+ * is kept with its entry, and `why` says so. One whose folder is gone loses its entry.
+ */
+export function removeProjectFolder(workspace: string, projectId: string): Promise<FolderRemoval> {
+  // In turn with `projectFolder`, so a run that is making the folder now never loses it.
+  const next = making.then(() => removeIfOwn(workspace, projectId));
+  making = next.catch(() => undefined);
+  return next;
+}
+
+async function removeIfOwn(workspace: string, projectId: string): Promise<FolderRemoval> {
+  const base = join(workspace, "projects");
+  if (!(await isFolder(base))) return { folder: null, result: "none" };
+  const index = await readIndex(base);
+  const known = index[projectId];
+  if (!known) return { folder: null, result: "none" };
+  const folder = join(base, known.folder);
+  const forget = async () => {
+    const rest = { ...(await readIndex(base)) };
+    delete rest[projectId];
+    await writeIndex(base, rest);
+  };
+  const info = await lstat(folder).catch(() => null);
+  if (!info) {
+    await forget();
+    return { folder, result: "removed" };
+  }
+  if (!info.isDirectory() || info.isSymbolicLink()) return { folder, result: "kept", why: `${folder} is not a folder Ensemble made.` };
+  const entries = await readdir(folder, { withFileTypes: true });
+  const others: string[] = [];
+  for (const entry of entries) if (!entry.isFile() || !(await ownFile(folder, entry.name))) others.push(entry.name);
+  if (others.length) return { folder, result: "kept", why: `${folder} holds files that are not Ensemble's (${others.slice(0, 3).join(", ")}${others.length > 3 ? ", …" : ""}).` };
+  for (const entry of entries) await unlink(join(folder, entry.name));
+  // Something written there meanwhile keeps it.
+  if (!(await rmdir(folder).then(() => true, () => false))) return { folder, result: "kept", why: `${folder} is not empty.` };
+  await forget();
+  return { folder, result: "removed" };
 }
 
 /** The project whose folder this is, by the index (null: not a project's folder). */

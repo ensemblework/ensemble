@@ -131,3 +131,50 @@ test("a project back from Trash within the 10 minutes keeps its Codex projects; 
     stop();
   }
 });
+
+test("finding 19: a deleted node's project folder goes from its owner's computers at once, or when one next connects; an older runtime waits until it updates", async () => {
+  const ana = await h.asUser();
+  await h.prisma.user.update({ where: { id: ana.id }, data: { name: "Ana", emailVerifiedAt: new Date() } });
+  const device = async (name: string, data: { lastSeenAt: Date; capabilities: object }) => {
+    const key = await h.asToken(ana, "device");
+    const row = await h.prisma.device.create({ data: { userId: ana.id, name, platform: "linux", tokenId: key.id, ...data, capabilities: data.capabilities as never } });
+    return { row, key };
+  };
+  const online = await device("Home server", { lastSeenAt: new Date(), capabilities: { projectDelete: 2 } });
+  const away = await device("Laptop", { lastSeenAt: new Date(Date.now() - 86_400_000), capabilities: { projectDelete: 2 } });
+  const older = await device("Old runtime", { lastSeenAt: new Date(), capabilities: { projectDelete: 1 } });
+  const made = await ana.inject({ method: "POST", url: "/api/node/nodes", payload: { name: "ev2-tester" } });
+  assert.equal(made.statusCode, 201, made.body);
+  const nodeId = (made.json() as { node: { id: string } }).node.id;
+
+  const asked: Array<{ device: string; data: Record<string, unknown> }> = [];
+  const keys = new Map([online, away, older].map((computer) => [`device:${computer.row.id}`, computer.key]));
+  const stop = sseHub.onFrame(({ userId, frame }) => {
+    if (frame.event !== "project.delete") return;
+    const data = frame.data as Record<string, unknown> & { id: string };
+    asked.push({ device: userId, data });
+    void keys.get(userId)?.inject({ method: "POST", url: `/api/devices/self/code-requests/${data.id}`, payload: { status: 200, body: { deleted: true, found: 0, owed: false, folder: "removed" } } });
+  });
+  try {
+    const deleted = await ana.inject({ method: "DELETE", url: `/api/node/nodes/${nodeId}` });
+    assert.equal(deleted.statusCode, 204, deleted.body);
+    assert.deepEqual(Object.keys(await pending(ana.id)).sort(), [online.row.id, away.row.id, older.row.id].sort(), "every computer of its account");
+    // No Undo to wait for: the online computer that removes folders is asked now, for the folder too.
+    await sendProjectDeletes(h.app);
+    assert.deepEqual(asked.map((row) => row.device), [`device:${online.row.id}`]);
+    assert.equal(asked[0]!.data.projectId, nodeId);
+    assert.equal(asked[0]!.data.folder, true);
+    assert.deepEqual(Object.keys(await pending(ana.id)).sort(), [away.row.id, older.row.id].sort());
+    // The away one is asked when it connects; the older runtime keeps it waiting until it takes folders.
+    await drainProjectDeletes(h.app, { ...away.row, lastSeenAt: new Date() });
+    await drainProjectDeletes(h.app, older.row);
+    assert.deepEqual(asked.map((row) => row.device), [`device:${online.row.id}`, `device:${away.row.id}`]);
+    assert.deepEqual(Object.keys(await pending(ana.id)), [older.row.id]);
+    await h.prisma.device.update({ where: { id: older.row.id }, data: { capabilities: { projectDelete: 2 } } });
+    await drainProjectDeletes(h.app, { ...older.row, capabilities: { projectDelete: 2 } });
+    assert.deepEqual(await pending(ana.id), {});
+    assert.equal(asked.length, 3);
+  } finally {
+    stop();
+  }
+});

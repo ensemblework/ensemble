@@ -21,6 +21,7 @@ import { addStep, currentPlan, PlanError, planVisibility, stopPlans } from "./pl
 import { addNode, addPerson, createNode, freeRoomTitle, nodeNameTaken, numbered, postMessage, roomTitleTaken } from "./store.js";
 import { AVATAR_COLORS, NODE_TEMPLATES } from "./templates.js";
 import type { SessionToolScope } from "./sessions.js";
+import { noteNodeDeleted } from "../workspace/project-delete.js";
 
 export const HELPER_IDLE_MS = 3 * 86_400_000;
 /** Helpers working at once by default (a turn going on, or their room active in the last `WORKING_MS`): the owner's `autonomy.helpers`. */
@@ -62,11 +63,17 @@ export function helperFolders(node: Pick<NodeAgent, "autonomy">): string[] {
 
 const Handle = z.string().min(1).max(60).transform((value) => value.trim().replace(/^@/, "").toLowerCase());
 
-/** Removes a node with its direct chat or task room, its runs, its own captures and its conversations. */
+/**
+ * Removes a node with its direct chat or task room, its runs, its own captures and its conversations; on its owner's
+ * computers, its project folder and index entry go too (now, or when each next connects) while the folder holds nothing
+ * but Ensemble's own files (workspace/project-delete.ts `noteNodeDeleted`).
+ */
 export async function deleteNode(app: FastifyInstance, node: Pick<NodeAgent, "id" | "userId">): Promise<string[]> {
   await stopTurns(app, [node.id], null);
   await stopPlans(app, { nodeId: node.id, userId: node.userId });
-  return removeNodeRows(app.prisma, node);
+  const rooms = await removeNodeRows(app.prisma, node);
+  await noteNodeDeleted(app.prisma, node.userId, node.id).catch((error: unknown) => app.log.warn({ err: error, nodeId: node.id }, "Could not note a deleted node's folders on its computers"));
+  return rooms;
 }
 
 /** The rows of a node with nothing going on (`deleteNode` stops its turns first). */
