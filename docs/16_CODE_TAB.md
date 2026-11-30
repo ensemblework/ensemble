@@ -302,13 +302,17 @@ Code is your own agent's place first: Claude Code, Codex, Cursor's agent, GitHub
 
 The Code tab has its own agent, so the assistant's button and panel step aside there and come back as they were on any other tab.
 
+### Run a message in the agent's own cloud
+
+With Codex, GitHub Copilot, Cursor or Claude Code picked, **Cloud** beside the agent runs each message in that agent's cloud on your plan, from the thread's folder's GitHub repository, and it keeps going when the computer is off. Each message starts a new run there with a record of the thread so far. The turn shows where it runs and when it last synced; it takes no steer. See [43](43_CLOUD_RUNS.md).
+
 ### Watch, steer and answer the agent
 
 | You want to… | Do this |
 |---|---|
 | Watch the work | Each turn streams its work while it runs: its thoughts (a title, opened for the rest), commands with their reason, opened as a terminal with the output and exit code, edits as their changed lines, reads and searches, and Ensemble's tools by what they did (*Made a page*). The step text stays still. If the running thread is not visible in the sidebar, its turn header shows Open weave while it works. *Log* shows the run's own log. It then folds to *Worked for …*. A file in a row opens in the editor, even while the turn runs |
 | Know why nothing happens | A turn waiting on a computer that is offline says so in the thread, with how to bring Ensemble back there (open the app, or `ensemble runner start`) and *Cancel*; it starts by itself when the computer is back |
-| Change what it is doing | Type while it works: **Steer** (Enter) changes the turn at work, which goes on in the same session with what it did; **Stop and send** (Ctrl or ⌘+Enter) stops it and sends the message next. A turn not started yet takes the message into its own |
+| Change what it is doing | Type while it works: **Steer** (Enter) changes the turn at work, which goes on in the same session with what it did; **Stop and send** (Ctrl or ⌘+Enter) stops it and sends the message next. A turn not started yet takes the message into its own. A turn in an agent's cloud takes no steer: **Stop and send** stops following it there |
 | Answer a question or a permission | It shows in the thread, answered in one press: *Allow*, *Allow for this run* or *Don't allow*, or a question's option or your own answer. While the thread is open on your screen, its requests wait there and not in Needs me; closed, they wait in Needs me with an alert that opens the thread |
 | Stop | The square button while a turn works |
 

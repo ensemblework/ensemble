@@ -10,6 +10,7 @@ import { ArrowUpRight } from "lucide-react";
 import { CLOUD_AGENTS, CLOUD_OFFERS, ENGINE_LABELS, NO_CLOUD, type CloudAgent, type CloudAgentState } from "@ensemble/shared-types";
 import { api, type SubscriptionComputer } from "@/lib/api";
 import { relative } from "@/lib/format";
+import { cloudSetupNeed } from "@/lib/cloud-runs";
 import { UsageLine } from "../agent/agent-picker";
 import { useToast } from "../toast";
 import { InfoTip, SectionCard, SettingRow } from "../ui";
@@ -23,9 +24,12 @@ export function cloudComputerFor(agent: CloudAgent, computers: SubscriptionCompu
   return rows.find((row) => row.state?.ready && row.computer.online) ?? rows.find((row) => row.state?.ready) ?? rows.find((row) => row.state) ?? rows[0] ?? null;
 }
 
-function statusLine(agent: CloudAgent, found: Found | null, hasComputers: boolean): string {
+function statusLine(agent: CloudAgent, found: Found | null, computers: SubscriptionComputer[]): string {
   const offer = CLOUD_OFFERS[agent];
-  if (!found) return hasComputers ? "Update Ensemble on your computer (ensemble update) to start cloud runs from it." : "Pair a computer first: cloud runs start from one.";
+  if (!found) {
+    const need = cloudSetupNeed(computers);
+    return need.kind === "pair" ? "Pair a computer first: cloud runs start from one." : `Update Ensemble on ${need.computers} to start it: run ensemble update there.`;
+  }
   const { computer, state } = found;
   if (!state) return `${computer.name} has not checked ${offer.name} yet.`;
   if (!state.ready) return `Not ready on ${computer.name}: ${(state.problem ?? offer.needs).replace(/\.$/, "")}.`;
@@ -66,7 +70,7 @@ export function CloudRunsSection() {
               info={info}
               description={
                 <>
-                  <span>{subscriptions.isLoading ? "Checking…" : statusLine(agent, found, computers.length > 0)}</span>
+                  <span>{subscriptions.isLoading ? "Checking…" : statusLine(agent, found, computers)}</span>
                   {started ? <span className="text-faint"> {started} started from Ensemble in the last 24 hours.</span> : null}
                   {limits.length || own.length ? (
                     <span className="-mx-2.5 mt-1 block">

@@ -8,7 +8,7 @@ import { stat } from "node:fs/promises";
 import { z } from "zod";
 import type { Actor, Prisma, PrismaClient } from "@prisma/client";
 import { CLOUD_OFFERS, CloudPlace, CODE_ENGINES, ContextTier, ENGINE_LABELS, isCloudAgent, isCodeEngine, mergeToolsOff, PullRequestPlan, pullRequestHeadRefusal, runLimits, RunPlace, runPlaceProblem, ToolsOff, type CodeEngine, type ModelTier } from "@ensemble/shared-types";
-import { cloudComputer, cloudRefusal, cloudRequestFor, LOCAL_CLOUD_OWNER } from "../cloud/request.js";
+import { cloudComputer, cloudRefusal, cloudRequestFor, LOCAL_CLOUD_OWNER, threadSoFar } from "../cloud/request.js";
 import { deviceAssignment } from "../devices/assign.js";
 import { CLOUD_LEASE_MS, deviceOnline, serverRunnerEnabled, serverRunsOwnCode } from "../devices/constants.js";
 import { folderLabels } from "../devices/labels.js";
@@ -318,6 +318,27 @@ export function autoKind(body: Pick<AssignInput, "kind" | "engine" | "deviceId" 
  * the person's own coding agents: the run uses that agent, with the tier's model, thinking level and
  * context window.
  */
+/**
+ * Whether a task done with Auto (no agent, model or place to run named) runs in the tier's agent's own cloud: the tier
+ * says so (Settings → Models, `cloud`), its agent has a cloud, and the computer it goes to starts that cloud now.
+ * Anything else keeps it on the computer, as before: the tier's choice never blocks a run.
+ */
+export async function tierRunsInCloud(
+  prisma: PrismaClient,
+  userId: string,
+  asked: Pick<AssignInput, "engine" | "model" | "target">,
+  body: AssignInput,
+  tier: Pick<ModelTier, "provider" | "cloud">,
+): Promise<boolean> {
+  if (!tier.cloud || asked.engine !== "ensemble" || asked.model?.trim() || asked.target) return false;
+  if (body.engine !== tier.provider || !isCloudAgent(body.engine) || !body.deviceId || body.kind !== "code") return false;
+  if (cloudRefusal(body)) return false;
+  return cloudComputer(prisma, actorFor(userId) ?? userId, body.deviceId, body.engine).then(
+    () => true,
+    () => false,
+  );
+}
+
 export function withTierAgent(body: AssignInput, tier: Pick<ModelTier, "provider" | "model" | "effort" | "context">): AssignInput {
   if (body.engine !== "ensemble" || body.model?.trim() || !isCodeEngine(tier.provider)) return body;
   return {
@@ -419,10 +440,13 @@ async function createDeviceJob(
   const owner = runner ?? userId;
   // A cloud run (docs/43): the computer only starts it and follows it, so it holds no folder and takes no turn with other runs.
   const cloudAgent = body.target === "cloud" && isCloudAgent(body.engine) ? body.engine : null;
-  if (cloudAgent) await cloudComputer(prisma, owner, body.deviceId!, cloudAgent);
   // A turn of the Code tab's agent names the folder it works in there by its path, or none: a new folder in that computer's workspace.
   const codeTurn = body.chat === true && body.surface === "code";
+  if (cloudAgent) await cloudComputer(prisma, owner, body.deviceId!, cloudAgent, codeTurn);
   const codeFolder = codeTurn && body.folder?.trim() ? codeFolderPath(body.folder) : undefined;
+  // In its cloud, a thread's next message starts a new session there with the thread so far; nothing continues on the computer.
+  const continueFromJobId = cloudAgent ? undefined : body.continueFromJobId;
+  const thread = cloudAgent && codeTurn ? await threadSoFar(prisma, userId, task.id) : "";
   const assigned = await deviceAssignment(prisma, owner, {
     deviceId: body.deviceId!,
     kind: body.kind,
@@ -430,14 +454,14 @@ async function createDeviceJob(
     folderLabel: codeTurn ? undefined : body.folderLabel,
     ...(codeFolder ? { codeFolder } : {}),
     repoUrl: body.repoUrl,
-    continueFromJobId: body.continueFromJobId,
+    continueFromJobId,
     engine: body.engine,
     pullRequest: Boolean(body.pullRequest),
-    fork: codeTurn && body.fork === true,
+    fork: codeTurn && body.fork === true && !cloudAgent,
   }, { space: userId, runner });
   // Trust is checked on that computer, where the folder is; Review only and unattended wait there for it.
   const mode = requestedMode(body);
-  const baseContext = contextWith(withCodeTurn(withToolsOff(withSecrets(body.newSession ? withNewSession(options.context) : options.context, body.secrets), body.toolsOff), body), body.outsideAccess ?? orchestration.outsideAccess, codeTurn ? { surface: "code", ...(codeFolder ? { codeFolder } : {}) } : null, body.contextTier, body.pullRequest, body.fast === true);
+  const baseContext = contextWith(withCodeTurn(withToolsOff(withSecrets(body.newSession ? withNewSession(options.context) : options.context, body.secrets), body.toolsOff), cloudAgent ? { ...body, fork: false } : body), body.outsideAccess ?? orchestration.outsideAccess, codeTurn ? { surface: "code", ...(codeFolder ? { codeFolder } : {}) } : null, body.contextTier, body.pullRequest, body.fast === true);
   const job = await createCappedJob(prisma, owner, {
     data: {
       ...(options.operationId ? { operationId: options.operationId } : {}),
@@ -471,7 +495,7 @@ async function createDeviceJob(
       maxTurns: body.maxTurns ?? runLimits(orchestration).maxTurns,
       maxToolCalls: body.maxToolCalls ?? 80,
       // The computer decides the session when it takes the job; the person's "new session" goes with it.
-      context: cloudAgent ? ({ ...(baseContext as Record<string, unknown>), cloudRun: cloudRequestFor(cloudAgent, body.cloud) } as Prisma.InputJsonValue) : baseContext,
+      context: cloudAgent ? ({ ...(baseContext as Record<string, unknown>), cloudRun: cloudRequestFor(cloudAgent, body.cloud, thread) } as Prisma.InputJsonValue) : baseContext,
     },
   });
   const nextStatus = ["proposed", "done", "dropped", "blocked", "waiting_approval"].includes(task.status) ? "todo" : task.status;
@@ -547,7 +571,7 @@ async function createLocalCloudJob(prisma: PrismaClient, userId: string, task: A
       reasoningEffort: body.reasoningEffort ?? null,
       instructions: body.instructions,
       resourceKeys: [],
-      context: { ...((options.context as Record<string, unknown> | undefined) ?? {}), cloudRun: cloudRequestFor(agent, body.cloud) } as Prisma.InputJsonValue,
+      context: { ...((options.context as Record<string, unknown> | undefined) ?? {}), cloudRun: cloudRequestFor(agent, body.cloud, body.chat === true && body.surface === "code" ? await threadSoFar(prisma, userId, task.id) : "") } as Prisma.InputJsonValue,
     },
   });
   const holder = await handOver(prisma, userId, task, "in_progress", options);
@@ -672,6 +696,8 @@ export async function createJob(prisma: PrismaClient, userId: string, input: Ass
   const tiered = withTierAgent(input.session ? await inSession(prisma, userId, input) : requested, tier);
   const kinded = withPullRequest({ ...tiered, kind: autoKind(tiered, serverRunnerEnabled() && !actorFor(userId)) });
   const body: ResolvedAssign = { ...kinded, sandbox: sandboxFor(kinded, settings.orchestration) };
+  // The tier's agent in its own cloud (Settings → Models), for a task done with Auto: only when the computer can start it.
+  if (await tierRunsInCloud(prisma, userId, input, body, tier)) body.target = "cloud";
   const claudeCode = body.engine !== "ensemble";
   const engineName = ENGINE_NAME[body.engine];
   if (claudeCode && body.kind !== "code") throw new GuardError(`${engineName} works on code tasks. Pick Ensemble's agent for research.`);

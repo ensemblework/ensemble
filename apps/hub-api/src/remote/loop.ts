@@ -25,7 +25,7 @@ import { removeWorktrees } from "../workspace/worktrees.js";
 import { codeTurnResultOf } from "../workspace/code-turn.js";
 import { runContextOf } from "../workspace/run-context.js";
 import { runCompletionOf } from "../workspace/completion.js";
-import { acceptClaimed, resultLinks } from "./accept.js";
+import { acceptClaimed, cloudTurnFolder, resultLinks } from "./accept.js";
 import { authRejected, deviceRemovedEvent, hostedClient, remoteApiBase, RemoteError, type HostedClient } from "./client.js";
 import { sliceBytes } from "../lib/text.js";
 import { answerCodeRequest } from "./code.js";
@@ -380,7 +380,10 @@ async function session(app: FastifyInstance, base: string, token: string, parent
           // A cloud run is started in the agent's own cloud and followed from here, not run here (docs/43).
           const cloud = cloudSpecOf(spec);
           if (cloud) {
-            void startCloudRun(cloudSink, spec, cloud, cloudLog);
+            // An Agents-tab turn names its folder by path: read here only when Code may use it (accept.ts).
+            void cloudTurnFolder(app, spec)
+              .catch(() => ({ folderProblem: "This computer could not read that folder." }))
+              .then((place) => startCloudRun(cloudSink, { ...spec, ...place }, cloud, cloudLog));
             continue;
           }
           held()[spec.id] = await acceptClaimed(app, client, spec);

@@ -3,7 +3,7 @@
  * keeps Assign from sending one. A cloud run is started by one of the person's computers and runs on in the
  * agent's own cloud; its card says how long ago that computer last read it from there.
  */
-import { CLOUD_OFFERS, cloudStatusLabel, computerStartsCloudRuns, parseCloudAgents, type CloudAgent, type CloudAgentState, type CloudPlace } from "@ensemble/shared-types";
+import { CLOUD_AGENTS, CLOUD_OFFERS, cloudStatusLabel, computerStartsCloudRuns, parseCloudAgents, type CloudAgent, type CloudAgentState, type CloudPlace } from "@ensemble/shared-types";
 import type { AgentJob } from "./api";
 import { relative } from "./format";
 
@@ -19,6 +19,34 @@ export function cloudStarters(agent: CloudAgent, devices: ReadonlyArray<{ id: st
     .filter((device) => computerStartsCloudRuns(device.capabilities))
     .map((device) => ({ id: device.id, name: device.name, online: device.online, state: parseCloudAgents(device.capabilities).find((row) => row.id === agent) ?? null }))
     .sort((a, b) => Number(b.state?.ready !== false) - Number(a.state?.ready !== false) || Number(b.online) - Number(a.online));
+}
+
+/** The first Ensemble release whose computers start cloud runs. */
+export const CLOUD_RUNS_SINCE = "0.9.10";
+
+/**
+ * The cloud Assign switches to when the chosen agent has none: one a computer can start now, else one signed
+ * in on a computer, else Codex.
+ */
+export function suggestedCloudAgent(
+  devices: ReadonlyArray<{ id: string; name: string; online: boolean; capabilities: unknown }>,
+  computers: ReadonlyArray<{ agents: ReadonlyArray<{ id: string; signedIn: boolean | null }> }>,
+): CloudAgent {
+  return (
+    CLOUD_AGENTS.find((agent) => cloudStarters(agent, devices).some((row) => row.state?.ready)) ??
+    CLOUD_AGENTS.find((agent) => computers.some((computer) => computer.agents.some((row) => row.id === agent && row.signedIn))) ??
+    "codex"
+  );
+}
+
+/**
+ * Why no computer can start a cloud run yet, and what to do: pair one, or update Ensemble on the ones paired.
+ * `computers` names them with the version they run, when there are one or two.
+ */
+export function cloudSetupNeed(devices: ReadonlyArray<{ name: string; appVersion: string | null }>): { kind: "pair" } | { kind: "update"; computers: string } {
+  if (!devices.length) return { kind: "pair" };
+  const named = devices.map((device) => (device.appVersion ? `${device.name} (${device.appVersion})` : device.name));
+  return { kind: "update", computers: named.length === 1 ? named[0]! : named.length === 2 ? `${named[0]} and ${named[1]}` : "your computers" };
 }
 
 /** What keeps a cloud run from being assigned, in words, and the field to fix; null when it can go. */

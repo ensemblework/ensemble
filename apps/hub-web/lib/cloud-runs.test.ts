@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cleanCloudPlace, cloudBlocker, cloudJobTone, cloudStarters, cloudSyncLine } from "./cloud-runs";
+import { cleanCloudPlace, cloudBlocker, cloudJobTone, cloudSetupNeed, cloudStarters, cloudSyncLine, suggestedCloudAgent } from "./cloud-runs";
 
 const ready = (id: string) => ({ id, ready: true, checkedAt: "2026-11-30T10:00:00.000Z" });
 
@@ -34,4 +34,19 @@ test("a cloud run sends only the choices its agent takes", () => {
   assert.deepEqual(cleanCloudPlace("codex", { environment: " octo/app ", base: "", pullRequest: true }), { environment: "octo/app" });
   assert.deepEqual(cleanCloudPlace("cursor-agent", { environment: "x", base: "main" }), { base: "main", pullRequest: true });
   assert.deepEqual(cleanCloudPlace("copilot-cli", { pullRequest: false }), {});
+});
+
+test("with an agent that has no cloud, Assign offers one a computer can start, else one signed in, else Codex", () => {
+  const studio = (cloudAgents: unknown[]) => [{ id: "s", name: "Studio", online: true, capabilities: { cloudRuns: 1, cloudAgents } }];
+  const signedIn = (id: string) => [{ agents: [{ id, signedIn: true }] }];
+  assert.equal(suggestedCloudAgent(studio([{ id: "cursor-agent", ready: true, checkedAt: "x" }]), signedIn("copilot-cli")), "cursor-agent");
+  assert.equal(suggestedCloudAgent([{ id: "s", name: "Studio", online: true, capabilities: {} }], signedIn("copilot-cli")), "copilot-cli");
+  assert.equal(suggestedCloudAgent([], []), "codex");
+});
+
+test("when no computer can start a cloud run, it says to pair one or names the ones to update with their version", () => {
+  assert.deepEqual(cloudSetupNeed([]), { kind: "pair" });
+  assert.deepEqual(cloudSetupNeed([{ name: "Studio", appVersion: "0.9.9" }]), { kind: "update", computers: "Studio (0.9.9)" });
+  assert.deepEqual(cloudSetupNeed([{ name: "Studio", appVersion: "0.9.9" }, { name: "Laptop", appVersion: null }]), { kind: "update", computers: "Studio (0.9.9) and Laptop" });
+  assert.equal((cloudSetupNeed([{ name: "A", appVersion: null }, { name: "B", appVersion: null }, { name: "C", appVersion: null }]) as { computers: string }).computers, "your computers");
 });

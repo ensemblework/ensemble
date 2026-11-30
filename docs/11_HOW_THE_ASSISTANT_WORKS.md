@@ -96,7 +96,7 @@ No tool sends mail, Slack or Teams messages, and a catalog entry does not prove 
 
 ### 8.3 Running work, Code and settings
 
-`hub_assign_to_agent` (`tools/agent-assign.ts`) assigns a task under a run profile: the one named, else the default (`pickRunProfile`: starred, else first saved, else built-in Quick settings).
+`hub_assign_to_agent` (`tools/agent-assign.ts`) assigns a task under a run profile: the one named, else the default (`pickRunProfile`: starred, else first saved, else built-in Quick settings). It runs the task in the agent's own cloud (`where: "cloud"`) when the person asks, with a cloud run profile, or with Auto when the task's tier runs its tasks in that cloud (Settings → Models); `where: "computer"` keeps it on the computer. The preview and the reply name the cloud ([43](43_CLOUD_RUNS.md)).
 
 It runs on the computer named (`"any"` for "my computer"), else the profile's computer, else this server when the engine is Ensemble's agent and the server runs agents, else the most recently seen online paired computer (else the most recently seen one).
 

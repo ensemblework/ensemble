@@ -10,9 +10,10 @@ import { UsageWindow, type CodeEngine } from "./subscriptions.js";
 /**
  * The computer-side protocol (capabilities `cloudRuns`): 1 starts a cloud run a claim carries
  * (`cloud`), follows it, stops it where the vendor allows, and reports which agents can start one
- * (`cloudAgents`). A computer without it never gets a cloud run.
+ * (`cloudAgents`); 2 also starts an Agents-tab message's, from the folder the turn names by path and
+ * with the thread so far. A computer without it never gets a cloud run.
  */
-export const CLOUD_RUNS_API = 1;
+export const CLOUD_RUNS_API = 2;
 
 /** The coding agents whose vendor has a cloud Ensemble can start on the person's plan. */
 export const CLOUD_AGENTS = ["codex", "copilot-cli", "cursor-agent", "claude-code"] as const;
@@ -181,10 +182,19 @@ export function parseCloudAgents(capabilities: unknown): CloudAgentState[] {
   });
 }
 
+function cloudRunsLevel(capabilities: unknown): number {
+  const value = capabilities && typeof capabilities === "object" ? (capabilities as { cloudRuns?: unknown }).cloudRuns : undefined;
+  return typeof value === "number" ? value : 0;
+}
+
 /** Whether a computer starts cloud runs at all (capabilities `cloudRuns`). */
 export function computerStartsCloudRuns(capabilities: unknown): boolean {
-  const value = capabilities && typeof capabilities === "object" ? (capabilities as { cloudRuns?: unknown }).cloudRuns : undefined;
-  return typeof value === "number" && value >= CLOUD_RUNS_API;
+  return cloudRunsLevel(capabilities) >= 1;
+}
+
+/** Whether a computer starts an Agents-tab message in a cloud (capabilities `cloudRuns` 2). */
+export function computerStartsCloudTurns(capabilities: unknown): boolean {
+  return cloudRunsLevel(capabilities) >= 2;
 }
 
 /**
