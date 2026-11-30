@@ -21,7 +21,7 @@ import { addStep, currentPlan, PlanError, planVisibility, stopPlans } from "./pl
 import { addNode, addPerson, createNode, freeRoomTitle, nodeNameTaken, numbered, postMessage, roomTitleTaken } from "./store.js";
 import { AVATAR_COLORS, NODE_TEMPLATES } from "./templates.js";
 import type { SessionToolScope } from "./sessions.js";
-import { noteNodeDeleted } from "../workspace/project-delete.js";
+import { askNodeDeletesNow, noteNodeDeleted } from "../workspace/project-delete.js";
 
 export const HELPER_IDLE_MS = 3 * 86_400_000;
 /** Helpers working at once by default (a turn going on, or their room active in the last `WORKING_MS`): the owner's `autonomy.helpers`. */
@@ -73,6 +73,8 @@ export async function deleteNode(app: FastifyInstance, node: Pick<NodeAgent, "id
   await stopPlans(app, { nodeId: node.id, userId: node.userId });
   const rooms = await removeNodeRows(app.prisma, node);
   await noteNodeDeleted(app.prisma, node.userId, node.id).catch((error: unknown) => app.log.warn({ err: error, nodeId: node.id }, "Could not note a deleted node's folders on its computers"));
+  // Its online computers are asked now (finding 19: the folders were still there seconds later, waiting for the scheduler's minute).
+  void askNodeDeletesNow(app, node.userId).catch((error: unknown) => app.log.warn({ err: error, nodeId: node.id }, "Could not ask the computers to remove a deleted node's folders"));
   return rooms;
 }
 

@@ -132,7 +132,13 @@ test("a project back from Trash within the 10 minutes keeps its Codex projects; 
   }
 });
 
-test("finding 19: a deleted node's project folder goes from its owner's computers at once, or when one next connects; an older runtime waits until it updates", async () => {
+test("finding 19, end to end: deleting a node asks its online computer at once, which removes the node's folder and index entry first; one away is asked when it connects; an older runtime waits until it updates", async () => {
+  const { answerProjectDelete } = await import("../remote/project-delete.js");
+  const { projectFolder, removeProjectFolder } = await import("./agent-projects.js");
+  const { mkdtempSync, existsSync, readFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const workspace = mkdtempSync(join(tmpdir(), "finding-19-"));
   const ana = await h.asUser();
   await h.prisma.user.update({ where: { id: ana.id }, data: { name: "Ana", emailVerifiedAt: new Date() } });
   const device = async (name: string, data: { lastSeenAt: Date; capabilities: object }) => {
@@ -146,6 +152,9 @@ test("finding 19: a deleted node's project folder goes from its owner's computer
   const made = await ana.inject({ method: "POST", url: "/api/node/nodes", payload: { name: "ev2-tester" } });
   assert.equal(made.statusCode, 201, made.body);
   const nodeId = (made.json() as { node: { id: string } }).node.id;
+  // The node's empty project folder on the online computer, with its index entry, as its first turn there made it.
+  const folder = await projectFolder(workspace, { id: nodeId, name: "ev2-tester (Ensemble Node)" });
+  assert.ok(existsSync(folder));
 
   const asked: Array<{ device: string; data: Record<string, unknown> }> = [];
   const keys = new Map([online, away, older].map((computer) => [`device:${computer.row.id}`, computer.key]));
@@ -153,17 +162,26 @@ test("finding 19: a deleted node's project folder goes from its owner's computer
     if (frame.event !== "project.delete") return;
     const data = frame.data as Record<string, unknown> & { id: string };
     asked.push({ device: userId, data });
-    void keys.get(userId)?.inject({ method: "POST", url: `/api/devices/self/code-requests/${data.id}`, payload: { status: 200, body: { deleted: true, found: 0, owed: false, folder: "removed" } } });
+    const key = keys.get(userId)!;
+    // The computer's own handler: no Codex here, the folder in its workspace.
+    void answerProjectDelete(
+      { claimRequest: async () => "claimed" as const, answerCode: async (id: string, answer: unknown) => key.inject({ method: "POST", url: `/api/devices/self/code-requests/${id}`, payload: answer as object }) } as never,
+      data,
+      async () => ({ found: 0, owed: false }),
+      (projectId) => removeProjectFolder(workspace, projectId),
+    );
   });
   try {
     const deleted = await ana.inject({ method: "DELETE", url: `/api/node/nodes/${nodeId}` });
     assert.equal(deleted.statusCode, 204, deleted.body);
-    assert.deepEqual(Object.keys(await pending(ana.id)).sort(), [online.row.id, away.row.id, older.row.id].sort(), "every computer of its account");
-    // No Undo to wait for: the online computer that removes folders is asked now, for the folder too.
-    await sendProjectDeletes(h.app);
+    // No scheduler minute: the online computer is asked by the delete itself, and its folder is gone.
+    for (let tries = 0; tries < 60 && (existsSync(folder) || Object.keys(await pending(ana.id)).includes(online.row.id)); tries += 1) await new Promise((resolve) => setTimeout(resolve, 50));
     assert.deepEqual(asked.map((row) => row.device), [`device:${online.row.id}`]);
     assert.equal(asked[0]!.data.projectId, nodeId);
     assert.equal(asked[0]!.data.folder, true);
+    assert.equal(existsSync(folder), false, "the node's folder is gone");
+    const index = JSON.parse(readFileSync(join(workspace, "projects", ".ensemble-projects.json"), "utf8")) as Record<string, unknown>;
+    assert.equal(index[nodeId], undefined, "and its index entry");
     assert.deepEqual(Object.keys(await pending(ana.id)).sort(), [away.row.id, older.row.id].sort());
     // The away one is asked when it connects; the older runtime keeps it waiting until it takes folders.
     await drainProjectDeletes(h.app, { ...away.row, lastSeenAt: new Date() });
@@ -174,7 +192,11 @@ test("finding 19: a deleted node's project folder goes from its owner's computer
     await drainProjectDeletes(h.app, { ...older.row, capabilities: { projectDelete: 2 } });
     assert.deepEqual(await pending(ana.id), {});
     assert.equal(asked.length, 3);
+    // The scheduler's minute has nothing left to ask.
+    await sendProjectDeletes(h.app);
+    assert.equal(asked.length, 3);
   } finally {
     stop();
+    rmSync(workspace, { recursive: true, force: true });
   }
 });

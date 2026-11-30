@@ -136,6 +136,20 @@ export async function noteNodeDeleted(db: Db, userId: string, nodeId: string, no
   if (devices.length) await changePending(db, userId, (pending) => devices.forEach((device) => add(pending, device.id)));
 }
 
+/**
+ * A deleted node, at once: each of its account's computers online now that removes folders is asked now, without waiting
+ * for the scheduler's minute (a node has no Undo to wait for); one away is still asked when it next connects. This
+ * desktop app or CLI runtime removes its own here. The delete does not wait for the answers.
+ */
+export async function askNodeDeletesNow(app: FastifyInstance, userId: string, now = Date.now()): Promise<void> {
+  if (local()) {
+    await removeHere(app, userId, now).catch(() => false);
+    return;
+  }
+  const devices = await app.prisma.device.findMany({ where: { userId, revokedAt: null }, select: { id: true, userId: true, lastSeenAt: true, capabilities: true } });
+  await Promise.all(devices.filter((device) => deviceOnline(device.lastSeenAt) && deleteApi(device) >= NODE_FOLDERS).map((device) => drainProjectDeletes(app, device, now).catch(() => false)));
+}
+
 /** Asks one computer to remove a project's Codex projects (and a deleted node's folder). True once it confirmed. */
 async function askComputer(app: FastifyInstance, deviceId: string, projectId: string, node = false): Promise<boolean> {
   const answer = (await askDeviceFor(app.redis, { deviceId, event: "project.delete", data: { projectId, ...(node ? { folder: true } : {}) } }, ASK_MS).catch(() => null)) as { status?: unknown; body?: { deleted?: unknown; folder?: unknown; kept?: unknown } } | null;
