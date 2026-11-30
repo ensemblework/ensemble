@@ -1064,7 +1064,8 @@ class Helper:
         target = param(params, "path", str, required=True)
         poster = params.get("poster_path") if isinstance(params.get("poster_path"), str) else None
         preview = params.get("preview_path") if isinstance(params.get("preview_path"), str) else None
-        for name in (target, poster, preview):
+        last = params.get("last_path") if isinstance(params.get("last_path"), str) else None
+        for name in (target, poster, preview, last):
             if name is not None and not os.path.isabs(name):
                 raise error("invalid_params", "Paths must be absolute.")
-        return check_media(target, poster, preview, max(5.0, deadline.remaining() - 1.0), log)
+        return check_media(target, poster, preview, max(5.0, deadline.remaining() - 1.0), log, last)

@@ -8,6 +8,7 @@
  * (device-tools/capture.ts `keepEvidence`), held for the owner's preview; its other screenshots come back
  * only to the model.
  */
+import { readFile } from "node:fs/promises";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { env } from "../../config.js";
@@ -153,7 +154,10 @@ export async function runNodeDesktop(app: App, client: HostedClient, request: De
           if (!request.uploadId) return answer(400, { error: "Saving a recording needs its upload id. Update Ensemble on the web." });
           const saved = await service.recordSave(caller, { name: input.name as string | undefined });
           const kept = await keepEvidence(app, client, { nodeId: request.nodeId, operation: request.operation, uploadId: request.uploadId }, capturedFiles({ file: saved }));
-          done = answer(200, { ok: true, summary: recordingText(saved, service.screenName), result: { screen: service.screenName, durationMs: saved.durationMs, width: saved.width, height: saved.height, codec: saved.codec, sha256: saved.sha256 }, ...kept });
+          // Its last frame comes with the answer, as a screenshot does: how it ends is looked at before it is sent.
+          const last = saved.last ? await readFile(saved.last.path).catch(() => null) : null;
+          const lastImage = saved.last && last ? { image: { captureId: saved.last.captureId, mime: "image/jpeg" as const, width: saved.last.width, height: saved.last.height, base64: last.toString("base64") } } : {};
+          done = answer(200, { ok: true, summary: recordingText(saved, service.screenName), result: { screen: service.screenName, durationMs: saved.durationMs, width: saved.width, height: saved.height, codec: saved.codec, sha256: saved.sha256, ...(saved.truncated ? { truncated: true } : {}) }, ...kept, ...lastImage });
         }
         break;
       }

@@ -167,7 +167,7 @@ export const DESKTOP_TOOLS = [
   {
     name: "desktop_record",
     description:
-      "Record a screen as a video for your owner: start, then save (or discard). One recording at a time per screen; it stops by itself at maxSec (default 120, at most 600). A saved video is held for your owner to preview before it is shown or sent. start answers in seconds; save can take up to a minute.",
+      "Record a screen as a video for your owner: start, then save (or discard). One recording at a time per screen. maxSec is the length asked (default 120, at most 600): it keeps going a little past it (at least 15 s more) and stops by itself after, so what you do before saving is not cut off; save once what was asked is on screen. The save shows the video's last frame: send it only if that shows what was asked. To film a web page opening or loading, use browser_record with url instead; this is for an app, the desktop or the browser's own window. A saved video is held for your owner to preview before it is shown or sent. start answers in seconds; save can take up to a minute.",
     input: z
       .object({
         action: z.enum(["start", "save", "discard"]),

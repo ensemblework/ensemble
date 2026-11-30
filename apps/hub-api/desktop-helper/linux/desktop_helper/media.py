@@ -401,8 +401,8 @@ def _quote(path: str) -> str:
     return f'"{path}"'
 
 
-def check_media(path: str, poster: str | None, preview: str | None, timeout_s: float = 120.0, log: Callable[[str], None] = lambda _m: None) -> dict[str, Any]:
-    """Decodes the whole file: frames, real duration, size, codec; a poster frame from its middle."""
+def check_media(path: str, poster: str | None, preview: str | None, timeout_s: float = 120.0, log: Callable[[str], None] = lambda _m: None, last_frame: str | None = None) -> dict[str, Any]:
+    """Decodes the whole file: frames, real duration, size, codec; a poster frame from its middle; its last frame when asked (how it ends)."""
     init()
     if not os.path.isfile(path) or os.path.getsize(path) == 0:
         raise error("recording_failed", "The recording is empty.")
@@ -434,6 +434,7 @@ def check_media(path: str, poster: str | None, preview: str | None, timeout_s: f
     last = None
     width = height = 0
     poster_frame: Frame | None = None
+    final_sample = None
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         sample = sink.emit("try-pull-sample", 5 * Gst.SECOND)
@@ -442,6 +443,7 @@ def check_media(path: str, poster: str | None, preview: str | None, timeout_s: f
         buffer = sample.get_buffer()
         pts = buffer.pts
         frames += 1
+        final_sample = sample
         if pts != Gst.CLOCK_TIME_NONE:
             first = pts if first is None else min(first, pts)
             last = pts if last is None else max(last, pts)
@@ -474,4 +476,14 @@ def check_media(path: str, poster: str | None, preview: str | None, timeout_s: f
             pw, ph = fit(poster_frame.width, poster_frame.height, 320)
             write_private(preview, encode(poster_frame, None, (pw, ph), "jpeg", 75))
             out["preview"] = {"path": preview, "width": pw, "height": ph}
+    if last_frame and final_sample is not None:
+        structure = final_sample.get_caps().get_structure(0)
+        lw = structure.get_value("width")
+        lh = structure.get_value("height")
+        buffer = final_sample.get_buffer()
+        size = buffer.get_size()
+        frame = Frame(buffer.extract_dup(0, size), lw, lh, size // lh, frames, time.monotonic())
+        fw, fh = fit(lw, lh, 960)
+        write_private(last_frame, encode(frame, None, (fw, fh), "jpeg", 80))
+        out["last"] = {"path": last_frame, "width": fw, "height": fh}
     return out

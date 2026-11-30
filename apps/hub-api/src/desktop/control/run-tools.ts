@@ -123,7 +123,7 @@ export async function runRunDesktopTool(ctx: JobContext, name: string, raw: unkn
           const saved = await service.recordSave(caller, { name: input.name as string | undefined });
           const recorded = await recordCaptures(ctx.prisma, { userId: ctx.userId, jobId: ctx.job.id }, capturedFiles({ file: saved }), await savedSecretValues(ctx.prisma, ctx.userId).catch(() => []));
           for (const row of recorded.rows) await ctx.event("evidence", { id: row.id, name: row.name, kind: row.kind, size: row.size, via: name, ...(row.held ? { held: true } : {}) });
-          text = [recordingText(saved, service.screenName), recordedNote(recorded)].filter(Boolean).join("\n");
+          text = [recordingText(saved, service.screenName), recordedNote(recorded), saved.last ? imageMarker(saved.last.captureId) : ""].filter(Boolean).join("\n");
         }
         break;
       }

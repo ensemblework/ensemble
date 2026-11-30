@@ -10,7 +10,8 @@ const root = makeTestDirectory("desktop-control-");
 process.env.ENSEMBLE_REMOTE_STATE_DIR = join(root, "state");
 
 const { HelperProcess } = await import("./helper-process.js");
-const { DesktopError, DesktopService } = await import("./service.js");
+const { DesktopError, DesktopService, recordingCapSec } = await import("./service.js");
+const { recordingText, recordStartText } = await import("./text.js");
 const { Desktops } = await import("./screens.js");
 type Service = InstanceType<typeof DesktopService>;
 type Caller = import("./service.js").Caller;
@@ -293,6 +294,27 @@ test("a recording is saved under a new name, never over a file, hashed, with its
   await h.service.recordStart(a, { evidenceDir });
   await h.service.recordDiscard(a);
   assert.deepEqual(readdirSync(evidenceDir).filter((name) => name.endsWith(".part")), [], "a discarded recording leaves nothing");
+});
+
+test("a recording keeps going past the length asked, so the steps after its start are not cut off; its save shows its last frame and says when it was cut", { timeout: 30_000 }, async () => {
+  const h = harness();
+  const a = caller();
+  const evidenceDir = join(root, "evidence-recording-end");
+  const started = await h.service.recordStart(a, { evidenceDir, maxSec: 10 });
+  assert.deepEqual([started.maxSec, started.capSec], [10, 25]);
+  assert.equal(recordingCapSec(10), 25);
+  assert.equal(recordingCapSec(120), 180);
+  assert.equal(recordingCapSec(600), 600);
+  assert.match(recordStartText(started), /for about 10 s; it keeps going up to 25 s, so what you do before saving is not cut off\. Save it with desktop_record save once what was asked is on screen/);
+  const saved = await h.service.recordSave(a, { name: "example opening" });
+  assert.ok(saved.last && /^cap_[0-9a-f]{12}$/.test(saved.last.captureId) && existsSync(saved.last.path), "its last frame is kept as a screenshot");
+  assert.match(recordingText(saved, "agent"), /Its last frame is below: send it only if it shows what was asked/);
+  // A recording that ran into its length limit says it may be cut, and what to do.
+  await h.helper.call("test.set", { recordStopReason: "max_duration" }, { timeoutMs: 5_000 });
+  await h.service.recordStart(a, { evidenceDir, maxSec: 10 });
+  const cut = await h.service.recordSave(a, { name: "cut" });
+  assert.equal(cut.truncated, true);
+  assert.match(recordingText(cut, "agent"), /stopped at its length limit, so it may end before what was asked is on screen\. Its last frame is below: .*never send a clip cut off before the result/);
 });
 
 test("the hard floor: Ensemble's own windows and pages, password prompts and secrets typed as text", { timeout: 30_000 }, async () => {
