@@ -44,6 +44,7 @@ import stat
 import subprocess
 import time
 from typing import Any, Callable, Iterable, Mapping
+from urllib.parse import quote
 from xml.sax.saxutils import escape
 
 from .apps import desktop_entry, exec_program, read_entry, sandbox_of
@@ -367,7 +368,7 @@ CHROMIUM = {
     "vivaldi": "vivaldi",
     "vivaldi-stable": "vivaldi",
 }
-BROWSER_FLAGS = "--no-first-run --no-default-browser-check"
+BROWSER_FLAGS = "--no-first-run --no-default-browser-check --force-renderer-accessibility"
 BROWSER_MARK = "X-Ensemble-Browser=true"
 # The program an Exec value runs, past an `env VAR=value` prefix: the flags go right after it.
 _EXEC_HEAD = re.compile(r"^(\s*(?:env\s+(?:-\S*\s+|[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*)?(?:\"[^\"]*\"|\S+))")
@@ -402,13 +403,23 @@ def _merge_json(path: str, values: Mapping[str, Mapping[str, Any]]) -> None:
     os.replace(temporary, path)
 
 
+def start_page(profile: str) -> str:
+    """A blank page of the profile's own to start on: unlike about:blank or the browser's own pages, a file page
+    has an address the agent can read, so it may type in the address bar there."""
+    path = os.path.join(profile, "start.html")
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write("<!doctype html><html><head><meta charset=\"utf-8\"><title>New page</title></head><body></body></html>\n")
+    return "file://" + quote(path)
+
+
 def browser_entries(data_dirs: Iterable[str], applications: str, config_home: str) -> list[str]:
-    """Chromium-family browsers open on the agent screen on a page, not on their first-run screens (a "Sign in
-    to Chrome" page the agent cannot read, so never clicks): for the agent session only, an entry of the same
-    name in its own data folder, read first, whose every command line adds `--no-first-run
-    --no-default-browser-check`, and each one's profile there (its own config folder) marked past its first
-    run, its What's New page seen, and `about:blank` its start page. Snap and Flatpak browsers are not seen
-    there at all. Entries of browsers that went are removed.
+    """Chromium-family browsers open on the agent screen on a page the agent can read, not on their first-run
+    screens (a "Sign in to Chrome" page with no address, so never clicked): for the agent session only, an entry
+    of the same name in its own data folder (`apps.launch` starts it, `own_entry`; GLib in the session reads it
+    first) whose every command line adds `--no-first-run --no-default-browser-check
+    --force-renderer-accessibility` (without the last, no page gives its address), and each one's profile there
+    (its own config folder) marked past its first run, its What's New page seen, and a blank page of its own to
+    start on. Snap and Flatpak browsers are not seen there at all. Entries of browsers that went are removed.
     Answers the names written."""
     os.makedirs(applications, mode=0o700, exist_ok=True)
     written = []
@@ -432,10 +443,10 @@ def browser_entries(data_dirs: Iterable[str], applications: str, config_home: st
         profile = os.path.join(config_home, folder)
         os.makedirs(os.path.join(profile, "Default"), mode=0o700, exist_ok=True)
         open(os.path.join(profile, "First Run"), "a", encoding="utf-8").close()
-        # No What's New tab, and a blank page to start on: the browser's own pages have no address the agent can
-        # read, so the floor never lets it type there.
+        # No What's New tab, and a blank page of its own to start on: the browser's own pages and about:blank have no
+        # address the agent can read, so the floor would let it type nowhere.
         _merge_json(os.path.join(profile, "Local State"), {"browser": {"last_whats_new_version": 9999}})
-        _merge_json(os.path.join(profile, "Default", "Preferences"), {"session": {"restore_on_startup": 4, "startup_urls": ["about:blank"]}})
+        _merge_json(os.path.join(profile, "Default", "Preferences"), {"session": {"restore_on_startup": 4, "startup_urls": [start_page(profile)]}})
         written.append(name)
     for name in os.listdir(applications):
         if name.endswith(".desktop") and name not in written and BROWSER_MARK in read_entry(os.path.join(applications, name)):
@@ -628,6 +639,14 @@ class AgentScreen:
             time.sleep(0.1)
         self.stop()
         raise AgentScreenError("GNOME Shell for the agent screen did not come up in time.", "Check that GNOME Shell runs headless here (gnome-shell --headless).")
+
+    def own_entry(self, name: str) -> str | None:
+        """The agent session's own desktop entry of this name (a browser's, `browser_entries`), when it has one."""
+        path = os.path.join(private_dirs(self.state_dir)["XDG_DATA_HOME"], "applications", os.path.basename(name))
+        try:
+            return path if BROWSER_MARK in read_entry(path) else None
+        except OSError:
+            return None
 
     def app_env(self) -> dict[str, str]:
         """For starting an app there: the apps' environment, with the owner's runtime folder for systemd-run."""

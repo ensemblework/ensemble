@@ -15,12 +15,16 @@ AGENT_RUNTIME = "/run/user/1000/ensemble-agent-0a1b2c3d"
 
 
 class Agent:
-    def __init__(self):
+    def __init__(self, own: dict[str, str] | None = None):
         self.paths = {"runtime": AGENT_RUNTIME}
         self.units: list[str] = []
+        self.own = own or {}
 
     def track(self, unit):
         self.units.append(unit)
+
+    def own_entry(self, name):
+        return self.own.get(name)
 
 
 class Bus:
@@ -115,6 +119,16 @@ class Launch(unittest.TestCase):
         self.launch(launcher(self.state, Agent(), Bus()), path, "org.gnome.Calculator")
         self.assertEqual(self.started[0][-2:], ["launch", path])
         self.assertFalse(os.path.exists(os.path.join(self.state, "launchers")))
+
+
+    def test_a_browser_starts_on_the_agent_screen_from_the_sessions_own_entry_with_its_first_run_flags(self):
+        system = self.entry("google-chrome.desktop", "[Desktop Entry]\nType=Application\nName=Google Chrome\nExec=true %U\n")
+        own = self.entry("own-google-chrome.desktop", "[Desktop Entry]\nX-Ensemble-Browser=true\nType=Application\nName=Google Chrome\nExec=true --no-first-run %U\n")
+        self.launch(launcher(self.state, Agent({"google-chrome.desktop": own}), Bus()), system, "google-chrome")
+        self.assertEqual(self.started[0][-2:], ["launch", own])
+        self.started.clear()
+        self.launch(launcher(self.state, None, Bus()), system, "google-chrome")
+        self.assertEqual(self.started[0][-2:], ["launch", system], "the owner's screen starts the owner's entry")
 
 
 if __name__ == "__main__":

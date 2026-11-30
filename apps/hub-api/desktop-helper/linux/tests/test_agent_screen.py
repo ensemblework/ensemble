@@ -255,7 +255,7 @@ class Services(unittest.TestCase):
             self.assertEqual(screen.browser_entries([root], mine, config), ["chromium.desktop", "google-chrome.desktop"])
             with open(os.path.join(mine, "google-chrome.desktop")) as handle:
                 chrome = handle.read()
-            flags = "--no-first-run --no-default-browser-check"
+            flags = "--no-first-run --no-default-browser-check --force-renderer-accessibility"
             self.assertIn(f"Exec=/usr/bin/google-chrome-stable {flags} %U\n", chrome)
             self.assertIn(f"Exec=/usr/bin/google-chrome-stable {flags}\n", chrome)
             self.assertIn(f"Exec=/usr/bin/google-chrome-stable {flags} --incognito\n", chrome)
@@ -264,14 +264,17 @@ class Services(unittest.TestCase):
             # Their profiles on the agent screen (its own config folder) are past their first run.
             self.assertTrue(os.path.isfile(os.path.join(config, "google-chrome", "First Run")))
             self.assertTrue(os.path.isfile(os.path.join(config, "chromium", "First Run")))
-            # No What's New page (Chrome's own pages have no address the agent can read) and a blank page to start on.
+            # No What's New page and a blank page of its own to start on: neither the browser's own pages nor about:blank have an address the agent can read.
             import json
 
             with open(os.path.join(config, "google-chrome", "Local State")) as handle:
                 self.assertGreaterEqual(json.load(handle)["browser"]["last_whats_new_version"], 1000)
             with open(os.path.join(config, "google-chrome", "Default", "Preferences")) as handle:
                 prefs = json.load(handle)
-            self.assertEqual(prefs["session"], {"restore_on_startup": 4, "startup_urls": ["about:blank"]})
+            start = os.path.join(config, "google-chrome", "start.html")
+            self.assertEqual(prefs["session"], {"restore_on_startup": 4, "startup_urls": [f"file://{start}"]})
+            with open(start) as handle:
+                self.assertIn("<title>New page</title>", handle.read())
             # A profile already used keeps its other settings.
             with open(os.path.join(config, "google-chrome", "Default", "Preferences"), "w") as handle:
                 json.dump({"session": {"restore_on_startup": 1}, "bookmark_bar": {"show_on_all_tabs": True}}, handle)
@@ -283,7 +286,7 @@ class Services(unittest.TestCase):
                 self.assertEqual(handle.read().count("--no-first-run"), 3)
             with open(os.path.join(config, "google-chrome", "Default", "Preferences")) as handle:
                 prefs = json.load(handle)
-            self.assertEqual(prefs["session"]["startup_urls"], ["about:blank"])
+            self.assertEqual(prefs["session"]["startup_urls"], [f"file://{start}"])
             self.assertEqual(prefs["bookmark_bar"], {"show_on_all_tabs": True})
             self.assertFalse(os.path.exists(os.path.join(mine, "chromium.desktop")))
 
