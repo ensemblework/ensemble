@@ -2,6 +2,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { loadSettings } from "../lib/settings.js";
 import { within } from "./guard.js";
 import { sessionTurn } from "./sessions.js";
+import { cloudRequestOf } from "../cloud/request.js";
 
 export const NEEDS_ME_GRACE_MS = 60 * 60_000;
 export const OCCUPIED = [
@@ -114,11 +115,18 @@ export async function claimQueuedJob(
     });
     if (!candidate || candidate.status !== "queued") return false;
     await tx.$queryRaw`SELECT id FROM users WHERE id = ${candidate.userId} FOR UPDATE`;
+    // A cloud run (docs/43) works in the agent's own cloud: it takes no slot here and waits for no folder.
+    if (cloudRequestOf(candidate.context)) {
+      const claimed = await tx.workspaceJob.updateMany({ where: { id: jobId, status: "queued" }, data });
+      return claimed.count === 1;
+    }
     const settings = await loadSettings(tx, candidate.userId);
-    const active = await tx.workspaceJob.findMany({
-      where: { userId: candidate.userId, status: { in: [...OCCUPIED] } },
-      include: { task: { select: { projectId: true, repoId: true } } },
-    });
+    const active = (
+      await tx.workspaceJob.findMany({
+        where: { userId: candidate.userId, status: { in: [...OCCUPIED] } },
+        include: { task: { select: { projectId: true, repoId: true } } },
+      })
+    ).filter((job) => !cloudRequestOf(job.context));
     const limit = settings.orchestration.maxConcurrentJobs;
     const overflowRow = await tx.preference.findUnique({
       where: {

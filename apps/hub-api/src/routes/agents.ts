@@ -31,6 +31,8 @@ import { installedTrustTools, loadSharedTrust, setSharedTrust, TRUST_TOOLS, trus
 import { cancelQueued, resume, stopEverything, stopJob } from "../workspace/worker.js";
 import { actorFor } from "../sharing/context.js";
 import { jobFileRoutes } from "./job-files.js";
+import { cloudRequestOf } from "../cloud/request.js";
+import { cloudRunOf } from "@ensemble/shared-types";
 
 const run = promisify(execFile);
 
@@ -131,6 +133,11 @@ export function card(job: JobRow, position?: number, options: { paths?: boolean 
     yours: mine,
     deviceOnline: job.deviceId ? deviceOnline(job.device?.lastSeenAt ?? null) && !job.device?.revokedAt : null,
     deviceRevoked: Boolean(job.device?.revokedAt),
+    // When the computer was last seen: a cloud run says how long ago its computer last synced it.
+    deviceLastSeenAt: mine && job.deviceId ? (job.device?.lastSeenAt?.toISOString() ?? null) : null,
+    // A cloud run (docs/43): the agent it runs in, and its state as its computer last read it.
+    cloudAgent: cloudRequestOf(job.context)?.agent ?? null,
+    cloud: cloudRunOf(job.cloud),
     folderLabel: job.folderLabel,
     results: Array.isArray(job.results) ? job.results : [],
     cancelRequestedAt: job.cancelRequestedAt?.toISOString() ?? null,
@@ -545,11 +552,13 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
   });
 }
 
-type QueuedRow = { id: string; status: string; deviceId: string | null; repoUrl: string | null; resourceKeys: string[]; continueFromJobId: string | null; task: { title: string; projectId: string | null; repoId: string | null } };
+type QueuedRow = { id: string; status: string; deviceId: string | null; repoUrl: string | null; resourceKeys: string[]; continueFromJobId: string | null; context?: unknown; task: { title: string; projectId: string | null; repoId: string | null } };
 
 /** Why a queued job has not started yet (`queueWait`), from the person's other jobs: the card's line and its whole sentence. */
 function queueWaitOf(job: QueuedRow, jobs: QueuedRow[], limit: number, paused: boolean): { waitingFor: string | null; waitingBrief: string | null } {
-  const active = jobs.filter((row) => (OCCUPIED as readonly string[]).includes(row.status)).map((row) => ({ ...row, title: row.task.title }));
+  // A cloud run waits only for its computer (cloud/request.ts): no slot, no folder.
+  if (cloudRequestOf(job.context)) return paused ? { waitingFor: "Paused: nothing starts until you resume.", waitingBrief: "Paused" } : { waitingFor: null, waitingBrief: null };
+  const active = jobs.filter((row) => (OCCUPIED as readonly string[]).includes(row.status) && !cloudRequestOf(row.context)).map((row) => ({ ...row, title: row.task.title }));
   const wait = queueWait({ candidate: job, active, limit, paused });
   return { waitingFor: wait?.reason ?? null, waitingBrief: wait?.brief ?? null };
 }

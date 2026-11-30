@@ -30,6 +30,8 @@ export const ROUTES = {
   /** A run this computer lost when it restarted: carried on in a new run in the same folder and session (protocol 5). */
   resume: (jobId: string) => `/api/devices/self/jobs/${encodeURIComponent(jobId)}/resume`,
   events: "/api/devices/self/events",
+  /** The cloud runs this computer started and follows (docs/43): synced whenever it is online. */
+  cloudRuns: "/api/devices/self/cloud-runs",
   attachment: (jobId: string, fileId: string) => `/api/devices/self/jobs/${encodeURIComponent(jobId)}/attachments/${encodeURIComponent(fileId)}`,
   /** A run's question about the account's records (workspace/context-tools.ts), under the job's lease. */
   context: (jobId: string) => `/api/devices/self/jobs/${encodeURIComponent(jobId)}/context`,
@@ -104,6 +106,8 @@ export const timing = () => ({
   waitSeconds: Math.min(55, Math.max(1, Math.round(ms("ENSEMBLE_REMOTE_WAIT_MS", 25_000) / 1000))),
   /** How long a runtime whose stream another runtime of the computer replaced waits before it connects again. */
   replacedMs: ms("ENSEMBLE_REMOTE_REPLACED_MS", 30_000),
+  /** How often the cloud runs this computer follows are read from their vendors (docs/43). */
+  cloudSyncMs: ms("ENSEMBLE_CLOUD_SYNC_MS", 60_000),
 });
 
 export const LOG_CHUNK_BYTES = 64 * 1024;
@@ -143,8 +147,11 @@ export const LOG_CHUNK_BYTES = 64 * 1024;
  * browser whose frames say which site they show.
  * 9 (28 Nov 2026): progress may carry `sub_agent` events, each a child the run's agent started (its id, kind,
  * the session it belongs to and what it was asked; `SubAgentLog` in `workspace/engines/sub-agents.ts`).
+ * 10 (30 Nov 2026): a claim may carry `cloud` (a run in the agent's own cloud, docs/43), sent only to a computer
+ * that says it starts them (`capabilities.cloudRuns`); progress may carry the run's `cloud` state, which keeps
+ * its lease for days, and `ROUTES.cloudRuns` lists the cloud runs the computer follows.
  */
-export const PROTOCOL = 9;
+export const PROTOCOL = 10;
 /** Carry-ons after a computer restarted, per task chain; the next interruption stays for Run again. */
 export const MAX_AUTO_RESUMES = 2;
 /** A run interrupted longer ago than this is not carried on by itself. */
@@ -319,6 +326,11 @@ export const JobSpec = z
      * this computer then reads its copy of the task.
      */
     acceptance: z.array(z.unknown()).max(20).optional(),
+    /**
+     * A run in the coding agent's own cloud (protocol 10, `capabilities.cloudRuns`, docs/43): which cloud, its Codex
+     * environment, starting branch, pull request choice and the task's GitHub repository. Read with `parseCloudSpec`.
+     */
+    cloud: z.unknown().optional(),
   })
   .passthrough();
 export type JobSpec = z.infer<typeof JobSpec>;

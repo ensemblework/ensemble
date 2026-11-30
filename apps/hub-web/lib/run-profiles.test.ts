@@ -43,6 +43,13 @@ test("a changed field marks the form as modified", () => {
   assert.equal(differs(quick, { ...fields, maxMinutes: 30 }), true);
 });
 
+test("a cloud profile without a computer is unchanged by the computer Assign picks to start it; one with a computer is not", () => {
+  const cloud = { ...quick, engine: "codex" as const, target: "cloud" as const, deviceId: null };
+  assert.equal(differs(cloud, { ...profileFields(cloud), deviceId: "studio" }), false);
+  assert.equal(differs({ ...cloud, deviceId: "studio" }, { ...profileFields(cloud), deviceId: "laptop" }), true);
+  assert.equal(differs(quick, { ...profileFields(quick), deviceId: "studio" }), true);
+});
+
 test("a folder place is saved, compared by value and carried by Quick assign; checkout and an older profile are equivalent", () => {
   const place = { kind: "folder" as const, label: "live-test", path: "/work/live-test" };
   const profile = { ...quick, deviceId: "studio", place };

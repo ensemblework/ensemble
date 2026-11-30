@@ -14,6 +14,7 @@ import { assertProductionSafe } from "./lib/production.js";
 import { startDeviceRevokeBus, stopDeviceRevokeBus } from "./devices/revoke-notify.js";
 import { startAgentQueue } from "./workspace/worker.js";
 import { startRemote } from "./remote/loop.js";
+import { startLocalCloudSync } from "./cloud/computer/local.js";
 import { rememberRunSecrets } from "./lib/run-secrets.js";
 import { prepareSandbox, releaseSandbox } from "./workspace/sandbox/spawn.js";
 import { setLocalPort } from "./workspace/engines/registry.js";
@@ -66,6 +67,8 @@ export async function startHub(): Promise<HubServer> {
   // The browser broker and the capture service live on the computer only (docs/25 §10), never on the hosted server.
   const stopCapture = desktop ? (await import("./capture/runtime.js")).startCaptureRuntime(app) : async () => {};
   const stopRemote = desktop && process.env.ENSEMBLE_REMOTE_LOOP !== "off" ? startRemote(app) : async () => {};
+  // Cloud runs this computer's own Hub started (docs/43) are followed in the agents' clouds from here.
+  const stopLocalCloud = desktop ? startLocalCloudSync(app) : () => {};
   // Projects owed to the ChatGPT app's sidebar are filed once the app is found closed, and the Claude app's
   // records of sessions Ensemble deleted are removed again where the app wrote them back (workspace/engines/app-sessions.ts).
   if (desktop) void syncCodexAppProjects().catch(() => undefined);
@@ -87,6 +90,7 @@ export async function startHub(): Promise<HubServer> {
     stopScheduler();
     stopEnrichment();
     stopMeetingAi();
+    stopLocalCloud();
     await stopRemote();
     await stopQueue();
     await stopCapture();

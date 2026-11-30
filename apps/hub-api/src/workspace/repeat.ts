@@ -4,9 +4,12 @@ import { Assign } from "./assign.js";
 import { contextTierOf, fastOf, outsideAccessOf } from "./trust.js";
 import { pullRequestOf } from "./pull-request.js";
 import { jobToolsOff } from "../assistant/tool-policy.js";
+import { cloudRequestOf } from "../cloud/request.js";
 
 export function repeatAssignment(old: WorkspaceJob) {
   const sameFolder = !old.deviceId && old.kind === "code" && !old.externalRoot && Boolean(old.repoPath);
+  // A cloud run again is a new run in that cloud: it continues nothing on the computer.
+  const cloud = cloudRequestOf(old.context);
   return Assign.parse({
         taskId: old.taskId,
         kind: old.kind,
@@ -22,7 +25,7 @@ export function repeatAssignment(old: WorkspaceJob) {
         folder: old.deviceId ? undefined : old.externalRoot ?? undefined,
         folderLabel: old.deviceId ? old.folderLabel ?? undefined : undefined,
         deviceId: old.deviceId ?? undefined,
-        continueFromJobId: old.deviceId || sameFolder ? old.id : old.continueFromJobId ?? undefined,
+        continueFromJobId: cloud ? undefined : old.deviceId || sameFolder ? old.id : old.continueFromJobId ?? undefined,
         repoUrl: old.deviceId || (!sameFolder && !old.externalRoot && !old.continueFromJobId) ? old.repoUrl ?? undefined : undefined,
         branchMode: sameFolder ? "as-is" : old.branchMode,
         branch: sameFolder || old.branchMode === "as-is" ? undefined : old.branch || undefined,
@@ -39,6 +42,7 @@ export function repeatAssignment(old: WorkspaceJob) {
         maxTurns: old.maxTurns ?? undefined,
         // A resumed, repeated or follow-up run keeps the apps its run had switched off.
         ...(jobToolsOff(old.context).length ? { toolsOff: jobToolsOff(old.context) } : {}),
+        ...(cloud ? { target: "cloud" as const, cloud: { ...(cloud.environment ? { environment: cloud.environment } : {}), ...(cloud.base ? { base: cloud.base } : {}), ...(cloud.pullRequest !== undefined ? { pullRequest: cloud.pullRequest } : {}) } } : {}),
       });
 }
 

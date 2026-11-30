@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, FolderOpen, Pencil, Plus, Star, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { MAX_RUN_PROFILES, runPlaceProblem, type RunProfile, type Settings } from "@ensemble/shared-types";
+import { CLOUD_OFFERS, isCloudAgent, MAX_RUN_PROFILES, runPlaceProblem, type RunProfile, type Settings } from "@ensemble/shared-types";
 import { confirmAction } from "@/components/ask-dialog";
 import { api } from "@/lib/api";
 import { agentFields, canAddProfile, defaultProfile, newProfileId, profileAgent, profileSummary, quickProfile, removeProfile } from "@/lib/run-profiles";
@@ -52,15 +52,18 @@ function ProfileEditor({ profile, onChange }: { profile: RunProfile; onChange: (
   const agents = agentOptions({ catalog: catalog.data, computer });
   const choice = profileAgent(profile);
   const set = (fields: Partial<RunProfile>) => onChange({ ...profile, ...fields });
+  // The agent's own cloud (docs/43), for an agent whose vendor has one: its computer only starts it.
+  const cloudEngine = isCloudAgent(profile.engine) ? profile.engine : null;
+  const inCloud = Boolean(cloudEngine && profile.target === "cloud");
   return (
     <div className="mt-2 space-y-3 rounded-lg border border-line bg-raised p-3 text-[12.5px]" data-testid="profile-editor">
       <div>
         <div className="mb-1 font-medium text-muted">Agent</div>
         <div className="flex gap-2">
           <div className="min-w-0 flex-1">
-            <AgentPicker label={`${profile.name}: agent and model`} agents={agents} value={choice} auto={{ text: "uses Settings → Models for the task's complexity", choice: null }} onChange={(next) => set(agentFields(next))} />
+            <AgentPicker label={`${profile.name}: agent and model`} agents={agents} value={choice} auto={{ text: "uses Settings → Models for the task's complexity", choice: null }} onChange={(next) => { const fields = agentFields(next); set(isCloudAgent(fields.engine) ? fields : { ...fields, target: undefined, cloud: undefined }); }} />
           </div>
-          {choice ? <TuningPicker label={`${profile.name}: thinking and context`} value={choice} model={modelOf(agents, choice)} onChange={(next) => set(agentFields(next))} /> : null}
+          {choice && !inCloud ? <TuningPicker label={`${profile.name}: thinking and context`} value={choice} model={modelOf(agents, choice)} onChange={(next) => set(agentFields(next))} /> : null}
         </div>
       </div>
       {devices.data ? (
@@ -76,6 +79,33 @@ function ProfileEditor({ profile, onChange }: { profile: RunProfile; onChange: (
             ))}
           </select>
         </label>
+      ) : null}
+      {cloudEngine ? (
+        <div>
+          <div className="mb-1 flex items-center gap-1.5 font-medium text-muted">
+            Runs in <InfoTip text={`${CLOUD_OFFERS[cloudEngine].name} runs on your plan in the vendor's cloud. The computer above starts it and syncs it; it keeps going when that computer is off. ${CLOUD_OFFERS[cloudEngine].usage}`} />
+          </div>
+          <Choice
+            label={`${profile.name}: runs in`}
+            value={inCloud ? "cloud" : "computer"}
+            options={[{ id: "computer", label: "The computer" }, { id: "cloud", label: CLOUD_OFFERS[cloudEngine].name }]}
+            onChange={(where) => set(where === "cloud" ? { target: "cloud", pullRequest: null } : { target: undefined, cloud: undefined })}
+          />
+          {inCloud && cloudEngine === "codex" ? (
+            <input
+              aria-label={`${profile.name}: Codex environment`}
+              className="field mt-2 w-full"
+              value={profile.cloud?.environment ?? ""}
+              placeholder="Codex environment: matches the repository when empty"
+              onChange={(event) => set({ cloud: { ...profile.cloud, environment: event.target.value || undefined } })}
+            />
+          ) : null}
+          {inCloud && cloudEngine === "cursor-agent" ? (
+            <label className="mt-2 flex items-center gap-2">
+              <Toggle checked={profile.cloud?.pullRequest !== false} onChange={(pullRequest) => set({ cloud: { ...profile.cloud, pullRequest } })} label={`${profile.name}: open a pull request`} /> Open a pull request when it finishes
+            </label>
+          ) : null}
+        </div>
       ) : null}
       <div>
         <div className="mb-1 font-medium text-muted">Where it works</div>
@@ -109,6 +139,8 @@ function ProfileEditor({ profile, onChange }: { profile: RunProfile; onChange: (
           }}
         />
       </div>
+      {inCloud ? null : (
+        <>
       <div>
         <div className="mb-1 font-medium text-muted">Mode</div>
         <Choice label={`${profile.name}: mode`} value={profile.mode} options={MODES} onChange={(mode) => set({ mode })} />
@@ -117,22 +149,32 @@ function ProfileEditor({ profile, onChange }: { profile: RunProfile; onChange: (
         <div className="mb-1 font-medium text-muted">Git</div>
         <Choice label={`${profile.name}: git`} value={profile.delivery} options={GIT} onChange={(delivery) => set({ delivery, pullRequest: null })} />
       </div>
+        </>
+      )}
       <div className="flex flex-wrap gap-x-6 gap-y-2">
-        <label className="flex items-center gap-2">
-          <Toggle checked={profile.sandbox} onChange={(sandbox) => set({ sandbox })} label={`${profile.name}: sandbox`} /> Sandbox <BetaTag />
-        </label>
-        <label className="flex items-center gap-2">
-          <Toggle checked={profile.network} onChange={(network) => set({ network })} label={`${profile.name}: internet`} /> Internet
-        </label>
+        {inCloud ? null : (
+          <>
+            <label className="flex items-center gap-2">
+              <Toggle checked={profile.sandbox} onChange={(sandbox) => set({ sandbox })} label={`${profile.name}: sandbox`} /> Sandbox <BetaTag />
+            </label>
+            <label className="flex items-center gap-2">
+              <Toggle checked={profile.network} onChange={(network) => set({ network })} label={`${profile.name}: internet`} /> Internet
+            </label>
+          </>
+        )}
         <label className="flex items-center gap-2">
           <Toggle checked={profile.markDone} onChange={(markDone) => set({ markDone })} label={`${profile.name}: move to Done`} /> Move the task to Done
         </label>
       </div>
-      <div>
-        <div className="mb-1 font-medium text-muted">Connected-app tools</div>
-        <ToolsPicker scope="profile" variant="field" value={profile.toolsOff ?? []} onChange={(toolsOff) => set({ toolsOff: toolsOff.length ? toolsOff : undefined })} />
-      </div>
-      <SecretNames profile={profile} onChange={(secrets) => set({ secrets: secrets.length ? secrets : undefined })} />
+      {inCloud ? null : (
+        <>
+          <div>
+            <div className="mb-1 font-medium text-muted">Connected-app tools</div>
+            <ToolsPicker scope="profile" variant="field" value={profile.toolsOff ?? []} onChange={(toolsOff) => set({ toolsOff: toolsOff.length ? toolsOff : undefined })} />
+          </div>
+          <SecretNames profile={profile} onChange={(secrets) => set({ secrets: secrets.length ? secrets : undefined })} />
+        </>
+      )}
       <p className="text-[11.5px] text-faint">Branches, pull requests, instructions and limits are in Assign to agent → More options; save them there with “Save to”.</p>
     </div>
   );

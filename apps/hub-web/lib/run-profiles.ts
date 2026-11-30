@@ -3,7 +3,7 @@
  * default for Quick assign. The schema and the limit live in shared-types
  * (`RunProfile`, `MAX_RUN_PROFILES`); the API refuses a fourth.
  */
-import { ENGINE_LABELS, INCLUDED_PROVIDER, isCodeEngine, MAX_RUN_PROFILES, QUICK_PROFILE_ID, quickRunProfile, runPlaceLabel, type ContextTier, type ReasoningEffort, type RunProfile } from "@ensemble/shared-types";
+import { CLOUD_OFFERS, ENGINE_LABELS, INCLUDED_PROVIDER, isCloudAgent, isCodeEngine, MAX_RUN_PROFILES, QUICK_PROFILE_ID, quickRunProfile, runPlaceLabel, type ContextTier, type ReasoningEffort, type RunProfile } from "@ensemble/shared-types";
 import { pullRequestLine } from "./pull-request";
 
 export type ProfileFields = Omit<RunProfile, "id" | "name">;
@@ -40,14 +40,24 @@ const KEYS: Array<keyof ProfileFields> = [
   "instructions",
   "pullRequest",
   "toolsOff",
+  "target",
+  "cloud",
 ];
+
+/** A cloud run's choices as one comparable value; none when the profile runs on a computer. */
+function cloudKey(row: Pick<ProfileFields, "target" | "cloud">): string | null {
+  if (row.target !== "cloud") return null;
+  return JSON.stringify([row.cloud?.environment?.trim() || null, row.cloud?.base?.trim() || null, row.cloud?.pullRequest ?? null]);
+}
 
 /** True when the form no longer matches the profile it started from. */
 export function differs(profile: RunProfile, fields: ProfileFields): boolean {
   // An unset context window and "default" are the same choice.
   const value = (row: RunProfile | ProfileFields, key: keyof ProfileFields) =>
-    key === "place" ? (row.place?.kind === "folder" ? JSON.stringify([row.place.label, row.place.path ?? null]) : null) : key === "context" && row.context === "default" ? null : key === "fast" ? row.fast === true || null : key === "pullRequest" ? (row.pullRequest ? `${row.pullRequest.base}:${row.pullRequest.merge}` : null) : key === "toolsOff" ? ([...(row.toolsOff ?? [])].sort().join("\n") || null) : (row[key] ?? null);
-  return KEYS.some((key) => value(profile, key) !== value(fields, key));
+    key === "place" ? (row.place?.kind === "folder" ? JSON.stringify([row.place.label, row.place.path ?? null]) : null) : key === "context" && row.context === "default" ? null : key === "fast" ? row.fast === true || null : key === "pullRequest" ? (row.pullRequest ? `${row.pullRequest.base}:${row.pullRequest.merge}` : null) : key === "toolsOff" ? ([...(row.toolsOff ?? [])].sort().join("\n") || null) : key === "target" ? (row.target === "cloud" ? "cloud" : null) : key === "cloud" ? cloudKey(row) : (row[key] ?? null);
+  // A cloud profile without a computer starts from whichever one can: the one Assign picks is no change.
+  const anyStarter = profile.target === "cloud" && !profile.deviceId;
+  return KEYS.some((key) => !(anyStarter && key === "deviceId") && value(profile, key) !== value(fields, key));
 }
 
 /** The saved profiles, or the built-in Quick one when there are none. */
@@ -108,6 +118,9 @@ export function agentFields(choice: ProfileAgent): Pick<ProfileFields, "engine" 
 
 /** One line that says what a profile does, for its tooltip. */
 export function profileSummary(profile: RunProfile, computer?: string | null): string {
+  if (profile.target === "cloud" && isCloudAgent(profile.engine)) {
+    return `${CLOUD_OFFERS[profile.engine].name}${computer ? ` · starts from ${computer}` : ""}${profile.cloud?.environment ? ` · ${profile.cloud.environment}` : ""}`;
+  }
   const mode = profile.mode === "unattended" ? "Run unattended" : profile.mode === "review" ? "Review only" : "Ask";
   // A run that ends in a pull request may commit; Ensemble pushes its branch when it ends.
   const delivery = profile.pullRequest ? "commit" : profile.delivery;

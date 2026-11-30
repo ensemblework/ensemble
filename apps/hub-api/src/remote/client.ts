@@ -4,7 +4,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { EVIDENCE_HEADERS, INSTANCE_HEADER, ROUTES, type ActivityPost, type CodeAnswer, type EvidenceMeta, type FileAnswer, type ChannelMessage, type LiveEndedPost, type LiveFramePost, type LoginStatePost, type NodeCliLoginPost, type NodeDeviceCodePost, type ObservedSettings, type RunLoginPost, type Outcome, type ResultLink, type RunTotals, type SessionChoicePost, type TerminalChunk, type UploadedFile, type UploadedStep } from "./contract.js";
-import { cliApiBase } from "@ensemble/shared-types";
+import { cliApiBase, type CloudRunState } from "@ensemble/shared-types";
 import { hideSecretsDeep } from "../lib/redact.js";
 import type { FileChangeReport } from "./node-files.js";
 import type { OwnAsk, OwnToolEvent } from "../subscriptions/bridge.js";
@@ -58,7 +58,9 @@ export interface HostedClient {
   owner?(): Promise<string | null>;
   heartbeat(body: { runningJobIds: string[]; appVersion: string; capabilities: unknown }): Promise<{ cancel: string[] }>;
   claim(): Promise<{ status: number; body: unknown }>;
-  progress(jobId: string, leaseToken: string, body: { status?: string; progress: string; events: unknown[]; logs?: { seqFrom: number; seqTo: number; text: string }; steps?: UploadedStep[]; observed?: ObservedSettings }): Promise<void>;
+  progress(jobId: string, leaseToken: string, body: { status?: string; progress: string; events: unknown[]; logs?: { seqFrom: number; seqTo: number; text: string }; steps?: UploadedStep[]; observed?: ObservedSettings; cloud?: CloudRunState }): Promise<void>;
+  /** The cloud runs this computer follows (protocol 10, docs/43); null from a server without the route. */
+  cloudRuns?(): Promise<unknown[] | null>;
   ask(jobId: string, leaseToken: string, body: Record<string, unknown>): Promise<{ decisionId: string }>;
   decision(decisionId: string, timeoutSeconds: number, signal: AbortSignal): Promise<unknown>;
   /** Answered here: the card on the web closes with the same answer. Older servers answer 404. */
@@ -267,6 +269,13 @@ export function hostedClient(base: string, token: string): HostedClient {
     async complete(jobId, leaseToken, body) {
       const res = await call("POST", ROUTES.complete(jobId), { ...body, leaseToken });
       if (res.status >= 400) throw new RemoteError(res.status, messageOf(res.body, "The result was refused."));
+    },
+    async cloudRuns() {
+      const res = await call("GET", ROUTES.cloudRuns);
+      if (res.status === 404) return null;
+      if (res.status >= 400) throw new RemoteError(res.status, messageOf(res.body, "The cloud runs could not be read."));
+      const runs = (res.body as { runs?: unknown } | null)?.runs;
+      return Array.isArray(runs) ? runs : [];
     },
     async reattach(jobId, body) {
       const res = await call("POST", ROUTES.reattach(jobId), body);

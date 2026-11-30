@@ -33,6 +33,7 @@ Read these guides at [docs.ensemblework.com](https://docs.ensemblework.com). Sea
 | [29 · Sharing](29_SHARING.md) | Roles, public links, presence, live co-editing |
 | [30 · Engines and subscriptions](30_ENGINES.md) | External agent engines, handoffs, assistant subscriptions |
 | [41 · Agent sessions](41_AGENT_SESSIONS.md) | Continuing and choosing sessions, one folder per project, sessions in the agents' own apps, chat sessions, deletion and clean-up |
+| [43 · Cloud runs](43_CLOUD_RUNS.md) | A task in a coding agent's own cloud on your plan (Codex cloud, Copilot cloud agent, Cursor cloud agents, Claude Code on the web): starting one, syncing while your computer is off, results, usage |
 | [31 · Connected apps](31_CONNECTORS_IN_USE.md) | Connector catalog, connection methods, item actions, MCP |
 | [32 · Files](32_FILES.md) | Originals and blob storage, previews, edits, extraction, caps |
 | [33 · Included AI](33_INCLUDED_AI.md) | Operator-provided models, monthly credits, reservations |

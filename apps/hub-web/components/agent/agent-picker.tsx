@@ -211,7 +211,7 @@ export function tuningLabel(choice: AgentChoice, model: PickerModel | null): str
 }
 
 /** The plan's usage beside its models: each window's bar, how much is used and when it starts over. */
-function UsageLine({ windows }: { windows: UsageWindow[] }) {
+export function UsageLine({ windows }: { windows: UsageWindow[] }) {
   const now = Date.now();
   return (
     <div className="flex flex-wrap gap-x-3 gap-y-1 px-2.5 pb-1 text-[11px] text-faint" data-testid="agent-usage">

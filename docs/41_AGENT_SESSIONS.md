@@ -16,6 +16,7 @@ Find sessions in **Assign → Continue an earlier task**, Ensemble Node's **Sess
 | Ask Ensemble on an AI plan | Each ask on the same page or surface, in order | 30 minutes after the last answer |
 | Node conversation on an AI plan | Each message in that conversation | After seven unused days |
 | One-off summary, triage or title | Never | When the completion ends |
+| Cloud run in an agent's own cloud ([43](43_CLOUD_RUNS.md)) | Never: Run again starts a new one | Not by Ensemble: delete or archive it in the vendor's app |
 
 Settings → Agents → **Agent sessions** has three switches, all on by default: **One folder per project**, **Continue a fitting agent session**, and **Clean up agent sessions**.
 
