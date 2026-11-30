@@ -27,7 +27,7 @@ The other agents run on your computer only:
 ## Start a cloud run
 
 1. Open **Assign** on the task and choose Codex, GitHub Copilot, Cursor or Claude Code.
-2. Under **Runs on**, choose the agent's cloud ("Codex cloud", "Copilot cloud agent"…). It is listed when one of your computers starts cloud runs.
+2. Under **Runs on**, choose the agent's cloud ("Codex cloud", "Copilot cloud agent"…). With another agent, or Auto, the choice is **Agent's cloud**: it switches to a cloud agent that one of your computers can start now, else one signed in there, else Codex. When no paired computer runs Ensemble 0.9.10 or later, Assign names the computers to update (`ensemble update`) and does not send the run.
 3. Check **Starts from**: the computer that starts it. A computer that is offline starts it when it is back.
 4. Under **Where it works**, name what the cloud clones:
    - **Repository**: a GitHub repository (`owner/repo`). Empty: the folder's remote, or the repository linked to the task.
@@ -73,7 +73,7 @@ The task moves to Done when the run finished and the assignment said so (**Move 
 
 **Settings → Agents → Your agents' clouds** lists each cloud: whether one of your computers can start a run there now (or what to set up first), the account it runs as, and how your plan counts it. Codex's and Claude's 5-hour and weekly windows show there and under **Starts from** in Assign, as the agent on your computer reports them: cloud runs use the same windows. The ⓘ says what else a cloud uses (Copilot's cloud agent also uses GitHub Actions minutes or cloud sandbox time). Each cloud shows how many runs Ensemble started there in the last 24 hours.
 
-A computer starts cloud runs when its Ensemble reports them (`capabilities.cloudRuns`); an older one is refused with "too old to start", and Assign lists only computers that start them.
+A computer starts cloud runs when its Ensemble reports them (`capabilities.cloudRuns`, from 0.9.10). An older one is refused with "too old to start", and **Starts from** lists only computers that start them. The desktop app starts them after its next update; until then, run the Ensemble CLI on that computer.
 
 Deleting a task or run in Ensemble leaves the vendor's run, session and branch in place: delete or archive them in the vendor's app.
 
@@ -107,7 +107,7 @@ Paths are under `apps/hub-api/src/` unless qualified.
 
 ### In the Hub
 
-`components/agent/assign-dialog.tsx` offers the cloud under Runs on (`cloudStarters`, `cloudBlocker`, `cleanCloudPlace` in `lib/cloud-runs.ts`), with `CloudRunNote` and `CloudPlaceFields` (`components/agent/cloud-run.tsx`). Cards use `cloudJobTone` and `CloudRunLine`. `components/settings/run-profiles.tsx` has **Runs in**; `components/settings/cloud-runs.tsx` is **Your agents' clouds**. The assistant's `hub_assign_to_agent` takes `where: "cloud"` and a cloud profile (`assistant/tools/agent-assign.ts`); the CLI's `runRequest` sends a cloud profile's run (`apps/cli/src/tui/model.ts`).
+`components/agent/assign-dialog.tsx` offers the cloud under Runs on for every agent (`cloudStarters`, `suggestedCloudAgent`, `cloudSetupNeed`, `cloudBlocker`, `cleanCloudPlace` in `lib/cloud-runs.ts`), with `CloudRunNote`, `CloudSetupNote` and `CloudPlaceFields` (`components/agent/cloud-run.tsx`). Cards use `cloudJobTone` and `CloudRunLine`. `components/settings/run-profiles.tsx` has **Runs in**; `components/settings/cloud-runs.tsx` is **Your agents' clouds**. The assistant's `hub_assign_to_agent` takes `where: "cloud"` and a cloud profile (`assistant/tools/agent-assign.ts`); the CLI's `runRequest` sends a cloud profile's run (`apps/cli/src/tui/model.ts`).
 
 ### Tests
 

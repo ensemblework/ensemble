@@ -8,7 +8,7 @@ import { ArrowUpRight, Cloud, GitPullRequest } from "lucide-react";
 import { CLOUD_OFFERS, type CloudAgent, type CloudPlace, type UsageWindow } from "@ensemble/shared-types";
 import type { AgentJob } from "@/lib/api";
 import type { CloudStarter } from "@/lib/cloud-runs";
-import { cloudSyncLine } from "@/lib/cloud-runs";
+import { CLOUD_RUNS_SINCE, cloudSetupNeed, cloudSyncLine } from "@/lib/cloud-runs";
 import { InfoTip, Toggle, cx } from "../ui";
 import { UsageLine } from "./agent-picker";
 
@@ -59,6 +59,28 @@ export function CloudRunNote({
         </div>
       ) : null}
       {startedToday ? <div className="text-faint">{startedToday} started from Ensemble in the last 24 hours</div> : null}
+    </div>
+  );
+}
+
+/** Under Runs on when no computer can start this cloud yet: pair one, or update Ensemble on the ones paired. */
+export function CloudSetupNote({ agent, devices }: { agent: CloudAgent; devices: ReadonlyArray<{ name: string; appVersion: string | null }> }) {
+  const offer = CLOUD_OFFERS[agent];
+  const need = cloudSetupNeed(devices);
+  const tip = `A cloud run starts from one of your computers, with ${offer.name}'s own sign-in there, then keeps going when that computer is off. That needs Ensemble ${CLOUD_RUNS_SINCE} or later there. The desktop app starts cloud runs after its next update: until then, run the Ensemble CLI on that computer.`;
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-[var(--line)] bg-panel px-2.5 py-2 text-[12px] leading-[17px] text-muted" data-testid="assign-cloud-setup" role="status">
+      <Cloud size={13} className="shrink-0 text-accent" aria-hidden />
+      {need.kind === "pair" ? (
+        <span>
+          {offer.name} starts from one of your computers. Pair one with the Ensemble CLI in Settings, Devices.
+        </span>
+      ) : (
+        <span>
+          To start {offer.name}, update Ensemble on <span className="font-medium text-ink">{need.computers}</span>: run <code className="text-ink">ensemble update</code> there.
+        </span>
+      )}
+      <InfoTip text={tip} label={`About starting ${offer.name}`} />
     </div>
   );
 }
