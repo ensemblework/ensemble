@@ -873,7 +873,7 @@ A recording (`browser_record` with a video, `capture_video` of a page or Electro
 - A finished install is written to the ledger (`capture.encoder_installed`: what, from which address, its SHA-256, where it lives; a refused one is `capture.encoder_refused`) and told once, as one line in the result of the recording that first uses it (`note`; for `browser_record`, in the summary of the call that starts it).
 - A failed install is not tried again for ten minutes (for that data folder), a work with the internet off downloads nothing, and the error then says the owner runs `ensemble capture setup` (never sudo).
 
-`ensemble capture setup` itself is unchanged: the owner runs Playwright's installer by hand, with their own environment.
+`ensemble capture setup` is separate: the owner runs Playwright's installer by hand, with their own environment.
 
 ### 10.4 Live terminals and live views
 
