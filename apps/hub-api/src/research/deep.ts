@@ -17,7 +17,7 @@ export type DeepSource = { n: number; title: string; url: string; site: string; 
 export type DeepResult = {
   sources: DeepSource[];
   unread: Array<{ url: string; why: string }>;
-  searches: Array<{ query: string; found: number; failed?: string }>;
+  searches: Array<{ query: string; found: number; failed?: string; retried?: string }>;
 };
 
 /** The whole call, at most: past it, what is not read is named and the rest comes back. */
@@ -29,6 +29,29 @@ const PASSAGE_CHARS = 400;
 const PAGE_EXCERPT_CHARS = 900;
 
 const STOP = new Set(["the", "and", "for", "with", "that", "this", "what", "which", "how", "why", "who", "when", "where", "are", "was", "were", "does", "did", "can", "from", "into", "about", "their", "they", "them", "its", "has", "have", "had", "will", "would", "should", "could", "than", "then", "there", "these", "those", "your", "you", "our", "not", "but", "all", "any", "more", "most", "some", "such", "well", "run", "runs"]);
+
+/** Words a model adds to a query that a free search reads as the subject ("official" brings dictionaries). */
+const GENERIC = new Set(["official", "documentation", "docs", "research", "study", "studies", "limitations", "limitation", "performance", "overview", "guide", "guides", "latest", "information", "details", "practical", "primary", "sources", "source", "inference", "memory", "analysis"]);
+
+/** A query in a few plain words: without the generic ones, six at most. */
+export function compactQuery(query: string): string {
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((word) => word && !GENERIC.has(word.replace(/[^\p{L}\p{N}-]/gu, "")))
+    .slice(0, 6)
+    .join(" ");
+}
+
+/** The results about the query: their title and snippet share two of its words (one for a query of one word). */
+function aboutQuery(hits: SearchHit[], query: string): SearchHit[] {
+  const terms = termsOf(query);
+  const need = Math.min(2, terms.length);
+  return hits.filter((hit) => {
+    const words = new Set(termsOf(`${hit.title} ${hit.snippet}`));
+    return terms.filter((term) => words.has(term)).length >= need;
+  });
+}
 
 /** The words that make a passage about the question: its own and the query's, without the common ones. */
 function termsOf(text: string): string[] {
@@ -141,7 +164,17 @@ export async function deepResearch(input: { question: string; queries: string[];
       );
       if (!answer) return { query, hits: [] as SearchHit[], failed: "Not answered in the time allowed." };
       if ("error" in answer) return { query, hits: [] as SearchHit[], failed: answer.error };
-      return { query, hits: answer.hits };
+      const about = aboutQuery(answer.hits, query);
+      if (about.length >= 2) return { query, hits: about };
+      // A long query the free search misread (dictionary pages for "official ..."): once more in a few plain words.
+      const compact = compactQuery(query);
+      if (compact && compact !== query.toLowerCase() && left() > 0) {
+        const again = await by(deps.search(compact).catch(() => [] as SearchHit[]), left(), [] as SearchHit[]);
+        const seenUrls = new Set(about.map((hit) => hit.url));
+        const better = [...about, ...aboutQuery(again, compact).filter((hit) => !seenUrls.has(hit.url))];
+        return { query, hits: better.length ? better : answer.hits, retried: compact };
+      }
+      return { query, hits: about.length ? about : answer.hits };
     }),
   );
 
@@ -202,7 +235,7 @@ export async function deepResearch(input: { question: string; queries: string[];
   return {
     sources: sources.map(({ order: _order, ...source }, index) => ({ n: index + 1, ...source })),
     unread,
-    searches: found.map(({ query, hits, failed }) => ({ query, found: hits.length, ...(failed ? { failed } : {}) })),
+    searches: found.map((row) => ({ query: row.query, found: row.hits.length, ...("failed" in row && row.failed ? { failed: row.failed } : {}), ...("retried" in row && row.retried ? { retried: row.retried } : {}) })),
   };
 }
 
@@ -210,6 +243,7 @@ export async function deepResearch(input: { question: string; queries: string[];
 export function formatDeepResearch(result: DeepResult): string {
   const lines = [`Deep research: ${result.searches.length} searches, ${result.sources.length} pages read, ${result.unread.length} not read.`];
   for (const failed of result.searches.filter((row) => row.failed)) lines.push(`The search “${failed.query}” failed: ${failed.failed}`);
+  for (const row of result.searches.filter((entry) => entry.retried)) lines.push(`“${row.query}” found little about it, so it was also searched as “${row.retried}”: keep queries to a few plain words.`);
   for (const source of result.sources) {
     lines.push("", `[${source.n}] ${source.title} — ${source.site}${source.published ? `, ${source.published}` : ""}`, source.url, ...source.excerpts.map((excerpt) => `> ${excerpt}`));
   }

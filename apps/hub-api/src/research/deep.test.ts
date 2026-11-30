@@ -143,3 +143,27 @@ test("search pages and home pages are not sources; a page with nothing about the
     setDeepResearchForTests(null);
   }
 });
+
+test("results that are not about the query are dropped, and a long query that finds none is searched again in a few plain words", async () => {
+  const asked: string[] = [];
+  const deps: DeepDeps = {
+    search: async (query) => {
+      asked.push(query);
+      if (query.split(" ").length > 6)
+        return [
+          { title: "OFFICIAL | definition in the Cambridge English Dictionary", url: "https://dictionary.cambridge.org/dictionary/english/official", snippet: "official meaning" },
+          { title: "Official Definition & Meaning - Merriam-Webster", url: "https://www.merriam-webster.com/dictionary/official", snippet: "The meaning of OFFICIAL" },
+        ];
+      return [
+        { title: "Small language models on Android phones", url: "https://developer.android.com/ai/slm", snippet: "Run small language models on-device on Android." },
+        { title: "Official dictionary", url: "https://dictionary.example/official", snippet: "official" },
+      ];
+    },
+    read: async (url) => ({ url, title: "SLMs on Android", text: "Small language models run on Android phones on-device with quantization." }),
+  };
+  const found = await deepResearch({ question: "small language models on Android phones", queries: ["official documentation small language models on-device Android phones inference memory performance limitations"] }, deps);
+  assert.equal(asked.length, 2);
+  assert.equal(asked[1], "small language models on-device android phones", "the plain words, without official, documentation or limitations");
+  assert.deepEqual(found.sources.map((source) => source.url), ["https://developer.android.com/ai/slm"]);
+  assert.equal(found.searches[0]!.query, "official documentation small language models on-device Android phones inference memory performance limitations");
+});
