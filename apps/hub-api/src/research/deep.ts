@@ -134,7 +134,7 @@ function pickPassages(text: string, about: string, openingWhenNone: boolean): st
   const chunks = text
     .split(/\n\s*\n|\n(?=#{1,6}\s|[-*•]\s)/)
     .map((chunk) => chunk.replace(/^#{1,6}\s+/, "").replace(/\s+/g, " ").trim())
-    .filter((chunk) => chunk.length >= 20);
+    .filter((chunk, index, all) => chunk.length >= 20 && all.indexOf(chunk) === index);
   const scored = chunks.map((chunk, order) => {
     const words = new Set(termsOf(chunk));
     // A banner or a list of links needs two more of the question's words than a paragraph does.

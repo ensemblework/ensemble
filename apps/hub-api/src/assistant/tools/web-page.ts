@@ -56,13 +56,39 @@ export function privateLink(raw: string): boolean {
   }
 }
 
+/** A page a site gave the reader that holds next to nothing: its links, a bot page. */
+const THIN_PAGE_CHARS = 400;
+
 /**
  * A public page or PDF as the model reads it (hub_deep_research): its title, link and text about `focus`. Read under
- * Ensemble's own name (EnsembleReader), not a browser's, and stopped when `signal` is.
+ * Ensemble's own name (EnsembleReader) first; a browser's name only when the site requires one (it refuses the reader,
+ * 401, 403 or 429, or gives it a near-empty page), a second later. Stopped when `signal` is.
  */
 export async function readWebPage(url: string, focus?: string, options: { signal?: AbortSignal } = {}): Promise<{ url: string; title: string; text: string }> {
+  // The page's main text, and the part about `focus` when that is another: a focus alone can pick a list of links.
+  const both = async (fetched: Awaited<ReturnType<typeof fetchPage>>): Promise<PageReading> => {
+    const whole = await readFetched(fetched);
+    if (!focus || whole.part?.startsWith("PDF")) return whole;
+    const focused = await readFetched(fetched, focus);
+    return focused.text.trim() && !whole.text.includes(focused.text.trim()) ? { ...whole, text: `${whole.text}\n\n${focused.text}` } : whole;
+  };
+  const asBrowser = async () => {
+    await pause(1_000);
+    if (options.signal?.aborted) throw new Error("That page was not read in the time allowed.");
+    return both(await fetchPage(url, { signal: options.signal }));
+  };
   try {
-    const page = await readFetched(await fetchPage(url, { signal: options.signal, reader: true }), focus);
+    let page: PageReading;
+    try {
+      page = await both(await fetchPage(url, { signal: options.signal, reader: true }));
+    } catch (error) {
+      if (!(error instanceof SaveFileError) || !/answered (?:401|403|429)\./.test(error.message) || options.signal?.aborted) throw error;
+      page = await asBrowser();
+    }
+    if (page.chars < THIN_PAGE_CHARS && !options.signal?.aborted) {
+      const again = await asBrowser().catch(() => null);
+      if (again && again.chars > page.chars) page = again;
+    }
     return { url: page.url, title: page.title, text: page.text };
   } catch (error) {
     if (error instanceof SaveFileError) throw new Error(error.message.replace("That link", "That page"));

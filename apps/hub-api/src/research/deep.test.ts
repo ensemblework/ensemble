@@ -352,7 +352,7 @@ test("pages of one site are read at least a second apart, and a site the owner n
   assert.deepEqual(found.unread, [{ url: "https://private.example/c", why: "A site your owner never wants captured." }]);
 });
 
-test("a page read for deep research names Ensemble's reader, not a browser, and stops when the call is aborted", async () => {
+test("a page read for deep research names Ensemble's reader first, a browser only when the site refuses it or gives it a near-empty page, and stops when the call is aborted", async () => {
   const { createServer } = await import("node:http");
   const { setSaveFileNetworkForTests } = await import("../assistant/tools/save-file.js");
   const { readWebPage } = await import("../assistant/tools/web-page.js");
@@ -360,8 +360,25 @@ test("a page read for deep research names Ensemble's reader, not a browser, and 
   const server = createServer((request, response) => {
     agents.push(String(request.headers["user-agent"]));
     if (request.url === "/slow") return void setTimeout(() => response.end("late"), 5_000);
+    if (request.url === "/sections") {
+      response.writeHead(200, { "content-type": "text/html" });
+      return void response.end(
+        `<!doctype html><html><head><title>Gemini Nano</title></head><body><main><h1>Gemini Nano</h1><p>${"Gemini Nano runs on-device on recent phones through AICore, without a network connection. ".repeat(6)}</p>` +
+          `<h2>Documentation and downloads</h2><ul><li><a href="/a">Studio guide for phones</a></li><li><a href="/b">How to download</a></li></ul></main></body></html>`,
+      );
+    }
+    // A site that answers a reader's name with a near-empty page, and one that refuses it: a browser's name gets the page.
+    const browser = /Chrome/.test(String(request.headers["user-agent"]));
+    if (request.url === "/thin" && !browser) {
+      response.writeHead(200, { "content-type": "text/html" });
+      return void response.end("<!doctype html><html><head><title>Docs</title></head><body><nav><a href='/a'>Guides</a></nav></body></html>");
+    }
+    if (request.url === "/refuses" && !browser) {
+      response.writeHead(403);
+      return void response.end();
+    }
     response.writeHead(200, { "content-type": "text/html" });
-    response.end("<!doctype html><html><head><title>SLMs</title></head><body><main><p>Small models run on phones.</p></main></body></html>");
+    response.end(`<!doctype html><html><head><title>SLMs</title></head><body><main><p>Small models run on phones.</p><p>${"Quantized weights keep them within a phone's memory and battery. ".repeat(8)}</p></main></body></html>`);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as { port: number }).port;
@@ -371,6 +388,19 @@ test("a page read for deep research names Ensemble's reader, not a browser, and 
     assert.match(page.text, /Small models run on phones/);
     assert.match(agents[0]!, /EnsembleReader/);
     assert.doesNotMatch(agents[0]!, /Chrome/);
+    assert.equal(agents.length, 1, "a page the reader is given is read once");
+    // The page's main text, whatever part a focus would pick: deep research picks its own passages.
+    agents.length = 0;
+    const sections = await readWebPage(`http://reader.example.test:${port}/sections`, "how to download studio for phones", { signal: new AbortController().signal });
+    assert.match(sections.text, /Gemini Nano runs on-device on recent phones through AICore/);
+    for (const path of ["/thin", "/refuses"]) {
+      agents.length = 0;
+      const read = await readWebPage(`http://reader.example.test:${port}${path}`, "phones", { signal: new AbortController().signal });
+      assert.match(read.text, /Small models run on phones/, path);
+      assert.equal(agents.length, 2, path);
+      assert.match(agents[0]!, /EnsembleReader/, `${path}: Ensemble's own name first`);
+      assert.match(agents[1]!, /Chrome/, `${path}: a browser's name only when the site requires it`);
+    }
     const stop = new AbortController();
     const started = Date.now();
     setTimeout(() => stop.abort(), 100);
