@@ -37,13 +37,13 @@ test("several searches run at once; the best pages are read, two per site at mos
       if (query.includes("benchmarks"))
         return [
           { title: "SLM benchmarks on phones", url: "https://arxiv.org/abs/2601.00001", snippet: "Benchmarks." },
-          { title: "Same site again", url: "https://arxiv.org/abs/2601.00002", snippet: "More." },
-          { title: "A third from it", url: "https://arxiv.org/abs/2601.00003", snippet: "And more." },
+          { title: "SLM benchmarks, part two", url: "https://arxiv.org/abs/2601.00002", snippet: "More SLM benchmarks." },
+          { title: "SLM benchmarks, part three", url: "https://arxiv.org/abs/2601.00003", snippet: "And more SLM benchmarks." },
         ];
       return [
-        { title: "Running Gemma on Android", url: "https://developers.googleblog.com/gemma-android", snippet: "How to.", published: "2026-11-20T00:00:00.000Z" },
+        { title: "Running Gemma on Android", url: "https://developers.googleblog.com/gemma-android", snippet: "How to run small language models on Android phones.", published: "2026-11-20T00:00:00.000Z" },
         { title: "SLM benchmarks on phones", url: "https://arxiv.org/abs/2601.00001", snippet: "Benchmarks." },
-        { title: "Refusing site", url: "https://blocked.example/slm", snippet: "Blocked." },
+        { title: "Small language models on phones", url: "https://blocked.example/slm", snippet: "A site that refuses." },
       ];
     },
     read: async (url) => {
@@ -74,7 +74,7 @@ test("a search that fails is named and the rest go on; nothing past the time all
   const deps: DeepDeps = {
     search: async (query) => {
       if (query === "broken") throw new Error("Web search is unavailable.");
-      return [{ title: "Slow page", url: "https://slow.example/a", snippet: "" }, { title: "Fast page", url: "https://fast.example/b", snippet: "" }];
+      return [{ title: "Small models on phones (a slow page)", url: "https://slow.example/a", snippet: "" }, { title: "Small models on phones (a fast page)", url: "https://fast.example/b", snippet: "" }];
     },
     read: async (url) => {
       if (url.includes("slow")) await new Promise((resolve) => setTimeout(resolve, 2_000));
@@ -115,11 +115,11 @@ test("search pages and home pages are not sources; a page with nothing about the
   const read: string[] = [];
   const deps: DeepDeps = {
     search: async () => [
-      { title: "Google", url: "https://www.google.com/", snippet: "" },
-      { title: "Bing", url: "https://www.bing.com/search?q=x", snippet: "" },
-      { title: "A site's home", url: "https://example.org/", snippet: "" },
-      { title: "Off topic", url: "https://example.net/cooking", snippet: "" },
-      { title: "On topic", url: "https://example.com/slm-phones", snippet: "" },
+      { title: "small language models phones - Google Search", url: "https://www.google.com/", snippet: "" },
+      { title: "small language models phones - Bing", url: "https://www.bing.com/search?q=x", snippet: "" },
+      { title: "Small language models for phones | Example", url: "https://example.org/", snippet: "" },
+      { title: "Small language models and phones in the kitchen", url: "https://example.net/cooking", snippet: "" },
+      { title: "Small language models on phones", url: "https://example.com/slm-phones", snippet: "" },
     ],
     read: async (url) => {
       read.push(url);
@@ -166,4 +166,44 @@ test("results that are not about the query are dropped, and a long query that fi
   assert.equal(asked[1], "small language models on-device android phones", "the plain words, without official, documentation or limitations");
   assert.deepEqual(found.sources.map((source) => source.url), ["https://developer.android.com/ai/slm"]);
   assert.equal(found.searches[0]!.query, "official documentation small language models on-device Android phones inference memory performance limitations");
+});
+
+test("a search that answers only off-topic pages gives no sources from them, and says how to search instead", async () => {
+  const read: string[] = [];
+  const deps: DeepDeps = {
+    // What a free search answered for “Google Android Gemini Nano on-device limitations”: the engine's own pages.
+    search: async () => [
+      { title: "Google", url: "https://www.google.co.in/", snippet: "Search the world's information." },
+      { title: "Google - Wikipedia", url: "https://en.wikipedia.org/wiki/Google", snippet: "Google LLC is an American multinational technology company." },
+      { title: "Company info - About Google", url: "https://about.google/company-info/", snippet: "Our mission." },
+    ],
+    read: async (url) => {
+      read.push(url);
+      return { url, title: "Google", text: "Google makes Android and the Gemini models; Gemini Nano runs on-device." };
+    },
+  };
+  const found = await deepResearch({ question: "How does Gemini Nano run on Android phones?", queries: ["Google Android Gemini Nano on-device limitations"] }, deps);
+  assert.deepEqual(read, [], "no off-topic page is read");
+  assert.deepEqual(found.sources, []);
+  assert.equal(found.searches[0]!.nothing, true);
+  const text = formatDeepResearch(found);
+  assert.match(text, /“Google Android Gemini Nano on-device limitations” found nothing about it/);
+  assert.match(text, /site:/, "it suggests naming the site in the query");
+});
+
+test("a query that names a site keeps to it: other sites' pages are not sources", async () => {
+  const read: string[] = [];
+  const deps: DeepDeps = {
+    search: async () => [
+      { title: "Foundation Models in Generative AI - GeeksforGeeks", url: "https://www.geeksforgeeks.org/ai/foundation-models/", snippet: "Foundation models are trained on text." },
+      { title: "Foundation Models | Apple Developer Documentation", url: "https://developer.apple.com/documentation/foundationmodels", snippet: "Use the on-device model." },
+    ],
+    read: async (url) => {
+      read.push(url);
+      return { url, title: "Foundation Models", text: "The Foundation Models framework gives apps the on-device language model on iPhone." };
+    },
+  };
+  const found = await deepResearch({ question: "Apple's on-device foundation models on iPhone", queries: ["site:developer.apple.com foundation models"] }, deps);
+  assert.deepEqual(read, ["https://developer.apple.com/documentation/foundationmodels"]);
+  assert.deepEqual(found.sources.map((source) => source.site), ["developer.apple.com"]);
 });

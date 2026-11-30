@@ -17,7 +17,8 @@ export type DeepSource = { n: number; title: string; url: string; site: string; 
 export type DeepResult = {
   sources: DeepSource[];
   unread: Array<{ url: string; why: string }>;
-  searches: Array<{ query: string; found: number; failed?: string; retried?: string }>;
+  /** nothing: the search answered only pages not about the query (a free engine's own pages, another language): none was read. */
+  searches: Array<{ query: string; found: number; failed?: string; retried?: string; nothing?: true }>;
 };
 
 /** The whole call, at most: past it, what is not read is named and the rest comes back. */
@@ -43,11 +44,25 @@ export function compactQuery(query: string): string {
     .join(" ");
 }
 
-/** The results about the query: their title and snippet share two of its words (one for a query of one word). */
+/** The sites a query names (site:developer.apple.com), and its words without them. */
+function siteParts(query: string): { sites: string[]; words: string } {
+  const sites = [...query.matchAll(/(?:^|\s)site:(\S+)/gi)].map((match) => match[1]!.toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/^www\./, ""));
+  return { sites, words: query.replace(/(?:^|\s)site:\S+/gi, " ").trim() };
+}
+
+/**
+ * The results about the query: their title and snippet share two of its words (one for a query of one word). A
+ * query that names a site keeps to it (a free engine does not always), and there one shared word is enough.
+ */
 function aboutQuery(hits: SearchHit[], query: string): SearchHit[] {
-  const terms = termsOf(query);
-  const need = Math.min(2, terms.length);
+  const { sites, words: asked } = siteParts(query);
+  const terms = termsOf(asked);
+  const need = Math.min(sites.length ? 1 : 2, terms.length);
   return hits.filter((hit) => {
+    if (sites.length) {
+      const host = siteOf(hit.url);
+      if (!sites.some((site) => host === site || host.endsWith(`.${site}`))) return false;
+    }
     const words = new Set(termsOf(`${hit.title} ${hit.snippet}`));
     return terms.filter((term) => words.has(term)).length >= need;
   });
@@ -172,9 +187,10 @@ export async function deepResearch(input: { question: string; queries: string[];
         const again = await by(deps.search(compact).catch(() => [] as SearchHit[]), left(), [] as SearchHit[]);
         const seenUrls = new Set(about.map((hit) => hit.url));
         const better = [...about, ...aboutQuery(again, compact).filter((hit) => !seenUrls.has(hit.url))];
-        return { query, hits: better.length ? better : answer.hits, retried: compact };
+        return { query, hits: better, retried: compact, ...(better.length ? {} : { nothing: true as const }) };
       }
-      return { query, hits: about.length ? about : answer.hits };
+      // Pages not about the query are never sources: a free engine misreading it answers its own pages.
+      return { query, hits: about, ...(about.length ? {} : { nothing: true as const }) };
     }),
   );
 
@@ -235,7 +251,13 @@ export async function deepResearch(input: { question: string; queries: string[];
   return {
     sources: sources.map(({ order: _order, ...source }, index) => ({ n: index + 1, ...source })),
     unread,
-    searches: found.map((row) => ({ query: row.query, found: row.hits.length, ...("failed" in row && row.failed ? { failed: row.failed } : {}), ...("retried" in row && row.retried ? { retried: row.retried } : {}) })),
+    searches: found.map((row) => ({
+      query: row.query,
+      found: row.hits.length,
+      ...("failed" in row && row.failed ? { failed: row.failed } : {}),
+      ...("retried" in row && row.retried ? { retried: row.retried } : {}),
+      ...("nothing" in row && row.nothing ? { nothing: true as const } : {}),
+    })),
   };
 }
 
@@ -243,11 +265,19 @@ export async function deepResearch(input: { question: string; queries: string[];
 export function formatDeepResearch(result: DeepResult): string {
   const lines = [`Deep research: ${result.searches.length} searches, ${result.sources.length} pages read, ${result.unread.length} not read.`];
   for (const failed of result.searches.filter((row) => row.failed)) lines.push(`The search “${failed.query}” failed: ${failed.failed}`);
-  for (const row of result.searches.filter((entry) => entry.retried)) lines.push(`“${row.query}” found little about it, so it was also searched as “${row.retried}”: keep queries to a few plain words.`);
+  for (const row of result.searches.filter((entry) => entry.retried && !entry.nothing)) lines.push(`“${row.query}” found little about it, so it was also searched as “${row.retried}”: keep queries to a few plain words.`);
+  const nothing = result.searches.filter((entry) => entry.nothing);
+  for (const row of nothing) lines.push(`“${row.query}” found nothing about it${row.retried ? `, nor as “${row.retried}”` : ""}: the search answered other pages.`);
+  if (nothing.length) lines.push("For those, name the site in the query (site:developer.apple.com foundation models), or read a page you know with hub_read_web_page.");
   for (const source of result.sources) {
     lines.push("", `[${source.n}] ${source.title} — ${source.site}${source.published ? `, ${source.published}` : ""}`, source.url, ...source.excerpts.map((excerpt) => `> ${excerpt}`));
   }
   if (result.unread.length) lines.push("", ...result.unread.map((row) => `Not read: ${row.url} (${row.why})`));
-  lines.push("", "Answer from these passages and cite each source by its link. Read one in full (hub_read_web_page with focus) only for a detail they leave out; for what is still open, call again with new queries.");
+  lines.push(
+    "",
+    result.sources.length
+      ? "Answer from these passages and cite each source by its link. Read one in full (hub_read_web_page with focus) only for a detail they leave out; for what is still open, call again with new queries."
+      : "No source was read: call again with new queries, or read the pages you know.",
+  );
   return lines.join("\n");
 }

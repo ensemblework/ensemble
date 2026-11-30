@@ -181,7 +181,7 @@ export const researchTools: AnyHubTool[] = [
       "Answer from them, citing each source by its link; call again with new queries for what is still open. Use it for a brief, a comparison or several sources; one fact needs only hub_web_search.",
     input: z.object({
       question: z.string().min(3).max(500).optional().describe("What the research must answer, in a sentence or two (default: the queries)."),
-      queries: z.array(z.string().min(2).max(200)).min(1).max(6).describe("2 to 6 short search queries (3 to 8 words, as a person types), each a different angle on the question."),
+      queries: z.array(z.string().min(2).max(200)).min(1).max(6).describe("2 to 6 short search queries (3 to 8 words, as a person types), each a different angle on the question; one may name a site (site:developer.apple.com foundation models)."),
       perQuery: z.number().int().min(1).max(3).optional().describe("Pages read per query (default 2)."),
       news: z.boolean().optional().describe("true to search the news (dated stories) instead of the web."),
       freshness: z.enum(["day", "week", "month"]).optional().describe("Only results from the past day, week or month."),
