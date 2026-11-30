@@ -3,11 +3,12 @@
  * date-specific search links, and fares read from what a results page shows (Google Flights' result
  * labels; any other site's result tiles, by their text: an airline, two times, a duration and a price).
  * A page that is not the fare list asked for (a captcha, a sign-in wall, an error page, another route
- * or date) is classed as such and gives no fares. Look only: nothing here books or types; a site's own sort by
- * price is the one control chosen on its page.
+ * or date, by the site's own search fields) is classed as such and gives no fares. Look only: nothing here books
+ * or types; a site's own sort by price, once the buy guard lets it, is the one control chosen on its page.
  */
 import { humanCheck } from "../human-check.js";
-import { parseHtml, querySelector, querySelectorAll, textOf } from "../html.js";
+import { parseHtml, querySelector, querySelectorAll, textOf, type HtmlElement } from "../html.js";
+import { moneyClick } from "../risky.js";
 
 export type Cabin = "economy" | "premium" | "business" | "first";
 export type Airport = { code: string | null; city: string };
@@ -30,7 +31,7 @@ export type Fare = {
   currency: string;
 };
 
-export type PageStatus = "ok" | "human_check" | "sign_in" | "not_found" | "wrong_page" | "no_fares";
+export type PageStatus = "ok" | "human_check" | "sign_in" | "not_found" | "wrong_page" | "unconfirmed" | "no_fares";
 
 /** Airports by the names people use for their cities. */
 const CITIES: Record<string, string> = {
@@ -43,7 +44,7 @@ const CITIES: Record<string, string> = {
 };
 const CODE_CITY: Record<string, string> = Object.fromEntries(Object.entries(CITIES).reverse().map(([city, code]) => [code, city.replace(/\b\w/g, (letter) => letter.toUpperCase())]));
 /** Airports in India: their fares are asked in rupees. */
-const INDIA = new Set(["BLR", "DEL", "BOM", "MAA", "HYD", "CCU", "PNQ", "AMD", "GOI", "GOX", "COK", "JAI", "LKO", "GAU", "IXC", "SXR", "TRV", "IDR", "PAT", "BBI", "VNS", "CJB", "IXE", "NAG", "HDO", "DXN"]);
+export const INDIA = new Set(["BLR", "DEL", "BOM", "MAA", "HYD", "CCU", "PNQ", "AMD", "GOI", "GOX", "COK", "JAI", "LKO", "GAU", "IXC", "SXR", "TRV", "IDR", "PAT", "BBI", "VNS", "CJB", "IXE", "NAG", "HDO", "DXN"]);
 
 /** "BLR", "Bengaluru", "Bengaluru (BLR)": its code (when known) and its city. */
 export function airportOf(text: string): Airport {
@@ -57,12 +58,18 @@ export function airportOf(text: string): Airport {
 
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 
-/** The day asked for as YYYY-MM-DD: "2026-12-04", "4 December 2026", "Friday, Dec 4 2026", "04/12/2026" (day first); null when it names no day. */
-export function flightDate(text: string, today = new Date()): string | null {
+/** The date where this computer is (its owner's), as YYYY-MM-DD; `timeZone` for tests. */
+export function localDay(now = new Date(), timeZone?: string): string {
+  return new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", ...(timeZone ? { timeZone } : {}) }).format(now);
+}
+
+/** The day asked for as YYYY-MM-DD: "2026-12-04", "4 December 2026", "Friday, Dec 4 2026", "04/12/2026" (day first); null when it names no day of a year from 2000 to 2100. */
+export function flightDate(text: string, today = new Date(), timeZone?: string): string | null {
   const value = text.trim();
   const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   const pad = (n: number) => String(n).padStart(2, "0");
   const make = (year: number, month: number, day: number) => {
+    if (year < 2000 || year > 2100) return null;
     const date = new Date(Date.UTC(year, month - 1, day));
     return date.getUTCMonth() === month - 1 && date.getUTCDate() === day ? `${year}-${pad(month)}-${pad(day)}` : null;
   };
@@ -75,11 +82,24 @@ export function flightDate(text: string, today = new Date()): string | null {
   if (month < 0 || !day) return null;
   const year = /\b(\d{4})\b/.exec(lower)?.[1];
   if (year) return make(Number(year), month + 1, Number(day));
-  // No year: the next such day from today.
-  const thisYear = today.getUTCFullYear();
+  // No year: the next such day from today, where this computer is.
+  const local = localDay(today, timeZone);
+  const thisYear = Number(local.slice(0, 4));
   const candidate = make(thisYear, month + 1, Number(day));
-  if (candidate && candidate >= today.toISOString().slice(0, 10)) return candidate;
+  if (candidate && candidate >= local) return candidate;
   return make(thisYear + 1, month + 1, Number(day));
+}
+
+/** The day to search, or why not: from today (this computer's date) to a year ahead, when flights are on sale. */
+export function flightDay(text: string, today = new Date(), timeZone?: string): { date: string } | { error: string } {
+  const date = flightDate(text, today, timeZone);
+  if (!date) return { error: `“${text.slice(0, 40)}” is not a day: give it as 2026-12-04 (work out “next Friday” from today's date first).` };
+  const local = localDay(today, timeZone);
+  if (date < local) return { error: `${date} has passed: give a day from today on.` };
+  const limit = new Date(`${local}T00:00:00Z`);
+  limit.setUTCDate(limit.getUTCDate() + 366);
+  if (date > limit.toISOString().slice(0, 10)) return { error: `${date} is more than a year ahead: flights are not on sale that far ahead.` };
+  return { date };
 }
 
 /** How results pages write the day ("04 Dec", "Dec 4", "December 4", "4/12", "2026-12-04"). */
@@ -94,10 +114,15 @@ export function dateForms(date: string): RegExp {
   );
 }
 
+/** What a results page's own fields say it searched: its route and its day. */
+export type OwnFields = { from: string; to: string; date: string };
+
 export type FlightSource = {
   id: string;
   name: string;
   url: (ask: FlightAsk) => string | null;
+  /** The site's own search fields (its form, its route header, its title), never words elsewhere on the page. */
+  fields: (doc: HtmlElement, title: string) => OwnFields | null;
   /** The site's own sort-by-price control, where its link cannot ask for it: the one thing chosen on its page. */
   sort?: string;
 };
@@ -111,6 +136,13 @@ export const FLIGHT_SOURCES: readonly FlightSource[] = [
   {
     id: "google",
     name: "Google Flights",
+    // Its query chips: "Where from? Bengaluru BLR", "Where to? New Delhi DEL", and the Departure field's "Fri, Dec 4".
+    fields: (doc) => {
+      const from = querySelector(doc, "input[aria-label^='Where from?']")?.attrs["aria-label"];
+      const to = querySelector(doc, "input[aria-label^='Where to?']")?.attrs["aria-label"];
+      const date = querySelector(doc, "input[aria-label='Departure']")?.attrs.value;
+      return from && to && date ? { from, to, date } : null;
+    },
     url: (ask) => {
       const words = `Flights to ${ask.to.code ?? ask.to.city} from ${ask.from.code ?? ask.from.city} on ${ask.date} oneway${ask.cabin === "economy" ? "" : ` ${ask.cabin === "premium" ? "premium economy" : ask.cabin}`}${ask.adults > 1 ? ` ${ask.adults} adults` : ""}`;
       const rupees = ask.from.code && ask.to.code && INDIA.has(ask.from.code) && INDIA.has(ask.to.code);
@@ -120,26 +152,29 @@ export const FLIGHT_SOURCES: readonly FlightSource[] = [
   {
     id: "ixigo",
     name: "ixigo",
+    fields: (doc) => {
+      const read = (id: string) => {
+        const node = querySelector(doc, `[data-testid='${id}']`);
+        return node ? textOf(node).trim() : "";
+      };
+      const [from, to, date] = [read("originId"), read("destinationId"), read("departureDate")];
+      return from && to && date ? { from, to, date } : null;
+    },
     sort: "input[name='oneWayType'][value='cheapest']",
     url: (ask) => (ask.from.code && ask.to.code && CABIN_IXIGO[ask.cabin] ? `https://www.ixigo.com/search/result/flight?from=${ask.from.code}&to=${ask.to.code}&date=${compactDate(ask.date)}&adults=${ask.adults}&children=0&infants=0&class=${CABIN_IXIGO[ask.cabin]}&source=Search%20Form` : null),
   },
   {
     id: "kayak",
     name: "Kayak",
+    // Its title names what it searched: "BLR to DEL, 4/12".
+    fields: (_doc, title) => {
+      const found = /^([A-Z]{3}) to ([A-Z]{3}), (\d{1,2}\/\d{1,2})\b/.exec(title.trim());
+      return found ? { from: found[1]!, to: found[2]!, date: found[3]! } : null;
+    },
     url: (ask) => {
       if (!ask.from.code || !ask.to.code) return null;
       const site = INDIA.has(ask.from.code) || INDIA.has(ask.to.code) ? "www.kayak.co.in" : "www.kayak.com";
       return `https://${site}/flights/${ask.from.code}-${ask.to.code}/${ask.date}${CABIN_KAYAK[ask.cabin]}${ask.adults > 1 ? `/${ask.adults}adults` : ""}?sort=price_a`;
-    },
-  },
-  {
-    id: "skyscanner",
-    name: "Skyscanner",
-    url: (ask) => {
-      if (!ask.from.code || !ask.to.code) return null;
-      const site = INDIA.has(ask.from.code) || INDIA.has(ask.to.code) ? "www.skyscanner.co.in" : "www.skyscanner.com";
-      const cabin = { economy: "economy", premium: "premiumeconomy", business: "business", first: "first" }[ask.cabin];
-      return `https://${site}/transport/flights/${ask.from.code.toLowerCase()}/${ask.to.code.toLowerCase()}/${ask.date.slice(2).replace(/-/g, "")}/?adultsv2=${ask.adults}&cabinclass=${cabin}&rtn=0`;
     },
   },
 ];
@@ -275,25 +310,21 @@ export function readFlightsPage(page: { source: string; html: string; text: stri
   const doc = parseHtml(page.html);
   let fares: Fare[];
   let otherDays = 0;
-  // Google's own form keeps the day in a field, not in the page's text: its results' labels say their day.
-  let dated = false;
   if (page.source === "google") {
     const labels = querySelectorAll(doc, "[aria-label]").map((node) => node.attrs["aria-label"] ?? "").filter((label) => /^From [\d,]+ /.test(label));
     ({ fares, otherDays } = googleFares(labels, ask.date));
-    dated = fares.length > 0;
     if (!labels.length) fares = textFares(text);
   } else {
     fares = textFares(text);
   }
-  // The route: both airports (or cities) on the page; a fare list of another route is not this one.
-  const named = (airport: Airport) => (airport.code ? new RegExp(`\\b${airport.code}\\b`).test(all) || new RegExp(`${airport.code}(?=[A-Z][a-z])`).test(all) : false) || new RegExp(`\\b${airport.city.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(all);
-  if (!named(ask.from) || !named(ask.to)) return { status: "wrong_page", note: `it shows another route, not ${ask.from.code ?? ask.from.city} to ${ask.to.code ?? ask.to.city}`, fares: [] };
-  // The day: the page's own departure date where it has one (ixigo's), else the day anywhere on the page.
-  const forms = dateForms(ask.date);
-  const chosen = textOf(querySelector(doc, "[data-testid='departureDate']") ?? doc.children[0] ?? doc);
-  const hasChosen = Boolean(querySelector(doc, "[data-testid='departureDate']"));
+  // The route and the day: the site's own search fields, never words elsewhere on the page ("Popular routes …").
+  const source = FLIGHT_SOURCES.find((row) => row.id === page.source);
+  const own = source?.fields(doc, page.title) ?? null;
+  if (!own) return { status: "unconfirmed", note: "its own route and day fields could not be read, so its fares are not used", fares: [] };
+  const names = (field: string, airport: Airport) => (airport.code ? new RegExp(`\\b${airport.code}\\b`).test(field) : false) || new RegExp(`\\b${airport.city.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(field);
+  if (!names(own.from, ask.from) || !names(own.to, ask.to)) return { status: "wrong_page", note: `it shows another route, not ${ask.from.code ?? ask.from.city} to ${ask.to.code ?? ask.to.city}`, fares: [] };
+  if (!dateForms(ask.date).test(own.date)) return { status: "wrong_page", note: `it shows another day (${own.date.trim()}), not ${ask.date}`, fares: [] };
   if (otherDays && !fares.length) return { status: "wrong_page", note: `its flights are for another day, not ${ask.date}`, fares: [] };
-  if (!dated && ((hasChosen && !forms.test(chosen)) || (!hasChosen && !forms.test(all)))) return { status: "wrong_page", note: `it shows another day${hasChosen ? ` (${chosen.trim()})` : ""}, not ${ask.date}`, fares: [] };
   if (fares.length) return { status: "ok", fares };
   if (/\b(?:log ?in|sign ?in) (?:to|and) (?:continue|see|view|get)\b|\bplease (?:log|sign) ?in\b/i.test(text)) return { status: "sign_in", note: "it asks to sign in before it shows fares", fares: [] };
   return { status: "no_fares", note: "no fares could be read from it", fares: [] };
@@ -302,8 +333,20 @@ export function readFlightsPage(page: { source: string; html: string; text: stri
 /** browser_shop asked about flights. */
 export const FLIGHTS_NOT_SHOP = "browser_shop compares products in stores, not flights: use browser_flights {from, to, date} (look only), which reads Google Flights and ixigo for the day.";
 
-/** A shopping search that is really about flights: it belongs to browser_flights, not the stores. */
+/** A shopping search that is really about flights, with a trip in it: two places, "flights from/to", or a route (BLR to DEL). "Flight jacket" is shopping. */
 export function flightQuery(query: string, stores: readonly string[] = []): boolean {
-  if (stores.some((store) => /skyscanner|kayak|ixigo|makemytrip|cleartrip|goibibo|yatra|expedia|momondo|easemytrip|google\.[a-z.]+\/travel|airline/i.test(store))) return true;
-  return /\bflights?\b|\bair ?fares?\b|\bairline tickets?\b|\bplane tickets?\b|\b[A-Z]{3}\s*(?:→|->|to)\s*[A-Z]{3}\b.*\b(?:fares?|tickets?)\b/i.test(query);
+  if (stores.some((store) => /skyscanner|kayak|ixigo|makemytrip|cleartrip|goibibo|yatra|expedia|momondo|easemytrip|google\.[a-z.]+\/travel/i.test(store))) return true;
+  if (!/\bflights?\b|\bair ?fares?\b|\bfares?\b|\b(?:airline|plane|air) tickets?\b|\bone[- ]way\b|\bround[- ]trip\b/i.test(query)) return false;
+  if (/\b[A-Z]{3}\s*(?:→|->|–|-|to)\s*[A-Z]{3}\b/.test(query) || /\bflights?\s+(?:from|to|between)\b/i.test(query)) return true;
+  const lower = query.toLowerCase();
+  const places = new Set<string>();
+  for (const [city, code] of Object.entries(CITIES)) if (new RegExp(`\\b${city}\\b`).test(lower)) places.add(code);
+  for (const code of query.match(/\b[A-Z]{3}\b/g) ?? []) if (CODE_CITY[code]) places.add(code);
+  return places.size >= 2;
+}
+
+/** The one control browser_flights chooses on a page: a sort by price that the buy guard lets through (never "Book", never a price lock). */
+export function safeSort(label: string): boolean {
+  const name = label.replace(/\s+/g, " ").trim();
+  return /\b(?:price|cheapest|low to high)\b/i.test(name) && !moneyClick(`button "${name}"`);
 }

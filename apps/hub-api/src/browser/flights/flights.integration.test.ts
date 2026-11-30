@@ -1,7 +1,8 @@
 /**
  * browser_flights against a real headless Chromium and local flight sites (skipped without Chromium):
- * Google Flights showing a check moves on to ixigo, whose fares draw themselves late; on another route
- * a 404 and a page of another route move on to Kayak; nothing from a page that failed, no screenshot,
+ * Google Flights showing a check moves on to ixigo, whose fares draw themselves late and whose sort by price is
+ * chosen only once its own fields show the route and day; on another route a 404 and a page of another route
+ * move on to Kayak; nothing from a page that failed, no screenshot,
  * no tab left open; browser_shop refuses flights and a day that is not a date is refused before
  * anything opens.
  */
@@ -24,11 +25,19 @@ const TODAY = new Date("2026-11-30T06:00:00Z");
 const page = (title: string, body: string) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body style="font:16px sans-serif">${body}</body></html>`;
 /** ixigo's tile, one line per element as its text reads. */
 const ixigoTile = (airline: string, flight: string, leaves: string, arrives: string, to: string, price: string) =>
-  `<div class="tile"><p>${airline}</p><p>${flight}</p><h6>${leaves}</h6><p>BLR</p><p>2h 50m</p><p>Non-stop</p><h6>${arrives}</h6><p>${to}</p><h6>${price}</h6><button>Book</button><button>Lock Price @₹519</button></div>`;
+  `<div class="tile" data-price="${price.replace(/\D/g, "")}"><p>${airline}</p><p>${flight}</p><h6>${leaves}</h6><p>BLR</p><p>2h 50m</p><p>Non-stop</p><h6>${arrives}</h6><p>${to}</p><h6>${price}</h6><button>Book</button><button>Lock Price @₹519</button></div>`;
+/** ixigo's page: its own route and day fields, its sort by price (a see-through radio over its label, as ixigo draws it), and tiles drawn late. */
 const ixigo = (to: string, city: string, tiles: string) =>
-  page("Flight Results", `<p>BLR - Bengaluru</p><p>${to} - ${city}</p><p>Departure</p><p data-testid="departureDate">Fri, 04 Dec</p><div id="list"><p>Loading flights…</p></div><script>setTimeout(() => { document.getElementById("list").innerHTML = ${JSON.stringify(tiles)}; }, 800)</script>`);
+  page(
+    "Flight Results",
+    `<p>From</p><p data-testid="originId">BLR - Bengaluru</p><p>To</p><p data-testid="destinationId">${to} - ${city}</p><p>Departure</p><p data-testid="departureDate">Fri, 04 Dec</p>
+    <div style="position:relative;width:220px;height:44px"><span style="display:inline-flex;max-width:0;opacity:0"><input type="radio" name="oneWayType" value="cheapest" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;z-index:1;margin:0" onchange="fetch('/ixigo-sorted'); const list = document.getElementById('list'); [...list.children].sort((a, b) => Number(a.dataset.price) - Number(b.dataset.price)).forEach((tile) => list.appendChild(tile))"></span><div><p>Price</p><p>Low to High</p></div></div>
+    <div id="list"><p>Loading flights…</p></div><script>setTimeout(() => { document.getElementById("list").innerHTML = ${JSON.stringify(tiles)}; }, 800)</script>`,
+  );
 
 let server: Server;
+/** How many times ixigo's sort by price was chosen. */
+let sorts = 0;
 let base = "";
 let root = "";
 
@@ -40,6 +49,10 @@ test.before(async () => {
       response.writeHead(status, { "content-type": "text/html; charset=utf-8" });
       response.end(html);
     };
+    if (url.pathname === "/ixigo-sorted") {
+      sorts += 1;
+      return send("sorted");
+    }
     const toDel = /DEL/.test(url.search) || /-DEL\//.test(url.pathname);
     if (url.pathname.startsWith("/google/travel/flights")) {
       // To Delhi Google shows its traffic check; to Mumbai, an error page.
@@ -74,14 +87,15 @@ function setup(name: string) {
   return { broker, operation: `job-${name}`, evidenceDir };
 }
 
-const bases = () => ({ google: `${base}/google`, ixigo: `${base}/ixigo`, kayak: `${base}/kayak`, skyscanner: `${base}/sky` });
+const bases = () => ({ google: `${base}/google`, ixigo: `${base}/ixigo`, kayak: `${base}/kayak` });
 
 test("browser_flights: a check on Google Flights moves on to ixigo's late fares; a 404 and another route move on to Kayak; never a fare, link or picture from a page that failed", { skip, timeout: 180_000 }, async () => {
   const { broker, operation, evidenceDir } = setup("flights");
   try {
     const delhi = await searchFlights(broker, operation, { from: "Bengaluru (BLR)", to: "DEL", date: "Friday 4 December 2026" }, { bases: bases(), today: TODAY, waitMs: 6_000 });
     assert.equal(delhi.date, "2026-12-04");
-    assert.deepEqual(delhi.sources.map((source) => [source.source, source.status]), [["google", "human_check"], ["ixigo", "ok"]], "Kayak and Skyscanner are not needed once ixigo answers");
+    assert.deepEqual(delhi.sources.map((source) => [source.source, source.status]), [["google", "human_check"], ["ixigo", "ok"]], "Kayak is not needed once ixigo answers");
+    assert.equal(sorts, 1, "ixigo's sort by price, chosen once its own fields showed the route and the day");
     assert.deepEqual(delhi.cheapest.map((fare) => [fare.airline, fare.flight, fare.depart, fare.arrive, fare.price, fare.source]), [
       ["Akasa Air", "QP1811", "04:10", "07:00", 9801, "ixigo"],
       ["IndiGo", "6E836", "05:35", "08:25", 9973, "ixigo"],
@@ -101,6 +115,7 @@ test("browser_flights: a check on Google Flights moves on to ixigo's late fares;
       ],
     );
     assert.deepEqual(mumbai.cheapest.map((fare) => [fare.airline, fare.depart, fare.arrive, fare.price, fare.source]), [["Akasa Air", "06:10", "07:55", 5234, "Kayak"]]);
+    assert.equal(sorts, 1, "never chosen on a page of another route");
     assert.deepEqual(readdirSync(evidenceDir), [], "no screenshot of any page");
     assert.deepEqual(await broker.list(operation), [], "every tab is closed after it is read");
   } finally {
