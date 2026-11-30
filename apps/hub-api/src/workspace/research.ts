@@ -582,14 +582,16 @@ export async function newsSearch(
     }
   }
   // "The biggest tech news today": a word search finds stories that use the words, not the day's main ones. Google
-  // News's top stories for the topic come first, in its order, then the word search's that it does not have. Not
-  // for a day range or sites, which the top stories do not keep to.
-  const topic = ranged || options.sites?.length ? null : headlineTopic(query);
+  // News's top stories for the topic come first, then the word search's that it does not have. Not for sites, which
+  // the top stories do not keep to, nor for a day range that ends before today in the owner's zone (they are today's);
+  // a range that reaches today ("today, 30 November") keeps them to its days.
+  const nowRange = ranged && (!options.before || options.before >= dayIn(new Date().toISOString(), filters.timeZone));
+  const topic = (ranged && !nowRange) || options.sites?.length ? null : headlineTopic(query);
   let top: SearchHit[] = [];
   if (topic) {
     try {
       const since = Date.now() - FRESH_MS[freshness];
-      top = (await googleTopStories(topic.id, market, options.signal)).filter((hit) => !hit.published || Date.parse(hit.published) >= since).slice(0, 8);
+      top = (await googleTopStories(topic.id, market, options.signal)).filter((hit) => (ranged ? fits(hit, filters) : !hit.published || Date.parse(hit.published) >= since)).slice(0, 8);
     } catch (error) {
       if (options.signal?.aborted) throw error;
     }
@@ -612,7 +614,7 @@ export async function newsSearch(
   if (top.length >= 3) {
     let rest: SearchHit[] = [];
     try {
-      rest = keep(await bingNews(asked, market, freshness, options.signal));
+      rest = keep(await bingNews(asked, market, ranged ? null : freshness, options.signal));
     } catch (error) {
       if (options.signal?.aborted) throw error;
     }

@@ -302,3 +302,41 @@ test("a word search's results are one row per story: the same story from several
   assert.deepEqual(wide.results.map((hit) => hit.source), ["Polygon", "TechCrunch"]);
   assert.deepEqual(wide.results[0]!.outlets, ["Polygon", "TechPowerUp", "Neowin"]);
 });
+
+test("the day's top stories still come first when the ask gives a day range that ends today; a range in the past is a word search only", async () => {
+  const feed = (items: Array<{ title: string; source: string; site: string; date: string }>) =>
+    text(
+      `<?xml version="1.0"?><rss version="2.0"><channel><title>Technology - Latest - Google News</title>${items
+        .map((item, index) => `<item><title>${item.title} - ${item.source}</title><link>https://news.google.com/rss/articles/top${index}?oc=5</link><pubDate>${item.date}</pubDate><source url="${item.site}">${item.source}</source></item>`)
+        .join("")}</channel></rss>`,
+      200,
+      "application/rss+xml",
+    );
+  const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+  network = fakeNetwork([
+    {
+      at: "news.google.com/rss/headlines/section/topic/TECHNOLOGY",
+      replies: [
+        feed([
+          { title: "Chipmaker unveils next-generation AI accelerator", source: "Reuters", site: "https://www.reuters.com", date: ago(3) },
+          { title: "Phone maker recalls a million batteries", source: "The Verge", site: "https://www.theverge.com", date: ago(5) },
+          { title: "Cloud outage hits banks and airlines", source: "Associated Press", site: "https://apnews.com", date: ago(8) },
+          { title: "A story from last week", source: "Example", site: "https://example.com", date: ago(24 * 8) },
+        ]),
+      ],
+    },
+    { at: "www.bing.com/news/search", replies: [BING_NEWS([{ title: "GM opens a technical office", url: "https://daxstreet.example/gm", source: "DAX Street", date: ago(2) }])] },
+  ]);
+  const result = await run({ query: "biggest technology news today", news: true, freshness: "day", date_after: day(-1), date_before: day(0) });
+  const data = result.data as { results: Array<{ source?: string; top?: boolean }> };
+  assert.deepEqual(
+    data.results.map((hit) => [hit.source, hit.top ?? false]),
+    [["Reuters", true], ["The Verge", true], ["Associated Press", true], ["DAX Street", false]],
+    "Google's top stories within the range, then the word search",
+  );
+  network.restore();
+
+  network = fakeNetwork([{ at: "www.bing.com/news/search", replies: [BING_NEWS([{ title: "Old launch", url: "https://www.reuters.com/old", source: "Reuters", date: ago(24 * 9) }])] }]);
+  await run({ query: "biggest technology news", news: true, date_after: day(-10), date_before: day(-8) });
+  assert.equal(network.hits("news.google.com/rss/headlines").length, 0, "a past range does not read today's top stories");
+});
