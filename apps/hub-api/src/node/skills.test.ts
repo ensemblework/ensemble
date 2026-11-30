@@ -187,6 +187,13 @@ test("node_skill reads a skill in full by its name, and refuses one that does no
   assert.equal(data.text, SKILLS.debugging.body);
   assert.equal(((await tool.run({} as never, { name: "“Verify before done”" })).data as { name: string }).name, "verify-before-done");
   await assert.rejects(tool.run({} as never, { name: "juggling" }), /There is no skill called “juggling”/);
+  // A skill written for the coding agents a node starts is not the node's: not read by name, not listed.
+  await assert.rejects(tool.run({} as never, { name: "web-research" }), (error: Error & { remedy?: string }) => {
+    assert.match(error.message, /There is no skill called “web-research”/);
+    assert.doesNotMatch(error.remedy ?? "", /web-research/);
+    assert.match(error.remedy ?? "", /debugging/);
+    return true;
+  });
 });
 
 test("conversation turns offer the advanced browser and capture tools only for app or video work", () => {

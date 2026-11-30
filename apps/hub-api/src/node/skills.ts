@@ -40,7 +40,8 @@ export type CatalogueSkill = {
 };
 
 /** Ensemble's bundled skills a node can use: not those written for the coding agents it starts (`audience: coding-agents`). */
-export const BUNDLED_SKILLS: readonly CatalogueSkill[] = Object.values(SKILLS).filter((skill) => (skill.metadata as Readonly<Record<string, string>>).audience !== "coding-agents").map((skill) => ({
+const NODE_SKILLS = Object.values(SKILLS).filter((skill) => (skill.metadata as Readonly<Record<string, string>>).audience !== "coding-agents");
+export const BUNDLED_SKILLS: readonly CatalogueSkill[] = NODE_SKILLS.map((skill) => ({
   name: skill.name,
   source: "bundled",
   description: skill.description,
@@ -315,9 +316,10 @@ export function skillTool(scope: { prisma: PrismaClient; node: { userId: string 
           }
         }
       }
-      const bundled = Object.values(SKILLS).find((skill) => skill.name === lower.replace(/\s+/g, "-"));
+      // Only the skills a node can use: not those written for the coding agents it starts (`audience: coding-agents`).
+      const bundled = NODE_SKILLS.find((skill) => skill.name === lower.replace(/\s+/g, "-"));
       if (bundled) return toolOk(`Read the ${bundled.name} skill.`, { name: bundled.name, source: "Ensemble", description: bundled.description, text: bundled.body });
-      throw new ToolBlockedError(`There is no skill called “${wanted}”.`, `Ensemble's skills: ${Object.keys(SKILLS).join(", ")}. Your owner's own skills go by their names.`);
+      throw new ToolBlockedError(`There is no skill called “${wanted}”.`, `Ensemble's skills: ${NODE_SKILLS.map((skill) => skill.name).join(", ")}. Your owner's own skills go by their names.`);
     },
   });
 }
