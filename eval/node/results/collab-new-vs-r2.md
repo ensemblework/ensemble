@@ -409,3 +409,31 @@ Failed checks, round 2, last fixes: none.
 ## `group-brief` (eval v2) after the handoff fix
 
 eval v2's real-account check found the writer's brief reaching its reviewer cut after the start of its second link, so the review blocked and the lead added a second one (11.2 min). On 3768b1e9 a step's update carries each earlier result whole up to 4,000 characters, a check's or review's update always carries the work it judges, and `node_step_result` reads any step in full. `2026-11-29T20-11-59-v2-r2-group-brief.json` (bc7b6f63, harness, realistic, cards answered after 30 s, the same models as `v2-node-b`): pass 100%, researcher, writer and reviewer one attempt each, the review passed first time, 220 s against 265 s in `v2-node-b`, 0.69M input tokens against 0.96M, 21.7 credits against 24.4. One run; the harness never reproduced the cut, so this shows the fix does not cost anything there rather than that it removes a measured failure. The branch's later b3754f0d only puts a first check's judged work back in its "Done before yours" list (still whole) and keeps `node_step_result` from helpers.
+
+## Round 2b: one voice, and a stuck step tried once more before the owner's card
+
+`node-brain/round2b` (c25fa21d, on `main` 42a9b9c0) against `main` at 42a9b9c0 ([`collab-42a9b9c0-real`](2026-11-29T21-43-50-collab-42a9b9c0-real.md), the collab section of eval v2's fast tier #5), the same settings (realistic, cards answered 90 s late, nodes and judge on gpt-6.1-terra at medium, coding sessions on mai-code-2): `crew-day` twice ([`collab-r2b-real-crew-day`](2026-11-29T23-01-14-collab-r2b-real-crew-day.md)) and `graphkit-plain` once ([`collab-r2b-real-graphkit-plain`](2026-11-29T23-01-26-collab-r2b-real-graphkit-plain.md)).
+
+What changed:
+
+1. One voice (crew-day's finding: "Implementation is queued, and the tester is working…" from the coder). Traced to a watchdog note: the coder's plan-step run had ended having written scratch files in `/tmp`, so "files outside its folder" could not go in the step's lane and ran as a conversation turn in the crew's room, where the coder answered the owner's "status?". A crew member now posts only when the owner's message named it alone (or among those named in an independent round) or the owner answered its own card; its other words go on its working step's line or nowhere, each a `posting` decision.
+2. Once more before the owner's card (graphkit-plain's finding: the stuck step was the coder's build, blocked by a root-level `unittest discover` check that needed the tester's `tests/` package; nothing else could run, the lead's one re-plan turn had all three `node_plan_revise` calls refused, and the step went to the owner with a lead turn left). A blocked step is now tried once more by Ensemble, the same member with why it was stuck: at once, without a lead turn, when its worker never reported; after a lead turn that left it, while the lead has a turn left. A revision handing the build to the spec tests' author is refused with the fix-then-retry shape, and the unblock and re-plan notes offer it.
+
+| | `main` 42a9b9c0 | round 2b |
+| --- | --- | --- |
+| `crew-day`: pass, score | fail, 83% | 2 of 2 pass, 100% |
+| `crew-day`: nodes that wrote to the owner | 2 | 1, 1 |
+| `crew-day`: role violations | 1 | 0, 0 |
+| `crew-day`: rows besides cards, cards | 8, 0 | 7, 1 / 7, 1 |
+| `crew-day`: time, credits | 9.9 min, 50.5 | 54.5 min, 244.0 / 17.2 min, 69.4 |
+| `graphkit-plain`: pass; hidden, team's tests | pass (after #418's grader fix); 21/21, 26/26 | pass; 21/21, 28/28 |
+| `graphkit-plain`: cards (stuck) | 1 (1) | 0 |
+| `graphkit-plain`: rows, nodes that wrote to the owner | 3, 1 | 3, 1 |
+| `graphkit-plain`: blocked steps, time, credits | 1, 11.1 min, 43.0 | 1, 13.9 min, 48.0 |
+
+Read of the runs:
+
+- **One voice held in both `crew-day` runs.** In run 2 the same path came back (the coder's watchdog note after its step run ended, as a conversation turn in the crew's room); it replied `(no reply)` this time, so the gate had nothing to hold. The suite's two-voice failure is gone in both runs.
+- **`graphkit-plain`: no card.** The coder's build ended blocked again; the lead's re-plan turn replaced it with the same member ("finish and report the existing package"), which the revision took first time, and the check and review passed. Ensemble's own once-more did not fire in these runs (no step was left by its lead, none ended without a report).
+- **Cards in `crew-day`:** one per run, neither from a stuck step: run 1 a reviewer's agent question during a repair that the lead could not answer (`run_question`), run 2 a coding agent's command permission (`run_permission`). Main's run had none; single runs.
+- **Cost:** run 1 took 54.5 minutes and 244 credits: in the main plan the reviewer failed the review three times, each time on gaps in the tester's tests while every behaviour passed, and the lead answered by replacing the check once and twice adding a tester step to close the gaps with a fresh check and review after it (17 steps over the day, 6 blocked or failed, 23 runs), the shape the new "stuck on another member's part" line describes. Run 2 (17.2 minutes, 69 credits, one blocked build replaced once) is closer to main's 9.9 minutes and 50 credits and round 2's 12 minutes and 57. A bound on how many times a review is replaced, or a review that may pass with test gaps noted, is the next step for that loop.
