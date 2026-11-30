@@ -57,6 +57,13 @@ test("hub_web_search: the computer's results when it gives some; the Hub's own s
   process.env.ENSEMBLE_WEB_LOCAL_ONLY = "1";
   const local = await search.run(ctx, search.input.parse({ query: "node.js 24 lts" }));
   assert.match(local.summary, /No computer of yours answered this search/);
+
+  // The computer answered, but no engine there could: its own words say where else to look.
+  const none = "No search engine is available on this computer right now (duckduckgo: challenge). Don't search here again for a while. Go to the sources for this kind of question and read them with web_read.";
+  setComputerWebForTests(async () => ({ computer: "Mira's laptop", summary: none, result: { hits: [], tried: [{ engine: "duckduckgo", status: "challenge" }] } }));
+  assert.equal((await search.run(ctx, search.input.parse({ query: "node.js 24 lts" }))).summary, none);
+  setComputerWebForTests(async () => ({ computer: "Mira's laptop", summary: "No results about “node.js 24 lts”.", result: { hits: [], tried: [{ engine: "duckduckgo", status: "ok" }] } }));
+  assert.match((await search.run(ctx, search.input.parse({ query: "node.js 24 lts" }))).summary, /found nothing about it/);
 });
 
 test("hub_read_web_page: the computer reads the page (its browser when the page needs it) when it can; archive: true stays on the Hub", async () => {

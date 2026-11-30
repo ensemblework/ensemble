@@ -70,6 +70,8 @@ export function computerSearchResults(result: Record<string, unknown>): Array<Re
 
 export const COMPUTER_FOUND = (count: number) => `Found ${count} result${count === 1 ? "" : "s"} with this computer's search (free, in its own browser).`;
 export const COMPUTER_NOTHING = "This computer's search found nothing about it. Try other words, or read a page you know.";
+/** Nothing found on the computer, in its own words when they say why: no engine could answer, and where else to look. */
+export const computerNothing = (summary: string) => (/^No search engine is available/.test(summary) ? summary : COMPUTER_NOTHING);
 export const LOCAL_ONLY_NOTHING = "No computer of yours answered this search, and this run keeps searches to the computer.";
 
 /** Whether an agent's own web tools are on: as asked, except in a run that keeps the web to the computer (`webLocalOnly`). */

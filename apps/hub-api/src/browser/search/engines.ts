@@ -30,7 +30,7 @@ export type SearchEngine = {
 
 const enc = encodeURIComponent;
 
-/** A link of an engine's results as it points out: past DuckDuckGo's `uddg`, Yahoo's `RU=`, Bing's `u=a1…` and Google's `/url?q=`. */
+/** A link of an engine's results as it points out: past DuckDuckGo's `uddg` redirect. */
 export function unwrapLink(href: string, base: string): string | null {
   let url: URL;
   try {
@@ -41,23 +41,6 @@ export function unwrapLink(href: string, base: string): string | null {
   const host = url.hostname.toLowerCase();
   if (host.endsWith("duckduckgo.com") && url.pathname.startsWith("/l/")) {
     const target = url.searchParams.get("uddg");
-    return target ? unwrapLink(target, base) : null;
-  }
-  if (host === "r.search.yahoo.com") {
-    const target = /\/RU=([^/]+)\//.exec(url.pathname)?.[1];
-    return target ? unwrapLink(decodeURIComponent(target), base) : null;
-  }
-  if (host.endsWith("bing.com") && url.pathname === "/ck/a") {
-    const u = url.searchParams.get("u");
-    if (!u || !u.startsWith("a1")) return null;
-    try {
-      return unwrapLink(Buffer.from(u.slice(2).replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8"), base);
-    } catch {
-      return null;
-    }
-  }
-  if (/(^|\.)google\.[a-z.]+$/.test(host) && url.pathname === "/url") {
-    const target = url.searchParams.get("q") ?? url.searchParams.get("url");
     return target ? unwrapLink(target, base) : null;
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return null;
@@ -180,25 +163,6 @@ const duckduckgoLite: SearchEngine = {
   },
 };
 
-const BING_FRESH: Record<string, string> = { day: 'ex1:"ez1"', week: 'ex1:"ez2"', month: 'ex1:"ez3"' };
-
-const bing: SearchEngine = {
-  id: "bing",
-  name: "Bing",
-  family: "bing",
-  url: (query, filters, market) =>
-    `https://www.bing.com/search?q=${enc(query)}${market ? `&mkt=${enc(market)}&setlang=${enc(market)}` : "&setlang=en"}${filters.freshness ? `&filters=${enc(BING_FRESH[filters.freshness]!)}` : ""}`,
-  read({ html, url, query }) {
-    const root = parseHtml(html);
-    const blocks = querySelectorAll(root, "li.b_algo");
-    const hits = fromBlocks(blocks, url, "bing", (block) => {
-      const link = querySelector(block, "h2 a");
-      return link ? { title: collapse(textOf(link)), href: attr(link, "href"), snippet: collapse(textOf(querySelector(block, ".b_caption p") ?? querySelector(block, "p"))) } : null;
-    });
-    return verdict(hits, root, html, /\bverify you are a human\b|\bunusual traffic\b|\bcaptcha\b/i, query);
-  },
-};
-
 const MOJEEK_FRESH: Record<string, string> = { day: "1", week: "7", month: "31" };
 
 const mojeek: SearchEngine = {
@@ -214,12 +178,14 @@ const mojeek: SearchEngine = {
       return link ? { title: collapse(textOf(link)), href: attr(link, "href"), snippet: collapse(textOf(querySelector(block, "p.s"))) } : null;
     });
     if (status === 403 && !hits.length) return { status: "challenge", hits: [], note: "Mojeek refused (403)" };
-    return verdict(hits, root, html, /\bcaptcha\b|automated (?:queries|requests)|unusual traffic|\bare you a robot\b/i, query);
+    // Its check is ALTCHA's "Verification required … I'm not a robot" page (seen 30 November 2026).
+    return verdict(hits, root, html, /\bcaptcha\b|\baltcha\b|verification required|\bi'?m not a robot\b|automated (?:queries|requests)|unusual traffic|\bare you a robot\b/i, query);
   },
 };
 
 /**
- * Every engine, in the order they are asked. Not Google or Yahoo: their terms forbid automated queries (the design's
- * terms table, eval-v2/web-stack.md).
+ * Every engine, in the order they are asked: DuckDuckGo and Mojeek, whose terms say nothing against an owner's own
+ * browser asking a few questions, at a low pace. Not Google, Yahoo or Bing: their terms forbid automated queries or
+ * scraping (the design's terms table, eval-v2/web-stack.md §2.1).
  */
-export const SEARCH_ENGINES: readonly SearchEngine[] = [duckduckgo, duckduckgoLite, mojeek, bing];
+export const SEARCH_ENGINES: readonly SearchEngine[] = [duckduckgo, duckduckgoLite, mojeek];
