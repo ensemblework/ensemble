@@ -279,7 +279,8 @@ export async function bootWorld(options: { workDir: string; agent: string; model
     const user = await harness.asUser(`owner-${randomUUID().slice(0, 8)}@example.test`);
     const now = new Date();
     await prisma.user.update({ where: { id: user.id }, data: { name, emailVerifiedAt: now, onboardingCompletedAt: now, profileCompletedAt: now } });
-    await saveSettings(prisma, user.id, { timezone: timeZone });
+    // Ensemble's web search and reading stays off as in production unless the run asks for the beta (run.ts --ensemble-web).
+    await saveSettings(prisma, user.id, { timezone: timeZone, ...(process.env.ENSEMBLE_EVAL_WEB_BETA === "1" ? { node: { ensembleWeb: true } } : {}) });
     return { id: user.id, name, email: user.email, inject: user.inject };
   }
 

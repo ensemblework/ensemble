@@ -550,8 +550,42 @@ test("the computer decides about public pages; the owner's choice to be asked go
   }
 });
 
+test("Ensemble's web search and reading is a beta, off unless the owner turns it on: off, a node gets none of its tools (the computer's web_search, web_read and web_map, hub_web_search, hub_read_web_page, hub_deep_research) and the computer is never asked; on, today's", async () => {
+  const { Settings } = await import("@ensemble/shared-types");
+  assert.equal(Settings.parse({}).node.ensembleWeb, false, "off for a new account");
+  assert.equal(Settings.parse({ node: { askBeforeBrowsing: true } }).node.ensembleWeb, false, "and for one saved before the setting");
+  const mira = await person("Mira");
+  const { laptop, key } = await laptopFor(mira, "unattended", { nodeTools: 2, browser: 6, capture: { browser: true } });
+  const { room } = await createNode(mira);
+  const web = ["web_search", "web_read", "web_map", "hub_web_search", "hub_read_web_page", "hub_deep_research"];
+  const device = computer(laptop.id, key, () => ({ status: 200, body: { ok: true, summary: "Found.", result: { hits: [] }, evidence: [], refused: [] } }));
+  const offered: string[][] = [];
+  try {
+    script = (turn) => {
+      offered.push(turn.tools);
+      return turn.transcript.includes("look up") ? { calls: [{ name: "hub_use_tool", arguments: { name: "hub_web_search", input: { query: "node.js 24 lts" } } }], then: "Done." } : { text: "ok" };
+    };
+    await say(mira, room.id, "look up the node.js 24 lts release date on the web");
+    assert.ok(offered.length > 0);
+    for (const tools of offered) assert.deepEqual(tools.filter((name) => web.includes(name)), [], "none of the beta's tools, not even held back");
+    assert.equal(device.heard.length, 0, "the computer's search is never asked");
+    assert.ok(offered.flat().includes("browser_open"), "the browser tools that act on sites stay");
+
+    // On: today's set, the computer's search among it.
+    await saveSettings(h.prisma, mira.id, { node: { ensembleWeb: true } });
+    offered.length = 0;
+    script = (turn) => (offered.push(turn.tools), turn.transcript.includes("search again") ? { calls: [{ name: "hub_web_search", arguments: { query: "node.js 24 lts" } }], then: "Found." } : { text: "ok" });
+    await say(mira, room.id, "search again on the web for the node.js 24 lts release");
+    assert.ok(offered.flat().includes("hub_web_search"));
+    assert.deepEqual(device.heard.map((row) => row.name), ["web_search"]);
+  } finally {
+    device.stop();
+  }
+});
+
 test("web_search and web_read run in the computer's own browser as browser tools; a computer too old for one is told to update", async () => {
   const mira = await person("Mira");
+  await saveSettings(h.prisma, mira.id, { node: { ensembleWeb: true } });
   const { laptop, key } = await laptopFor(mira, "unattended", { nodeTools: 2, browser: 5, capture: { browser: true } });
   const { room } = await createNode(mira);
   const device = computer(laptop.id, key, () => ({ status: 200, body: { ok: true, summary: "3 results for “node.js 24 lts”, from this computer's browser (duckduckgo: ok (3 of 8 about it)).", result: { hits: [] }, evidence: [], refused: [] } }));
@@ -587,6 +621,7 @@ test("web_search and web_read run in the computer's own browser as browser tools
 
 test("hub_web_search and hub_read_web_page ask the owner's computer first (free, keyless); news stays on the server's feeds; an older computer falls back to the server's search", async () => {
   const mira = await person("Mira");
+  await saveSettings(h.prisma, mira.id, { node: { ensembleWeb: true } });
   const { laptop, key } = await laptopFor(mira, "unattended", { nodeTools: 2, browser: 6, capture: { browser: true } });
   const { room } = await createNode(mira);
   const nodeId = (await h.prisma.nodeAgent.findFirstOrThrow({ where: { userId: mira.id } })).id;

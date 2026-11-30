@@ -18,7 +18,8 @@ const { graphTools } = await import("./graph.js");
 const { webPageTools } = await import("./web-page.js");
 const search = graphTools.find((tool) => tool.name === "hub_web_search")!;
 const read = webPageTools.find((tool) => tool.name === "hub_read_web_page")!;
-const ctx = { app: { log: { warn() {}, error() {} } }, userId: "user-1", settings: DEFAULT_SETTINGS, ownPlan: true } as never;
+// Ensemble's web beta on (node/web-beta.ts): off, the Hub never asks the computer (tested below).
+const ctx = { app: { log: { warn() {}, error() {} } }, userId: "user-1", settings: { ...DEFAULT_SETTINGS, node: { ...DEFAULT_SETTINGS.node, ensembleWeb: true } }, ownPlan: true } as never;
 
 let network: FakeNetwork | null = null;
 afterEach(() => {

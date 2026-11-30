@@ -51,7 +51,11 @@ test("what happened recently brings recent-pulse; web-research is for coding age
   assert.equal(first("what's new with Bun in the last 30 days, and how did the community react?"), "recent-pulse");
   assert.equal(first("give me a roundup of the reaction to the Pixel 10 launch this month"), "recent-pulse");
   assert.ok(!BUNDLED_SKILLS.some((skill) => skill.name === "web-research"), "the node has the research skill");
-  assert.deepEqual(SKILLS["recent-pulse"].tools, ["hub_web_search", "web_search"]);
+  // Listed with Ensemble's web beta off too (node/web-beta.ts): the agent's own web tools do the searching then.
+  assert.deepEqual(SKILLS["recent-pulse"].tools, ["hub_web_search", "web_search", "hub_search_papers", "hub_stock_quote"]);
+  const webOff = (tool: string) => !["hub_web_search", "web_search", "hub_deep_research"].includes(tool);
+  assert.equal(choose("what's new with Bun in the last 30 days, and how did the community react?", { has: webOff })[0]?.skill.name, "recent-pulse");
+  assert.match(SKILLS["recent-pulse"].body, /with your own web search, or hub_web_search \{news: true\} and web_search when listed/);
   assert.ok(SKILLS["recent-pulse"].body.length <= config.inline.chars, "its guidance comes in full");
 });
 
@@ -95,7 +99,7 @@ test("the six skills that were regexes are bundled skills with their guidance an
     "web-files": { tool: "hub_save_file", says: /openaccess\.thecvf\.com/ },
     "sign-in": { tool: "browser_login_needed", says: /Never ask for passwords or codes in chat/ },
     "web-task": { tool: "web_task", says: /After a sign-in it goes on/ },
-    research: { tool: ["hub_web_search", "hub_deep_research"], says: /one search per thing, all in one reply/ },
+    research: { tool: ["hub_web_search", "hub_deep_research", "hub_search_papers", "hub_stock_quote"], says: /Search and read with the web tools you have: your own web search and page reading, or hub_web_search when listed/ },
   };
   for (const [name, { tool, says }] of Object.entries(guidance)) {
     const skill = SKILLS[name as keyof typeof SKILLS];

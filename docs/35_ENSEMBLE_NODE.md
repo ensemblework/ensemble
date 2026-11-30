@@ -112,6 +112,17 @@ Each memory keeps its key, where it applies, where it came from and whether it i
 
 **Skills.** Ensemble's skills are short guides for kinds of work: planning, checking work before saying it is done, asking when a request is unclear, debugging, handing work on, independent review, getting unstuck, research, writing, connected apps, the browser and desktop apps, recordings, memory notes, routines, shopping, screenshots, sign-ins, files from the web and multi-step web work. Your enabled personal skills join them. With each message a node gets a short list of the ones that fit; when your words call for one plainly ("log into my bank", "the build fails"), that one comes in full, and the node reads any other in full before it starts that kind of work.
 
+**Web search and reading.** A node searches and reads the web with its connected agent's own web tools, on your subscription: Claude Code's WebSearch and WebFetch, Codex's and Copilot's web search (`OWN_WEB_AGENTS`).
+
+Ensemble's own web search and reading is a beta, off unless you turn it on: **Ensemble web search and reading (beta)** in Node's Settings › Browsing (`node.ensembleWeb`, `node/web-beta.ts`).
+
+- **On:** a node also gets the computer's `web_search`, `web_read` and `web_map`, the Hub's `hub_web_search` and `hub_read_web_page` (news too) and `hub_deep_research`.
+- **Off (the default):** a node and its crew steps get none of those, not even through `hub_use_tool`. No search runs on your computer's engines or on Ensemble's.
+  - The skills and the node's instructions say to search and read with the agent's own tools (sections `node/10-facts-agent-web`, `node/10-facts-hands-agent-web` and `node/63-helper-facts-agent-web`).
+  - A node whose agent has no web tools of its own, Ensemble's own loop or an agent whose own tools are refused (Cursor, the ACP agents), says so in one line and points to the setting (`node/10-facts-no-web`); it never answers from memory as if it had looked.
+- **Either way:** the browser tools that act on sites (`browser_view`, `browser_extract`, `browser_shop`, `browser_flights`, screenshots, recordings, sign-ins, `web_task`) and the Hub's papers and quotes stay.
+- **The Hub's chat:** it asks your computer's search only while the beta is on, and otherwise works as before.
+
 **Your workspace.** In a chat only you read, each message also brings your overdue tasks and those due today with their due dates, today's calendar when your calendars are connected, the project you are working in, and the tasks, projects, pages, meeting notes, people and files your message is about, one line and a link each, so replies name them by title. The node opens one with its tools before it relies on more than that line. Rooms with other people and turns someone else started get none of it.
 
 ### 5.7 Traces and decisions

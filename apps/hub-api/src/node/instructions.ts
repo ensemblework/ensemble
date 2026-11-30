@@ -64,6 +64,11 @@ export type NodeFacts = {
   /** ...and that agent searches the web itself (subscriptions/agents.ts `OWN_WEB_AGENTS`). */
   ownWeb: boolean;
   /**
+   * Which web search the turn has: Ensemble's (the beta on, node/web-beta.ts), Ensemble's beside the agent's own
+   * (`own`), only the agent's own (the beta off), or none (the beta off and an agent without web tools).
+   */
+  web?: "ensemble" | "own" | "agent" | "none";
+  /**
    * ...and keeps its own shell and files, judged on the computer by the node's folder policy
    * (subscriptions/node-own-tools.ts), where the computer that runs the turn can: they do its commands and files.
    */
@@ -118,7 +123,7 @@ export function nodeSections(facts: NodeFacts): SectionRequest[] {
     stable("node/60-helper-role", { parent, parent_name: parentName });
     if (facts.charter) stable("node/61-helper-brief", { brief: facts.charter });
     stable(step ? "node/62-helper-step" : "node/62-helper-messages", { parent });
-    stable(facts.ownWeb ? "node/63-helper-facts-own-web" : "node/63-helper-facts");
+    stable(({ ensemble: "node/63-helper-facts", own: "node/63-helper-facts-own-web", agent: "node/63-helper-facts-agent-web", none: "node/63-helper-facts-no-web" } as const)[webOf(facts)]);
     const computer = facts.ownTools ? "node/64-helper-computer-own-tools" : facts.ownLoop ? "node/64-helper-computer-own-loop" : "node/64-helper-computer";
     stable(grant === "sessions" ? "node/64-helper-sessions" : grant === "computer" ? computer : "node/64-helper-read");
     stable("node/65-helper-cards");
@@ -139,7 +144,8 @@ export function nodeSections(facts: NodeFacts): SectionRequest[] {
   stable("node/00-role");
   if (facts.charter) stable("node/01-charter", { charter: facts.charter });
   if (hands) stable("node/03-hands");
-  stable(hands ? (facts.ownWeb ? "node/10-facts-hands-own-web" : "node/10-facts-hands") : facts.ownWeb ? "node/10-facts-own-web" : "node/10-facts");
+  const web = webOf(facts);
+  stable(web === "none" ? "node/10-facts-no-web" : hands ? ({ ensemble: "node/10-facts-hands", own: "node/10-facts-hands-own-web", agent: "node/10-facts-hands-agent-web" } as const)[web] : ({ ensemble: "node/10-facts", own: "node/10-facts-own-web", agent: "node/10-facts-agent-web" } as const)[web]);
   stable("node/11-owner-work");
   if (hands) {
     stable(facts.ownTools ? "node/12-hands-work-own-tools" : "node/12-hands-work");
@@ -320,6 +326,8 @@ export type NodeTurnInput = {
   modules?: string | null;
   /** The provider of the model the turn runs on. */
   provider: string;
+  /** The owner turned Ensemble's web search and page reading on (node/web-beta.ts); off unless they did. */
+  ensembleWeb?: boolean;
   /** The agent keeps its own tools where the computer that runs the turn can (node/brain.ts). */
   ownTools?: boolean;
   /** A helper's room: where the node's reply goes (node/brain.ts `originLine`). */
@@ -329,6 +337,13 @@ export type NodeTurnInput = {
 };
 
 type Log = Pick<FastifyInstance["log"], "warn">;
+
+/** The turn's web search, from the beta and whether the agent has its own (`NodeFacts.web`). */
+export function webFor(ensembleWeb: boolean, ownWeb: boolean): NonNullable<NodeFacts["web"]> {
+  return ensembleWeb ? (ownWeb ? "own" : "ensemble") : ownWeb ? "agent" : "none";
+}
+/** Facts made before `web` (tests, older callers): Ensemble's, as before the beta. */
+const webOf = (facts: Pick<NodeFacts, "web" | "ownWeb">) => facts.web ?? (facts.ownWeb ? "own" : "ensemble");
 
 /**
  * Loads what a node turn's instructions say (its room, roster, crew, rooms, settings, and the skills,
@@ -397,6 +412,7 @@ async function nodeFacts(prisma: PrismaClient, input: NodeTurnInput, config: Con
     ownerOnly: input.ownerOnly,
     ownLoop,
     ownWeb: agentOwnWeb(ownLoop && OWN_WEB_AGENTS.has(input.provider as SubscriptionProvider)),
+    web: webFor(input.ensembleWeb === true, agentOwnWeb(ownLoop && OWN_WEB_AGENTS.has(input.provider as SubscriptionProvider))),
     ownTools: ownLoop && input.ownTools === true,
     origin: input.origin,
   };

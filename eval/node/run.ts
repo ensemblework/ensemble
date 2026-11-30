@@ -96,6 +96,8 @@ function parseArgs(argv: string[]): Args {
       if (!Number.isFinite(seconds) || seconds < 0) throw new Error("--card-delay takes a number of seconds, 0 or more");
       args.cardDelayS = seconds;
     } else if (flag === "--realistic") args.realistic = true;
+    // Ensemble's web search and reading (beta, node/web-beta.ts) on for every owner; off, as in production, without it.
+    else if (flag === "--ensemble-web") process.env.ENSEMBLE_EVAL_WEB_BETA = "1";
     else if (flag === "--run-mode") {
       const mode = value();
       if (mode !== "ask" && mode !== "review" && mode !== "unattended") throw new Error(`--run-mode takes ask, review or unattended, not ${mode}`);

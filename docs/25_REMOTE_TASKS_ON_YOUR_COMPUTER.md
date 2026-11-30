@@ -643,6 +643,8 @@ Request: `browser_flights {from, to, date, adults? = 1, cabin? = economy, max? =
 
 ##### Search the web
 
+`web_search`, `web_read` and `web_map` are Ensemble's web search and reading, a beta off unless the owner turns it on in Node's Settings › Browsing (`node.ensembleWeb`; [35 §5.6](35_ENSEMBLE_NODE.md#56-memory-skills-and-your-workspace)). Off, no node is offered them, and the Hub's chat sends no `web.request`. The computer still answers them for a run that has them (a coding run's `ensemble-ask-mcp`).
+
 `web_search` searches the web in this computer's browser (`browser/search`). It needs no key, costs Ensemble nothing, and works for any agent. Each engine's page opens in Ensemble's own `search` profile, which no tool call may open or sign in to and which reaches only the public web (see Read pages below), and is read from its HTML (`engines.ts`). The engines are DuckDuckGo (its html page, then its lite page) and Mojeek, in that order. Google, Yahoo and Bing are not asked: their terms forbid automated queries or scraping.
 
 Keyless sources made for programs come first where they cover the search (`browser/search/sources.ts`), asked from this computer under the name Ensemble-Research with its address, each at its own pace (`research/http.ts`):

@@ -30,6 +30,7 @@ import { beginUnblockTurn, UNBLOCK_REASON } from "./escalation.js";
 import { ownerAsked } from "./missions-core.js";
 import { PLAN_TOOLS } from "./plan-tools.js";
 import { nodeTools, postAsNode, type Lineage } from "./tools.js";
+import { ENSEMBLE_WEB_TOOLS, ensembleWebOn } from "./web-beta.js";
 import { codeBuiltLog, nodeInstructions, packetSections, packetText, type NodeInstructions } from "./instructions.js";
 import { recordMetric } from "../lib/metrics.js";
 import { helperFolders, helperGrant } from "./helpers.js";
@@ -474,6 +475,8 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   const transcript = packetText(packet);
 
   const settings = await loadSettings(prisma, spaceId);
+  // Ensemble's own web search and page reading: a beta the node's owner turns on (node/web-beta.ts); off, the agent's own web tools.
+  const ensembleWeb = ensembleWebOn(spaceId === node.userId ? settings : await loadSettings(prisma, node.userId));
   // A crew member's step that works in files through a coding session goes on there, or ends with a report: its
   // hands on the computer would ask its owner at every command (node/member-tier.ts).
   const stepPlan = step && room.kind === "crew" && !node.parentNodeId ? await loadPlan(prisma, step.planId) : null;
@@ -570,7 +573,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
       ownerMessage: trigger && trigger.authorKind === "human" && trigger.userId === owner && !fromNonOwner && !step ? ownerWords : "",
       ...(trigger && trigger.authorKind === "human" && trigger.userId === owner && !fromNonOwner && !step ? { ownerMessageId: trigger.id } : {}),
     }),
-  ), coordinating).filter((tool) => (!question || QUESTION_NODE_TOOLS.has(tool.name)) && sessionStepTools([tool], onSession).length > 0);
+  ), coordinating).filter((tool) => (!question || QUESTION_NODE_TOOLS.has(tool.name)) && sessionStepTools([tool], onSession).length > 0 && (ensembleWeb || !ENSEMBLE_WEB_TOOLS.has(tool.name)));
   // A conversation turn offers the advanced browser and capture tools only for that work (node/skills.ts).
   // On the owner's own AI plan the agent is the loop: web_task's sub-agent would spend Ensemble's model, so it drives the browser itself.
   const ownLoop = isSubscriptionProvider(choice.provider);
@@ -596,7 +599,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   const gateway = nodeSpaceGateway(app, node, { homeSpaceId: turn.spaceId, reach: ownerOnly ? "all" : "home" });
   // A skill whose tools are held back is still listed: they are within reach.
   const offeredNames = new Set([...extraTools, ...hiddenTools].map((tool) => tool.name));
-  const has = (name: string) => offeredNames.has(name) || Boolean(getTool(name));
+  const has = (name: string) => (ensembleWeb || !ENSEMBLE_WEB_TOOLS.has(name)) && (offeredNames.has(name) || Boolean(getTool(name)));
   // On the owner's AI plan the agent keeps its own tools (a helper only with a computer grant) in a turn its owner started
   // and only they read: the computer judges each call by the node's folder policy, and what that asks goes to the owner
   // on a card here (node/own-tool-asks.ts). Any other turn (room-bound, another person's, a disclosure draft) can carry
@@ -621,6 +624,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   // A turn the room reads keeps its room-bound persona (node/audience.ts); any other is assembled from packages/prompts.
   const roomBound = bound ? await bound.persona() : null;
   const instructionsInput = {
+    ensembleWeb,
     node,
     room,
     members,
@@ -762,7 +766,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
       ...(given ? { nodeInstructions: given } : { agentPersona: roomBound!.text }),
       instructionsRef: given?.log ?? assembled,
       extraRefs: given?.refs ?? roomBound!.rooms,
-      withoutTools: NODE_REPLACED_TOOLS,
+      withoutTools: ensembleWeb ? NODE_REPLACED_TOOLS : [...NODE_REPLACED_TOOLS, ...ENSEMBLE_WEB_TOOLS],
       spaces: gateway,
       // The node's own versions of Hub tools (hub_save_file with a path) take a space like the rest.
       extraTools: (isSubscriptionProvider(pick.provider) ? extraTools : tiered).map((tool) => (tool.name.startsWith("hub_") ? gateway.wrap([tool])[0]! : tool)),
