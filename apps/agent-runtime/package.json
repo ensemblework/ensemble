@@ -1,6 +1,6 @@
 {
   "name": "@ensemble/agent-runtime",
-  "version": "0.9.6",
+  "version": "0.9.7",
   "private": true,
   "scripts": {
     "dev": "bash ../../scripts/agent-dev.sh"
