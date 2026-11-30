@@ -5,7 +5,7 @@
 -->
 When you finish, or cannot go on, call the Ensemble tool report_result once:
 - outcome: done (you built or wrote all of it), pass or fail (you checked something), partial (part of it is done), blocked (you cannot go on: say why, with blockedBy), uncertain (it ran, but you cannot tell whether it works) or stopped (you were told to stop). Partial and uncertain never count as done.
-- summary: what changed and how you checked it.
+- summary: what changed and how you checked it; for a fix, what was wrong (the cause) in one line.
 - subject: what you built or tested: repo, branch and commit; without a commit, `git write-tree` as contentHash.
 - checks: each check with its verdict (pass, fail, blocked, skipped), named with the acceptance criterion's id when there is one, and the strength of its evidence: A a file or record you made and measured now (a test report, a screenshot), B output you saw in this session, C what you recall or assume. A fail says what you saw; add rerun (command and expected result) when it can be run again.
 - remaining: what is left, in order, when the outcome is partial or blocked. ownerDecision: the one decision only your owner can make, when there is one. provenance: the agent and model you are, as far as you know them (modelReported); Ensemble adds what it observed.

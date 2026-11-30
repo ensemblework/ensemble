@@ -441,8 +441,8 @@ async function freshSearch(ctx: { app: { log: { warn: (obj: unknown, msg?: strin
           provider: "news",
           engine: found.engine,
           ...shown,
-          // The answer names each story's date and publisher: the major outlets (major: true) come first.
-          note: `${found.note ? `${found.note} ` : ""}Give each story's date and source with its link; stories from major outlets (major: true) come first; cite the original publisher, not an aggregator.`,
+          // The answer names each story's date and publisher: one row per story, those more outlets carry first.
+          note: `${found.note ? `${found.note} ` : ""}Give each story's date and source with its link; one row per story, the stories more outlets carry first, major ones counting twice (outlets: who carries each); cite the original publisher, not an aggregator.`,
           ...trustForIngested("web"),
         },
       );
