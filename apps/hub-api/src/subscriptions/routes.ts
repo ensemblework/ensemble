@@ -11,8 +11,8 @@
  */
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { AGENT_APP_INFO, ASSISTANT_TURNS_MIN, parseAgentApps, SUBSCRIPTION_INFO, SUBSCRIPTION_PROVIDERS, type AgentApp, type SubscriptionAgent } from "@ensemble/shared-types";
-import type { Device } from "@prisma/client";
+import { AGENT_APP_INFO, ASSISTANT_TURNS_MIN, cloudRunOf, computerStartsCloudRuns, parseAgentApps, parseCloudAgents, SUBSCRIPTION_INFO, SUBSCRIPTION_PROVIDERS, type AgentApp, type CloudAgent, type CloudAgentState, type SubscriptionAgent } from "@ensemble/shared-types";
+import { Prisma, type Device } from "@prisma/client";
 import { deviceOnline } from "../devices/constants.js";
 import { publishDeviceFrame } from "../devices/revoke-notify.js";
 import { ownDevice } from "../devices/routes.js";
@@ -44,7 +44,21 @@ export type SubscriptionComputer = {
   agents: SubscriptionAgent[];
   /** Agents' apps there that come without the agent (the Cursor app, VS Code with Copilot): Set up adds it. */
   apps: AgentApp[];
+  /** Whether it starts runs in the agents' own clouds (docs/43), and which clouds it can start one in now. */
+  startsCloudRuns: boolean;
+  cloud: CloudAgentState[];
 };
+
+/** Cloud runs started in each agent's cloud from Ensemble in the last 24 hours (a vendor's own daily count is not readable). */
+async function cloudStartedToday(prisma: FastifyInstance["prisma"], userId: string): Promise<Partial<Record<CloudAgent, number>>> {
+  const rows = await prisma.workspaceJob.findMany({ where: { userId, createdAt: { gte: new Date(Date.now() - 86_400_000) }, cloud: { not: Prisma.DbNull } }, select: { cloud: true }, take: 500 });
+  const counts: Partial<Record<CloudAgent, number>> = {};
+  for (const row of rows) {
+    const state = cloudRunOf(row.cloud);
+    if (state) counts[state.agent] = (counts[state.agent] ?? 0) + 1;
+  }
+  return counts;
+}
 
 /** The agents' apps a computer reports (capabilities `agentApps`); null from a runtime too old to set an agent up. */
 function computerApps(device: Pick<Device, "capabilities">): AgentApp[] | null {
@@ -125,8 +139,9 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
     const settings = await loadSettings(prisma, request.userId);
     if (isDesktopRuntime()) {
       const agents = await detectAgents();
-      const computer: SubscriptionComputer = { id: "local", name: thisComputer().name, platform: process.platform, local: true, online: true, lastSeenAt: new Date().toISOString(), appVersion: process.env.ENSEMBLE_APP_VERSION ?? null, ready: true, agents, apps: appPresence() };
-      return { computers: [computer], preferred: settings.models.computer };
+      // Cloud runs start from a paired computer for Ensemble on the web, never from this runtime's own Hub.
+      const computer: SubscriptionComputer = { id: "local", name: thisComputer().name, platform: process.platform, local: true, online: true, lastSeenAt: new Date().toISOString(), appVersion: process.env.ENSEMBLE_APP_VERSION ?? null, ready: true, agents, apps: appPresence(), startsCloudRuns: false, cloud: [] };
+      return { computers: [computer], preferred: settings.models.computer, cloudStarted: {} };
     }
     const devices = await prisma.device.findMany({ where: { userId: { in: deviceOwners(request.userId) }, revokedAt: null }, orderBy: { lastSeenAt: "desc" } });
     const computers: SubscriptionComputer[] = devices.map((device) => {
@@ -142,9 +157,12 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
         ready: caps.turns >= ASSISTANT_TURNS_MIN,
         agents: deviceOnline(device.lastSeenAt) ? caps.agents : [],
         apps: deviceOnline(device.lastSeenAt) ? (computerApps(device) ?? []) : [],
+        startsCloudRuns: computerStartsCloudRuns(device.capabilities),
+        // Kept while it is offline: a cloud run is assigned to it and starts when it is back.
+        cloud: parseCloudAgents(device.capabilities),
       };
     });
-    return { computers, preferred: settings.models.computer };
+    return { computers, preferred: settings.models.computer, cloudStarted: await cloudStartedToday(prisma, request.userId).catch(() => ({})) };
   });
 
   app.post("/api/subscriptions/check", async (request, reply) => {

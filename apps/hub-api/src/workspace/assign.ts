@@ -7,9 +7,10 @@ import { hasAttached, withMentionedContent } from "./mentioned.js";
 import { stat } from "node:fs/promises";
 import { z } from "zod";
 import type { Actor, Prisma, PrismaClient } from "@prisma/client";
-import { CODE_ENGINES, ContextTier, ENGINE_LABELS, isCodeEngine, mergeToolsOff, PullRequestPlan, pullRequestHeadRefusal, runLimits, RunPlace, runPlaceProblem, ToolsOff, type CodeEngine, type ModelTier } from "@ensemble/shared-types";
+import { CLOUD_OFFERS, CloudPlace, CODE_ENGINES, ContextTier, ENGINE_LABELS, isCloudAgent, isCodeEngine, mergeToolsOff, PullRequestPlan, pullRequestHeadRefusal, runLimits, RunPlace, runPlaceProblem, ToolsOff, type CodeEngine, type ModelTier } from "@ensemble/shared-types";
+import { cloudComputer, cloudRefusal, cloudRequestFor, LOCAL_CLOUD_OWNER } from "../cloud/request.js";
 import { deviceAssignment } from "../devices/assign.js";
-import { deviceOnline, serverRunnerEnabled, serverRunsOwnCode } from "../devices/constants.js";
+import { CLOUD_LEASE_MS, deviceOnline, serverRunnerEnabled, serverRunsOwnCode } from "../devices/constants.js";
 import { folderLabels } from "../devices/labels.js";
 import { publishBrowserDevice, publishDevice } from "../devices/publish.js";
 import { appendLedger } from "../lib/ledger.js";
@@ -127,6 +128,14 @@ export const Assign = z.object({
    * in Assign, or a Code thread's. Kept on the job, so a later profile edit leaves this run as it was.
    */
   toolsOff: ToolsOff.optional(),
+  /**
+   * `cloud`: run it in the coding agent's own cloud on the person's plan (Codex cloud, Copilot cloud agent,
+   * Cursor cloud agents, Claude Code on the web), started from `deviceId`, where the agent is signed in
+   * (cloud/request.ts, docs/43). Unset or `computer`: on the computer.
+   */
+  target: z.enum(["computer", "cloud"]).optional(),
+  /** A cloud run's Codex environment, starting branch and pull request choice. */
+  cloud: CloudPlace.optional(),
 });
 
 const ENGINE_NAME: Record<"ensemble" | CodeEngine, string> = { ensemble: "Ensemble's agent", ...ENGINE_LABELS, "cursor-agent": "Cursor's agent" };
@@ -408,6 +417,9 @@ async function createDeviceJob(
   // In a space shared with you, the job runs on your computer and counts against you.
   const runner = actorFor(userId);
   const owner = runner ?? userId;
+  // A cloud run (docs/43): the computer only starts it and follows it, so it holds no folder and takes no turn with other runs.
+  const cloudAgent = body.target === "cloud" && isCloudAgent(body.engine) ? body.engine : null;
+  if (cloudAgent) await cloudComputer(prisma, owner, body.deviceId!, cloudAgent);
   // A turn of the Code tab's agent names the folder it works in there by its path, or none: a new folder in that computer's workspace.
   const codeTurn = body.chat === true && body.surface === "code";
   const codeFolder = codeTurn && body.folder?.trim() ? codeFolderPath(body.folder) : undefined;
@@ -425,6 +437,7 @@ async function createDeviceJob(
   }, { space: userId, runner });
   // Trust is checked on that computer, where the folder is; Review only and unattended wait there for it.
   const mode = requestedMode(body);
+  const baseContext = contextWith(withCodeTurn(withToolsOff(withSecrets(body.newSession ? withNewSession(options.context) : options.context, body.secrets), body.toolsOff), body), body.outsideAccess ?? orchestration.outsideAccess, codeTurn ? { surface: "code", ...(codeFolder ? { codeFolder } : {}) } : null, body.contextTier, body.pullRequest, body.fast === true);
   const job = await createCappedJob(prisma, owner, {
     data: {
       ...(options.operationId ? { operationId: options.operationId } : {}),
@@ -436,7 +449,8 @@ async function createDeviceJob(
       delivery: body.kind === "code" && mode.accessMode !== "review" ? body.delivery : "local",
       askBeforePublish: body.askBeforePublish && !mode.unattended,
       useCredentials: body.kind === "code" && body.useCredentials,
-      markDone: body.markDone,
+      // A hand-off to Claude Code on the web ends when the session starts there: its work is not done yet.
+      markDone: cloudAgent === "claude-code" ? false : body.markDone,
       unattended: mode.unattended,
       accessMode: mode.accessMode,
       networkAccess: body.network ?? orchestration.sandboxNetwork,
@@ -452,12 +466,12 @@ async function createDeviceJob(
       model,
       reasoningEffort: body.reasoningEffort ?? (body.model ? null : tierEffort),
       instructions: body.instructions,
-      resourceKeys: worktreeKeys(assigned.resourceKeys, options.context),
+      resourceKeys: cloudAgent ? [] : worktreeKeys(assigned.resourceKeys, options.context),
       maxMinutes: body.maxMinutes ?? runLimits(orchestration).maxMinutes,
       maxTurns: body.maxTurns ?? runLimits(orchestration).maxTurns,
       maxToolCalls: body.maxToolCalls ?? 80,
       // The computer decides the session when it takes the job; the person's "new session" goes with it.
-      context: contextWith(withCodeTurn(withToolsOff(withSecrets(body.newSession ? withNewSession(options.context) : options.context, body.secrets), body.toolsOff), body), body.outsideAccess ?? orchestration.outsideAccess, codeTurn ? { surface: "code", ...(codeFolder ? { codeFolder } : {}) } : null, body.contextTier, body.pullRequest, body.fast === true),
+      context: cloudAgent ? ({ ...(baseContext as Record<string, unknown>), cloudRun: cloudRequestFor(cloudAgent, body.cloud) } as Prisma.InputJsonValue) : baseContext,
     },
   });
   const nextStatus = ["proposed", "done", "dropped", "blocked", "waiting_approval"].includes(task.status) ? "todo" : task.status;
@@ -486,12 +500,65 @@ async function createDeviceJob(
       continueFrom: assigned.continueFrom,
       deviceId: assigned.deviceId,
       retryOf: options.retryOf ?? null,
+      ...(cloudAgent ? { cloud: cloudAgent } : {}),
     },
   });
   sseHub.publish(userId, { event: "task", data: { id: task.id, action: "assign" } });
   sseHub.publish(userId, { event: "workspace", data: { id: job.id } });
   publishDevice(assigned.deviceId, "job.queued", job.id);
   publishBrowserDevice(owner, assigned.deviceId);
+  return { jobId: job.id };
+}
+
+/**
+ * A cloud run made on the person's own computer (docs/43): no queue and no folder of its own. It is taken at once
+ * by this runtime (`leaseOwner` "cloud", a lease for days) and started in the agent's cloud; a folder named by path
+ * gives its repository and branch.
+ */
+async function createLocalCloudJob(prisma: PrismaClient, userId: string, task: AssignTask, body: ResolvedAssign, provider: string, model: string, options: CreateJobOptions): Promise<{ jobId: string }> {
+  const agent = body.engine as Extract<CodeEngine, "codex" | "copilot-cli" | "cursor-agent" | "claude-code">;
+  const folder = body.folder?.trim() ? await resolveWorkFolder(body.folder) : null;
+  if (CLOUD_OFFERS[agent].where === "folder" && !folder) throw new GuardError(`${CLOUD_OFFERS[agent].name} starts from a folder whose branch is on GitHub. Open the app in that folder, or name it.`);
+  const now = new Date();
+  const { randomBytes } = await import("node:crypto");
+  const job = await createCappedJob(prisma, userId, {
+    data: {
+      ...(options.operationId ? { operationId: options.operationId } : {}),
+      userId,
+      taskId: task.id,
+      kind: "code",
+      status: "claimed",
+      leaseOwner: LOCAL_CLOUD_OWNER,
+      leaseToken: randomBytes(24).toString("base64url"),
+      leaseUntil: new Date(now.getTime() + CLOUD_LEASE_MS),
+      claimedAt: now,
+      progress: `Starting in ${CLOUD_OFFERS[agent].name}`,
+      executionMode: "native",
+      delivery: "push",
+      askBeforePublish: false,
+      markDone: agent === "claude-code" ? false : body.markDone,
+      unattended: false,
+      accessMode: "read-write",
+      networkAccess: true,
+      externalRoot: folder,
+      repoUrl: body.repoUrl?.trim() || null,
+      provider,
+      model,
+      reasoningEffort: body.reasoningEffort ?? null,
+      instructions: body.instructions,
+      resourceKeys: [],
+      context: { ...((options.context as Record<string, unknown> | undefined) ?? {}), cloudRun: cloudRequestFor(agent, body.cloud) } as Prisma.InputJsonValue,
+    },
+  });
+  const holder = await handOver(prisma, userId, task, "in_progress", options);
+  if (task.owner !== holder || task.status !== "in_progress") {
+    await prisma.taskTransition.create({ data: { userId, taskId: task.id, fromStatus: task.status, toStatus: "in_progress", fromOwner: task.owner, toOwner: holder, actor: options.actor ?? "me", reason: `Assigned to ${CLOUD_OFFERS[agent].name}` } });
+  }
+  await appendLedger({ userId, actor: options.actor ?? "me", action: "task.assign_agent", taskId: task.id, payload: { jobId: job.id, kind: "code", model, provider, cloud: agent, folder, repoUrl: job.repoUrl, retryOf: options.retryOf ?? null } });
+  sseHub.publish(userId, { event: "task", data: { id: task.id, action: "assign" } });
+  sseHub.publish(userId, { event: "workspace", data: { id: job.id } });
+  const { startLocalCloudRun } = await import("../cloud/computer/local.js");
+  void startLocalCloudRun(prisma, job.id).catch(() => undefined);
   return { jobId: job.id };
 }
 
@@ -615,6 +682,10 @@ export async function createJob(prisma: PrismaClient, userId: string, input: Ass
     body.instructions = await withMentionedContent(prisma, userId, body.instructions);
   }
   if (body.chat && !claudeCode) throw new GuardError("Chat runs with your own coding agent (Claude Code, Codex, Cursor, GitHub Copilot, Grok Build, OpenCode, Gemini CLI, Antigravity, Mistral Vibe, Qwen Code or Kimi Code) on your own sign-in. Ensemble's agent chats in Ensemble Code with a model key.");
+  if (body.target === "cloud") {
+    const refusal = cloudRefusal(body);
+    if (refusal) throw new GuardError(refusal);
+  }
   // The engine is stored as the run's provider; its model is the engine's own name for one, or its default.
   // A model named here keeps its own provider (never the tier's): see lib/model-choice.ts.
   let provider: string;
@@ -635,6 +706,8 @@ export async function createJob(prisma: PrismaClient, userId: string, input: Ass
   // This server's runner belongs to the space's owner. Someone it is shared with runs on their own computer.
   if (actorFor(userId)) throw new GuardError("In a shared space, the agent runs on your own computer. Pick one of your paired computers.");
   await requireHostAccess(userId, "Host workspace execution");
+  // A cloud run of this computer's own Hub (the CLI's /run, the desktop app): started here at once, in the agent's cloud.
+  if (body.target === "cloud" && isCloudAgent(body.engine)) return createLocalCloudJob(prisma, userId, task, body, provider, model, options);
 
   if (provider === "cursor") throw new GuardError("Cursor cannot run tasks on this computer. Pick a chat model for the agent.");
   if (claudeCode && process.env.ENSEMBLE_DESKTOP !== "1") {

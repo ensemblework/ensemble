@@ -50,8 +50,10 @@ import { setAiActivitySink, type AiActivityRow } from "../lib/ai-activity.js";
 import { answerLoginResolve } from "../logins/answer.js";
 import { answerTakeoverControl, answerTakeoverEnd, answerTakeoverStart, endAllTakeovers, takeoverExtend, takeoverInput } from "../takeover/session.js";
 import { parseReport } from "../node/report.js";
-import { ASSISTANT_RELAY_API, ASSISTANT_SESSION_DELETE_API, ASSISTANT_TURNS_API, CODE_ENGINES, SUBSCRIPTION_PROVIDERS, type SubscriptionAgent, type SubscriptionProvider } from "@ensemble/shared-types";
+import { ASSISTANT_RELAY_API, ASSISTANT_SESSION_DELETE_API, ASSISTANT_TURNS_API, CLOUD_RUNS_API, CODE_ENGINES, SUBSCRIPTION_PROVIDERS, type CloudAgentState, type SubscriptionAgent, type SubscriptionProvider } from "@ensemble/shared-types";
 import { appPresence, cachedAgents, detectAgents } from "../subscriptions/detect.js";
+import { cachedCloudAgents, detectCloudAgents } from "../cloud/computer/detect.js";
+import { cloudSpecOf, startCloudRun, syncCloudRuns, webCloudSink } from "../cloud/computer/run.js";
 import { startSetUp, startSignIn } from "../subscriptions/signin.js";
 import { type ActivityPost, BROWSER_API, WEB_API, CLI_LOGINS_API, CODE_API, deviceOwnedEvents, LIVE_API, LOGINS_API, TAKEOVER_API, LEGACY_SUMMARY_CHARS, LOG_CHUNK_BYTES, LOG_JOB_BYTES, MAX_UPLOADED_STEPS, missionOf, NODE_FILES_API, NODE_TOOLS_API, ONLINE_WINDOW_MS, parseAnswer, PROJECT_DELETE_API, parseClaim, RUNTIME_REPLACED_EVENT, STEP_POST_BYTES, timing, type ObservedSettings, type RunTotals, type UploadedStep } from "./contract.js";
 import { anyObserved, observedFromEvents, sameObserved } from "../workspace/engines/observed.js";
@@ -141,6 +143,9 @@ export async function deviceCapabilities(app: FastifyInstance): Promise<Record<s
     // A deleted Ensemble project's Codex projects here go too (docs/30, In the agents' own apps).
     projectDelete: PROJECT_DELETE_API,
     agents: await agentsNow(),
+    // Runs in the agents' own clouds start here and are synced from here (docs/43), and which clouds can start one now.
+    cloudRuns: CLOUD_RUNS_API,
+    cloudAgents: await cloudAgentsNow(),
     // Agents' apps here that come without the agent (the Cursor app, VS Code with Copilot): the web offers Set up (`agents.setup`).
     agentApps: appPresence(),
     // Coding agents this runtime can run a code task with; the web refuses others for this computer.
@@ -200,6 +205,17 @@ async function agentsNow(): Promise<SubscriptionAgent[]> {
   const cached = cachedAgents();
   if (cached) return cached;
   return Promise.race([detectAgents().catch(() => []), new Promise<SubscriptionAgent[]>((resolve) => setTimeout(() => resolve([]), 12_000).unref())]);
+}
+
+/** The last check of the agents' clouds; the first heartbeat waits a little for one. */
+async function cloudAgentsNow(): Promise<CloudAgentState[]> {
+  const cached = cachedCloudAgents();
+  if (cached) {
+    // Kept fresh in the background: a heartbeat never waits for the vendors.
+    void detectCloudAgents().catch(() => undefined);
+    return cached;
+  }
+  return Promise.race([detectCloudAgents().catch(() => []), new Promise<CloudAgentState[]>((resolve) => setTimeout(() => resolve([]), 12_000).unref())]);
 }
 
 /**
@@ -333,6 +349,12 @@ async function session(app: FastifyInstance, base: string, token: string, parent
   // The owner's AI activity made here (lib/ai-activity.ts) goes to the web, with the web's ids for this computer's runs.
   setAiActivitySink(async (rows) => (client.activity ? client.activity({ entries: rows.map(activityForWeb) }) : false));
   await reconcile(app, client);
+  const cloudLog = (message: string, error?: unknown) => app.log.warn({ err: error }, message);
+  // Cloud runs went on while this computer was away: catch up with them now, then every minute.
+  const cloudSink = webCloudSink(client);
+  const syncCloud = () => void syncCloudRuns(cloudSink, cloudLog).catch(fail);
+  syncCloud();
+  const cloudSync = setInterval(syncCloud, timing().cloudSyncMs);
   let claiming = false;
   // A wake-up that arrives while a claim is under way claims again after it, so no queued job is missed.
   let claimAgain = false;
@@ -353,6 +375,12 @@ async function session(app: FastifyInstance, base: string, token: string, parent
           if (res.status >= 400) throw new RemoteError(res.status, "The claim was refused.");
           const spec = parseClaim(res.body);
           if (held()[spec.id]) break;
+          // A cloud run is started in the agent's own cloud and followed from here, not run here (docs/43).
+          const cloud = cloudSpecOf(spec);
+          if (cloud) {
+            void startCloudRun(cloudSink, spec, cloud, cloudLog);
+            continue;
+          }
           held()[spec.id] = await acceptClaimed(app, client, spec);
           persist();
         }
@@ -395,6 +423,8 @@ async function session(app: FastifyInstance, base: string, token: string, parent
           const id = typeof data === "object" && data !== null && typeof (data as { id?: unknown }).id === "string" ? (data as { id: string }).id : "";
           const local = id ? held()[id]?.localJobId : undefined;
           if (local) void stopJob(app, userId(), local).catch(fail);
+          // Not run here: a cloud run, stopped (or let go) at its next sync.
+          else if (id) syncCloud();
         }
         if (event === "job.queued" || event === "job.cancel") void claim().catch(fail);
         // The web opened a file or folder of a task run here. A failure to answer leaves the web to time out.
@@ -432,7 +462,7 @@ async function session(app: FastifyInstance, base: string, token: string, parent
         if (event === "assistant.session.delete") void answerAssistantSessionDelete(client, data).catch(() => undefined);
         // The person deleted a project 10 minutes ago: the Codex projects Ensemble made for it here go too.
         if (event === "project.delete") void answerProjectDelete(client, data).catch(() => undefined);
-        if (event === "agents.refresh") void detectAgents({ force: true }).then(() => beat(app, client, signal)).catch(fail);
+        if (event === "agents.refresh") void detectAgents({ force: true }).then(() => detectCloudAgents({ force: true })).then(() => beat(app, client, signal)).catch(fail);
         if (event === "agents.signin") {
           const agent = typeof data === "object" && data !== null ? (data as { agent?: unknown }).agent : null;
           if (SUBSCRIPTION_PROVIDERS.includes(agent as SubscriptionProvider)) {
@@ -467,6 +497,7 @@ async function session(app: FastifyInstance, base: string, token: string, parent
     clearInterval(heartbeat);
     clearInterval(sync);
     clearInterval(poll);
+    clearInterval(cloudSync);
     parent.removeEventListener("abort", stopParent);
     if (currentSession === abort) {
       currentSession = null;
@@ -526,6 +557,8 @@ async function beat(app: FastifyInstance, client: HostedClient, signal: AbortSig
     const local = held()[id]?.localJobId;
     if (local) await stopJob(app, userId(), local);
   }
+  // A stop the web asks for that is not a run here: a cloud run's, carried out at the next cloud sync.
+  if (reply.cancel.some((id) => !held()[id])) void syncCloudRuns(webCloudSink(client), (message, error) => app.log.warn({ err: error }, message)).catch(() => undefined);
 }
 
 /**

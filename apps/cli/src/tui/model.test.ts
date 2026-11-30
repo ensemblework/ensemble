@@ -171,3 +171,16 @@ test("Copilot's models: cost and context sizes as a note, each model's thinking 
   assert.equal(agentChoiceLabel({ model: null }, copilot.models), "Auto (Copilot picks)");
   assert.equal(agentChoiceLabel({ model: null }), "default model");
 });
+
+test("a cloud run profile sends /run to the agent's own cloud, from this folder, without the computer's run settings", () => {
+  const profile = { ...quickRunProfile(), engine: "codex" as const, target: "cloud" as const, cloud: { environment: "octo/app" }, pullRequest: { base: "main", merge: "ask" as const } };
+  const body = runRequest({ taskId: "t", folder: "/work/app", instructions: "fix it", profile, engine: null });
+  assert.equal(body.target, "cloud");
+  assert.deepEqual(body.cloud, { environment: "octo/app" });
+  assert.equal(body.folder, "/work/app");
+  assert.equal(body.pullRequest, undefined, "a cloud run delivers its own way");
+  assert.equal(body.sandbox, undefined);
+  const other = runRequest({ taskId: "t", folder: "/work/app", instructions: "fix it", profile, engine: "grok-cli" });
+  assert.equal(other.target, undefined, "another agent than the profile's runs on the computer");
+  assert.match(profileSummary(profile), /Codex cloud/);
+});

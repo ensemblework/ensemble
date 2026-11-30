@@ -28,6 +28,7 @@ import { secretScopeOf } from "../lib/run-secrets.js";
 import { sliceBytes } from "../lib/text.js";
 import { sseHandler, sseHub } from "../lib/sse.js";
 import {
+  CLOUD_LEASE_MS,
   DEVICE_EVENT_KINDS,
   LEASE_MS,
   LEASE_REJECTED,
@@ -64,7 +65,9 @@ import { claimedLinks, forkOf } from "../workspace/sessions.js";
 import { folderPath, refusedPath } from "../workspace/folder-read.js";
 import { storeAnswer } from "./file-relay.js";
 import { endUnconfirmedStops } from "./settle.js";
-import { isCodeEngine, PageDocument } from "@ensemble/shared-types";
+import { CloudRunState, cloudEnded, cloudStatusLabel, computerStartsCloudRuns, isCodeEngine, PageDocument } from "@ensemble/shared-types";
+import { cloudClaim, cloudRequestOf } from "../cloud/request.js";
+import { cloudDeviceRoutes } from "../cloud/routes.js";
 import { nodeProjectBrief, projectBrief } from "../workspace/agent-projects.js";
 import { CodeTurnResult, profileInstructionsOf } from "../workspace/code-turn.js";
 import { runContextFrom } from "../workspace/run-context.js";
@@ -118,6 +121,8 @@ const Progress = z.object({
   steps: z.array(UploadedStep).max(60).default([]),
   /** What the engine reported the run goes with, when it changed (workspace/engines/observed.ts). */
   observed: ObservedSettings.optional(),
+  /** A cloud run's state as its computer just read it from the agent's own cloud (docs/43). */
+  cloud: CloudRunState.optional(),
 });
 
 const Ask = z.object({
@@ -313,6 +318,7 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
   await app.register(loginDeviceRoutes, { ownDevice, holdLease });
   await app.register(takeoverDeviceRoutes, { ownDevice });
   await app.register(liveSessionDeviceRoutes, { ownDevice });
+  await app.register(cloudDeviceRoutes, { ownDevice });
 
   app.post("/api/devices/pair", async (request, reply) => {
     requireBrowserSession(request);
@@ -450,7 +456,8 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
           deviceId: device.id,
           leaseOwner: device.id,
           status: { in: [...LIVE_DEVICE_STATUSES] },
-          leaseUntil: { gt: now },
+          // A cloud run's lease runs for days (CLOUD_LEASE_MS): a heartbeat never shortens it.
+          leaseUntil: { gt: now, lt: new Date(now.getTime() + LEASE_MS) },
         },
         data: { leaseUntil: new Date(now.getTime() + LEASE_MS) },
       });
@@ -474,9 +481,12 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
         where: { ...runsOn(device), status: "queued" },
         orderBy: { sequence: "asc" },
         take: 200,
-        include: { task: { select: { id: true, title: true, description: true, notes: true, projectId: true, sourceKind: true, sourceUrl: true, page: { select: { content: true } } } } },
+        include: { task: { select: { id: true, title: true, description: true, notes: true, projectId: true, repoId: true, sourceKind: true, sourceUrl: true, page: { select: { content: true } } } } },
       });
     for (const next of candidates) {
+      // A cloud run (docs/43) goes only to a computer that starts them: an older one would run it here instead.
+      const cloudRequest = cloudRequestOf(next.context);
+      if (cloudRequest && !computerStartsCloudRuns(device.capabilities)) continue;
       if (!(await stillMember(app, next))) {
         await prisma.workspaceJob.updateMany({ where: { id: next.id, status: "queued" }, data: { status: "cancelled", finishedAt: new Date(), error: "Removed from the shared space.", progress: "Cancelled" } });
         continue;
@@ -526,7 +536,7 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
       // what the computer chooses the agent session with (session-choice): the task's facts, the config, the person's choice.
       const runContext = (typeof next.context === "object" && next.context !== null ? next.context : {}) as { chat?: unknown; node?: unknown; newSession?: unknown };
       const codeTurn = codeTurnOf(next.context);
-      const ownAgent = next.kind === "code" && isCodeEngine(next.provider) && runContext.chat !== true && !runContext.node && !missionOf(next.context);
+      const ownAgent = next.kind === "code" && isCodeEngine(next.provider) && runContext.chat !== true && !runContext.node && !missionOf(next.context) && !cloudRequest;
       const runSettings = ownAgent ? await loadSettings(prisma, next.userId) : null;
       // A node's own run (not a plan's) that would get a new folder: the node's project folder (agent-projects.ts nodeProjectBrief).
       const nodeId = typeof (runContext.node as { nodeId?: unknown } | undefined)?.nodeId === "string" ? ((runContext.node as { nodeId: string }).nodeId) : null;
@@ -541,7 +551,7 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
       const related = ownAgent ? await factsOf(prisma, next.userId, next.taskId, next.instructions, { space: next.userId, runner: next.runnerAccountId }).catch(() => null) : null;
       const codePacket = codeTurn ? await packetSource(prisma, next.userId, next).catch(() => null) : null;
       // An assigned run: the commands its task's or its node's plan step's acceptance criteria name, run again on the computer when the agent says it is done.
-      const acceptance = next.kind === "code" && runContext.chat !== true ? await acceptanceChecksFor(prisma, { userId: next.userId, jobId: next.id, parts: [next.task.description, next.task.notes, page] }).catch(() => null) : null;
+      const acceptance = next.kind === "code" && runContext.chat !== true && !cloudRequest ? await acceptanceChecksFor(prisma, { userId: next.userId, jobId: next.id, parts: [next.task.description, next.task.notes, page] }).catch(() => null) : null;
       const choiceConfig = runSettings ? await activeConfig(app.log) : null;
       const description = [
         page ? `${PAGE_HEADING}\n${page}` : "",
@@ -616,6 +626,8 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
         ...(codeTurn && forkOf(next.context) ? { fork: true } : {}),
         // Older computers ignore it and finish as before; the web then keeps its old rule for their runs.
         ...(acceptance ? { acceptance } : {}),
+        // A cloud run: the computer starts it in the agent's own cloud and follows it there (cloud/computer/run.ts).
+        ...(cloudRequest ? { cloud: await cloudClaim(prisma, { ...next, task: { repoId: next.task.repoId } }) } : {}),
       };
     }
     return reply.code(204).send();
@@ -745,8 +757,11 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
     }
     const held = await holdLease(app, device, id, body.leaseToken);
     if (!held.ok) return reply.code(held.status).send({ error: held.message });
-    const nextStatus = body.status === "running" ? "running" : held.job.status;
-    const extended = new Date(held.now.getTime() + LEASE_MS);
+    const nextStatus = body.status === "running" || body.cloud ? "running" : held.job.status;
+    // A cloud run goes on while its computer is off: its lease lasts until its computer has not synced it for days.
+    const cloudRun = Boolean(body.cloud || cloudRequestOf(held.job.context));
+    const extended = new Date(held.now.getTime() + (cloudRun ? CLOUD_LEASE_MS : LEASE_MS));
+    const before = held.job.cloud ? CloudRunState.safeParse(held.job.cloud) : null;
     const won = await prisma.workspaceJob.updateMany({
       where: {
         id: held.job.id,
@@ -762,9 +777,16 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
         leaseUntil: extended,
         ...(nextStatus === "running" && !held.job.startedAt ? { startedAt: held.now } : {}),
         ...observedUpdate(body.observed),
+        ...(body.cloud ? { cloud: body.cloud as unknown as Prisma.InputJsonValue } : {}),
       },
     });
     if (won.count !== 1) return reply.code(409).send({ error: LEASE_REJECTED });
+    // Each change of a cloud run's state is one line on its timeline.
+    if (body.cloud && (!before?.success || before.data.status !== body.cloud.status || before.data.ref !== body.cloud.ref)) {
+      await prisma.workspaceEvent.create({
+        data: { jobId: held.job.id, kind: "cloud", data: { status: body.cloud.status, label: cloudStatusLabel(body.cloud), url: body.cloud.url, ended: cloudEnded(body.cloud.status) } },
+      });
+    }
     let runId = held.job.runId;
     if ((nextStatus === "running" || body.steps.length) && !runId) {
       const run = await prisma.run.create({

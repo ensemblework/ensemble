@@ -625,6 +625,9 @@ model WorkspaceJob {
   /// What the engine reported it ran with: { model, effort, context, contextTokens, fast }
   /// (workspace/engines/observed.ts), from the computer's progress and complete. Null: nothing reported yet.
   observedSettings     Json?               @map("observed_settings")
+  /// A cloud run (docs/43): the state its computer last read from the agent's own cloud (packages/shared-types
+  /// cloud-runs.ts CloudRunState). Null for a run on a computer or this server.
+  cloud                Json?
   error                String?
   createdAt            DateTime            @default(now()) @map("created_at")
   startedAt            DateTime?           @map("started_at")

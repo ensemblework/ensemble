@@ -10,7 +10,7 @@
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
-import { pickRunProfile, runPlaceLabel, type RunProfile } from "@ensemble/shared-types";
+import { CLOUD_OFFERS, isCloudAgent, pickRunProfile, runPlaceLabel, type RunProfile } from "@ensemble/shared-types";
 import { readFileText } from "../../files/extract.js";
 import { appendToTaskPage } from "./pages.js";
 import { createTask } from "../../services/tasks.js";
@@ -85,6 +85,7 @@ export async function documentText(path: string): Promise<string> {
 const clip = (text: string, limit = MAX_TEXT) => (text.length > limit ? `${text.slice(0, limit)}\n… (cut at ${limit} characters of ${text.length})` : text);
 
 export function profileLine(profile: RunProfile): string {
+  if (profile.target === "cloud" && isCloudAgent(profile.engine)) return `${profile.name}: in ${CLOUD_OFFERS[profile.engine].name}${profile.cloud?.environment ? ` (environment ${profile.cloud.environment})` : ""}`;
   const git = profile.delivery === "local" ? "local only" : profile.delivery === "commit" ? "may commit" : "may commit and push";
   const mode = profile.mode === "unattended" ? "Run unattended" : profile.mode === "review" ? "Review only" : "Ask";
   return `${profile.name}: ${mode}, ${git}, sandbox ${profile.sandbox ? "on" : "off"}, internet ${profile.network ? "on" : "off"}${profile.place?.kind === "folder" ? `, ${runPlaceLabel(profile.place)}` : ""}`;

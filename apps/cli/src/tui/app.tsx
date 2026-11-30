@@ -16,7 +16,7 @@ import { terminalBrand } from "@ensemble/brand/cli";
 import { WorkingMark } from "./brand.js";
 import { Box, Text, useApp, useInput, useStdout, type Key } from "ink";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ACP_ENGINES, asksForIds, formatEntityText, INCLUDED_LABEL, INCLUDED_LOCAL_ONLY, INCLUDED_PROVIDER, pickRunProfile, type AssistantRef, type ContextTier, type RunProfile, type SubscriptionAgent, type SubscriptionModel } from "@ensemble/shared-types";
+import { ACP_ENGINES, asksForIds, CLOUD_OFFERS, formatEntityText, isCloudAgent, INCLUDED_LABEL, INCLUDED_LOCAL_ONLY, INCLUDED_PROVIDER, pickRunProfile, type AssistantRef, type ContextTier, type RunProfile, type SubscriptionAgent, type SubscriptionModel } from "@ensemble/shared-types";
 import { PROVIDERS } from "../local-commands.js";
 import type { ChatFrame, CodeSession, Decision, JobDetail, LocalApi, ModelRow, Settings, ToolCall, Workspace } from "./local.js";
 import { hit, isMouse, parseMouse, type Region } from "./mouse.js";
@@ -27,6 +27,7 @@ import {
   baseLabel,
   buildItems,
   chatTurnRequest,
+  cloudRun,
   commandAnswer,
   copilotNote,
   copilotOf,
@@ -575,7 +576,12 @@ export function App(props: { api: LocalApi; folder: string; version: string; upd
         body: runRequest({ taskId: created.task.id, folder, instructions: text, profile, engine: prefs.engine, agent: agentChat ? agentChoice : null }),
       });
       const place = profile.place?.kind === "folder" ? `, in “${profile.place.label}”${profile.pullRequest ? `; it ends in a pull request into ${baseLabel(profile.pullRequest.base)}` : ""}` : profile.pullRequest ? `, in its own clone of this folder; it ends in a pull request into ${baseLabel(profile.pullRequest.base)}` : "";
-      say(`Started ${ENGINE_LABEL[engine]} on “${titleFrom(text)}”${place}.`, "ok");
+      say(
+        cloudRun(profile, engine) && isCloudAgent(engine)
+          ? `Starting “${titleFrom(text)}” in ${CLOUD_OFFERS[engine].name} from this folder. It keeps going if this computer sleeps.`
+          : `Started ${ENGINE_LABEL[engine]} on “${titleFrom(text)}”${place}.`,
+        "ok",
+      );
       setPrefs({ tab: "tasks" });
       setSelectedKey(`job:${started.jobId}`);
       void refresh();

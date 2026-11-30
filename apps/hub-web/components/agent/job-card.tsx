@@ -19,7 +19,9 @@ import { PriorityTag, Tag, cx } from "../ui";
 import { MarkdownText } from "../markdown-text";
 import { LinkifiedText } from "../linkified-text";
 import { sameModel, usd } from "@/lib/run-trace";
-import { ENGINE_LABELS, isCodeEngine } from "@ensemble/shared-types";
+import { CLOUD_OFFERS, ENGINE_LABELS, isCodeEngine } from "@ensemble/shared-types";
+import { cloudJobTone } from "@/lib/cloud-runs";
+import { CloudRunLine } from "./cloud-run";
 
 /** A coding agent's name, for a run's provider. */
 const agentName = (provider: string | null) => (isCodeEngine(provider) ? ENGINE_LABELS[provider] : "the agent");
@@ -39,7 +41,10 @@ export const JOB_STATE: Record<AgentJob["status"], { label: string; tone: "green
 
 const RETRYABLE = new Set<AgentJob["status"]>(["interrupted", "failed", "cancelled", "blocked"]);
 
-export function jobTone(job: Pick<AgentJob, "status" | "deviceId" | "deviceName" | "deviceOnline" | "deviceRevoked">): { label: string; tone: "green" | "red" | "yellow" | "gray" | "blue" | "orange" } {
+export function jobTone(job: Pick<AgentJob, "status" | "deviceId" | "deviceName" | "deviceOnline" | "deviceRevoked"> & Partial<Pick<AgentJob, "cloud" | "cloudAgent">>): { label: string; tone: "green" | "red" | "yellow" | "gray" | "blue" | "orange" } {
+  // A run in the agent's own cloud goes on while its computer is away: its state is the cloud's (docs/43).
+  const cloud = cloudJobTone(job);
+  if (cloud) return cloud;
   const name = job.deviceName || "your computer";
   if (job.status === "running" && job.deviceId && (job.deviceOnline === false || job.deviceRevoked)) return { label: `Waiting for ${name}`, tone: "gray" };
   if (job.status === "claimed") return { label: `Starting on ${name}`, tone: "blue" };
@@ -80,10 +85,12 @@ export function useElapsed(since: string | null, running: boolean, until?: strin
 function StopButton({ job, compact }: { job: AgentJob; compact?: boolean }) {
   const client = useQueryClient();
   const toast = useToast();
+  // A cloud Ensemble cannot stop from outside goes on there: Stop only ends Ensemble's following of it.
+  const unstoppable = Boolean(job.cloud && job.status !== "queued" && !CLOUD_OFFERS[job.cloud.agent].stops);
   const stop = useMutation({
     mutationFn: () => api.stopJob(job.id),
     onSuccess: () => {
-      if (job.status !== "queued") toast(job.deviceId ? `Asked ${job.deviceName || "your computer"} to stop.` : "Stopping. Its commands were killed.");
+      if (job.status !== "queued" && !unstoppable) toast(job.deviceId ? `Asked ${job.deviceName || "your computer"} to stop.` : "Stopping. Its commands were killed.");
       void client.invalidateQueries({ queryKey: ["workspace"] });
       void client.invalidateQueries({ queryKey: ["agent-state"] });
       void client.invalidateQueries({ queryKey: ["task-jobs"] });
@@ -99,9 +106,9 @@ function StopButton({ job, compact }: { job: AgentJob; compact?: boolean }) {
         stop.mutate();
       }}
       disabled={stop.isPending || job.status === "stopping"}
-      title={job.status === "queued" ? "Remove from the queue" : "Stop now"}
+      title={job.status === "queued" ? "Remove from the queue" : unstoppable ? `${CLOUD_OFFERS[job.cloud!.agent].name} cannot be stopped from Ensemble: it may still finish there` : "Stop now"}
     >
-      <Square size={11} /> {job.status === "queued" ? "Cancel" : "Stop"}
+      <Square size={11} /> {job.status === "queued" ? "Cancel" : unstoppable ? "Stop following" : "Stop"}
     </button>
   );
 }
@@ -227,7 +234,7 @@ export function JobCard({ job }: { job: AgentJob }) {
         <RunnerTag job={job} />
         {job.resume ? <span title={`Carried on by itself: ${job.resume.reason}`}><Tag tone="orange">{`resumed ${job.resume.attempt}/${job.resume.of}`}</Tag></span> : null}
         <PriorityTag priority={job.priority} />
-        {job.kind === "code" ? (
+        {job.kind === "code" && !job.cloudAgent ? (
           <>
             <span title={job.deviceId ? (job.executionMode === "sandbox" ? "macOS sandbox" : `Runs unconfined on ${job.deviceName || "this computer"}`) : job.executionMode === "sandbox" ? "Sandboxed where this computer has an OS sandbox (macOS)" : "Runs unconfined on this computer"}>
               {job.executionMode === "sandbox" ? <ShieldCheck size={13} className="text-ok" /> : <ShieldAlert size={13} className="text-warn" />}
@@ -252,6 +259,7 @@ export function JobCard({ job }: { job: AgentJob }) {
         </div>
       ) : null}
       {job.error ? <div className="line-clamp-2 text-danger" title={job.error}>{job.error}</div> : null}
+      <CloudRunLine job={job} compact />
       <JobResults job={job} />
       {job.status === "interrupted" && job.deviceId && !job.deviceRevoked && job.yours !== false ? <RunAgain job={job} /> : null}
       {waiting ? <RequestActions runId={job.runId ?? null}>{control}</RequestActions> : null}
@@ -297,7 +305,7 @@ export function TaskAgentPanel({ taskId }: { taskId: string }) {
   return (
     <div className={cx("mt-4 rounded-lg border px-3 py-2.5 text-[12.5px]", live ? "border-[rgb(var(--accent-rgb)/0.45)] bg-[var(--accent-soft)]" : "border-line bg-raised")}>
       <div className="flex flex-wrap items-center gap-2">
-        <AgentActivityMark key={job.id} kind={job.status === "running" && !job.finishedAt && job.deviceOnline !== false && !job.deviceRevoked ? "weave" : null} />
+        <AgentActivityMark key={job.id} kind={job.status === "running" && !job.finishedAt && (job.cloud ? job.cloud.status === "running" : job.deviceOnline !== false && !job.deviceRevoked) ? "weave" : null} />
         <Tag tone={state.tone}>{state.label}</Tag>
         {job.origin === "web" ? <Tag tone="blue">from web</Tag> : null}
         {job.resume ? <span title={`Carried on by itself: ${job.resume.reason}`}><Tag tone="orange">{`resumed ${job.resume.attempt}/${job.resume.of}`}</Tag></span> : null}
@@ -344,6 +352,7 @@ export function TaskAgentPanel({ taskId }: { taskId: string }) {
           Continued the agent's session{job.sessionChoice.why ? `: ${job.sessionChoice.why}` : job.sessionChoice.title ? ` from “${job.sessionChoice.title}”` : ""}. To start fresh, assign it again with “Always start a new agent session”.
         </div>
       ) : null}
+      {job.cloud ? <div className="mt-1.5"><CloudRunLine job={job} /></div> : null}
       {!live && job.error ? <div className="mt-1.5 break-words text-muted"><LinkifiedText text={job.error} /></div> : null}
       {!live && job.summary && job.summary !== job.error ? <AgentOutput key={job.id} job={job} /> : null}
       {live && detail.data?.log ? (

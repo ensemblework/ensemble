@@ -14,7 +14,7 @@ Each queued card in Up next and the activity panel says why it waits (`queueWait
 
 Ensemble Node's plan steps also take turns before their runs are made, through resource claims ([35 §8.15](35_ENSEMBLE_NODE.md#815-parallel-work-in-one-repository)).
 
-- `orchestration.maxConcurrentJobs`: 1–8, default **3**. Claimed, Running, Stopping and Waiting jobs use a slot.
+- `orchestration.maxConcurrentJobs`: 1–8, default **3**. Claimed, Running, Stopping and Waiting jobs use a slot. A cloud run uses none and waits for no other run ([43](43_CLOUD_RUNS.md)).
 - When a Needs me question or publishing approval has waited **60 minutes**, one extra job may start (**N+1** total). It is not refilled until fewer than N jobs remain.
 - Answering continues the same job without taking another slot.
 

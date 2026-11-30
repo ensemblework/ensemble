@@ -3,7 +3,7 @@
  * stopped, done), and the answers a waiting request offers. No terminal here, so it is tested
  * directly.
  */
-import { claudeCodeModels, ENGINE_LABELS, isCodeEngine, runPlaceLabel, type CodeEngine, type ContextTier, type RunProfile, type SubscriptionAgent, type SubscriptionModel } from "@ensemble/shared-types";
+import { CLOUD_OFFERS, claudeCodeModels, ENGINE_LABELS, isCloudAgent, isCodeEngine, runPlaceLabel, type CodeEngine, type ContextTier, type RunProfile, type SubscriptionAgent, type SubscriptionModel } from "@ensemble/shared-types";
 import type { Decision, JobCard, Workspace } from "./local.js";
 import type { Engine, Tab } from "./prefs.js";
 
@@ -203,6 +203,20 @@ export function runRequest(input: {
   const context = own && engine !== "ensemble" && profile.context === "long_context" ? { contextTier: "long_context" } : {};
   const fast = own && engine !== "ensemble" && profile.fast ? { fast: true } : {};
   const picked = engine !== "ensemble" && input.agent?.model && input.agent.model !== "default" ? agentFields(input.agent) : null;
+  // A profile that runs in the agent's own cloud (docs/43): started from this folder, which gives its repository and branch.
+  if (cloudRun(profile, engine)) {
+    return {
+      taskId: input.taskId,
+      kind: "code",
+      engine,
+      ...(picked ?? { ...model, ...effort, ...context, ...fast }),
+      instructions: [profile.instructions, input.instructions].filter(Boolean).join("\n\n"),
+      target: "cloud",
+      cloud: profile.cloud ?? {},
+      folder: input.folder,
+      markDone: profile.markDone,
+    };
+  }
   const pullRequest = profile.pullRequest ?? null;
   return {
     taskId: input.taskId,
@@ -366,7 +380,13 @@ export function baseLabel(base: string): string {
   return base || "the default branch";
 }
 
+/** Whether `/run` with this profile and agent runs in the agent's own cloud: the profile says so, for its own agent. */
+export function cloudRun(profile: RunProfile, engine: Engine): boolean {
+  return profile.target === "cloud" && engine === profile.engine && isCloudAgent(engine);
+}
+
 export function profileSummary(profile: RunProfile): string {
+  if (profile.target === "cloud" && isCloudAgent(profile.engine)) return `in ${CLOUD_OFFERS[profile.engine].name} · starts from this folder${profile.cloud?.environment ? ` · ${profile.cloud.environment}` : ""}`;
   const mode = profile.mode === "unattended" ? "Run unattended" : profile.mode === "review" ? "Review only" : "Ask";
   const plan = profile.pullRequest;
   const git = plan

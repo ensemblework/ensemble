@@ -1,5 +1,10 @@
 /** Lease, heartbeat, and online-dot timings from docs/25 §3 and §4.1. */
 export const LEASE_MS = 120_000;
+/**
+ * A cloud run's lease (docs/43): the run goes on in the agent's own cloud while its computer is off, so the
+ * lease is renewed by each sync, and ends only when the computer has not synced it for this long.
+ */
+export const CLOUD_LEASE_MS = 14 * 24 * 3600_000;
 export const ONLINE_MS = 90_000;
 export const PAIRING_MS = 10 * 60_000;
 export const MAX_CHUNK_BYTES = 64 * 1024;

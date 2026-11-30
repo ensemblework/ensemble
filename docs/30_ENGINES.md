@@ -14,6 +14,8 @@ Open **Assign**, choose the agent and computer, then review the folder, permissi
 
 **Auto** uses the agent configured for the task's complexity. A run profile remembers your choices. See [Execution permissions](24_DESKTOP_SANDBOXING.md) for the boundaries each mode applies.
 
+Codex, GitHub Copilot, Cursor and Claude Code can also run a task in their own cloud on your plan, started from your computer and kept going while it is off: [Cloud runs](43_CLOUD_RUNS.md).
+
 In the terminal app, use `/agent` and `/profile`, then `/run <what to do>`. The run starts in the folder where you opened the app. With a coding agent selected, each Chat message continues that agent's session under the same run rules. With Ensemble's agent selected, Ensemble Code reads the folder and can propose a task for an agent; it does not edit files or run commands itself.
 
 ## 1. Claude Code as the engine
@@ -175,6 +177,7 @@ Choose the agent for the work and the computer's available permissions. All supp
 | Browser and capture | Through the computer's Ensemble tools, subject to the run mode |
 | OS sandbox | A beta, off by default ([24 §1](24_DESKTOP_SANDBOXING.md#1-the-os-sandbox-is-in-beta)); when on, agent- and platform-dependent: see each agent's section |
 | Personal skills | The agent's own supported skill locations and trusted project configuration |
+| Cloud runs | Codex, GitHub Copilot, Cursor and Claude Code, in the agent's own cloud ([43](43_CLOUD_RUNS.md)) |
 
 ### 10.2 A node's brain
 
