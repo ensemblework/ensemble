@@ -6,6 +6,12 @@
  * - a page read of an http(s) address that resolves only to public addresses (never this computer or its network),
  *   on no site the owner never wants captured (Settings › Privacy), with no key-shaped string in it.
  * Anything else is not a web call, and the turn's own rules answer it.
+ *
+ * What this does not cover:
+ * - The address check is best-effort: the agent resolves the name again when it fetches (and follows redirects itself),
+ *   so a name that resolves to a public address here and a private one there (DNS rebinding) gets through.
+ * - A public address can still carry data out in its query, steered by another person's words in a turn they can steer
+ *   (a room-bound turn, another person's); Ensemble's own hub_read_web_page and Claude Code's WebFetch share this.
  */
 import { publicAddress } from "../browser/public-proxy.js";
 import { findSecrets, siteRule } from "../browser/privacy.js";
@@ -20,7 +26,7 @@ const NOT_WEB = new Set(["execute", "edit", "delete", "move", "read"]);
 const SEARCH_TITLE = /\bweb[ _-]?search\b|\bwebsearch\b|\bsearch[ _-]?web\b|\bgoogle_web_search\b|\bsearch(?:ing)? the web\b/i;
 const FETCH_TITLE = /\bweb[ _-]?fetch\b|\bwebfetch\b|\bfetch[ _-]?url\b|\bread[ _-]?url\b/i;
 
-/** Whether a page address may be read by the agent itself. */
+/** Whether a page address may be read by the agent itself (best-effort for its name: see above). */
 export async function publicPage(url: string, neverCapture: readonly string[]): Promise<boolean> {
   let parsed: URL;
   try {
