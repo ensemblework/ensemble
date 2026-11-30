@@ -7,7 +7,7 @@
  */
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import { researchFetch, researchGet, ResearchError, researchSeam, setResearchFetchForTests, xmlField } from "../research/http.js";
+import { decodeEntities, researchFetch, researchGet, ResearchError, researchSeam, setResearchFetchForTests, xmlField } from "../research/http.js";
 import { keyedDeadline, keyedEngines, keyedFailure, keyedSearch, withSites, type KeyedEngine, type SearchFilters } from "../research/keyed-search.js";
 
 export { ResearchError };
@@ -92,6 +92,8 @@ export interface SearchHit {
   major?: boolean;
   /** One of Google News's top stories for the topic asked, in its order. */
   top?: boolean;
+  /** A news story's outlets when more than one carries it (its own first): Google News's coverage and the same story's other results, folded into one row. */
+  outlets?: string[];
 }
 
 /** How recent results must be: the past day, week or month. */
@@ -346,15 +348,102 @@ function majorOutlet(hit: SearchHit): boolean {
   }
 }
 
-/** Stories of the time asked: the major outlets first, then newest first; undated ones last. */
+/** A major outlet by its name ("The Verge") or its site ("theverge.com"). */
+const majorName = (name: string) => MAJOR_SOURCE.test(name.trim()) || MAJOR_NEWS.test(name.trim());
+
+/** The publisher of a story: its name when the feed gives one, else its site. */
+function outletOf(hit: SearchHit): string {
+  if (hit.source?.trim()) return hit.source.trim();
+  try {
+    return new URL(hit.site ?? hit.url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+/** Words that do not tell one story from another. */
+const STORY_STOP = new Set(["the", "and", "for", "with", "from", "that", "this", "into", "over", "after", "about", "amid", "says", "say", "said", "new", "how", "why", "what", "who", "will", "its", "his", "her", "their", "are", "was", "has", "have", "more", "than", "just", "now", "gets", "get", "best", "top", "you", "your", "our", "report", "reports", "update", "live"]);
+
+/** A headline's words that name its story: lower case, without the common ones, plural and past endings cut. */
+function storyWords(title: string): Set<string> {
+  const out = new Set<string>();
+  for (let word of title.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z0-9]+/)) {
+    if (!word || STORY_STOP.has(word) || (word.length < 3 && !/\d/.test(word))) continue;
+    if (word.length > 6 && word.endsWith("ing")) word = word.slice(0, -3);
+    else if (word.length > 5 && word.endsWith("ed")) word = word.slice(0, -2);
+    else if (word.length > 3 && word.endsWith("s") && !word.endsWith("ss")) word = word.slice(0, -1);
+    out.add(word);
+  }
+  return out;
+}
+
+/** Two outlets' headlines of one story: three such words shared and half the shorter one's, or most of both. */
+function sameStory(a: Set<string>, b: Set<string>): boolean {
+  let shared = 0;
+  for (const word of a) if (b.has(word)) shared += 1;
+  return (shared >= 3 && shared * 2 >= Math.min(a.size, b.size)) || (shared >= 2 && shared * 2 >= a.size + b.size - shared);
+}
+
+/** A shopping roundup, not news ("Best laptop deals", "60% off"): after the stories. */
+const ROUNDUP = /\b(?:deals|\d+% off|on sale|coupons?|promo codes?|gift guide)\b/i;
+
+type Story = { hits: SearchHit[]; words: Array<Set<string>>; outlets: string[] };
+
+/** The outlets that carry a story, each once, in order. */
+function addOutlets(into: string[], more: readonly string[]): void {
+  for (const outlet of more) if (outlet && !into.some((known) => known.toLowerCase() === outlet.toLowerCase())) into.push(outlet);
+}
+
+/** The story a headline belongs to among these, if any. */
+function storyOf(stories: Story[], hit: SearchHit): Story | undefined {
+  const words = storyWords(hit.title);
+  const title = hit.title.trim().toLowerCase();
+  return stories.find((story) => story.hits.some((seen) => seen.title.trim().toLowerCase() === title) || (words.size > 0 && story.words.some((seen) => sameStory(seen, words))));
+}
+
+/** One row per story: each result joins the first story it repeats, its outlets with it. */
+function stories(hits: SearchHit[]): Story[] {
+  const out: Story[] = [];
+  for (const hit of hits) {
+    const story = storyOf(out, hit);
+    const outlets = hit.outlets?.length ? hit.outlets : [outletOf(hit)];
+    if (story) {
+      story.hits.push(hit);
+      story.words.push(storyWords(hit.title));
+      addOutlets(story.outlets, outlets);
+    } else {
+      const fresh: Story = { hits: [hit], words: [storyWords(hit.title)], outlets: [] };
+      addOutlets(fresh.outlets, outlets);
+      out.push(fresh);
+    }
+  }
+  return out;
+}
+
+/**
+ * The stories more outlets carry first, a major outlet counting twice (one outlet's piece does not lead a story five
+ * carry), else in the order given; roundups last. Each is its first result, with its outlets when several carry it.
+ */
+function byCoverage(rows: Story[]): SearchHit[] {
+  const coverage = (story: Story) => story.outlets.length + story.outlets.filter(majorName).length;
+  return rows
+    .map((story, order) => ({ story, order, roundup: ROUNDUP.test(story.hits[0]!.title) }))
+    .sort((a, b) => Number(a.roundup) - Number(b.roundup) || coverage(b.story) - coverage(a.story) || a.order - b.order)
+    .map(({ story }) => {
+      const { outlets: _outlets, ...hit } = story.hits[0]!;
+      return story.outlets.length > 1 ? { ...hit, outlets: story.outlets } : hit;
+    });
+}
+
+/** Stories of the time asked, one row per story: those more outlets carry first (`byCoverage`), then the major outlets', then newest first; undated ones last. */
 function freshFirst(hits: SearchHit[], freshness: Freshness | null, limit: number): SearchHit[] {
   const since = freshness ? Date.now() - FRESH_MS[freshness] : -Infinity;
-  return hits
+  const ordered = hits
     .filter((hit) => !hit.published || Date.parse(hit.published) >= since)
     .map((hit, order) => ({ hit: majorOutlet(hit) ? { ...hit, major: true } : hit, order }))
     .sort((a, b) => Number(Boolean(b.hit.major)) - Number(Boolean(a.hit.major)) || (b.hit.published ?? "").localeCompare(a.hit.published ?? "") || a.order - b.order)
-    .map((row) => row.hit)
-    .slice(0, limit);
+    .map((row) => row.hit);
+  return byCoverage(stories(ordered)).slice(0, limit);
 }
 
 /** Bing's news feed (no key): each story's publisher link (from Bing's click link), date and source. */
@@ -450,7 +539,11 @@ function googleItems(xml: string): SearchHit[] {
     // Google ends a title with " - Publisher".
     const title = xmlField(item, "title").replace(source ? new RegExp(`\\s+-\\s+${source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) : /$^/, "");
     const published = isoDate(xmlField(item, "pubDate"));
-    hits.push({ title: title || link, url: link, snippet: "", ...(published ? { published } : {}), ...(source ? { source } : {}), ...(site ? { site } : {}) });
+    // A top story's description lists its coverage: each outlet's name in a <font> after its headline.
+    const description = decodeEntities((/<description>([\s\S]*?)<\/description>/i.exec(item)?.[1] ?? "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1"));
+    const outlets: string[] = [];
+    addOutlets(outlets, [source, ...[...description.matchAll(/<font[^>]*>([\s\S]*?)<\/font>/gi)].map((match) => decodeEntities(match[1]!).replace(/\s+/g, " ").trim())]);
+    hits.push({ title: title || link, url: link, snippet: "", ...(published ? { published } : {}), ...(source ? { source } : {}), ...(site ? { site } : {}), ...(outlets.length > 1 ? { outlets } : {}) });
   }
   return hits;
 }
@@ -501,11 +594,20 @@ export async function newsSearch(
       if (options.signal?.aborted) throw error;
     }
   }
+  // The top stories, those more outlets carry first (a major one counting twice): Google's coverage of each, and the
+  // word search's same story folded in (its outlets added, not listed again).
   const withTop = (hits: SearchHit[]) => {
-    const seen = new Set(top.map((hit) => hit.title.toLowerCase()));
-    return [...top, ...hits.filter((hit) => !seen.has(hit.title.toLowerCase()))].slice(0, Math.max(limit, top.length + 3));
+    const topStories = stories(top);
+    const rest: SearchHit[] = [];
+    for (const hit of hits) {
+      const story = storyOf(topStories, hit);
+      if (story) addOutlets(story.outlets, hit.outlets?.length ? hit.outlets : [outletOf(hit)]);
+      else rest.push(hit);
+    }
+    return [...byCoverage(topStories), ...rest].slice(0, Math.max(limit, topStories.length + 3));
   };
-  const topNote = topic && top.length ? `The first ${top.length} are Google News's top stories for ${topic.name} now, in its order; their links open through Google News, the publisher beside each.` : "";
+  const topCount = stories(top).length;
+  const topNote = topic && top.length ? `The first ${topCount} are Google News's top stories for ${topic.name} now, the ones more outlets carry first (major ones counting twice; outlets: who carries each); their links open through Google News, the publisher beside each.` : "";
   const asked = withSites(query, options.sites);
   if (top.length >= 3) {
     let rest: SearchHit[] = [];

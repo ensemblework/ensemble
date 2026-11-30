@@ -211,6 +211,94 @@ test("a major outlet is its exact name or site; an aggregator or a brand's side 
       ],
     },
   ]);
-  const data = (await run({ query: "chip export rules", news: true, freshness: "day" })).data as { results: Array<{ source?: string; major?: boolean }> };
-  assert.deepEqual(data.results.map((hit) => [hit.source, hit.major ?? false]), [["Reuters", true], ["CNN Underscored", false], ["Techmeme", false]]);
+  const data = (await run({ query: "chip export rules", news: true, freshness: "day" })).data as { results: Array<{ source?: string; major?: boolean; outlets?: string[] }> };
+  // Techmeme's is the same story as Reuters': one row, cited from Reuters, with Techmeme among its outlets.
+  assert.deepEqual(data.results.map((hit) => [hit.source, hit.major ?? false]), [["Reuters", true], ["CNN Underscored", false]]);
+  assert.deepEqual(data.results[0]!.outlets, ["Reuters", "Techmeme"]);
+});
+
+test("top stories are ranked by how many outlets carry each, a major one counting twice: Google's coverage of it and the word search's same story, folded in; shopping roundups last", async () => {
+  // Google's topic feed lists each story's coverage in its description: the outlets that carry it.
+  const covered = (outlets: string[]) =>
+    `<description>${outlets.map((outlet, index) => `&lt;li&gt;&lt;a href="https://news.google.com/rss/articles/c${index}"&gt;A headline&lt;/a&gt;&amp;nbsp;&amp;nbsp;&lt;font color="#6f6f6f"&gt;${outlet}&lt;/font&gt;&lt;/li&gt;`).join("")}</description>`;
+  const feed = (items: Array<{ title: string; source: string; site: string; date: string; outlets?: string[] }>) =>
+    text(
+      `<?xml version="1.0"?><rss version="2.0"><channel><title>Technology - Latest - Google News</title>${items
+        .map((item, index) => `<item><title>${item.title} - ${item.source}</title><link>https://news.google.com/rss/articles/top${index}?oc=5</link><pubDate>${item.date}</pubDate>${item.outlets ? covered(item.outlets) : ""}<source url="${item.site}">${item.source}</source></item>`)
+        .join("")}</channel></rss>`,
+      200,
+      "application/rss+xml",
+    );
+  network = fakeNetwork([
+    {
+      at: "news.google.com/rss/headlines/section/topic/TECHNOLOGY",
+      replies: [
+        feed([
+          { title: "Best Cyber Monday laptop deals", source: "CNET", site: "https://www.cnet.com", date: ago(1), outlets: ["CNET", "WIRED", "The New York Times"] },
+          { title: "Startup ships a niche dev tool", source: "Dev Blog", site: "https://devblog.example", date: ago(2), outlets: ["Dev Blog"] },
+          { title: "Chipmaker unveils next-generation AI accelerator", source: "Reuters", site: "https://www.reuters.com", date: ago(3) },
+          { title: "Phone maker recalls a million batteries", source: "The Verge", site: "https://www.theverge.com", date: ago(4), outlets: ["The Verge", "Reuters", "CNBC", "Android Central", "The Verge"] },
+        ]),
+      ],
+    },
+    {
+      at: "www.bing.com/news/search",
+      replies: [
+        BING_NEWS([
+          { title: "Chipmaker unveils next-generation AI accelerator chip", url: "https://www.bloomberg.com/news/chip", source: "Bloomberg", date: ago(2) },
+          { title: "GM opens a technical office", url: "https://daxstreet.example/gm", source: "DAX Street", date: ago(2) },
+        ]),
+      ],
+    },
+  ]);
+  const result = await run({ query: "biggest tech news today", news: true, freshness: "day" });
+  const data = result.data as { results: Array<{ title: string; source?: string; outlets?: string[] }>; note?: string };
+  assert.deepEqual(
+    data.results.map((hit) => hit.source),
+    ["The Verge", "Reuters", "Dev Blog", "CNET", "DAX Street"],
+    "four outlets (three major), then two major (Bloomberg's same story folded into Reuters'), then one; the deals roundup after the news",
+  );
+  assert.deepEqual(data.results[0]!.outlets, ["The Verge", "Reuters", "CNBC", "Android Central"]);
+  assert.deepEqual(data.results[1]!.outlets, ["Reuters", "Bloomberg"]);
+  assert.equal(data.results[2]!.outlets, undefined, "one outlet is not listed");
+  assert.match(data.note ?? "", /more outlets carry first \(major ones counting twice/);
+});
+
+test("a word search's results are one row per story: the same story from several outlets is folded in, and the stories more outlets carry come first; one outlet's piece does not lead a story five carry", async () => {
+  network = fakeNetwork([
+    {
+      at: "www.bing.com/news/search",
+      replies: [
+        BING_NEWS([
+          { title: "Nvidia CEO talks robots at a conference", url: "https://site.example/robots", source: "Some Site", date: ago(1) },
+          { title: "Nvidia earnings beat estimates, data center sales soar", url: "https://techblog.example/nvidia", source: "Tech Blog", date: ago(1) },
+          { title: "Nvidia beats estimates on data center sales", url: "https://www.cnbc.com/nvidia", source: "CNBC", date: ago(2) },
+          { title: "AMD shares fall after Nvidia report", url: "https://www.bloomberg.com/amd", source: "Bloomberg", date: ago(2) },
+          { title: "Nvidia beats estimates as data center sales soar", url: "https://www.reuters.com/nvidia", source: "Reuters", date: ago(3) },
+        ]),
+      ],
+    },
+  ]);
+  const data = (await run({ query: "Nvidia earnings news", news: true, freshness: "day" })).data as { results: Array<{ source?: string; outlets?: string[] }> };
+  assert.deepEqual(data.results.map((hit) => hit.source), ["CNBC", "Bloomberg", "Some Site"]);
+  assert.deepEqual(data.results[0]!.outlets, ["CNBC", "Reuters", "Tech Blog"]);
+  network.restore();
+
+  // One major outlet's piece (2) after a story three smaller outlets carry (3).
+  network = fakeNetwork([
+    {
+      at: "www.bing.com/news/search",
+      replies: [
+        BING_NEWS([
+          { title: "Opinion: do not record your dates with AI glasses", url: "https://techcrunch.com/opinion", source: "TechCrunch", date: ago(1) },
+          { title: "Game studio confirms player data breach", url: "https://a.example/breach", source: "Polygon", date: ago(2) },
+          { title: "Player data breach confirmed by game studio", url: "https://b.example/breach", source: "TechPowerUp", date: ago(2) },
+          { title: "Game studio player data breach: change your password", url: "https://c.example/breach", source: "Neowin", date: ago(3) },
+        ]),
+      ],
+    },
+  ]);
+  const wide = (await run({ query: "game data breach news", news: true, freshness: "day" })).data as { results: Array<{ source?: string; outlets?: string[] }> };
+  assert.deepEqual(wide.results.map((hit) => hit.source), ["Polygon", "TechCrunch"]);
+  assert.deepEqual(wide.results[0]!.outlets, ["Polygon", "TechPowerUp", "Neowin"]);
 });
