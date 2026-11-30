@@ -41,8 +41,11 @@ export const SKILL_FOLDERS: Record<CodeEngine, readonly string[]> = {
 
 export const skillFolderOf = (engine: string): readonly string[] => SKILL_FOLDERS[engine as CodeEngine] ?? [".agents", "skills"];
 
-/** At most this many bundled skills go to a coding agent. */
-const MAX_BUNDLED = 8;
+/**
+ * At most this many bundled skills go to a coding agent. Every one it can follow fits today (8 of 12): a test fails
+ * before one would be pushed out, so adding a skill is a decision about the limit, not a silent drop.
+ */
+export const MAX_BUNDLED = 12;
 
 /**
  * The bundled skills a coding agent can follow: those that need none of Ensemble Node's own tools,
