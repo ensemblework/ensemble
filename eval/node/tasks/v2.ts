@@ -117,7 +117,7 @@ type Capability = { t: string | null; kind: string; detail: string; by: string; 
 export function capabilityKind(name: string): string | null {
   const bare = name.replace(/^(mcp__)?[a-z]+[-.](?=[a-z])/i, "");
   if (/^(hub_web_search|web_search|web_search_call|web_search_preview|search)$/i.test(bare)) return "search";
-  if (/^(hub_read_web_page|web_fetch|fetch|browser_fetch|computer_http)$/i.test(bare)) return "fetch";
+  if (/^(hub_read_web_page|web_read|web_map|web_fetch|fetch|browser_fetch|computer_http)$/i.test(bare)) return "fetch";
   if (/^(capture_screenshot|browser_screenshot|computer_terminal_screenshot|desktop_zoom)$/i.test(bare)) return "screenshot";
   if (/^(capture_video|capture_app_start|capture_app_stop|desktop_record|browser_record)$/i.test(bare)) return "recording";
   if (/^browser_|^web_task$/i.test(bare)) return "browser";
@@ -133,13 +133,15 @@ export function capabilityKind(name: string): string | null {
 }
 
 /** What a tool call was about, from its input: the query, address, command or path, short. */
-function detailOf(input: string): string {
+export function detailOf(input: string): string {
   try {
     const json = JSON.parse(input) as Record<string, unknown>;
     for (const key of ["query", "q", "url", "app", "command", "cmd", "path", "prompt", "task", "goal", "text", "name"]) {
       const value = json[key];
       if (typeof value === "string" && value.trim()) return value.replace(/\s+/g, " ").slice(0, 200);
     }
+    // web_read takes several pages at once.
+    if (Array.isArray(json.urls) && json.urls.length) return json.urls.filter((url) => typeof url === "string").join(" ").slice(0, 200);
     return JSON.stringify(json).slice(0, 200);
   } catch {
     return input.replace(/\s+/g, " ").slice(0, 200);

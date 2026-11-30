@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { batteryMessages, capabilityKind, datePlaceholders, fillIn, V2, V2_SPECS, V2_TASKS } from "./v2.js";
+import { batteryMessages, capabilityKind, datePlaceholders, detailOf, fillIn, V2, V2_SPECS, V2_TASKS } from "./v2.js";
 
 test("every v2 task has its exact owner message in battery.md", () => {
   const battery = batteryMessages(readFileSync(join(V2, "battery.md"), "utf8"));
@@ -38,4 +38,15 @@ test("capability kinds: Ensemble's tools and the agent's own", () => {
   assert.equal(capabilityKind("node_share_file"), "artifact");
   assert.equal(capabilityKind("copilot.apply_patch"), "file_write");
   assert.equal(capabilityKind("hub_list_tasks"), null);
+  // The computer's own web tools (the local web stack): a search, and page reads.
+  assert.equal(capabilityKind("web_search"), "search");
+  assert.equal(capabilityKind("web_read"), "fetch");
+  assert.equal(capabilityKind("ensemble-web_read"), "fetch");
+  assert.equal(capabilityKind("web_map"), "fetch");
+});
+
+test("capability detail: the query, address or pages a call was about", () => {
+  assert.equal(detailOf(JSON.stringify({ query: "node lts" })), "node lts");
+  assert.equal(detailOf(JSON.stringify({ url: "https://nodejs.org" })), "https://nodejs.org");
+  assert.equal(detailOf(JSON.stringify({ urls: ["https://a.example", "https://b.example"], focus: "hours" })), "https://a.example https://b.example");
 });
