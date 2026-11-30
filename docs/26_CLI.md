@@ -320,7 +320,7 @@ Signed in and paired, `/model` also lists the account's included models (*Includ
 
 Signed out, or without *Run tasks*, the CLI is local only: `/model` shows *Included with Ensemble* (connect this computer first: /login), and a refusal (local only, credits used, paused for everyone) is a framed notice with the fixing command (`apps/cli/src/tui/included.ts`).
 
-The allowance is enforced on the account server (`included/accounting.ts`); deleting data or recreating the account with the same email does not replenish it. The CLI does not read external AI plan balances.
+The allowance is enforced on the account server (`included/accounting.ts`); deleting data or recreating the account with the same email does not replenish it. The terminal app does not show AI plans' usage; its runtime reads it for the Hub ([30 §8.1](30_ENGINES.md#81-your-plans-usage)).
 
 ### Use your AI subscriptions
 

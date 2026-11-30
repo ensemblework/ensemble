@@ -37,6 +37,7 @@ export * from "./account.js";
 export * from "./settings-map.js";
 export * from "./onboarding-tour.js";
 export * from "./subscriptions.js";
+export * from "./plan-usage.js";
 export * from "./claude-models.js";
 export * from "./seal.js";
 export * from "./takeover.js";

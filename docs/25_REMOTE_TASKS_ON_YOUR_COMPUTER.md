@@ -173,6 +173,8 @@ A computer answers at most three turns at once (`COMPUTER_TURNS_AT_ONCE` in `sub
 
 The computer also reports the agents' apps it has that come without the agent (`capabilities.agentApps`: `cursor-app`, `vscode-copilot`). `agents.setup {agent}` asks it to install that agent with the vendor's installer in a terminal window and sign in; the web sends it only to a computer that reports the app, and asks an older one to update ([30 §8](30_ENGINES.md#8-your-ai-subscriptions-for-the-assistant)).
 
+Each agent in `capabilities.agents` carries its plan's usage windows (`limits`, `limitsAt`, `usageNote`). A computer that reports `capabilities.agentUsage` 1 reads them again on its own on `agents.usage` and sends a heartbeat; an older one gets `agents.refresh`. A run's readings of the plan before and after it go with its complete as `totals.planUsage` ([30 §8.1](30_ENGINES.md#81-your-plans-usage-implementation-reference)).
+
 The reply the computer sends with `done` is the agent's last message; its earlier messages are streamed for the working row only ([30 §8](30_ENGINES.md#8-your-ai-subscriptions-for-the-assistant)). A computer with an older Ensemble (`assistantTurns` below 8) sends every message of the turn joined; for its Copilot and ACP turns, Ensemble Node takes the short progress lines that lead such a reply out before posting it.
 
 #### Send chat attachments to the agent

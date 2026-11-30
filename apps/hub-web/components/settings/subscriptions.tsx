@@ -5,9 +5,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Download, ExternalLink, Laptop, LogIn, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
-import { AGENT_APP_INFO, appWithoutAgent, claudeUpdateNote, SUBSCRIPTION_INFO, SUBSCRIPTION_PROVIDERS, type AgentApp, type Settings, type SubscriptionAgent, type SubscriptionProvider, type UsageWindow } from "@ensemble/shared-types";
+import { AGENT_APP_INFO, appWithoutAgent, claudeUpdateNote, SUBSCRIPTION_INFO, SUBSCRIPTION_PROVIDERS, type AgentApp, type Settings, type SubscriptionAgent, type SubscriptionProvider, type UsageWindow, usageKind } from "@ensemble/shared-types";
 import { api, type SubscriptionComputer, type SubscriptionsView } from "@/lib/api";
-import { relative, untilLabel } from "@/lib/format";
+import { relative } from "@/lib/format";
+import { useNow } from "@/lib/plan-usage";
+import { PlanWindowRow } from "../usage/plan-usage";
 import { modelFacts } from "@/lib/engine-models";
 import { useToast } from "../toast";
 import { cx, InfoTip, Spinner, Skeleton, Tag } from "../ui";
@@ -81,26 +83,14 @@ function defaultModel(agent: SubscriptionAgent): string {
   return agent.models.find((model) => model.isDefault)?.id ?? agent.models[0]?.id ?? "default";
 }
 
-/** The plan's usage windows as the agent reported them: how much is used, and when each starts over. */
+/** The plan's usage windows as the agent reported them: how much is used, and when each starts over (`components/usage/plan-usage.tsx`). */
 export function UsageBars({ windows, label }: { windows: UsageWindow[]; label: string }) {
+  const now = useNow();
   return (
-    <div className="space-y-1.5" aria-label={`${label} usage`} data-testid="subscription-limits">
-      {windows.map((window) => {
-        const used = Math.round(window.usedPercent);
-        return (
-          <div key={window.id}>
-            <div className="flex items-baseline justify-between gap-2 text-[11.5px]">
-              <span className="text-muted">{window.label}</span>
-              <span className={used >= 90 ? "text-warn" : "text-faint"}>
-                {used}% used{window.resetsAt ? ` · resets in ${untilLabel((Date.parse(window.resetsAt) - Date.now()) / 1000)}` : ""}
-              </span>
-            </div>
-            <div className="mt-0.5 h-1.5 overflow-hidden rounded-full bg-panel" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={used} aria-label={window.label}>
-              <div className={cx("h-full rounded-full", used >= 90 ? "bg-[var(--warn)]" : "bg-accent")} style={{ width: `${used}%` }} />
-            </div>
-          </div>
-        );
-      })}
+    <div className="space-y-2" aria-label={`${label} usage`} data-testid="subscription-limits">
+      {windows.map((window) => (
+        <PlanWindowRow key={window.id} window={{ ...window, kind: usageKind(window), ensemble: null }} now={now} />
+      ))}
     </div>
   );
 }

@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { INCLUDED_LABEL, INCLUDED_PROVIDER, includedModelName } from "@ensemble/shared-types";
 import { PROVIDER_NAMES } from "@/components/connectors/provider-logo";
 import { IncludedCreditsCard, IncludedLocalOnly } from "@/components/metrics/included-credits";
+import { PlanUsageSection } from "@/components/usage/plan-usage";
 import { Empty, InfoTip, PageHeader, Skeleton, SkeletonRows, Spinner, cx } from "@/components/ui";
 import { api, type MetricsSummary, type UsageCall } from "@/lib/api";
 import { dateTime, plural, relative } from "@/lib/format";
@@ -123,6 +124,7 @@ export default function MetricsPage() {
     {metrics.error ? <p role="alert" className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-danger/40 p-3 text-sm text-danger">{data ? "Could not update usage." : "Usage did not load."} {metrics.error.message}<button type="button" className="btn ml-auto" onClick={retry}>Retry</button></p> : null}
     <div className="space-y-5">
       {!creditScope ? null : credits.data?.available ? <IncludedCreditsCard usage={credits.data} /> : credits.data?.localOnly ? <IncludedLocalOnly /> : credits.error ? <p role="alert" className="text-sm text-danger">Could not load credits: {credits.error.message}</p> : null}
+      {view ? <PlanUsageSection provider={provider} /> : null}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted"><span>{provider === "all" ? "All Ensemble activity" : providerName(provider)} · last {windowDays} days</span>{metrics.isFetching ? <span>Updating usage…</span> : data ? <span data-metrics-updated>Updated {relative(new Date(metrics.dataUpdatedAt).toISOString())}</span> : null}</div>
       {data?.truncated ? <p role="note" className="text-sm text-muted">This window exceeds 5,000 records from a usage source. Choose a shorter period for complete totals.</p> : null}
       <div className={cx("space-y-5 transition-opacity", metrics.isPlaceholderData && "pointer-events-none opacity-50")} aria-busy={metrics.isFetching}>

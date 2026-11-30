@@ -50,8 +50,8 @@ import { setAiActivitySink, type AiActivityRow } from "../lib/ai-activity.js";
 import { answerLoginResolve } from "../logins/answer.js";
 import { answerTakeoverControl, answerTakeoverEnd, answerTakeoverStart, endAllTakeovers, takeoverExtend, takeoverInput } from "../takeover/session.js";
 import { parseReport } from "../node/report.js";
-import { ASSISTANT_RELAY_API, ASSISTANT_SESSION_DELETE_API, ASSISTANT_TURNS_API, CODE_ENGINES, SUBSCRIPTION_PROVIDERS, type SubscriptionAgent, type SubscriptionProvider } from "@ensemble/shared-types";
-import { appPresence, cachedAgents, detectAgents } from "../subscriptions/detect.js";
+import { AGENT_USAGE_API, ASSISTANT_RELAY_API, runPlanUsageOf, ASSISTANT_SESSION_DELETE_API, ASSISTANT_TURNS_API, CODE_ENGINES, SUBSCRIPTION_PROVIDERS, type SubscriptionAgent, type SubscriptionProvider } from "@ensemble/shared-types";
+import { appPresence, cachedAgents, detectAgents, refreshUsage } from "../subscriptions/detect.js";
 import { startSetUp, startSignIn } from "../subscriptions/signin.js";
 import { type ActivityPost, BROWSER_API, WEB_API, CLI_LOGINS_API, CODE_API, deviceOwnedEvents, LIVE_API, LOGINS_API, TAKEOVER_API, LEGACY_SUMMARY_CHARS, LOG_CHUNK_BYTES, LOG_JOB_BYTES, MAX_UPLOADED_STEPS, missionOf, NODE_FILES_API, NODE_TOOLS_API, ONLINE_WINDOW_MS, parseAnswer, PROJECT_DELETE_API, parseClaim, RUNTIME_REPLACED_EVENT, STEP_POST_BYTES, timing, type ObservedSettings, type RunTotals, type UploadedStep } from "./contract.js";
 import { anyObserved, observedFromEvents, sameObserved } from "../workspace/engines/observed.js";
@@ -141,6 +141,8 @@ export async function deviceCapabilities(app: FastifyInstance): Promise<Record<s
     // A deleted Ensemble project's Codex projects here go too (docs/30, In the agents' own apps).
     projectDelete: PROJECT_DELETE_API,
     agents: await agentsNow(),
+    // The plans' usage is read again on its own (`agents.usage`), and each run reports its readings before and after.
+    agentUsage: AGENT_USAGE_API,
     // Agents' apps here that come without the agent (the Cursor app, VS Code with Copilot): the web offers Set up (`agents.setup`).
     agentApps: appPresence(),
     // Coding agents this runtime can run a code task with; the web refuses others for this computer.
@@ -433,6 +435,8 @@ async function session(app: FastifyInstance, base: string, token: string, parent
         // The person deleted a project 10 minutes ago: the Codex projects Ensemble made for it here go too.
         if (event === "project.delete") void answerProjectDelete(client, data).catch(() => undefined);
         if (event === "agents.refresh") void detectAgents({ force: true }).then(() => beat(app, client, signal)).catch(fail);
+        // The plans' usage only, read again for the web's usage views (docs/30 §8.1).
+        if (event === "agents.usage") void refreshUsage().then(() => beat(app, client, signal)).catch(fail);
         if (event === "agents.signin") {
           const agent = typeof data === "object" && data !== null ? (data as { agent?: unknown }).agent : null;
           if (SUBSCRIPTION_PROVIDERS.includes(agent as SubscriptionProvider)) {
@@ -923,6 +927,7 @@ async function runTotals(local: WorkspaceJob): Promise<RunTotals> {
     files?: Array<{ path?: unknown; added?: unknown; removed?: unknown; status?: unknown; binary?: unknown }>;
     model?: unknown;
     costUsd?: unknown;
+    planUsage?: unknown;
   };
   const files = (Array.isArray(evidence.files) ? evidence.files : [])
     .filter((file) => typeof file.path === "string")
@@ -948,6 +953,7 @@ async function runTotals(local: WorkspaceJob): Promise<RunTotals> {
     reviewId: (await prisma.codeReview.findUnique({ where: { jobId: local.id }, select: { id: true } }).catch(() => null))?.id ?? null,
     files,
     observed: await observedHere(prisma, local.id).catch(() => ({})),
+    ...(runPlanUsageOf(evidence.planUsage) ? { planUsage: runPlanUsageOf(evidence.planUsage)! } : {}),
   };
 }
 

@@ -15,7 +15,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { claudeCodeModelsFrom, ENGINE_LABELS, isAcpEngine, type SubscriptionAgent, type UsageWindow, type SubscriptionModel, type SubscriptionProvider } from "@ensemble/shared-types";
+import { claudeCodeModelsFrom, ENGINE_LABELS, isAcpEngine, UsageWindow as UsageWindowShape, type SubscriptionAgent, type UsageWindow, type SubscriptionModel, type SubscriptionProvider } from "@ensemble/shared-types";
 import { loginShellVariable } from "../desktop/user-path.js";
 import { bundledCodex } from "../workspace/handoff.js";
 import { hostExecutable, hostLaunch } from "../workspace/policy.js";
@@ -23,8 +23,13 @@ import { RpcConnection } from "../workspace/engines/rpc.js";
 import { acpProbe } from "./acp-probe.js";
 import { copilotProgram, cursorAgentProgram, opencodeProgram } from "./agent-apps.js";
 import { ANTIGRAVITY_MODELS, antigravityInstalled, antigravitySignedIn } from "./antigravity.js";
-import { claudeControl } from "./claude-control.js";
-import { copilotSavedSignIn, copilotStatus } from "./copilot.js";
+import { claudeControl, type ClaudeControl } from "./claude-control.js";
+import { copilotQuota, copilotSavedSignIn, copilotStatus } from "./copilot.js";
+import { cursorUsage } from "./usage-cursor.js";
+import { grokUsage } from "./usage-grok.js";
+import { kimiUsage } from "./usage-kimi.js";
+import { openCodeUsage } from "./usage-opencode.js";
+import { readsPlanUsage, type UsageReading } from "./usage-signin.js";
 import { withoutHostSession } from "./host-session.js";
 
 /** The agents' apps here that come without the agent's program: the Cursor app, VS Code with Copilot. */
@@ -396,10 +401,40 @@ async function probeClaude(): Promise<SubscriptionAgent | null> {
     models: claudeCodeModelsFrom(control?.models, installed),
     typedModels: true,
     ...(efforts.length ? { efforts } : {}),
-    ...(signedIn !== false && control?.limits.length ? { limits: control.limits } : {}),
+    ...(signedIn !== false ? claudeUsageFields(control) : {}),
     problem: version.code === 0 ? null : "Claude Code did not start. Open the Claude app once, or reinstall Claude Code.",
     checkedAt: now(),
   };
+}
+
+/**
+ * The most windows a computer reports per agent: Ensembles before this one (the web and the CLI) take six and
+ * leave out an agent with more. The plan-wide windows go first, then the most used of those for one model.
+ */
+const REPORTED_WINDOWS = 6;
+
+/**
+ * Only windows the web's schema takes, and a note it takes: an agent whose report does not parse is left out
+ * of the computer's list entirely, so one odd window must never cost the agent.
+ */
+export function cleanUsage(limits: readonly unknown[] | undefined, note: string | null | undefined): { limits?: UsageWindow[]; usageNote: string | null } {
+  const windows = (limits ?? []).flatMap((row) => {
+    const parsed = UsageWindowShape.safeParse(row);
+    if (parsed.success) return [parsed.data];
+    const { minutes: _minutes, used: _used, limit: _limit, unit: _unit, scope: _scope, ...core } = (row ?? {}) as Record<string, unknown>;
+    const fixed = UsageWindowShape.safeParse(core);
+    return fixed.success ? [fixed.data] : [];
+  });
+  const kept = windows.length > REPORTED_WINDOWS ? [...windows.filter((row) => !row.scope), ...windows.filter((row) => row.scope).sort((a, b) => b.usedPercent - a.usedPercent)].slice(0, REPORTED_WINDOWS) : windows;
+  // Back in the agent's own order.
+  const reported = windows.filter((row) => kept.includes(row));
+  return { ...(reported.length ? { limits: reported } : {}), usageNote: note ? note.slice(0, 200) : null };
+}
+
+/** The plan's windows from Claude Code's `get_usage`, or why there are none (an API key or a cloud provider has no plan windows). */
+export function claudeUsageFields(control: Pick<ClaudeControl, "limits" | "usageRead"> | null): Pick<SubscriptionAgent, "limits" | "limitsAt" | "usageNote"> {
+  if (control?.limits.length) return { ...cleanUsage(control.limits, null), limitsAt: now() };
+  return { limitsAt: now(), usageNote: control?.usageRead ? "Claude reports no plan limits for this sign-in (an API key or a cloud provider has none)." : "Claude Code did not report the plan's usage. Update Claude Code to see it here." };
 }
 
 type CodexModel = {
@@ -445,7 +480,7 @@ export function codexModels(rows: CodexModel[]): SubscriptionModel[] {
 }
 
 type CodexWindow = { usedPercent?: number; resetsAt?: number | null; windowDurationMins?: number | null } | null | undefined;
-type CodexLimitSnapshot = { limitId?: string | null; planType?: string | null; primary?: CodexWindow; secondary?: CodexWindow };
+type CodexLimitSnapshot = { limitId?: string | null; planType?: string | null; primary?: CodexWindow; secondary?: CodexWindow; individualLimit?: { remainingPercent?: number; resetsAt?: number | null } | null };
 
 const HOURS_5 = 5 * 60;
 const WEEK = 7 * 24 * 60;
@@ -454,8 +489,9 @@ const MONTH = 30 * 24 * 60;
 /**
  * Codex's `account/rateLimits/read`: the plan's windows with how much of each is used. The first
  * window is the 5-hour one (the month on Free and Go), the second the week, unless Codex says how
- * long each is. Limits for one model only are left out. After T3 Code's `codexUsageLimits.ts`
- * (pingdotgg/t3code, MIT License, Copyright (c) 2026 T3 Tools Inc.).
+ * long each is; a workspace member's own monthly credit limit comes after. Limits for one model only
+ * are left out. After T3 Code's `codexUsageLimits.ts` (pingdotgg/t3code, MIT License, Copyright (c)
+ * 2026 T3 Tools Inc.).
  */
 export function codexLimits(body: { rateLimits?: CodexLimitSnapshot | null; rateLimitsByLimitId?: Record<string, CodexLimitSnapshot> | null } | null | undefined): UsageWindow[] {
   const snapshot = body?.rateLimitsByLimitId?.codex ?? body?.rateLimits;
@@ -466,8 +502,14 @@ export function codexLimits(body: { rateLimits?: CodexLimitSnapshot | null; rate
     if (!window || typeof window.usedPercent !== "number" || !Number.isFinite(window.usedPercent)) continue;
     const minutes = typeof window.windowDurationMins === "number" && window.windowDurationMins > 0 ? Math.round(window.windowDurationMins) : fallback;
     const label = minutes >= MONTH ? "Monthly limit" : minutes >= WEEK ? "Weekly limit" : minutes % 60 === 0 ? `${minutes / 60}-hour limit` : `${minutes}-minute limit`;
+    const kind = minutes >= MONTH ? "monthly" : minutes >= WEEK ? "weekly" : minutes >= 24 * 60 ? "daily" : "session";
     const resetsAt = typeof window.resetsAt === "number" && window.resetsAt > 0 ? new Date(window.resetsAt * 1000).toISOString() : undefined;
-    windows.push({ id, label, usedPercent: Math.min(100, Math.max(0, window.usedPercent)), minutes, ...(resetsAt ? { resetsAt } : {}) });
+    windows.push({ id, label, kind, usedPercent: Math.min(100, Math.max(0, window.usedPercent)), minutes, ...(resetsAt ? { resetsAt } : {}) });
+  }
+  const own = snapshot.individualLimit;
+  if (own && typeof own.remainingPercent === "number" && Number.isFinite(own.remainingPercent)) {
+    const resetsAt = typeof own.resetsAt === "number" && own.resetsAt > 0 ? new Date(own.resetsAt * 1000).toISOString() : undefined;
+    windows.push({ id: "individual", label: "Monthly credit limit", kind: "monthly", usedPercent: Math.min(100, Math.max(0, 100 - own.remainingPercent)), ...(resetsAt ? { resetsAt } : {}) });
   }
   return windows;
 }
@@ -489,11 +531,9 @@ export function codexSignIn(body: { account?: { type?: string; planType?: string
   return { signedIn: false, plan: null, chatgpt: false };
 }
 
-/** Codex answers through its app-server: whether it is signed in (`account/read`) and its models (`model/list`). */
-async function probeCodex(): Promise<SubscriptionAgent | null> {
-  const found = await codexAgentBinary();
-  if (!found) return null;
-  const child = spawn(found.path, ["app-server"], { cwd: tmpdir(), env: codexEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+/** A short session with Codex's app-server, initialized; it is stopped after `use`, or after 20 seconds. */
+async function withCodexServer<T>(path: string, use: (server: RpcConnection, init: { userAgent?: string }) => Promise<T>): Promise<T> {
+  const child = spawn(path, ["app-server"], { cwd: tmpdir(), env: codexEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
   child.stdin.on("error", () => undefined);
   child.on("error", () => undefined);
   const server = new RpcConnection((line) => {
@@ -506,43 +546,85 @@ async function probeCodex(): Promise<SubscriptionAgent | null> {
   child.stderr.resume();
   child.once("close", () => server.close("Codex stopped."));
   const timer = setTimeout(() => child.kill("SIGKILL"), 20_000);
-  const base: SubscriptionAgent = { id: "codex", via: found.via, version: null, signedIn: null, plan: null, models: [], typedModels: true, problem: null, checkedAt: now() };
   try {
     const init = (await server.request("initialize", { clientInfo: { name: "ensemble", title: "Ensemble", version: "1" }, capabilities: { experimentalApi: true, requestAttestation: false } })) as { userAgent?: string };
     server.notify("initialized");
-    base.version = firstVersion(String(init.userAgent ?? "").replace(/^[^/]*\//, ""));
-    const account = (await server.request("account/read", {})) as Parameters<typeof codexSignIn>[0];
-    const signIn = codexSignIn(account);
-    base.signedIn = signIn.signedIn;
-    base.plan = signIn.plan;
-    // A model provider of the person's own reads its key from a variable this computer's Ensemble must have too.
-    codexKeyName = codexProviderKeyOf((await server.request("config/read", { includeLayers: false }).catch(() => null)) as CodexConfig);
-    if (codexKeyName && !(await resolveCodexProviderKey(codexKeyName))) {
-      base.problem = `Codex's model provider reads its key from ${codexKeyName}, which Ensemble cannot find on this computer, in its environment or your login shell. Export it in your shell profile (or on a Mac: launchctl setenv ${codexKeyName} <key>), then Check again.`.slice(0, 300);
-    }
-    const rows: CodexModel[] = [];
-    let cursor: string | null = null;
-    for (let page = 0; page < 5; page += 1) {
-      const listed = (await server.request("model/list", { limit: 100, ...(cursor ? { cursor } : {}) })) as { data?: CodexModel[]; nextCursor?: string | null };
-      rows.push(...(listed.data ?? []));
-      cursor = listed.nextCursor ?? null;
-      if (!cursor) break;
-    }
-    base.models = codexModels(rows);
-    // How much of the plan's 5-hour and weekly windows is used; a Codex without the method lists none.
-    if (signIn.chatgpt) {
-      const limits = codexLimits((await server.request("account/rateLimits/read", {}).catch(() => null)) as Parameters<typeof codexLimits>[0]);
-      if (limits.length) base.limits = limits;
-    }
-    // A Codex set up with its own model provider may list none: it still answers with its configured model.
-    if (!base.models.length) base.models = [{ id: "default", label: "Codex's default", isDefault: true }];
-  } catch (error) {
-    base.problem = `Codex did not answer: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`;
+    return await use(server, init);
   } finally {
     clearTimeout(timer);
     child.kill("SIGTERM");
   }
+}
+
+/** The plan's windows Codex reports for a ChatGPT sign-in, or why there are none. */
+async function codexUsageFields(server: RpcConnection): Promise<Pick<SubscriptionAgent, "limits" | "limitsAt" | "usageNote">> {
+  const limits = codexLimits((await server.request("account/rateLimits/read", {}).catch(() => null)) as Parameters<typeof codexLimits>[0]);
+  return limits.length ? { ...cleanUsage(limits, null), limitsAt: now() } : { limitsAt: now(), usageNote: "Codex did not report the plan's usage. Update Codex to see it here." };
+}
+
+/** Only the plan's usage from Codex, for a usage refresh or a run's readings. Null: no Codex, or not on a ChatGPT plan. */
+export async function codexUsage(): Promise<Pick<SubscriptionAgent, "limits" | "limitsAt" | "usageNote"> | null> {
+  const found = await codexAgentBinary();
+  if (!found) return null;
+  return withCodexServer(found.path, async (server) => {
+    const signIn = codexSignIn((await server.request("account/read", {})) as Parameters<typeof codexSignIn>[0]);
+    return signIn.chatgpt ? codexUsageFields(server) : null;
+  }).catch(() => null);
+}
+
+/** Codex answers through its app-server: whether it is signed in (`account/read`) and its models (`model/list`). */
+async function probeCodex(): Promise<SubscriptionAgent | null> {
+  const found = await codexAgentBinary();
+  if (!found) return null;
+  const base: SubscriptionAgent = { id: "codex", via: found.via, version: null, signedIn: null, plan: null, models: [], typedModels: true, problem: null, checkedAt: now() };
+  try {
+    await withCodexServer(found.path, (server, init) => codexSession(server, init, base));
+  } catch (error) {
+    base.problem = `Codex did not answer: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`;
+  }
   return base;
+}
+
+async function codexSession(server: RpcConnection, init: { userAgent?: string }, base: SubscriptionAgent): Promise<void> {
+  base.version = firstVersion(String(init.userAgent ?? "").replace(/^[^/]*\//, ""));
+  const account = (await server.request("account/read", {})) as Parameters<typeof codexSignIn>[0];
+  const signIn = codexSignIn(account);
+  base.signedIn = signIn.signedIn;
+  base.plan = signIn.plan;
+  // A model provider of the person's own reads its key from a variable this computer's Ensemble must have too.
+  codexKeyName = codexProviderKeyOf((await server.request("config/read", { includeLayers: false }).catch(() => null)) as CodexConfig);
+  if (codexKeyName && !(await resolveCodexProviderKey(codexKeyName))) {
+    base.problem = `Codex's model provider reads its key from ${codexKeyName}, which Ensemble cannot find on this computer, in its environment or your login shell. Export it in your shell profile (or on a Mac: launchctl setenv ${codexKeyName} <key>), then Check again.`.slice(0, 300);
+  }
+  const rows: CodexModel[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < 5; page += 1) {
+    const listed = (await server.request("model/list", { limit: 100, ...(cursor ? { cursor } : {}) })) as { data?: CodexModel[]; nextCursor?: string | null };
+    rows.push(...(listed.data ?? []));
+    cursor = listed.nextCursor ?? null;
+    if (!cursor) break;
+  }
+  base.models = codexModels(rows);
+  // How much of the plan's 5-hour and weekly windows is used; a Codex without the method lists none.
+  if (signIn.chatgpt) Object.assign(base, await codexUsageFields(server));
+  else base.usageNote = signIn.signedIn ? "Codex runs on an API key or its own model provider here: no plan limits." : null;
+  // A Codex set up with its own model provider may list none: it still answers with its configured model.
+  if (!base.models.length) base.models = [{ id: "default", label: "Codex's default", isDefault: true }];
+}
+
+/** Agents that tell no other program how much of their plan is used. */
+const NO_USAGE_SOURCE: Partial<Record<SubscriptionProvider, string>> = {
+  "gemini-cli": "Gemini CLI does not report its plan's usage to other apps.",
+  antigravity: "Antigravity does not report its plan's usage to other apps.",
+  "mistral-vibe": "Mistral Vibe does not report its plan's usage to other apps.",
+  "qwen-code": "Qwen Code does not report its plan's usage to other apps.",
+};
+
+/** A usage reading as the agent's fields; with no reading, why this agent has none. */
+export function usageFields(reading: UsageReading | null, id?: SubscriptionProvider): Pick<SubscriptionAgent, "limits" | "limitsAt" | "usageNote"> & { plan?: string | null } {
+  if (!reading) return { limitsAt: now(), usageNote: (id && NO_USAGE_SOURCE[id]) ?? null };
+  const clean = cleanUsage(reading.limits, reading.usageNote);
+  return { ...clean, limitsAt: now(), usageNote: clean.limits ? null : clean.usageNote, ...(reading.plan ? { plan: reading.plan.slice(0, 60) } : {}) };
 }
 
 async function probeCursor(): Promise<SubscriptionAgent | null> {
@@ -558,6 +640,7 @@ async function probeCursor(): Promise<SubscriptionAgent | null> {
     plan: null,
     models: listed.length ? listed : [{ id: "default", label: "Cursor's default", isDefault: true }],
     typedModels: true,
+    ...usageFields(readsPlanUsage() ? await cursorUsage() : null),
     problem: null,
     checkedAt: now(),
   };
@@ -580,6 +663,7 @@ async function probeCopilot(): Promise<SubscriptionAgent | null> {
       account: reported.account,
       models: reported.models.length ? reported.models : [{ id: "auto", label: "Auto (Copilot picks)", isDefault: true }],
       typedModels: true,
+      ...(reported.signedIn ? usageFields({ limits: reported.limits, usageNote: reported.usageNote }) : {}),
       problem: keychain
         ? "Copilot is signed in, but this computer's keychain could not be read just now (locked, or not ready after a restart). Log in to its desktop once if this stays."
         : reported.signedIn === false
@@ -642,6 +726,7 @@ async function probeGrok(): Promise<SubscriptionAgent | null> {
     plan: null,
     models: models.length ? models : [{ id: "default", label: "Grok's default", isDefault: true }],
     typedModels: true,
+    ...(signedIn !== false && readsPlanUsage() ? usageFields(await grokUsage()) : {}),
     problem: signedIn === false ? "Grok Build is not signed in on this computer. Press Sign in, or run `grok login` there." : null,
     checkedAt: now(),
   };
@@ -662,6 +747,7 @@ async function probeOpenCode(): Promise<SubscriptionAgent | null> {
     plan: null,
     models: [{ id: "default", label: "OpenCode's default", isDefault: true }, ...models].slice(0, 120),
     typedModels: true,
+    ...usageFields(readsPlanUsage() ? await openCodeUsage() : null),
     problem: credentials === 0 && !models.length ? "OpenCode has no provider signed in. Press Sign in, or run `opencode auth login` there." : null,
     checkedAt: now(),
   };
@@ -679,6 +765,7 @@ async function probeGemini(): Promise<SubscriptionAgent | null> {
     plan: null,
     models: probe?.models.length ? probe.models : [{ id: "default", label: "Gemini CLI's default", isDefault: true }],
     typedModels: true,
+    ...usageFields(null, "gemini-cli"),
     problem: probe?.signedIn === false ? "Gemini CLI is not signed in on this computer. Press Sign in, or run `gemini` there and choose Sign in with Google." : (probe?.problem ?? null),
     checkedAt: now(),
   };
@@ -701,6 +788,7 @@ async function probeAcpAgent(id: "mistral-vibe" | "qwen-code" | "kimi-code", sig
     plan: null,
     models: probe?.models.length ? probe.models : [{ id: "default", label: `${label}'s default`, isDefault: true }],
     typedModels: true,
+    ...(id === "kimi-code" ? (probe?.signedIn !== false && readsPlanUsage() ? usageFields(await kimiUsage()) : {}) : usageFields(null, id)),
     problem: probe?.signedIn === false ? `${label} is not signed in on this computer. Press Sign in, or ${signIn} there.` : (probe?.problem ?? null),
     checkedAt: now(),
   };
@@ -718,6 +806,7 @@ async function probeAntigravity(): Promise<SubscriptionAgent | null> {
     plan: null,
     models: ANTIGRAVITY_MODELS,
     typedModels: true,
+    ...usageFields(null, "antigravity"),
     problem: signedIn ? null : "Antigravity is installed but not signed in. Press Sign in: Google's sign-in page opens in the browser.",
     checkedAt: now(),
   };
@@ -786,4 +875,77 @@ export function cachedAgents(): SubscriptionAgent[] | null {
 export function forgetAgentsForTests(): void {
   cache = null;
   running = null;
+  usageRuns.clear();
+}
+
+/** The agents whose plan usage this computer can read (docs/30 §8.1). */
+export const USAGE_AGENTS: ReadonlySet<SubscriptionProvider> = new Set(["claude-code", "codex", "copilot-cli", "cursor-agent", "grok-cli", "kimi-code", "opencode"]);
+
+type UsageFields = Pick<SubscriptionAgent, "limits" | "limitsAt" | "usageNote"> & { plan?: string | null };
+
+/**
+ * One agent's plan usage read now, without the rest of its check: Claude Code's `get_usage`, Codex's
+ * `account/rateLimits/read`, Copilot's `account.getQuota`, and the vendor's own endpoint with the agent's
+ * stored sign-in for Cursor, Grok Build, Kimi Code and OpenCode Go. Null: the agent is not here, has no
+ * source of usage, or is not on a plan.
+ */
+export async function readUsage(id: SubscriptionProvider): Promise<UsageFields | null> {
+  switch (id) {
+    case "claude-code": {
+      const found = await claudeBinary();
+      return found ? claudeUsageFields(await claudeControl(found.path).catch(() => null)) : null;
+    }
+    case "codex":
+      return codexUsage();
+    case "copilot-cli": {
+      const path = await copilotProgram();
+      const quota = path ? await copilotQuota(path).catch(() => null) : null;
+      return quota ? usageFields(quota) : null;
+    }
+    case "cursor-agent":
+      return readsPlanUsage() ? usageFields(await cursorUsage()) : null;
+    case "grok-cli":
+      return readsPlanUsage() ? usageFields(await grokUsage()) : null;
+    case "kimi-code":
+      return readsPlanUsage() ? usageFields(await kimiUsage()) : null;
+    case "opencode":
+      return readsPlanUsage() ? usageFields(await openCodeUsage()) : null;
+    default:
+      return null;
+  }
+}
+
+/** A fresh reading goes into the last check, so the next heartbeat carries it. */
+function keepUsage(id: SubscriptionProvider, fields: UsageFields): void {
+  if (!cache) return;
+  cache = { ...cache, agents: cache.agents.map((agent) => (agent.id === id ? { ...agent, limits: fields.limits, limitsAt: fields.limitsAt, usageNote: fields.usageNote ?? null, plan: agent.plan ?? fields.plan ?? null } : agent)) };
+}
+
+const usageRuns = new Map<SubscriptionProvider, Promise<UsageFields | null>>();
+
+/** One agent's usage read now (or the read already under way), kept with the last check. */
+export function usageNow(id: SubscriptionProvider, options: { fresh?: boolean } = {}): Promise<UsageFields | null> {
+  const pending = options.fresh ? undefined : usageRuns.get(id);
+  if (pending) return pending;
+  const read = readUsage(id)
+    .catch(() => null)
+    .then((fields) => {
+      if (fields) keepUsage(id, fields);
+      return fields;
+    })
+    .finally(() => {
+      if (usageRuns.get(id) === read) usageRuns.delete(id);
+    });
+  usageRuns.set(id, read);
+  return read;
+}
+
+/**
+ * The plan usage of every signed-in agent here read again, without the rest of the check (the web's
+ * Refresh, `agents.usage`). Agents not checked yet are checked first.
+ */
+export async function refreshUsage(): Promise<SubscriptionAgent[]> {
+  const agents = cache?.agents ?? (await detectAgents());
+  await Promise.all(agents.filter((agent) => agent.signedIn !== false && USAGE_AGENTS.has(agent.id)).map((agent) => usageNow(agent.id)));
+  return cache?.agents ?? agents;
 }

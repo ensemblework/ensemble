@@ -3,7 +3,7 @@ import type { SecretAnswer, SecretTarget } from "./node-secret";
 import type { McpOAuthConnections, McpOAuthConsent, McpOAuthDecision, ToolCatalog } from "@ensemble/shared-types";
 import type { LoginAnswer, LoginTarget } from "./node-login";
 import type { IdeTheme, ThemeDirectoryExtension } from "@ensemble/ide-theme";
-import { emptyWorkspace, type AgentApp, type AssistantRef, type CodeEngine, type ContextTier, type IncludedUsage, type ModelMeta, type PageDocument, type PageMention, type Settings, type SubscriptionAgent, type SubscriptionProvider, type TaskPageContent } from "@ensemble/shared-types";
+import { emptyWorkspace, type AgentApp, type AssistantRef, type CodeEngine, type ContextTier, type IncludedUsage, type ModelMeta, type PageDocument, type PageMention, type Settings, type SubscriptionAgent, type SubscriptionProvider, type TaskPageContent, type UsageChange, type UsageKind, type UsageWindow } from "@ensemble/shared-types";
 import type { LayoutDocument } from "@ensemble/shared-types/widgets";
 
 import { bindClient, currentExternalSignal, isRequestCancelled, RequestCancelledError, trackRequest, isPageUnloading } from "./fetch-cancel";
@@ -823,6 +823,8 @@ export type RunJob = {
   costUsd: number | null;
   files: Array<{ path: string; added: number; removed: number }>;
   results: Array<{ kind: "pr" | "commit" | "branch"; url: string; sha?: string }>;
+  /** What the run used of the person's plan; null when the agent gave no readings. Older servers leave it out. */
+  planUsage?: RunPlanUsage | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -1414,6 +1416,32 @@ export type SubscriptionComputer = {
 
 export type SubscriptionsView = { computers: SubscriptionComputer[]; preferred: string | null };
 
+/** One window of a plan, with what Ensemble's runs used of its current period (docs/30 §8.1). */
+export type PlanUsageWindow = UsageWindow & {
+  kind: UsageKind;
+  /** Percentage points (and counts, where the vendor counts) Ensemble's runs used; null when the period cannot be told. */
+  ensemble: { points: number; used?: number; runs: number } | null;
+};
+
+/** One of the person's AI plans: the latest reading of its usage windows on one of their computers. */
+export type PlanUsage = {
+  agent: SubscriptionProvider;
+  label: string;
+  plan: string | null;
+  account: string | null;
+  computer: { id: string; name: string };
+  checkedAt: string | null;
+  windows: PlanUsageWindow[];
+  /** Why there are no windows. */
+  note: string | null;
+  usagePage: string | null;
+};
+
+export type PlanUsageView = { plans: PlanUsage[]; computers: Array<{ id: string; name: string; refresh: boolean }> };
+
+/** What a coding agent's run used of the plan, window by window. */
+export type RunPlanUsage = { agent: SubscriptionProvider; changes: UsageChange[]; startedAt: string; endedAt: string };
+
 export type ModelCatalog = {
   providers: Array<{
     provider: string;
@@ -1932,6 +1960,9 @@ export const api = bindClient({
   subscriptions: () => get<SubscriptionsView>("/api/subscriptions"),
   shelfAgents: () => get<{ providers: SubscriptionProvider[] }>("/api/subscriptions?view=shelf"),
   checkSubscriptions: (deviceId: string) => post<{ sent?: boolean; agents?: SubscriptionAgent[] }>("/api/subscriptions/check", { deviceId }),
+  /** The plans' usage on the person's computers, or on one of them. */
+  planUsage: (deviceId?: string | null) => get<PlanUsageView>(`/api/subscriptions/usage${deviceId ? `?deviceId=${encodeURIComponent(deviceId)}` : ""}`),
+  refreshPlanUsage: (deviceId: string) => post<{ sent: boolean }>("/api/subscriptions/usage/refresh", { deviceId }),
   signInSubscription: (deviceId: string, agent: SubscriptionProvider) => post<{ message: string }>("/api/subscriptions/sign-in", { deviceId, agent }),
   /** Installs the agent with the vendor's installer on a computer that has only its app, then signs in. */
   setUpSubscription: (deviceId: string, agent: SubscriptionProvider) => post<{ message: string }>("/api/subscriptions/set-up", { deviceId, agent }),

@@ -363,6 +363,64 @@ test("the web lists the person's computers and their subscriptions, and asks a c
   }
 });
 
+test("the plans' usage: each signed-in agent's latest reading with Ensemble's runs' share, and Refresh asks a computer for its usage only", async () => {
+  const person = await harness.asUser();
+  const stranger = await harness.asUser();
+  const resetsAt = new Date(Date.now() + 2 * 3_600_000).toISOString();
+  const session = (usedPercent: number) => ({ id: "five_hour", label: "5-hour limit", usedPercent, kind: "session", minutes: 300, resetsAt });
+  const read = new Date().toISOString();
+  const mine = await pairedComputer(person, "Studio Mac", { assistantTurns: 1, agentUsage: 1, agents: [{ ...CLAUDE, limits: [session(42)], limitsAt: read }, { ...CLAUDE, id: "gemini-cli", usageNote: "Gemini CLI does not report its plan's usage to other apps." }] });
+  const older = await pairedComputer(person, "Old laptop", { assistantTurns: 1, agents: [{ ...CLAUDE, id: "codex", plan: "plus", limits: [{ id: "secondary", label: "Weekly limit", usedPercent: 12, minutes: 10_080 }] }] });
+  const theirs = await pairedComputer(stranger, "Their Mac", { assistantTurns: 1, agentUsage: 1, agents: [{ ...CLAUDE, limits: [session(90)], limitsAt: read }] });
+  const task = await harness.prisma.task.create({ data: { userId: person.id, title: "Measure a run" } });
+  const otherTask = await harness.prisma.task.create({ data: { userId: stranger.id, title: "Their run" } });
+  const planUsage = (before: number, after: number) => ({ agent: "claude-code", before: [session(before)], after: [session(after)], startedAt: new Date(Date.now() - 20 * 60_000).toISOString(), endedAt: new Date(Date.now() - 10 * 60_000).toISOString() });
+  const job = { status: "succeeded" as const, model: "default", executionMode: "sandbox", delivery: "local", provider: "claude-code", startedAt: new Date(), finishedAt: new Date() };
+  await harness.prisma.workspaceJob.createMany({ data: [
+    { ...job, userId: person.id, taskId: task.id, deviceId: mine.device.id, evidence: { files: [], planUsage: planUsage(30, 36) } },
+    // The same plan's run on a computer not this one: another account's, never counted here.
+    { ...job, userId: person.id, taskId: task.id, deviceId: older.device.id, evidence: { files: [], planUsage: planUsage(36, 40) } },
+    { ...job, userId: stranger.id, taskId: otherTask.id, deviceId: theirs.device.id, evidence: { files: [], planUsage: planUsage(10, 80) } },
+  ] });
+  const listed = await person.inject({ method: "GET", url: "/api/subscriptions/usage" });
+  assert.equal(listed.statusCode, 200, listed.body);
+  const view = listed.json() as { plans: Array<{ agent: string; computer: { name: string }; windows: Array<{ usedPercent: number; kind: string; ensemble: { points: number } | null }>; note: string | null }>; computers: Array<{ name: string; refresh: boolean }> };
+  assert.deepEqual(view.plans.map((plan) => [plan.agent, plan.computer.name]), [["claude-code", "Studio Mac"], ["codex", "Old laptop"], ["gemini-cli", "Studio Mac"]], "the most used first; another person's computer is not read");
+  assert.equal(view.plans[0]!.windows[0]!.usedPercent, 42);
+  assert.deepEqual(view.plans[0]!.windows[0]!.ensemble, { points: 6, runs: 1 }, "only this person's run counts as through Ensemble");
+  assert.equal(view.plans[1]!.windows[0]!.kind, "weekly", "an older computer's window gets its kind from its length");
+  assert.match(view.plans[2]!.note ?? "", /does not report/);
+  assert.deepEqual(view.computers.map((row) => [row.name, row.refresh]).sort(), [["Old laptop", false], ["Studio Mac", true]]);
+  const one = await person.inject({ method: "GET", url: `/api/subscriptions/usage?deviceId=${mine.device.id}` });
+  assert.deepEqual((one.json() as typeof view).plans.map((plan) => plan.agent), ["claude-code", "gemini-cli"]);
+  const foreignList = await person.inject({ method: "GET", url: `/api/subscriptions/usage?deviceId=${theirs.device.id}` });
+  assert.deepEqual((foreignList.json() as typeof view).plans, []);
+  claim("GET /api/subscriptions/usage", "happy-path", "isolation");
+  const frames = computer(mine.device.id, async () => undefined);
+  const oldFrames = computer(older.device.id, async () => undefined);
+  try {
+    const refresh = await person.inject({ method: "POST", url: "/api/subscriptions/usage/refresh", payload: { deviceId: mine.device.id } });
+    assert.equal(refresh.statusCode, 202, refresh.body);
+    assert.deepEqual(refresh.json(), { sent: true });
+    const again = await person.inject({ method: "POST", url: "/api/subscriptions/usage/refresh", payload: { deviceId: mine.device.id } });
+    assert.deepEqual(again.json(), { sent: false }, "a computer is asked at most once a minute");
+    await person.inject({ method: "POST", url: "/api/subscriptions/usage/refresh", payload: { deviceId: older.device.id } });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(frames.heard, ["agents.usage"]);
+    assert.deepEqual(oldFrames.heard, ["agents.refresh"], "an older computer runs its whole check");
+    claim("POST /api/subscriptions/usage/refresh", "happy-path");
+    const foreign = await person.inject({ method: "POST", url: "/api/subscriptions/usage/refresh", payload: { deviceId: theirs.device.id } });
+    assert.equal(foreign.statusCode, 404);
+    claim("POST /api/subscriptions/usage/refresh", "isolation");
+    const wrong = await person.inject({ method: "POST", url: "/api/subscriptions/usage/refresh", payload: {} });
+    assert.equal(wrong.statusCode, 400);
+    claim("POST /api/subscriptions/usage/refresh", "invalid-input");
+  } finally {
+    frames.stop();
+    oldFrames.stop();
+  }
+});
+
 test("an agent's app there without the agent is listed with the computer, and Set up goes to that computer only", async () => {
   const person = await harness.asUser();
   const stranger = await harness.asUser();

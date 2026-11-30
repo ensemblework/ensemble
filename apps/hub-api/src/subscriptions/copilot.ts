@@ -3,8 +3,9 @@
  *
  * Ensemble talks to it two ways, both over stdio and both with the tool's stored sign-in:
  * - its headless server (`copilot --headless --stdio`, JSON-RPC framed with Content-Length, the
- *   protocol of @github/copilot-sdk) for the account (`auth.getStatus`) and the plan's models
- *   with their context windows, thinking levels and request cost (`models.list`);
+ *   protocol of @github/copilot-sdk) for the account (`auth.getStatus`), the plan's models
+ *   with their context windows, thinking levels and request cost (`models.list`) and the plan's
+ *   monthly quotas (`account.getQuota`);
  * - ACP (`copilot --acp`) for code runs (`workspace/engines/copilot.ts`).
  *
  * Ensemble never reads Copilot's credentials. It removes variables that would replace the stored
@@ -15,7 +16,7 @@ import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ContextTier, ModelContext, SubscriptionModel } from "@ensemble/shared-types";
+import type { ContextTier, ModelContext, SubscriptionModel, UsageWindow } from "@ensemble/shared-types";
 import { hostExecutable } from "../workspace/policy.js";
 import { copilotProgram } from "./agent-apps.js";
 import { agentEnv } from "./detect.js";
@@ -209,19 +210,100 @@ export async function withCopilotServer<T>(path: string, use: (request: (method:
   }
 }
 
-export type CopilotStatus = { version: string | null; signedIn: boolean | null; account: string | null; models: SubscriptionModel[] };
+/** One quota of `account.getQuota`, as Copilot CLI 1.0 returns it (fields Ensemble reads). */
+export type CopilotQuotaSnapshot = {
+  isUnlimitedEntitlement?: boolean;
+  entitlementRequests?: number;
+  usedRequests?: number;
+  remainingPercentage?: number;
+  overage?: number;
+  resetDate?: string;
+  /** The plan counts AI credits (token-based billing) in place of premium requests. */
+  tokenBasedBilling?: boolean;
+};
 
-/** The account and models Copilot reports. Signed out: no models are asked for. */
+/** Copilot's quotas Ensemble shows, in the order people read them: premium requests (or AI credits), then Copilot Free's chat and completions. */
+const COPILOT_QUOTAS: Array<{ id: string; label: string; unit: string }> = [
+  { id: "premium_interactions", label: "Monthly premium requests", unit: "premium requests" },
+  { id: "chat", label: "Monthly chat messages", unit: "chat messages" },
+  { id: "completions", label: "Monthly code completions", unit: "completions" },
+];
+
+/** GitHub resets premium request counters on the 1st of each month at 00:00 UTC (docs.github.com, monitor premium requests). */
+function nextMonthUtc(now: Date): string {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
+}
+
+/**
+ * Copilot's quotas as usage windows (`account.getQuota`): how much of each monthly allowance is used,
+ * with the counts Copilot reports. Unlimited quotas are left out. A reset date that is not ahead is
+ * not one: request-billed plans start over on the 1st (UTC), as GitHub documents; credit-billed ones
+ * show none then.
+ */
+export function copilotLimits(body: { quotaSnapshots?: Record<string, CopilotQuotaSnapshot | null> | null } | null | undefined, now = new Date()): UsageWindow[] {
+  const windows: UsageWindow[] = [];
+  for (const quota of COPILOT_QUOTAS) {
+    const row = body?.quotaSnapshots?.[quota.id];
+    if (!row || row.isUnlimitedEntitlement) continue;
+    const limit = typeof row.entitlementRequests === "number" && row.entitlementRequests > 0 ? row.entitlementRequests : null;
+    const used = typeof row.usedRequests === "number" && row.usedRequests >= 0 ? row.usedRequests : null;
+    const percent = limit !== null && used !== null ? (used / limit) * 100 : typeof row.remainingPercentage === "number" ? 100 - row.remainingPercentage : null;
+    if (percent === null || !Number.isFinite(percent)) continue;
+    const credits = row.tokenBasedBilling === true;
+    const reported = typeof row.resetDate === "string" ? Date.parse(row.resetDate) : Number.NaN;
+    const resetsAt = Number.isFinite(reported) && reported > now.getTime() + 60_000 ? new Date(reported).toISOString() : credits ? undefined : nextMonthUtc(now);
+    const unit = credits && quota.id === "premium_interactions" ? "AI credits" : quota.unit;
+    windows.push({
+      id: quota.id,
+      label: credits && quota.id === "premium_interactions" ? "Monthly AI credits" : quota.label,
+      kind: "monthly",
+      usedPercent: Math.min(100, Math.max(0, percent)),
+      ...(resetsAt ? { resetsAt } : {}),
+      ...(used !== null ? { used } : {}),
+      ...(limit !== null ? { limit } : {}),
+      unit,
+    });
+  }
+  return windows;
+}
+
+export type CopilotStatus = { version: string | null; signedIn: boolean | null; account: string | null; models: SubscriptionModel[]; limits: UsageWindow[]; usageNote: string | null };
+
+/** Copilot's quotas, or why there are none; a Copilot before `account.getQuota` says to update. */
+async function quotaOf(request: (method: string, params?: unknown) => Promise<Record<string, unknown>>): Promise<{ limits: UsageWindow[]; usageNote: string | null }> {
+  try {
+    const limits = copilotLimits((await request("account.getQuota")) as Parameters<typeof copilotLimits>[0]);
+    return { limits, usageNote: limits.length ? null : "Copilot reports no monthly limit for this account." };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { limits: [], usageNote: /not found|unknown method/i.test(message) ? "Update Copilot CLI to see its quota here." : `Copilot did not report its quota: ${message.slice(0, 120)}` };
+  }
+}
+
+/** The account, models and quotas Copilot reports. Signed out: no models or quotas are asked for. */
 export async function copilotStatus(path: string): Promise<CopilotStatus> {
   return withCopilotServer(path, async (request) => {
     const status = (await request("status.get")) as { version?: string };
     const auth = (await request("auth.getStatus")) as { isAuthenticated?: boolean; login?: string; statusMessage?: string };
     const signedIn = typeof auth.isAuthenticated === "boolean" ? auth.isAuthenticated : null;
     const account = signedIn ? (auth.login ?? auth.statusMessage ?? "").trim().slice(0, 120) || null : null;
-    if (!signedIn) return { version: status.version ?? null, signedIn, account, models: [] };
+    if (!signedIn) return { version: status.version ?? null, signedIn, account, models: [], limits: [], usageNote: null };
     const listed = (await request("models.list")) as { models?: CopilotModelRow[] };
-    return { version: status.version ?? null, signedIn, account, models: copilotModels(listed.models ?? []) };
+    return { version: status.version ?? null, signedIn, account, models: copilotModels(listed.models ?? []), ...(await quotaOf(request)) };
   });
+}
+
+/** Only Copilot's quotas, for a usage refresh or a run's readings: a short headless session with no model list. */
+export async function copilotQuota(path: string): Promise<{ limits: UsageWindow[]; usageNote: string | null } | null> {
+  return withCopilotServer(
+    path,
+    async (request) => {
+      const auth = (await request("auth.getStatus")) as { isAuthenticated?: boolean };
+      if (auth.isAuthenticated !== true) return null;
+      return quotaOf(request);
+    },
+    15_000,
+  );
 }
 
 /**

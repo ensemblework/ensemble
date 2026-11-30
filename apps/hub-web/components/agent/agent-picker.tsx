@@ -34,6 +34,8 @@ import { contextChoice, contextChoiceName, contextSizes } from "@/lib/engine-mod
 import { ProviderLogo, ModelLogo } from "../connectors/provider-logo";
 import { Popover, Toggle, cx } from "../ui";
 import { ThinkingSlider } from "./thinking-slider";
+import { percentText, resetIn } from "@/lib/plan-usage";
+import { UsageMeter } from "../usage/plan-usage";
 
 /** One choice of who does the work. `model` empty: the agent's own default. */
 export type AgentChoice = { provider: string; model: string; effort: string; context?: ContextTier; fast?: boolean };
@@ -208,18 +210,22 @@ export function tuningLabel(choice: AgentChoice, model: PickerModel | null): str
   return [effort, context, choice.fast ? "Fast" : ""].filter(Boolean).join(" · ");
 }
 
+/** The plan's usage beside its models: each window's bar, how much is used and when it starts over. */
 function UsageLine({ windows }: { windows: UsageWindow[] }) {
+  const now = Date.now();
   return (
     <div className="flex flex-wrap gap-x-3 gap-y-1 px-2.5 pb-1 text-[11px] text-faint" data-testid="agent-usage">
-      {windows.map((window) => (
-        <span key={window.id} className="flex items-center gap-1.5">
-          {window.label}
-          <span className="relative h-1 w-14 overflow-hidden rounded-full bg-line" aria-hidden>
-            <span className={cx("absolute inset-y-0 left-0 rounded-full", window.usedPercent > 85 ? "bg-warn" : "bg-accent")} style={{ width: `${Math.round(window.usedPercent)}%` }} />
+      {windows.map((window) => {
+        const left = resetIn(window.resetsAt, now);
+        return (
+          <span key={window.id} className="flex items-center gap-1.5" title={left ? `Resets in ${left}` : undefined}>
+            {window.label}
+            <UsageMeter className="h-1 w-14" percent={window.usedPercent} label={window.label} />
+            {percentText(window.usedPercent)}
+            {left ? <span className="text-faint">· {left}</span> : null}
           </span>
-          {Math.round(window.usedPercent)}%
-        </span>
-      ))}
+        );
+      })}
     </div>
   );
 }

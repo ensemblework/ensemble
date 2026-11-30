@@ -77,6 +77,9 @@ const RULES: Rule[] = [
   ["POST", "/api/devices/:id/code", "personal"],
   ["POST", "/api/devices/:id/terminal", "personal"],
   ["GET", "/api/devices/:id/terminal/output", "personal"],
+  // The person's own AI plans' usage on their own computers (subscriptions/routes.ts), whatever space is open.
+  ["GET", "/api/subscriptions/usage", "personal"],
+  ["POST", "/api/subscriptions/usage/refresh", "personal"],
   // A paired computer asks its node's owner about the agent's own call (subscriptions/routes.ts): the owner's card only.
   ["POST", "/api/devices/self/assistant-turns/:id/ask", "owner"],
   // Ensemble Node: the signed-in person's own nodes and rooms, whichever space is open (docs/35).

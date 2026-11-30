@@ -11,7 +11,7 @@
  */
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { AGENT_APP_INFO, ASSISTANT_TURNS_MIN, parseAgentApps, SUBSCRIPTION_INFO, SUBSCRIPTION_PROVIDERS, type AgentApp, type SubscriptionAgent } from "@ensemble/shared-types";
+import { AGENT_APP_INFO, AGENT_USAGE_API, ASSISTANT_TURNS_MIN, parseAgentApps, SUBSCRIPTION_INFO, SUBSCRIPTION_PROVIDERS, type AgentApp, type SubscriptionAgent } from "@ensemble/shared-types";
 import type { Device } from "@prisma/client";
 import { deviceOnline } from "../devices/constants.js";
 import { publishDeviceFrame } from "../devices/revoke-notify.js";
@@ -20,7 +20,9 @@ import { runtimeInstanceOf } from "../remote/contract.js";
 import { appendLedger } from "../lib/ledger.js";
 import { accountIdOf, ownsOpenSpace } from "../lib/auth.js";
 import { loadSettings } from "../lib/settings.js";
-import { appPresence, detectAgents } from "./detect.js";
+import { appPresence, detectAgents, refreshUsage } from "./detect.js";
+import { planUsageView, runSpans, type UsageComputer } from "./usage-view.js";
+import { ownedSpaceIds } from "../sharing/store.js";
 import { finishTurn, heard, liveTurn, pickTurn, relayedCall, spoke, streamInto, turnFor } from "./relay.js";
 import { OwnAskShape, OwnToolEventShape } from "./bridge.js";
 import { setUpMessage, startSetUp, startSignIn } from "./signin.js";
@@ -29,6 +31,18 @@ import { RESTART_REASONS, type RestartReason } from "../workspace/engines/sessio
 import { MAX_OUTSIDE_TURNS } from "./outside.js";
 
 const isDesktopRuntime = () => process.env.ENSEMBLE_DESKTOP === "1";
+
+/** How far back runs' readings are read for Ensemble's share: the longest window is a billing month. */
+const USAGE_RUN_DAYS = 32;
+/** A computer is asked to read its plans' usage again at most this often. */
+const USAGE_REFRESH_GAP_MS = 60_000;
+const usageAsked = new Map<string, number>();
+
+/** Whether a computer reads its plans' usage on its own (`agentUsage`); older ones run the whole check. */
+function usageRefreshes(device: Pick<Device, "capabilities">): boolean {
+  const reported = (device.capabilities as { agentUsage?: unknown } | null)?.agentUsage;
+  return typeof reported === "number" && reported >= AGENT_USAGE_API;
+}
 
 export type SubscriptionComputer = {
   id: string;
@@ -145,6 +159,46 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
       };
     });
     return { computers, preferred: settings.models.computer };
+  });
+
+  // The plans' usage (docs/30 §8.1): the latest reading of each signed-in agent, with Ensemble's runs' share.
+  app.get<{ Querystring: { deviceId?: string } }>("/api/subscriptions/usage", async (request) => {
+    const account = accountIdOf(request);
+    const wanted = typeof request.query.deviceId === "string" && request.query.deviceId ? request.query.deviceId : null;
+    let computers: Array<UsageComputer & { refresh: boolean }>;
+    if (isDesktopRuntime()) computers = [{ id: "local", name: thisComputer().name, agents: await detectAgents(), refresh: true }];
+    else {
+      const devices = await prisma.device.findMany({ where: { userId: { in: deviceOwners(request.userId) }, revokedAt: null, ...(wanted ? { id: wanted } : {}) }, orderBy: { lastSeenAt: "desc" } });
+      computers = devices.filter((device) => deviceOnline(device.lastSeenAt)).map((device) => ({ id: device.id, name: device.name, agents: computerAgents(device).agents, refresh: usageRefreshes(device) }));
+    }
+    const agents = [...new Set(computers.flatMap((computer) => computer.agents.filter((agent) => agent.limits?.length).map((agent) => agent.id)))];
+    const spaces = agents.length ? await ownedSpaceIds(prisma, account) : [];
+    // Only each run's readings, not the rest of its evidence (its files).
+    const jobs = agents.length
+      ? await prisma.$queryRaw<Array<{ planUsage: unknown; deviceId: string | null }>>`
+          SELECT evidence->'planUsage' AS "planUsage", device_id AS "deviceId" FROM workspace_jobs
+          WHERE provider = ANY(${agents}) AND finished_at >= ${new Date(Date.now() - USAGE_RUN_DAYS * 86_400_000)}
+            AND evidence->'planUsage' IS NOT NULL
+            AND ((user_id = ANY(${spaces}) AND runner_account_id IS NULL) OR runner_account_id = ${account})
+          ORDER BY finished_at DESC LIMIT 2000`
+      : [];
+    return { plans: planUsageView(computers, runSpans(jobs, isDesktopRuntime())), computers: computers.map((computer) => ({ id: computer.id, name: computer.name, refresh: computer.refresh })) };
+  });
+
+  // Read the plans' usage again on a computer: only the usage where it can (`agentUsage`), else the whole check.
+  app.post("/api/subscriptions/usage/refresh", async (request, reply) => {
+    const body = Target.parse(request.body);
+    if (isDesktopRuntime()) {
+      await refreshUsage();
+      return { sent: true };
+    }
+    const found = await ownedComputer(request.userId, body.deviceId);
+    if (!found.ok) return reply.code(found.status).send({ error: found.error });
+    const last = usageAsked.get(found.device.id) ?? 0;
+    if (Date.now() - last < USAGE_REFRESH_GAP_MS) return reply.code(202).send({ sent: false });
+    usageAsked.set(found.device.id, Date.now());
+    publishDeviceFrame(found.device.id, usageRefreshes(found.device) ? "agents.usage" : "agents.refresh", {});
+    return reply.code(202).send({ sent: true });
   });
 
   app.post("/api/subscriptions/check", async (request, reply) => {
