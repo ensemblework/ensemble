@@ -37,6 +37,10 @@ const commit = (root: string) => execFileSync("git", ["-C", root, "-c", "user.na
 test("the bundled skills a coding agent can follow: none that needs a Node tool, process skills first", () => {
   const all = [bundled("writing", { priority: "p1" }), bundled("delegation", { tools: ["node_delegate"] }), bundled("planning"), bundled("debugging")];
   assert.deepEqual(codingSkills(all).map((skill) => skill.name), ["debugging", "planning", "writing"]);
+  // Ensemble's own: web research goes to every coding agent, the node's own skills do not.
+  const names = codingSkills().map((skill) => skill.name);
+  assert.ok(names.includes("web-research"), names.join(", "));
+  assert.ok(!names.includes("recent-pulse") && !names.includes("research"));
 });
 
 test("skills go into the folder of the agent that runs, inside the run's folder, out of git", async () => {

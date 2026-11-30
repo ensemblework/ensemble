@@ -39,7 +39,8 @@ export type CatalogueSkill = {
   text?: string;
 };
 
-export const BUNDLED_SKILLS: readonly CatalogueSkill[] = Object.values(SKILLS).map((skill) => ({
+/** Ensemble's bundled skills a node can use: not those written for the coding agents it starts (`audience: coding-agents`). */
+export const BUNDLED_SKILLS: readonly CatalogueSkill[] = Object.values(SKILLS).filter((skill) => (skill.metadata as Readonly<Record<string, string>>).audience !== "coding-agents").map((skill) => ({
   name: skill.name,
   source: "bundled",
   description: skill.description,

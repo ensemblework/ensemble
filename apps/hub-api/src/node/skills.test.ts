@@ -47,6 +47,14 @@ test("the research skill leads for papers, a paper's code and licence, stock quo
   assert.ok(SKILLS.research.body.length <= config.inline.chars, "its guidance comes in full");
 });
 
+test("what happened recently brings recent-pulse; web-research is for coding agents, never a node's catalogue", () => {
+  assert.equal(first("what's new with Bun in the last 30 days, and how did the community react?"), "recent-pulse");
+  assert.equal(first("give me a roundup of the reaction to the Pixel 10 launch this month"), "recent-pulse");
+  assert.ok(!BUNDLED_SKILLS.some((skill) => skill.name === "web-research"), "the node has the research skill");
+  assert.deepEqual(SKILLS["recent-pulse"].tools, ["hub_web_search", "web_search"]);
+  assert.ok(SKILLS["recent-pulse"].body.length <= config.inline.chars, "its guidance comes in full");
+});
+
 test("a skill is listed only with its tools; an owner's skill joins the catalogue and hides a bundled one of the same name", () => {
   const noShop = (tool: string) => tool !== "browser_shop";
   assert.ok(!choose("how much does a PS5 cost?", { has: noShop }).some((choice) => choice.skill.name === "shopping"));
