@@ -23,8 +23,11 @@ import { GuardError } from "../workspace/guard.js";
 /** Who holds a cloud run made on the person's own computer for its own Hub (cloud/computer/local.ts). */
 export const LOCAL_CLOUD_OWNER = "cloud";
 
-/** What the assignment asked for, kept on the job's context as `cloudRun`. */
-export const CloudRequest = CloudPlace.extend({ agent: z.enum(CLOUD_AGENTS) });
+/**
+ * What the assignment asked for, kept on the job's context as `cloudRun`. `thread`: an Agents-tab thread so far, for
+ * a cloud turn (the cloud starts a session of its own), written here and never taken from the request.
+ */
+export const CloudRequest = CloudPlace.extend({ agent: z.enum(CLOUD_AGENTS), thread: z.string().max(8_000).optional() });
 export type CloudRequest = z.infer<typeof CloudRequest>;
 
 export function cloudRequestOf(context: unknown): CloudRequest | null {
@@ -41,6 +44,7 @@ type CloudAssign = {
   engine: string;
   deviceId?: string;
   chat?: boolean;
+  surface?: string;
   session?: string;
   continueFromJobId?: string;
   pullRequest?: unknown;
@@ -48,6 +52,11 @@ type CloudAssign = {
   folderLabel?: string;
   place?: { kind: string } | undefined;
 };
+
+/** A message in a thread of the Agents tab (the Code tab's agent): in a cloud it starts a new run there, with the thread so far. */
+export function agentsTabTurn(body: Pick<CloudAssign, "chat" | "surface">): boolean {
+  return body.chat === true && body.surface === "code";
+}
 
 /**
  * Why this assignment cannot run in the agent's cloud, before any computer is looked at; null when it can. On a
@@ -58,8 +67,9 @@ export function cloudRefusal(body: CloudAssign, local = process.env.ENSEMBLE_DES
   if (!isCloudAgent(body.engine)) return noCloudReason(body.engine) ?? "This agent has no cloud runs.";
   const offer = CLOUD_OFFERS[body.engine];
   if (!body.deviceId && !local) return `${offer.name} starts from one of your computers, where ${ENGINE_LABELS[body.engine]} is signed in. Choose it under Runs on.`;
-  if (body.chat) return `A chat message stays on your computer. Assign a task to run it in ${offer.name}.`;
-  if (body.session || body.continueFromJobId) return `${offer.name} starts its own session: it cannot continue one on your computer. Leave Continue an earlier task off.`;
+  const thread = agentsTabTurn(body);
+  if (body.chat && !thread) return `A chat message stays on your computer. Assign a task to run it in ${offer.name}.`;
+  if (body.session || (body.continueFromJobId && !thread)) return `${offer.name} starts its own session: it cannot continue one on your computer. Leave Continue an earlier task off.`;
   if (body.pullRequest) return `${offer.name} delivers its own way (${offer.lands.toLowerCase()}), so Ensemble does not open a pull request for it. Turn the pull request off.`;
   const folder = Boolean(body.folder?.trim() || body.folderLabel?.trim() || body.place?.kind === "folder");
   if (offer.where === "folder" && !folder) return `${offer.name} starts from a folder on your computer whose branch is on GitHub. Choose the folder under Where it works.`;
@@ -80,7 +90,7 @@ export async function cloudComputer(prisma: PrismaClient, ownerId: string, devic
 }
 
 /** The request kept on the job, without the choices this agent does not take. */
-export function cloudRequestFor(agent: CloudAgent, place: CloudPlace | undefined): CloudRequest {
+export function cloudRequestFor(agent: CloudAgent, place: CloudPlace | undefined, thread = ""): CloudRequest {
   const environment = agent === "codex" ? place?.environment?.trim() : undefined;
   const base = place?.base?.trim();
   return {
@@ -88,6 +98,7 @@ export function cloudRequestFor(agent: CloudAgent, place: CloudPlace | undefined
     ...(environment ? { environment } : {}),
     ...(base ? { base } : {}),
     ...(agent === "cursor-agent" ? { pullRequest: place?.pullRequest !== false } : {}),
+    ...(thread ? { thread } : {}),
   };
 }
 
@@ -102,4 +113,36 @@ export async function cloudClaim(
   const repo = await prisma.repo.findFirst({ where: { id: job.task.repoId, userId: job.userId }, select: { fullName: true, url: true } }).catch(() => null);
   const named = githubRepoOf(repo?.url) ?? githubRepoOf(repo?.fullName);
   return named ? { ...request, repo: named } : request;
+}
+
+/** At most this much of a thread goes with a cloud turn: the cloud agent starts a session of its own. */
+const THREAD_LIMIT = 6_000;
+
+/**
+ * A thread's turns so far, oldest first, as a cloud turn of the Agents tab takes them: the cloud starts a session
+ * of its own, so it gets the conversation in words (each message, and what came of it) before the new message.
+ */
+export function threadRecord(turns: Array<{ instructions: string; summary: string | null; status: string }>, limit = THREAD_LIMIT): string {
+  const lines: string[] = [];
+  let used = 0;
+  for (const turn of [...turns].reverse()) {
+    const said = turn.instructions.trim().slice(0, 1500);
+    const came = (turn.summary?.trim() || (turn.status === "cancelled" ? "(stopped)" : "(no reply)")).slice(0, 1500);
+    const entry = `You: ${said}\nAgent: ${came}`;
+    if (used + entry.length > limit) break;
+    lines.unshift(entry);
+    used += entry.length + 2;
+  }
+  return lines.join("\n\n");
+}
+
+/** An Agents-tab thread's turns so far, for its next turn in the cloud (`cloudRun.thread`); empty for its first. */
+export async function threadSoFar(prisma: PrismaClient, userId: string, taskId: string): Promise<string> {
+  const turns = await prisma.workspaceJob.findMany({
+    where: { userId, taskId, kind: "code" },
+    orderBy: { createdAt: "desc" },
+    take: 12,
+    select: { instructions: true, summary: true, status: true },
+  });
+  return threadRecord(turns.reverse());
 }

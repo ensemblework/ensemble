@@ -221,6 +221,11 @@ export const ModelTier = z.object({
   effort: ReasoningEffort.default("default"),
   /** The context window, for models that offer more than one (Copilot's long_context). Unset: the model's default. */
   context: ContextTier.optional(),
+  /**
+   * Tasks this tier's coding agent does run in that agent's own cloud (docs/43), when its vendor has one and a
+   * computer here starts cloud runs; else on the computer. Chats and automations that use the model are unchanged.
+   */
+  cloud: z.boolean().optional(),
 });
 export type ModelTier = z.infer<typeof ModelTier>;
 

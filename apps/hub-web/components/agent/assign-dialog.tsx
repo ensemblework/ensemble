@@ -410,6 +410,8 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
   const [profileId, setProfileId] = useState("");
   // In the agent's own cloud (docs/43), started from the computer in `runOn`: only for an agent whose vendor has one.
   const [target, setTarget] = useState<"computer" | "cloud">("computer");
+  // Runs on chosen here: a tier set to run in its agent's cloud (Settings → Models) no longer picks it.
+  const [runOnPicked, setRunOnPicked] = useState(false);
   const [cloudPlace, setCloudPlace] = useState<CloudPlace>({});
 
   const tasks = useQuery({ queryKey: ["tasks"], queryFn: api.tasks, enabled: open && !fixedTaskId });
@@ -447,6 +449,11 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
   useEffect(() => {
     if (bestStarter) setRunOn(bestStarter);
   }, [bestStarter]);
+  // Auto, with a tier that runs its tasks in its agent's cloud: the cloud, until Runs on is chosen here.
+  const tierCloud = !agent && Boolean(tier?.cloud) && Boolean(cloudEngine) && starters.length > 0;
+  useEffect(() => {
+    if (open && tierCloud && !runOnPicked) setTarget("cloud");
+  }, [open, tierCloud, runOnPicked]);
   // Another agent, without a cloud: back to its computer.
   useEffect(() => {
     if (target === "cloud" && !cloudEngine && settings.data) setTarget("computer");
@@ -567,7 +574,8 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
     pullRequest: prOn ? { base: pullRequest.base.trim(), merge: pullRequest.merge } : null,
     ...(profileSecrets.length ? { secrets: profileSecrets } : {}),
     ...(toolsOff.length ? { toolsOff } : {}),
-    ...(target === "cloud" && cloudEngine ? { target: "cloud" as const, cloud: cleanCloudPlace(cloudEngine, cloudPlace), place: folderLabel ? { kind: "folder" as const, label: folderLabel } : { kind: "checkout" as const } } : {}),
+    // The tier's cloud under Auto is the tier's, not the profile's: no change to the profile.
+    ...(target === "cloud" && cloudEngine && !(tierCloud && !runOnPicked) ? { target: "cloud" as const, cloud: cleanCloudPlace(cloudEngine, cloudPlace), place: folderLabel ? { kind: "folder" as const, label: folderLabel } : { kind: "checkout" as const } } : {}),
   };
 
   const applyProfile = (profile: RunProfile) => {
@@ -603,6 +611,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
     setProfileSecrets(profile.secrets ?? []);
     setToolsOff(profile.toolsOff ?? []);
     setTarget(profile.target === "cloud" && isCloudAgent(profile.engine) ? "cloud" : "computer");
+    setRunOnPicked(false);
     setCloudPlace(profile.cloud ?? {});
   };
 
@@ -747,6 +756,8 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
             ? engineAssign(named.provider as CodeEngine, { model: named.model, effort: named.effort, context: named.context, fast: named.fast }, chosenModel ? { model: null, efforts: chosenModel.levels, defaultEffort: chosenModel.defaultEffort, contexts: chosenModel.contexts, fast: chosenModel.fast } : undefined)
             : { engine: "ensemble" as const, provider: named.provider, model: named.model, ...(named.effort !== "default" ? { reasoningEffort: named.effort } : {}) }
           : { engine: "ensemble" as const }),
+        // On the computer, as chosen here: the server would otherwise follow a tier set to run in its agent's cloud.
+        ...(!named && tier?.cloud ? { target: "computer" as const } : {}),
         markDone,
         maxMinutes: limitValue(maxMinutes, "maxMinutes"),
         maxToolCalls: limitValue(maxToolCalls, "maxToolCalls"),
@@ -982,6 +993,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
                   onClick={() => {
                     if (option.icon === "agent-cloud") {
                       setTarget("cloud");
+                      setRunOnPicked(true);
                       // Another agent has no cloud: switch to one that does (its default model; the cloud picks its own).
                       const next = cloudEngine ?? suggestedCloudAgent(devices, subscriptions.data?.computers ?? []);
                       if (!cloudEngine) setAgent({ provider: next, model: "", effort: "default" });
@@ -991,6 +1003,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
                       if (pick) setRunOn(pick.id);
                     } else {
                       setTarget("computer");
+                      setRunOnPicked(true);
                       setRunOn(option.id);
                     }
                     setFolderLabel("");

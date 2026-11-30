@@ -30,7 +30,7 @@ Only what can run is listed (signed in, key working), plus the current choice wi
 
 ### Runs on
 
-Permitted server execution or a paired computer; a coding agent goes to a computer that has it signed in. For Codex, GitHub Copilot, Cursor and Claude Code, the agent's own cloud (Codex cloud, Copilot cloud agent, Cursor cloud agents, Claude Code on the web), started from a computer that starts cloud runs (with another agent the choice is **Agent's cloud**, which switches to one): then Where it works names the repository, folder, Codex environment and starting branch, and Mode and the computer's run settings are hidden ([43](43_CLOUD_RUNS.md)). Queued work waits if that computer goes offline. A run in a profile's saved folder needs its computer online when assigned. Without a saved computer or folder, Ensemble's agent can research and write on the server
+Permitted server execution or a paired computer; a coding agent goes to a computer that has it signed in. For Codex, GitHub Copilot, Cursor and Claude Code, the agent's own cloud (Codex cloud, Copilot cloud agent, Cursor cloud agents, Claude Code on the web), started from a computer that starts cloud runs (with another agent the choice is **Agent's cloud**, which switches to one; with Auto, a tier set to run its tasks in its agent's cloud in Settings → Models picks it until Runs on is chosen): then Where it works names the repository, folder, Codex environment and starting branch, and Mode and the computer's run settings are hidden ([43](43_CLOUD_RUNS.md)). Queued work waits if that computer goes offline. A run in a profile's saved folder needs its computer online when assigned. Without a saved computer or folder, Ensemble's agent can research and write on the server
 
 ### Kind
 

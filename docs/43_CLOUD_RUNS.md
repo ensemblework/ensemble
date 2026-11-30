@@ -24,6 +24,19 @@ The other agents run on your computer only:
 | Mistral Vibe | Vibe on the web starts only from Le Chat; Vibe no longer hands work to it |
 | Qwen Code, Kimi Code | They have no cloud runs |
 
+## Where you choose it
+
+| Where | How |
+|---|---|
+| Assign to agent | **Runs on** → the agent's cloud ("Codex cloud"…), or **Agent's cloud** with another agent or Auto |
+| Run profiles (Settings → Agents) | **Runs in**: the computer or the agent's cloud |
+| Settings → Models, Which model each tier uses | **Runs tasks in**, per tier: where tasks done with Auto at that tier run |
+| Agents tab | **Cloud** beside the agent picker: each message runs in the agent's cloud |
+| Ensemble assistant and its routines | When you ask, with a cloud run profile, or with Auto by the task's tier |
+| The CLI | `/run` with a cloud run profile |
+
+Automations (follow-ups after a fetch, AI after documents and meetings), the assistant's own chat, and pages' AI are not offered it: they are short, and run on your computer or Ensemble's server.
+
 ## Start a cloud run
 
 1. Open **Assign** on the task and choose Codex, GitHub Copilot, Cursor or Claude Code.
@@ -40,7 +53,11 @@ The run's mode, sandbox, git limits, internet, connected-app tools and minute li
 
 **Run profiles.** In **Settings → Agents → Run profiles**, a profile for Codex, GitHub Copilot, Cursor or Claude Code has **Runs in**: the computer, or the agent's cloud (with the Codex environment, and Cursor's pull request choice). Quick assign, the assistant and the CLI's `/run` use it as Assign does.
 
-**The assistant** starts one with a cloud run profile, or when you ask ("run it in Codex cloud"); it waits for Apply like any assignment.
+**Model tiers.** In **Settings → Models → Which model each tier uses**, a tier on Codex, GitHub Copilot, Cursor or Claude Code has **Runs tasks in**: your computer or the agent's cloud. Tasks done with Auto at that tier (Assign, Quick assign, the assistant and its routines) then run in that cloud, started from the computer the task goes to, when that computer can start it now; otherwise on the computer, so the setting never blocks a run. Choosing a computer under **Runs on** in Assign keeps that run there. Chats and automations that use the tier's model are unchanged.
+
+**The Agents tab.** With Codex, GitHub Copilot, Cursor or Claude Code picked, **Cloud** beside the agent runs each message in the agent's cloud, from the thread's folder (its GitHub remote and current branch: push your commits first) on a computer that starts cloud runs. The cloud starts a session of its own, so each message starts a new run there with a record of the thread so far (each message and its reply, newest kept). The turn says where it is, with **Open in** and when it last synced. A cloud turn takes no steer: send the next message when it is done, or stop following it. The default run profile's **Runs in** sets where the chip starts; a fork's first message runs on the computer.
+
+**The assistant** starts one when you ask ("run it in Codex cloud"), with a cloud run profile, or with Auto when the task's tier runs its tasks in the cloud; the preview says which cloud, and it waits for Apply like any assignment. Routines are the assistant's turns on a schedule, so a routine that assigns work does the same.
 
 **The CLI.** With a cloud run profile, `/run <what to do>` starts the run from the folder the app was opened in (its GitHub remote and branch), on this computer, and follows it from there.
 
@@ -84,7 +101,9 @@ Paths are under `apps/hub-api/src/` unless qualified.
 ### Data and protocol
 
 - `packages/shared-types/src/cloud-runs.ts`: the clouds (`CLOUD_AGENTS`, `CLOUD_OFFERS`, `NO_CLOUD`), a run's place (`CloudPlace`: `environment`, `base`, `pullRequest`), a computer's report (`CloudAgentState`, read with `parseCloudAgents`), a run's state (`CloudRunState`, `CLOUD_STATUSES`) and the vendors' states mapped onto it (`codexCloudStatus`, `copilotCloudStatus`, `cursorCloudStatus`). `RunProfile.target` and `RunProfile.cloud` keep a profile's choice.
-- `POST /api/agent/assign` takes `target: "cloud"` and `cloud` (`workspace/assign.ts`). `cloudRefusal` and `cloudComputer` (`cloud/request.ts`) refuse an agent without a cloud, a chat, a continuation, Ensemble's pull request plan, Claude Code without a folder, a computer without `cloudRuns`, and one whose own check says it cannot start that cloud. The job keeps the request as `context.cloudRun` and no resource keys.
+- `POST /api/agent/assign` takes `target: "cloud"` and `cloud` (`workspace/assign.ts`). `cloudRefusal` and `cloudComputer` (`cloud/request.ts`) refuse an agent without a cloud, a chat other than an Agents-tab message (`agentsTabTurn`), a session or a continuation outside one, Ensemble's pull request plan, Claude Code without a folder, a computer without `cloudRuns`, and one whose own check says it cannot start that cloud. The job keeps the request as `context.cloudRun` and no resource keys.
+- A tier's `cloud` (`ModelTier.cloud`, Settings → Models): `tierRunsInCloud` in `workspace/assign.ts` sets `target: "cloud"` on a request with no agent, model or `target` named when the tier's agent has a cloud, a computer is named and it can start that cloud now (`cloudComputer`) and `cloudRefusal` has nothing against it. `target: "computer"` keeps it on the computer.
+- An Agents-tab message in a cloud (`chat`, `surface: "code"`): `createDeviceJob` drops the continuation and fork, and keeps the thread so far as `cloudRun.thread` (`threadSoFar`/`threadRecord`: each earlier message and its reply, oldest first, at most 6,000 characters, newest kept); the person's message stays the job's `instructions`. `POST /api/agent/threads/:id/steer` answers 409 for a cloud turn (`routes/code-threads.ts`).
 - Device protocol 10 (`remote/contract.ts`): a claim carries `cloud` (the request, and the task's linked GitHub repository when the job names none: `cloudClaim`), and only to a computer with `capabilities.cloudRuns` (`devices/routes.ts`); progress may carry the run's `cloud` state, kept in `workspace_jobs.cloud` (migration `20261212100000_workspace_job_cloud`), with a `cloud` workspace event at each change of state.
 - A cloud run's lease is `CLOUD_LEASE_MS` (14 days, `devices/constants.ts`), renewed by each sync; a heartbeat never shortens it. The lease sweep interrupts a cloud run only when its computer has not synced it for that long; `GET /api/devices/self/cloud-runs` (`cloud/routes.ts`) still lists such a run for 30 days, and its computer takes it back with `/reattach`.
 - Queue (`workspace/queue-policy.ts`): a cloud run takes no slot and waits for no folder, repository or project, and the runs on computers do not count it.
@@ -97,18 +116,19 @@ Paths are under `apps/hub-api/src/` unless qualified.
   - Copilot: `gh` 2.80 or later, `gh auth status`, and `gh agent-task list -L 1 --json id` answers.
   - Cursor: a Cursor key (this computer's, else the account's; `resolveCredential`) that `GET https://api.cursor.com/v0/me` accepts.
   - Claude Code: installed and not signed out.
-- `cloud/computer/run.ts`: `startCloudRun` writes a journal entry before it starts anything (`cloud-runs.json` in the remote state folder), resolves the repository (`cloudRepo` in `cloud/computer/tool.ts`: the job's repository, else the shared folder's `origin` and current branch, else the task's), builds the prompt (`cloud/computer/prompt.ts`) and starts:
+- `cloud/computer/run.ts`: `startCloudRun` writes a journal entry before it starts anything (`cloud-runs.json` in the remote state folder), resolves the repository (`cloudRepo` in `cloud/computer/tool.ts`: the job's repository, else the shared folder's `origin` and current branch, else the task's), builds the prompt (`cloud/computer/prompt.ts`: an Agents-tab turn's thread under "Earlier in this conversation", then its message under "Now") and starts:
   - Codex: `codex cloud exec --env <environment> [--branch <base>] -` with the prompt on stdin; the printed task link gives its id (`cloud/computer/codex.ts`).
   - Copilot: `gh agent-task create -F - -R <owner/repo> [-b <base>]`, without `GH_TOKEN` (gh refuses an environment token there); the printed session page, or `job <id> queued`, whose session is found later by its repository and start time (`cloud/computer/copilot.ts`).
   - Cursor: `POST https://api.cursor.com/v0/agents` with the source repository, ref and `autoCreatePr` (`cloud/computer/cursor.ts`).
   - Claude Code: a terminal window in the folder running `claude --cloud "<task>"` (`openLink`), after which the run ends as handed off (`cloud/computer/claude.ts`).
+- An Agents-tab turn names its folder by path (`codeFolder`): `cloudTurnFolder` in `remote/accept.ts` reads it only when Code may use that folder here, as for a turn that runs here, and the run ends with why otherwise.
 - `syncCloudRuns` runs when the connection opens, every minute (`ENSEMBLE_CLOUD_SYNC_MS`), and on a stop. For each listed run it reads the vendor (`codex cloud list --json` pages, `codex cloud status`, `codex cloud diff`; `gh agent-task list|view --json` and `view --log`; `GET /v0/agents/{id}` and `/conversation`), posts what changed (or the same state every five minutes, so the card's sync time moves), the new log lines in numbered posts of at most 60 KB, and completes the run when the vendor says it ended. A stop: Cursor's `POST /v0/agents/{id}/stop`, else the run ends with a note. A run claimed but never started, or cut off while starting, ends failed after five minutes and is never started again. A read that fails keeps the last state and tells the card once.
 - A cloud run of the computer's own Hub (the CLI's `/run`, the desktop app; `ENSEMBLE_DESKTOP=1`): `createLocalCloudJob` in `workspace/assign.ts` makes the job already taken (`leaseOwner` "cloud") and starts it; `cloud/computer/local.ts` is its sink (this computer's database, journal `cloud-runs-local.json`) and syncs it from start-up. A restart of that runtime leaves it running (`recoverServerJobs`), and Stop goes through its sync (`stopJob` in `workspace/worker.ts`).
 
 ### In the Hub
 
-`components/agent/assign-dialog.tsx` offers the cloud under Runs on for every agent (`cloudStarters`, `suggestedCloudAgent`, `cloudSetupNeed`, `cloudBlocker`, `cleanCloudPlace` in `lib/cloud-runs.ts`), with `CloudRunNote`, `CloudSetupNote` and `CloudPlaceFields` (`components/agent/cloud-run.tsx`). Cards use `cloudJobTone` and `CloudRunLine`. `components/settings/run-profiles.tsx` has **Runs in**; `components/settings/cloud-runs.tsx` is **Your agents' clouds**. The assistant's `hub_assign_to_agent` takes `where: "cloud"` and a cloud profile (`assistant/tools/agent-assign.ts`); the CLI's `runRequest` sends a cloud profile's run (`apps/cli/src/tui/model.ts`).
+`components/agent/assign-dialog.tsx` offers the cloud under Runs on for every agent (`cloudStarters`, `suggestedCloudAgent`, `cloudSetupNeed`, `cloudBlocker`, `cleanCloudPlace` in `lib/cloud-runs.ts`), with `CloudRunNote`, `CloudSetupNote` and `CloudPlaceFields` (`components/agent/cloud-run.tsx`). Cards use `cloudJobTone` and `CloudRunLine`. `components/settings/run-profiles.tsx` has **Runs in**; `components/settings/models.tsx` has each tier's **Runs tasks in**, which Assign follows under Auto until Runs on is chosen; `components/settings/cloud-runs.tsx` is **Your agents' clouds**. In the Agents tab (`components/code/agent-view.tsx`), the composer's **Cloud** chip (`ensemble.code.agentCloud`) sends a message with `target: "cloud"` from a computer in `cloudStarters`, and a turn shows `CloudRunLine`. The assistant's `hub_assign_to_agent` takes `where: "cloud"` or `"computer"`, a cloud profile, and with Auto the tier's cloud, named in its preview and reply (`assistant/tools/agent-assign.ts`); the CLI's `runRequest` sends a cloud profile's run (`apps/cli/src/tui/model.ts`).
 
 ### Tests
 
-`cloud/cloud.test.ts` (the vendors' output, the environment choice, a queued Copilot job paired with its session, log posts, the prompt, refusals), `cloud/cloud-runs.e2e.test.ts` (stand-in `codex` and `gh` on PATH: start, follow, log, end, stop, a run cut off while starting), `cloud/routes.integration.test.ts` (assignment checks, claims only for computers that start cloud runs whatever the slots, the long lease, the listing, the end and Run again, and a cloud run of the computer's own Hub), `apps/hub-web/lib/cloud-runs.test.ts`, `packages/shared-types/src/cloud-runs.test.ts` and the CLI's `model.test.ts`.
+`cloud/cloud.test.ts` (the vendors' output, the environment choice, a queued Copilot job paired with its session, log posts, the prompt with a thread, refusals, the thread record), `cloud/cloud-runs.e2e.test.ts` (stand-in `codex` and `gh` on PATH: start, follow, log, end, stop, a run cut off while starting), `cloud/routes.integration.test.ts` (assignment checks, claims only for computers that start cloud runs whatever the slots, the long lease, the listing, the end and Run again, a cloud run of the computer's own Hub, a tier's cloud under Auto, and an Agents-tab message in the cloud with its thread and no steer), `apps/hub-web/lib/cloud-runs.test.ts`, `packages/shared-types/src/cloud-runs.test.ts` and the CLI's `model.test.ts`.

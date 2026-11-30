@@ -18,7 +18,9 @@
  * drawn with Ensemble's own components.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { isCodeEngine, type CodeEngine, type PageMention } from "@ensemble/shared-types";
+import { CLOUD_OFFERS, isCloudAgent, isCodeEngine, type CodeEngine, type PageMention } from "@ensemble/shared-types";
+import { cloudJobTone, cloudSetupNeed, cloudStarters } from "@/lib/cloud-runs";
+import { CloudRunLine } from "@/components/agent/cloud-run";
 import {
   ArrowUp,
   Check,
@@ -27,6 +29,7 @@ import {
   ChevronDown,
   ChevronRight,
   CircleAlert,
+  Cloud,
   Copy,
   CornerDownRight,
   ExternalLink,
@@ -485,8 +488,9 @@ function Turn({
 }) {
   const live = isLive(turn.status);
   const [open, setOpen] = useState<boolean | null>(null);
-  const expanded = open ?? live;
-  const [tab, setTab] = useState<"steps" | "log">("steps");
+  // A turn in an agent's cloud has no steps here: its log is what its computer read from the cloud.
+  const expanded = open ?? (live && !turn.cloudAgent);
+  const [tab, setTab] = useState<"steps" | "log">(turn.cloudAgent ? "log" : "steps");
   // A live turn's steps are read even folded: its reply streams from them.
   const run = useQuery({
     queryKey: ["run", turn.runId],
@@ -507,7 +511,7 @@ function Turn({
   const reviewHref = (path?: string) => (reviewId ? `/code/review?${new URLSearchParams({ ...(place.deviceId ? { device: place.deviceId } : {}), review: reviewId, ...(path ? { file: path } : {}), view: "editor" }).toString()}` : null);
   const finished = !live && Boolean(reply.trim());
   const offline = turn.status === "queued" && Boolean(turn.deviceId) && !computerOnline;
-  const thinking = live && turn.status === "running" && !rows.some((row) => row.type === "tool" && row.running);
+  const thinking = live && turn.status === "running" && !turn.cloudAgent && !rows.some((row) => row.type === "tool" && row.running);
   const lastRow = rows[rows.length - 1];
 
   // The editor follows the files this turn edits while it works.
@@ -522,7 +526,11 @@ function Turn({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows.length, reply.length, live]);
 
-  const status = offline
+  // A turn in the agent's own cloud (docs/43) says where it is there, and goes on while its computer is off.
+  const cloudTone = turn.cloudAgent ? cloudJobTone(turn) : null;
+  const status = cloudTone && (live || turn.status === "queued")
+    ? cloudTone.label
+    : offline
     ? `Waiting for ${computerName}`
     : turn.status === "queued"
       ? turn.deviceId
@@ -569,7 +577,7 @@ function Turn({
         <div className="flex items-center gap-1">
           <button type="button" className="agent-work-toggle" aria-expanded={expanded} onClick={() => setOpen(!expanded)}>
             <ChevronRight size={13} className={cx("shrink-0 transition-transform", expanded && "rotate-90")} aria-hidden />
-            <AgentActivityMark kind={!showMotion || turn.status !== "running" || !computerOnline || asks.length ? null : "weave"} />
+            <AgentActivityMark kind={!showMotion || turn.status !== "running" || (!computerOnline && !turn.cloudAgent) || asks.length ? null : "weave"} />
             <span className="min-w-0 truncate">{status}</span>
             {live && turn.status !== "queued" ? <span className="shrink-0 tabular-nums text-faint">· {took}</span> : null}
           </button>
@@ -596,6 +604,11 @@ function Turn({
             {!viewOnly ? (
               <button type="button" className="btn-ghost h-7 px-2 text-[12px]" onClick={onStop}>Cancel</button>
             ) : null}
+          </div>
+        ) : null}
+        {turn.cloud ? (
+          <div className="pl-6" data-testid="agent-turn-cloud">
+            <CloudRunLine job={turn} compact />
           </div>
         ) : null}
         {expanded && tab === "log" ? <TurnLog turn={turn} live={live} /> : null}
@@ -1220,7 +1233,8 @@ function Composer({
   const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings, staleTime: 60_000 });
   const subscriptions = useQuery({ queryKey: ["subscriptions"], queryFn: api.subscriptions, staleTime: 30_000 });
   const deviceId = place.deviceId;
-  const devices = useQuery({ queryKey: ["devices"], queryFn: api.devices, enabled: Boolean(deviceId), staleTime: 30_000 });
+  // Every paired computer: a message in an agent's cloud starts from one that starts cloud runs (docs/43).
+  const devices = useQuery({ queryKey: ["devices"], queryFn: api.devices, staleTime: 30_000 });
   const device = deviceId ? devices.data?.devices.find((row) => row.id === deviceId) ?? null : null;
   const computer = useMemo(() => subscriptions.data?.computers?.find((row) => (deviceId ? row.id === deviceId : row.local)) ?? null, [subscriptions.data, deviceId]);
   const agents = useMemo(() => agentOptions({ computer, capabilities: device?.capabilities, plans: true, keys: false }), [computer, device?.capabilities]);
@@ -1241,6 +1255,29 @@ function Composer({
   const pickerModel = choice ? modelOf(agents, choice) : null;
   const mode: Mode = savedMode ?? profile?.mode ?? "review";
   const ModeIcon = MODES.find((row) => row.id === mode)!.icon;
+  // In the agent's own cloud, on the person's plan (docs/43): for Codex, Copilot, Cursor and Claude Code, the chip by the
+  // agent picker, else the default run profile's choice. A fork's first message stays on the computer.
+  const [savedCloud, setSavedCloud] = usePersistentState<boolean | null>("ensemble.code.agentCloud", null);
+  const cloudEngine = choice && isCloudAgent(choice.provider) ? choice.provider : null;
+  const cloudOffer = cloudEngine ? CLOUD_OFFERS[cloudEngine] : null;
+  const cloudOn = Boolean(cloudEngine) && !forking && (savedCloud ?? (profile?.target === "cloud" && profile.engine === cloudEngine));
+  const pairedDevices = devices.data?.devices ?? [];
+  const starters = cloudEngine ? cloudStarters(cloudEngine, pairedDevices) : [];
+  const starter = starters.find((row) => row.id === deviceId) ?? starters.find((row) => row.state?.ready !== false && row.online) ?? starters[0] ?? null;
+  const cloudBlocker = !cloudOn || !cloudOffer || !devices.data
+    ? null
+    : !starter
+      ? (() => {
+          const need = cloudSetupNeed(pairedDevices);
+          return need.kind === "pair" ? `${cloudOffer.name} starts from one of your computers. Pair one first.` : `To start ${cloudOffer.name}, update Ensemble on ${need.computers}: run ensemble update there.`;
+        })()
+      : starter.state && !starter.state.ready
+        ? `${starter.name} cannot start ${cloudOffer.name} yet: ${(starter.state.problem ?? cloudOffer.needs).replace(/\.$/, "")}.`
+        : !place.folder
+          ? `${cloudOffer.name} clones the folder's GitHub repository: pick a folder above.`
+          : (deviceId ?? null) !== starter.id
+            ? `${cloudOffer.name} starts from ${starter.name}: pick a folder on ${starter.name}.`
+            : null;
   // Tools: what was changed here, else the thread's own, else the run profile's (a new thread).
   const [toolsChoice, setToolsChoice] = useState<string[] | null>(null);
   const shownThread = useRef(threadId);
@@ -1277,18 +1314,26 @@ function Composer({
     ? "View only: the space's owner sends messages here."
     : !places.length && !placesLoading
       ? "Pair a computer to work with your agent."
-      : !agents.some((row) => row.ready) && subscriptions.data
-        ? `No coding agent is signed in on ${where}.`
-        : agent && !agent.ready
-          ? `${agent.label} is ${agent.note} on ${where}.`
-          : null;
+      : cloudOn
+        ? cloudBlocker
+        : !agents.some((row) => row.ready) && subscriptions.data
+          ? `No coding agent is signed in on ${where}.`
+          : agent && !agent.ready
+            ? `${agent.label} is ${agent.note} on ${where}.`
+            : null;
+  // A turn in an agent's cloud takes no steer: it goes on there (stop following it to send another now).
+  const cloudLive = Boolean(live?.cloudAgent);
   // An offline computer keeps the message queued until it is back: a note, not a stop.
   const switching = Boolean(threadId && lastAgent && choice && choice.provider !== lastAgent && !forking);
-  const note = !blocker && !online
-    ? `${computerName} is offline. Your message waits until Ensemble runs there again.`
-    : !blocker && switching
-      ? `${agent?.label ?? "This agent"} starts a new session with a handoff record of this thread.`
-      : null;
+  const note = !blocker && cloudLive && !sending
+    ? `It is working in ${live?.cloudAgent ? CLOUD_OFFERS[live.cloudAgent].name : "the agent's cloud"}. Send your next message when it is done, or stop following it.`
+    : !blocker && cloudOn && starter
+      ? `Each message starts a run in ${cloudOffer!.name} from ${starter.name}, with this thread so far.`
+      : !blocker && !online
+        ? `${computerName} is offline. Your message waits until Ensemble runs there again.`
+        : !blocker && switching
+          ? `${agent?.label ?? "This agent"} starts a new session with a handoff record of this thread.`
+          : null;
   const working = Boolean(live) && !sending;
   const ready = !blocker && !sending && places.length > 0 && Boolean(choice) && Boolean(profile);
   const composed = composeMessage(text, quotes);
@@ -1303,7 +1348,23 @@ function Composer({
     const engine = choice.provider as CodeEngine;
     const view = engineModel(computerAgent(engine, subscriptions.data, deviceId, device?.capabilities), choice.model);
     const mentions = menu.takeMentions(shown);
-    const input: Omit<AssignInput, "taskId"> = {
+    // In the agent's cloud: the computer only starts it from the folder's GitHub repository; the cloud runs its own model and rules.
+    const inCloud = cloudOn && starter && !forking;
+    const input: Omit<AssignInput, "taskId"> = inCloud ? {
+      kind: "code",
+      engine,
+      instructions: withMentions(shown, mentions).slice(0, MAX_MESSAGE),
+      ...(place.folder ? { folder: place.folder } : {}),
+      deviceId: starter.id,
+      useCredentials: false,
+      target: "cloud",
+      cloud: {},
+      chat: true,
+      surface: "code",
+      branchMode: "as-is",
+      markDone: false,
+      mode,
+    } : {
       kind: "code",
       ...engineAssign(engine, { model: choice.model, effort: choice.effort, context: choice.context, fast: choice.fast }, view),
       instructions: withMentions(shown, mentions).slice(0, MAX_MESSAGE),
@@ -1389,7 +1450,7 @@ function Composer({
             threadId ? null : (
               <InfoTip
                 label="About the agent"
-                text={`Each message runs your own coding agent on ${where}, with its own sign-in, under the mode you pick below and your default run profile. A thread in a project gets the project's brief. With no folder, it works in a new folder in Ensemble's workspace. Type @ to point it at a task, a person, a file or a diagram. While this thread is open its questions wait here; closed, they wait in Needs me. Review and accept its changes in the editor.`}
+                text={`Each message runs your own coding agent on ${where}, with its own sign-in, under the mode you pick below and your default run profile. A thread in a project gets the project's brief. With no folder, it works in a new folder in Ensemble's workspace. Type @ to point it at a task, a person, a file or a diagram. While this thread is open its questions wait here; closed, they wait in Needs me. Review and accept its changes in the editor. For Codex, GitHub Copilot, Cursor and Claude Code, Cloud by the agent runs each message in the agent's own cloud on your plan instead, from this folder's GitHub repository.`}
               />
             )
           }
@@ -1419,16 +1480,18 @@ function Composer({
               if (menu.onKeyDown(event)) return;
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
-                // While it works: Enter steers, Ctrl or ⌘+Enter stops it and sends this next.
+                // While it works: Enter steers, Ctrl or ⌘+Enter stops it and sends this next. A cloud turn takes no steer.
+                if (working && cloudLive && !(event.metaKey || event.ctrlKey)) return;
                 void send(working && (event.metaKey || event.ctrlKey) ? "replace" : working ? "steer" : "send");
               }
             }}
-            placeholder={viewOnly ? "View only" : working ? "Steer: say what to change. It keeps its work." : quotes.length ? "Ask about this code" : "Ask anything. Type @ for a task, a page or a file"}
+            placeholder={viewOnly ? "View only" : working && cloudLive ? "Your next message (sends when it is done)" : working ? "Steer: say what to change. It keeps its work." : quotes.length ? "Ask about this code" : "Ask anything. Type @ for a task, a page or a file"}
             aria-label={working ? "Steer the agent: say what to change" : `Message ${agent?.label ?? "your agent"}`}
             className="block w-full resize-none bg-transparent px-3.5 pt-3 text-[13.5px] leading-6 outline-none placeholder:text-faint"
           />
           <MentionPopover menu={menu} />
           <div className="agent-composer-bar">
+            {cloudOn ? null : (
             <Popover
               width={300}
               trigger={(open, toggle) => (
@@ -1455,21 +1518,36 @@ function Composer({
                 </div>
               )}
             </Popover>
-            <ToolsPicker value={toolsOff} onChange={setToolsChoice} scope="thread" />
+            )}
+            {cloudOn ? null : <ToolsPicker value={toolsOff} onChange={setToolsChoice} scope="thread" />}
             <div className="flex-1" />
+            {cloudOffer && !forking ? (
+              <button
+                type="button"
+                className="agent-chip agent-cloud"
+                aria-pressed={cloudOn}
+                onClick={() => setSavedCloud(!cloudOn)}
+                title={cloudOn ? `Runs in ${cloudOffer.name} on your plan. Press to run on your computer.` : `Run in ${cloudOffer.name} on your plan: it keeps going when your computer is off.`}
+                data-testid="agent-cloud"
+              >
+                <Cloud size={12} aria-hidden /> <span className="max-md:hidden">{cloudOn ? cloudOffer.name : "Cloud"}</span>
+              </button>
+            ) : null}
             <AgentPicker value={choice} onChange={(next) => setSaved(next)} agents={agents} label="Agent and model" compact />
-            {choice ? <TuningPicker value={choice} model={pickerModel} onChange={(next) => setSaved(next)} label="Thinking and context" compact /> : null}
+            {choice && !cloudOn ? <TuningPicker value={choice} model={pickerModel} onChange={(next) => setSaved(next)} label="Thinking and context" compact /> : null}
             {working && composed ? (
               <>
                 <button type="button" className="agent-chip" onClick={() => void send("replace")} disabled={!canSend} title="Stop what it is doing and send this instead (Ctrl+Enter)" aria-label="Stop and send">
                   <Square size={10} className="fill-current" aria-hidden /> <span className="max-sm:hidden">Stop and send</span>
                 </button>
-                <button type="button" className="agent-steer" onClick={() => void send("steer")} disabled={!canSend} title="Change what it is doing now; it keeps its work (Enter)">
-                  <CornerDownRight size={13} aria-hidden /> Steer
-                </button>
+                {cloudLive ? null : (
+                  <button type="button" className="agent-steer" onClick={() => void send("steer")} disabled={!canSend} title="Change what it is doing now; it keeps its work (Enter)">
+                    <CornerDownRight size={13} aria-hidden /> Steer
+                  </button>
+                )}
               </>
             ) : working ? (
-              <button type="button" className="agent-send is-stop" onClick={() => void onStop()} aria-label="Stop the agent" title="Stop">
+              <button type="button" className="agent-send is-stop" onClick={() => void onStop()} aria-label={cloudLive ? "Stop following it" : "Stop the agent"} title={cloudLive ? "Stop following it here. It may still finish in the agent's cloud." : "Stop"}>
                 <Square size={12} className="fill-current" aria-hidden />
               </button>
             ) : (

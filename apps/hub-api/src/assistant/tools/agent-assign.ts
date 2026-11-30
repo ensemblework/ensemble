@@ -12,7 +12,8 @@ import { deviceEngines, deviceOpensPullRequests, folderLabels, repositoryLabels 
 import { repoAddress, repoBranch } from "../../devices/assign.js";
 import { isPaused } from "../../lib/activity.js";
 import { actorFor } from "../../sharing/context.js";
-import { Assign, autoKind, createJob } from "../../workspace/assign.js";
+import { Assign, autoKind, createJob, tierRunsInCloud, withTierAgent } from "../../workspace/assign.js";
+import { loadSettings } from "../../lib/settings.js";
 import { listSessions, resolveSession, type AgentSession } from "../../workspace/sessions.js";
 import { defineTool, toolOk, ToolBlockedError, type ToolContext } from "../types.js";
 import { makerProblem } from "../../lib/agent-fit.js";
@@ -144,16 +145,25 @@ export const AssignInput = z
     where: z
       .enum(["computer", "cloud"])
       .optional()
-      .describe("cloud only when the person asks to run it in the agent's own cloud (“run it in Codex cloud”, “give it to Copilot's cloud agent”, “on Cursor's cloud”, “Claude Code on the web”): it starts from their computer and keeps going when that computer is off. computer when they ask for their computer. Leave out to follow the profile."),
+      .describe("cloud when the person asks to run it in the agent's own cloud on their plan (“run it in Codex cloud”, “give it to Copilot's cloud agent”, “on Cursor's cloud”, “Claude Code on the web”, “run it in the cloud”): it starts from their computer and keeps going when that computer is off, which suits long work. Only Codex, GitHub Copilot, Cursor and Claude Code have one; the computers list says which clouds each can start now. computer when they ask for their computer. Leave out to follow the profile, and with Auto the task's tier (Settings → Models may send a tier's tasks to its agent's cloud)."),
   })
   .strict();
 export type AssignInput = z.infer<typeof AssignInput>;
 
-export type Plan = { title: string; profile: RunProfile; engine: z.infer<typeof Engine>; where: Where; body: z.infer<typeof Assign>; session: AgentSession | null };
+export type Plan = {
+  title: string;
+  profile: RunProfile;
+  engine: z.infer<typeof Engine>;
+  where: Where;
+  body: z.infer<typeof Assign>;
+  session: AgentSession | null;
+  /** With Auto: the cloud the task's tier sends it to (Settings → Models, workspace/assign.ts `tierRunsInCloud`). */
+  tierCloud?: string | null;
+};
 
 /** The request hub_assign_to_agent sends, under the person's run profile; Ensemble Node's session tools use it too (node/sessions.ts). */
 export async function plan(ctx: ToolContext, input: AssignInput): Promise<Plan> {
-  const task = await ctx.prisma.task.findFirst({ where: { id: input.taskId, userId: ctx.userId, deletedAt: null }, select: { id: true, title: true } });
+  const task = await ctx.prisma.task.findFirst({ where: { id: input.taskId, userId: ctx.userId, deletedAt: null }, select: { id: true, title: true, complexity: true } });
   if (!task) throw new ToolBlockedError("That task is not on the board. Use the @task mention's id or hub_list_tasks.");
   const profile = chooseProfile(ctx, input.profile);
   const session = input.session ? await resolveSession(ctx.prisma, { space: ctx.userId, runner: actorFor(ctx.userId) }, input.session) : null;
@@ -230,6 +240,8 @@ export async function plan(ctx: ToolContext, input: AssignInput): Promise<Plan> 
     // A link to a branch (`…/tree/testing`) is that branch, checked out as it is, unless a branch or a pull request was named.
     ...(kind === "code" && !input.branch?.trim() && !(input.pullRequest ?? profile.pullRequest) && input.repoUrl && repoBranch(input.repoUrl) ? { branchMode: "existing" as const, branch: repoBranch(input.repoUrl)! } : {}),
     // A cloud run delivers its own way (a branch, a pull request or a diff there): no pull request of Ensemble's.
+    // Asked for the computer: a tier set to run in its agent's cloud does not move it there.
+    ...(input.where === "computer" && !session ? { target: "computer" as const } : {}),
     ...(inCloud ? { target: "cloud" as const, pullRequest: undefined, cloud: { ...(engine === profile.engine ? profile.cloud : {}), ...(input.repoUrl && repoBranch(input.repoUrl) ? { base: repoBranch(input.repoUrl)! } : {}) } } : {}),
   });
   if (inCloud) {
@@ -243,7 +255,20 @@ export async function plan(ctx: ToolContext, input: AssignInput): Promise<Plan> 
     const wrongMaker = makerProblem(engine, body.model, agents.find((agent) => agent.id === engine), agents);
     if (wrongMaker) throw new ToolBlockedError(wrongMaker.message, wrongMaker.remedy);
   }
-  return { title: task.title, profile, engine, where, body, session };
+  // Auto: the task's tier may send it to its agent's cloud, as createJob decides it; said in the preview and the reply.
+  let tierCloud: string | null = null;
+  if (engine === "ensemble" && !session && !inCloud) {
+    const tier = (await loadSettings(ctx.prisma, ctx.userId)).models[task.complexity];
+    const tiered = tier ? withTierAgent(body, tier) : body;
+    if (tier && (await tierRunsInCloud(ctx.prisma, ctx.userId, body, { ...tiered, kind: "code" }, tier)) && isCloudAgent(tier.provider)) tierCloud = CLOUD_OFFERS[tier.provider].name;
+  }
+  return { title: task.title, profile, engine, where, body, session, tierCloud };
+}
+
+/** The agent's cloud the plan runs in: asked for, the profile's, or the task's tier's under Auto; null on a computer. */
+function cloudOf(found: Plan): string | null {
+  if (found.body.target === "cloud" && isCloudAgent(found.engine)) return CLOUD_OFFERS[found.engine].name;
+  return found.tierCloud ?? null;
 }
 
 export function describePlan(found: Plan): string {
@@ -259,9 +284,10 @@ export function describePlan(found: Plan): string {
   const pull = found.body.pullRequest
     ? ` · then a pull request${found.body.branch ? ` from ${found.body.branch}` : ""} into ${found.body.pullRequest.base || "the default branch"}, ${found.body.pullRequest.merge === "auto" ? "merged when its checks pass" : found.body.pullRequest.merge === "ask" ? "merged if you approve on Needs me" : "left open"}`
     : "";
-  if (found.body.target === "cloud" && isCloudAgent(found.engine)) {
+  const cloudName = cloudOf(found);
+  if (cloudName) {
     const from = found.where.computer ? `, started from ${found.where.computer.name}${found.where.computer.online ? "" : " (offline now: it starts when that computer is back)"}` : "";
-    return `Run “${found.title}” in ${CLOUD_OFFERS[found.engine].name}${from}${work} · profile ${profileLine(found.profile)}`;
+    return `Run “${found.title}” in ${cloudName}${from}${work} · profile ${profileLine(found.profile)}${found.tierCloud ? " · the task's tier runs there (Settings, Models)" : ""}`;
   }
   return `Assign “${found.title}” to ${engineName(found.engine)} ${place}${work} · profile ${profileLine(found.profile)}${mode}${pull}`;
 }
@@ -337,7 +363,7 @@ export const agentAssignTools = [
     name: "hub_assign_to_agent",
     area: "tasks",
     description:
-      "Assign a task to an agent so it does the work: Ensemble's agent, or the person's own Claude Code, Codex, Cursor agent or GitHub Copilot on their paired computer (“do this on my machine”, “have an agent do it”, “assign it to Copilot”). Uses their default run profile unless they name one (profile), and that profile's computer unless they name one (computer; \"any\" for “my computer/laptop/machine”). Pass repoUrl when the work is in a repository named on the task, or folder when it is one the computer shares as a repository. When the person wants a pull request (“make branch A, open a PR against testing, merge it”), pass branch and pullRequest {base, merge}: Ensemble pushes the branch, opens the pull request into any branch they name and merges it (merge: auto when they say to merge it; ask to confirm on Needs me first; never to leave it open). With the profile's git choice No limits the agent itself may also commit, push any branch and open or merge pull requests; its questions reach the person. Pass session (an id from hub_list_agent_sessions) to do the task in that agent session: same agent, computer and folder, and the agent continues its own conversation. Always waits for Apply.",
+      "Assign a task to an agent so it does the work: Ensemble's agent, or the person's own Claude Code, Codex, Cursor agent or GitHub Copilot on their paired computer (“do this on my machine”, “have an agent do it”, “assign it to Copilot”). Uses their default run profile unless they name one (profile), and that profile's computer unless they name one (computer; \"any\" for “my computer/laptop/machine”). Pass repoUrl when the work is in a repository named on the task, or folder when it is one the computer shares as a repository. When the person wants a pull request (“make branch A, open a PR against testing, merge it”), pass branch and pullRequest {base, merge}: Ensemble pushes the branch, opens the pull request into any branch they name and merges it (merge: auto when they say to merge it; ask to confirm on Needs me first; never to leave it open). With the profile's git choice No limits the agent itself may also commit, push any branch and open or merge pull requests; its questions reach the person. Pass session (an id from hub_list_agent_sessions) to do the task in that agent session: same agent, computer and folder, and the agent continues its own conversation. Pass where: cloud to run it in the agent's own cloud on their plan (Codex cloud, Copilot cloud agent, Cursor cloud agents, Claude Code on the web) when they ask. Always waits for Apply.",
     input: AssignInput,
     isWrite: true,
     risk: "medium",
@@ -365,8 +391,12 @@ export const agentAssignTools = [
       }
       if (!created) throw new ToolBlockedError("That task is not on the board.");
       const place = found.where.computer ? ` on ${found.where.computer.name}` : "";
+      const cloudName = cloudOf(found);
+      const offline = found.where.computer && !found.where.computer.online ? " That computer is offline; the run starts when it is back." : "";
       return toolOk(
-        `Assigned “${found.title}” to ${engineName(found.engine)}${place} with the “${found.profile.name}” profile.${found.where.computer && !found.where.computer.online ? " That computer is offline; the run starts when it is back." : ""}`,
+        cloudName
+          ? `Sent “${found.title}” to ${cloudName}, started from ${found.where.computer?.name ?? "this computer"} with the “${found.profile.name}” profile. It keeps going there when that computer is off.${offline}`
+          : `Assigned “${found.title}” to ${engineName(found.engine)}${place} with the “${found.profile.name}” profile.${offline}`,
         { jobId: created.jobId, taskId: found.body.taskId, agent: engineName(found.engine), computer: found.where.computer?.name ?? null, profile: found.profile.name },
         { href: `/tasks/${found.body.taskId}`, invalidate: ["tasks", "workspace"] },
       );
