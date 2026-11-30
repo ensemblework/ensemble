@@ -166,7 +166,7 @@ test("the same failure twice asks the lead to decide; three times asks the owner
   assert.equal(stepById(draft, "testA")!.attempts.at(-1)!.repair, "judgement");
 });
 
-test("a different failure after a repair is repaired again (no fixed round limit)", () => {
+test("a different failure after a repair is repaired again while the work's checks have room (no round limit of their own; plans.maxChecks bounds them)", () => {
   const draft = incident();
   settle(draft, NOW);
   finish(draft, "buildA", { status: "done", result: "Built.", report: built("c1") }, NOW);
