@@ -888,6 +888,11 @@ export type AgentJob = {
   yours?: boolean;
   deviceOnline?: boolean | null;
   deviceRevoked?: boolean;
+  /** When its computer was last seen: a cloud run says how long ago its computer last synced it. */
+  deviceLastSeenAt?: string | null;
+  /** A cloud run (docs/43): the agent whose cloud it runs in, and its state as its computer last read it. */
+  cloudAgent?: import("@ensemble/shared-types").CloudAgent | null;
+  cloud?: import("@ensemble/shared-types").CloudRunState | null;
   folderLabel?: string | null;
   results?: Array<{ kind: "pr" | "commit" | "branch"; url: string; sha?: string }>;
   cancelRequestedAt?: string | null;
@@ -1051,6 +1056,10 @@ export type AssignInput = {
   deviceId?: string;
   folderLabel?: string;
   place?: import("@ensemble/shared-types").RunPlace;
+  /** `cloud`: in the coding agent's own cloud on the person's plan, started from `deviceId` (docs/43). */
+  target?: "computer" | "cloud";
+  /** A cloud run's Codex environment, starting branch and pull request choice. */
+  cloud?: import("@ensemble/shared-types").CloudPlace;
   /**
    * End the run in a pull request into `base` that Ensemble pushes, opens and merges as `merge` says.
    * The server then allows commits, turns the internet on, and uses `branch` (or a name it picks).
@@ -1410,9 +1419,17 @@ export type SubscriptionComputer = {
   agents: SubscriptionAgent[];
   /** Agents' apps there that come without the agent (the Cursor app, VS Code with Copilot). */
   apps?: AgentApp[];
+  /** It starts runs in the agents' own clouds (docs/43), and which clouds it can start one in now. */
+  startsCloudRuns?: boolean;
+  cloud?: import("@ensemble/shared-types").CloudAgentState[];
 };
 
-export type SubscriptionsView = { computers: SubscriptionComputer[]; preferred: string | null };
+export type SubscriptionsView = {
+  computers: SubscriptionComputer[];
+  preferred: string | null;
+  /** Cloud runs started from Ensemble in each agent's cloud in the last 24 hours. */
+  cloudStarted?: Partial<Record<import("@ensemble/shared-types").CloudAgent, number>>;
+};
 
 export type ModelCatalog = {
   providers: Array<{

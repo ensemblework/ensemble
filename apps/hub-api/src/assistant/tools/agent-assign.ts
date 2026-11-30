@@ -5,7 +5,8 @@
  * (docs/25). The assistant never runs commands itself.
  */
 import { z } from "zod";
-import { CODE_ENGINES, isCodeEngine, pickRunProfile, runPlaceLabel, runPlaceProblem, type RunPlace, type RunProfile } from "@ensemble/shared-types";
+import { CLOUD_OFFERS, CODE_ENGINES, isCloudAgent, isCodeEngine, parseCloudAgents, pickRunProfile, runPlaceLabel, runPlaceProblem, type RunPlace, type RunProfile } from "@ensemble/shared-types";
+import { cloudRefusal } from "../../cloud/request.js";
 import { deviceOnline, serverRunnerEnabled } from "../../devices/constants.js";
 import { deviceEngines, deviceOpensPullRequests, folderLabels, repositoryLabels } from "../../devices/labels.js";
 import { repoAddress, repoBranch } from "../../devices/assign.js";
@@ -21,7 +22,7 @@ import { engineName, profileLine } from "./code.js";
 const Engine = z.enum(["ensemble", ...CODE_ENGINES]);
 const PAIR_A_COMPUTER = "Pair a computer first: Settings → Connected computers (/settings?tab=connections#devices), or install the desktop app or the CLI and sign in.";
 
-export type Computer = { id: string; name: string; platform: string; online: boolean; folders: string[]; repositories: string[]; engines: string[]; pullRequests: boolean };
+export type Computer = { id: string; name: string; platform: string; online: boolean; folders: string[]; repositories: string[]; engines: string[]; pullRequests: boolean; clouds: string[] };
 
 /** The person's paired computers, most recently seen first. In a shared space, their own ones. */
 export async function pairedComputers(ctx: ToolContext): Promise<Computer[]> {
@@ -40,6 +41,8 @@ export async function pairedComputers(ctx: ToolContext): Promise<Computer[]> {
     repositories: repositoryLabels(row.capabilities),
     engines: deviceEngines(row.capabilities),
     pullRequests: deviceOpensPullRequests(row.capabilities),
+    // The agents' own clouds it can start a run in now (docs/43).
+    clouds: parseCloudAgents(row.capabilities).filter((cloud) => cloud.ready).map((cloud) => CLOUD_OFFERS[cloud.id].name),
   }));
 }
 
@@ -138,6 +141,10 @@ export const AssignInput = z
       })
       .optional()
       .describe("When the person wants the work to end in a pull request Ensemble opens (and merges if they say so) after the agent finishes. Without it the agent can still push, open and merge pull requests itself when the instructions ask (git choice No limits)."),
+    where: z
+      .enum(["computer", "cloud"])
+      .optional()
+      .describe("cloud only when the person asks to run it in the agent's own cloud (“run it in Codex cloud”, “give it to Copilot's cloud agent”, “on Cursor's cloud”, “Claude Code on the web”): it starts from their computer and keeps going when that computer is off. computer when they ask for their computer. Leave out to follow the profile."),
   })
   .strict();
 export type AssignInput = z.infer<typeof AssignInput>;
@@ -152,6 +159,8 @@ export async function plan(ctx: ToolContext, input: AssignInput): Promise<Plan> 
   const session = input.session ? await resolveSession(ctx.prisma, { space: ctx.userId, runner: actorFor(ctx.userId) }, input.session) : null;
   if (input.session && !session) throw new ToolBlockedError("That agent session is not one of theirs, or no longer exists.", "List them again with hub_list_agent_sessions.");
   const engine = session?.agent ?? input.agent ?? profile.engine;
+  // The agent's own cloud (docs/43): asked for, or the profile's, for the profile's own agent.
+  const inCloud = !session && (input.where === "cloud" || (input.where === undefined && profile.target === "cloud" && engine === profile.engine));
   // The place first: a named folder, repository or session wins over the profile's saved folder.
   const saved = savedFolderOf(profile, { ...input, session });
   const place = saved ?? (!session && !input.folder?.trim() && !input.repoUrl?.trim() && input.place === "checkout" ? { kind: "checkout" as const } : undefined);
@@ -220,7 +229,13 @@ export async function plan(ctx: ToolContext, input: AssignInput): Promise<Plan> 
     ...(kind === "code" && input.branch?.trim() ? { branchMode: "new" as const, branch: input.branch.trim() } : {}),
     // A link to a branch (`…/tree/testing`) is that branch, checked out as it is, unless a branch or a pull request was named.
     ...(kind === "code" && !input.branch?.trim() && !(input.pullRequest ?? profile.pullRequest) && input.repoUrl && repoBranch(input.repoUrl) ? { branchMode: "existing" as const, branch: repoBranch(input.repoUrl)! } : {}),
+    // A cloud run delivers its own way (a branch, a pull request or a diff there): no pull request of Ensemble's.
+    ...(inCloud ? { target: "cloud" as const, pullRequest: undefined, cloud: { ...(engine === profile.engine ? profile.cloud : {}), ...(input.repoUrl && repoBranch(input.repoUrl) ? { base: repoBranch(input.repoUrl)! } : {}) } } : {}),
   });
+  if (inCloud) {
+    const refusal = cloudRefusal(body);
+    if (refusal) throw new ToolBlockedError(refusal);
+  }
   // Another maker's model in an agent that runs one maker's (GPT-6.1 Sol in Claude Code) is refused before a run is made.
   if (isCodeEngine(engine) && body.model) {
     const device = where.deviceId ? await ctx.prisma.device.findUnique({ where: { id: where.deviceId }, select: { capabilities: true } }) : null;
@@ -244,6 +259,10 @@ export function describePlan(found: Plan): string {
   const pull = found.body.pullRequest
     ? ` · then a pull request${found.body.branch ? ` from ${found.body.branch}` : ""} into ${found.body.pullRequest.base || "the default branch"}, ${found.body.pullRequest.merge === "auto" ? "merged when its checks pass" : found.body.pullRequest.merge === "ask" ? "merged if you approve on Needs me" : "left open"}`
     : "";
+  if (found.body.target === "cloud" && isCloudAgent(found.engine)) {
+    const from = found.where.computer ? `, started from ${found.where.computer.name}${found.where.computer.online ? "" : " (offline now: it starts when that computer is back)"}` : "";
+    return `Run “${found.title}” in ${CLOUD_OFFERS[found.engine].name}${from}${work} · profile ${profileLine(found.profile)}`;
+  }
   return `Assign “${found.title}” to ${engineName(found.engine)} ${place}${work} · profile ${profileLine(found.profile)}${mode}${pull}`;
 }
 
@@ -289,7 +308,7 @@ export const agentAssignTools = [
     name: "hub_list_agent_options",
     area: "tasks",
     description:
-      "Before assigning a task to an agent: the person's run profiles (which one is the default, and what each allows) and their paired computers (online or not, the folder names each one shares, which of those are shared as repositories, the coding agents it can run, and the branches it opens pull requests into). Read this when they name a profile or computer, or ask what is available.",
+      "Before assigning a task to an agent: the person's run profiles (which one is the default, and what each allows) and their paired computers (online or not, the folder names each one shares, which of those are shared as repositories, the coding agents it can run, the branches it opens pull requests into, and the agents' own clouds it can start a run in). Read this when they name a profile or computer, or ask what is available.",
     input: z.object({}).strict(),
     isWrite: false,
     risk: "low",
@@ -309,7 +328,7 @@ export const agentAssignTools = [
       }));
       return toolOk(`${profiles.length} run profile(s), ${computers.length} paired computer(s).`, {
         profiles,
-        computers: computers.map(({ id, name, platform, online, folders, repositories, engines, pullRequests }) => ({ id, name, platform, online, folders, repositories, engines, pullRequests })),
+        computers: computers.map(({ id, name, platform, online, folders, repositories, engines, pullRequests, clouds }) => ({ id, name, platform, online, folders, repositories, engines, pullRequests, clouds })),
         serverRuns: serverRunnerEnabled(),
       });
     },

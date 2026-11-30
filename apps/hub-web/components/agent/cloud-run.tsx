@@ -1,0 +1,186 @@
+"use client";
+
+/**
+ * Cloud runs in the Hub (docs/43): in Assign, the computer that starts the run, what it costs and where it
+ * works; on a run's card, where to open it and when its computer last read it from the agent's cloud.
+ */
+import { ArrowUpRight, Cloud, GitPullRequest } from "lucide-react";
+import { CLOUD_OFFERS, type CloudAgent, type CloudPlace, type UsageWindow } from "@ensemble/shared-types";
+import type { AgentJob } from "@/lib/api";
+import type { CloudStarter } from "@/lib/cloud-runs";
+import { cloudSyncLine } from "@/lib/cloud-runs";
+import { InfoTip, Toggle, cx } from "../ui";
+import { UsageLine } from "./agent-picker";
+
+/** Under Runs on: which computer starts it, how the plan counts it, and how many Ensemble started there today. */
+export function CloudRunNote({
+  agent,
+  starters,
+  starterId,
+  onStarter,
+  limits,
+  startedToday,
+}: {
+  agent: CloudAgent;
+  starters: CloudStarter[];
+  starterId: string;
+  onStarter: (id: string) => void;
+  limits?: UsageWindow[];
+  startedToday?: number;
+}) {
+  const offer = CLOUD_OFFERS[agent];
+  const starter = starters.find((row) => row.id === starterId) ?? null;
+  const tip = `${offer.usage}${offer.alsoUses ? ` It also uses ${offer.alsoUses}.` : ""} Plans: ${offer.plans}. It runs with the cloud's own model and settings. Where the work lands: ${offer.lands}. ${offer.follows ? `Ensemble reads it from ${offer.name} whenever that computer is online, and catches up after the computer was off.` : "Ensemble cannot read its progress: follow it there."}`;
+  return (
+    <div className="mt-2 space-y-1.5 rounded-md bg-panel px-2.5 py-2 text-[12px] leading-[17px] text-muted" data-testid="assign-cloud-note">
+      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+        <Cloud size={13} className="shrink-0 text-accent" aria-hidden />
+        <span>Starts from</span>
+        {starters.length > 1 ? (
+          <select aria-label="Computer that starts it" value={starterId} onChange={(event) => onStarter(event.target.value)} className="field h-7 py-0 text-[12px]">
+            {starters.map((row) => (
+              <option key={row.id} value={row.id}>
+                {row.name}
+                {row.online ? "" : " (offline)"}
+                {row.state && !row.state.ready ? " · not ready" : ""}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="font-medium text-ink">{starter?.name ?? "your computer"}</span>
+        )}
+        <span>{offer.follows ? "and keeps going when it is off." : "in a terminal window there."}</span>
+        <InfoTip text={tip} label={`About ${offer.name}`} />
+      </div>
+      {starter && !starter.online ? <div>{starter.name} is offline: the run starts when it is back.</div> : null}
+      {limits?.length ? (
+        <div className="-mx-2.5" title={offer.sharedLimits ? "The same limits as the agent on your computer" : undefined}>
+          <UsageLine windows={limits} />
+        </div>
+      ) : null}
+      {startedToday ? <div className="text-faint">{startedToday} started from Ensemble in the last 24 hours</div> : null}
+    </div>
+  );
+}
+
+/** Where a cloud run works: the Codex environment, the repository or a shared folder, the branch, and Cursor's pull request. */
+export function CloudPlaceFields({
+  agent,
+  computer,
+  folders,
+  folderLabel,
+  onFolder,
+  repo,
+  onRepo,
+  value,
+  onChange,
+  environments,
+}: {
+  agent: CloudAgent;
+  computer: string;
+  folders: string[];
+  folderLabel: string;
+  onFolder: (label: string) => void;
+  repo: string;
+  onRepo: (repo: string) => void;
+  value: CloudPlace;
+  onChange: (value: CloudPlace) => void;
+  environments: Array<{ id: string; label: string | null }>;
+}) {
+  const offer = CLOUD_OFFERS[agent];
+  const folderOnly = offer.where === "folder";
+  return (
+    <div className="space-y-2.5" data-testid="assign-cloud-place">
+      {agent === "codex" ? (
+        <label className="block">
+          <span className="mb-1 flex items-center gap-1.5 text-[12px] text-muted">
+            Codex environment
+            <InfoTip text={`The environment in Codex it runs in, which names the repository. Empty: the one named after the repository, or your only one. Set environments up at ${offer.setup.url}.`} />
+          </span>
+          <input
+            list="assign-codex-environments"
+            aria-label="Codex environment"
+            value={value.environment ?? ""}
+            onChange={(event) => onChange({ ...value, environment: event.target.value })}
+            placeholder="Matches the repository"
+            className="field w-full"
+          />
+          <datalist id="assign-codex-environments">
+            {environments.map((env) => (
+              <option key={env.id} value={env.label ?? env.id} />
+            ))}
+          </datalist>
+        </label>
+      ) : null}
+      <div className={cx("grid grid-cols-1 gap-2.5", !folderOnly && "sm:grid-cols-2")}>
+        {!folderOnly ? (
+          <label className="block">
+            <span className="mb-1 flex items-center gap-1.5 text-[12px] text-muted">
+              Repository
+              <InfoTip text="The GitHub repository it clones. Empty: the folder's remote, or the repository linked to the task." />
+            </span>
+            <input aria-label="Repository" value={repo} onChange={(event) => onRepo(event.target.value)} placeholder="owner/repo" className="field w-full font-mono text-[12.5px]" />
+          </label>
+        ) : null}
+        <label className="block">
+          <span className="mb-1 flex items-center gap-1.5 text-[12px] text-muted">
+            Folder on {computer}
+            <InfoTip text={folderOnly ? "Claude Code starts the cloud session from this folder: its GitHub remote and current branch. Push your commits first." : "Optional. Its GitHub remote and current branch are used when no repository or branch is named."} />
+          </span>
+          <select aria-label="Folder for the cloud run" value={folderLabel} onChange={(event) => onFolder(event.target.value)} className="field w-full">
+            <option value="">{folders.length ? (folderOnly ? "Choose a shared folder…" : "None") : `${computer} has not shared a folder`}</option>
+            {folders.map((label) => (
+              <option key={label} value={label}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <label className="block">
+        <span className="mb-1 flex items-center gap-1.5 text-[12px] text-muted">
+          Starting branch
+          <InfoTip text="The branch the run starts from. Empty: the folder's current branch, else the repository's default." />
+        </span>
+        <input aria-label="Starting branch" value={value.base ?? ""} onChange={(event) => onChange({ ...value, base: event.target.value })} placeholder="Default branch" className="field w-full font-mono text-[12.5px]" />
+      </label>
+      {agent === "cursor-agent" ? (
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-[12.5px] font-medium">Open a pull request when it finishes</span>
+          <Toggle checked={value.pullRequest !== false} onChange={(checked) => onChange({ ...value, pullRequest: checked })} label="Open a pull request when it finishes" />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** On a cloud run's card: open it where it runs, its pull request, and when its computer last read it. */
+export function CloudRunLine({ job, compact = false }: { job: AgentJob; compact?: boolean }) {
+  if (!job.cloud) return null;
+  const offer = CLOUD_OFFERS[job.cloud.agent];
+  const sync = cloudSyncLine(job);
+  const live = ["claimed", "running", "waiting_approval", "stopping"].includes(job.status);
+  const progress = live && job.cloud.progress?.trim() ? job.cloud.progress.trim() : null;
+  const pullRequest = job.cloud.pullRequest && !(job.results ?? []).some((result) => result.url.replace(/\/$/, "") === job.cloud!.pullRequest!.replace(/\/$/, "")) ? job.cloud.pullRequest : null;
+  return (
+    <div className={cx("space-y-0.5", compact ? "text-[11.5px]" : "text-[12px]")} data-testid="job-cloud" onClick={(event) => event.stopPropagation()}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <a href={job.cloud.url ?? offer.home} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">
+          <Cloud size={12} aria-hidden /> Open in {offer.name} <ArrowUpRight size={11} aria-hidden />
+        </a>
+        {pullRequest ? (
+          <a href={pullRequest} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">
+            <GitPullRequest size={12} aria-hidden /> Pull request
+          </a>
+        ) : null}
+        {job.cloud.diff && job.cloud.diff.files ? (
+          <span className="text-faint">
+            {job.cloud.diff.files} file{job.cloud.diff.files === 1 ? "" : "s"} <span className="text-ok">+{job.cloud.diff.added}</span> <span className="text-danger">−{job.cloud.diff.removed}</span>
+          </span>
+        ) : null}
+      </div>
+      {progress ? <div className="line-clamp-2 text-muted">{progress}</div> : null}
+      {sync ? <div className="text-faint">{sync}</div> : null}
+    </div>
+  );
+}

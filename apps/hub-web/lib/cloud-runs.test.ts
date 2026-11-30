@@ -1,0 +1,37 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { cleanCloudPlace, cloudBlocker, cloudJobTone, cloudStarters, cloudSyncLine } from "./cloud-runs";
+
+const ready = (id: string) => ({ id, ready: true, checkedAt: "2026-11-30T10:00:00.000Z" });
+
+test("the computers that start an agent's cloud: ones that can now and are online first; older Ensembles left out", () => {
+  const starters = cloudStarters("codex", [
+    { id: "old", name: "Old", online: true, capabilities: { engines: ["codex"] } },
+    { id: "away", name: "Away", online: false, capabilities: { cloudRuns: 1, cloudAgents: [ready("codex")] } },
+    { id: "blocked", name: "Blocked", online: true, capabilities: { cloudRuns: 1, cloudAgents: [{ id: "codex", ready: false, problem: "Sign in to Codex with ChatGPT first.", checkedAt: "x" }] } },
+    { id: "here", name: "Here", online: true, capabilities: { cloudRuns: 1, cloudAgents: [ready("codex")] } },
+  ]);
+  assert.deepEqual(starters.map((row) => row.id), ["here", "away", "blocked"]);
+  const blocked = starters.find((row) => row.id === "blocked")!;
+  assert.match(cloudBlocker({ agent: "codex", starter: blocked, folderLabel: "", repo: "", place: {} })?.text ?? "", /Blocked cannot start Codex cloud yet: Sign in to Codex with ChatGPT first\./);
+  assert.equal(cloudBlocker({ agent: "codex", starter: starters[0]!, folderLabel: "", repo: "octo/app", place: {} }), null);
+  assert.equal(cloudBlocker({ agent: "claude-code", starter: starters[0]!, folderLabel: "", repo: "", place: {} })?.field, "place");
+  assert.equal(cloudBlocker({ agent: "copilot-cli", starter: starters[0]!, folderLabel: "", repo: "not a repo", place: {} })?.field, "place");
+  assert.equal(cloudBlocker({ agent: "codex", starter: null, folderLabel: "", repo: "", place: {} })?.field, "run-on");
+});
+
+test("a cloud run's card follows the cloud, and says how long ago its computer last synced it", () => {
+  const cloud = { agent: "codex" as const, ref: "t", url: "https://chatgpt.com/codex/tasks/t", status: "running" as const, startedAt: new Date().toISOString(), syncedAt: new Date(Date.now() - 2 * 3600_000).toISOString() };
+  assert.deepEqual(cloudJobTone({ status: "queued", cloudAgent: "codex", cloud: null, deviceName: "Studio", deviceOnline: false }), { label: "Waiting for Studio to start it in Codex cloud", tone: "gray" });
+  assert.deepEqual(cloudJobTone({ status: "running", cloudAgent: "codex", cloud, deviceName: "Studio", deviceOnline: false }), { label: "Working in Codex cloud", tone: "blue" });
+  assert.equal(cloudJobTone({ status: "running", cloudAgent: null, cloud: null, deviceName: "Studio", deviceOnline: true }), null);
+  assert.match(cloudSyncLine({ status: "running", cloud, deviceName: "Studio", deviceOnline: false }) ?? "", /^Studio is offline\. It keeps running in Codex cloud; last synced 2 h ago/);
+  assert.equal(cloudSyncLine({ status: "running", cloud, deviceName: "Studio", deviceOnline: true }), "Synced 2 h ago through Studio");
+  assert.equal(cloudSyncLine({ status: "succeeded", cloud: { ...cloud, status: "finished" }, deviceName: "Studio", deviceOnline: true }), null);
+});
+
+test("a cloud run sends only the choices its agent takes", () => {
+  assert.deepEqual(cleanCloudPlace("codex", { environment: " octo/app ", base: "", pullRequest: true }), { environment: "octo/app" });
+  assert.deepEqual(cleanCloudPlace("cursor-agent", { environment: "x", base: "main" }), { base: "main", pullRequest: true });
+  assert.deepEqual(cleanCloudPlace("copilot-cli", { pullRequest: false }), {});
+});

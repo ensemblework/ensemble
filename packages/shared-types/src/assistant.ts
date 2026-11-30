@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ToolsOff } from "./tools-off.js";
 import { AutonomyLevel } from "./enums.js";
 import { CODE_ENGINES, ContextTier } from "./subscriptions.js";
+import { CloudPlace } from "./cloud-runs.js";
 
 export const AssistantToolArea = z.enum(["tasks", "projects", "context", "skills", "reminders", "runs", "apps"]);
 export type AssistantToolArea = z.infer<typeof AssistantToolArea>;
@@ -434,6 +435,13 @@ export const RunProfile = z.object({
   toolsOff: ToolsOff.optional(),
   /** Roles (beta): this profile's agent and model per kind of delegated work, over the global ones. Used only while Roles are on. */
   roles: RoleMap.optional(),
+  /**
+   * Where runs go: the profile's computer (unset), or the agent's own cloud on the person's plan, started
+   * from that computer (cloud-runs.ts, docs/43). Only for an agent whose vendor has a cloud.
+   */
+  target: z.enum(["computer", "cloud"]).optional(),
+  /** A cloud run's Codex environment, starting branch and pull request choice. */
+  cloud: CloudPlace.optional(),
 });
 export type RunProfile = z.infer<typeof RunProfile>;
 export const MAX_RUN_PROFILES = 3;

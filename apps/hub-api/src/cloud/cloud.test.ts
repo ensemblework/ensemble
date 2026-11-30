@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { cloudRefusal } from "./request.js";
+import { codexEnvironments, codexTaskFrom, diffFiles, parseCodexList, pickCodexEnvironment } from "./computer/codex.js";
+import { copilotCreated, ghVersionOk, parseCopilotSessions, sessionForJob } from "./computer/copilot.js";
+import { cursorLog } from "./computer/cursor.js";
+import { cloudPrompt } from "./computer/prompt.js";
+import { logChunks } from "./computer/run.js";
+import { CloudStartError } from "./computer/tool.js";
+
+test("Codex cloud's list, task link and diff are read as codex cloud prints them", () => {
+  const listed = parseCodexList(
+    JSON.stringify({
+      tasks: [
+        { id: "task_e_1", url: "https://chatgpt.com/codex/tasks/task_e_1", title: "Fix login", status: "ready", updated_at: "2026-11-30T10:00:00Z", environment_id: "env_1", environment_label: "octo/app", summary: { files_changed: 2, lines_added: 10, lines_removed: 3 }, is_review: false, attempt_total: 1 },
+        { id: "task_e_2", status: "pending", environment_id: "env_2", environment_label: null, summary: {} },
+        { title: "no id" },
+      ],
+      cursor: "next",
+    }),
+  );
+  assert.equal(listed.tasks.length, 2);
+  assert.deepEqual(listed.tasks[0]!.summary, { files: 2, added: 10, removed: 3 });
+  assert.equal(listed.cursor, "next");
+  assert.deepEqual(parseCodexList("not json"), { tasks: [], cursor: null });
+  assert.deepEqual(codexEnvironments(listed.tasks), [{ id: "env_1", label: "octo/app" }, { id: "env_2", label: null }]);
+  assert.deepEqual(codexTaskFrom("Reading query from stdin...\nhttps://chatgpt.com/codex/tasks/task_e_9\n"), { id: "task_e_9", url: "https://chatgpt.com/codex/tasks/task_e_9" });
+  assert.equal(codexTaskFrom("error: environment 'x' not found"), null);
+  const files = diffFiles("diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@\n-old\n+new\n+more\ndiff --git a/b.md b/b.md\n+line\n");
+  assert.deepEqual(files, [{ path: "src/a.ts", added: 2, removed: 1 }, { path: "b.md", added: 1, removed: 0 }]);
+});
+
+test("a Codex environment is the one named, else the one named after the repository, else the only one", () => {
+  const known = [{ id: "env_1", label: "octo/app" }, { id: "env_2", label: "site" }];
+  assert.equal(pickCodexEnvironment("Mine", "octo/app", known), "Mine");
+  assert.equal(pickCodexEnvironment(undefined, "Octo/App", known), "env_1");
+  assert.equal(pickCodexEnvironment(undefined, "octo/site", known), "env_2");
+  assert.equal(pickCodexEnvironment(undefined, "octo/other", [{ id: "env_9", label: "x" }]), "env_9");
+  assert.throws(() => pickCodexEnvironment(undefined, "octo/other", known), (error: unknown) => error instanceof CloudStartError && /octo\/app, site/.test(error.message));
+  assert.throws(() => pickCodexEnvironment(undefined, "octo/other", []), /chatgpt\.com\/codex\/settings\/environments/);
+});
+
+test("Copilot's cloud agent: gh's version, what create printed, and a queued job paired with its session", () => {
+  assert.equal(ghVersionOk("gh version 2.104.0 (2026-11-12)"), true);
+  assert.equal(ghVersionOk("gh version 2.80.0"), true);
+  assert.equal(ghVersionOk("gh version 2.79.9"), false);
+  assert.equal(ghVersionOk("nothing"), false);
+  assert.deepEqual(copilotCreated("https://github.com/octo/app/pull/12/agent-sessions/abc-123\n"), { session: "abc-123", pullRequest: "https://github.com/octo/app/pull/12", url: "https://github.com/octo/app/pull/12/agent-sessions/abc-123", job: null });
+  assert.equal(copilotCreated("job 77f queued. View progress: https://github.com/copilot/agents\n").job, "77f");
+  const sessions = parseCopilotSessions(
+    JSON.stringify([
+      { id: "s-old", state: "completed", repository: "octo/app", createdAt: "2026-11-30T09:00:00Z" },
+      { id: "s-other", state: "queued", repository: "octo/site", createdAt: "2026-11-30T10:00:30Z" },
+      { id: "s-taken", state: "queued", repository: "octo/app", createdAt: "2026-11-30T10:00:10Z" },
+      { id: "s-mine", state: "in_progress", repository: "OCTO/app", createdAt: "2026-11-30T10:00:20Z", pullRequestUrl: "https://github.com/octo/app/pull/3" },
+    ]),
+  );
+  assert.equal(sessions.length, 4);
+  assert.equal(sessionForJob(sessions, { repo: "octo/app", startedAt: "2026-11-30T10:00:00Z", taken: new Set(["s-taken"]) })?.id, "s-mine");
+  assert.equal(sessionForJob(sessions, { repo: "octo/none", startedAt: "2026-11-30T10:00:00Z", taken: new Set() }), null);
+  assert.equal(parseCopilotSessions(JSON.stringify({ id: "one", state: "queued" }))[0]?.id, "one", "view --json prints one object");
+});
+
+test("a cloud run's log goes in posts of whole lines, numbered from where the last one ended", () => {
+  const lines = Array.from({ length: 5 }, (_, index) => `line ${index}`);
+  assert.deepEqual(logChunks(lines, 2), [{ seqFrom: 2, seqTo: 4, text: "line 2\nline 3\nline 4\n" }]);
+  assert.deepEqual(logChunks(lines, 5), []);
+  const long = Array.from({ length: 30 }, () => "x".repeat(5000));
+  const chunks = logChunks(long, 0);
+  assert.ok(chunks.length > 1);
+  assert.equal(chunks[0]!.seqFrom, 0);
+  assert.equal(chunks[1]!.seqFrom, chunks[0]!.seqTo + 1);
+  assert.equal(chunks.at(-1)!.seqTo, 29);
+  assert.equal(cursorLog([{ type: "user_message", text: "Fix it" }, { type: "assistant_message", text: "Done." }, { type: "assistant_message", text: " " }]), "You: Fix it\n\nCursor: Done.\n");
+});
+
+test("the cloud run's prompt is the task, with where it runs and what it cannot reach; Claude's is kept short", () => {
+  const spec = { title: "Fix login", task: { title: "Fix login", description: "The form fails.", page: "Steps: open /login." }, instructions: "Add a test.", attachments: [{ id: "00000000-0000-0000-0000-000000000001", filename: "trace.log", byteSize: 10 }] };
+  const prompt = cloudPrompt(spec, "codex", "octo/app");
+  assert.match(prompt, /^# Fix login/);
+  assert.match(prompt, /Steps: open \/login\./);
+  assert.match(prompt, /## For this attempt\nAdd a test\./);
+  assert.match(prompt, /runs in Codex cloud on octo\/app/);
+  assert.match(prompt, /not here: trace\.log/);
+  const big = cloudPrompt({ ...spec, task: { ...spec.task, page: "p".repeat(20_000) } }, "claude-code", "octo/app");
+  assert.ok(big.length <= 8000, String(big.length));
+  assert.match(big, /How this run works/);
+});
+
+test("a cloud run is refused where it cannot be one, with what to change", () => {
+  assert.match(cloudRefusal({ engine: "grok-cli", deviceId: "d" }, false) ?? "", /no cloud runs/);
+  assert.match(cloudRefusal({ engine: "ensemble", deviceId: "d" }, false) ?? "", /coding agent's/);
+  assert.match(cloudRefusal({ engine: "codex" }, false) ?? "", /Choose it under Runs on/);
+  assert.equal(cloudRefusal({ engine: "codex" }, true), null, "on the person's own computer it starts there");
+  assert.match(cloudRefusal({ engine: "codex", deviceId: "d", continueFromJobId: "x" }, false) ?? "", /cannot continue/);
+  assert.match(cloudRefusal({ engine: "codex", deviceId: "d", pullRequest: { base: "" } }, false) ?? "", /Turn the pull request off/);
+  assert.match(cloudRefusal({ engine: "claude-code", deviceId: "d" }, false) ?? "", /folder/);
+  assert.equal(cloudRefusal({ engine: "claude-code", deviceId: "d", folderLabel: "app" }, false), null);
+  assert.equal(cloudRefusal({ engine: "copilot-cli", deviceId: "d" }, false), null);
+});

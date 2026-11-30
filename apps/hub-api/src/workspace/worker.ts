@@ -18,6 +18,7 @@ import { endOpenRuns } from "../devices/settle.js";
 import { executeJob } from "./agent.js";
 import { INTERRUPTED_MESSAGE, Interruption, SHUTDOWN } from "./lifecycle.js";
 import { claimQueuedJob } from "./queue-policy.js";
+import { LOCAL_CLOUD_OWNER } from "../cloud/request.js";
 import { killGroup } from "./runner.js";
 
 const DEVICE_LIVE = ["claimed", "running", "waiting_approval", "stopping"] as const;
@@ -166,10 +167,11 @@ export function kick(): void {
 export async function recoverServerJobs(app: FastifyInstance): Promise<void> {
   const stale = await app.prisma.workspaceJob.findMany({
     where: { deviceId: null, status: { in: ["running", "stopping", "waiting_approval"] } },
-    select: { id: true, taskId: true, userId: true, deviceId: true },
+    select: { id: true, taskId: true, userId: true, deviceId: true, leaseOwner: true },
   });
   for (const job of stale) {
-    if (job.deviceId) continue;
+    // A cloud run of this computer's own Hub went on in the agent's cloud while this runtime was off (docs/43).
+    if (job.deviceId || job.leaseOwner === LOCAL_CLOUD_OWNER) continue;
     await markInterrupted(app, job);
   }
 }
@@ -271,6 +273,15 @@ export async function stopJob(app: FastifyInstance, userId: string, jobId: strin
     }
     askDeviceToStop(userId, { id: job.id, deviceId: job.deviceId });
     await appendLedger({ userId, actor: "me", action: "workspace.job.stop", taskId: job.taskId, payload: { jobId: job.id, was: job.status, deviceId: job.deviceId } });
+    sseHub.publish(userId, { event: "workspace", data: { id: job.id } });
+    return true;
+  }
+  // A cloud run of this computer's own Hub: stopped in the agent's cloud (or let go) by its next sync, which ends it here.
+  if (job.leaseOwner === LOCAL_CLOUD_OWNER && ["claimed", "running", "waiting_approval"].includes(job.status)) {
+    await app.prisma.workspaceJob.update({ where: { id: job.id }, data: { cancelRequestedAt: job.cancelRequestedAt ?? new Date(), progress: "Stopping" } });
+    const { syncLocalCloudRuns } = await import("../cloud/computer/local.js");
+    void syncLocalCloudRuns(app.prisma).catch(() => undefined);
+    await appendLedger({ userId, actor: "me", action: "workspace.job.stop", taskId: job.taskId, payload: { jobId: job.id, was: job.status, cloud: true } });
     sseHub.publish(userId, { event: "workspace", data: { id: job.id } });
     return true;
   }

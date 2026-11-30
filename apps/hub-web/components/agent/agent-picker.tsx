@@ -208,7 +208,7 @@ export function tuningLabel(choice: AgentChoice, model: PickerModel | null): str
   return [effort, context, choice.fast ? "Fast" : ""].filter(Boolean).join(" · ");
 }
 
-function UsageLine({ windows }: { windows: UsageWindow[] }) {
+export function UsageLine({ windows }: { windows: UsageWindow[] }) {
   return (
     <div className="flex flex-wrap gap-x-3 gap-y-1 px-2.5 pb-1 text-[11px] text-faint" data-testid="agent-usage">
       {windows.map((window) => (

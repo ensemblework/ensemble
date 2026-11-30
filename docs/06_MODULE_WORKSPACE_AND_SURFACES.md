@@ -14,7 +14,7 @@ Choose **Assign task** in Runs, or open Assign from the task you want to run. Ch
 
 Up to three saved profiles plus built-in Quick (Review only, Git No limits, the task's tier, the sandbox as Settings → Agents → Sandbox by default says). The default is the starred profile, else the first saved, else Quick; Quick assign, the CLI and the assistant (`hub_assign_to_agent`) use it unless another is named.
 
-**+ New profile** in the dialog saves the current choices as a profile; Settings → Agents → Run profiles creates one too, edits its agent, computer, folder, mode, Git, sandbox, internet and connected-app tools, sets the default, renames and deletes.
+**+ New profile** in the dialog saves the current choices as a profile; Settings → Agents → Run profiles creates one too, edits its agent, computer, folder, where it runs (the computer, or for Codex, GitHub Copilot, Cursor and Claude Code the agent's own cloud: `target`, `cloud`), mode, Git, sandbox, internet and connected-app tools, sets the default, renames and deletes.
 
 `RunProfile.place` is optional: absent or `{kind: "checkout"}` keeps its own checkout; `{kind: "folder", label, path?}` saves a folder on the profile's computer. Assign restores it, and **Save to** or **New profile** saves it. A dialog override affects only that run until saved. **Continue an earlier task** is never saved as a profile choice.
 
@@ -30,7 +30,7 @@ Only what can run is listed (signed in, key working), plus the current choice wi
 
 ### Runs on
 
-Permitted server execution or a paired computer; a coding agent goes to a computer that has it signed in. Queued work waits if that computer goes offline. A run in a profile's saved folder needs its computer online when assigned. Without a saved computer or folder, Ensemble's agent can research and write on the server
+Permitted server execution or a paired computer; a coding agent goes to a computer that has it signed in. For Codex, GitHub Copilot, Cursor and Claude Code, the agent's own cloud (Codex cloud, Copilot cloud agent, Cursor cloud agents, Claude Code on the web), started from a computer that starts cloud runs: then Where it works names the repository, folder, Codex environment and starting branch, and Mode and the computer's run settings are hidden ([43](43_CLOUD_RUNS.md)). Queued work waits if that computer goes offline. A run in a profile's saved folder needs its computer online when assigned. Without a saved computer or folder, Ensemble's agent can research and write on the server
 
 ### Kind
 
