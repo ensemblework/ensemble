@@ -421,9 +421,13 @@ export function workCharter(node: { charter: string | null; templateId: string |
   return charterOf(node).trim() || roleCharter(node)?.charter || "";
 }
 
-/** The crew templates whose charter became their role's (node/charters.ts): the text each shipped with just before. */
+/**
+ * The crew templates whose charter became their role's (node/charters.ts): the text each shipped with just before, as a
+ * node is told it now. `LEGACY_CHARTERS` keeps the words as shipped, for matching; what a node reads names Ensemble's web
+ * search only where it has it (a beta, node/web-beta.ts).
+ */
 const PRE_ROLE_CHARTERS: Readonly<Record<string, string>> = Object.fromEntries(
-  ["manager", "developer", "tester", "writer", "researcher"].flatMap((id) => (LEGACY_CHARTERS[id]?.[0] ? [[id, LEGACY_CHARTERS[id]![0]!]] : [])),
+  ["manager", "developer", "tester", "writer", "researcher"].flatMap((id) => (LEGACY_CHARTERS[id]?.[0] ? [[id, LEGACY_CHARTERS[id]![0]!.replace("the web (hub_web_search; ", "the web (your own web search, or hub_web_search when you have it; ")]] : [])),
 );
 
 /**

@@ -543,10 +543,12 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
       const nodeId = typeof (runContext.node as { nodeId?: unknown } | undefined)?.nodeId === "string" ? ((runContext.node as { nodeId: string }).nodeId) : null;
       const nodeFresh = Boolean(nodeId) && next.kind === "code" && isCodeEngine(next.provider) && runContext.chat !== true && !missionOf(next.context) && !next.repoUrl && !next.folderLabel && !next.continueFromJobId;
       const nodeSettings = nodeFresh ? await loadSettings(prisma, next.userId) : null;
-      // Whose web beta decides (node/web-beta.ts): a node's run follows the node's owner, any other run its own person.
-      const webSettingsOwner = async (node: string | null) => {
-        const owner = node ? ((await prisma.nodeAgent.findUnique({ where: { id: node }, select: { userId: true } }))?.userId ?? next.userId) : next.userId;
-        return owner === next.userId ? (runSettings ?? nodeSettings ?? (await loadSettings(prisma, owner))) : loadSettings(prisma, owner);
+      // Ensemble Node's web beta (node/web-beta.ts) is a node's: only a node's run (its sessions, its plan's steps) follows
+      // it, by the node's owner's setting. Any other run (the Hub's, Code's) keeps Ensemble's web tools, as before.
+      const nodeJob = Boolean(runContext.node) || Boolean(missionOf(next.context));
+      const nodeEnsembleWeb = async (): Promise<boolean> => {
+        const owner = nodeId ? ((await prisma.nodeAgent.findUnique({ where: { id: nodeId }, select: { userId: true } }))?.userId ?? next.userId) : next.userId;
+        return ensembleWebOn(owner === next.userId && nodeSettings ? nodeSettings : await loadSettings(prisma, owner));
       };
       const project =
         runSettings && next.task.projectId && runSettings.orchestration.projectFolders !== false
@@ -618,10 +620,10 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
         ...(missionOf(next.context) ? { mission: missionOf(next.context) } : {}),
         // A node's session run outside a plan keeps what its agent left running (engines/registry.ts `stopsLeftovers`).
         ...(stopsLeftovers(next.context) ? {} : { keepsProcesses: true }),
-        // Ensemble's web search and reading, a beta off unless the person turned it on (node/web-beta.ts): off, the run's
-        // Ensemble tools leave out the computer's web_search, web_read and web_map (a node's sessions and plan steps,
-        // and any other run of theirs). Older computers ignore it.
-        ensembleWeb: ensembleWebOn(await webSettingsOwner(nodeId)),
+        // A node's run only: Ensemble's web search and reading, a beta off unless the node's owner turned it on
+        // (node/web-beta.ts). Off, the run's tools leave out the computer's web_search, web_read and web_map, and Ensemble's
+        // own agent its web_search and fetch_url. Any other run carries nothing and keeps them. Older computers ignore it.
+        ...(nodeJob ? { ensembleWeb: await nodeEnsembleWeb() } : {}),
         // Older computers ignore it and work in a new folder, as before.
         ...(project ? { project } : {}),
         // Older computers ignore these and start a new session, as before.

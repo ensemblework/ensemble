@@ -1242,6 +1242,26 @@ test("a model call past its limit ends the turn with which model and how long, n
   assert.equal(notice.body, "GPT-6.1 Sol did not answer within 15 minutes, so I stopped waiting. Ask again, or try a narrower question.");
 });
 
+test("Ensemble Node's web beta is a node's: a Hub research run on a computer keeps web_search and fetch_url with the setting at its default", async () => {
+  const mira = await person("Mira");
+  const { key, laptop } = await laptopFor(mira);
+  const task = await h.prisma.task.create({ data: { userId: mira.id, title: "Compare the two vector databases", owner: "agent", status: "todo", createdBy: "agent" } });
+  const assigned = await mira.inject({ method: "POST", url: "/api/agent/assign", payload: { taskId: task.id, kind: "research", deviceId: laptop.id } });
+  assert.ok(assigned.statusCode < 300, assigned.body);
+  const job = await h.prisma.workspaceJob.findFirstOrThrow({ where: { userId: mira.id, taskId: task.id } });
+  assert.equal((job.context as { webOff?: unknown } | null)?.webOff, undefined, "not a node's run: nothing turns Ensemble's web off");
+  const claim = await key.inject({ method: "POST", url: "/api/devices/self/claim" });
+  assert.equal(claim.statusCode, 200, claim.body);
+  assert.equal(json(claim).kind, "research");
+  assert.equal(json(claim).ensembleWeb, undefined, "the claim carries no web beta for a run that is not a node's");
+  // What the computer makes of it (remote/accept.ts: webOff only for ensembleWeb false), and the tools Ensemble's own agent then has.
+  const { webOffOf } = await import("./web-beta.js");
+  const { toolSpecs } = await import("../workspace/tools.js");
+  const context = json(claim).ensembleWeb === false ? { webOff: true } : {};
+  const names = toolSpecs("research", true, false, webOffOf(context)).map((spec) => spec.name);
+  for (const name of ["web_search", "fetch_url", "search_papers"]) assert.ok(names.includes(name), `${name} stays`);
+});
+
 test("a node's agent run gets only the secrets it names: none by default, a saved request's name once saved", async () => {
   const mira = await person("Mira");
   const { key } = await laptopFor(mira, "ask", { secrets: 1 });

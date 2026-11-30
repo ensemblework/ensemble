@@ -125,6 +125,9 @@ test("the research templates name the research tools: a research writer's charte
     "- Write the result as an Ensemble page with sources, and summarise it in a few lines: what you found, how sure you are, what is still open.",
   ].join("\n");
   assert.match(soloCharter({ charter: shippedResearcher, templateId: "researcher" }), /hub_search_papers/, "outside a crew an older researcher is told of the paper tools");
+  // ...and of its own web search: Ensemble's is a beta, off by default (node/web-beta.ts). The shipped words still match.
+  assert.match(soloCharter({ charter: shippedResearcher, templateId: "researcher" }), /the web \(your own web search, or hub_web_search when you have it; papers with hub_search_papers/);
+  assert.doesNotMatch(soloCharter({ charter: shippedResearcher, templateId: "researcher" }), /the web \(hub_web_search/);
   assert.equal(workCharter({ charter: shippedResearcher, templateId: "researcher" }), charterFor("researcher"), "in a crew it still works by its role's charter");
 });
 
