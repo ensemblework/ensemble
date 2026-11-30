@@ -773,8 +773,8 @@ const OptionalFolder = Folder.optional();
 
 /** A node's browser or capture tool call (protocol 7). */
 const CaptureCall = {
-  /** The tool's name (`browser_open`, `capture_screenshot`, …) and its input, validated on the computer by the tool layer. */
-  name: text(60).regex(/^(browser|capture)_[a-z_]+$/),
+  /** The tool's name (`browser_open`, `capture_screenshot`, `web_search`, …) and its input, validated on the computer by the tool layer. */
+  name: text(60).regex(/^(?:(?:browser|capture)_[a-z_]+|web_(?:search|read|map))$/),
   input: z.record(z.string().max(100), z.unknown()).default({}),
   /** The node's tool operation on this computer (`node:<nodeId>:<scope>`): its tabs, apps and files. */
   operation: text(300).regex(/^node:[A-Za-z0-9-]{1,64}:[A-Za-z0-9:_-]{1,200}$/),
