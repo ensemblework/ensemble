@@ -2,10 +2,12 @@
 # Eval v2 fast tier, the feedback loop: run Ensemble Node's suite:v2 on a checkout, grade it, and prepare the
 # blind judge packets (eval/node/v2/, docs/42 "The v2 fast tier").
 #
-#   NODE_EVAL_LAB=<eval-v2 folder> eval/node/v2/run-tier.sh [--checkout <dir>] [--tasks <ids>] [--lab <dir>] [--card-delay <s>] [--free-web]
+#   NODE_EVAL_LAB=<eval-v2 folder> eval/node/v2/run-tier.sh [--checkout <dir>] [--tasks <ids>] [--lab <dir>] [--card-delay <s>] [--free-web | --own-web]
 #
 # --free-web: the web only through the paired computer's own search and reading (ENSEMBLE_WEB_LOCAL_ONLY=1): no
 # keyed search service, none of the Hub's own search, and the agent's own web tools off (eval-v2/web-stack.md §2.4).
+# --own-web: no keyed search service either, but the rest of the free path on: the computer's own search and reading
+# first, then the Hub's keyless search and the agent's own web tools (what an owner without keys has).
 #
 # NODE_EVAL_LAB (or --lab) is the shared eval-v2 folder outside the repository: battery, rubrics, references,
 # every system's bundles and the scoreboard. ENSEMBLE_HEAVY, when set, is a gate command that runs a heavy
@@ -33,6 +35,7 @@ while [ $# -gt 0 ]; do
     --tasks) tasks_a="$2"; tasks_b=""; shift 2;;
     --card-delay) delay="$2"; shift 2;;
     --free-web) free="-free"; shift;;
+    --own-web) free="-own"; shift;;
     *) echo "unknown argument $1" >&2; exit 64;;
   esac
 done
@@ -41,8 +44,8 @@ heavy() { if [ -n "$gate" ]; then "$gate" eval "$@"; else systemd-run --user --s
 commit="$(git -C "$checkout" rev-parse --short HEAD)$free"
 run="$lab/runs/node/$(date +%Y-%m-%dT%H-%M)-$commit"
 if [ -n "$free" ]; then
-  export ENSEMBLE_WEB_LOCAL_ONLY=1
   unset BRAVE_SEARCH_API_KEY TAVILY_API_KEY SEARXNG_URL
+  if [ "$free" = "-free" ]; then export ENSEMBLE_WEB_LOCAL_ONLY=1; else unset ENSEMBLE_WEB_LOCAL_ONLY; fi
 fi
 mkdir -p "$run"
 avail=$(awk '/MemAvailable/ {print int($2/1048576)}' /proc/meminfo)
