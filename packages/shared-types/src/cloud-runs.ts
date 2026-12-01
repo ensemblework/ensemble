@@ -72,8 +72,8 @@ export const CLOUD_OFFERS: Record<CloudAgent, CloudOffer> = {
   },
   "copilot-cli": {
     name: "Copilot cloud agent",
-    startsWith: "gh agent-task create",
-    needs: "GitHub CLI 2.80 or later, signed in with gh auth login",
+    startsWith: "GitHub's agent tasks API",
+    needs: "A GitHub sign-in Ensemble can use: your GitHub connection (Settings, Connections), gh auth login, or a GitHub token on the computer",
     follows: true,
     stops: false,
     lands: "A draft pull request on a copilot/ branch",
@@ -228,6 +228,11 @@ export const CloudRunState = z.object({
   ref: z.string().max(200).nullable(),
   /** Copilot: the job gh created, while its session is not known yet. */
   job: z.string().max(200).nullable().optional(),
+  /**
+   * Copilot: how its computer reaches it. `api`: GitHub's agent tasks API with a GitHub sign-in on the computer;
+   * `web`: the same API, called by Ensemble on the web with the person's GitHub connection; unset: gh's agent-task.
+   */
+  via: z.enum(["api", "web"]).nullable().optional(),
   /** Where the person opens it. */
   url: https.nullable(),
   status: z.enum(CLOUD_STATUSES),

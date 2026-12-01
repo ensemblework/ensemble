@@ -20,7 +20,11 @@ import { CloudSpec, CloudRequest } from "../request.js";
 import { RemoteError, type HostedClient } from "../../remote/client.js";
 
 /** Where a cloud run's state goes: Ensemble on the web (the device client), or this computer's own Hub (local.ts). */
-export type CloudSink = Pick<HostedClient, "progress" | "complete"> & Partial<Pick<HostedClient, "cloudRuns" | "reattach">> & { journal: "web" | "local" };
+export type CloudSink = Pick<HostedClient, "progress" | "complete"> & Partial<Pick<HostedClient, "cloudRuns" | "reattach">> & {
+  journal: "web" | "local";
+  /** Copilot's cloud agent through the person's GitHub connection, for a computer without a GitHub sign-in (copilot.ts). */
+  copilot?: CopilotWeb;
+};
 /** Ensemble on the web, through this computer's device client, as a cloud run's sink. */
 export function webCloudSink(client: HostedClient): CloudSink {
   return {
@@ -29,6 +33,18 @@ export function webCloudSink(client: HostedClient): CloudSink {
     complete: (id, lease, body) => client.complete(id, lease, body),
     ...(client.cloudRuns ? { cloudRuns: () => client.cloudRuns!() } : {}),
     ...(client.reattach ? { reattach: (id: string, body: Parameters<NonNullable<HostedClient["reattach"]>>[1]) => client.reattach!(id, body) } : {}),
+    ...(client.copilotTask
+      ? {
+          copilot: {
+            check: () => client.cloudGithub?.() ?? Promise.resolve(null),
+            start: async (id, lease, input) => (await client.copilotTask!(id, lease, { op: "start", ...input })).task,
+            read: async (id, lease, input) => {
+              const read = await client.copilotTask!(id, lease, { op: "read", ...input });
+              return { task: read.task, pullRequest: read.pullRequest ?? null };
+            },
+          } satisfies CopilotWeb,
+        }
+      : {}),
   };
 }
 /** The claim fields a cloud run is started from; a run of this computer's own Hub names its folder by path. */
@@ -42,7 +58,7 @@ import { stateDir } from "../../remote/store.js";
 import { cloudPrompt } from "./prompt.js";
 import { CloudStartError, cloudRepo } from "./tool.js";
 import { codexReads, readCodexCloud, startCodexCloud, type CodexReads } from "./codex.js";
-import { readCopilotCloud, startCopilotCloud, type CopilotReads } from "./copilot.js";
+import { readCopilotCloud, startCopilotCloud, type CopilotReads, type CopilotWeb } from "./copilot.js";
 import { readCursorCloud, startCursorCloud, stopCursorCloud } from "./cursor.js";
 import { startClaudeCloud } from "./claude.js";
 import { cachedCloudAgents } from "./detect.js";
@@ -125,7 +141,7 @@ export async function startCloudRun(client: CloudSink, spec: CloudStart, request
     if (request.agent === "codex") {
       const known = cachedCloudAgents()?.find((row) => row.id === "codex")?.environments ?? [];
       state = await startCodexCloud({ prompt, repo, environment: request.environment, known });
-    } else if (request.agent === "copilot-cli") state = await startCopilotCloud({ prompt, repo });
+    } else if (request.agent === "copilot-cli") state = await startCopilotCloud({ prompt, repo }, client.copilot ? { api: client.copilot, jobId: spec.id, leaseToken: spec.leaseToken } : undefined);
     else if (request.agent === "cursor-agent") state = await startCursorCloud({ prompt, repo, pullRequest: request.pullRequest !== false });
     else ({ state, summary } = await startClaudeCloud({ prompt, repo }));
   } catch (error) {
@@ -295,7 +311,7 @@ async function syncOne(client: CloudSink, run: Listed, reads: Reads, log: (messa
   let read: { state: CloudRunState; log?: string; summary?: string; files?: RunTotals["files"] };
   try {
     if (run.request.agent === "codex") read = await readCodexCloud(state, reads.codex);
-    else if (run.request.agent === "copilot-cli") read = await readCopilotCloud(state, reads.copilot, reads.taken);
+    else if (run.request.agent === "copilot-cli") read = await readCopilotCloud(state, reads.copilot, reads.taken, client.copilot ? { api: client.copilot, jobId: run.id, leaseToken: lease } : undefined);
     else if (run.request.agent === "cursor-agent") read = await readCursorCloud(state);
     else read = { state };
   } catch (error) {

@@ -10,15 +10,24 @@ import { claudeBinary } from "../../subscriptions/detect.js";
 import { openLink } from "../../workspace/handoff.js";
 import { CloudStartError, type CloudRepo } from "./tool.js";
 
+/** A Linux computer with no screen (a server, an SSH session): no terminal window can open there. */
+export function noScreen(platform: NodeJS.Platform = process.platform, environment: NodeJS.ProcessEnv = process.env): boolean {
+  return platform === "linux" && !environment.DISPLAY?.trim() && !environment.WAYLAND_DISPLAY?.trim();
+}
+
+const NO_SCREEN = "Claude Code on the web starts only from a terminal window, and this computer has no screen to open one. Start it from a computer with a desktop.";
+
 export async function detectClaudeCloud(agent: SubscriptionAgent | undefined, checkedAt: string): Promise<CloudAgentState> {
   const base = { id: "claude-code" as const, checkedAt };
   if (!agent) return { ...base, ready: false, problem: "Claude Code is not on this computer." };
   if (agent.signedIn === false) return { ...base, ready: false, problem: "Sign in to Claude Code with your claude.ai plan (claude auth login)." };
+  if (noScreen()) return { ...base, ready: false, problem: NO_SCREEN };
   return { ...base, ready: true };
 }
 
 export async function startClaudeCloud(input: { prompt: string; repo: CloudRepo }, open: typeof openLink = openLink): Promise<{ state: CloudRunState; summary: string }> {
   if (!input.repo.folder) throw new CloudStartError(`${CLOUD_OFFERS["claude-code"].name} starts from a folder on this computer whose branch is on GitHub. Choose the folder in Assign.`);
+  if (noScreen()) throw new CloudStartError(NO_SCREEN);
   const claude = await claudeBinary();
   if (!claude) throw new CloudStartError("Claude Code is not on this computer. Install it, or the Claude app, and sign in.");
   await open({ url: null, commands: [], terminal: { folder: input.repo.folder, program: claude.path, args: [...(claude.args ?? []), "--cloud", input.prompt] } }).catch((error: unknown) => {

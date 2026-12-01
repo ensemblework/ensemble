@@ -10,7 +10,8 @@ import { ArrowUpRight } from "lucide-react";
 import { CLOUD_AGENTS, CLOUD_OFFERS, ENGINE_LABELS, NO_CLOUD, type CloudAgent, type CloudAgentState } from "@ensemble/shared-types";
 import { api, type SubscriptionComputer } from "@/lib/api";
 import { relative } from "@/lib/format";
-import { cloudSetupNeed } from "@/lib/cloud-runs";
+import Link from "next/link";
+import { cloudFix, cloudSetupNeed } from "@/lib/cloud-runs";
 import { UsageLine } from "../agent/agent-picker";
 import { useToast } from "../toast";
 import { InfoTip, SectionCard, SettingRow } from "../ui";
@@ -84,6 +85,10 @@ export function CloudRunsSection() {
                 <a href={offer.home} target="_blank" rel="noreferrer" className="btn w-32 justify-center" aria-label={`Open ${offer.name}`}>
                   Open <ArrowUpRight size={12} aria-hidden />
                 </a>
+              ) : found?.state && cloudFix(agent) ? (
+                <Link href={cloudFix(agent)!.href} className="btn w-32 justify-center">
+                  {cloudFix(agent)!.label}
+                </Link>
               ) : found?.computer.online ? (
                 <button type="button" className="btn w-32 justify-center" disabled={check.isPending} onClick={() => check.mutate(found.computer.id)}>
                   Check again

@@ -13,6 +13,8 @@ import test, { after, before, beforeEach } from "node:test";
 import type { CloudRunState } from "@ensemble/shared-types";
 import { forgetExecutablesForTests } from "../workspace/policy.js";
 import { forgetCloudJournalForTests, startCloudRun, syncCloudRuns, type CloudSink } from "./computer/run.js";
+import { detectCopilotCloud, useCopilotWebCheck, type CopilotWeb } from "./computer/copilot.js";
+import { agentTaskPullRequest, GITHUB_CONNECT, readAgentTask, startAgentTask } from "./agent-tasks.js";
 
 const FAKE_CODEX = String.raw`#!/usr/bin/env node
 const { readFileSync, writeFileSync, existsSync } = require("node:fs");
@@ -57,6 +59,11 @@ state.calls.push({ args: args.join(" "), token: process.env.GH_TOKEN ? "env" : "
 const save = () => writeFileSync(file, JSON.stringify(state));
 save();
 if (args[0] === "--version") { process.stdout.write("gh version 2.104.0 (2026-11-12)\n"); process.exit(0); }
+if (args[0] === "auth" && args[1] === "token") {
+  if (process.env.STANDIN_GH_LOGIN !== "1") { process.stderr.write("no oauth token found for github.com\n"); process.exit(1); }
+  process.stdout.write("gho_standin_login\n");
+  process.exit(0);
+}
 if (args[0] === "auth") { process.stdout.write("github.com\n  ✓ Logged in to github.com account octo (keyring)\n"); process.exit(0); }
 if (args[0] !== "agent-task") process.exit(2);
 if (args[1] === "create") {
@@ -105,7 +112,48 @@ function webStandIn() {
 }
 
 let root = "";
-const saved = { PATH: process.env.PATH, STANDIN_STATE: process.env.STANDIN_STATE, STANDIN_GH: process.env.STANDIN_GH, ENSEMBLE_REMOTE_STATE_DIR: process.env.ENSEMBLE_REMOTE_STATE_DIR, GH_TOKEN: process.env.GH_TOKEN };
+const TOKEN_ENV = ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"] as const;
+const saved: Record<string, string | undefined> = { PATH: process.env.PATH, STANDIN_STATE: process.env.STANDIN_STATE, STANDIN_GH: process.env.STANDIN_GH, STANDIN_GH_LOGIN: process.env.STANDIN_GH_LOGIN, ENSEMBLE_REMOTE_STATE_DIR: process.env.ENSEMBLE_REMOTE_STATE_DIR };
+for (const key of TOKEN_ENV) saved[key] = process.env[key];
+const realFetch = globalThis.fetch;
+
+/**
+ * GitHub's agent tasks API as far as these runs go (docs.github.com/rest/agent-tasks): tasks by repository, a pull
+ * request once one is done, and a plan that refuses to start tasks for some tokens. It records which token each call used.
+ */
+const github = {
+  tasks: new Map<string, { id: string; repo: string; state: string; prompt: string; base: string | null; pull: number | null }>(),
+  calls: [] as Array<{ method: string; path: string; token: string }>,
+  refuseStart: new Set<string>(),
+};
+async function githubStandIn(input: string | URL | Request, init?: RequestInit): Promise<Response> {
+  const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+  if (url.hostname !== "api.github.com") return realFetch(input, init);
+  const method = init?.method ?? "GET";
+  const token = String(new Headers(init?.headers).get("authorization") ?? "").replace(/^Bearer /, "");
+  github.calls.push({ method, path: url.pathname, token });
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  if (!token) return json(401, { message: "Requires authentication" });
+  if (url.pathname === "/agents/tasks") return json(200, { tasks: [] });
+  if (url.pathname === "/user") return json(200, { login: token === "gho_connection" ? "octo-connected" : "octo" });
+  const start = /^\/agents\/repos\/([^/]+)\/([^/]+)\/tasks$/.exec(url.pathname);
+  if (start && method === "POST") {
+    if (github.refuseStart.has(token)) return json(403, { message: "Starting tasks through the API needs Copilot Business or Enterprise" });
+    const body = JSON.parse(String(init?.body)) as { prompt: string; base_ref?: string };
+    const id = `task-${github.tasks.size + 1}`;
+    github.tasks.set(id, { id, repo: `${start[1]}/${start[2]}`, state: "queued", prompt: body.prompt, base: body.base_ref ?? null, pull: null });
+    return json(201, { id, html_url: `https://github.com/${start[1]}/${start[2]}/tasks/${id}`, state: "queued", name: "Fix login" });
+  }
+  const read = /^\/agents\/repos\/([^/]+)\/([^/]+)\/tasks\/([^/]+)$/.exec(url.pathname);
+  if (read) {
+    const task = github.tasks.get(read[3]!);
+    if (!task) return json(404, { message: "Not Found" });
+    return json(200, { id: task.id, html_url: `https://github.com/${task.repo}/tasks/${task.id}`, state: task.state, name: "Fix login", artifacts: task.pull ? [{ provider: "github", type: "pull", data: { id: task.pull } }] : [], sessions: [{ id: "s1", name: "Fixing the login form", state: task.state, head_ref: "copilot/fix-login" }] });
+  }
+  const pull = /^\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)$/.exec(url.pathname);
+  if (pull) return json(200, { html_url: `https://github.com/${pull[1]}/${pull[2]}/pull/${pull[3]}` });
+  return json(404, { message: "Not Found" });
+}
 
 before(() => {
   root = mkdtempSync(join(process.env.TMPDIR || tmpdir(), "ensemble-cloud-runs-"));
@@ -117,8 +165,7 @@ before(() => {
   }
   process.env.PATH = `${bin}:${process.env.PATH ?? ""}`;
   process.env.ENSEMBLE_REMOTE_STATE_DIR = join(root, "state");
-  // gh refuses an environment token for agent tasks: the run must use its own login.
-  process.env.GH_TOKEN = "ghp_from_the_environment";
+  globalThis.fetch = githubStandIn as typeof fetch;
   forgetExecutablesForTests();
 });
 
@@ -127,6 +174,12 @@ beforeEach(() => {
   process.env.STANDIN_GH = join(root, `gh-${Math.random().toString(36).slice(2)}.json`);
   forgetCloudJournalForTests();
   rmSync(join(root, "state"), { recursive: true, force: true });
+  for (const key of TOKEN_ENV) delete process.env[key];
+  delete process.env.STANDIN_GH_LOGIN;
+  github.tasks.clear();
+  github.calls.length = 0;
+  github.refuseStart.clear();
+  useCopilotWebCheck(null);
 });
 
 after(() => {
@@ -134,6 +187,7 @@ after(() => {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
+  globalThis.fetch = realFetch;
   forgetExecutablesForTests();
   rmSync(root, { recursive: true, force: true });
 });
@@ -173,11 +227,79 @@ test("Codex cloud: started with the environment and branch, followed while pendi
   assert.equal((last.body.cloud as CloudRunState).status, "finished");
 });
 
-test("Copilot's cloud agent: gh's own login, the queued job paired with its session, its log, and its pull request", async () => {
+/** Ensemble on the web doing a run's GitHub calls with the person's GitHub connection (cloud/routes.ts). */
+const connection: CopilotWeb = {
+  check: async () => ({ ready: true, account: "octo-connected" }),
+  start: (_id, _lease, input) => startAgentTask("gho_connection", input.repo, { prompt: input.prompt, base: input.base }),
+  read: async (_id, _lease, input) => {
+    const task = await readAgentTask("gho_connection", input.repo, input.task);
+    return { task, pullRequest: await agentTaskPullRequest("gho_connection", input.repo, task) };
+  },
+};
+
+test("Copilot's cloud agent is ready with Copilot CLI signed in and gh not, through a GitHub sign-in Ensemble can use", async () => {
+  // Copilot CLI's own sign-in is in the keychain; gh is installed but never signed in; no GitHub token in the environment.
+  const none = await detectCopilotCloud(new Date().toISOString());
+  assert.equal(none.ready, false);
+  assert.equal(none.problem, GITHUB_CONNECT);
+  assert.match(none.problem ?? "", /GitHub connected in Ensemble \(Settings, Connections\), or gh auth login/);
+
+  useCopilotWebCheck(connection.check);
+  const connected = await detectCopilotCloud(new Date().toISOString());
+  assert.deepEqual([connected.ready, connected.account], [true, "octo-connected"], "the GitHub connection in Ensemble");
+  useCopilotWebCheck(null);
+
+  process.env.GH_TOKEN = "github_pat_on_the_computer";
+  assert.deepEqual([(await detectCopilotCloud(new Date().toISOString())).ready, github.calls.at(-1)?.token], [true, "github_pat_on_the_computer"], "a token in the computer's environment");
+  delete process.env.GH_TOKEN;
+
+  process.env.STANDIN_GH_LOGIN = "1";
+  assert.equal((await detectCopilotCloud(new Date().toISOString())).ready, true, "gh's own sign-in");
+});
+
+test("Copilot's cloud agent through the GitHub connection: started and followed by the web's calls, done with its pull request", async () => {
+  const web = webStandIn();
+  web.sink.copilot = connection;
+  web.runs.set("job-6", { state: null, ended: false, cancel: false, agent: "copilot-cli", claimedAt: new Date().toISOString() });
+  await startCloudRun(web.sink, spec("job-6"), { agent: "copilot-cli", base: "main" });
+  const started = web.sent[0]!.body.cloud as CloudRunState;
+  assert.deepEqual([started.via, started.ref, started.url, started.status], ["web", "task-1", "https://github.com/octo/app/tasks/task-1", "running"]);
+  assert.deepEqual([github.tasks.get("task-1")?.repo, github.tasks.get("task-1")?.base], ["octo/app", "main"]);
+  assert.ok(github.calls.every((call) => call.token === "gho_connection"), "only the connection's token was used");
+
+  github.tasks.get("task-1")!.state = "in_progress";
+  await syncCloudRuns(web.sink);
+  const running = web.sent.filter((row) => row.kind === "progress").at(-1)!.body.cloud as CloudRunState;
+  assert.deepEqual([running.status, running.progress, running.branch], ["running", "Fixing the login form", "copilot/fix-login"]);
+
+  Object.assign(github.tasks.get("task-1")!, { state: "completed", pull: 7 });
+  await syncCloudRuns(web.sink);
+  const end = web.sent.find((row) => row.kind === "complete")!;
+  assert.equal(end.body.outcome, "succeeded");
+  assert.deepEqual(end.body.results, [{ kind: "pr", url: "https://github.com/octo/app/pull/7" }]);
+});
+
+test("Copilot's cloud agent with a GitHub token on the computer: started there through GitHub's API", async () => {
+  process.env.COPILOT_GITHUB_TOKEN = "github_pat_copilot";
+  const web = webStandIn();
+  web.runs.set("job-7", { state: null, ended: false, cancel: false, agent: "copilot-cli", claimedAt: new Date().toISOString() });
+  await startCloudRun(web.sink, spec("job-7"), { agent: "copilot-cli" });
+  assert.equal((web.sent[0]!.body.cloud as CloudRunState).via, "api");
+  assert.equal(github.calls.find((call) => call.method === "POST")?.token, "github_pat_copilot");
+  // An idle task that left a pull request is done: it takes follow-ups on GitHub.
+  Object.assign(github.tasks.get("task-1")!, { state: "idle", pull: 9 });
+  await syncCloudRuns(web.sink);
+  assert.deepEqual(web.sent.find((row) => row.kind === "complete")?.body.results, [{ kind: "pr", url: "https://github.com/octo/app/pull/9" }]);
+});
+
+test("Copilot's cloud agent: a plan GitHub's API will not start tasks for falls back to gh's own login, the queued job paired with its session", async () => {
+  process.env.STANDIN_GH_LOGIN = "1";
+  github.refuseStart.add("gho_standin_login");
   const web = webStandIn();
   const claimedAt = new Date().toISOString();
   web.runs.set("job-2", { state: null, ended: false, cancel: false, agent: "copilot-cli", claimedAt });
   await startCloudRun(web.sink, spec("job-2"), { agent: "copilot-cli" });
+  assert.equal(github.calls.find((call) => call.method === "POST")?.token, "gho_standin_login", "GitHub's API was asked first");
   const gh = ghState();
   assert.equal(gh.created?.repo, "octo/app");
   assert.ok(gh.calls.every((call) => call.token === "login"), "GH_TOKEN never reaches gh");

@@ -8,7 +8,8 @@ import { ArrowUpRight, Cloud, GitPullRequest } from "lucide-react";
 import { CLOUD_OFFERS, type CloudAgent, type CloudPlace, type UsageWindow } from "@ensemble/shared-types";
 import type { AgentJob } from "@/lib/api";
 import type { CloudStarter } from "@/lib/cloud-runs";
-import { CLOUD_RUNS_SINCE, cloudSetupNeed, cloudSyncLine } from "@/lib/cloud-runs";
+import Link from "next/link";
+import { CLOUD_RUNS_SINCE, cloudFix, cloudSetupNeed, cloudSyncLine } from "@/lib/cloud-runs";
 import { InfoTip, Toggle, cx } from "../ui";
 import { UsageLine } from "./agent-picker";
 
@@ -53,6 +54,14 @@ export function CloudRunNote({
         <InfoTip text={tip} label={`About ${offer.name}`} />
       </div>
       {starter && !starter.online ? <div>{starter.name} is offline: the run starts when it is back.</div> : null}
+      {starter?.state && !starter.state.ready && cloudFix(agent) ? (
+        <div>
+          <Link href={cloudFix(agent)!.href} className="text-accent hover:underline">
+            {cloudFix(agent)!.label}
+          </Link>{" "}
+          to start it from {starter.name}.
+        </div>
+      ) : null}
       {limits?.length ? (
         <div className="-mx-2.5" title={offer.sharedLimits ? "The same limits as the agent on your computer" : undefined}>
           <UsageLine windows={limits} />

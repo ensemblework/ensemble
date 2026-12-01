@@ -208,6 +208,8 @@ export const resourceRouteCoverage: Readonly<Record<string, readonly RouteCheck[
   "POST /api/devices/self/heartbeat": ["happy-path", "invalid-input"],
   "POST /api/devices/self/claim": ["happy-path"],
   "GET /api/devices/self/cloud-runs": ["happy-path", "isolation"],
+  "GET /api/devices/self/cloud/github": ["happy-path"],
+  "POST /api/devices/self/jobs/:id/copilot": ["happy-path", "isolation", "invalid-input"],
   "POST /api/devices/self/jobs/:id/progress": ["happy-path", "isolation", "unknown-id", "invalid-input"],
   "POST /api/assistant/apply": ["happy-path", "isolation", "invalid-input", "relation-isolation"],
   "GET /api/ensemble/replies": ["happy-path", "isolation", "invalid-input"],

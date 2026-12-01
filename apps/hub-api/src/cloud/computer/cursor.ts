@@ -1,9 +1,9 @@
 /**
- * Cursor's cloud agents (docs/43), through Cursor's Cloud Agents API with the person's own Cursor API key:
- * the one they saved in Settings, Models (on the account, or on this computer). Cursor's agent on the computer
- * signs in with a browser login no program may reuse, and starts a cloud agent only from its interactive
- * prompt, so the key is the one way a program can. Endpoints follow Cursor's API v0
- * (cursor.com/docs/cloud-agent/api/endpoints).
+ * Cursor's cloud agents (docs/43), through Cursor's Cloud Agents API with a Cursor API key: the one saved in Settings,
+ * Models (on the account, or on this computer), else CURSOR_API_KEY in this computer's environment (the variable
+ * Cursor's agent reads for its own headless sign-in). Cursor's agent on the computer otherwise signs in with a browser
+ * login no other program may use, and starts a cloud agent only from its interactive prompt, so a key is the one way a
+ * program can. Endpoints follow Cursor's API v0 (cursor.com/docs/cloud-agent/api/endpoints).
  */
 import { cursorCloudStatus, type CloudAgentState, type CloudRunState } from "@ensemble/shared-types";
 import { env } from "../../config.js";
@@ -11,7 +11,7 @@ import { resolveCredential } from "../../runtime/credentials.js";
 import { CloudStartError, type CloudRepo } from "./tool.js";
 
 const API = "https://api.cursor.com/v0";
-export const CURSOR_KEY_MISSING = "Add a Cursor API key in Settings, Models (make one at cursor.com/dashboard, Integrations).";
+export const CURSOR_KEY_MISSING = "Cursor's cloud agents need a Cursor API key (Settings, Models); the browser sign-in of Cursor's agent cannot start them.";
 
 type CursorAgent = {
   id?: string;
@@ -24,7 +24,7 @@ type CursorAgent = {
 
 async function cursorKey(): Promise<string | null> {
   const credential = await resolveCredential(env.ENSEMBLE_DEV_USER_ID, "cursor").catch(() => null);
-  return credential?.secret || null;
+  return credential?.secret || process.env.CURSOR_API_KEY?.trim() || null;
 }
 
 async function call<T>(key: string, method: string, path: string, body?: unknown): Promise<T> {
