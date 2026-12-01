@@ -5,6 +5,7 @@ import { codexEnvironments, codexTaskFrom, diffFiles, parseCodexList, pickCodexE
 import { copilotCreated, ghVersionOk, parseCopilotSessions, sessionForJob } from "./computer/copilot.js";
 import { cursorLog } from "./computer/cursor.js";
 import { cloudPrompt } from "./computer/prompt.js";
+import { noScreen } from "./computer/claude.js";
 import { logChunks } from "./computer/run.js";
 import { CloudStartError } from "./computer/tool.js";
 
@@ -117,4 +118,12 @@ test("a cloud turn takes the thread so far, oldest first, newest kept when it is
   assert.match(prompt, /## Earlier in this conversation\nYou: Find the login bug/);
   assert.match(prompt, /## Now\nNow open a PR/);
   assert.doesNotMatch(prompt, /For this attempt/);
+});
+
+test("Claude Code on the web opens a terminal window, so a Linux computer with no screen cannot start it", () => {
+  assert.equal(noScreen("linux", {}), true, "a server or an SSH session");
+  assert.equal(noScreen("linux", { DISPLAY: ":0" }), false);
+  assert.equal(noScreen("linux", { WAYLAND_DISPLAY: "wayland-0" }), false);
+  assert.equal(noScreen("darwin", {}), false);
+  assert.equal(noScreen("win32", {}), false);
 });

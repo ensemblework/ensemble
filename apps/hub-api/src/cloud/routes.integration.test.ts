@@ -289,3 +289,86 @@ test("a tier set to its agent's cloud sends Auto's tasks there when the computer
     await prisma.user.delete({ where: { id: user.id } }).catch(() => undefined);
   }
 });
+
+test("a computer without a GitHub sign-in has the web start and read its Copilot task with the person's GitHub connection, which never leaves the web", async (t) => {
+  if (!(await databaseReady())) return t.skip("Postgres is not reachable");
+  const { saveAccount } = await import("../connectors/accounts.js");
+  const realFetch = globalThis.fetch;
+  const github: Array<{ method: string; path: string; token: string }> = [];
+  const tasks = new Map<string, { state: string; pull: number | null }>();
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    if (url.hostname !== "api.github.com") return realFetch(input, init);
+    const token = String(new Headers(init?.headers).get("authorization") ?? "").replace(/^Bearer /, "");
+    github.push({ method: init?.method ?? "GET", path: url.pathname, token });
+    const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    if (url.pathname === "/agents/tasks") return json(200, { tasks: [] });
+    if (url.pathname === "/agents/repos/octo/app/tasks" && init?.method === "POST") {
+      tasks.set("task-1", { state: "queued", pull: null });
+      return json(201, { id: "task-1", html_url: "https://github.com/octo/app/tasks/task-1", state: "queued" });
+    }
+    const read = /^\/agents\/repos\/octo\/app\/tasks\/(.+)$/.exec(url.pathname);
+    if (read && tasks.has(read[1]!)) {
+      const task = tasks.get(read[1]!)!;
+      return json(200, { id: read[1], state: task.state, artifacts: task.pull ? [{ provider: "github", type: "pull", data: { id: task.pull } }] : [], sessions: [] });
+    }
+    if (url.pathname === "/repos/octo/app/pulls/4") return json(200, { html_url: "https://github.com/octo/app/pull/4" });
+    return json(404, { message: "Not Found" });
+  }) as typeof fetch;
+  const user = await prisma.user.create({ data: { email: `cloud-gh-${Date.now()}-${randomBytes(3).toString("hex")}@ensemble.test`, name: "Octo", emailVerifiedAt: new Date() } });
+  const raw = randomBytes(32).toString("base64url");
+  await prisma.session.create({ data: { id: sha256(raw), userId: user.id, expiresAt: new Date(Date.now() + DAY), modules: "code,diagrams,metrics,runs,skills,workspace" } });
+  const headers = { cookie: `ensemble_session=${raw}` };
+  const app = Fastify();
+  app.decorate("prisma", prisma);
+  app.decorate("redis", { get: async () => null, set: async () => "OK", del: async () => 1, sadd: async () => 1 } as unknown as Redis);
+  install(app);
+  await app.register(deviceRoutes);
+  await app.register(agentRoutes);
+  try {
+    const code = ((await app.inject({ method: "POST", url: "/api/devices/pair", headers })).json() as { code: string }).code;
+    const studio = (await app.inject({ method: "POST", url: "/api/devices/register", payload: { code, name: "Studio", platform: "linux", appVersion: "0.9.14", capabilities: { ...cloudCapabilities([{ id: "copilot-cli", ready: true, account: "octo", checkedAt: now() }]), cloudRuns: 2 } } })).json() as { token: string; device: { id: string } };
+    const device = { authorization: `Bearer ${studio.token}` };
+
+    const before = (await app.inject({ method: "GET", url: "/api/devices/self/cloud/github", headers: device })).json() as { ready: boolean; problem: string };
+    assert.equal(before.ready, false);
+    assert.match(before.problem, /GitHub connected in Ensemble/);
+    await saveAccount(user.id, "github", { accessToken: "gho_connection", scopes: ["repo", "read:user", "read:org"], account: "octo" });
+    const after = (await app.inject({ method: "GET", url: "/api/devices/self/cloud/github", headers: device })).json() as { ready: boolean; account: string };
+    assert.deepEqual([after.ready, after.account], [true, "octo"], "connecting GitHub counts at the next check");
+
+    const task = await prisma.task.create({ data: { userId: user.id, title: "Fix login", createdBy: "me", status: "todo" } });
+    const made = await app.inject({ method: "POST", url: "/api/agent/assign", headers, payload: { taskId: task.id, kind: "code", engine: "copilot-cli", deviceId: studio.device.id, target: "cloud", repoUrl: "octo/app" } });
+    assert.equal(made.statusCode, 201, made.body);
+    const spec = (await app.inject({ method: "POST", url: "/api/devices/self/claim", headers: device })).json() as { id: string; leaseToken: string };
+    const call = (payload: Record<string, unknown>, lease = spec.leaseToken) => app.inject({ method: "POST", url: `/api/devices/self/jobs/${spec.id}/copilot`, headers: device, payload: { leaseToken: lease, ...payload } });
+
+    assert.equal((await call({ op: "start", repo: "octo/app", prompt: "Fix login" }, "not-the-lease")).statusCode, 409);
+    const started = await call({ op: "start", repo: "octo/app", base: "main", prompt: "Fix login" });
+    assert.equal(started.statusCode, 200, started.body);
+    assert.equal((started.json() as { task: { id: string } }).task.id, "task-1");
+    assert.doesNotMatch(started.body, /gho_connection/, "the token stays on the web");
+    assert.ok(github.every((row) => row.token === "gho_connection"));
+
+    const state = { agent: "copilot-cli", ref: "task-1", via: "web", url: "https://github.com/octo/app/tasks/task-1", status: "running", repo: "octo/app", startedAt: now(), syncedAt: now() };
+    assert.equal((await app.inject({ method: "POST", url: `/api/devices/self/jobs/${spec.id}/progress`, headers: device, payload: { leaseToken: spec.leaseToken, progress: "Working in Copilot cloud agent", events: [], cloud: state } })).statusCode, 200);
+    assert.equal((await call({ op: "start", repo: "octo/app", prompt: "Again" })).statusCode, 409, "a run starts once");
+    assert.equal((await call({ op: "read", repo: "octo/app", task: "someone-elses" })).statusCode, 409, "only this run's task");
+    tasks.set("task-1", { state: "completed", pull: 4 });
+    const read = (await call({ op: "read", repo: "octo/app", task: "task-1" })).json() as { task: { state: string }; pullRequest: string };
+    assert.deepEqual([read.task.state, read.pullRequest], ["completed", "https://github.com/octo/app/pull/4"]);
+  } finally {
+    globalThis.fetch = realFetch;
+    await app.close();
+    await prisma.workspaceEvent.deleteMany({ where: { job: { userId: user.id } } });
+    await prisma.workspaceJob.deleteMany({ where: { userId: user.id } });
+    await prisma.task.deleteMany({ where: { userId: user.id } });
+    await prisma.device.deleteMany({ where: { userId: user.id } });
+    await prisma.authToken.deleteMany({ where: { userId: user.id } });
+    await prisma.taskTransition.deleteMany({ where: { userId: user.id } });
+    await prisma.auditLedger.deleteMany({ where: { userId: user.id } });
+    await prisma.devicePairing.deleteMany({ where: { userId: user.id } });
+    await prisma.session.deleteMany({ where: { userId: user.id } });
+    await prisma.user.delete({ where: { id: user.id } }).catch(() => undefined);
+  }
+});

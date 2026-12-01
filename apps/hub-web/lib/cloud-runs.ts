@@ -21,6 +21,16 @@ export function cloudStarters(agent: CloudAgent, devices: ReadonlyArray<{ id: st
     .sort((a, b) => Number(b.state?.ready !== false) - Number(a.state?.ready !== false) || Number(b.online) - Number(a.online));
 }
 
+/**
+ * Where in Ensemble an agent's cloud gets the sign-in it needs: Copilot's, a GitHub connection (or gh on the
+ * computer); Cursor's, a Cursor API key. Null for the clouds that use the agent's own sign-in on the computer.
+ */
+export function cloudFix(agent: CloudAgent): { label: string; href: string } | null {
+  if (agent === "copilot-cli") return { label: "Connect GitHub", href: "/settings?tab=connections&connector=github" };
+  if (agent === "cursor-agent") return { label: "Add a Cursor key", href: "/settings?tab=assistant&dialog=keys" };
+  return null;
+}
+
 /** The first Ensemble release whose computers start cloud runs. */
 export const CLOUD_RUNS_SINCE = "0.9.10";
 

@@ -9,6 +9,7 @@ import { hideSecretsDeep } from "../lib/redact.js";
 import type { FileChangeReport } from "./node-files.js";
 import type { OwnAsk, OwnToolEvent } from "../subscriptions/bridge.js";
 import type { RunContext } from "../workspace/run-context.js";
+import type { AgentTask } from "../cloud/agent-tasks.js";
 
 function channelBase(base: string): string {
   const channel = process.env.ENSEMBLE_CLI_CHANNEL;
@@ -61,6 +62,10 @@ export interface HostedClient {
   progress(jobId: string, leaseToken: string, body: { status?: string; progress: string; events: unknown[]; logs?: { seqFrom: number; seqTo: number; text: string }; steps?: UploadedStep[]; observed?: ObservedSettings; cloud?: CloudRunState }): Promise<void>;
   /** The cloud runs this computer follows (protocol 10, docs/43); null from a server without the route. */
   cloudRuns?(): Promise<unknown[] | null>;
+  /** Whether the person's GitHub connection reaches Copilot's cloud agent (docs/43); null from a server without the route. */
+  cloudGithub?(): Promise<{ ready: boolean; account: string | null; problem?: string | null } | null>;
+  /** A Copilot cloud run's GitHub call made by the web with the person's GitHub connection (cloud/routes.ts). */
+  copilotTask?(jobId: string, leaseToken: string, body: { op: "start"; repo: string; base: string | null; prompt: string } | { op: "read"; repo: string; task: string }): Promise<{ task: AgentTask; pullRequest?: string | null }>;
   ask(jobId: string, leaseToken: string, body: Record<string, unknown>): Promise<{ decisionId: string }>;
   decision(decisionId: string, timeoutSeconds: number, signal: AbortSignal): Promise<unknown>;
   /** Answered here: the card on the web closes with the same answer. Older servers answer 404. */
@@ -276,6 +281,18 @@ export function hostedClient(base: string, token: string): HostedClient {
       if (res.status >= 400) throw new RemoteError(res.status, messageOf(res.body, "The cloud runs could not be read."));
       const runs = (res.body as { runs?: unknown } | null)?.runs;
       return Array.isArray(runs) ? runs : [];
+    },
+    async cloudGithub() {
+      const res = await call("GET", ROUTES.cloudGithub);
+      if (res.status === 404) return null;
+      if (res.status >= 400) throw new RemoteError(res.status, messageOf(res.body, "Ensemble could not check your GitHub connection."));
+      const body = (res.body ?? {}) as { ready?: unknown; account?: unknown; problem?: unknown };
+      return { ready: body.ready === true, account: typeof body.account === "string" ? body.account : null, problem: typeof body.problem === "string" ? body.problem : null };
+    },
+    async copilotTask(jobId, leaseToken, body) {
+      const res = await call("POST", ROUTES.copilotTask(jobId), { leaseToken, ...body });
+      if (res.status >= 400) throw new RemoteError(res.status, messageOf(res.body, "Ensemble could not reach Copilot's cloud agent with your GitHub connection."));
+      return res.body as { task: AgentTask; pullRequest?: string | null };
     },
     async reattach(jobId, body) {
       const res = await call("POST", ROUTES.reattach(jobId), body);

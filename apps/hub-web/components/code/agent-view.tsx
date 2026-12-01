@@ -19,7 +19,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CLOUD_OFFERS, computerStartsCloudTurns, isCloudAgent, isCodeEngine, type CodeEngine, type PageMention } from "@ensemble/shared-types";
-import { cloudJobTone, cloudSetupNeed, cloudStarters } from "@/lib/cloud-runs";
+import { cloudFix, cloudJobTone, cloudSetupNeed, cloudStarters } from "@/lib/cloud-runs";
 import { CloudRunLine } from "@/components/agent/cloud-run";
 import {
   ArrowUp,
@@ -1265,6 +1265,8 @@ function Composer({
   // An Agents-tab message needs a computer whose Ensemble starts one in a cloud (cloudRuns 2).
   const starters = cloudEngine ? cloudStarters(cloudEngine, pairedDevices.filter((row) => computerStartsCloudTurns(row.capabilities))) : [];
   const starter = starters.find((row) => row.id === deviceId) ?? starters.find((row) => row.state?.ready !== false && row.online) ?? starters[0] ?? null;
+  // A cloud that needs a sign-in in Ensemble (a GitHub connection, a Cursor key): the link goes there.
+  const starterFix = cloudEngine && starter?.state && !starter.state.ready ? cloudFix(cloudEngine) : null;
   const cloudBlocker = !cloudOn || !cloudOffer || !devices.data
     ? null
     : !starter
@@ -1566,6 +1568,8 @@ function Composer({
               {blocker && !viewOnly ? (
                 !places.length ? (
                   <Link href="/settings#devices" className="whitespace-nowrap text-accent hover:underline">Pair a computer</Link>
+                ) : cloudOn ? (
+                  starterFix ? <Link href={starterFix.href} className="whitespace-nowrap text-accent hover:underline">{starterFix.label}</Link> : null
                 ) : (
                   <Link href="/settings?tab=assistant#models" className="whitespace-nowrap text-accent hover:underline">Settings › Models</Link>
                 )

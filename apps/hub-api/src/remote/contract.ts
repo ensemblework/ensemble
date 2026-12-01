@@ -32,6 +32,8 @@ export const ROUTES = {
   events: "/api/devices/self/events",
   /** The cloud runs this computer started and follows (docs/43): synced whenever it is online. */
   cloudRuns: "/api/devices/self/cloud-runs",
+  cloudGithub: "/api/devices/self/cloud/github",
+  copilotTask: (jobId: string) => `/api/devices/self/jobs/${encodeURIComponent(jobId)}/copilot`,
   attachment: (jobId: string, fileId: string) => `/api/devices/self/jobs/${encodeURIComponent(jobId)}/attachments/${encodeURIComponent(fileId)}`,
   /** A run's question about the account's records (workspace/context-tools.ts), under the job's lease. */
   context: (jobId: string) => `/api/devices/self/jobs/${encodeURIComponent(jobId)}/context`,

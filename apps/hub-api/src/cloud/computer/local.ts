@@ -17,6 +17,10 @@ import { RemoteError } from "../../remote/client.js";
 import { timing } from "../../remote/contract.js";
 import { cloudRequestOf, LOCAL_CLOUD_OWNER } from "../request.js";
 import { startCloudRun, syncCloudRuns, type CloudSink } from "./run.js";
+import { useCopilotWebCheck, type CopilotWeb } from "./copilot.js";
+import { env } from "../../config.js";
+import { providerAccessToken } from "../../connectors/tokens.js";
+import { agentTaskPullRequest, checkAgentTasks, GITHUB_CONNECT, readAgentTask, startAgentTask } from "../agent-tasks.js";
 
 export function isLocalCloudJob(job: { deviceId: string | null; leaseOwner: string | null }): boolean {
   return !job.deviceId && job.leaseOwner === LOCAL_CLOUD_OWNER;
@@ -25,9 +29,33 @@ export function isLocalCloudJob(job: { deviceId: string | null; leaseOwner: stri
 const live = (status: string) => (LIVE_DEVICE_STATUSES as readonly string[]).includes(status);
 
 /** This computer's own database as the place a cloud run's state goes. */
+/** Copilot's cloud agent with the GitHub connection in this computer's own Hub, for a run of that Hub. */
+function localCopilot(): CopilotWeb {
+  const token = async () => {
+    const found = await providerAccessToken(env.ENSEMBLE_DEV_USER_ID, "github").catch(() => null);
+    if (!found) throw new Error(GITHUB_CONNECT);
+    return found.token;
+  };
+  return {
+    check: async () => {
+      const found = await providerAccessToken(env.ENSEMBLE_DEV_USER_ID, "github").catch(() => null);
+      if (!found) return { ready: false, account: null, problem: GITHUB_CONNECT };
+      await checkAgentTasks(found.token);
+      return { ready: true, account: found.account };
+    },
+    start: async (_id, _lease, input) => startAgentTask(await token(), input.repo, { prompt: input.prompt, base: input.base }),
+    read: async (_id, _lease, input) => {
+      const key = await token();
+      const task = await readAgentTask(key, input.repo, input.task);
+      return { task, pullRequest: await agentTaskPullRequest(key, input.repo, task).catch(() => null) };
+    },
+  };
+}
+
 export function localCloudSink(prisma: PrismaClient): CloudSink {
   return {
     journal: "local",
+    copilot: localCopilot(),
     async progress(id, leaseToken, body) {
       const job = await prisma.workspaceJob.findFirst({ where: { id, deviceId: null, leaseOwner: LOCAL_CLOUD_OWNER, leaseToken } });
       if (!job || !live(job.status)) throw new RemoteError(409, LEASE_REJECTED);
@@ -111,6 +139,7 @@ export async function startLocalCloudRun(prisma: PrismaClient, jobId: string, lo
 /** Follows this computer's own cloud runs: at start (they went on while it was off), then every minute. */
 export function startLocalCloudSync(app: FastifyInstance): () => void {
   const sink = localCloudSink(app.prisma);
+  if (sink.copilot) useCopilotWebCheck(sink.copilot.check);
   const log = (message: string, error?: unknown) => app.log.warn({ err: error }, message);
   const tick = () => void syncCloudRuns(sink, log).catch((error: unknown) => log("could not sync this computer's cloud runs", error));
   const first = setTimeout(tick, 5_000);

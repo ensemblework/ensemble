@@ -1,11 +1,15 @@
 /**
- * GitHub Copilot's cloud agent (docs/43), through the person's own GitHub CLI and its sign-in: `gh agent-task
- * create` starts a session on a repository (it opens a draft pull request), and `gh agent-task view|list
- * --json` reads its state and pull request. gh refuses a token from the environment (GH_TOKEN) for these
- * commands, so it runs without one and uses its own login. There is no way to stop a session from outside
- * GitHub. Commands and fields follow cli/cli `pkg/cmd/agent-task` (MIT).
+ * GitHub Copilot's cloud agent (docs/43). Started and followed through GitHub's agent tasks API (../agent-tasks.ts)
+ * with a GitHub sign-in Ensemble can use, in this order: a token in this computer's environment (the ones Copilot CLI
+ * itself reads: COPILOT_GITHUB_TOKEN, GH_TOKEN, GITHUB_TOKEN), gh's own sign-in (`gh auth token`), and else the
+ * person's GitHub connection in Ensemble, which the web uses for this computer's runs without the token leaving it.
+ * Copilot CLI's own sign-in stays in the system keychain, where other programs cannot use it. When GitHub's API
+ * will not start a task for the person's plan, gh's `agent-task create` does, with gh's own login; such a run is
+ * followed with `gh agent-task view|list --json` (fields follow cli/cli `pkg/cmd/agent-task`, MIT). There is no way
+ * to stop a task from outside GitHub.
  */
 import { copilotCloudStatus, type CloudAgentState, type CloudRunState } from "@ensemble/shared-types";
+import { agentTaskPullRequest, agentTaskStarted, agentTaskState, AgentTasksError, checkAgentTasks, GITHUB_CONNECT, githubLogin, readAgentTask, startAgentTask, type AgentTask } from "../agent-tasks.js";
 import { agentEnv } from "../../subscriptions/detect.js";
 import { CloudStartError, findProgram, runTool, toolError, type CloudRepo } from "./tool.js";
 
@@ -78,6 +82,38 @@ export function sessionForJob(sessions: CopilotSession[], input: { repo: string;
   );
 }
 
+/** The tokens Copilot CLI itself reads from the environment, in its order. */
+const TOKEN_ENV = ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"] as const;
+
+/** A GitHub sign-in on this computer: a token in its environment, else gh's own. */
+export async function computerGithubToken(): Promise<{ token: string; source: string } | null> {
+  for (const key of TOKEN_ENV) {
+    const value = process.env[key]?.trim();
+    if (value) return { token: value, source: key };
+  }
+  const path = await findProgram("gh");
+  if (!path) return null;
+  const ran = await runTool(path, ["auth", "token", "--hostname", "github.com"], { env: ghEnv(), timeoutMs: 15_000 });
+  const token = ran.code === 0 ? (ran.stdout.trim().split(/\s+/)[0] ?? "") : "";
+  return token ? { token, source: "gh" } : null;
+}
+
+/**
+ * Ensemble on the web doing a run's GitHub calls with the person's GitHub connection (cloud/routes.ts), for a
+ * computer without a GitHub sign-in of its own. `check` is null on a server without the route.
+ */
+export type CopilotWeb = {
+  check(): Promise<{ ready: boolean; account: string | null; problem?: string | null } | null>;
+  start(jobId: string, leaseToken: string, input: { repo: string; base: string | null; prompt: string }): Promise<AgentTask>;
+  read(jobId: string, leaseToken: string, input: { repo: string; task: string }): Promise<{ task: AgentTask; pullRequest: string | null }>;
+};
+
+/** The web this computer checks the person's GitHub connection with (set when it connects: remote/loop.ts). */
+let webCheck: CopilotWeb["check"] | null = null;
+export function useCopilotWebCheck(check: CopilotWeb["check"] | null): void {
+  webCheck = check;
+}
+
 async function gh(): Promise<string> {
   const path = await findProgram("gh");
   if (!path) throw new CloudStartError("GitHub CLI (gh) is not on this computer. Install it from cli.github.com, then run gh auth login.");
@@ -86,20 +122,26 @@ async function gh(): Promise<string> {
 
 export async function detectCopilotCloud(checkedAt: string): Promise<CloudAgentState> {
   const base = { id: "copilot-cli" as const, checkedAt };
-  const path = await findProgram("gh");
-  if (!path) return { ...base, ready: false, problem: "GitHub CLI (gh) is not on this computer. Install it from cli.github.com, then run gh auth login." };
-  const version = await runTool(path, ["--version"], { env: ghEnv(), timeoutMs: 15_000 });
-  if (!ghVersionOk(version.stdout)) return { ...base, ready: false, problem: "GitHub CLI is older than 2.80, which added Copilot's cloud agent. Update gh." };
-  const status = await runTool(path, ["auth", "status", "--hostname", "github.com"], { env: ghEnv(), timeoutMs: 15_000 });
-  const account = /account (\S+)/.exec(`${status.stdout}\n${status.stderr}`)?.[1] ?? null;
-  if (status.code !== 0) return { ...base, ready: false, problem: "GitHub CLI is not signed in. Run gh auth login." };
-  const probe = await runTool(path, ["agent-task", "list", "-L", "1", "--json", "id"], { env: ghEnv(), timeoutMs: 30_000 });
-  if (probe.code !== 0) return { ...base, ready: false, account, problem: toolError(probe, "Copilot's cloud agent did not answer.") };
-  return { ...base, ready: true, account };
+  let problem: string | null = null;
+  const local = await computerGithubToken();
+  if (local) {
+    try {
+      await checkAgentTasks(local.token);
+      return { ...base, ready: true, account: await githubLogin(local.token) };
+    } catch (error) {
+      problem = error instanceof Error ? error.message : String(error);
+    }
+  }
+  const web = webCheck ? await webCheck().catch(() => null) : null;
+  if (web?.ready) return { ...base, ready: true, account: web.account };
+  return { ...base, ready: false, problem: problem ?? web?.problem ?? GITHUB_CONNECT };
 }
 
-export async function startCopilotCloud(input: { prompt: string; repo: CloudRepo }): Promise<CloudRunState> {
+/** gh's `agent-task create`, with gh's own login: for a plan GitHub's API does not start tasks for. */
+async function startWithGh(input: { prompt: string; repo: CloudRepo }, refused: AgentTasksError): Promise<CloudRunState> {
   const path = await gh();
+  const version = await runTool(path, ["--version"], { env: ghEnv(), timeoutMs: 15_000 });
+  if (!ghVersionOk(version.stdout)) throw new CloudStartError(`${refused.message} gh 2.80 or later can start it with your gh sign-in instead: update gh.`);
   const args = ["agent-task", "create", "-F", "-", "-R", input.repo.repo, ...(input.repo.base ? ["-b", input.repo.base] : [])];
   const ran = await runTool(path, args, { input: input.prompt, env: ghEnv(), timeoutMs: 120_000 });
   if (ran.code !== 0) throw new CloudStartError(`Copilot's cloud agent did not take the task: ${toolError(ran, "gh agent-task create failed")}`);
@@ -122,10 +164,62 @@ export async function startCopilotCloud(input: { prompt: string; repo: CloudRepo
   };
 }
 
+/** The run a start belongs to, for the web to do its GitHub calls. */
+export type CopilotRunWeb = { api: CopilotWeb; jobId: string; leaseToken: string };
+
+export async function startCopilotCloud(input: { prompt: string; repo: CloudRepo }, web?: CopilotRunWeb): Promise<CloudRunState> {
+  let refused: AgentTasksError | null = null;
+  const local = await computerGithubToken();
+  if (local) {
+    try {
+      return agentTaskStarted(await startAgentTask(local.token, input.repo.repo, { prompt: input.prompt, base: input.repo.base }), input.repo.repo, input.repo.base, "api");
+    } catch (error) {
+      if (!(error instanceof AgentTasksError)) throw error;
+      refused = error;
+      // A plan GitHub's API does not start tasks for: gh's own agent-task does, with gh's login.
+      if (error.status === 403 && local.source === "gh") return startWithGh(input, error);
+    }
+  }
+  if (web) {
+    try {
+      return agentTaskStarted(await web.api.start(web.jobId, web.leaseToken, { repo: input.repo.repo, base: input.repo.base, prompt: input.prompt }), input.repo.repo, input.repo.base, "web");
+    } catch (error) {
+      if (!refused) throw new CloudStartError(error instanceof Error ? error.message : String(error));
+    }
+  }
+  throw new CloudStartError(refused?.message ?? GITHUB_CONNECT);
+}
+
+/** A task started through GitHub's agent tasks API, read with the sign-in that started it, else the other one. */
+async function readThroughApi(state: CloudRunState, web?: CopilotRunWeb): Promise<{ state: CloudRunState; summary?: string }> {
+  if (!state.repo || !state.ref) throw new Error("This Copilot task has no repository or id to read.");
+  const repo = state.repo;
+  const id = state.ref;
+  const viaLocal = async () => {
+    const local = await computerGithubToken();
+    if (!local) return null;
+    const task = await readAgentTask(local.token, repo, id);
+    return { task, pullRequest: await agentTaskPullRequest(local.token, repo, task).catch(() => null) };
+  };
+  const viaWeb = async () => (web ? web.api.read(web.jobId, web.leaseToken, { repo, task: id }) : null);
+  const order = state.via === "web" ? [viaWeb, viaLocal] : [viaLocal, viaWeb];
+  let failure: unknown = null;
+  for (const attempt of order) {
+    try {
+      const read = await attempt();
+      if (read) return agentTaskState(read.task, state, read.pullRequest);
+    } catch (error) {
+      failure ??= error;
+    }
+  }
+  throw failure instanceof Error ? failure : new Error(GITHUB_CONNECT);
+}
+
 /** One sync's list of recent sessions, read once and shared by runs still waiting for theirs. */
 export type CopilotReads = { sessions: CopilotSession[] | null };
 
-export async function readCopilotCloud(state: CloudRunState, reads: CopilotReads, taken: ReadonlySet<string>): Promise<{ state: CloudRunState; log?: string; summary?: string }> {
+export async function readCopilotCloud(state: CloudRunState, reads: CopilotReads, taken: ReadonlySet<string>, web?: CopilotRunWeb): Promise<{ state: CloudRunState; log?: string; summary?: string }> {
+  if (state.via === "api" || state.via === "web") return readThroughApi(state, web);
   const path = await gh();
   let ref = state.ref;
   if (!ref) {

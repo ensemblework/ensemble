@@ -319,7 +319,7 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
   await app.register(loginDeviceRoutes, { ownDevice, holdLease });
   await app.register(takeoverDeviceRoutes, { ownDevice });
   await app.register(liveSessionDeviceRoutes, { ownDevice });
-  await app.register(cloudDeviceRoutes, { ownDevice });
+  await app.register(cloudDeviceRoutes, { ownDevice, holdLease });
 
   app.post("/api/devices/pair", async (request, reply) => {
     requireBrowserSession(request);
