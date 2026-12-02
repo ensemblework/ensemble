@@ -153,6 +153,8 @@ export const SkillManifestEntry = z.object({
   manualOnly: z.boolean().optional(),
   source: SkillSource.optional(),
   license: z.string().max(200).nullable().optional(),
+  /** Repositories the skill is about (`owner/name`): a library skill's own, and those its scope names. */
+  repos: z.array(z.string().max(200)).max(20).optional(),
 });
 export type SkillManifestEntry = z.infer<typeof SkillManifestEntry>;
 

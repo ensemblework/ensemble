@@ -25,6 +25,9 @@ import {
   unwritablePath,
   writeInStore,
   writeJsonInStore,
+  CREDENTIAL_TTL_MS,
+  credentialKey,
+  type LocalCredential,
   type LocalFile,
   type LocalIndex,
   type LocalSkill,
@@ -117,13 +120,28 @@ function rawUrl(base: string, source: { repo: string; commit: string; path: stri
 type Github = Extract<NonNullable<SkillManifestEntry["source"]>, { kind: "github" }>;
 const githubOf = (entry: SkillManifestEntry): Github | null => (entry.source?.kind === "github" ? entry.source : null);
 
-/** Every listed SKILL.md is on disk; one missing means the copy is fetched again in full. */
-async function wholeCopy(root: string, spaces: ReadonlyMap<string, LocalSpace>): Promise<boolean> {
-  for (const space of spaces.values()) {
+/**
+ * Every space this credential listed is on disk with its manifest and every SKILL.md; one missing means
+ * the copy is fetched again in full rather than trusted on a `304`.
+ */
+async function wholeCopy(root: string, ids: readonly string[], spaces: ReadonlyMap<string, LocalSpace>): Promise<boolean> {
+  for (const id of ids) {
+    const space = spaces.get(id);
+    if (!space) return false;
     for (const skill of space.skills) if (!(await isFile(join(root, space.spaceId, ...skill.folder.split("/"), "SKILL.md")))) return false;
   }
   return true;
 }
+
+/** The index as this server's, with credentials that synced lately; null when it is another server's or older. */
+function indexOf(index: LocalIndex | null, apiBase: string, now: number): LocalIndex | null {
+  if (index?.schema !== STORE_SCHEMA || index.apiBase !== apiBase || typeof index.credentials !== "object" || index.credentials === null) return null;
+  const credentials = Object.fromEntries(Object.entries(index.credentials).filter(([, row]) => Array.isArray(row?.spaces) && now - Date.parse(row.at) < CREDENTIAL_TTL_MS));
+  return { ...index, credentials };
+}
+
+/** The spaces any credential lists, in order. */
+const listedBy = (credentials: Record<string, LocalCredential>) => [...new Set(Object.values(credentials).flatMap((row) => row.spaces))];
 
 export async function readLocalSpaces(root: string, ids: readonly string[]): Promise<Map<string, LocalSpace>> {
   const out = new Map<string, LocalSpace>();
@@ -148,11 +166,12 @@ export async function syncSkills(options: SyncOptions): Promise<SyncResult> {
     await openRoot(root);
     release = await takeSyncLock(root, now().getTime());
     if (!release) return { ...result, status: "busy" };
-    const index = await readJson<LocalIndex>(join(root, INDEX_FILE));
-    const ours = index?.schema === STORE_SCHEMA && index.apiBase === options.apiBase ? index : null;
-    const before = ours ? await readLocalSpaces(root, ours.spaces) : new Map<string, LocalSpace>();
-    let etag = ours?.etags[options.via];
-    if (etag && !(await wholeCopy(root, before))) etag = undefined;
+    const ours = indexOf(await readJson<LocalIndex>(join(root, INDEX_FILE)), options.apiBase, now().getTime());
+    const me = credentialKey(options.via, options.headers.authorization);
+    const mine = ours?.credentials[me];
+    const before = ours ? await readLocalSpaces(root, listedBy(ours.credentials)) : new Map<string, LocalSpace>();
+    let etag = mine?.etag;
+    if (etag && !(await wholeCopy(root, mine!.spaces, before))) etag = undefined;
 
     const api = async (path: string, extra: Record<string, string> = {}) => {
       try {
@@ -162,11 +181,12 @@ export async function syncSkills(options: SyncOptions): Promise<SyncResult> {
       }
     };
     const response = await api(paths.manifest, { accept: "application/json", ...(etag ? { "if-none-match": etag } : {}) });
-    if (response.status === 304 && ours) {
-      const files = await retryFiles(root, before, options.rawBase ?? RAW_BASE, fetcher, now);
-      result.files = files;
-      await writeJsonInStore(root, [INDEX_FILE], { ...ours!, checkedAt: now().toISOString() } satisfies LocalIndex);
-      return { ...result, status: "unchanged", skills: [...before.values()].reduce((sum, space) => sum + space.skills.length, 0), findSkills: findOf(before) };
+    if (response.status === 304 && ours && mine && etag) {
+      const own = new Map([...before].filter(([id]) => mine.spaces.includes(id)));
+      result.files = await retryFiles(root, own, options.rawBase ?? RAW_BASE, fetcher, now);
+      const at = now().toISOString();
+      await writeJsonInStore(root, [INDEX_FILE], { ...ours, credentials: { ...ours.credentials, [me]: { ...mine, at } }, checkedAt: at } satisfies LocalIndex);
+      return { ...result, status: "unchanged", skills: [...own.values()].reduce((sum, space) => sum + space.skills.length, 0), findSkills: findOf(own, mine.home) };
     }
     if (response.status === 404) return { ...result, status: "unavailable" };
     if (!response.ok) throw new SyncError(await errorOf(response), response.status);
@@ -232,14 +252,18 @@ export async function syncSkills(options: SyncOptions): Promise<SyncResult> {
         skills,
       });
     }
-    result.removed = await prune(root, before, after);
-    for (const space of after.values()) await writeJsonInStore(root, [space.spaceId, SPACE_MANIFEST], space);
     const at = now().toISOString();
-    const etags = { ...(ours?.etags ?? {}) };
-    if (whole) etags[options.via] = newTag;
-    else delete etags[options.via];
-    await writeJsonInStore(root, [INDEX_FILE], { schema: STORE_SCHEMA, apiBase: options.apiBase, etags, spaces: [...after.keys()], syncedAt: at, checkedAt: at } satisfies LocalIndex);
-    return { ...result, status: "updated", skills: [...after.values()].reduce((sum, space) => sum + space.skills.length, 0), findSkills: findOf(after), ...(whole ? {} : { error: "Some skills could not be copied; the next sync tries again." }) };
+    const home = manifest.spaces.find((space) => space.default)?.spaceId;
+    // This credential's spaces are replaced; another's stay as it last left them until it syncs.
+    const credentials: Record<string, LocalCredential> = {
+      ...(ours?.credentials ?? {}),
+      [me]: { ...(whole ? { etag: newTag } : {}), spaces: [...after.keys()], ...(home ? { home } : {}), at },
+    };
+    const kept = listedBy(credentials).filter((id) => after.has(id) || before.has(id));
+    result.removed = await prune(root, before, after, new Set(kept));
+    for (const space of after.values()) await writeJsonInStore(root, [space.spaceId, SPACE_MANIFEST], space);
+    await writeJsonInStore(root, [INDEX_FILE], { schema: STORE_SCHEMA, apiBase: options.apiBase, credentials, spaces: kept, syncedAt: at, checkedAt: at } satisfies LocalIndex);
+    return { ...result, status: "updated", skills: [...after.values()].reduce((sum, space) => sum + space.skills.length, 0), findSkills: findOf(after, home), ...(whole ? {} : { error: "Some skills could not be copied; the next sync tries again." }) };
   } catch (error) {
     return { ...result, status: "failed", error: error instanceof Error ? error.message : String(error) };
   } finally {
@@ -247,9 +271,8 @@ export async function syncSkills(options: SyncOptions): Promise<SyncResult> {
   }
 }
 
-function findOf(spaces: ReadonlyMap<string, LocalSpace>): boolean {
-  const list = [...spaces.values()];
-  return (list.find((space) => space.default) ?? list[0])?.findSkills ?? true;
+function findOf(spaces: ReadonlyMap<string, LocalSpace>, home: string | undefined): boolean {
+  return (home ? spaces.get(home) : [...spaces.values()][0])?.findSkills ?? true;
 }
 
 async function errorOf(response: Response): Promise<string> {
@@ -349,14 +372,17 @@ async function retryFiles(root: string, spaces: Map<string, LocalSpace>, rawBase
   return counts;
 }
 
-/** Removes spaces and skills no longer in the manifest, and anything else in the store that is not Ensemble's. */
-async function prune(root: string, before: ReadonlyMap<string, LocalSpace>, after: ReadonlyMap<string, LocalSpace>): Promise<number> {
+/**
+ * Removes the spaces no credential lists any more, the skills gone from the spaces this manifest listed,
+ * and anything else in the store that is not Ensemble's. Spaces only another credential lists stay as they are.
+ */
+async function prune(root: string, before: ReadonlyMap<string, LocalSpace>, after: ReadonlyMap<string, LocalSpace>, kept: ReadonlySet<string>): Promise<number> {
   let removed = 0;
   for (const space of before.values()) {
-    const now = after.get(space.spaceId);
-    removed += space.skills.filter((skill) => !now?.skills.some((kept) => kept.id === skill.id)).length;
+    if (!kept.has(space.spaceId)) removed += space.skills.length;
+    else if (after.has(space.spaceId)) removed += space.skills.filter((skill) => !after.get(space.spaceId)!.skills.some((row) => row.id === skill.id)).length;
   }
-  const keepTop = new Set([INDEX_FILE, USAGE_FILE, LOCK_FILE, ...after.keys()]);
+  const keepTop = new Set([INDEX_FILE, USAGE_FILE, LOCK_FILE, ...kept]);
   for (const entry of await readdir(root, { withFileTypes: true })) {
     if (!keepTop.has(entry.name)) await rm(join(root, entry.name), { recursive: true, force: true });
   }

@@ -133,3 +133,21 @@ test("ranking a few hundred skills takes well under a few milliseconds", () => {
   for (let n = 0; n < 20; n += 1) rankSkills(big, { task: "fix a failing test in the review" });
   assert.ok((performance.now() - started) / 20 < 20);
 });
+
+test("a skill whose text names the repository counts more for work there", () => {
+  const docs: RankDoc[] = [
+    { id: "general", name: "release notes", kind: "library", description: "Write release notes from merged pull requests." },
+    { id: "ours", name: "release notes", kind: "library", description: "Write release notes from merged pull requests.", body: "For ensemblework/ensemble: group by area." },
+  ];
+  const index = buildSkillIndex(docs);
+  const there = rankSkills(index, { task: "write release notes", repo: "ensemblework/ensemble" });
+  assert.equal(there[0]!.id, "ours");
+  assert.ok(there[0]!.score > there[1]!.score * 1.2);
+  const elsewhere = rankSkills(index, { task: "write release notes", repo: "acme/app" });
+  assert.ok(Math.abs(elsewhere[0]!.score - elsewhere[1]!.score) < elsewhere[0]!.score * 0.05, "elsewhere the mention changes little");
+});
+
+test("unit tests go to a test-first skill before Playwright's", () => {
+  const found = top("write unit tests for the parser", 5);
+  assert.ok(TESTING.has(found[0]!) && found[0] !== "playwright-best-practices", found.join(", "));
+});

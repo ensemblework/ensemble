@@ -15,8 +15,10 @@ export const INDEX_FILE = "index.json";
 export const SPACE_MANIFEST = "manifest.json";
 export const USAGE_FILE = "usage.json";
 export const LOCK_FILE = ".sync.lock";
-/** A lock older than this is from a sync that died. */
+/** A lock written on another computer (a shared home folder) older than this is from a sync that died. */
 const LOCK_STALE_MS = 10 * 60_000;
+/** No sync runs this long: a lock this old is taken over even when its pid is alive (a pid reused since). */
+const LOCK_MAX_MS = 60 * 60_000;
 
 /** `bridge`: an editor key (`ensemble mcp`); `device`: this computer's runtime. */
 export type SyncVia = "bridge" | "device";
@@ -50,15 +52,39 @@ export type LocalSpace = {
   skills: LocalSkill[];
 };
 
+/** What one credential (this computer's device token, or one editor key) last listed. */
+export type LocalCredential = {
+  /** The manifest's ETag, saved only when every body arrived. */
+  etag?: string;
+  /** The spaces its manifest listed: the copy keeps a space while any credential lists it. */
+  spaces: string[];
+  /** The space its manifest marked as its own. */
+  home?: string;
+  /** When it last synced or was told nothing changed. */
+  at: string;
+};
+
 export type LocalIndex = {
   schema: typeof STORE_SCHEMA;
   apiBase: string;
-  /** The manifest's ETag per credential, saved only when every body arrived. */
-  etags: Partial<Record<SyncVia, string>>;
+  /** By `credentialKey`. */
+  credentials: Record<string, LocalCredential>;
+  /** Every space the copy holds: those the credentials list. */
   spaces: string[];
   syncedAt: string;
   checkedAt: string;
 };
+
+/** A credential that has not synced for this long no longer keeps its spaces in the copy. */
+export const CREDENTIAL_TTL_MS = 30 * 24 * 60 * 60_000;
+
+/**
+ * Which credential a sync is for: `device` for this computer's runtime (one pairing per computer), else
+ * `bridge:` and a hash of the editor key, so keys of different reach or accounts keep their own spaces.
+ */
+export function credentialKey(via: SyncVia, authorization: string | undefined): string {
+  return via === "device" ? "device" : `bridge:${createHash("sha256").update(authorization ?? "", "utf8").digest("hex").slice(0, 16)}`;
+}
 
 export type LocalUsage = Record<string, { count: number; lastAt: string }>;
 
@@ -204,7 +230,8 @@ function alive(pid: number): boolean {
 
 /**
  * One sync at a time per computer (the runtime, and each editor's `ensemble mcp`). Null when another is
- * under way; a lock whose process is gone, or that is too old, is taken over.
+ * under way. A lock of this computer is taken over only once its process is gone (or after an hour); one
+ * written elsewhere, or that cannot be read, after it is old.
  */
 export async function takeSyncLock(root: string, now = Date.now()): Promise<(() => Promise<void>) | null> {
   const path = join(root, LOCK_FILE);
@@ -222,7 +249,7 @@ export async function takeSyncLock(root: string, now = Date.now()): Promise<(() 
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       const held = await readJson<LockRecord>(path);
       const age = held ? now - held.at : now - (await stat(path).then((info) => info.mtimeMs, () => now));
-      const stale = !held ? age > 10_000 : age > LOCK_STALE_MS || (held.host === mine.host && !alive(held.pid));
+      const stale = !held ? age > 10_000 : held.host === mine.host ? !alive(held.pid) || age > LOCK_MAX_MS : age > LOCK_STALE_MS;
       if (!stale) return null;
       await rm(path, { force: true });
     }
