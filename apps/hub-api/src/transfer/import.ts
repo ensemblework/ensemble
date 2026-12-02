@@ -170,8 +170,8 @@ async function customMerge(tx: Tx, table: TransferTable, row: TransferRow, accou
     return null;
   }
   if (table === "agent_roles" && typeof row.slug === "string") {
-    // A space has one lead role: the account's keeps leading, and the computer's comes as a plain role.
-    const leader = row.leads === true && !row.deleted_at
+    // A space has one lead role: the account's keeps leading, and the computer's (in Trash or not) comes as a plain role.
+    const leader = row.leads === true
       ? (await tx.$queryRawUnsafe<Array<{ id: string }>>(`SELECT id FROM agent_roles WHERE user_id = $1 AND leads AND deleted_at IS NULL LIMIT 1`, accountId))[0]
       : undefined;
     const plain = leader ? { leads: false } : {};

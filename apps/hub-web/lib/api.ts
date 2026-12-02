@@ -1051,7 +1051,7 @@ export type AssignInput = {
   secrets?: string[];
   /** Connected-app tools the run may not use: its profile's, a one-off choice or its Code thread's. */
   toolsOff?: string[];
-  /** The agent roles the run works with as a team (`/api/roles`): its Code thread's or its run profile's. Kept with the thread. */
+  /** The agent roles the run works with as a team (`/api/roles`), kept on its job: a Code thread's next turn and a reopened thread take the latest. */
   team?: TeamChoice;
   /** In a sandboxed run, outside the work folder. Default: Settings. */
   outsideAccess?: "none" | "read" | "read-write";
