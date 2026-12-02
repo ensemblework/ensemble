@@ -63,6 +63,30 @@ export function freeSlug(skills: Array<Pick<SkillSummary, "slug">>, slug: string
 
 export const tooLong = (candidate: Pick<SkillCandidate, "body">) => candidate.body.length > SKILL_BODY_MAX;
 
+/** One add request carries at most 50 skills and 4 MiB (hub-api `LIBRARY_ITEMS_MAX`, `LIBRARY_REQUEST_BYTES_MAX`). */
+export const ADD_BATCH_ITEMS = 50;
+const ADD_BATCH_BYTES = 3_500_000;
+const encoder = new TextEncoder();
+
+/** Skills to add, in requests under the server's caps, in order. */
+export function addBatches<T>(items: T[]): T[][] {
+  const batches: T[][] = [];
+  let current: T[] = [];
+  let bytes = 0;
+  for (const item of items) {
+    const size = encoder.encode(JSON.stringify(item)).length + 1;
+    if (current.length && (current.length >= ADD_BATCH_ITEMS || bytes + size > ADD_BATCH_BYTES)) {
+      batches.push(current);
+      current = [];
+      bytes = 0;
+    }
+    current.push(item);
+    bytes += size;
+  }
+  if (current.length) batches.push(current);
+  return batches;
+}
+
 /** "obra/superpowers", "obra/superpowers/skills/brainstorming", or the site of a link. */
 export function inputLabel(input: SkillInput): string {
   if (input.kind === "url") {
@@ -89,7 +113,8 @@ export function readFailure(error: unknown, input: SkillInput): ReadNote {
   const kind = error instanceof SkillImportError ? error.kind : error instanceof TypeError ? "network" : null;
   if (kind === "no_skills" || kind === "not_a_skill" || kind === "not_found") return { kind: "error", text: "No SKILL.md found at this link." };
   if (kind === "rate_limited") return { kind: "error", text: busyNote(error instanceof SkillImportError ? error.resetAt : undefined) };
-  if (kind === "private_or_missing") return { kind: "cli", text: "Can't read this repository. If it is private, add it with the CLI:", command: cliCommand(input), lock: true };
+  // The browser sends no GitHub token, so a refused one reads like a private repository.
+  if (kind === "private_or_missing" || kind === "bad_token") return { kind: "cli", text: "Can't read this repository. If it is private, add it with the CLI:", command: cliCommand(input), lock: true };
   if (kind === "network") {
     return input.kind === "url"
       ? { kind: "cli", text: "This site does not let your browser read the file. Add it with the CLI:", command: cliCommand(input), lock: false }

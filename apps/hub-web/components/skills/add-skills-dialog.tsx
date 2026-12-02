@@ -9,7 +9,7 @@ import { useToast } from "@/components/toast";
 import { Dialog, InfoTip, SkeletonRows, Spinner, cx } from "@/components/ui";
 import { ApiError, api, type AddLibrarySkillsResult, type SkillSummary } from "@/lib/api";
 import { plural } from "@/lib/format";
-import { candidateFromText, freeSlug, inLibrary, inputLabel, nameTaken, readFailure, sourceLabel, tooLong, type ReadNote } from "./add-skills";
+import { addBatches, candidateFromText, freeSlug, inLibrary, inputLabel, nameTaken, readFailure, sourceLabel, tooLong, type ReadNote } from "./add-skills";
 import { SkillPreview } from "./add-preview";
 import { CatalogBrowse, CategoryChips } from "./catalog-browse";
 import { githubFetch, libraryName } from "./library";
@@ -202,12 +202,22 @@ export function AddSkillsDialog({ open, onClose, onAdded, initial, library, skil
   /** Adds skills; the dialog stays open on the catalog with what was added. A name in use gets a number on the server. */
   const add = async (items: SkillCandidate[], from: string) => {
     setAdding(true);
-    let result: AddLibrarySkillsResult;
+    // In requests under the server's caps; a request that fails counts its skills as not added.
+    const result: AddLibrarySkillsResult = { added: [], already: [], errors: [] };
+    let offset = 0;
     try {
-      result = await api.addLibrarySkills(items.map((candidate) => ({ body: candidate.body, source: candidate.source, license: candidate.license })));
-    } catch (error) {
-      toast((error as Error).message, { tone: "error" });
-      return;
+      for (const batch of addBatches(items.map((candidate) => ({ body: candidate.body, source: candidate.source, license: candidate.license })))) {
+        const at = offset;
+        offset += batch.length;
+        try {
+          const part = await api.addLibrarySkills(batch);
+          result.added.push(...part.added);
+          result.already.push(...part.already.map((row) => ({ ...row, index: row.index + at })));
+          result.errors.push(...part.errors.map((row) => ({ ...row, index: row.index + at })));
+        } catch (error) {
+          result.errors.push(...batch.map((_item, index) => ({ index: at + index, error: (error as Error).message })));
+        }
+      }
     } finally {
       setAdding(false);
     }

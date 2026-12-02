@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { SkillSummary } from "@/lib/api";
 import { ToastProvider } from "../toast.js";
 import { AddSkillsDialog } from "./add-skills-dialog.js";
-import { filterCatalog, freeSlug, readFailure } from "./add-skills.js";
+import { addBatches, filterCatalog, freeSlug, readFailure } from "./add-skills.js";
 import { fakeGithub, json, repoOf, stubFetch, type ApiCall, type FakeGithub } from "./test-github.js";
 import { SkillImportError } from "@ensemble/skill-library";
 
@@ -219,6 +219,15 @@ test("a catalog skill already in the library, or one whose name is taken, says s
   } finally {
     await taken.done();
   }
+});
+
+test("adds go in requests under the server's caps: 50 skills and 4 MiB each", () => {
+  const small = Array.from({ length: 120 }, (_, index) => ({ body: `skill ${index}` }));
+  assert.deepEqual(addBatches(small).map((batch) => batch.length), [50, 50, 20]);
+  const large = Array.from({ length: 40 }, () => ({ body: "x".repeat(99_000) }));
+  const sizes = addBatches(large).map((batch) => batch.length);
+  assert.deepEqual(sizes, [35, 5], "under 3.5 MB each");
+  assert.deepEqual(addBatches(large).flat(), large, "every skill once, in order");
 });
 
 test("helpers: the next free name and the failure lines", () => {
