@@ -1,5 +1,5 @@
 /**
- * Agent roles (docs/04 §8) and the team a Code thread or a run works with (`TeamChoice`): what the Roles
+ * Agent roles (docs/04 §9) and the team a Code thread or a run works with (`TeamChoice`): what the Roles
  * tab, the Team chip in the Agents composer and Assign's Team row show and change. The lead's role (the
  * Orchestrator template's, `leads`) can be in a team but is never counted among the roles the lead hands
  * work to.

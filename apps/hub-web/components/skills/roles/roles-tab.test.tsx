@@ -4,7 +4,9 @@ import test from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { catalogRole } from "@ensemble/skill-library";
+import { catalogRole, catalogSkill } from "@ensemble/skill-library";
+import { fakeGithub, repoOf } from "../../../../../packages/skill-library/src/fixtures.js";
+import { clearPending } from "@/lib/role-skill-adds";
 import type { RoleRecord } from "@/lib/roles";
 import { ToastProvider } from "../../toast.js";
 import { SAVE_DELAY_MS } from "../skill-library.js";
@@ -44,11 +46,11 @@ function stubFetch(answer: (call: Call) => Response | undefined) {
   return { calls, sent, restore: () => { globalThis.fetch = original; } };
 }
 
-async function mount(roles: RoleRecord[], selectedId: string | null) {
+async function mount(roles: RoleRecord[], selectedId: string | null, skills: unknown[] = []) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: Infinity }, mutations: { retry: false } } });
   client.setQueryData(["shell"], { modules: "code,skills,workspace", hostCode: true });
   client.setQueryData(["roles"], { roles });
-  client.setQueryData(["skills"], { skills: [] });
+  client.setQueryData(["skills"], { skills });
   client.setQueryData(["subscriptions"], { computers: [], preferred: null });
   const selected: Array<string | null> = [];
   let state: SkillsPageState = { tab: "roles", search: "", setSearch: () => undefined, selectedId, hrefFor: (id) => `/skills?tab=roles&role=${id}`, select: (id) => void selected.push(id), openAdd: () => undefined };
@@ -268,6 +270,63 @@ test("New role lists Blank role first, then the ten templates, marking ones alre
     assert.match(items.find((text) => text.startsWith("Builder")) ?? "", /6 skills$/);
   } finally {
     fetch.restore();
+    await view.done();
+  }
+});
+
+test("a template's role is made with its skills already in the Library; the rest are read from GitHub, added, then join it, and one that fails waits with Retry", async () => {
+  clearPending();
+  const skill = (id: string) => catalogSkill(id)!;
+  const folder = (id: string) => `${skill(id).source.path}/SKILL.md`;
+  const md = (name: string) => `---\nname: ${name}\ndescription: Use when testing ${name}.\nlicense: MIT\n---\n\n# ${name}\n`;
+  const github = fakeGithub([
+    repoOf("obra/superpowers", { [folder("test-driven-development")]: md("test-driven-development"), [folder("verification-before-completion")]: md("verification-before-completion") }, { commit: skill("verification-before-completion").source.commit }),
+    repoOf("mattpocock/skills", { [folder("tdd")]: md("tdd") }, { commit: skill("tdd").source.commit }),
+    repoOf("anthropics/skills", { [folder("webapp-testing")]: md("webapp-testing") }, { commit: skill("webapp-testing").source.commit }),
+  ]);
+  const inLibrary = { id: "own-tdd", name: "test-driven-development", provenance: "library", kind: "library", enabled: true, source: { kind: "github", repo: "obra/superpowers", ref: "main", commit: skill("test-driven-development").source.commit, path: skill("test-driven-development").source.path, url: "https://github.com/obra/superpowers", files: [], catalogId: "test-driven-development" } };
+  let made: RoleRecord | null = null;
+  const fetch = stubFetch((call) => {
+    if (call.method === "POST" && call.path === "/api/roles") {
+      made = role("t1", "Tester", { templateId: "tester", skillIds: call.body?.skillIds as string[] });
+      return json({ role: made }, 201);
+    }
+    if (call.method === "POST" && call.path === "/api/skills/library") {
+      const items = call.body?.items as Array<{ source: { catalogId: string } }>;
+      return json({ added: items.map((item) => ({ id: `lib-${item.source.catalogId}`, name: item.source.catalogId, source: item.source })), already: [], errors: [] });
+    }
+    if (call.method === "PATCH" && call.path === "/api/roles/t1") return json({ role: { ...made!, ...call.body } });
+    return undefined;
+  });
+  const stubbed = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.startsWith("https://api.github.com")) return github.fetch(url.replace("https://api.github.com", github.api));
+    if (url.startsWith("https://raw.githubusercontent.com")) return github.fetch(url.replace("https://raw.githubusercontent.com", github.raw));
+    return stubbed(input, init);
+  }) as typeof fetch;
+  const view = await mount([REVIEWER], "r1", [inLibrary]);
+  try {
+    await act(async () => button(view.host, /New role/)!.click());
+    await act(async () => button(document.querySelector('[data-testid="new-role-menu"]')!, /^Tester/)!.click());
+    for (let i = 0; i < 20; i += 1) await wait(20);
+    const posts = fetch.sent("POST");
+    assert.deepEqual(posts[0], ["/api/roles", { templateId: "tester", skillIds: ["own-tdd"] }], "made at once with the skill already in the Library");
+    const added = (fetch.calls.find((call) => call.path === "/api/skills/library")!.body!.items as Array<{ source: { catalogId: string; repo: string } }>).map((item) => item.source.catalogId);
+    assert.deepEqual(added, ["tdd", "webapp-testing", "verification-before-completion"], "read from GitHub and added to the Library");
+    assert.deepEqual(fetch.sent("PATCH"), [["/api/roles/t1", { skillIds: ["own-tdd", "lib-tdd", "lib-webapp-testing", "lib-verification-before-completion"] }]], "then they join the role");
+    assert.equal(view.selected.at(-1), "t1");
+    assert.match(document.body.textContent ?? "", /Added Tester and 3 skills to your library\./);
+
+    await view.open("t1");
+    const chips = view.host.querySelector('[data-testid="role-skills"]')!;
+    const failed = chips.querySelector('[data-pending="failed"]')!;
+    assert.match(failed.textContent ?? "", /Playwright best practices/);
+    assert.ok(failed.querySelector('button[aria-label="Retry adding Playwright best practices"]'));
+  } finally {
+    globalThis.fetch = stubbed;
+    fetch.restore();
+    clearPending();
     await view.done();
   }
 });

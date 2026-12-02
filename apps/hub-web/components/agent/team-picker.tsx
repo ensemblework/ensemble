@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The Team picker (docs/16 §9, docs/04 §8): whether a Code thread or a run works as a team, and with which
+ * The Team picker (docs/16 §9, docs/04 §9): whether a Code thread or a run works as a team, and with which
  * of the person's agent roles. The same choices open from the Agents composer's Team chip and from Assign's
  * Team row. It changes a `TeamChoice` only; where it is kept is the caller's.
  */

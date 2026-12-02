@@ -1,9 +1,39 @@
-import type { CatalogSkill } from "@ensemble/skill-library";
+import { catalogInput, readSkillSource, type CatalogSkill } from "@ensemble/skill-library";
+import { api, type LibrarySkillInput } from "@/lib/api";
+
+type Answer = { catalogId: string; skillId?: string; error?: string };
 
 /**
- * Adds catalog skills to the Library: this browser reads each one from GitHub, then the API keeps its
- * SKILL.md and source. One answer per skill: the new skill's id, or why it could not be added.
+ * Adds catalog skills to the Library: this browser reads each one from GitHub at the commit the catalog
+ * pins (`readSkillSource`), then the API keeps its SKILL.md and source (`POST /api/skills/library`). One
+ * answer per skill: its Library id (a skill already there from the same source is reused), or why not.
  */
-export async function addCatalogSkillsToLibrary(skills: CatalogSkill[]): Promise<Array<{ catalogId: string; skillId?: string; error?: string }>> {
-  return skills.map((skill) => ({ catalogId: skill.id, error: "Adding skills to the Library is not available yet." }));
+export async function addCatalogSkillsToLibrary(skills: CatalogSkill[]): Promise<Answer[]> {
+  const reads = await Promise.all(
+    skills.map(async (skill): Promise<{ skill: CatalogSkill; item?: LibrarySkillInput; error?: string }> => {
+      try {
+        const read = await readSkillSource(catalogInput(skill), { fetch: (input, init) => fetch(input, init), catalogId: skill.id });
+        const candidate = read.candidates.find((row) => row.path === skill.source.path) ?? read.candidates[0];
+        return candidate ? { skill, item: { body: candidate.body, source: candidate.source, license: candidate.license } } : { skill, error: "No SKILL.md found at this link." };
+      } catch (error) {
+        return { skill, error: (error as Error).message };
+      }
+    }),
+  );
+  const answers = new Map<string, Answer>(reads.filter((row) => row.error).map((row) => [row.skill.id, { catalogId: row.skill.id, error: row.error }]));
+  const ready = reads.filter((row): row is { skill: CatalogSkill; item: LibrarySkillInput } => Boolean(row.item));
+  if (ready.length) {
+    try {
+      const result = await api.addLibrarySkills(ready.map((row) => row.item));
+      for (const added of result.added) {
+        const catalogId = added.source?.kind === "github" ? added.source.catalogId : undefined;
+        if (catalogId) answers.set(catalogId, { catalogId, skillId: added.id });
+      }
+      for (const row of result.already) answers.set(ready[row.index]!.skill.id, { catalogId: ready[row.index]!.skill.id, skillId: row.id });
+      for (const row of result.errors) answers.set(ready[row.index]!.skill.id, { catalogId: ready[row.index]!.skill.id, error: row.error });
+    } catch (error) {
+      for (const row of ready) answers.set(row.skill.id, { catalogId: row.skill.id, error: (error as Error).message });
+    }
+  }
+  return skills.map((skill) => answers.get(skill.id) ?? { catalogId: skill.id, error: "This skill could not be added to your library." });
 }
