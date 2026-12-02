@@ -26,6 +26,8 @@ export function skillOrigin(skill: Pick<SkillRecord, "provenance" | "minedFrom">
   if (skill.provenance === "declared") return "Written by you";
   if (skill.provenance === "mined") return skill.minedFrom ? `Learned from ${plural(skill.minedFrom, "completed item")}` : "Learned from your work";
   if (skill.provenance === "bootstrap") return "Starter skill";
+  // Library skills are listed on their own tab with their own chips; never as a learned draft.
+  if (skill.provenance === "library") return "Library";
   return "Draft";
 }
 

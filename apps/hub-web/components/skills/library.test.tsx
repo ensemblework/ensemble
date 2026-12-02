@@ -91,8 +91,10 @@ async function mount(node: React.ReactNode) {
 
 const button = (root: ParentNode, text: string | RegExp) => [...root.querySelectorAll("button")].find((node) => (typeof text === "string" ? node.textContent?.trim() === text : text.test(node.textContent ?? "")));
 
-test("the detail reads from SKILL.md: source line, files by kind, history, and Remove asks first", async () => {
-  const fetch = stubFetch((call) => (call.method === "DELETE" ? new Response(null, { status: 204 }) : json({ shares: [] })));
+test("the detail reads from SKILL.md: source line, files by kind, history, and Remove names the roles it leaves", async () => {
+  const fetch = stubFetch((call) => (call.method === "DELETE" ? new Response(null, { status: 204 })
+    : call.path === "/api/roles" ? json({ roles: [{ id: "r1", name: "Builder", skillIds: ["b1", "x"] }, { id: "r2", name: "Reviewer", skillIds: ["b1"] }, { id: "r3", name: "Tester", skillIds: ["x"] }] })
+      : json({ shares: [] })));
   const removed: string[] = [];
   let reviewed = 0;
   const view = await mount(<LibraryDetail skill={skill()} onReview={() => { reviewed += 1; }} onRemoved={(id) => removed.push(id)} />);
@@ -115,7 +117,7 @@ test("the detail reads from SKILL.md: source line, files by kind, history, and R
 
     await act(async () => button(view.host, /Remove from library/)!.click());
     assert.match(document.body.textContent ?? "", /Remove Systematic debugging\?/);
-    assert.match(document.body.textContent ?? "", /You can add it again from its source\./);
+    assert.match(document.body.textContent ?? "", /Builder and Reviewer use it\. It leaves them too\./);
     await act(async () => button(document.body, "Remove")!.click());
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
     assert.deepEqual(fetch.calls.filter((call) => call.method === "DELETE").map((call) => call.path), ["/api/skills/b1"]);

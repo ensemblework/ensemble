@@ -67,6 +67,7 @@ test("search reads names, descriptions and instructions; the list keeps its orde
   assert.deepEqual(stableOrder([skill({ id: "new" }), ...skills], ["s1", "s2"]).map((row) => row.id), ["new", "s1", "s2"], "a new skill goes first");
   assert.equal(skillOrigin({ provenance: "declared", minedFrom: 0 }), "Written by you");
   assert.equal(skillOrigin({ provenance: "mined", minedFrom: 12 }), "Learned from 12 completed items");
+  assert.equal(skillOrigin({ provenance: "library", minedFrom: 0 }), "Library", "a library skill never reads as a learned draft");
 });
 
 test("the list says when a search has no match, never that there are no skills; chips are words, not internal values", async () => {

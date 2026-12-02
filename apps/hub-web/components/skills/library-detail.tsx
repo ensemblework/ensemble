@@ -61,11 +61,19 @@ export function LibraryDetail({ skill, unreachable = false, onReview, onRemoved 
       client.setQueryData<{ skills: SkillRecord[] }>(["skills"], (current) => current ? { skills: current.skills.filter((row) => row.id !== skill.id) } : current);
       onRemoved(skill.id);
       void client.invalidateQueries({ queryKey: ["skills"] });
+      void client.invalidateQueries({ queryKey: ["roles"] });
     },
     onError: (error) => toast((error as Error).message, { tone: "error" }),
   });
   const confirmRemove = async () => {
-    const ok = await confirmAction({ title: `Remove ${name}?`, body: "You can add it again from its source.", confirm: "Remove", danger: true });
+    // The roles that use it: it leaves them too. Without the list (roles off, offline), the plain note.
+    const roles = await client.fetchQuery({ queryKey: ["roles"], queryFn: api.roles, staleTime: 30_000 }).then((data) => data.roles.filter((role) => role.skillIds.includes(skill.id)).map((role) => role.name), () => []);
+    const ok = await confirmAction({
+      title: `Remove ${name}?`,
+      body: roles.length ? `${joinNames(roles)} ${roles.length === 1 ? "uses" : "use"} it. It leaves ${roles.length === 1 ? "it" : "them"} too.` : "You can add it again from its source.",
+      confirm: "Remove",
+      danger: true,
+    });
     if (ok) remove.mutate();
   };
   return (
@@ -101,6 +109,11 @@ export function LibraryDetail({ skill, unreachable = false, onReview, onRemoved 
       </div>
     </div>
   );
+}
+
+/** "Builder and Reviewer", "Builder, Tester and Reviewer". */
+function joinNames(names: string[]): string {
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
 /** Where the skill came from: repository, commit, licence, files and when, with a link to the source. */
