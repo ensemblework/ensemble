@@ -378,3 +378,27 @@ test("a run's minutes and turns have no limit of Ensemble's own: the old saved d
   const orchestration = (row.value as { orchestration: { maxMinutes: unknown; maxTurns: unknown } }).orchestration;
   assert.deepEqual([orchestration.maxMinutes, orchestration.maxTurns], [60, 40]);
 });
+
+test("a team's read-only role gets its own skills in its folder; in a folder shared read only they come in the packet; a worktree role is told its branch", async () => {
+  const { user, root, turn, base } = await setup("team-roles");
+  const skill = await db.skill.create({ data: { userId: user.id, slug: "review-checklist", name: "Review checklist", description: "Use when reviewing a change.", body: "Run the tests, then read the diff line by line.", provenance: "library" } });
+  const reviewer = { id: "r1", slug: "reviewer", name: "Reviewer", instructions: "Rank findings.", canEdit: false, skills: [{ id: skill.id, slug: skill.slug, name: skill.name, kind: "library" }], leadTaskId: randomUUID() };
+  const readOnly = (job: Awaited<ReturnType<typeof turn>>): Ctx => ({ prisma: db, job, userId: user.id, root, secretEnv: {}, accessMode: "review" }) as unknown as Ctx;
+  const one = await prepareCodeTurn(readOnly(await turn({ context: { role: reviewer, teamStep: true } })), { ...base, resume: null });
+  assert.ok(existsSync(join(root, ".claude", "skills", "owner-review-checklist", "SKILL.md")), "written for the reviewer, though the run reads only");
+  assert.match(one.prompt, /You work as Reviewer on a team/);
+  assert.match(one.prompt, /```findings/);
+  assert.doesNotMatch(one.prompt, /Your role's skills follow here/);
+
+  const shared = await setup("team-roles-readonly");
+  const sharedSkill = await db.skill.create({ data: { userId: shared.user.id, slug: "review-checklist", name: "Review checklist", description: "Use when reviewing a change.", body: "Run the tests, then read the diff line by line.", provenance: "library" } });
+  const inShared = { ...reviewer, folderReadOnly: true, skills: [{ ...reviewer.skills[0]!, id: sharedSkill.id }] };
+  const two = await prepareCodeTurn(({ prisma: db, job: await shared.turn({ context: { role: inShared, teamStep: true } }), userId: shared.user.id, root: shared.root, secretEnv: {}, accessMode: "review" }) as unknown as Ctx, { ...shared.base, resume: null });
+  assert.ok(!existsSync(join(shared.root, ".claude")), "nothing is written in a folder shared read only");
+  assert.match(two.prompt, /Your role's skills follow here[\s\S]*Review checklist:\nRun the tests, then read the diff line by line\./);
+
+  const tree = await setup("team-roles-worktree");
+  const builder = { id: "b1", slug: "builder", name: "Builder", leadTaskId: randomUUID(), isolation: "worktree", worktree: { name: "team-aaaa-bbbb", branch: "team/builder-bbbb" } };
+  const three = await prepareCodeTurn(tree.ctx(await tree.turn({ context: { role: builder, teamStep: true } })), { ...tree.base, resume: null });
+  assert.match(three.prompt, /on the branch team\/builder-bbbb: commit your work there before you report/);
+});
