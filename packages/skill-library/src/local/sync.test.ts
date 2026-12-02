@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import type { SkillManifestEntry, SkillManifestSpace } from "@ensemble/shared-types/skills";
-import { blobSha, credentialKey, INDEX_FILE, takeSyncLock, type LocalIndex, type LocalSpace } from "./store.js";
+import { credentialKey, INDEX_FILE, takeSyncLock, type LocalIndex, type LocalSpace } from "./store.js";
+import { blobSha } from "../fixtures.js";
 import { syncSkills } from "./sync.js";
 import { localFinder, localResource, readLocalCopy, recordUse, readUsage, spaceOf, storedSkillFiles } from "./read.js";
 import { findSkill } from "../find.js";
@@ -33,7 +34,7 @@ function libraryEntry(id: string, slug: string, body: string, files: RawFile[], 
     id, slug, name: slug, description: `${slug} skill`, kind: "library", enabled: true, version: 1, sha256: sha256(body), size: body.length,
     source: {
       kind: "github", repo: "obra/superpowers", ref: "main", commit: COMMIT, path: `skills/${slug}`, url: `https://github.com/obra/superpowers/tree/main/skills/${slug}`,
-      files: [{ path: "SKILL.md", size: Buffer.byteLength(body), sha: blobSha(Buffer.from(body)) }, ...files.map((file) => ({ path: file.path, size: Buffer.byteLength(file.text), sha: blobSha(Buffer.from(file.text)) }))],
+      files: [{ path: "SKILL.md", size: Buffer.byteLength(body), sha: blobSha(body) }, ...files.map((file) => ({ path: file.path, size: Buffer.byteLength(file.text), sha: blobSha(file.text) }))],
     },
     license: "MIT",
     ...extra,

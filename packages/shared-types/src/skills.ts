@@ -31,9 +31,11 @@ export function isSkillPath(path: string): boolean {
   return path.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 }
 const RelativePath = z.string().refine(isSkillPath, "Expected a relative path inside the folder.");
+/** A file's path: inside the folder, never the folder itself. */
+const FilePath = z.string().refine((path) => path !== "." && isSkillPath(path), "Expected a file's relative path inside the folder.");
 
 export const SkillFile = z.object({
-  path: RelativePath,
+  path: FilePath,
   size: z.number().int().nonnegative(),
   /** The git blob id. */
   sha: GitSha,
@@ -45,7 +47,7 @@ const HttpUrl = z.string().url().max(2000).refine((value) => /^https?:\/\//i.tes
 
 const GithubSource = z.object({
   kind: z.literal("github"),
-  repo: z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/, "Expected owner/name."),
+  repo: z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/, "Expected owner/name."),
   /** The branch or tag the person asked for; `commit` is what it pointed at. */
   ref: z.string().min(1).max(255),
   commit: GitSha,
@@ -67,6 +69,11 @@ export const SkillSource = z
   ])
   .superRefine((source, ctx) => {
     if (source.kind !== "github") return;
+    const home = `https://github.com/${source.repo}`.toLowerCase();
+    const url = source.url.toLowerCase();
+    if (url !== home && !url.startsWith(`${home}/`)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["url"], message: "Expected a link to the repository on github.com." });
+    }
     if (source.files.reduce((sum, file) => sum + file.size, 0) > SKILL_FILES_BYTES_MAX) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["files"], message: "The skill's files are larger than 16 MiB together." });
     }
@@ -76,10 +83,11 @@ export const SkillSource = z
   });
 export type SkillSource = z.infer<typeof SkillSource>;
 
-/** The newest commit seen upstream. */
+/** The newest commit seen upstream, with the skill's folder tree id there, or its file's blob id for a skill with no folder of its own. */
 export const SkillUpstream = z.object({
   commit: GitSha,
   treeSha: GitSha.optional(),
+  blobSha: GitSha.optional(),
   checkedAt: z.string().datetime(),
 });
 export type SkillUpstream = z.infer<typeof SkillUpstream>;

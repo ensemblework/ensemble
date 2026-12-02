@@ -63,7 +63,7 @@ function fail(reply: FastifyReply, error: unknown) {
   return reply.code(statusCode).send({ error: error instanceof Error ? error.message : String(error) });
 }
 
-async function keyNameOf(prisma: PrismaClient, request: FastifyRequest): Promise<string> {
+export async function keyNameOf(prisma: PrismaClient, request: FastifyRequest): Promise<string> {
   if (!request.tokenId) return request.authVia === "session" ? "the Hub" : "an editor";
   const key = await prisma.apiToken.findUnique({ where: { id: request.tokenId }, select: { name: true } });
   return key?.name || "an editor";

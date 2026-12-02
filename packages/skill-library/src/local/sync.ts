@@ -7,8 +7,8 @@
 import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { SKILL_BODY_MAX, SKILL_FILES_BYTES_MAX, SKILL_FILES_MAX, SkillManifest, type SkillManifestEntry } from "@ensemble/shared-types/skills";
+import { gitBlobSha, shaAlgorithm } from "../github.js";
 import {
-  blobSha,
   folderName,
   INDEX_FILE,
   isFile,
@@ -362,7 +362,7 @@ async function rawFile(
   } catch (error) {
     return { reason: error instanceof Error ? error.message : "It could not be read.", retry: false };
   }
-  if (bytes.byteLength !== file.size || blobSha(bytes, file.sha.length === 64 ? "sha256" : "sha1") !== file.sha) {
+  if (bytes.byteLength !== file.size || (await gitBlobSha(bytes, shaAlgorithm(file.sha))) !== file.sha) {
     return { reason: "It does not match the file listed at that commit.", retry: false };
   }
   return { bytes };

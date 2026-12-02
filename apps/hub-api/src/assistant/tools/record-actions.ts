@@ -2,6 +2,7 @@ import { z } from "zod";
 import { hasModule } from "@ensemble/shared-types";
 import { assistantRequest } from "../request.js";
 import { defineTool, toolOk, type ToolContext } from "../types.js";
+import { refuseLibrarySkill } from "../../lib/skill-kinds.js";
 
 const Input = z.object({
   action: z.enum(["restore", "convert_page", "delete_plot", "duplicate_plot", "delete_dataset", "rename_dataset", "delete_diagram", "duplicate_diagram", "restore_diagram_revision", "tag_file", "add_comment", "edit_comment", "resolve_comment", "delete_comment"]),
@@ -99,6 +100,7 @@ export const recordActionTools = [defineTool({
   async preview(ctx, input) {
     route(ctx, input);
     const kind = targetKind(input);
+    if (kind === "skill") await refuseLibrarySkill(ctx.prisma, ctx.userId, input.id);
     const title = await recordTitle(ctx, kind, input.id);
     if (!title) throw new Error(`That ${kind} is not in this space. Read it again and use the id it returns.`);
     const named = kind === "comment" ? title : `${kind === "document" ? "file" : kind} “${title}”`;
@@ -114,6 +116,7 @@ export const recordActionTools = [defineTool({
     const call = route(ctx, input);
     if (input.action === "rename_dataset") { const row = await ctx.prisma.plotDataset.findFirst({ where: { id: input.id, userId: ctx.userId, deletedAt: null }, select: { columns: true } }); if (!row) throw new Error("Dataset not found."); call.body = { ...call.body, columns: row.columns }; }
     const kind = targetKind(input);
+    if (kind === "skill") await refuseLibrarySkill(ctx.prisma, ctx.userId, input.id);
     const title = await recordTitle(ctx, kind, input.id);
     const result = await assistantRequest(ctx, call.method, call.url, call.body);
     const done = `Completed ${input.action.replaceAll("_", " ")}${title && kind !== "comment" ? ` for “${title}”` : ""}.`;

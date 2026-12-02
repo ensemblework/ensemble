@@ -1,6 +1,6 @@
 import type { FastifyRequest } from "fastify";
 
-export type RateBucket = "login" | "signup" | "email" | "model" | "token" | "device" | "deviceFiles" | "deviceTerminal" | "deviceAssistant" | "browse" | "code" | "cliStart" | "cliToken" | "cliApprove" | "mcp";
+export type RateBucket = "login" | "signup" | "email" | "model" | "token" | "device" | "deviceFiles" | "deviceTerminal" | "deviceAssistant" | "browse" | "code" | "cliStart" | "cliToken" | "cliApprove" | "mcp" | "skills";
 
 export type RateLimitConfig = Record<RateBucket, { limit: number; windowMs: number; error: string }>;
 
@@ -119,6 +119,11 @@ export function rateLimitConfig(env: NodeJS.ProcessEnv = process.env): RateLimit
       windowMs: intEnv(env, "ENSEMBLE_RATE_MCP_WINDOW_SEC", 60) * 1000,
       error: "Too many MCP requests. Wait a moment and try again.",
     },
+    skills: {
+      limit: intEnv(env, "ENSEMBLE_RATE_SKILLS_LIMIT", 120),
+      windowMs: intEnv(env, "ENSEMBLE_RATE_SKILLS_WINDOW_SEC", 60) * 1000,
+      error: "Too many skills added or updated. Wait a moment and try again.",
+    },
   };
 }
 
@@ -160,6 +165,11 @@ export function isCodeRelay(path: string): boolean {
   return /^\/api\/devices\/[^/]+\/(code|terminal)(\/output)?$/.test(path);
 }
 
+/** Library skills added, updated or replaced: each request reads every SKILL.md it carries. */
+export function isSkillLibraryWrite(path: string): boolean {
+  return path === "/api/skills/library" || /^\/api\/skills\/[^/]+\/(update|replace)$/.test(path);
+}
+
 /** A job's files and folders, which may ask a paired computer to read them. */
 export function isBrowse(method: string, path: string): boolean {
   return method === "GET" && /^\/api\/agent\/jobs\/[^/]+\/(tree|file)$/.test(path);
@@ -181,6 +191,7 @@ export function classifyRateLimit(method: string, path: string): RateBucket | nu
   if (method === "POST" && path === "/mcp") return "mcp";
   // Editors calling the bridge directly (the CLI's MCP server): the same allowance as hosted MCP.
   if (method === "POST" && (path.startsWith("/api/bridge/act/") || path.startsWith("/api/bridge/write/"))) return "mcp";
+  if (method === "POST" && isSkillLibraryWrite(path)) return "skills";
   if (method === "POST" && (path === "/api/assistant/turn" || path === "/api/models/test")) return "model";
   if (method === "GET" && path === "/api/models") return "model";
   if (method === "PUT" && /^\/api\/model-keys\/[^/]+$/.test(path)) return "model";
@@ -204,7 +215,7 @@ export function clientAddress(request: FastifyRequest): string {
 
 export function rateLimitKey(bucket: RateBucket, request: FastifyRequest): string {
   if ((bucket === "device" || bucket === "deviceFiles" || bucket === "deviceTerminal") && request.tokenId) return `${bucket}:${request.tokenId}`;
-  if ((bucket === "mcp" || bucket === "cliApprove") && request.userId) return `${bucket}:user:${request.userId}`;
+  if ((bucket === "mcp" || bucket === "cliApprove" || bucket === "skills") && request.userId) return `${bucket}:user:${request.userId}`;
   if ((bucket === "model" || bucket === "token" || bucket === "device" || bucket === "browse" || bucket === "code") && request.userId) return `${bucket}:user:${request.userId}`;
   return `${bucket}:ip:${clientAddress(request)}`;
 }

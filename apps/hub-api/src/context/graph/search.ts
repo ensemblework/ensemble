@@ -9,6 +9,7 @@ import { hasModule } from "@ensemble/shared-types";
 import { NOT_UPLOADED } from "../artifacts.js";
 import { visibleArtifacts } from "../../sharing/context.js";
 import { ON_BOARD } from "../../lib/node-tasks.js";
+import { isLearned, LEARNED_ONLY } from "../../lib/skill-kinds.js";
 import { itemNeighbors, iso, type GraphCtx } from "./neighbors.js";
 import { hubPath, refOf, type ItemRef } from "./refs.js";
 
@@ -31,6 +32,8 @@ export interface SearchHit {
   untrusted: boolean;
   artifactKind?: string;
   authoredByMe?: boolean;
+  /** A skill added from a source (`provenance` library): its text was written there. */
+  librarySkill?: boolean;
 }
 
 const STOP = new Set(["the", "a", "an", "and", "or", "to", "of", "for", "in", "on", "with", "by", "at", "from", "is", "are", "was", "what", "who", "how", "did", "do", "about", "my", "me", "we", "our", "any", "all"]);
@@ -63,6 +66,7 @@ interface Candidate {
   path?: string | null;
   artifactKind?: string;
   authoredByMe?: boolean;
+  librarySkill?: boolean;
   projectId?: string | null;
 }
 
@@ -131,6 +135,8 @@ export interface SearchOptions {
   /** Rank records linked to this one higher. */
   near?: ItemRef | null;
   limit?: number;
+  /** Learned skills only (`LEARNED_ONLY`): the Hub assistant and Ensemble Node never see a library skill. */
+  learnedSkillsOnly?: boolean;
 }
 
 export async function rankedSearch(ctx: GraphCtx, query: string, options: SearchOptions = {}): Promise<{ terms: string[]; hits: SearchHit[] }> {
@@ -155,7 +161,7 @@ export async function rankedSearch(ctx: GraphCtx, query: string, options: Search
     on("page") ? db.taskPage.findMany({ where: { userId, deletedAt: null, taskId: null, OR: or(["title", "searchText"]) }, orderBy: { updatedAt: "desc" }, take: per, select: { id: true, title: true, searchText: true, updatedAt: true } }) : none,
     on("file") ? db.document.findMany({ where: { userId, deletedAt: null, OR: or(["filename", "summary"]) }, orderBy: { updatedAt: "desc" }, take: per, select: { id: true, filename: true, summary: true, updatedAt: true, projectIds: true } }) : none,
     on("artifact") ? db.artifact.findMany({ where: { userId, deletedAt: null, kind: { notIn: ["event"] }, AND: [visibleArtifacts(userId), NOT_UPLOADED], OR: or(["title", "text"]) }, orderBy: { ts: "desc" }, take: per, select: { id: true, kind: true, title: true, text: true, ts: true, authoredByMe: true, projectId: true, url: true } }) : none,
-    on("skill") && hasModule(ctx.modules ?? null, "skills") ? db.skill.findMany({ where: { userId, deletedAt: null, enabled: true, OR: or(["name", "description", "body"]) }, take: per, select: { id: true, name: true, description: true, body: true, updatedAt: true } }) : none,
+    on("skill") && hasModule(ctx.modules ?? null, "skills") ? db.skill.findMany({ where: { userId, deletedAt: null, enabled: true, ...(options.learnedSkillsOnly ? LEARNED_ONLY : {}), OR: or(["name", "description", "body"]) }, take: per, select: { id: true, name: true, description: true, body: true, updatedAt: true, provenance: true } }) : none,
     on("diagram") && hasModule(ctx.modules ?? null, "diagrams") ? db.blockDiagram.findMany({ where: { userId, deletedAt: null, OR: or(["title", "source"]) }, take: per, select: { id: true, title: true, source: true, updatedAt: true } }) : none,
     on("plot") && hasModule(ctx.modules ?? null, "plots") ? db.plot.findMany({ where: { userId, deletedAt: null, OR: or(["title"]) }, take: per, select: { id: true, title: true, updatedAt: true } }) : none,
     options.near ? itemNeighbors(ctx, options.near, { limit: 25 }).catch(() => null) : Promise.resolve(null),
@@ -172,7 +178,7 @@ export async function rankedSearch(ctx: GraphCtx, query: string, options: Search
     ...pages.map((row) => ({ kind: "page" as const, id: row.id, title: row.title || "Untitled page", texts: [{ text: row.searchText ?? "", weight: 1.5 }], status: null, when: row.updatedAt })),
     ...documents.map((row) => ({ kind: "file" as const, id: row.id, title: row.filename, texts: [{ text: row.summary ?? "", weight: 1 }], status: null, when: row.updatedAt, projectId: row.projectIds[0] ?? null })),
     ...artifacts.map((row) => ({ kind: "artifact" as const, id: row.id, title: row.title || row.kind, texts: [{ text: row.text, weight: 1 }], status: null, when: row.ts, untrusted: !row.authoredByMe, path: row.url ?? null, artifactKind: row.kind, authoredByMe: row.authoredByMe, projectId: row.projectId })),
-    ...skills.map((row) => ({ kind: "skill" as const, id: row.id, title: row.name, texts: [{ text: row.description, weight: 1.5 }, { text: row.body, weight: 1 }], status: null, when: row.updatedAt })),
+    ...skills.map((row) => ({ kind: "skill" as const, id: row.id, title: row.name, texts: [{ text: row.description, weight: 1.5 }, { text: row.body, weight: 1 }], status: null, when: row.updatedAt, ...(isLearned(row) ? {} : { untrusted: true, librarySkill: true }) })),
     ...diagrams.map((row) => ({ kind: "diagram" as const, id: row.id, title: row.title, texts: [{ text: row.source, weight: 1 }], status: null, when: row.updatedAt })),
     ...plots.map((row) => ({ kind: "plot" as const, id: row.id, title: row.title, texts: [], status: null, when: row.updatedAt })),
   ];
@@ -206,6 +212,7 @@ export async function rankedSearch(ctx: GraphCtx, query: string, options: Search
         why: ranked.why,
         untrusted: Boolean(candidate.untrusted),
         ...(candidate.artifactKind ? { artifactKind: candidate.artifactKind, authoredByMe: candidate.authoredByMe } : {}),
+        ...(candidate.librarySkill ? { librarySkill: true } : {}),
       } satisfies SearchHit;
     })
     .filter((hit) => hit.score > 0)

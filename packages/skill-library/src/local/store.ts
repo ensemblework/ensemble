@@ -116,11 +116,6 @@ export function unwritablePath(path: string): string | null {
   return null;
 }
 
-/** The git blob id of a file's bytes (SHA-1, or SHA-256 for a repository that uses it). */
-export function blobSha(bytes: Uint8Array, algorithm: "sha1" | "sha256" = "sha1"): string {
-  return createHash(algorithm).update(`blob ${bytes.byteLength}\0`).update(bytes).digest("hex");
-}
-
 export const sha256Text = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 
 export async function readJson<T>(path: string): Promise<T | null> {

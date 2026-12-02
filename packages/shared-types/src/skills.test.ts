@@ -50,11 +50,17 @@ test("a GitHub source keeps its pinned commit, path and files", () => {
 });
 
 test("a GitHub source refuses a bad repo, commit, path or file list", () => {
-  for (const repo of ["obra", "obra/superpowers/extra", "-obra/x", "obra/"]) assert.equal(SkillSource.safeParse({ ...github, repo }).success, false, repo);
+  for (const repo of ["obra", "obra/superpowers/extra", "-obra/x", "obra/", "obra/.", "obra/.."]) assert.equal(SkillSource.safeParse({ ...github, repo }).success, false, repo);
   for (const value of ["main", "22f0b46", commit.toUpperCase()]) assert.equal(SkillSource.safeParse({ ...github, commit: value }).success, false, value);
   for (const path of ["/skills/x", "skills/../x", "../x", "skills//x", "skills/x/", "skills\\x", ""]) assert.equal(SkillSource.safeParse({ ...github, path }).success, false, path);
   assert.equal(SkillSource.safeParse({ ...github, url: "javascript:alert(1)" }).success, false);
   assert.equal(SkillSource.safeParse({ ...github, files: [{ path: "../SKILL.md", size: 1, sha: blob }] }).success, false);
+  assert.equal(SkillSource.safeParse({ ...github, files: [{ path: ".", size: 1, sha: blob }] }).success, false, "a file is never the folder itself");
+  assert.ok(SkillSource.safeParse({ ...github, repo: "obra/.github", url: "https://github.com/obra/.github/tree/main/x" }).success, "a name may start with a dot");
+  for (const url of ["https://evil.example/obra/superpowers", "https://github.com/obra/superpowers-fork", "https://github.com/other/superpowers"]) {
+    assert.equal(SkillSource.safeParse({ ...github, url }).success, false, url);
+  }
+  assert.ok(SkillSource.safeParse({ ...github, url: "https://github.com/OBRA/superpowers" }).success, "the repository link, any case");
   assert.equal(SkillSource.safeParse({ ...github, files: [github.files[0], github.files[0]] }).success, false, "duplicate file");
   assert.equal(SkillSource.safeParse({ ...github, files: [{ path: "big.bin", size: 16 * 1024 * 1024 + 1, sha: blob }] }).success, false, "over 16 MiB");
   const many = Array.from({ length: SKILL_FILES_MAX + 1 }, (_, index) => ({ path: `f${index}.md`, size: 1, sha: blob }));

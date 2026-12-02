@@ -23,12 +23,14 @@ export type CatalogSkill = {
   name: string;
   description: string;
   category: string;
-  /** `path` is the skill's folder in `repo`; `.` is the repository root. */
+  /** `path` is the skill's folder in `repo`; `.` is the repository root. `commit` is the reviewed one `ref` pointed at. */
   source: { repo: string; path: string; ref: string; commit?: string };
   /** SPDX expression; null when the source states none. */
   license: string | null;
   popularity?: { stars: number; installs: number };
   hasScripts: boolean;
+  /** Files in the skill's folder (a root skill: its own files only), at `source.commit`. */
+  fileCount?: number;
 };
 
 /** The model a role needs, as a hint for choosing its agent and model: mechanical work, everyday work, or judgement. */

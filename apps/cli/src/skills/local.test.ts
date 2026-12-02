@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import type { SkillManifestEntry, SkillManifestSpace } from "@ensemble/shared-types";
-import { blobSha, readUsage, syncSkills } from "@ensemble/skill-library/local";
+import { readUsage, syncSkills } from "@ensemble/skill-library/local";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -19,6 +19,8 @@ after(async () => {
 });
 
 const sha256 = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
+/** Git's blob id of a text, as a GitHub tree lists it. */
+const blobSha = (text: string) => createHash("sha1").update(`blob ${Buffer.byteLength(text)}\0`).update(text).digest("hex");
 const COMMIT = "d".repeat(40);
 const DEBUG = "---\nname: systematic-debugging\ndescription: Use when a test fails\n---\n\n# Systematic debugging\n\nFind the root cause first.\n";
 const TRACING = "# Root cause tracing\n";
@@ -34,7 +36,7 @@ function world() {
     skills: [
       {
         id: "s1", slug: "systematic-debugging", name: "systematic-debugging", description: "Use when a test fails or a bug appears, before proposing fixes", kind: "library", enabled: true, version: 1, sha256: sha256(DEBUG), size: DEBUG.length, license: "MIT",
-        source: { kind: "github", repo: "obra/superpowers", ref: "main", commit: COMMIT, path: "skills/systematic-debugging", url: "https://github.com/obra/superpowers", files: [{ path: "root-cause-tracing.md", size: TRACING.length, sha: blobSha(Buffer.from(TRACING)) }] },
+        source: { kind: "github", repo: "obra/superpowers", ref: "main", commit: COMMIT, path: "skills/systematic-debugging", url: "https://github.com/obra/superpowers", files: [{ path: "root-cause-tracing.md", size: TRACING.length, sha: blobSha(TRACING) }] },
       } satisfies SkillManifestEntry,
       { id: "s2", slug: "weekly-digest", name: "Weekly digest", description: "The Friday summary.", kind: "learned", enabled: true, version: 1, sha256: sha256(DIGEST), size: DIGEST.length },
     ],
