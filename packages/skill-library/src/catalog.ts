@@ -1,5 +1,5 @@
 import data from "./catalog.json" with { type: "json" };
-import type { Catalog, CatalogCategory, CatalogRole, CatalogSkill } from "./types.js";
+import type { AgentRoleInput, Catalog, CatalogCategory, CatalogRole, CatalogSkill } from "./types.js";
 
 /** The curated skills, their categories and the template roles. */
 export const CATALOG: Catalog = data as Catalog;
@@ -18,4 +18,12 @@ export function catalogRole(id: string): CatalogRole | undefined {
 
 export function catalogSkillsIn(category: string): CatalogSkill[] {
   return CATALOG.skills.filter((skill) => skill.category === category);
+}
+
+/**
+ * A new role's fields from a template, without its skills: the person adds the template's catalog skills
+ * to their Library first and passes the ids those skills got there.
+ */
+export function templateRoleInput(role: CatalogRole): AgentRoleInput {
+  return { name: role.name, summary: role.summary, instructions: role.instructions, mode: role.mode, canEdit: role.canEdit, leads: role.leads };
 }

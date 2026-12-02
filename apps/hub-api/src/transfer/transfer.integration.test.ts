@@ -237,3 +237,46 @@ test("a transfer key reaches only the transfer routes, and nothing else reaches 
   const listed = await account.inject({ method: "GET", url: "/api/tokens" });
   assert.ok(!listed.json<{ tokens: Array<{ id: string }> }>().tokens.some((row) => row.id === key.id), "a transfer key is not listed with personal keys");
 });
+
+test("agent roles move with their skills: ids follow the account's, a role with other text comes beside, one lead stays", async () => {
+  const computer = await h.asUser();
+  const notes = await db.skill.create({ data: { userId: computer.id, slug: "write-notes", name: "Write notes", body: "Short notes." } });
+  const review = await db.skill.create({ data: { userId: computer.id, slug: "code-review", name: "Code review", body: "Find real defects.", provenance: "library" } });
+  const same = await db.agentRole.create({ data: { userId: computer.id, slug: "builder", name: "Builder", instructions: "Build it.", skillIds: [notes.id] } });
+  const other = await db.agentRole.create({ data: { userId: computer.id, slug: "reviewer", name: "Reviewer", instructions: "Review it my way.", skillIds: [review.id, notes.id], mode: "always", canEdit: false } });
+  await db.agentRole.create({ data: { userId: computer.id, slug: "orchestrator", name: "Orchestrator", instructions: "Plan it my way.", leads: true } });
+  const fresh = await db.agentRole.create({ data: { userId: computer.id, slug: "researcher", name: "Researcher", skillIds: [review.id], templateId: "researcher" } });
+  await db.agentRole.create({ data: { userId: computer.id, slug: "planner", name: "Planner", leads: true, deletedAt: new Date() } });
+
+  const account = await h.asUser();
+  const accountNotes = await db.skill.create({ data: { userId: account.id, slug: "write-notes", name: "Write notes", body: "Short notes." } });
+  const builder = await db.agentRole.create({ data: { userId: account.id, slug: "builder", name: "Builder", instructions: "Build it." } });
+  await db.agentRole.create({ data: { userId: account.id, slug: "reviewer", name: "Reviewer", instructions: "Review it." } });
+  const lead = await db.agentRole.create({ data: { userId: account.id, slug: "orchestrator", name: "Orchestrator", instructions: "Plan it.", leads: true } });
+  const key = await h.asToken(account, "transfer");
+
+  // Same database, so every id is another account's: each row gets a new id and the role's skills follow.
+  const result = await sendLocalData({ db, userId: computer.id, apiBase: "http://api.test", token: key.token, fetchImpl: fetchVia(key) });
+  assert.deepEqual(result.counts.agent_roles, { added: 4, merged: 1, skipped: 0 });
+  const roles = await db.agentRole.findMany({ where: { userId: account.id }, orderBy: { slug: "asc" } });
+  assert.deepEqual(roles.map((role) => role.slug), ["builder", "orchestrator", "orchestrator-from-computer", "planner", "researcher", "reviewer", "reviewer-from-computer"]);
+  const movedReview = await db.skill.findFirstOrThrow({ where: { userId: account.id, slug: "code-review" } });
+  assert.notEqual(movedReview.id, review.id);
+
+  const merged = roles.find((role) => role.slug === "builder")!;
+  assert.equal(merged.id, builder.id, "the same role merges into the account's");
+  assert.deepEqual(merged.skillIds, [accountNotes.id], "an empty list is filled, with the account's skill for the merged one");
+  const beside = roles.find((role) => role.slug === "reviewer-from-computer")!;
+  assert.equal(beside.name, "Reviewer (from this computer)");
+  assert.deepEqual(beside.skillIds, [movedReview.id, accountNotes.id], "skill ids follow the ids the skills got in the account");
+  assert.deepEqual([beside.mode, beside.canEdit, beside.instructions], [other.mode, other.canEdit, other.instructions]);
+  const leaders = roles.filter((role) => role.leads);
+  assert.deepEqual(leaders.map((role) => role.id), [lead.id], "the account's lead keeps leading");
+  assert.equal(roles.find((role) => role.slug === "orchestrator-from-computer")?.leads, false);
+  const planner = roles.find((role) => role.slug === "planner")!;
+  assert.deepEqual([planner.leads, planner.deletedAt !== null], [false, true], "a lead in the computer's Trash arrives plain, so restoring it later makes no second lead");
+  const researcher = roles.find((role) => role.slug === "researcher")!;
+  assert.notEqual(researcher.id, fresh.id);
+  assert.deepEqual([researcher.skillIds, researcher.templateId], [[movedReview.id], "researcher"]);
+  assert.equal(same.userId, computer.id);
+});

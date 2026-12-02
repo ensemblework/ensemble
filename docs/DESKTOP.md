@@ -46,7 +46,7 @@ Local only becomes an account once; an account never goes back to local only. St
 
 #### What moves to the account
 
-The transfer includes (`TRANSFER_TABLES`, `apps/hub-api/src/transfer/schema.ts`): pages, tasks, boards and their labels, projects, people, repos, deliverables, meetings and notes, files (with their bytes), datasets, plots, diagrams, skills, chats, routines, reminders, layouts and settings.
+The transfer includes (`TRANSFER_TABLES`, `apps/hub-api/src/transfer/schema.ts`): pages, tasks, boards and their labels, projects, people, repos, deliverables, meetings and notes, files (with their bytes), datasets, plots, diagrams, skills, agent roles, chats, routines, reminders, layouts and settings.
 
 What stays on the computer: sign-ins, saved model keys, connected apps and calendar feeds (encrypted with this computer's key), agent runs and their logs, undo history and the activity ledger. Re-add keys and reconnect apps in the account.
 
@@ -56,7 +56,7 @@ The account receives rows with `POST /api/transfer/rows` and finishes with `POST
 
 - Rows keep their ids. Every column naming an account becomes the receiving account, a reference to another row stays only when that row is the account's, and an id another account already uses, or that is not a plain id, gets a new id (the computer rewrites its later rows). Each row is its own savepoint: a row that fails is skipped and counted, and the batch goes on.
 - Files and datasets are measured on the account: size and hash come from the bytes received, a storage key from the computer is never kept, and the bytes go where the account keeps files. The computer asks `GET /api/transfer` for the largest file the account takes and leaves bigger files (and any row over 60 MB) in its local data, saying so.
-- Where the account already has the same thing, its row wins and the computer's values only fill what it left empty: a project with the same name, a person with the same email (or name), a repo, an item from the same connected app, a setting. A skill with the same slug but different text, and a board with the same title, are added beside it, marked *(from this computer)*. Today's tiles the account lacks are added to its layout. Appearance stays the account's.
+- Where the account already has the same thing, its row wins and the computer's values only fill what it left empty: a project with the same name, a person with the same email (or name), a repo, an item from the same connected app, a setting. A skill with the same slug but different text, an agent role with the same slug but another name or other instructions, and a board with the same title, are added beside it, marked *(from this computer)*; a role's skills follow their skills' ids in the account, and the account's lead role stays the only one. Today's tiles the account lacks are added to its layout. Appearance stays the account's.
 - Hosted file and dataset limits apply; what does not fit stays in the local data and the app says so. Scheduled routines arrive paused.
 - A transfer key (`scope: "transfer"`) reaches only `/api/transfer*`, works for 24 hours and is revoked by `/finish`. Retrying is safe: rows already moved are counted, not copied again.
 

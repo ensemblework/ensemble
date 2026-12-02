@@ -222,6 +222,7 @@ async function hardPurge(prisma: PrismaClient, userId: string, cutoff: Date): Pr
     prisma.project.deleteMany({ where }),
     prisma.person.deleteMany({ where }),
     prisma.skill.deleteMany({ where }),
+    prisma.agentRole.deleteMany({ where }),
     prisma.artifact.deleteMany({ where: { userId, id: { in: fileArtifacts } } }),
     prisma.document.deleteMany({ where }),
     prisma.artifact.deleteMany({ where }),
