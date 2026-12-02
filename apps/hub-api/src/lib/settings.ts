@@ -91,9 +91,11 @@ export async function saveSettings(prisma: PrismaClient | Prisma.TransactionClie
     switched = stored.skills.findInEditors !== next.skills.findInEditors;
     return withSignInEmail(db, userId, next);
   };
-  // The computers' copies of the skills carry find-skill's switch (skills/manifest.ts): told once it is saved.
+  // The computers' copies of the skills carry find-skill's switch (skills/manifest.ts): told once it is
+  // saved. Given a transaction, nothing is sent: the caller tells them after its commit.
+  const committed = "$transaction" in prisma;
   const told = (saved: SettingsType) => {
-    if (switched) notifySkillsChanged(userId);
+    if (switched && committed) notifySkillsChanged(userId);
     return saved;
   };
   if (isHosted()) return told(await withHostedUserLock(prisma, userId, write, isPlain(patch) && "connections" in patch));
@@ -112,10 +114,20 @@ export async function saveSettings(prisma: PrismaClient | Prisma.TransactionClie
  */
 export async function changeSettings(prisma: PrismaClient, spaceOrUser: string, change: (settings: SettingsType) => unknown): Promise<SettingsType> {
   const userId = keysFor(spaceOrUser);
-  const run = async (tx: Prisma.TransactionClient) => saveSettings(tx, spaceOrUser, change(await loadSettings(tx, spaceOrUser)));
-  if (isHosted()) return withHostedUserLock(prisma, userId, run, false);
-  return prisma.$transaction(async (tx) => {
-    await lockUserTransaction(tx, userId);
-    return run(tx);
-  });
+  let switched = false;
+  const run = async (tx: Prisma.TransactionClient) => {
+    const before = await loadSettings(tx, spaceOrUser);
+    const saved = await saveSettings(tx, spaceOrUser, change(before));
+    switched = before.skills.findInEditors !== saved.skills.findInEditors;
+    return saved;
+  };
+  const saved = isHosted()
+    ? await withHostedUserLock(prisma, userId, run, false)
+    : await prisma.$transaction(async (tx) => {
+        await lockUserTransaction(tx, userId);
+        return run(tx);
+      });
+  // As `saveSettings` does, once the change is committed.
+  if (switched) notifySkillsChanged(userId);
+  return saved;
 }

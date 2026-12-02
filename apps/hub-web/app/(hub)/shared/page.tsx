@@ -8,7 +8,7 @@ import { api, type ShareKind } from "@/lib/api";
 import { switchSpace } from "@/lib/spaces";
 import { Avatar } from "@/components/sharing/people";
 import { SpaceIcon } from "@/components/shell/space-switcher";
-import { PageHeader, SkeletonRows } from "@/components/ui";
+import { PageToolbar, SkeletonRows } from "@/components/ui";
 import { markdownPlainText } from "@ensemble/shared-types";
 
 const ICON: Record<ShareKind, typeof FileText> = {
@@ -48,11 +48,11 @@ export default function SharedWithYouPage() {
   const spaces = data.data?.spaces ?? [];
   const items = data.data?.items ?? [];
   return (
-    <div className="mx-auto w-full max-w-[1000px] px-6 pb-16 pt-8">
-      <PageHeader title="Shared with you" description="Spaces and items people shared with you. Their settings, keys and connected apps stay theirs; your own stay yours." />
+    <div className="mx-auto w-full max-w-[1000px] px-6 pb-16 pt-5">
+      <PageToolbar title="Shared with you" />
       {data.isLoading ? <SkeletonRows count={4} /> : null}
       {data.isSuccess && !spaces.length && !items.length ? (
-        <div className="mt-10 rounded-xl border border-dashed border-line px-6 py-12 text-center">
+        <div className="rounded-xl border border-dashed border-line px-6 py-12 text-center">
           <Users size={26} className="mx-auto text-faint" />
           <p className="mt-3 text-[14px] font-medium">Nothing is shared with you yet</p>
           <p className="mx-auto mt-1 max-w-sm text-[13px] text-muted">When someone shares a space, a page or a diagram with you, it shows up here, and you'll get a notification.</p>

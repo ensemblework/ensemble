@@ -3,6 +3,7 @@ import { describe, test } from "node:test";
 import {
   RequestCancelledError,
   beginNavigation,
+  installFetchGuards,
   isRequestCancelled,
   isWebKitCancelError,
   resetFetchCancelState,
@@ -93,4 +94,31 @@ test("an external abort cancels the tracked request", () => {
   tracked.close();
   resetFetchCancelState();
 });
+});
+
+test("leaving a same-URL guard keeps the refetch, while actual back and forward navigation cancel it", async () => {
+  await import("../components/ui-test-dom");
+  const history = window.history;
+  history.replaceState(null, "", "/files");
+  const navigations: Array<string | null> = [];
+  const restore = installFetchGuards((path) => navigations.push(path));
+  const traverse = async (delta: number) => {
+    const done = new Promise<void>((resolve) => window.addEventListener("popstate", () => resolve(), { once: true }));
+    history.go(delta);
+    await done;
+  };
+  try {
+    history.pushState({ held: true }, "", "/files");
+    await traverse(-1);
+    assert.deepEqual(navigations, [], "the completed upload can refresh its list");
+
+    history.pushState(null, "", "/files?q=notes");
+    history.replaceState(null, "", "/pages");
+    await traverse(-1);
+    await traverse(1);
+    assert.deepEqual(navigations, ["/files", "/files", "/pages"]);
+  } finally {
+    restore();
+    history.replaceState(null, "", "/");
+  }
 });

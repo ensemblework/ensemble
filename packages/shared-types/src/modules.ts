@@ -157,7 +157,8 @@ export function moduleForPath(path: string): OptionalModule | null {
     raw === "/api/roles" ||
     raw.startsWith("/api/roles/") ||
     raw === "/api/bridge/skills" ||
-    raw.startsWith("/api/bridge/skills/")
+    raw.startsWith("/api/bridge/skills/") ||
+    raw === "/api/bridge/write/skills"
   ) {
     return "skills";
   }

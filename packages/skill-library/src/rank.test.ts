@@ -147,6 +147,24 @@ test("a skill whose text names the repository counts more for work there", () =>
   assert.ok(Math.abs(elsewhere[0]!.score - elsewhere[1]!.score) < elsewhere[0]!.score * 0.05, "elsewhere the mention changes little");
 });
 
+test("the repository counts only as a whole name in the text, not inside a longer one", () => {
+  const doc = (id: string, body: string): RankDoc => ({ id, name: "release notes", kind: "library", description: "Write release notes from merged pull requests.", body });
+  const index = buildSkillIndex([
+    doc("plain", "Group by area."),
+    doc("longer-owner", "For bigacme/app: group by area."),
+    doc("longer-name", "For acme/app-legacy and acme/app.v2: group by area."),
+    doc("whole", "See https://github.com/acme/app. Group by area."),
+  ]);
+  // Against a repository of the same name elsewhere, the only difference is whether the text names this one.
+  const scores = (repo: string) => new Map(rankSkills(index, { task: "write release notes", repo }).map((row) => [row.id, row.score]));
+  const here = scores("acme/app");
+  const there = scores("other/app");
+  const boost = (id: string) => here.get(id)! / there.get(id)!;
+  assert.ok(Math.abs(boost("longer-owner") - 1) < 0.01);
+  assert.ok(Math.abs(boost("longer-name") - 1) < 0.01);
+  assert.ok(boost("whole") > 1.2, "a link to it, at the end of a sentence, names it");
+});
+
 test("unit tests go to a test-first skill before Playwright's", () => {
   const found = top("write unit tests for the parser", 5);
   assert.ok(TESTING.has(found[0]!) && found[0] !== "playwright-best-practices", found.join(", "));

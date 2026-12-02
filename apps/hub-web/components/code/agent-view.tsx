@@ -43,6 +43,7 @@ import {
   GitFork,
   Hand,
   House,
+  Laptop,
   FolderKanban,
   ChartLine,
   NotebookPen,
@@ -72,6 +73,7 @@ import { MentionPopover, useMentionMenu } from "@/components/mentions/mention-me
 import { useToast } from "@/components/toast";
 import { InfoTip, Popover, Spinner, Tag, cx } from "@/components/ui";
 import { api, type AgentDecisionRecord, type AssignInput, type CodeThread, type CodeThreadPlace, type CodeTurn, type KeptPage } from "@/lib/api";
+import { desktopShell } from "@/lib/desktop-param";
 import { useAutoGrow } from "@/lib/auto-grow";
 import {
   codeGreeting,
@@ -380,6 +382,7 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
       {navigate.link}
       <Composer
         threadId={threadId}
+        showThreadComputer={Boolean(threadId) && (place.deviceId ?? null) !== (draft.deviceId ?? null)}
         threadToolsOff={threadId ? (thread.data?.thread.toolsOff ?? null) : null}
         threadTeam={threadId ? (thread.data?.thread.team ?? null) : null}
         threadNew={!threadId || Boolean(thread.data && !thread.data.turns.length)}
@@ -1056,14 +1059,14 @@ function DiffStat({ added, removed }: { added: number; removed: number }) {
  * Where a thread works, in a strip over the message box as Codex's: its Ensemble project, the folder (or
  * none: a new folder in Ensemble's workspace) and the folder's branch. A new thread picks its project and,
  * on Code's home, its folder; a thread that has started keeps both. A project with no folder of its own
- * takes the first folder picked for it here. The computer is the one the sessions show.
+ * takes the first folder picked for it here. Show the thread's computer here if the sessions show another one.
  */
-function PlaceBar({ place, placeInfo, project, editable, onDraft, onProject, places, folders, live, about }: { place: ThreadPlace; placeInfo: CodeThreadPlace; project: { id: string; name: string } | null; editable: boolean; onDraft: ((place: ThreadPlace) => void) | null; onProject: ((project: { id: string; name: string } | null) => void) | null; places: PlaceChoice[]; folders: FolderChoice[]; live: boolean; about: ReactNode }) {
+function PlaceBar({ place, placeInfo, showThreadComputer, project, editable, onDraft, onProject, places, folders, live, about }: { place: ThreadPlace; placeInfo: CodeThreadPlace; showThreadComputer: boolean; project: { id: string; name: string } | null; editable: boolean; onDraft: ((place: ThreadPlace) => void) | null; onProject: ((project: { id: string; name: string } | null) => void) | null; places: PlaceChoice[]; folders: FolderChoice[]; live: boolean; about: ReactNode }) {
   const client = useQueryClient();
   const toast = useToast();
   const codeProjects = useCodeProjects();
   const computer = places.find((row) => (row.deviceId ?? null) === (place.deviceId ?? null));
-  const computerName = computer?.name ?? placeInfo.deviceName ?? "This computer";
+  const computerName = computer?.name ?? placeInfo.deviceName ?? (place.deviceId ? "Paired computer" : desktopShell() ? "This computer" : "This server");
   const here = folders.filter((row) => (row.deviceId ?? null) === (place.deviceId ?? null));
   const folder = place.folder ? (here.find((row) => row.path === place.folder) ?? null) : null;
   const folderLabel = place.folder ? (folder?.name ?? folderName(place.folder)) : "No folder";
@@ -1130,6 +1133,11 @@ function PlaceBar({ place, placeInfo, project, editable, onDraft, onProject, pla
           <FolderKanban size={13} aria-hidden /> <span className="max-w-[12rem] truncate">{project.name}</span>
         </Link>
       ) : null}
+      {showThreadComputer ? (
+        <span className="agent-chip agent-chip-static" title={`This thread is on ${inSentence(computerName)}`}>
+          <Laptop size={13} aria-hidden /> <span className="max-w-[14rem] truncate">Thread on {inSentence(computerName)}</span>
+        </span>
+      ) : null}
       {canPickFolder ? (
         <span className="inline-flex min-w-0 items-center">
           <button
@@ -1186,6 +1194,7 @@ function PlaceBar({ place, placeInfo, project, editable, onDraft, onProject, pla
 
 function Composer({
   threadId,
+  showThreadComputer,
   threadToolsOff,
   threadTeam,
   threadNew,
@@ -1212,6 +1221,7 @@ function Composer({
   onStop,
 }: {
   threadId: string | null;
+  showThreadComputer: boolean;
   /** The thread's switched-off tools, as its latest turn ran (null for a new thread). */
   threadToolsOff: string[] | null;
   /** The thread's team, as its latest turn ran (null for a new thread, or one from before teams). */
@@ -1497,6 +1507,7 @@ function Composer({
           </div>
         ) : null}
         <PlaceBar
+          showThreadComputer={showThreadComputer}
           place={place}
           placeInfo={placeInfo}
           project={project}

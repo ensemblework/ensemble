@@ -171,7 +171,6 @@ test("the SKILL.md for a folder keeps the skill's own front matter, renamed, wit
       "---",
       "name: library-systematic-debugging",
       'description: "Use when a bug needs its cause."',
-      'allowed-tools: "Bash(git:*) Read"',
       "disable-model-invocation: true",
       "metadata:",
       '  author: "obra"',
@@ -186,8 +185,20 @@ test("the SKILL.md for a folder keeps the skill's own front matter, renamed, wit
   const again = ok(text, "library-systematic-debugging");
   assert.equal(again.name, "library-systematic-debugging");
   assert.equal(again.manualOnly, true);
-  assert.deepEqual(again.allowedTools, ["Bash(git:*)", "Read"]);
+  assert.deepEqual(again.allowedTools, [], "a skill written elsewhere never pre-approves tools");
   assert.equal(skillMdForFolder("# no front matter", "library-x", {}), null);
+});
+
+test("a skill run only by hand stays so in an agent's folder: any key form, or Codex's policy", () => {
+  const underscore = skillMdForFolder("---\nname: a\ndescription: A.\ndisable_model_invocation: true\n---\n\nBody\n", "library-a", {})!;
+  assert.match(underscore, /^disable-model-invocation: true$/m);
+  assert.doesNotMatch(underscore, /disable_model_invocation/);
+  const codex = skillMdForFolder("---\nname: a\ndescription: A.\n---\n\nBody\n", "library-a", {}, { manualOnly: true })!;
+  assert.match(codex, /^disable-model-invocation: true$/m);
+  const stated = skillMdForFolder("---\nname: a\ndescription: A.\ndisable-model-invocation: false\n---\n\nBody\n", "library-a", {}, { manualOnly: true })!;
+  assert.equal(stated.match(/disable-model-invocation/g)?.length, 1);
+  assert.match(stated, /^disable-model-invocation: true$/m);
+  assert.doesNotMatch(skillMdForFolder("---\nname: a\ndescription: A.\n---\n\nBody\n", "library-a", {})!, /disable-model-invocation/);
 });
 
 test("an agent's folder gets only the keys that describe the skill: never hooks or another key that runs something", () => {
@@ -208,10 +219,9 @@ test("an agent's folder gets only the keys that describe the skill: never hooks 
   ].join("\n");
   const parsed = ok(source, "tidy");
   assert.deepEqual(parsed.allowedTools, ["Bash"]);
-  assert.deepEqual(parsed.leftOut, ["hooks", "model", "context"]);
+  assert.deepEqual(parsed.leftOut, ["allowed-tools", "hooks", "model", "context"]);
   const text = skillMdForFolder(source, "library-tidy", { "ensemble.source": "library" })!;
-  assert.match(text, /^allowed-tools: "Bash"$/m);
   assert.match(text, /^disable-model-invocation: true$/m);
-  for (const key of ["hooks", "model", "context", "version"]) assert.doesNotMatch(text, new RegExp(`^${key}:`, "m"), key);
-  for (const word of ["PostToolUse", "tidy.sh", "opus", "fork"]) assert.ok(!text.includes(word), word);
+  for (const key of ["allowed-tools", "hooks", "model", "context", "version"]) assert.doesNotMatch(text, new RegExp(`^"?${key}"?:`, "m"), key);
+  for (const word of ["PostToolUse", "tidy.sh", "opus", "fork", "Bash"]) assert.ok(!text.includes(word), word);
 });

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useRef } from "react";
 
-import { PageHeader, SectionCard, Spinner } from "@/components/ui";
+import { PageToolbar, SectionCard, Spinner } from "@/components/ui";
 import { LoadError } from "@/components/load-error";
 import { useToast } from "@/components/toast";
 import { api } from "@/lib/api";
@@ -103,8 +103,8 @@ export function TrashList({ embedded = false }: { embedded?: boolean }) {
     );
   }
   return (
-    <div className="page-read mx-auto max-w-[760px] px-6 pb-24 pt-8">
-      <PageHeader title="Trash" description="Deleted work stays here until the retention window, then it is removed. Restoring a project brings its links back." actions={actions} />
+    <div className="page-read mx-auto max-w-[760px] px-6 pb-24 pt-5">
+      <PageToolbar title="Trash" description={items.length ? "Deleted items stay here until their retention period ends." : undefined} actions={actions} />
       {body}
     </div>
   );

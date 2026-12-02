@@ -14,7 +14,7 @@ import { relative } from "@/lib/format";
 import { useLeaveGuard } from "@/lib/leave-guard";
 import { BrandLogo, brandName } from "../connectors/brand-logo";
 import { LoadError } from "../load-error";
-import { Dialog, Empty, PageHeader, SkeletonRows, cx } from "../ui";
+import { Dialog, Empty, SkeletonRows, cx } from "../ui";
 import { DeleteFileDialog } from "./delete-file";
 import { FileIcon } from "./file-icon";
 import { ImportFromApps } from "./import-from-apps";
@@ -317,7 +317,7 @@ function useDropAnywhere(onFiles: (files: File[]) => void, enabled: boolean): bo
 /** The library shows only files people uploaded or explicitly imported. */
 export function FilesScreen() {
   return (
-    <div className="mx-auto max-w-[1080px] px-4 pb-24 pt-8 sm:px-10" data-testid="files-screen">
+    <div className="mx-auto w-full max-w-[1440px] px-4 pb-24 pt-5 sm:px-6 lg:px-8" data-testid="files-screen">
       <YourFiles />
     </div>
   );
@@ -376,41 +376,10 @@ function YourFiles() {
 
   return (
     <>
-      <PageHeader
-        title="Files"
-        description="Preview, edit and attach your documents, slides and pictures."
-        actions={
-          canEdit ? (
-          <>
-            <button type="button" className="btn" onClick={() => setImporting(true)}>
-              <Plug size={13} aria-hidden /> Add from your apps
-            </button>
-            <button type="button" className="btn-primary" onClick={() => input.current?.click()}>
-              <UploadCloud size={13} aria-hidden /> Upload
-            </button>
-            <input
-              ref={input}
-              type="file"
-              multiple
-              accept={FILE_ACCEPT}
-              className="sr-only"
-              aria-label="Upload files"
-              tabIndex={-1}
-              onChange={(event) => {
-                uploads.start(Array.from(event.target.files ?? []));
-                event.target.value = "";
-              }}
-            />
-          </>
-          ) : null
-        }
-      />
+      <h1 className="sr-only">Files</h1>
       <div id="files-panel">
-        {usage ? <UsageMeter usage={usage} /> : null}
-        <Uploads items={uploads.items} onDismiss={uploads.dismiss} onCancel={uploads.cancel} />
-
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <label className="flex h-9 min-w-0 flex-[1_1_16rem] items-center gap-2 rounded-lg border border-line bg-panel px-2.5 focus-within:border-line-strong">
+        <div role="group" aria-label="File controls" className="mb-3 flex flex-wrap items-center gap-2">
+          <label className="flex h-9 min-w-0 flex-[1_1_13rem] items-center gap-2 rounded-lg border border-line bg-panel px-2.5 focus-within:border-line-strong">
             <Search size={14} className="shrink-0 text-muted" aria-hidden />
             <input
               type="search"
@@ -442,7 +411,33 @@ function YourFiles() {
               </button>
             ))}
           </div>
+          {canEdit && (
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              <button type="button" className="btn" onClick={() => setImporting(true)}>
+                <Plug size={13} aria-hidden /> Add from your apps
+              </button>
+              <button type="button" className="btn-primary" onClick={() => input.current?.click()}>
+                <UploadCloud size={13} aria-hidden /> Upload
+              </button>
+              <input
+                ref={input}
+                type="file"
+                multiple
+                accept={FILE_ACCEPT}
+                className="sr-only"
+                aria-label="Upload files"
+                tabIndex={-1}
+                onChange={(event) => {
+                  uploads.start(Array.from(event.target.files ?? []));
+                  event.target.value = "";
+                }}
+              />
+            </div>
+          )}
         </div>
+        {usage ? <UsageMeter usage={usage} /> : null}
+        <Uploads items={uploads.items} onDismiss={uploads.dismiss} onCancel={uploads.cancel} />
+
         {kinds.length > 1 ? (
           <div className="mb-4 flex flex-wrap gap-1.5" role="group" aria-label="Kind of file">
             {(["all", ...kinds] as const).map((value) => (
@@ -480,7 +475,7 @@ function YourFiles() {
             </button>
           </p>
         ) : view === "grid" ? (
-          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" aria-label="Files">
+          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(min(100%,190px),1fr))]" aria-label="Files">
             {shown.slice(0, limit).map((file) => (
               <FileCard key={file.id} file={file} onRemove={canEdit ? () => setRemoving(file) : undefined} />
             ))}

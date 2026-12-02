@@ -70,17 +70,33 @@ export async function findSkillsOn(db: Pick<PrismaClient, "preference">, spaceId
 const githubManualOnly = (source: SkillSource | undefined) => source?.kind === "github" && source.manualOnly === true;
 
 const REPO_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
+/** Keys whose values name repositories: `repo`, `repos`, `repository`, `repositories`. */
+const REPO_KEY = /^repo(?:s|sitory|sitories)?$/i;
+/** A repository named in a GitHub link, or after `repo:` in a sentence. */
+const REPO_MENTION = /(?:github\.com[/:]|\brepo(?:sitory)?:\s*)([A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100})/gi;
 
-/** The repositories a skill is about: a library skill's own, and every `owner/name` its scope names. */
+const repoOf = (text: string) => text.replace(/\.git$/i, "").replace(/\.+$/, "");
+
+/**
+ * The repositories a skill is about: a library skill's own, the `owner/name` values under a `repo` or
+ * `repos` key of its scope, and the ones its scope links on GitHub or names as `repo: owner/name`. Other
+ * `x/y` values (a path such as `apps/web`) are not repositories.
+ */
 export function reposOf(scope: unknown, source: SkillSource | undefined): string[] {
   const found = new Set<string>(source?.kind === "github" ? [source.repo] : []);
-  const visit = (value: unknown, depth: number) => {
+  const visit = (value: unknown, depth: number, underRepoKey: boolean) => {
     if (found.size >= 20 || depth > 4) return;
-    if (typeof value === "string" && REPO_NAME.test(value.trim())) found.add(value.trim());
-    else if (Array.isArray(value)) for (const item of value.slice(0, 50)) visit(item, depth + 1);
-    else if (value && typeof value === "object") for (const item of Object.values(value).slice(0, 50)) visit(item, depth + 1);
+    if (typeof value === "string") {
+      const text = value.trim();
+      if (underRepoKey && REPO_NAME.test(text)) found.add(repoOf(text));
+      for (const match of text.slice(0, 2000).matchAll(REPO_MENTION)) {
+        const repo = repoOf(match[1]!);
+        if (REPO_NAME.test(repo) && found.size < 20) found.add(repo);
+      }
+    } else if (Array.isArray(value)) for (const item of value.slice(0, 50)) visit(item, depth + 1, underRepoKey);
+    else if (value && typeof value === "object") for (const [key, item] of Object.entries(value).slice(0, 50)) visit(item, depth + 1, REPO_KEY.test(key));
   };
-  visit(scope, 0);
+  visit(scope, 0, false);
   return [...found].slice(0, 20);
 }
 

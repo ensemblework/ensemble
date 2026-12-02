@@ -11,13 +11,15 @@ export type GithubOptions = {
   fetch: Fetch;
   /** A GitHub token: private repositories and 5,000 requests an hour. */
   token?: string;
+  /** Set when GitHub refused `token` (401, expired or revoked): later calls with these options go without it. */
+  tokenRefused?: boolean;
   signal?: AbortSignal;
   /** For tests and GitHub Enterprise. */
   api?: string;
   raw?: string;
 };
 
-export type GithubErrorKind = "not_found" | "private_or_missing" | "rate_limited" | "too_large" | "network" | "bad_response";
+export type GithubErrorKind = "not_found" | "private_or_missing" | "bad_token" | "rate_limited" | "too_large" | "network" | "bad_response";
 
 export class GithubError extends Error {
   constructor(
@@ -37,8 +39,10 @@ const FILE_BYTES_MAX = 2 * 1024 * 1024;
 
 const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 
+const authorization = (options: GithubOptions): Record<string, string> => (options.token && !options.tokenRefused ? { Authorization: `Bearer ${options.token}` } : {});
+
 function headers(options: GithubOptions, accept: string): Record<string, string> {
-  return { Accept: accept, "X-GitHub-Api-Version": "2022-11-28", ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}) };
+  return { Accept: accept, "X-GitHub-Api-Version": "2022-11-28", ...authorization(options) };
 }
 
 /** When the limit resets, from GitHub's headers; undefined when it does not say. */
@@ -59,12 +63,26 @@ async function send(url: string, init: { headers?: Record<string, string> }, opt
   }
 }
 
+/**
+ * Whether to ask again without the token: GitHub answered 401 to it (expired, revoked or mistyped),
+ * which it does even for a public repository. The options remember it for the calls after.
+ */
+function dropRefusedToken(response: Response, options: GithubOptions): boolean {
+  if (response.status !== 401 || !options.token || options.tokenRefused) return false;
+  options.tokenRefused = true;
+  return true;
+}
+
 /** A refusal as a typed error. `missing` is what a 404 means for this call. */
-async function refusal(response: Response, missing: "not_found" | "private_or_missing", what: string): Promise<GithubError> {
+async function refusal(response: Response, missing: "not_found" | "private_or_missing", what: string, options?: GithubOptions): Promise<GithubError> {
   const status = response.status;
   const remaining = response.headers.get("x-ratelimit-remaining");
   if (status === 429 || ((status === 403 || status === 429) && (remaining === "0" || /rate limit/i.test(await response.clone().text().catch(() => ""))))) {
     return new GithubError("rate_limited", "GitHub's request limit is used up for now.", { status, resetAt: resetAt(response) });
+  }
+  // Without the token GitHub refused, a private repository looks missing: say what went wrong.
+  if (options?.tokenRefused && missing === "private_or_missing" && (status === 401 || status === 403 || status === 404)) {
+    return new GithubError("bad_token", `GitHub refused the token, and without it ${what} is private or does not exist.`, { status });
   }
   if (status === 404) return new GithubError(missing, missing === "private_or_missing" ? `${what} is private or does not exist.` : `${what} was not found.`, { status });
   if (status === 422 || status === 409) return new GithubError("not_found", `${what} was not found.`, { status });
@@ -74,8 +92,9 @@ async function refusal(response: Response, missing: "not_found" | "private_or_mi
 
 async function api(options: GithubOptions, path: string, missing: "not_found" | "private_or_missing", what: string, accept = "application/vnd.github+json"): Promise<Response> {
   const response = await send(`${options.api ?? API}${path}`, { headers: headers(options, accept) }, options);
-  if (!response.ok) throw await refusal(response, missing, what);
-  return response;
+  if (response.ok) return response;
+  if (dropRefusedToken(response, options)) return api(options, path, missing, what, accept);
+  throw await refusal(response, missing, what, options);
 }
 
 export type RepoInfo = { defaultBranch: string; license: string | null; private: boolean; stars: number };
@@ -129,14 +148,47 @@ export async function listTree(repo: string, treeish: string, options: GithubOpt
   return { sha: body.sha, entries, truncated: body.truncated === true };
 }
 
+/**
+ * A response's bytes, or null past `max`: by its length header, else as they come, without reading the
+ * rest. A server can send anything, at any length.
+ */
+export async function cappedBytes(response: Response, max: number): Promise<Uint8Array | null> {
+  const length = Number(response.headers.get("content-length"));
+  if (Number.isFinite(length) && length > max) {
+    await response.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  if (!response.body) return new Uint8Array(await response.arrayBuffer());
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return out;
+}
+
 /** A file's bytes at a commit, from raw.githubusercontent.com (outside the API's limit). */
 export async function rawBytes(repo: string, commit: string, path: string, options: GithubOptions): Promise<Uint8Array> {
-  const response = await send(`${options.raw ?? RAW}/${encodePath(repo)}/${encodeURIComponent(commit)}/${encodePath(path)}`, { headers: options.token ? { Authorization: `Bearer ${options.token}` } : {} }, options);
+  const url = `${options.raw ?? RAW}/${encodePath(repo)}/${encodeURIComponent(commit)}/${encodePath(path)}`;
+  let response = await send(url, { headers: authorization(options) }, options);
+  if (!response.ok && dropRefusedToken(response, options)) response = await send(url, {}, options);
   if (!response.ok) throw await refusal(response, "not_found", path);
-  const length = Number(response.headers.get("content-length"));
-  if (Number.isFinite(length) && length > FILE_BYTES_MAX) throw new GithubError("too_large", `${path} is too large to read.`);
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.byteLength > FILE_BYTES_MAX) throw new GithubError("too_large", `${path} is too large to read.`);
+  const bytes = await cappedBytes(response, FILE_BYTES_MAX);
+  if (!bytes) throw new GithubError("too_large", `${path} is too large to read.`);
   return bytes;
 }
 
