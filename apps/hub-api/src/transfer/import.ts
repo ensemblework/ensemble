@@ -7,7 +7,8 @@
  *   move: it is cleared now and returned as a patch for /finish);
  * - a row whose id is already another account's gets a new id, and the computer is told;
  * - a row matching one of this account's by a unique key (same skill slug, same repo, same person…)
- *   merges into it: the account's values win, the computer's fill only what is empty.
+ *   merges into it: the account's values win, the computer's fill only what is empty. A skill or a role
+ *   with the same slug but other text comes as a second one, named "(from this computer)".
  *
  * Each batch is one transaction; a row that still fails is skipped and counted, not fatal.
  */
@@ -164,6 +165,24 @@ async function customMerge(tx: Tx, table: TransferTable, row: TransferRow, accou
       const slug = `${row.slug}-from-computer${n > 1 ? `-${n}` : ""}`.slice(0, 120);
       if (!(await existingRow(tx, table, [["user_id", accountId], ["slug", slug]], columns))) {
         return { rename: { slug, name: `${String(row.name ?? row.slug)} (from this computer)` } };
+      }
+    }
+    return null;
+  }
+  if (table === "agent_roles" && typeof row.slug === "string") {
+    // A space has one lead role: the account's keeps leading, and the computer's comes as a plain role.
+    const leader = row.leads === true && !row.deleted_at
+      ? (await tx.$queryRawUnsafe<Array<{ id: string }>>(`SELECT id FROM agent_roles WHERE user_id = $1 AND leads AND deleted_at IS NULL LIMIT 1`, accountId))[0]
+      : undefined;
+    const plain = leader ? { leads: false } : {};
+    const existing = await existingRow(tx, table, [["user_id", accountId], ["slug", row.slug]], columns);
+    if (!existing) return leader ? { rename: plain } : null;
+    if (existing.name === row.name && existing.instructions === row.instructions) return { into: existing };
+    const suffix = " (from this computer)";
+    for (let n = 1; n < 50; n += 1) {
+      const slug = `${row.slug}-from-computer${n > 1 ? `-${n}` : ""}`.slice(0, 120);
+      if (!(await existingRow(tx, table, [["user_id", accountId], ["slug", slug]], columns))) {
+        return { rename: { ...plain, slug, name: `${String(row.name ?? row.slug).slice(0, 80 - suffix.length)}${suffix}` } };
       }
     }
     return null;
