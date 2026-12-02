@@ -8,7 +8,7 @@ import { AssignDialog } from "@/components/agent/assign-dialog";
 import { JobCard } from "@/components/agent/job-card";
 import { useToast } from "@/components/toast";
 import { Held } from "@/components/motion/held";
-import { InfoTip, PageHeader, QueryError, Skeleton, cx } from "@/components/ui";
+import { InfoTip, PageToolbar, QueryError, Skeleton, cx } from "@/components/ui";
 import { ApiError, api, type WorkspaceBoard } from "@/lib/api";
 import { plural } from "@/lib/format";
 import { useSpaceAccess } from "@/lib/access";
@@ -99,7 +99,7 @@ export function RunQueue() {
   const queued = data ? (allQueued ? data.queued : data.queued.slice(0, UP_NEXT_SHOWN)) : [];
   return (
     <section aria-label="Live work">
-      <PageHeader
+      <PageToolbar
         title="Runs"
         actions={
           <>

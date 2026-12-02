@@ -14,7 +14,7 @@ import { api, type Routine, type RoutineCadence } from "@/lib/api";
 import { relative } from "@/lib/format";
 import { useToast } from "@/components/toast";
 import { TimeInput } from "@/components/date-time";
-import { InfoTip, PageHeader, Segmented, SkeletonRows, Spinner, Toggle, cx } from "@/components/ui";
+import { InfoTip, PageToolbar, Segmented, SkeletonRows, Spinner, Toggle, cx } from "@/components/ui";
 
 type Every = "hour" | "day" | "weekday" | "week" | "month" | "custom";
 type Day = NonNullable<RoutineCadence["days"]>[number];
@@ -371,10 +371,9 @@ export function RoutinesPage() {
   };
   const unused = IDEAS.filter((idea) => !routines.some((row) => row.title.toLowerCase() === idea.draft.title.toLowerCase()));
   return (
-    <div className="mx-auto max-w-[860px] px-4 pb-24 pt-8 sm:px-10">
-      <PageHeader
+    <div className="mx-auto max-w-[860px] px-4 pb-24 pt-5 sm:px-10">
+      <PageToolbar
         title="Routines"
-        description="Work your assistant does on a schedule, with your apps and your settings. Each result lands in the bell."
         actions={
           enabled ? (
             <button type="button" className="btn-primary" onClick={() => compose(BLANK)} disabled={Boolean(composing)}>

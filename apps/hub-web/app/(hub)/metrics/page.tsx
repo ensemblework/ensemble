@@ -7,7 +7,7 @@ import { INCLUDED_LABEL, INCLUDED_PROVIDER, includedModelName } from "@ensemble/
 import { PROVIDER_NAMES } from "@/components/connectors/provider-logo";
 import { IncludedCreditsCard, IncludedLocalOnly } from "@/components/metrics/included-credits";
 import { PlanUsageSection } from "@/components/usage/plan-usage";
-import { Empty, InfoTip, PageHeader, Skeleton, SkeletonRows, Spinner, cx } from "@/components/ui";
+import { Empty, InfoTip, PageToolbar, Skeleton, SkeletonRows, Spinner, cx } from "@/components/ui";
 import { api, type MetricsSummary, type UsageCall } from "@/lib/api";
 import { dateTime, plural, relative } from "@/lib/format";
 import { useIncludedUsage } from "@/lib/included";
@@ -114,8 +114,8 @@ export default function MetricsPage() {
   const creditScope = provider === "all" || provider === INCLUDED_PROVIDER;
   const figure = (value: number) => (data ? count(value) : failed ? "Not loaded" : "…");
   const retry = () => { void metrics.refetch(); void credits.refetch(); };
-  return <div className="mx-auto max-w-[1200px] px-4 pb-24 pt-8 sm:px-8">
-    <PageHeader title="Metrics" actions={<div className="flex flex-wrap items-center gap-2">
+  return <div className="mx-auto max-w-[1200px] px-4 pb-24 pt-5 sm:px-8">
+    <PageToolbar title="Metrics" actions={<div className="flex flex-wrap items-center gap-2">
       <InfoTip label="About usage" text="Calls made through Ensemble, with tokens as each provider reports them and dollar costs at list price." />
       <select aria-label="Provider" value={provider} onChange={event => choose({ provider: event.target.value })} className="field text-sm"><option value="all">All providers</option>{providerChoices.map(id => <option key={id} value={id}>{providerName(id)}</option>)}</select>
       <select aria-label="Usage period" value={windowDays} onChange={event => choose({ days: Number(event.target.value) })} className="field text-sm">{PERIODS.map(days => <option key={days} value={days}>Last {days} days</option>)}</select>

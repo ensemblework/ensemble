@@ -1,12 +1,11 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Crosshair, ExternalLink, Maximize2, Minimize2, Minus, Plus, RefreshCw, RotateCcw, Scan, Search, X } from "lucide-react";
+import { Check, ChevronDown, Crosshair, Ellipsis, ListFilter, ExternalLink, Maximize2, Minimize2, Minus, Plus, RefreshCw, RotateCcw, Scan, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, type GraphEdge, type GraphNode } from "@/lib/api";
-import { placeAnchoredPanel } from "@/lib/place-layer";
 import { plural } from "@/lib/format";
 import { LINK_KINDS, graphItemRef, layoutGraph, linkLabel, matchingNodeIds, partitionGraph, withinHops } from "@/lib/graph-layout";
 import {
@@ -35,7 +34,8 @@ import { MobileGraph, usePhoneWidth } from "./mobile-graph";
 import type { MockService } from "../desk/context-customize";
 import { useModuleOn } from "@/lib/use-module";
 import { Held } from "@/components/motion/held";
-import { InfoTip } from "@/components/ui";
+import { InfoTip, MenuItem, Popover } from "@/components/ui";
+import { LoadError } from "@/components/load-error";
 import { GraphSkeleton } from "@/components/motion/skeletons";
 import { Empty, cx } from "../ui";
 import { markdownPlainText } from "@ensemble/shared-types";
@@ -68,6 +68,7 @@ const COMPACT_CAP = 36;
 const MIN_ZOOM = 0.04;
 const EMPTY_NODES: GraphNode[] = [];
 const EMPTY_EDGES: GraphEdge[] = [];
+const EMPTY_MOCKS: MockService[] = [];
 
 /** Highest-degree node, then its neighbours, filled out to `cap`. The rest is "+N more". */
 function hubNeighbourhood(nodes: GraphNode[], edges: GraphEdge[], cap: number): { ids: Set<string>; more: number } {
@@ -145,7 +146,9 @@ function worldBoxes(nodes: GraphNode[], pos: Map<string, Pin>, compact: boolean)
 }
 
 function fit(nodes: GraphNode[], pos: Map<string, Pin>, width: number, height: number, compact = false): View {
-  return fitGraphView(worldBoxes(nodes, pos, compact), { width, height }, {
+  // Leave the bottom camera controls clear even on a short touch viewport.
+  const availableHeight = compact ? height : height - 34;
+  return fitGraphView(worldBoxes(nodes, pos, compact), { width, height: availableHeight }, {
     maxZoom: compact ? 1.05 : 1.15,
     minZoom: MIN_ZOOM,
     pad: compact ? 12 : 28,
@@ -193,12 +196,20 @@ function publishDebug(value: GraphDebug) {
   window.__ensembleGraphDebug = value;
 }
 
-export function GraphTab({ compact = false, contextTabs, mockServices = [], contextNodes = [] }: { compact?: boolean; contextTabs?: string[]; mockServices?: MockService[]; contextNodes?: GraphNode[] }) {
-  // The phone list is drawn only on a phone; on a wider screen it is not rebuilt on every pan and zoom.
+export function GraphTab({ compact = false, contextTabs, mockServices = EMPTY_MOCKS, contextNodes = EMPTY_NODES }: { compact?: boolean; contextTabs?: string[]; mockServices?: MockService[]; contextNodes?: GraphNode[] }) {
   const phone = usePhoneWidth();
+  const [phoneCanvas, setPhoneCanvas] = useState(false);
+  const showList = phone && !compact && !phoneCanvas;
+  const listSwitch = useRef<HTMLButtonElement>(null);
+  const canvasSwitch = useRef<HTMLButtonElement>(null);
+  const switched = useRef(false);
+  useLayoutEffect(() => {
+    if (!switched.current) return;
+    switched.current = false;
+    (showList ? listSwitch : canvasSwitch).current?.focus({ preventScroll: true });
+  }, [showList]);
   const diagramsOn = useModuleOn("diagrams");
   const plotsOn = useModuleOn("plots");
-  const kinds = KINDS.filter((column) => (column.kind !== "diagram" || diagramsOn) && (column.kind !== "plot" || plotsOn));
   const client = useQueryClient();
   const router = useRouter();
   const peek = usePeek();
@@ -212,15 +223,14 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
   const [query, setQuery] = useState("");
   // Esc is handled below: it clears the highlight before it leaves full screen.
   const { active: fullscreen, enter: enterFullscreen, exit: exitFullscreen, layer: fullscreenLayer } = useFullscreen({ escape: false });
-  const [tools, setTools] = useState(false);
-  const [toolsBox, setToolsBox] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
-  const toolsRef = useRef<HTMLButtonElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const detailTitle = useRef<HTMLHeadingElement>(null);
+  const detailsOpener = useRef<HTMLElement | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
-  const [cited, setCited] = useState<string[]>([]);
+
   const [selected, setSelected] = useState<string | null>(null);
   const [tip, setTip] = useState<{ x: number; y: number; text: string } | null>(null);
   const citedRef = useRef<Set<string>>(new Set());
-  citedRef.current = new Set(cited);
   const selectedRef = useRef<string | null>(null);
   selectedRef.current = selected;
   const [view, setView] = useState<View>({ x: 20, y: 20, zoom: 1 });
@@ -235,6 +245,7 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
   const moveRaf = useRef(0);
   const pendingMove = useRef<{ x: number; y: number } | null>(null);
   const labelById = useRef(new Map<string, string>());
+  const labelHits = useRef(new Map<string, Box>());
   const settledRef = useRef(false);
   const labelPick = useRef<{ key: string; ids: Set<string>; at: number } | null>(null);
   const lastClick = useRef<{ id: string; at: number } | null>(null);
@@ -281,18 +292,22 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
   labelById.current = new Map(visible.map((node) => [node.id, node.label]));
   // Search lights the matching nodes and dims the rest, like a selection does.
   const matches = useMemo(() => matchingNodeIds(visible, query), [visible, query]);
-  citedRef.current = matches.size ? matches : new Set(cited);
+  citedRef.current = matches.size ? matches : new Set(picked);
   const matchesRef = useRef<Set<string> | null>(null);
   matchesRef.current = matches.size ? matches : null;
   const selectedNode = selected ? (visible.find((node) => node.id === selected) ?? null) : null;
   const focusNode = focus ? (nodes.find((node) => node.id === focus) ?? null) : null;
   const moreNodes = compactPick?.more ?? 0;
-  const positions = useMemo(() => layout(visible, edges, pins, compact), [visible, edges, pins, compact]);
+  const positions = useMemo(() => showList ? new Map<string, Pin>() : layout(visible, edges, pins, compact), [showList, visible, edges, pins, compact]);
   const idsKey = visible.map((node) => node.id).join("\0");
 
   useEffect(() => {
     if (selected && !visible.some((node) => node.id === selected)) setSelected(null);
   }, [selected, visible]);
+
+  useEffect(() => {
+    if (selected && detailsOpener.current === searchRef.current) detailTitle.current?.focus({ preventScroll: true });
+  }, [selected]);
 
   const open = (node: GraphNode) => {
     if (node.kind === "mock") router.push("/context?tab=mocks");
@@ -366,8 +381,8 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
       const style = LINK_KINDS[edge.kind];
       const tint = style?.color ? styles.getPropertyValue(style.color).trim() : "";
       ctx.strokeStyle = lit ? accent : tint || edgeColor;
-      ctx.globalAlpha = dim ? 0.12 : lit ? 1 : tint ? 0.6 : 0.42;
-      ctx.lineWidth = lit ? 2.2 : 1.15;
+      ctx.globalAlpha = dim ? 0.15 : lit ? 1 : tint ? 0.7 : 0.85;
+      ctx.lineWidth = (lit ? 1.8 : 1) / v.zoom;
       ctx.setLineDash(style?.dash ?? []);
       ctx.stroke();
     }
@@ -381,9 +396,9 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
       const keyNode = !compact && (node.kind === "people" || node.kind === "project");
       const hot = node.id === hov || node.id === focusId;
       const color = styles.getPropertyValue(`--kind-${node.kind}`).trim() || accent;
-      const radius = compact ? (hot ? 7.5 : 5.5) : keyNode ? (hot ? 13 : 11) : hot ? 9 : 7;
-      const halo = compact ? 20 : keyNode ? 28 : 18;
-      ctx.globalAlpha = lit ? (keyNode ? 0.34 : 0.22) : 0.08;
+      const radius = compact ? (hot ? 7.5 : 5.5) : Math.max(keyNode ? 5 : 3.5, (markerRadius(node.kind, false) + (hot ? 2 : 0)) * v.zoom) / v.zoom;
+      const halo = compact ? 20 : radius * 1.8;
+      ctx.globalAlpha = lit ? (keyNode ? 0.20 : 0.13) : 0.05;
       ctx.beginPath();
       ctx.arc(p.x, p.y, halo, 0, Math.PI * 2);
       ctx.fillStyle = color;
@@ -415,8 +430,8 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
       });
     }
     ctx.restore();
-    const chip = styles.getPropertyValue("--bg").trim() || "#141210";
-    const size = Math.max(11, Math.min(13, 12 * v.zoom));
+    const chip = styles.getPropertyValue(compact ? "--panel" : "--bg").trim() || "#141210";
+    const size = compact ? 11 : 13;
     ctx.font = `500 ${size}px ${font}`;
     ctx.textBaseline = "middle";
     const degree = nodeDegree(visible.map((node) => node.id), edges);
@@ -428,17 +443,17 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
       degree: degree.get(node.id) ?? 0,
       selected: node.id === focusId,
       hovered: node.id === hov,
-      neighbor: Boolean((focusSet?.has(node.id) && node.id !== focusId) || (hoverSet?.has(node.id) && node.id !== hov && node.id !== focusId)),
+      neighbor: Boolean(matchesRef.current?.has(node.id) || (focusSet?.has(node.id) && node.id !== focusId) || (hoverSet?.has(node.id) && node.id !== hov && node.id !== focusId)),
     }));
-    const zoomBucket = Math.round(v.zoom * 20) / 20;
+    const zoomBucket = Math.round(v.zoom * 100);
     let layoutSig = 0;
     for (const node of visible) {
       const point = pos.get(node.id);
       if (!point) continue;
       layoutSig = (Math.imul(layoutSig, 33) + Math.round(point.x) + Math.imul(Math.round(point.y), 17)) | 0;
     }
-    const panBucket = `${Math.round(v.x / 96)}:${Math.round(v.y / 96)}`;
-    const stableKey = `${zoomBucket}|${panBucket}|${focusId ?? ""}|${hov ?? ""}|${idsKey}`;
+    const panBucket = `${Math.round(v.x)}:${Math.round(v.y)}`;
+    const stableKey = `${width}:${height}|${zoomBucket}|${panBucket}|${focusId ?? ""}|${hov ?? ""}|${query}|${idsKey}`;
     const pickKey = `${stableKey}|${layoutSig}`;
     const now = performance.now();
     const cachedPick = labelPick.current;
@@ -454,25 +469,31 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
       const sx = p.x * v.zoom + v.x;
       const sy = p.y * v.zoom + v.y;
       const box = { x: sx + 14, y: sy - size * 0.72, w: tw + 10, h: size + 6 };
+      if (sx < 0 || sx > width || sy < 0 || sy > height) return null;
       if (box.x + box.w > width - 4) box.x = Math.max(4, sx - box.w - 12);
       return { text, box };
     };
     // One lookup per draw: each label below finds its node by id, not by scanning every node.
     const visibleById = new Map(visible.map((row) => [row.id, row]));
     if (!showIds) {
-      const allowed = eligibleLabelIds(candidates, v.zoom);
+      const eligible = eligibleLabelIds(candidates, v.zoom);
+      // An overview of sparsely linked records still needs names at fit zoom.
+      const ranked = [...candidates].sort((a, b) => labelPriority(a) - labelPriority(b) || a.id.localeCompare(b.id));
+      const overviewLabels = compact ? 0 : Math.max(4, Math.floor(width * height / 20000));
+      const allowed = Array.from(new Set([...eligible, ...ranked.slice(0, overviewLabels).map((node) => node.id)]));
       const measured = new Map<string, Box>();
       for (const id of allowed) {
         const node = visibleById.get(id);
         if (!node) continue;
         const chipBox = chipFor(node);
         if (!chipBox) continue;
-        if (compact && (chipBox.box.x < 2 || chipBox.box.y < 2 || chipBox.box.x + chipBox.box.w > width - 2 || chipBox.box.y + chipBox.box.h > height - 2)) continue;
+        if (chipBox.box.x < 2 || chipBox.box.y < 2 || chipBox.box.x + chipBox.box.w > width - 2 || chipBox.box.y + chipBox.box.h > height - 2) continue;
         measured.set(id, { x: chipBox.box.x, y: chipBox.box.y, width: chipBox.box.w, height: chipBox.box.h });
       }
       showIds = visibleLabelIds(allowed, measured, 3);
       labelPick.current = { key: pickKey, ids: showIds, at: now };
     }
+    labelHits.current.clear();
     const labelDebug: GraphDebug["labels"] = [];
     const ordered = [...candidates].sort((a, b) => labelPriority(a) - labelPriority(b) || a.id.localeCompare(b.id));
     for (const candidate of ordered) {
@@ -491,6 +512,7 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
         visible: visibleLabel,
       });
       if (!visibleLabel) continue;
+      labelHits.current.set(node.id, { x: chipBox.box.x, y: chipBox.box.y, width: chipBox.box.w, height: chipBox.box.h });
       const dim = Boolean(related && !related.has(node.id));
       ctx.globalAlpha = dim ? 0.82 : 1;
       ctx.fillStyle = chip;
@@ -498,7 +520,7 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
       ctx.roundRect(chipBox.box.x, chipBox.box.y, chipBox.box.w, chipBox.box.h, 5);
       ctx.fill();
       ctx.globalAlpha = dim ? 0.55 : 1;
-      ctx.fillStyle = node.id === hov || node.id === focusId ? ink : muted;
+      ctx.fillStyle = dim ? muted : ink;
       ctx.fillText(chipBox.text, chipBox.box.x + 5, chipBox.box.y + chipBox.box.h / 2);
     }
     publishDebug({ nodes: nodeScreen, labels: labelDebug, settled: settledRef.current && !dragging });
@@ -544,7 +566,8 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
   const fitRef = useRef(fitNow);
   fitRef.current = fitNow;
 
-  useEffect(() => {
+  const hasCanvas = !showList && !graph.isLoading && nodes.length > 0;
+  useLayoutEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap || !positions.size) {
       settledRef.current = true;
@@ -555,11 +578,11 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
     setView(fit(visible, positions, wrap.clientWidth, wrap.clientHeight, compact));
     // Fit when the visible set changes. Pins keep the camera where the person left it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [idsKey, fullscreen, compact]);
+  }, [idsKey, fullscreen, compact, hasCanvas]);
 
   useEffect(() => {
     drawRef.current();
-  }, [positions, view, fullscreen, cited, selected, hidden, matches]);
+  }, [positions, view, fullscreen, picked, selected, hidden, matches, hasCanvas]);
 
   useEffect(() => {
     const observer = new MutationObserver(() => drawRef.current());
@@ -608,6 +631,9 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
     };
     const onTouchStart = (event: TouchEvent) => {
       if (event.touches.length !== 2) return;
+      drag.current = null;
+      live.current = null;
+      setTip(null);
       pinch.current = { dist: Math.max(1, touchDist(event)), zoom: viewRef.current.zoom };
     };
     const onTouchMove = (event: TouchEvent) => {
@@ -641,15 +667,15 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
       canvas.removeEventListener("touchend", onTouchEnd);
       canvas.removeEventListener("touchcancel", onTouchEnd);
     };
-  }, [fullscreen, graph.isLoading, compact]);
+  }, [fullscreen, hasCanvas, compact]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+      if (!fullscreen && target && !target.closest("[data-graph-workspace]")) return;
       if (selectedRef.current) {
-        setSelected(null);
+        closeDetails();
         return;
       }
       if (fullscreen) exitFullscreen();
@@ -658,6 +684,23 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
     return () => window.removeEventListener("keydown", onKey);
   }, [fullscreen, exitFullscreen]);
 
+  const closeDetails = () => {
+    setSelected(null);
+    const opener = detailsOpener.current;
+    (opener?.isConnected ? opener : canvasRef.current)?.focus({ preventScroll: true });
+  };
+
+  const zoomBy = (delta: number) => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const cx = wrap.clientWidth / 2;
+    const cy = wrap.clientHeight / 2;
+    setView((current) => {
+      const zoom = Math.min(2.2, Math.max(MIN_ZOOM, current.zoom + delta));
+      const scale = zoom / current.zoom;
+      return { zoom, x: cx + (current.x - cx) * scale, y: cy + (current.y - cy) * scale };
+    });
+  };
   const worldAt = (event: React.PointerEvent) => {
     const canvas = canvasRef.current!;
     const rect = canvas.getBoundingClientRect();
@@ -666,7 +709,7 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
   };
   const hit = (point: Pin) => {
     let best: string | null = null;
-    let bestD = compact ? 16 : 22;
+    let bestD = Math.max(compact ? 16 : 22, 10 / viewRef.current.zoom);
     for (const [id, p] of positions) {
       const d = Math.hypot(p.x - point.x, p.y - point.y);
       if (d < bestD) {
@@ -674,10 +717,18 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
         bestD = d;
       }
     }
-    return best;
+    if (best) return best;
+    const { x, y, zoom } = viewRef.current;
+    const sx = point.x * zoom + x;
+    const sy = point.y * zoom + y;
+    for (const [id, box] of labelHits.current) {
+      if (sx >= box.x && sx <= box.x + box.width && sy >= box.y && sy <= box.y + box.height) return id;
+    }
+    return null;
   };
 
   const onPointerDown = (event: React.PointerEvent) => {
+    if (!event.isPrimary || event.button !== 0) return;
     const point = worldAt(event);
     const id = hit(point);
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
@@ -702,7 +753,6 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
       hover.current = id;
       canvas.style.cursor = id ? "pointer" : "grab";
       const text = id ? (labelById.current.get(id) ?? "") : "";
-      canvas.title = text;
       setTip(text ? { x: point.x - rect.left + 14, y: point.y - rect.top + 18, text } : null);
       drawRef.current();
     }
@@ -731,16 +781,19 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
     else if (event.key === "ArrowRight") setView({ ...v, x: v.x - 48 });
     else if (event.key === "ArrowUp") setView({ ...v, y: v.y + 48 });
     else if (event.key === "ArrowDown") setView({ ...v, y: v.y - 48 });
-    else if (event.key === "+" || event.key === "=") setView({ ...v, zoom: Math.min(2.2, v.zoom + 0.1) });
-    else if (event.key === "-" || event.key === "_") setView({ ...v, zoom: Math.max(MIN_ZOOM, v.zoom - 0.1) });
-    else if (event.key === "Escape") {
-      if (selectedRef.current) setSelected(null);
-      else if (fullscreen) exitFullscreen();
-    }
+    else if (event.key === "+" || event.key === "=") zoomBy(0.1);
+    else if (event.key === "-" || event.key === "_") zoomBy(-0.1);
+    else if (event.key === "Home") fitNow();
     else return;
     event.preventDefault();
   };
   const onPointerUp = (event: React.PointerEvent) => {
+    if (!event.isPrimary) return;
+    if (moveRaf.current) {
+      cancelAnimationFrame(moveRaf.current);
+      pendingMove.current = { x: event.clientX, y: event.clientY };
+      flushMove();
+    }
     const current = drag.current;
     drag.current = null;
     if (!current) return;
@@ -756,6 +809,7 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
           lastClick.current = null;
           open(node);
         } else if (node) {
+          detailsOpener.current = canvasRef.current;
           setSelected(node.id);
           lastClick.current = { id: node.id, at: now };
         }
@@ -768,12 +822,37 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
     drawRef.current();
   };
 
+  const kinds = KINDS.filter(({ kind }) => (kind !== "diagram" || diagramsOn) && (kind !== "plot" || plotsOn) && (kind !== "repo" || !contextTabs || contextTabs.includes("Repos")));
+  for (const node of nodes) {
+    if ((node.kind === "mock" || node.kind.startsWith("context-")) && !kinds.some(({ kind }) => kind === node.kind)) {
+      kinds.push({ kind: node.kind, label: node.kind === "mock" ? "Mocks" : node.sub || node.kind.slice(8) });
+    }
+  }
+  const filteredKinds = kinds.filter(({ kind }) => hidden.includes(kind)).length;
   const focusOptions = nodes.filter((node) => node.kind === focusKind);
   const linkCount = edges.filter((edge) => positions.has(edge.source) && positions.has(edge.target)).length;
 
-  return (<>
-    {!compact && phone ? <MobileGraph nodes={nodes} edges={edges} onOpen={open} /> : null}
-    <div ref={fullscreenLayer} className={cx(compact ? "flex h-full min-h-0 min-w-0 flex-col" : "hidden h-full min-h-0 min-w-0 flex-col sm:flex", fullscreen && "fixed inset-0 z-[60] bg-bg p-4")}>
+  const loadError = graph.isError && !graph.data && !devGraph
+    ? <LoadError error={graph.error} onRetry={() => void graph.refetch()} retrying={graph.isFetching} what="your graph" />
+    : null;
+  const togglePhoneView = () => {
+    switched.current = true;
+    if (fullscreen) exitFullscreen();
+    setPhoneCanvas(showList);
+    setTip(null);
+  };
+
+  return (
+    <div ref={fullscreenLayer} data-graph-workspace={!compact || undefined} className={cx("flex h-full min-h-0 min-w-0 flex-col", fullscreen && "fixed inset-0 z-[60] bg-bg")}>
+      {phone && !compact && (
+        <div hidden={!showList} className="h-full min-h-0 overflow-y-auto overscroll-contain">
+          <Held pending={graph.isLoading} fallback={<GraphSkeleton tall={false} />}>
+            {loadError ?? <MobileGraph nodes={nodes} edges={edges} onOpen={open}
+              viewSwitch={<button type="button" ref={listSwitch} className="graph-switch" onClick={togglePhoneView}>Show graph</button>} />}
+          </Held>
+        </div>
+      )}
+      {!showList && <>
       {compact ? (
         <div className="mb-1 flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
@@ -790,187 +869,119 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
           </Link>
         </div>
       ) : null}
-      {compact ? null : (
-      <>
-      <div className="graph-toolbar relative mb-2 flex min-w-0 flex-wrap items-center gap-1.5 text-[13px]" aria-label="Graph legend">
-        <label className="flex h-7 min-w-0 shrink-0 items-center gap-1 rounded-full border border-line bg-panel px-2" data-graph-search>
-          <Search size={13} className="shrink-0 text-muted" aria-hidden />
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                const first = visible.find((node) => matches.has(node.id));
-                if (first) setSelected(first.id);
-              } else if (event.key === "Escape" && query) {
-                event.stopPropagation();
-                setQuery("");
-              }
-            }}
-            placeholder="Find in graph"
-            aria-label="Find in graph"
-            className="w-28 min-w-0 bg-transparent text-[12.5px] outline-none"
-          />
-          {query ? <span className="shrink-0 text-[11.5px] text-muted" aria-live="polite">{matches.size}</span> : null}
-        </label>
-        {focusNode ? (
-          <span className="inline-flex h-7 min-w-0 shrink-0 items-center gap-1 rounded-full bg-accent-soft px-2 text-[12px]" data-graph-focus={focusNode.id}>
-            <Crosshair size={12} aria-hidden />
-            <span className="max-w-[140px] truncate" title={focusNode.label}>{focusNode.label}</span>
-            <select value={focusDepth} onChange={(event) => setFocusDepth(Number(event.target.value) as 1 | 2)} className="bg-transparent text-[12px] outline-none" aria-label="How far from the focus">
-              <option value={1}>1 hop</option>
-              <option value={2}>2 hops</option>
-            </select>
-            <button type="button" className="icon-btn h-5 w-5" aria-label="Show the whole graph" onClick={() => setFocus("")}>
-              <X size={12} />
+      {!compact && (
+        <div className="graph-toolbar" role="group" aria-label="Graph controls">
+          <div className={phone ? "graph-phone-search" : "contents"}>
+          <div className="graph-search compound-field" data-graph-search>
+            <Search size={15} aria-hidden />
+            <input ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  const first = visible.find((node) => matches.has(node.id));
+                  if (first) {
+                    detailsOpener.current = event.currentTarget;
+                    setSelected(first.id);
+                    detailTitle.current?.focus({ preventScroll: true });
+                  }
+                } else if (event.key === "Escape" && query) {
+                  event.stopPropagation();
+                  setQuery("");
+                }
+              }}
+              placeholder="Find in graph" aria-label="Find in graph"
+              className="w-full min-w-0 bg-transparent text-[13px]"
+            />
+            {query && <>
+              <span className="text-[12px] tabular-nums" role="status">{matches.size}<span className="sr-only"> matches</span></span>
+              <button type="button" className="icon-btn" aria-label="Clear graph search" onClick={() => { setQuery(""); searchRef.current?.focus(); }}><X size={13} /></button>
+            </>}
+          </div>
+          {phone && <button type="button" ref={canvasSwitch} className="graph-switch" onClick={togglePhoneView}>Show list</button>}
+          </div>
+          <Popover width={232} maxHeight={460} trigger={(expanded, toggle) => (
+            <button type="button" className="graph-tool" aria-expanded={expanded} onClick={toggle} data-active={filteredKinds > 0 || undefined}>
+              <ListFilter size={15} aria-hidden /> Filters {filteredKinds > 0 && <span className="tabular-nums">({filteredKinds})</span>}
+              <ChevronDown size={12} aria-hidden />
             </button>
-          </span>
-        ) : null}
-        <div className="flex min-w-0 flex-wrap items-center gap-0.5">
-          {kinds.map((column) => {
-            const on = !hidden.includes(column.kind);
-            return (
-              <button
-                key={column.kind}
-                type="button"
-                onClick={() => setHidden(on ? [...hidden, column.kind] : hidden.filter((kind) => kind !== column.kind))}
-                aria-pressed={on}
-                aria-label={column.label}
-                className={cx("inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-1.5", on ? "text-ink" : "text-faint opacity-50")}
-              >
-                <span className="kind-dot" data-shape={shapeFor(column.kind)} style={{ ["--kind" as string]: `var(--kind-${column.kind})` }} />
-                <span className="graph-kind-label">{column.label}</span>
-              </button>
-            );
-          })}
-        </div>
-        <span
-          className="shrink-0 whitespace-nowrap text-[12px] text-muted"
-          title={`${plural(visible.length, "node")}, ${plural(linkCount, "link")}${unlinked ? `, ${unlinked} unlinked hidden` : ""}`}
-          aria-label={`${plural(visible.length, "node")}, ${plural(linkCount, "link")}${unlinked ? `, ${unlinked} unlinked hidden` : ""}`}
-          data-graph-unlinked={unlinked}
-        >
-          <span className="graph-count-full">
-            {plural(visible.length, "node")} · {plural(linkCount, "link")}
-            {unlinked ? ` · ${unlinked} unlinked` : ""}
-          </span>
-          <span className="graph-count-short">
-            {visible.length} · {linkCount}
-          </span>
-        </span>
-        <div className="graph-zoom ml-auto shrink-0 items-center gap-1">
-          <button type="button" className="icon-btn" aria-label="Zoom out" onClick={() => setView({ ...view, zoom: Math.max(MIN_ZOOM, view.zoom - 0.1) })}>
-            <Minus size={13} />
-          </button>
-          <span className="w-10 text-center text-[12px] text-muted">{Math.round(view.zoom * 100)}%</span>
-          <button type="button" className="icon-btn" aria-label="Zoom in" onClick={() => setView({ ...view, zoom: Math.min(2.2, view.zoom + 0.1) })}>
-            <Plus size={13} />
-          </button>
-          <button type="button" className="icon-btn" aria-label="Fit graph" onClick={fitNow}>
-            <Scan size={13} />
-          </button>
-        </div>
-        <div className="relative ml-auto shrink-0">
-          <button
-            ref={toolsRef}
-            type="button"
-            className="btn"
-            aria-expanded={tools}
-            aria-label="More graph actions"
-            onClick={() => {
-              if (tools) {
-                setTools(false);
-                return;
-              }
-              const rect = toolsRef.current?.getBoundingClientRect();
-              const next = rect
-                ? placeAnchoredPanel({
-                    anchor: rect,
-                    panelWidth: 240,
-                    panelHeight: 240,
-                    viewport: { width: window.innerWidth, height: window.innerHeight },
-                    align: "right",
-                    gap: 6,
-                  })
-                : { left: 8, top: 48, maxHeight: 240 };
-              setToolsBox({ left: next.left, top: next.top, maxHeight: next.maxHeight });
-              setTools(true);
-            }}
-          >
-            More
-          </button>
-          {tools && toolsBox ? (
-            <div
-              className="menu-pop menu-fixed overflow-y-auto"
-              data-graph-tools
-              role="menu"
-              style={{ left: toolsBox.left, top: toolsBox.top, maxHeight: toolsBox.maxHeight }}
-            >
-              <label className="menu-item flex items-center gap-2">
-                Focus
-                <select
-                  value={focusKind}
-                  onChange={(event) => {
-                    setFocusKind(event.target.value as "project" | "people");
-                    setFocus("");
-                  }}
-                  className="field min-w-0 flex-1 py-1"
-                  aria-label="Focus kind"
-                >
-                  <option value="project">Projects</option>
-                  <option value="people">People</option>
+          )}>
+            {() => <div role="group" aria-label="Node types">
+              <div className="flex items-center justify-between gap-2 px-2 py-1.5">
+                <span className="text-[13px] font-semibold">Node types</span>
+                <button type="button" disabled={!filteredKinds} onClick={() => setHidden([])} className="text-[12px] text-accent disabled:text-muted">Show all</button>
+              </div>
+              {kinds.map(({ kind, label }) => {
+                const shown = !hidden.includes(kind);
+                return (
+                  <button type="button" key={kind} aria-pressed={shown} className="graph-filter-row"
+                    onClick={() => setHidden((previous) => previous.includes(kind) ? previous.filter((value) => value !== kind) : [...previous, kind])}>
+                    <span className="kind-dot" aria-hidden data-shape={shapeFor(kind)} style={{ ["--kind" as string]: `var(--kind-${kind}, var(--accent))` }} />
+                    {label}{shown && <Check size={14} className="ml-auto" aria-hidden />}
+                  </button>
+                );
+              })}
+            </div>}
+          </Popover>
+          <Popover width={248} align="left" trigger={(expanded, toggle) => (
+            <button type="button" className="graph-tool" aria-expanded={expanded} onClick={toggle}>
+              <Ellipsis size={16} aria-hidden /> Options
+            </button>
+          )}>
+            {(close) => <div role="group" aria-label="Graph options" data-graph-tools>
+              <div className="space-y-2 border-b border-line p-2">
+                <label className="flex items-center justify-between gap-2 text-[13px] font-medium">
+                  Focus on
+                  <select value={focusKind} aria-label="Focus kind" className="field max-w-[65%] py-1"
+                    onChange={(event) => { setFocusKind(event.target.value as "project" | "people"); setFocus(""); }}>
+                    <option value="project">Projects</option><option value="people">People</option>
+                  </select>
+                </label>
+                <select value={focus} aria-label="Focus" className="field w-full"
+                  onChange={(event) => { setFocus(event.target.value); close(); }}>
+                  <option value="">Whole graph</option>
+                  {focusNode && focusNode.kind !== focusKind && <option value={focusNode.id}>{focusNode.label}</option>}
+                  {focusOptions.map((node) => <option key={node.id} value={node.id}>{node.label}</option>)}
                 </select>
-              </label>
-              <select value={focus} onChange={(event) => setFocus(event.target.value)} className="field mx-1 mb-1 w-[calc(100%-8px)] py-1" aria-label="Focus">
-                <option value="">Whole overview</option>
-                {focusOptions.map((node) => (
-                  <option key={node.id} value={node.id}>
-                    {node.label}
-                  </option>
-                ))}
+                <label className="flex min-h-8 items-center gap-2 text-[13px]">
+                  <input type="checkbox" checked={includeCompleted} onChange={(event) => setIncludeCompleted(event.target.checked)} />
+                  All completed
+                </label>
+              </div>
+              <MenuItem onClick={() => {
+                setPins({});
+                const wrap = wrapRef.current;
+                if (wrap) setView(fit(visible, layout(visible, edges, {}, compact), wrap.clientWidth, wrap.clientHeight, compact));
+                close();
+              }}><RotateCcw size={14} aria-hidden /> Reset layout</MenuItem>
+              <MenuItem onClick={() => { void client.invalidateQueries({ queryKey: ["graph"] }); close(); }}><RefreshCw size={14} aria-hidden /> Refresh graph</MenuItem>
+            </div>}
+          </Popover>
+          {focusNode && (
+            <div className="graph-focus" data-graph-focus={focusNode.id}>
+              <Crosshair size={14} aria-hidden />
+              <span className="min-w-0 truncate" title={focusNode.label}>{focusNode.label}</span>
+              <select value={focusDepth} onChange={(event) => setFocusDepth(Number(event.target.value) as 1 | 2)} className="shrink-0 bg-transparent" aria-label="How far from the focus">
+                <option value={1}>1 hop</option><option value={2}>2 hops</option>
               </select>
-              <label className="menu-item flex items-center gap-2 text-muted">
-                <input type="checkbox" checked={includeCompleted} onChange={(event) => setIncludeCompleted(event.target.checked)} />
-                All completed
-              </label>
-              <button
-                type="button"
-                className="menu-item flex items-center gap-2 text-left"
-                onClick={() => {
-                  setPins({});
-                  const wrap = wrapRef.current;
-                  if (wrap) setView(fit(visible, layout(visible, edges, {}, compact), wrap.clientWidth, wrap.clientHeight, compact));
-                }}
-              >
-                <RotateCcw size={12} /> Reset
-              </button>
-              <button type="button" className="menu-item flex items-center gap-2 text-left" onClick={() => void client.invalidateQueries({ queryKey: ["graph"] })}>
-                <RefreshCw size={12} /> Refresh
-              </button>
-              <button type="button" className="menu-item flex items-center gap-2 text-left" onClick={() => (fullscreen ? exitFullscreen() : enterFullscreen())}>
-                {fullscreen ? <Minimize2 size={12} /> : <Maximize2 size={12} />} {fullscreen ? "Exit" : "Full screen"}
-              </button>
+              <button type="button" className="icon-btn" aria-label="Show the whole graph" onClick={() => setFocus("")}><X size={13} /></button>
             </div>
-          ) : null}
+          )}
+          <span className="graph-count-full" data-graph-unlinked={unlinked} aria-busy={graph.isLoading}>
+            {!graph.isLoading && !loadError && <>{plural(visible.length, "node")} · {plural(linkCount, "link")}{unlinked > 0 && ` · ${unlinked} unlinked hidden`}</>}
+          </span>
         </div>
-      </div>
-      </>
       )}
-
-      <Held pending={graph.isLoading} fallback={<GraphSkeleton tall={!compact} />}>
-        {nodes.length === 0 ? (
-        <Empty>The graph fills in as you add people, projects, tasks, and artifacts, or as sources sync.</Empty>
-      ) : (
-        <div
-          ref={wrapRef}
-          className={cx("graph-stage tile relative min-h-0 flex-1 overflow-hidden rounded-xl", compact ? "min-h-[96px]" : "min-h-[420px]")}
-          style={compact ? undefined : { height: fullscreen ? "calc(100vh - 120px)" : 520 }}
-        >
+      <Held pending={graph.isLoading} fallback={<GraphSkeleton tall={false} />}>
+        {loadError ?? (nodes.length === 0 ? (
+          <div className="m-auto p-4"><Empty>The graph fills in as you add people, projects, tasks, and artifacts, or as sources sync.</Empty></div>
+        ) : (
+        <div className="graph-body relative flex min-h-0 min-w-0 flex-1">
+        <div ref={wrapRef} className={cx("graph-stage relative min-h-0 min-w-0 flex-1 overflow-hidden", compact && "min-h-[96px] rounded-xl")}>
           <canvas
             ref={canvasRef}
             tabIndex={0}
             aria-label="Context graph"
-            className="h-full w-full cursor-grab touch-none"
+            className="absolute inset-0 h-full w-full cursor-grab touch-none"
+            onPointerCancel={() => { drag.current = null; live.current = null; drawRef.current(); }}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onKeyDown={onCanvasKey}
@@ -983,33 +994,35 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
           />
           {visible.length === 0 ? (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-6 text-center text-[13px] text-muted">
-              Nothing in this view. Turn a type back on in the legend.
+              Nothing in this view.
+              <button type="button" className="btn pointer-events-auto ml-2" onClick={() => { setHidden([]); setFocus(""); }}>Show all nodes</button>
             </div>
           ) : null}
-          {tip ? (
+          {tip && !drag.current ? (
             <div
               role="tooltip"
               className="pointer-events-none absolute z-10 max-w-[280px] rounded-md border border-line bg-bg px-2 py-1 text-[12px] leading-snug text-ink shadow-md"
-              style={{ left: tip.x, top: tip.y }}
+              style={{ left: `clamp(4px, ${tip.x}px, 100% - min(280px, 85%))`, top: `min(${tip.y}px, 100% - 44px)` }}
             >
               {tip.text}
             </div>
           ) : null}
-          {!compact && selectedNode ? (
-            <GraphSidePanel
-              key={selectedNode.id}
-              node={selectedNode}
-              edges={edges}
-              labelOf={(id) => labelById.current.get(id) ?? null}
-              focused={focus === selectedNode.id}
-              onClose={() => setSelected(null)}
-              onOpen={() => open(selectedNode)}
-              onFocus={() => setFocus(selectedNode.id)}
-              onPick={(id) => setSelected(id)}
-              isVisible={(id) => labelById.current.has(id)}
-            />
-          ) : null}
-          <ul className="sr-only">
+          {!compact && (
+            <div className="graph-camera" role="group" aria-label="Graph camera">
+              <div className="graph-zoom">
+                <button type="button" className="icon-btn" aria-label="Zoom out" title="Zoom out" disabled={view.zoom <= MIN_ZOOM} onClick={() => zoomBy(-0.1)}><Minus size={15} /></button>
+                <span className="graph-scale">{Math.round(view.zoom * 100)}%</span>
+                <button type="button" className="icon-btn" aria-label="Zoom in" title="Zoom in" disabled={view.zoom >= 2.2} onClick={() => zoomBy(0.1)}><Plus size={15} /></button>
+              </div>
+              <button type="button" className="icon-btn" aria-label="Fit graph" title="Fit graph (Home)" onClick={fitNow}><Scan size={15} /></button>
+              <button type="button" className="icon-btn" aria-label={fullscreen ? "Exit full screen" : "Full screen"} title={fullscreen ? "Exit full screen" : "Full screen"}
+                onClick={(event) => fullscreen ? exitFullscreen() : enterFullscreen(event.currentTarget)}>
+                {fullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+              </button>
+              <InfoTip label="Graph controls" text="Click a node for its links. Double-click to open it. Drag to pan or move a node. Scroll or pinch to zoom. Use the arrow keys to pan, + or − to zoom, and Home to fit. Dashed links are mentions. Dashed links in the People colour show work you are waiting on." />
+            </div>
+          )}
+          <ul className="graph-node-list sr-only" aria-label="Open a graph record">
             {visible.map((node) => (
               <li key={node.id}>
                 <button
@@ -1019,6 +1032,7 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
                     hover.current = node.id;
                     drawRef.current();
                   }}
+                  onBlur={() => { hover.current = null; drawRef.current(); }}
                   onClick={() => open(node)}
                 >
                   {node.label}, {node.kind}
@@ -1028,13 +1042,30 @@ export function GraphTab({ compact = false, contextTabs, mockServices = [], cont
           </ul>
           {process.env.NODE_ENV !== "production" ? <ul ref={labelListRef} className="sr-only" data-graph-labels /> : null}
         </div>
-      )}
+          {!compact && selectedNode ? (
+            <GraphSidePanel
+              key={selectedNode.id}
+              node={selectedNode}
+              edges={edges}
+              labelOf={(id) => labelById.current.get(id) ?? null}
+              focused={focus === selectedNode.id}
+              titleRef={detailTitle}
+              onClose={closeDetails}
+              onOpen={() => open(selectedNode)}
+              onFocus={() => {
+                if (selectedNode.kind === "project" || selectedNode.kind === "people") setFocusKind(selectedNode.kind);
+                setFocus(selectedNode.id);
+              }}
+              onPick={(id) => setSelected(id)}
+              isVisible={(id) => labelById.current.has(id)}
+            />
+          ) : null}
+        </div>
+      ))}
       </Held>
-      {compact ? null : (
-      <div className="mt-2 flex justify-end"><InfoTip label="Graph controls" text="Click a node to see what links to it and walk from there; double-click to open it. Focus here shows only what is within one or two links. Find lights matching nodes. Drag to pan or move nodes. Scroll or pinch to zoom; Fit resets the view. Arrow keys pan, +/− zoom, Esc clears. Dashed links are mentions; dashed people-coloured links are work you wait on someone for." /></div>
-      )}
+      </>}
     </div>
-  </>);
+  );
 }
 
 /** The selected node and everything that links to it: walk the graph from here, focus on it, or open it. */
@@ -1043,6 +1074,7 @@ function GraphSidePanel({
   edges,
   labelOf,
   focused,
+  titleRef,
   onClose,
   onOpen,
   onFocus,
@@ -1053,6 +1085,7 @@ function GraphSidePanel({
   edges: GraphEdge[];
   labelOf: (id: string) => string | null;
   focused: boolean;
+  titleRef: React.RefObject<HTMLHeadingElement | null>;
   onClose: () => void;
   onOpen: () => void;
   onFocus: () => void;
@@ -1073,11 +1106,11 @@ function GraphSidePanel({
     [edges, node.id, labelOf],
   );
   return (
-    <aside className="absolute bottom-2 right-2 top-2 z-10 flex w-[300px] max-w-[calc(100%-16px)] flex-col overflow-hidden rounded-xl border border-line bg-bg shadow-pop" aria-label={`${node.label}: what links to it`} data-graph-panel={node.id}>
+    <aside className="graph-details flex min-h-0 min-w-0 flex-col overflow-hidden border-l border-line bg-panel" aria-label={`${node.label}: what links to it`} data-graph-panel={node.id}>
       <header className="flex items-start gap-2 border-b border-line px-3 py-2">
         <span className="kind-dot mt-1.5 shrink-0" data-shape={shapeFor(node.kind)} style={{ ["--kind" as string]: `var(--kind-${node.kind})` }} />
         <div className="min-w-0 flex-1">
-          <h3 className="truncate text-[13.5px] font-semibold" title={node.label}>{node.label}</h3>
+          <h2 ref={titleRef} tabIndex={-1} className="line-clamp-2 break-words text-[15px] font-semibold leading-snug" title={node.label}>{node.label}</h2>
           <p className="truncate text-[11.5px] text-muted">{markdownPlainText(item.data?.item.summary ?? "") || node.sub}</p>
         </div>
         <button type="button" className="icon-btn h-6 w-6 shrink-0" aria-label="Close" onClick={onClose}>

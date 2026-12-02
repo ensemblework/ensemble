@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, CalendarDays, ChevronLeft, ClipboardPaste, FileText, ListChecks, MessageSquare, Plus, Search, Trash2, Upload, Users, X } from "lucide-react";
-import { Dialog, PageHeader, SkeletonRows, Spinner } from "@/components/ui";
+import { Dialog, PageToolbar, SkeletonRows, Spinner } from "@/components/ui";
 import { MeetingAiPanel } from "@/components/meetings/meeting-ai";
 import { MeetingNoteDetail, personHref } from "@/components/meetings/imported-notes";
 import { useToast } from "@/components/toast";
@@ -309,8 +309,8 @@ function MeetingsBody() {
   });
 
   return (
-    <div className="page-read meeting-workspace mx-auto max-w-[1120px] px-6 pb-24 pt-8">
-      <PageHeader
+    <div className="page-read meeting-workspace mx-auto max-w-[1120px] px-6 pb-24 pt-5">
+      <PageToolbar
         title="Meeting notes"
         actions={
           <>

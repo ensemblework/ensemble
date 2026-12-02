@@ -7,7 +7,7 @@ import { api } from "@/lib/api";
 import { APPS } from "@/lib/connect/catalog";
 import { METHOD_LABELS } from "@/lib/connect/configs";
 import { promptsForProfession } from "@/lib/connect/prompts";
-import { PageHeader } from "../ui";
+import { PageToolbar } from "../ui";
 import { StatusPill } from "./bits";
 import { BridgeKey } from "./bridge-key";
 import { LocalMcp } from "./local-mcp";
@@ -30,13 +30,13 @@ export function ConnectPage() {
   const state = bridge.isLoading ? "loading" : (bridge.data?.state ?? "not_running");
 
   return (
-    <div className="mx-auto max-w-[1040px] px-6 pb-24 pt-8 md:px-10">
-      <PageHeader
+    <div className="mx-auto max-w-[1040px] px-6 pb-24 pt-5 md:px-10">
+      <PageToolbar
         title="Connect your apps"
         description={
           localOnly
-            ? "Let the editors and agents on this computer use your Ensemble: tasks, people, meetings, pages and today’s plan. Everything stays on this computer."
-            : "Let the apps you already use read your Ensemble: tasks, people, meetings, and today’s plan. With your permission they can also make changes."
+            ? "Give local editors and agents access to this computer’s Ensemble data."
+            : "Choose which apps can read or update your work."
         }
       />
       {localOnly ? (
@@ -50,7 +50,7 @@ export function ConnectPage() {
         </section>
       ) : null}
       {!localOnly && (state === "connected" || state === "running") ? (
-        <div className="mb-6 -mt-3">
+        <div className="mb-4">
           <StatusPill state={state} />
         </div>
       ) : null}

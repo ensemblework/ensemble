@@ -20,22 +20,29 @@ export function machineState(online: boolean, lastSeenAt: string | null | undefi
   return lastSeenAt ? `Offline · seen ${relative(lastSeenAt)}` : "Offline";
 }
 
-export function MachineSwitcher({ places, current, onPick, className }: { places: CodePlace[]; current: CodePlace | null; onPick: (place: CodePlace) => void; className?: string }) {
+export function MachineSwitcher({ places, current, onPick, className }: { places: CodePlace[]; current: CodePlace | null; onPick?: (place: CodePlace) => void; className?: string }) {
   const client = useQueryClient();
   const remote = places.some((place) => place.target.kind === "device");
   const devices = useQuery({ queryKey: ["devices"], queryFn: api.devices, enabled: remote, staleTime: 30_000 });
   const seen = new Map((devices.data?.devices ?? []).map((row) => [row.id, row.lastSeenAt]));
   const Icon = current?.target.kind === "local" && current.name === "This server" ? Server : Laptop;
-  if (!remote) {
+  if (!remote || !onPick) {
     return current ? (
       <span className={cx("machine-switch is-static", className)} title={current.name}>
         <Icon size={13} className="shrink-0 text-muted" aria-hidden />
         <span className="min-w-0 flex-1 truncate">{current.name}</span>
+        {current.target.kind === "device" ? (
+          <>
+            <OnlineDot online={current.online} />
+            <span className="sr-only">{current.online ? "Online" : "Offline"}</span>
+          </>
+        ) : null}
       </span>
     ) : null;
   }
   return (
     <Popover
+      fill
       width={280}
       align="left"
       trigger={(open, toggle) => (
@@ -44,7 +51,8 @@ export function MachineSwitcher({ places, current, onPick, className }: { places
           className={cx("machine-switch", className)}
           aria-haspopup="listbox"
           aria-expanded={open}
-          title="Choose the computer Code shows"
+          title={current ? `Change computer (${current.name})` : "Choose a computer"}
+          aria-label={current ? `Change computer, ${current.name}, ${current.online ? "online" : "offline"}` : "Choose a computer"}
           onClick={() => {
             // The list shows each computer as it is now, not as it was when the page loaded.
             if (!open) void client.invalidateQueries({ queryKey: ["devices"] });
@@ -82,7 +90,7 @@ export function MachineSwitcher({ places, current, onPick, className }: { places
               >
                 <Laptop size={14} className="shrink-0 text-muted" aria-hidden />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] text-ink">{place.name}</span>
+                  <span className="block text-[13px] text-ink [overflow-wrap:anywhere]">{place.name}</span>
                   <span className="flex items-center gap-1.5 text-[11.5px] text-faint">
                     <OnlineDot online={place.online} /> {machineState(place.online, id ? seen.get(id) : null)}
                   </span>
