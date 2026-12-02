@@ -418,7 +418,7 @@ export function TaskTeamPanel({ team }: { team: TaskTeam }) {
           <UsersRound size={12} aria-hidden /> Team{team.roles.names.length ? ` · ${team.roles.names.join(", ")}` : ""}
         </span>
         <span className="text-muted">
-          · <ModelLogo model={lead.model} /> {agentName(lead.provider)} leads{lead.model && lead.model !== "default" ? ` · ${lead.model}` : ""}
+          <ModelLogo model={lead.model} /> {agentName(lead.provider)} leads{lead.model && lead.model !== "default" ? ` · ${lead.model}` : ""}
         </span>
         <div className="flex-1" />
         <Link href={`/code?view=agent&thread=${encodeURIComponent(team.threadId)}`} className="inline-flex items-center gap-0.5 text-accent hover:underline" title="The lead's thread in Agents, with its roles' threads">
