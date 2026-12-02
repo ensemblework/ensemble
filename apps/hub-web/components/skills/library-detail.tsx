@@ -3,7 +3,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { SkillSource } from "@ensemble/shared-types";
 import { ArrowUpRight, ChevronRight, FileText, Hand, Link as LinkIcon, RefreshCw, Terminal, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { memo, useState } from "react";
 import { confirmAction } from "@/components/ask-dialog";
 import { ProviderLogo } from "@/components/connectors/provider-logo";
 import { ExportMenu } from "@/components/export-menu";
@@ -14,8 +14,9 @@ import { api, type SkillRecord } from "@/lib/api";
 import { plural, shortDate } from "@/lib/format";
 import { skillDoc } from "@/lib/export/items";
 import { skillPreview } from "@/lib/skill-preview";
-import { updateAvailable } from "@ensemble/skill-library";
-import { cardDescription, hostOf, isManualOnly, libraryName, shortCommit, skillFiles } from "./library";
+import { updateAvailable } from "@ensemble/skill-library/upstream";
+import { cardDescription, hostOf, isManualOnly, shortCommit, skillFiles } from "./library";
+import { removeSkill } from "./skill-data";
 import { SaveLine, SkillBody, ViewSwitch, useSkillBody, useSkillView } from "./skill-library";
 import { VersionHistory } from "./version-history";
 
@@ -46,22 +47,22 @@ export function fileSize(size: number): string {
   return `${(size / 1024 / 1024).toFixed(1)} MB`;
 }
 
-const Sep = () => <span className="mx-1.5 text-faint" aria-hidden>·</span>;
+const Sep = ({ className }: { className?: string }) => <span className={cx("mx-1.5 text-faint", className)} aria-hidden>·</span>;
 
-/** A Library skill: its text from SKILL.md, where it came from, its files and history. */
-export function LibraryDetail({ skill, unreachable = false, onReview, onRemoved }: { skill: SkillRecord; unreachable?: boolean; onReview: () => void; onRemoved: (id: string) => void }) {
+/**
+ * A Library skill: its text from SKILL.md, where it came from, its files and history. `name` is the name
+ * its list row shows (the catalog's). Typing in the list's search never re-renders it.
+ */
+export const LibraryDetail = memo(function LibraryDetail({ skill, name, unreachable = false, onReview, onRemoved }: { skill: SkillRecord; name: string; unreachable?: boolean; onReview: (id: string) => void; onRemoved: (id: string) => void }) {
   const client = useQueryClient();
   const toast = useToast();
   const { body, state, type, restore } = useSkillBody(skill);
   const [view, setView] = useSkillView();
-  const name = libraryName(skill);
   const remove = useMutation({
     mutationFn: () => api.deleteSkill(skill.id),
     onSuccess: () => {
-      client.setQueryData<{ skills: SkillRecord[] }>(["skills"], (current) => current ? { skills: current.skills.filter((row) => row.id !== skill.id) } : current);
+      removeSkill(client, skill.id);
       onRemoved(skill.id);
-      void client.invalidateQueries({ queryKey: ["skills"] });
-      void client.invalidateQueries({ queryKey: ["roles"] });
     },
     onError: (error) => toast((error as Error).message, { tone: "error" }),
   });
@@ -70,7 +71,8 @@ export function LibraryDetail({ skill, unreachable = false, onReview, onRemoved 
     const roles = await client.fetchQuery({ queryKey: ["roles"], queryFn: api.roles, staleTime: 30_000 }).then((data) => data.roles.filter((role) => role.skillIds.includes(skill.id)).map((role) => role.name), () => []);
     const ok = await confirmAction({
       title: `Remove ${name}?`,
-      body: roles.length ? `${joinNames(roles)} ${roles.length === 1 ? "uses" : "use"} it. It leaves ${roles.length === 1 ? "it" : "them"} too.` : "You can add it again from its source.",
+      body: roles.length ? `${joinNames(roles)} ${roles.length === 1 ? "uses" : "use"} it. It leaves ${roles.length === 1 ? "it" : "them"} too.`
+        : skill.source?.kind === "text" ? "You can add it again from the file." : "You can add it again from its source.",
       confirm: "Remove",
       danger: true,
     });
@@ -95,7 +97,7 @@ export function LibraryDetail({ skill, unreachable = false, onReview, onRemoved 
           <Hand size={13} aria-hidden /> Run by hand: agents use it only when you name it.
         </p>
       ) : null}
-      {updateAvailable(skill.source, skill.upstream) ? <UpdateBanner skill={skill} onReview={onReview} />
+      {updateAvailable(skill.source, skill.upstream) ? <UpdateBanner skill={skill} onReview={() => onReview(skill.id)} />
         : unreachable ? <p className="mt-3 text-[12.5px] text-muted">Its source can&apos;t be reached. It keeps working as it is.</p>
           : null}
       <SkillBody view={view} body={body} label="SKILL.md" onType={type} />
@@ -109,7 +111,7 @@ export function LibraryDetail({ skill, unreachable = false, onReview, onRemoved 
       </div>
     </div>
   );
-}
+});
 
 /** "Builder and Reviewer", "Builder, Tester and Reviewer". */
 function joinNames(names: string[]): string {
@@ -132,8 +134,9 @@ export function SourceLine({ skill }: { skill: SkillRecord }) {
         <Sep />
         <span>{skill.license ?? "No licence"}</span>
         <InfoTip text={skill.license ? licenceTip(skill.license, skill.body) : NO_LICENCE_TIP} label="About the licence" />
-        {others ? <><Sep /><span>{plural(others, "file")}{scripts.length ? ` · ${plural(scripts.length, "script")}` : ""}</span></> : null}
-        <Sep />
+        {/* InfoTip keeps its own space on the left of the next separator. */}
+        {others ? <><Sep className="ml-0" /><span>{plural(others, "file")}{scripts.length ? ` · ${plural(scripts.length, "script")}` : ""}</span></> : null}
+        <Sep className={others ? undefined : "ml-0"} />
         <span>{skill.edited ? "Edited by you" : `Fetched ${shortDate(when)}`}</span>
         <ViewSource href={githubUrl(source)} />
       </div>

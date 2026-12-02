@@ -4,11 +4,11 @@ import test from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { SkillRecord } from "@/lib/api";
+import type { SkillSummary } from "@/lib/api";
 import { ToastProvider } from "../toast.js";
 import { AddSkillsDialog } from "./add-skills-dialog.js";
 import { filterCatalog, freeSlug, readFailure } from "./add-skills.js";
-import { fakeGithub, json, repoOf, stubFetch, type FakeGithub } from "./test-github.js";
+import { fakeGithub, json, repoOf, stubFetch, type ApiCall, type FakeGithub } from "./test-github.js";
 import { SkillImportError } from "@ensemble/skill-library";
 
 (globalThis as { React?: typeof React }).React = React;
@@ -29,13 +29,13 @@ const ACME = repoOf("acme/skills", {
 const SOLO = repoOf("solo/one", { "SKILL.md": md("one", "Use when there is one skill.", "Plain steps.") });
 const EMPTY = repoOf("acme/empty", { "README.md": "Nothing here.\n" });
 
-function skill(over: Partial<SkillRecord>): SkillRecord {
-  return { id: "x", slug: "x", name: "x", description: "", version: 1, body: "", enabled: true, provenance: "library", kind: "library", confidence: 0.5, acceptanceRate: null, minedFrom: 0, evidence: [], lastUsedAt: null, versions: [], source: null, license: null, fetchedAt: null, upstream: null, edited: false, ...over };
+function skill(over: Partial<SkillSummary>): SkillSummary {
+  return { id: "x", slug: "x", name: "x", description: "", version: 1, enabled: true, provenance: "library", kind: "library", confidence: 0.5, minedFrom: 0, lastUsedAt: null, createdAt: "2026-12-01T09:00:00Z", updatedAt: "2026-12-01T09:00:00Z", source: null, fileCount: 0, catalogName: null, license: null, fetchedAt: null, upstream: null, edited: false, ...over };
 }
 const gammaSource = { kind: "github" as const, repo: "acme/skills", ref: "main", commit: ACME.commit, path: "skills/gamma", url: "https://github.com/acme/skills", files: [] };
 const LIBRARY = [
   skill({ id: "g1", slug: "gamma", name: "gamma", source: gammaSource }),
-  skill({ id: "c1", slug: "code-review", name: "code-review", source: { ...gammaSource, repo: "mattpocock/skills", path: "skills/code-review" } }),
+  skill({ id: "c1", slug: "code-review", name: "code-review", version: 4, source: { ...gammaSource, repo: "mattpocock/skills", path: "skills/code-review" } }),
 ];
 
 const wait = (ms = 20) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
@@ -44,9 +44,11 @@ async function until(check: () => boolean, what: string) {
   assert.ok(check(), `waited for ${what}; the dialog says: ${document.body.textContent?.slice(0, 400)}`);
 }
 
-async function mount(github: FakeGithub, initial?: { input?: string; catalogId?: string }) {
+async function mount(github: FakeGithub, initial?: { input?: string; catalogId?: string }, options: { answer?: (call: ApiCall) => Response | Promise<Response> | undefined } = {}) {
   let added = 0;
   const fetch = stubFetch((call) => {
+    const answered = options.answer?.(call);
+    if (answered) return answered as Response;
     if (call.path === "/api/skills/library") {
       const items = (call.body as { items: unknown[] }).items;
       return json({ added: items.map(() => ({ id: `new-${(added += 1)}`, slug: "new", name: "new" })), already: [], errors: [] });
@@ -54,15 +56,26 @@ async function mount(github: FakeGithub, initial?: { input?: string; catalogId?:
     return undefined;
   }, github);
   const closed: Array<string | undefined> = [];
+  const landed: string[] = [];
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false, gcTime: Infinity } } });
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  await act(async () => root.render(<QueryClientProvider client={client}><ToastProvider><AddSkillsDialog open initial={initial} library={LIBRARY} skills={LIBRARY} onClose={(id) => closed.push(id)} /></ToastProvider></QueryClientProvider>));
+  await act(async () => root.render(<QueryClientProvider client={client}><ToastProvider><AddSkillsDialog open initial={initial} library={LIBRARY} skills={LIBRARY} onClose={(id) => closed.push(id)} onAdded={(id) => landed.push(id)} /></ToastProvider></QueryClientProvider>));
   await wait();
   const field = () => document.querySelector<HTMLInputElement>('input[aria-label="Search skills, or paste a link"]')!;
   return {
-    calls: fetch.calls, closed, field,
+    calls: fetch.calls, closed, landed, client, field,
+    async close() {
+      await act(async () => document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Close"]')!.click());
+    },
+    async drop(file: { name: string; text: () => Promise<string> }) {
+      await act(async () => {
+        const event = new Event("drop", { bubbles: true, cancelable: true });
+        Object.defineProperty(event, "dataTransfer", { value: { files: [file], types: ["Files"] } });
+        field().dispatchEvent(event);
+      });
+    },
     text: () => document.querySelector('[role="dialog"]')?.textContent ?? "",
     async type(value: string) {
       await act(async () => {
@@ -215,4 +228,126 @@ test("helpers: the next free name and the failure lines", () => {
   assert.equal(readFailure(new SkillImportError("network", "x"), input).text, "Could not reach GitHub. Check your connection and try again.");
   const link = { kind: "url" as const, url: "https://example.com/SKILL.md", skills: [] };
   assert.deepEqual(readFailure(new SkillImportError("network", "x"), link), { kind: "cli", text: "This site does not let your browser read the file. Add it with the CLI:", command: "ensemble skills add https://example.com/SKILL.md", lock: false });
+});
+
+test("closing the dialog stops a GitHub read on its way", async () => {
+  const signals: AbortSignal[] = [];
+  const hanging: FakeGithub = {
+    api: "https://api.test", raw: "https://raw.test", calls: [],
+    fetch: (_input, init) => new Promise<Response>((_resolve, reject) => {
+      const signal = (init as { signal?: AbortSignal } | undefined)?.signal;
+      if (signal) {
+        signals.push(signal);
+        signal.addEventListener("abort", () => reject(signal.reason));
+      }
+    }),
+  };
+  const view = await mount(hanging, { input: "acme/skills" });
+  try {
+    await until(() => /Reading acme\/skills…/.test(view.text()), "the read");
+    assert.ok(signals.length > 0, "GitHub is asked with a signal");
+    await view.close();
+    assert.ok(signals.every((signal) => signal.aborted), "every request is aborted");
+    assert.deepEqual(view.closed, [undefined]);
+  } finally {
+    await view.done();
+  }
+});
+
+test("a shared link to another site waits for Enter; a GitHub one reads at once", async () => {
+  const view = await mount(fakeGithub([SOLO]), { input: "https://example.com/skills/SKILL.md" });
+  try {
+    await wait(40);
+    assert.equal(view.calls.filter((call) => call.path.includes("example.com")).length, 0, "nothing is read from the link");
+    assert.equal(view.field().value, "https://example.com/skills/SKILL.md", "the field holds it");
+    assert.match(view.text(), /Read example\.com · find its skills/);
+  } finally {
+    await view.done();
+  }
+  const github = await mount(fakeGithub([SOLO]), { input: "https://skills.sh/solo/one" });
+  try {
+    await until(() => /About it/.test(github.text()), "the preview of a skills.sh link, read from GitHub");
+  } finally {
+    await github.done();
+  }
+});
+
+test("Replace yours sends the version on screen; a source already in the library opens that skill", async () => {
+  const review = repoOf("other/skills", { "skills/code-review/SKILL.md": md("code-review", "Use when reviewing code.") });
+  let conflict = false;
+  const view = await mount(fakeGithub([review]), { input: "other/skills" }, {
+    answer: (call) => (call.path === "/api/skills/c1/replace"
+      ? conflict ? json({ error: "This source is already in your library.", id: "g1" }, 409) : json({ skill: { ...LIBRARY[1], body: "x", versions: [], source: (call.body as { source: unknown }).source } })
+      : undefined),
+  });
+  try {
+    await until(() => /You have a skill named/.test(view.text()), "the name in use note");
+    await view.click("Replace yours");
+    await until(() => /Replaced Code review\./.test(view.text()), "the result line");
+    const sent = view.calls.find((call) => call.path === "/api/skills/c1/replace")!.body as { expectedVersion: number; source: { repo: string } };
+    assert.equal(sent.expectedVersion, 4, "the version the list showed");
+    assert.equal(sent.source.repo, "other/skills");
+  } finally {
+    await view.done();
+  }
+  conflict = true;
+  const again = await mount(fakeGithub([review]), { input: "other/skills" }, {
+    answer: (call) => (call.path === "/api/skills/c1/replace" ? json({ error: "This source is already in your library.", id: "g1" }, 409) : undefined),
+  });
+  try {
+    await until(() => /You have a skill named/.test(again.text()), "the name in use note");
+    await again.click("Replace yours");
+    await until(() => again.closed.length === 1, "the dialog to open the skill that has the source");
+    assert.deepEqual(again.closed, ["g1"]);
+  } finally {
+    await again.done();
+  }
+});
+
+test("closing while an add is on its way keeps the skill: it lands in the list and opens", async () => {
+  let reply: ((response: Response) => void) | undefined;
+  const view = await mount(fakeGithub([SOLO]), { input: "solo/one" }, {
+    answer: (call) => (call.path === "/api/skills/library" ? new Promise<Response>((resolve) => { reply = resolve; }) : undefined),
+  });
+  try {
+    view.client.setQueryData(["skills", "list"], { skills: LIBRARY });
+    await until(() => /About it/.test(view.text()), "the preview");
+    await view.click("Add to library");
+    await until(() => Boolean(reply), "the add request");
+    await view.close();
+    assert.deepEqual(view.closed, [undefined], "nothing added yet");
+    await act(async () => reply!(json({ added: [skill({ id: "late", slug: "one", name: "one" })], already: [], errors: [] })));
+    await wait();
+    assert.deepEqual(view.landed, ["late"], "the page opens it");
+    const list = view.client.getQueryData<{ skills: SkillSummary[] }>(["skills", "list"])!;
+    assert.ok(list.skills.some((row) => row.id === "late"), "and it is in the list");
+  } finally {
+    await view.done();
+  }
+});
+
+test("dropping a Markdown file previews it; another file says what to drop", async () => {
+  const view = await mount(fakeGithub([]));
+  try {
+    await view.drop({ name: "notes.pdf", text: async () => "%PDF" });
+    assert.match(view.text(), /Drop a SKILL\.md or another Markdown file\./);
+    await view.drop({ name: "SKILL.md", text: async () => md("release-checklist", "Use before a release.", "Bump versions.") });
+    await until(() => /About it/.test(view.text()), "the preview");
+    assert.match(view.text(), /Release checklist/);
+    assert.match(view.text(), /SKILL\.md/, "the file's name is the source");
+  } finally {
+    await view.done();
+  }
+});
+
+test("front matter keys Ensemble drops are flagged in the preview", async () => {
+  const view = await mount(fakeGithub([]));
+  try {
+    await view.drop({ name: "SKILL.md", text: async () => "---\nname: fast\ndescription: Use when speed matters.\nmodel: opus\n---\n\n# Fast\n\nKeep it short.\n" });
+    await until(() => /About it/.test(view.text()), "the preview");
+    assert.match(view.text(), /Has settings Ensemble leaves out/);
+    assert.match(view.text(), /model: opusEnsemble leaves this out/);
+  } finally {
+    await view.done();
+  }
 });

@@ -5,7 +5,7 @@ import { ArrowLeft, Check, TriangleAlert } from "lucide-react";
 import { useId } from "react";
 import { ProviderLogo } from "@/components/connectors/provider-logo";
 import { Spinner, Tag } from "@/components/ui";
-import type { SkillRecord } from "@/lib/api";
+import type { SkillSummary } from "@/lib/api";
 import { plural } from "@/lib/format";
 import { freeSlug, inLibrary, nameTaken, tooLong } from "./add-skills";
 import { humanSkillName, shortCommit, skillFiles } from "./library";
@@ -31,9 +31,9 @@ export const VIEW_FOOTER = "flex shrink-0 items-center gap-2 border-t border-lin
 /** A source with two or more skills: choose which to add. Skills already in the library are listed apart. */
 export function SourcePick({ read, library, skills, selected, adding, headingRef, onToggle, onSelectAll, onPreview, onOpen, onBack, onAdd }: {
   read: SourceRead;
-  library: SkillRecord[];
+  library: SkillSummary[];
   /** Every skill (Learned and Library), for names already in use. */
-  skills: SkillRecord[];
+  skills: SkillSummary[];
   selected: ReadonlySet<string>;
   adding: boolean;
   headingRef?: React.Ref<HTMLHeadingElement>;

@@ -7,27 +7,46 @@ import { cx } from "@/components/ui";
 import { plural } from "@/lib/format";
 import { LINE_FLAGS, type LineFlag } from "./update-diff";
 
+/** Flags the preview lists line by line: the line flags, then front matter keys Ensemble drops. */
+type PreviewFlag = LineFlag | "leftOut";
+
+const PREVIEW_FLAGS: readonly PreviewFlag[] = [...LINE_FLAGS, "leftOut"];
+
 /** What each flag says in the preview. */
-export const FLAG_TITLES: Record<LineFlag, string> = {
+export const FLAG_TITLES: Record<PreviewFlag, string> = {
   commands: "Asks the agent to run commands",
   network: "Fetches or posts to web addresses",
   secrets: "Reads keys, tokens or files outside the project",
   approvals: "Tells the agent to skip confirmations",
+  leftOut: "Has settings Ensemble leaves out",
 };
 
 type LineMatch = { line: number; text: string };
 
-/** The line flags of a skill, each with the lines that matched, in `LINE_FLAGS` order. */
-export function lineFlags(flags: SkillFlag[]): Array<{ kind: LineFlag; matches: LineMatch[] }> {
-  return LINE_FLAGS.flatMap((kind) => {
+function flagsOf<K extends PreviewFlag>(flags: SkillFlag[], kinds: readonly K[]): Array<{ kind: K; matches: LineMatch[] }> {
+  return kinds.flatMap((kind) => {
     const flag = flags.find((one) => one.kind === kind);
     const matches = (flag?.matches ?? []).filter((match): match is LineMatch => "line" in match);
     return matches.length ? [{ kind, matches }] : [];
   });
 }
 
-/** One line of the skill with the matched words marked. */
+/** The line flags of a skill, each with the lines that matched, in `LINE_FLAGS` order. */
+export const lineFlags = (flags: SkillFlag[]) => flagsOf(flags, LINE_FLAGS);
+
+/** A front matter key Ensemble drops (`hooks`, `model`…): the flag's text names it and ends so. */
+const LEFT_OUT = /; Ensemble leaves this out$/;
+
+/** One line of the skill with the matched words marked; a key Ensemble drops says so after it. */
 function MarkedLine({ line, match }: { line: string; match: string }) {
+  if (LEFT_OUT.test(match)) {
+    return (
+      <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]" title={match.replace(LEFT_OUT, ".")}>
+        {line}
+        <span className="ml-2 whitespace-nowrap rounded border px-[5px] font-sans text-[10.5px] leading-[15px] text-warn" style={{ borderColor: "color-mix(in srgb, var(--warn) 45%, transparent)" }}>Ensemble leaves this out</span>
+      </span>
+    );
+  }
   const at = match ? line.indexOf(match) : -1;
   if (at < 0) return <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{line}</span>;
   return (
@@ -41,8 +60,8 @@ function MarkedLine({ line, match }: { line: string; match: string }) {
 
 /** The flags a person reads before adding a skill: one disclosure per kind, the first open, each listing its lines. */
 export function SkillFlags({ flags, text }: { flags: SkillFlag[]; text: string }) {
-  const found = lineFlags(flags);
-  const [open, setOpen] = useState<LineFlag | null>(found[0]?.kind ?? null);
+  const found = flagsOf(flags, PREVIEW_FLAGS);
+  const [open, setOpen] = useState<PreviewFlag | null>(found[0]?.kind ?? null);
   const id = useId();
   if (!found.length) {
     return (

@@ -1,12 +1,12 @@
 "use client";
 
-import { useMutation, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Eye, PenLine, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "@/components/toast";
 import { Empty, QueryError, SkeletonRows, Tag, Toggle, cx } from "@/components/ui";
-import { api, type SkillRecord } from "@/lib/api";
+import { api, type SkillRecord, type SkillSummary } from "@/lib/api";
 import { ShareButton } from "@/components/sharing/share-dialog";
 import { dateTime, plural, relative } from "@/lib/format";
 import { askText } from "@/components/ask-dialog";
@@ -15,7 +15,8 @@ import { skillDoc } from "@/lib/export/items";
 import { MarkdownText } from "@/components/markdown-text";
 import { skillPreview } from "@/lib/skill-preview";
 import { VersionHistory } from "./version-history";
-import { CountLine, NoMatch, useSkillsPage } from "./skills-page";
+import { applySkill, removeSkill, searchTexts, searchWords, skillGone, useSkill } from "./skill-data";
+import { CountLine, NoMatch, useSkillsPage, type ListStatus } from "./skills-page";
 
 const VIEW_KEY = "ensemble.skills.view";
 /** The body saves this long after the person stops typing. */
@@ -31,33 +32,43 @@ export function skillOrigin(skill: Pick<SkillRecord, "provenance" | "minedFrom">
   return "Draft";
 }
 
-/** Skills whose name, description or instructions have the search words. */
-export function matchSkills(skills: SkillRecord[], search: string): SkillRecord[] {
-  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+type LearnedRow = Pick<SkillSummary, "id" | "name" | "description">;
+const learnedText = searchTexts<LearnedRow>((row) => `${row.name}\n${row.description}`);
+
+/**
+ * Skills whose name or description has every search word, and those whose instructions matched
+ * (`textMatches`: the server's search and the open skill's text).
+ */
+export function matchSkills<T extends LearnedRow>(skills: T[], search: string, textMatches?: ReadonlySet<string> | null): T[] {
+  const words = searchWords(search);
   if (!words.length) return skills;
   return skills.filter((skill) => {
-    const text = `${skill.name}\n${skill.description}\n${skill.body}`.toLowerCase();
+    if (textMatches?.has(skill.id)) return true;
+    const text = learnedText(skill);
     return words.every((word) => text.includes(word));
   });
 }
+
 
 /**
  * The list in the order it first loaded: turning a skill off (the server lists enabled skills first)
  * does not move it while the page is open. A skill made since goes first.
  */
-export function stableOrder(skills: SkillRecord[], seen: string[]): SkillRecord[] {
+export function stableOrder<T extends { id: string }>(skills: T[], seen: string[]): T[] {
   const known = new Map(seen.map((id, index) => [id, index]));
   const fresh = skills.filter((skill) => !known.has(skill.id));
   const kept = skills.filter((skill) => known.has(skill.id)).sort((a, b) => known.get(a.id)! - known.get(b.id)!);
   return [...fresh, ...kept];
 }
 
-export function useSkillOrder(skills: SkillRecord[] | undefined): SkillRecord[] {
+export function useSkillOrder<T extends { id: string }>(skills: T[] | undefined): T[] {
   const seen = useRef<string[]>([]);
-  if (!skills) return [];
-  const ordered = stableOrder(skills, seen.current);
-  seen.current = ordered.map((skill) => skill.id);
-  return ordered;
+  return useMemo(() => {
+    if (!skills) return [];
+    const ordered = stableOrder(skills, seen.current);
+    seen.current = ordered.map((skill) => skill.id);
+    return ordered;
+  }, [skills]);
 }
 
 /** Learned's action in the page header: names a new skill and opens it. */
@@ -73,7 +84,7 @@ export function NewSkillButton() {
     },
     onSuccess: (created) => {
       if (!created) return;
-      void client.invalidateQueries({ queryKey: ["skills"] });
+      applySkill(client, created.skill);
       select(created.skill.id);
     },
     onError: (error) => toast((error as Error).message, { tone: "error" }),
@@ -86,23 +97,20 @@ export function NewSkillButton() {
 }
 
 /** Learned skills: the count line and the cards. The search box above it is the page's (`ListSearch`). */
-export function SkillList({ query, skills, selectedId, search, onDeleted }: { query: Pick<UseQueryResult<unknown>, "error" | "isLoading" | "refetch">; skills: SkillRecord[]; selectedId: string | null; search: string; onDeleted: (id: string) => void }) {
+export function SkillList({ query, skills, selectedId, search, textMatches, onDeleted }: { query: Pick<ListStatus, "error" | "isLoading" | "refetch">; skills: SkillSummary[]; selectedId: string | null; search: string; textMatches?: ReadonlySet<string> | null; onDeleted: (id: string) => void }) {
   const client = useQueryClient();
   const toast = useToast();
-  const list = matchSkills(skills, search);
+  const list = useMemo(() => matchSkills(skills, search, textMatches), [skills, search, textMatches]);
   const toggle = useMutation({
     mutationFn: (input: { id: string; enabled: boolean }) => api.patchSkill(input.id, { enabled: input.enabled }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["skills"] }),
+    onSuccess: (result) => applySkill(client, result.skill),
     onError: (error) => toast((error as Error).message, { tone: "error" }),
   });
   const remove = useMutation({
     mutationFn: (id: string) => api.deleteSkill(id),
     onSuccess: (_result, id) => {
-      client.setQueryData<{ skills: SkillRecord[] }>(["skills"], (current) => current ? { skills: current.skills.filter(skill => skill.id !== id) } : current);
+      removeSkill(client, id);
       onDeleted(id);
-      void client.invalidateQueries({ queryKey: ["skills"] });
-      void client.invalidateQueries({ queryKey: ["entities"] });
-      void client.invalidateQueries({ queryKey: ["graph"] });
     },
     onError: (error) => toast((error as Error).message, { tone: "error" }),
   });
@@ -145,17 +153,33 @@ export function SkillList({ query, skills, selectedId, search, onDeleted }: { qu
   );
 }
 
-/** The open skill, or why there is none: still loading, deleted, or no skills at all. */
-export function SkillPane({ loaded, skill, requested }: { loaded: boolean; skill: SkillRecord | null; requested: string | null }) {
-  if (skill) return <SkillDetail key={skill.id} skill={skill} />;
-  if (loaded && requested) {
+/**
+ * The open skill (`id`, a skill in the list), read with its text and versions; or why there is none:
+ * still loading, deleted, or no skills at all. Typing in the list's search never re-renders it.
+ */
+export const SkillPane = memo(function SkillPane({ loaded, id, requested }: { loaded: boolean; id: string | null; requested: string | null }) {
+  const detail = useSkill(id);
+  const skill = detail.data?.skill;
+  if (skill && skill.id === id) return <SkillDetail key={skill.id} skill={skill} />;
+  if ((loaded && requested && !id) || skillGone(detail.error)) {
     return (
       <div className="tile rounded-lg bg-panel p-5 text-[13.5px] text-muted" role="status">
         This skill was deleted.
       </div>
     );
   }
+  if (detail.error) return <QueryError error={detail.error} retry={() => void detail.refetch()} />;
+  if (id) return <DetailLoading />;
   return <div />;
+});
+
+/** The open skill's place while its text loads. */
+export function DetailLoading() {
+  return (
+    <div className="tile min-w-0 rounded-lg bg-panel p-5" aria-busy="true">
+      <SkeletonRows count={6} />
+    </div>
+  );
 }
 
 /** Saves a field when it loses focus or on Enter; an empty name keeps the old one. */
@@ -171,7 +195,7 @@ function FieldSave({ skill, field, label, placeholder, className }: { skill: Ski
   }, [saved]);
   const save = useMutation({
     mutationFn: (next: string) => api.patchSkill(skill.id, { [field]: next }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["skills"] }),
+    onSuccess: (result) => applySkill(client, result.skill),
     onError: (error) => {
       setValue(skill[field]);
       toast((error as Error).message, { tone: "error" });
@@ -232,10 +256,10 @@ export function useSkillBody(skill: SkillRecord) {
       sending.current += 1;
       setState("saving");
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
       sending.current -= 1;
       if (pending.current === null && sending.current === 0) setState("saved");
-      void client.invalidateQueries({ queryKey: ["skills"] });
+      applySkill(client, result.skill);
     },
     onError: (error, value) => {
       sending.current -= 1;
@@ -277,7 +301,7 @@ export function useSkillBody(skill: SkillRecord) {
       const value = pending.current;
       pending.current = null;
       const { client: queries, toast: notify } = leaving.current;
-      if (value !== null) void api.saveSkillBody(id, value).then(() => queries.invalidateQueries({ queryKey: ["skills"] }), (error: Error) => notify(error.message, { tone: "error" }));
+      if (value !== null) void api.saveSkillBody(id, value).then((result) => applySkill(queries, result.skill), (error: Error) => notify(error.message, { tone: "error" }));
     };
   }, [id]);
 
@@ -291,7 +315,7 @@ export function useSkillBody(skill: SkillRecord) {
     onSuccess: (result) => {
       setBody(result.skill.body);
       setState("saved");
-      void client.invalidateQueries({ queryKey: ["skills"] });
+      applySkill(client, result.skill);
     },
     onError: (error) => toast((error as Error).message, { tone: "error" }),
   });
@@ -329,14 +353,13 @@ export function ViewSwitch({ view, onChange }: { view: "edit" | "preview"; onCha
   );
 }
 
-/** The text, rendered (Preview) or in the editor (Edit). */
+/** The text, rendered (Preview, parsed once per text) or in the editor (Edit). */
 export function SkillBody({ view, body, label, onType }: { view: "edit" | "preview"; body: string; label: string; onType: (value: string) => void }) {
-  if (view === "preview") {
+  const rendered = useMemo(() => (view === "preview" ? <MarkdownText text={skillPreview(body).text} className="space-y-3 text-[14px] leading-[1.7]" /> : null), [view, body]);
+  if (rendered) {
     return (
       <div className="mt-3 max-h-[70vh] min-h-[340px] overflow-auto rounded-md border border-line bg-bg" data-testid="skill-preview">
-        <article className="code-preview-markdown !px-6 !py-5">
-          <MarkdownText text={skillPreview(body).text} className="space-y-3 text-[14px] leading-[1.7]" />
-        </article>
+        <article className="code-preview-markdown !px-6 !py-5">{rendered}</article>
       </div>
     );
   }
@@ -360,7 +383,7 @@ export function SaveLine({ state, lastUsedAt }: { state: "saved" | "saving" | "d
   );
 }
 
-export function SkillDetail({ skill }: { skill: SkillRecord }) {
+export const SkillDetail = memo(function SkillDetail({ skill }: { skill: SkillRecord }) {
   const { body, state, type, restore } = useSkillBody(skill);
   const [view, setView] = useSkillView();
   return (
@@ -381,4 +404,4 @@ export function SkillDetail({ skill }: { skill: SkillRecord }) {
       <VersionHistory skill={skill} restoring={restore.isPending} onRestore={(version) => restore.mutateAsync(version)} />
     </div>
   );
-}
+});

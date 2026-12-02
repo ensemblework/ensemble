@@ -11,6 +11,7 @@ import { SKILL_BODY_MAX, SkillSource, SkillUpstream, skillKind, type SkillSource
 import { parseSkillMd } from "@ensemble/skill-library/skill-md";
 import { spdxId } from "@ensemble/skill-library/license";
 import { catalogSkill } from "@ensemble/skill-library/catalog";
+import { skillFileOf } from "@ensemble/skill-library/upstream";
 import { appendLedger } from "../lib/ledger.js";
 import { lockUserTransaction } from "../lib/user-lock.js";
 import { notifySkillsChanged } from "./notify.js";
@@ -108,10 +109,15 @@ function readSkill(item: LibraryItem): { name: string; slugBase: string; descrip
   return { name, slugBase: slugify(item.name ?? parsed.slug), description: parsed.description.slice(0, DESCRIPTION_MAX), license: license || null };
 }
 
-/** A skill for lists: no bodies, no versions, the source without its file list. */
+/**
+ * A skill for lists: no bodies, no versions. A GitHub source lists only the skill's own file (its
+ * SKILL.md, or the one file it was read from), which `updateAvailable` and `checkUpstream` compare;
+ * `fileCount` counts them all. `catalogName` is the catalog's name for a skill added from it.
+ */
 export function skillSummary(skill: Pick<Skill, "id" | "slug" | "name" | "description" | "version" | "enabled" | "provenance" | "confidence" | "minedFrom" | "lastUsedAt" | "createdAt" | "updatedAt" | "source" | "license" | "fetchedAt" | "upstream" | "edited">) {
   const source = storedSource(skill.source);
-  const shown = source?.kind === "github" ? (({ files: _files, ...rest }) => rest)(source) : source;
+  const own = source?.kind === "github" ? skillFileOf(source) : undefined;
+  const shown = source?.kind === "github" ? { ...source, files: own ? [own] : [] } : source;
   return {
     id: skill.id,
     slug: skill.slug,
@@ -128,6 +134,7 @@ export function skillSummary(skill: Pick<Skill, "id" | "slug" | "name" | "descri
     updatedAt: skill.updatedAt,
     source: shown,
     fileCount: source?.kind === "github" ? source.files.length : 0,
+    catalogName: (source?.kind === "github" && source.catalogId ? catalogSkill(source.catalogId)?.name : null) ?? null,
     license: skill.license,
     fetchedAt: skill.fetchedAt,
     upstream: skill.upstream,

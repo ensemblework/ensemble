@@ -7,13 +7,14 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { ProviderLogo } from "@/components/connectors/provider-logo";
 import { useToast } from "@/components/toast";
 import { Dialog, InfoTip, SkeletonRows, Spinner, cx } from "@/components/ui";
-import { api, type AddLibrarySkillsResult, type SkillRecord } from "@/lib/api";
+import { ApiError, api, type AddLibrarySkillsResult, type SkillSummary } from "@/lib/api";
 import { plural } from "@/lib/format";
 import { candidateFromText, freeSlug, inLibrary, inputLabel, nameTaken, readFailure, sourceLabel, tooLong, type ReadNote } from "./add-skills";
 import { SkillPreview } from "./add-preview";
 import { CatalogBrowse, CategoryChips } from "./catalog-browse";
 import { githubFetch, libraryName } from "./library";
 import { SourcePick, VIEW_FOOTER, VIEW_SCROLL, candidateName } from "./source-pick";
+import { SKILL_LIST_KEY, addSkillRows, applySkill } from "./skill-data";
 
 const FIELD_TIP = "Paste a GitHub repository, folder or SKILL.md link, a skills.sh page, or a command such as npx skills add owner/repo. You can also drop a SKILL.md file here. Your browser reads public repositories from GitHub; private ones need the CLI.";
 
@@ -50,14 +51,17 @@ function useNarrow(): boolean {
  * `owner/repo`, an `npx skills add` command, a dropped SKILL.md), a pick list for a source with several
  * skills, and a preview before adding. The browser reads GitHub itself; the server only stores the result.
  */
-export function AddSkillsDialog({ open, onClose, initial, library, skills }: {
+export function AddSkillsDialog({ open, onClose, onAdded, initial, library, skills }: {
   open: boolean;
   /** `addedId`: the last skill added, to open in the Library. */
   onClose: (addedId?: string) => void;
+  /** An add still on its way when the dialog closed has landed: the skill to open. */
+  onAdded?: (id: string) => void;
+  /** `input`: a link or `owner/repo` to fill in (read at once when it is on GitHub); `catalogId`: a catalog skill to preview. */
   initial?: { input?: string; catalogId?: string };
-  library: SkillRecord[];
+  library: SkillSummary[];
   /** Every skill (Learned and Library), for names already in use. */
-  skills: SkillRecord[];
+  skills: SkillSummary[];
 }) {
   const client = useQueryClient();
   const toast = useToast();
@@ -75,6 +79,7 @@ export function AddSkillsDialog({ open, onClose, initial, library, skills }: {
   const scroller = useRef<HTMLDivElement>(null);
   const reading = useRef<AbortController | null>(null);
   const lastAdded = useRef<string | undefined>(undefined);
+  const closed = useRef(false);
   /** What gets focus after the next view change; by default the view's heading. */
   const focusNext = useRef<(() => void) | null>(null);
 
@@ -84,7 +89,9 @@ export function AddSkillsDialog({ open, onClose, initial, library, skills }: {
   // A link Ensemble cannot read here (GitLab, a local folder, project guidance) says why under the field.
   const refusal = !parsed.ok && parsed.error !== "empty" && parsed.error !== "not_understood" ? parsed.message : null;
 
+  // An add on its way keeps going after Close: it lands in the list and opens (`onAdded`).
   const close = () => {
+    closed.current = true;
     reading.current?.abort();
     onClose(lastAdded.current);
   };
@@ -185,7 +192,8 @@ export function AddSkillsDialog({ open, onClose, initial, library, skills }: {
     started.current = true;
     const skill = initial?.catalogId ? catalogSkill(initial.catalogId) : undefined;
     if (skill) void openCatalog(skill);
-    else if (input) void readSource(input);
+    // A shared link reads GitHub at once (skills.sh links to a repository read as GitHub); another site waits for Enter.
+    else if (input?.kind === "github") void readSource(input);
     // Only when the dialog opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -207,11 +215,15 @@ export function AddSkillsDialog({ open, onClose, initial, library, skills }: {
     const failed = result.errors.flatMap((row) => (items[row.index] ? [items[row.index]!] : []));
     const last = result.added.at(-1)?.id ?? result.already.at(-1)?.id;
     if (last) lastAdded.current = last;
+    addSkillRows(client, result.added);
     if (!done) {
       toast(result.errors[0]?.error ?? "Could not add the skill. Try again.", { tone: "error" });
       return;
     }
-    void client.invalidateQueries({ queryKey: ["skills"] });
+    if (closed.current) {
+      onAdded?.(last!);
+      return;
+    }
     setText("");
     setSelected(new Set());
     setNote(failed.length
@@ -220,16 +232,31 @@ export function AddSkillsDialog({ open, onClose, initial, library, skills }: {
     changeView({ kind: "browse" }, () => field.current?.focus());
   };
 
-  const replace = async (existing: SkillRecord, candidate: SkillCandidate) => {
+  /** "Replace yours": the Library skill with this name takes the new source and text (its old text stays in history). */
+  const replace = async (existing: SkillSummary, candidate: SkillCandidate) => {
     setAdding(true);
     try {
-      await api.updateLibrarySkill(existing.id, { body: candidate.body, source: candidate.source, license: candidate.license, expectedVersion: existing.version });
+      const result = await api.replaceLibrarySkill(existing.id, { body: candidate.body, source: candidate.source, license: candidate.license, expectedVersion: existing.version });
       lastAdded.current = existing.id;
-      void client.invalidateQueries({ queryKey: ["skills"] });
+      applySkill(client, result.skill);
+      // Its name may now be another catalog skill's.
+      void client.invalidateQueries({ queryKey: SKILL_LIST_KEY });
+      if (closed.current) {
+        onAdded?.(existing.id);
+        return;
+      }
       setText("");
       setNote({ kind: "added", text: `Replaced ${libraryName(existing)}.` });
       changeView({ kind: "browse" }, () => field.current?.focus());
     } catch (error) {
+      // Another Library skill already comes from that source: open it.
+      const held = error instanceof ApiError && error.status === 409 && error.data && typeof (error.data as { id?: unknown }).id === "string" ? (error.data as { id: string }).id : null;
+      if (held) {
+        lastAdded.current = held;
+        if (!closed.current) close();
+        else onAdded?.(held);
+        return;
+      }
       toast((error as Error).message, { tone: "error" });
     } finally {
       setAdding(false);
@@ -433,12 +460,12 @@ function NoteLine({ note, copied, onCopy }: { note: Note; copied: boolean; onCop
 
 function PreviewFooter({ candidate, library, skills, adding, onBack, onAdd, onReplace, onOpen }: {
   candidate: SkillCandidate | null;
-  library: SkillRecord[];
-  skills: SkillRecord[];
+  library: SkillSummary[];
+  skills: SkillSummary[];
   adding: boolean;
   onBack: () => void;
   onAdd: () => void;
-  onReplace: (existing: SkillRecord) => void;
+  onReplace: (existing: SkillSummary) => void;
   onOpen: (id: string) => void;
 }) {
   const backButton = <button type="button" className="btn-ghost" onClick={onBack}>Back</button>;

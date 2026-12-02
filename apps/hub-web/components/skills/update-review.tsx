@@ -1,6 +1,6 @@
 "use client";
 
-import { diffLines, readLatest } from "@ensemble/skill-library";
+import { diffLines, readLatest } from "@ensemble/skill-library/import";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, PenLine, TriangleAlert } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef } from "react";
@@ -9,18 +9,18 @@ import { useToast } from "@/components/toast";
 import { Dialog, SkeletonRows, Spinner, cx } from "@/components/ui";
 import { api, type SkillRecord } from "@/lib/api";
 import { plural } from "@/lib/format";
-import { githubFetch, libraryName, shortCommit } from "./library";
+import { githubFetch, shortCommit } from "./library";
+import { applySkill } from "./skill-data";
 import { ROW_LABEL, addedFlagCounts, diffHunks, fileChanges, flagsByLine, newLinesNote } from "./update-diff";
 
 /**
  * The review of a Library skill's new version: the browser reads it from GitHub, shows a line diff of
  * SKILL.md with the flags on added lines, and Update replaces the text (the old one stays in history).
  */
-export function UpdateReviewDialog({ skill, open, onClose }: { skill: SkillRecord; open: boolean; onClose: () => void }) {
+export function UpdateReviewDialog({ skill, name, open, onClose }: { skill: SkillRecord; name: string; open: boolean; onClose: () => void }) {
   const client = useQueryClient();
   const toast = useToast();
   const source = skill.source?.kind === "github" ? skill.source : null;
-  const name = libraryName(skill);
   const latest = useQuery({
     queryKey: ["skill-latest", skill.id, skill.upstream?.commit ?? null],
     queryFn: ({ signal }) => readLatest(source!, { fetch: githubFetch, signal }),
@@ -36,8 +36,8 @@ export function UpdateReviewDialog({ skill, open, onClose }: { skill: SkillRecor
   }, [latest.data, skill.body, source?.files]);
   const update = useMutation({
     mutationFn: () => api.updateLibrarySkill(skill.id, { body: latest.data!.body, source: latest.data!.source, license: latest.data!.license, expectedVersion: skill.version }),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ["skills"] });
+    onSuccess: (result) => {
+      applySkill(client, result.skill);
       onClose();
     },
     onError: (error) => toast((error as Error).message, { tone: "error" }),
@@ -58,7 +58,7 @@ export function UpdateReviewDialog({ skill, open, onClose }: { skill: SkillRecor
         {review ? (
           <>
             <Sep />
-            <span><span className="text-ok">+{review.diff.added}</span> <span className="text-danger">−{review.diff.removed}</span> lines in SKILL.md</span>
+            <LineCounts added={review.diff.added} removed={review.diff.removed} />
             <Sep />
             <span>{review.files.changed ? `${plural(review.files.changed, "file")} changed` : "Files unchanged"}</span>
           </>
@@ -84,8 +84,8 @@ export function UpdateReviewDialog({ skill, open, onClose }: { skill: SkillRecor
           tabIndex={0}
           className="max-h-[300px] overflow-auto rounded-md border border-line bg-bg font-mono text-[11.5px] leading-[19px]"
         >
-          {review.hunks.length ? review.hunks.map((hunk) => (
-            <Fragment key={hunk.label}>
+          {review.hunks.length ? review.hunks.map((hunk, at) => (
+            <Fragment key={at}>
               <div className="bg-hover px-2.5 py-[3px] font-sans text-[11.5px] text-faint">{hunk.label}</div>
               {hunk.lines.map((line, index) => {
                 const flag = line.kind === "add" && line.new !== undefined ? review.flags.get(line.new)?.[0] : undefined;
@@ -132,6 +132,19 @@ export function UpdateReviewDialog({ skill, open, onClose }: { skill: SkillRecor
 }
 
 const Sep = () => <span className="mx-1.5 text-faint" aria-hidden>·</span>;
+
+/** "+5 −1 lines in SKILL.md"; a side that is zero is left out ("+7 lines in SKILL.md"). */
+export function LineCounts({ added, removed }: { added: number; removed: number }) {
+  if (!added && !removed) return <span>SKILL.md unchanged</span>;
+  return (
+    <span>
+      {added ? <span className="text-ok">+{added}</span> : null}
+      {added && removed ? " " : null}
+      {removed ? <span className="text-danger">−{removed}</span> : null}
+      {" "}{added + removed === 1 ? "line" : "lines"} in SKILL.md
+    </span>
+  );
+}
 
 function Warning({ children }: { children: React.ReactNode }) {
   return (

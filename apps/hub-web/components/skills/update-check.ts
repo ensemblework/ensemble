@@ -1,18 +1,22 @@
 "use client";
 
-import { checkUpstream, type UpstreamCheck } from "@ensemble/skill-library";
+import type { UpstreamCheck } from "@ensemble/skill-library/import";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type SkillRecord } from "@/lib/api";
-import { githubFetch } from "./library";
+import { api, type SkillSummary } from "@/lib/api";
+import { busyNote, githubFetch } from "./library";
+import { applySkill } from "./skill-data";
 
 /**
  * The browser checks its Library skills' sources for new versions (DESIGN §2): when the Library opens, at
  * most once a day per skill, grouped by repository (one commit lookup each, the tree only when it moved),
- * and when the person asks. A newer version is saved on the skill (`upstream`); nothing is applied.
+ * and when the person asks, at most once a minute. A newer commit is saved on the skill (`upstream`);
+ * nothing is applied. Leaving the Library stops a check on its way.
  */
 const KEY = "ensemble.skills.checked";
 export const CHECK_EVERY_MS = 24 * 60 * 60 * 1000;
+/** "Check for updates" asks GitHub at most this often; GitHub allows 60 requests an hour without a key. */
+export const MANUAL_EVERY_MS = 60 * 1000;
 /** Checks older than this are forgotten. */
 const KEEP_MS = 14 * 24 * 60 * 60 * 1000;
 
@@ -37,32 +41,35 @@ function writeChecked(checked: CheckedSkills, now: number): void {
   }
 }
 
+type Checkable = Pick<SkillSummary, "id" | "source" | "upstream">;
+
 /** GitHub skills not checked in the last day. */
-export function dueSkills(skills: SkillRecord[], checked: CheckedSkills, now: number): SkillRecord[] {
+export function dueSkills<T extends Checkable>(skills: T[], checked: CheckedSkills, now: number): T[] {
   return skills.filter((skill) => skill.source?.kind === "github" && !(now - (checked[skill.id]?.at ?? 0) < CHECK_EVERY_MS));
 }
 
 /** The source is gone (deleted, renamed or made private, or the skill's folder left it), not just busy. */
 const GONE = new Set(["not_found", "private_or_missing"]);
 
-/** What a check found: the changed skills to save, and what to remember per skill. */
-export function readChecks(results: UpstreamCheck[], now: number): { changed: Array<Extract<UpstreamCheck, { changed: boolean }>>; seen: CheckedSkills; failure: string | null } {
-  const changed: Array<Extract<UpstreamCheck, { changed: boolean }>> = [];
+type Checked = Extract<UpstreamCheck, { record: boolean }>;
+
+/** What a check found: the newer commits to save, how many skills changed, what to remember per skill, and why it failed. */
+export function readChecks(results: UpstreamCheck[], now: number): { record: Checked[]; changed: number; seen: CheckedSkills; failure: string | null } {
+  const record: Checked[] = [];
   const seen: CheckedSkills = {};
+  let changed = 0;
   let failure: string | null = null;
   for (const result of results) {
     if ("error" in result) {
       if (GONE.has(result.error)) seen[result.id] = { at: now, unreachable: true };
-      else failure ??= result.message;
+      else failure ??= result.error === "rate_limited" ? busyNote(result.resetAt, now) : result.message;
       continue;
     }
-    if (result.missing) seen[result.id] = { at: now, unreachable: true };
-    else {
-      seen[result.id] = { at: now };
-      if (result.changed) changed.push(result);
-    }
+    seen[result.id] = result.missing ? { at: now, unreachable: true } : { at: now };
+    if (result.record) record.push(result);
+    if (result.changed && !result.missing) changed += 1;
   }
-  return { changed, seen, failure };
+  return { record, changed, seen, failure };
 }
 
 export type UpdateCheck = {
@@ -75,37 +82,43 @@ export type UpdateCheck = {
   check: () => void;
 };
 
-export function useUpdateCheck(skills: SkillRecord[] | undefined): UpdateCheck {
+export function useUpdateCheck(skills: Checkable[] | undefined): UpdateCheck {
   const client = useQueryClient();
   const [checked, setChecked] = useState<CheckedSkills>({});
   const [checking, setChecking] = useState(false);
   const [note, setNote] = useState<string | null>(null);
-  const running = useRef(false);
+  const running = useRef<AbortController | null>(null);
   const auto = useRef(false);
+  const lastManual = useRef(0);
 
-  const run = useCallback(async (list: SkillRecord[], manual: boolean) => {
+  const run = useCallback(async (list: Checkable[], manual: boolean) => {
     if (running.current || !list.length) return;
-    running.current = true;
+    const controller = new AbortController();
+    running.current = controller;
     setChecking(true);
     if (manual) setNote(null);
     try {
-      const results = await checkUpstream(list.map((skill) => ({ id: skill.id, source: skill.source })), { fetch: githubFetch });
+      const { checkUpstream } = await import("@ensemble/skill-library/import");
+      const results = await checkUpstream(list.map((skill) => ({ id: skill.id, source: skill.source, upstream: skill.upstream })), { fetch: githubFetch, signal: controller.signal });
+      if (controller.signal.aborted) return;
       const now = Date.now();
-      const { changed, seen, failure } = readChecks(results, now);
-      const fresh = changed.filter((result) => list.find((skill) => skill.id === result.id)?.upstream?.commit !== result.upstream.commit);
-      const saved = await Promise.allSettled(fresh.map((result) => api.recordSkillUpstream(result.id, result.upstream)));
-      // A skill whose new version could not be saved is checked again next time.
-      saved.forEach((outcome, index) => { if (outcome.status === "rejected") delete seen[fresh[index]!.id]; });
+      const { record, changed, seen, failure } = readChecks(results, now);
+      const saved = await Promise.allSettled(record.map((result) => api.recordSkillUpstream(result.id, result.upstream)));
+      saved.forEach((outcome, index) => {
+        if (outcome.status === "fulfilled") applySkill(client, outcome.value.skill);
+        // A skill whose new commit could not be saved is checked again next time.
+        else delete seen[record[index]!.id];
+      });
       const next = { ...readChecked(), ...seen };
       writeChecked(next, now);
+      if (controller.signal.aborted) return;
       setChecked(next);
-      if (fresh.length) void client.invalidateQueries({ queryKey: ["skills"] });
-      if (manual) setNote(failure ?? (changed.length ? null : "Up to date"));
+      if (manual) setNote(failure ?? (changed ? null : "Up to date"));
     } catch {
-      if (manual) setNote("Could not reach GitHub. Try again.");
+      if (manual && !controller.signal.aborted) setNote("Could not reach GitHub. Try again.");
     } finally {
-      running.current = false;
-      setChecking(false);
+      if (running.current === controller) running.current = null;
+      if (!controller.signal.aborted) setChecking(false);
     }
   }, [client]);
 
@@ -115,6 +128,7 @@ export function useUpdateCheck(skills: SkillRecord[] | undefined): UpdateCheck {
     auto.current = true;
     void run(dueSkills(skills, readChecked(), Date.now()), false);
   }, [skills, run]);
+  useEffect(() => () => running.current?.abort(), []);
 
   const times = (skills ?? []).map((skill) => checked[skill.id]?.at ?? 0).filter(Boolean);
   return {
@@ -122,6 +136,11 @@ export function useUpdateCheck(skills: SkillRecord[] | undefined): UpdateCheck {
     lastAt: times.length ? Math.max(...times) : null,
     note,
     unreachable: (id) => Boolean(checked[id]?.unreachable),
-    check: () => void run((skills ?? []).filter((skill) => skill.source?.kind === "github"), true),
+    check: () => {
+      const now = Date.now();
+      if (now - lastManual.current < MANUAL_EVERY_MS) return;
+      lastManual.current = now;
+      void run((skills ?? []).filter((skill) => skill.source?.kind === "github"), true);
+    },
   };
 }

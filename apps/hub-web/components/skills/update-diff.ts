@@ -52,33 +52,38 @@ export function addedFlagCounts(lines: DiffLine[], flags: Map<number, LineFlag[]
 
 export type DiffHunk = { label: string; lines: DiffLine[] };
 
-/** The changed lines with `context` unchanged lines around them, as hunks labelled by their lines in the new text. */
+/**
+ * The changed lines with `context` unchanged lines around them, as hunks labelled by their lines in the
+ * new text. A removed line counts as the new line now in its place (the last one at the end of the text).
+ */
 export function diffHunks(lines: DiffLine[], context = 3): DiffHunk[] {
+  const newTotal = lines.filter((line) => line.new !== undefined).length;
+  const at = new Array<number>(lines.length);
+  let previous = 0;
+  lines.forEach((line, index) => {
+    if (line.new !== undefined) previous = line.new;
+    at[index] = line.new ?? Math.max(1, Math.min(previous + 1, newTotal));
+  });
   const keep = new Array<boolean>(lines.length).fill(false);
   lines.forEach((line, index) => {
     if (line.kind === "same") return;
     for (let at = Math.max(0, index - context); at <= Math.min(lines.length - 1, index + context); at += 1) keep[at] = true;
   });
-  const hunks: DiffHunk[] = [];
-  let current: DiffLine[] | null = null;
+  const hunks: Array<DiffHunk & { first: number; last: number }> = [];
+  let current: (DiffHunk & { first: number; last: number }) | null = null;
   lines.forEach((line, index) => {
     if (!keep[index]) {
       current = null;
       return;
     }
     if (!current) {
-      current = [];
-      hunks.push({ label: "", lines: current });
+      current = { label: "", lines: [], first: at[index]!, last: at[index]! };
+      hunks.push(current);
     }
-    current.push(line);
+    current.lines.push(line);
+    current.last = at[index]!;
   });
-  for (const hunk of hunks) {
-    const numbers = hunk.lines.map((line) => line.new ?? line.old).filter((value): value is number => value !== undefined);
-    const first = Math.min(...numbers);
-    const last = Math.max(...numbers);
-    hunk.label = first === last ? `Line ${first}` : `Lines ${first} to ${last}`;
-  }
-  return hunks;
+  return hunks.map(({ lines: rows, first, last }) => ({ label: first === last ? `Line ${first}` : `Lines ${first} to ${last}`, lines: rows }));
 }
 
 /** Files other than SKILL.md that differ between two versions, and scripts that are new. */

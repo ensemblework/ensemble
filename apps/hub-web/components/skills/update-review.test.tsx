@@ -4,11 +4,11 @@ import test from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { diffLines } from "@ensemble/skill-library";
+import { diffLines } from "@ensemble/skill-library/import";
 import type { SkillRecord } from "@/lib/api";
 import { ToastProvider } from "../toast.js";
 import { addedFlagCounts, diffHunks, fileChanges, flagsByLine, newLinesNote } from "./update-diff.js";
-import { UpdateReviewDialog } from "./update-review.js";
+import { LineCounts, UpdateReviewDialog } from "./update-review.js";
 import { fakeGithub, json, repoOf, stubFetch } from "./test-github.js";
 
 (globalThis as { React?: typeof React }).React = React;
@@ -36,6 +36,30 @@ test("the diff: hunks with three lines of context, labelled by the new text's li
     [{ path: "SKILL.md", size: 1, sha: sha("a") }, { path: "references/a.md", size: 1, sha: sha("b") }],
     [{ path: "SKILL.md", size: 1, sha: sha("c") }, { path: "references/a.md", size: 1, sha: sha("d") }, { path: "scripts/check.sh", size: 1, sha: sha("e"), exec: true }],
   ), { changed: 2, newScripts: ["scripts/check.sh"] });
+});
+
+test("hunk labels count lines of the new text only, also where a hunk starts or ends with removed lines", () => {
+  const before = ["Gone one", "Gone two", ...lines(12), "Tail one", "Tail two"].join("\n");
+  const after = [...lines(12)].join("\n");
+  const hunks = diffHunks(diffLines(before, after).lines);
+  assert.deepEqual(hunks.map((hunk) => hunk.label), ["Lines 1 to 3", "Lines 10 to 12"], "removed lines sit at the new line in their place");
+  const many = diffHunks(diffLines(["a", ...lines(10), "b", ...lines(10, "More"), "c"].join("\n"), ["A", ...lines(10), "B", ...lines(10, "More"), "C"].join("\n")).lines);
+  assert.equal(new Set(many.map((hunk) => hunk.label)).size, many.length, "labels do not repeat");
+});
+
+test("the header leaves out a side that is zero", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    for (const [added, removed, text] of [[7, 0, "+7 lines in SKILL.md"], [0, 3, "−3 lines in SKILL.md"], [5, 1, "+5 −1 lines in SKILL.md"], [1, 0, "+1 line in SKILL.md"], [0, 0, "SKILL.md unchanged"]] as const) {
+      await act(async () => root.render(<LineCounts added={added} removed={removed} />));
+      assert.equal(host.textContent, text);
+    }
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
 });
 
 function skill(over: Partial<SkillRecord>, commit: string): SkillRecord {
@@ -67,7 +91,7 @@ test("an edited skill's review: the new text read from GitHub, the flagged line,
   const upstream = repoOf("obra/superpowers", { "skills/writing-plans/SKILL.md": NEW_TEXT });
   const fetch = stubFetch((call) => (call.path.endsWith("/update") ? json({ skill: skill({}, upstream.commit) }) : undefined), fakeGithub([upstream]));
   let closed = 0;
-  const view = await mount(<UpdateReviewDialog skill={skill({ edited: true }, upstream.commit)} open onClose={() => { closed += 1; }} />);
+  const view = await mount(<UpdateReviewDialog skill={skill({ edited: true }, upstream.commit)} name="Writing plans" open onClose={() => { closed += 1; }} />);
   try {
     assert.match(dialogText(), /Update Writing plans/);
     const update = () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((node) => node.textContent?.trim() === "Update")!;
@@ -85,8 +109,9 @@ test("an edited skill's review: the new text read from GitHub, the flagged line,
     assert.equal(document.querySelector('a[aria-label="Compare on GitHub (opens in a new tab)"]')?.getAttribute("href"), `https://github.com/obra/superpowers/compare/4f2b8c10d9e8a7b6c5d4e3f2a1b0c9d8e7f6a5b4...${upstream.commit}`);
     await act(async () => update().click());
     await until(() => closed === 1, "the dialog to close");
-    const sent = fetch.calls.find((call) => call.path === "/api/skills/w1/update")!.body as { body: string; source: { commit: string } };
+    const sent = fetch.calls.find((call) => call.path === "/api/skills/w1/update")!.body as { body: string; source: { commit: string }; expectedVersion: number };
     assert.equal(sent.body, NEW_TEXT);
+    assert.equal(sent.expectedVersion, 2, "the version on screen");
     assert.equal(sent.source.commit, upstream.commit);
   } finally {
     fetch.restore();
@@ -98,7 +123,7 @@ test("a review that cannot read GitHub says so and tries again; an unedited one 
   const upstream = repoOf("obra/superpowers", { "skills/writing-plans/SKILL.md": NEW_TEXT });
   const github = fakeGithub([upstream], { rateLimited: true });
   const fetch = stubFetch(() => undefined, github);
-  const view = await mount(<UpdateReviewDialog skill={skill({}, upstream.commit)} open onClose={() => {}} />);
+  const view = await mount(<UpdateReviewDialog skill={skill({}, upstream.commit)} name="Writing plans" open onClose={() => {}} />);
   try {
     await until(() => /Could not read the new version from GitHub\. Try again\./.test(dialogText()), "the failure");
     assert.match(dialogText(), /Your current text stays in version history\./);

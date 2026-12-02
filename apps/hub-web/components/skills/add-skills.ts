@@ -1,8 +1,8 @@
 import { CATALOG, SkillImportError, parseSkillMd, skillFlags, spdxId, type CatalogSkill, type SkillCandidate, type SkillInput } from "@ensemble/skill-library";
 import type { SkillSource } from "@ensemble/shared-types";
 import { SKILL_BODY_MAX } from "@ensemble/shared-types";
-import type { SkillRecord } from "@/lib/api";
-import { librarySource } from "./library";
+import type { SkillSummary } from "@/lib/api";
+import { busyNote, librarySource } from "./library";
 
 /** Short chip labels for the catalog's categories (their full labels head the grid). */
 export const CATEGORY_CHIPS: Record<string, string> = {
@@ -32,7 +32,7 @@ export function catalogFrom(repo: string): CatalogSkill[] {
 }
 
 /** The Library skill that holds this source already: the same repository and folder, or the same link. */
-export function inLibrary(library: SkillRecord[], source: SkillSource | { kind: "github"; repo: string; path: string; catalogId?: string }): SkillRecord | undefined {
+export function inLibrary<T extends Pick<SkillSummary, "source">>(library: T[], source: SkillSource | { kind: "github"; repo: string; path: string; catalogId?: string }): T | undefined {
   if (source.kind === "text") return undefined;
   return library.find((skill) => {
     const held = skill.source;
@@ -44,17 +44,17 @@ export function inLibrary(library: SkillRecord[], source: SkillSource | { kind: 
   });
 }
 
-export function catalogInLibrary(library: SkillRecord[], skill: CatalogSkill): SkillRecord | undefined {
+export function catalogInLibrary<T extends Pick<SkillSummary, "source">>(library: T[], skill: CatalogSkill): T | undefined {
   return inLibrary(library, { kind: "github", repo: skill.source.repo, path: skill.source.path, catalogId: skill.id });
 }
 
 /** The skill already using this name, if any (Learned or Library). */
-export function nameTaken(skills: SkillRecord[], slug: string): SkillRecord | undefined {
+export function nameTaken<T extends Pick<SkillSummary, "slug">>(skills: T[], slug: string): T | undefined {
   return skills.find((skill) => skill.slug === slug);
 }
 
 /** `code-review-2`: the first free name after `slug`. */
-export function freeSlug(skills: SkillRecord[], slug: string): string {
+export function freeSlug(skills: Array<Pick<SkillSummary, "slug">>, slug: string): string {
   const taken = new Set(skills.map((skill) => skill.slug));
   let at = 2;
   while (taken.has(`${slug}-${at}`)) at += 1;
@@ -88,7 +88,7 @@ export type ReadNote =
 export function readFailure(error: unknown, input: SkillInput): ReadNote {
   const kind = error instanceof SkillImportError ? error.kind : error instanceof TypeError ? "network" : null;
   if (kind === "no_skills" || kind === "not_a_skill" || kind === "not_found") return { kind: "error", text: "No SKILL.md found at this link." };
-  if (kind === "rate_limited") return { kind: "error", text: "GitHub is busy. Try again in a minute." };
+  if (kind === "rate_limited") return { kind: "error", text: busyNote(error instanceof SkillImportError ? error.resetAt : undefined) };
   if (kind === "private_or_missing") return { kind: "cli", text: "Can't read this repository. If it is private, add it with the CLI:", command: cliCommand(input), lock: true };
   if (kind === "network") {
     return input.kind === "url"

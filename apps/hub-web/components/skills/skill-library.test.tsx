@@ -4,10 +4,11 @@ import test from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { SkillRecord } from "@/lib/api";
+import type { SkillRecord, SkillSummary } from "@/lib/api";
 import { beginNavigation } from "@/lib/fetch-cancel";
 import { ToastProvider } from "../toast.js";
 import { SAVE_DELAY_MS, SkillDetail, SkillList, SkillPane, matchSkills, skillOrigin, stableOrder } from "./skill-library.js";
+import { summaryOf } from "./skill-data.js";
 
 (globalThis as { React?: typeof React }).React = React;
 // next/link schedules its prefetch with self.requestIdleCallback.
@@ -28,6 +29,9 @@ function skill(over: Partial<SkillRecord> = {}): SkillRecord {
     ...over,
   };
 }
+
+/** A list row (`?view=list`): no text or versions. */
+const row = (over: Partial<SkillRecord> = {}): SkillSummary => summaryOf(skill(over));
 
 type Call = { method: string; path: string; body: unknown };
 function stubFetch(answer: (call: Call) => Response | undefined) {
@@ -57,10 +61,12 @@ const typeInto = (element: HTMLTextAreaElement | HTMLInputElement, value: string
   element.dispatchEvent(new Event("input", { bubbles: true }));
 });
 
-test("search reads names, descriptions and instructions; the list keeps its order when a skill is turned off", () => {
-  const skills = [skill(), skill({ id: "s2", name: "Relay incident note", description: "", body: "Lead with the event id." })];
-  assert.deepEqual(matchSkills(skills, "event id").map((row) => row.id), ["s2"]);
+test("search reads names and descriptions, and instructions that matched elsewhere; the list keeps its order when a skill is turned off", () => {
+  const skills = [row(), row({ id: "s2", name: "Relay incident note", description: "", body: "Lead with the event id." })];
+  assert.deepEqual(matchSkills(skills, "relay note").map((row) => row.id), ["s2"]);
   assert.deepEqual(matchSkills(skills, "partner").map((row) => row.id), ["s1"]);
+  assert.deepEqual(matchSkills(skills, "event id"), [], "the rows carry no instructions");
+  assert.deepEqual(matchSkills(skills, "event id", new Set(["s2"])).map((row) => row.id), ["s2"], "the open skill's text or the server's search");
   assert.deepEqual(matchSkills(skills, "zzz"), []);
   // The server lists enabled skills first: turning s1 off moves it last there, not here.
   assert.deepEqual(stableOrder([skills[1]!, { ...skills[0]!, enabled: false }], ["s1", "s2"]).map((row) => row.id), ["s1", "s2"]);
@@ -72,7 +78,7 @@ test("search reads names, descriptions and instructions; the list keeps its orde
 
 test("the list says when a search has no match, never that there are no skills; chips are words, not internal values", async () => {
   const fetch = stubFetch(() => undefined);
-  const skills = [skill(), skill({ id: "s2", name: "Learned digest", provenance: "mined", minedFrom: 3, evidence: ["task-1", "task-2"] })];
+  const skills = [row(), row({ id: "s2", name: "Learned digest", provenance: "mined", minedFrom: 3, evidence: ["task-1", "task-2"] })];
   const query = { isLoading: false, error: null, refetch: async () => undefined } as never;
   const view = await mount(<SkillList query={query} skills={skills} selectedId="s1" search="" onDeleted={() => {}} />);
   try {
@@ -106,7 +112,7 @@ test("a failed load offers Try again, and a failed switch says why", async () =>
 
   const fetch = stubFetch((call) => (call.method === "PATCH" ? json({ error: "The skill changed. Read it again before editing." }, 409) : undefined));
   const loaded = { isLoading: false, error: null, refetch: async () => undefined } as never;
-  const list = await mount(<SkillList query={loaded} skills={[skill()]} selectedId="s1" search="" onDeleted={() => {}} />);
+  const list = await mount(<SkillList query={loaded} skills={[row()]} selectedId="s1" search="" onDeleted={() => {}} />);
   try {
     await act(async () => (list.host.querySelector('[role="switch"]') as HTMLButtonElement).click());
     await wait(50);
@@ -118,10 +124,28 @@ test("a failed load offers Try again, and a failed switch says why", async () =>
 });
 
 test("a link to a deleted skill says so instead of a blank pane", async () => {
-  const view = await mount(<SkillPane loaded skill={null} requested="gone" />);
+  const view = await mount(<SkillPane loaded id={null} requested="gone" />);
   try {
     assert.equal(view.host.textContent, "This skill was deleted.");
   } finally {
+    await view.done();
+  }
+});
+
+test("the pane reads the open skill by id, with its versions; one deleted since the list was read says so", async () => {
+  // Its own id: a skill read here becomes the API client's save base for later edits.
+  const fetch = stubFetch((call) => (call.path === "/api/skills/p1" ? json({ skill: skill({ id: "p1" }) }) : call.path === "/api/skills/old" ? json({ error: "Skill not found." }, 404) : undefined));
+  const view = await mount(<SkillPane loaded id="p1" requested="p1" />);
+  try {
+    await wait();
+    assert.ok(view.host.querySelector('[data-skill-detail="p1"]'));
+    assert.equal((view.host.querySelector('textarea[aria-label="Instructions"]') as HTMLTextAreaElement).value, "Name the event they can replay.");
+    await view.render(<SkillPane loaded id="old" requested="old" />);
+    await wait();
+    assert.equal(view.host.textContent, "This skill was deleted.");
+    assert.deepEqual(fetch.calls.filter((call) => call.method === "GET" && call.path.startsWith("/api/skills")).map((call) => call.path), ["/api/skills/p1", "/api/skills/old"]);
+  } finally {
+    fetch.restore();
     await view.done();
   }
 });

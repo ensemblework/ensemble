@@ -46,7 +46,7 @@ test("the Session panel shows what the agent did: its files (each opens its chan
       turn("j2", { instructions: "Also reject PO boxes", model: "gpt-6-luna", provider: "codex", tokensIn: 0, tokensOut: 0 }),
     ],
   });
-  client.setQueryData(["skills"], { skills: [{ id: "l1", slug: "release-notes", name: "Release notes", provenance: "declared" }] });
+  client.setQueryData(["skills", "list"], { skills: [{ id: "l1", slug: "release-notes", name: "Release notes", provenance: "declared" }] });
   const opened: string[] = [];
   const host = document.createElement("div");
   document.body.appendChild(host);

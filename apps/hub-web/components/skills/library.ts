@@ -1,6 +1,6 @@
-import { catalogSkill } from "@ensemble/skill-library";
 import type { SkillFile, SkillSource } from "@ensemble/shared-types";
-import type { SkillRecord } from "@/lib/api";
+import type { SkillSummary } from "@/lib/api";
+import { searchTexts, searchWords } from "./skill-data";
 
 /** GitHub reads happen in the browser (DESIGN D2), with its own fetch, looked up on each call. */
 export const githubFetch = (input: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => fetch(input, init);
@@ -17,15 +17,14 @@ export function humanSkillName(name: string): string {
 }
 
 /** The name a Library skill shows: the catalog's when it came from the catalog, else its front matter name in words. */
-export function libraryName(skill: Pick<SkillRecord, "name" | "source">): string {
-  const catalogId = skill.source?.kind === "github" ? skill.source.catalogId : undefined;
-  return (catalogId && catalogSkill(catalogId)?.name) || humanSkillName(skill.name);
+export function libraryName(skill: Pick<SkillSummary, "name" | "catalogName">): string {
+  return skill.catalogName || humanSkillName(skill.name);
 }
 
 /** The catalog's descriptions end with "Run by hand." for manual-only skills; that shows as a chip instead. */
 export const cardDescription = (text: string) => text.replace(/\s*Run by hand\.$/, "");
 
-export function isManualOnly(skill: Pick<SkillRecord, "source">): boolean {
+export function isManualOnly(skill: Pick<SkillSummary, "source">): boolean {
   return skill.source?.kind === "github" && Boolean(skill.source.manualOnly);
 }
 
@@ -40,7 +39,7 @@ export const shortCommit = (sha: string) => sha.slice(0, 7);
 /** Where a Library skill came from, for the list's groups. */
 export type LibrarySource = { key: string; kind: "github" | "url" | "text"; label: string };
 
-export function librarySource(skill: Pick<SkillRecord, "source">): LibrarySource {
+export function librarySource(skill: Pick<SkillSummary, "source">): LibrarySource {
   const source = skill.source;
   if (source?.kind === "github") return { key: `github:${source.repo.toLowerCase()}`, kind: "github", label: source.repo };
   if (source?.kind === "url") {
@@ -62,7 +61,7 @@ export function hostOf(url: string): string {
  * Library skills by source: repositories with the most skills first (ties A to Z), so the main sources
  * stay on top; then links, by site; then files.
  */
-export function groupLibrary<T extends Pick<SkillRecord, "source">>(skills: T[]): Array<{ source: LibrarySource; skills: T[] }> {
+export function groupLibrary<T extends Pick<SkillSummary, "source">>(skills: T[]): Array<{ source: LibrarySource; skills: T[] }> {
   const groups = new Map<string, { source: LibrarySource; skills: T[] }>();
   for (const skill of skills) {
     const source = librarySource(skill);
@@ -75,12 +74,25 @@ export function groupLibrary<T extends Pick<SkillRecord, "source">>(skills: T[])
     rank[a.source.kind] - rank[b.source.kind] || b.skills.length - a.skills.length || a.source.label.localeCompare(b.source.label));
 }
 
-/** Library skills whose name, description, text or source repository has every search word. */
-export function matchLibrary<T extends Pick<SkillRecord, "name" | "description" | "body" | "source">>(skills: T[], search: string): T[] {
-  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+/**
+ * Library skills whose name, description or source repository has every search word, and those whose
+ * text matched (`textMatches`: the server's search and the open skill's text).
+ */
+export function matchLibrary<T extends LibraryRow>(skills: T[], search: string, textMatches?: ReadonlySet<string> | null): T[] {
+  const words = searchWords(search);
   if (!words.length) return skills;
   return skills.filter((skill) => {
-    const text = `${libraryName(skill)}\n${skill.name}\n${skill.description}\n${skill.body}\n${librarySource(skill).label}`.toLowerCase();
+    if (textMatches?.has(skill.id)) return true;
+    const text = libraryText(skill);
     return words.every((word) => text.includes(word));
   });
+}
+
+type LibraryRow = Pick<SkillSummary, "id" | "name" | "catalogName" | "description" | "source">;
+const libraryText = searchTexts<LibraryRow>((row) => `${libraryName(row)}\n${row.name}\n${row.description}\n${librarySource(row).label}`);
+
+/** "GitHub is busy. Try again in a minute.", or in how many minutes GitHub's hourly limit resets when that is longer. */
+export function busyNote(resetAt?: string | null, now = Date.now()): string {
+  const minutes = resetAt ? Math.ceil((Date.parse(resetAt) - now) / 60_000) : 0;
+  return minutes > 1 && minutes <= 60 ? `GitHub is busy. Try again in ${minutes} minutes.` : "GitHub is busy. Try again in a minute.";
 }

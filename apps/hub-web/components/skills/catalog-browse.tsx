@@ -2,7 +2,7 @@
 
 import { CATALOG, type CatalogSkill } from "@ensemble/skill-library";
 import { cx, useOverflowRight } from "@/components/ui";
-import type { SkillRecord } from "@/lib/api";
+import type { SkillSummary } from "@/lib/api";
 import { CATEGORY_CHIPS, catalogFrom, catalogInLibrary, filterCatalog } from "./add-skills";
 import { CatalogCard } from "./catalog-card";
 
@@ -41,7 +41,7 @@ export function CategoryChips({ value, onChange }: { value: string | null; onCha
  * The catalog: popular skills sorted by installs, narrowed by the field's words and a category, or only
  * a repository's skills when the field holds that repository.
  */
-export function CatalogBrowse({ search, category, repo, library, onOpen, headingRef }: { search: string; category: string | null; repo: string | null; library: SkillRecord[]; onOpen: (skill: CatalogSkill) => void; headingRef?: React.Ref<HTMLHeadingElement> }) {
+export function CatalogBrowse({ search, category, repo, library, onOpen, headingRef }: { search: string; category: string | null; repo: string | null; library: SkillSummary[]; onOpen: (skill: CatalogSkill) => void; headingRef?: React.Ref<HTMLHeadingElement> }) {
   const list = repo ? catalogFrom(repo) : filterCatalog(search, category);
   const words = search.trim();
   if (!list.length) {

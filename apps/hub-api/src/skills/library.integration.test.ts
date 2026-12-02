@@ -67,7 +67,8 @@ test("adding from a source: turned on, provenance library, the text as fetched, 
   assert.equal(summary!.kind, "library");
   assert.equal(summary!.slug, "systematic-debugging");
   assert.equal(summary!.fileCount, 2);
-  assert.equal(summary!.source.files, undefined, "the list leaves the file list out");
+  assert.deepEqual(summary!.source.files.map((file: { path: string }) => file.path), ["SKILL.md"], "the list keeps only the skill's own file");
+  assert.equal(summary!.catalogName, null, "not added from the catalog");
   const skill = await read(user, summary!.id);
   assert.deepEqual(
     { provenance: skill.provenance, kind: skill.kind, enabled: skill.enabled, body: skill.body, name: skill.name, description: skill.description, license: skill.license, edited: skill.edited },
@@ -198,18 +199,22 @@ test("PATCH has the same size limits as create", async () => {
   assert.equal(fits.json().skill.edited, false, "a learned skill is never marked edited");
 });
 
-test("the list view: no bodies or versions, kinds, sources without files; the full list still has bodies", async () => {
+test("the list view: no bodies or versions, kinds, sources with only the skill's own file; the full list still has bodies", async () => {
   const user = await h.asUser();
   await user.inject({ method: "POST", url: "/api/skills", payload: { name: "Learned one" } });
-  await add(user, [{ body: skillMd("library-one"), source: github("skills/library-one") }]);
+  await add(user, [
+    { body: skillMd("library-one"), source: github("skills/library-one") },
+    { body: skillMd("systematic-debugging"), source: github("skills/systematic-debugging", { catalogId: "systematic-debugging" }) },
+  ]);
   const list = (await user.inject({ method: "GET", url: "/api/skills?view=list" })).json().skills as Array<Record<string, any>>;
-  assert.deepEqual(list.map((row) => [row.name, row.kind]).sort(), [["Learned one", "learned"], ["library-one", "library"]]);
+  assert.deepEqual(list.map((row) => [row.name, row.kind]).sort(), [["Learned one", "learned"], ["library-one", "library"], ["systematic-debugging", "library"]]);
   for (const row of list) {
     assert.equal(row.body, undefined);
     assert.equal(row.versions, undefined);
   }
-  const library = list.find((row) => row.kind === "library")!;
-  assert.deepEqual([library.source.repo, library.source.files, library.fileCount, library.license], ["obra/superpowers", undefined, 2, "MIT"]);
+  const library = list.find((row) => row.name === "library-one")!;
+  assert.deepEqual([library.source.repo, library.source.files, library.fileCount, library.license, library.catalogName], ["obra/superpowers", [{ path: "SKILL.md", size: 120, sha: BLOB }], 2, "MIT", null]);
+  assert.equal(list.find((row) => row.name === "systematic-debugging")!.catalogName, "Systematic debugging", "the catalog's name for a catalog skill");
   assert.equal(list.find((row) => row.kind === "learned")!.source, null);
   const full = (await user.inject({ method: "GET", url: "/api/skills" })).json().skills as Array<Record<string, any>>;
   assert.ok(full.every((row) => typeof row.body === "string" && Array.isArray(row.versions) && row.kind));
