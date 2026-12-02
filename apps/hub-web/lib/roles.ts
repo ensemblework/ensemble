@@ -67,6 +67,17 @@ export function teamLabel(choice: TeamChoice | null | undefined, roles: readonly
   return { text: plural(members.length, "role"), names: members.map((role) => role.name).join(", ") };
 }
 
+/**
+ * A role's child thread, which works for its lead's team and has none of its own: its thread says so with
+ * `parent` and `role`, its row in the sessions list with `parentId`. Read from any shape, so a thread
+ * without these fields is never one.
+ */
+export function isChildThread(thread: unknown): boolean {
+  if (!thread || typeof thread !== "object") return false;
+  const row = thread as { parent?: unknown; parentId?: unknown; role?: unknown };
+  return Boolean(row.parent || row.parentId || row.role);
+}
+
 /** A project's default team as the Agents settings keep it (`settings.code.projects[].team`). */
 export function projectTeam(projects: ReadonlyArray<{ id: string; team?: TeamChoice }> | undefined, projectId: string | null | undefined): TeamChoice | null {
   if (!projectId) return null;

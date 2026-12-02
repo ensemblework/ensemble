@@ -40,6 +40,7 @@ export function TeamPicker({
   roles,
   agents,
   computer,
+  onClose,
 }: {
   value: TeamChoice;
   onChange: (next: TeamChoice) => void;
@@ -50,6 +51,8 @@ export function TeamPicker({
   /** The agents on the computer the work runs on: a role whose agent is not signed in there says so. */
   agents?: PickerAgent[];
   computer?: string | null;
+  /** The picker closed: where a choice is kept for later, it is saved then rather than on every switch. */
+  onClose?: () => void;
 }) {
   const members = teamMembers(value, roles);
   const on = teamIsOn(value, roles);
@@ -59,6 +62,8 @@ export function TeamPicker({
       width={340}
       maxHeight={460}
       align="left"
+      scrollInside
+      onClose={onClose}
       fill={variant === "field"}
       trigger={(open, toggle) => {
         const shared = { type: "button" as const, onClick: toggle, "aria-haspopup": "dialog" as const, "aria-expanded": open, "data-testid": "team-picker" };
@@ -109,16 +114,16 @@ export function TeamChoices({
   // Chosen, whether or not the switch is on; the lead's own role is not one the lead hands work to.
   const count = chosenRoles(value, roles).filter((role) => !role.leads).length;
   return (
-    <div className="-m-1 flex flex-col" role="dialog" aria-label="Team" data-testid="team-choices">
-      <div className="flex items-center gap-2 pb-1 pl-3 pr-2.5 pt-2">
+    <div className="-m-1 flex min-h-0 flex-1 flex-col" role="dialog" aria-label="Team" data-testid="team-choices">
+      <div className="flex shrink-0 items-center gap-2 pb-1 pl-3 pr-2.5 pt-2">
         <span className="min-w-0 flex-1 text-[12.5px] font-medium text-ink">Work as a team</span>
         <InfoTip text={TIP[scope]} label="About teams" />
         <span className="inline-flex" data-autofocus>
           <Toggle checked={on && roles.length > 0} disabled={!roles.length} onChange={(next) => onChange(switchTeam(value, next, roles))} label="Work as a team" />
         </span>
       </div>
-      <p className="px-3 pb-2 text-[11.5px] text-faint">The lead hands steps to the roles that are on.</p>
-      <div role="list" aria-label="Roles" aria-disabled={!on || undefined} className={cx("border-t border-line py-1", !on && "opacity-50")}>
+      <p className="shrink-0 px-3 pb-2 text-[11.5px] text-faint">The lead hands steps to the roles that are on.</p>
+      <div role="list" aria-label="Roles" aria-disabled={!on || undefined} className={cx("min-h-0 flex-1 overflow-y-auto border-t border-line py-1", !on && "opacity-50")} data-testid="team-roles">
         {roles.length ? (
           roles.map((role) => {
             const agent = role.agent && !role.leads && agents ? agents.find((row) => row.id === role.agent) : undefined;
@@ -143,7 +148,7 @@ export function TeamChoices({
           </p>
         )}
       </div>
-      <div className="flex items-center gap-3 border-t border-line px-3 py-2 text-[12px]">
+      <div className="flex shrink-0 items-center gap-3 border-t border-line px-3 py-2 text-[12px]">
         <span className="flex-1 text-faint">{plural(count, "role")}</span>
         <Link href="/skills?tab=roles" className="inline-flex items-center gap-0.5 text-muted hover:text-ink hover:underline">
           Edit roles <ArrowUpRight size={12} aria-hidden />

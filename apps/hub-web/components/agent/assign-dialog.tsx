@@ -583,7 +583,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
     pullRequest: prOn ? { base: pullRequest.base.trim(), merge: pullRequest.merge } : null,
     ...(profileSecrets.length ? { secrets: profileSecrets } : {}),
     ...(toolsOff.length ? { toolsOff } : {}),
-    ...(teamIsOn(team, roleList) ? { team: teamToSend(team, roleList) } : {}),
+    ...(teamRow && teamIsOn(team, roleList) ? { team: teamToSend(team, roleList) } : {}),
     // The tier's cloud under Auto is the tier's, not the profile's: no change to the profile.
     ...(target === "cloud" && cloudEngine && !(tierCloud && !runOnPicked) ? { target: "cloud" as const, cloud: cleanCloudPlace(cloudEngine, cloudPlace), place: folderLabel ? { kind: "folder" as const, label: folderLabel } : { kind: "checkout" as const } } : {}),
   };
