@@ -104,3 +104,18 @@ export async function saveSettings(prisma: PrismaClient | Prisma.TransactionClie
   await lockUserTransaction(prisma, userId);
   return told(await write(prisma));
 }
+
+/**
+ * A change worked out from the stored settings, read and saved under the lock `saveSettings` takes, so two
+ * changes at once both land. Needed where a list is replaced whole (`code.projects`): read outside the
+ * lock, the later save would put back the list the earlier one changed.
+ */
+export async function changeSettings(prisma: PrismaClient, spaceOrUser: string, change: (settings: SettingsType) => unknown): Promise<SettingsType> {
+  const userId = keysFor(spaceOrUser);
+  const run = async (tx: Prisma.TransactionClient) => saveSettings(tx, spaceOrUser, change(await loadSettings(tx, spaceOrUser)));
+  if (isHosted()) return withHostedUserLock(prisma, userId, run, false);
+  return prisma.$transaction(async (tx) => {
+    await lockUserTransaction(tx, userId);
+    return run(tx);
+  });
+}
