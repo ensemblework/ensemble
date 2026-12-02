@@ -1,8 +1,36 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { buildServerForKey } from "@ensemble/context-bridge/server";
-import { createHubClient } from "@ensemble/context-bridge/hub";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { buildServer, keyGrants } from "@ensemble/context-bridge/server";
+import { createHubClient, type HubClient } from "@ensemble/context-bridge/hub";
+import { SKILL_TOOL_NAMES } from "@ensemble/context-bridge/skills";
+import { skillsRoot } from "@ensemble/skill-library/local";
 import { loadConfig, loadToken, normalizeApiBase } from "./config.js";
 import { resolveCliPaths } from "./paths.js";
+import { localSkills, type LocalSkills, type LocalSkillsOptions } from "./skills/local.js";
+
+/**
+ * The MCP server `ensemble mcp` runs: the Context Bridge over Ensemble with this key, with find-skill answered
+ * from this computer's copy of the skills. The copy is synced in the background and looked at every few
+ * minutes, and the two tools come and go with the owner's switch while the session runs.
+ */
+export async function buildMcp(input: { hub: HubClient; dataHome: string; apiBase: string; token: string | null; skills?: Partial<LocalSkillsOptions>; checkMs?: number }): Promise<{ server: McpServer; skills: LocalSkills | null; stop: () => void }> {
+  const grants = await keyGrants(input.hub);
+  const skills = input.token ? localSkills({ root: skillsRoot(input.dataHome), apiBase: input.apiBase, token: input.token, spaceId: grants.spaceId, ...input.skills }) : null;
+  const findSkills = grants.reached ? grants.findSkills : ((await skills?.findSkills()) ?? false);
+  const tools = new Map<string, RegisteredTool>();
+  const server = buildServer({ hub: input.hub, canWrite: grants.canWrite, canUseApps: grants.canUseApps, apps: grants.apps, findSkills, ...(skills ? { skills } : {}), onTool: (name, tool) => tools.set(name, tool) });
+  skills?.onChange((on) => {
+    for (const name of SKILL_TOOL_NAMES) {
+      const tool = tools.get(name);
+      if (tool && tool.enabled !== on) {
+        if (on) tool.enable();
+        else tool.disable();
+      }
+    }
+  });
+  const stop = skills ? skills.watch(input.checkMs) : () => undefined;
+  return { server, skills, stop };
+}
 
 export async function runMcp(input: { api?: string } = {}): Promise<void> {
   const paths = resolveCliPaths();
@@ -17,7 +45,8 @@ export async function runMcp(input: { api?: string } = {}): Promise<void> {
     httpPort: 0,
     httpToken: null,
   });
-  const server = await buildServerForKey({ hub });
+  const { server, skills } = await buildMcp({ hub, dataHome: paths.dataHome, apiBase, token });
   await server.connect(new StdioServerTransport());
+  void skills?.sync();
   console.error("ensemble MCP server listening on stdio");
 }

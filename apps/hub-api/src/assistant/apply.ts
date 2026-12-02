@@ -13,6 +13,7 @@ import { withUndoGroup } from "../lib/undo.js";
 import { safePublicError } from "../lib/text.js";
 import { ensureAppAccess } from "./apps.js";
 import type { AnyHubTool, CallSpace, ToolContext, ToolResult } from "./types.js";
+import { notifySkillsChangedBy } from "../skills/notify.js";
 
 export interface PlannedCall {
   call?: { callId?: string };
@@ -129,6 +130,8 @@ export async function applyHeldCalls(
       );
       grouped.result.forEach((result, position) => {
         outcomes[hub[position]!.index] = { ok: true, result, undoEntryId: grouped.undoEntryId, ...(space ? { space } : {}) };
+        // Committed: a changed skill reaches the computers' copies (skills/notify.ts).
+        notifySkillsChangedBy(spaceId, result);
       });
       undoEntryId ??= grouped.undoEntryId;
       landed = true;

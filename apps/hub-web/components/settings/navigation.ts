@@ -37,7 +37,7 @@ const groups: Array<[SettingsTab, string, string, Array<string | [string, string
   ["connections", "connections", "Connections", [["Connections", "connectors integrations apps connected apps"]]],
   ["connections", "tools", "Tools for agents", [["Tools for agents", "agent tools connected apps mcp actions what an agent may do"]]],
   ["connections", "calendars", "Calendars on Today", [["Calendars on Today", "calendar union merged duplicates ics ical webcal icloud proton fastmail notion holidays subscription feed"], ["Add calendar by URL (ICS)", "ics ical webcal subscribe calendar link url feed"], ["Sync calendars", "refresh calendar events"]]],
-  ["connections", "editors", "Editors & agents", [["Editors & agents", "connect editor vscode cursor claude codex mcp"], "Connect an editor or AI app", ["Personal token", "api token hooks credentials"]]],
+  ["connections", "editors", "Editors & agents", [["Editors & agents", "connect editor vscode cursor claude codex mcp"], "Connect an editor or AI app", ["Let editors find my skills", "skills find skill mcp library learned load"], ["Personal token", "api token hooks credentials"]]],
   ["connections", "devices", "Connected computers", [["Connected computers", "devices paired computers laptop mac windows linux cli runner"], ["Connect a computer", "pair desktop app cli device"]]],
   ["connections", "fetch", "Sync people", [["Sync people", "sync contacts people refresh fetching"], ["Look back", "fetch lookback days"]]],
   ["connections", "failed", "Updates needing attention", [["Updates needing attention", "failed jobs retry errors background jobs sync"]]],

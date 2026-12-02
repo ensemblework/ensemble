@@ -574,7 +574,8 @@ const TARGETS = [
 /** On this computer, Ensemble installs the hook itself (VS Code's lives in each project, so it stays a command). */
 const CONNECTABLE = TARGETS.filter((target) => target.id !== "vscode");
 
-export function EditorsSection() {
+/** In Settings, `settings` and `patch` add the switch for finding skills; onboarding shows the card without it. */
+export function EditorsSection({ settings, patch }: Partial<Props> = {}) {
   const client = useQueryClient();
   const toast = useToast();
   const setup = useQuery({ queryKey: ["editor-setup"], queryFn: api.editorSetup });
@@ -600,7 +601,6 @@ export function EditorsSection() {
       void client.invalidateQueries({ queryKey: ["tokens"] });
     },
   });
-  const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings });
   const connect = useMutation({
     mutationFn: ({ target, remove }: { target: string; remove?: boolean }) => api.connectEditor(target, remove),
     onSuccess: (result) => {
@@ -622,6 +622,15 @@ export function EditorsSection() {
           <Plug size={12} /> Connect an editor
         </Link>
       </SettingRow>
+      {settings && patch ? (
+        <SettingRow
+          title="Let editors find my skills"
+          description="Editors load the skills that fit the task at hand."
+          info="Editors connected to Ensemble get two tools: one finds your learned and library skills that fit what the agent is about to do and loads the best one or two, the other loads one by name. Through the Ensemble CLI they read the copy kept on your computer, so finding a skill does not ask Ensemble. Off, editors in this space get neither tool."
+        >
+          <Toggle checked={settings.skills.findInEditors} onChange={(value) => patch({ skills: { findInEditors: value } })} label="Let editors find my skills" />
+        </SettingRow>
+      ) : null}
       <div className="mt-1 border-t border-line pt-3">
         <button
           type="button"

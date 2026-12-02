@@ -7,6 +7,7 @@ import type { complete } from "../lib/runtime.js";
 import type { FastifyInstance } from "fastify";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { appendLedger } from "../lib/ledger.js";
+import { notifySkillsChanged } from "../skills/notify.js";
 import { unpinReviewSnapshots } from "../lib/code-commit.js";
 import { purgeDeletedStandalonePages } from "../pages/store.js";
 import { NOT_THREAD, purgeThreads } from "../workspace/thread-bin.js";
@@ -157,6 +158,7 @@ export async function runRetention(
         counts.completedSoftDeleted += 1;
       }
     });
+    if (mining?.drafts.length) notifySkillsChanged(userId);
   }
 
   counts.purged += await hardPurge(app.prisma, userId, deletedCutoff);

@@ -676,6 +676,13 @@ export const NodeSettings = z.object({
 });
 export type NodeSettings = z.infer<typeof NodeSettings>;
 
+/** Skills for editors connected through MCP (docs/CONTEXT_BRIDGE.md §5.6). */
+export const SkillSettings = z.object({
+  /** Editors find and load the space's skills with `ensemble_find_skill` and `ensemble_load_skill`. */
+  findInEditors: z.boolean().default(true),
+});
+export type SkillSettings = z.infer<typeof SkillSettings>;
+
 export const Settings = z.object({
   assistant: AssistantSettings.default({}),
   autonomy: AutonomyLevel.default("assist"),
@@ -720,6 +727,7 @@ export const Settings = z.object({
   email: z.string().default("you@ensemble.local"),
   sharing: SharingSettings.default({}),
   node: NodeSettings.default({}),
+  skills: SkillSettings.default({}),
 });
 export type Settings = z.infer<typeof Settings>;
 

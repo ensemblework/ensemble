@@ -220,6 +220,7 @@ export const SETTINGS_MAP: readonly SettingsMapEntry[] = [
   ]),
   ...group("connections", "Editors & agents", [
     { id: "editors.connect", label: "Editors & agents", keywords: "editor vscode cursor claude code codex copilot mcp hooks connect", about: "Connect an editor or AI app to Ensemble (MCP and hooks).", href: at("connections", "jump-editors-editors-agents"), ownerOnly: true },
+    { id: "editors.find-skills", label: "Let editors find my skills", keywords: "skills find skill mcp editor claude cursor codex copilot library learned load", about: "Editors connected to Ensemble find and load your skills for the task at hand.", href: at("connections", "jump-editors-let-editors-find-my-skills"), ownerOnly: true },
     { id: "editors.token", label: "Personal token", keywords: "api token personal token hooks credentials", about: "Tokens for hooks and scripts.", href: at("connections", "jump-editors-personal-token"), ownerOnly: true },
     { id: "editors.requests", label: "Which sessions come to Needs me", keywords: "needs me editor sessions prompts hooks", about: "Only tasks Ensemble opened; their connections are set up automatically.", href: at("connections", "editors"), ownerOnly: true },
   ]),

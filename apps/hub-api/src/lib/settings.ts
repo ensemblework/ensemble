@@ -10,8 +10,10 @@ import { guardedSave } from "./save-conflict.js";
 import { markSandboxBeta } from "./sandbox-beta.js";
 import { lockUserTransaction } from "./user-lock.js";
 import { dayZone } from "./clock.js";
+import { notifySkillsChanged } from "../skills/notify.js";
 
-const KEY = "hub.settings";
+/** The preference row a space's settings are kept in. */
+export const SETTINGS_KEY = "hub.settings";
 
 type Plain = Record<string, unknown>;
 
@@ -44,7 +46,7 @@ async function withSignInEmail(prisma: PrismaClient | Prisma.TransactionClient, 
 
 /** The settings as stored, with defaults for what is missing. */
 async function storedSettings(prisma: PrismaClient | Prisma.TransactionClient, userId: string): Promise<SettingsType> {
-  const row = await prisma.preference.findFirst({ where: { userId, key: KEY, deletedAt: null } });
+  const row = await prisma.preference.findFirst({ where: { userId, key: SETTINGS_KEY, deletedAt: null } });
   const base = await withIncludedDefaults(prisma, userId, parseStoredSettings(row?.value ?? {}));
   if (!row) return { ...base, autonomy: env.ENSEMBLE_AUTONOMY_LEVEL, timezone: env.ENSEMBLE_TIMEZONE };
   const raw = row.value as Record<string, unknown> | null;
@@ -71,6 +73,7 @@ export async function dayZoneOf(prisma: PrismaClient | Prisma.TransactionClient,
 
 export async function saveSettings(prisma: PrismaClient | Prisma.TransactionClient, spaceOrUser: string, patch: unknown, base?: Plain): Promise<SettingsType> {
   const userId = keysFor(spaceOrUser);
+  let switched = false;
   const write = async (db: PrismaClient | Prisma.TransactionClient) => {
     // The save builds on what is stored; conflicts are judged against what the screen was shown,
     // which has the sign-in address in place of an email never chosen.
@@ -79,19 +82,27 @@ export async function saveSettings(prisma: PrismaClient | Prisma.TransactionClie
     const next = Settings.parse(deepMerge(stored, changed));
     checkConnectorLimit(next.connections);
     await db.preference.upsert({
-      where: { userId_key: { userId, key: KEY } },
-      create: { userId, key: KEY, value: next, source: "me" },
+      where: { userId_key: { userId, key: SETTINGS_KEY } },
+      create: { userId, key: SETTINGS_KEY, value: next, source: "me" },
       update: { value: next, source: "me", deletedAt: null },
     });
     // Saved with the sandbox beta's defaults (or a choice made since): never switched off at startup.
     await markSandboxBeta(db, userId);
+    switched = stored.skills.findInEditors !== next.skills.findInEditors;
     return withSignInEmail(db, userId, next);
   };
-  if (isHosted()) return withHostedUserLock(prisma, userId, write, isPlain(patch) && "connections" in patch);
-  if ("$transaction" in prisma) return prisma.$transaction(async (tx) => {
+  // The computers' copies of the skills carry find-skill's switch (skills/manifest.ts): told once it is
+  // saved. Given a transaction, nothing is sent: the caller tells them after its commit.
+  const committed = "$transaction" in prisma;
+  const told = (saved: SettingsType) => {
+    if (switched && committed) notifySkillsChanged(userId);
+    return saved;
+  };
+  if (isHosted()) return told(await withHostedUserLock(prisma, userId, write, isPlain(patch) && "connections" in patch));
+  if ("$transaction" in prisma) return told(await prisma.$transaction(async (tx) => {
     await lockUserTransaction(tx, userId);
     return write(tx);
-  });
+  }));
   await lockUserTransaction(prisma, userId);
-  return write(prisma);
+  return told(await write(prisma));
 }
