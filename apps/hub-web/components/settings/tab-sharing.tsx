@@ -228,7 +228,6 @@ export function SharingTab() {
       <ContactLimitDialog open={contactLimit} onClose={() => setContactLimit(false)} />
       <SectionCard
         title="Contacts"
-        info={`Up to ${data.limits.contacts} contacts. Removing a contact revokes everything you shared with them.`}
         actions={<Meter label="contacts" used={data.contacts.length} limit={data.limits.contacts} />}
       >
         {contactsFull ? <button type="button" className="btn mb-3" onClick={() => setContactLimit(true)}><UserPlus size={14} />Add contact</button> : null}
@@ -273,7 +272,7 @@ export function SharingTab() {
         {contactsFull ? <p className="mt-2 text-2xs text-faint">All slots are used. Remove someone to share with a new person.</p> : null}
       </SectionCard>
 
-      <SectionCard title="Spaces you share" info={`Share work with up to ${data.limits.members} people. Settings, credentials and computers stay private.`}>
+      <SectionCard title="Spaces you share" description="Your settings, credentials and computers stay private.">
         <div className="divide-y divide-line">
           {data.spaces.map((space) => (
             <div key={space.id} className="flex flex-wrap items-center gap-3 py-2.5">
@@ -304,7 +303,7 @@ export function SharingTab() {
         </div>
       </SectionCard>
 
-      <SectionCard actions={<Link className="btn" href="/shared-by-me" target={native ? undefined : "_blank"} rel="noopener">Manage all sharing <ExternalLink size={13} /></Link>} title="Items you shared" info="Private links open only for their named recipient.">
+      <SectionCard actions={<Link className="btn" href="/shared-by-me" target={native ? undefined : "_blank"} rel="noopener">Manage all sharing <ExternalLink size={13} /></Link>} title="Items you shared" description="Only named recipients can open these links.">
         {data.items.length ? (
           <div className="divide-y divide-line">
             {data.items.slice(0, 5).map((item) => (
@@ -330,7 +329,7 @@ export function SharingTab() {
 
       <PublicLinks />
 
-      <SectionCard actions={<Link className="btn" href="/shared" target={native ? undefined : "_blank"} rel="noopener">View all <ExternalLink size={13} /></Link>} title="Shared with you" info="Leaving never changes the owner's copy.">
+      <SectionCard actions={<Link className="btn" href="/shared" target={native ? undefined : "_blank"} rel="noopener">View all <ExternalLink size={13} /></Link>} title="Shared with you">
         {data.withMe.spaces.length + data.withMe.items.length ? (
           <div className="divide-y divide-line">
             {data.withMe.spaces.slice(0, 5).map((space) => (
@@ -403,7 +402,7 @@ function PublicLinks() {
   return (
     <SectionCard
       title="Public links"
-      info="Anyone with the link can open the item, without an account. Create one from Share → Anyone with the link. Whole spaces cannot be public."
+      description="Anyone with the link can open the item without an account."
       actions={links.data ? <Meter label="public links" used={rows.length} limit={links.data.limit} /> : undefined}
     >
       {rows.length ? (

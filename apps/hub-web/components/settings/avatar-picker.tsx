@@ -48,7 +48,7 @@ export function AvatarPicker() {
     (group === "character" ? characters : colors).current?.querySelectorAll<HTMLButtonElement>("[role=radio]")[next]?.focus();
   };
 
-  return <SectionCard title="Avatar" description="Pick a character, color and scenery." info="The same collection is available to every profile. Changes save automatically and appear wherever your account is shown. You can also use your initials.">
+  return <SectionCard title="Avatar">
     {!user ? me.error ? <LoadError error={me.error} what="your avatar" retrying={me.isFetching} onRetry={() => void me.refetch()} /> : <SkeletonRows count={2} /> : <>
       <div className="flex flex-wrap items-center gap-4">
         <span className="inline-flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-full border border-line-strong bg-raised text-[20px] font-semibold">
@@ -86,7 +86,7 @@ export function AvatarPicker() {
         </div>
       </div>
       <div className="mt-3 border-t border-line">
-        <SettingRow title="Scenery" info="A quiet pixel landscape behind your character. Plain keeps just the character. The background stays clear of the character’s silhouette gaps.">
+        <SettingRow title="Scenery">
           <select className="field w-32" aria-label="Avatar scenery" value={selected.scenery} disabled={save.isPending} onChange={event => choose({ ...selected, scenery: event.target.value as AvatarParts["scenery"] })}>
             {AVATAR_SCENERIES.map(row => <option key={row.id} value={row.id}>{row.label}</option>)}
           </select>

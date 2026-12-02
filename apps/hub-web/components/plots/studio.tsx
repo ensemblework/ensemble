@@ -2,7 +2,6 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import dynamic from "next/dynamic";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -272,7 +271,6 @@ export function PlotStudio({ plotId }: { plotId: string }) {
   return (
     <div className="flex h-[calc(100dvh-4.5rem)] min-h-0 flex-col px-4 pb-4 pt-3" data-plot-studio>
       <div className="mb-3 flex flex-wrap items-center gap-3">
-        <Link href="/plots" className="text-[12.5px] text-muted hover:text-ink">Plots</Link>
         <InlineEdit value={title} placeholder="Untitled plot" onSave={setTitle} className="display min-w-0 flex-1 text-[28px] leading-none" />
         <span className="text-[12px] text-faint">{busy && python === "loading" ? "Starting Python in your browser (the first time only, about 30 MB)" : busy || (dataset ? "Saved" : "New")}</span>
         <button type="button" className="btn" disabled={duplicate.isPending} onClick={() => duplicate.mutate()}>Duplicate</button>

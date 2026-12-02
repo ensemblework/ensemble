@@ -945,7 +945,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
         />
 
         <div {...attentionProps("agent")} data-testid="assign-agent">
-          <Label tip="Ensemble's included models, your own AI plans (Claude, ChatGPT, GitHub Copilot…) signed in on your computer, or an API key. Auto follows Settings → Models for the task's complexity.">Agent</Label>
+          <Label>Agent</Label>
           <div className="flex gap-2">
             <div className="min-w-0 flex-1">
               <AgentPicker
@@ -1053,7 +1053,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
 
         {cloudPick ? (
           <div {...attentionProps("place")}>
-            <Label tip={`${CLOUD_OFFERS[cloudPick].name} clones the repository from GitHub; nothing runs in a folder on your computer.`}>Where it works</Label>
+            <Label>Where it works</Label>
             <CloudPlaceFields
               agent={cloudPick}
               computer={starter?.name ?? (devices.length === 1 ? devices[0]!.name : "your computer")}
@@ -1256,7 +1256,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
                     <div {...attentionProps("branch")}>
                       {prOn ? (
                         <>
-                          <Label tip="The branch Ensemble pushes and opens the pull request from, used exactly as named. Leave it empty and Ensemble names one.">
+                          <Label>
                             <GitBranch size={13} /> Branch name
                           </Label>
                           <input aria-label="Branch name" value={prBranch} onChange={(event) => setPrBranch(event.target.value)} placeholder="Ensemble names it" className="field w-full font-mono text-[12.5px]" />
@@ -1266,7 +1266,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
                         </>
                       ) : (
                         <>
-                          <Label tip="As is: the agent decides from the task, starting on the branch checked out now. Existing or New: a branch you name.">
+                          <Label>
                             <GitBranch size={13} /> Branch
                           </Label>
                           <Segmented
@@ -1312,11 +1312,11 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
                       ) : null}
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div>
-                          <Label tip="The branch the pull request goes into: any branch. Leave it empty for the repository's default branch.">Into branch</Label>
+                          <Label>Into branch</Label>
                           <input aria-label="Into branch" value={pullRequest.base} onChange={(event) => setPullRequest({ ...pullRequest, base: event.target.value })} placeholder="default branch" className="field w-full font-mono text-[12.5px]" />
                         </div>
                         <div>
-                          <Label tip="Ask me before merging: Ensemble opens it, then asks on Needs me, and merges once its checks pass. Merge when checks pass: no question. Leave it open: you merge it on GitHub.">After opening</Label>
+                          <Label>After opening</Label>
                           <select aria-label="After opening" value={pullRequest.merge} onChange={(event) => setPullRequest({ ...pullRequest, merge: event.target.value as PullRequestMerge })} className="field w-full">
                             {MERGE_CHOICES.map((choice) => (
                               <option key={choice.id} value={choice.id}>

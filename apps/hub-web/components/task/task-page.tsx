@@ -8,6 +8,7 @@ import {
   History,
   Calendar,
   CheckSquare,
+  ChevronDown,
   ChevronRight,
   ExternalLink,
   FileText,
@@ -366,6 +367,37 @@ export function TaskPage({
         : taskMenuFor({ id: record.id, title: record.title }, { client, toast }),
   };
 
+  const statusPicker = (
+    <Popover
+      trigger={(open, toggle) => (
+        <button type="button" onClick={toggle} aria-label={`Task status: ${STATUS[record.status].label}`} aria-expanded={open} className="row-tile inline-flex items-center gap-1 rounded px-1.5 py-1 hover:text-ink">
+          {STATUS[record.status].label}<ChevronDown size={12} aria-hidden />
+        </button>
+      )}
+    >
+      {(close) =>
+        (Object.keys(STATUS) as TaskStatus[]).map((status) => (
+          <MenuItem
+            key={status}
+            active={record.status === status}
+            onClick={() => {
+              close();
+              void api
+                .moveTask(taskId, { status })
+                .then((result) => {
+                  if (result.answered) toast(result.answered);
+                  return client.invalidateQueries();
+                })
+                .catch((error: Error) => toast(error.message, { tone: "error" }));
+            }}
+          >
+            <Tag tone={STATUS[status].tone}>{STATUS[status].label}</Tag>
+          </MenuItem>
+        ))
+      }
+    </Popover>
+  );
+
   return (
     <PageMenuContext.Provider value={menuValue}>
     <div
@@ -382,67 +414,34 @@ export function TaskPage({
       data-plain-canvas
     >
       {focusMode.active ? <PageFocusBar status={saveText} error={saveState === "error"} onExit={focusMode.exit} /> : null}
-      {variant === "page" ? (
-        <div className="-mb-1 flex flex-wrap justify-end gap-1">
-          <PageFocusButton onEnter={focusMode.enter} />
-          <TaskExportMenu taskId={taskId} extra={exportBackItems(source, pageNow)} />
-          {shared ? null : <ShareButton compact target={{ kind: "task", resourceId: taskId, title: record.title }} />}
-        </div>
-      ) : null}
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-muted">
-        <PageCrumbs back={variant === "page" && !shared} crumbs={[{ label: "Task", href: "/board" }]}>
-          <Popover
-            trigger={(_open, toggle) => (
-              <button type="button" onClick={toggle} className="row-tile rounded px-1 hover:text-ink">
-                {STATUS[record.status].label.toLowerCase()}
-              </button>
-            )}
-          >
-            {(close) =>
-              (Object.keys(STATUS) as TaskStatus[]).map((status) => (
-                <MenuItem
-                  key={status}
-                  active={record.status === status}
-                  onClick={() => {
-                    close();
-                    void api
-                      .moveTask(taskId, { status })
-                      .then((result) => {
-                        if (result.answered) toast(result.answered);
-                        return client.invalidateQueries();
-                      })
-                      .catch((error: Error) => toast(error.message, { tone: "error" }));
-                  }}
-                >
-                  <Tag tone={STATUS[status].tone}>{STATUS[status].label}</Tag>
-                </MenuItem>
-              ))
-            }
-          </Popover>
-        </PageCrumbs>
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[12.5px] text-muted">
+        {variant === "peek" || shared ? (
+          <PageCrumbs back={false} crumbs={[{ label: "Task", href: "/board" }]}>{statusPicker}</PageCrumbs>
+        ) : statusPicker}
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
           <PagePeople kind="task" id={taskId} />
           {!shared && !access.guest ? <><button type="button" className="icon-btn" title="Version history" aria-label="Version history" onClick={() => { void (async () => { if (titleSave.current) await titleSave.current; await sync.flush(); setHistoryOpen(true); })().catch((error: Error) => toast(error.message, { tone: "error" })); }}><History size={14} /></button><PageHistory kind="task" id={taskId} open={historyOpen} onClose={() => setHistoryOpen(false)} /></> : null}
           {shared ? <span className="whitespace-nowrap">{canEdit ? "Shared with you · can edit" : "Shared with you · view only"}</span> : !canEdit ? <span className="whitespace-nowrap">View only</span> : null}
           {canEditProperties && propsState === "saving" ? <span role="status">Saving…</span> : null}
+          {variant === "page" ? (
+            <>
+              <PageFocusButton onEnter={focusMode.enter} />
+              <TaskExportMenu taskId={taskId} extra={exportBackItems(source, pageNow)} />
+              {shared ? null : <ShareButton compact target={{ kind: "task", resourceId: taskId, title: record.title }} />}
+            </>
+          ) : null}
           {shared || !canEdit ? null : (
-          <>
-          <Popover align="right" trigger={(open, toggle) => <button type="button" className="icon-btn" aria-label="More task actions" aria-expanded={open} onClick={toggle}><MoreHorizontal size={16} /></button>}>
-            {close => <>
-              <MenuItem onClick={() => { close(); update.mutate({ todayFocus: pinned ? "auto" : "keep" }); }}>{pinned ? <PinOff size={13} /> : <Pin size={13} />}{pinned ? "Unpin from Today" : "Pin to Today"}</MenuItem>
-              <MenuItem onClick={() => { close(); window.dispatchEvent(new CustomEvent("ensemble:page-comment")); }}><MessageSquare size={13} />Comment</MenuItem>
-              {!record.description ? <MenuItem onClick={() => { close(); setEditingDescription(true); }}>Add description</MenuItem> : null}
-              <div className="px-2 py-1"><PageBoardPicker kind="task" id={taskId} /></div>
-              <div className="px-2 py-1" onClick={close}><MakeDiagramButton text={taskDiagramPrompt(taskId, record.title)} /></div>
-              <MenuItem disabled={remove.isPending} onClick={() => { close(); remove.mutate(); }}><Trash2 size={13} />Move to Trash</MenuItem>
-            </>}
-          </Popover>
-          <span className="inline-flex items-center gap-2 whitespace-nowrap">
-            <button type="button" className="btn-ghost" disabled={convert.isPending} onClick={() => convert.mutate()}>
-              <FileText size={13} /> Convert to page
-            </button>
-          </span>
-          </>
+            <Popover align="right" trigger={(open, toggle) => <button type="button" className="icon-btn" aria-label="More task actions" aria-expanded={open} onClick={toggle}><MoreHorizontal size={16} /></button>}>
+              {close => <>
+                <MenuItem onClick={() => { close(); update.mutate({ todayFocus: pinned ? "auto" : "keep" }); }}>{pinned ? <PinOff size={13} /> : <Pin size={13} />}{pinned ? "Unpin from Today" : "Pin to Today"}</MenuItem>
+                <MenuItem onClick={() => { close(); window.dispatchEvent(new CustomEvent("ensemble:page-comment")); }}><MessageSquare size={13} />Comment</MenuItem>
+                {!record.description ? <MenuItem onClick={() => { close(); setEditingDescription(true); }}>Add description</MenuItem> : null}
+                <MenuItem disabled={convert.isPending} onClick={() => { close(); convert.mutate(); }}><FileText size={13} />Convert to page</MenuItem>
+                <div className="px-2 py-1"><PageBoardPicker kind="task" id={taskId} /></div>
+                <div className="px-2 py-1" onClick={close}><MakeDiagramButton text={taskDiagramPrompt(taskId, record.title)} /></div>
+                <MenuItem disabled={remove.isPending} onClick={() => { close(); remove.mutate(); }}><Trash2 size={13} />Move to Trash</MenuItem>
+              </>}
+            </Popover>
           )}
         </div>
       </div>

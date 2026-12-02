@@ -73,9 +73,12 @@ async function mount(node: React.ReactNode, hub: ReturnType<typeof fakeHub>) {
   let conflicts = 0;
   const stop = listenSaveChoices(() => { if (pendingSaveChoice()) { conflicts += 1; answerSaveChoice(null); } });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: Infinity } } });
+  await Promise.all([
+    client.fetchQuery({ queryKey: ["shell"], queryFn: api.shell }),
+    client.fetchQuery({ queryKey: ["preferences"], queryFn: api.preferences }),
+  ]);
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   await act(async () => root.render(<QueryClientProvider client={client}>{node}</QueryClientProvider>));
-  await wait(20);
   return {
     host,
     conflicts: () => conflicts,

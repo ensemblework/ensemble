@@ -164,7 +164,7 @@ export function SpacesTab() {
     <div className="space-y-4" data-settings-spaces>
       <SectionCard
         title="Spaces"
-        info="Separate workspaces for tasks, pages, files, connected apps and settings. Private until you share them in Settings → Sharing."
+        description="Spaces are private until you share them."
         actions={
           <Link href="/spaces/new" className="btn">
             <Plus size={13} />
