@@ -35,7 +35,7 @@ export type RoleTier = "cheap" | "standard" | "strong";
 
 /**
  * A template role: what it does, its instructions, how the lead hands work to it, whether it may change
- * files, the catalog skills it starts with and the model tier it needs.
+ * files, whether it is the lead's own role, the catalog skills it starts with and the model tier it needs.
  */
 export type CatalogRole = {
   id: string;
@@ -44,6 +44,8 @@ export type CatalogRole = {
   instructions: string;
   mode: AgentRoleMode;
   canEdit: boolean;
+  /** The lead's own role (the Orchestrator): the thread's agent plans with it and is never handed work. */
+  leads: boolean;
   tier: RoleTier;
   skills: string[];
 };

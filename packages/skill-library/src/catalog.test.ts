@@ -106,6 +106,7 @@ test("the orchestrator carries the default pipeline and ends its turn after hand
   assert.match(text, /After round 5, stop/);
   assert.match(text, /end your turn\. Ensemble wakes you/);
   assert.equal(catalogRole("orchestrator")!.canEdit, false);
+  assert.deepEqual(CATALOG.roles.filter((role) => role.leads).map((role) => role.id), ["orchestrator"], "the orchestrator is the one lead role");
 });
 
 test("the publisher never ships without the person's approval", () => {

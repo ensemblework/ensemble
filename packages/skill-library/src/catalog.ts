@@ -25,5 +25,5 @@ export function catalogSkillsIn(category: string): CatalogSkill[] {
  * to their Library first and passes the ids those skills got there.
  */
 export function templateRoleInput(role: CatalogRole): AgentRoleInput {
-  return { name: role.name, summary: role.summary, instructions: role.instructions, mode: role.mode, canEdit: role.canEdit };
+  return { name: role.name, summary: role.summary, instructions: role.instructions, mode: role.mode, canEdit: role.canEdit, leads: role.leads };
 }

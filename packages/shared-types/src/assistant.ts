@@ -3,6 +3,7 @@ import { ToolsOff } from "./tools-off.js";
 import { AutonomyLevel } from "./enums.js";
 import { CODE_ENGINES, ContextTier } from "./subscriptions.js";
 import { CloudPlace } from "./cloud-runs.js";
+import { TeamChoice } from "./skills.js";
 
 export const AssistantToolArea = z.enum(["tasks", "projects", "context", "skills", "reminders", "runs", "apps"]);
 export type AssistantToolArea = z.infer<typeof AssistantToolArea>;
@@ -440,6 +441,8 @@ export const RunProfile = z.object({
   toolsOff: ToolsOff.optional(),
   /** Roles (beta): this profile's agent and model per kind of delegated work, over the global ones. Used only while Roles are on. */
   roles: RoleMap.optional(),
+  /** The agent roles (`/api/roles`) a run assigned with this profile works with as a team. Unset: no team. */
+  team: TeamChoice.optional(),
   /**
    * Where runs go: the profile's computer (unset), or the agent's own cloud on the person's plan, started
    * from that computer (cloud-runs.ts, docs/43). Only for an agent whose vendor has a cloud.
@@ -622,6 +625,8 @@ export const CodeSettingsShape = z.object({
         id: z.string().uuid(),
         folder: z.string().max(1000).nullable().default(null),
         deviceId: z.string().uuid().nullable().default(null),
+        /** The team the project's new threads start with. Unset: no team. */
+        team: TeamChoice.optional(),
       }),
     )
     .max(200)
