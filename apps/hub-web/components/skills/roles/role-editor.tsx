@@ -369,7 +369,7 @@ export function RoleEditor({
         <button type="button" onClick={() => setInstructionsOpen(!instructionsOpen)} aria-expanded={instructionsOpen} aria-controls={`${id}-instructions`} className="flex items-center gap-1 text-[13px] font-medium">
           <ChevronRight size={13} className={cx("transition-transform", instructionsOpen && "rotate-90")} aria-hidden />
           Instructions
-          <span className="ml-1 font-normal text-faint">{instructions.length ? plural(instructions.length, "character") : "None"}</span>
+          <span className="ml-1 font-normal text-faint">{instructions.length ? `${instructions.length.toLocaleString("en-US")} ${instructions.length === 1 ? "character" : "characters"}` : "None"}</span>
         </button>
         {instructionsOpen ? (
           <div className="mt-2" id={`${id}-instructions`}>
