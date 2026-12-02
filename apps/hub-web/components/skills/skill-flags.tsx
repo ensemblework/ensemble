@@ -14,6 +14,7 @@ const PREVIEW_FLAGS: readonly PreviewFlag[] = [...LINE_FLAGS, "leftOut"];
 
 /** What each flag says in the preview. */
 export const FLAG_TITLES: Record<PreviewFlag, string> = {
+  loadCommands: "Runs commands when the skill loads",
   commands: "Asks the agent to run commands",
   network: "Fetches or posts to web addresses",
   secrets: "Reads keys, tokens or files outside the project",

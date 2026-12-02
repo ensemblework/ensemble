@@ -4,12 +4,13 @@ import { plural } from "@/lib/format";
 import { isScriptFile } from "./library";
 
 /** Flags a person reviews line by line (scripts and size are facts of the whole skill). */
-export type LineFlag = Extract<SkillFlagKind, "commands" | "network" | "secrets" | "approvals">;
+export type LineFlag = Extract<SkillFlagKind, "loadCommands" | "commands" | "network" | "secrets" | "approvals">;
 
-export const LINE_FLAGS: readonly LineFlag[] = ["commands", "network", "secrets", "approvals"];
+export const LINE_FLAGS: readonly LineFlag[] = ["loadCommands", "commands", "network", "secrets", "approvals"];
 
 /** The label at the end of a flagged diff row. */
 export const ROW_LABEL: Record<LineFlag, string> = {
+  loadCommands: "Runs on load",
   commands: "Runs commands",
   network: "Web address",
   secrets: "Keys or tokens",
@@ -20,6 +21,7 @@ export const ROW_LABEL: Record<LineFlag, string> = {
 export function newLinesNote(kind: LineFlag, count: number): string {
   const one = count === 1;
   const lines = plural(count, "new line");
+  if (kind === "loadCommands") return `${lines} ${one ? "runs a command" : "run commands"} when the skill loads.`;
   if (kind === "commands") return `${lines} ${one ? "asks" : "ask"} the agent to run commands.`;
   if (kind === "network") return `${lines} ${one ? "fetches or posts" : "fetch or post"} to web addresses.`;
   if (kind === "secrets") return `${lines} ${one ? "reads" : "read"} keys, tokens or files outside the project.`;

@@ -31,6 +31,10 @@ test("the diff: hunks with three lines of context, labelled by the new text's li
   assert.equal(newLinesNote("network", 2), "2 new lines fetch or post to web addresses.");
   assert.equal(newLinesNote("secrets", 1), "1 new line reads keys, tokens or files outside the project.");
   assert.equal(newLinesNote("approvals", 3), "3 new lines tell the agent to skip confirmations.");
+  assert.equal(newLinesNote("loadCommands", 1), "1 new line runs a command when the skill loads.");
+  assert.equal(newLinesNote("loadCommands", 2), "2 new lines run commands when the skill loads.");
+  const loads = flagsByLine("Intro\nThe branch is !`git branch --show-current` now.");
+  assert.deepEqual(loads.get(2), ["loadCommands"], "a command that runs as the skill loads is a line flag");
   const sha = (char: string) => char.repeat(40);
   assert.deepEqual(fileChanges(
     [{ path: "SKILL.md", size: 1, sha: sha("a") }, { path: "references/a.md", size: 1, sha: sha("b") }],

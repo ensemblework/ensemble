@@ -340,12 +340,14 @@ test("dropping a Markdown file previews it; another file says what to drop", asy
   }
 });
 
-test("front matter keys Ensemble drops are flagged in the preview", async () => {
+test("front matter keys Ensemble drops and commands that run on load are flagged in the preview", async () => {
   const view = await mount(fakeGithub([]));
   try {
-    await view.drop({ name: "SKILL.md", text: async () => "---\nname: fast\ndescription: Use when speed matters.\nmodel: opus\n---\n\n# Fast\n\nKeep it short.\n" });
+    await view.drop({ name: "SKILL.md", text: async () => "---\nname: fast\ndescription: Use when speed matters.\nmodel: opus\n---\n\n# Fast\n\nThe branch is !`git branch --show-current`.\n" });
     await until(() => /About it/.test(view.text()), "the preview");
     assert.match(view.text(), /Has settings Ensemble leaves out/);
+    assert.match(view.text(), /Runs commands when the skill loads/);
+    await view.click(/Has settings Ensemble leaves out/);
     assert.match(view.text(), /model: opusEnsemble leaves this out/);
   } finally {
     await view.done();
