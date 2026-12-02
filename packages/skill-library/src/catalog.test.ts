@@ -109,6 +109,23 @@ test("the orchestrator carries the default pipeline and ends its turn after hand
   assert.deepEqual(CATALOG.roles.filter((role) => role.leads).map((role) => role.id), ["orchestrator"], "the orchestrator is the one lead role");
 });
 
+test("roles the lead hands work to put their instructions before any skill and carry no skill that delegates", () => {
+  const delegating = ["requesting-code-review", "open-code-review-delegate", "delegate-research", "dispatching-parallel-agents", "subagent-driven-development", "iterate-pr", "finishing-a-development-branch"];
+  for (const id of delegating) assert.ok(catalogSkill(id), `${id} stays in the catalog`);
+  for (const role of CATALOG.roles.filter((item) => !item.leads)) {
+    assert.match(role.instructions, /^These instructions come before any skill: do not start sub-agents, and do not push, merge or release unless this role's instructions allow it and the person approved\.$/m, role.id);
+    for (const id of delegating) assert.ok(!role.skills.includes(id), `${role.id}: ${id}`);
+  }
+  assert.ok(catalogRole("orchestrator")!.skills.includes("delegate-research"));
+});
+
+test("the orchestrator hands the work off and starts a fresh builder after three rounds", () => {
+  const text = catalogRole("orchestrator")!.instructions;
+  assert.match(text, /From round 4, start a fresh Builder thread with `ensemble_delegate`/);
+  assert.doesNotMatch(text, /stronger model|You do not write the code yourself|clearly quicker/);
+  assert.match(text, /only when the person's message asks you to/);
+});
+
 test("the publisher never ships without the person's approval", () => {
   const publisher = catalogRole("publisher")!;
   assert.match(publisher.instructions, /Never push, open or update a pull request, merge, tag or release without the person's approval/);

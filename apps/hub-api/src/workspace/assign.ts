@@ -131,8 +131,8 @@ export const Assign = z.object({
    */
   toolsOff: ToolsOff.optional(),
   /**
-   * The agent roles (`/api/roles`) this run works with as a team: a Code thread's choice, or its run
-   * profile's. Kept on the job (`context.team`), so the next turn and a reopened thread take the latest.
+   * The agent roles (`/api/roles`) this run works with as a team, such as a Code thread's choice. Kept on
+   * the job (`context.team`), so the next turn and a reopened thread take the latest.
    */
   team: TeamChoice.optional(),
   /**
