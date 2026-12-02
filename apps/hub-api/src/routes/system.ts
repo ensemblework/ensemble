@@ -261,13 +261,16 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
 
   app.get("/api/deleted", async (request) => {
     const where = { userId: request.userId, deletedAt: { not: null } };
-    const [tasks, projects, people, skills, documents, repos, deliverables, reminders, comments, meetings, diagrams, pages] = await Promise.all([
+    const [tasks, projects, people, skills, roles, documents, repos, deliverables, reminders, comments, meetings, diagrams, pages] = await Promise.all([
       // A Code thread is in Trash only while it is in the Code tab's Bin (workspace/thread-bin.ts).
       prisma.task.findMany({ where: { ...where, ...notOutOfBin() }, select: { id: true, title: true, deletedAt: true } }),
       prisma.project.findMany({ where, select: { id: true, name: true, deletedAt: true } }),
       prisma.person.findMany({ where, select: { id: true, name: true, deletedAt: true } }),
       hasModule(request.modules, "skills")
         ? prisma.skill.findMany({ where, select: { id: true, name: true, deletedAt: true } })
+        : Promise.resolve([]),
+      hasModule(request.modules, "skills")
+        ? prisma.agentRole.findMany({ where, select: { id: true, name: true, deletedAt: true } })
         : Promise.resolve([]),
       prisma.document.findMany({ where, select: { id: true, filename: true, deletedAt: true } }),
       prisma.repo.findMany({ where, select: { id: true, fullName: true, deletedAt: true } }),
@@ -297,6 +300,7 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
       ...projects.map((row) => ({ kind: "project", id: row.id, label: row.name, deletedAt: row.deletedAt })),
       ...people.map((row) => ({ kind: "person", id: row.id, label: row.name, deletedAt: row.deletedAt })),
       ...skills.map((row) => ({ kind: "skill", id: row.id, label: row.name, deletedAt: row.deletedAt })),
+      ...roles.map((row) => ({ kind: "role", id: row.id, label: row.name, deletedAt: row.deletedAt })),
       ...documents.map((row) => ({ kind: "document", id: row.id, label: row.filename, deletedAt: row.deletedAt })),
       ...repos.map((row) => ({ kind: "repo", id: row.id, label: row.fullName, deletedAt: row.deletedAt })),
       ...deliverables.map((row) => ({ kind: "deliverable", id: row.id, label: row.title, deletedAt: row.deletedAt })),
@@ -326,6 +330,7 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
     project: prisma.project,
     person: prisma.person,
     skill: prisma.skill,
+    role: prisma.agentRole,
     document: prisma.document,
     repo: prisma.repo,
     deliverable: prisma.deliverable,
@@ -338,19 +343,19 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
   app.post("/api/deleted/restore", async (request, reply) => {
     const body = z
       .object({
-        kind: z.enum(["task", "project", "person", "skill", "document", "repo", "deliverable", "reminder", "comment", "meeting", "diagram", "page"]).optional(),
+        kind: z.enum(["task", "project", "person", "skill", "role", "document", "repo", "deliverable", "reminder", "comment", "meeting", "diagram", "page"]).optional(),
         id: z.string().optional(),
       })
       .parse(request.body ?? {});
     const where = { userId: request.userId, deletedAt: { not: null }, ...(body.id ? { id: body.id } : {}) };
-    if (body.kind === "skill" && !hasModule(request.modules, "skills")) {
+    if ((body.kind === "skill" || body.kind === "role") && !hasModule(request.modules, "skills")) {
       return reply.code(404).send({ error: MODULE_DENIED });
     }
     if (body.kind === "diagram" && !hasModule(request.modules, "diagrams")) {
       return reply.code(404).send({ error: MODULE_DENIED });
     }
     const kinds = (body.kind ? [body.kind] : (Object.keys(DELEGATES) as Array<keyof typeof DELEGATES>)).filter(
-      (kind) => (kind !== "skill" || hasModule(request.modules, "skills")) && (kind !== "diagram" || hasModule(request.modules, "diagrams")),
+      (kind) => ((kind !== "skill" && kind !== "role") || hasModule(request.modules, "skills")) && (kind !== "diagram" || hasModule(request.modules, "diagrams")),
     );
     let restored = 0;
     for (const kind of kinds) {

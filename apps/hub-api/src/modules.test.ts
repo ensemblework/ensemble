@@ -39,6 +39,9 @@ const GATED: Array<[string, string]> = [
   ["/skills", "skills"],
   ["/api/skills", "skills"],
   ["/api/skills/abc", "skills"],
+  ["/api/roles", "skills"],
+  ["/api/roles/abc", "skills"],
+  ["/api/roles/reorder", "skills"],
   ["/api/bridge/skills", "skills"],
   ["/api/bridge/skills/abc", "skills"],
 ];
