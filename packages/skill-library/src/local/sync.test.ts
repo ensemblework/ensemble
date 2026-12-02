@@ -392,6 +392,35 @@ test("the runtime and an editor key share the copy: each keeps the spaces it lis
   assert.ok(existsSync(join(root, "space-a/manifest.json")));
 });
 
+test("a space another credential rewrote is not trusted on a 304, even once the server is back to what this one saw", async () => {
+  const root = await tempRoot();
+  const a = learnedEntry("a1", "standup", "## A\n");
+  const b = learnedEntry("b1", "digest", "## B\n");
+  const reach = {
+    "Bearer dev_token": { via: "device" as const, spaces: [space("s1", [a, b], { default: true })] },
+    "Bearer ens_key": { via: "bridge" as const, spaces: [space("s1", [a, b], { default: true })] },
+  };
+  const world = sharedWorld({ a1: "## A\n", b1: "## B\n" }, reach);
+  assert.equal((await world.run(root, "Bearer dev_token")).status, "updated");
+  // b is switched off; the key's sync removes it from the shared copy.
+  reach["Bearer dev_token"].spaces = reach["Bearer ens_key"].spaces = [space("s1", [a], { default: true })];
+  assert.equal((await world.run(root, "Bearer ens_key")).status, "updated");
+  assert.ok(!existsSync(join(root, "s1/learned/digest")));
+  assert.equal((await readIndex(root)).credentials.device!.etag, undefined, "the device's ETag stood for the copy with b");
+  // b is back: the device's manifest is byte for byte what it last saw.
+  reach["Bearer dev_token"].spaces = reach["Bearer ens_key"].spaces = [space("s1", [a, b], { default: true })];
+  world.asked.length = 0;
+  const device = await world.run(root, "Bearer dev_token");
+  assert.equal(device.status, "updated");
+  assert.equal(device.skills, 2);
+  assert.ok(existsSync(join(root, "s1/learned/digest/SKILL.md")));
+  assert.deepEqual(world.asked, ["Bearer dev_token /api/devices/self/skills/manifest", "Bearer dev_token /api/devices/self/skills/b1/body"], "a's body on disk is reused");
+  // The key's ETag went the same way, and an unchanged space keeps both.
+  assert.equal((await world.run(root, "Bearer ens_key")).status, "updated");
+  assert.equal((await world.run(root, "Bearer dev_token")).status, "unchanged");
+  assert.equal((await world.run(root, "Bearer ens_key")).status, "unchanged");
+});
+
 test("keys of two accounts on one computer never remove each other's spaces, and each answers only from its own", async () => {
   const root = await tempRoot();
   const mira = learnedEntry("m1", "release-notes", "## Mira\n");
