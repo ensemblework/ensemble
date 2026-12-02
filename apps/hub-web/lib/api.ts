@@ -326,7 +326,7 @@ export async function request<T>(path: string, init?: RequestInit & { json?: unk
 export const get = <T>(path: string) => request<T>(path);
 export const post = <T>(path: string, json?: unknown) => request<T>(path, { method: "POST", json: json ?? {} });
 export const patch = <T>(path: string, json: unknown, base?: SaveObject) => request<T>(path, { method: "PATCH", json, base: base ?? knownRecords.get(path) });
-export const put = <T>(path: string, json: unknown) => serialWrite(path, () => request<T>(path, { method: "PUT", json, base: knownRecords.get(path) }));
+export const put = <T>(path: string, json: unknown, base?: SaveObject) => serialWrite(path, () => request<T>(path, { method: "PUT", json, base: base ?? knownRecords.get(path) }));
 export const del = <T>(path: string, json?: unknown) => request<T>(path, json === undefined ? { method: "DELETE" } : { method: "DELETE", json });
 
 const qs = (params: Record<string, string | number | boolean | undefined | null>) => {
@@ -1856,8 +1856,8 @@ export const api = bindClient({
   deleteRepo: (id: string) => del<void>(`/api/repos/${id}`),
   preferences: () => get<{ preferences: PreferenceRecord[] }>("/api/preferences"),
   /** `undo`: a label for the undo history (a tile layout change); the answer then names the entry. */
-  putPreference: (key: string, value: unknown, undo?: string) =>
-    put<{ preference: PreferenceRecord; undoEntryId?: string | null }>(preferencePath(key), undo ? { value, undo } : { value }),
+  putPreference: (key: string, value: unknown, undo?: string, base?: SaveObject) =>
+    put<{ preference: PreferenceRecord; undoEntryId?: string | null }>(preferencePath(key), undo ? { value, undo } : { value }, base),
   setModules: (id: string, on: boolean) => put<{ modules: string }>("/api/settings/modules", { id, on }),
   deletePreference: (key: string) => serialWrite(preferencePath(key), () => del(preferencePath(key))),
   /** `exclude: "uploads"` leaves out uploaded files; `before` is the previous page's `nextCursor`. */

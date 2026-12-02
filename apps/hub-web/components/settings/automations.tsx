@@ -2,21 +2,16 @@
 
 import type { ReactNode } from "react";
 import { SKILL_LEARNING_MIN_ITEMS, SKILL_LEARNING_WAIT_DAYS, type AutomationTier, type Settings } from "@ensemble/shared-types";
-import { tierModelName } from "@/lib/included";
 import { SectionCard, SettingRow, Toggle } from "../ui";
 import { NumberField } from "./number-field";
-import { TIERS } from "./models";
+import { TierOptions } from "./models";
 
 type Plain = Record<string, unknown>;
 
 function TierPicker({ label, value, settings, disabled, onChange }: { label: string; value: AutomationTier; settings: Settings; disabled?: boolean; onChange: (tier: AutomationTier) => void }) {
   return (
     <select aria-label={label} value={value} disabled={disabled} onChange={(event) => onChange(event.target.value as AutomationTier)} className="field w-56 truncate">
-      {TIERS.map((tier) => (
-        <option key={tier.id} value={tier.id}>
-          {tier.label.replace(" model", "")} · {tierModelName(settings.models[tier.id].provider, settings.models[tier.id].model)}
-        </option>
-      ))}
+      <TierOptions models={settings.models} />
     </select>
   );
 }
@@ -33,14 +28,12 @@ export function AutomationsSection({ settings, patch }: { settings: Settings; pa
   return (
     <SectionCard
       title="Automations"
-      description="What Ensemble does without being asked, and the model tier each uses."
-      info="A switch only stops the automatic run. Suggest tasks on a meeting, Prepare on a calendar event and the assistant still work when you ask. Notices about agent work are in Settings › Notifications › Nudges."
+      description="You can still ask the assistant to do work you turn off here."
     >
       <div className="divide-y divide-[var(--line)]">
         <SettingRow
           title="Meeting automations"
-          description="Proposed tasks after each meeting, and a brief before recurring ones."
-          info="When a transcript or notes arrive: a summary, decisions and proposed tasks that quote who asked for what; you accept or dismiss each. Before a meeting whose series has notes: a short brief of last time, your open work from it and what others owe. Meetings of a series share a project."
+          description="Summarize meeting notes, propose tasks for review and prepare briefs for recurring meetings."
         >
           <Controls>
             <TierPicker label="Model for meeting automations" value={auto.meetings.tier} settings={settings} disabled={!auto.meetings.enabled} onChange={(tier) => set({ meetings: { tier } })} />
@@ -63,8 +56,8 @@ export function AutomationsSection({ settings, patch }: { settings: Settings; pa
         </SettingRow>
         <SettingRow
           title="Learn skills from finished work"
-          description="How you write PRs, emails and reports."
-          info={`Once at least ${SKILL_LEARNING_MIN_ITEMS} completed tasks and deliverables are past the completed window (Data retention), Ensemble reads them to add or update your skills, then moves them to Trash. Off: they move to Trash unread. If the model cannot answer (an AI plan on a computer that is offline), learning waits; after ${SKILL_LEARNING_WAIT_DAYS} days it uses your lower tiers, then a model included with your account, and says which.`}
+          description="Update your skills before completed work moves to Trash."
+          info={`Learning starts when ${SKILL_LEARNING_MIN_ITEMS} items pass their retention window. If the model is unavailable for ${SKILL_LEARNING_WAIT_DAYS} days, Ensemble tries lower tiers, then an included model. Turning learning off moves expired work to Trash unread.`}
         >
           <Controls>
             <TierPicker label="Model for learning skills" value={auto.skillLearning.tier} settings={settings} disabled={!auto.skillLearning.enabled} onChange={(tier) => set({ skillLearning: { tier } })} />

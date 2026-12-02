@@ -180,6 +180,12 @@ test("the live Today proposal inbox handles M/A/L/D and uses the saved default p
   const press = (key: string) => pressOn(host.querySelector("[data-proposal-open]")!, key);
   try {
     await act(async () => root.render(<QueryClientProvider client={client}><ProposalsWidget /></QueryClientProvider>));
+    const shortcuts = [...host.querySelectorAll("button[aria-keyshortcuts]")];
+    assert.deepEqual(shortcuts.map((button) => [
+      button.textContent?.trim(),
+      button.getAttribute("aria-keyshortcuts"),
+      button.querySelector('kbd[aria-hidden="true"]')?.textContent,
+    ]), [["Me M", "M", "M"], ["Agent A", "A", "A"], ["Later L", "L", "L"], ["Drop D", "D", "D"]]);
     await press("m");
     assert.ok(calls.some((call) => call.path === "/api/tasks/proposal" && call.body.owner === "me" && call.body.status === "todo"));
     await press("l");

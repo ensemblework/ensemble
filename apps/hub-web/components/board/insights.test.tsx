@@ -12,6 +12,7 @@ import { BoardWidgets } from "./board-widgets";
 import type { BoardPage, PageBoardRecord, PageBoardTile } from "@ensemble/shared-types";
 
 (globalThis as { React?: typeof React }).React = React;
+globalThis.CSS ??= { escape: (value: string) => value } as typeof CSS;
 const now = new Date(2026, 9, 11, 12).getTime();
 const who = { me: "member", ownerId: "owner" };
 const base = insightSamples("engineer", new Date(now))[0]!;
@@ -24,13 +25,17 @@ test("custom board charts use that board's column names and counts, and tile cha
   };
   const pages: BoardPage[] = ["a", "b"].map((id) => ({ id, title: `Experiment ${id}`, kind: "page", columnId: "experiment", boardOrder: 0, createdAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() }));
   const changes: PageBoardTile[][] = [];
-  const view = await mount(<BoardWidgets board={board} pages={pages} editable pending={false} onChange={(tiles) => changes.push(tiles)} />);
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, gcTime: Infinity } } });
+  client.setQueryData(["preferences"], { preferences: [] });
+  client.setQueryData(["shell"], { user: { id: "owner" } });
+  const view = await mount(<QueryClientProvider client={client}><BoardWidgets board={board} pages={pages} editable onChange={(tiles) => changes.push(tiles)} /></QueryClientProvider>);
   try {
     assert.ok(view.host.querySelector('[role="img"][aria-label="On-going experiments: 2, Results: 0"]'));
     assert.equal(view.host.textContent?.includes("In progress"), false);
-    await click(view.host.querySelector('[aria-label="Remove By column tile"]'));
+    await click(view.host.querySelector('[aria-label="Options for By column"]'));
+    await click(button("Remove tile"));
     assert.deepEqual(changes, [["flow"]]);
-  } finally { await view.done(); }
+  } finally { await view.done(); client.clear(); }
 });
 
 test("Me follows the viewer and assignment, including legacy shared tasks", () => {

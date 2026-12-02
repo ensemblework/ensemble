@@ -141,7 +141,8 @@ test("a title changed elsewhere is kept by the next edit", async () => {
   }
 });
 
-test("Today's cue shows the notes formatted with Open notes, the day of a meeting that is not today, and no attach prompt", async () => {
+test("Today's cue shows the notes formatted with Open notes, the day of a meeting that is not today, and no attach prompt", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-03-19T12:00:00Z") });
   const cue = {
     kind: "follow_up", artifactId: "evt-1", title: "Relay sync", start: new Date(Date.now() - 26 * 3_600_000).toISOString(), attendees: [], decisions: [], openTasks: [], prep: null, previous: null,
     session: { id: "s-cue", status: "live", notes: "## Agenda\n\nShip the [@Priya](ensemble://person/p1) fix", attachState: "pending" },

@@ -1,6 +1,6 @@
 "use client";
 import { useAssistantSurface } from "@/lib/assistant-surface";
-import { InfoTip, Skeleton } from "@/components/ui";
+import { Skeleton } from "@/components/ui";
 
 import { Fragment, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tan
 import { useRouter } from "next/navigation";
 import { api, type DeskLive } from "@/lib/api";
 import { useSpaceAccess } from "@/lib/access";
+import { writePreference } from "@/lib/preference-write";
 import { resolveExtras } from "@/lib/desk-extras";
 import { lensSections, TileBody, tileHref } from "./live-board";
 import {
@@ -29,6 +30,7 @@ import {
   ScanLine,
   Users,
   Compass,
+  X,
 } from "lucide-react";
 import type { DeskId } from "./desks";
 import { DESKS } from "./desks";
@@ -42,7 +44,7 @@ import type { LucideIcon } from "lucide-react";
 import { Drafts } from "./widgets/legal";
 import { CiteGraph } from "./widgets/research";
 import "./desk.css";
-import { selectedContextTabs, CONTEXT_DESCRIPTIONS, PROFILE_CONTEXT, tabKey } from "./context-tabs";
+import { selectedContextTabs, PROFILE_CONTEXT, tabKey } from "./context-tabs";
 import { deskRole } from "./tile-catalog";
 import { AddRepositoryDialog, CustomizeContext, MockServices, mockServices, AssignmentsPanel } from "./context-customize";
 import { contextTabHref, useLensTab } from "./lens-tab";
@@ -225,6 +227,16 @@ export function ContextLens({ deskId, state, initialTab = null, search = "", who
   const router = useRouter();
   const access = useSpaceAccess();
   const shell = useQuery({ queryKey: ["shell"], queryFn: api.shell, staleTime: 30_000 });
+  const client = useQueryClient();
+  const toast = useToast();
+  const customizeButton = useRef<HTMLButtonElement>(null);
+  const spaceId = shell.data?.space?.id ?? shell.data?.user.id;
+  // ui.* is personal even in a shared space. Include the space because UI preferences can sync across spaces.
+  const startKey = spaceId && `ui.context.get-started.dismissed.${spaceId}.${deskId}`;
+  const startDismissed = prefs.data?.preferences.find((row) => row.key === startKey)?.value === true;
+  const setStartDismissed = startKey && prefs.isSuccess && shell.isSuccess
+    ? (value: boolean) => void writePreference(client, startKey, value).catch((error: Error) => toast(error.message, { tone: "error" }))
+    : undefined;
   const role = deskRole(deskId, shell.data?.onboardingTemplateId);
   const pinned = selectedContextTabs(role, prefs.data?.preferences.find(row => row.key === `context.tabs.${role}`)?.value);
   // A link to one of the profile's tabs (a tile's View all) opens it while it is open, pinned or not.
@@ -304,7 +316,18 @@ export function ContextLens({ deskId, state, initialTab = null, search = "", who
             {label}
           </button>
         ))}
-      </div><InfoTip label={`About ${active}`} text={CONTEXT_DESCRIPTIONS[active]} /><CustomizeContext role={role} tabs={pinned} ready={prefs.isSuccess && shell.isSuccess}/></div>
+      </div>
+        <CustomizeContext
+          role={role}
+          tabs={pinned}
+          ready={prefs.isSuccess && shell.isSuccess}
+          triggerRef={customizeButton}
+          onRestoreGetStarted={state !== "populated" && startDismissed && setStartDismissed ? () => {
+            setStartDismissed(false);
+            choose("Overview");
+          } : undefined}
+        />
+      </div>
       {tabKey(active) === "people" ? (
         <div data-lens-panel="people"><PeopleTab key={`${search}|${who}`} initialSearch={search} who={who} onClearWho={() => clearParams("who")} /></div>
       ) : tabKey(active) === "projects" ? (
@@ -312,7 +335,7 @@ export function ContextLens({ deskId, state, initialTab = null, search = "", who
       ) : tabKey(active) === "graph" ? (
         <div data-lens-panel="graph" data-lens-graph style={{ height: "min(72vh, 720px)" }}><GraphTab contextTabs={tabs} contextNodes={graphExtras} mockServices={tabs.includes("Mocks") ? mocks : []} /></div>
       ) : (
-      <div className="bento" data-lens-panel={tabKey(active)}>
+      <div className={active === "Overview" && state !== "populated" ? "lens-overview" : "bento"} data-lens-panel={tabKey(active)}>
         {repoSearch ? <div className="col-span-full"><FilterChip label={`Repositories matching “${search.trim()}”`} onClear={() => clearParams("search")} /></div> : null}
         {active === "Assignments" && role === "student" ? <AssignmentsPanel rows={live.data?.tasks ?? []}/> : null}
         {active === "Mocks" && role === "engineer" ? <MockServices rows={mocks}/> : null}
@@ -330,6 +353,11 @@ export function ContextLens({ deskId, state, initialTab = null, search = "", who
               sections={sections}
               live={live.data}
               ready={live.isSuccess}
+              showGetStarted={!startDismissed && !shell.isPending && !prefs.isPending}
+              onDismissGetStarted={setStartDismissed ? () => {
+                customizeButton.current?.focus();
+                setStartDismissed(true);
+              } : undefined}
               onPeople={() => choose("People")}
               onTab={choose}
               onSection={(kind) => router.push(`/today?form=${encodeURIComponent(kind)}`)}
@@ -489,7 +517,7 @@ type Section = ReturnType<typeof lensSections>[number];
 type Starter = { key: string; icon: LucideIcon; label: string; run?: () => void };
 
 /** Overview lanes with nothing in them, as one row of first steps instead of a wall of empty tiles. */
-function GetStarted({ items }: { items: Starter[] }) {
+function GetStarted({ items, onDismiss }: { items: Starter[]; onDismiss?: () => void }) {
   return (
     <section className="lens-start" data-lens-start aria-label="Get started">
       <div className="lens-start-head">
@@ -506,6 +534,11 @@ function GetStarted({ items }: { items: Starter[] }) {
           );
         })}
       </div>
+      {onDismiss && (
+        <button type="button" className="icon-btn tap-area lens-start-dismiss" aria-label="Dismiss Get started" title="Dismiss Get started. Restore it in Add a tab." onClick={onDismiss}>
+          <X size={15} aria-hidden="true" />
+        </button>
+      )}
     </section>
   );
 }
@@ -517,7 +550,7 @@ const START_LABEL: Record<string, string> = { repos: "Add a repo", reviews: "Add
  * The live tiles of one Context tab, arranged by the person: moved, resized, hidden.
  * Saved per desk and tab as `desk.context.<desk>.<tab>`. On Overview, empty tiles fold into Get started.
  */
-function ArrangedLens({ deskId, tab, tabs, sections, live, ready, onPeople, onTab, onSection, selected = "", canAddRepo = false }: { deskId: DeskId; tab: string; tabs: string[]; sections: Section[]; live: DeskLive | undefined; ready: boolean; onPeople: () => void; onTab: (label: string) => void; onSection: (kind: string) => void; selected?: string; canAddRepo?: boolean }) {
+function ArrangedLens({ deskId, tab, tabs, sections, live, ready, showGetStarted, onDismissGetStarted, onPeople, onTab, onSection, selected = "", canAddRepo = false }: { deskId: DeskId; tab: string; tabs: string[]; sections: Section[]; live: DeskLive | undefined; ready: boolean; showGetStarted: boolean; onDismissGetStarted?: () => void; onPeople: () => void; onTab: (label: string) => void; onSection: (kind: string) => void; selected?: string; canAddRepo?: boolean }) {
   // Today is the space owner's own: someone it is shared with is not sent there.
   const guest = useSpaceAccess().guest;
   const router = useRouter();
@@ -583,26 +616,27 @@ function ArrangedLens({ deskId, tab, tabs, sections, live, ready, onPeople, onTa
     }
   }
   const drawn = shown.filter((spec) => !empty(spec));
+  const tileViews = drawn.map((spec) => {
+    const size = tiles.sizeOf(spec);
+    const control = tiles.controls(spec);
+    if (spec.key === "people") return <LivePeople key={spec.key} people={people} onOpen={onPeople} onPerson={openPerson} size={size} control={control} />;
+    if (spec.key === "projects") return <LiveProjects key={spec.key} projects={projects} total={Math.max(projects.length, feed.data?.projectTotal ?? 0)} ready={feed.isSuccess} size={size} control={control} onAll={() => (hasTab("Projects") ? onTab("Projects") : router.push("/context?tab=projects"))} onNew={newProject} />;
+    if (spec.key === "artifacts") return <LiveArtifacts key={spec.key} rows={artifacts} ready={ready} size={size} control={control} />;
+    const section = byKey.get(spec.key);
+    if (!section) return null;
+    const count = live && section.filled ? (section.spec.count?.(live) ?? section.rows.length) : 0;
+    // Repositories are added here (Today's Repos tile adds a review), by the space's owner only: `POST /api/repos` is the owner's.
+    const addsRepo = canAddRepo && section.spec.key === "repos";
+    return (
+      <Tile key={spec.key} title={section.title} icon={section.icon} c={size.c} r={size.r} {...control} meta={count ? String(count) : undefined} onAdd={addsRepo && section.filled ? () => setAddingRepo(true) : undefined} ghost={!ready || section.filled ? false : { label: `Nothing in ${section.title.toLowerCase()} yet`, ...(addsRepo ? { action: "Add repository", kind: section.kind, onAction: () => setAddingRepo(true) } : guest ? {} : { action: "Add it on Today", kind: section.kind, onAction: () => onSection(section.kind) }) }}>
+        {!ready ? <TileLoading /> : section.filled && live ? <TileBody spec={{ ...section.spec, c: size.c, r: size.r, hero: false }} live={live} href={tileHref(section.spec.key) === contextTabHref(tab) ? null : undefined} selected={selected || undefined} /> : null}
+      </Tile>
+    );
+  });
   return (
     <>
-      {drawn.map((spec) => {
-        const size = tiles.sizeOf(spec);
-        const control = tiles.controls(spec);
-        if (spec.key === "people") return <LivePeople key={spec.key} people={people} onOpen={onPeople} onPerson={openPerson} size={size} control={control} />;
-        if (spec.key === "projects") return <LiveProjects key={spec.key} projects={projects} total={Math.max(projects.length, feed.data?.projectTotal ?? 0)} ready={feed.isSuccess} size={size} control={control} onAll={() => (hasTab("Projects") ? onTab("Projects") : router.push("/context?tab=projects"))} onNew={newProject} />;
-        if (spec.key === "artifacts") return <LiveArtifacts key={spec.key} rows={artifacts} ready={ready} size={size} control={control} />;
-        const section = byKey.get(spec.key);
-        if (!section) return null;
-        const count = live && section.filled ? (section.spec.count?.(live) ?? section.rows.length) : 0;
-        // Repositories are added here (Today's Repos tile adds a review), by the space's owner only: `POST /api/repos` is the owner's.
-        const addsRepo = canAddRepo && section.spec.key === "repos";
-        return (
-          <Tile key={spec.key} title={section.title} icon={section.icon} c={size.c} r={size.r} {...control} meta={count ? String(count) : undefined} onAdd={addsRepo && section.filled ? () => setAddingRepo(true) : undefined} ghost={!ready || section.filled ? false : { label: `Nothing in ${section.title.toLowerCase()} yet`, ...(addsRepo ? { action: "Add repository", kind: section.kind, onAction: () => setAddingRepo(true) } : guest ? {} : { action: "Add it on Today", kind: section.kind, onAction: () => onSection(section.kind) }) }}>
-            {!ready ? <TileLoading /> : section.filled && live ? <TileBody spec={{ ...section.spec, c: size.c, r: size.r, hero: false }} live={live} href={tileHref(section.spec.key) === contextTabHref(tab) ? null : undefined} selected={selected || undefined} /> : null}
-          </Tile>
-        );
-      })}
-      {starters.length ? <GetStarted items={starters} /> : null}
+      {overview && tileViews.length > 0 ? <div className="bento">{tileViews}</div> : tileViews}
+      {showGetStarted && starters.length > 0 ? <GetStarted items={starters} onDismiss={onDismissGetStarted} /> : null}
       {canAddRepo ? <AddRepositoryDialog open={addingRepo} onClose={() => setAddingRepo(false)} /> : null}
       {hidden.length || customized ? (
         <div className="lens-hidden" style={{ gridColumn: "1 / -1" }} data-lens-hidden>

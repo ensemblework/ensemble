@@ -1,8 +1,9 @@
 "use client";
 
 import type { TileSize } from "@ensemble/shared-types/desk-layout";
+import { BoardOverviewTile } from "./board-overview-tile";
 import type { TileControls } from "../desk/arrange";
-import { ArrowUpRight, Plus, X } from "lucide-react";
+import { ArrowUpRight, Plus } from "lucide-react";
 import type { TaskRecord } from "@/lib/api";
 import type { Role } from "../onboarding/roles";
 import { INSIGHT_CATALOG, insightTitle } from "./insight-catalog";
@@ -14,14 +15,14 @@ const OWNER_LABELS = { me: "Me", agent: "Agent", team: "Teammates", unassigned: 
 const same = (a: BoardFocus | null, b: BoardFocus) => JSON.stringify(a) === JSON.stringify(b);
 
 type Props = {
-  id: InsightId; role: Role; tasks: TaskRecord[]; who: OwnerContext; now: number; cap: number; focus?: BoardFocus | null; onFocus: (focus: BoardFocus | null) => void; onOpen?: (id: string) => void; onIdea?: () => void; onRemove?: () => void; preview?: boolean;
+  id: InsightId; role: Role; tasks: TaskRecord[]; who: OwnerContext; now: number; cap: number; focus?: BoardFocus | null; onFocus: (focus: BoardFocus | null) => void; onOpen?: (id: string) => void; onIdea?: () => void; preview?: boolean;
   /** On the board: its place in the 12-column overview grid. */
   size?: TileSize;
   /** Move grip, ⋯ menu (size, Remove tile) and resize corner, as on a Today tile. */
   control?: TileControls;
 };
 
-export function InsightTile({ id, role, tasks: raw, who, now, cap, focus = null, onFocus, onOpen, onIdea, onRemove, preview, size, control }: Props) {
+export function InsightTile({ id, role, tasks: raw, who, now, cap, focus = null, onFocus, onOpen, onIdea, preview, size, control }: Props) {
   const spec = INSIGHT_CATALOG[id];
   const Icon = spec.icon;
   const tasks = boardTasks(raw), open = openTasks(tasks);
@@ -69,15 +70,8 @@ export function InsightTile({ id, role, tasks: raw, who, now, cap, focus = null,
   }
   const title = insightTitle(id, role);
   return (
-    <section {...control?.attrs} className="board-insight" data-board-insight={id} data-desk-key={control?.deskKey} aria-label={title} style={size ? { gridColumn: `span ${size.c}`, gridRow: `span ${size.r}` } : undefined}>
-      <header>
-        {control?.grip}
-        <Icon size={14} />
-        <h3>{title}</h3>
-        {control?.options ? <span className="insight-acts">{control.options}</span> : onRemove ? <button type="button" aria-label={`Remove ${title} tile`} onClick={onRemove}><X size={12} /></button> : null}
-      </header>
+    <BoardOverviewTile id={id} title={title} icon={Icon} size={size} control={control}>
       <div className="insight-content">{body}</div>
-      {control?.corner}
-    </section>
+    </BoardOverviewTile>
   );
 }

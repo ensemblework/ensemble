@@ -99,7 +99,7 @@ Retention deletes entries older than 30 days each day (`deleteOldAiActivity`, §
 
 | Path | Control |
 | --- | --- |
-| Hub assistant local writes | Per-tool classification, allowed write areas, module and sharing checks. Default write policy "Just do it": Hub writes run at once and are undoable; connected-app writes, settings and agent assignments always wait for Apply |
+| Hub assistant local writes | Per-tool classification, allowed write areas, module and sharing checks. Default write policy "Apply now (with Undo)": Hub writes run at once and are undoable; connected-app writes, settings and agent assignments always wait for Apply |
 | Sensitive assistant actions | Calendar/app writes, dependent workflows, skills and settings changes go through their tool's Apply path |
 | Connected MCP writes | Server/tool enablement, schema validation and confirmation; read-only annotations affect classification but grant nothing |
 | Assigned research/code jobs | Saved run profile, tools, folder trust, Ask / Review only / Unattended mode, sandbox, network and Git permissions, budgets |

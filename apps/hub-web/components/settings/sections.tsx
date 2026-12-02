@@ -38,7 +38,7 @@ export function AutonomySection({ settings, patch }: Props) {
   const orchestration = settings.orchestration;
   const set = (value: Partial<Settings["orchestration"]>) => patch({ orchestration: value });
   return (
-    <SectionCard title="Autonomy" description="How much agents do before they ask you." info="The default for new tasks; override it when assigning. At every level, anything leaving your domain or mentioning money, legal or HR matters still needs your approval.">
+    <SectionCard title="Autonomy" info="You can override the default when assigning a task. Actions outside your domain or involving money, legal or HR matters always need approval.">
       <div className="divide-y divide-[var(--line)]">
         <SettingRow title="Default autonomy" description={AUTONOMY[settings.autonomy as keyof typeof AUTONOMY] ?? ""}>
           <select aria-label="Autonomy level" value={settings.autonomy} onChange={(event) => patch({ autonomy: event.target.value })} className="field w-32">
@@ -52,7 +52,7 @@ export function AutonomySection({ settings, patch }: Props) {
         </SettingRow>
         <SettingRow
           title="Run commands in the Ensemble workspace without asking"
-          info="Skip command prompts in the trusted Ensemble workspace. Other folders keep their own trust rules."
+          description="Other folders keep their own trust rules."
         >
           <Toggle label="Run without asking" checked={orchestration.runWithoutAsking} onChange={(runWithoutAsking) => set({ runWithoutAsking })} />
         </SettingRow>
@@ -102,15 +102,15 @@ export function TaskLimitsSection({ settings, patch }: Props) {
     />
   );
   return (
-    <SectionCard title="Task limits" description="Agent tasks queue in the order you assign them." info="Work in the same project or folder runs one task at a time. A question that has waited long can release one extra slot.">
+    <SectionCard title="Task limits" description="Tasks keep their progress when they reach a limit.">
       <div className="divide-y divide-[var(--line)]">
-        <SettingRow title="Tasks that run at once" description="Tasks in the same project or folder wait their turn.">
+        <SettingRow title="Tasks that run at once" description="Tasks in the same project or folder wait their turn." info="A task waiting for your answer can free one extra slot.">
           <NumberField label="Tasks that run at once" min={1} max={8} value={orchestration.maxConcurrentJobs} onChange={(maxConcurrentJobs) => set({ maxConcurrentJobs })} />
         </SettingRow>
-        <SettingRow title="Model turns per task" description="Empty: no limit." info="With a limit, a task stops there and keeps its progress. A coding agent (Claude Code) gets it as its own turn limit. You can set one for a single task when you assign it.">
+        <SettingRow title="Model turns per task" description="You can override this limit when assigning a task.">
           {limit("maxTurns", 5, 200, "turns")}
         </SettingRow>
-        <SettingRow title="Minutes per task" description="Empty: no limit." info="With a limit, a slower task stops and its work is kept. Time waiting for your answer on a card does not count.">
+        <SettingRow title="Minutes per task" description="Time spent waiting for your answer is excluded.">
           {limit("maxMinutes", 5, 480, "min")}
         </SettingRow>
       </div>
@@ -136,13 +136,12 @@ export function SandboxSection({ settings, patch }: Props) {
         >
           <Toggle label="Sandbox by default" checked={orchestration.defaultExecution === "sandbox"} onChange={(on) => set({ defaultExecution: on ? "sandbox" : "native" })} />
         </SettingRow>
-        <SettingRow title="Internet for agent commands" description="For cloning, installing packages and the web." info="The default for new tasks. Turn it off for tasks whose inputs you do not trust.">
+        <SettingRow title="Internet for agent commands" description="Allows downloads, including repositories and packages.">
           <Toggle label="Sandbox network" checked={orchestration.sandboxNetwork} onChange={(sandboxNetwork) => set({ sandboxNetwork })} />
         </SettingRow>
         </>}
         <SettingRow
           title="Outside the Ensemble workspace"
-          description="Your folders beyond the workspace."
           info="Inside the workspace a task may read any folder, and asks once before changing one (Run unattended does not ask). Beyond it: Read only reads freely and asks once per folder before changing it; Read and write permits both; No access asks before reading too. Keys, system files and Ensemble's own code stay off limits."
         >
           <select
@@ -166,26 +165,23 @@ export function AgentSessionsSection({ settings, patch }: Props) {
   const orchestration = settings.orchestration;
   const set: OrchestrationSet = (value) => patch({ orchestration: value });
   return (
-    <SectionCard title="Agent sessions" description="How your own agent keeps a project's work together.">
+    <SectionCard title="Agent sessions">
       <div className="divide-y divide-[var(--line)]">
         <SettingRow
           title="One folder per project"
-          description="Your agent sees a project's tasks together."
-          info="Your own agent (Claude Code, Codex, Cursor, Copilot…) works on a project's tasks in one folder named after the project, so its app shows them together. The project's brief is kept in the folder's AGENTS.md and CLAUDE.md and rewritten when you change the project."
+          description="Tasks share a folder with the project's current brief."
         >
           <Toggle label="A project's tasks share the project's folder" checked={orchestration.projectFolders} onChange={(projectFolders) => set({ projectFolders })} />
         </SettingRow>
         <SettingRow
           title="Continue a fitting agent session"
-          description="A related task picks up where the agent left off."
-          info="A new task goes on in one of the agent's sessions on that computer when it clearly fits: it mentions or depends on a task done there, shares its deliverable or meeting, or names the same files and topic. The agent keeps what it learned. Only within one project, and never when the session is nearly full. Assign › More options starts a new session instead."
+          description="Related tasks reuse a session in the same project. Choose a fresh session in Assign."
         >
           <Toggle label="Continue a fitting agent session" checked={orchestration.linkedSessions} onChange={(linkedSessions) => set({ linkedSessions })} />
         </SettingRow>
         <SettingRow
           title="Clean up agent sessions"
-          description="Once their tasks are gone. Project files stay."
-          info="Deletes the agent's saved conversation once all its tasks are deleted, or retired after the completed window (Settings › Data › Data retention)."
+          description="Delete conversations once all their tasks are deleted or retired. Project files stay."
         >
           <Toggle label="Clean up agent sessions" checked={orchestration.cleanSessions} onChange={(cleanSessions) => set({ cleanSessions })} />
         </SettingRow>
@@ -251,10 +247,10 @@ export function PromptsSection() {
 export function QuietHoursSection({ settings, patch }: Props) {
   const on = settings.quietHours.enabled;
   return (
-    <SectionCard title="Quiet hours" description="Notifications wait until the end of quiet hours." info="Nothing is lost: what arrives meanwhile is in the bell when quiet hours end, and the morning digest carries it over. Times are in your time zone (Settings › Account).">
+    <SectionCard title="Quiet hours" description="Notifications wait until quiet hours end. Times are local to this computer.">
       <span id="quiet-hours" className="block scroll-mt-6" aria-hidden />
       <div className="divide-y divide-[var(--line)]">
-        <SettingRow title="Hold notifications" description={on ? `Every day from ${settings.quietHours.from} to ${settings.quietHours.until}.` : "Off: notifications arrive at any hour."}>
+        <SettingRow title="Hold notifications">
           <Toggle label="Quiet hours" checked={on} onChange={(enabled) => patch({ quietHours: { enabled } })} />
         </SettingRow>
         <SettingRow title="From">
@@ -282,7 +278,6 @@ export function RetentionSection({ settings, patch }: Props) {
   return (
     <SectionCard
       title="Data retention"
-      description="How long things are kept, and how much is shown."
       info={`Trash and completed work run on separate clocks; active work is never purged. Once ${SKILL_LEARNING_MIN_ITEMS} completed items pass their window, Ensemble learns your skills from them (Settings › Assistant › Automations), then moves them to Trash.`}
     >
       <div className="divide-y divide-[var(--line)]">
@@ -313,7 +308,7 @@ export function RetentionSection({ settings, patch }: Props) {
             ))}
           </select>
         </SettingRow>
-        <SettingRow title="Finished tasks on the Context graph" info="Zero hides them until All completed is ticked on the graph.">
+        <SettingRow title="Finished tasks on the Context graph" description="Set to 0 to show them only under All completed.">
           <NumberField label="Context review days" min={0} max={365} unit="days" value={settings.contextReviewDays} onChange={(contextReviewDays) => patch({ contextReviewDays })} />
         </SettingRow>
         <SettingRow title="Undo history">
@@ -379,7 +374,6 @@ export function RemindersSection({ settings, patch }: Props) {
   return (
     <SectionCard
       title="Notifications on this device"
-      info="Uses this platform’s notification permissions and focus settings. The bell in Ensemble shows every notification either way."
       description={desktop ? "Native reminders while the Ensemble app is running." : "Reminders while an Ensemble tab is open in this browser."}
       actions={action}
     >
@@ -452,7 +446,7 @@ export function TerminalSection({ settings, patch }: Props) {
   };
   if (!codeOn) return null;
   return (
-    <SectionCard title="Terminal and commits" description="The folders Code uses, its terminal, and how agents commit." info="The terminal in the Code tab is for you only: it opens in your signed-in browser, never for a key, agent or the assistant. It runs an allow-list of commands one at a time, each in the sandbox, confined to the folder it is in.">
+    <SectionCard title="Terminal and commits" info="Only your signed-in browser can open the Code terminal. It runs approved commands one at a time, sandboxed in the selected folder.">
       {desktop ? (
         <div role="note" data-testid="terminal-desktop-note" className="mb-3 rounded-md border border-warn/50 bg-panel px-3 py-2 text-[12.5px]">
           <div className="font-medium">{TERMINAL_DESKTOP_TITLE}</div>
@@ -501,7 +495,7 @@ export function TerminalSection({ settings, patch }: Props) {
         <SettingRow title="Branch prefix for agent work">
           <BranchPrefixField value={terminal.branchPrefix} onSave={(branchPrefix) => patch({ terminal: { branchPrefix } })} />
         </SettingRow>
-        <SettingRow title="Sign commits" description="Passes -S to git commit." info="Requires a signing key in your git config.">
+        <SettingRow title="Sign commits" description="Requires a signing key in your Git config.">
           <Toggle label="Sign commits" checked={terminal.signCommits} onChange={(signCommits) => patch({ terminal: { signCommits } })} />
         </SettingRow>
       </div>
@@ -604,7 +598,7 @@ export function IdentitySection({ settings, patch }: Props) {
   useEffect(() => setEmail(settings.email), [settings.email]);
   const emailError = left && !isEmailAddress(email) ? "Enter an email address like name@example.com." : null;
   return (
-    <SectionCard title="Time zone and email" info="Ensemble follows this computer's time zone for today, due dates, weeks, reminders, scheduled tasks, the morning brief and quiet hours. The email confirms sensitive workspace changes; it does not change the email you sign in with.">
+    <SectionCard title="Time zone and email">
       <div className="divide-y divide-[var(--line)]">
         <SettingRow title="Time zone" description="Follows this computer.">
           <span id="settings-timezone" className="w-64 max-w-full truncate text-right text-[13px] text-ink">{timeZoneLabel(browserTimeZone() ?? canonicalTimeZone(settings.timezone))}</span>
@@ -792,7 +786,7 @@ export function DeleteDataSection({ settings: _settings, children }: { settings:
 export function RoutinesSection({ settings, patch }: Props) {
   const on = settings.routines?.enabled !== false;
   return (
-    <SectionCard title="Routines" description="Work the assistant does on a schedule; each result arrives in the bell." info="Routines use your apps and your settings. Off: none run, and Routines leaves the sidebar.">
+    <SectionCard title="Routines" description="Scheduled results arrive in the bell.">
       <SettingRow
         title="Run my routines"
         description={
@@ -805,7 +799,7 @@ export function RoutinesSection({ settings, patch }: Props) {
               .
             </>
           ) : (
-            "Off: none run, and Routines leaves the sidebar."
+            "Routines are paused and hidden from the sidebar."
           )
         }
       >
@@ -819,15 +813,15 @@ export function RoutinesSection({ settings, patch }: Props) {
 export function NudgesSection({ settings, patch }: Props) {
   const quiet = settings.staleNudge.enabled;
   return (
-    <SectionCard title="Nudges" description="Notes in the bell when work waits for you." info="Items left alone, and due items that were never started, ask if they are still relevant: keep, snooze, done, or Trash.">
+    <SectionCard title="Nudges" description="These reminders appear in the bell.">
       <div className="divide-y divide-[var(--line)]">
-        <SettingRow title="Tell me when agent work waits for review" description="When an agent finishes a task and its work waits for you.">
+        <SettingRow title="Tell me when agent work waits for review">
           <Toggle label="Tell me when agent work waits for review" checked={settings.automations.reviewNotices} onChange={(reviewNotices) => patch({ automations: { reviewNotices } })} />
         </SettingRow>
-        <SettingRow title="Ask when work goes quiet" description="Asks whether work left alone still matters.">
+        <SettingRow title="Ask when work goes quiet" description="Includes untouched items and due items you haven’t started.">
           <Toggle label="Quiet nudges" checked={quiet} onChange={(enabled) => patch({ staleNudge: { enabled } })} />
         </SettingRow>
-        <SettingRow title="Untouched for" description={quiet ? "How long an item sits before it asks." : "Turn on Ask when work goes quiet to use this."}>
+        <SettingRow title="Untouched for" description={quiet ? undefined : "Turn on Ask when work goes quiet to use this."}>
           <NumberField label="Days before a quiet nudge" min={1} max={180} unit="days" disabled={!quiet} value={settings.staleNudge.untouchedDays} onChange={(untouchedDays) => patch({ staleNudge: { untouchedDays } })} />
         </SettingRow>
       </div>

@@ -75,7 +75,6 @@ function RemoteMacSettings() {
     <SectionCard
       title={mac?.platform === "macos" ? "This Mac" : "This computer"}
       description="Pair with Ensemble on the web to run its tasks here."
-      info="Pair with Ensemble on the web, then choose whether tasks assigned there may run on this computer. The switch stays off until you turn it on here."
     >
       <div className="mb-3 flex items-center gap-2 text-[13px]" data-testid="remote-status">
         <span className={mac?.online ? "h-2 w-2 rounded-full bg-ok" : "h-2 w-2 rounded-full bg-faint"} data-testid="remote-online" data-online={mac?.online ? "yes" : "no"} />
@@ -114,7 +113,7 @@ function RemoteMacSettings() {
       </div>
       {mac && !mac.paired ? <p className="mt-3 text-[12px] text-muted">Pair this computer to turn on the switches below.</p> : null}
       <div className="mt-2 divide-y divide-[var(--line)]">
-      <SettingRow title="Allow remote tasks" description="Web tasks run here, under the same rules." info="Tasks assigned on the web run on this computer, with this computer's model key and the same checks as tasks you start here. Off until you turn it on.">
+      <SettingRow title="Allow remote tasks" description="Tasks from the web use this computer’s model key and checks.">
         <Toggle checked={Boolean(mac?.enabled)} disabled={!mac?.paired || save.isPending} label="Allow remote tasks" onChange={(enabled) => save.mutate({ enabled })} />
       </SettingRow>
       <SettingRow
