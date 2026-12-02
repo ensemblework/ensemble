@@ -164,6 +164,8 @@ The repo also ships `.github/agents/ensemble.md` (a custom agent that calls `ens
 | `ensemble_repo_overview`, `ensemble_repo_file` | None | Outline and source of a checkout the person already allowed; secrets and protected paths are skipped |
 | `ensemble_diagrams`, `ensemble_plots` | None | Saved diagrams and plot context |
 | `ensemble_skills` | `ensemble://skills`, `ensemble://skills/{id}` | Current enabled skills; one skill's current body |
+| `ensemble_find_skill` | None | The owner's skills that fit the task an agent names, best first, with the clearly best one or two loaded (§5.6). Only while *Let editors find my skills* is on |
+| `ensemble_load_skill` | None | One of those skills by id: its text, its folder on the computer and its files, or one file (§5.6). Only while *Let editors find my skills* is on |
 | `ensemble_deliverables` | `ensemble://deliverables` | Deliverables |
 | `ensemble_meetings` | `ensemble://meetings` | Upcoming calendar events (`Artifact` kind `event`) from Google Calendar, Outlook and calendar links, one row per event ([03 §2.5](03_MODULE_CONTEXT_ENGINE.md#25-the-today-calendar)), each with `previous`: the latest earlier meeting of its series ([03 §7](03_MODULE_CONTEXT_ENGINE.md#7-meeting-context)) |
 | `ensemble_people` | `ensemble://people`, `ensemble://people/{id}` | Engineer Graph people |
@@ -227,7 +229,7 @@ Guards refuse deleting a file (`hub_delete_entity` kind `document`: "Files canno
 
 A coding agent Ensemble started keeps the everyday part of the list (`runActionCaller` in `workspace/context-tools.ts`): the entries not marked `keyOnly` in `BRIDGE_ACTIONS`, without deleting a dataset or restoring a skill or reminder; anything else answers "Agent runs cannot use ‹name›…" ([30 §9](30_ENGINES.md)).
 
-`GET /api/bridge/whoami` answers `{canWrite, canUseApps, apps (connected app names), spaceId, spaceName (the request's space), defaultSpace {id, name} (the key's own), crossSpace, crossSpaceNote?, keyName}`. Writes are refused (403) for a key without changes allowed, device and hook keys, and every other route; a signed-in page and a full key may use them.
+`GET /api/bridge/whoami` answers `{canWrite, canUseApps, apps (connected app names), spaceId, spaceName (the request's space), defaultSpace {id, name} (the key's own), crossSpace, crossSpaceNote?, keyName, findSkills}`; `findSkills` says whether the find-skill tools are offered (§5.6). Writes are refused (403) for a key without changes allowed, device and hook keys, and every other route; a signed-in page and a full key may use them.
 
 Each write refreshes open pages (`task`, `page`, `documents` or `assistant.acted` events). `POST /api/bridge/act/*` and `/api/bridge/write/*` share the hosted MCP rate limit (`mcp`, 240 a minute per space).
 
@@ -300,6 +302,30 @@ An outside app gets one list for all its chats: a client cannot pass a per-chat 
 
 Remote servers and built-in connections follow the account to every computer and client; nothing is copied to a computer. Local servers that run on one paired computer and tools that are not MCP are not supported.
 
+### 5.6 Finding the owner's skills
+
+Agents do not get every skill up front: one call finds the ones that fit. The server's instructions tell agents to call `ensemble_find_skill` before starting a task.
+
+| Tool | Input | Answer |
+|---|---|---|
+| `ensemble_find_skill` | `task` (what the agent is about to do, 1 to 2,000 characters), optional `repo` (owner/name), `files` (paths it will touch, at most 50), `kinds` (`learned`, `library`), `limit` (1 to 5, default 3) | `matches` (id, name, kind, description, score, `why`, `manualOnly`, a library skill's `source` with repository, short commit and licence, and `load`), `loadedAutomatically` and `skills` (the loaded ones, each as `<skill_content name kind source license>` with its text without front matter, then `<skill_resources folder>` listing its files), `note`. No match is an answer: "No matching skills; carry on." |
+| `ensemble_load_skill` | `id` (from a match; an exact name or slug also works), optional `resource` (one of the skill's files) | The skill's text as above, with its `folder` on the computer and `resources`; with `resource`, that file as text (up to 200,000 characters) |
+
+Both are read-only (`apps/context-bridge/src/skills.ts`) and take `space` like every tool.
+
+**Ranking** (`packages/skill-library/src/rank.ts`, shared by both ways): BM25F over a skill's name and slug (weight 3), description and `when_to_use` (2), keywords such as its catalog category (2), its headings (1) and the first 2,000 characters of its text (0.5), with lowercase stems, stopwords and a table of developer synonyms (bug, debug, fix, failing, error; review, PR, diff; test, TDD, spec, Playwright; UI, design, frontend; docs, README, ADR, changelog; commit, branch, merge, ship, release; plan, brainstorm; security, OWASP, auth; diagram, Mermaid, architecture; and a few more). A file's name and extension and the repository's name count a little. Skills that match at least half of the task's words come first, then those that match fewer; a skill about the named repository counts 25% more, one used here in the last 30 days 10% more, and one over 50,000 characters 20% less unless it is clearly the best. A learned skill wins a tie with a library one. Scores are scaled so they read the same in a small library or a large one; below 0.5, or a quarter of the best, a match is left out.
+
+**Loaded at once** (`packages/skill-library/src/find.ts`): the best skill when it scores at least 1.5, matched half the task's words and is 1.5 times the next; the best two when the second is within 60% of the first and 1.5 times the third. Together at most 12,000 characters. A skill marked manual-only (`disable-model-invocation` upstream, `source.manualOnly`) is listed with `manualOnly: true` and never loaded by itself.
+
+**Where the answer comes from:**
+
+- **The CLI** (`ensemble mcp`) answers from this computer's copy of the skills ([26 §3.1](26_CLI.md#31-your-skills-on-this-computer)): no request per find or load. Each load is counted in the copy's `usage.json`. The folder it names is a real folder, so an agent can read a skill's `references/` itself.
+- **The hosted `/mcp` and a source build** ask Ensemble: `GET /api/bridge/skills/find` ranks the space's enabled skills from one database read of names, descriptions, sources and sizes (no text), then reads the one or two bodies it loads; `GET /api/bridge/skills/:id/load` reads one body. A library skill's other files stay on GitHub: `load` with `resource` answers that file's `raw.githubusercontent.com` address at the skill's commit, and Ensemble never fetches it (`apps/hub-api/src/skills/find.ts`).
+
+**The switch.** Settings › Connections › Editors & agents › *Let editors find my skills* (`settings.skills.findInEditors`, on by default, per space). Off, neither tool is offered: `whoami` says `findSkills: false`, the hosted `/mcp` reads the switch when a session starts or lists or calls these tools, `find` and `load` answer 403, and the computers' copies carry it (`findSkills` in the manifest), so a running `ensemble mcp` takes both tools away within a sync and offers them again when the switch is back on. The Skills module off counts as off.
+
+**Keeping copies in step.** `GET /api/bridge/skills/manifest` lists the enabled skills (not one made for a single feature, `scope.purpose`) of every space the key reaches: the account's own spaces for a key with an account, else the space it was made in; a space shared with the account is never in it. Each skill has the SHA-256 of its text, worked out by the database so no text is read for it; the `ETag` is the SHA-256 of the list, and a matching `If-None-Match` (weak or strong) answers `304`. `GET /api/bridge/skills/:id/body` answers one skill's text as `text/markdown`, `ETag` its SHA-256. The paired computer has the same two under `/api/devices/self/skills/` ([25 §4.2](25_REMOTE_TASKS_ON_YOUR_COMPUTER.md#42-stored-model-and-job-data)).
+
 ## 6. Limits
 
 - Search is ranked word matching plus graph links, not semantic: `Artifact.searchVector` and `ArtifactChunk.embedding` exist in the schema but nothing fills or queries them; enabling an embedding provider does not change this.
@@ -355,6 +381,9 @@ Editor / MCP client
 | `apps/context-bridge/src/hub.ts` | HTTP client for hub-api, auth and errors; the space a call names (`x-ensemble-space`) and file downloads |
 | `apps/context-bridge/src/spaces.ts` | The `space` argument every tool takes: an id or exact name, resolved from `GET /api/bridge/spaces` |
 | `apps/context-bridge/src/files.ts` | A file as MCP content (image, text, embedded resource) and where `saveTo` may write |
+| `apps/context-bridge/src/skills.ts` | `ensemble_find_skill` and `ensemble_load_skill`, answered by Ensemble or by a local answerer (the CLI's, `apps/cli/src/skills/local.ts`) (§5.6) |
+| `apps/hub-api/src/skills/` | The skills manifest and bodies (`manifest.ts`, `routes.ts`), hosted find-skill (`find.ts`), and `skills.changed` to the owner's computers (`notify.ts`) |
+| `packages/skill-library/src/rank.ts`, `find.ts`, `local/` | Ranking, the find answer, and the computer's copy (sync and reads) |
 | `apps/context-bridge/src/config.ts` | Environment, token rules, local runtime discovery |
 | `apps/context-bridge/src/git.ts` | Repository and branch from the working directory |
 | `apps/hub-api/src/bridge/routes.ts` | Read routes |
@@ -403,6 +432,8 @@ hub-api listens on `HUB_API_HOST` (default `127.0.0.1`). `infra/docker-compose.y
 `pnpm --filter @ensemble/hub-api test:mcp-oauth` exercises the hosted OAuth routes and an MCP SDK client against in-memory PGlite: metadata, DCR/CIMD, consent, PKCE, ownership, client/resource binding, single-use codes, rotating refresh/replay, confidential persistent refresh, disconnect, domain proof and legacy keys.
 
 `test/catalog.test.ts` checks named dispatch and schema/space isolation; web `mcp-consent.test.tsx` and provider sign-in tests cover grants and returns. These are protocol/component tests, not a claim of live approval by a vendor directory.
+
+find-skill: `apps/hub-api/src/skills/skills-sync.integration.test.ts` (manifest, `304`, bodies, the device routes, `skills.changed`, hosted find and load, the switch on `/mcp`), `packages/skill-library` tests (ranking on a library of catalog skills, the find answer, sync against a fake Ensemble and GitHub), `apps/context-bridge/test/mcp.test.ts` (the tools come and go with the switch) and the CLI's `src/skills/*.test.ts` and `src/mcp-stdio.test.ts` (`ensemble mcp` answering from the copy).
 
 ```bash
 pnpm --filter @ensemble/hub-api test:bridge    # resolution, auth, write gating; context, brief by task, ranked search, task writes, actions, uploads, files, spaces and apps on PGlite
