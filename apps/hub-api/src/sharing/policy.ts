@@ -278,6 +278,7 @@ const SHARE_RULES: Record<ShareKind, ShareRule[]> = {
     { method: "PATCH", url: "/api/skills/:id", role: "edit", bind: { param: "id" } },
     // A library skill: its newer text from its source, and the newest commit seen there.
     { method: "POST", url: "/api/skills/:id/update", role: "edit", bind: { param: "id" } },
+    { method: "POST", url: "/api/skills/:id/replace", role: "edit", bind: { param: "id" } },
     { method: "PATCH", url: "/api/skills/:id/upstream", role: "edit", bind: { param: "id" } },
   ],
   workspace: [

@@ -19,22 +19,28 @@ export const FRONT_MATTER_LINE_MAX = 4_000;
 
 /**
  * The front matter keys an agent's skill folder gets (`skillMdForFolder`): what the skill is, its
- * licence and how it may be invoked. Every other key is left out.
+ * licence and how it may be invoked. Every other key is left out; `allowed-tools` too, since a skill
+ * written elsewhere never pre-approves tools.
  */
-export const AGENT_KEYS: readonly string[] = ["name", "description", "license", "compatibility", "metadata", "allowed-tools", "disable-model-invocation", "user-invocable", "argument-hint", "when_to_use"];
+export const AGENT_KEYS: readonly string[] = ["name", "description", "license", "compatibility", "metadata", "disable-model-invocation", "user-invocable", "argument-hint", "when_to_use"];
 
 /**
- * Keys that make an agent run something, or run differently, when the skill loads (Claude Code runs a
- * skill's `hooks`). Never written into an agent's folder; flagged in the preview.
+ * Keys (in `keyForm`) that make an agent run something, run differently or skip a question (Claude
+ * Code runs a skill's `hooks` and applies its `allowed-tools`). Never written into an agent's folder;
+ * flagged in the preview, `allowed-tools` with the tools it names (flags.ts).
  */
 export const EXECUTABLE_KEYS: Readonly<Record<string, string>> = {
-  hooks: "Asks to run commands when the skill loads",
+  allowedtools: "Pre-approves tools",
+  hooks: "Asks to run commands as the agent works",
   shell: "Asks for the shell its commands run in",
   context: "Asks to run in a context of its own",
   agent: "Asks for another agent to run it",
   model: "Asks for a model of its own",
   effort: "Asks for a thinking effort of its own",
   paths: "Asks to load itself for some files",
+  arguments: "Names the arguments its text takes",
+  disallowedtools: "Asks to turn off tools while it runs",
+  background: "Asks to run in the background",
 };
 
 /** A key compared whatever its case, hyphens or underscores (`allowed-tools`, `allowedTools`, `Allowed_Tools`). */
@@ -60,7 +66,7 @@ export type ParsedSkillMd = {
   /** The file `license` points to (`LICENSE.txt`), relative to the skill's folder. */
   licenseFile: string | null;
   allowedTools: string[];
-  /** Front matter keys that make an agent run something when the skill loads (`EXECUTABLE_KEYS`): never written for an agent. */
+  /** Front matter keys that make an agent run something, run differently or skip a question (`EXECUTABLE_KEYS`): never written for an agent. */
   leftOut: string[];
   compatibility: string | null;
   metadata: YamlMap;
@@ -260,17 +266,20 @@ export function parseSkillMd(source: string, folderName?: string, options: { ope
 
 /**
  * The SKILL.md to put in a folder named `name`: the skill's own front matter cut to `AGENT_KEYS` (never
- * `hooks` or another key that runs something), `name` set to the folder's, the description on one line
- * (at most 1,024 characters, what every agent accepts) and `metadata` extended with `extra`. Null when
- * `source` has no front matter to keep.
+ * `hooks`, `allowed-tools` or another key that runs something), `name` set to the folder's, the
+ * description on one line (at most 1,024 characters, what every agent accepts),
+ * `disable-model-invocation: true` for a skill run only by hand (in any key form, or `manualOnly`:
+ * Codex's `agents/openai.yaml` says so) and `metadata` extended with `extra`. Null when `source` has
+ * no front matter to keep.
  */
-export function skillMdForFolder(source: string, name: string, extra: Record<string, string>): string | null {
+export function skillMdForFolder(source: string, name: string, extra: Record<string, string>, options: { manualOnly?: boolean } = {}): string | null {
   const parsed = parseSkillMd(source, name);
   if (!parsed.ok) return null;
   const kept = Object.fromEntries(Object.entries(parsed.frontMatter).filter(([key]) => AGENT_KEYS.includes(key) && key !== "name" && key !== "description" && key !== "metadata"));
   const fields: YamlMap = {
     description: parsed.description.replace(/\s+/g, " ").trim().slice(0, DESCRIPTION_MAX),
     ...kept,
+    ...(parsed.manualOnly || options.manualOnly ? { "disable-model-invocation": true } : {}),
     metadata: { ...parsed.metadata, ...extra },
   };
   // A folder name plain, as agents' own skills write it.

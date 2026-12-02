@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { PageHeader, Tabs } from "@/components/ui";
+import { PageToolbar, Tabs } from "@/components/ui";
 import { api } from "@/lib/api";
 import { LearnedTab } from "@/components/skills/learned-tab";
 import { LibraryTab } from "@/components/skills/library-tab";
@@ -64,10 +64,9 @@ export default function SkillsPage() {
 
   return (
     <SkillsPageProvider value={state}>
-      <div className="mx-auto max-w-[1180px] px-4 pb-24 pt-8 sm:px-10">
-        <PageHeader
+      <div className="mx-auto max-w-[1180px] px-4 pb-24 pt-5 sm:px-10">
+        <PageToolbar
           title="Skills"
-          keepActions
           actions={
             tab === "learned" ? <NewSkillButton />
               : tab === "library" ? (
