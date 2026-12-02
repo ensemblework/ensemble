@@ -31,7 +31,9 @@ export function CloudRunNote({
 }) {
   const offer = CLOUD_OFFERS[agent];
   const starter = starters.find((row) => row.id === starterId) ?? null;
-  const tip = `${offer.usage}${offer.alsoUses ? ` It also uses ${offer.alsoUses}.` : ""} Plans: ${offer.plans}. It runs with the cloud's own model and settings. Where the work lands: ${offer.lands}. ${offer.follows ? `Ensemble reads it from ${offer.name} whenever that computer is online, and catches up after the computer was off.` : "Ensemble cannot read its progress: follow it there."}`;
+  // A Codex without `codex cloud` (0.175 and later) starts it from a terminal window there, as Claude Code does.
+  const follows = offer.follows && !starter?.state?.handoff;
+  const tip = `${offer.usage}${offer.alsoUses ? ` It also uses ${offer.alsoUses}.` : ""} Plans: ${offer.plans}. ${offer.tuning} Where the work lands: ${offer.lands}. ${follows ? `Ensemble reads it from ${offer.name} whenever that computer is online, and catches up after the computer was off.` : "Ensemble cannot read its progress: follow it there."}`;
   return (
     <div className="mt-2 space-y-1.5 rounded-md bg-panel px-2.5 py-2 text-[12px] leading-[17px] text-muted" data-testid="assign-cloud-note">
       <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
@@ -50,7 +52,7 @@ export function CloudRunNote({
         ) : (
           <span className="font-medium text-ink">{starter?.name ?? "your computer"}</span>
         )}
-        <span>{offer.follows ? "and keeps going when it is off." : "in a terminal window there."}</span>
+        <span>{follows ? "and keeps going when it is off." : "in a terminal window there."}</span>
         <InfoTip text={tip} label={`About ${offer.name}`} />
       </div>
       {starter && !starter.online ? <div>{starter.name} is offline: the run starts when it is back.</div> : null}
@@ -211,6 +213,7 @@ export function CloudRunLine({ job, compact = false }: { job: AgentJob; compact?
         ) : null}
       </div>
       {progress ? <div className="line-clamp-2 text-muted">{progress}</div> : null}
+      {job.cloud.modelSkipped ? <div className="text-faint">{offer.name} does not offer {job.cloud.modelSkipped}, so it runs its own choice.</div> : null}
       {sync ? <div className="text-faint">{sync}</div> : null}
     </div>
   );

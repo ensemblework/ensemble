@@ -9,7 +9,7 @@
  * to stop a task from outside GitHub.
  */
 import { copilotCloudStatus, type CloudAgentState, type CloudRunState } from "@ensemble/shared-types";
-import { agentTaskPullRequest, agentTaskStarted, agentTaskState, AgentTasksError, checkAgentTasks, GITHUB_CONNECT, githubLogin, readAgentTask, startAgentTask, type AgentTask } from "../agent-tasks.js";
+import { agentTaskPullRequest, agentTaskStarted, agentTaskState, AgentTasksError, checkAgentTasks, GITHUB_CONNECT, githubLogin, readAgentTask, startAgentTask, type AgentTask, type AgentTaskStart } from "../agent-tasks.js";
 import { agentEnv } from "../../subscriptions/detect.js";
 import { CloudStartError, findProgram, runTool, toolError, type CloudRepo } from "./tool.js";
 
@@ -104,7 +104,8 @@ export async function computerGithubToken(): Promise<{ token: string; source: st
  */
 export type CopilotWeb = {
   check(): Promise<{ ready: boolean; account: string | null; problem?: string | null } | null>;
-  start(jobId: string, leaseToken: string, input: { repo: string; base: string | null; prompt: string }): Promise<AgentTask>;
+  /** The web starts it with the run's own model (cloud/routes.ts). */
+  start(jobId: string, leaseToken: string, input: { repo: string; base: string | null; prompt: string }): Promise<AgentTaskStart>;
   read(jobId: string, leaseToken: string, input: { repo: string; task: string }): Promise<{ task: AgentTask; pullRequest: string | null }>;
 };
 
@@ -137,8 +138,8 @@ export async function detectCopilotCloud(checkedAt: string): Promise<CloudAgentS
   return { ...base, ready: false, problem: problem ?? web?.problem ?? GITHUB_CONNECT };
 }
 
-/** gh's `agent-task create`, with gh's own login: for a plan GitHub's API does not start tasks for. */
-async function startWithGh(input: { prompt: string; repo: CloudRepo }, refused: AgentTasksError): Promise<CloudRunState> {
+/** gh's `agent-task create`, with gh's own login: for a plan GitHub's API does not start tasks for. It has no model choice. */
+async function startWithGh(input: { prompt: string; repo: CloudRepo; model: string | null }, refused: AgentTasksError): Promise<CloudRunState> {
   const path = await gh();
   const version = await runTool(path, ["--version"], { env: ghEnv(), timeoutMs: 15_000 });
   if (!ghVersionOk(version.stdout)) throw new CloudStartError(`${refused.message} gh 2.80 or later can start it with your gh sign-in instead: update gh.`);
@@ -159,6 +160,8 @@ async function startWithGh(input: { prompt: string; repo: CloudRepo }, refused: 
     repo: input.repo.repo,
     base: input.repo.base,
     pullRequest: created.pullRequest,
+    model: null,
+    modelSkipped: input.model,
     startedAt: now,
     syncedAt: now,
   };
@@ -167,12 +170,13 @@ async function startWithGh(input: { prompt: string; repo: CloudRepo }, refused: 
 /** The run a start belongs to, for the web to do its GitHub calls. */
 export type CopilotRunWeb = { api: CopilotWeb; jobId: string; leaseToken: string };
 
-export async function startCopilotCloud(input: { prompt: string; repo: CloudRepo }, web?: CopilotRunWeb): Promise<CloudRunState> {
+/** `model`: the run's model, or null for GitHub's choice (`cloudModel`). */
+export async function startCopilotCloud(input: { prompt: string; repo: CloudRepo; model: string | null }, web?: CopilotRunWeb): Promise<CloudRunState> {
   let refused: AgentTasksError | null = null;
   const local = await computerGithubToken();
   if (local) {
     try {
-      return agentTaskStarted(await startAgentTask(local.token, input.repo.repo, { prompt: input.prompt, base: input.repo.base }), input.repo.repo, input.repo.base, "api");
+      return agentTaskStarted(await startAgentTask(local.token, input.repo.repo, { prompt: input.prompt, base: input.repo.base, model: input.model }), input.repo.repo, input.repo.base, "api");
     } catch (error) {
       if (!(error instanceof AgentTasksError)) throw error;
       refused = error;

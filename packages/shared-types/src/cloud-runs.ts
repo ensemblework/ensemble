@@ -53,6 +53,8 @@ export type CloudOffer = {
   setup: { label: string; url: string };
   /** Where the person sees their runs. */
   home: string;
+  /** Which of the model, thinking and context picked in Ensemble the cloud takes, in one line. */
+  tuning: string;
 };
 
 export const CLOUD_OFFERS: Record<CloudAgent, CloudOffer> = {
@@ -69,6 +71,7 @@ export const CLOUD_OFFERS: Record<CloudAgent, CloudOffer> = {
     where: "environment",
     setup: { label: "Codex environments", url: "https://chatgpt.com/codex/settings/environments" },
     home: "https://chatgpt.com/codex",
+    tuning: "Codex cloud picks its own model and thinking for cloud tasks.",
   },
   "copilot-cli": {
     name: "Copilot cloud agent",
@@ -84,6 +87,7 @@ export const CLOUD_OFFERS: Record<CloudAgent, CloudOffer> = {
     where: "repository",
     setup: { label: "Copilot cloud agent settings", url: "https://github.com/settings/copilot/coding_agent" },
     home: "https://github.com/copilot/agents",
+    tuning: "It takes the model when GitHub offers it to the cloud agent, else uses GitHub's choice. GitHub sets its thinking and context.",
   },
   "cursor-agent": {
     name: "Cursor cloud agents",
@@ -98,6 +102,7 @@ export const CLOUD_OFFERS: Record<CloudAgent, CloudOffer> = {
     where: "repository",
     setup: { label: "Cursor integrations", url: "https://cursor.com/dashboard?tab=integrations" },
     home: "https://cursor.com/agents",
+    tuning: "It takes the model when Cursor offers it to cloud agents, else uses your Cursor default.",
   },
   "claude-code": {
     name: "Claude Code on the web",
@@ -112,6 +117,7 @@ export const CLOUD_OFFERS: Record<CloudAgent, CloudOffer> = {
     where: "folder",
     setup: { label: "Claude Code on the web", url: "https://claude.ai/code" },
     home: "https://claude.ai/code",
+    tuning: "It takes the model, thinking and 1M context picked here.",
   },
 };
 
@@ -128,6 +134,12 @@ export const NO_CLOUD: Record<Exclude<CodeEngine, CloudAgent>, string> = {
 
 export function cloudOfferFor(engine: string | null | undefined): CloudOffer | null {
   return isCloudAgent(engine) ? CLOUD_OFFERS[engine] : null;
+}
+
+/** The model a cloud run asks its vendor for: null for the agent's own default ("", "default", "auto"). */
+export function cloudModel(model: string | null | undefined): string | null {
+  const id = (model ?? "").trim();
+  return id && !/^(default|auto)$/i.test(id) ? id.slice(0, 200) : null;
 }
 
 /** Why `engine` cannot run in its own cloud, or null when its vendor has one. */
@@ -168,6 +180,11 @@ export const CloudAgentState = z.object({
   environments: z.array(z.object({ id: z.string().min(1).max(120), label: z.string().max(120).nullable() })).max(20).optional(),
   /** A usage window that counts cloud runs apart from the agent's own, when the vendor reports one. */
   limits: z.array(UsageWindow).max(4).optional(),
+  /**
+   * The agent's tool here starts its cloud only from a terminal window (Codex 0.175 and later, which has no `codex cloud`):
+   * the run is handed off there and Ensemble does not follow it.
+   */
+  handoff: z.boolean().optional(),
   checkedAt: z.string().max(40),
 });
 export type CloudAgentState = z.infer<typeof CloudAgentState>;
@@ -248,6 +265,10 @@ export const CloudRunState = z.object({
   environment: z.string().max(120).nullable().optional(),
   pullRequest: https.nullable().optional(),
   diff: z.object({ files: z.number().int().min(0), added: z.number().int().min(0), removed: z.number().int().min(0) }).nullable().optional(),
+  /** The model it was started with, as the vendor took it. Unset: the cloud's own choice. */
+  model: z.string().max(200).nullable().optional(),
+  /** The model picked in Ensemble that this cloud did not offer: it ran its own choice instead. */
+  modelSkipped: z.string().max(200).nullable().optional(),
   startedAt: z.string().max(40),
   /** The last time its computer read it from the vendor. */
   syncedAt: z.string().max(40),

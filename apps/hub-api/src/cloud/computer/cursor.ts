@@ -76,19 +76,35 @@ function stateOf(state: CloudRunState, agent: CursorAgent): CloudRunState {
   };
 }
 
-export async function startCursorCloud(input: { prompt: string; repo: CloudRepo; pullRequest: boolean }): Promise<CloudRunState> {
+/**
+ * Starts a cloud agent with the model asked for (`model`, null for Cursor's default). Cursor offers cloud agents only some
+ * models, named as in its API's model list, which can differ from the names its agent on the computer uses: a model it
+ * refuses (400 or 422) is dropped, and the agent starts with the account's default.
+ */
+export async function startCursorCloud(input: { prompt: string; repo: CloudRepo; pullRequest: boolean; model?: string | null }): Promise<CloudRunState> {
   const key = await cursorKey();
   if (!key) throw new CloudStartError(CURSOR_KEY_MISSING);
-  const agent = await call<CursorAgent>(key, "POST", "/agents", {
+  const body = {
     prompt: { text: input.prompt },
     source: { repository: `https://github.com/${input.repo.repo}`, ...(input.repo.base ? { ref: input.repo.base } : {}) },
     target: { autoCreatePr: input.pullRequest },
-  }).catch((error: unknown) => {
+  };
+  const model = input.model?.trim() || null;
+  const fail = (error: unknown): never => {
     throw new CloudStartError(`Cursor did not start a cloud agent: ${error instanceof Error ? error.message : String(error)}`);
-  });
+  };
+  let agent: CursorAgent | null = null;
+  if (model) {
+    agent = await call<CursorAgent>(key, "POST", "/agents", { ...body, model }).catch((error: unknown) => {
+      const status = (error as { status?: number }).status;
+      return status === 400 || status === 422 ? null : fail(error);
+    });
+  }
+  const tookModel = Boolean(agent);
+  agent ??= await call<CursorAgent>(key, "POST", "/agents", body).catch(fail);
   if (!agent.id) throw new CloudStartError("Cursor did not say which cloud agent it started.", "failed");
   const now = new Date().toISOString();
-  return stateOf({ agent: "cursor-agent", ref: agent.id, url: `https://cursor.com/agents?id=${encodeURIComponent(agent.id)}`, status: "running", repo: input.repo.repo, base: input.repo.base, startedAt: now, syncedAt: now }, agent);
+  return stateOf({ agent: "cursor-agent", ref: agent.id, url: `https://cursor.com/agents?id=${encodeURIComponent(agent.id)}`, status: "running", repo: input.repo.repo, base: input.repo.base, model: tookModel ? model : null, modelSkipped: model && !tookModel ? model : null, startedAt: now, syncedAt: now }, agent);
 }
 
 /** The cloud agent's conversation as log lines: who spoke, then what they said. */
