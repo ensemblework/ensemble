@@ -91,9 +91,11 @@ export async function saveSettings(prisma: PrismaClient | Prisma.TransactionClie
     switched = stored.skills.findInEditors !== next.skills.findInEditors;
     return withSignInEmail(db, userId, next);
   };
-  // The computers' copies of the skills carry find-skill's switch (skills/manifest.ts): told once it is saved.
+  // The computers' copies of the skills carry find-skill's switch (skills/manifest.ts): told once it is
+  // saved. Given a transaction, nothing is sent: the caller tells them after its commit.
+  const committed = "$transaction" in prisma;
   const told = (saved: SettingsType) => {
-    if (switched) notifySkillsChanged(userId);
+    if (switched && committed) notifySkillsChanged(userId);
     return saved;
   };
   if (isHosted()) return told(await withHostedUserLock(prisma, userId, write, isPlain(patch) && "connections" in patch));

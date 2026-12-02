@@ -1,8 +1,9 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { FULL_MODULE_SET } from "@ensemble/shared-types/modules";
+import { FULL_MODULE_SET, parseModules } from "@ensemble/shared-types/modules";
 import { templateByMarketId, type MarketTemplate } from "@ensemble/shared-types/marketplace";
 import { readOrder, ORDER_KEY } from "../context/order.js";
 import { loadSettings, saveSettings } from "../lib/settings.js";
+import { notifySkillsChanged } from "../skills/notify.js";
 import { seedMarketplace } from "./seed.js";
 
 type Db = Prisma.TransactionClient;
@@ -235,8 +236,18 @@ async function applyDefault(tx: Db, userId: string) {
   return FULL_MODULE_SET;
 }
 
+/** A desk that switched the Skills module tells the owner's computers once it is saved (skills/notify.ts). */
+async function moduleSetOf(prisma: PrismaClient, userId: string): Promise<string> {
+  return (await prisma.user.findUnique({ where: { id: userId }, select: { moduleSet: true } }))?.moduleSet ?? FULL_MODULE_SET;
+}
+
+function toldSkills(userId: string, before: string, after: string): void {
+  if (parseModules(before).has("skills") !== parseModules(after).has("skills")) notifySkillsChanged(userId);
+}
+
 export async function applyMarketplace(prisma: PrismaClient, userId: string, id: string): Promise<{ id: string; modules: string }> {
   const settings = await loadSettings(prisma, userId);
+  const before = await moduleSetOf(prisma, userId);
   const modules = await prisma.$transaction(async (tx) => {
     const user = await tx.user.findUnique({ where: { id: userId } });
     if (!user) fail(401, "Sign in.");
@@ -249,10 +260,12 @@ export async function applyMarketplace(prisma: PrismaClient, userId: string, id:
     if (user.activeTemplateId === template.id && user.appliedVersion === template.version) return user.moduleSet;
     return applyBody(tx, userId, template, settings.timezone);
   });
+  toldSkills(userId, before, modules);
   return { id, modules };
 }
 
 export async function revertMarketplace(prisma: PrismaClient, userId: string): Promise<{ id: string; modules: string }> {
+  const before = await moduleSetOf(prisma, userId);
   const result = await prisma.$transaction(async (tx) => {
     const latest = await tx.templateApplication.findFirst({ where: { userId }, orderBy: { createdAt: "desc" } });
     if (!latest) fail(400, "Nothing to revert.");
@@ -261,5 +274,6 @@ export async function revertMarketplace(prisma: PrismaClient, userId: string): P
     await restore(tx, userId, snapshot);
     return { id: snapshot.templateId ?? "default", modules: snapshot.modules };
   });
+  toldSkills(userId, before, result.modules);
   return result;
 }
