@@ -57,11 +57,6 @@ export default function SkillsPage() {
   const hrefFor = useCallback((id: string) => skillsHref(tab, id), [tab]);
   const openAdd = useCallback((initial?: AddRequest) => setAdd(initial ?? {}), []);
 
-  // The Library's main action opens Add skills: its code (with the catalog) loads while the tab is open.
-  useEffect(() => {
-    if (tab === "library") void loadAddSkills();
-  }, [tab]);
-
   // `?add` opens Add skills; `?add=<link or owner/repo>` opens it with that text.
   const addParam = params.get("add");
   useEffect(() => {
@@ -96,7 +91,8 @@ export default function SkillsPage() {
             actions={
               tab === "learned" ? <NewSkillButton />
                 : tab === "library" ? (
-                  <button type="button" className="btn-primary" onClick={() => openAdd()}>
+                  // Add skills' code (with the catalog) loads when the person heads for the button, not with the page.
+                  <button type="button" className="btn-primary" onPointerEnter={() => void loadAddSkills()} onFocus={() => void loadAddSkills()} onClick={() => openAdd()}>
                     <Plus size={14} aria-hidden /> Add skills
                   </button>
                 ) : <RolesAction />
