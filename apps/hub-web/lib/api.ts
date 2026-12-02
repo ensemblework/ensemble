@@ -704,6 +704,18 @@ export type SkillRecord = {
   upstream?: SkillUpstream | null;
   /** Changed by a person since it was fetched. */
   edited?: boolean;
+  /** Names of the roles that use it. */
+  roles?: string[];
+};
+
+/** One skill to add to the library: what @ensemble/skill-library's readSkillSource gives (a candidate's body, source and licence). */
+export type LibrarySkillInput = { body: string; source: SkillSource; license?: string | null; name?: string };
+
+export type AddLibrarySkillsResult = {
+  added: Array<Pick<SkillRecord, "id" | "slug" | "name">>;
+  /** Already in the library from the same source: the input's index and the skill there. */
+  already: Array<{ index: number; id: string; name: string }>;
+  errors: Array<{ index: number; error: string }>;
 };
 
 export type RunSummary = {
@@ -1893,6 +1905,12 @@ export const api = bindClient({
   /** The instructions typed: still sent when the person opens another skill or page while it is on its way. */
   saveSkillBody: (id: string, body: string) => request<{ skill: SkillRecord }>(`/api/skills/${id}`, { method: "PATCH", json: { body }, base: knownRecords.get(`/api/skills/${id}`), surviveNavigation: true }),
   deleteSkill: (id: string) => del<void>(`/api/skills/${id}`),
+  /** Adds skills fetched from their sources, turned on; one already there from the same source comes back in `already`. */
+  addLibrarySkills: (items: LibrarySkillInput[]) => request<AddLibrarySkillsResult>("/api/skills/library", { method: "POST", json: { items }, surviveNavigation: true }),
+  /** A library skill's newer text from its source; `expectedVersion` is the version on screen (409 when it changed since). */
+  updateLibrarySkill: (id: string, input: { body: string; source: SkillSource; license?: string | null; expectedVersion: number }) => request<{ skill: SkillRecord }>(`/api/skills/${id}/update`, { method: "POST", json: input, surviveNavigation: true }),
+  /** The newest commit seen at a library skill's source (after `checkUpstream` found it changed). */
+  recordSkillUpstream: (id: string, upstream: SkillUpstream) => request<{ skill: SkillRecord }>(`/api/skills/${id}/upstream`, { method: "PATCH", json: { upstream }, surviveNavigation: true }),
   /** `expectedVersion`: the version on screen; the API refuses (409) when the skill changed since. */
   restoreSkill: (id: string, version: number, expectedVersion?: number) => post<{ skill: SkillRecord }>(`/api/skills/${id}/restore`, { version, ...(expectedVersion ? { expectedVersion } : {}) }),
   /**

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { ChevronRight, Eye, PenLine, Plus, Trash2, X } from "lucide-react";
+import { Eye, PenLine, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/toast";
@@ -14,6 +14,7 @@ import { ExportMenu } from "@/components/export-menu";
 import { skillDoc } from "@/lib/export/items";
 import { MarkdownText } from "@/components/markdown-text";
 import { skillPreview } from "@/lib/skill-preview";
+import { VersionHistory } from "./version-history";
 import { CountLine, NoMatch, useSkillsPage } from "./skills-page";
 
 const VIEW_KEY = "ensemble.skills.view";
@@ -201,31 +202,20 @@ function FieldSave({ skill, field, label, placeholder, className }: { skill: Ski
 }
 
 /**
- * The editor saves the body `SAVE_DELAY_MS` after typing stops. Typing waiting to be saved is saved
- * when the person opens another skill or leaves the page, and the server's copy replaces the editor
- * only when nothing typed is waiting.
+ * A skill's text being edited. It saves `SAVE_DELAY_MS` after typing stops. Typing waiting to be saved is
+ * saved when the person opens another skill or leaves the page, and the server's copy replaces the editor
+ * only when nothing typed is waiting. A restored version replaces the editor and drops waiting typing.
  */
-export function SkillDetail({ skill }: { skill: SkillRecord }) {
+export function useSkillBody(skill: SkillRecord) {
   const client = useQueryClient();
   const toast = useToast();
   const [body, setBody] = useState(skill.body);
   const [state, setState] = useState<"saved" | "saving" | "dirty">("saved");
-  const [history, setHistory] = useState(false);
-  const [viewing, setViewing] = useState<number | null>(null);
-  const [view, setViewState] = useState<"edit" | "preview">("edit");
   const timer = useRef<number | undefined>(undefined);
   /** Typed and not yet sent. */
   const pending = useRef<string | null>(null);
   /** Sent and not yet answered. */
   const sending = useRef(0);
-  useEffect(() => {
-    if (window.localStorage.getItem(VIEW_KEY) === "preview") setViewState("preview");
-  }, []);
-  const setView = (next: "edit" | "preview") => {
-    setViewState(next);
-    window.localStorage.setItem(VIEW_KEY, next);
-  };
-  const preview = view === "preview" ? skillPreview(body) : null;
 
   useEffect(() => {
     if (pending.current === null && sending.current === 0) {
@@ -259,6 +249,13 @@ export function SkillDetail({ skill }: { skill: SkillRecord }) {
     pending.current = null;
     if (value !== null) save.mutate(value);
   }, [save]);
+  const type = (value: string) => {
+    setBody(value);
+    setState("dirty");
+    pending.current = value;
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(send, SAVE_DELAY_MS);
+  };
 
   // Leaving: what is typed is saved, not dropped (another skill opened, the tab hidden or closed).
   const id = skill.id;
@@ -292,13 +289,78 @@ export function SkillDetail({ skill }: { skill: SkillRecord }) {
     onSuccess: (result) => {
       setBody(result.skill.body);
       setState("saved");
-      setViewing(null);
       void client.invalidateQueries({ queryKey: ["skills"] });
     },
     onError: (error) => toast((error as Error).message, { tone: "error" }),
   });
-  const shown = viewing === null ? null : skill.versions.find((row) => row.version === viewing) ?? null;
+  return { body, state, type, restore };
+}
 
+/** Edit or Preview, remembered for every skill. */
+export function useSkillView(): ["edit" | "preview", (next: "edit" | "preview") => void] {
+  const [view, setViewState] = useState<"edit" | "preview">("edit");
+  useEffect(() => {
+    if (window.localStorage.getItem(VIEW_KEY) === "preview") setViewState("preview");
+  }, []);
+  const setView = useCallback((next: "edit" | "preview") => {
+    setViewState(next);
+    window.localStorage.setItem(VIEW_KEY, next);
+  }, []);
+  return [view, setView];
+}
+
+export function ViewSwitch({ view, onChange }: { view: "edit" | "preview"; onChange: (next: "edit" | "preview") => void }) {
+  return (
+    <div className="flex overflow-hidden rounded-md border border-line text-[12px]" role="group" aria-label="View">
+      {(["edit", "preview"] as const).map((value) => (
+        <button
+          key={value}
+          type="button"
+          aria-pressed={view === value}
+          onClick={() => onChange(value)}
+          className={cx("flex items-center gap-1 px-2 py-0.5 [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:px-3", view === value ? "bg-hover font-medium text-ink" : "text-muted hover:text-ink")}
+        >
+          {value === "edit" ? <PenLine size={11} /> : <Eye size={11} />} {value === "edit" ? "Edit" : "Preview"}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The text, rendered (Preview) or in the editor (Edit). */
+export function SkillBody({ view, body, label, onType }: { view: "edit" | "preview"; body: string; label: string; onType: (value: string) => void }) {
+  if (view === "preview") {
+    return (
+      <div className="mt-3 max-h-[70vh] min-h-[340px] overflow-auto rounded-md border border-line bg-bg" data-testid="skill-preview">
+        <article className="code-preview-markdown !px-6 !py-5">
+          <MarkdownText text={skillPreview(body).text} className="space-y-3 text-[14px] leading-[1.7]" />
+        </article>
+      </div>
+    );
+  }
+  return (
+    <textarea
+      value={body}
+      aria-label={label}
+      onChange={(event) => onType(event.target.value)}
+      spellCheck={false}
+      className="field mt-3 h-[340px] w-full resize-y font-mono text-[12.5px] leading-5"
+    />
+  );
+}
+
+export function SaveLine({ state, lastUsedAt }: { state: "saved" | "saving" | "dirty"; lastUsedAt?: string | null }) {
+  return (
+    <div className="mt-1.5 flex flex-wrap gap-x-3 text-[12.5px] text-muted">
+      <span data-testid="skill-save-state">{state === "saved" ? "Saved" : state === "saving" ? "Saving…" : "Unsaved changes"}</span>
+      <span className="text-faint" title={lastUsedAt ? dateTime(lastUsedAt) : undefined}>{lastUsedAt ? `Last used ${relative(lastUsedAt)}` : "Not used by a run yet"}</span>
+    </div>
+  );
+}
+
+export function SkillDetail({ skill }: { skill: SkillRecord }) {
+  const { body, state, type, restore } = useSkillBody(skill);
+  const [view, setView] = useSkillView();
   return (
     <div className="tile min-w-0 rounded-lg bg-panel p-5" data-skill-detail={skill.id}>
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -307,89 +369,14 @@ export function SkillDetail({ skill }: { skill: SkillRecord }) {
           <FieldSave skill={skill} field="description" label="Description" placeholder="When should agents use it?" className="text-[13px]" />
         </div>
         <div className="flex shrink-0 items-center gap-1 max-sm:ml-auto">
-          <div className="flex overflow-hidden rounded-md border border-line text-[12px]" role="group" aria-label="View">
-            {(["edit", "preview"] as const).map((value) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={view === value}
-                onClick={() => setView(value)}
-                className={cx("flex items-center gap-1 px-2 py-0.5 [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:px-3", view === value ? "bg-hover font-medium text-ink" : "text-muted hover:text-ink")}
-              >
-                {value === "edit" ? <PenLine size={11} /> : <Eye size={11} />} {value === "edit" ? "Edit" : "Preview"}
-              </button>
-            ))}
-          </div>
+          <ViewSwitch view={view} onChange={setView} />
           <ExportMenu load={() => skillDoc({ ...skill, body })} />
           <ShareButton target={{ kind: "skill", resourceId: skill.id, title: skill.name }} />
         </div>
       </div>
-      {preview ? (
-        <div className="mt-3 max-h-[70vh] min-h-[340px] overflow-auto rounded-md border border-line bg-bg" data-testid="skill-preview">
-          <article className="code-preview-markdown !px-6 !py-5">
-            <MarkdownText text={preview.text} className="space-y-3 text-[14px] leading-[1.7]" />
-          </article>
-        </div>
-      ) : (
-        <textarea
-          value={body}
-          aria-label="Instructions"
-          onChange={(event) => {
-            setBody(event.target.value);
-            setState("dirty");
-            pending.current = event.target.value;
-            window.clearTimeout(timer.current);
-            timer.current = window.setTimeout(send, SAVE_DELAY_MS);
-          }}
-          spellCheck={false}
-          className="field mt-3 h-[340px] w-full resize-y font-mono text-[12.5px] leading-5"
-        />
-      )}
-      <div className="mt-1.5 flex flex-wrap gap-x-3 text-[12.5px] text-muted">
-        <span data-testid="skill-save-state">{state === "saved" ? "Saved" : state === "saving" ? "Saving…" : "Unsaved changes"}</span>
-        <span className="text-faint" title={skill.lastUsedAt ? dateTime(skill.lastUsedAt) : undefined}>{skill.lastUsedAt ? `Last used ${relative(skill.lastUsedAt)}` : "Not used by a run yet"}</span>
-      </div>
-
-      <button type="button" onClick={() => setHistory(!history)} aria-expanded={history} className="mt-3 flex items-center gap-1 text-[13px] font-medium">
-        <ChevronRight size={13} className={cx("transition-transform", history && "rotate-90")} />
-        Version history
-      </button>
-      {history ? (
-        <div className="mt-2 space-y-1">
-          {skill.versions.map((version) => (
-            <div key={version.id} className={cx("row-tile flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-[12.5px]", viewing === version.version && "bg-hover")}>
-              <span className="min-w-0">
-                v{version.version} · {version.note ?? "edit"} · <span className="text-muted">{dateTime(version.createdAt)}</span>
-              </span>
-              {version.version === skill.version ? (
-                <Tag tone="green">current</Tag>
-              ) : (
-                <button type="button" className="btn-ghost py-0 text-[12px]" aria-pressed={viewing === version.version} onClick={() => setViewing(viewing === version.version ? null : version.version)}>
-                  View
-                </button>
-              )}
-            </div>
-          ))}
-          {shown ? (
-            <section className="mt-2 rounded-md border border-line bg-bg" aria-label={`Version ${shown.version}`}>
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2 text-[12.5px]">
-                <span className="font-medium">v{shown.version} · {shown.note ?? "edit"}</span>
-                <span className="flex items-center gap-1">
-                  <button type="button" className="btn py-0.5 text-[12px]" disabled={restore.isPending} onClick={() => restore.mutate(shown.version)}>
-                    Restore v{shown.version}
-                  </button>
-                  <button type="button" className="icon-btn" aria-label="Close version" onClick={() => setViewing(null)}>
-                    <X size={13} />
-                  </button>
-                </span>
-              </div>
-              <article className="code-preview-markdown max-h-[360px] overflow-auto !px-5 !py-4" data-testid="skill-version-body">
-                <MarkdownText text={skillPreview(shown.body).text} className="space-y-3 text-[13.5px] leading-[1.65]" />
-              </article>
-            </section>
-          ) : null}
-        </div>
-      ) : null}
+      <SkillBody view={view} body={body} label="Instructions" onType={type} />
+      <SaveLine state={state} lastUsedAt={skill.lastUsedAt} />
+      <VersionHistory skill={skill} restoring={restore.isPending} onRestore={(version) => restore.mutateAsync(version)} />
     </div>
   );
 }

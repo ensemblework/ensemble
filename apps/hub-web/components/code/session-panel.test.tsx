@@ -42,10 +42,11 @@ test("the Session panel shows what the agent did: its files (each opens its chan
   client.setQueryData(["code-thread", "t1"], {
     thread: { id: "t1", title: "Tighten address validation", place: { deviceId: null, deviceName: null, folder: "/work/web", workdir: "/work/web" } },
     turns: [
-      turn("j1", { instructions: "Make postal codes follow the country", files: [{ path: "src/checkout/validators.ts", added: 4, removed: 2 }], runId: "run-1", completion, packet: { skills: ["ensemble-review"], criteria: [{ id: "AC-1", text: "Tests pass" }] } as CodeTurn["packet"] }),
+      turn("j1", { instructions: "Make postal codes follow the country", files: [{ path: "src/checkout/validators.ts", added: 4, removed: 2 }], runId: "run-1", completion, packet: { skills: ["ensemble-review", "owner-release-notes"], criteria: [{ id: "AC-1", text: "Tests pass" }] } as CodeTurn["packet"] }),
       turn("j2", { instructions: "Also reject PO boxes", model: "gpt-6-luna", provider: "codex", tokensIn: 0, tokensOut: 0 }),
     ],
   });
+  client.setQueryData(["skills"], { skills: [{ id: "l1", slug: "release-notes", name: "Release notes", provenance: "declared" }] });
   const opened: string[] = [];
   const host = document.createElement("div");
   document.body.appendChild(host);
@@ -60,6 +61,8 @@ test("the Session panel shows what the agent did: its files (each opens its chan
     assert.ok(panel.querySelector('[aria-label="Passed"]') && panel.querySelector('[aria-label="Failed"]'), "each check with Ensemble's own verdict");
     assert.equal(panel.querySelector('a[href="https://github.com/o/r/pull/7"]')?.textContent?.trim(), "Pull request o/r #7");
     assert.match(panel.textContent ?? "", /ensemble-review/, "the skills it got");
+    const skillLinks = [...panel.querySelectorAll("a")].filter((link) => link.getAttribute("href")?.startsWith("/skills"));
+    assert.deepEqual(skillLinks.map((link) => [link.textContent, link.getAttribute("href")]), [["owner-release-notes", "/skills?skill=l1"]], "the owner's skill opens its page; Ensemble's own has none");
     assert.match(panel.textContent ?? "", /Tests pass/, "what done means");
     const calls = [...panel.querySelectorAll('[data-testid="session-calls"] li')].map((row) => row.textContent ?? "");
     assert.equal(calls.length, 2);

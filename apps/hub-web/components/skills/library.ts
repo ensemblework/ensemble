@@ -2,6 +2,9 @@ import { catalogSkill } from "@ensemble/skill-library";
 import type { SkillFile, SkillSource } from "@ensemble/shared-types";
 import type { SkillRecord } from "@/lib/api";
 
+/** GitHub reads happen in the browser (DESIGN D2), with its own fetch, looked up on each call. */
+export const githubFetch = (input: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => fetch(input, init);
+
 /** Script files an agent may run: marked executable, or a script's extension. */
 const SCRIPT = /\.(?:sh|bash|zsh|py|js|cjs|mjs|ts|ps1|rb|pl)$/i;
 

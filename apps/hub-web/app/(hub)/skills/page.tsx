@@ -2,6 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PageHeader, Tabs } from "@/components/ui";
@@ -11,6 +12,8 @@ import { LibraryTab } from "@/components/skills/library-tab";
 import { NewSkillButton } from "@/components/skills/skill-library";
 import { RolesAction, RolesTab, useRolesTab } from "@/components/skills/roles/roles-tab";
 import { SkillsPageProvider, skillsHref, type SkillsPageState, type SkillsTab } from "@/components/skills/skills-page";
+
+const AddSkillsDialog = dynamic(() => import("@/components/skills/add-skills-dialog").then((module) => module.AddSkillsDialog), { ssr: false });
 
 const TAB_LABELS: Record<SkillsTab, string> = { learned: "Learned", library: "Library", roles: "Roles" };
 
@@ -84,6 +87,18 @@ export default function SkillsPage() {
               : <RolesTab />}
         </div>
       </div>
+      {add ? (
+        <AddSkillsDialog
+          open
+          initial={add}
+          library={library ?? []}
+          skills={all ?? []}
+          onClose={(addedId) => {
+            setAdd(null);
+            if (addedId) go(skillsHref("library", addedId));
+          }}
+        />
+      ) : null}
     </SkillsPageProvider>
   );
 }
