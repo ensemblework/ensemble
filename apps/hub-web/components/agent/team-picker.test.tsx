@@ -28,10 +28,22 @@ const CLAUDE = { id: "claude-code", via: "cli", version: "2.1.304", signedIn: tr
 const wait = (ms = 15) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
 const settle = async () => { for (let i = 0; i < 6; i += 1) await wait(); };
 
-function Harness({ seen, variant }: { seen: TeamChoice[]; variant: "chip" | "field" }) {
+const SHARED = { owner: { id: "owner-1", name: "Mira Chen", email: "mira@example.com", avatar: null }, role: "editor" as const };
+
+function Picker({ seen, variant }: { seen: TeamChoice[]; variant: "chip" | "field" }) {
   const [team, setTeam] = useState<TeamChoice>({ on: false, roleIds: [] });
   const agents = agentOptions({ computer: { id: "c1", name: "Akash's desktop", platform: "linux", local: true, online: true, lastSeenAt: null, appVersion: null, ready: true, agents: [CODEX, CLAUDE] as never }, plans: true, keys: false });
   return <TeamPicker value={team} onChange={(next) => { seen.push(next); setTeam(next); }} scope="thread" variant={variant} roles={ROLES} agents={agents} computer="Akash's desktop" />;
+}
+
+/** The picker in the person's own space, or (`shared`) in one shared with them. */
+function Harness({ seen, variant, shared = null }: { seen: TeamChoice[]; variant: "chip" | "field"; shared?: typeof SHARED | null }) {
+  const [client] = useState(() => {
+    const made = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    made.setQueryData(["shell"], { modules: "code,skills,workspace", space: { id: "s1", name: "Space", shared } });
+    return made;
+  });
+  return <QueryClientProvider client={client}><Picker seen={seen} variant={variant} /></QueryClientProvider>;
 }
 
 test("the Team chip: off until turned on, then every role; the lead leads and is not counted; a role whose agent is signed out says so", async () => {
@@ -205,6 +217,64 @@ test("Assign › Save to leaves the team out of the profile when the Team row is
   } finally {
     await act(async () => root.unmount());
     host.remove();
+    client.clear();
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("in a space shared with you there is no team to choose: no Team picker, and Assign has no Team row", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Harness seen={[]} variant="chip" shared={SHARED} />));
+    assert.equal(host.querySelector('[data-testid="team-picker"]'), null);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+
+  const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+  const sent: Array<{ path: string; body: Record<string, unknown> }> = [];
+  const profile = RunProfile.parse({ id: "p1", name: "Default", engine: "claude-code", deviceId: "device-1", team: { on: true, roleIds: ["lead", "b"] } });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (init?.method === "POST") {
+      sent.push({ path, body: JSON.parse(String(init.body)) });
+      return json({ jobId: "job-1" });
+    }
+    if (path === "/api/settings") return json({ settings: Settings.parse({ runProfiles: [profile], defaultRunProfileId: "p1" }) });
+    if (path === "/api/tasks/task-1") return json({ task: { id: "task-1", title: "Add retries to the API client", status: "todo", complexity: "medium" } });
+    if (path === "/api/devices") return json({ serverRunner: false, devices: [{ id: "device-1", name: "Studio Mac", platform: "macos", appVersion: "cli-0.9.0", capabilities: { engines: [...CODE_ENGINES] }, folders: [], lastSeenAt: null, createdAt: at }] });
+    if (path === "/api/subscriptions") return json({ preferred: null, computers: [{ id: "device-1", name: "Studio Mac", platform: "macos", local: false, online: true, lastSeenAt: null, appVersion: "cli-0.9.0", ready: true, agents: [CLAUDE, CODEX] }] });
+    if (path === "/api/roles") return json({ roles: ROLES });
+    return json({ error: "not found" }, 404);
+  }) as typeof fetch;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
+  client.setQueryData(["shell"], { modules: "code,runs,skills,workspace", space: { id: "s1", name: "Mira's space", shared: SHARED } });
+  const dialogHost = document.createElement("div");
+  document.body.append(dialogHost);
+  const dialogRoot = createRoot(dialogHost);
+  const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent?.includes(text));
+  try {
+    await act(async () => dialogRoot.render(<QueryClientProvider client={client}><AssignDialog open onClose={() => {}} taskId="task-1" /></QueryClientProvider>));
+    await settle();
+    assert.doesNotMatch(button("More options")?.textContent ?? "", /Team/);
+    await act(async () => button("More options")!.click());
+    await settle();
+    assert.equal(document.querySelector('[data-testid="assign-team"]'), null);
+    assert.equal(document.querySelector('[data-testid="team-picker"]'), null);
+    assert.doesNotMatch(document.body.textContent ?? "", /Edit roles/);
+    const assign = [...document.querySelectorAll<HTMLButtonElement>("button.btn-primary")].find((node) => node.textContent?.includes("Assign"));
+    if (assign && !assign.disabled) {
+      await act(async () => assign.click());
+      await settle();
+      assert.equal(sent.find((call) => call.path === "/api/agent/assign")?.body.team, undefined, "the run carries no team");
+    }
+  } finally {
+    await act(async () => dialogRoot.unmount());
+    dialogHost.remove();
     client.clear();
     globalThis.fetch = realFetch;
   }

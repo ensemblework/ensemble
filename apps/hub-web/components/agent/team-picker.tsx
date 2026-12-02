@@ -10,6 +10,7 @@ import { ArrowUpRight, ChevronDown, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { ENGINE_LABELS, type CodeEngine, type TeamChoice } from "@ensemble/shared-types";
 import { InfoTip, Popover, Toggle, cx } from "@/components/ui";
+import { useSpaceAccess } from "@/lib/access";
 import { api } from "@/lib/api";
 import { plural } from "@/lib/format";
 import { chosenRoles, setTeamRole, switchTeam, teamIsOn, teamLabel, teamMembers, type RoleRecord } from "@/lib/roles";
@@ -30,6 +31,19 @@ export const ROLES_KEY = ["roles"] as const;
 export function useRoles(enabled = true) {
   const on = useModuleOn("skills");
   return useQuery({ queryKey: ROLES_KEY, queryFn: () => api.roles(), enabled: enabled && on, staleTime: 30_000 });
+}
+
+const NO_ROLES: RoleRecord[] = [];
+
+/**
+ * The roles a team can be made of here. A team is the space owner's own: in a space shared with you the
+ * server leaves a team out, so there is none to choose (no Team chip, no Assign row, no Edit roles).
+ */
+export function useTeamRoles(enabled = true): RoleRecord[] {
+  const access = useSpaceAccess();
+  const owner = access.ready && !access.guest;
+  const roles = useRoles(enabled && owner);
+  return owner ? (roles.data?.roles ?? NO_ROLES) : NO_ROLES;
 }
 
 export function TeamPicker({
@@ -54,9 +68,11 @@ export function TeamPicker({
   /** The picker closed: where a choice is kept for later, it is saved then rather than on every switch. */
   onClose?: () => void;
 }) {
+  const access = useSpaceAccess();
   const members = teamMembers(value, roles);
   const on = teamIsOn(value, roles);
   const label = teamLabel(value, roles);
+  if (access.guest) return null;
   return (
     <Popover
       width={340}
