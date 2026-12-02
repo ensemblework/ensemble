@@ -3,7 +3,7 @@ import test from "node:test";
 import { SKILL_FILES_BYTES_MAX, SKILL_FILES_MAX, SkillSource, SkillUpstream } from "@ensemble/shared-types";
 import { CATALOG } from "./catalog.js";
 import { blobSha, fakeGithub, fixture, repoOf, type FakeGithub } from "./fixtures.js";
-import { catalogInput, checkUpstream, diffLines, FILES_BYTES_MAX, FILES_MAX, readLatest, readSkillSource, SkillImportError, updateAvailable, type ReadOptions } from "./import.js";
+import { catalogInput, checkUpstream, diffLines, FILES_BYTES_MAX, FILES_MAX, readCache, readLatest, readSkillSource, SkillImportError, updateAvailable, type ReadOptions } from "./import.js";
 
 const options = (gh: FakeGithub, extra: Partial<ReadOptions> = {}): ReadOptions => ({ fetch: gh.fetch, api: gh.api, raw: gh.raw, ...extra });
 const apiCalls = (gh: FakeGithub) => gh.calls.filter((url) => url.startsWith(gh.api)).length;
@@ -160,6 +160,19 @@ test("a catalog skill is read at its pinned commit and follows its ref for updat
   assert.equal(read.ref, "main");
   assert.equal(read.commit, repo.commit);
   assert.equal(apiCalls(gh), 1, "only the tree: the commit is the catalog's");
+});
+
+test("catalog skills of one repository read with a shared cache list its tree once", async () => {
+  const repo = fixture("obra/superpowers");
+  const entries = ["systematic-debugging", "writing-plans", "brainstorming"].map((name) => ({ ...CATALOG.skills[0]!, id: name, name, source: { repo: "obra/superpowers", path: `skills/${name}`, ref: "main", commit: repo.commit } }));
+  const gh = fakeGithub([repo]);
+  const cache = readCache();
+  const reads = await Promise.all(entries.map((entry) => readSkillSource(catalogInput(entry), options(gh, { catalogId: entry.id, cache }))));
+  assert.deepEqual(reads.map((read) => read.candidates[0]?.path), entries.map((entry) => entry.source.path));
+  assert.equal(apiCalls(gh), 1, "one tree for the three");
+  const apart = fakeGithub([repo]);
+  await Promise.all(entries.map((entry) => readSkillSource(catalogInput(entry), options(apart, { catalogId: entry.id }))));
+  assert.equal(apiCalls(apart), 3, "without the cache, a tree each");
 });
 
 test("updates: one commit lookup per repository, the tree only when it moved; changed skills only; then the newest text and a diff", async () => {

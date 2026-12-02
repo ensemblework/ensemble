@@ -8,7 +8,7 @@ import type { SkillFile, SkillSource, SkillUpstream } from "@ensemble/shared-typ
 import type { CatalogSkill } from "./types.js";
 import { discoverSkills, keepPreferred, manifestPaths, matchesFilter, nameKey, skillFiles, skillGroupings, type DiscoveredSkill, type TreeEntry } from "./discover.js";
 import { skillFlags, type SkillFlag } from "./flags.js";
-import { GithubError, listTree, rawFile, repoInfo, resolveCommit, sha256Hex, type Fetch, type GithubErrorKind, type GithubOptions, type RepoInfo } from "./github.js";
+import { GithubError, listTree, rawFile, repoInfo, resolveCommit, sha256Hex, type Fetch, type GithubErrorKind, type GithubOptions, type GithubTree, type RepoInfo } from "./github.js";
 import { parseSkillInput, type GithubInput, type SkillInput, type SkillInputErrorKind, type UrlInput } from "./input.js";
 import { LICENSE_FILE, spdxFromText, spdxId } from "./license.js";
 import { parseSkillMd, type ParsedSkillMd } from "./skill-md.js";
@@ -88,10 +88,28 @@ export type ReadOptions = {
   signal?: AbortSignal;
   /** Stamped on every candidate's source (`SkillSource.catalogId`). */
   catalogId?: string;
+  /** Shared by several reads from the same repositories (a template's catalog skills): each tree and repository answer once. */
+  cache?: ReadCache;
   /** For tests. */
   api?: string;
   raw?: string;
 };
+
+/** What reads sharing it have asked GitHub's API: a repository's tree at a commit, and its info. */
+export type ReadCache = { trees: Map<string, Promise<GithubTree>>; info: Map<string, Promise<RepoInfo | null>> };
+
+export const readCache = (): ReadCache => ({ trees: new Map(), info: new Map() });
+
+/** `cache`'s answer for `key`, asking once; a failed answer is not kept. */
+function once<T>(cache: Map<string, Promise<T>> | undefined, key: string, ask: () => Promise<T>): Promise<T> {
+  if (!cache) return ask();
+  const known = cache.get(key);
+  if (known) return known;
+  const asked = ask();
+  cache.set(key, asked);
+  asked.catch(() => cache.delete(key));
+  return asked;
+}
 
 const short = (commit: string) => commit.slice(0, 7);
 
@@ -166,8 +184,8 @@ async function pinned(input: GithubInput, gh: GithubOptions): Promise<{ ref: str
  * that can hold skills are listed one by one instead: the link's folder, else `skills`, `plugins` and
  * the agents' folders, at most 8 listings.
  */
-export async function repoTree(repo: string, commit: string, root: string, gh: GithubOptions): Promise<TreeEntry[]> {
-  const listed = await listTree(repo, commit, gh);
+export async function repoTree(repo: string, commit: string, root: string, gh: GithubOptions, cache?: ReadCache): Promise<TreeEntry[]> {
+  const listed = await once(cache?.trees, `${repo.toLowerCase()}@${commit}`, () => listTree(repo, commit, gh));
   if (!listed.truncated) return listed.entries;
   const top = await listTree(repo, commit, { ...gh, recursive: false });
   const entries: TreeEntry[] = [...top.entries];
@@ -220,7 +238,7 @@ async function licenseOf(parsed: ParsedSkillMd, folder: string, tree: readonly T
 async function readGithub(input: GithubInput, options: ReadOptions): Promise<SourceRead> {
   const gh: GithubOptions = { fetch: options.fetch, ...(options.token ? { token: options.token } : {}), ...(options.signal ? { signal: options.signal } : {}), ...(options.api ? { api: options.api } : {}), ...(options.raw ? { raw: options.raw } : {}) };
   const { ref, commit, path, info } = await pinned(input, gh);
-  const tree = await repoTree(input.repo, commit, path ?? "", gh);
+  const tree = await repoTree(input.repo, commit, path ?? "", gh, options.cache);
   // Each file once per read: a repository's LICENSE serves all its skills.
   const files = new Map<string, Promise<string | null>>();
   const read = (file: string) => {
@@ -237,7 +255,7 @@ async function readGithub(input: GithubInput, options: ReadOptions): Promise<Sou
   };
   let infoRead: Promise<RepoInfo | null> | null = info ? Promise.resolve(info) : null;
   const repoLicense = async () => {
-    infoRead ??= repoInfo(input.repo, gh).catch(() => null);
+    infoRead ??= once(options.cache?.info, input.repo.toLowerCase(), () => repoInfo(input.repo, gh).catch(() => null));
     return (await infoRead)?.license ?? null;
   };
   const repoName = input.repo.slice(input.repo.indexOf("/") + 1);

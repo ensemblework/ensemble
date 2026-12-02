@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { catalogRole, catalogSkill, type CatalogSkill } from "@ensemble/skill-library";
 import { ROLE_INSTRUCTIONS_MAX, type AgentRolePatch, type AgentRoleSkill, type ReasoningEffort } from "@ensemble/shared-types";
 import { ChevronRight, CornerDownRight, Ellipsis, Plus, X } from "lucide-react";
@@ -10,14 +10,14 @@ import { AgentPicker, TuningPicker, modelOf, type AgentChoice, type PickerAgent 
 import { ROLES_KEY } from "@/components/agent/team-picker";
 import { useToast } from "@/components/toast";
 import { InfoTip, Popover, Segmented, SettingRow, Spinner, Toggle, cx } from "@/components/ui";
-import { api, type SkillRecord } from "@/lib/api";
+import { api, type SkillSummary } from "@/lib/api";
 import { plural } from "@/lib/format";
 import { dropPending, usePendingSkills, type PendingSkill } from "@/lib/role-skill-adds";
 import type { RoleRecord } from "@/lib/roles";
 import { libraryName } from "../library";
 import { SAVE_DELAY_MS } from "../skill-library";
 import { moveInMenu } from "./menu-keys";
-import { RoleSkillsPicker } from "./role-skills-picker";
+import { RoleSkillsPicker, useSkillList } from "./role-skills-picker";
 import { takeNameFocus } from "./role-focus";
 
 /** Longest name and one line the editor takes (the API allows a little more). */
@@ -151,7 +151,7 @@ function choicePatch(choice: AgentChoice | null): AgentRolePatch {
 }
 
 /** The name a skill shows on its chip: a Library skill's catalog name when it came from the catalog. */
-function chipName(skill: AgentRoleSkill, records: Map<string, SkillRecord>): string {
+function chipName(skill: AgentRoleSkill, records: Map<string, SkillSummary>): string {
   const record = records.get(skill.id);
   return record && record.provenance === "library" ? libraryName(record) : skill.name;
 }
@@ -179,7 +179,7 @@ export function RoleEditor({
 }) {
   const toast = useToast();
   const { save, saving } = useRoleSave(role);
-  const skillList = useQuery({ queryKey: ["skills"], queryFn: api.skills, staleTime: 30_000 });
+  const skillList = useSkillList();
   const records = new Map((skillList.data?.skills ?? []).map((skill) => [skill.id, skill]));
   const pending = usePendingSkills(role.id);
   const template = role.templateId ? catalogRole(role.templateId) : undefined;
@@ -228,8 +228,10 @@ export function RoleEditor({
     timer.current = window.setTimeout(send, SAVE_DELAY_MS);
   };
 
-  // Leaving: what is typed is saved, not dropped (another role opened, the tab hidden or closed).
+  // Leaving: what is typed is saved, not dropped (another role opened, the tab hidden or closed). A role
+  // being deleted is already out of the list: its waiting text goes with it.
   const id = role.id;
+  const client = useQueryClient();
   const leaving = useRef(toast);
   leaving.current = toast;
   useEffect(() => {
@@ -245,9 +247,10 @@ export function RoleEditor({
       window.clearTimeout(timer.current);
       const value = waiting.current;
       waiting.current = null;
-      if (value !== null) void api.patchRole(id, { instructions: value }).catch((error: Error) => leaving.current(error.message, { tone: "error" }));
+      const listed = client.getQueryData<{ roles: RoleRecord[] }>(ROLES_KEY)?.roles.some((row) => row.id === id) ?? false;
+      if (value !== null && listed) void api.patchRole(id, { instructions: value }).catch((error: Error) => leaving.current(error.message, { tone: "error" }));
     };
-  }, [id]);
+  }, [client, id]);
 
   const skillIds = role.skills.map((skill) => skill.id);
   const setSkills = (ids: string[]) => {
@@ -343,7 +346,7 @@ export function RoleEditor({
             </span>
           </div>
         ) : (
-          <div className="flex gap-2">
+          <div className="flex flex-col gap-2 sm:flex-row">
             <div className="min-w-0 flex-1">
               <AgentPicker label="Agent and model" agents={agents} value={choice} auto={{ title: "Same as the lead", text: "the thread's agent and model", choice: null }} onChange={(next) => void save(choicePatch(next)).catch(() => undefined)} />
             </div>
@@ -401,7 +404,7 @@ export function RoleEditor({
   );
 }
 
-function librarySourceTitle(record: SkillRecord | undefined): string | undefined {
+function librarySourceTitle(record: SkillSummary | undefined): string | undefined {
   const source = record?.source;
   if (source?.kind === "github") return source.repo;
   return undefined;

@@ -1,6 +1,6 @@
 import { catalogSkill } from "@ensemble/skill-library";
 import type { SkillFile, SkillSource } from "@ensemble/shared-types";
-import type { SkillRecord } from "@/lib/api";
+import type { SkillRecord, SkillSummary } from "@/lib/api";
 
 /** Script files an agent may run: marked executable, or a script's extension. */
 const SCRIPT = /\.(?:sh|bash|zsh|py|js|cjs|mjs|ts|ps1|rb|pl)$/i;
@@ -14,7 +14,7 @@ export function humanSkillName(name: string): string {
 }
 
 /** The name a Library skill shows: the catalog's when it came from the catalog, else its front matter name in words. */
-export function libraryName(skill: Pick<SkillRecord, "name" | "source">): string {
+export function libraryName(skill: Pick<SkillSummary, "name" | "source">): string {
   const catalogId = skill.source?.kind === "github" ? skill.source.catalogId : undefined;
   return (catalogId && catalogSkill(catalogId)?.name) || humanSkillName(skill.name);
 }
@@ -45,7 +45,7 @@ export const shortCommit = (sha: string) => sha.slice(0, 7);
 /** Where a Library skill came from, for the list's groups. */
 export type LibrarySource = { key: string; kind: "github" | "url" | "text"; label: string };
 
-export function librarySource(skill: Pick<SkillRecord, "source">): LibrarySource {
+export function librarySource(skill: Pick<SkillSummary, "source">): LibrarySource {
   const source = skill.source;
   if (source?.kind === "github") return { key: `github:${source.repo.toLowerCase()}`, kind: "github", label: source.repo };
   if (source?.kind === "url") {

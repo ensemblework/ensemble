@@ -1,4 +1,4 @@
-import { catalogInput, readSkillSource, type CatalogSkill } from "@ensemble/skill-library";
+import { catalogInput, readCache, readSkillSource, type CatalogSkill } from "@ensemble/skill-library";
 import { api, type LibrarySkillInput } from "@/lib/api";
 
 type Answer = { catalogId: string; skillId?: string; error?: string };
@@ -7,12 +7,15 @@ type Answer = { catalogId: string; skillId?: string; error?: string };
  * Adds catalog skills to the Library: this browser reads each one from GitHub at the commit the catalog
  * pins (`readSkillSource`), then the API keeps its SKILL.md and source (`POST /api/skills/library`). One
  * answer per skill: its Library id (a skill already there from the same source is reused), or why not.
+ * Skills of one repository share its tree listing (`readCache`), so a template costs one GitHub API request
+ * per repository, not per skill.
  */
 export async function addCatalogSkillsToLibrary(skills: CatalogSkill[]): Promise<Answer[]> {
+  const cache = readCache();
   const reads = await Promise.all(
     skills.map(async (skill): Promise<{ skill: CatalogSkill; item?: LibrarySkillInput; error?: string }> => {
       try {
-        const read = await readSkillSource(catalogInput(skill), { fetch: (input, init) => fetch(input, init), catalogId: skill.id });
+        const read = await readSkillSource(catalogInput(skill), { fetch: (input, init) => fetch(input, init), catalogId: skill.id, cache });
         const candidate = read.candidates.find((row) => row.path === skill.source.path) ?? read.candidates[0];
         return candidate ? { skill, item: { body: candidate.body, source: candidate.source, license: candidate.license } } : { skill, error: "No SKILL.md found at this link." };
       } catch (error) {

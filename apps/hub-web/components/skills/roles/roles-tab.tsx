@@ -8,6 +8,7 @@ import { useToast } from "@/components/toast";
 import { Empty, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
 import { plural } from "@/lib/format";
+import { forgetRole } from "@/lib/role-skill-adds";
 import type { RoleRecord } from "@/lib/roles";
 import { useModuleOn } from "@/lib/use-module";
 import { SplitView, useOpenFirst, useSkillsPage } from "../skills-page";
@@ -46,7 +47,9 @@ export function RolesTab() {
     const list = client.getQueryData<{ roles: RoleRecord[] }>(ROLES_KEY)?.roles ?? [];
     const at = list.findIndex((row) => row.id === role.id);
     const next = list[at + 1] ?? list[at - 1] ?? null;
+    // Out of the list first: the editor that closes then drops its waiting text, and skills on their way stop.
     client.setQueryData<{ roles: RoleRecord[] }>(ROLES_KEY, (current) => (current ? { roles: current.roles.filter((row) => row.id !== role.id) } : current));
+    forgetRole(role.id);
     select(next?.id ?? null);
     try {
       const { undoEntryId } = await api.deleteRole(role.id);
