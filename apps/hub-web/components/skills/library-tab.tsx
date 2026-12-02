@@ -1,5 +1,6 @@
 "use client";
 
+import { updateAvailable } from "@ensemble/skill-library";
 import { catalogSkill, type CatalogSkill } from "@ensemble/skill-library";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { Plus, RefreshCw } from "lucide-react";
@@ -9,7 +10,7 @@ import { Empty, Spinner } from "@/components/ui";
 import type { SkillRecord } from "@/lib/api";
 import { plural, relative } from "@/lib/format";
 import { CatalogCard } from "./catalog-card";
-import { groupLibrary, hasUpdate, matchLibrary } from "./library";
+import { groupLibrary, matchLibrary } from "./library";
 import { LibraryDetail } from "./library-detail";
 import { LibraryList } from "./library-list";
 import { useSkillOrder } from "./skill-library";
@@ -44,7 +45,7 @@ export function LibraryTab({ query, skills }: { query: UseQueryResult<unknown>; 
         list={
           <>
             <ListSearch placeholder="Search library" />
-            <LibraryList query={query} skills={ordered} selectedId={openId} search={search} end={<CheckControls check={updates} count={ordered.filter(hasUpdate).length} />} />
+            <LibraryList query={query} skills={ordered} selectedId={openId} search={search} end={<CheckControls check={updates} count={ordered.filter((skill) => updateAvailable(skill.source, skill.upstream)).length} />} />
           </>
         }
         detail={

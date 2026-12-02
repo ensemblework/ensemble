@@ -35,14 +35,6 @@ export function skillFiles(source: SkillSource | null | undefined): { references
   return { references: files.filter((file) => !isScriptFile(file)), scripts: files.filter(isScriptFile) };
 }
 
-/** True when the source has a newer version: the skill's folder changed, or (without folder ids) the commit. */
-export function hasUpdate(skill: Pick<SkillRecord, "source" | "upstream">): boolean {
-  const { source, upstream } = skill;
-  if (source?.kind !== "github" || !upstream) return false;
-  if (upstream.treeSha && source.treeSha) return upstream.treeSha !== source.treeSha;
-  return upstream.commit !== source.commit;
-}
-
 export const shortCommit = (sha: string) => sha.slice(0, 7);
 
 /** Where a Library skill came from, for the list's groups. */

@@ -75,6 +75,7 @@ import { parseReport } from "../node/report.js";
 import { jobOrigin } from "../remote/origin.js";
 import { LOCAL_ACCOUNT_NAME } from "../lib/desktop-user.js";
 import { purposeOf } from "../lib/skill-purpose.js";
+import { skillInstructions } from "../lib/skill-body.js";
 import { requireHostAccess, requireVerifiedUser } from "../lib/hosted-access.js";
 import { resumeOf } from "./repeat.js";
 import { runCommand } from "./runner.js";
@@ -472,10 +473,11 @@ function failureOf(failure: unknown): { kind: string; retryAfterSeconds?: number
  * The skills a task run's brief carries: only the ones picked for the task and still on (a skill
  * turned off on the Skills page is never given), never one kept for other work (the morning brief).
  */
-export async function taskSkills(db: Pick<PrismaClient, "skill">, userId: string, skillIds: string[]): Promise<Array<{ id: string; name: string; body: string; scope: Prisma.JsonValue }>> {
+export async function taskSkills(db: Pick<PrismaClient, "skill">, userId: string, skillIds: string[]): Promise<Array<{ id: string; name: string; body: string; scope: Prisma.JsonValue; provenance: string }>> {
   if (!skillIds.length) return [];
-  const rows = await db.skill.findMany({ where: { userId, deletedAt: null, enabled: true, id: { in: skillIds } }, select: { id: true, name: true, body: true, scope: true }, take: 6 });
-  return rows.filter((skill) => !purposeOf(skill.scope));
+  const rows = await db.skill.findMany({ where: { userId, deletedAt: null, enabled: true, id: { in: skillIds } }, select: { id: true, name: true, body: true, scope: true, provenance: true }, take: 6 });
+  // A library skill's text is its SKILL.md as fetched: the brief gets its instructions, not its front matter.
+  return rows.filter((skill) => !purposeOf(skill.scope)).map((skill) => (skill.provenance === "library" ? { ...skill, body: skillInstructions(skill.body) } : skill));
 }
 
 async function brief(app: FastifyInstance, ctx: JobContext, settings: Settings, files: AttachedFile[] = [], copies: EngineCopies | null = null, pictures?: ContentPart[]): Promise<{ text: string; skills: RunSkill[] }> {
@@ -519,7 +521,7 @@ async function brief(app: FastifyInstance, ctx: JobContext, settings: Settings, 
   ];
   return {
     text: parts.filter(Boolean).join("\n\n"),
-    skills: skills.map((skill) => ({ id: skill.id, name: skill.name, source: "owner", sha256: instructionHash(skill.body.slice(0, 900)) })),
+    skills: skills.map((skill) => ({ id: skill.id, name: skill.name, source: skill.provenance === "library" ? "library" : "owner", sha256: instructionHash(skill.body.slice(0, 900)) })),
   };
 }
 

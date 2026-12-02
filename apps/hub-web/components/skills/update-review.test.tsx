@@ -40,8 +40,8 @@ test("the diff: hunks with three lines of context, labelled by the new text's li
 
 function skill(over: Partial<SkillRecord>, commit: string): SkillRecord {
   return {
-    id: "w1", slug: "writing-plans", name: "writing-plans", description: "Use when writing a plan.", version: 2, body: OLD_TEXT, enabled: true, provenance: "library",
-    confidence: 0.5, acceptanceRate: null, minedFrom: 0, evidence: [], lastUsedAt: null, versions: [], license: "MIT", edited: false,
+    id: "w1", slug: "writing-plans", name: "writing-plans", description: "Use when writing a plan.", version: 2, body: OLD_TEXT, enabled: true, provenance: "library", kind: "library",
+    confidence: 0.5, acceptanceRate: null, minedFrom: 0, evidence: [], lastUsedAt: null, versions: [], license: "MIT", fetchedAt: "2026-12-01T09:00:00Z", edited: false,
     source: { kind: "github", repo: "obra/superpowers", ref: "main", commit: "4f2b8c10d9e8a7b6c5d4e3f2a1b0c9d8e7f6a5b4", path: "skills/writing-plans", url: "https://github.com/obra/superpowers", files: [] },
     upstream: { commit, checkedAt: "2026-12-02T10:00:00Z" },
     ...over,

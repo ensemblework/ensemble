@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { SkillRecord } from "@/lib/api";
 import { AskHost } from "../ask-dialog.js";
 import { ToastProvider } from "../toast.js";
-import { groupLibrary, hasUpdate, humanSkillName, libraryName, matchLibrary, skillFiles } from "./library.js";
+import { groupLibrary, humanSkillName, libraryName, matchLibrary, skillFiles } from "./library.js";
 import { LibraryDetail } from "./library-detail.js";
 import { dueSkills, readChecks } from "./update-check.js";
 import { json, stubFetch } from "./test-github.js";
@@ -23,7 +23,7 @@ function skill(over: Partial<SkillRecord> = {}): SkillRecord {
   return {
     id: "b1", slug: "systematic-debugging", name: "systematic-debugging", description: "Find the root cause first.", version: 1,
     body: "---\nname: systematic-debugging\ndescription: Find the root cause first.\nlicense: MIT\n---\n\n# Systematic debugging\n\nRun `scripts/find-polluter.sh`.",
-    enabled: true, provenance: "library", confidence: 0.5, acceptanceRate: null, minedFrom: 0, evidence: [], lastUsedAt: null,
+    enabled: true, provenance: "library", kind: "library", confidence: 0.5, acceptanceRate: null, minedFrom: 0, evidence: [], lastUsedAt: null,
     source: {
       kind: "github", repo: "obra/superpowers", ref: "main", commit: OLD, path: "skills/systematic-debugging", url: "https://github.com/obra/superpowers",
       files: [
@@ -40,17 +40,13 @@ function skill(over: Partial<SkillRecord> = {}): SkillRecord {
   };
 }
 
-test("names, chips and grouping: the catalog's name, update by folder, sources biggest first", () => {
+test("names, files and grouping: the catalog's name, references and scripts, sources biggest first", () => {
   assert.equal(humanSkillName("systematic-debugging"), "Systematic debugging");
   assert.equal(humanSkillName("code_review"), "Code review");
   assert.equal(libraryName(skill()), "Systematic debugging");
   assert.equal(libraryName(skill({ name: "release-checklist", source: { kind: "text" } })), "Release checklist");
 
   const github = skill().source as Extract<NonNullable<SkillRecord["source"]>, { kind: "github" }>;
-  assert.equal(hasUpdate(skill()), false, "nothing seen upstream");
-  assert.equal(hasUpdate(skill({ upstream: { commit: NEW, checkedAt: "2026-12-02T10:00:00Z" } })), true, "a new commit, no folder ids");
-  assert.equal(hasUpdate(skill({ source: { ...github, treeSha: SHA }, upstream: { commit: NEW, treeSha: SHA, checkedAt: "2026-12-02T10:00:00Z" } })), false, "the repository moved, the folder did not");
-  assert.equal(hasUpdate(skill({ source: { kind: "text" }, upstream: { commit: NEW, checkedAt: "2026-12-02T10:00:00Z" } })), false);
 
   const files = skillFiles(skill().source);
   assert.deepEqual(files.references.map((file) => file.path), ["references/root-cause-tracing.md", "references/defense-in-depth.md"]);
@@ -95,11 +91,11 @@ async function mount(node: React.ReactNode) {
 
 const button = (root: ParentNode, text: string | RegExp) => [...root.querySelectorAll("button")].find((node) => (typeof text === "string" ? node.textContent?.trim() === text : text.test(node.textContent ?? "")));
 
-test("the detail reads from SKILL.md: source line, files by kind, history, and Remove names the roles it leaves", async () => {
+test("the detail reads from SKILL.md: source line, files by kind, history, and Remove asks first", async () => {
   const fetch = stubFetch((call) => (call.method === "DELETE" ? new Response(null, { status: 204 }) : json({ shares: [] })));
   const removed: string[] = [];
   let reviewed = 0;
-  const view = await mount(<LibraryDetail skill={skill({ roles: ["Builder", "Reviewer"] })} onReview={() => { reviewed += 1; }} onRemoved={(id) => removed.push(id)} />);
+  const view = await mount(<LibraryDetail skill={skill()} onReview={() => { reviewed += 1; }} onRemoved={(id) => removed.push(id)} />);
   try {
     assert.equal(view.host.querySelector("h2")?.textContent, "Systematic debugging");
     assert.equal(view.host.querySelector('input[aria-label="Skill name"]'), null, "the name is text, not a field");
@@ -119,7 +115,7 @@ test("the detail reads from SKILL.md: source line, files by kind, history, and R
 
     await act(async () => button(view.host, /Remove from library/)!.click());
     assert.match(document.body.textContent ?? "", /Remove Systematic debugging\?/);
-    assert.match(document.body.textContent ?? "", /Builder and Reviewer use it\. It leaves them too\./);
+    assert.match(document.body.textContent ?? "", /You can add it again from its source\./);
     await act(async () => button(document.body, "Remove")!.click());
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
     assert.deepEqual(fetch.calls.filter((call) => call.method === "DELETE").map((call) => call.path), ["/api/skills/b1"]);

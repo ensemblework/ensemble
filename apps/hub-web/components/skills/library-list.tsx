@@ -1,5 +1,6 @@
 "use client";
 
+import { updateAvailable } from "@ensemble/skill-library";
 import { useMutation, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { FileText, Link as LinkIcon } from "lucide-react";
 import Link from "next/link";
@@ -8,7 +9,7 @@ import { useToast } from "@/components/toast";
 import { QueryError, SkeletonRows, Tag, Toggle, cx } from "@/components/ui";
 import { api, type SkillRecord } from "@/lib/api";
 import { plural } from "@/lib/format";
-import { cardDescription, groupLibrary, hasUpdate, isManualOnly, libraryName, matchLibrary, type LibrarySource } from "./library";
+import { cardDescription, groupLibrary, isManualOnly, libraryName, matchLibrary, type LibrarySource } from "./library";
 import { CountLine, NoMatch, useSkillsPage } from "./skills-page";
 
 /** Library skills grouped by source, with the update check on the count line (`end`). */
@@ -66,7 +67,7 @@ function LibraryCard({ skill, active, pending, onToggle }: { skill: SkillRecord;
   const { hrefFor } = useSkillsPage();
   const name = libraryName(skill);
   const description = cardDescription(skill.description);
-  const update = hasUpdate(skill);
+  const update = updateAvailable(skill.source, skill.upstream);
   const manual = isManualOnly(skill);
   const off = !(pending ?? skill.enabled);
   return (

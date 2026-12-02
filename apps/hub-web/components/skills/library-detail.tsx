@@ -14,7 +14,8 @@ import { api, type SkillRecord } from "@/lib/api";
 import { plural, shortDate } from "@/lib/format";
 import { skillDoc } from "@/lib/export/items";
 import { skillPreview } from "@/lib/skill-preview";
-import { cardDescription, hasUpdate, hostOf, isManualOnly, libraryName, shortCommit, skillFiles } from "./library";
+import { updateAvailable } from "@ensemble/skill-library";
+import { cardDescription, hostOf, isManualOnly, libraryName, shortCommit, skillFiles } from "./library";
 import { SaveLine, SkillBody, ViewSwitch, useSkillBody, useSkillView } from "./skill-library";
 import { VersionHistory } from "./version-history";
 
@@ -64,13 +65,7 @@ export function LibraryDetail({ skill, unreachable = false, onReview, onRemoved 
     onError: (error) => toast((error as Error).message, { tone: "error" }),
   });
   const confirmRemove = async () => {
-    const roles = skill.roles ?? [];
-    const ok = await confirmAction({
-      title: `Remove ${name}?`,
-      body: roles.length ? `${joinNames(roles)} ${roles.length === 1 ? "uses" : "use"} it. It leaves ${roles.length === 1 ? "it" : "them"} too.` : "You can add it again from its source.",
-      confirm: "Remove",
-      danger: true,
-    });
+    const ok = await confirmAction({ title: `Remove ${name}?`, body: "You can add it again from its source.", confirm: "Remove", danger: true });
     if (ok) remove.mutate();
   };
   return (
@@ -92,7 +87,7 @@ export function LibraryDetail({ skill, unreachable = false, onReview, onRemoved 
           <Hand size={13} aria-hidden /> Run by hand: agents use it only when you name it.
         </p>
       ) : null}
-      {hasUpdate(skill) ? <UpdateBanner skill={skill} onReview={onReview} />
+      {updateAvailable(skill.source, skill.upstream) ? <UpdateBanner skill={skill} onReview={onReview} />
         : unreachable ? <p className="mt-3 text-[12.5px] text-muted">Its source can&apos;t be reached. It keeps working as it is.</p>
           : null}
       <SkillBody view={view} body={body} label="SKILL.md" onType={type} />
@@ -106,11 +101,6 @@ export function LibraryDetail({ skill, unreachable = false, onReview, onRemoved 
       </div>
     </div>
   );
-}
-
-/** "Builder and Reviewer", "Builder, Tester and Reviewer". */
-function joinNames(names: string[]): string {
-  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
 /** Where the skill came from: repository, commit, licence, files and when, with a link to the source. */

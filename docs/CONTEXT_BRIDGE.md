@@ -163,7 +163,7 @@ The repo also ships `.github/agents/ensemble.md` (a custom agent that calls `ens
 | `ensemble_repos` | `ensemble://repos`, `ensemble://repos/{id}` | Repositories |
 | `ensemble_repo_overview`, `ensemble_repo_file` | None | Outline and source of a checkout the person already allowed; secrets and protected paths are skipped |
 | `ensemble_diagrams`, `ensemble_plots` | None | Saved diagrams and plot context |
-| `ensemble_skills` | `ensemble://skills`, `ensemble://skills/{id}` | Current enabled skills; one skill's current body |
+| `ensemble_skills` | `ensemble://skills`, `ensemble://skills/{id}` | Current enabled skills of both kinds; one skill's current body. Each says `skillKind` (`learned`, or `library`: added from a source), `source` (a library skill's repository, commit, folder and link, or its address; `null` for learned ones) and `license` |
 | `ensemble_deliverables` | `ensemble://deliverables` | Deliverables |
 | `ensemble_meetings` | `ensemble://meetings` | Upcoming calendar events (`Artifact` kind `event`) from Google Calendar, Outlook and calendar links, one row per event ([03 §2.5](03_MODULE_CONTEXT_ENGINE.md#25-the-today-calendar)), each with `previous`: the latest earlier meeting of its series ([03 §7](03_MODULE_CONTEXT_ENGINE.md#7-meeting-context)) |
 | `ensemble_people` | `ensemble://people`, `ensemble://people/{id}` | Engineer Graph people |
@@ -206,7 +206,7 @@ The allowlist (each name is the assistant's tool, [34](34_ASSISTANT_ACTIONS.md))
 | meetings | `hub_list_meeting_notes`, `hub_read_meeting_note` | `hub_create_meeting_note`, `hub_update_meeting_note`, `hub_delete_meeting_note`, `hub_suggest_meeting_tasks`, *apps* `hub_import_meeting_notes` |
 | comments | `hub_read_record_details` | `hub_manage_record`: comments, restore any record from Trash, a page into a task (`convert_page`), file tags, copying or deleting a plot or diagram, renaming or deleting a dataset, a diagram's earlier version |
 | context | `hub_item_context`, `hub_search_work`, `hub_search_context`, `hub_read_context`, `hub_read_surface` (Today, Board, Context and the other screens), `hub_list_approvals` (Needs me) | `hub_delete_entity` (a project, repository or skill to Trash; refuses `document`), `hub_restore_entity` |
-| skills | `hub_list_skills`, `hub_read_skill` | `hub_manage_skill` (create, update, restore a version, delete) |
+| skills | `hub_list_skills`, `hub_read_skill` (learned skills only) | `hub_manage_skill` (create, update, restore a version, delete; learned skills only, a library skill's id is refused) |
 | routines | `hub_list_routines` | `hub_create_routine`, `hub_update_routine` (edit, pause, resume; refuses `delete`) |
 | reminders | `hub_list_reminders`, `hub_list_watchers` | `hub_create_reminder`, `hub_update_reminder`, `hub_dismiss_reminder`, `hub_delete_reminder` |
 | desk | `hub_list_desk_items` | `hub_add_desk_item`, `hub_update_desk_item`, `hub_remove_desk_item` |
@@ -276,7 +276,7 @@ Inputs are validated against the published schema before dispatch. Tool errors a
 - **Files.** `ensemble_read` of a `document` gives a file's name, format, size, page count, summary and link in Ensemble, and search matches a file's name and summary. `ensemble_get_file` gives Ensemble's text of it when asked and the file itself (§5); the extracted text stays out of search, briefs and `ensemble_read` ([32](32_FILES.md), `files/extracted-text-policy.ts`). A task or page also lists its files. A key adds files (`ensemble_upload_file`, `hub_save_file`, page exports) and never edits an original or deletes a file.
 - **Pages.** `apps/hub-api/src/pages/agent-context.ts` adds the source of diagrams embedded in task and standalone pages, with space ownership checks. For the bridge, page bodies are bounded at 15,000 characters and diagram source at 20,000, then paginated. Converted source documents appear in the page's file citations (`files/attached.ts`).
 - **Skills.** Only the current body is returned. Older `SkillVersion` bodies are not exposed (`hub_read_skill` lists recent versions without them), and disabled or deleted skills are left out of briefs ([04](04_MODULE_SKILL_FORGE.md)).
-- **Trust labels.** Mail, chat, GitHub text, calendar invites, approval previews and editor tool inputs are labelled `trust: "untrusted"`; skills are `trusted`. The brief repeats that retrieved text is reference material, not instructions.
+- **Trust labels.** Mail, chat, GitHub text, calendar invites, approval previews and editor tool inputs are labelled `trust: "untrusted"`; skills are `trusted`. A library skill's label says the person added it from a source and its text was written there (`skillKind: "library"`, also in `howIWork`). The brief repeats that retrieved text is reference material, not instructions.
 - **Resolution.** A branch that matches no task, or several, is reported as such; the bridge never picks a similarly named task.
 
 ### 5.5 Choosing which apps an agent may use

@@ -140,3 +140,45 @@ test("a run in a folder inside a repository excludes the skills under that folde
   assert.deepEqual(written?.excluded, ["/packages/web/.agents/skills/ensemble-planning/"]);
   assert.equal(status(root), "");
 });
+
+test("a library skill: library-<name>, its own front matter named after the folder, marked in SKILL.md and in Ensemble's record", async () => {
+  const body = "---\nname: Web Design Guidelines\ndescription: >\n  Review UI code\n  for compliance.\nmetadata:\n  author: vercel\n---\n\n# Guidelines\n\nCheck focus states.\n";
+  const library = { id: "lib-1", slug: "web-design-guidelines", name: "Web Design Guidelines", description: "Review UI code for compliance.", body, kind: "library" as const, license: "MIT", source: { repo: "vercel-labs/agent-skills", commit: "c".repeat(40), path: "skills/web-design-guidelines" } };
+  const [written, plain] = skillsToWrite([], [library, { ...library, id: "lib-2", slug: "pasted", body: "Just instructions.", source: undefined }]);
+  assert.equal(written!.name, "library-web-design-guidelines");
+  assert.equal(written!.source, "library");
+  assert.equal(
+    written!.text,
+    [
+      "---",
+      "name: library-web-design-guidelines",
+      'description: "Review UI code for compliance."',
+      "metadata:",
+      '  author: "vercel"',
+      '  ensemble.source: "library"',
+      '  ensemble.id: "lib-1"',
+      '  ensemble.repo: "vercel-labs/agent-skills"',
+      `  ensemble.commit: "${"c".repeat(40)}"`,
+      '  ensemble.path: "skills/web-design-guidelines"',
+      "---",
+      "",
+      "# Guidelines",
+      "",
+      "Check focus states.",
+      "",
+    ].join("\n"),
+  );
+  // Text with no front matter left (the person removed it): Ensemble's own, with the licence.
+  assert.match(plain!.text, /^---\nname: library-pasted\ndescription: "Review UI code for compliance\."\nlicense: "MIT"\nmetadata:\n {2}ensemble\.source: "library"\n {2}ensemble\.id: "lib-2"\n---\n\nJust instructions\.\n$/);
+
+  const root = repo("library");
+  const first = await writeSkillFolder(root, "codex", [written!], home);
+  assert.deepEqual(first!.excluded, ["/.agents/skills/library-web-design-guidelines/"]);
+  const record = JSON.parse(readFileSync(join(root, ".ensemble", "skills.json"), "utf8"));
+  assert.deepEqual(record.library, { ".agents/skills": { "library-web-design-guidelines": { "ensemble.source": "library", id: "lib-1", ...library.source } } });
+  assert.equal(status(root), "", "out of git");
+  // A later turn without it removes the folder and its mark.
+  await writeSkillFolder(root, "codex", [], home);
+  assert.equal(existsSync(join(root, ".agents", "skills", "library-web-design-guidelines")), false);
+  assert.equal(JSON.parse(readFileSync(join(root, ".ensemble", "skills.json"), "utf8")).library, undefined);
+});

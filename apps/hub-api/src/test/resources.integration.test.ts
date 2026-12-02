@@ -462,6 +462,22 @@ test("skills have isolated edit/restore/score/delete and malformed input is a cl
   assert.notEqual(replacement, id, "the deleted slug can be reused immediately");
 });
 
+test("library skills: add, update from the source and upstream are private; malformed input is a client error", async () => {
+  const body = "---\nname: research\ndescription: Use when researching.\n---\n\nRead sources.\n";
+  const source = { kind: "github", repo: "acme/skills", ref: "main", commit: "a".repeat(40), path: "skills/research", url: "https://github.com/acme/skills/tree/main/skills/research", files: [] };
+  const id = (await check(a, "POST", "/api/skills/library", 200, "happy-path", { items: [{ body, source }] })).added[0].id;
+  await check(a, "POST", "/api/skills/library", 400, "invalid-input", { items: "nope" });
+  assert.ok(!(await check(b, "GET", "/api/skills?view=list", 200, "isolation")).skills.some((row: { id: string }) => row.id === id));
+  const update = { body, source: { ...source, commit: "b".repeat(40) }, expectedVersion: 1 };
+  await hidden("POST", `/api/skills/${id}/update`, update);
+  assert.equal((await check(a, "POST", `/api/skills/${id}/update`, 200, "happy-path", update)).skill.version, 2);
+  await check(a, "POST", `/api/skills/${id}/update`, 400, "invalid-input", { body: 5 });
+  const upstream = { upstream: { commit: "c".repeat(40), checkedAt: "2026-12-02T10:00:00.000Z" } };
+  await hidden("PATCH", `/api/skills/${id}/upstream`, upstream);
+  assert.equal((await check(a, "PATCH", `/api/skills/${id}/upstream`, 200, "happy-path", upstream)).skill.upstream.commit, "c".repeat(40));
+  await check(a, "PATCH", `/api/skills/${id}/upstream`, 400, "invalid-input", { upstream: { commit: "main" } });
+});
+
 test("Needs me removes status-only and ended approvals, and persists task dismissal without changing the board", async () => {
   const user = await harness.asUser();
   const create = (title: string, status: "blocked" | "waiting_approval" = "waiting_approval") => harness.prisma.task.create({ data: { userId: user.id, title, status, updatedAt: new Date("2026-01-01T00:00:00Z") } });

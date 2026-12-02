@@ -30,7 +30,7 @@ const SOLO = repoOf("solo/one", { "SKILL.md": md("one", "Use when there is one s
 const EMPTY = repoOf("acme/empty", { "README.md": "Nothing here.\n" });
 
 function skill(over: Partial<SkillRecord>): SkillRecord {
-  return { id: "x", slug: "x", name: "x", description: "", version: 1, body: "", enabled: true, provenance: "library", confidence: 0.5, acceptanceRate: null, minedFrom: 0, evidence: [], lastUsedAt: null, versions: [], ...over };
+  return { id: "x", slug: "x", name: "x", description: "", version: 1, body: "", enabled: true, provenance: "library", kind: "library", confidence: 0.5, acceptanceRate: null, minedFrom: 0, evidence: [], lastUsedAt: null, versions: [], source: null, license: null, fetchedAt: null, upstream: null, edited: false, ...over };
 }
 const gammaSource = { kind: "github" as const, repo: "acme/skills", ref: "main", commit: ACME.commit, path: "skills/gamma", url: "https://github.com/acme/skills", files: [] };
 const LIBRARY = [
