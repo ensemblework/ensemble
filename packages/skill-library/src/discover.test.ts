@@ -179,3 +179,17 @@ test("a root skill's files: what its text points to, and text beside it, never r
   assert.deepEqual(skillFiles(tree, ".", body).map((file) => file.path), ["README.md", "references/more/deep.md", "references/patterns.md", "scripts/check.py", "SKILL.md"]);
   assert.deepEqual([...referencedPaths("See [x](https://example.com/a/b), `~/.ssh/key` and ../up/file.md, then docs/guide.md.")], ["docs/guide.md"]);
 });
+
+test("a skill's own folder may be named build, spec, templates, examples or archive; the folders above it may not", () => {
+  const repo = repoOf("acme/names", {
+    "skills/build/SKILL.md": "build",
+    "skills/spec/SKILL.md": "spec",
+    "skills/templates/SKILL.md": "templates",
+    "skills/examples/SKILL.md": "examples",
+    "skills/archive/SKILL.md": "archive",
+    "skills/x/tests/fixtures/y/SKILL.md": "fixture",
+    "template/SKILL.md": "a template to copy",
+  });
+  assert.deepEqual(discoverSkills(repo.tree).map((skill) => skill.path).sort(), ["skills/archive", "skills/build", "skills/examples", "skills/spec", "skills/templates"]);
+  assert.deepEqual(discoverSkills(repo.tree, { filter: ["build"] }).map((skill) => skill.path), ["skills/build"]);
+});

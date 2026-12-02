@@ -483,7 +483,6 @@ function mismatch(patch: UndoPatch, row: Record<string, unknown> | null, directi
 async function applyPatch(db: Db, userId: string, patch: UndoPatch, direction: "undo" | "redo"): Promise<void> {
   const now = new Date();
   const rowDelegate = delegate(db, patch.model);
-  if (patch.model === "skill") notifySkillsChanged(userId);
   if (patch.kind === "create") {
     if (patch.model === "watcher") {
       await rowDelegate.update({
@@ -624,6 +623,8 @@ async function runEntry(db: PrismaClient, userId: string, entryId: string | unde
     throw new UndoConflict(entry.label);
   }
   await flipStoredCalls(db, userId, entry.id, direction);
+  // A skill, or the settings with find-skill's switch, changed: the computers' copies follow (skills/notify.ts).
+  if (patches.some((patch) => patch.model === "skill" || (patch.model === "preference" && patch.fields.value))) notifySkillsChanged(userId);
   // A project put back in Trash (its deletion redone, its creation undone): its Codex projects on the person's
   // computers go too, as when it was deleted (workspace/project-delete.ts).
   const trashed = patches.filter((patch) => patch.model === "project" && (patch.kind === "create" ? direction === "undo" : (direction === "undo" ? patch.fields.deletedAt?.before : patch.fields.deletedAt?.after) != null));

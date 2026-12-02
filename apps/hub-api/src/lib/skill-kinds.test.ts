@@ -31,7 +31,7 @@ test("the rule: every provenance but library is learned", () => {
 });
 
 /**
- * The Hub assistant, the miner and Ensemble Node never see a library skill (docs/04 §8): each of their
+ * The Hub assistant, the miner and Ensemble Node never see a library skill (docs/04 §9): each of their
  * skill queries filters with LEARNED_ONLY, or checks the row it found with isLearned. A new query in
  * these files has to do the same, or be named here with why it may see every kind.
  */
@@ -46,6 +46,10 @@ const SITES: Record<string, { learnedOnly: number; checked?: number; everyKind?:
   "jobs/skill-mining.ts": { learnedOnly: 1, checked: 1, everyKind: 2 },
   // The Node's catalogue of the owner's skills and node_skill.
   "node/skills.ts": { learnedOnly: 2 },
+  // Ranked search: learned skills only when asked (`learnedSkillsOnly`), else library hits marked as such.
+  "context/graph/search.ts": { learnedOnly: 1, checked: 1 },
+  // The bridge brief's howIWork reads learned skills only; ensemble_skills lists and reads both kinds, labelled.
+  "bridge/service.ts": { learnedOnly: 1, everyKind: 2 },
 };
 
 test("each learned-only consumer uses the rule in every skill query", () => {
@@ -58,4 +62,11 @@ test("each learned-only consumer uses the rule in every skill query", () => {
     assert.equal(queries.length - filtered.length, expected.everyKind ?? 0, `${path}: queries that see every kind must check what they found\n${queries.join("\n---\n")}`);
     assert.equal((text.match(/\bisLearned\(/g) ?? []).length, expected.checked ?? 0, `${path}: rows checked with isLearned`);
   }
+});
+
+test("the assistant's and Node's search asks for learned skills only; tools that take any record's id refuse a library skill", () => {
+  const context = source("assistant/tools/context.ts");
+  assert.equal((context.match(/rankedSearch\(/g) ?? []).length, (context.match(/learnedSkillsOnly: true/g) ?? []).length, "every hub_search_work search");
+  assert.equal((source("assistant/tools/graph.ts").match(/refuseLibrarySkill\(/g) ?? []).length, 2, "hub_delete_entity and hub_restore_entity");
+  assert.equal((source("assistant/tools/record-actions.ts").match(/refuseLibrarySkill\(/g) ?? []).length, 2, "hub_manage_record, at the preview and at Apply");
 });

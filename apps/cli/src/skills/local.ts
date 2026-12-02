@@ -8,6 +8,8 @@ import type { FindSkillArgs, LoadSkillArgs, SkillTools } from "@ensemble/context
 import { cardFor, findSkill, type SkillFinder } from "@ensemble/skill-library";
 import {
   copyStamp,
+  credentialIn,
+  credentialKey,
   loadLocalSkill,
   localBody,
   localFinder,
@@ -43,15 +45,27 @@ export type LocalSkillsOptions = {
 export type LocalSkills = SkillTools & {
   /** Brings the copy up to date now; a call while one runs waits for it. */
   sync(): Promise<SyncResult>;
-  /** Told after each sync whether the key's space lets editors find skills. */
+  /** Told when the key's space starts or stops letting editors find skills (a sync here, or the runtime's). */
   onChange(listener: (findSkills: boolean) => void): void;
-  /** Whether the copy says editors may find skills in the key's space; null without a copy. */
+  /** Whether the copy says editors may find skills in the key's space; null when this key has not synced it. */
   findSkills(): Promise<boolean | null>;
+  /**
+   * Looks at the copy again (one `stat`; the runtime may have synced it), tells the listeners when the switch
+   * changed, and syncs when this key's copy is older than `STALE_MS`.
+   */
+  check(): Promise<void>;
+  /** Runs `check` every `everyMs` (5 minutes) without keeping the process alive. Returns the stop. */
+  watch(everyMs?: number): () => void;
 };
+
+/** How often `ensemble mcp` looks at the copy while it runs: a `stat`, and a conditional request at most every `STALE_MS`. */
+export const CHECK_MS = 5 * 60_000;
 
 export function localSkills(options: LocalSkillsOptions): LocalSkills {
   const now = options.now ?? (() => new Date());
   const listeners: Array<(on: boolean) => void> = [];
+  const credential = credentialKey("bridge", `Bearer ${options.token}`);
+  let told: boolean | null = null;
   let running: Promise<SyncResult> | null = null;
   let copy: LocalCopy | null = null;
   let finders = new Map<string, SkillFinder>();
@@ -59,10 +73,7 @@ export function localSkills(options: LocalSkillsOptions): LocalSkills {
   const sync = (): Promise<SyncResult> => {
     running ??= syncSkills({ root: options.root, apiBase: options.apiBase, via: "bridge", headers: { authorization: `Bearer ${options.token}` }, fetch: options.fetch, rawBase: options.rawBase, now })
       .then(async (result) => {
-        if (result.status === "updated" || result.status === "unchanged") {
-          const on = await findSkills();
-          if (on !== null) for (const listener of listeners) listener(on);
-        }
+        if (result.status === "updated" || result.status === "unchanged") await tell();
         return result;
       })
       .finally(() => {
@@ -80,7 +91,18 @@ export function localSkills(options: LocalSkillsOptions): LocalSkills {
     return copy;
   };
 
-  const ours = (read: LocalCopy) => read.index?.apiBase === options.apiBase;
+  /** This key's part of the copy: the spaces it listed and its own space. */
+  const mine = (read: LocalCopy) => (read.index?.apiBase === options.apiBase ? credentialIn(read, credential) : null);
+  const ours = (read: LocalCopy) => mine(read) !== null;
+  const home = (read: LocalCopy) => options.spaceId ?? mine(read)?.home;
+
+  /** Tells the listeners when the switch differs from what they were last told. */
+  async function tell(): Promise<void> {
+    const on = await findSkills();
+    if (on === null || on === told) return;
+    told = on;
+    for (const listener of listeners) listener(on);
+  }
 
   /** The copy to answer from: waits briefly for a first one, and refreshes a stale one in the background. */
   const ready = async (): Promise<LocalCopy> => {
@@ -89,22 +111,29 @@ export function localSkills(options: LocalSkillsOptions): LocalSkills {
       const first = sync();
       await Promise.race([first, new Promise((resolve) => setTimeout(resolve, FIRST_WAIT_MS).unref?.())]);
       read = await current();
-    } else if (!running && now().getTime() - Date.parse(read.index!.checkedAt) > STALE_MS) {
+    } else if (!running && now().getTime() - Date.parse(mine(read)!.at) > STALE_MS) {
       void sync();
     }
     return read;
   };
 
+  async function check(): Promise<void> {
+    const read = await current();
+    await tell();
+    const at = mine(read)?.at;
+    if (!running && (!at || now().getTime() - Date.parse(at) > STALE_MS)) await sync();
+  }
+
   async function findSkills(): Promise<boolean | null> {
     const read = await current();
     if (!ours(read)) return null;
-    return spaceOf(read, undefined, options.spaceId)?.findSkills ?? null;
+    return spaceOf(read, undefined, home(read), mine(read)!.spaces)?.findSkills ?? null;
   }
 
   const finderFor = async (wanted: string | undefined) => {
     const read = await ready();
     if (!ours(read)) throw new Error(NO_COPY);
-    const space = spaceOf(read, wanted, options.spaceId);
+    const space = spaceOf(read, wanted, home(read), mine(read)!.spaces);
     if (!space) throw new Error(wanted ? `This computer has no copy of the skills of that space. Run \`ensemble skills sync\`.` : NO_COPY);
     if (!space.findSkills) throw new Error(FIND_OFF);
     let finder = finders.get(space.spaceId);
@@ -118,6 +147,12 @@ export function localSkills(options: LocalSkillsOptions): LocalSkills {
   return {
     sync,
     findSkills,
+    check,
+    watch(everyMs = CHECK_MS) {
+      const timer = setInterval(() => void check().catch(() => undefined), everyMs);
+      timer.unref?.();
+      return () => clearInterval(timer);
+    },
     onChange: (listener) => void listeners.push(listener),
     async find(args: FindSkillArgs, space) {
       const finder = await finderFor(space);

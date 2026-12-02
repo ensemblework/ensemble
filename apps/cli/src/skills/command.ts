@@ -6,7 +6,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { cardFor, skillFinder, withoutFrontMatter } from "@ensemble/skill-library";
-import { localCards, readLocalCopy, skillFolderPath, skillsRoot, spaceOf, syncSkills, type LocalCopy, type SyncResult } from "@ensemble/skill-library/local";
+import { credentialIn, credentialKey, localCards, readLocalCopy, skillFolderPath, skillsRoot, spaceOf, syncSkills, type LocalCopy, type LocalSpace, type SyncResult } from "@ensemble/skill-library/local";
 
 export type SkillsCommandOptions = {
   dataHome: string;
@@ -20,6 +20,12 @@ export type SkillsCommandOptions = {
 export const SKILLS_USAGE = "Usage: ensemble skills [list] [--space S] [--json] | sync [--json] | where [name] [--space S] | get <name> [--space S]";
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+/** One space of the copy: with a key that synced it, among that key's spaces and its own by default. */
+function pick(copy: LocalCopy, token: string | null, wanted?: string): LocalSpace | undefined {
+  const mine = token ? credentialIn(copy, credentialKey("bridge", `Bearer ${token}`)) : null;
+  return mine ? spaceOf(copy, wanted, wanted ? undefined : mine.home, mine.spaces) : spaceOf(copy, wanted);
+}
 
 function noCopy(copy: LocalCopy): string | null {
   return copy.index ? null : "No skills on this computer yet. Run `ensemble skills sync` (needs `ensemble login`).";
@@ -65,7 +71,7 @@ export async function runSkillsCommand(args: string[], options: SkillsCommandOpt
   if (subcommand === "where") {
     const name = rest[0];
     if (!name) return print(root);
-    const space = spaceOf(copy, options.space);
+    const space = pick(copy, options.token, options.space);
     const skill = space ? cardFor(skillFinder(await localCards(copy, space)), name) : undefined;
     if (!space || !skill?.folder) throw new Error(`No skill “${name}” on this computer.${noCopy(copy) ? ` ${noCopy(copy)}` : ""}`);
     return print(skill.folder);
@@ -74,14 +80,14 @@ export async function runSkillsCommand(args: string[], options: SkillsCommandOpt
   if (subcommand === "get") {
     const name = rest[0];
     if (!name) throw new Error(SKILLS_USAGE);
-    const space = spaceOf(copy, options.space);
+    const space = pick(copy, options.token, options.space);
     const card = space ? cardFor(skillFinder(await localCards(copy, space)), name) : undefined;
     if (!card?.folder) throw new Error(`No skill “${name}” on this computer.${noCopy(copy) ? ` ${noCopy(copy)}` : ""}`);
     return print(withoutFrontMatter(await readFile(join(card.folder, "SKILL.md"), "utf8")).trimEnd());
   }
 
   if (subcommand !== "list") throw new Error(SKILLS_USAGE);
-  const spaces = options.space ? [spaceOf(copy, options.space)].filter((space) => space !== undefined) : [...copy.spaces.values()];
+  const spaces = options.space ? [pick(copy, options.token, options.space)].filter((space) => space !== undefined) : [...copy.spaces.values()];
   if (options.json) {
     return print(JSON.stringify({ folder: root, syncedAt: copy.index?.syncedAt ?? null, checkedAt: copy.index?.checkedAt ?? null, spaces: spaces.map((space) => ({ ...space, folder: join(root, space.spaceId) })) }, null, 2));
   }

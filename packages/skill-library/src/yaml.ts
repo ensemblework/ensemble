@@ -1,8 +1,9 @@
 /**
  * The YAML a SKILL.md's front matter uses, read without a YAML library or a JS engine: block maps and
  * lists, quoted, plain and block scalars (`|`, `>`), flow lists and maps. Anchors, aliases and tags are
- * read as text. Strict first; `lenient` also reads a plain value with ": " in it as text (the Agent
- * Skills client guide's retry, "quote values that contain a colon").
+ * read as text. One pass, in time linear in the text (it is read from links people paste, and on the
+ * server): what strict YAML refuses but a reader can take (a plain value with ": " in it, the Agent
+ * Skills client guide's "quote values that contain a colon" retry) is read as text, with a warning.
  */
 
 export type YamlValue = string | number | boolean | null | YamlValue[] | { [key: string]: YamlValue };
@@ -20,24 +21,67 @@ export class YamlError extends Error {
 
 type Line = { no: number; indent: number; text: string; blank: boolean };
 
-const KEY = /^(?:"((?:[^"\\]|\\.)*)"|'((?:[^']|'')*)'|([^\s#"'\-?:,[\]{}&*!|>%@`][^:#]*?|-[^\s:][^:#]*?|[?:][^\s][^:#]*?))\s*:(?:[ \t]+(.*)|[ \t]*)$/;
+/** Keys that would reach an object's prototype: never kept. */
+const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
-/** Parses `text` as a YAML map. Throws `YamlError`. */
-export function parseYamlMap(text: string, options: { lenient?: boolean } = {}): { map: YamlMap; warnings: string[] } {
+/** Characters a plain key never starts with (YAML indicators), unless as `-x`, `?x` or `:x`. */
+const KEY_START = /[\s#"',[\]{}&*!|>%@`]/;
+
+/**
+ * A `key: value` line's key and the text after its colon; null when the line is not one. One scan: the
+ * key ends at the first ":" followed by a space or the end of the line.
+ */
+function keyLine(text: string, no: number): { key: string; rest: string } | null {
+  const first = text[0];
+  if (first === undefined) return null;
+  let colon: number;
+  let key: string;
+  if (first === '"' || first === "'") {
+    const close = closingQuote(text, first, 1).end;
+    if (close < 0) return null;
+    const raw = text.slice(1, close);
+    key = first === '"' ? unescapeDouble(raw, no) : raw.replace(/''/g, "'");
+    colon = close + 1;
+    while (text[colon] === " " || text[colon] === "\t") colon += 1;
+    if (text[colon] !== ":") return null;
+  } else {
+    const second = text[1] ?? " ";
+    if (KEY_START.test(first) || (first === "-" && /[\s:]/.test(second)) || ((first === "?" || first === ":") && /\s/.test(second))) return null;
+    colon = -1;
+    for (let at = first === "-" || first === "?" || first === ":" ? 1 : 0; at < text.length; at += 1) {
+      const char = text[at];
+      if (char === "#") return null;
+      if (char !== ":") continue;
+      if (at + 1 < text.length && text[at + 1] !== " " && text[at + 1] !== "\t") return null;
+      colon = at;
+      break;
+    }
+    if (colon < 0) return null;
+    key = text.slice(0, colon).trimEnd();
+  }
+  const after = text[colon + 1];
+  if (after !== undefined && after !== " " && after !== "\t") return null;
+  return { key, rest: text.slice(colon + 1).trimStart() };
+}
+
+/** Parses `text` as a YAML map. Throws `YamlError` for what cannot be read at all. */
+export function parseYamlMap(text: string): { map: YamlMap; warnings: string[]; keyLines: Record<string, number> } {
   const lines: Line[] = text.split("\n").map((raw, index) => {
-    const body = raw.replace(/\s+$/, "");
-    const indent = /^ */.exec(body)![0].length;
+    const body = raw.trimEnd();
+    let indent = 0;
+    while (body.charCodeAt(indent) === 32) indent += 1;
     const rest = body.slice(indent);
-    return { no: index + 1, indent, text: rest, blank: !rest.trim() || rest.trimStart().startsWith("#") };
+    return { no: index + 1, indent, text: rest, blank: !rest || rest.trimStart().startsWith("#") };
   });
-  const parser = new Parser(lines, Boolean(options.lenient));
+  const parser = new Parser(lines);
   const first = parser.peek();
-  if (!first) return { map: {}, warnings: [] };
+  if (!first) return { map: {}, warnings: [], keyLines: {} };
+  parser.top = first.indent;
   const value = parser.block(first.indent);
   const rest = parser.peek();
   if (rest) throw new YamlError("Unexpected text", rest.no);
   if (!isMap(value)) throw new YamlError("The front matter is not a map of keys", first.no);
-  return { map: value, warnings: parser.warnings };
+  return { map: value, warnings: parser.warnings, keyLines: parser.keyLines };
 }
 
 export const isMap = (value: unknown): value is YamlMap => Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -45,10 +89,16 @@ export const isMap = (value: unknown): value is YamlMap => Boolean(value) && typ
 class Parser {
   at = 0;
   warnings: string[] = [];
-  constructor(
-    readonly lines: Line[],
-    readonly lenient: boolean,
-  ) {}
+  /** The top level's indentation, and the line each of its keys is on. */
+  top = 0;
+  keyLines: Record<string, number> = {};
+  constructor(readonly lines: Line[]) {}
+
+  /** What strict YAML refuses, read as text: one warning per line. */
+  private relaxed(no: number, what: string) {
+    const warning = `Read a front matter value ${what} as text (line ${no}).`;
+    if (!this.warnings.includes(warning)) this.warnings.push(warning);
+  }
 
   /** The next line with content, skipping blank and comment lines. */
   peek(): Line | undefined {
@@ -66,13 +116,14 @@ class Parser {
     const out: YamlMap = {};
     for (let line = this.peek(); line && line.indent === indent && !isItem(line.text); line = this.peek()) {
       if (line.text.startsWith("\t")) throw new YamlError("A tab is used for indentation", line.no);
-      const match = KEY.exec(line.text);
+      const match = keyLine(line.text, line.no);
       if (!match) throw new YamlError(`“${line.text.slice(0, 60)}” is not a key: value line`, line.no);
-      const key = match[1] !== undefined ? unescapeDouble(match[1], line.no) : match[2] !== undefined ? match[2].replace(/''/g, "'") : match[3]!.trim();
-      if (Object.hasOwn(out, key)) this.warnings.push(`The front matter sets “${key}” twice; the last one is used.`);
+      const { key } = match;
+      if (indent === this.top && !UNSAFE_KEYS.has(key) && !Object.hasOwn(this.keyLines, key)) this.keyLines[key] = line.no;
+      if (Object.hasOwn(out, key)) this.warnings.push(`The front matter sets “${key.slice(0, 60)}” twice; the last one is used.`);
       this.at += 1;
-      const value = this.value(match[4] ?? "", indent, line.no);
-      if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
+      const value = this.value(match.rest, indent, line.no);
+      if (UNSAFE_KEYS.has(key)) continue;
       out[key] = value;
     }
     const next = this.peek();
@@ -84,7 +135,7 @@ class Parser {
     const out: YamlValue[] = [];
     for (let line = this.peek(); line && line.indent === indent && isItem(line.text); line = this.peek()) {
       const rest = line.text.slice(1).replace(/^[ \t]+/, "");
-      if (rest && KEY.test(rest) && !/^["'[{]/.test(rest)) {
+      if (rest && !/^["'[{]/.test(rest) && keyLine(rest, line.no)) {
         // `- key: value`: a map whose first key sits on the dash's line.
         this.lines[this.at] = { ...line, indent: indent + (line.text.length - rest.length), text: rest };
         out.push(this.map(indent + (line.text.length - rest.length)));
@@ -103,7 +154,7 @@ class Parser {
       const next = this.peek();
       if (next && next.indent === indent && isItem(next.text) && !this.inList(indent)) return this.list(indent);
       if (!next || next.indent <= indent) return null;
-      if (isItem(next.text) || KEY.test(next.text)) return this.block(next.indent);
+      if (isItem(next.text) || keyLine(next.text, next.no)) return this.block(next.indent);
       // A scalar that starts on the next line.
       this.at += 1;
       return this.value(next.text, indent, next.no);
@@ -111,13 +162,18 @@ class Parser {
     if (/^[|>]/.test(text)) return this.blockScalar(text, indent, no);
     if (text.startsWith('"') || text.startsWith("'")) return this.quoted(text, indent, no);
     if (text.startsWith("[") || text.startsWith("{")) {
-      while (!flowClosed(text)) {
+      // Each line added is scanned once: the scan carries the depth and an open quote across lines.
+      const scan = new FlowScan();
+      const parts = [text];
+      scan.feed(text);
+      while (!scan.closed) {
         const next = this.lines[this.at];
         if (!next || (!next.blank && next.indent <= indent)) throw new YamlError("A [ or { is never closed", no);
-        text += ` ${next.text}`;
+        parts.push(next.text);
+        scan.feed(` ${next.text}`);
         this.at += 1;
       }
-      const flow = new Flow(text, no);
+      const flow = new Flow(parts.join(" "), no);
       const value = flow.value();
       flow.end();
       return value;
@@ -153,28 +209,33 @@ class Parser {
       breaks -= 1;
     }
     const text = parts.join("").trim();
-    if (!this.lenient) {
-      if (/:(?:\s|$)/.test(text)) throw new YamlError("A value has “: ” in it without quotes", no);
-      if (/^[@`%]/.test(text)) throw new YamlError("A value starts with a reserved character", no);
-    }
+    if (/:(?:\s|$)/.test(text)) this.relaxed(no, "with “: ” in it");
+    else if (/^[@`%]/.test(text)) this.relaxed(no, `starting with “${text[0]}”`);
     if (parts.length === 1) return scalar(text);
     return text;
   }
 
   quoted(first: string, indent: number, no: number): string {
     const quote = first[0]!;
-    let text = first;
+    // Each line is scanned on its own, once: a line break is never part of an escape or of `''`.
+    const parts: string[] = [];
+    let part = first;
+    let from = 1;
     for (;;) {
-      const end = closingQuote(text, quote);
-      if (end > 0) {
-        const after = text.slice(end + 1).trim();
+      const { end } = closingQuote(part, quote, from);
+      if (end >= 0) {
+        const after = part.slice(end + 1).trim();
         if (after && !after.startsWith("#")) throw new YamlError("Text after a closing quote", no);
-        const inner = text.slice(1, end);
+        parts.push(part.slice(0, end));
+        const inner = parts.join("\n").slice(1);
         return quote === '"' ? unescapeDouble(foldQuoted(inner), no) : foldQuoted(inner).replace(/''/g, "'");
       }
+      parts.push(part);
       const next = this.lines[this.at];
-      if (!next || (next.text && next.indent <= indent && !this.lenient)) throw new YamlError("A quote is never closed", no);
-      text += next.text ? `\n${next.text}` : "\n";
+      if (!next) throw new YamlError("A quote is never closed", no);
+      if (next.text && next.indent <= indent) this.relaxed(no, "quoted over lines less indented than its key");
+      part = next.text;
+      from = 0;
       this.at += 1;
     }
   }
@@ -241,21 +302,29 @@ function foldQuoted(inner: string): string {
     .reduce((text, line, index) => (index === 0 ? line : line ? (text.endsWith("\n") || !text ? `${text}${line}` : `${text} ${line}`) : `${text}\n`), "");
 }
 
-function closingQuote(text: string, quote: string): number {
-  for (let i = 1; i < text.length; i += 1) {
+/**
+ * Where a quoted value that opened before `from` closes (`end`, -1 when it does not), and where a scan
+ * of a longer text should go on (`resume`): before a final `\\`, which escapes the line break after it.
+ * A `''` (one quote in a single-quoted value) never spans lines, so a final `'` closes.
+ */
+function closingQuote(text: string, quote: string, from: number): { end: number; resume: number } {
+  for (let i = from; i < text.length; i += 1) {
     const char = text[i];
     if (quote === '"' && char === "\\") {
+      if (i + 1 >= text.length) return { end: -1, resume: i };
       i += 1;
       continue;
     }
     if (char !== quote) continue;
-    if (quote === "'" && text[i + 1] === "'") {
-      i += 1;
-      continue;
+    if (quote === "'") {
+      if (text[i + 1] === "'") {
+        i += 1;
+        continue;
+      }
     }
-    return i;
+    return { end: i, resume: i };
   }
-  return -1;
+  return { end: -1, resume: text.length };
 }
 
 const ESCAPES: Record<string, string> = { "0": "\0", a: "\x07", b: "\b", t: "\t", "\t": "\t", n: "\n", v: "\v", f: "\f", r: "\r", e: "\x1b", " ": " ", '"': '"', "/": "/", "\\": "\\", N: "\u0085", _: "\u00a0", L: "\u2028", P: "\u2029" };
@@ -284,22 +353,34 @@ export function scalar(text: string): YamlValue {
   return text;
 }
 
-function flowClosed(text: string): boolean {
-  let depth = 0;
-  let quote: string | null = null;
-  for (let i = 0; i < text.length; i += 1) {
-    const char = text[i]!;
-    if (quote) {
-      if (quote === '"' && char === "\\") i += 1;
-      else if (char === quote) quote = null;
-      continue;
+/** Whether a flow collection fed to it in parts has closed: its depth and any open quote carry over between parts. */
+class FlowScan {
+  closed = false;
+  private depth = 0;
+  private quote: string | null = null;
+  private escaped = false;
+
+  /** The next part (each starts with the space that joins it to the last, so a `''` never spans two). */
+  feed(part: string) {
+    for (let i = 0; i < part.length && !this.closed; i += 1) {
+      const char = part[i]!;
+      if (this.quote) {
+        if (this.escaped) this.escaped = false;
+        else if (this.quote === '"' && char === "\\") this.escaped = true;
+        else if (char === this.quote) {
+          if (this.quote === "'" && part[i + 1] === "'") i += 1;
+          else this.quote = null;
+        }
+        continue;
+      }
+      if (char === '"' || char === "'") this.quote = char;
+      else if (char === "[" || char === "{") this.depth += 1;
+      else if (char === "]" || char === "}") {
+        this.depth -= 1;
+        if (this.depth <= 0) this.closed = true;
+      }
     }
-    if (char === '"' || char === "'") quote = char;
-    else if (char === "[" || char === "{") depth += 1;
-    else if (char === "]" || char === "}") depth -= 1;
-    else if (char === "#" && /\s/.test(text[i - 1] ?? "") && depth === 0) break;
   }
-  return depth <= 0 && !quote;
 }
 
 /** A flow collection: `[a, "b", {c: d}]`. */
@@ -355,7 +436,7 @@ class Flow {
           value = this.value();
         }
         const name = String(key ?? "");
-        if (name !== "__proto__" && name !== "constructor" && name !== "prototype") out[name] = value;
+        if (!UNSAFE_KEYS.has(name)) out[name] = value;
         this.space();
         if (this.text[this.at] === ",") this.at += 1;
         else if (this.text[this.at] !== "}") throw new YamlError("Expected , or } in a map", this.no);
@@ -368,10 +449,10 @@ class Flow {
     this.space();
     const char = this.text[this.at];
     if (char === '"' || char === "'") {
-      const end = closingQuote(this.text.slice(this.at), char);
+      const { end } = closingQuote(this.text, char, this.at + 1);
       if (end < 0) throw new YamlError("A quote is never closed", this.no);
-      const inner = this.text.slice(this.at + 1, this.at + end);
-      this.at += end + 1;
+      const inner = this.text.slice(this.at + 1, end);
+      this.at = end + 1;
       return char === '"' ? unescapeDouble(inner, this.no) : inner.replace(/''/g, "'");
     }
     const start = this.at;

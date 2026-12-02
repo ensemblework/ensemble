@@ -61,6 +61,8 @@ const MESSAGES: Record<SkillInputErrorKind, string> = {
 
 const fail = (error: SkillInputErrorKind): SkillInputResult => ({ ok: false, error, message: MESSAGES[error] });
 
+/** Longer than any link or command a person pastes. */
+const INPUT_MAX = 4_000;
 const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const REPO = /^[A-Za-z0-9._-]{1,100}$/;
 const GUIDANCE = /^(?:AGENTS|CLAUDE|GEMINI|copilot-instructions)\.md$/i;
@@ -69,6 +71,15 @@ const OTHER_GIT_HOSTS = /^(?:www\.)?(?:gitlab\.com|bitbucket\.org|dev\.azure\.co
 /** A version tag (`v1.2.3`, `1.2`) or a full commit id: a pin, not a skill name, after `@`. */
 export function isVersionPin(value: string): boolean {
   return /^v?\d+(?:\.\d+)+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(value) || /^[0-9a-f]{40}$/i.test(value);
+}
+
+/** A link's path part decoded; null when its `%` escapes are not valid. */
+function decoded(part: string): string | null {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return null;
+  }
 }
 
 /** The folder parts of a path, without empty, `.` and `..` parts; null when it climbs out. */
@@ -228,7 +239,9 @@ function fromUrl(url: URL, skills: string[]): SkillInputResult {
     }
     const repo = segments.length >= 2 ? repoOf(segments[0]!, segments[1]!) : null;
     if (!repo) return fail("not_understood");
-    return github(repo, {}, [...skills, ...(segments[2] ? [decodeURIComponent(segments[2])] : [])]);
+    const skill = segments[2] ? decoded(segments[2]) : undefined;
+    if (skill === null) return fail("not_understood");
+    return github(repo, {}, [...skills, ...(skill ? [skill] : [])]);
   }
   if (OTHER_GIT_HOSTS.test(host)) return fail("unsupported_host");
   if (url.protocol !== "https:" && url.protocol !== "http:") return fail("not_understood");
@@ -276,6 +289,7 @@ function fromShorthand(text: string, skills: string[]): SkillInputResult {
 
 /** Reads what a person pasted: a link, an `owner/repo` name or an `npx skills add` command. */
 export function parseSkillInput(raw: string): SkillInputResult {
+  if (raw.length > INPUT_MAX) return fail("not_understood");
   let text = raw.trim().replace(/^[<`'"]+|[>`'"]+$/g, "").trim();
   if (!text) return fail("empty");
   let skills: string[] = [];

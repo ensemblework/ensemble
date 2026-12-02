@@ -20,6 +20,7 @@ export type ManifestScope = { id: string; name: string; default: boolean; skills
 type Row = {
   id: string;
   spaceId: string;
+  scope: unknown;
   slug: string;
   name: string;
   description: string;
@@ -68,9 +69,25 @@ export async function findSkillsOn(db: Pick<PrismaClient, "preference">, spaceId
 
 const githubManualOnly = (source: SkillSource | undefined) => source?.kind === "github" && source.manualOnly === true;
 
+const REPO_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
+
+/** The repositories a skill is about: a library skill's own, and every `owner/name` its scope names. */
+export function reposOf(scope: unknown, source: SkillSource | undefined): string[] {
+  const found = new Set<string>(source?.kind === "github" ? [source.repo] : []);
+  const visit = (value: unknown, depth: number) => {
+    if (found.size >= 20 || depth > 4) return;
+    if (typeof value === "string" && REPO_NAME.test(value.trim())) found.add(value.trim());
+    else if (Array.isArray(value)) for (const item of value.slice(0, 50)) visit(item, depth + 1);
+    else if (value && typeof value === "object") for (const item of Object.values(value).slice(0, 50)) visit(item, depth + 1);
+  };
+  visit(scope, 0);
+  return [...found].slice(0, 20);
+}
+
 function entryOf(row: Row): SkillManifestEntry {
   const source = row.source ? SkillSource.safeParse(row.source) : null;
   const parsed = source?.success ? source.data : undefined;
+  const repos = reposOf(row.scope, parsed);
   return {
     id: row.id,
     slug: row.slug,
@@ -84,6 +101,7 @@ function entryOf(row: Row): SkillManifestEntry {
     ...(githubManualOnly(parsed) ? { manualOnly: true } : {}),
     ...(parsed ? { source: parsed } : {}),
     ...(row.license ? { license: row.license } : {}),
+    ...(repos.length ? { repos } : {}),
   };
 }
 
@@ -91,7 +109,7 @@ function entryOf(row: Row): SkillManifestEntry {
 export async function manifestRows(db: Db, spaceIds: readonly string[]): Promise<Row[]> {
   if (!spaceIds.length) return [];
   return db.$queryRaw<Row[]>(Prisma.sql`
-    SELECT id, user_id AS "spaceId", slug, name, description, provenance::text AS provenance, version, source, license,
+    SELECT id, user_id AS "spaceId", scope, slug, name, description, provenance::text AS provenance, version, source, license,
            encode(sha256(convert_to(body, 'UTF8')), 'hex') AS sha256, char_length(body) AS size
     FROM skills
     WHERE user_id IN (${Prisma.join([...spaceIds])}) AND deleted_at IS NULL AND enabled = true

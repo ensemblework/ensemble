@@ -31,7 +31,7 @@ export function useMentionMenu<T extends Field = HTMLTextAreaElement>(options: {
   value: string;
   onValue: (value: string) => void;
   inputRef?: RefObject<T | null>;
-  /** The Hub assistant uses learned skills only (docs/04 §8.4): library skills stay out of its menu. */
+  /** The Hub assistant uses learned skills only (docs/04 §9.4): library skills stay out of its menu. */
   learnedSkillsOnly?: boolean;
 }) {
   const { value, onValue } = options;

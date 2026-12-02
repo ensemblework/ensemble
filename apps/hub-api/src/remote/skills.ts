@@ -11,11 +11,14 @@ const FALLBACK_MS = 6 * 60 * 60_000;
 let running: Promise<SyncResult> | null = null;
 let again = false;
 let lastAt = 0;
+/** The newest server, token and log: a sync queued behind a running one uses these, not the ones it was asked with. */
+let latest: { base: string; token: string; log: (message: string, error?: unknown) => void } | null = null;
 
 export const deviceSkillsRoot = () => skillsRoot(stateDir());
 
-/** Brings the copy up to date; a call while one runs makes one more after it. */
+/** Brings the copy up to date; a call while one runs makes one more after it, with the latest credentials. */
 export function syncDeviceSkills(base: string, token: string, log: (message: string, error?: unknown) => void): void {
+  latest = { base, token, log };
   if (running) {
     again = true;
     return;
@@ -29,9 +32,9 @@ export function syncDeviceSkills(base: string, token: string, log: (message: str
     .catch((error: unknown) => log("skills copy failed", error))
     .finally(() => {
       running = null;
-      if (!again) return;
+      if (!again || !latest) return;
       again = false;
-      syncDeviceSkills(base, token, log);
+      syncDeviceSkills(latest.base, latest.token, latest.log);
     });
 }
 
