@@ -8,7 +8,7 @@ import type { SkillFile, SkillSource, SkillUpstream } from "@ensemble/shared-typ
 import type { CatalogSkill } from "./types.js";
 import { discoverSkills, keepPreferred, manifestPaths, matchesFilter, nameKey, skillFiles, skillGroupings, type DiscoveredSkill, type TreeEntry } from "./discover.js";
 import { skillFlags, type SkillFlag } from "./flags.js";
-import { GithubError, listTree, rawFile, repoInfo, resolveCommit, sha256Hex, type Fetch, type GithubErrorKind, type GithubOptions, type RepoInfo } from "./github.js";
+import { cappedBytes, GithubError, listTree, rawFile, repoInfo, resolveCommit, sha256Hex, type Fetch, type GithubErrorKind, type GithubOptions, type RepoInfo } from "./github.js";
 import { parseSkillInput, type GithubInput, type SkillInput, type SkillInputErrorKind, type UrlInput } from "./input.js";
 import { LICENSE_FILE, spdxFromText, spdxId } from "./license.js";
 import { parseSkillMd, type ParsedSkillMd } from "./skill-md.js";
@@ -19,6 +19,8 @@ export const FILES_BYTES_MAX = 16 * 1024 * 1024;
 /** Skills read from one source at most; the rest are counted in `more`. */
 const READ_MAX = 300;
 const PARALLEL = 6;
+/** The most read from a web address, per file: a SKILL.md (100,000 characters at most) or a skills list is far smaller. */
+export const URL_BYTES_MAX = 1024 * 1024;
 
 export type SkillImportErrorKind = SkillInputErrorKind | GithubErrorKind | "no_skills" | "not_a_skill";
 
@@ -33,15 +35,30 @@ export class SkillImportError extends Error {
   }
 }
 
-const COPY: Partial<Record<SkillImportErrorKind, string>> = {
+/** Who reads: the browser (no token; private repositories and some sites need the CLI) or the CLI. */
+export type ReadClient = "browser" | "cli";
+
+const COPY: Partial<Record<SkillImportErrorKind | "url_unreadable" | "url_too_large", string>> = {
   not_found: "Nothing was found at this link.",
   private_or_missing: "This repository is private or does not exist. Private repositories can be added from the Ensemble CLI.",
+  bad_token: "GitHub refused the token, and without it this repository is private or does not exist.",
   rate_limited: "GitHub is busy. Try again in a minute.",
   too_large: "This repository is too large to read here.",
   network: "GitHub could not be reached.",
   bad_response: "GitHub answered with something unexpected. Try again.",
   no_skills: "No SKILL.md found at this link.",
+  url_unreadable: "That address could not be read. The site may not allow it from a browser; the Ensemble CLI can read it.",
+  url_too_large: "That address gives more than 1 MiB, more than a skill can be.",
 };
+
+/** The CLI's own lines where the browser's would send the person to the CLI. */
+const CLI_COPY: typeof COPY = {
+  private_or_missing: "This repository is private or does not exist. For a private one, set GITHUB_TOKEN or sign in with `gh auth login`.",
+  bad_token: "GitHub refused the token (GITHUB_TOKEN, GH_TOKEN or `gh auth token`), and without it this repository is private or does not exist. Set a working token or run `gh auth login`.",
+  url_unreadable: "That address could not be read.",
+};
+
+const copy = (kind: keyof typeof COPY, client: ReadClient | undefined): string | undefined => (client === "cli" ? (CLI_COPY[kind] ?? COPY[kind]) : COPY[kind]);
 
 export type SkillCandidate = {
   /** The folder in the repository (`.` the root), or the address read. */
@@ -80,6 +97,8 @@ export type SourceRead = {
   skipped: Array<{ path: string; reason: string }>;
   /** Skills found but not read (over 300 in one repository). */
   more: number;
+  /** GitHub refused the token given (401), and the source was read without it. */
+  tokenRefused?: true;
 };
 
 export type ReadOptions = {
@@ -88,6 +107,8 @@ export type ReadOptions = {
   signal?: AbortSignal;
   /** Stamped on every candidate's source (`SkillSource.catalogId`). */
   catalogId?: string;
+  /** Whose words the errors use; the browser's by default. */
+  client?: ReadClient;
   /** For tests. */
   api?: string;
   raw?: string;
@@ -95,9 +116,9 @@ export type ReadOptions = {
 
 const short = (commit: string) => commit.slice(0, 7);
 
-function asImportError(error: unknown): never {
+function asImportError(error: unknown, client?: ReadClient): never {
   if (error instanceof SkillImportError) throw error;
-  if (error instanceof GithubError) throw new SkillImportError(error.kind, COPY[error.kind] ?? error.message, error.details.resetAt);
+  if (error instanceof GithubError) throw new SkillImportError(error.kind, copy(error.kind, client) ?? error.message, error.details.resetAt);
   throw error;
 }
 
@@ -134,7 +155,7 @@ export async function readSkillSource(input: string | SkillInput, options: ReadO
   try {
     return parsed.kind === "github" ? await readGithub(parsed, options) : await readUrl(parsed, options);
   } catch (error) {
-    asImportError(error);
+    asImportError(error, options.client);
   }
 }
 
@@ -254,7 +275,7 @@ async function readGithub(input: GithubInput, options: ReadOptions): Promise<Sou
     if (!parsed || !parsed.ok) throw new SkillImportError("not_a_skill", parsed ? `This file is not a skill: ${parsed.reason}` : "This file could not be read.");
     const files: SkillFile[] = [{ path: input.file, size: entry.size ?? 0, sha: entry.sha }];
     const candidate = await candidateFrom({ repo: input.repo, ref, commit, folder: path ?? ".", treeSha: undefined, text: text!, parsed, files, warnings: [], options, license: await licenseOf(parsed, path ?? ".", tree, read, repoLicense) });
-    return { ...base, candidates: [candidate], skipped, more: 0 };
+    return { ...base, candidates: [candidate], skipped, more: 0, ...(gh.tokenRefused ? { tokenRefused: true as const } : {}) };
   }
   const manifests: Record<string, string> = {};
   for (const file of manifestPaths(tree, path ?? "")) {
@@ -332,7 +353,7 @@ async function readGithub(input: GithubInput, options: ReadOptions): Promise<Sou
     });
     return { ...candidate, ...(group ? { group } : {}), copies: row.copies };
   });
-  return { ...base, candidates, skipped, more };
+  return { ...base, candidates, skipped, more, ...(gh.tokenRefused ? { tokenRefused: true as const } : {}) };
 }
 
 async function candidateFrom(row: { repo: string; ref: string; commit: string; folder: string; treeSha: string | undefined; text: string; parsed: ParsedSkillMd; files: SkillFile[]; warnings: string[]; options: ReadOptions; license: string | null }): Promise<SkillCandidate> {
@@ -368,7 +389,13 @@ async function candidateFrom(row: { repo: string; ref: string; commit: string; f
   };
 }
 
-/** A SKILL.md at a web address, or a site's `/.well-known/agent-skills` list (each entry a SKILL.md). */
+/** A response's text, or null past `URL_BYTES_MAX`. */
+async function cappedText(response: Response): Promise<string | null> {
+  const bytes = await cappedBytes(response, URL_BYTES_MAX);
+  return bytes ? new TextDecoder().decode(bytes) : null;
+}
+
+/** A SKILL.md at a web address, or a site's `/.well-known/agent-skills` list (each entry a SKILL.md). Each file is read up to 1 MiB. */
 async function readUrl(input: UrlInput, options: ReadOptions): Promise<SourceRead> {
   const url = new URL(input.url);
   const get = async (address: string): Promise<Response | null> => {
@@ -410,7 +437,8 @@ async function readUrl(input: UrlInput, options: ReadOptions): Promise<SourceRea
       const candidates: SkillCandidate[] = [];
       for (const entry of picked.slice(0, READ_MAX)) {
         const response = await get(entry.url);
-        const result = response ? await fromText(entry.url, await response.text(), entry.name) : { reason: "Its SKILL.md could not be read." };
+        const text = response ? await cappedText(response) : null;
+        const result = text !== null ? await fromText(entry.url, text, entry.name) : { reason: response ? "Its SKILL.md is over 1 MiB." : "Its SKILL.md could not be read." };
         if ("reason" in result) skipped.push({ path: entry.url, reason: result.reason });
         else candidates.push(result);
       }
@@ -419,8 +447,9 @@ async function readUrl(input: UrlInput, options: ReadOptions): Promise<SourceRea
     }
   }
   const response = await get(url.toString());
-  if (!response) throw new SkillImportError("network", "That address could not be read. The site may not allow it from a browser; the Ensemble CLI can read it.");
-  const text = await response.text();
+  if (!response) throw new SkillImportError("network", copy("url_unreadable", options.client)!);
+  const text = await cappedText(response);
+  if (text === null) throw new SkillImportError("too_large", copy("url_too_large", options.client)!);
   const folder = lastPart.toLowerCase() === "skill.md" ? (url.pathname.split("/").filter(Boolean).at(-2) ?? url.hostname) : lastPart.replace(/\.[^.]+$/, "") || url.hostname;
   const result = await fromText(url.toString(), text, folder);
   if ("reason" in result) throw new SkillImportError(/^\s*</.test(text) ? "no_skills" : "not_a_skill", /^\s*</.test(text) ? COPY.no_skills! : `This file is not a skill: ${result.reason}`);
@@ -437,7 +466,9 @@ async function wellKnown(url: URL, get: (address: string) => Promise<Response | 
       if (!response) continue;
       let index: { $schema?: unknown; skills?: unknown };
       try {
-        index = (await response.json()) as typeof index;
+        const text = await cappedText(response);
+        if (text === null) continue;
+        index = JSON.parse(text) as typeof index;
       } catch {
         continue;
       }
@@ -549,7 +580,7 @@ export async function checkUpstream(skills: ReadonlyArray<{ id: string; source: 
     } catch (error) {
       const kind: SkillImportErrorKind = error instanceof GithubError ? error.kind : "network";
       const resetAt = error instanceof GithubError ? error.details.resetAt : undefined;
-      for (const row of rows) out.push({ id: row.id, error: kind, message: COPY[kind] ?? "The source could not be checked.", ...(resetAt ? { resetAt } : {}) });
+      for (const row of rows) out.push({ id: row.id, error: kind, message: copy(kind, options.client) ?? "The source could not be checked.", ...(resetAt ? { resetAt } : {}) });
     }
   }
   return out;

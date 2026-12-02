@@ -3,7 +3,8 @@ import test from "node:test";
 import { SKILL_FILES_BYTES_MAX, SKILL_FILES_MAX, SkillSource, SkillUpstream } from "@ensemble/shared-types";
 import { CATALOG } from "./catalog.js";
 import { blobSha, fakeGithub, fixture, repoOf, type FakeGithub } from "./fixtures.js";
-import { catalogInput, checkUpstream, diffLines, FILES_BYTES_MAX, FILES_MAX, readLatest, readSkillSource, SkillImportError, updateAvailable, type ReadOptions } from "./import.js";
+import type { Fetch } from "./github.js";
+import { catalogInput, checkUpstream, diffLines, FILES_BYTES_MAX, FILES_MAX, readLatest, readSkillSource, SkillImportError, updateAvailable, URL_BYTES_MAX, type ReadOptions } from "./import.js";
 
 const options = (gh: FakeGithub, extra: Partial<ReadOptions> = {}): ReadOptions => ({ fetch: gh.fetch, api: gh.api, raw: gh.raw, ...extra });
 const apiCalls = (gh: FakeGithub) => gh.calls.filter((url) => url.startsWith(gh.api)).length;
@@ -313,3 +314,63 @@ test("a repository's licence file is read once for all its skills", async () => 
   assert.equal(gh.calls.filter((url) => url.startsWith(gh.raw) && /\/LICENSE$/.test(url)).length, 1);
 });
 
+
+test("an expired or wrong token: a public repository is read without it, a private one says GitHub refused the token", async () => {
+  const gh = fakeGithub([fixture("obra/superpowers"), repoOf("acme/secret", { "SKILL.md": "---\nname: secret\ndescription: d\n---\n" })], { private: ["acme/secret"] });
+  const sent: Array<string | undefined> = [];
+  const fetch: Fetch = async (url, init) => {
+    const auth = init?.headers?.Authorization;
+    sent.push(auth);
+    if (auth === "Bearer expired") return Response.json({ message: "Bad credentials" }, { status: 401 });
+    return gh.fetch(url, init);
+  };
+  const read = await readSkillSource("obra/superpowers", { ...options(gh), fetch, token: "expired" });
+  assert.equal(read.tokenRefused, true);
+  assert.ok(read.candidates.length > 1);
+  assert.equal(sent.filter((auth) => auth === "Bearer expired").length, 1, "asked once with the token, then without it");
+  const secret = await refused(readSkillSource("acme/secret", { ...options(gh), fetch, token: "expired", client: "cli" }));
+  assert.equal(secret.kind, "bad_token");
+  assert.match(secret.message, /^GitHub refused the token \(GITHUB_TOKEN, GH_TOKEN or `gh auth token`\)/);
+  const good = await readSkillSource("obra/superpowers", { ...options(gh), token: "fine" });
+  assert.equal(good.tokenRefused, undefined);
+});
+
+test("the CLI's errors are its own: no word of the browser or of the Ensemble CLI", async () => {
+  const gh = fakeGithub([fixture("obra/superpowers")], { private: ["acme/secret"] });
+  const browser = await refused(readSkillSource("acme/secret", options(gh)));
+  assert.match(browser.message, /can be added from the Ensemble CLI/);
+  const cli = await refused(readSkillSource("acme/secret", options(gh, { client: "cli" })));
+  assert.equal(cli.message, "This repository is private or does not exist. For a private one, set GITHUB_TOKEN or sign in with `gh auth login`.");
+  const fetch = async () => new Response("Not Found", { status: 404 });
+  assert.match((await refused(readSkillSource("https://example.com/missing/SKILL.md", { fetch }))).message, /from a browser/);
+  assert.equal((await refused(readSkillSource("https://example.com/missing/SKILL.md", { fetch, client: "cli" }))).message, "That address could not be read.");
+});
+
+test("a web address is read up to 1 MiB per file: by its length header, else it stops reading past it", async () => {
+  const skill = (name: string, filler = 0) => `---\nname: ${name}\ndescription: d\n---\n\n${"a".repeat(filler)}\n`;
+  let pulled = 0;
+  const endless = () =>
+    new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 64 * 1024;
+        controller.enqueue(new TextEncoder().encode("a".repeat(64 * 1024)));
+      },
+    });
+  const fetch = async (url: string) => {
+    if (url === "https://big.example/SKILL.md") return new Response(skill("big"), { headers: { "content-length": String(URL_BYTES_MAX + 1) } });
+    if (url === "https://stream.example/SKILL.md") return new Response(endless());
+    if (url === "https://fits.example/SKILL.md") return new Response(skill("fits", 90_000));
+    if (url === "https://site.example/.well-known/agent-skills/index.json") return Response.json({ skills: [{ name: "small", type: "skill-md", url: "/small/SKILL.md" }, { name: "huge", type: "skill-md", url: "/huge/SKILL.md" }] });
+    if (url === "https://site.example/small/SKILL.md") return new Response(skill("small"));
+    if (url === "https://site.example/huge/SKILL.md") return new Response(endless());
+    return new Response("Not Found", { status: 404 });
+  };
+  const big = await refused(readSkillSource("https://big.example/SKILL.md", { fetch }));
+  assert.deepEqual([big.kind, big.message], ["too_large", "That address gives more than 1 MiB, more than a skill can be."]);
+  assert.equal((await refused(readSkillSource("https://stream.example/SKILL.md", { fetch }))).kind, "too_large");
+  assert.ok(pulled <= URL_BYTES_MAX + 4 * 64 * 1024, `read ${pulled} bytes`);
+  assert.equal((await readSkillSource("https://fits.example/SKILL.md", { fetch })).candidates[0]!.name, "fits");
+  const site = await readSkillSource("https://site.example", { fetch });
+  assert.deepEqual(site.candidates.map((candidate) => candidate.name), ["small"]);
+  assert.deepEqual(site.skipped, [{ path: "https://site.example/huge/SKILL.md", reason: "Its SKILL.md is over 1 MiB." }]);
+});
