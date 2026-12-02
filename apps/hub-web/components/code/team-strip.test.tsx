@@ -114,8 +114,8 @@ test("the strip has one row per role's thread, with its state, where it runs, it
     const summary = strip.querySelector('[data-testid="team-strip-summary"]')!;
     assert.equal(summary.getAttribute("role"), "status");
     assert.equal(summary.getAttribute("aria-atomic"), "true");
-    assert.equal(summary.textContent, "Round 2 of 30·1 working·1 needs you");
-    assert.ok(summary.querySelector(".text-warn")?.textContent === "1 needs you", "needs you in the warning colour");
+    assert.equal(summary.textContent, "Round 2 of 30 · 1 working · 1 needs you");
+    assert.equal(summary.querySelector(".text-warn")?.textContent, "1 needs you", "needs you in the warning colour");
 
     const rows = [...strip.querySelectorAll<HTMLElement>('[data-testid="team-row"]')];
     assert.deepEqual(rows.map((row) => row.dataset.state), ["running", "done", "needs_you", "queued"]);
@@ -167,7 +167,7 @@ test("view only: no Stop team", async () => {
   const view = await mount(<TeamStrip threadId={LEAD} team={TEAM} reports={REPORTS} round={null} motion={false} viewOnly onOpen={() => undefined} />);
   try {
     assert.equal([...view.host.querySelectorAll("button")].some((button) => button.textContent?.includes("Stop team")), false);
-    assert.equal(view.host.querySelector('[data-testid="team-strip-summary"]')?.textContent, "1 working·1 needs you");
+    assert.equal(view.host.querySelector('[data-testid="team-strip-summary"]')?.textContent, "1 working · 1 needs you");
   } finally {
     await view.done();
     fake.restore();

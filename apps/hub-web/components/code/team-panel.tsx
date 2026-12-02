@@ -17,7 +17,7 @@ import { MarkdownText } from "@/components/markdown-text";
 import { SeverityTag, Spinner, cx } from "@/components/ui";
 import { api, type TeamChild, type TeamFinding, type TeamPlanStep, type TeamReport } from "@/lib/api";
 import { relativeIn, shortAgo } from "@/lib/code-agent";
-import { findingCounts, findingPlace, rankFindings, reportState, teamRound, teamWorking } from "@/lib/code-team";
+import { findingCounts, findingPlace, rankFindings, reportLead, reportState, teamRound, teamWorking } from "@/lib/code-team";
 import { plural } from "@/lib/format";
 import { teamMembers, type RoleRecord } from "@/lib/roles";
 import { Section } from "./session-panel";
@@ -148,7 +148,9 @@ function ReportRow({
   const needsYou = latest && Boolean(child?.needsYou);
   const counts = findingCounts(report.findings);
   const findings = useMemo(() => rankFindings(report.findings), [report.findings]);
-  const long = report.text.length > LONG_REPORT;
+  // With findings listed above it, the report opens on what it says before them; otherwise a long one opens folded.
+  const lead = findings.length ? reportLead(report.text) : report.text;
+  const more = findings.length ? lead !== report.text.trim() : report.text.length > LONG_REPORT;
   return (
     <div className="team-report" data-testid="team-report">
       <button type="button" className="team-report-top" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -184,13 +186,13 @@ function ReportRow({
               ))}
             </ul>
           ) : null}
-          <div className={cx("team-report-text", long && !whole && "is-folded")}>
-            <MarkdownText text={report.text} className="space-y-1.5 text-[12.5px] leading-[1.55] text-muted" />
+          <div className={cx("team-report-text", more && !whole && !findings.length && "is-folded")}>
+            <MarkdownText text={whole || !findings.length ? report.text : lead} className="space-y-1.5 text-[12.5px] leading-[1.55] text-muted" />
           </div>
           <div className="mt-1.5 flex items-center gap-3">
-            {long ? (
+            {more ? (
               <button type="button" className="text-[11.5px] text-muted hover:text-ink" aria-expanded={whole} onClick={() => setWhole(!whole)}>
-                {whole ? "Show less" : "Show all"}
+                {whole ? "Show less" : "Show the whole report"}
               </button>
             ) : null}
             <button type="button" className="code-panel-link" onClick={() => onOpenThread(report.childId)}>

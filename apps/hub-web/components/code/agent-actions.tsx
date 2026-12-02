@@ -50,12 +50,16 @@ export function useDeleteThread(onDeleted?: (id: string) => void) {
   const client = useQueryClient();
   const toast = useToast();
   return useMutation({
-    mutationFn: (id: string) => api.deleteTask(id),
-    onSuccess: (result, id) => {
+    mutationFn: async (id: string) => {
+      // A lead's roles' threads go with it (hub-api services/records.ts), and Undo brings them back with it.
+      const team = client.getQueryData<{ threads?: CodeThread[] }>(["code-threads"])?.threads?.some((row) => row.parentId === id) ?? false;
+      return { result: await api.deleteTask(id), team };
+    },
+    onSuccess: ({ result, team }, id) => {
       onDeleted?.(id);
       refreshThreads(client);
       void client.invalidateQueries({ queryKey: ["code-thread-bin"] });
-      toast("Thread moved to the Bin.", {
+      toast(team ? "Thread and its team moved to the Bin." : "Thread moved to the Bin.", {
         action: result?.undoEntryId ? { label: "Undo", run: () => void api.undo(result.undoEntryId ?? undefined).then(() => refreshThreads(client)).catch((error: Error) => toast(error.message, { tone: "error" })) } : undefined,
       });
     },

@@ -8,7 +8,7 @@
  */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, Check, ChevronDown, CircleAlert, Hand, Square, UsersRound } from "lucide-react";
-import { Fragment, useMemo } from "react";
+import { useMemo } from "react";
 import { AgentIcon } from "@/components/agent-icon";
 import { choiceLabel, type PickerAgent } from "@/components/agent/agent-picker";
 import { useRoleAgents } from "@/components/agent/role-agents";
@@ -97,17 +97,18 @@ export function TeamStrip({
         <UsersRound size={13} className="shrink-0" aria-hidden />
         <span className="shrink-0 font-medium text-ink">Team</span>
         <span className="team-strip-summary" role="status" aria-atomic="true" data-testid="team-strip-summary">
+          {/* Each part carries the dot after it, so a narrow strip can leave the round out whole. */}
           {summary.map((part, index) => (
-            <Fragment key={part.text}>
-              {index ? <span className="text-faint" aria-hidden>·</span> : null}
-              <span className={cx("whitespace-nowrap", part.tone === "warn" && "text-warn")}>{part.text}</span>
-            </Fragment>
+            <span key={part.kind} className={cx(part.kind === "round" && "team-strip-round", part.kind === "working" && "team-strip-working", part.kind === "needs" && "text-warn")}>
+              {part.text}
+              {index < summary.length - 1 ? <span className="text-faint"> · </span> : null}
+            </span>
           ))}
         </span>
         <span className="flex-1" />
         {viewOnly ? null : (
-          <button type="button" className="btn-ghost team-strip-stop" disabled={stop.isPending} onClick={() => stop.mutate()} title="Stop the roles at work. The lead stays as it is">
-            <Square size={10} className="fill-current" aria-hidden /> Stop team
+          <button type="button" className="btn-ghost team-strip-stop" disabled={stop.isPending} onClick={() => stop.mutate()} aria-label="Stop team" title="Stop the roles at work. The lead stays as it is">
+            <Square size={10} className="fill-current" aria-hidden /> <span className="team-strip-stop-label">Stop team</span>
           </button>
         )}
         <button type="button" className="icon-btn h-6 w-6 shrink-0" aria-expanded={!shut} aria-label={shut ? "Expand the team" : "Collapse the team"} title={shut ? "Expand the team" : "Collapse the team"} onClick={fold}>

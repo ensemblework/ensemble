@@ -60,13 +60,13 @@ export function teamRound(wakes: { count: number; max: number } | null | undefin
 }
 
 /** "Round 2 of 30 · 1 working · 1 needs you": the strip's summary, a part with nothing left out. */
-export function stripSummary(children: readonly Pick<TeamChild, "state">[], round: { round: number; max: number } | null): Array<{ text: string; tone?: "warn" }> {
+export function stripSummary(children: readonly Pick<TeamChild, "state">[], round: { round: number; max: number } | null): Array<{ kind: "round" | "working" | "needs"; text: string }> {
   const working = children.filter((child) => child.state === "running").length;
   const needs = children.filter((child) => child.state === "needs_you").length;
   return [
-    ...(round ? [{ text: `Round ${round.round} of ${round.max}` }] : []),
-    ...(working ? [{ text: `${working} working` }] : []),
-    ...(needs ? [{ text: `${needs} needs you`, tone: "warn" as const }] : []),
+    ...(round ? [{ kind: "round" as const, text: `Round ${round.round} of ${round.max}` }] : []),
+    ...(working ? [{ kind: "working" as const, text: `${working} working` }] : []),
+    ...(needs ? [{ kind: "needs" as const, text: `${needs} needs you` }] : []),
   ];
 }
 
@@ -102,6 +102,15 @@ export function childLine(child: Pick<TeamChild, "state" | "lastLine" | "jobId" 
   if (child.state === "needs_you") return child.lastLine || "Needs you";
   if (child.state === "failed") return child.lastLine || "Failed";
   return child.lastLine || "Working";
+}
+
+/**
+ * What a report says before its findings: its first paragraph that is not a heading. The findings it lists show on
+ * their own, so a report with findings opens on this and keeps the rest behind "Show the whole report".
+ */
+export function reportLead(text: string): string {
+  const blocks = text.split(/\n\s*\n/).map((block) => block.trim()).filter(Boolean);
+  return blocks.find((block) => !/^#{1,6}\s/.test(block) && !/^(?:[-*+•]|\d{1,3}[.)])\s/.test(block)) ?? blocks[0] ?? "";
 }
 
 /** A finished round's report as the strip's marks show it: done, stopped, or failed. */

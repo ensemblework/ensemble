@@ -45,8 +45,8 @@ test("the strip's summary says the round, who works and who needs you, leaving o
   assert.deepEqual(teamRound({ count: 0, max: 30 }, false), { round: 1, max: 30 });
   assert.equal(teamRound(undefined, true), null);
   const team = [child({ state: "running" }), child({ id: "c2", state: "done" }), child({ id: "c3", state: "needs_you" }), child({ id: "c4", state: "queued" })];
-  assert.deepEqual(stripSummary(team, round), [{ text: "Round 2 of 30" }, { text: "1 working" }, { text: "1 needs you", tone: "warn" }]);
-  assert.deepEqual(stripSummary([child({ state: "queued" })], round), [{ text: "Round 2 of 30" }]);
+  assert.deepEqual(stripSummary(team, round), [{ kind: "round", text: "Round 2 of 30" }, { kind: "working", text: "1 working" }, { kind: "needs", text: "1 needs you" }]);
+  assert.deepEqual(stripSummary([child({ state: "queued" })], round), [{ kind: "round", text: "Round 2 of 30" }]);
 });
 
 test("each child's line: its step, its question, a finished round with what it found, or why it stopped", () => {
