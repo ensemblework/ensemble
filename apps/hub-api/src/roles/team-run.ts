@@ -225,13 +225,13 @@ function nextTurn(last: WorkspaceJob, instructions: string): AssignInput {
 }
 
 /** The lead thread's latest turns, oldest first, and whether older ones were left out. */
-async function latestTurns(prisma: Db, userId: string, taskId: string): Promise<{ turns: WorkspaceJob[]; truncated: boolean }> {
+export async function latestTurns(prisma: Db, userId: string, taskId: string): Promise<{ turns: WorkspaceJob[]; truncated: boolean }> {
   const rows = await prisma.workspaceJob.findMany({ where: { userId, taskId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: TURN_WINDOW });
   return { turns: rows.reverse(), truncated: rows.length === TURN_WINDOW };
 }
 
 /** The person's stops of a lead's team, from its turns' events. */
-async function teamStops(prisma: Db, turnIds: readonly string[]): Promise<Date[]> {
+export async function teamStops(prisma: Db, turnIds: readonly string[]): Promise<Date[]> {
   if (!turnIds.length) return [];
   const rows = await prisma.workspaceEvent.findMany({ where: { jobId: { in: [...turnIds] }, kind: TEAM_STOP_EVENT }, select: { createdAt: true } });
   return rows.map((row) => row.createdAt);
@@ -399,14 +399,22 @@ async function leadThreadOf(prisma: Db, job: Pick<WorkspaceJob, "taskId" | "user
 export async function settleTeam(prisma: Db, jobId: string): Promise<void> {
   const job = await prisma.workspaceJob.findUnique({ where: { id: jobId }, select: { taskId: true, userId: true, context: true } });
   if (!job || jobOrigin(job.context) === "web") return;
+  const { reportTeamTask } = await import("./team-assign.js");
   // Only a team's runs carry their part: a lead's resolved roles, a wake's reports or a role.
-  if (!teamSnapshotOf(job.context) && !teamWakeOf(job.context) && !childRoleOf(job.context)) return;
+  if (!teamSnapshotOf(job.context) && !teamWakeOf(job.context) && !childRoleOf(job.context)) {
+    // A turn of a board task's team thread sent with the team off still settles that task (roles/team-assign.ts).
+    if (codeTurnOf(job.context)) await reportTeamTask(prisma, job.userId, job.taskId);
+    return;
+  }
   const lead = await leadThreadOf(prisma, job);
-  if (lead) await wakeLead(prisma, job.userId, lead);
+  if (!lead) return;
+  await wakeLead(prisma, job.userId, lead);
+  // A board task's team (roles/team-assign.ts): once it settled, its outcome moves the task.
+  await reportTeamTask(prisma, job.userId, lead);
 }
 
 /** The children of a lead thread and their latest runs, oldest first. */
-async function childRunsOf(prisma: Db, userId: string, leadTaskId: string) {
+export async function childRunsOf(prisma: Db, userId: string, leadTaskId: string) {
   const childTasks = await prisma.task.findMany({ where: { userId, parentTaskId: leadTaskId, deletedAt: null }, select: { id: true, title: true, updatedAt: true }, orderBy: { createdAt: "asc" } });
   const runs = childTasks.length ? (await prisma.workspaceJob.findMany({ where: { userId, taskId: { in: childTasks.map((row) => row.id) } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: RUN_WINDOW })).reverse() : [];
   return { childTasks, runs };
@@ -506,7 +514,18 @@ export async function sweepTeams(prisma: Db, now = new Date()): Promise<void> {
     }
     if (children.length < 500) break;
   }
-  for (const { userId, lead } of leads.values()) await wakeLead(prisma, userId, lead).catch(() => undefined);
+  const { reportTeamTask } = await import("./team-assign.js");
+  for (const { userId, lead } of leads.values()) {
+    await wakeLead(prisma, userId, lead).catch(() => undefined);
+    await reportTeamTask(prisma, userId, lead).catch(() => undefined);
+  }
+  // Board tasks' team threads that worked alone (no role's thread), whose task a restart may have left unmoved.
+  const assigned = await prisma.task.findMany({ where: { forTaskId: { not: null }, createdAt: { gte: new Date(now.getTime() - 7 * 86_400_000) } }, orderBy: { createdAt: "desc" }, take: 500, select: { id: true, userId: true } });
+  for (const thread of assigned) {
+    if (leads.has(`${thread.userId}:${thread.id}`)) continue;
+    if (!(await prisma.workspaceJob.count({ where: { userId: thread.userId, taskId: thread.id, finishedAt: { gte: since } } }))) continue;
+    await reportTeamTask(prisma, thread.userId, thread.id).catch(() => undefined);
+  }
 }
 
 /**

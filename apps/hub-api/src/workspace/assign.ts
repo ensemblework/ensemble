@@ -34,6 +34,7 @@ import { kick } from "./worker.js";
 import { actorFor, keysFor } from "../sharing/context.js";
 import { actingAccount, assigneeOf, taskAssignmentChanged } from "../services/task-assignee.js";
 import { keptTeam, resolveTeam } from "../roles/team.js";
+import { isCodeThreadTask, isNodeTask } from "../lib/node-tasks.js";
 import { childRoleOf, teamSnapshotOf } from "../roles/orchestration.js";
 
 export const Assign = z.object({
@@ -431,7 +432,7 @@ type AssignTask = NonNullable<Awaited<ReturnType<PrismaClient["task"]["findFirst
  * Who has the task once a run is made for it: the agent. A node's own run on a task with a node or crew
  * keeps it with them (docs/35 §6.6); anyone else's run takes it from them, and the node hears so.
  */
-async function handOver(prisma: PrismaClient, userId: string, task: AssignTask, status: AssignTask["status"], options: CreateJobOptions): Promise<AssignTask["owner"]> {
+export async function handOver(prisma: PrismaClient, userId: string, task: AssignTask, status: AssignTask["status"], options: CreateJobOptions): Promise<AssignTask["owner"]> {
   const byNode = (options.context as { node?: { nodeId?: unknown } } | undefined)?.node?.nodeId;
   const keep = task.owner === "node" && typeof byNode === "string";
   const updated = await prisma.task.update({
@@ -734,11 +735,26 @@ function withDecided(context: Prisma.InputJsonValue | undefined, choice: Choice 
   } as Prisma.InputJsonValue;
 }
 
-export async function createJob(prisma: PrismaClient, userId: string, input: AssignInput, options: CreateJobOptions = {}): Promise<{ jobId: string } | null> {
+/**
+ * A board task assigned with its team on (not a turn of a thread, not Ensemble Node's): its team's lead thread
+ * starts instead of a run alone (roles/team-assign.ts).
+ */
+export function assignsTeam(input: Pick<AssignInput, "team" | "chat">, task: { sourceRef: string }, options: CreateJobOptions): boolean {
+  if (!input.team?.on || !input.team.roleIds.length || input.chat) return false;
+  return !isCodeThreadTask(task) && !isNodeTask(task) && !nodeRun(options.context) && jobOrigin(options.context) !== "web";
+}
+
+export async function createJob(prisma: PrismaClient, userId: string, input: AssignInput, options: CreateJobOptions = {}): Promise<{ jobId: string; threadId?: string } | null> {
   await requireVerifiedUser(keysFor(userId));
   const task = await prisma.task.findFirst({ where: { id: input.taskId, userId, deletedAt: null } });
   if (!task) return null;
   const settings = await loadSettings(prisma, userId);
+  if (assignsTeam(input, task, options)) {
+    const { startTeam } = await import("../roles/team-assign.js");
+    // Null: no role left to hand work to, so the run goes ahead alone.
+    const started = await startTeam(prisma, userId, task, input, settings, options);
+    if (started) return started;
+  }
   input = await withRunPlace(prisma, userId, input);
   const tier = settings.models[task.complexity];
   const choice = await chooseFor(prisma, userId, task, input, tier, options, settings.orchestration.linkedSessions !== false);

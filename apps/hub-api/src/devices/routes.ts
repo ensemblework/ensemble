@@ -42,6 +42,7 @@ import {
   serverRunnerEnabled,
 } from "./constants.js";
 import { finishDeviceJob, type DeviceResult } from "./finish.js";
+import { teamTaskStarted } from "../roles/team-assign.js";
 import { deviceVerifiesRuns, folderLabels, rejectPathLabels } from "./labels.js";
 import { acceptanceChecksFor } from "../workspace/acceptance-checks.js";
 import { parseCompletion } from "../workspace/completion.js";
@@ -511,6 +512,8 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
       // The run it continues was set as it was claimed: the one that actually ran before it (workspace/sessions.ts).
       Object.assign(next, await claimedLinks(prisma, next.id));
       await prisma.task.updateMany({ where: { id: next.taskId, owner: "agent", status: { in: ["todo", "proposed", "blocked"] } }, data: { status: "in_progress" } });
+      // The lead's turn of a board task's team: that task goes In progress too (roles/team-assign.ts).
+      if (codeTurnOf(next.context)) await teamTaskStarted(prisma, next.taskId).catch(() => undefined);
       // The status the run leaves its task in: its end moves the task only from there (devices/finish.ts).
       const startedAs = await prisma.task.findUnique({ where: { id: next.taskId }, select: { status: true } });
       if (startedAs) {

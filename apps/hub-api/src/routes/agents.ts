@@ -33,6 +33,7 @@ import { actorFor } from "../sharing/context.js";
 import { jobFileRoutes } from "./job-files.js";
 import { cloudRequestOf } from "../cloud/request.js";
 import { cloudRunOf } from "@ensemble/shared-types";
+import { taskTeam } from "../roles/team-assign.js";
 
 const run = promisify(execFile);
 
@@ -155,6 +156,8 @@ export function card(job: JobRow, position?: number, options: { paths?: boolean 
     maxToolCalls: job.maxToolCalls,
     maxMinutes: job.maxMinutes,
     continueFromJobId: job.continueFromJobId,
+    // The lead's turn that handed this step to a role (roles/team-run.ts): Runs nests it there.
+    parentJobId: job.parentJobId,
     // Carrying on a run cut off when its computer restarted (devices/recover.ts).
     resume: resumeOf(job.context) ? { ...resumeOf(job.context)!, of: MAX_AUTO_RESUMES } : null,
     // The agent session the computer chose to continue, and why (workspace/session-choice).
@@ -286,8 +289,20 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
     await onCurrentDevices(prisma, jobs);
     // A continued run whose agent session was gone (session-continuity.ts): the task page says so.
     const restarts = await Promise.all(jobs.map((job) => sessionRestartOf(prisma, job).catch(() => null)));
-    return { jobs: jobs.map((job, index) => ({ ...card(job, undefined, { paths: host }), reviewId: job.review?.id ?? null, sessionRestart: restarts[index] })) };
+    return { jobs: jobs.map((job, index) => ({ ...card(job, undefined, { paths: host }), reviewId: job.review?.id ?? null, sessionRestart: restarts[index] })), team: await teamCard(request.userId, taskId, host) };
   });
+
+  /** The newest team working on a task (roles/team-assign.ts): its thread, how it stands and its lead's latest turn. */
+  const teamCard = async (userId: string, taskId: string, paths: boolean) => {
+    const team = await taskTeam(prisma, userId, taskId);
+    if (!team) return null;
+    const lead = await prisma.workspaceJob.findFirst({ where: { id: team.leadJobId, userId }, include: { task: { select: { id: true, title: true, priority: true, status: true } }, review: { select: { id: true } }, device: { select: { name: true, lastSeenAt: true, revokedAt: true } } } });
+    if (!lead) return null;
+    await onCurrentDevices(prisma, [lead]);
+    const { leadJobId: _lead, ...rest } = team;
+    // A run on this server keeps its folder path to itself unless the caller may see this server's folders.
+    return { ...rest, folder: rest.deviceId || paths ? rest.folder : null, deviceId: lead.deviceId ?? team.deviceId, deviceName: lead.device?.name ?? null, lead: { ...card(lead, undefined, { paths }), reviewId: lead.review?.id ?? null } };
+  };
 
   app.get("/api/agent/jobs/:id", async (request, reply) => {
     const { id } = request.params as { id: string };
