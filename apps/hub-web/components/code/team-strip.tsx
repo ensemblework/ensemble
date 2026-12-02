@@ -7,7 +7,7 @@
  * and how many work or need you, stops the roles (not the lead) and folds the rows away (per thread, kept).
  */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, Check, ChevronDown, CircleAlert, Hand, Square, UsersRound } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, CircleAlert, GitBranch, Hand, Square, UsersRound } from "lucide-react";
 import { useMemo } from "react";
 import { AgentIcon } from "@/components/agent-icon";
 import { choiceLabel, type PickerAgent } from "@/components/agent/agent-picker";
@@ -17,7 +17,7 @@ import { ProviderLogo } from "@/components/connectors/provider-logo";
 import { useToast } from "@/components/toast";
 import { cx } from "@/components/ui";
 import { api, type TeamChild, type TeamChildState, type TeamReport } from "@/lib/api";
-import { CHILD_STATE_LABEL, childLine, stripSummary } from "@/lib/code-team";
+import { CHILD_STATE_LABEL, childLine, stripSummary, worktreeLine } from "@/lib/code-team";
 import { usePersistentState } from "@/lib/prefs";
 import type { RoleRecord } from "@/lib/roles";
 import { AgentActivityMark } from "../motion/agent-activity-mark";
@@ -64,7 +64,6 @@ export function TeamStrip({
   reports,
   round,
   motion,
-  viewOnly,
   onOpen,
 }: {
   /** The lead's thread. */
@@ -74,7 +73,6 @@ export function TeamStrip({
   round: { round: number; max: number } | null;
   /** The thread is on screen: a role at work turns its mark. */
   motion: boolean;
-  viewOnly: boolean;
   /** Opens a role's thread as a tab. */
   onOpen: (id: string) => void;
 }) {
@@ -106,11 +104,9 @@ export function TeamStrip({
           ))}
         </span>
         <span className="flex-1" />
-        {viewOnly ? null : (
-          <button type="button" className="btn-ghost team-strip-stop" disabled={stop.isPending} onClick={() => stop.mutate()} aria-label="Stop team" title="Stop the roles at work. The lead stays as it is">
-            <Square size={10} className="fill-current" aria-hidden /> <span className="team-strip-stop-label">Stop team</span>
-          </button>
-        )}
+        <button type="button" className="btn-ghost team-strip-stop" disabled={stop.isPending} onClick={() => stop.mutate()} aria-label="Stop team" title="Stop the roles at work. The lead stays as it is">
+          <Square size={10} className="fill-current" aria-hidden /> <span className="team-strip-stop-label">Stop team</span>
+        </button>
         <button type="button" className="icon-btn h-6 w-6 shrink-0" aria-expanded={!shut} aria-label={shut ? "Expand the team" : "Collapse the team"} title={shut ? "Expand the team" : "Collapse the team"} onClick={fold}>
           <ChevronDown size={14} className={cx("transition-transform", shut && "-rotate-90")} aria-hidden />
         </button>
@@ -119,13 +115,16 @@ export function TeamStrip({
         <ul className="team-strip-rows" role="list" aria-label="Roles">
           {team.map((child) => {
             const line = childLine(child, reports);
+            const tree = worktreeLine(child.worktree);
             return (
               // The row opens the thread for a pointer; its last button does for the keyboard.
               <li key={child.id} className="team-row" data-state={child.state} data-testid="team-row" onClick={() => onOpen(child.id)}>
                 <TeamMark state={child.state} motion={motion} />
-                <span className="team-row-role" title={child.role.name}>
-                  {child.role.name}
-                  <span className="sr-only">, {CHILD_STATE_LABEL[child.state]}</span>
+                <span className="team-row-role" title={tree ? `${child.role.name} · ${tree}` : child.role.name}>
+                  <span className="min-w-0 truncate">{child.role.name}</span>
+                  {/* A role in its own worktree says so quietly; the Team panel's report says what became of it. */}
+                  {tree ? <GitBranch size={11} className="shrink-0 text-faint" aria-hidden /> : null}
+                  <span className="sr-only">, {CHILD_STATE_LABEL[child.state]}{tree ? `, ${tree}` : ""}</span>
                 </span>
                 <span className="team-row-who">
                   <ChildRunsOn child={child} roles={roles} agents={agents} />

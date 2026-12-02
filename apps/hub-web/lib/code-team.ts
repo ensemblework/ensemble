@@ -113,6 +113,14 @@ export function reportLead(text: string): string {
   return blocks.find((block) => !/^#{1,6}\s/.test(block) && !/^(?:[-*+•]|\d{1,3}[.)])\s/.test(block)) ?? blocks[0] ?? "";
 }
 
+/** Where a role in its own git worktree works, or what became of that worktree once its lead's turn ended. */
+export function worktreeLine(tree: TeamChild["worktree"]): string | null {
+  if (!tree) return null;
+  if (tree.state === "removed") return `Merged from ${tree.branch}; its worktree is removed`;
+  if (tree.state === "kept") return `Worktree kept on ${tree.branch}${tree.reason ? `: ${tree.reason.replace(/\.$/, "")}` : ""}`;
+  return `Works in its own worktree on ${tree.branch}`;
+}
+
 /** A finished round's report as the strip's marks show it: done, stopped, or failed. */
 export function reportState(report: Pick<TeamReport, "outcome">): TeamChildState {
   if (report.outcome === "stopped") return "stopped";

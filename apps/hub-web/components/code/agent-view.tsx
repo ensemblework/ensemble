@@ -426,10 +426,11 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
         onCancelFork={() => setForking(null)}
         quote={quote}
         project={threadId ? (listed?.project ?? null) : (place.project ?? null)}
-        teamAtWork={teamAtWork && !live}
+        teamAtWork={teamAtWork && !live && !viewOnly}
         above={
-          threadId && teamAtWork ? (
-            <TeamStrip threadId={threadId} team={team} reports={thread.data?.reports ?? []} round={round} motion={visible} viewOnly={viewOnly} onOpen={(id) => onThread(id)} />
+          // A team works only in the person's own space: a space shared with them shows none.
+          threadId && teamAtWork && !viewOnly ? (
+            <TeamStrip threadId={threadId} team={team} reports={thread.data?.reports ?? []} round={round} motion={visible} onOpen={(id) => onThread(id)} />
           ) : null
         }
         onSend={send}

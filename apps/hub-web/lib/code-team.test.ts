@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CodeThread, TeamChild } from "./api";
-import { bareTitle, childLine, childStateOf, findingCounts, findingPlace, nestTeams, rankFindings, reportState, stripSummary, teamRound, teamToolLine, teamWorking } from "./code-team";
+import { bareTitle, worktreeLine, childLine, childStateOf, findingCounts, findingPlace, nestTeams, rankFindings, reportState, stripSummary, teamRound, teamToolLine, teamWorking } from "./code-team";
 
 const at = (minute: number) => `2026-12-03T10:${String(minute).padStart(2, "0")}:00.000Z`;
 const PLACE = { deviceId: "d1", deviceName: "Studio", folder: "/work/app", workdir: "/work/app" };
@@ -9,7 +9,7 @@ function thread(id: string, title: string, over: Partial<CodeThread> = {}): Code
   return { id, title, createdAt: at(0), updatedAt: at(0), turns: 1, last: null, place: PLACE, ...over };
 }
 function child(over: Partial<TeamChild>): TeamChild {
-  return { id: "c1", title: "Retry wrapper", role: { id: "r-builder", name: "Builder" }, agent: "codex", model: "gpt-6.1-terra", state: "running", lastLine: null, needsYou: false, question: null, round: 1, isolation: "shared", branch: null, report: null, jobId: "j1", updatedAt: at(1), ...over };
+  return { id: "c1", title: "Retry wrapper", role: { id: "r-builder", name: "Builder" }, agent: "codex", model: "gpt-6.1-terra", state: "running", lastLine: null, needsYou: false, question: null, round: 1, isolation: "shared", branch: null, worktree: null, report: null, jobId: "j1", updatedAt: at(1), ...over };
 }
 
 test("a lead's roles' threads go under it, oldest first; one whose lead is not listed stays on its own", () => {
@@ -76,6 +76,11 @@ test("findings rank Critical, Important, Minor and name their place", () => {
   assert.equal(reportState({ outcome: "done" }), "done");
   assert.equal(reportState({ outcome: "stopped" }), "stopped");
   assert.equal(reportState({ outcome: "failed" }), "failed");
+  const tree = { name: "team-x", branch: "team/builder-1a2b" };
+  assert.equal(worktreeLine(null), null);
+  assert.equal(worktreeLine({ ...tree, state: "active", reason: null }), "Works in its own worktree on team/builder-1a2b");
+  assert.equal(worktreeLine({ ...tree, state: "removed", reason: null }), "Merged from team/builder-1a2b; its worktree is removed");
+  assert.equal(worktreeLine({ ...tree, state: "kept", reason: "It has changes that are not committed." }), "Worktree kept on team/builder-1a2b: It has changes that are not committed");
 });
 
 test("a lead's hand-offs read as plain lines, whatever prefix its agent puts on the tool", () => {

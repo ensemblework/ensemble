@@ -7,7 +7,7 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { ENGINE_LABELS, isCodeEngine } from "@ensemble/shared-types";
-import { Check, ChevronRight } from "lucide-react";
+import { Check, ChevronRight, GitBranch } from "lucide-react";
 import { useMemo, useState } from "react";
 import { AgentIcon } from "@/components/agent-icon";
 import type { PickerAgent } from "@/components/agent/agent-picker";
@@ -17,7 +17,7 @@ import { MarkdownText } from "@/components/markdown-text";
 import { SeverityTag, Spinner, cx } from "@/components/ui";
 import { api, type TeamChild, type TeamFinding, type TeamPlanStep, type TeamReport } from "@/lib/api";
 import { relativeIn, shortAgo } from "@/lib/code-agent";
-import { findingCounts, findingPlace, rankFindings, reportLead, reportState, teamRound, teamWorking } from "@/lib/code-team";
+import { findingCounts, findingPlace, rankFindings, reportLead, reportState, teamRound, teamWorking, worktreeLine } from "@/lib/code-team";
 import { plural } from "@/lib/format";
 import { teamMembers, type RoleRecord } from "@/lib/roles";
 import { Section } from "./session-panel";
@@ -151,6 +151,7 @@ function ReportRow({
   // With findings listed above it, the report opens on what it says before them; otherwise a long one opens folded.
   const lead = findings.length ? reportLead(report.text) : report.text;
   const more = findings.length ? lead !== report.text.trim() : report.text.length > LONG_REPORT;
+  const tree = latest ? worktreeLine(child?.worktree ?? null) : null;
   return (
     <div className="team-report" data-testid="team-report">
       <button type="button" className="team-report-top" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -175,6 +176,12 @@ function ReportRow({
           <div className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-faint">
             <ChildRunsOn child={{ role: child?.role ?? { id: "", name: report.role }, agent: report.agent, model: report.model }} roles={roles} agents={agents} />
           </div>
+          {tree ? (
+            <div className="mt-0.5 flex min-w-0 items-start gap-1.5 text-[11.5px] text-faint" data-testid="team-report-worktree">
+              <GitBranch size={11} className="mt-[3px] shrink-0" aria-hidden />
+              <span className="min-w-0 [overflow-wrap:anywhere]">{tree}</span>
+            </div>
+          ) : null}
           {findings.length ? (
             <ul className="team-findings" aria-label="Findings">
               {findings.map((finding, index) => (

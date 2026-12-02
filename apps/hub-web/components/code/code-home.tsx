@@ -186,8 +186,9 @@ export function CodeHome({
   const noComputer = home.mode === "computers" && home.devices.isSuccess && places.length === 0;
   const job = useQuery({ queryKey: ["job", jobId], queryFn: () => api.job(jobId!), enabled: Boolean(jobId) });
   const activeThread = homeThread ? threadTitles.get(homeThread) ?? null : null;
-  // A thread that leads a team has Team in the right panel; opening one whose role needs you shows it.
-  const team = useThreadTeam(homeThread);
+  // A thread that leads a team has Team in the right panel; opening one whose role needs you shows it. A team works only
+  // in the person's own space: a space shared with them shows none.
+  const team = useThreadTeam(viewOnly ? null : homeThread);
   const panel: HomePanel = panelPick === "reviews" || panelPick === "scm" ? "reviews" : panelPick === "team" && team.led ? "team" : "session";
   const teamChecked = useRef<string | null>(null);
   useEffect(() => {

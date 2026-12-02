@@ -26,7 +26,7 @@ const ROLES = [
   role("s", "Security auditor"),
 ];
 function child(id: string, name: string, roleId: string, over: Partial<TeamChild>): TeamChild {
-  return { id, title: "Step", role: { id: roleId, name }, agent: "codex", model: "gpt-6.1-terra", state: "running", lastLine: null, needsYou: false, question: null, round: 1, isolation: "shared", branch: null, report: null, jobId: `job-${id}`, updatedAt: at, ...over };
+  return { id, title: "Step", role: { id: roleId, name }, agent: "codex", model: "gpt-6.1-terra", state: "running", lastLine: null, needsYou: false, question: null, round: 1, isolation: "shared", branch: null, worktree: null, report: null, jobId: `job-${id}`, updatedAt: at, ...over };
 }
 const TEAM: TeamChild[] = [
   child("c-b", "Builder", "b", { state: "running", lastLine: "Fixing 2 findings from round 1 in lib/api.ts", round: 2 }),
@@ -106,7 +106,7 @@ async function mount(node: React.ReactElement) {
 test("the strip has one row per role's thread, with its state, where it runs, its line and Needs you", async () => {
   const fake = server();
   const opened: string[] = [];
-  const view = await mount(<TeamStrip threadId={LEAD} team={TEAM} reports={REPORTS} round={{ round: 2, max: 30 }} motion={false} viewOnly={false} onOpen={(id) => opened.push(id)} />);
+  const view = await mount(<TeamStrip threadId={LEAD} team={TEAM} reports={REPORTS} round={{ round: 2, max: 30 }} motion={false} onOpen={(id) => opened.push(id)} />);
   try {
     const strip = view.host.querySelector('[data-testid="team-strip"]')!;
     assert.equal(strip.getAttribute("role"), "region");
@@ -142,7 +142,7 @@ test("the strip has one row per role's thread, with its state, where it runs, it
 
 test("Stop team stops the roles at once, and the strip folds to its head and back", async () => {
   const fake = server();
-  const view = await mount(<TeamStrip threadId={LEAD} team={TEAM} reports={REPORTS} round={{ round: 2, max: 30 }} motion={false} viewOnly={false} onOpen={() => undefined} />);
+  const view = await mount(<TeamStrip threadId={LEAD} team={TEAM} reports={REPORTS} round={{ round: 2, max: 30 }} motion={false} onOpen={() => undefined} />);
   try {
     const stop = [...view.host.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.includes("Stop team"));
     await view.click(stop);
@@ -162,12 +162,16 @@ test("Stop team stops the roles at once, and the strip folds to its head and bac
   }
 });
 
-test("view only: no Stop team", async () => {
+test("a role in its own worktree says so quietly, and without a round the head says who works", async () => {
   const fake = server();
-  const view = await mount(<TeamStrip threadId={LEAD} team={TEAM} reports={REPORTS} round={null} motion={false} viewOnly onOpen={() => undefined} />);
+  const team = [{ ...TEAM[0]!, isolation: "worktree" as const, branch: "team/builder-1a2b3c4d", worktree: { name: "team-x", branch: "team/builder-1a2b3c4d", state: "kept" as const, reason: "Its branch team/builder-1a2b3c4d is not merged into the folder yet." } }, ...TEAM.slice(1)];
+  const view = await mount(<TeamStrip threadId={LEAD} team={team} reports={REPORTS} round={null} motion={false} onOpen={() => undefined} />);
   try {
-    assert.equal([...view.host.querySelectorAll("button")].some((button) => button.textContent?.includes("Stop team")), false);
     assert.equal(view.host.querySelector('[data-testid="team-strip-summary"]')?.textContent, "1 working · 1 needs you");
+    const role = view.host.querySelector('[data-testid="team-row"] .team-row-role')!;
+    assert.ok(role.querySelector("svg"), "a branch mark beside the role");
+    assert.match(role.textContent ?? "", /Builder, Running, Worktree kept on team\/builder-1a2b3c4d: Its branch team\/builder-1a2b3c4d is not merged into the folder yet$/);
+    assert.equal(view.host.querySelectorAll('[data-testid="team-row"] .team-row-role svg').length, 1, "only the role in a worktree");
   } finally {
     await view.done();
     fake.restore();
@@ -178,7 +182,7 @@ const THREAD = {
   thread: { id: LEAD, title: "Add retries to the API client", place: { deviceId: null, deviceName: null, folder: "/work/app", workdir: "/work/app" }, team: { on: true, roleIds: ["lead", "b", "r", "t", "s"] }, parent: null, role: null },
   turns: [{ id: "j1", provider: "claude-code", status: "succeeded" }],
   asks: [],
-  children: TEAM,
+  children: TEAM.map((row) => (row.id === "c-b" ? { ...row, isolation: "worktree" as const, branch: "team/builder-1a2b", worktree: { name: "team-x", branch: "team/builder-1a2b", state: "removed" as const, reason: null } } : row)),
   plan: PLAN,
   reports: REPORTS,
   wakes: { count: 1, max: 30 },
@@ -219,6 +223,9 @@ test("the Team panel: who leads, the round and roles, the plan, and each report 
     assert.match(reports[0]!.querySelector(".team-report-text")?.textContent ?? "", /Spec met except the auth case/);
     await view.click([...reports[0]!.querySelectorAll("button")].find((button) => button.textContent === "Open its thread"));
     assert.deepEqual(threads, ["c-r"]);
+    assert.equal(reports[0]!.querySelector('[data-testid="team-report-worktree"]'), null, "the Reviewer read in the folder");
+    await view.click(reports[1]!.querySelector(".team-report-top"));
+    assert.equal(reports[1]!.querySelector('[data-testid="team-report-worktree"]')?.textContent, "Merged from team/builder-1a2b; its worktree is removed");
   } finally {
     await view.done();
     fake.restore();

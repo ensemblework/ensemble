@@ -694,8 +694,8 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
   const [quote, setQuote] = useState<{ key: string; quote: AgentQuote; ask?: string; nonce: number } | null>(null);
 
   // A thread that leads a team has Team in the right panel; opening one whose role needs you shows it. The thread in
-  // view is worked out as below (`threadId`), before the folder is read.
-  const teamThread = !repoPath
+  // view is worked out as below (`threadId`), before the folder is read. A space shared with the person shows no team.
+  const teamThread = viewOnly || !repoPath
     ? null
     : openThreads[placeKey] !== undefined
       ? openThreads[placeKey]!

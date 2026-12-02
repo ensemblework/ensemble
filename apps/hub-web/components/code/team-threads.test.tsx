@@ -80,7 +80,7 @@ const CHILD_DETAIL = {
   reports: [],
 };
 
-function server() {
+function server(over: Record<string, unknown> = {}) {
   const real = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -97,6 +97,7 @@ function server() {
       [`/api/agent/threads/${BUILDER}`]: CHILD_DETAIL,
       "/api/runs/run1": RUN,
       "/api/subscriptions": { computers: [{ id: "c1", name: "This Mac", local: true, online: true, agents: [{ id: "claude-code", via: "cli", version: "1", signedIn: true, models: [{ id: "claude-opus-5-5", label: "Opus 5.5", isDefault: true }], checkedAt: at }] }] },
+      ...over,
     };
     return new Response(JSON.stringify(answers[path] ?? {}), { status: 200, headers: { "Content-Type": "application/json" } });
   }) as typeof fetch;
@@ -210,6 +211,22 @@ test("a role's thread has no Team chip, and a line back to its lead", async () =
     assert.match(line.textContent ?? "", /Working for the lead:\s*Add retries to the API client/);
     await view.click(line.querySelector("button"));
     assert.match(view.shown().textContent ?? "", /Woken by the team/, "the lead's thread, open");
+  } finally {
+    await view.done();
+    fake.restore();
+  }
+});
+
+test("in a space shared with you there is no team: no strip, no Team in the panel, no Team chip", async () => {
+  const fake = server({ "/api/shell": { hostCode: true, modules: "code,skills,workspace", user: { name: "Mira Chen" }, space: { id: "s1", name: "Mira's space", shared: { role: "editor", owner: { id: "u2", name: "Mira Chen" } } } } });
+  const view = await mount();
+  try {
+    await view.click(view.session("Add retries to the API client"));
+    const agent = view.shown();
+    assert.equal(agent.querySelector('[data-testid="team-strip"]'), null);
+    assert.equal(agent.querySelector('[data-testid="team-picker"]'), null);
+    assert.equal([...view.host.querySelectorAll('[data-testid="code-panel"] [role="tab"]')].some((button) => button.getAttribute("title") === "Team"), false);
+    assert.equal(view.host.querySelector('[data-testid="team-panel"]'), null);
   } finally {
     await view.done();
     fake.restore();
