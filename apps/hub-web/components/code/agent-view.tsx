@@ -1351,11 +1351,13 @@ function Composer({
     const engine = choice.provider as CodeEngine;
     const view = engineModel(computerAgent(engine, subscriptions.data, deviceId, device?.capabilities), choice.model);
     const mentions = menu.takeMentions(shown);
-    // In the agent's cloud: the computer only starts it from the folder's GitHub repository; the cloud runs its own model and rules.
+    // In the agent's cloud: the computer only starts it from the folder's GitHub repository, with the model, thinking and
+    // context picked here; each cloud takes what it can (CLOUD_OFFERS tuning), and runs by its own rules.
     const inCloud = cloudOn && starter && !forking;
+    const tuning = engineAssign(engine, { model: choice.model, effort: choice.effort, context: choice.context, fast: choice.fast }, view);
     const input: Omit<AssignInput, "taskId"> = inCloud ? {
       kind: "code",
-      engine,
+      ...tuning,
       instructions: withMentions(shown, mentions).slice(0, MAX_MESSAGE),
       ...(place.folder ? { folder: place.folder } : {}),
       deviceId: starter.id,
@@ -1369,7 +1371,7 @@ function Composer({
       mode,
     } : {
       kind: "code",
-      ...engineAssign(engine, { model: choice.model, effort: choice.effort, context: choice.context, fast: choice.fast }, view),
+      ...tuning,
       instructions: withMentions(shown, mentions).slice(0, MAX_MESSAGE),
       ...(place.folder ? { folder: place.folder } : {}),
       ...(deviceId ? { deviceId, useCredentials: false } : { useCredentials: profile.useCredentials }),
@@ -1537,7 +1539,7 @@ function Composer({
               </button>
             ) : null}
             <AgentPicker value={choice} onChange={(next) => setSaved(next)} agents={agents} label="Agent and model" compact />
-            {choice && !cloudOn ? <TuningPicker value={choice} model={pickerModel} onChange={(next) => setSaved(next)} label="Thinking and context" compact /> : null}
+            {choice ? <TuningPicker value={choice} model={pickerModel} onChange={(next) => setSaved(next)} label="Thinking and context" compact /> : null}
             {working && composed ? (
               <>
                 <button type="button" className="agent-chip" onClick={() => void send("replace")} disabled={!canSend} title="Stop what it is doing and send this instead (Ctrl+Enter)" aria-label="Stop and send">
@@ -1565,6 +1567,7 @@ function Composer({
             <CircleAlert size={12} className="shrink-0" aria-hidden />
             <span className="min-w-0">
               {blocker ?? note}{" "}
+              {!blocker && cloudOn && starter && !cloudLive ? <InfoTip label={`What ${cloudOffer!.name} takes`} text={cloudOffer!.tuning} /> : null}
               {blocker && !viewOnly ? (
                 !places.length ? (
                   <Link href="/settings#devices" className="whitespace-nowrap text-accent hover:underline">Pair a computer</Link>

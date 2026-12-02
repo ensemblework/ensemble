@@ -60,6 +60,11 @@ export function runTool(program: string, args: string[], options: { cwd?: string
   });
 }
 
+/** A Linux computer with no screen (a server, an SSH session): no terminal window can open there. */
+export function noScreen(platform: NodeJS.Platform = process.platform, environment: NodeJS.ProcessEnv = process.env): boolean {
+  return platform === "linux" && !environment.DISPLAY?.trim() && !environment.WAYLAND_DISPLAY?.trim();
+}
+
 /** What a tool said when it failed, in one line for the person. */
 export function toolError(ran: Ran, fallback: string): string {
   const text = `${ran.stderr}\n${ran.stdout}`.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
