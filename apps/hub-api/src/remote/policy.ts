@@ -111,6 +111,8 @@ export function planLocalJob(spec: JobSpec, settings: RemoteSettings, continueFr
     assign.branchMode = "as-is";
     delete assign.branch;
     delete assign.pullRequest;
+    // A role that may not change files (a reviewer in a team, roles/team-run.ts) reads only here too.
+    if (spec.accessMode === "review") assign.accessMode = "review";
   }
   const label = (spec.folderLabel ?? spec.folder ?? "").trim();
   if (spec.kind === "code") {

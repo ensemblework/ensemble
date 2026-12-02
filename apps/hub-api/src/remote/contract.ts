@@ -39,6 +39,8 @@ export const ROUTES = {
   context: (jobId: string) => `/api/devices/self/jobs/${encodeURIComponent(jobId)}/context`,
   /** A run's Ensemble action (bridge/actions.ts: list them, or run one), under the job's lease. */
   act: (jobId: string) => `/api/devices/self/jobs/${encodeURIComponent(jobId)}/act`,
+  /** A team lead's run tool (roles/team-run.ts: delegate a step, message a role's thread, list the team), under the job's lease. */
+  team: (jobId: string) => `/api/devices/self/jobs/${encodeURIComponent(jobId)}/team`,
   /** How the computer chose the run's agent session (workspace/session-choice), under the job's lease. */
   sessionChoice: (jobId: string) => `/api/devices/self/jobs/${encodeURIComponent(jobId)}/session-choice`,
   /** The account's model keys, for this computer's own model calls. */
@@ -327,6 +329,12 @@ export const JobSpec = z
     packet: z.unknown().optional(),
     profileInstructions: text(4000).nullish(),
     fork: z.boolean().optional(),
+    /**
+     * A Code tab turn of a thread's team (`capabilities.team`, roles/orchestration.ts `TeamSpec`): a lead's resolved
+     * roles (`roles`), a role's child thread's role (`role`, with its worktree), a wake's reports (`wake`), and
+     * `step` when the message is the lead's. Read with `teamContextOf`; older servers omit it.
+     */
+    team: z.unknown().optional(),
     /**
      * The commands the task's or its node's plan step's acceptance criteria name (`AcceptanceCheck` of
      * workspace/acceptance-checks.ts), as the web has them: run here again with the agent's reported checks

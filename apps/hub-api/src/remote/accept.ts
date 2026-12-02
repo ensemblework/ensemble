@@ -16,7 +16,8 @@ import { codeRepoRoots } from "../lib/code-folders.js";
 import { codeThreadRef } from "../lib/node-tasks.js";
 import { allowedRepo, GitError } from "../lib/git.js";
 import { OUTSIDE_TOOL, RUN_RULE_SOURCE } from "../workspace/tools.js";
-import { prepareWorktree, type MadeWorktree } from "../workspace/worktrees.js";
+import { commonDir, prepareWorktree, worktreePath, type MadeWorktree } from "../workspace/worktrees.js";
+import { childRoleOf, teamContextOf, type ChildRole } from "../roles/orchestration.js";
 import { webContext } from "./origin.js";
 import { agentProjectOf } from "../workspace/agent-projects.js";
 import { parseConfig } from "../workspace/session-choice/config.js";
@@ -104,6 +105,9 @@ export async function acceptClaimed(app: FastifyInstance, client: HostedClient, 
     const packet = parsePacketSource(spec.packet);
     // An Ensemble Node build that works apart gets its own git worktree of the shared folder (B13).
     const tree = mission ? await intoWorktree(app, spec, resolved, mission) : null;
+    // A thread's team (roles/orchestration.ts): a lead's roles, or a role's child thread, maybe in its own worktree of the lead's folder.
+    const team = codeTurn ? teamContextOf(spec.team) : {};
+    const roleTree = await teamWorktree(resolved, childRoleOf(team));
     const context = {
       ...webContext(spec.id),
       ...(spec.resume ? { resumeOf: spec.resume } : {}),
@@ -123,6 +127,7 @@ export async function acceptClaimed(app: FastifyInstance, client: HostedClient, 
       ...(codeTurn && packet ? { codePacket: packet } : {}),
       ...(codeTurn && spec.profileInstructions?.trim() ? { profileInstructions: spec.profileInstructions.trim().slice(0, 4000) } : {}),
       ...(fork ? { fork: { from: resolved.assign.continueFromJobId } } : {}),
+      ...team,
       // The commands the task's or plan step's acceptance criteria name, run again here when the agent says it is done.
       ...(Array.isArray(spec.acceptance) ? { acceptance: spec.acceptance } : {}),
     } as Prisma.InputJsonValue;
@@ -137,6 +142,7 @@ export async function acceptClaimed(app: FastifyInstance, client: HostedClient, 
     await reportChoice(app, client, spec, created.jobId).catch((error: unknown) => app.log.warn({ err: error, hostedJobId: spec.id }, "could not send how the agent session was chosen"));
     // Commits in a worktree land in the repository's own git folder, which every worktree shares.
     if (tree?.made) await app.prisma.decisionRule.create({ data: { userId, source: RUN_RULE_SOURCE, toolName: OUTSIDE_TOOL, pattern: tree.made.gitDir, decision: "allow", sessionId: created.jobId } });
+    if (roleTree) await app.prisma.decisionRule.create({ data: { userId, source: RUN_RULE_SOURCE, toolName: OUTSIDE_TOOL, pattern: roleTree, decision: "allow", sessionId: created.jobId } });
     await appendLedger({ userId, actor: "system", action: "remote.claim", payload: { hostedJobId: spec.id, jobId: created.jobId, ...(tree?.made ? { worktree: tree.made.path, branch: tree.made.branch } : {}), ...(tree?.error ? { worktreeError: tree.error } : {}) } });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -218,6 +224,23 @@ async function intoWorktree(app: FastifyInstance, spec: JobSpec, plan: LocalPlan
     app.log.warn({ err: error, hostedJobId: spec.id }, "could not make a worktree; the run works in the folder itself");
     return { folder: shared.path, made: null, error: error instanceof Error ? error.message : String(error) };
   }
+}
+
+/**
+ * A role's child thread in its own git worktree of the lead's folder: its first turn makes it (on its own branch,
+ * from the folder's last commit) and works there; every turn may commit to the repository's git folder, which the
+ * worktree shares. Returns that git folder, or null for a thread without one. A worktree that cannot be made fails
+ * the turn with the reason, which the lead reads in the role's report.
+ */
+async function teamWorktree(plan: LocalPlan, role: ChildRole | null): Promise<string | null> {
+  if (!role?.worktree) return null;
+  const userId = env.ENSEMBLE_DEV_USER_ID;
+  if (!plan.assign.continueFromJobId && plan.assign.folder) {
+    const made = await prepareWorktree({ userId, folder: plan.assign.folder, workspace: await workspaceRoot(), spec: { name: role.worktree.name, branch: role.worktree.branch } });
+    plan.assign.folder = made.path;
+    return made.gitDir;
+  }
+  return commonDir(userId, worktreePath(await workspaceRoot(), role.worktree.name));
 }
 
 async function withContinue(app: FastifyInstance, spec: JobSpec, plan: Exclude<ReturnType<typeof planLocalJob>, Refusal>) {
