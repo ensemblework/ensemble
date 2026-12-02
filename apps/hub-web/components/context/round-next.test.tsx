@@ -75,6 +75,6 @@ test("an assignment added from Context is saved as coursework on the board",asyn
   await act(async()=>{Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,"value")!.set!.call(date,"2026-11-01");date.dispatchEvent(new Event("input",{bubbles:true}));});
   await act(async()=>date.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true})));
   await act(async()=>{dialog.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,30));});
-  assert.equal((saved as Record<string,unknown>|null)?.taskType,"assignment");assert.equal((saved as Record<string,unknown>|null)?.title,"Draft the methods chapter");assert.equal(new Date(String((saved as Record<string,unknown>|null)?.due)).getHours(),17);
+  assert.equal((saved as Record<string,unknown>|null)?.taskType,"assignment");assert.equal((saved as Record<string,unknown>|null)?.title,"Draft the methods chapter");assert.equal((saved as Record<string,unknown>|null)?.due,"2026-11-01T00:00:00.000Z");
  }finally{await act(async()=>root.unmount());host.remove();client.clear();globalThis.fetch=original;}
 });

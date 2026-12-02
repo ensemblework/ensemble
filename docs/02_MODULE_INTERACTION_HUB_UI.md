@@ -75,6 +75,8 @@ Ctrl/Cmd+B, I, E and Shift+X wrap the selection in bold, italic, code and strike
 
 `app/(hub)` holds the signed-in routes. `components/shell` provides the rail, phone navigation, space switcher, Pages browser, search and floating assistant. The top bar's sidebar button switches the sidebar between full and rail (on a phone it opens the navigation drawer).
 
+On detail screens, Back stays in the app bar while the content scrolls. A custom board links to **All boards**, a task to its board, and a nested page to its parent. File, plot, diagram, project, template, connection-guide and code-review screens link to their collections. On small screens the arrow keeps the destination as its accessible name (`components/shell/topbar.tsx`, `detail-location.tsx`).
+
 With *Auto-collapse sidebar* on, the Pages panel docked on the left, or a Code navigator open on the web, the sidebar stays a rail (with auto-collapse, pointing at it or focusing its controls opens it), so on a computer that button and the rail's Expand button are hidden (`sidebarRailForced` in `lib/sidebar-rail.ts`, rules in `app/globals.css`). `/` enters the sign-in/onboarding flow.
 
 ### Search and jump
@@ -213,7 +215,7 @@ New page (notes only) makes a standalone page and opens it in the peek with its 
 
 Board settings rename/reorder columns and remove empty columns. A column with pages, including pages in Trash, cannot be removed. Deleting a board requires confirmation and keeps its pages: notes become independent; task pages return to the Ensemble board. Board settings use revision checks to reject conflicting saves.
 
-The board's selected overview tiles are saved on `PageBoard`: page count, a column-colored donut, column breakdown and recently edited pages (`board-widgets.tsx`). They use only that board's pages and actual column names, independent of Ensemble's task status metrics.
+The board's selected overview tiles are saved on `PageBoard`: page count, a column-colored donut, column breakdown and recently edited pages (`board-widgets.tsx`). Drag a tile by its grip or focus the grip and use the arrow keys to reorder it. Above 1100 px, resize from the corner or the tile’s More menu. At narrower widths the tiles wrap automatically. On phones the Board tiles picker also offers reorder buttons. The board keeps its tile order, and the space preference `board.<id>.overview` stores its sizes and collapsed state. Each tile uses that board’s pages and column names.
 
 #### Labels
 
@@ -273,7 +275,7 @@ Context tabs depend on profession. Engineer defaults are Overview, People, Proje
 
 Repos leads with the Repos tile, which lists every repository (Show all). Someone who can edit adds one by its GitHub `owner/name` from the tile's + or its empty state (`POST /api/repos`). The Tests tab holds one Tests tile, the name Today's tile uses.
 
-Empty Overview tiles fold into one Get started strip of first steps and return as tiles once they have content. Student Assignments are board tasks; Engineer Mocks are mock services/test doubles. Learning, Hearings and other specialized records stay reachable without a Today tile. On a phone, Graph is a searchable connection list. Data behaviour: [03](03_MODULE_CONTEXT_ENGINE.md).
+Empty Overview tiles share a Get started strip and reappear as tiles when they have content. Dismiss the strip with × or restore it from **Add a tab → Show Get started on Overview**. The choice follows your account for that desk in that space. Student Assignments are board tasks; Engineer Mocks are mock services/test doubles. Learning, Hearings and other specialized records stay reachable without a Today tile. On a phone, Graph is a searchable connection list. Data behaviour: [03](03_MODULE_CONTEXT_ENGINE.md).
 
 #### Open a person and their linked work
 
@@ -329,7 +331,7 @@ Renamed jump ids keep working as aliases.
 | Appearance | Theme (mode, color theme, doodle, accent), Text (size, app font), Layout and motion (auto-collapse sidebar, Pages panel side, Ensemble's right-click menu, reduce motion), Reset appearance |
 | Notifications | Notifications on this device (one switch; Send a test once on), Quiet hours, Nudges (agent work waiting for review, work gone quiet; Untouched for is disabled while its switch is off), Routines. The Quick capture shortcut is on the Shortcuts tab with the others |
 | Shortcuts | Key bindings by group, with change, conflict checks and reset |
-| Assistant | The assistant (write policy, default preset, the Ask Ensemble model for `@ensemble` in pages, tasks and deliverables (its sessions on an AI plan: [41 §5](41_AGENT_SESSIONS.md#5-assistant-chats-on-an-ai-plan)), what it may change), Models (subscriptions, included credits, API keys, the model and thinking for each tier, and for a tier on Codex, GitHub Copilot, Cursor or Claude Code whether its tasks run in that agent's cloud: [43](43_CLOUD_RUNS.md)), **Automations** (`components/settings/automations.tsx`: a switch and model tier for meeting tasks, meeting prep with its lead time, file summaries and skill learning; [03 §4.2](03_MODULE_CONTEXT_ENGINE.md#42-extraction-and-proposals)), Watching for you (while there is something), Prompts |
+| Assistant | The assistant (Change approval, Default chat model, the Ask Ensemble model for `@ensemble` in pages, tasks and deliverables (its sessions on an AI plan: [41 §5](41_AGENT_SESSIONS.md#5-assistant-chats-on-an-ai-plan)), what it may change), Models (subscriptions, included credits, API keys, the model and thinking for each tier, and for a tier on Codex, GitHub Copilot, Cursor or Claude Code whether its tasks run in that agent's cloud: [43](43_CLOUD_RUNS.md)), **Automations** (`components/settings/automations.tsx`: a switch and model tier for meeting tasks, meeting prep with its lead time, file summaries and skill learning; [03 §4.2](03_MODULE_CONTEXT_ENGINE.md#42-extraction-and-proposals)), Watching for you (while there is something), Prompts |
 | Agents | Autonomy, Run profiles (Agent queue on), Task limits, Sandbox and access (Sandbox by default is a Beta, off; [24 §1](24_DESKTOP_SANDBOXING.md#1-the-os-sandbox-is-in-beta)), Agent sessions, Terminal and commits (Code on; owner) |
 | Connections | Connector catalog, Tools for agents (`#tools`: each connection's tools, read only; [Context Bridge §5.5](CONTEXT_BRIDGE.md#55-choosing-which-apps-an-agent-may-use)), Calendars on Today (`#calendars`, `components/calendar/calendar-links.tsx`: Sync calendars, Add calendar by URL (ICS), rename and remove links, each link's last sync, event count and error), Editors & agents (with *Let editors find my skills*, `settings.skills.findInEditors`, on by default: editors find and load the space's skills with `ensemble_find_skill`, [Context Bridge §5.6](CONTEXT_BRIDGE.md#56-finding-the-owners-skills)), Connected computers (`components/settings/devices.tsx`; on a Mac whose Cua Driver also runs on its own, a line with the computer's note in its ⓘ, [25 §11.9](25_REMOTE_TASKS_ON_YOUR_COMPUTER.md#119-macos-setup-and-permissions)), Sync people, Updates needing attention, Imports (once there is one). A guest in a shared space sees only their own Connected computers here: the apps and editor tokens are the owner's |
 | Spaces / Sharing | Owned spaces, settings copy/sync (each asks first, naming the spaces whose settings and model keys it replaces; not shown to a guest); contacts, spaces and items you share, public links, shared with you, limits (typed limits wait for Save) |
@@ -435,7 +437,7 @@ Titles and properties edit in place. Task descriptions, page content, linked con
 
 Focus mode gives a reading-width document with save state and an exit control.
 
-Task More holds Pin to Today, Comment, Add description, diagram creation, board assignment and Trash. Convert to page remains visible. Only an in-progress property save needs a status label.
+The task header groups status, history, focus, export, sharing and More. More holds Pin to Today, Comment, Add description, Convert to page, diagram creation, board assignment and Trash. Only an in-progress property save needs a status label.
 
 ### Standalone notes
 
@@ -471,7 +473,7 @@ Slash commands insert writing blocks; `@` links real entities by ID and can requ
 
 Link-to-page blocks show the linked page's current title. Pages, tasks and the peek list nested pages that the content does not already link under "Pages inside" (`components/pages/nested-pages.tsx`). The assistant and nodes nest pages with `hub_create_page` (`parentPageId`, `parentTaskId`) and `hub_move_page` (`parentTaskId`).
 
-Pages nest at most four levels deep (`MAX_PAGE_DEPTH`: a page or task, and three levels inside it, counting the pages a moved page carries): the API refuses a deeper one (400 `TOO_DEEP`) for `/page`, a move and the assistant alike, and `/page` is not offered on a page at the deepest level. A page's header starts with a back arrow to the page above and the path to it (Pages › … › parent, from `ancestors` on `GET /api/pages/:id`; a task reads Task › its status), so the way up is one click.
+Pages nest at most four levels deep (`MAX_PAGE_DEPTH`: a page or task, and three levels inside it, counting the pages a moved page carries): the API refuses a deeper one (400 `TOO_DEEP`) for `/page`, a move and the assistant alike, and `/page` is not offered on a page at the deepest level. The app bar shows a full page’s path (Pages › … › parent, from `ancestors` on `GET /api/pages/:id`). A side peek shows its path inside the panel.
 
 #### Move a block
 

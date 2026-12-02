@@ -96,11 +96,19 @@ export function ProposalsWidget() {
           <button type="button" className="btn px-2 py-0.5 text-[11px]" disabled={busy} title="The run happens in this shared space, where its members see it." onClick={() => answer.mutate({ task, action: "shared" })}>Accept · shared run</button>
           <button type="button" className="btn-ghost px-1.5 py-0.5 text-[11px]" disabled={busy} onClick={() => answer.mutate({ task, action: "decline" })}>Decline</button>
         </> : <span className="text-[11px] text-muted">Asked in an Ensemble Node room. Waiting for the person asked.</span>}
-      </div> : <div className="mt-2 flex flex-wrap gap-1">
-        <button type="button" className="btn-primary px-2 py-0.5 text-[11px]" disabled={busy} onClick={() => decide.mutate({ task, action: "mine" })}>Me <kbd className="key-hint">M</kbd></button>
-        <button type="button" className="btn px-2 py-0.5 text-[11px]" disabled={busy} title="Use the default run profile" onClick={() => quick.mutate(task.id)}><Orbit size={11} /> Agent <kbd className="key-hint">A</kbd></button>
-        <button type="button" className="btn-ghost px-1.5 py-0.5 text-[11px]" disabled={busy} onClick={() => decide.mutate({ task, action: "later" })}>Later <kbd className="key-hint">L</kbd></button>
-        <button type="button" className="btn-ghost px-1.5 py-0.5 text-[11px]" disabled={busy} onClick={() => decide.mutate({ task, action: "drop" })}>Drop <kbd className="key-hint">D</kbd></button>
+      </div> : <div className="proposal-actions mt-2 flex flex-wrap gap-1">
+        <button type="button" className="btn-primary" aria-keyshortcuts="M" disabled={busy} onClick={() => decide.mutate({ task, action: "mine" })}>
+          Me <kbd className="kbd key-hint" aria-hidden="true">M</kbd>
+        </button>
+        <button type="button" className="btn" aria-keyshortcuts="A" disabled={busy} title="Use the default run profile" onClick={() => quick.mutate(task.id)}>
+          <Orbit size={13} aria-hidden="true" /> Agent <kbd className="kbd key-hint" aria-hidden="true">A</kbd>
+        </button>
+        <button type="button" className="btn-ghost" aria-keyshortcuts="L" disabled={busy} onClick={() => decide.mutate({ task, action: "later" })}>
+          Later <kbd className="kbd key-hint" aria-hidden="true">L</kbd>
+        </button>
+        <button type="button" className="btn-ghost" aria-keyshortcuts="D" disabled={busy} onClick={() => decide.mutate({ task, action: "drop" })}>
+          Drop <kbd className="kbd key-hint" aria-hidden="true">D</kbd>
+        </button>
       </div>}
     </div>)}
     <AssignDialog open={Boolean(options)} taskId={options ?? undefined} onClose={() => setOptions(null)} />

@@ -18,6 +18,7 @@ import { sampleLive } from "../onboarding/sample";
 import { type Role } from "../onboarding/roles";
 import { DEFAULT_INSIGHTS, INSIGHTS_KEY, INSIGHT_IDS, MAX_INSIGHTS, readInsightLayout, type BoardFocus, type InsightId, type InsightLayout, type OwnerContext } from "./insight-data";
 import { INSIGHT_CATALOG, INSIGHT_CATEGORIES, insightTitle } from "./insight-catalog";
+import { BoardTileOrder, useBoardTileViewport } from "./board-overview-tile";
 import { InsightTile } from "./insight-tile";
 
 export function insightSamples(role: Role, now = new Date()): TaskRecord[] {
@@ -49,21 +50,7 @@ export const BoardInsights = memo(function BoardInsights({ tasks, initialLayout,
   const specs = layout.tiles.map((key) => ({ key, title: insightTitle(key, role), ...insightSize(layout.sizes, key, layout.tiles.length) }));
   useAssistantSurface("/board", { kind: "board", tiles: specs.map(({ key, title, c, r }) => ({ key, title, c, r })) });
   const cap = layout.wipCap ?? (access.guest ? 3 : initialLayout?.document.config?.wipCap ?? 3);
-  const [phone, setPhone] = useState(false);
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const media = window.matchMedia("(max-width: 767px)");
-    const sync = () => setPhone(media.matches); sync(); media.addEventListener("change", sync);
-    return () => media.removeEventListener("change", sync);
-  }, []);
-  // Up to 1100 px the overview wraps by itself (insights.css), so its tiles move and come off but keep their size.
-  const [narrow, setNarrow] = useState(false);
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const media = window.matchMedia("(max-width: 1100px)");
-    const sync = () => setNarrow(media.matches); sync(); media.addEventListener("change", sync);
-    return () => media.removeEventListener("change", sync);
-  }, []);
+  const { phone, resizable } = useBoardTileViewport();
   const [localCollapsed, setLocalCollapsed] = useState<boolean | null>(null);
   const collapsed = editable ? (savedLayout ? layout.collapsed : phone) : (localCollapsed ?? phone);
   const [saves, setSaves] = useState(0);
@@ -87,7 +74,7 @@ export const BoardInsights = memo(function BoardInsights({ tasks, initialLayout,
     hidden: [],
     customized: true,
     mobile: phone,
-    resizable: !narrow,
+    resizable,
     restoreHint: "Add it back from Board tiles.",
     // Through the same queued save as the rest. Sizes are written once a tile is resized (then every tile's,
     // as on Today); a move or a removal before that leaves the tiles sharing the row.
@@ -122,14 +109,15 @@ export function InsightGallery({ role, layout, cap, editable, pending, error, on
   const matches = INSIGHT_IDS.filter((id) => (category === "All tiles" || INSIGHT_CATALOG[id].category === category) && `${insightTitle(id, role)} ${INSIGHT_CATALOG[id].description}`.toLowerCase().includes(query.trim().toLowerCase()));
   const id = matches.includes(selected) ? selected : matches[0];
   const selectedOn = id ? layout.tiles.includes(id) : false;
-  function move(index: number, delta: number) { const next = [...layout.tiles]; [next[index], next[index + delta]] = [next[index + delta]!, next[index]!]; onChange(next); }
   return <Dialog open onClose={onClose} title="Make the board your own" width={1120} className="tile-gallery-dialog" bodyClassName="tile-gallery-dialog-body"><div ref={gallery} className="tile-gallery" data-gallery-pane={pane}>
     <div className="tile-gallery-intro"><div><span className="tile-gallery-eyebrow">BOARD OVERVIEW</span><p>Just enough context. More room to do.</p></div><span className="tile-gallery-profile">Up to {MAX_INSIGHTS} compact tiles</span></div>
     <div className="tile-gallery-mobile-nav"><button type="button" aria-pressed={pane === "browse"} onClick={() => setPane("browse")}><ChevronLeft size={14} />Browse tiles</button><button type="button" aria-pressed={pane === "preview"} onClick={() => setPane("preview")}>Preview<ChevronRight size={14} /></button></div>
     <div className="tile-gallery-layout"><aside className="tile-gallery-sidebar"><label className="tile-gallery-search"><Search size={15} /><input aria-label="Search board tiles" value={query} placeholder="Find a board tile…" onChange={(e) => setQuery(e.target.value)} /></label><div className="tile-gallery-categories">{INSIGHT_CATEGORIES.map((c) => <button key={c} type="button" aria-pressed={category === c} onClick={() => setCategory(c)}>{c}</button>)}</div><div className="tile-gallery-results">{matches.map((key) => { const Icon = INSIGHT_CATALOG[key].icon; return <button key={key} type="button" data-insight-option={key} aria-pressed={key === id} onClick={() => { setSelected(key); setPreviewFocus(null); setPane("preview"); }}><span className="tile-gallery-icon"><Icon size={16} /></span><span><strong>{insightTitle(key, role)}</strong><small>{layout.tiles.includes(key) ? "On this board" : INSIGHT_CATALOG[key].category}</small></span><ChevronRight size={14} /></button>; })}{!matches.length && <p className="tile-gallery-empty">No tiles match. Try another search.</p>}</div></aside>
       <section className="tile-gallery-detail">{id && <><header><span className="tile-gallery-eyebrow">{INSIGHT_CATALOG[id].category}</span><h2>{insightTitle(id, role)}</h2><p>{INSIGHT_CATALOG[id].description}</p></header><div className="tile-gallery-preview-label"><span><i />Interactive preview · sample tasks</span><span>{id === "capacity" ? <label className="insight-cap-setting">WIP cap <input type="number" aria-label="Board WIP cap" min={1} max={50} key={cap} defaultValue={cap} disabled={!editable || pending || !onCapChange} onBlur={(e) => { const n = Number(e.target.value); if (e.target.value && Number.isFinite(n) && n !== cap) onCapChange?.(Math.max(1, Math.min(50, Math.round(n)))); }} /></label> : "Compact by design"}</span></div><div className="tile-gallery-stage desk"><div className="board-insight-preview"><InsightTile id={id} role={role} tasks={sample} who={{ me: "sample-me", ownerId: "sample-me" }} now={now} cap={cap} onFocus={setPreviewFocus} focus={previewFocus} preview /></div></div><footer><div><strong>{layout.tiles.length} of {MAX_INSIGHTS} tiles selected</strong><p>{!editable ? "The workspace owner manages this layout." : selectedOn ? "Remove or reorder tiles below." : layout.tiles.length >= MAX_INSIGHTS ? "Remove a tile to make room for this one." : "Uses this board’s tasks and current filters."}</p></div><button type="button" disabled={!editable || pending || !selectedOn && layout.tiles.length >= MAX_INSIGHTS} onClick={() => onChange(selectedOn ? layout.tiles.filter((t) => t !== id) : [...layout.tiles, id])}>{pending ? "Saving…" : selectedOn ? "Remove tile" : "Add to board"}</button></footer></>}</section>
     </div>
-    <div className="insight-selected" aria-label="Selected board tiles">{layout.tiles.map((key, i) => <div key={key}><span>{insightTitle(key, role)}</span><button type="button" disabled={!editable || i === 0} aria-label={`Move ${insightTitle(key, role)} left`} onClick={() => move(i, -1)}><ChevronLeft size={13} /></button><button type="button" disabled={!editable || i === layout.tiles.length - 1} aria-label={`Move ${insightTitle(key, role)} right`} onClick={() => move(i, 1)}><ChevronRight size={13} /></button></div>)}<button type="button" className="insight-reset" disabled={!editable || pending} onClick={onReset}>Reset for my profile</button></div>
+    <BoardTileOrder tiles={layout.tiles} titleOf={(key) => insightTitle(key, role)} editable={editable} onChange={onChange}>
+      <button type="button" className="insight-reset" disabled={!editable || pending} onClick={onReset}>Reset for my profile</button>
+    </BoardTileOrder>
     {error && <p role="alert" className="text-[12px] text-danger">{error}</p>}
   </div></Dialog>;
 }
