@@ -1,0 +1,142 @@
+import "../ui-test-dom.js";
+import assert from "node:assert/strict";
+import test from "node:test";
+import React, { act, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { CODE_ENGINES, RunProfile, Settings, type TeamChoice } from "@ensemble/shared-types";
+import type { RoleRecord } from "@/lib/roles";
+import { agentOptions } from "./agent-picker.js";
+import { AssignDialog } from "./assign-dialog.js";
+import { TeamPicker } from "./team-picker.js";
+
+(globalThis as { React?: typeof React }).React = React;
+Object.defineProperty(globalThis, "self", { configurable: true, value: window });
+
+const at = "2026-12-02T10:00:00Z";
+function role(id: string, name: string, over: Partial<RoleRecord> = {}): RoleRecord {
+  return { id, slug: id, name, summary: "", instructions: "", skillIds: [], skills: [], agent: null, model: null, effort: null, mode: "prefer", canEdit: true, leads: false, templateId: null, position: 0, createdAt: at, updatedAt: at, ...over };
+}
+const ROLES = [
+  role("lead", "Orchestrator", { leads: true }),
+  role("b", "Builder", { agent: "codex", model: "gpt-6.1-terra" }),
+  role("r", "Reviewer", { mode: "always" }),
+];
+const CODEX = { id: "codex", via: "cli", version: "0.163.0", signedIn: false, models: [{ id: "gpt-6.1-terra", label: "GPT-6.1 Terra", isDefault: true }], checkedAt: at };
+const CLAUDE = { id: "claude-code", via: "cli", version: "2.1.304", signedIn: true, models: [{ id: "opus", label: "Opus 5.5", isDefault: true }], checkedAt: at };
+
+const wait = (ms = 15) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+const settle = async () => { for (let i = 0; i < 6; i += 1) await wait(); };
+
+function Harness({ seen, variant }: { seen: TeamChoice[]; variant: "chip" | "field" }) {
+  const [team, setTeam] = useState<TeamChoice>({ on: false, roleIds: [] });
+  const agents = agentOptions({ computer: { id: "c1", name: "Akash's desktop", platform: "linux", local: true, online: true, lastSeenAt: null, appVersion: null, ready: true, agents: [CODEX, CLAUDE] as never }, plans: true, keys: false });
+  return <TeamPicker value={team} onChange={(next) => { seen.push(next); setTeam(next); }} scope="thread" variant={variant} roles={ROLES} agents={agents} computer="Akash's desktop" />;
+}
+
+test("the Team chip: off until turned on, then every role; the lead leads and is not counted; a role whose agent is signed out says so", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const seen: TeamChoice[] = [];
+  try {
+    await act(async () => root.render(<Harness seen={seen} variant="chip" />));
+    const chip = () => host.querySelector<HTMLButtonElement>('[data-testid="team-picker"]')!;
+    assert.equal(chip().getAttribute("aria-label"), "Team, off");
+    assert.equal(chip().title, "Work as a team");
+    assert.equal(chip().querySelector(".tools-count"), null);
+    await act(async () => chip().click());
+    const panel = () => document.querySelector<HTMLElement>('[data-testid="team-choices"]')!;
+    assert.match(panel().textContent ?? "", /The lead hands steps to the roles that are on\./);
+    const list = panel().querySelector('[role="list"]')!;
+    assert.equal(list.getAttribute("aria-disabled"), "true", "the roles wait for the switch");
+    assert.ok([...list.querySelectorAll<HTMLButtonElement>('[role="switch"]')].every((toggle) => toggle.disabled));
+    const rows = [...list.querySelectorAll('[role="listitem"]')].map((row) => row.textContent ?? "");
+    assert.match(rows[0]!, /Orchestrator\s*Leads: this thread's own agent/);
+    assert.match(rows[1]!, /Builder\s*Codex is not signed in on Akash's desktop/);
+    assert.match(rows[2]!, /Reviewer\s*Same as the lead\s*· Always/);
+    assert.equal(panel().querySelector<HTMLAnchorElement>('a[href="/skills?tab=roles"]')?.textContent?.trim(), "Edit roles");
+
+    await act(async () => panel().querySelector<HTMLButtonElement>('[role="switch"][aria-label="Work as a team"]')!.click());
+    assert.deepEqual(seen.at(-1), { on: true, roleIds: ["lead", "b", "r"] }, "on with none chosen: every role");
+    assert.equal(chip().getAttribute("aria-label"), "Team, 2 roles");
+    assert.equal(chip().querySelector(".tools-count")?.textContent, "2");
+    assert.match(panel().textContent ?? "", /2 roles/);
+
+    await act(async () => panel().querySelector<HTMLButtonElement>('[role="switch"][aria-label="Reviewer"]')!.click());
+    assert.deepEqual(seen.at(-1), { on: true, roleIds: ["lead", "b"] });
+    assert.equal(chip().getAttribute("aria-label"), "Team, 1 role");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+test("as a form field the team reads Off, or the number of roles and their names", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const seen: TeamChoice[] = [];
+  try {
+    await act(async () => root.render(<Harness seen={seen} variant="field" />));
+    const field = () => host.querySelector<HTMLButtonElement>('[data-testid="team-picker"]')!;
+    assert.equal(field().textContent?.trim(), "Off");
+    await act(async () => field().click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Work as a team"]')!.click());
+    assert.equal(field().textContent?.trim(), "2 roles · Builder, Reviewer");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+test("Assign › More options › Team starts from the run profile, is for this run, and goes with the assignment", async () => {
+  const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+  const sent: Array<{ path: string; body: Record<string, unknown> }> = [];
+  const profile = RunProfile.parse({ id: "p1", name: "Default", engine: "claude-code", deviceId: "device-1", team: { on: true, roleIds: ["lead", "b"] } });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (init?.method === "POST") {
+      sent.push({ path, body: JSON.parse(String(init.body)) });
+      return json({ jobId: "job-1" });
+    }
+    if (path === "/api/settings") return json({ settings: Settings.parse({ runProfiles: [profile], defaultRunProfileId: "p1" }) });
+    if (path === "/api/tasks/task-1") return json({ task: { id: "task-1", title: "Add retries to the API client", status: "todo", complexity: "medium" } });
+    if (path === "/api/devices") return json({ serverRunner: false, devices: [{ id: "device-1", name: "Studio Mac", platform: "macos", appVersion: "cli-0.9.0", capabilities: { engines: [...CODE_ENGINES] }, folders: [], lastSeenAt: null, createdAt: at }] });
+    if (path === "/api/subscriptions") return json({ preferred: null, computers: [{ id: "device-1", name: "Studio Mac", platform: "macos", local: false, online: true, lastSeenAt: null, appVersion: "cli-0.9.0", ready: true, agents: [CLAUDE, CODEX] }] });
+    if (path === "/api/roles") return json({ roles: ROLES });
+    return json({ error: "not found" }, 404);
+  }) as typeof fetch;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
+  client.setQueryData(["shell"], { modules: "code,runs,skills,workspace" });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent?.includes(text))!;
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><AssignDialog open onClose={() => {}} taskId="task-1" /></QueryClientProvider>));
+    await settle();
+    assert.match(button("More options").textContent ?? "", /Team · 1 role/, "the summary names the team while More options is closed");
+    await act(async () => button("More options").click());
+    await settle();
+    const row = document.querySelector<HTMLElement>('[data-testid="assign-team"]')!;
+    assert.ok(row, "a Team row for a coding agent on a computer");
+    assert.equal(row.querySelector('[data-testid="team-picker"]')?.textContent?.trim(), "1 role · Builder");
+    await act(async () => row.querySelector<HTMLButtonElement>('[data-testid="team-picker"]')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="team-choices"] [role="switch"][aria-label="Reviewer"]')!.click());
+    await settle();
+    assert.equal(row.querySelector('[data-testid="team-picker"]')?.textContent?.trim(), "2 roles · Builder, Reviewer");
+    assert.match(document.body.textContent ?? "", /Save to/, "a change from the profile can be saved to it");
+
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>("button.btn-primary")].find((node) => node.textContent?.includes("Assign"))!.click());
+    await settle();
+    const body = sent.find((call) => call.path === "/api/agent/assign")?.body;
+    assert.deepEqual(body?.team, { on: true, roleIds: ["lead", "b", "r"] });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    client.clear();
+    globalThis.fetch = realFetch;
+  }
+});
