@@ -183,6 +183,9 @@ importers:
       '@ensemble/shared-types':
         specifier: workspace:*
         version: link:../../packages/shared-types
+      '@ensemble/skill-library':
+        specifier: workspace:*
+        version: link:../../packages/skill-library
       '@modelcontextprotocol/sdk':
         specifier: ^1.31.0
         version: 1.31.0(zod@3.25.76)
@@ -225,6 +228,9 @@ importers:
       '@ensemble/shared-types':
         specifier: workspace:*
         version: link:../../packages/shared-types
+      '@ensemble/skill-library':
+        specifier: workspace:*
+        version: link:../../packages/skill-library
       '@modelcontextprotocol/sdk':
         specifier: ^1.31.0
         version: 1.31.0(zod@3.25.76)
@@ -301,6 +307,9 @@ importers:
       '@ensemble/shared-types':
         specifier: workspace:*
         version: link:../../packages/shared-types
+      '@ensemble/skill-library':
+        specifier: workspace:*
+        version: link:../../packages/skill-library
       '@fastify/compress':
         specifier: ^9.2.0
         version: 9.2.0
@@ -461,6 +470,9 @@ importers:
       '@ensemble/shared-types':
         specifier: workspace:*
         version: link:../../packages/shared-types
+      '@ensemble/skill-library':
+        specifier: workspace:*
+        version: link:../../packages/skill-library
       '@lezer/highlight':
         specifier: ^1.2.1
         version: 1.2.4
@@ -684,6 +696,21 @@ importers:
         specifier: ^3.24.2
         version: 3.25.76
     devDependencies:
+      '@types/node':
+        specifier: ^22.20.4
+        version: 22.20.4
+      tsx:
+        specifier: ^4.20.6
+        version: 4.23.15
+      typescript:
+        specifier: ^5.8.2
+        version: 5.9.3
+
+  packages/skill-library:
+    devDependencies:
+      '@ensemble/shared-types':
+        specifier: workspace:*
+        version: link:../shared-types
       '@types/node':
         specifier: ^22.20.4
         version: 22.20.4

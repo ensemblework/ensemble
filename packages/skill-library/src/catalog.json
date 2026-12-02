@@ -1,0 +1,970 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-02",
+  "categories": [
+    {
+      "id": "coding",
+      "label": "Coding and implementation"
+    },
+    {
+      "id": "code-review",
+      "label": "Code review"
+    },
+    {
+      "id": "pr-review",
+      "label": "PR review"
+    },
+    {
+      "id": "pr-authoring",
+      "label": "Commits and PRs"
+    },
+    {
+      "id": "testing",
+      "label": "Testing and TDD"
+    },
+    {
+      "id": "debugging",
+      "label": "Debugging"
+    },
+    {
+      "id": "planning",
+      "label": "Planning and brainstorming"
+    },
+    {
+      "id": "orchestration",
+      "label": "Orchestrating agents"
+    },
+    {
+      "id": "docs",
+      "label": "Documentation"
+    },
+    {
+      "id": "research",
+      "label": "Research"
+    },
+    {
+      "id": "ui-ux",
+      "label": "UI and UX design"
+    },
+    {
+      "id": "frontend",
+      "label": "Frontend and React"
+    },
+    {
+      "id": "security",
+      "label": "Security review"
+    },
+    {
+      "id": "diagrams",
+      "label": "Diagrams"
+    },
+    {
+      "id": "writing",
+      "label": "Writing"
+    }
+  ],
+  "skills": [
+    {
+      "id": "executing-plans",
+      "name": "Executing plans",
+      "description": "Work through a written plan task by task, stopping at review checkpoints.",
+      "category": "coding",
+      "source": {
+        "repo": "obra/superpowers",
+        "path": "skills/executing-plans",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 331186,
+        "installs": 280012
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "using-git-worktrees",
+      "name": "Using git worktrees",
+      "description": "Start feature work in an isolated git worktree with a clean, tested baseline.",
+      "category": "coding",
+      "source": {
+        "repo": "obra/superpowers",
+        "path": "skills/using-git-worktrees",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 331186,
+        "installs": 251896
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "incremental-implementation",
+      "name": "Incremental implementation",
+      "description": "Build in thin vertical slices, testing and committing each one before the next.",
+      "category": "coding",
+      "source": {
+        "repo": "addyosmani/agent-skills",
+        "path": "skills/incremental-implementation",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 122031,
+        "installs": 84049
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "improve-codebase-architecture",
+      "name": "Improve codebase architecture",
+      "description": "Find shallow modules and propose deeper ones so the code is easier to change. Run by hand.",
+      "category": "coding",
+      "source": {
+        "repo": "mattpocock/skills",
+        "path": "skills/engineering/improve-codebase-architecture",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 337712,
+        "installs": 1334576
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "code-review",
+      "name": "Code review (standards and spec)",
+      "description": "Review changes since a commit or branch against the repo standards and the original spec, in two parallel passes.",
+      "category": "code-review",
+      "source": {
+        "repo": "mattpocock/skills",
+        "path": "skills/engineering/code-review",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 337712,
+        "installs": 963415
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "requesting-code-review",
+      "name": "Requesting code review",
+      "description": "Ask a separate reviewer agent to check finished work against the plan before moving on.",
+      "category": "code-review",
+      "source": {
+        "repo": "obra/superpowers",
+        "path": "skills/requesting-code-review",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 331186,
+        "installs": 299438
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "receiving-code-review",
+      "name": "Receiving code review",
+      "description": "Weigh review feedback on its merits, verify it, and push back when it is wrong instead of agreeing blindly.",
+      "category": "code-review",
+      "source": {
+        "repo": "obra/superpowers",
+        "path": "skills/receiving-code-review",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 331186,
+        "installs": 257064
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "open-code-review-delegate",
+      "name": "Open Code Review (host model)",
+      "description": "Review a diff, PR or branch with Alibaba Open Code Review rules while the coding agent model does the reviewing. Needs the ocr CLI.",
+      "category": "code-review",
+      "source": {
+        "repo": "alibaba/open-code-review",
+        "path": "skills/open-code-review-delegate",
+        "ref": "main"
+      },
+      "license": "Apache-2.0",
+      "popularity": {
+        "stars": 57865,
+        "installs": 6540
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "sentry-code-review",
+      "name": "PR review (Sentry practices)",
+      "description": "Review a pull request for security, performance, tests and design, following Sentry engineering practice.",
+      "category": "pr-review",
+      "source": {
+        "repo": "getsentry/skills",
+        "path": "skills/code-review",
+        "ref": "main"
+      },
+      "license": "Apache-2.0",
+      "popularity": {
+        "stars": 1223,
+        "installs": 6010
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "code-review-excellence",
+      "name": "Code review excellence",
+      "description": "Give constructive, specific PR feedback that catches bugs early and keeps the tone useful.",
+      "category": "pr-review",
+      "source": {
+        "repo": "wshobson/agents",
+        "path": "plugins/developer-essentials/skills/code-review-excellence",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 43147,
+        "installs": 31779
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "iterate-pr",
+      "name": "Iterate on a PR",
+      "description": "Loop on a pull request until CI passes and high and medium review comments are addressed.",
+      "category": "pr-review",
+      "source": {
+        "repo": "getsentry/skills",
+        "path": "skills/iterate-pr",
+        "ref": "main"
+      },
+      "license": "Apache-2.0",
+      "popularity": {
+        "stars": 1223,
+        "installs": 4824
+      },
+      "hasScripts": true
+    },
+    {
+      "id": "commit",
+      "name": "Commit messages",
+      "description": "Write conventional commit messages with issue references.",
+      "category": "pr-authoring",
+      "source": {
+        "repo": "getsentry/skills",
+        "path": "skills/commit",
+        "ref": "main"
+      },
+      "license": "Apache-2.0",
+      "popularity": {
+        "stars": 1223,
+        "installs": 4991
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "git-commit",
+      "name": "Git commit",
+      "description": "Stage and split changes into clear conventional commits.",
+      "category": "pr-authoring",
+      "source": {
+        "repo": "github/awesome-copilot",
+        "path": "skills/git-commit",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 41781,
+        "installs": 49622
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "pr-writer",
+      "name": "PR writer",
+      "description": "Write or refresh a PR title and description for reviewers.",
+      "category": "pr-authoring",
+      "source": {
+        "repo": "getsentry/skills",
+        "path": "skills/pr-writer",
+        "ref": "main"
+      },
+      "license": "Apache-2.0",
+      "popularity": {
+        "stars": 1223,
+        "installs": 4774
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "finishing-a-development-branch",
+      "name": "Finishing a branch",
+      "description": "When work is done and tests pass, choose between merge, PR or cleanup and do it safely.",
+      "category": "pr-authoring",
+      "source": {
+        "repo": "obra/superpowers",
+        "path": "skills/finishing-a-development-branch",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 331186,
+        "installs": 248926
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "test-driven-development",
+      "name": "Test-driven development",
+      "description": "Write the failing test first, watch it fail, then write the least code that passes.",
+      "category": "testing",
+      "source": {
+        "repo": "obra/superpowers",
+        "path": "skills/test-driven-development",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 331186,
+        "installs": 300172
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "tdd",
+      "name": "TDD loop",
+      "description": "A short red, green, refactor loop with guidance on mocking and good tests.",
+      "category": "testing",
+      "source": {
+        "repo": "mattpocock/skills",
+        "path": "skills/engineering/tdd",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 337712,
+        "installs": 1311281
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "webapp-testing",
+      "name": "Web app testing",
+      "description": "Test a local web app with Playwright: start the server, find elements, take screenshots, read logs.",
+      "category": "testing",
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/webapp-testing",
+        "ref": "main"
+      },
+      "license": "Apache-2.0",
+      "popularity": {
+        "stars": 203558,
+        "installs": 220634
+      },
+      "hasScripts": true
+    },
+    {
+      "id": "playwright-best-practices",
+      "name": "Playwright best practices",
+      "description": "Write stable Playwright tests: locators, fixtures, page objects, mocking, flaky test fixes and CI.",
+      "category": "testing",
+      "source": {
+        "repo": "currents-dev/playwright-best-practices-skill",
+        "path": "playwright-best-practices",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 448,
+        "installs": 114730
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "systematic-debugging",
+      "name": "Systematic debugging",
+      "description": "Find the root cause before fixing: reproduce, trace, form one hypothesis at a time.",
+      "category": "debugging",
+      "source": {
+        "repo": "obra/superpowers",
+        "path": "skills/systematic-debugging",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 331186,
+        "installs": 357860
+      },
+      "hasScripts": true
+    },
+    {
+      "id": "diagnosing-bugs",
+      "name": "Diagnosing bugs",
+      "description": "A diagnosis loop for hard bugs and performance regressions.",
+      "category": "debugging",
+      "source": {
+        "repo": "mattpocock/skills",
+        "path": "skills/engineering/diagnosing-bugs",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 337712,
+        "installs": 999013
+      },
+      "hasScripts": true
+    },
+    {
+      "id": "verification-before-completion",
+      "name": "Verify before done",
+      "description": "Run the checks and read the output before claiming work is finished.",
+      "category": "debugging",
+      "source": {
+        "repo": "obra/superpowers",
+        "path": "skills/verification-before-completion",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 331186,
+        "installs": 299004
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "triage",
+      "name": "Issue triage",
+      "description": "Sort incoming issues and outside PRs: categorise, verify, ask questions and write agent-ready briefs. Run by hand.",
+      "category": "debugging",
+      "source": {
+        "repo": "mattpocock/skills",
+        "path": "skills/engineering/triage",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 337712,
+        "installs": 1136403
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "brainstorming",
+      "name": "Brainstorming",
+      "description": "Turn a rough idea into an agreed design through questions before any code is written.",
+      "category": "planning",
+      "source": {
+        "repo": "obra/superpowers",
+        "path": "skills/brainstorming",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 331186,
+        "installs": 451265
+      },
+      "hasScripts": true
+    },
+    {
+      "id": "writing-plans",
+      "name": "Writing plans",
+      "description": "Write a step by step implementation plan with exact files, tests and checks.",
+      "category": "planning",
+      "source": {
+        "repo": "obra/superpowers",
+        "path": "skills/writing-plans",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 331186,
+        "installs": 323766
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "grill-me",
+      "name": "Grill me",
+      "description": "A relentless interview that sharpens a plan or design. Run by hand.",
+      "category": "planning",
+      "source": {
+        "repo": "mattpocock/skills",
+        "path": "skills/productivity/grill-me",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 337712,
+        "installs": 1647572
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "subagent-driven-development",
+      "name": "Subagent-driven development",
+      "description": "Run a plan by giving each task to a fresh subagent, with a review between tasks.",
+      "category": "orchestration",
+      "source": {
+        "repo": "obra/superpowers",
+        "path": "skills/subagent-driven-development",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 331186,
+        "installs": 274256
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "dispatching-parallel-agents",
+      "name": "Dispatching parallel agents",
+      "description": "Split independent problems across several agents working at the same time.",
+      "category": "orchestration",
+      "source": {
+        "repo": "obra/superpowers",
+        "path": "skills/dispatching-parallel-agents",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 331186,
+        "installs": 252741
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "delegate-research",
+      "name": "Delegate investigation",
+      "description": "Send noisy reading (many files, long logs, big diffs) to subagents and work from their short answer.",
+      "category": "orchestration",
+      "source": {
+        "repo": "warpdotdev/common-skills",
+        "path": ".agents/skills/research",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 761,
+        "installs": 22825
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "doc-coauthoring",
+      "name": "Doc co-authoring",
+      "description": "Write specs, proposals and design docs with the person in a structured back and forth.",
+      "category": "docs",
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/doc-coauthoring",
+        "ref": "main"
+      },
+      "license": null,
+      "popularity": {
+        "stars": 203558,
+        "installs": 108947
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "documentation-and-adrs",
+      "name": "Docs and ADRs",
+      "description": "Record decisions as ADRs and spot docs that have drifted from the code.",
+      "category": "docs",
+      "source": {
+        "repo": "addyosmani/agent-skills",
+        "path": "skills/documentation-and-adrs",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 122031,
+        "installs": 87001
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "last30days",
+      "name": "Last 30 days",
+      "description": "Research what people said about a topic in the last 30 days across Reddit, X, YouTube, HN and the web, with citations. Optional API keys.",
+      "category": "research",
+      "source": {
+        "repo": "mvanhorn/last30days-skill",
+        "path": "skills/last30days",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 79391,
+        "installs": 72884
+      },
+      "hasScripts": true
+    },
+    {
+      "id": "primary-source-research",
+      "name": "Primary source research",
+      "description": "Answer a question from high-trust primary sources and save the findings as a Markdown file.",
+      "category": "research",
+      "source": {
+        "repo": "mattpocock/skills",
+        "path": "skills/engineering/research",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 337712,
+        "installs": 868012
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "frontend-design",
+      "name": "Frontend design",
+      "description": "Build distinctive, production-grade interfaces that avoid the generic AI look.",
+      "category": "ui-ux",
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/frontend-design",
+        "ref": "main"
+      },
+      "license": "Apache-2.0",
+      "popularity": {
+        "stars": 203558,
+        "installs": 1197795
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "ui-ux-pro-max",
+      "name": "UI/UX Pro Max",
+      "description": "Searchable design data (styles, palettes, font pairs, UX rules, charts) for web and mobile UI work.",
+      "category": "ui-ux",
+      "source": {
+        "repo": "nextlevelbuilder/ui-ux-pro-max-skill",
+        "path": ".claude/skills/ui-ux-pro-max",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 157430,
+        "installs": 486108
+      },
+      "hasScripts": true
+    },
+    {
+      "id": "web-design-guidelines",
+      "name": "Web interface guidelines",
+      "description": "Review UI code against Vercel web interface guidelines for accessibility and UX.",
+      "category": "ui-ux",
+      "source": {
+        "repo": "vercel-labs/agent-skills",
+        "path": "skills/web-design-guidelines",
+        "ref": "main"
+      },
+      "license": null,
+      "popularity": {
+        "stars": 35345,
+        "installs": 933721
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "impeccable",
+      "name": "Impeccable",
+      "description": "Design, critique, polish and harden a frontend interface with a set of design commands.",
+      "category": "ui-ux",
+      "source": {
+        "repo": "pbakaus/impeccable",
+        "path": ".agents/skills/impeccable",
+        "ref": "main"
+      },
+      "license": "Apache-2.0",
+      "popularity": {
+        "stars": 120800,
+        "installs": 452138
+      },
+      "hasScripts": true
+    },
+    {
+      "id": "vercel-react-best-practices",
+      "name": "React best practices",
+      "description": "React and Next.js performance rules from Vercel: data fetching, bundles, rendering.",
+      "category": "frontend",
+      "source": {
+        "repo": "vercel-labs/agent-skills",
+        "path": "skills/react-best-practices",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 35345,
+        "installs": 953224
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "vercel-composition-patterns",
+      "name": "React composition patterns",
+      "description": "Composition patterns that avoid boolean prop sprawl: compound components, context, React 19 APIs.",
+      "category": "frontend",
+      "source": {
+        "repo": "vercel-labs/agent-skills",
+        "path": "skills/composition-patterns",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 35345,
+        "installs": 485735
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "security-review",
+      "name": "Security review",
+      "description": "Review code for injection, XSS, auth and crypto issues, reporting findings with confidence levels.",
+      "category": "security",
+      "source": {
+        "repo": "getsentry/skills",
+        "path": "skills/security-review",
+        "ref": "main"
+      },
+      "license": "Apache-2.0 AND CC-BY-SA-4.0",
+      "popularity": {
+        "stars": 1223,
+        "installs": 25607
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "differential-review",
+      "name": "Differential security review",
+      "description": "Security review of a PR or diff: blast radius, git history, test coverage, written report.",
+      "category": "security",
+      "source": {
+        "repo": "trailofbits/skills",
+        "path": "plugins/differential-review/skills/differential-review",
+        "ref": "main"
+      },
+      "license": "CC-BY-SA-4.0",
+      "popularity": {
+        "stars": 8606,
+        "installs": 12209
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "security-and-hardening",
+      "name": "Security and hardening",
+      "description": "Harden input handling, auth, sessions and integrations against the OWASP Top Ten.",
+      "category": "security",
+      "source": {
+        "repo": "addyosmani/agent-skills",
+        "path": "skills/security-and-hardening",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 122031,
+        "installs": 96756
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "diagram-design",
+      "name": "Diagram design",
+      "description": "Make clean, branded diagrams (architecture, flow, sequence, ER, timeline and more) as HTML and SVG.",
+      "category": "diagrams",
+      "source": {
+        "repo": "cathrynlavery/diagram-design",
+        "path": "skills/diagram-design",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 77692,
+        "installs": 37487
+      },
+      "hasScripts": true
+    },
+    {
+      "id": "excalidraw-diagram-generator",
+      "name": "Excalidraw diagrams",
+      "description": "Turn a description into an Excalidraw diagram file.",
+      "category": "diagrams",
+      "source": {
+        "repo": "github/awesome-copilot",
+        "path": "skills/excalidraw-diagram-generator",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 41781,
+        "installs": 35096
+      },
+      "hasScripts": true
+    },
+    {
+      "id": "humanizer",
+      "name": "Humanizer",
+      "description": "Remove signs of AI-generated writing so text reads naturally.",
+      "category": "writing",
+      "source": {
+        "repo": "blader/humanizer",
+        "path": ".",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 76210,
+        "installs": 15292
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "writing-clearly-and-concisely",
+      "name": "Write clearly",
+      "description": "Apply Strunk style rules to docs, commit messages, errors and UI text.",
+      "category": "writing",
+      "source": {
+        "repo": "softaworks/agent-toolkit",
+        "path": "skills/writing-clearly-and-concisely",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 2743,
+        "installs": 4437
+      },
+      "hasScripts": false
+    }
+  ],
+  "roles": [
+    {
+      "id": "orchestrator",
+      "name": "Orchestrator",
+      "summary": "Plans the work, splits it into steps, hands steps to roles and loops review findings back to the builder until they settle.",
+      "skills": [
+        "brainstorming",
+        "writing-plans",
+        "subagent-driven-development",
+        "dispatching-parallel-agents",
+        "delegate-research",
+        "executing-plans"
+      ]
+    },
+    {
+      "id": "builder",
+      "name": "Builder",
+      "summary": "Implements a planned step in small tested slices on its own worktree.",
+      "skills": [
+        "executing-plans",
+        "incremental-implementation",
+        "using-git-worktrees",
+        "test-driven-development",
+        "verification-before-completion",
+        "vercel-react-best-practices"
+      ]
+    },
+    {
+      "id": "tester",
+      "name": "Tester",
+      "summary": "Writes and runs tests, including browser tests, and reports what fails and why.",
+      "skills": [
+        "test-driven-development",
+        "tdd",
+        "webapp-testing",
+        "playwright-best-practices",
+        "verification-before-completion"
+      ]
+    },
+    {
+      "id": "reviewer",
+      "name": "Reviewer",
+      "summary": "Reviews a diff or PR against the plan and repo standards and lists findings by severity.",
+      "skills": [
+        "code-review",
+        "requesting-code-review",
+        "sentry-code-review",
+        "code-review-excellence",
+        "open-code-review-delegate"
+      ]
+    },
+    {
+      "id": "bug-triager",
+      "name": "Bug triage",
+      "summary": "Reproduces reported bugs, finds root causes and rates severity before handing them on.",
+      "skills": [
+        "triage",
+        "systematic-debugging",
+        "diagnosing-bugs",
+        "verification-before-completion"
+      ]
+    },
+    {
+      "id": "security-auditor",
+      "name": "Security auditor",
+      "summary": "Audits changes for vulnerabilities and risky defaults and reports findings with confidence.",
+      "skills": [
+        "security-review",
+        "differential-review",
+        "security-and-hardening"
+      ]
+    },
+    {
+      "id": "docs-writer",
+      "name": "Docs writer",
+      "summary": "Writes and updates READMEs, guides, ADRs and changelogs in plain language.",
+      "skills": [
+        "doc-coauthoring",
+        "documentation-and-adrs",
+        "writing-clearly-and-concisely",
+        "humanizer"
+      ]
+    },
+    {
+      "id": "researcher",
+      "name": "Researcher",
+      "summary": "Gathers facts from primary sources and recent discussion and writes a cited summary.",
+      "skills": [
+        "primary-source-research",
+        "last30days",
+        "delegate-research"
+      ]
+    },
+    {
+      "id": "publisher",
+      "name": "Publisher",
+      "summary": "Writes commits and the PR, addresses CI and review comments, and ships when checks pass.",
+      "skills": [
+        "commit",
+        "git-commit",
+        "pr-writer",
+        "iterate-pr",
+        "finishing-a-development-branch",
+        "receiving-code-review"
+      ]
+    },
+    {
+      "id": "ui-designer",
+      "name": "UI designer",
+      "summary": "Designs and polishes interfaces and checks them against UX and accessibility rules.",
+      "skills": [
+        "frontend-design",
+        "ui-ux-pro-max",
+        "web-design-guidelines",
+        "impeccable",
+        "vercel-composition-patterns",
+        "diagram-design"
+      ]
+    }
+  ]
+}

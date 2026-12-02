@@ -1,0 +1,160 @@
+/**
+ * Library skills (fetched from a source) next to learned ones, agent roles and the skill manifest.
+ * `Skill.source`, `Skill.upstream` and `SkillVersion.source` are JSON columns in these shapes.
+ */
+import { z } from "zod";
+
+/** `SKILL.md` text, front matter included. */
+export const SKILL_BODY_MAX = 100_000;
+/** Files listed in one skill's source, and their total size in bytes. */
+export const SKILL_FILES_MAX = 512;
+export const SKILL_FILES_BYTES_MAX = 16 * 1024 * 1024;
+
+export const SkillProvenance = z.enum(["bootstrap", "provisional", "mined", "declared", "library"]);
+export type SkillProvenance = z.infer<typeof SkillProvenance>;
+
+/** `library`: fetched from a source. `learned`: every other provenance. */
+export const SkillKind = z.enum(["learned", "library"]);
+export type SkillKind = z.infer<typeof SkillKind>;
+
+export function skillKind(provenance: string): SkillKind {
+  return provenance === "library" ? "library" : "learned";
+}
+
+/** A git object id: SHA-1, or SHA-256 in a repository that uses it. */
+const GitSha = z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/, "Expected a git object id.");
+
+/** A path inside a repository or a skill folder: relative, `/` separated, never leaving it. `.` is the root. */
+export function isSkillPath(path: string): boolean {
+  if (path === ".") return true;
+  if (!path || path.length > 1024 || path.startsWith("/") || path.endsWith("/") || path.includes("\\")) return false;
+  return path.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+}
+const RelativePath = z.string().refine(isSkillPath, "Expected a relative path inside the folder.");
+
+export const SkillFile = z.object({
+  path: RelativePath,
+  size: z.number().int().nonnegative(),
+  /** The git blob id. */
+  sha: GitSha,
+  exec: z.boolean().optional(),
+});
+export type SkillFile = z.infer<typeof SkillFile>;
+
+const HttpUrl = z.string().url().max(2000).refine((value) => /^https?:\/\//i.test(value), "Expected an http or https link.");
+
+const GithubSource = z.object({
+  kind: z.literal("github"),
+  repo: z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/, "Expected owner/name."),
+  /** The branch or tag the person asked for; `commit` is what it pointed at. */
+  ref: z.string().min(1).max(255),
+  commit: GitSha,
+  path: RelativePath,
+  treeSha: GitSha.optional(),
+  url: HttpUrl,
+  files: z.array(SkillFile).max(SKILL_FILES_MAX),
+  catalogId: z.string().min(1).max(100).optional(),
+  manualOnly: z.boolean().optional(),
+});
+
+export const SkillSource = z
+  .discriminatedUnion("kind", [
+    GithubSource,
+    /** A raw `SKILL.md` link outside GitHub. */
+    z.object({ kind: z.literal("url"), url: HttpUrl, sha256: z.string().regex(/^[0-9a-f]{64}$/, "Expected a SHA-256 hex digest.") }),
+    /** Pasted or dropped `SKILL.md` text. */
+    z.object({ kind: z.literal("text") }),
+  ])
+  .superRefine((source, ctx) => {
+    if (source.kind !== "github") return;
+    if (source.files.reduce((sum, file) => sum + file.size, 0) > SKILL_FILES_BYTES_MAX) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["files"], message: "The skill's files are larger than 16 MiB together." });
+    }
+    if (new Set(source.files.map((file) => file.path)).size !== source.files.length) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["files"], message: "A file is listed twice." });
+    }
+  });
+export type SkillSource = z.infer<typeof SkillSource>;
+
+/** The newest commit seen upstream. */
+export const SkillUpstream = z.object({
+  commit: GitSha,
+  treeSha: GitSha.optional(),
+  checkedAt: z.string().datetime(),
+});
+export type SkillUpstream = z.infer<typeof SkillUpstream>;
+
+export const ROLE_NAME_MAX = 80;
+export const ROLE_SUMMARY_MAX = 200;
+export const ROLE_INSTRUCTIONS_MAX = 8_000;
+export const ROLE_SKILLS_MAX = 24;
+export const TEAM_ROLES_MAX = 12;
+
+export const AgentRoleMode = z.enum(["prefer", "always"]);
+export type AgentRoleMode = z.infer<typeof AgentRoleMode>;
+
+export const AgentRole = z.object({
+  id: z.string(),
+  slug: z.string(),
+  name: z.string().min(1).max(ROLE_NAME_MAX),
+  summary: z.string().max(ROLE_SUMMARY_MAX),
+  instructions: z.string().max(ROLE_INSTRUCTIONS_MAX),
+  skillIds: z.array(z.string()).max(ROLE_SKILLS_MAX),
+  /** Engine id, model (`provider::model`) and effort. Null: the same as the lead's. */
+  agent: z.string().nullable(),
+  model: z.string().nullable(),
+  effort: z.string().nullable(),
+  mode: AgentRoleMode,
+  canEdit: z.boolean(),
+  /** The catalog role it was made from. */
+  templateId: z.string().nullable(),
+  position: z.number().int(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type AgentRole = z.infer<typeof AgentRole>;
+
+/** Create a role; every field but the name has a default. */
+export const AgentRoleInput = z.object({
+  name: z.string().trim().min(1).max(ROLE_NAME_MAX),
+  summary: z.string().trim().max(ROLE_SUMMARY_MAX).optional(),
+  instructions: z.string().max(ROLE_INSTRUCTIONS_MAX).optional(),
+  skillIds: z.array(z.string().min(1)).max(ROLE_SKILLS_MAX).optional(),
+  agent: z.string().min(1).max(100).nullable().optional(),
+  model: z.string().min(1).max(200).nullable().optional(),
+  effort: z.string().min(1).max(40).nullable().optional(),
+  mode: AgentRoleMode.optional(),
+  canEdit: z.boolean().optional(),
+});
+export type AgentRoleInput = z.infer<typeof AgentRoleInput>;
+
+/** Change a role: only the fields given. */
+export const AgentRolePatch = AgentRoleInput.partial();
+export type AgentRolePatch = z.infer<typeof AgentRolePatch>;
+
+export const TeamChoice = z.object({
+  on: z.boolean(),
+  roleIds: z.array(z.string().min(1)).max(TEAM_ROLES_MAX),
+});
+export type TeamChoice = z.infer<typeof TeamChoice>;
+
+export const SkillManifestEntry = z.object({
+  id: z.string(),
+  slug: z.string(),
+  name: z.string(),
+  description: z.string(),
+  kind: SkillKind,
+  enabled: z.boolean(),
+  version: z.number().int().positive(),
+  /** SHA-256 of the body. */
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  manualOnly: z.boolean().optional(),
+  source: SkillSource.optional(),
+});
+export type SkillManifestEntry = z.infer<typeof SkillManifestEntry>;
+
+export const SkillManifest = z.object({
+  etag: z.string(),
+  spaces: z.array(z.object({ spaceId: z.string(), skills: z.array(SkillManifestEntry) })),
+});
+export type SkillManifest = z.infer<typeof SkillManifest>;

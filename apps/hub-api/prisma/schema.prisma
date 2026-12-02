@@ -169,6 +169,7 @@ enum SkillProvenance {
   provisional
   mined
   declared
+  library
 }
 
 // ── core — tasks, plans, runs, approvals ──────────────────────────────────
@@ -249,6 +250,8 @@ model Task {
   /// When owner is "node": the node (node_agents) or the crew (node_rooms, kind crew) it is with. Exactly one is set.
   assigneeNodeId       String?       @map("assignee_node_id")
   assigneeRoomId       String?       @map("assignee_room_id")
+  /// The task this one was started from. Null for a top-level task.
+  parentTaskId         String?       @map("parent_task_id")
 
   planSteps     PlanStep[]
   runs          Run[]
@@ -280,6 +283,7 @@ model Task {
   @@index([peerRequestId])
   @@index([assigneeNodeId])
   @@index([assigneeRoomId])
+  @@index([parentTaskId])
   @@index([people], type: Gin)
   @@index([dependsOn], type: Gin)
   @@map("tasks")
@@ -628,6 +632,8 @@ model WorkspaceJob {
   /// A cloud run (docs/43): the state its computer last read from the agent's own cloud (packages/shared-types
   /// cloud-runs.ts CloudRunState). Null for a run on a computer or this server.
   cloud                Json?
+  /// The job that started this one. Null for a top-level job.
+  parentJobId          String?             @map("parent_job_id")
   error                String?
   createdAt            DateTime            @default(now()) @map("created_at")
   startedAt            DateTime?           @map("started_at")
@@ -647,6 +653,7 @@ model WorkspaceJob {
   @@index([userId, taskId, createdAt])
   @@index([deviceId, status, sequence])
   @@index([runnerAccountId])
+  @@index([parentJobId])
   @@map("workspace_jobs")
 }
 
@@ -1444,6 +1451,15 @@ model Skill {
   proposedBody    String?         @map("proposed_body")
   proposedChanges Json?           @map("proposed_changes")
   proposedAt      DateTime?       @map("proposed_at")
+  /// Where a library skill's text came from (packages/shared-types skills.ts SkillSource). Null for learned skills.
+  source          Json?
+  /// SPDX expression, or null when the source states none.
+  license         String?
+  fetchedAt       DateTime?       @map("fetched_at")
+  /// The newest commit seen upstream (SkillUpstream).
+  upstream        Json?
+  /// The body was changed by a person since it was last fetched.
+  edited          Boolean         @default(false)
   createdAt       DateTime        @default(now()) @map("created_at")
   updatedAt       DateTime        @updatedAt @map("updated_at")
   deletedAt       DateTime?       @map("deleted_at")
@@ -1479,11 +1495,42 @@ model SkillVersion {
   body      String
   evidence  String[] @default([])
   note      String?
+  /// The library source this version's body came from (SkillSource). Null for learned skills.
+  source    Json?
   createdAt DateTime @default(now()) @map("created_at")
   skill     Skill    @relation(fields: [skillId], references: [id], onDelete: Cascade)
 
   @@unique([skillId, version])
   @@map("skill_versions")
+}
+
+/// An agent role (packages/shared-types skills.ts AgentRole): space content, like skills.
+model AgentRole {
+  id           String    @id @default(uuid())
+  userId       String    @map("user_id")
+  slug         String
+  name         String
+  summary      String    @default("")
+  instructions String    @default("")
+  /// Skill ids, learned or library.
+  skillIds     String[]  @default([]) @map("skill_ids")
+  /// Engine id, model (provider::model) and effort. Null: the same as the lead's.
+  agent        String?
+  model        String?
+  effort       String?
+  /// prefer | always
+  mode         String    @default("prefer")
+  canEdit      Boolean   @default(true) @map("can_edit")
+  /// The catalog role it was made from (packages/skill-library).
+  templateId   String?   @map("template_id")
+  position     Int       @default(0)
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+  deletedAt    DateTime? @map("deleted_at")
+
+  @@unique([userId, slug])
+  @@index([userId, deletedAt])
+  @@map("agent_roles")
 }
 
 // ── audit / metrics ───────────────────────────────────────────────────────
