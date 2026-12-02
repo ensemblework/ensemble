@@ -1922,8 +1922,15 @@ export const api = bindClient({
   addLibrarySkills: (items: LibrarySkillInput[]) => request<AddLibrarySkillsResult>("/api/skills/library", { method: "POST", json: { items }, surviveNavigation: true }),
   /** A library skill's newer text from its source; `expectedVersion` is the version on screen (409 when it changed since). */
   updateLibrarySkill: (id: string, input: { body: string; source: SkillSource; license?: string | null; expectedVersion: number }) => request<{ skill: SkillRecord }>(`/api/skills/${id}/update`, { method: "POST", json: input, surviveNavigation: true }),
-  /** The newest commit seen at a library skill's source (after `checkUpstream` found it changed). */
-  /** The daily check runs while the person opens skills (links): the save is not cancelled by that. */
+  /**
+   * "Replace yours" (a name in use): the library skill takes another source's text and source. 409 with
+   * `id` (ApiError `data`) when another skill in the library already comes from that source.
+   */
+  replaceLibrarySkill: (id: string, input: { body: string; source: SkillSource; license?: string | null; expectedVersion: number }) => request<{ skill: SkillRecord }>(`/api/skills/${id}/replace`, { method: "POST", json: input, surviveNavigation: true }),
+  /**
+   * The newest commit seen at a library skill's source: send `upstream` for the rows `checkUpstream` marks
+   * `record`. The daily check runs while the person opens skills (links): the save is not cancelled by that.
+   */
   recordSkillUpstream: (id: string, upstream: SkillUpstream) => request<{ skill: SkillSummary }>(`/api/skills/${id}/upstream`, { method: "PATCH", json: { upstream }, surviveNavigation: true }),
   skill: (id: string) => get<{ skill: SkillRecord }>(`/api/skills/${id}`),
   morningBrief: () => get<{ routine: Routine | null; enabled: boolean; brief: string | null }>("/api/brief/today"),

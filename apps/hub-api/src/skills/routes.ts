@@ -1,13 +1,15 @@
 /**
  * The skills manifest and bodies a computer keeps its local copy by, for an editor key (`ensemble mcp`)
  * and for the computer's own runtime (docs/26 §3.1); and find-skill for the hosted `/mcp`
- * (docs/CONTEXT_BRIDGE.md §5.6). All reads, owner-only (sharing/policy.ts lists none of them).
+ * (docs/CONTEXT_BRIDGE.md §5.6). All reads but one, owner-only (sharing/policy.ts lists none of them):
+ * `ensemble skills add` adds library skills the CLI read on its computer, with a key that may make changes.
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { FIND_LIMIT_MAX } from "@ensemble/skill-library";
 import { env } from "../config.js";
-import { bridgeAuthRejected } from "../bridge/auth.js";
+import { bridgeAuthRejected, bridgeWriteRejected } from "../bridge/auth.js";
+import { addLibrarySkills } from "./library.js";
 import { ownDevice } from "../devices/routes.js";
 import { hostedFind, hostedLoad } from "./find.js";
 import { findSkillsOn, keyScopes, ownedScopes, skillBody, skillManifest, tagMatches, type ManifestScope } from "./manifest.js";
@@ -66,6 +68,18 @@ export async function bridgeSkillRoutes(app: FastifyInstance): Promise<void> {
     const query = FindQuery.parse(request.query);
     const kinds = (query.kinds ?? "").split(",").map((kind) => kind.trim()).filter((kind): kind is "learned" | "library" => kind === "learned" || kind === "library");
     return hostedFind(app.prisma, request.userId, { task: query.task, repo: query.repo, files: pathsOf(query.files), kinds, limit: query.limit });
+  });
+
+  /**
+   * `ensemble skills add` (docs/26 §2.2): skills the CLI read from their source on the person's computer
+   * (private repositories with the computer's own GitHub credentials, never sent here), added to the
+   * key's space as the Skills page adds them: `{items: [{body, source, license?, name?}]}`.
+   */
+  app.post("/api/bridge/write/skills", async (request, reply) => {
+    const refused = bridgeWriteRejected(request);
+    if (refused) return reply.code(403).send({ error: refused });
+    const { items } = z.object({ items: z.array(z.unknown()).min(1) }).parse(request.body);
+    return addLibrarySkills(app.prisma, { spaceId: request.userId, actor: "me" }, items);
   });
 
   app.get("/api/bridge/skills/:id/load", async (request, reply) => {

@@ -139,6 +139,54 @@ test("switched off, then on: the next look at the copy brings the tools back, wi
   assert.deepEqual(told, [false, true]);
 });
 
+test("while syncing fails the checks back off up to an hour; an Ensemble without the manifest is not asked again", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ensemble-cli-skills-"));
+  temps.push(dir);
+  const fake = world();
+  const clock = { at: Date.parse("2026-12-02T10:00:00Z") };
+  let answer: "offline" | "older" | "ok" = "offline";
+  let asked = 0;
+  const fetcher: typeof fetch = async (input, init) => {
+    if (new URL(String(input)).pathname.endsWith("/manifest")) asked += 1;
+    if (answer === "offline") throw new TypeError("fetch failed");
+    if (answer === "older") return Response.json({ error: "Not found" }, { status: 404 });
+    return fake.fetcher(input, init);
+  };
+  const skills = localSkills({ root: join(dir, "skills"), apiBase: "https://api.test", token: "ens_test", spaceId: "space-1", fetch: fetcher, rawBase: "https://raw.test", now: () => new Date(clock.at) });
+  // Every 5 minutes for 4 hours: tries after 0, 10, 30, 70, 130, 190 minutes (the wait doubles to an hour).
+  const tried: number[] = [];
+  for (let minute = 0; minute <= 240; minute += 5) {
+    clock.at = Date.parse("2026-12-02T10:00:00Z") + minute * 60_000;
+    const before = asked;
+    await skills.check();
+    if (asked > before) tried.push(minute);
+  }
+  assert.deepEqual(tried, [0, 10, 30, 70, 130, 190]);
+  await assert.rejects(skills.find({ task: "debug" }, undefined), /has not copied/, "a find does not ask again before the wait is over");
+  assert.equal(tried.length, asked);
+
+  // Back online: the next due check syncs, and the waits start over.
+  answer = "ok";
+  clock.at += 60 * 60_000;
+  await skills.check();
+  assert.equal(asked, 7);
+  assert.equal(await skills.findSkills(), true);
+
+  // An older Ensemble answers 404: the checks stop for this process; an explicit sync still asks.
+  answer = "older";
+  clock.at += 31 * 60_000;
+  await skills.check();
+  assert.equal(asked, 8);
+  for (let hour = 1; hour <= 5; hour += 1) {
+    clock.at += 60 * 60_000;
+    await skills.check();
+    await skills.find({ task: "debug a failing test" }, undefined);
+  }
+  assert.equal(asked, 8);
+  assert.equal((await skills.sync()).status, "unavailable");
+  assert.equal(asked, 9);
+});
+
 test("the runtime's own sync of the copy is noticed without a request of this key", async () => {
   const { skills, spaces, root, asked, fetcher } = await setup();
   const told: boolean[] = [];
