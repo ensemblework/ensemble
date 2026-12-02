@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * The agent's sessions on the left of Code's window (docs/16 §1), as Claude's and Cursor's: New thread and
- * a search on top, the computer shown, pinned threads, then Projects (Ensemble's own projects made, picked
+ * The agent's sessions on the left of Code's window (docs/16 §1), as Claude's and Cursor's: the computer shown,
+ * New thread, a search, pinned threads, then Projects (Ensemble's own projects made, picked
  * or used here, each with its threads and the folder its new threads start in) and Folders (one per folder
  * a thread works in, with its branch; the window's own folder while a thread there is not sent yet), "No
  * folder" and the agent's worktrees. Each thread shows its state, agent, model and how long ago it
@@ -21,7 +21,6 @@ import { openContextMenu } from "@/components/context-menu/menu-store";
 import { ProviderLogo } from "@/components/connectors/provider-logo";
 import { useToast } from "@/components/toast";
 import { Popover, SkeletonRows, cx } from "@/components/ui";
-import { AgentIcon } from "@/components/agent-icon";
 import { api, type AgentsProject, type CodeThread } from "@/lib/api";
 import { folderName, groupThreads, isLive, shortAgo, type ProjectFolder, type ThreadGroup } from "@/lib/code-agent";
 import { usePersistentState } from "@/lib/prefs";
@@ -300,10 +299,11 @@ export function AgentSessions({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="agent-sessions">
       <div className="code-sessions-head">
-        <AgentIcon size={15} className="shrink-0" aria-hidden />
-        <span className="min-w-0 flex-1 truncate font-semibold">Agents</span>
-        <button type="button" className="icon-btn h-7 w-7" title={`Hide the sessions (${label("mod+b")})`} aria-label="Hide the sessions" onClick={onHide}>
-          {<PanelLeft size={14} />}
+        <div className="min-w-0 flex-1">
+          {machineSwitch ?? <span className="font-semibold">Sessions</span>}
+        </div>
+        <button type="button" className="icon-btn h-7 w-7 shrink-0" title={`Hide the sessions (${label("mod+b")})`} aria-label="Hide the sessions" onClick={onHide}>
+          <PanelLeft size={14} aria-hidden />
         </button>
       </div>
       <div className="space-y-1 px-2 pb-2">
@@ -323,7 +323,6 @@ export function AgentSessions({
             </button>
           ) : null}
         </label>
-        {machineSwitch}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-3" role="tree" aria-label="Threads">
         {threads.isLoading || loading ? <div className="px-3 pt-1"><SkeletonRows count={5} rowClassName="h-5" className="space-y-2" /></div> : null}

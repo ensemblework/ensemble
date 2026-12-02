@@ -189,6 +189,9 @@ test("tabs switch by click and arrow keys, and every tab is a real link", async 
   const view = await mount("http://localhost/settings");
   try {
     assert.match(view.selected(), /^Account/);
+    await until(() => Boolean(view.host.querySelector("#account")), "Account settings");
+    assert.equal(view.host.querySelectorAll('[id*="recap-tiles"], a[href^="/recap"]').length, 0);
+    assert.doesNotMatch(view.host.textContent ?? "", /Weekly recap|Reset layout/);
     const tabs = Array.from(view.host.querySelectorAll<HTMLAnchorElement>('[role="tab"]'));
     assert.deepEqual(
       tabs.map((tab) => tab.querySelector("span")?.textContent),

@@ -1,7 +1,8 @@
 "use client";
 
+import { ChevronRight } from "lucide-react";
 import type { WeeklyRecap } from "@/lib/api";
-import { dayLabel, dayMonth, duration, hourLabel, plural, surfaceLabel, weekdayLong, weekdayShort } from "./format";
+import { dayLabel, dayMonth, duration, hourLabel, plural, shortDuration, surfaceLabel, weekdayLong, weekdayShort } from "./format";
 
 type Day = WeeklyRecap["days"][number];
 
@@ -65,62 +66,86 @@ export function DailyChart({ days, today }: { days: Day[]; today: string }) {
   );
 }
 
-function level(value: number, peak: number): number {
-  if (value <= 0) return 0;
-  const share = value / peak;
-  return share > 0.75 ? 4 : share > 0.5 ? 3 : share > 0.25 ? 2 : 1;
-}
+const PERIODS = [0, 6, 12, 18];
+const HEAT_LEVELS = [
+  { max: 0, label: "0" },
+  { max: 14, label: "1–14" },
+  { max: 29, label: "15–29" },
+  { max: 44, label: "30–44" },
+  { max: Infinity, label: "45+" },
+];
 
-/** Weekday × hour of active screen time, darker for more. */
-export function HeatStrip({ rhythm, days, summary }: { rhythm: number[][]; days: Day[]; summary: string }) {
-  const peak = Math.max(1, ...rhythm.flat());
+export function HeatStrip({ rhythm, days, timeZone }: { rhythm: number[][]; days: Day[]; timeZone: string }) {
   return (
-    <div className="recap-heat" role="img" aria-label={summary}>
-      <span aria-hidden />
-      {Array.from({ length: 24 }, (_, hour) => (
-        <span key={hour} className="recap-heat-hours" aria-hidden>
-          {hour % 6 === 0 ? hourLabel(hour) : ""}
+    <div className="recap-heat" role="group" aria-label={`Active minutes by day and hour, ${timeZone}`}>
+      <div className="recap-heat-line recap-heat-axis" aria-hidden>
+        <span>Day</span>
+        <span className="recap-heat-periods">
+          {PERIODS.map((hour) => <span key={hour}>{hourLabel(hour)}</span>)}
         </span>
-      ))}
-      <span aria-hidden />
-      {days.map((day, row) => (
-        <HeatRow key={day.date} day={day} hours={rhythm[row] ?? []} peak={peak} />
-      ))}
+        <span>Total</span>
+      </div>
+      {days.map((day, row) => {
+        if (!day.future) return <HeatDay key={day.date} day={day} hours={rhythm[row] ?? []} timeZone={timeZone} />;
+        if (days[row - 1]?.future) return null;
+        let end = row + 1;
+        while (days[end]?.future) end++;
+        return <UpcomingDays key={day.date} days={days.slice(row, end)} />;
+      })}
+      <div className="recap-heat-scale">
+        <span>Minutes per hour</span>
+        <span className="recap-heat-key">
+          {HEAT_LEVELS.map(({ label }, level) => <span key={label}><i aria-hidden data-level={level} />{label}</span>)}
+        </span>
+      </div>
     </div>
   );
 }
 
-function HeatRow({ day, hours, peak }: { day: Day; hours: number[]; peak: number }) {
+function UpcomingDays({ days }: { days: Day[] }) {
+  const first = weekdayShort(days[0]!.date);
+  const label = days.length === 1 ? first : `${first}–${weekdayShort(days.at(-1)!.date)}`;
   return (
-    <>
-      <span className="recap-heat-row" aria-hidden>{weekdayShort(day.date)}</span>
-      {Array.from({ length: 24 }, (_, hour) => {
-        const minutes = hours[hour] ?? 0;
-        return (
-          <span
-            key={hour}
-            className="recap-heat-cell"
-            data-level={level(minutes, peak)}
-            data-future={day.future ? "" : undefined}
-            title={minutes ? `${weekdayShort(day.date)} ${hourLabel(hour)}: ${duration(minutes)}` : undefined}
-            aria-hidden
-          />
-        );
-      })}
-      <span className="recap-heat-total" aria-hidden>{day.activeMinutes ? duration(day.activeMinutes) : day.future ? "" : "–"}</span>
-    </>
+    <div className="recap-heat-upcoming">
+      <span className="sr-only">Upcoming: {days.map((day) => `${weekdayLong(day.date)} ${dayMonth(day.date)}`).join(", ")}.</span>
+      <span aria-hidden>{label}</span>
+      <span className="recap-heat-future-rule" aria-hidden />
+      <span aria-hidden>Upcoming</span>
+    </div>
   );
 }
 
-export function HeatScale() {
+function HeatDay({ day, hours, timeZone }: { day: Day; hours: number[]; timeZone: string }) {
+  const name = `${weekdayLong(day.date)} ${dayMonth(day.date)}`;
+  const active = hours.flatMap((minutes, hour) => minutes > 0 ? [{ hour, minutes }] : []);
   return (
-    <span className="recap-heat-scale" aria-hidden>
-      Less
-      {[0, 1, 2, 3, 4].map((step) => (
-        <i key={step} className="recap-heat-cell" data-level={step} />
-      ))}
-      More
-    </span>
+    <details className="recap-heat-details">
+      <summary className="recap-heat-line" aria-label={`${name}, ${duration(day.activeMinutes)} active. Hourly details`}>
+        <span className="recap-heat-day"><ChevronRight size={12} aria-hidden />{weekdayShort(day.date)}</span>
+        <span className="recap-heat-periods" aria-hidden>
+          {PERIODS.map((start) => (
+            <span className="recap-heat-band" key={start}>
+              {Array.from({ length: 6 }, (_, index) => {
+                const hour = start + index;
+                const minutes = hours[hour] ?? 0;
+                const level = HEAT_LEVELS.findIndex((step) => minutes <= step.max);
+                return <i key={hour} data-level={level} title={`${name}, ${hourLabel(hour)} to ${hourLabel(hour + 1)}: ${minutes} min`} />;
+              })}
+            </span>
+          ))}
+        </span>
+        <span className="recap-heat-total">{shortDuration(day.activeMinutes)}</span>
+      </summary>
+      <div className="recap-heat-reading">
+        <p className="recap-heat-date">{dayMonth(day.date)} · {timeZone}</p>
+        {active.length > 0 && <dl aria-label={`Active minutes by hour for ${name}`}>
+          {active.map(({ hour, minutes }) => (
+            <div key={hour}><dt>{hourLabel(hour)} to {hourLabel(hour + 1)}</dt><dd>{minutes} min</dd></div>
+          ))}
+        </dl>}
+        {active.length < 24 && <p>{active.length ? "Other hours rounded to 0 min." : "Every hour rounded to 0 min."}</p>}
+      </div>
+    </details>
   );
 }
 

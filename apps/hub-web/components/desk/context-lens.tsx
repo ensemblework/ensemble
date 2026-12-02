@@ -48,6 +48,7 @@ import { selectedContextTabs, PROFILE_CONTEXT, tabKey } from "./context-tabs";
 import { deskRole } from "./tile-catalog";
 import { AddRepositoryDialog, CustomizeContext, MockServices, mockServices, AssignmentsPanel } from "./context-customize";
 import { contextTabHref, useLensTab } from "./lens-tab";
+import { radioKeyTarget } from "@/lib/radio-keys";
 import { FilterChip } from "@/components/context/filter-chip";
 import { ARTIFACT_KIND_LABEL, artifactLine } from "./artifact-label";
 import { LoadError } from "@/components/load-error";
@@ -56,7 +57,7 @@ import { arrange, hiddenTilesFor, isDefaultLayout, showTile } from "./layout";
 
 const GraphTab = dynamic(() => import("@/components/context/graph").then((mod) => mod.GraphTab), {
   ssr: false,
-  loading: () => <Skeleton className="h-[480px] w-full rounded-xl" />,
+  loading: () => <Skeleton className="h-full min-h-32 w-full" />,
 });
 const PeopleTab = dynamic(() => import("@/components/context/people").then((mod) => mod.PeopleTab), {
   loading: () => <Skeleton className="h-[320px] w-full rounded-xl" />,
@@ -279,36 +280,36 @@ export function ContextLens({ deskId, state, initialTab = null, search = "", who
     const rows = (value: DeskLive) => section.spec.rows(value).filter((row) => row.title.toLowerCase().includes(repoSearch));
     return { ...section, rows: section.rows.filter((row) => row.title.toLowerCase().includes(repoSearch)), spec: { ...section.spec, rows } };
   });
+  const panel = { role: "tabpanel", id: "context-panel", "aria-labelledby": `context-tab-${tabKey(active)}` };
   return (
-    <div className="desk page" style={accentVars(desk.accent)} data-context-lens={deskId} data-sample={state === "populated" ? "1" : undefined}>
-      <div className="phead" style={{ marginBottom: 14 }}>
-        <div>
-          {state === "populated" ? (
-            <div className="kick">
-              <span className="sample-mark">Sample</span>
-            </div>
-          ) : null}
-          <h1 className="display">Context</h1>
-          {state === "populated" ? <div className="sub">
-            {(
-              deskId === "chambers" ? (
-                "Everyone and everything behind your 13 matters, grouped by matter."
-              ) : deskId === "literature" ? (
-                "The people, papers and data behind Chapter 2, grouped by project."
-              ) : (
-                `A sample of ${desk.name}.`
-              )
-            )}
-          </div> : null}
-        </div>
-      </div>
-      <div className="flex items-start gap-3"><div ref={tabStrip} className="context-tabs min-w-0 flex-1" role="tablist" aria-label="Context sections">
+    <div className="desk page" style={accentVars(desk.accent)} data-context-lens={deskId} data-context-graph={active === "Graph" || undefined} data-sample={state === "populated" ? "1" : undefined}>
+      <h1 className="sr-only">Context</h1>
+      {state === "populated" && !shared ? (
+        <p className="mb-3 flex flex-wrap items-baseline gap-2 text-[13px] text-muted">
+          <span className="sample-mark">Sample</span>
+          {deskId === "chambers" ? "Everyone and everything behind your 13 matters, grouped by matter."
+            : deskId === "literature" ? "The people, papers and data behind Chapter 2, grouped by project."
+            : `A sample of ${desk.name}.`}
+        </p>
+      ) : null}
+      <div className="context-navigation flex items-start gap-3"><div ref={tabStrip} className="context-tabs min-w-0 flex-1" role="tablist" aria-label="Context sections">
         {tabs.map((label) => (
           <button
             key={label}
             type="button"
             role="tab"
+            id={`context-tab-${tabKey(label)}`}
+            aria-controls={label === active ? "context-panel" : undefined}
             aria-selected={label === active}
+            tabIndex={label === active ? 0 : -1}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowUp" || event.key === "ArrowDown") return;
+              const next = radioKeyTarget(event.key, tabs.indexOf(label), tabs.length);
+              if (next === null) return;
+              event.preventDefault();
+              choose(tabs[next]!);
+              tabStrip.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+            }}
             data-lens-tab={tabKey(label)}
             onClick={() => choose(label)}
             className="context-tab"
@@ -329,13 +330,13 @@ export function ContextLens({ deskId, state, initialTab = null, search = "", who
         />
       </div>
       {tabKey(active) === "people" ? (
-        <div data-lens-panel="people"><PeopleTab key={`${search}|${who}`} initialSearch={search} who={who} onClearWho={() => clearParams("who")} /></div>
+        <div {...panel} data-lens-panel="people"><PeopleTab key={`${search}|${who}`} initialSearch={search} who={who} onClearWho={() => clearParams("who")} /></div>
       ) : tabKey(active) === "projects" ? (
-        <div data-lens-panel="projects"><ProjectsTab ids={ids} onClearIds={() => clearParams("ids")} /></div>
+        <div {...panel} data-lens-panel="projects"><ProjectsTab ids={ids} onClearIds={() => clearParams("ids")} /></div>
       ) : tabKey(active) === "graph" ? (
-        <div data-lens-panel="graph" data-lens-graph style={{ height: "min(72vh, 720px)" }}><GraphTab contextTabs={tabs} contextNodes={graphExtras} mockServices={tabs.includes("Mocks") ? mocks : []} /></div>
+        <div {...panel} data-lens-panel="graph" data-lens-graph><GraphTab contextTabs={tabs} contextNodes={graphExtras} mockServices={tabs.includes("Mocks") ? mocks : []} /></div>
       ) : (
-      <div className={active === "Overview" && state !== "populated" ? "lens-overview" : "bento"} data-lens-panel={tabKey(active)}>
+      <div {...panel} className={active === "Overview" && state !== "populated" ? "lens-overview" : "bento"} data-lens-panel={tabKey(active)}>
         {repoSearch ? <div className="col-span-full"><FilterChip label={`Repositories matching “${search.trim()}”`} onClear={() => clearParams("search")} /></div> : null}
         {active === "Assignments" && role === "student" ? <AssignmentsPanel rows={live.data?.tasks ?? []}/> : null}
         {active === "Mocks" && role === "engineer" ? <MockServices rows={mocks}/> : null}

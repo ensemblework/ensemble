@@ -8,7 +8,7 @@ import { EditorDecisions, usePendingDecisions } from "@/components/needs-me/edit
 import { NodeApprovals, useNodeApprovals } from "@/components/needs-me/node-approvals";
 import { usePeek } from "@/components/shell/peek";
 import { useToast } from "@/components/toast";
-import { PageHeader, SkeletonRows } from "@/components/ui";
+import { PageToolbar, SkeletonRows } from "@/components/ui";
 import { api, ApiError, type TaskRecord } from "@/lib/api";
 import { relative } from "@/lib/format";
 import { useWarmEditors, warmTask } from "@/lib/warm";
@@ -64,8 +64,8 @@ export default function NeedsMePage() {
   const ready = tasks.isSuccess && decisions.isSuccess && !nodes.isPending;
   const failed = tasks.isError || decisions.isError || nodesFailed;
   const clear = ready && !failed && !blocked.length && !requests.length && !nodeCards.length;
-  return <div className="page-read review-page mx-auto max-w-[980px] px-6 pb-24 pt-8">
-    <PageHeader title="Needs me" />
+  return <div className="page-read review-page mx-auto w-full max-w-[1200px] px-4 pb-24 pt-5 sm:px-6 lg:px-8">
+    <PageToolbar title="Needs me" />
     {failed && <div className="work-load-error" role="alert">Some of your review queue could not load.<button className="btn" type="button" onClick={() => { void decisions.refetch(); void tasks.refetch(); void nodes.refetch(); }}>Try again</button></div>}
     {clear ? <div className="work-clear-state"><span><CheckCheck size={30} /></span><h2>All caught up</h2></div> : <>
       {(requests.length > 0 || decisions.isPending) && <div className="review-requests"><EditorDecisions hideEmpty /></div>}

@@ -9,13 +9,13 @@
  * time (`lib/code-home.ts`). `/code?job=<id>&file=<path>` opens a run's files read-only in a tab.
  */
 import { useQuery } from "@tanstack/react-query";
-import { FileCode2, FolderOpen, GitPullRequestArrow, Laptop, Lock, Plus, TerminalSquare, X } from "lucide-react";
+import { FileCode2, FolderOpen, GitPullRequestArrow, Lock, Plus, TerminalSquare, X } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { openContextMenu } from "@/components/context-menu/menu-store";
 import { desktopExport } from "@/lib/desktop-export";
 import { InlineError, ReviewItem } from "@/components/code/code-lists";
-import { CODE_SHORTCUTS_EVENT, CodeFrame, FONT_DEFAULT, FONT_MAX, FONT_MIN, FullscreenButton, OnlineDot, PanelAside, PanelHeader, SessionsAside, SideToggle, WorkTabs, useFullscreen, useIdeKeys, useIdeLayout, type PanelItem, type WorkTab } from "@/components/code/ide-chrome";
+import { CODE_SHORTCUTS_EVENT, CodeFrame, FONT_DEFAULT, FONT_MAX, FONT_MIN, FullscreenButton, PanelAside, PanelHeader, SessionsAside, SideToggle, WorkTabs, useFullscreen, useIdeKeys, useIdeLayout, type PanelItem, type WorkTab } from "@/components/code/ide-chrome";
 import { FONTS_PICKER_EVENT, THEME_PICKER_EVENT } from "@/components/code/ide-theme";
 import { QuickOpen, useKeyLabel, useLinkNavigate, type QuickList } from "@/components/code/quick-open";
 import { RunCode } from "@/components/code/run-code";
@@ -314,7 +314,7 @@ export function CodeHome({
         machine={{ deviceId: selectedId, online: selected?.online }}
         current={{ deviceId: selectedId, folder: agentDraft.project ? null : agentDraft.folder }}
         machineName={selected?.name ?? "this computer"}
-        machineSwitch={noComputer ? null : <MachineSwitcher places={places} current={selected} onPick={pickMachine} />}
+        machineSwitch={selected ? <MachineSwitcher places={places} current={selected} onPick={pickMachine} /> : null}
         repos={home.repos.map((repo) => ({ path: repo.path, name: repo.name, branch: shortBranch(repo.branch), at: repo.at, kind: repo.kind }))}
         worktrees={home.repos.filter((repo) => repo.kind === "run").map((repo) => ({ path: repo.path, name: repo.name, branch: shortBranch(repo.branch), at: repo.at, href: repo.href }))}
         loading={home.mode === "loading" || (home.mode === "computers" && home.devices.isLoading) || home.reposLoading}
@@ -357,15 +357,6 @@ export function CodeHome({
       items={panelItems}
       active={panel}
       onPick={(id) => setPanel(id)}
-      header={
-        selected ? (
-          <div className="code-panel-project">
-            <Laptop size={13} className="shrink-0 text-muted" aria-hidden />
-            <span className="min-w-0 truncate font-medium text-ink">{selected.name}</span>
-            <OnlineDot online={selected.online} />
-          </div>
-        ) : null
-      }
     >
       {panel === "reviews" ? (
         <ReviewsPanel home={home} />
@@ -383,8 +374,9 @@ export function CodeHome({
       sessions={sessions}
       panel={rightPanel}
     >
+      <h1 className="sr-only">Agents</h1>
       <div className="code-tabbar" data-testid="code-home-tabs">
-        <SideToggle layout={layout} side="sessions" />
+        <SideToggle layout={layout} side="sessions" computerName={selected?.name} />
         <WorkTabs tabs={tabs} active={activeTab} onSelect={selectTab} />
         <Popover
           width={240}
@@ -508,7 +500,6 @@ function ReviewsPanel({ home }: { home: Home }) {
       ? own.data.reviews.map((review) => ({ ...review, place: home.states[0]!.place, href: `/code/review?review=${encodeURIComponent(review.id)}`, repo: repoName(viewFor(review.repoPath, views)) }))
       : home.reviews.filter((review) => (filter === "needs" ? !review.completedAt : filter === "reviewed" ? Boolean(review.completedAt) : true));
   const loading = home.mode === "loading" || home.reviewsLoading || (local && expired && own.isLoading);
-  const several = home.states.length > 1;
   return (
     <div className="flex min-h-0 flex-1 flex-col text-[12.5px]">
       <PanelHeader title="Changes to review" />
@@ -535,13 +526,13 @@ function ReviewsPanel({ home }: { home: Home }) {
           <SkeletonRows count={3} rowClassName="h-9" className="space-y-1.5 px-2" />
         ) : (
           <>
-            {(local && expired && own.error ? [{ error: own.error, retry: () => void own.refetch(), where: undefined }] : home.reviewErrors.map((state) => ({ error: state.reviews.error, retry: () => void state.reviews.refetch(), where: several ? state.place.name : undefined }))).map((row, index) => (
-              <InlineError key={index} error={row.error} retry={row.retry} where={row.where} />
+            {(local && expired && own.error ? [{ error: own.error, retry: () => void own.refetch() }] : home.reviewErrors.map((state) => ({ error: state.reviews.error, retry: () => void state.reviews.refetch() }))).map((row, index) => (
+              <InlineError key={index} error={row.error} retry={row.retry} />
             ))}
             {rows.length ? (
               <div className="space-y-0.5">
                 {rows.map((review) => (
-                  <ReviewItem key={`${review.place.key}:${review.id}`} review={review} repo={review.repo} href={review.href} where={several ? review.place.name : null} compact />
+                  <ReviewItem key={`${review.place.key}:${review.id}`} review={review} repo={review.repo} href={review.href} compact />
                 ))}
               </div>
             ) : (
