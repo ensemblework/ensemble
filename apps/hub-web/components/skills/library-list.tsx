@@ -35,8 +35,8 @@ export function LibraryList({ query, skills, selectedId, search, end }: { query:
       ) : (
         <div>
         {groups.map((group) => (
-          <section key={group.source.key} aria-label={group.source.label} className="first:[&>h3]:mt-0">
-            <h3 className="mb-1.5 mt-4 flex items-center gap-1.5 px-0.5 text-[12px] font-medium text-muted">
+          <section key={group.source.key} aria-label={group.source.label} className="mt-4 first:mt-0">
+            <h3 className="mb-1.5 flex items-center gap-1.5 px-0.5 text-[12px] font-medium text-muted">
               <SourceMark source={group.source} />
               <span className="min-w-0 truncate">{group.source.label}</span>
               <span className="ml-auto font-normal text-faint">{group.skills.length}</span>

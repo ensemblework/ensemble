@@ -25,7 +25,7 @@ function flaggedLines(candidate: SkillCandidate): { count: number; kinds: string
   return { count: lines.size, kinds: found.map((flag) => ROW_LABEL[flag.kind]).join(", ") };
 }
 
-export const VIEW_SCROLL = "min-h-0 flex-1 overflow-y-auto px-4 pb-4";
+export const VIEW_SCROLL = "min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-3";
 export const VIEW_FOOTER = "flex shrink-0 items-center gap-2 border-t border-line px-4 py-3";
 
 /** A source with two or more skills: choose which to add. Skills already in the library are listed apart. */

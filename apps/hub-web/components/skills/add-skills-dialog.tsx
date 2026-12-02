@@ -169,7 +169,12 @@ export function AddSkillsDialog({ open, onClose, initial, library, skills }: {
 
   const back = (from: Back) => {
     stopReading();
-    if (from.to === "pick") changeView({ kind: "pick", read: from.read }, () => [...document.querySelectorAll<HTMLElement>("[data-pick-path]")].find((row) => row.dataset.pickPath === from.path)?.querySelector<HTMLElement>("button, input")?.focus());
+    if (from.to === "pick") {
+      changeView({ kind: "pick", read: from.read }, () => {
+        const row = [...document.querySelectorAll<HTMLElement>("[data-pick-path]")].find((node) => node.dataset.pickPath === from.path);
+        (row?.querySelector<HTMLElement>("button") ?? row?.querySelector<HTMLElement>("input"))?.focus();
+      });
+    }
     else changeView({ kind: "browse" }, from.catalogId ? () => focusCard(from.catalogId!) : () => field.current?.focus());
   };
 
@@ -340,12 +345,12 @@ export function AddSkillsDialog({ open, onClose, initial, library, skills }: {
         </div>
 
         {view.kind === "browse" ? (
-          <div ref={scroller} className={cx(VIEW_SCROLL, "pt-3")}>
+          <div ref={scroller} className={VIEW_SCROLL}>
             <CatalogBrowse search={input ? "" : text} category={input ? null : category} repo={repo} library={library} onOpen={(skill) => void openCatalog(skill)} headingRef={heading} />
           </div>
         ) : view.kind === "reading" ? (
           <>
-            <div className={cx(VIEW_SCROLL, "pt-3")}>
+            <div className={VIEW_SCROLL}>
               <SkeletonRows count={4} rowClassName="h-12" />
             </div>
             <div className={VIEW_FOOTER}>

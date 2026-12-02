@@ -13,7 +13,8 @@ import { NewSkillButton } from "@/components/skills/skill-library";
 import { RolesAction, RolesTab, useRolesTab } from "@/components/skills/roles/roles-tab";
 import { SkillsPageProvider, skillsHref, type SkillsPageState, type SkillsTab } from "@/components/skills/skills-page";
 
-const AddSkillsDialog = dynamic(() => import("@/components/skills/add-skills-dialog").then((module) => module.AddSkillsDialog), { ssr: false });
+const loadAddSkills = () => import("@/components/skills/add-skills-dialog");
+const AddSkillsDialog = dynamic(() => loadAddSkills().then((module) => module.AddSkillsDialog), { ssr: false });
 
 const TAB_LABELS: Record<SkillsTab, string> = { learned: "Learned", library: "Library", roles: "Roles" };
 
@@ -51,6 +52,11 @@ export default function SkillsPage() {
   }, [go, tab]);
   const hrefFor = useCallback((id: string) => skillsHref(tab, id), [tab]);
   const openAdd = useCallback((initial?: AddRequest) => setAdd(initial ?? {}), []);
+
+  // The Library's main action opens Add skills: its code (with the catalog) loads while the tab is open.
+  useEffect(() => {
+    if (tab === "library") void loadAddSkills();
+  }, [tab]);
 
   // `?add` opens Add skills; `?add=<link or owner/repo>` opens it reading that.
   const addParam = params.get("add");

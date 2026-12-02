@@ -80,7 +80,7 @@ export function LibraryDetail({ skill, unreachable = false, onReview, onRemoved 
           <h2 className="break-words text-[16px] font-semibold leading-snug">{name}</h2>
           {skill.description ? <p className="mt-0.5 text-[13px] text-muted">{cardDescription(skill.description)}</p> : null}
         </div>
-        <div className="flex shrink-0 items-center gap-1 max-sm:ml-auto">
+        <div className="flex shrink-0 items-center gap-1">
           <ViewSwitch view={view} onChange={setView} />
           <ExportMenu load={() => skillDoc({ ...skill, name, body })} />
           <ShareButton target={{ kind: "skill", resourceId: skill.id, title: name }} />
