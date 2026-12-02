@@ -1,5 +1,5 @@
 /**
- * Library skills (docs/04 §8): skills a person adds from a source (a GitHub folder, a web address,
+ * Library skills (docs/04 §9): skills a person adds from a source (a GitHub folder, a web address,
  * pasted text). Their side fetches them (`@ensemble/skill-library`); the server only checks and keeps
  * what it is given: the SKILL.md text exactly as fetched, the source it came from (repository, commit,
  * folder, file list), the licence, and the newest commit seen upstream. Never mined, never given to

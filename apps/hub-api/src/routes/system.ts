@@ -12,6 +12,7 @@ import { appendLedger } from "../lib/ledger.js";
 import { loadSettings } from "../lib/settings.js";
 import { deleteFromBin, notOutOfBin, NOT_THREAD } from "../workspace/thread-bin.js";
 import { sseHub } from "../lib/sse.js";
+import { restoreRoles } from "../roles/store.js";
 import { encrypt } from "../lib/secrets.js";
 import { listActivities } from "../lib/activity.js";
 import { GITHUB_GIT_PROVIDER } from "../lib/git-auth.js";
@@ -23,6 +24,7 @@ import { commentTrashDetail, commentTrashText, trashHref } from "../lib/trash-it
 import { forgetCatalog, modelCatalog } from "../lib/model-catalog.js";
 import { forgetAccountKeys } from "../remote/account-keys.js";
 import { proposalsOf } from "../connectors/meetings/proposals.js";
+import { notifySkillsChanged } from "../skills/notify.js";
 
 const MODEL_CATALOG_TTL_MS = 15_000;
 const MODEL_CATALOG_MAX = 32;
@@ -261,13 +263,16 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
 
   app.get("/api/deleted", async (request) => {
     const where = { userId: request.userId, deletedAt: { not: null } };
-    const [tasks, projects, people, skills, documents, repos, deliverables, reminders, comments, meetings, diagrams, pages] = await Promise.all([
+    const [tasks, projects, people, skills, roles, documents, repos, deliverables, reminders, comments, meetings, diagrams, pages] = await Promise.all([
       // A Code thread is in Trash only while it is in the Code tab's Bin (workspace/thread-bin.ts).
       prisma.task.findMany({ where: { ...where, ...notOutOfBin() }, select: { id: true, title: true, deletedAt: true } }),
       prisma.project.findMany({ where, select: { id: true, name: true, deletedAt: true } }),
       prisma.person.findMany({ where, select: { id: true, name: true, deletedAt: true } }),
       hasModule(request.modules, "skills")
         ? prisma.skill.findMany({ where, select: { id: true, name: true, deletedAt: true } })
+        : Promise.resolve([]),
+      hasModule(request.modules, "skills")
+        ? prisma.agentRole.findMany({ where, select: { id: true, name: true, deletedAt: true } })
         : Promise.resolve([]),
       prisma.document.findMany({ where, select: { id: true, filename: true, deletedAt: true } }),
       prisma.repo.findMany({ where, select: { id: true, fullName: true, deletedAt: true } }),
@@ -297,6 +302,7 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
       ...projects.map((row) => ({ kind: "project", id: row.id, label: row.name, deletedAt: row.deletedAt })),
       ...people.map((row) => ({ kind: "person", id: row.id, label: row.name, deletedAt: row.deletedAt })),
       ...skills.map((row) => ({ kind: "skill", id: row.id, label: row.name, deletedAt: row.deletedAt })),
+      ...roles.map((row) => ({ kind: "role", id: row.id, label: row.name, deletedAt: row.deletedAt })),
       ...documents.map((row) => ({ kind: "document", id: row.id, label: row.filename, deletedAt: row.deletedAt })),
       ...repos.map((row) => ({ kind: "repo", id: row.id, label: row.fullName, deletedAt: row.deletedAt })),
       ...deliverables.map((row) => ({ kind: "deliverable", id: row.id, label: row.title, deletedAt: row.deletedAt })),
@@ -326,6 +332,7 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
     project: prisma.project,
     person: prisma.person,
     skill: prisma.skill,
+    role: prisma.agentRole,
     document: prisma.document,
     repo: prisma.repo,
     deliverable: prisma.deliverable,
@@ -338,22 +345,31 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
   app.post("/api/deleted/restore", async (request, reply) => {
     const body = z
       .object({
-        kind: z.enum(["task", "project", "person", "skill", "document", "repo", "deliverable", "reminder", "comment", "meeting", "diagram", "page"]).optional(),
+        kind: z.enum(["task", "project", "person", "skill", "role", "document", "repo", "deliverable", "reminder", "comment", "meeting", "diagram", "page"]).optional(),
         id: z.string().optional(),
       })
       .parse(request.body ?? {});
     const where = { userId: request.userId, deletedAt: { not: null }, ...(body.id ? { id: body.id } : {}) };
-    if (body.kind === "skill" && !hasModule(request.modules, "skills")) {
+    if ((body.kind === "skill" || body.kind === "role") && !hasModule(request.modules, "skills")) {
       return reply.code(404).send({ error: MODULE_DENIED });
     }
     if (body.kind === "diagram" && !hasModule(request.modules, "diagrams")) {
       return reply.code(404).send({ error: MODULE_DENIED });
     }
     const kinds = (body.kind ? [body.kind] : (Object.keys(DELEGATES) as Array<keyof typeof DELEGATES>)).filter(
-      (kind) => (kind !== "skill" || hasModule(request.modules, "skills")) && (kind !== "diagram" || hasModule(request.modules, "diagrams")),
+      (kind) => ((kind !== "skill" && kind !== "role") || hasModule(request.modules, "skills")) && (kind !== "diagram" || hasModule(request.modules, "diagrams")),
     );
+    // Roles first: one that does not fit the space's limit refuses the restore before anything else comes back.
+    kinds.sort((a, b) => Number(b === "role") - Number(a === "role"));
     let restored = 0;
+    let restoredSkills = 0;
     for (const kind of kinds) {
+      if (kind === "role") {
+        const roles = await prisma.$transaction((tx) => restoreRoles(tx, request.userId, body.id));
+        if (roles) sseHub.publish(request.userId, { event: "roles", data: { action: "restore" } });
+        restored += roles;
+        continue;
+      }
       if (kind === "document") {
         // A file's text comes back with it.
         restored += await prisma.$transaction(async (tx) => {
@@ -380,10 +396,13 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
       const delegate = DELEGATES[kind] as unknown as {
         updateMany: (args: unknown) => Promise<{ count: number }>;
       };
-      restored += (await delegate.updateMany({ where: { ...where, ...(kind === "page" ? { taskId: null } : {}), ...(kind === "task" ? notOutOfBin() : {}) }, data: { deletedAt: null } })).count;
+      const count = (await delegate.updateMany({ where: { ...where, ...(kind === "page" ? { taskId: null } : {}), ...(kind === "task" ? notOutOfBin() : {}) }, data: { deletedAt: null } })).count;
+      restored += count;
+      if (kind === "skill") restoredSkills += count;
     }
     sseHub.publish(request.userId, { event: "task", data: { action: "restore" } });
     sseHub.publish(request.userId, { event: "page", data: { action: "restore" } });
+    if (restoredSkills) notifySkillsChanged(request.userId);
     return { restored };
   });
 

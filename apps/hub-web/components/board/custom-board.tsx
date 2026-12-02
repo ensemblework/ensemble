@@ -3,10 +3,9 @@
 import { DndContext, closestCorners, type DragEndEvent, type DragOverEvent, type DragStartEvent, type UniqueIdentifier } from "@dnd-kit/core";
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Ellipsis, FilePlus2, FileText, Plus, Settings2 } from "lucide-react";
-import Link from "next/link";
+import { Ellipsis, FilePlus2, FileText, Plus, Settings2 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { BoardPage, PageBoardColumn, PatchPageBoard } from "@ensemble/shared-types";
+import type { BoardPage, PageBoardColumn, PageBoardTile } from "@ensemble/shared-types";
 import { api } from "@/lib/api";
 import { useSpaceAccess } from "@/lib/access";
 import { plural } from "@/lib/format";
@@ -89,8 +88,18 @@ export function CustomBoard({ id }: { id: string }) {
   const invalidate = () => { void client.invalidateQueries({ queryKey: ["boards"] }); void client.invalidateQueries({ queryKey: ["pages"] }); void client.invalidateQueries({ queryKey: ["tasks"] }); void client.invalidateQueries({ queryKey: ["shell"] }); };
   const fail = (error: Error) => { toast(error.message, { tone: "error" }); invalidate(); };
   const patch = useMutation({
-    mutationFn: (data: Omit<PatchPageBoard, "revision">) => api.patchBoard(id, { ...data, revision: query.data!.board.revision }),
-    onSuccess: ({ board }) => { client.setQueryData<Awaited<ReturnType<typeof api.board>>>(["boards", id], (old) => old ? { ...old, board } : old); invalidate(); },
+    scope: { id: `board-tiles:${id}` },
+    mutationFn: ({ previous, tiles }: { previous: PageBoardTile[]; tiles: PageBoardTile[] }) => {
+      // Queued edits use the revision returned by the preceding write. A changed order needs a fresh edit.
+      const current = client.getQueryData<Awaited<ReturnType<typeof api.board>>>(["boards", id])?.board;
+      if (!current || current.tiles.join() !== previous.join()) throw new Error("The board tiles changed. Try your edit again.");
+      return api.patchBoard(id, { revision: current.revision, tiles });
+    },
+    onSuccess: async ({ board }) => {
+      await client.cancelQueries({ queryKey: ["boards", id], exact: true }, { revert: false });
+      client.setQueryData<Awaited<ReturnType<typeof api.board>>>(["boards", id], (old) => old && old.board.revision <= board.revision ? { ...old, board } : old);
+      void client.invalidateQueries({ queryKey: ["boards"], exact: true });
+    },
     onError: fail,
   });
   // New tasks (and pages) open in the side peek, like a new task on the Ensemble board.
@@ -174,8 +183,9 @@ export function CustomBoard({ id }: { id: string }) {
   const settled = useMemo(() => lanesOf(query.data?.board.columns ?? [], visiblePages), [query.data?.board.columns, visiblePages]);
   const settledKey = JSON.stringify(settled);
   useEffect(() => { setHeld((current) => (current && current.key !== settledKey ? null : current)); }, [settledKey]);
-  if (!query.data) return <div className="p-6"><Link href="/board" className="btn-ghost mb-6"><ArrowLeft size={14} />All boards</Link>{query.isError ? <LoadError what="this board" error={query.error} onRetry={() => void query.refetch()} /> : <p role="status" className="text-muted">Opening board…</p>}</div>;
-  const { board, pages } = query.data;
+  if (!query.data) return <div className="p-6">{query.isError ? <LoadError what="this board" error={query.error} onRetry={() => void query.refetch()} /> : <p role="status" className="text-muted">Opening board…</p>}</div>;
+  const { board: storedBoard, pages } = query.data;
+  const board = patch.isPending ? { ...storedBoard, tiles: patch.variables.tiles } : storedBoard;
   const lanes = dragLanes ?? (held && held.key === settledKey ? held.lanes : settled);
   const busy = assign.isPending || create.isPending || patch.isPending;
   const canMove = editable && !needle;
@@ -234,8 +244,7 @@ export function CustomBoard({ id }: { id: string }) {
   const onDragCancel = () => { moveMotion.skipNext(); setDragId(null); setOverColumn(null); setDragLanes(null); };
   const dragged = dragId ? byId.get(dragId) : undefined;
   return <div className="cb-detail">
-    <Link href="/board" className="cb-back"><ArrowLeft size={14} />All boards</Link>
-    <PageHeader title={board.title} description={board.description || "Your pages, organized your way."} actions={editable ? <button type="button" className="btn" onClick={() => setSettings(true)}><Settings2 size={14} />Board settings</button> : undefined} />
+    <PageHeader title={board.title} description={board.description || undefined} actions={editable ? <button type="button" className="btn" onClick={() => setSettings(true)}><Settings2 size={14} />Board settings</button> : undefined} />
     {query.isError && <LoadError what="the latest board changes" error={query.error} onRetry={() => void query.refetch()} />}
     <div className="flex w-full min-w-0 flex-wrap items-center gap-2 pb-3 pt-2">
       <SearchQuery
@@ -272,7 +281,7 @@ export function CustomBoard({ id }: { id: string }) {
         </div>
       ) : null}
     </div>
-    <BoardWidgets board={board} pages={pages} editable={editable} pending={busy} onChange={(tiles) => patch.mutate({ tiles })} />
+    <BoardWidgets board={board} pages={pages} editable={editable} onChange={(tiles) => patch.mutate({ previous: board.tiles, tiles })} />
     <div ref={boardRef} className="board-frame mt-4" data-motion-slot="board.drag" data-dragging={dragId ? "1" : undefined}>
       <DndContext
         sensors={sensors}

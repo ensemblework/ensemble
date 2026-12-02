@@ -31,7 +31,7 @@ test("the rule: every provenance but library is learned", () => {
 });
 
 /**
- * The Hub assistant, the miner and Ensemble Node never see a library skill (docs/04 §8): each of their
+ * The Hub assistant, the miner and Ensemble Node never see a library skill (docs/04 §9): each of their
  * skill queries filters with LEARNED_ONLY, or checks the row it found with isLearned. A new query in
  * these files has to do the same, or be named here with why it may see every kind.
  */

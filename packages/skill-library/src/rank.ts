@@ -21,7 +21,7 @@ export type RankDoc = {
   body?: string;
   /** Characters in the whole body. */
   size?: number;
-  /** Repositories or projects the skill is about (`owner/name` or a name). */
+  /** Repositories the skill is about (`owner/name` or a name): a library skill's source, its scope. */
   repos?: readonly string[];
   manualOnly?: boolean;
   /** When it was last used on this computer, in ms. */
@@ -119,7 +119,7 @@ export function tokenize(text: string): string[] {
 const SYNONYM_GROUPS: readonly (readonly string[])[] = [
   ["bug", "debug", "fix", "failing", "failure", "broken", "error", "crash", "regression", "exception"],
   ["review", "pr", "diff", "feedback", "critique"],
-  ["test", "tdd", "spec", "playwright", "e2e", "unit"],
+  ["test", "tdd", "spec", "e2e"],
   ["ui", "ux", "design", "frontend", "css", "interface", "layout", "style"],
   ["docs", "doc", "readme", "adr", "changelog", "documentation", "document"],
   ["commit", "pr", "branch", "merge", "ship", "release"],
@@ -200,6 +200,8 @@ type Posting = { doc: number; tf: number; fields: number };
 export type SkillIndex = {
   docs: readonly RankDoc[];
   postings: ReadonlyMap<string, readonly Posting[]>;
+  /** Each skill's name, description and text in lowercase, to find a repository it names. */
+  texts: readonly string[];
 };
 
 function fieldTokens(doc: RankDoc): Record<Field, string[]> {
@@ -244,7 +246,19 @@ export function buildSkillIndex(docs: readonly RankDoc[]): SkillIndex {
       postings.set(token, list);
     }
   });
-  return { docs, postings };
+  const texts = docs.map((doc) => `${doc.name}\n${doc.description ?? ""}\n${doc.whenToUse ?? ""}\n${doc.body ?? ""}`.toLowerCase());
+  return { docs, postings, texts };
+}
+
+/**
+ * Whether a skill is about the repository: listed in its `repos` (its source, its scope) by `owner/name`
+ * or by name, or named as `owner/name` in its text.
+ */
+function aboutRepo(index: SkillIndex, position: number, repo: string): boolean {
+  const doc = index.docs[position]!;
+  const name = repo.split("/").pop();
+  if (doc.repos?.some((row) => row.toLowerCase() === repo || row.toLowerCase() === name)) return true;
+  return repo.includes("/") && index.texts[position]!.includes(repo);
 }
 
 type QueryTerm = { term: string; weight: number; of: string };
@@ -299,7 +313,7 @@ function scored(index: SkillIndex, query: RankQuery, words: readonly string[]): 
     // A skill that matches more of the task's words beats one that matches one word many times.
     const coverage = words.length ? row.covered.size / words.length : 0;
     let score = (row.score / scale) * (words.length ? 0.6 + 0.4 * coverage : 1);
-    if (repo && doc.repos?.some((name) => name.toLowerCase() === repo || name.toLowerCase() === repo.split("/").pop())) score *= 1.25;
+    if (repo && aboutRepo(index, position, repo)) score *= 1.25;
     if (doc.usedAt && now - doc.usedAt < RECENT_MS) score *= 1.1;
     const why = FIELD_ORDER.filter((field) => row.why.has(field)).map((field) => `${field}: ${[...row.why.get(field)!].slice(0, 4).join(", ")}`);
     out.push({ id: doc.id, score, coverage, why });

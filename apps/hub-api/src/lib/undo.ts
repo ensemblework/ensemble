@@ -20,6 +20,7 @@ import { syncFileText } from "../files/visibility.js";
 import { tidyUndoLabel } from "./undo-label.js";
 import { actingAccount, assigneeOf, taskAssignmentChanged } from "../services/task-assignee.js";
 import { notifySkillsChanged } from "../skills/notify.js";
+import { returningRole, RoleRoomError } from "../roles/store.js";
 
 export type UndoModel =
   | "partRow"
@@ -39,6 +40,7 @@ export type UndoModel =
   | "deliverable"
   | "person"
   | "skill"
+  | "agentRole"
   | "meetingNote"
   | "meetingSession"
   | "repo"
@@ -89,6 +91,7 @@ const JSON_NULLABLE: Record<UndoModel, readonly string[]> = {
   deliverable: [],
   person: [],
   skill: ["proposedChanges"],
+  agentRole: [],
   meetingNote: ["extraction"],
   meetingSession: ["content"],
   repo: [],
@@ -118,6 +121,7 @@ const DELEGATE: Record<UndoModel, string> = {
   deliverable: "deliverable",
   person: "person",
   skill: "skill",
+  agentRole: "agentRole",
   meetingNote: "meetingNote",
   meetingSession: "meetingSession",
   repo: "repo",
@@ -136,6 +140,7 @@ const TRASHABLE = new Set<UndoModel>([
   "deliverable",
   "person",
   "skill",
+  "agentRole",
   "meetingNote",
   "meetingSession",
   "repo",
@@ -478,7 +483,6 @@ function mismatch(patch: UndoPatch, row: Record<string, unknown> | null, directi
 async function applyPatch(db: Db, userId: string, patch: UndoPatch, direction: "undo" | "redo"): Promise<void> {
   const now = new Date();
   const rowDelegate = delegate(db, patch.model);
-  if (patch.model === "skill") notifySkillsChanged(userId);
   if (patch.kind === "create") {
     if (patch.model === "watcher") {
       await rowDelegate.update({
@@ -493,7 +497,8 @@ async function applyPatch(db: Db, userId: string, patch: UndoPatch, direction: "
       return;
     }
     if (!TRASHABLE.has(patch.model)) throw new UndoConflict(patch.id);
-    await rowDelegate.update({ where: { id: patch.id }, data: { deletedAt: direction === "undo" ? now : null } });
+    const back = patch.model === "agentRole" && direction === "redo" ? await returningRole(db as Prisma.TransactionClient, userId, patch.id) : {};
+    await rowDelegate.update({ where: { id: patch.id }, data: { deletedAt: direction === "undo" ? now : null, ...back } });
     if (patch.model === "document") await syncFileText(db, patch.id);
     return;
   }
@@ -503,6 +508,8 @@ async function applyPatch(db: Db, userId: string, patch: UndoPatch, direction: "
   }
   if (STAMPED_MODELS.has(DELEGATE[patch.model])) data.updatedAt = now;
   const decoded = decodeSnapshot(patch.model, data);
+  // A role out of Trash keeps the space's rules: room for it, and one lead (roles/store.ts).
+  if (patch.model === "agentRole" && "deletedAt" in decoded && decoded.deletedAt === null) Object.assign(decoded, await returningRole(db as Prisma.TransactionClient, userId, patch.id));
   // Content put back is a new revision, so open editors and live pages see it changed.
   if (patch.model === "taskPage" && "content" in patch.fields) decoded.revision = { increment: 1 };
   // Putting back who has a task tells Ensemble Node, as the change itself did (docs/35 §6.6).
@@ -609,11 +616,15 @@ async function runEntry(db: PrismaClient, userId: string, entryId: string | unde
       });
     });
   } catch (error) {
+    // No room for a role yet: the entry stays, to run once there is.
+    if (error instanceof RoleRoomError) throw error;
     await db.undoEntry.delete({ where: { id: entry.id } }).catch(() => undefined);
     if (error instanceof UndoConflict) throw error;
     throw new UndoConflict(entry.label);
   }
   await flipStoredCalls(db, userId, entry.id, direction);
+  // A skill, or the settings with find-skill's switch, changed: the computers' copies follow (skills/notify.ts).
+  if (patches.some((patch) => patch.model === "skill" || (patch.model === "preference" && patch.fields.value))) notifySkillsChanged(userId);
   // A project put back in Trash (its deletion redone, its creation undone): its Codex projects on the person's
   // computers go too, as when it was deleted (workspace/project-delete.ts).
   const trashed = patches.filter((patch) => patch.model === "project" && (patch.kind === "create" ? direction === "undo" : (direction === "undo" ? patch.fields.deletedAt?.before : patch.fields.deletedAt?.after) != null));
@@ -623,6 +634,7 @@ async function runEntry(db: PrismaClient, userId: string, entryId: string | unde
     const parsed = row ? Settings.safeParse(row.value) : null;
     if (parsed?.success) sseHub.publish(userId, { event: "assistant.acted", data: { keys: ["settings"], appearance: parsed.data.appearance } });
   }
+  if (patches.some((patch) => patch.model === "agentRole")) sseHub.publish(userId, { event: "roles", data: { action: direction } });
   await appendLedger({ userId, actor: entry.actor, action: direction, payload: { id: entry.id, label: entry.label } });
   const state = await undoState(db, userId);
   sseHub.publish(userId, {

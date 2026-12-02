@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { catalogSkill, CATALOG_CATEGORIES } from "../catalog.js";
 import { skillContent, skillFinder, type LoadedSkill, type SkillCard, type SkillFinder } from "../find.js";
 import { frontMatterValue } from "../rank.js";
-import { INDEX_FILE, readJson, STORE_SCHEMA, USAGE_FILE, writeJsonInStore, type LocalIndex, type LocalSkill, type LocalSpace, type LocalUsage } from "./store.js";
+import { INDEX_FILE, readJson, STORE_SCHEMA, USAGE_FILE, writeJsonInStore, type LocalCredential, type LocalIndex, type LocalSkill, type LocalSpace, type LocalUsage } from "./store.js";
 import { readLocalSpaces } from "./sync.js";
 
 /** One file of a skill answered as text, at most this many characters. */
@@ -29,17 +29,27 @@ export async function copyStamp(root: string): Promise<string> {
 export async function readLocalCopy(root: string): Promise<LocalCopy> {
   const stamp = await copyStamp(root);
   const index = await readJson<LocalIndex>(join(root, INDEX_FILE));
-  if (index?.schema !== STORE_SCHEMA || !Array.isArray(index.spaces)) return { root, index: null, spaces: new Map(), stamp };
+  if (index?.schema !== STORE_SCHEMA || !Array.isArray(index.spaces) || typeof index.credentials !== "object" || index.credentials === null) return { root, index: null, spaces: new Map(), stamp };
   return { root, index, spaces: await readLocalSpaces(root, index.spaces), stamp };
+}
+
+/** What one credential last listed in the copy, or null when it has not synced it (`credentialKey`). */
+export function credentialIn(copy: LocalCopy, key: string): LocalCredential | null {
+  return copy.index?.credentials[key] ?? null;
 }
 
 const nameKey = (name: string) => name.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
 
-/** A space of the copy by id or exact name; without one, `fallback` (the key's space), else the default. */
-export function spaceOf(copy: LocalCopy, wanted?: string, fallback?: string): LocalSpace | undefined {
-  if (wanted) return copy.spaces.get(wanted) ?? [...copy.spaces.values()].find((space) => space.name && nameKey(space.name) === nameKey(wanted));
-  const list = [...copy.spaces.values()];
-  return (fallback ? copy.spaces.get(fallback) : undefined) ?? list.find((space) => space.default) ?? list[0];
+/**
+ * A space of the copy by id or exact name, among `within` (a credential's spaces) when given. Without a
+ * name: `fallback` (the key's own space) when known, and never another space in its place, so a key is
+ * never answered from a space, or an account, it does not reach; else the one marked default.
+ */
+export function spaceOf(copy: LocalCopy, wanted?: string, fallback?: string, within?: readonly string[]): LocalSpace | undefined {
+  const list = [...copy.spaces.values()].filter((space) => !within || within.includes(space.spaceId));
+  if (wanted) return list.find((space) => space.spaceId === wanted) ?? list.find((space) => space.name && nameKey(space.name) === nameKey(wanted));
+  if (fallback) return list.find((space) => space.spaceId === fallback);
+  return list.find((space) => space.default) ?? list[0];
 }
 
 export const skillFolderPath = (copy: LocalCopy, space: LocalSpace, skill: LocalSkill) => join(copy.root, space.spaceId, ...skill.folder.split("/"));
@@ -87,6 +97,7 @@ export async function localCards(copy: LocalCopy, space: LocalSpace, usage: Loca
       manualOnly: skill.manualOnly === true,
       ...(used ? { usedAt: used } : {}),
       ...(github ? { origin: { repo: github.repo, commit: github.commit, path: github.path, license: skill.license ?? null } } : {}),
+      repos: [...new Set([...(skill.repos ?? []), ...(github ? [github.repo] : [])])],
       folder,
       resources: (skill.files ?? []).filter((file) => file.ok).map((file) => file.path),
     });

@@ -27,6 +27,7 @@ import { RESEARCH_TOOL_NAMES } from "../assistant/tools/research.js";
 import type { AnyHubTool, ToolContext } from "../assistant/types.js";
 import { bridgeAppsRejected, bridgeWriteRejected } from "./auth.js";
 import { hubUrl } from "./text.js";
+import { notifySkillsChangedBy } from "../skills/notify.js";
 
 export const ACTION_GROUPS = [
   "guides",
@@ -476,6 +477,7 @@ export async function runAction(app: FastifyInstance, caller: Caller, name: stri
         payload: { summary: result.summary.slice(0, 500), href: result.href ?? null, key: await keyName(app, caller) },
       }).catch((error: unknown) => app.log.error({ err: error, tool: tool!.name }, "Could not ledger a bridge action"));
     }
+    notifySkillsChangedBy(caller.userId, result);
     if (result.invalidate?.length) {
       sseHub.publish(caller.userId, { event: "assistant.acted", data: { at: new Date().toISOString(), tool: tool.name, summary: result.summary, keys: [...result.invalidate] } });
     }

@@ -20,7 +20,6 @@ import {
   modelEfforts,
   orderLevels,
   parseSubscriptionAgents,
-  SUBSCRIPTION_INFO,
   SUBSCRIPTION_PROVIDERS,
   type ContextTier,
   type EffortLevel,
@@ -34,8 +33,8 @@ import { contextChoice, contextChoiceName, contextSizes } from "@/lib/engine-mod
 import { ProviderLogo, ModelLogo } from "../connectors/provider-logo";
 import { Popover, Toggle, cx } from "../ui";
 import { ThinkingSlider } from "./thinking-slider";
-import { percentText, resetIn } from "@/lib/plan-usage";
-import { UsageMeter } from "../usage/plan-usage";
+import { useNow } from "@/lib/plan-usage";
+import { PlanWindowRows, planName } from "../usage/plan-usage";
 
 /** One choice of who does the work. `model` empty: the agent's own default. */
 export type AgentChoice = { provider: string; model: string; effort: string; context?: ContextTier; fast?: boolean };
@@ -146,7 +145,7 @@ export function agentOptions(input: { catalog?: ModelCatalog | null; computer?: 
           ? "needs a look"
           : found.signedIn === false
             ? "not signed in"
-            : [found.plan ? `${found.plan} plan` : null, found.account].filter(Boolean).join(" · ") || `${SUBSCRIPTION_INFO[id].label} plan`;
+            : [found.plan ? planName(found.plan) : null, found.account].filter(Boolean).join(" · ");
       agents.push({ id, label: ENGINE_LABELS[id], source: "plans", ready, note, models: agent ? planModels(agent) : [], typed: Boolean(agent?.typedModels) || !agent, limits: found?.limits });
     }
   }
@@ -212,20 +211,10 @@ export function tuningLabel(choice: AgentChoice, model: PickerModel | null): str
 
 /** The plan's usage beside its models: each window's bar, how much is used and when it starts over. */
 export function UsageLine({ windows }: { windows: UsageWindow[] }) {
-  const now = Date.now();
+  const now = useNow();
   return (
-    <div className="flex flex-wrap gap-x-3 gap-y-1 px-2.5 pb-1 text-[11px] text-faint" data-testid="agent-usage">
-      {windows.map((window) => {
-        const left = resetIn(window.resetsAt, now);
-        return (
-          <span key={window.id} className="flex items-center gap-1.5" title={left ? `Resets in ${left}` : undefined}>
-            {window.label}
-            <UsageMeter className="h-1 w-14" percent={window.usedPercent} label={window.label} />
-            {percentText(window.usedPercent)}
-            {left ? <span className="text-faint">· {left}</span> : null}
-          </span>
-        );
-      })}
+    <div className="space-y-1 px-2.5 pb-2" data-testid="agent-usage">
+      <PlanWindowRows windows={windows} now={now} />
     </div>
   );
 }
@@ -272,6 +261,7 @@ export function AgentPicker({
   const needle = query.trim().toLowerCase();
   const models = useMemo(() => (agent?.models ?? []).filter((row) => !needle || row.id.toLowerCase().includes(needle) || row.label.toLowerCase().includes(needle) || Boolean(row.hint?.toLowerCase().includes(needle))), [agent, needle]);
   const plan = agent?.source === "plans";
+  const status = plan && inTab.length > 1 ? agent.note : [agent?.label, agent?.note].filter(Boolean).join(": ");
   const custom = agent && needle && agent.typed && !agent.models.some((row) => row.id.toLowerCase() === needle) ? query.trim() : null;
   const rows: Array<{ key: string; pick: () => AgentChoice | null }> = [
     ...(auto && !needle ? [{ key: "\0auto", pick: () => null }] : []),
@@ -352,7 +342,7 @@ export function AgentPicker({
                     type="button"
                     role="radio"
                     aria-checked={agent?.id === row.id}
-                    title={row.note}
+                    title={row.note || "Ready"}
                     onClick={() => setBrowsing(row.id)}
                     className={cx(
                       "flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[12px] transition-colors",
@@ -367,10 +357,10 @@ export function AgentPicker({
                 ))}
               </div>
             ) : null}
-            {agent ? (
+            {agent && status ? (
               <div className="flex items-center justify-between gap-2 px-2.5 pb-1 text-[11.5px]">
                 <span className={agent.ready ? "text-muted" : "text-warn"}>
-                  {agent.label}: {agent.note}
+                  {status}
                 </span>
               </div>
             ) : null}

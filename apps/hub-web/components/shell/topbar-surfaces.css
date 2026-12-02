@@ -1,6 +1,21 @@
 /* Top bar surfaces: Search and jump (command-palette.tsx) and the activity pill (activity-panel.tsx).
    The bell's panel lives in notifications.css. Spacing is on the 4px grid. */
 
+/* A detail view uses the same fixed header as its collection. */
+.topbar-location[data-detail] .shelf-space-wrap { max-width: 40%; }
+.topbar-location [data-page-crumbs] { flex: 1 1 auto; }
+.location-parent { display: inline-flex; min-width: 28px; max-width: 45%; min-height: 28px; flex: 0 0 auto; align-items: center; gap: 6px; border-radius: 6px; padding: 0 5px; }
+.topbar-location [data-page-crumbs] > a:only-child { max-width: 100%; }
+@media (max-width: 767px) {
+  .topbar-location[data-detail] { gap: 4px; }
+  .topbar-location[data-detail] .shelf-space-trigger .sidebar-label,
+  .topbar-location [data-page-crumbs] > ol { display: none; }
+  .topbar-location .location-parent { max-width: 100%; }
+}
+@media (pointer: coarse) {
+  .topbar-location [data-page-crumbs] > a { min-height: 40px; min-width: 36px; }
+}
+
 /* ── Search and jump ─────────────────────────────────────────────────────── */
 .cmdk-backdrop { background: rgb(0 0 0 / 0.45); }
 [data-theme="light"] .cmdk-backdrop { background: rgb(28 25 21 / 0.28); }

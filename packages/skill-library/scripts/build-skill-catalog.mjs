@@ -58,7 +58,8 @@ async function installsOf(skill) {
   const response = await fetch(`https://skills.sh/api/search?q=${encodeURIComponent(skill.id)}&owner=${encodeURIComponent(skill.source.repo.split("/")[0])}`);
   if (!response.ok) return null;
   const body = await response.json();
-  const hit = (body.skills ?? []).find((row) => row.source === skill.source.repo && (row.skillId === skill.id || row.name === skill.id));
+  const repo = skill.source.repo.toLowerCase();
+  const hit = (body.skills ?? []).find((row) => String(row.source).toLowerCase() === repo && (row.skillId === skill.id || row.name === skill.id));
   return typeof hit?.installs === "number" ? hit.installs : null;
 }
 

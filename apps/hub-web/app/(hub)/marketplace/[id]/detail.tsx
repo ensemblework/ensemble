@@ -133,10 +133,7 @@ function TemplateDetail({ id }: { id: string }) {
 
   return (
     <div className="mx-auto min-w-0 max-w-[820px] px-4 pb-28 pt-8 sm:px-10">
-      <a href="/marketplace" className="text-[13px] text-muted hover:text-ink">
-        All templates
-      </a>
-      <div className="mt-3 text-[13px] capitalize text-muted">{template.persona}</div>
+      <div className="text-[13px] capitalize text-muted">{template.persona}</div>
       <h1 className="display mt-1 text-[36px] leading-none">{template.name}</h1>
       <p className="mt-2 text-[15px] text-muted">{template.blurb}</p>
 
