@@ -338,3 +338,40 @@ test("the service is reusable outside the route (P2's bridge): it adds for the g
   const ledger = await h.prisma.auditLedger.findFirstOrThrow({ where: { userId: user.id, action: "skill.add" } });
   assert.equal(ledger.actor, "agent");
 });
+
+test("ensemble skills add: a key that may make changes adds library skills to its space; a read-only key cannot", async () => {
+  const user = await h.asUser();
+  const key = await h.asToken(user, "bridge");
+  const payload = { items: [{ body: skillMd("from-cli-key"), source: github("skills/from-cli-key") }] };
+  const readOnly = await key.inject({ method: "POST", url: "/api/bridge/write/skills", payload });
+  assert.equal(readOnly.statusCode, 403, readOnly.body);
+  await h.prisma.apiToken.update({ where: { id: key.id }, data: { canWrite: true } });
+  const added = await key.inject({ method: "POST", url: "/api/bridge/write/skills", payload });
+  assert.equal(added.statusCode, 200, added.body);
+  assert.deepEqual(added.json().added.map((row: { name: string; kind: string }) => [row.name, row.kind]), [["from-cli-key", "library"]]);
+  const again = await key.inject({ method: "POST", url: "/api/bridge/write/skills", payload });
+  assert.equal(again.json().already.length, 1);
+});
+
+test("replace (a name in use): a library skill takes another source's text, never one another skill has", async () => {
+  const user = await h.asUser();
+  const [mine, other] = (await add(user, [{ body: skillMd("review"), source: github("skills/review") }, { body: skillMd("audit"), source: github("skills/audit") }])).added;
+  await user.inject({ method: "PATCH", url: `/api/skills/${mine!.id}`, payload: { body: `${skillMd("review")}\nMine.\n` } });
+  const newer = skillMd("review", "Their review.", "license: Apache-2.0\n");
+  const source = github("skills/review", { repo: "acme/skills", commit: NEWER });
+  const stale = await user.inject({ method: "POST", url: `/api/skills/${mine!.id}/replace`, payload: { body: newer, source, expectedVersion: 1 } });
+  assert.equal(stale.statusCode, 409);
+  assert.equal(stale.json().id, undefined, "a stale screen, not a clash");
+  const taken = await user.inject({ method: "POST", url: `/api/skills/${mine!.id}/replace`, payload: { body: newer, source: github("skills/audit"), expectedVersion: 2 } });
+  assert.equal(taken.statusCode, 409);
+  assert.equal(taken.json().id, other!.id, "the skill that already has that source");
+  const replaced = await user.inject({ method: "POST", url: `/api/skills/${mine!.id}/replace`, payload: { body: newer, source, expectedVersion: 2 } });
+  assert.equal(replaced.statusCode, 200, replaced.body);
+  const skill = replaced.json().skill;
+  assert.deepEqual([skill.version, skill.body, skill.source.repo, skill.license, skill.edited, skill.upstream, skill.name], [3, newer, "acme/skills", "Apache-2.0", false, null, "review"]);
+  assert.equal(skill.versions[0].note, "Replaced with acme/skills · a1b2c3d");
+  assert.ok(await h.prisma.auditLedger.findFirst({ where: { userId: user.id, action: "skill.replace" } }));
+  const learned = (await user.inject({ method: "POST", url: "/api/skills", payload: { name: "Mine" } })).json().skill;
+  const refused = await user.inject({ method: "POST", url: `/api/skills/${learned.id}/replace`, payload: { body: newer, source, expectedVersion: 1 } });
+  assert.equal(refused.statusCode, 400);
+});

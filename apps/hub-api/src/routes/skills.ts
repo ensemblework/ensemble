@@ -16,7 +16,7 @@ import { declareModule } from "../lib/module-gate.js";
 import { guardedSave, saveBase } from "../lib/save-conflict.js";
 import { actorFor } from "../sharing/context.js";
 import type { Prisma } from "@prisma/client";
-import { addLibrarySkills, isFetchedNote, recordUpstream, skillSummary, SUMMARY_SELECT, updateLibrarySkill } from "../skills/library.js";
+import { addLibrarySkills, isFetchedNote, LibraryError, recordUpstream, replaceLibrarySkill, skillSummary, SUMMARY_SELECT, updateLibrarySkill } from "../skills/library.js";
 import { nextSlug, slugify, slugStem } from "../skills/slugs.js";
 import { KEEP_VERSIONS, trimVersions } from "../skills/versions.js";
 import { notifySkillsChanged } from "../skills/notify.js";
@@ -193,6 +193,20 @@ export async function skillRoutes(app: FastifyInstance): Promise<void> {
   app.post("/api/skills/:id/update", async (request) => {
     const { id } = request.params as { id: string };
     return { skill: withKind(await updateLibrarySkill(prisma, { spaceId: request.userId, actor: "me" }, id, request.body)) };
+  });
+
+  /**
+   * "Replace yours" (a name in use in the Add dialog): a library skill takes another source's text and
+   * source, `{body, source, license?, expectedVersion}`; 409 `{error, id}` when another skill has that source.
+   */
+  app.post("/api/skills/:id/replace", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    try {
+      return { skill: withKind(await replaceLibrarySkill(prisma, { spaceId: request.userId, actor: "me" }, id, request.body)) };
+    } catch (error) {
+      if (error instanceof LibraryError && error.existingId) return reply.code(409).send({ error: error.message, id: error.existingId });
+      throw error;
+    }
   });
 
   /** The newest commit seen at a library skill's source: `{upstream: {commit, treeSha?, checkedAt}}`. */

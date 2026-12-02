@@ -472,6 +472,10 @@ test("library skills: add, update from the source and upstream are private; malf
   await hidden("POST", `/api/skills/${id}/update`, update);
   assert.equal((await check(a, "POST", `/api/skills/${id}/update`, 200, "happy-path", update)).skill.version, 2);
   await check(a, "POST", `/api/skills/${id}/update`, 400, "invalid-input", { body: 5 });
+  const replace = { body, source: { ...source, path: "skills/other", url: "https://github.com/acme/skills/tree/main/skills/other" }, expectedVersion: 2 };
+  await hidden("POST", `/api/skills/${id}/replace`, replace);
+  assert.equal((await check(a, "POST", `/api/skills/${id}/replace`, 200, "happy-path", replace)).skill.version, 3);
+  await check(a, "POST", `/api/skills/${id}/replace`, 400, "invalid-input", { body: 5 });
   const upstream = { upstream: { commit: "c".repeat(40), checkedAt: "2026-12-02T10:00:00.000Z" } };
   await hidden("PATCH", `/api/skills/${id}/upstream`, upstream);
   assert.equal((await check(a, "PATCH", `/api/skills/${id}/upstream`, 200, "happy-path", upstream)).skill.upstream.commit, "c".repeat(40));

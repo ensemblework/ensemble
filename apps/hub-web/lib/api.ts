@@ -1922,7 +1922,12 @@ export const api = bindClient({
   addLibrarySkills: (items: LibrarySkillInput[]) => post<AddLibrarySkillsResult>("/api/skills/library", { items }),
   /** A library skill's newer text from its source; `expectedVersion` is the version on screen (409 when it changed since). */
   updateLibrarySkill: (id: string, input: { body: string; source: SkillSource; license?: string | null; expectedVersion: number }) => post<{ skill: SkillRecord }>(`/api/skills/${id}/update`, input),
-  /** The newest commit seen at a library skill's source (after `checkUpstream` found it changed). */
+  /**
+   * "Replace yours" (a name in use): the library skill takes another source's text and source. 409 with
+   * `id` (ApiError `data`) when another skill in the library already comes from that source.
+   */
+  replaceLibrarySkill: (id: string, input: { body: string; source: SkillSource; license?: string | null; expectedVersion: number }) => post<{ skill: SkillRecord }>(`/api/skills/${id}/replace`, input),
+  /** The newest commit seen at a library skill's source: send `upstream` for the rows `checkUpstream` marks `record`. */
   recordSkillUpstream: (id: string, upstream: SkillUpstream) => patch<{ skill: SkillSummary }>(`/api/skills/${id}/upstream`, { upstream }),
   skill: (id: string) => get<{ skill: SkillRecord }>(`/api/skills/${id}`),
   morningBrief: () => get<{ routine: Routine | null; enabled: boolean; brief: string | null }>("/api/brief/today"),
