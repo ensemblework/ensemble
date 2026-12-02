@@ -241,7 +241,7 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
     const { parentTaskId, ...own } = task;
     const role = parentTaskId ? childRoleOf(jobs.at(-1)?.context ?? jobs[0]?.context) : null;
     const lead = parentTaskId ? await prisma.task.findFirst({ where: { id: parentTaskId, userId: request.userId, deletedAt: null }, select: { id: true, title: true } }) : null;
-    const team = parentTaskId ? null : await teamView(prisma, request.userId, id);
+    const team = parentTaskId ? null : await teamView(prisma, request.userId, id, jobs);
     return {
       // The latest turn's switches and team carry on to the next: reopening or continuing keeps them (tool-policy.ts, roles/team.ts).
       thread: { ...own, place: threadPlace(jobs[0] ?? null, paths), toolsOff: jobToolsOff(jobs.at(-1)?.context), team: jobTeam(jobs.at(-1)?.context), parent: lead, role: role ? { id: role.id, name: role.name } : null, ...(role ? { roleTitle: bareTitle(role.name, task.title) } : {}) },

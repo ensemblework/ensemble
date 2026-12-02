@@ -262,8 +262,15 @@ const NOTHING = /^(?:none|n\/a|nothing|no (?:issues|findings)(?: found)?)\.?$/i;
 const RANK: Record<Severity, number> = { critical: 0, important: 1, minor: 2 };
 const MAX_FINDINGS = 50;
 
+/** A Markdown link as its words (`[src/a.ts:3](src/a.ts#L3)` reads `src/a.ts:3`), its target's `#L<n>` kept as the line. */
+const unlinked = (text: string) =>
+  text.replace(/\[([^\]]+)\]\(([^)\s]*)\)/g, (_whole, label: string, target: string) => {
+    const line = /#L(\d+)/.exec(target)?.[1];
+    return line && !/:\d+/.test(label) ? `${label}:${line}` : label;
+  });
+
 function finding(severity: Severity, raw: string): Finding | null {
-  let text = raw.replace(/\*\*|__/g, "").replace(/\s+/g, " ").trim();
+  let text = unlinked(raw).replace(/\*\*|__/g, "").replace(/\s+/g, " ").trim();
   if (!text || NOTHING.test(text)) return null;
   const place = PLACE.exec(text);
   if (place) {

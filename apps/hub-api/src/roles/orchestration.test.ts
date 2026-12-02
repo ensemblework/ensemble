@@ -149,6 +149,11 @@ test("findings come from severity headings or labels, ranked, with their file an
     { severity: "critical", text: "SQL built from input", file: "db.py", line: 88 },
     { severity: "important", text: "missing await in", file: "app/page.tsx", line: 3 },
   ]);
+  // Links as agents write them in their replies.
+  assert.deepEqual(parseFindings("Important: [src/text.js:17](src/text.js#L17) discards a complete word.\n- Minor: [lib/a.ts](lib/a.ts#L4) name it `limit`"), [
+    { severity: "important", text: "discards a complete word.", file: "src/text.js", line: 17 },
+    { severity: "minor", text: "name it `limit`", file: "lib/a.ts", line: 4 },
+  ]);
   assert.deepEqual(parseFindings("All good. Minor changes to the layout were made."), [], "a sentence is not a finding");
   assert.deepEqual(parseFindings("Done: added retries and tests."), []);
 });

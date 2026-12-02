@@ -172,7 +172,7 @@ function nextTurn(last: WorkspaceJob, instructions: string): AssignInput {
   });
 }
 
-/** Children of a lead taking a slot now (claimed, running, waiting for the person or stopping). */
+/** Children of a lead at work or waiting to start (queued, claimed, running, waiting for the person or stopping). */
 async function runningChildren(prisma: Db, userId: string, leadTaskId: string): Promise<number> {
   const children = await prisma.task.findMany({ where: { userId, parentTaskId: leadTaskId, deletedAt: null }, select: { id: true } });
   if (!children.length) return 0;
@@ -298,6 +298,8 @@ async function leadThreadOf(prisma: Db, job: Pick<WorkspaceJob, "taskId" | "user
 export async function settleTeam(prisma: Db, jobId: string): Promise<void> {
   const job = await prisma.workspaceJob.findUnique({ where: { id: jobId }, select: { taskId: true, userId: true, context: true } });
   if (!job || jobOrigin(job.context) === "web") return;
+  // Only a team's runs carry their part: a lead's resolved roles, a wake's reports or a role.
+  if (!teamSnapshotOf(job.context) && !teamWakeOf(job.context) && !childRoleOf(job.context)) return;
   const lead = await leadThreadOf(prisma, job);
   if (lead) await wakeLead(prisma, job.userId, lead);
 }
@@ -355,15 +357,18 @@ async function wakeLead(prisma: Db, userId: string, leadTaskId: string): Promise
 
 /**
  * Leads with a child run that ended in the last two hours, settled again: a wake missed because this Ensemble
- * restarted between a run's end and its wake is made now (`settleTeam` is idempotent). The scheduler runs it.
+ * restarted between a run's end and its wake is made now (`settleTeam` is idempotent). The scheduler runs it,
+ * over the child threads of the last week (`Task.parentTaskId` is indexed).
  */
 export async function sweepTeams(prisma: Db, now = new Date()): Promise<void> {
+  const children = await prisma.task.findMany({ where: { parentTaskId: { not: null }, deletedAt: null, createdAt: { gte: new Date(now.getTime() - 7 * 86_400_000) } }, select: { id: true, userId: true, parentTaskId: true }, take: 2000 });
+  if (!children.length) return;
   const ended = await prisma.workspaceJob.findMany({
-    where: { finishedAt: { gte: new Date(now.getTime() - 2 * 3600_000) }, task: { parentTaskId: { not: null }, deletedAt: null } },
-    select: { userId: true, task: { select: { parentTaskId: true } } },
-    take: 500,
+    where: { userId: { in: [...new Set(children.map((row) => row.userId))] }, taskId: { in: children.map((row) => row.id) }, finishedAt: { gte: new Date(now.getTime() - 2 * 3600_000) } },
+    select: { taskId: true },
   });
-  const leads = new Map(ended.flatMap((row) => (row.task.parentTaskId ? [[`${row.userId}:${row.task.parentTaskId}`, { userId: row.userId, lead: row.task.parentTaskId }] as const] : [])));
+  const ids = new Set(ended.map((row) => row.taskId));
+  const leads = new Map(children.filter((row) => ids.has(row.id)).map((row) => [`${row.userId}:${row.parentTaskId}`, { userId: row.userId, lead: row.parentTaskId! }]));
   for (const { userId, lead } of leads.values()) await wakeLead(prisma, userId, lead).catch(() => undefined);
 }
 
@@ -415,22 +420,26 @@ export type TeamView = {
 
 const lineOf = (value: string | null | undefined) => value?.split("\n").map((line) => line.trim()).find(Boolean) ?? null;
 
-/** What the Agents tab shows of a lead thread's team: its children, the lead's plan and the roles' reports, newest first. */
-export async function teamView(prisma: Db, userId: string, taskId: string): Promise<TeamView | null> {
+/**
+ * What the Agents tab shows of a lead thread's team: its children, the lead's plan and the roles' reports, newest
+ * first; null for a thread that never led one. `runs`: the thread's own runs, oldest first, when the caller has them.
+ */
+export async function teamView(prisma: Db, userId: string, taskId: string, runs?: ReadonlyArray<{ id: string; context: unknown }>): Promise<TeamView | null> {
   const children = await prisma.task.findMany({ where: { userId, parentTaskId: taskId, deletedAt: null }, orderBy: { createdAt: "asc" }, take: 50, select: { id: true, title: true, updatedAt: true } });
-  const leadRuns = await prisma.workspaceJob.findMany({ where: { userId, taskId }, orderBy: { createdAt: "asc" }, take: 400, select: { id: true, context: true } });
-  const planEvent = leadRuns.length ? await prisma.workspaceEvent.findFirst({ where: { jobId: { in: leadRuns.map((run) => run.id) }, kind: TEAM_PLAN_EVENT }, orderBy: { sequence: "desc" } }) : null;
+  const leadRuns = runs ?? (await prisma.workspaceJob.findMany({ where: { userId, taskId }, orderBy: { createdAt: "asc" }, take: 400, select: { id: true, context: true } }));
+  const led = leadRuns.some((run) => teamSnapshotOf(run.context));
+  if (!children.length && !led) return null;
+  const planEvent = led ? await prisma.workspaceEvent.findFirst({ where: { jobId: { in: leadRuns.map((run) => run.id) }, kind: TEAM_PLAN_EVENT }, orderBy: { sequence: "desc" } }) : null;
   const plan = TeamPlan.safeParse((planEvent?.data as { steps?: unknown } | null)?.steps);
   const wakes = { count: wakesSincePerson(leadRuns.map((run) => Boolean(teamWakeOf(run.context)))), max: MAX_WAKES };
-  if (!children.length && !plan.success) return leadRuns.some((run) => teamSnapshotOf(run.context)) ? { children: [], plan: null, reports: [], wakes } : null;
-  const runs = children.length
+  const childRuns = children.length
     ? await prisma.workspaceJob.findMany({
         where: { userId, taskId: { in: children.map((row) => row.id) } },
         orderBy: { createdAt: "asc" },
         select: { id: true, taskId: true, status: true, provider: true, model: true, progress: true, summary: true, error: true, report: true, startedAt: true, createdAt: true, finishedAt: true, context: true },
       })
     : [];
-  const asks = runs.length ? await prisma.agentDecision.findMany({ where: { userId, status: "pending", sessionId: { in: runs.map((run) => run.id) }, expiresAt: { gt: new Date() } }, orderBy: { requestedAt: "asc" }, select: { sessionId: true, title: true, detail: true } }) : [];
+  const asks = childRuns.length ? await prisma.agentDecision.findMany({ where: { userId, status: "pending", sessionId: { in: childRuns.map((run) => run.id) }, expiresAt: { gt: new Date() } }, orderBy: { requestedAt: "asc" }, select: { sessionId: true, title: true, detail: true } }) : [];
   const askOf = new Map<string, string>();
   for (const ask of asks) {
     const detail = (ask.detail ?? {}) as { question?: unknown; questions?: Array<{ question?: unknown }> };
@@ -439,7 +448,7 @@ export async function teamView(prisma: Db, userId: string, taskId: string): Prom
   }
   const reports: TeamReport[] = [];
   const out = children.map((child) => {
-    const own = runs.filter((run) => run.taskId === child.id);
+    const own = childRuns.filter((run) => run.taskId === child.id);
     const last = own.at(-1) ?? null;
     const role = childRoleOf(last?.context) ?? childRoleOf(own[0]?.context);
     const question = last ? (askOf.get(last.id) ?? null) : null;
