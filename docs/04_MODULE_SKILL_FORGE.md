@@ -90,6 +90,8 @@ The code is in `apps/hub-api`: `routes/skills.ts`, `jobs/skill-mining.ts` and `a
 
 `Skill` holds the current body, name, slug, description, scope, enabled/deleted state and version; `SkillVersion` holds past bodies. Bodies live in the database, not in files. The API returns the newest **three** versions, current included (`KEEP_VERSIONS`), and a body edit deletes older ones.
 
+A skill with provenance `library` is one fetched from a source: `Skill.source` (and `SkillVersion.source` for each version) records where its text came from, `license`, `fetchedAt`, `upstream` the newest commit seen there, and `edited` whether a person changed the body since. Their shapes are in `packages/shared-types/src/skills.ts` (`SkillSource`, `SkillUpstream`), which also defines the `AgentRole` table's API shape and limits. `packages/skill-library` holds the curated catalog (`src/catalog.json`: skills from public repositories pinned by repository, path and ref, their categories and ten template roles) with typed lookups in `src/catalog.ts`.
+
 The Skills page is `apps/hub-web/app/(hub)/skills` with `components/skills/skill-library.tsx`. Morning brief defaults come from `cowork/morning-skill.ts` through `routines/service.ts` at signup; the saved body is `AssistantRoutine.instruction`.
 
 ### 6. API
