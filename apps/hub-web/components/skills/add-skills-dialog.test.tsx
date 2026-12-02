@@ -9,7 +9,7 @@ import { ToastProvider } from "../toast.js";
 import { AddSkillsDialog } from "./add-skills-dialog.js";
 import { addBatches, filterCatalog, freeSlug, readFailure } from "./add-skills.js";
 import { fakeGithub, json, repoOf, stubFetch, type ApiCall, type FakeGithub } from "./test-github.js";
-import { SkillImportError } from "@ensemble/skill-library";
+import { CATALOG, SkillImportError } from "@ensemble/skill-library";
 
 (globalThis as { React?: typeof React }).React = React;
 Object.defineProperty(globalThis, "self", { configurable: true, value: window });
@@ -106,7 +106,7 @@ test("one field searches the catalog: most installed first, a category, words, a
   const view = await mount(fakeGithub([]));
   try {
     assert.equal(document.activeElement, view.field(), "the field has focus");
-    assert.match(view.text(), /Popular skills, most installed first46/);
+    assert.match(view.text(), new RegExp(`Popular skills, most installed first${CATALOG.skills.length}`));
     const installs = filterCatalog("", null).map((skill) => skill.popularity?.installs ?? 0);
     assert.deepEqual(installs, [...installs].sort((a, b) => b - a));
     await view.click(/^Testing$/);
