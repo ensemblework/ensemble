@@ -43,6 +43,10 @@
       "label": "Research"
     },
     {
+      "id": "papers",
+      "label": "Research papers"
+    },
+    {
       "id": "ui-ux",
       "label": "UI and UX design"
     },
@@ -77,7 +81,7 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 331233,
+        "stars": 331330,
         "installs": 280012
       },
       "hasScripts": true,
@@ -96,7 +100,7 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 331233,
+        "stars": 331330,
         "installs": 251896
       },
       "hasScripts": false,
@@ -115,7 +119,7 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 122047,
+        "stars": 122083,
         "installs": 84049
       },
       "hasScripts": false,
@@ -134,11 +138,49 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 337741,
+        "stars": 337825,
         "installs": 1334576
       },
       "hasScripts": false,
       "fileCount": 3
+    },
+    {
+      "id": "karpathy-guidelines",
+      "name": "Karpathy guidelines",
+      "description": "Think before coding, keep changes small and surgical, and say how each step is checked, from Andrej Karpathy's notes on LLM coding mistakes.",
+      "category": "coding",
+      "source": {
+        "repo": "multica-ai/andrej-karpathy-skills",
+        "path": "skills/karpathy-guidelines",
+        "ref": "main",
+        "commit": "2c606141936f1eeef17fa3043a72095b4765b9c2"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 238051,
+        "installs": 50456
+      },
+      "hasScripts": false,
+      "fileCount": 1
+    },
+    {
+      "id": "ponytail",
+      "name": "Ponytail",
+      "description": "Make the smallest change that fully solves the task: reuse what exists, add nothing unasked, and keep the reply short.",
+      "category": "coding",
+      "source": {
+        "repo": "DietrichGebert/ponytail",
+        "path": "skills/ponytail",
+        "ref": "main",
+        "commit": "ebd8654c2c627f721eb8f9c0d1bd4090a29f9e10"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 203595,
+        "installs": 153642
+      },
+      "hasScripts": false,
+      "fileCount": 1
     },
     {
       "id": "code-review",
@@ -153,7 +195,7 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 337741,
+        "stars": 337825,
         "installs": 963415
       },
       "hasScripts": false,
@@ -172,8 +214,8 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 331233,
-        "installs": 299438
+        "stars": 331330,
+        "installs": 300134
       },
       "hasScripts": false,
       "fileCount": 2
@@ -191,8 +233,8 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 331233,
-        "installs": 257064
+        "stars": 331330,
+        "installs": 257648
       },
       "hasScripts": false,
       "fileCount": 1
@@ -210,11 +252,30 @@
       },
       "license": "Apache-2.0",
       "popularity": {
-        "stars": 57873,
-        "installs": 6540
+        "stars": 57889,
+        "installs": 6638
       },
       "hasScripts": false,
       "fileCount": 1
+    },
+    {
+      "id": "code-review-and-quality",
+      "name": "Code review and quality",
+      "description": "Review a change before it merges on five axes: correctness, readability, architecture, security and performance.",
+      "category": "code-review",
+      "source": {
+        "repo": "addyosmani/agent-skills",
+        "path": "skills/code-review-and-quality",
+        "ref": "main",
+        "commit": "e997ac5b9a74eab332d5e9793bb38a38c8cfdd74"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 122083,
+        "installs": 99761
+      },
+      "hasScripts": false,
+      "fileCount": 3
     },
     {
       "id": "sentry-code-review",
@@ -229,7 +290,7 @@
       },
       "license": "Apache-2.0",
       "popularity": {
-        "stars": 1223,
+        "stars": 1225,
         "installs": 6010
       },
       "hasScripts": false,
@@ -248,7 +309,7 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 43149,
+        "stars": 43156,
         "installs": 31779
       },
       "hasScripts": false,
@@ -267,7 +328,7 @@
       },
       "license": "Apache-2.0",
       "popularity": {
-        "stars": 1223,
+        "stars": 1225,
         "installs": 4824
       },
       "hasScripts": true,
@@ -286,7 +347,7 @@
       },
       "license": "Apache-2.0",
       "popularity": {
-        "stars": 1223,
+        "stars": 1225,
         "installs": 4991
       },
       "hasScripts": false,
@@ -305,7 +366,7 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 41785,
+        "stars": 41792,
         "installs": 49622
       },
       "hasScripts": false,
@@ -324,8 +385,8 @@
       },
       "license": "Apache-2.0",
       "popularity": {
-        "stars": 1223,
-        "installs": 4774
+        "stars": 1225,
+        "installs": 4779
       },
       "hasScripts": false,
       "fileCount": 5
@@ -343,11 +404,30 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 331233,
+        "stars": 331330,
         "installs": 248926
       },
       "hasScripts": false,
       "fileCount": 1
+    },
+    {
+      "id": "pr",
+      "name": "PR body",
+      "description": "Write a pull request body with a small sketch of the change, before and after evidence, and how risky the merge is.",
+      "category": "pr-authoring",
+      "source": {
+        "repo": "mattpocock/skills",
+        "path": "skills/engineering/pr",
+        "ref": "main",
+        "commit": "fe3b143d813e0d9f0b22531e4e4c5f239745d643"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 337825,
+        "installs": 309144
+      },
+      "hasScripts": false,
+      "fileCount": 3
     },
     {
       "id": "test-driven-development",
@@ -362,7 +442,7 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 331233,
+        "stars": 331330,
         "installs": 300172
       },
       "hasScripts": false,
@@ -381,7 +461,7 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 337741,
+        "stars": 337825,
         "installs": 1311281
       },
       "hasScripts": false,
@@ -400,7 +480,7 @@
       },
       "license": "Apache-2.0",
       "popularity": {
-        "stars": 203572,
+        "stars": 203608,
         "installs": 220634
       },
       "hasScripts": true,
@@ -438,7 +518,7 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 331233,
+        "stars": 331330,
         "installs": 357860
       },
       "hasScripts": true,
@@ -457,7 +537,7 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 337741,
+        "stars": 337825,
         "installs": 999013
       },
       "hasScripts": true,
@@ -476,7 +556,7 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 331233,
+        "stars": 331330,
         "installs": 299004
       },
       "hasScripts": false,
@@ -495,7 +575,7 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 337741,
+        "stars": 337825,
         "installs": 1136403
       },
       "hasScripts": false,
@@ -514,7 +594,7 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 331233,
+        "stars": 331330,
         "installs": 451265
       },
       "hasScripts": true,
@@ -533,7 +613,7 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 331233,
+        "stars": 331330,
         "installs": 323766
       },
       "hasScripts": false,
@@ -552,7 +632,7 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 337741,
+        "stars": 337825,
         "installs": 1647572
       },
       "hasScripts": false,
@@ -571,7 +651,7 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 331233,
+        "stars": 331330,
         "installs": 274256
       },
       "hasScripts": true,
@@ -590,7 +670,7 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 331233,
+        "stars": 331330,
         "installs": 252741
       },
       "hasScripts": false,
@@ -628,7 +708,7 @@
       },
       "license": null,
       "popularity": {
-        "stars": 203572,
+        "stars": 203608,
         "installs": 108947
       },
       "hasScripts": false,
@@ -647,8 +727,27 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 122047,
+        "stars": 122083,
         "installs": 87001
+      },
+      "hasScripts": false,
+      "fileCount": 1
+    },
+    {
+      "id": "documentation-writer",
+      "name": "Documentation writer",
+      "description": "Write tutorials, how-to guides, reference and explanations, each kept to its own purpose (the Diataxis framework).",
+      "category": "docs",
+      "source": {
+        "repo": "github/awesome-copilot",
+        "path": "skills/documentation-writer",
+        "ref": "main",
+        "commit": "248b8a4c2574212218cf6b219c9d8c6eca1eefca"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 41792,
+        "installs": 29094
       },
       "hasScripts": false,
       "fileCount": 1
@@ -666,7 +765,7 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 79419,
+        "stars": 79493,
         "installs": 72884
       },
       "hasScripts": true,
@@ -685,11 +784,125 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 337741,
+        "stars": 337825,
         "installs": 868012
       },
       "hasScripts": false,
       "fileCount": 2
+    },
+    {
+      "id": "bestpaper-writing",
+      "name": "Best-paper writing",
+      "description": "Draft the title, abstract, introduction, method, experiments and figures of an ML or CV paper in the style of recent award-winning papers.",
+      "category": "papers",
+      "source": {
+        "repo": "gulucaptain/Best-Paper-Writing-Skill",
+        "path": "skills/bestpaper-writing",
+        "ref": "main",
+        "commit": "f10ba78efb1f9b6c79799acd884e73ef4d4e1145"
+      },
+      "license": "CC-BY-4.0",
+      "popularity": {
+        "stars": 1204,
+        "installs": 30
+      },
+      "hasScripts": true,
+      "fileCount": 125
+    },
+    {
+      "id": "ml-paper-writing",
+      "name": "ML paper writing",
+      "description": "Write ML and AI papers for NeurIPS, ICML, ICLR, ACL and similar venues, with their LaTeX templates and citations fetched rather than recalled.",
+      "category": "papers",
+      "source": {
+        "repo": "Orchestra-Research/AI-Research-SKILLs",
+        "path": "20-ml-paper-writing/ml-paper-writing",
+        "ref": "main",
+        "commit": "773a52944ba4747a18bd4ae9ade53fff041adcbc"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 14981,
+        "installs": 2735
+      },
+      "hasScripts": false,
+      "fileCount": 51
+    },
+    {
+      "id": "scientific-writing",
+      "name": "Scientific writing",
+      "description": "Draft, revise and audit scientific manuscripts with every claim tied to checked evidence and nothing invented.",
+      "category": "papers",
+      "source": {
+        "repo": "K-Dense-AI/scientific-agent-skills",
+        "path": "skills/scientific-writing",
+        "ref": "main",
+        "commit": "4c84072e38c381581b8217a314211d24cc20a4d3"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 59321,
+        "installs": 2901
+      },
+      "hasScripts": true,
+      "fileCount": 31
+    },
+    {
+      "id": "literature-review",
+      "name": "Literature review",
+      "description": "Plan, search, screen and synthesize a systematic, scoping or narrative literature review, with a search log others can repeat.",
+      "category": "papers",
+      "source": {
+        "repo": "affaan-m/ECC",
+        "path": "skills/scientific-thinking-literature-review",
+        "ref": "main",
+        "commit": "4adeee6732a12d1540f49a4d50a38ce8c97f9a53"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 315225,
+        "installs": 6448
+      },
+      "hasScripts": false,
+      "fileCount": 1
+    },
+    {
+      "id": "citation-management",
+      "name": "Citation management",
+      "description": "Find papers, check citation details against OpenAlex, Crossref and PubMed, and write clean BibTeX.",
+      "category": "papers",
+      "source": {
+        "repo": "K-Dense-AI/scientific-agent-skills",
+        "path": "skills/citation-management",
+        "ref": "main",
+        "commit": "4c84072e38c381581b8217a314211d24cc20a4d3"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 59321,
+        "installs": 2659
+      },
+      "hasScripts": true,
+      "fileCount": 22
+    },
+    {
+      "id": "nature-response",
+      "name": "Response to reviewers",
+      "description": "Draft and check point-by-point responses to peer review, rebuttals and revision cover letters.",
+      "category": "papers",
+      "source": {
+        "repo": "Yuan1z0825/nature-skills",
+        "path": "skills/nature-response",
+        "ref": "main",
+        "commit": "3f036d8db022eadd1efb3058a432d69a3f3debad"
+      },
+      "license": "Apache-2.0",
+      "popularity": {
+        "stars": 55913,
+        "installs": 17395
+      },
+      "hasScripts": true,
+      "fileCount": 38
     },
     {
       "id": "frontend-design",
@@ -704,7 +917,7 @@
       },
       "license": "Apache-2.0",
       "popularity": {
-        "stars": 203572,
+        "stars": 203608,
         "installs": 1197795
       },
       "hasScripts": false,
@@ -723,7 +936,7 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 157476,
+        "stars": 157560,
         "installs": 486108
       },
       "hasScripts": true,
@@ -742,7 +955,7 @@
       },
       "license": null,
       "popularity": {
-        "stars": 35346,
+        "stars": 35362,
         "installs": 933721
       },
       "hasScripts": false,
@@ -761,11 +974,30 @@
       },
       "license": "Apache-2.0",
       "popularity": {
-        "stars": 120828,
+        "stars": 120903,
         "installs": 452138
       },
       "hasScripts": true,
       "fileCount": 69
+    },
+    {
+      "id": "emil-design-eng",
+      "name": "Design engineering",
+      "description": "Polish a component's interactions: press and hover states, timing, transitions, popover origins and the small details that make UI feel right.",
+      "category": "ui-ux",
+      "source": {
+        "repo": "emilkowalski/skills",
+        "path": "skills/emil-design-eng",
+        "ref": "main",
+        "commit": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 62152,
+        "installs": 500966
+      },
+      "hasScripts": false,
+      "fileCount": 1
     },
     {
       "id": "vercel-react-best-practices",
@@ -780,7 +1012,7 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 35346,
+        "stars": 35362,
         "installs": 953224
       },
       "hasScripts": false,
@@ -799,7 +1031,7 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 35346,
+        "stars": 35362,
         "installs": 485735
       },
       "hasScripts": false,
@@ -818,8 +1050,8 @@
       },
       "license": "Apache-2.0 AND CC-BY-SA-4.0",
       "popularity": {
-        "stars": 1223,
-        "installs": 25607
+        "stars": 1225,
+        "installs": 25688
       },
       "hasScripts": false,
       "fileCount": 23
@@ -837,7 +1069,7 @@
       },
       "license": "CC-BY-SA-4.0",
       "popularity": {
-        "stars": 8609,
+        "stars": 8615,
         "installs": 12209
       },
       "hasScripts": false,
@@ -856,11 +1088,30 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 122047,
-        "installs": 96756
+        "stars": 122083,
+        "installs": 97168
       },
       "hasScripts": false,
       "fileCount": 3
+    },
+    {
+      "id": "security-threat-model",
+      "name": "Security threat model",
+      "description": "Write a threat model of a repository: trust boundaries, assets, attacker capabilities, abuse paths and mitigations, each tied to the code.",
+      "category": "security",
+      "source": {
+        "repo": "openai/skills",
+        "path": "skills/.curated/security-threat-model",
+        "ref": "main",
+        "commit": "49f948faa9258a0c61caceaf225e179651397431"
+      },
+      "license": "Apache-2.0",
+      "popularity": {
+        "stars": 29280,
+        "installs": 10117
+      },
+      "hasScripts": false,
+      "fileCount": 5
     },
     {
       "id": "diagram-design",
@@ -875,7 +1126,7 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 77725,
+        "stars": 77803,
         "installs": 37487
       },
       "hasScripts": true,
@@ -894,7 +1145,7 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 41785,
+        "stars": 41792,
         "installs": 35096
       },
       "hasScripts": true,
@@ -913,7 +1164,7 @@
       },
       "license": "MIT",
       "popularity": {
-        "stars": 76229,
+        "stars": 76264,
         "installs": 15292
       },
       "hasScripts": false,
@@ -937,6 +1188,25 @@
       },
       "hasScripts": false,
       "fileCount": 8
+    },
+    {
+      "id": "stop-slop",
+      "name": "Stop slop",
+      "description": "Remove predictable AI writing patterns from prose: filler phrases, formulaic structures, passive voice and vague claims.",
+      "category": "writing",
+      "source": {
+        "repo": "hardikpandya/stop-slop",
+        "path": ".",
+        "ref": "main",
+        "commit": "8da1f030185bdfe8471220585162991eaeb970e9"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 19388,
+        "installs": 21382
+      },
+      "hasScripts": false,
+      "fileCount": 6
     }
   ],
   "roles": [
