@@ -507,7 +507,10 @@ export function Popover({
     const panel = panelRef.current;
     if (!open || !visible || !panel || panel.contains(document.activeElement)) return;
     const items = Array.from(panel.querySelectorAll<HTMLElement>(POPOVER_FOCUSABLE));
-    (items.find((node) => node.matches("input, textarea, select")) ?? items[0])?.focus({ preventScroll: true });
+    // A panel may name its first control (`data-autofocus` on it or around it), so focus skips an ⓘ before it.
+    const named = panel.querySelector<HTMLElement>("[data-autofocus]");
+    const first = named?.matches(POPOVER_FOCUSABLE) ? named : named?.querySelector<HTMLElement>(POPOVER_FOCUSABLE);
+    (first ?? items.find((node) => node.matches("input, textarea, select")) ?? items[0])?.focus({ preventScroll: true });
   }, [open, visible]);
   const wasOpen = useRef(false);
   useLayoutEffect(() => {

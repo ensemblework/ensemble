@@ -118,6 +118,7 @@ test("Assign › More options › Team starts from the run profile, is for this 
     await act(async () => root.render(<QueryClientProvider client={client}><AssignDialog open onClose={() => {}} taskId="task-1" /></QueryClientProvider>));
     await settle();
     assert.match(button("More options").textContent ?? "", /Team · 1 role/, "the summary names the team while More options is closed");
+    assert.doesNotMatch(document.body.textContent ?? "", /changed/, "the profile's own team is no change");
     await act(async () => button("More options").click());
     await settle();
     const row = document.querySelector<HTMLElement>('[data-testid="assign-team"]')!;

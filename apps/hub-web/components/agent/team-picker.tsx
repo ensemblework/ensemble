@@ -59,6 +59,7 @@ export function TeamPicker({
       width={340}
       maxHeight={460}
       align="left"
+      fill={variant === "field"}
       trigger={(open, toggle) => {
         const shared = { type: "button" as const, onClick: toggle, "aria-haspopup": "dialog" as const, "aria-expanded": open, "data-testid": "team-picker" };
         if (variant === "chip") {
@@ -112,7 +113,9 @@ export function TeamChoices({
       <div className="flex items-center gap-2 pb-1 pl-3 pr-2.5 pt-2">
         <span className="min-w-0 flex-1 text-[12.5px] font-medium text-ink">Work as a team</span>
         <InfoTip text={TIP[scope]} label="About teams" />
-        <Toggle checked={on && roles.length > 0} disabled={!roles.length} onChange={(next) => onChange(switchTeam(value, next, roles))} label="Work as a team" />
+        <span className="inline-flex" data-autofocus>
+          <Toggle checked={on && roles.length > 0} disabled={!roles.length} onChange={(next) => onChange(switchTeam(value, next, roles))} label="Work as a team" />
+        </span>
       </div>
       <p className="px-3 pb-2 text-[11.5px] text-faint">The lead hands steps to the roles that are on.</p>
       <div role="list" aria-label="Roles" aria-disabled={!on || undefined} className={cx("border-t border-line py-1", !on && "opacity-50")}>

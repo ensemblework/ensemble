@@ -153,10 +153,10 @@ export function NewRoleMenu({ roles }: { roles: readonly RoleRecord[] }) {
           <div className="my-1 h-px bg-line" role="separator" />
           <div className="px-2 pb-0.5 pt-1.5 text-[11.5px] font-medium text-faint" aria-hidden>From a template</div>
           {templateRows(roles).map(({ template, added }) => (
-            <button key={template.id} type="button" role="menuitem" className="row-tile flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left" onClick={() => { close(); void fromTemplate(template); }}>
+            <button key={template.id} type="button" role="menuitem" className="row-tile flex w-full items-start gap-2 rounded-md px-2 py-1 text-left" onClick={() => { close(); void fromTemplate(template); }}>
               <span className="min-w-0 flex-1">
-                <span className="block text-[12.5px] font-medium">{template.name}</span>
-                <span className="block truncate text-[11.5px] text-faint">{template.summary}</span>
+                <span className="block text-[12.5px] font-medium leading-[18px]">{template.name}</span>
+                <span className="block truncate text-[11.5px] leading-4 text-faint">{template.summary}</span>
               </span>
               <span className={cx("mt-0.5 shrink-0 text-[11px] text-faint")}>{added ? "Added" : plural(template.skills.length, "skill")}</span>
             </button>
