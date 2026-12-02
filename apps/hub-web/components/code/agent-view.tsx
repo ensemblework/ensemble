@@ -61,7 +61,7 @@ import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "reac
 import { AgentIcon, EnsembleIcon } from "@/components/agent-icon";
 import { AgentActivityMark } from "../motion/agent-activity-mark";
 import { AgentPicker, TuningPicker, agentOptions, modelOf, type AgentChoice } from "@/components/agent/agent-picker";
-import { TeamPicker, useRoles } from "@/components/agent/team-picker";
+import { TeamPicker, useTeamRoles } from "@/components/agent/team-picker";
 import { ToolsPicker } from "@/components/agent/tools-picker";
 import { ChatText } from "@/components/chat-text";
 import { copyText } from "@/components/context-menu/builders";
@@ -1315,8 +1315,7 @@ function Composer({
   // yet. A thread that has turns and none with a team (from before teams, its last turn in a cloud, or sent
   // before the roles loaded) stays off. A change here becomes the project's default for its new threads,
   // saved once: when the picker closes or the message goes.
-  const roles = useRoles(!viewOnly);
-  const roleList = roles.data?.roles ?? [];
+  const roleList = useTeamRoles(!viewOnly);
   const codeProjects = useCodeProjects();
   const projectTeam = project ? (codeProjects.data?.projects.find((row) => row.id === project.id)?.team ?? null) : null;
   const team = teamChoice ?? threadTeam ?? (threadNew ? projectTeam : null) ?? TEAM_OFF;
@@ -1336,7 +1335,8 @@ function Composer({
       (error: Error) => toast(`New threads in ${project.name} keep their old team: ${error.message}`, { tone: "error" }),
     );
   };
-  // Not in an agent's cloud or a role's own thread, and only once there are roles to choose (the Skills module's Roles tab).
+  // Not in an agent's cloud or a role's own thread, and only once there are roles to choose (the Skills module's
+  // Roles tab, in your own space).
   const teamShown = !viewOnly && !threadChild && roleList.length > 0;
 
   const [text, setText] = useState("");

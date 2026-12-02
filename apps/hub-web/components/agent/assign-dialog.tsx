@@ -19,7 +19,7 @@ import { useToast } from "../toast";
 import { BetaTag, Dialog, InfoTip, Spinner, Toggle, cx } from "../ui";
 import { activeComputer } from "../settings/subscriptions";
 import { AgentPicker, TuningPicker, agentOptions, choiceLabel, modelOf, type AgentChoice } from "./agent-picker";
-import { TeamPicker, useRoles } from "./team-picker";
+import { TeamPicker, useTeamRoles } from "./team-picker";
 import { ToolsPicker } from "./tools-picker";
 import { plural } from "@/lib/format";
 import { TEAM_OFF, teamIsOn, teamMembers, teamToSend } from "@/lib/roles";
@@ -500,8 +500,8 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
   // A run that can work in a folder (a coding agent, a paired computer, this server, or the profile's folder) is a code run; otherwise research and writing on the server.
   const codeRun = usesSavedFolder || Boolean(codeEngine) || selectedDevice !== null || serverRunner;
   const kind: "research" | "code" = codeRun ? "code" : "research";
-  const roles = useRoles(open);
-  const roleList = roles.data?.roles ?? [];
+  // Teams are the space owner's: none in a space shared with you.
+  const roleList = useTeamRoles(open);
 
   // Earlier runs to continue: on the chosen computer (its folders are there), or on this server.
   const checkouts = useQuery({

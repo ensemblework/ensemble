@@ -260,3 +260,19 @@ test("a role's own thread, working for its lead, has no Team chip and its turns 
     fake.restore();
   }
 });
+
+test("in a space shared with you the composer has no Team chip", async () => {
+  const shared = { owner: { id: "owner-1", name: "Mira Chen", email: "mira@example.com", avatar: null }, role: "editor" };
+  const fake = server({ ...ANSWERS({ on: true, roleIds: ["lead", "b"] }), "/api/shell": { hostCode: true, modules: "code,skills,workspace", user: { name: "Dev Patel" }, space: { id: "s1", name: "Mira's space", shared } } });
+  const view = await mount();
+  try {
+    const open = [...view.host.querySelectorAll<HTMLElement>("button, a")].find((node) => node.textContent?.includes("Fix the totals"));
+    if (open) await act(async () => open.click());
+    await view.settle();
+    assert.equal(view.chip(), null);
+    assert.equal(fake.sent.some((call) => call.path === "/api/agent/assign" && "team" in call.body), false);
+  } finally {
+    await view.done();
+    fake.restore();
+  }
+});
