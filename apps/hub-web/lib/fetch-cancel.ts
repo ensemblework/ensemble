@@ -198,14 +198,30 @@ export function installFetchGuards(onNavigate: (pathname: string | null) => void
   const onClick = (event: MouseEvent) => {
     if (isAppNavigation(event)) onNavigate(clickPathname(event));
   };
-  const onPop = () => onNavigate(window.location.pathname);
+  const history = window.history;
+  const route = () => window.location.pathname + window.location.search;
+  let previousRoute = route();
+  const onPop = () => {
+    const next = route();
+    // Saving a file or finishing an upload pops a leave guard at the same URL.
+    // Its list refetch still belongs to the page on screen.
+    if (next === previousRoute) return;
+    previousRoute = next;
+    onNavigate(window.location.pathname);
+  };
 
-  const originalPush = history.pushState.bind(history);
-  history.pushState = ((...args: Parameters<History["pushState"]>) => {
+  const originalPush = history.pushState;
+  const originalReplace = history.replaceState;
+  history.pushState = (...args) => {
     const url = args[2];
     if (url != null && urlChanges(String(url))) onNavigate(pathnameOf(String(url)));
-    return originalPush(...args);
-  }) as History["pushState"];
+    originalPush.apply(history, args);
+    previousRoute = route();
+  };
+  history.replaceState = (...args) => {
+    originalReplace.apply(history, args);
+    previousRoute = route();
+  };
 
   window.addEventListener("pagehide", abortForUnload);
   window.addEventListener("beforeunload", onBeforeUnload);
@@ -216,6 +232,7 @@ export function installFetchGuards(onNavigate: (pathname: string | null) => void
 
   return () => {
     history.pushState = originalPush;
+    history.replaceState = originalReplace;
     window.removeEventListener("pagehide", abortForUnload);
     window.removeEventListener("beforeunload", onBeforeUnload);
     window.removeEventListener("pageshow", onPageShow);

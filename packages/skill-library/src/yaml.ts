@@ -86,18 +86,36 @@ export function parseYamlMap(text: string): { map: YamlMap; warnings: string[]; 
 
 export const isMap = (value: unknown): value is YamlMap => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
+/** Warnings kept for one text; past them, one line counts the rest. */
+export const YAML_WARNINGS_MAX = 50;
+/** Flow collections (`[`, `{`) nested deeper than this are refused: the reader would run out of stack. */
+export const FLOW_DEPTH_MAX = 64;
+
 class Parser {
   at = 0;
-  warnings: string[] = [];
   /** The top level's indentation, and the line each of its keys is on. */
   top = 0;
   keyLines: Record<string, number> = {};
+  private readonly kept: string[] = [];
+  private readonly seen = new Set<string>();
+  private more = 0;
   constructor(readonly lines: Line[]) {}
+
+  /** Each warning once, the first `YAML_WARNINGS_MAX` of them, then how many more. */
+  get warnings(): string[] {
+    return this.more ? [...this.kept, `And ${this.more.toLocaleString("en-US")} more front matter warnings.`] : this.kept;
+  }
+
+  private warn(warning: string) {
+    if (this.seen.has(warning)) return;
+    this.seen.add(warning);
+    if (this.kept.length < YAML_WARNINGS_MAX) this.kept.push(warning);
+    else this.more += 1;
+  }
 
   /** What strict YAML refuses, read as text: one warning per line. */
   private relaxed(no: number, what: string) {
-    const warning = `Read a front matter value ${what} as text (line ${no}).`;
-    if (!this.warnings.includes(warning)) this.warnings.push(warning);
+    this.warn(`Read a front matter value ${what} as text (line ${no}).`);
   }
 
   /** The next line with content, skipping blank and comment lines. */
@@ -120,7 +138,7 @@ class Parser {
       if (!match) throw new YamlError(`“${line.text.slice(0, 60)}” is not a key: value line`, line.no);
       const { key } = match;
       if (indent === this.top && !UNSAFE_KEYS.has(key) && !Object.hasOwn(this.keyLines, key)) this.keyLines[key] = line.no;
-      if (Object.hasOwn(out, key)) this.warnings.push(`The front matter sets “${key.slice(0, 60)}” twice; the last one is used.`);
+      if (Object.hasOwn(out, key)) this.warn(`The front matter sets “${key.slice(0, 60)}” twice; the last one is used.`);
       this.at += 1;
       const value = this.value(match.rest, indent, line.no);
       if (UNSAFE_KEYS.has(key)) continue;
@@ -149,15 +167,16 @@ class Parser {
 
   /** The value after `key:` or `- `, with the lines that belong to it. `indent` is the key's or dash's. */
   value(rest: string, indent: number, no: number): YamlValue {
-    let text = rest.replace(/^(?:![^\s]*|&[^\s]+)(?:[ \t]+|$)/, "").replace(/^(?:![^\s]*|&[^\s]+)(?:[ \t]+|$)/, "");
-    if (!text || text.startsWith("#")) {
+    let text = untagged(rest);
+    // A value that starts on a later line (after a tag or anchor alone on its line): a loop, never deeper calls.
+    while (!text || text.startsWith("#")) {
       const next = this.peek();
       if (next && next.indent === indent && isItem(next.text) && !this.inList(indent)) return this.list(indent);
       if (!next || next.indent <= indent) return null;
       if (isItem(next.text) || keyLine(next.text, next.no)) return this.block(next.indent);
-      // A scalar that starts on the next line.
       this.at += 1;
-      return this.value(next.text, indent, next.no);
+      text = untagged(next.text);
+      no = next.no;
     }
     if (/^[|>]/.test(text)) return this.blockScalar(text, indent, no);
     if (text.startsWith('"') || text.startsWith("'")) return this.quoted(text, indent, no);
@@ -221,6 +240,7 @@ class Parser {
     const parts: string[] = [];
     let part = first;
     let from = 1;
+    let outdented = false;
     for (;;) {
       const { end } = closingQuote(part, quote, from);
       if (end >= 0) {
@@ -233,7 +253,10 @@ class Parser {
       parts.push(part);
       const next = this.lines[this.at];
       if (!next) throw new YamlError("A quote is never closed", no);
-      if (next.text && next.indent <= indent) this.relaxed(no, "quoted over lines less indented than its key");
+      if (!outdented && next.text && next.indent <= indent) {
+        outdented = true;
+        this.relaxed(no, "quoted over lines less indented than its key");
+      }
       part = next.text;
       from = 0;
       this.at += 1;
@@ -272,6 +295,9 @@ class Parser {
   }
 }
 
+/** A value without the tag and anchor in front of it (`!!str`, `&name`), which are read as nothing. */
+const untagged = (value: string) => value.replace(/^(?:![^\s]*|&[^\s]+)(?:[ \t]+|$)/, "").replace(/^(?:![^\s]*|&[^\s]+)(?:[ \t]+|$)/, "");
+
 const isItem = (text: string) => text === "-" || /^-[ \t]/.test(text);
 
 /** Folded block lines: single breaks become spaces, blank lines stay breaks, more indented lines keep theirs. */
@@ -293,13 +319,34 @@ function foldBlank(lines: string[]): string {
   return out;
 }
 
-/** Line breaks inside a quoted scalar: a single one is a space, each blank line a break. */
+/** `text` without the spaces and tabs at its end: a loop, since a pattern ending in `[ \t]+$` scans a long run once from each of its starts. */
+function trimEndBlanks(text: string): string {
+  let end = text.length;
+  while (end > 0 && (text[end - 1] === " " || text[end - 1] === "\t")) end -= 1;
+  return text.slice(0, end);
+}
+
+/** Line breaks inside a quoted scalar: a single one is a space, each blank line a break. Joined once, at the end. */
 function foldQuoted(inner: string): string {
   if (!inner.includes("\n")) return inner;
-  return inner
-    .split("\n")
-    .map((line, index, all) => (index === 0 ? line.replace(/[ \t]+$/, "") : index === all.length - 1 ? line.replace(/^[ \t]+/, "") : line.trim()))
-    .reduce((text, line, index) => (index === 0 ? line : line ? (text.endsWith("\n") || !text ? `${text}${line}` : `${text} ${line}`) : `${text}\n`), "");
+  const lines = inner.split("\n");
+  const parts: string[] = [];
+  // Whether the text so far is empty, or ends with a break: the next line then needs no space before it.
+  let open = true;
+  for (const [index, raw] of lines.entries()) {
+    const line = index === 0 ? trimEndBlanks(raw) : index === lines.length - 1 ? raw.replace(/^[ \t]+/, "") : raw.trim();
+    if (index === 0) {
+      parts.push(line);
+      open = !line;
+    } else if (line) {
+      parts.push(open ? line : ` ${line}`);
+      open = false;
+    } else {
+      parts.push("\n");
+      open = true;
+    }
+  }
+  return parts.join("");
 }
 
 /**
@@ -386,6 +433,7 @@ class FlowScan {
 /** A flow collection: `[a, "b", {c: d}]`. */
 class Flow {
   at = 0;
+  private depth = 0;
   constructor(
     readonly text: string,
     readonly no: number,
@@ -404,6 +452,15 @@ class Flow {
   value(): YamlValue {
     this.space();
     const char = this.text[this.at];
+    if (char !== "[" && char !== "{") return this.scalar(false);
+    if (this.depth >= FLOW_DEPTH_MAX) throw new YamlError(`Lists and maps in [ ] or { } are nested over ${FLOW_DEPTH_MAX} deep`, this.no);
+    this.depth += 1;
+    const value = this.collection(char);
+    this.depth -= 1;
+    return value;
+  }
+
+  private collection(char: "[" | "{"): YamlValue {
     if (char === "[") {
       this.at += 1;
       const out: YamlValue[] = [];
@@ -419,30 +476,27 @@ class Flow {
         else if (this.text[this.at] !== "]") throw new YamlError("Expected , or ] in a list", this.no);
       }
     }
-    if (char === "{") {
-      this.at += 1;
-      const out: YamlMap = {};
-      for (;;) {
-        this.space();
-        if (this.text[this.at] === "}") {
-          this.at += 1;
-          return out;
-        }
-        const key = this.scalar(true);
-        this.space();
-        let value: YamlValue = null;
-        if (this.text[this.at] === ":") {
-          this.at += 1;
-          value = this.value();
-        }
-        const name = String(key ?? "");
-        if (!UNSAFE_KEYS.has(name)) out[name] = value;
-        this.space();
-        if (this.text[this.at] === ",") this.at += 1;
-        else if (this.text[this.at] !== "}") throw new YamlError("Expected , or } in a map", this.no);
+    this.at += 1;
+    const out: YamlMap = {};
+    for (;;) {
+      this.space();
+      if (this.text[this.at] === "}") {
+        this.at += 1;
+        return out;
       }
+      const key = this.scalar(true);
+      this.space();
+      let value: YamlValue = null;
+      if (this.text[this.at] === ":") {
+        this.at += 1;
+        value = this.value();
+      }
+      const name = String(key ?? "");
+      if (!UNSAFE_KEYS.has(name)) out[name] = value;
+      this.space();
+      if (this.text[this.at] === ",") this.at += 1;
+      else if (this.text[this.at] !== "}") throw new YamlError("Expected , or } in a map", this.no);
     }
-    return this.scalar(false);
   }
 
   private scalar(key: boolean): YamlValue {

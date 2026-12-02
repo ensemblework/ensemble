@@ -22,7 +22,7 @@ import { useWarmEditors } from "@/lib/warm";
 import { STATUS, plural } from "@/lib/format";
 import { Held } from "@/components/motion/held";
 import { SearchQuery } from "@/components/motion/search-query";
-import { MenuItem, PageHeader, Popover, Skeleton, useOverflowRight } from "../ui";
+import { MenuItem, Popover, Skeleton, useOverflowRight } from "../ui";
 import { LoadError } from "../load-error";
 import { ShareButton } from "../sharing/share-dialog";
 import { PagePeople } from "../sharing/page-people";
@@ -481,18 +481,8 @@ export function Board({ initialBoardLayout = null }: { initialBoardLayout?: Layo
   return (
     <div ref={boardRef} className="board-frame flex min-h-full min-w-0 flex-col" data-motion-slot="board.drag" data-dragging={dragId ? "1" : undefined}>
       <div className="board-chrome relative z-20 bg-bg">
-      <div className="px-4 pt-6 sm:px-6">
-        <PageHeader
-          title={shell.data?.labels?.board || "Task board"}
-          actions={
-            <span className="flex items-center gap-2">
-              {shell.data?.space ? <PagePeople kind="board" id={shell.data.space.id} /> : null}
-              {shell.data?.space ? <ShareButton target={{ kind: "board", resourceId: shell.data.space.id, title: shell.data.labels?.board || "Board" }} /> : null}
-            </span>
-          }
-        />
-      </div>
-      <div className="flex w-full min-w-0 flex-wrap items-center gap-2 px-4 pb-3 pt-2 sm:px-6">
+      <h1 className="sr-only">{shell.data?.labels?.board || "Task board"}</h1>
+      <div className="flex w-full min-w-0 flex-wrap items-center gap-2 px-4 pb-3 pt-4 sm:px-6">
         <SearchQuery
           className="w-full min-w-0 sm:w-64 sm:max-w-sm"
           pill
@@ -533,7 +523,11 @@ export function Board({ initialBoardLayout = null }: { initialBoardLayout?: Layo
         </select>
         {tasks.data ? <span className="text-[12.5px] text-muted">{plural(count, "task")}</span> : null}
         {picked.length > 0 && <span className="text-[12.5px] text-muted">{plural(picked.length, "selected task", "selected tasks")}</span>}
-        <div className="ml-auto flex flex-nowrap items-center gap-2" data-board-tools>
+        <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2" data-board-tools>
+          {shell.data?.space ? <>
+            <PagePeople kind="board" id={shell.data.space.id} />
+            <ShareButton compact target={{ kind: "board", resourceId: shell.data.space.id, title: shell.data.labels?.board || "Board" }} />
+          </> : null}
           <Popover
             align="right"
             width={220}

@@ -14,7 +14,6 @@ import { isHosted } from "../lib/hosted-access.js";
 import { isVisitor } from "../sharing/context.js";
 import { saveBase } from "../lib/save-conflict.js";
 import { sseHub } from "../lib/sse.js";
-import { notifySkillsChanged } from "../skills/notify.js";
 
 /** Settings › Account › You. Refused with a reason instead of saved, so a typo never becomes the stored value. */
 export function checkIdentityPatch(body: Record<string, unknown>): Record<string, unknown> {
@@ -74,7 +73,6 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
       throw error;
     }
     const modules = await setOwnModule(app.prisma, request.userId, body.id, body.on);
-    if (body.id === "skills") notifySkillsChanged(request.userId);
     return { modules };
   });
 }

@@ -14,9 +14,8 @@ import { SKILL_BODY_MAX, skillKind } from "@ensemble/shared-types";
 import { appendLedger } from "../lib/ledger.js";
 import { declareModule } from "../lib/module-gate.js";
 import { guardedSave, saveBase } from "../lib/save-conflict.js";
-import { actorFor } from "../sharing/context.js";
 import type { Prisma } from "@prisma/client";
-import { addLibrarySkills, isFetchedNote, recordUpstream, skillSummary, SUMMARY_SELECT, updateLibrarySkill } from "../skills/library.js";
+import { addLibrarySkills, guestName, isFetchedNote, LIBRARY_ITEMS_MAX, LIBRARY_REQUEST_BYTES_MAX, LIBRARY_UPDATE_BYTES_MAX, LibraryError, recordUpstream, replaceLibrarySkill, skillSummary, SUMMARY_SELECT, updateLibrarySkill } from "../skills/library.js";
 import { nextSlug, slugify, slugStem } from "../skills/slugs.js";
 import { KEEP_VERSIONS, trimVersions } from "../skills/versions.js";
 import { notifySkillsChanged } from "../skills/notify.js";
@@ -35,10 +34,8 @@ export const NEW_SKILL_BODY = ["## When to use", "", "", "## How I like it done"
 
 /** Who edited, for version history: a guest by name; the space's owner as "edited". */
 async function editNote(prisma: FastifyInstance["prisma"], userId: string): Promise<string> {
-  const guest = actorFor(userId);
-  if (!guest) return "edited";
-  const row = await prisma.user.findUnique({ where: { id: guest }, select: { name: true } });
-  return `edited by ${row?.name.trim() || "a guest"}`;
+  const guest = await guestName(prisma, userId);
+  return guest ? `edited by ${guest}` : "edited";
 }
 
 /** Machine-checkable rules live in frontmatter as `rules:` bullet lines. */
@@ -184,15 +181,29 @@ export async function skillRoutes(app: FastifyInstance): Promise<void> {
    * Adds skills the person's side fetched (`@ensemble/skill-library` readSkillSource) to the library,
    * turned on: `{items: [{body, source, license?, name?}]}` → `{added, already, errors}` (by item index).
    */
-  app.post("/api/skills/library", async (request) => {
-    const { items } = z.object({ items: z.array(z.unknown()).min(1) }).parse(request.body);
+  app.post("/api/skills/library", { bodyLimit: LIBRARY_REQUEST_BYTES_MAX }, async (request) => {
+    const { items } = z.object({ items: z.array(z.unknown()).min(1).max(LIBRARY_ITEMS_MAX, `Add at most ${LIBRARY_ITEMS_MAX} skills at a time.`) }).parse(request.body);
     return addLibrarySkills(prisma, { spaceId: request.userId, actor: "me" }, items);
   });
 
   /** A library skill's newer text from its source: `{body, source, license?, expectedVersion}` → a new version. */
-  app.post("/api/skills/:id/update", async (request) => {
+  app.post("/api/skills/:id/update", { bodyLimit: LIBRARY_UPDATE_BYTES_MAX }, async (request) => {
     const { id } = request.params as { id: string };
     return { skill: withKind(await updateLibrarySkill(prisma, { spaceId: request.userId, actor: "me" }, id, request.body)) };
+  });
+
+  /**
+   * "Replace yours" (a name in use in the Add dialog): a library skill takes another source's text and
+   * source, `{body, source, license?, expectedVersion}`; 409 `{error, id}` when another skill has that source.
+   */
+  app.post("/api/skills/:id/replace", { bodyLimit: LIBRARY_UPDATE_BYTES_MAX }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    try {
+      return { skill: withKind(await replaceLibrarySkill(prisma, { spaceId: request.userId, actor: "me" }, id, request.body)) };
+    } catch (error) {
+      if (error instanceof LibraryError && error.existingId) return reply.code(409).send({ error: error.message, id: error.existingId });
+      throw error;
+    }
   });
 
   /** The newest commit seen at a library skill's source: `{upstream: {commit, treeSha?, checkedAt}}`. */

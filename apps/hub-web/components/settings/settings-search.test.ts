@@ -44,6 +44,11 @@ test("the score prefers the label, then its start, then any word", () => {
 
 test("search leads only to what Settings draws: no morning brief, real tier pickers, and sections that are there", () => {
   assert.equal(searchSettings("morning brief").length, 0, "Notifications has no brief");
+  assert.equal(searchSettings("weekly recap").length, 0);
+  assert.ok(![...SETTINGS_DESTINATION_BY_ID.values()].some((row) => row.section === "recap-tiles"));
+  for (const hash of ["#recap-tiles", "#jump-recap-tiles-weekly-recap"]) {
+    assert.equal(parseSettingsLocation("", hash).tab, "account");
+  }
   const thinking = searchSettings("low model thinking")[0]!;
   assert.equal(SETTINGS_DESTINATION_BY_ID.get(thinking.anchor!)?.target, "Low model: thinking and context", "the picker's own label");
   assert.equal(SETTINGS_DESTINATION_BY_ID.get(searchSettings("max model")[0]!.anchor!)?.target, "Max model: agent and model");

@@ -7,8 +7,8 @@
 .location-parent { display: inline-flex; min-width: 28px; max-width: 45%; min-height: 28px; flex: 0 0 auto; align-items: center; gap: 6px; border-radius: 6px; padding: 0 5px; }
 .topbar-location [data-page-crumbs] > a:only-child { max-width: 100%; }
 @media (max-width: 767px) {
-  .topbar-location[data-detail] { gap: 4px; }
-  .topbar-location[data-detail] .shelf-space-trigger .sidebar-label,
+  .topbar-location { gap: 4px; }
+  .topbar-location .shelf-space-trigger .sidebar-label,
   .topbar-location [data-page-crumbs] > ol { display: none; }
   .topbar-location .location-parent { max-width: 100%; }
 }

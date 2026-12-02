@@ -15,12 +15,29 @@ test("the phone graph expands one item into readable linked items",async()=>{
  const host=document.createElement("div");document.body.append(host);const root=createRoot(host);let opened="";
  const nodes=[{id:"p",kind:"project",label:"Release",sub:"Project"},{id:"m",kind:"people",label:"Mira Chen",sub:"Designer"},{id:"other",kind:"people",label:"Sam Rivera",sub:"Unlinked"}];
  await act(async()=>root.render(<MobileGraph nodes={nodes} edges={[{source:"p",target:"m",kind:"member"}]} onOpen={node=>{opened=node.id;}}/>));
+ const search = host.querySelector("input")!;
+ await act(async () => {
+   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "Release");
+   search.dispatchEvent(new Event("input", { bubbles: true }));
+ });
+ assert.doesNotMatch(host.textContent ?? "", /Mira Chen/);
  const release=[...host.querySelectorAll("button")].find(button=>button.textContent?.includes("Release"))!;await act(async()=>release.click());
  assert.match(host.textContent??"",/Mira Chen/);assert.doesNotMatch(host.textContent??"",/Sam Rivera/);assert.match(host.textContent??"",/1 linked item(?!s)/);assert.doesNotMatch(host.textContent??"",/1 links/);
  const open=[...host.querySelectorAll("button")].find(button=>button.textContent==="Open Release")!;await act(async()=>open.click());assert.equal(opened,"p");await act(async()=>root.unmount());host.remove();
 });
 
-test("wheel scrolling in graph details is native while scrolling the canvas still zooms", async () => {
+test("the phone switches from its list to the canvas, keeps native detail scrolling, and restores the list", async () => {
+ const oldMedia = window.matchMedia;
+ window.matchMedia = (media): MediaQueryList => ({
+   media,
+   matches: media === "(max-width: 639px)",
+   onchange: null,
+   addListener() {},
+   removeListener() {},
+   addEventListener() {},
+   removeEventListener() {},
+   dispatchEvent() { return true; },
+ });
  const oldFetch = globalThis.fetch;
  const oldObserver = globalThis.ResizeObserver;
  const getContext = Object.getOwnPropertyDescriptor(window.HTMLCanvasElement.prototype, "getContext")!;
@@ -37,6 +54,13 @@ test("wheel scrolling in graph details is native while scrolling the canvas stil
  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
  try {
   await act(async () => root.render(<AppRouterContext.Provider value={router}><QueryClientProvider client={client}><GraphTab contextNodes={extras} mockServices={services} /></QueryClientProvider></AppRouterContext.Provider>));
+  const listSearch = host.querySelector<HTMLInputElement>('[aria-label="Search graph"]')!;
+  assert.ok(listSearch);
+  assert.equal(host.querySelector("canvas"), null);
+  const showGraph = [...host.querySelectorAll("button")].find((button) => button.textContent === "Show graph")!;
+  await act(async () => showGraph.click());
+  const showList = [...host.querySelectorAll("button")].find((button) => button.textContent === "Show list")!;
+  assert.equal(document.activeElement, showList);
   const find = host.querySelector<HTMLInputElement>('[aria-label="Find in graph"]')!;
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(find, "Launch"); find.dispatchEvent(new Event("input", { bubbles: true })); });
   await act(async () => find.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
@@ -48,9 +72,13 @@ test("wheel scrolling in graph details is native while scrolling the canvas stil
   const zoom = new window.WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true });
   await act(async () => host.querySelector("canvas")!.dispatchEvent(zoom));
   assert.equal(zoom.defaultPrevented, true, "the canvas still owns its zoom gesture");
+  await act(async () => showList.click());
+  assert.equal(host.querySelector("canvas"), null);
+  assert.equal(document.activeElement, showGraph);
+  assert.equal(listSearch.closest("[hidden]"), null);
  } finally {
   await act(async () => root.unmount()); host.remove(); client.clear();
-  globalThis.fetch = oldFetch; globalThis.ResizeObserver = oldObserver;
+  globalThis.fetch = oldFetch; globalThis.ResizeObserver = oldObserver; window.matchMedia = oldMedia;
   Object.defineProperty(window.HTMLCanvasElement.prototype, "getContext", getContext);
  }
 });

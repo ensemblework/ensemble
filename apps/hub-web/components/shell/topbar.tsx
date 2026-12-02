@@ -23,31 +23,36 @@ import { useDesktopParam } from "@/lib/desktop-param";
 import { PageCrumbs, type Crumb } from "../pages/page-crumbs";
 import { BoardLocation, NoteLocation, TaskLocation } from "./detail-location";
 
-const TITLES: Array<[string, string]> = [
-  ["/today", "Today"],
-  ["/pages", "Pages"],
-  ["/shared", "Shared with you"],
-  ["/board", "Task board"],
-  ["/needs-me", "Needs me"],
-  ["/runs", "Runs"],
-  ["/context", "Context"],
-  ["/skills", "Skills"],
-  ["/workspace", "Runs"],
-  ["/code", "Agents"],
-  ["/diagrams", "Diagrams"],
-  ["/plots", "Plots"],
-  ["/files", "Files"],
-  ["/metrics", "Metrics"],
-  ["/connect", "Connect"],
-  ["/meetings", "Meeting notes"],
-  ["/routines", "Routines"],
-  ["/recap", "Weekly recap"],
-  ["/settings", "Settings"],
-  ["/tasks", "Task"],
-  ["/start", "Start"],
-  ["/trash", "Trash"],
-  ["/completed", "Completed"],
-];
+const SECTION_TITLES: Record<string, string> = {
+  today: "Today",
+  pages: "Pages",
+  shared: "Shared with you",
+  "shared-by-me": "Shared by me",
+  board: "Task board",
+  "needs-me": "Needs me",
+  runs: "Runs",
+  context: "Context",
+  skills: "Skill library",
+  workspace: "Runs",
+  code: "Agents",
+  diagrams: "Diagrams",
+  plots: "Plots",
+  files: "Files",
+  metrics: "Metrics",
+  connect: "Connect",
+  meetings: "Meeting notes",
+  routines: "Routines",
+  recap: "Weekly recap",
+  settings: "Settings",
+  tasks: "Task",
+  start: "Start",
+  trash: "Trash",
+  completed: "Completed",
+  marketplace: "Templates",
+  welcome: "Welcome",
+  projects: "Projects",
+  spaces: "Spaces",
+};
 
 const DETAIL_PARENTS: Record<string, Crumb> = {
   files: { href: "/files", label: "Files" },
@@ -126,10 +131,10 @@ export function TopBar({ onToggleSidebar, drawerOpen = false }: { onToggleSideba
   const redoName = canRedo ? undoButtonLabel("Redo", shell.data?.redoLabel) : "Nothing to redo";
   // Connected apps are the owner's: someone a space is shared with does not fetch them.
   const guest = Boolean(shell.data?.space?.shared);
-  const title = TITLES.find(([prefix]) => pathname.startsWith(prefix))?.[1] ?? "Ensemble";
   const webShelf = !desktopExport();
   const params = useSearchParams();
   const [, section = "", segment] = pathname.split("/");
+  const title = (section === "board" && shell.data?.labels?.board) || SECTION_TITLES[section] || "Ensemble";
   const detailId = useDesktopParam(segment);
   const boardId = section === "board" ? params.get("board") : null;
   const parent = segment ? DETAIL_PARENTS[section] : undefined;
@@ -173,13 +178,13 @@ export function TopBar({ onToggleSidebar, drawerOpen = false }: { onToggleSideba
   }, [undo, redo]);
 
   return (
-    <header className={cx("topbar relative grid h-11 shrink-0 items-center gap-3 border-b border-line px-3", webShelf ? "grid-cols-[minmax(0,1fr)_auto]" : "grid-cols-[minmax(0,1fr)_minmax(0,30%)_minmax(max-content,1fr)] max-md:grid-cols-[minmax(0,1fr)_auto_auto]")}>
+    <header className={cx("topbar relative grid h-11 shrink-0 items-center gap-1.5 border-b border-line px-2 sm:gap-3 sm:px-3", webShelf ? "grid-cols-[minmax(0,1fr)_auto]" : "grid-cols-[minmax(0,1fr)_minmax(0,30%)_minmax(max-content,1fr)] max-md:grid-cols-[minmax(0,1fr)_auto_auto]")}>
       <div className="topbar-location flex min-w-0 items-center gap-2" data-detail={location ? "" : undefined}>
         <button type="button" className="topbar-sidebar-toggle icon-btn" onClick={onToggleSidebar} aria-label="Toggle sidebar" aria-expanded={sidebarExpanded}>
           <Menu size={16} />
         </button>
         {webShelf ? <><SpaceSwitcher breadcrumb />{!location && <span aria-hidden className="hidden text-faint sm:block">/</span>}</> : <HomeLogoLink size={24} wordmark={false} className="md:hidden" />}
-        {location ?? <div className="hidden min-w-0 truncate text-[13.5px] font-medium sm:block">{title}</div>}
+        {location ?? <span aria-current="page" title={title} className="min-w-0 truncate text-[13.5px] font-semibold">{title}</span>}
         <SharedBadge />
       </div>
       {!webShelf && <div className="flex min-w-0 justify-center">

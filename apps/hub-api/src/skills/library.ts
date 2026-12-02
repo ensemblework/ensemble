@@ -13,14 +13,18 @@ import { spdxId } from "@ensemble/skill-library/license";
 import { catalogSkill } from "@ensemble/skill-library/catalog";
 import { appendLedger } from "../lib/ledger.js";
 import { lockUserTransaction } from "../lib/user-lock.js";
+import { actorFor } from "../sharing/context.js";
 import { notifySkillsChanged } from "./notify.js";
 import { nextSlug, slugify, slugStem } from "./slugs.js";
 import { KEEP_VERSIONS, trimVersions } from "./versions.js";
 
 type Db = PrismaClient;
 
-/** Skills one request may add. */
+/** Skills one request may add, and the request's size: what `ensemble skills add` sends in one batch fits under it. */
 export const LIBRARY_ITEMS_MAX = 50;
+export const LIBRARY_REQUEST_BYTES_MAX = 4 * 1024 * 1024;
+/** One update or replace: a skill's text (100,000 characters) and its file list fit in far less. */
+export const LIBRARY_UPDATE_BYTES_MAX = 1024 * 1024;
 const NAME_MAX = 200;
 const DESCRIPTION_MAX = 2000;
 const LICENSE_MAX = 200;
@@ -36,12 +40,15 @@ export const LibraryItem = z.object({
 });
 export type LibraryItem = z.infer<typeof LibraryItem>;
 
-export type LibraryActor = { spaceId: string; actor: Actor };
+/** Where and by whom: the space, the ledger's actor, and the key's name when an editor's key adds. */
+export type LibraryActor = { spaceId: string; actor: Actor; key?: string };
 
 export class LibraryError extends Error {
   constructor(
     message: string,
     readonly statusCode: number,
+    /** The skill already there, when that is why (a replace whose source another skill has). */
+    readonly existingId?: string,
   ) {
     super(message);
   }
@@ -56,9 +63,22 @@ export function sourceLabel(source: SkillSourceValue): string {
   return "pasted text";
 }
 
-/** The note on a version Ensemble fetched: "Added from …" or "Updated from …". */
-const FETCHED = /^(?:Added|Updated) from /;
+/** The note on a version Ensemble fetched: "Added from …", "Updated from …" or "Replaced with …". */
+const FETCHED = /^(?:(?:Added|Updated) from|Replaced with) /;
 export const isFetchedNote = (note: string | null | undefined) => FETCHED.test(note ?? "");
+
+/**
+ * Someone the space is shared with, by name, when they are the one asking; null for the space's owner.
+ * Version notes name them ("edited by Ana", "Updated from … by Ana"), so the owner sees whose change it was.
+ */
+export async function guestName(prisma: Pick<Db, "user">, spaceId: string): Promise<string | null> {
+  const guest = actorFor(spaceId);
+  if (!guest) return null;
+  const row = await prisma.user.findUnique({ where: { id: guest }, select: { name: true } });
+  return row?.name.trim() || "a guest";
+}
+
+const byGuest = (name: string | null) => (name ? ` by ${name}` : "");
 
 /** The key two adds of one skill share: its repository and folder (and file, for a skill read from one file), or its address. */
 function sameSource(source: SkillSourceValue): string | null {
@@ -234,7 +254,7 @@ export async function addLibrarySkills(prisma: Db, who: LibraryActor, items: unk
       if (created.made.length) notifySkillsChanged(who.spaceId);
       for (const { skill } of created.made) {
         const source = storedSource(skill.source)!;
-        await appendLedger({ userId: who.spaceId, actor: who.actor, action: "skill.add", payload: { id: skill.id, source: source.kind, ...(source.kind === "github" ? { repo: source.repo, path: source.path, commit: source.commit } : {}), ...(source.kind === "url" ? { url: source.url } : {}) } });
+        await appendLedger({ userId: who.spaceId, actor: who.actor, action: "skill.add", payload: { id: skill.id, source: source.kind, ...(source.kind === "github" ? { repo: source.repo, path: source.path, commit: source.commit } : {}), ...(source.kind === "url" ? { url: source.url } : {}), ...(who.key ? { key: who.key } : {}) } });
       }
       return result;
     } catch (error) {
@@ -254,13 +274,14 @@ export const LibraryUpdate = z.object({
 
 /**
  * Replaces a library skill's text with a newer one from its source, as a new version ("Updated from
- * obra/superpowers · 22f0b46"); the old text stays in version history. Clears `edited` and the
- * update seen upstream.
+ * obra/superpowers · 22f0b46", and "by <name>" when someone it is shared with did it); the old text
+ * stays in version history. Clears `edited` and the update seen upstream.
  */
 export async function updateLibrarySkill(prisma: Db, who: LibraryActor, id: string, input: unknown) {
   const update = LibraryUpdate.parse(input);
   const read = readSkill({ body: update.body, source: update.source, license: update.license });
   if ("error" in read) throw new LibraryError(`This text is not a skill: ${read.error}`, 400);
+  const by = byGuest(await guestName(prisma, who.spaceId));
   let changed = false;
   const skill = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM skills WHERE id = ${id} AND user_id = ${who.spaceId} FOR UPDATE`;
@@ -285,7 +306,7 @@ export async function updateLibrarySkill(prisma: Db, who: LibraryActor, id: stri
       },
     });
     if (changed) {
-      await tx.skillVersion.create({ data: { skillId: id, version: next.version, body: update.body, note: `Updated from ${sourceLabel(update.source)}`, source: update.source as Prisma.InputJsonValue } });
+      await tx.skillVersion.create({ data: { skillId: id, version: next.version, body: update.body, note: `Updated from ${sourceLabel(update.source)}${by}`, source: update.source as Prisma.InputJsonValue } });
       await trimVersions(tx, id);
     }
     return tx.skill.findUniqueOrThrow({ where: { id }, include: { versions: { orderBy: { version: "desc" }, take: KEEP_VERSIONS } } });
@@ -293,6 +314,56 @@ export async function updateLibrarySkill(prisma: Db, who: LibraryActor, id: stri
   if (changed) {
     await appendLedger({ userId: who.spaceId, actor: who.actor, action: "skill.update", payload: { id, version: skill.version, ...(update.source.kind === "github" ? { repo: update.source.repo, commit: update.source.commit } : {}) } });
   }
+  notifySkillsChanged(who.spaceId);
+  return skill;
+}
+
+/**
+ * "Replace yours" in the Add dialog (a name in use): a library skill takes another source's text, as a
+ * new version noted "Replaced with obra/superpowers · 22f0b46" (with "by <name>" for someone it is
+ * shared with); the old text stays in history. Only a library skill, only from the version on screen
+ * (`expectedVersion`), and never a source another library skill of the space already has (409 with
+ * that skill's id). Clears `edited` and the upstream.
+ */
+export async function replaceLibrarySkill(prisma: Db, who: LibraryActor, id: string, input: unknown) {
+  const update = LibraryUpdate.parse(input);
+  const read = readSkill({ body: update.body, source: update.source, license: update.license });
+  if ("error" in read) throw new LibraryError(`This text is not a skill: ${read.error}`, 400);
+  const key = sameSource(update.source);
+  const by = byGuest(await guestName(prisma, who.spaceId));
+  const skill = await prisma.$transaction(async (tx) => {
+    await lockUserTransaction(tx, who.spaceId);
+    await tx.$queryRaw`SELECT id FROM skills WHERE id = ${id} AND user_id = ${who.spaceId} FOR UPDATE`;
+    const current = await tx.skill.findFirst({ where: { id, userId: who.spaceId, deletedAt: null } });
+    if (!current) throw new LibraryError("Skill not found.", 404);
+    if (current.provenance !== "library") throw new LibraryError("Only a skill added from a source can be replaced with another.", 400);
+    if (current.version !== update.expectedVersion) throw new LibraryError("The skill changed. Read it again before replacing it.", 409);
+    if (key) {
+      const others = await tx.skill.findMany({ where: { userId: who.spaceId, provenance: "library", deletedAt: null, id: { not: id } }, select: { id: true, source: true } });
+      const taken = others.find((row) => {
+        const source = storedSource(row.source);
+        return source !== null && sameSource(source) === key;
+      });
+      if (taken) throw new LibraryError("Another skill in your library comes from that source.", 409, taken.id);
+    }
+    const next = await tx.skill.update({
+      where: { id },
+      data: {
+        body: update.body,
+        version: current.version + 1,
+        description: read.description,
+        license: read.license,
+        source: update.source as Prisma.InputJsonValue,
+        fetchedAt: new Date(),
+        upstream: Prisma.DbNull,
+        edited: false,
+      },
+    });
+    await tx.skillVersion.create({ data: { skillId: id, version: next.version, body: update.body, note: `Replaced with ${sourceLabel(update.source)}${by}`, source: update.source as Prisma.InputJsonValue } });
+    await trimVersions(tx, id);
+    return tx.skill.findUniqueOrThrow({ where: { id }, include: { versions: { orderBy: { version: "desc" }, take: KEEP_VERSIONS } } });
+  });
+  await appendLedger({ userId: who.spaceId, actor: who.actor, action: "skill.replace", payload: { id, version: skill.version, source: update.source.kind, ...(update.source.kind === "github" ? { repo: update.source.repo, path: update.source.path, commit: update.source.commit } : {}) } });
   notifySkillsChanged(who.spaceId);
   return skill;
 }
