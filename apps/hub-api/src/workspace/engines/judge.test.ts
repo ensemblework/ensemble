@@ -1028,7 +1028,7 @@ test("Claude Code's sandbox keeps a read-only run's folder unwritable", async ()
   const paths = await engineSandboxPaths(run as never);
   assert.deepEqual(paths.readOnly, ["/work/app"]);
   const filesystem = claudeFilesystem({ access: paths.access, home: "/home/mira", writable: paths.writable, closed: [], readOnly: paths.readOnly });
-  assert.ok(filesystem.denyWrite.includes("/work/app"), "the folder is on the sandbox's deny list, not only off its allow list");
+  assert.ok(filesystem.denyWrite?.includes("/work/app"), "the folder is on the sandbox's deny list, not only off its allow list");
   assert.equal(filesystem.allowWrite.includes("/work/app"), false);
   assert.deepEqual((await engineSandboxPaths({ ...run, accessMode: "auto" } as never)).readOnly, []);
 });
