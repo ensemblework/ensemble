@@ -7,6 +7,7 @@ export type {
   SkillKind,
   SkillManifest,
   SkillManifestEntry,
+  SkillManifestSpace,
   SkillProvenance,
   SkillSource,
   SkillUpstream,

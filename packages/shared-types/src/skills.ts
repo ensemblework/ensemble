@@ -148,13 +148,28 @@ export const SkillManifestEntry = z.object({
   version: z.number().int().positive(),
   /** SHA-256 of the body. */
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  /** Characters in the body. */
+  size: z.number().int().nonnegative().optional(),
   manualOnly: z.boolean().optional(),
   source: SkillSource.optional(),
+  license: z.string().max(200).nullable().optional(),
 });
 export type SkillManifestEntry = z.infer<typeof SkillManifestEntry>;
 
+export const SkillManifestSpace = z.object({
+  spaceId: z.string(),
+  name: z.string().optional(),
+  /** "Let editors find my skills" in that space (Settings › Connections); absent means on. */
+  findSkills: z.boolean().optional(),
+  /** The space a key acts in when a call names none. */
+  default: z.boolean().optional(),
+  skills: z.array(SkillManifestEntry),
+});
+export type SkillManifestSpace = z.infer<typeof SkillManifestSpace>;
+
+/** The enabled skills of every space a key or computer reaches; `etag` is the SHA-256 of `spaces`. */
 export const SkillManifest = z.object({
   etag: z.string(),
-  spaces: z.array(z.object({ spaceId: z.string(), skills: z.array(SkillManifestEntry) })),
+  spaces: z.array(SkillManifestSpace),
 });
 export type SkillManifest = z.infer<typeof SkillManifest>;
