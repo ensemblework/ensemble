@@ -223,7 +223,7 @@ export function ModelsSection({ settings, patch }: Props) {
                   <span className="flex items-center gap-1.5">
                     Runs tasks in
                     <InfoTip
-                      text={`Tasks this tier's agent does, with Auto (Assign, Quick assign, the assistant and its routines): on your computer, or in ${CLOUD_OFFERS[value.provider].name} on your plan, started from a computer that starts cloud runs and kept going when it is off. Without one that can start it now, they run on the computer. Chats and automations that use this model are unchanged.`}
+                      text={`Tasks this tier's agent does, with Auto (Assign, Quick assign, the assistant and its routines): on your computer, or in ${CLOUD_OFFERS[value.provider].name} on your plan, started from a computer that starts cloud runs and kept going when it is off. Without one that can start it now, they run on the computer. ${CLOUD_OFFERS[value.provider].tuning} Chats and automations that use this model are unchanged.`}
                     />
                   </span>
                   <Segmented

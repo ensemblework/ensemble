@@ -63,7 +63,7 @@ function ProfileEditor({ profile, onChange }: { profile: RunProfile; onChange: (
           <div className="min-w-0 flex-1">
             <AgentPicker label={`${profile.name}: agent and model`} agents={agents} value={choice} auto={{ text: "uses Settings → Models for the task's complexity", choice: null }} onChange={(next) => { const fields = agentFields(next); set(isCloudAgent(fields.engine) ? fields : { ...fields, target: undefined, cloud: undefined }); }} />
           </div>
-          {choice && !inCloud ? <TuningPicker label={`${profile.name}: thinking and context`} value={choice} model={modelOf(agents, choice)} onChange={(next) => set(agentFields(next))} /> : null}
+          {choice ? <TuningPicker label={`${profile.name}: thinking and context`} value={choice} model={modelOf(agents, choice)} onChange={(next) => set(agentFields(next))} /> : null}
         </div>
       </div>
       {devices.data ? (
@@ -83,7 +83,7 @@ function ProfileEditor({ profile, onChange }: { profile: RunProfile; onChange: (
       {cloudEngine ? (
         <div>
           <div className="mb-1 flex items-center gap-1.5 font-medium text-muted">
-            Runs in <InfoTip text={`${CLOUD_OFFERS[cloudEngine].name} runs on your plan in the vendor's cloud. The computer above starts it and syncs it; it keeps going when that computer is off. ${CLOUD_OFFERS[cloudEngine].usage}`} />
+            Runs in <InfoTip text={`${CLOUD_OFFERS[cloudEngine].name} runs on your plan in the vendor's cloud. The computer above starts it and syncs it; it keeps going when that computer is off. ${CLOUD_OFFERS[cloudEngine].tuning} ${CLOUD_OFFERS[cloudEngine].usage}`} />
           </div>
           <Choice
             label={`${profile.name}: runs in`}

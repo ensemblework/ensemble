@@ -10,10 +10,14 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before, beforeEach } from "node:test";
-import type { CloudRunState } from "@ensemble/shared-types";
+import type { CloudRunState, SubscriptionAgent } from "@ensemble/shared-types";
 import { forgetExecutablesForTests } from "../workspace/policy.js";
 import { forgetCloudJournalForTests, startCloudRun, syncCloudRuns, type CloudSink } from "./computer/run.js";
 import { detectCopilotCloud, useCopilotWebCheck, type CopilotWeb } from "./computer/copilot.js";
+import { detectCodexCloud, startCodexCloud } from "./computer/codex.js";
+import { startCursorCloud } from "./computer/cursor.js";
+import { setCredentialResolverForTests } from "../runtime/credentials.js";
+import type { HandoffOpen } from "../workspace/handoff.js";
 import { agentTaskPullRequest, GITHUB_CONNECT, readAgentTask, startAgentTask } from "./agent-tasks.js";
 
 const FAKE_CODEX = String.raw`#!/usr/bin/env node
@@ -24,6 +28,13 @@ const args = process.argv.slice(2);
 state.calls.push(args.join(" "));
 const save = () => writeFileSync(file, JSON.stringify(state));
 const after = (flag) => args[args.indexOf(flag) + 1];
+// Codex 0.175 and later: no codex cloud; --cloud opens its own screen.
+if (process.env.STANDIN_CODEX_RETIRED === "1") {
+  save();
+  if (args[0] === "--help") { process.stdout.write("Usage: codex [OPTIONS] [PROMPT]\n      --cloud  Open the session on Codex Cloud\n      --env <ENV_ID>\n"); process.exit(0); }
+  if (args[0] === "cloud") { process.stderr.write("error: unrecognized subcommand 'cloud'\n\nUsage: codex [OPTIONS] [PROMPT]\n"); process.exit(2); }
+  process.exit(1);
+}
 if (args[0] !== "cloud") { save(); process.exit(2); }
 if (args[1] === "list") {
   save();
@@ -113,18 +124,20 @@ function webStandIn() {
 
 let root = "";
 const TOKEN_ENV = ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"] as const;
-const saved: Record<string, string | undefined> = { PATH: process.env.PATH, STANDIN_STATE: process.env.STANDIN_STATE, STANDIN_GH: process.env.STANDIN_GH, STANDIN_GH_LOGIN: process.env.STANDIN_GH_LOGIN, ENSEMBLE_REMOTE_STATE_DIR: process.env.ENSEMBLE_REMOTE_STATE_DIR };
+const saved: Record<string, string | undefined> = { PATH: process.env.PATH, STANDIN_STATE: process.env.STANDIN_STATE, STANDIN_GH: process.env.STANDIN_GH, STANDIN_GH_LOGIN: process.env.STANDIN_GH_LOGIN, STANDIN_CODEX_RETIRED: process.env.STANDIN_CODEX_RETIRED, DISPLAY: process.env.DISPLAY, ENSEMBLE_REMOTE_STATE_DIR: process.env.ENSEMBLE_REMOTE_STATE_DIR };
 for (const key of TOKEN_ENV) saved[key] = process.env[key];
 const realFetch = globalThis.fetch;
 
 /**
  * GitHub's agent tasks API as far as these runs go (docs.github.com/rest/agent-tasks): tasks by repository, a pull
- * request once one is done, and a plan that refuses to start tasks for some tokens. It records which token each call used.
+ * request once one is done, a plan that refuses to start tasks for some tokens, and only some models for the cloud
+ * agent. It records which token each call used.
  */
 const github = {
-  tasks: new Map<string, { id: string; repo: string; state: string; prompt: string; base: string | null; pull: number | null }>(),
+  tasks: new Map<string, { id: string; repo: string; state: string; prompt: string; base: string | null; pull: number | null; model: string | null }>(),
   calls: [] as Array<{ method: string; path: string; token: string }>,
   refuseStart: new Set<string>(),
+  models: new Set(["claude-opus-4.6", "gpt-5.4"]),
 };
 async function githubStandIn(input: string | URL | Request, init?: RequestInit): Promise<Response> {
   const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
@@ -139,9 +152,10 @@ async function githubStandIn(input: string | URL | Request, init?: RequestInit):
   const start = /^\/agents\/repos\/([^/]+)\/([^/]+)\/tasks$/.exec(url.pathname);
   if (start && method === "POST") {
     if (github.refuseStart.has(token)) return json(403, { message: "Starting tasks through the API needs Copilot Business or Enterprise" });
-    const body = JSON.parse(String(init?.body)) as { prompt: string; base_ref?: string };
+    const body = JSON.parse(String(init?.body)) as { prompt: string; base_ref?: string; model?: string };
+    if (body.model && !github.models.has(body.model)) return json(422, { message: "Validation Failed", errors: [{ message: `Model ${body.model} is not available for Copilot cloud agent` }] });
     const id = `task-${github.tasks.size + 1}`;
-    github.tasks.set(id, { id, repo: `${start[1]}/${start[2]}`, state: "queued", prompt: body.prompt, base: body.base_ref ?? null, pull: null });
+    github.tasks.set(id, { id, repo: `${start[1]}/${start[2]}`, state: "queued", prompt: body.prompt, base: body.base_ref ?? null, pull: null, model: body.model ?? null });
     return json(201, { id, html_url: `https://github.com/${start[1]}/${start[2]}/tasks/${id}`, state: "queued", name: "Fix login" });
   }
   const read = /^\/agents\/repos\/([^/]+)\/([^/]+)\/tasks\/([^/]+)$/.exec(url.pathname);
@@ -176,6 +190,7 @@ beforeEach(() => {
   rmSync(join(root, "state"), { recursive: true, force: true });
   for (const key of TOKEN_ENV) delete process.env[key];
   delete process.env.STANDIN_GH_LOGIN;
+  delete process.env.STANDIN_CODEX_RETIRED;
   github.tasks.clear();
   github.calls.length = 0;
   github.refuseStart.clear();
@@ -353,4 +368,72 @@ test("a run that cannot start ends at once with why, and a run cut off while sta
   assert.equal(end.body.outcome, "failed");
   assert.match(String(end.body.summary), /in case it started there/);
   assert.equal(existsSync(process.env.STANDIN_STATE!) && codexState().calls.some((call) => call.startsWith("cloud exec")), false, "nothing was started for it");
+});
+
+test("Copilot's cloud agent starts with the model picked, and with GitHub's own choice when it does not offer that one", async () => {
+  process.env.COPILOT_GITHUB_TOKEN = "github_pat_copilot";
+  const web = webStandIn();
+  web.runs.set("job-8", { state: null, ended: false, cancel: false, agent: "copilot-cli", claimedAt: new Date().toISOString() });
+  await startCloudRun(web.sink, { ...spec("job-8"), model: "claude-opus-4.6", reasoningEffort: "xhigh", contextTier: "long_context" }, { agent: "copilot-cli" });
+  const taken = web.sent[0]!.body.cloud as CloudRunState;
+  assert.deepEqual([github.tasks.get("task-1")?.model, taken.model, taken.modelSkipped], ["claude-opus-4.6", "claude-opus-4.6", null]);
+
+  web.runs.set("job-9", { state: null, ended: false, cancel: false, agent: "copilot-cli", claimedAt: new Date().toISOString() });
+  await startCloudRun(web.sink, { ...spec("job-9"), model: "gpt-6.1-terra" }, { agent: "copilot-cli" });
+  const skipped = web.sent.filter((row) => row.id === "job-9")[0]!.body.cloud as CloudRunState;
+  assert.deepEqual([github.tasks.get("task-2")?.model, skipped.model, skipped.modelSkipped, skipped.status], [null, null, "gpt-6.1-terra", "running"]);
+  assert.equal(github.calls.filter((call) => call.method === "POST").length, 3, "the refused model, then GitHub's choice");
+
+  web.runs.set("job-10", { state: null, ended: false, cancel: false, agent: "copilot-cli", claimedAt: new Date().toISOString() });
+  await startCloudRun(web.sink, { ...spec("job-10"), model: "default" }, { agent: "copilot-cli" });
+  assert.equal(github.tasks.get("task-3")?.model, null, "the agent's default asks for no model");
+});
+
+test("Cursor's cloud agents start with the model picked, and with the account's default when Cursor does not offer that one", async () => {
+  const realFetch = globalThis.fetch;
+  const bodies: Array<{ model?: string }> = [];
+  setCredentialResolverForTests(async (_user, provider) => ({ provider, secret: provider === "cursor" ? "key_cursor" : "", source: "you", baseUrl: null }));
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    if (url.hostname !== "api.cursor.com") return realFetch(input, init);
+    const body = JSON.parse(String(init?.body)) as { model?: string };
+    bodies.push(body);
+    if (body.model && body.model !== "claude-4.5-sonnet") return new Response(JSON.stringify({ error: `Model ${body.model} is not available` }), { status: 400 });
+    return new Response(JSON.stringify({ id: `bc-${bodies.length}`, status: "CREATING", target: { branchName: "cursor/fix-login" } }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const repo = { repo: "octo/app", folder: null, base: "main", unpushed: 0 };
+    const taken = await startCursorCloud({ prompt: "Fix login", repo, pullRequest: true, model: "claude-4.5-sonnet" });
+    assert.deepEqual([bodies.at(-1)?.model, taken.model, taken.modelSkipped], ["claude-4.5-sonnet", "claude-4.5-sonnet", null]);
+    const skipped = await startCursorCloud({ prompt: "Fix login", repo, pullRequest: true, model: "sonnet-4.5-thinking" });
+    assert.deepEqual([bodies.at(-1)?.model, skipped.model, skipped.modelSkipped, skipped.ref], [undefined, null, "sonnet-4.5-thinking", "bc-3"]);
+  } finally {
+    globalThis.fetch = realFetch;
+    setCredentialResolverForTests(null);
+  }
+});
+
+test("a Codex without codex cloud (0.175 and later) hands the run off to codex --cloud in a terminal window, with the model and thinking picked", async () => {
+  process.env.STANDIN_CODEX_RETIRED = "1";
+  const signedIn = { id: "codex", signedIn: true, plan: "Plus" } as unknown as SubscriptionAgent;
+  const opened: HandoffOpen[] = [];
+  const open = async (link: HandoffOpen) => void opened.push(link);
+  const repo = { repo: "octo/app", folder: root, base: "main", unpushed: 0 };
+  process.env.DISPLAY = "";
+  if (process.platform === "linux") {
+    const headless = await detectCodexCloud(signedIn, new Date().toISOString());
+    assert.deepEqual([headless.ready, headless.handoff], [false, true], "no screen for the terminal window");
+    await assert.rejects(startCodexCloud({ prompt: "Fix login", repo, known: [] }, open), /only from a terminal window/);
+  }
+  process.env.DISPLAY = ":0";
+  const ready = await detectCodexCloud(signedIn, new Date().toISOString());
+  assert.deepEqual([ready.ready, ready.handoff], [true, true]);
+
+  // A computer that checked before Codex was updated still tries codex cloud first, then hands off.
+  const known = [{ id: "env_1", label: "octo/app" }];
+  const { state, summary } = await startCodexCloud({ prompt: "Fix login", repo, known, tuning: { model: "gpt-6.1-terra", effort: "high", context: null, fast: false } }, open);
+  assert.ok(codexState().calls.some((call) => call.startsWith("cloud exec")));
+  assert.deepEqual(opened.at(-1)?.terminal, { folder: root, program: opened.at(-1)!.terminal!.program, args: ["--cloud", "--env", "env_1", "-m", "gpt-6.1-terra", "-c", 'model_reasoning_effort="high"', "--", "Fix login"] });
+  assert.deepEqual([state.status, state.url, state.environment], ["handed_off", "https://chatgpt.com/codex", "env_1"]);
+  assert.match(summary, /mark the task done in Ensemble when it is/);
 });

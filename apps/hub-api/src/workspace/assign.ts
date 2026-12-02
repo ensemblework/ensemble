@@ -585,7 +585,13 @@ async function createLocalCloudJob(prisma: PrismaClient, userId: string, task: A
       reasoningEffort: body.reasoningEffort ?? null,
       instructions: body.instructions,
       resourceKeys: [],
-      context: { ...((options.context as Record<string, unknown> | undefined) ?? {}), cloudRun: cloudRequestFor(agent, body.cloud, body.chat === true && body.surface === "code" ? await threadSoFar(prisma, userId, task.id) : "") } as Prisma.InputJsonValue,
+      context: {
+        ...((options.context as Record<string, unknown> | undefined) ?? {}),
+        // The context window and fast mode picked, read as a computer's run reads them (trust.ts).
+        ...(body.contextTier === "long_context" ? { contextTier: "long_context" } : {}),
+        ...(body.fast === true ? { fast: true } : {}),
+        cloudRun: cloudRequestFor(agent, body.cloud, body.chat === true && body.surface === "code" ? await threadSoFar(prisma, userId, task.id) : ""),
+      } as Prisma.InputJsonValue,
     },
   });
   const holder = await handOver(prisma, userId, task, "in_progress", options);
