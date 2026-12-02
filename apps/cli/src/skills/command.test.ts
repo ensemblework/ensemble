@@ -50,6 +50,23 @@ test("ensemble skills: sync, list, where and get read and refresh this computer'
   assert.equal(lines.pop(), "## When to use\n\nThe weekly digest.", "the text, without front matter");
   await assert.rejects(runSkillsCommand(["get", "nope"], options), /No skill “nope” on this computer/);
   await assert.rejects(runSkillsCommand(["remove"], options), /Usage: ensemble skills/);
+
+  // Another account's key on this computer syncs its own space into the shared copy: list leaves it out.
+  mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0]) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/api/bridge/skills/manifest") return Response.json({ etag: "y", spaces: [{ ...spaces[0]!, spaceId: "ben-home", name: "Ben's team" }] }, { headers: { etag: '"y"' } });
+    return new Response(DIGEST);
+  });
+  await runSkillsCommand(["sync"], { ...options, token: "ens_ben" });
+  lines.length = 0;
+  await runSkillsCommand(["list"], options);
+  assert.ok(lines.some((line) => line.startsWith("Fieldnote")) && !lines.some((line) => line.includes("Ben's team")), lines.join("\n"));
+  lines.length = 0;
+  await runSkillsCommand(["list"], { ...options, json: true });
+  assert.deepEqual(JSON.parse(lines.join("\n")).spaces.map((space: { spaceId: string }) => space.spaceId), ["space-1"]);
+  lines.length = 0;
+  await runSkillsCommand(["list"], { ...options, token: "ens_ben" });
+  assert.ok(lines[0]!.startsWith("Ben's team") && !lines.some((line) => line.startsWith("Fieldnote")));
 });
 
 test("a sync's outcome reads as one line", () => {

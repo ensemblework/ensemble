@@ -27,6 +27,12 @@ function pick(copy: LocalCopy, token: string | null, wanted?: string): LocalSpac
   return mine ? spaceOf(copy, wanted, wanted ? undefined : mine.home, mine.spaces) : spaceOf(copy, wanted);
 }
 
+/** The spaces `list` shows: with a key that synced, only that key's (never another account's on this computer). */
+function listed(copy: LocalCopy, token: string | null): LocalSpace[] {
+  const mine = token ? credentialIn(copy, credentialKey("bridge", `Bearer ${token}`)) : null;
+  return mine ? [...copy.spaces.values()].filter((space) => mine.spaces.includes(space.spaceId)) : [...copy.spaces.values()];
+}
+
 function noCopy(copy: LocalCopy): string | null {
   return copy.index ? null : "No skills on this computer yet. Run `ensemble skills sync` (needs `ensemble login`).";
 }
@@ -87,7 +93,7 @@ export async function runSkillsCommand(args: string[], options: SkillsCommandOpt
   }
 
   if (subcommand !== "list") throw new Error(SKILLS_USAGE);
-  const spaces = options.space ? [pick(copy, options.token, options.space)].filter((space) => space !== undefined) : [...copy.spaces.values()];
+  const spaces = options.space ? [pick(copy, options.token, options.space)].filter((space) => space !== undefined) : listed(copy, options.token);
   if (options.json) {
     return print(JSON.stringify({ folder: root, syncedAt: copy.index?.syncedAt ?? null, checkedAt: copy.index?.checkedAt ?? null, spaces: spaces.map((space) => ({ ...space, folder: join(root, space.spaceId) })) }, null, 2));
   }
