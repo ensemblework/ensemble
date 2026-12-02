@@ -19,6 +19,7 @@ import { isCodeAgentTurn, steerOf } from "./trust.js";
 import { acceptanceOf, buildPacket, packetRecordOf, packetSource, packetSummary, PacketSummarySchema, parsePacketSource, type Criterion, type Delivered, type PacketRecord, type PacketSource } from "./turn-packet.js";
 import type { JobContext } from "./tools.js";
 import { contextPart, keepRunContext, runContextOf, type RunSkill } from "./run-context.js";
+import { childRoleOf, isTeamLeadTurn, teamPacket, teamSnapshotOf, teamStepOf, teamWakeOf } from "../roles/orchestration.js";
 
 /** The owner's run profile instructions for Code tab turns, as the composer sent them (`context.profileInstructions`). */
 export function profileInstructionsOf(context: unknown): string | null {
@@ -112,7 +113,9 @@ export async function prepareCodeTurn(ctx: Pick<JobContext, "prisma" | "job" | "
   const resumed = operation === "resume" && Boolean(input.resume);
   const source = input.source ?? parsePacketSource((job.context as { codePacket?: unknown } | null)?.codePacket) ?? (await packetSource(prisma, ctx.userId, job));
 
-  const written = await writeSkillFolder(ctx.root, job.provider ?? "", skillsToWrite(codingSkills(), source.skills), { readOnly: ctx.accessMode === "review" }).catch(skipped("could not write the skills for the agent"));
+  // A lead's own role and a child thread's role bring their skills, after the ones the thread links.
+  const ownSkills = [...source.skills, ...(source.roleSkills ?? []).filter((skill) => !source.skills.some((linked) => linked.id === skill.id))];
+  const written = await writeSkillFolder(ctx.root, job.provider ?? "", skillsToWrite(codingSkills(), ownSkills), { readOnly: ctx.accessMode === "review" }).catch(skipped("could not write the skills for the agent"));
   const skills = written?.skills.length ? written : null;
 
   let handoff: CodeTurn["handoff"] = null;
@@ -135,6 +138,8 @@ export async function prepareCodeTurn(ctx: Pick<JobContext, "prisma" | "job" | "
   }
 
   const steer = steerOf(job.context);
+  const leads = isTeamLeadTurn(job.context) ? teamSnapshotOf(job.context) : null;
+  const role = childRoleOf(job.context);
   const built = buildPacket({
     owner: input.owner,
     root: ctx.root,
@@ -150,6 +155,10 @@ export async function prepareCodeTurn(ctx: Pick<JobContext, "prisma" | "job" | "
     // The message as queued, with what it mentions read in full (`withMentionedContent`), not the composer's words alone.
     message: job.instructions,
     previous: resumed ? await lastDelivered(prisma, job, job.continueFromJobId) : null,
+    // A team's lead gets its roles and how to run the work; a role's thread, its role (roles/orchestration.ts).
+    team: leads ? teamPacket(leads, input.owner) : null,
+    role: role ? { name: role.name, instructions: role.instructions } : null,
+    from: role && teamStepOf(job.context) ? "lead" : teamWakeOf(job.context) ? "team" : "owner",
   });
   // A steer leads with the note that the turn at work was cut off for it, before what changed and the message.
   return { prompt: steer && resumed ? steerPrompt(built.prompt) : built.prompt, record: { ...built.record, operation }, operation, handoff, skills };

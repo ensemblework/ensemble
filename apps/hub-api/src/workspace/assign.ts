@@ -33,7 +33,8 @@ import { currentDevice } from "../devices/successor.js";
 import { kick } from "./worker.js";
 import { actorFor, keysFor } from "../sharing/context.js";
 import { actingAccount, assigneeOf, taskAssignmentChanged } from "../services/task-assignee.js";
-import { keptTeam } from "../roles/team.js";
+import { keptTeam, resolveTeam } from "../roles/team.js";
+import { childRoleOf, teamSnapshotOf } from "../roles/orchestration.js";
 
 export const Assign = z.object({
   taskId: z.string().uuid(),
@@ -400,6 +401,27 @@ export interface CreateJobOptions {
    * web decides with (its setting included), and whether the person asked for a new agent session.
    */
   sessionChoice?: { facts: TaskFacts | null; config: SessionChoiceConfig | null; newSession: boolean };
+  /** The job that started this one: a team lead's turn that delegated it (roles/team-run.ts). */
+  parentJobId?: string;
+}
+
+/**
+ * A Code tab turn's team as its job keeps it (roles/orchestration.ts): a turn working as a team gets its roles
+ * resolved now (`context.teamRoles`), so an edit to a role later leaves this round as it was; a wake keeps the
+ * snapshot its lead had; a turn in a role's child thread keeps its role and never leads a team. A job claimed
+ * from the web carries the web's (remote/accept.ts).
+ */
+async function withTeamRoles(prisma: PrismaClient, userId: string, body: AssignInput, options: CreateJobOptions): Promise<CreateJobOptions> {
+  if (body.chat !== true || body.surface !== "code" || body.target === "cloud" || jobOrigin(options.context) === "web") return options;
+  const base = typeof options.context === "object" && options.context !== null && !Array.isArray(options.context) ? (options.context as Record<string, unknown>) : {};
+  if (childRoleOf(base) || teamSnapshotOf(base)) return options;
+  const previous = body.continueFromJobId ? await prisma.workspaceJob.findFirst({ where: { id: body.continueFromJobId, userId }, select: { context: true } }) : null;
+  const role = childRoleOf(previous?.context);
+  if (role) return { ...options, context: { ...base, role } as Prisma.InputJsonValue };
+  if (!body.team?.on) return options;
+  const team = await resolveTeam(prisma, userId, body.team);
+  if (!team.roles.length) return options;
+  return { ...options, context: { ...base, teamRoles: team } as Prisma.InputJsonValue };
 }
 
 type AssignTask = NonNullable<Awaited<ReturnType<PrismaClient["task"]["findFirst"]>>>;
@@ -426,9 +448,22 @@ async function handOver(prisma: PrismaClient, userId: string, task: AssignTask, 
  * waits only for runs in that worktree, not for the folder's other runs: it never changes the folder itself.
  */
 export function worktreeKeys(keys: string[], context: unknown): string[] {
+  // A role's child thread in its own worktree of the lead's folder (roles/orchestration.ts ChildRole) leaves the folder to the others too.
+  const role = childRoleOf(context)?.worktree;
+  if (role) return [...keys.filter((key) => !key.startsWith("label:") && !key.startsWith("dir:")), `worktree:${role.name}`];
+  keys = readOnlyKeys(keys, context);
   const tree = (context as { mission?: { worktree?: { name?: unknown } | null } | null } | null | undefined)?.mission?.worktree;
   if (!tree || typeof tree.name !== "string" || !tree.name) return keys;
   return [...keys.filter((key) => !key.startsWith("label:")), `worktree:${tree.name}`];
+}
+
+/**
+ * A role's child thread that may not change files (a reviewer, roles/orchestration.ts) works beside the others in its
+ * folder: it holds the folder no more than any read-only run does (folder-claims.ts).
+ */
+export function readOnlyKeys(keys: string[], context: unknown): string[] {
+  const role = childRoleOf(context);
+  return role && !role.canEdit && !role.worktree ? keys.filter((key) => !key.startsWith("dir:") && !key.startsWith("label:")) : keys;
 }
 
 /**
@@ -472,6 +507,7 @@ async function createDeviceJob(
     engine: body.engine,
     pullRequest: Boolean(body.pullRequest),
     fork: codeTurn && body.fork === true && !cloudAgent,
+    team: codeTurn && Boolean(teamSnapshotOf(options.context) || childRoleOf(options.context)),
   }, { space: userId, runner });
   // Trust is checked on that computer, where the folder is; Review only and unattended wait there for it.
   const mode = requestedMode(body);
@@ -508,6 +544,7 @@ async function createDeviceJob(
       maxMinutes: body.maxMinutes ?? runLimits(orchestration).maxMinutes,
       maxTurns: body.maxTurns ?? runLimits(orchestration).maxTurns,
       maxToolCalls: body.maxToolCalls ?? 80,
+      ...(options.parentJobId ? { parentJobId: options.parentJobId } : {}),
       // The computer decides the session when it takes the job; the person's "new session" goes with it.
       context: cloudAgent ? ({ ...(baseContext as Record<string, unknown>), cloudRun: cloudRequestFor(cloudAgent, body.cloud, thread) } as Prisma.InputJsonValue) : baseContext,
     },
@@ -726,6 +763,7 @@ export async function createJob(prisma: PrismaClient, userId: string, input: Ass
   if (choice && continuesLink) {
     await appendLedger({ userId, actor: options.actor ?? "me", action: "task.session_linked", taskId: task.id, payload: { sessionId: choice.session!.id, band: choice.band, why: choice.why } });
   }
+  options = await withTeamRoles(prisma, userId, input, options);
   const tiered = withTierAgent(input.session ? await inSession(prisma, userId, input) : requested, tier);
   const kinded = withPullRequest({ ...tiered, kind: autoKind(tiered, serverRunnerEnabled() && !actorFor(userId)) });
   const body: ResolvedAssign = { ...kinded, sandbox: sandboxFor(kinded, settings.orchestration) };
@@ -861,10 +899,11 @@ export async function createJob(prisma: PrismaClient, userId: string, input: Ass
       model,
       reasoningEffort: body.reasoningEffort ?? (body.model ? null : tierEffort),
       instructions: body.instructions,
-      resourceKeys,
+      resourceKeys: readOnlyKeys(resourceKeys, options.context),
       maxMinutes: body.maxMinutes ?? runLimits(settings.orchestration).maxMinutes,
       maxTurns: body.maxTurns ?? runLimits(settings.orchestration).maxTurns,
       maxToolCalls: body.maxToolCalls ?? 80,
+      ...(options.parentJobId ? { parentJobId: options.parentJobId } : {}),
       context: contextWith(withWebOff(withCodeTurn(withTeam(withToolsOff(withDecided(withSecrets(options.context, body.secrets), null, project), body.toolsOff), body.team), body), await nodeWebOff(prisma, options.context)), body.outsideAccess ?? settings.orchestration.outsideAccess, body.chat === true ? (body.surface === "code" ? { surface: "code" } : {}) : null, body.contextTier, body.pullRequest, body.fast === true),
     },
   });
