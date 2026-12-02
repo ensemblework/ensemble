@@ -220,7 +220,10 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     const task = await prisma.task.findFirst({ where: { id, userId: request.userId, deletedAt: null, sourceRef: { startsWith: CODE_THREAD_PREFIX } }, select: { id: true, title: true, parentTaskId: true } });
     if (!task) return reply.code(404).send({ error: "That thread is gone." });
-    const jobs = await prisma.workspaceJob.findMany({ where: { userId: request.userId, taskId: id }, orderBy: { createdAt: "asc" }, take: 200, include: JOB_INCLUDE });
+    // The latest 200 turns, oldest first.
+    const jobs = (await prisma.workspaceJob.findMany({ where: { userId: request.userId, taskId: id }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 200, include: JOB_INCLUDE })).reverse();
+    // Where the thread works is read from its first turn, which a long thread's latest 200 leave out.
+    const first = jobs.length === 200 ? await prisma.workspaceJob.findFirst({ where: { userId: request.userId, taskId: id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { deviceId: true, externalRoot: true, repoPath: true, context: true, device: { select: { name: true } } } }) : (jobs[0] ?? null);
     await onCurrentDevices(prisma, jobs);
     const paths = await canUseHostCredentials(request.userId);
     const events = jobs.length ? await prisma.workspaceEvent.findMany({ where: { jobId: { in: jobs.map((job) => job.id) }, kind: SAVED_EVENT }, orderBy: { sequence: "asc" } }) : [];
@@ -244,7 +247,7 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
     const team = parentTaskId ? null : await teamView(prisma, request.userId, id, jobs);
     return {
       // The latest turn's switches and team carry on to the next: reopening or continuing keeps them (tool-policy.ts, roles/team.ts).
-      thread: { ...own, place: threadPlace(jobs[0] ?? null, paths), toolsOff: jobToolsOff(jobs.at(-1)?.context), team: jobTeam(jobs.at(-1)?.context), parent: lead, role: role ? { id: role.id, name: role.name } : null, ...(role ? { roleTitle: bareTitle(role.name, task.title) } : {}) },
+      thread: { ...own, place: threadPlace(first, paths), toolsOff: jobToolsOff(jobs.at(-1)?.context), team: jobTeam(jobs.at(-1)?.context), parent: lead, role: role ? { id: role.id, name: role.name } : null, ...(role ? { roleTitle: bareTitle(role.name, task.title) } : {}) },
       turns: jobs.map((job) => ({ ...card(job, undefined, { paths }), reviewId: job.review?.id ?? null, saved: saved.get(job.id) ?? [], steer: Boolean(steerOf(job.context)), steeredBy: steeredBy.get(job.id) ?? null, fork: Boolean(forkOf(job.context)), wake: Boolean(teamWakeOf(job.context)), ...turnHarness(job) })),
       asks: asks.map(publicDecision),
       children: team?.children ?? [],

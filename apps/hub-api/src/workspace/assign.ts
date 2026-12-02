@@ -408,17 +408,18 @@ export interface CreateJobOptions {
 /**
  * A Code tab turn's team as its job keeps it (roles/orchestration.ts): a turn working as a team gets its roles
  * resolved now (`context.teamRoles`), so an edit to a role later leaves this round as it was; a wake keeps the
- * snapshot its lead had; a turn in a role's child thread keeps its role and never leads a team. A job claimed
- * from the web carries the web's (remote/accept.ts).
+ * snapshot its lead had; a turn in a role's child thread keeps its role and never leads a team, however it was sent
+ * (one level only); a fork starts a thread of its own, without the role. A member's run in a space shared with them
+ * leads no team (the team's threads are the space owner's). A job claimed from the web carries the web's (remote/accept.ts).
  */
-async function withTeamRoles(prisma: PrismaClient, userId: string, body: AssignInput, options: CreateJobOptions): Promise<CreateJobOptions> {
+async function withTeamRoles(prisma: PrismaClient, userId: string, task: { parentTaskId: string | null }, body: AssignInput, options: CreateJobOptions): Promise<CreateJobOptions> {
   if (body.chat !== true || body.surface !== "code" || body.target === "cloud" || jobOrigin(options.context) === "web") return options;
   const base = typeof options.context === "object" && options.context !== null && !Array.isArray(options.context) ? (options.context as Record<string, unknown>) : {};
   if (childRoleOf(base) || teamSnapshotOf(base)) return options;
-  const previous = body.continueFromJobId ? await prisma.workspaceJob.findFirst({ where: { id: body.continueFromJobId, userId }, select: { context: true } }) : null;
+  const previous = body.continueFromJobId && !body.fork ? await prisma.workspaceJob.findFirst({ where: { id: body.continueFromJobId, userId }, select: { context: true } }) : null;
   const role = childRoleOf(previous?.context);
   if (role) return { ...options, context: { ...base, role } as Prisma.InputJsonValue };
-  if (!body.team?.on) return options;
+  if (!body.team?.on || task.parentTaskId || actorFor(userId)) return options;
   const team = await resolveTeam(prisma, userId, body.team);
   if (!team.roles.length) return options;
   return { ...options, context: { ...base, teamRoles: team } as Prisma.InputJsonValue };
@@ -451,19 +452,9 @@ export function worktreeKeys(keys: string[], context: unknown): string[] {
   // A role's child thread in its own worktree of the lead's folder (roles/orchestration.ts ChildRole) leaves the folder to the others too.
   const role = childRoleOf(context)?.worktree;
   if (role) return [...keys.filter((key) => !key.startsWith("label:") && !key.startsWith("dir:")), `worktree:${role.name}`];
-  keys = readOnlyKeys(keys, context);
   const tree = (context as { mission?: { worktree?: { name?: unknown } | null } | null } | null | undefined)?.mission?.worktree;
   if (!tree || typeof tree.name !== "string" || !tree.name) return keys;
   return [...keys.filter((key) => !key.startsWith("label:")), `worktree:${tree.name}`];
-}
-
-/**
- * A role's child thread that may not change files (a reviewer, roles/orchestration.ts) works beside the others in its
- * folder: it holds the folder no more than any read-only run does (folder-claims.ts).
- */
-export function readOnlyKeys(keys: string[], context: unknown): string[] {
-  const role = childRoleOf(context);
-  return role && !role.canEdit && !role.worktree ? keys.filter((key) => !key.startsWith("dir:") && !key.startsWith("label:")) : keys;
 }
 
 /**
@@ -769,7 +760,7 @@ export async function createJob(prisma: PrismaClient, userId: string, input: Ass
   if (choice && continuesLink) {
     await appendLedger({ userId, actor: options.actor ?? "me", action: "task.session_linked", taskId: task.id, payload: { sessionId: choice.session!.id, band: choice.band, why: choice.why } });
   }
-  options = await withTeamRoles(prisma, userId, input, options);
+  options = await withTeamRoles(prisma, userId, task, input, options);
   const tiered = withTierAgent(input.session ? await inSession(prisma, userId, input) : requested, tier);
   const kinded = withPullRequest({ ...tiered, kind: autoKind(tiered, serverRunnerEnabled() && !actorFor(userId)) });
   const body: ResolvedAssign = { ...kinded, sandbox: sandboxFor(kinded, settings.orchestration) };
@@ -905,7 +896,7 @@ export async function createJob(prisma: PrismaClient, userId: string, input: Ass
       model,
       reasoningEffort: body.reasoningEffort ?? (body.model ? null : tierEffort),
       instructions: body.instructions,
-      resourceKeys: readOnlyKeys(resourceKeys, options.context),
+      resourceKeys,
       maxMinutes: body.maxMinutes ?? runLimits(settings.orchestration).maxMinutes,
       maxTurns: body.maxTurns ?? runLimits(settings.orchestration).maxTurns,
       maxToolCalls: body.maxToolCalls ?? 80,

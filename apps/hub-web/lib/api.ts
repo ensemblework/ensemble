@@ -1132,6 +1132,11 @@ export type TeamChild = {
   isolation: "shared" | "worktree";
   /** Its own branch, for a role in its own worktree. */
   branch: string | null;
+  /**
+   * Its worktree, for a role in one: `active` while it is there, `removed` once its branch was merged into the folder
+   * (the branch stays), `kept` with the reason (its branch not merged yet, changes not committed).
+   */
+  worktree: { name: string; branch: string; state: "active" | "kept" | "removed"; reason: string | null } | null;
   /** Its last finished turn's report. */
   report: string | null;
   jobId: string | null;
@@ -2060,7 +2065,8 @@ export const api = bindClient({
   pairDevice: () => post<{ code: string; expiresAt: string }>("/api/devices/pair", {}),
   renameDevice: (id: string, name: string) => patch(`/api/devices/${id}`, { name }),
   revokeDevice: (id: string) => del<void>(`/api/devices/${id}`),
-  stopJob: (id: string) => post(`/api/agent/jobs/${id}/stop`),
+  /** `team: false` stops the turn and leaves a team it leads at work ("Stop and send"); left out, its team stops too. */
+  stopJob: (id: string, options: { team?: boolean } = {}) => post(`/api/agent/jobs/${id}/stop`, options.team === undefined ? undefined : { team: options.team }),
   retryJob: (id: string) => post<{ jobId: string }>(`/api/agent/jobs/${id}/retry`),
   workspaceGuard: () => get<{ root: string; sandboxAvailable: boolean; sandbox: SandboxCaps }>("/api/workspace/guard"),
   sandboxStatus: (refresh = false) => get<{ sandbox: SandboxCaps }>(`/api/sandbox${refresh ? "?refresh=1" : ""}`),

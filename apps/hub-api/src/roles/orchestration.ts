@@ -22,6 +22,8 @@ export const MAX_WAKES = 30;
 export const REPORT_CHARS = 2400;
 /** A wake's whole message (a turn's message is at most 8,000 characters). */
 export const WAKE_CHARS = 7800;
+/** Steps a lead may hand out since the person's last message; past it, `ensemble_delegate` refuses with the reason. */
+export const MAX_STEPS_PER_MESSAGE = 12;
 
 const RoleSkill = z.object({ id: z.string().max(100), slug: z.string().max(200), name: z.string().max(200), kind: SkillKind });
 
@@ -60,6 +62,8 @@ export const ChildRole = z.object({
   /** The lead's thread (its task) where the account's records are. */
   leadTaskId: z.string().max(100),
   isolation: Isolation.default("shared"),
+  /** The lead's folder is itself read only (a folder shared read only): nothing is written there, not even the role's skills. */
+  folderReadOnly: z.boolean().default(false),
   /** Its own git worktree of the lead's folder, on its own branch. */
   worktree: z.object({ name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/), branch: z.string().max(200).regex(/^(?![-.])[A-Za-z0-9._/-]+$/) }).nullable().default(null),
 });
@@ -164,7 +168,7 @@ export function inputProblem(error: z.ZodError): string {
  * model it names is not one the agent lists there. A role with no agent of its own runs on the lead's, which is
  * there. Never a quiet swap to another agent or model (T3's `resolveAgentRoleTarget`).
  */
-export function roleTargetProblem(input: { role: Pick<TeamRole, "name" | "agent" | "model">; agents: readonly SubscriptionAgent[]; engines?: readonly string[] | null; computer: string }): string | null {
+export function roleTargetProblem(input: { role: Pick<TeamRole, "name" | "agent" | "model"> & { effort?: string | null }; agents: readonly SubscriptionAgent[]; engines?: readonly string[] | null; computer: string }): string | null {
   const { role, computer } = input;
   if (!role.agent) return null;
   const label = ENGINE_LABELS[role.agent as CodeEngine] ?? role.agent;
@@ -173,8 +177,15 @@ export function roleTargetProblem(input: { role: Pick<TeamRole, "name" | "agent"
   if (!found) return `${role.name} runs on ${label}, which is not set up on ${computer}. Set it up there, or change the role's agent in Skills, Roles.`;
   if (found.signedIn === false) return `${role.name} runs on ${label}, which is not signed in on ${computer}. Sign in there, or change the role's agent.`;
   const model = modelId(role.model);
-  if (model && found.models.length && !found.typedModels && !found.models.some((one) => one.id === model || (one.aliases ?? []).includes(model))) {
+  const listed = model ? found.models.find((one) => one.id === model || (one.aliases ?? []).includes(model)) : (found.models.find((one) => one.isDefault) ?? null);
+  if (model && found.models.length && !found.typedModels && !listed) {
     return `${role.name} runs on ${label} with ${model}, which ${label} on ${computer} does not offer. Pick one of its models for the role.`;
+  }
+  // A thinking level the model does not take would be dropped by the agent without a word: refused here instead.
+  const effort = role.effort?.trim();
+  const efforts = listed?.efforts?.length ? listed.efforts : (found.efforts ?? []);
+  if (effort && effort !== "default" && efforts.length && !efforts.includes(effort)) {
+    return `${role.name} runs ${model ?? label} at ${effort} effort, which ${label} on ${computer} does not take for it (it takes ${efforts.join(", ")}). Pick one of those for the role.`;
   }
   return null;
 }
@@ -199,8 +210,9 @@ export function teamSlotsFull(candidate: { id: string; context: unknown }, activ
   return active.filter((job) => job.id !== candidate.id && childRoleOf(job.context)?.leadTaskId === lead).length >= max;
 }
 
-export type LeadTurn = { id: string; status: string; wake: TeamWake | null };
-export type ChildRun = { id: string; status: string };
+/** `team`: the turn led the team (false: the person turned the team off for it); `createdAt` places it against the roles' runs. */
+export type LeadTurn = { id: string; status: string; wake: TeamWake | null; team?: boolean; createdAt?: Date };
+export type ChildRun = { id: string; status: string; createdAt?: Date };
 export type ChildThread = { taskId: string; runs: readonly ChildRun[] };
 export type WakeReport = { taskId: string; jobId: string; covers: string[] };
 
@@ -211,23 +223,36 @@ export type WakeDecision =
   | { kind: "wake"; round: number; reports: WakeReport[] };
 
 /**
- * Whether the lead is woken now, with which reports. `turns` are the lead thread's turns, oldest first; `children`
- * its children's runs, oldest first. Nothing while the lead's latest turn or any child is still at work (the end of
- * the last one decides), or after the person stopped the lead. Each child's newest finished run since the last wake
- * is its report (earlier ones it covers); a round where every report was stopped by the person wakes no one. After
- * `cap` wakes since the person's last message the team stops (`cap`).
+ * When the person last closed the team's work: the latest of their stops (Stop team, stopping the lead, deleting
+ * it), of their messages with the team off, and of `since` (where the turns read begin). Null when never.
  */
-export function wakeDecision(input: { turns: readonly LeadTurn[]; children: readonly ChildThread[]; cap?: number }): WakeDecision {
+export function teamClosedAt(input: { turns: readonly LeadTurn[]; stops?: readonly Date[]; since?: Date | null }): Date | null {
+  const times = [...(input.stops ?? []), ...input.turns.filter((turn) => !turn.wake && turn.team === false && turn.createdAt).map((turn) => turn.createdAt!), ...(input.since ? [input.since] : [])];
+  return times.length ? new Date(Math.max(...times.map((time) => time.getTime()))) : null;
+}
+
+/**
+ * Whether the lead is woken now, with which reports. `turns` are the lead thread's turns, oldest first; `children`
+ * its children's runs, oldest first. A run made before the person last closed the team's work (`teamClosedAt`) is
+ * closed: it never wakes the lead nor goes in a wake, so after a stop only a step the lead hands out again, which
+ * takes a message from the person, can wake it. Nothing while the lead's latest turn or any open child run is at
+ * work (the end of the last one decides), or after the person stopped the lead. Each child's newest finished run
+ * since the last wake is its report (earlier ones it covers); a round where every report was stopped wakes no one.
+ * After `cap` wakes since the person's last message the team stops (`cap`).
+ */
+export function wakeDecision(input: { turns: readonly LeadTurn[]; children: readonly ChildThread[]; cap?: number; stops?: readonly Date[]; since?: Date | null }): WakeDecision {
   const latest = input.turns.at(-1);
   if (!latest) return { kind: "none" };
   if (isLive(latest.status)) return { kind: "wait", reason: "lead" };
-  if (input.children.some((child) => child.runs.some((run) => isLive(run.status)))) return { kind: "wait", reason: "children" };
+  const closed = teamClosedAt(input);
+  const open = (run: ChildRun) => !closed || !run.createdAt || run.createdAt.getTime() > closed.getTime();
+  if (input.children.some((child) => child.runs.some((run) => open(run) && isLive(run.status)))) return { kind: "wait", reason: "children" };
   if (latest.status === "cancelled") return { kind: "none" };
   const delivered = new Set(input.turns.flatMap((turn) => turn.wake?.reports ?? []));
   const reports: WakeReport[] = [];
   const statuses: string[] = [];
   for (const child of input.children) {
-    const fresh = child.runs.filter((run) => !delivered.has(run.id));
+    const fresh = child.runs.filter((run) => open(run) && !delivered.has(run.id));
     const last = fresh.at(-1);
     if (!last) continue;
     reports.push({ taskId: child.taskId, jobId: last.id, covers: fresh.map((run) => run.id) });
@@ -249,16 +274,23 @@ export function wakesSincePerson(wakes: readonly boolean[]): number {
 export type Severity = "critical" | "important" | "minor";
 export type Finding = { severity: Severity; text: string; file?: string; line?: number };
 
-const SEVERITY_WORDS: Record<string, Severity> = { critical: "critical", blocker: "critical", blocking: "critical", important: "important", major: "important", high: "important", minor: "minor", nit: "minor", nits: "minor", low: "minor" };
-const WORD = "(critical|blockers?|blocking|important|major|high|minor|nits?|low)";
-/** A heading or label line for one severity: `## Critical`, `**Important (2):**`, `Minor issues:`. */
-const HEADING = new RegExp(`^\\s*(?:#{1,6}\\s*)?(?:\\*\\*|__)?\\s*${WORD}(?:\\s+(?:issues?|findings?|severity))?\\s*(?:\\(\\d+\\))?\\s*:?\\s*(?:\\*\\*|__)?\\s*:?\\s*$`, "i");
-/** One finding with its severity on the line: `- Critical: …`, `1. **Important:** …`, `[minor] …`. A bare word needs a separator after it. */
-const SEPARATOR = "[:·|\\-\\u2013\\u2014]";
-const INLINE = new RegExp(`^\\s*(?:[-*+•]|\\d{1,3}[.)])?\\s*(?:(?:\\[|\\(|\\*\\*|__)\\s*${WORD}\\s*:?\\s*(?:\\]|\\)|\\*\\*|__)\\s*${SEPARATOR}?|${WORD}\\s*${SEPARATOR})\\s*(.+)$`, "i");
+const SEVERITY_WORDS: Record<string, Severity> = { critical: "critical", blocker: "critical", blockers: "critical", blocking: "critical", important: "important", major: "important", high: "important", minor: "minor", nit: "minor", nits: "minor", low: "minor" };
+/** Every severity word, for a heading or a label in brackets or bold; `high` and `low` only there. */
+const ANY = "(critical|blockers?|blocking|important|major|high|minor|nits?|low)";
+/** The words a finding may start with bare, before a separator. */
+const BARE = "(critical|blockers?|blocking|important|major|minor|nits?)";
+/** A separator after a severity: a colon, a middle dot, a bar, or a dash with spaces around it (not `Minor-version`). */
+const SEP = "(?::|·|\\||\\s[-\\u2013\\u2014]\\s)";
+/** What a severity says when it has nothing: `Critical: 0`, `Minor: none found`. */
+const NONE = "(?:\\d+|none(?: found)?|n/a|nothing(?: found)?|no (?:issues|findings)(?: found)?)";
+/** A heading or a count line for one severity: `## Critical`, `**Important (2):**`, `Minor issues:`, `Important: 1`, `Critical: none`. */
+const HEADING = new RegExp(`^\\s*(?:#{1,6}\\s*)?(?:\\*\\*|__)?\\s*${ANY}(?:\\s+(?:issues?|findings?|severity))?\\s*(?:\\(\\d+\\))?\\s*:?\\s*(?:\\*\\*|__)?\\s*:?\\s*(?:${NONE}\\.?)?\\s*(?:\\*\\*|__)?\\s*$`, "i");
+/** One finding with its severity on the line: `- Critical: …`, `1. **Important:** …`, `[minor] …`, `Major - …`. */
+const INLINE = new RegExp(`^\\s*(?:[-*+•]|\\d{1,3}[.)])?\\s*(?:(?:\\[|\\(|\\*\\*|__)\\s*${ANY}\\s*:?\\s*(?:\\]|\\)|\\*\\*|__)\\s*${SEP}?|${BARE}\\s*${SEP})\\s*(.+)$`, "i");
 const ITEM = /^\s*(?:[-*+•]|\d{1,3}[.)])\s+(.+)$/;
 const PLACE = /`?((?:[A-Za-z]:)?[A-Za-z0-9_@~.\/\\-]*[A-Za-z0-9_-]\.[A-Za-z0-9]{1,10}):(\d{1,6})(?::\d{1,5})?(?:-\d{1,6})?`?/;
-const NOTHING = /^(?:none|n\/a|nothing|no (?:issues|findings)(?: found)?)\.?$/i;
+const NOTHING = new RegExp(`^${NONE}\\.?$`, "i");
+const FENCE = /```findings[^\n]*\n([\s\S]*?)```/i;
 const RANK: Record<Severity, number> = { critical: 0, important: 1, minor: 2 };
 const MAX_FINDINGS = 50;
 
@@ -280,12 +312,46 @@ function finding(severity: Severity, raw: string): Finding | null {
   return { severity, text: text.slice(0, 500), ...(place ? { file: place[1]!.replace(/\\/g, "/"), line: Number(place[2]) } : {}) };
 }
 
+/** The findings of a fenced `findings` block, one JSON object a line (`{"severity", "text", "file"?, "line"?}`); null without one. */
+function fencedFindings(text: string): Finding[] | null {
+  const block = FENCE.exec(text)?.[1];
+  if (block === undefined) return null;
+  const out: Finding[] = [];
+  for (const line of block.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const row = JSON.parse(line) as { severity?: unknown; text?: unknown; file?: unknown; line?: unknown };
+      const severity = typeof row.severity === "string" ? SEVERITY_WORDS[row.severity.trim().toLowerCase()] : undefined;
+      const words = typeof row.text === "string" ? row.text.replace(/\s+/g, " ").trim().slice(0, 500) : "";
+      if (!severity || !words) continue;
+      const file = typeof row.file === "string" && row.file.trim() ? row.file.trim().slice(0, 500) : undefined;
+      const at = typeof row.line === "number" && Number.isInteger(row.line) && row.line > 0 ? row.line : undefined;
+      out.push({ severity, text: words, ...(file ? { file } : {}), ...(file && at ? { line: at } : {}) });
+    } catch {
+      // A line that is not JSON is not a finding.
+    }
+  }
+  return out;
+}
+
+const ranked = (rows: readonly Finding[]) =>
+  rows
+    .map((row, index) => ({ row, index }))
+    .sort((a, b) => RANK[a.row.severity] - RANK[b.row.severity] || a.index - b.index)
+    .slice(0, MAX_FINDINGS)
+    .map(({ row }) => row);
+
 /**
- * The findings a role's report lists, ranked Critical, Important, Minor: items under a severity heading
- * ("Critical:", "## Important", "**Minor (1)**") or with their severity on the line ("- Critical: …", "[minor] …"),
- * each with its `file:line` when it names one. Reports in other shapes give none, never a guess.
+ * The findings a role's report lists, ranked Critical, Important, Minor. A fenced `findings` block of JSON lines
+ * (what the worker contract asks for) is read first and alone. Otherwise: list items under a severity heading or
+ * count line ("Critical:", "## Important", "**Minor (1)**", "Important: 1"), and lines that start with a severity
+ * label and a separator ("- Critical: …", "[minor] …", "Major - …"), each with its `file:line` when it names one.
+ * Prose that only starts with such a word ("High-level summary", "Low-risk change", "Minor-version bump") and
+ * "Critical: none" are no findings; reports in other shapes give none, never a guess.
  */
 export function parseFindings(text: string): Finding[] {
+  const fenced = fencedFindings(text);
+  if (fenced) return ranked(fenced);
   const out: Finding[] = [];
   let current: Severity | null = null;
   for (const line of text.replace(/\r\n/g, "\n").split("\n")) {
@@ -311,11 +377,7 @@ export function parseFindings(text: string): Finding[] {
     if (/^\s{2,}\S/.test(line) && current) continue;
     current = null;
   }
-  return out
-    .map((row, index) => ({ row, index }))
-    .sort((a, b) => RANK[a.row.severity] - RANK[b.row.severity] || a.index - b.index)
-    .slice(0, MAX_FINDINGS)
-    .map(({ row }) => row);
+  return ranked(out);
 }
 
 export function findingCounts(findings: readonly Finding[]): Record<Severity, number> {

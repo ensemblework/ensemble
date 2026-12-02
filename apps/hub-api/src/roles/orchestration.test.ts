@@ -7,6 +7,7 @@ import {
   childState,
   childTitle,
   DelegateInput,
+  teamClosedAt,
   findRole,
   inputProblem,
   isTeamLeadTurn,
@@ -215,4 +216,78 @@ test("the lead's catalog lists each role it hands work to; its own role's instru
   assert.deepEqual(packet.how, ["Your own role is Orchestrator. How Mira wants you to run the team:", "Build, then review in parallel.", "Ship last."]);
   const plain = teamPacket({ ...snapshot, lead: null }, "Mira");
   assert.match(plain.how[0]!, /^How to run the work: plan the steps[\s\S]*after five rounds[\s\S]*when Mira asks/);
+});
+
+test("findings: prose that only starts with a severity word, counts and empty severities are no findings", () => {
+  const report = [
+    "High-level summary: the wrapper is fine.",
+    "Low-risk change overall.",
+    "- Minor-version bump of lodash in package.json:12",
+    "Critical: 0",
+    "Important: 1",
+    "- src/a.ts:3 retries a 400",
+    "Minor: 0",
+    "Critical: none found",
+    "- Critical: none",
+    "Major - lib/b.ts:9 drops the last chunk",
+  ].join("\n");
+  assert.deepEqual(parseFindings(report), [
+    { severity: "important", text: "retries a 400", file: "src/a.ts", line: 3 },
+    { severity: "important", text: "drops the last chunk", file: "lib/b.ts", line: 9 },
+  ]);
+  assert.deepEqual(parseFindings("[High] auth.ts:4 token in the log\n**Low**: rename x"), [
+    { severity: "important", text: "token in the log", file: "auth.ts", line: 4 },
+    { severity: "minor", text: "rename x" },
+  ], "high and low count in brackets and bold");
+});
+
+test("findings: a fenced findings block of JSON lines is read first and alone", () => {
+  const report = [
+    "Reviewed. Critical: something said in prose.",
+    "```findings",
+    '{"severity": "important", "file": "src/api.ts", "line": 42, "text": "Retries an answer of 400."}',
+    '{"severity": "minor", "text": "Name the constant."}',
+    "not json",
+    '{"severity": "urgent", "text": "unknown severity"}',
+    "```",
+  ].join("\n");
+  assert.deepEqual(parseFindings(report), [
+    { severity: "important", text: "Retries an answer of 400.", file: "src/api.ts", line: 42 },
+    { severity: "minor", text: "Name the constant." },
+  ]);
+  assert.deepEqual(parseFindings("All good.\n```findings\n```"), [], "an empty block: none");
+});
+
+test("wake: the person's stop, or a message with the team off, closes every run made before it", () => {
+  const t = (minutes: number) => new Date(Date.UTC(2026, 11, 3, 10, minutes));
+  const turns: LeadTurn[] = [{ id: "p1", status: "succeeded", wake: null, team: true, createdAt: t(0) }];
+  const children: ChildThread[] = [
+    { taskId: "a", runs: [{ id: "a1", status: "succeeded", createdAt: t(1) }] },
+    { taskId: "b", runs: [{ id: "b1", status: "cancelled", createdAt: t(1) }] },
+  ];
+  // Stop team after A finished, B stopped: the round wakes no one, not now and not after the person's next message.
+  assert.deepEqual(wakeDecision({ turns, children, stops: [t(5)] }), { kind: "none" });
+  const later = [...turns, { id: "p2", status: "succeeded", wake: null, team: true, createdAt: t(9) }];
+  assert.deepEqual(wakeDecision({ turns: later, children, stops: [t(5)] }), { kind: "none" });
+  // A run still at work from before the stop holds nothing up either.
+  const running: ChildThread[] = [{ taskId: "c", runs: [{ id: "c1", status: "running", createdAt: t(1) }] }];
+  assert.deepEqual(wakeDecision({ turns: later, children: running, stops: [t(5)] }), { kind: "none" });
+  // Only a step the lead hands out again after it wakes the lead.
+  const again: ChildThread[] = [...children, { taskId: "a", runs: [{ id: "a2", status: "succeeded", createdAt: t(10) }] }];
+  assert.equal(wakeDecision({ turns: later, children: again, stops: [t(5)] }).kind, "wake");
+  // A message with the team off closes the round too; a message with it on does not.
+  const off = [...turns, { id: "p2", status: "succeeded", wake: null, team: false, createdAt: t(9) }];
+  assert.deepEqual(wakeDecision({ turns: off, children }), { kind: "none" });
+  assert.equal(teamClosedAt({ turns: off })?.toISOString(), t(9).toISOString());
+  assert.equal(teamClosedAt({ turns: later }), null);
+  // Runs older than the turns read are not this round's.
+  assert.deepEqual(wakeDecision({ turns, children, since: t(2) }), { kind: "none" });
+});
+
+test("a role's thinking level must be one its model takes", () => {
+  const agents: SubscriptionAgent[] = [{ id: "copilot-cli", via: "cli", version: "1", signedIn: true, models: [{ id: "mai-code-2", label: "MAI Code 2", efforts: ["low", "medium", "high"] }, { id: "gpt-6.1-terra", label: "Terra" }], efforts: ["low", "medium"], checkedAt: "now" }];
+  assert.equal(roleTargetProblem({ role: role({ agent: "copilot-cli", model: "mai-code-2", effort: "high" }), agents, computer: "Studio" }), null);
+  assert.match(roleTargetProblem({ role: role({ agent: "copilot-cli", model: "mai-code-2", effort: "xhigh" }), agents, computer: "Studio" })!, /at xhigh effort, which GitHub Copilot on Studio does not take for it \(it takes low, medium, high\)/);
+  assert.match(roleTargetProblem({ role: role({ agent: "copilot-cli", model: "gpt-6.1-terra", effort: "high" }), agents, computer: "Studio" })!, /it takes low, medium/, "the agent's own levels when the model lists none");
+  assert.equal(roleTargetProblem({ role: role({ agent: "copilot-cli", model: "gpt-6.1-terra", effort: "default" }), agents, computer: "Studio" }), null);
 });
