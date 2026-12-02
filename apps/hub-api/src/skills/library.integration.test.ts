@@ -317,7 +317,8 @@ test("Code tab: a library skill linked or mentioned is written as library-<slug>
   const written = await writeSkillFolder(root, "claude-code", skillsToWrite([], source.skills), { home: join(scratch, "home") });
   assert.deepEqual(written!.skills.map((skill) => [skill.name, skill.source]).sort(), [["library-systematic-debugging", "library"], ["owner-house-style", "owner"]]);
   const text = readFileSync(join(root, ".claude/skills/library-systematic-debugging/SKILL.md"), "utf8");
-  assert.match(text, /^---\nname: library-systematic-debugging\ndescription: "Use when a bug needs its cause\."\nlicense: "MIT"\nallowed-tools: "Bash\(git:\*\) Read"\ndisable-model-invocation: true\nmetadata:\n {2}ensemble\.source: "library"\n {2}ensemble\.id: "[^"]+"\n {2}ensemble\.repo: "obra\/superpowers"\n {2}ensemble\.commit: "22f0b46[0-9a-f]+"\n {2}ensemble\.path: "skills\/systematic-debugging"\n---\n\n# systematic-debugging/);
+  assert.match(text, /^---\nname: library-systematic-debugging\ndescription: "Use when a bug needs its cause\."\nlicense: "MIT"\ndisable-model-invocation: true\nmetadata:\n {2}ensemble\.source: "library"\n {2}ensemble\.id: "[^"]+"\n {2}ensemble\.repo: "obra\/superpowers"\n {2}ensemble\.commit: "22f0b46[0-9a-f]+"\n {2}ensemble\.path: "skills\/systematic-debugging"\n---\n\n# systematic-debugging/);
+  assert.doesNotMatch(text, /allowed-tools|Bash/, "a skill written elsewhere never pre-approves tools");
   const record = JSON.parse(readFileSync(join(root, ".ensemble/skills.json"), "utf8"));
   assert.ok(record.folders[".claude/skills"]["library-systematic-debugging"]);
   assert.deepEqual(record.library[".claude/skills"]["library-systematic-debugging"], { "ensemble.source": "library", id: library!.id, repo: "obra/superpowers", commit: COMMIT, path: "skills/systematic-debugging" });
@@ -327,6 +328,12 @@ test("Code tab: a library skill linked or mentioned is written as library-<slug>
   const kept = await h.prisma.run.findUniqueOrThrow({ where: { id: run.id } });
   assert.deepEqual((kept.skillSignatures as Array<{ name: string; source: string }>).map((row) => `${row.source}:${row.name}`).sort(), ["library:library-systematic-debugging", "owner:owner-house-style"]);
   assert.ok((await h.prisma.skill.findUniqueOrThrow({ where: { id: library!.id } })).lastUsedAt, "Last used is written for library skills too");
+
+  // Run only by hand, as its source's agents/openai.yaml says: the packet carries it and Claude Code gets it.
+  const [codexOnly] = (await add(user, [{ body: skillMd("codex-only"), source: github("skills/codex-only", { manualOnly: true }) }])).added;
+  const manual = (await packetSource(h.prisma, user.id, { taskId: task.id, instructions: `Go.\n\n(Mentioned in Ensemble: @codex-only [skill] ensemble://skill/${codexOnly!.id})` })).skills.find((skill) => skill.id === codexOnly!.id)!;
+  assert.equal(manual.manualOnly, true);
+  assert.match(skillsToWrite([], [manual])[0]!.text, /^disable-model-invocation: true$/m);
 
   // A library skill longer than the packet carries is cut there, and says so with its source link.
   const long = `${skillMd("long-skill")}${"Step.\n".repeat(8_000)}`;
@@ -356,6 +363,54 @@ test("ensemble skills add: a key that may make changes adds library skills to it
   assert.deepEqual(added.json().added.map((row: { name: string; kind: string }) => [row.name, row.kind]), [["from-cli-key", "library"]]);
   const again = await key.inject({ method: "POST", url: "/api/bridge/write/skills", payload });
   assert.equal(again.json().already.length, 1);
+  const ledger = await h.prisma.auditLedger.findFirstOrThrow({ where: { userId: user.id, action: "skill.add" } });
+  assert.equal(ledger.actor, "agent", "as other bridge writes");
+  assert.equal((ledger.payload as { key?: string }).key, "HTTP bridge test", "with the key's name");
+  const tooMany = await key.inject({ method: "POST", url: "/api/bridge/write/skills", payload: { items: Array.from({ length: 51 }, () => ({})) } });
+  assert.equal(tooMany.statusCode, 400);
+});
+
+test("a guest's update or replace says who did it, in the version note and the ledger", async () => {
+  const owner = await h.asUser();
+  const guest = await h.asUser();
+  await h.prisma.user.update({ where: { id: guest.id }, data: { name: "Ana Guest" } });
+  const [skill] = (await add(owner, [{ body: skillMd("review"), source: github("skills/review") }])).added;
+  const shares = (await owner.inject({ method: "POST", url: "/api/sharing/items", payload: { kind: "skill", resourceId: skill!.id, personId: guest.id, role: "edit" } })).json().shares as Array<{ id: string; person: { id: string } }>;
+  const share = shares.find((row) => row.person.id === guest.id)!.id;
+  const asGuest = (url: string, payload: unknown) => h.app.inject({ method: "POST", url, headers: { cookie: guest.cookie, "x-ensemble-share": share }, payload: payload as Record<string, unknown> });
+  const updated = await asGuest(`/api/skills/${skill!.id}/update`, { body: skillMd("review", "Newer."), source: github("skills/review", { commit: NEWER }), expectedVersion: 1 });
+  assert.equal(updated.statusCode, 200, updated.body);
+  assert.deepEqual([updated.json().skill.versions[0].note, updated.json().skill.edited], ["Updated from obra/superpowers · a1b2c3d by Ana Guest", false]);
+  const replaced = await asGuest(`/api/skills/${skill!.id}/replace`, { body: skillMd("review", "Theirs."), source: github("skills/review", { repo: "acme/skills", commit: NEWER }), expectedVersion: 2 });
+  assert.equal(replaced.statusCode, 200, replaced.body);
+  assert.deepEqual([replaced.json().skill.versions[0].note, replaced.json().skill.edited], ["Replaced with acme/skills · a1b2c3d by Ana Guest", false]);
+  for (const action of ["skill.update", "skill.replace"]) {
+    const ledger = await h.prisma.auditLedger.findFirstOrThrow({ where: { userId: owner.id, action } });
+    assert.equal((ledger.payload as { byAccountId?: string }).byAccountId, guest.id, action);
+  }
+  // The owner's own update says nothing more.
+  await owner.inject({ method: "PATCH", url: `/api/skills/${skill!.id}`, payload: { body: `${skillMd("review", "Theirs.")}\nMine.\n` } });
+  const own = await owner.inject({ method: "POST", url: `/api/skills/${skill!.id}/update`, payload: { body: skillMd("review", "Theirs, newer."), source: github("skills/review", { repo: "acme/skills", commit: NEWER }), expectedVersion: 4 } });
+  assert.equal(own.json().skill.versions[0].note, "Updated from acme/skills · a1b2c3d");
+  // A replaced version is text as fetched: restoring it is not an edit.
+  const restored = await owner.inject({ method: "POST", url: `/api/skills/${skill!.id}/restore`, payload: { version: 3, expectedVersion: 5 } });
+  assert.equal(restored.statusCode, 200, restored.body);
+  assert.equal(restored.json().skill.edited, false);
+});
+
+test("50 items of front matter that warns on every line, filled to the cap, are read in under a second in all", async () => {
+  const user = await h.asUser();
+  const frontMatter = Array.from({ length: 3_250 }, () => "a: @").join("\n");
+  // No description: each is read whole, then refused, so only the reading is timed.
+  const body = `---\nname: x\n${frontMatter}\n---\n\nBody\n`;
+  assert.ok(body.length > 16_000 && body.length < 16_384 + 30);
+  const items = Array.from({ length: 50 }, (_, index) => ({ body, source: github(`skills/hostile-${index}`) }));
+  const started = performance.now();
+  const result = await addLibrarySkills(h.prisma, { spaceId: user.id, actor: "me" }, items);
+  const took = performance.now() - started;
+  assert.equal(result.errors.length, 50);
+  assert.match(result.errors[0]!.error, /no description/);
+  assert.ok(took < 1_000, `${Math.round(took)} ms for 50 items`);
 });
 
 test("replace (a name in use): a library skill takes another source's text, never one another skill has", async () => {

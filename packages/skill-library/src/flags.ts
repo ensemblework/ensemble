@@ -1,19 +1,21 @@
 /**
- * What a skill asks of an agent that a person should see before adding it: commands, web requests,
- * keys and files outside the project, skipped approvals, scripts and size. Flags inform; they never
- * stop an import. Each comes with the lines (1-based, in the whole SKILL.md) and the text that matched.
+ * What a skill asks of an agent that a person should see before adding it: commands it runs as it
+ * loads, other commands, web requests, keys and files outside the project, skipped approvals, scripts
+ * and size. Flags inform; they never stop an import. Each comes with the lines (1-based, in the whole
+ * SKILL.md) and the text that matched.
  */
 import { EXECUTABLE_KEYS, keyForm, readFrontMatter, toolList, type FrontMatterRead } from "./skill-md.js";
 
 export const SKILL_TEXT_MAX = 100_000;
 
-export type SkillFlagKind = "commands" | "network" | "secrets" | "approvals" | "scripts" | "leftOut" | "size";
+export type SkillFlagKind = "loadCommands" | "commands" | "network" | "secrets" | "approvals" | "scripts" | "leftOut" | "size";
 
 export type SkillFlagMatch = { line: number; text: string } | { file: string };
 
 export type SkillFlag = { kind: SkillFlagKind; label: string; matches: SkillFlagMatch[] };
 
 export const FLAG_LABELS: Record<SkillFlagKind, string> = {
+  loadCommands: "Runs commands when the skill loads",
   commands: "Runs commands or installs packages",
   network: "Fetches or posts to web addresses",
   secrets: "Reads keys, tokens or files outside the project",
@@ -30,6 +32,8 @@ const MATCHES_MAX = 20;
  * from anywhere and is read in the browser.
  */
 const PATTERNS: Array<[Exclude<SkillFlagKind, "scripts" | "size" | "leftOut">, RegExp]> = [
+  // Claude Code runs a command in backticks after `!`, and a ```! block, as the skill loads, before the model reads it.
+  ["loadCommands", /(?:^|\s)!`[^`\s][^`\n]{0,299}`|^[ \t]*```!/],
   ["commands", /\b(?:npm (?:install|i|ci|exec|run)|pnpm (?:add|install|i|dlx|exec)|yarn (?:add|install|dlx)|bun (?:add|install|x)|npx|bunx|pnpx|uvx|pipx (?:install|run)|pip3? install|uv (?:pip|add|run|tool)|poetry (?:add|install)|cargo (?:install|add|run)|go (?:install|get|run)|gem install|brew (?:install|tap)|apt(?:-get)? install|dnf install|yum install|apk add|choco install|winget install|scoop install|docker (?:run|exec|compose)|chmod \+x|sudo)\b/i],
   ["commands", /^[ \t]*\$[ \t]+\S|\|[ \t]*(?:sudo[ \t]+)?(?:ba|z)?sh\b|\biex\b/],
   ["commands", /```(?:bash|sh|shell|zsh|console|powershell|pwsh|ps1|cmd|fish)\b/i],
@@ -71,7 +75,7 @@ export function skillFlags(text: string, files: ReadonlyArray<{ path: string; ex
       const line = read.keyLines[key] ?? 1;
       if (form === "allowedtools") {
         const tools = toolList(value);
-        if (tools.length) add("approvals", { line, text: `Pre-approves ${tools.join(", ")}`.slice(0, 120) });
+        if (tools.length) add("approvals", { line, text: `${key.slice(0, 40)}: Pre-approves ${tools.join(", ").slice(0, 100)}; Ensemble leaves this out` });
       } else if (Object.hasOwn(EXECUTABLE_KEYS, form)) {
         const note = `${key}: ${EXECUTABLE_KEYS[form]}; Ensemble leaves this out`.slice(0, 160);
         add(form === "hooks" || form === "shell" ? "commands" : "leftOut", { line, text: note });
@@ -95,6 +99,6 @@ export function skillFlags(text: string, files: ReadonlyArray<{ path: string; ex
   const scripts = files.filter((file) => file.exec);
   for (const file of scripts.slice(0, MATCHES_MAX)) add("scripts", { file: file.path });
   if (text.length > SKILL_TEXT_MAX) found.set("size", [{ line: lines.length, text: `${text.length.toLocaleString("en-US")} characters` }]);
-  const order: SkillFlagKind[] = ["size", "approvals", "secrets", "network", "commands", "leftOut", "scripts"];
+  const order: SkillFlagKind[] = ["size", "loadCommands", "approvals", "secrets", "network", "commands", "leftOut", "scripts"];
   return order.filter((kind) => found.has(kind)).map((kind) => ({ kind, label: FLAG_LABELS[kind], matches: found.get(kind)! }));
 }
