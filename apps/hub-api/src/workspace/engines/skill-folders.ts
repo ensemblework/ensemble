@@ -2,8 +2,10 @@
  * Skills in the coding agent's own skill folder (docs/30 §10): for a Code tab turn, Ensemble's bundled
  * skills (root `skills/`, embedded by packages/prompts) and the owner's skills linked to the thread go
  * into the one project skill folder the agent that runs reads (`.claude/skills` for Claude Code,
- * `.agents/skills` for Codex, …; research/12 §2), inside the run's folder only: `ensemble-<name>` and
- * `owner-<name>` folders with a portable SKILL.md each, kept out of git through `.git/info/exclude`.
+ * `.agents/skills` for Codex, …; research/12 §2), inside the run's folder only: `ensemble-<name>`,
+ * `owner-<name>` and `library-<name>` folders with a portable SKILL.md each, kept out of git through
+ * `.git/info/exclude`. A library skill keeps its own front matter (its name made the folder's); its
+ * other files are not written here.
  * Never the owner's own skill folders (their home's), which every session of theirs loads.
  *
  * The folder is shared with the repository and the owner, who may keep skills of their own there under
@@ -16,6 +18,7 @@ import { lstat, readdir, realpath, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { SKILLS, type BundledSkill } from "@ensemble/prompts";
+import { skillMdForFolder } from "@ensemble/skill-library/skill-md";
 import type { CodeEngine } from "@ensemble/shared-types";
 import { git } from "../../lib/git.js";
 import { skillInstructions } from "../../lib/skill-body.js";
@@ -72,7 +75,16 @@ const slug = (text: string) =>
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
 /** One skill as written: its folder's name (also its `name`), where it came from and its SKILL.md. */
-export type WrittenSkill = { name: string; source: "ensemble" | "owner"; id: string | null; description: string; sha256: string; text: string };
+export type WrittenSkill = {
+  name: string;
+  source: "ensemble" | "owner" | "library";
+  id: string | null;
+  description: string;
+  sha256: string;
+  text: string;
+  /** A library skill's source: where its other files are (`.ensemble/skills.json` keeps it). */
+  origin?: { repo: string; commit: string; path: string };
+};
 
 /** SKILL.md with only the frontmatter every agent accepts: name (the folder's), description, license, metadata. */
 function skillFile(input: { name: string; description: string; license?: string; metadata: Record<string, string>; body: string }): string {
@@ -90,7 +102,7 @@ function skillFile(input: { name: string; description: string; license?: string;
   ].join("\n");
 }
 
-/** The skills to write for a turn: the bundled ones as `ensemble-<name>`, the owner's as `owner-<name>`. */
+/** The skills to write for a turn: the bundled ones as `ensemble-<name>`, the owner's as `owner-<name>`, library ones as `library-<name>`. */
 export function skillsToWrite(bundled: readonly BundledSkill[], owner: readonly OwnerSkill[]): WrittenSkill[] {
   const out: WrittenSkill[] = [];
   const taken = new Set<string>();
@@ -102,11 +114,19 @@ export function skillsToWrite(bundled: readonly BundledSkill[], owner: readonly 
     out.push({ name, source: "ensemble", id: null, description: skill.description, sha256: skill.sha256 || sha256(text), text });
   }
   for (const skill of owner) {
-    let name = `owner-${slug(skill.slug || skill.name)}`;
+    const library = skill.kind === "library";
+    let name = `${library ? "library" : "owner"}-${slug(skill.slug || skill.name)}`;
     if (taken.has(name)) name = `${name.slice(0, 55)}-${skill.id.slice(0, 6).toLowerCase().replace(/[^a-z0-9]/g, "")}`;
     if (taken.has(name)) continue;
     taken.add(name);
     const description = skill.description.trim() || `Use when the request fits ${skill.name}.`;
+    if (library) {
+      const metadata = { "ensemble.source": "library", "ensemble.id": skill.id, ...(skill.source ? { "ensemble.repo": skill.source.repo, "ensemble.commit": skill.source.commit, "ensemble.path": skill.source.path } : {}) };
+      // Its own front matter (allowed tools, manual-only…), named after the folder; Ensemble's when the text has none left.
+      const text = skillMdForFolder(skill.body, name, metadata) ?? skillFile({ name, description, ...(skill.license ? { license: skill.license } : {}), metadata, body: skillInstructions(skill.body) });
+      out.push({ name, source: "library", id: skill.id, description, sha256: sha256(text), text, ...(skill.source ? { origin: skill.source } : {}) });
+      continue;
+    }
     // One front matter block, Ensemble's: an old one in the owner's body would be a second.
     const text = skillFile({ name, description, metadata: { "ensemble.source": "owner", "ensemble.id": skill.id }, body: skillInstructions(skill.body) });
     out.push({ name, source: "owner", id: skill.id, description, sha256: sha256(text), text });
@@ -127,17 +147,19 @@ export type SkillFolder = {
 const MANIFEST_DIR = [".ensemble"] as const;
 const MANIFEST_FILE = "skills.json";
 const MANIFEST_SCHEMA = "ensemble.skills.v1";
-const SKILL_NAME = /^(?:ensemble|owner)-[a-z0-9-]{1,80}$/;
+const SKILL_NAME = /^(?:ensemble|owner|library)-[a-z0-9-]{1,80}$/;
 /** Each skill folder (`.claude/skills`) → the folders Ensemble wrote there → the SHA-256 of the SKILL.md it wrote. */
 type Manifest = Record<string, Record<string, string>>;
+/** Each skill folder → its library skills' marks: `ensemble.source: "library"`, the skill's id and where its other files are. */
+type LibraryMarks = Record<string, Record<string, { "ensemble.source": "library"; id: string | null; repo?: string; commit?: string; path?: string }>>;
 
 /** Ensemble's record of the skill folders it wrote here; null when there is none (or it cannot be read). */
-async function readManifest(root: string): Promise<Manifest | null> {
+async function readManifest(root: string): Promise<{ folders: Manifest; library: LibraryMarks } | null> {
   if (!(await isFolder(join(root, ...MANIFEST_DIR)))) return null;
   const text = await readRegular(join(root, ...MANIFEST_DIR, MANIFEST_FILE));
   if (text === null) return null;
   try {
-    const parsed = JSON.parse(text) as { schema?: unknown; folders?: unknown };
+    const parsed = JSON.parse(text) as { schema?: unknown; folders?: unknown; library?: unknown };
     if (parsed.schema !== MANIFEST_SCHEMA || typeof parsed.folders !== "object" || parsed.folders === null) return null;
     const out: Manifest = {};
     for (const [rel, names] of Object.entries(parsed.folders)) {
@@ -145,16 +167,18 @@ async function readManifest(root: string): Promise<Manifest | null> {
       const kept = Object.entries(names).filter((entry): entry is [string, string] => SKILL_NAME.test(entry[0]) && typeof entry[1] === "string" && /^[0-9a-f]{64}$/.test(entry[1]));
       if (kept.length) out[rel] = Object.fromEntries(kept);
     }
-    return out;
+    const library = typeof parsed.library === "object" && parsed.library !== null && !Array.isArray(parsed.library) ? (parsed.library as LibraryMarks) : {};
+    return { folders: out, library };
   } catch {
     return null;
   }
 }
 
-async function writeManifest(root: string, manifest: Manifest): Promise<void> {
+async function writeManifest(root: string, manifest: Manifest, library: LibraryMarks): Promise<void> {
   const dir = await folderIn(root, MANIFEST_DIR);
   if (!dir) return;
-  await writeSafely(dir, MANIFEST_FILE, `${JSON.stringify({ schema: MANIFEST_SCHEMA, folders: manifest }, null, 2)}\n`);
+  const marks = Object.keys(library).length ? { library } : {};
+  await writeSafely(dir, MANIFEST_FILE, `${JSON.stringify({ schema: MANIFEST_SCHEMA, folders: manifest, ...marks }, null, 2)}\n`);
   await excludeInGit(root, [`${MANIFEST_DIR.join("/")}/${MANIFEST_FILE}`], "Ensemble's record of the skills it wrote (Code tab)").catch(() => []);
 }
 
@@ -171,7 +195,7 @@ async function trackedIn(root: string, rel: string): Promise<Set<string> | null>
 }
 
 /** Ensemble's mark in a SKILL.md it wrote (`skillFile`). */
-const MARK = /^---\n[\s\S]*?^ {2}ensemble\.source: "(?:bundled|owner)"$[\s\S]*?^---$/m;
+const MARK = /^---\n[\s\S]*?^ {2}ensemble\.source: "(?:bundled|owner|library)"$[\s\S]*?^---$/m;
 
 /**
  * A skill folder as Ensemble left it, with its SKILL.md text: a real folder holding nothing but that
@@ -204,7 +228,8 @@ export async function writeSkillFolder(root: string, engine: string, skills: rea
   const target = join(real, ...parts);
   if (real === resolve(home) || skillRootsHere(home).some((own) => within(own, target))) return null;
   const rel = parts.join("/");
-  const manifest = await readManifest(real);
+  const record = await readManifest(real);
+  const manifest = record?.folders ?? null;
   const before = manifest?.[rel] ?? {};
   if (!skills.length && !Object.keys(before).length) return null;
   const folder = await folderIn(real, parts);
@@ -233,11 +258,18 @@ export async function writeSkillFolder(root: string, engine: string, skills: rea
     now[skill.name] = sha256(skill.text);
     written.push(skill);
   }
-  if (JSON.stringify(now) !== JSON.stringify(before)) {
+  const marks: LibraryMarks[string] = {};
+  for (const skill of written) {
+    if (skill.source === "library") marks[skill.name] = { "ensemble.source": "library", id: skill.id, ...(skill.origin ?? {}) };
+  }
+  const library: LibraryMarks = { ...(record?.library ?? {}) };
+  if (Object.keys(marks).length) library[rel] = marks;
+  else delete library[rel];
+  if (JSON.stringify(now) !== JSON.stringify(before) || JSON.stringify(library) !== JSON.stringify(record?.library ?? {})) {
     const next: Manifest = { ...(manifest ?? {}) };
     if (Object.keys(now).length) next[rel] = now;
     else delete next[rel];
-    await writeManifest(real, next);
+    await writeManifest(real, next, library);
   }
   const excluded = written.length ? await excludeInGit(real, written.map((skill) => `${rel}/${skill.name}/`), "Ensemble's skills for the agent (Code tab)").catch(() => []) : [];
   return { folder, rel, skills: written, excluded };

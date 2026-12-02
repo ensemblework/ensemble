@@ -2,7 +2,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { collapseEventRows, EVENT_ROW_SELECT } from "../calendar/read.js";
 import { NOT_UPLOADED } from "../context/artifacts.js";
 import { EXTRACTED_TEXT_TO_MODELS } from "../files/extracted-text-policy.js";
-import { fileFormat, hasModule, PageDocument } from "@ensemble/shared-types";
+import { fileFormat, hasModule, PageDocument, SkillSource, skillKind } from "@ensemble/shared-types";
 import { describeFile, filesOnPage, filesOnTask, type AttachedFile } from "../files/attached.js";
 import { pageAgentText } from "../pages/agent-context.js";
 import { pageText as pageDocumentText } from "../pages/markdown.js";
@@ -276,6 +276,24 @@ export async function listRepos(db: Db, userId: string, query: { q?: string; lim
   };
 }
 
+/**
+ * Where a skill's text came from, for agents: `learned` (the person's own) or `library` (added from a
+ * source), the source's repository, commit and folder (or address), and its licence. Never the file list.
+ */
+function skillOrigin(skill: { provenance: string; source?: Prisma.JsonValue | null; license?: string | null }) {
+  const parsed = SkillSource.safeParse(skill.source);
+  const source = !parsed.success
+    ? null
+    : parsed.data.kind === "github"
+      ? { kind: "github" as const, repo: parsed.data.repo, commit: parsed.data.commit, path: parsed.data.path, url: parsed.data.url }
+      : parsed.data.kind === "url"
+        ? { kind: "url" as const, url: parsed.data.url }
+        : { kind: "text" as const };
+  return { skillKind: skillKind(skill.provenance), source, license: skill.license ?? null };
+}
+
+const LIBRARY_TRUST = "A skill the person added from a source; its text was written there, not by them.";
+
 export async function listSkills(db: Db, userId: string, query: { q?: string; limit: number; includeDisabled: boolean }) {
   const skills = await db.skill.findMany({
     where: {
@@ -288,15 +306,16 @@ export async function listSkills(db: Db, userId: string, query: { q?: string; li
     },
     orderBy: { name: "asc" },
     take: query.limit,
-    select: { id: true, slug: true, name: true, description: true, version: true, enabled: true, provenance: true, confidence: true },
+    select: { id: true, slug: true, name: true, description: true, version: true, enabled: true, provenance: true, confidence: true, source: true, license: true },
   });
   return {
-    skills: skills.map((skill) => ({
+    skills: skills.map(({ source, license, ...skill }) => ({
       ...skill,
       kind: "skill" as const,
+      ...skillOrigin({ provenance: skill.provenance, source, license }),
       url: hubUrl(`/skills?skill=${skill.id}`),
       trust: "trusted" as const,
-      trustLabel: "A skill you keep in Ensemble. Only the current version is readable; history is not exposed here.",
+      trustLabel: skill.provenance === "library" ? LIBRARY_TRUST : "A skill you keep in Ensemble. Only the current version is readable; history is not exposed here.",
     })),
     notes: "Skills are your own conventions. They are not mail or GitHub text. Older versions are not returned.",
     gaps: DATA_GAPS,
@@ -695,18 +714,20 @@ export async function readItem(
     case "skill": {
       const skill = await db.skill.findFirst({
         where: { id, userId, deletedAt: null },
-        select: { id: true, slug: true, name: true, description: true, version: true, enabled: true, provenance: true, body: true },
+        select: { id: true, slug: true, name: true, description: true, version: true, enabled: true, provenance: true, body: true, source: true, license: true },
       });
       if (!skill) return { found: false };
+      const { source, license, ...shown } = skill;
       return {
         found: true,
         item: {
-          ...skill,
+          ...shown,
           kind,
+          ...skillOrigin({ provenance: skill.provenance, source, license }),
           url: hubUrl(`/skills?skill=${skill.id}`),
           body: body(skill.body),
           trust: "trusted",
-          trustLabel: "Current skill body only. Version history is not an MCP source.",
+          trustLabel: skill.provenance === "library" ? `${LIBRARY_TRUST} Current text only.` : "Current skill body only. Version history is not an MCP source.",
         },
       };
     }
@@ -1140,12 +1161,13 @@ function rankSkills(
       slug: row.skill.slug,
       version: row.skill.version,
       provenance: row.skill.provenance,
+      skillKind: skillKind(row.skill.provenance),
       why: row.why,
       body: body.excerpt,
       bodyTruncated: body.truncated,
       url: hubUrl(`/skills?skill=${row.skill.id}`),
       trust: "trusted" as const,
-      trustLabel: "A skill you approved about how you work. Not third-party content.",
+      trustLabel: row.skill.provenance === "library" ? LIBRARY_TRUST : "A skill you approved about how you work. Not third-party content.",
     };
   });
 }
