@@ -4,10 +4,11 @@ import test from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Settings } from "@ensemble/shared-types";
+import { claudeCodeModels, Settings } from "@ensemble/shared-types";
 import { mergeSaveObject } from "@ensemble/shared-types/save-merge";
 import { catalogWith } from "../connectors/test-fixtures.js";
 import SettingsPage from "../../app/(hub)/settings/page.js";
+import { findSettingsTarget, SETTINGS_DESTINATION_BY_ID } from "./navigation.js";
 
 (globalThis as { React?: typeof React }).React = React;
 Object.defineProperty(globalThis, "self", { configurable: true, value: window });
@@ -34,7 +35,14 @@ const SUBSCRIPTIONS = {
       appVersion: "cli-0.3.10",
       ready: true,
       agents: [
-        { id: "claude-code", via: "app", version: "2.1.293", signedIn: true, plan: "max", models: [{ id: "default", label: "Your plan's default", isDefault: true }, { id: "haiku", label: "Haiku (latest)" }], typedModels: true, efforts: ["low", "medium", "high"], checkedAt: "2026-10-15T09:00:00.000Z" },
+        {
+          id: "claude-code", via: "app", version: "2.1.293", signedIn: true, plan: "max",
+          models: claudeCodeModels("2.1.293"), typedModels: true, efforts: ["low", "medium", "high"], checkedAt: "2026-10-15T09:00:00.000Z",
+          limits: [
+            { id: "weekly", label: "Weekly limit", usedPercent: 70, resetsAt: "2026-10-22T09:00:00.000Z" },
+            { id: "weekly-sonnet", label: "Weekly Sonnet limit", usedPercent: 30, resetsAt: "2026-10-22T09:00:00.000Z" },
+          ],
+        },
         { id: "codex", via: "app", version: "0.162.0", signedIn: false, plan: null, models: [{ id: "gpt-6-luna", label: "GPT-6 Luna", isDefault: true }], typedModels: true, checkedAt: "2026-10-15T09:00:00.000Z" },
         {
           id: "copilot-cli",
@@ -43,7 +51,8 @@ const SUBSCRIPTIONS = {
           signedIn: true,
           account: "mira-chen",
           models: [
-            { id: "gpt-5.6-luna", label: "GPT-5.6 Luna", isDefault: true, efforts: ["none", "low", "medium", "high", "xhigh", "max"], defaultEffort: "medium", contexts: [{ id: "default", label: "200K (standard)", tokens: 200000 }, { id: "long_context", label: "922K (long context)", tokens: 922000 }], vision: true, cost: "low cost", description: "OpenAI" },
+            { id: "default", label: "Your plan's default", isDefault: true, description: "Long investigations at $2 per million input tokens", cost: "1× premium requests", contexts: [{ id: "default", label: "128K", tokens: 128000 }] },
+            { id: "gpt-5.6-luna", label: "GPT-5.6 Luna", efforts: ["none", "low", "medium", "high", "xhigh", "max"], defaultEffort: "medium", contexts: [{ id: "default", label: "200K (standard)", tokens: 200000 }, { id: "long_context", label: "922K (long context)", tokens: 922000 }], vision: true, cost: "low cost", description: "OpenAI" },
             { id: "claude-haiku-4.5", label: "Claude Haiku 4.5", contexts: [{ id: "default", label: "136K", tokens: 136000 }], cost: "0.33× premium requests", description: "Anthropic" },
           ],
           checkedAt: "2026-10-15T09:00:00.000Z",
@@ -135,9 +144,42 @@ test("an old #models link opens the Assistant tab and writes the tab into the ad
     assert.equal(new URL(window.location.href).searchParams.get("tab"), "assistant");
     assert.equal(window.location.hash, "#models");
     await until(() => Boolean(document.getElementById("models")), "the Models card");
-    assert.match(document.getElementById("models")!.textContent ?? "", /Which model each tier uses/);
+    assert.match(document.getElementById("models")!.textContent ?? "", /Model tiers/);
     // Watchers stay hidden while there are none.
     assert.equal(document.getElementById("watchers"), null);
+  } finally {
+    await view.done();
+  }
+});
+
+test("the assistant controls keep their deep links, choices and independent saved values", async () => {
+  const view = await mount("http://localhost/settings?tab=assistant#jump-assistant-default-model-preset");
+  try {
+    await until(() => Boolean(view.host.querySelector('[data-tier="max"]')), "model settings");
+    for (const [anchor, label] of [
+      ["jump-assistant-write-policy", "Change approval"],
+      ["jump-assistant-default-model-preset", "Default chat model"],
+      ["jump-models-which-model-each-tier-uses", "Model tiers"],
+    ] as const) {
+      const target = SETTINGS_DESTINATION_BY_ID.get(anchor)!.target;
+      assert.equal(target, label);
+      assert.ok(findSettingsTarget(view.host, target));
+    }
+    const approval = view.host.querySelector<HTMLSelectElement>('select[aria-label="Change approval"]')!;
+    const chat = view.host.querySelector<HTMLSelectElement>('select[aria-label="Default chat model"]')!;
+    const ask = view.host.querySelector<HTMLSelectElement>('select[aria-label="Ask Ensemble model"]')!;
+    assert.match(document.getElementById(approval.getAttribute("aria-describedby")!)!.textContent ?? "", /Connected apps and settings always require Apply/);
+    assert.deepEqual([...approval.options].map((option) => option.value), ["immediate", "preview", "needs-me"]);
+    assert.deepEqual([...chat.options].map((option) => option.value), ["easy", "medium", "high", "max"]);
+    await act(async () => {
+      approval.value = "needs-me";
+      approval.dispatchEvent(new Event("change", { bubbles: true }));
+      chat.value = "high";
+      chat.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await until(() => view.bodies.some((row) => row.method === "PATCH"), "assistant settings save");
+    assert.equal(ask.value, SETTINGS.assistant.askTier);
+    assert.deepEqual(view.bodies.find((row) => row.method === "PATCH")?.body, { assistant: { defaultTier: "high", writePolicy: "needs-me" } });
   } finally {
     await view.done();
   }
@@ -194,18 +236,26 @@ test("Your AI subscriptions lead the Models card: what each computer has, sign-i
     const tile = (id: string) => document.querySelector<HTMLElement>(`[data-subscription="${id}"]`)!;
     assert.match(document.querySelector('[data-testid="subscriptions-card"]')!.textContent ?? "", /Studio Maconline/);
     assert.match(tile("claude-code").textContent ?? "", /Signed in · max/);
-    assert.match(tile("claude-code").textContent ?? "", /via the Claude app 2\.1\.293/);
+    const usage = tile("claude-code").querySelector('[role="group"][aria-label="Claude usage"]')!;
+    assert.deepEqual([...usage.querySelectorAll('[role="meter"]')].map((meter) => meter.getAttribute("aria-valuenow")), ["70", "30"]);
+    assert.equal(usage.querySelectorAll("time").length, 1, "both usage windows share one reset");
     assert.equal(document.querySelector('[data-subscription="gemini"]'), null);
     assert.equal(tile("claude-code").querySelector('[data-provider-logo="claude"]') !== null, true);
     assert.match(tile("codex").textContent ?? "", /Not signed in/);
     assert.equal(document.querySelector('[data-subscription="cursor-agent"]'), null, "a plan not on the computer waits in Manage subscriptions");
 
     const button = (root: HTMLElement, text: string) => Array.from(root.querySelectorAll("button")).find((node) => node.textContent?.trim() === text)!;
+    const picker = tile("claude-code").querySelector<HTMLSelectElement>('select[aria-label="Claude model"]')!;
+    const listed = claudeCodeModels("2.1.293");
+    assert.ok(listed.length > 6);
+    assert.deepEqual([...picker.options].map((option) => option.value), listed.map((row) => row.id));
+    const last = listed.at(-1)!;
     await act(async () => {
-      button(tile("claude-code"), "Haiku (latest)").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      picker.value = last.id;
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
     });
     await act(async () => {
-      button(tile("claude-code"), "Use for everything").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      button(tile("claude-code"), "Use for all tiers").dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     assert.match(tile("claude-code").textContent ?? "", /In use: Low, Medium, High, Max/, "the draft shows it at once");
     // Settings are saved half a second after the last change.
@@ -214,14 +264,13 @@ test("Your AI subscriptions lead the Models card: what each computer has, sign-i
     assert.ok(patch, "the tiers are saved");
     const models = (patch.body as { models: Record<string, { provider: string; model: string }> }).models;
     assert.deepEqual(Object.keys(models), ["easy", "medium", "high", "max"]);
-    assert.ok(Object.values(models).every((tier) => tier.provider === "claude-code" && tier.model === "haiku"));
+    assert.ok(Object.values(models).every((tier) => tier.provider === "claude-code" && tier.model === last.id));
 
     await act(async () => {
       button(tile("codex"), "Sign in").dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     await settle(3);
     assert.deepEqual(view.bodies.find((row) => row.path === "/api/subscriptions/sign-in")?.body, { deviceId: "device-1", agent: "codex" });
-    assert.match(document.getElementById("models")!.textContent ?? "", /Claude \(your plan\)|Which model each tier uses/);
 
     await act(async () => {
       document.querySelector<HTMLElement>('[data-testid="subscriptions-manage"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -229,6 +278,8 @@ test("Your AI subscriptions lead the Models card: what each computer has, sign-i
     await until(() => Boolean(document.querySelector('[data-testid="subscriptions-dialog"]')), "the Manage subscriptions dialog");
     const dialog = document.querySelector<HTMLElement>('[data-testid="subscriptions-dialog"]')!;
     assert.equal(dialog.querySelector("[data-subscription-pane]")?.getAttribute("data-subscription-pane"), "claude-code", "it opens on a signed-in plan");
+    assert.match(dialog.textContent ?? "", /via the Claude app 2\.1\.293/);
+    assert.match(dialog.textContent ?? "", /Works with Claude Pro, Max, Team or Enterprise/);
     await act(async () => {
       dialog.querySelector<HTMLElement>('[data-subscription-row="cursor-agent"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
@@ -240,14 +291,31 @@ test("Your AI subscriptions lead the Models card: what each computer has, sign-i
   }
 });
 
-test("a GitHub Copilot tier shows the account, each model's cost and size, its own thinking default and a context window choice", async () => {
+test("a compact plan keeps model facts in Manage subscriptions, and its tier keeps the model's thinking and context choices", async () => {
   const settings = Settings.parse({ email: "mira@fieldnote.example", timezone: "Europe/London", models: { easy: { provider: "copilot-cli", model: "gpt-5.6-luna", effort: "default" } } });
   const view = await mount("http://localhost/settings?tab=assistant", { "/api/settings": { settings } });
   try {
     await until(() => Boolean(document.querySelector('[data-tier="easy"] [data-picker="tuning"]')), "the thinking and context button");
     const tile = document.querySelector<HTMLElement>('[data-subscription="copilot-cli"]')!;
     assert.match(tile.textContent ?? "", /Signed in as mira-chen/);
-    assert.match(tile.querySelector('[data-testid="subscription-model-facts"]')?.textContent ?? "", /GPT-5\.6 Luna: OpenAI · low cost · 200K or 922K context/);
+    const compactPicker = tile.querySelector<HTMLSelectElement>('select[aria-label="GitHub Copilot model"]')!;
+    assert.equal(compactPicker.value, "default");
+    assert.equal(compactPicker.hasAttribute("aria-describedby"), false);
+    assert.doesNotMatch(tile.textContent ?? "", /Long investigations|\$2|premium requests|128K|200K|922K|136K/);
+    assert.equal(tile.querySelector('[data-testid="subscription-model-facts"]'), null);
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-testid="subscriptions-manage"]')!.click());
+    const dialog = document.querySelector<HTMLElement>('[data-testid="subscriptions-dialog"]')!;
+    await act(async () => dialog.querySelector<HTMLButtonElement>('[data-subscription-row="copilot-cli"]')!.click());
+    const picker = dialog.querySelector<HTMLSelectElement>('select[aria-label="GitHub Copilot model"]')!;
+    assert.equal(picker.value, compactPicker.value);
+    const facts = document.getElementById(picker.getAttribute("aria-describedby")!)!;
+    assert.equal(facts.textContent, "Long investigations at $2 per million input tokens · 1× premium requests · 128K context");
+    await act(async () => {
+      picker.value = "claude-haiku-4.5";
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    assert.match(facts.textContent ?? "", /Anthropic · 0\.33× premium requests · 136K context/);
+    await act(async () => dialog.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click());
 
     const tier = document.querySelector<HTMLElement>('[data-tier="easy"]')!;
     assert.match(tier.querySelector('[data-picker="agent"]')?.textContent ?? "", /GitHub Copilot · GPT-5\.6 Luna/, "agent and model in one picker");
@@ -263,6 +331,29 @@ test("a GitHub Copilot tier shows the account, each model's cost and size, its o
     await settle(45);
     const patch = view.bodies.find((row) => row.path === "/api/settings" && row.method === "PATCH");
     assert.deepEqual(patch?.body, { models: { easy: { effort: "default", context: "long_context" } } });
+  } finally {
+    await view.done();
+  }
+});
+
+test("four cloud-capable tiers share one help button and keep independent run locations", async () => {
+  const settings = Settings.parse({
+    models: { easy: { provider: "codex" }, medium: { provider: "copilot-cli" }, high: { provider: "cursor-agent" }, max: { provider: "claude-code" } },
+  });
+  const view = await mount("http://localhost/settings?tab=assistant", { "/api/settings": { settings } });
+  try {
+    await until(() => view.host.querySelectorAll("[data-tier-cloud]").length === 4, "four run locations");
+    const groups = [...view.host.querySelectorAll('[data-tier-cloud] [role="radiogroup"]')];
+    assert.deepEqual(groups.map((group) => group.querySelectorAll('[role="radio"]').length), [2, 2, 2, 2]);
+    assert.equal(view.host.querySelectorAll("[data-tier] button .lucide-info").length, 0);
+    const tips = view.host.querySelectorAll<HTMLButtonElement>('#models button[aria-label="Where tier tasks run"]');
+    assert.equal(tips.length, 1);
+    await act(async () => tips[0]!.click());
+    assert.match(document.querySelector('[role="tooltip"]')?.textContent ?? "", /task runs on the computer/);
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    await act(async () => groups[2]!.querySelectorAll<HTMLButtonElement>('[role="radio"]')[1]!.click());
+    await until(() => view.bodies.some((row) => row.method === "PATCH"), "one tier's cloud choice");
+    assert.deepEqual(view.bodies.find((row) => row.method === "PATCH")?.body, { models: { high: { cloud: true } } });
   } finally {
     await view.done();
   }

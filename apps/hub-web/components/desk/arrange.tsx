@@ -175,6 +175,7 @@ export function useTileControls<S extends Arrangeable>({
   restoreHint,
   heights = true,
   resizable = true,
+  editable,
   drawn,
 }: {
   shown: S[];
@@ -188,16 +189,18 @@ export function useTileControls<S extends Arrangeable>({
   heights?: boolean;
   /** False where the grid places tiles by itself (the board overview on a tablet): they move and come off, but keep their size. */
   resizable?: boolean;
+  /** Shared custom boards use the board's edit permission. Personal desks use the owner's. */
+  editable?: boolean;
   /** The tiles on screen, where some are left out (a recap tile with nothing that week): keyboard moves step over these only. */
   drawn?: ReadonlySet<string>;
 }) {
   const toast = useToast();
   // The arrangement as it is now, for an Undo pressed after other changes.
-  const latest = useRef({ shown, hidden });
-  latest.current = { shown, hidden };
-  // A space shared with you keeps its owner's arrangement: no grips, no resizing, no hiding.
+  const latest = useRef({ shown, hidden, save });
+  latest.current = { shown, hidden, save };
   const access = useSpaceAccess();
-  const fixed = Boolean(mobile) || access.guest;
+  const canArrange = editable ?? !access.guest;
+  const fixed = Boolean(mobile) || !canArrange;
   const arranged = { shown, hidden };
   // Reordering moves the focused tile's section, and the browser drops focus to <body>. Put it back on the grip.
   const refocus = useRef<string | null>(null);
@@ -363,7 +366,8 @@ export function useTileControls<S extends Arrangeable>({
       aim(next.clientX, next.clientY);
     };
     const finish = (apply: boolean) => {
-      aim.cancel();
+      if (apply) aim.flush();
+      else aim.cancel();
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
@@ -421,7 +425,7 @@ export function useTileControls<S extends Arrangeable>({
           if (now.shown.some((item) => item.key === spec.key)) return;
           const back = showTile(now, spec);
           const before = following.find((key) => back.tiles.some((tile) => tile.key === key)) ?? null;
-          void save(before ? moveTile({ shown: back.tiles, hidden: back.hidden }, spec.key, before) : back, `Brought back ${spec.title}`);
+          void now.save(before ? moveTile({ shown: back.tiles, hidden: back.hidden }, spec.key, before) : back, `Brought back ${spec.title}`);
         },
       },
     });
@@ -457,8 +461,7 @@ export function useTileControls<S extends Arrangeable>({
         onKeyDown={(event) => resizeByKey(event, spec)}
       />
     ),
-    // A guest's arrangement is the owner's: no menu at all, on a phone too.
-    options: access.guest ? undefined : (
+    options: !canArrange ? undefined : (
       <TileOptions
         title={spec.title}
         size={sizeOf(spec)}

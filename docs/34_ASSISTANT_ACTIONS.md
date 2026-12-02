@@ -25,7 +25,7 @@ Review Apply before any connected-app write, including calendar changes, a comme
 
 These Ensemble actions also always wait for Apply: settings and model changes, agent assignment, linked workflows, skill changes, file edits and exports, app relationships, imports, meeting imports, and board deletion.
 
-Other Hub writes follow your write policy. The default is **Just do it**, with Undo where supported. Viewers cannot write. Guests cannot use the owner's private connections, imports or layout changes.
+Other Hub writes follow **Settings → Assistant → Change approval**. The default is **Apply now (with Undo)**, with Undo where supported. Viewers cannot write. Guests cannot use the owner's private connections, imports or layout changes.
 
 The exact tool list is [below](#apply-tool-contract).
 
@@ -98,7 +98,7 @@ Whatever the write policy, these wait for Apply ([11 §6](11_HOW_THE_ASSISTANT_W
 - Every connected-app write (area `apps`): built-in app writes, calendar changes, `apps_post_update`, MCP tools.
 - `alwaysHold` tools: `hub_update_settings`, `hub_choose_model`, `hub_assign_to_agent`, `hub_run_workflow`, `hub_manage_skill`, `hub_edit_file`, `hub_export_page_file`, `hub_manage_app_relationship`, `hub_start_board_import`, `hub_manage_import`, `hub_import_meeting_notes`, `hub_delete_board`.
 
-Other Hub writes follow the person's policy (default "Just do it", undoable). Viewers get no write tools. The owner's private connections, imports and layout writes are not offered to guests.
+Other Hub writes follow the person's policy (default "Apply now (with Undo)"). Viewers get no write tools. The owner's private connections, imports and layout writes are not offered to guests.
 
 ### Layout contract
 

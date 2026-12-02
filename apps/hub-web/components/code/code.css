@@ -1281,12 +1281,12 @@ html[data-ide-resizing="horizontal"] * {
 .agent-more:hover {
   color: var(--ink);
 }
-/* The AI plans' usage above the sessions' foot, as Orca's status bar: mark, bar, "42% 2h 48m · 59% 4d 6h" (plan-usage.tsx). */
+/* Share the provider column so every plan's meter starts at the same edge. */
 .code-usage {
-  display: flex;
+  display: grid;
   width: 100%;
-  flex-direction: column;
-  gap: 5px;
+  grid-template-columns: 16px minmax(0, max-content) minmax(2rem, 1fr) 4ch;
+  gap: 5px 7px;
   padding: 7px 10px;
   border-top: 1px solid var(--line);
   text-align: left;
@@ -1300,13 +1300,14 @@ html[data-ide-resizing="horizontal"] * {
   color: var(--ink);
 }
 .code-usage-row {
-  display: flex;
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   min-width: 0;
   align-items: center;
-  gap: 7px;
 }
 .code-usage-more {
-  padding-left: 23px;
+  grid-column: 2 / -1;
   font-size: 11px;
   color: var(--faint);
 }

@@ -47,6 +47,9 @@ test("search leads only to what Settings draws: no morning brief, real tier pick
   const thinking = searchSettings("low model thinking")[0]!;
   assert.equal(SETTINGS_DESTINATION_BY_ID.get(thinking.anchor!)?.target, "Low model: thinking and context", "the picker's own label");
   assert.equal(SETTINGS_DESTINATION_BY_ID.get(searchSettings("max model")[0]!.anchor!)?.target, "Max model: agent and model");
+  assert.equal(searchSettings("write policy")[0]?.label, "Change approval");
+  assert.equal(searchSettings("default model preset")[0]?.label, "Default chat model");
+  assert.equal(searchSettings("model tiers")[0]?.anchor, "jump-models-which-model-each-tier-uses");
   assert.equal(searchSettings("tools for agents")[0]?.tab, "connections");
   const missing = new Set(["desktop", "watchers", "imports", "meetings"] as const);
   for (const [query, label] of [["remote tasks", "Allow remote tasks"], ["watching for you", "Watching for you"], ["recent imports", "Recent imports"], ["brief before a meeting", "Brief before a meeting"]] as const) {
