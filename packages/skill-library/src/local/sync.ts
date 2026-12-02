@@ -254,9 +254,17 @@ export async function syncSkills(options: SyncOptions): Promise<SyncResult> {
     }
     const at = now().toISOString();
     const home = manifest.spaces.find((space) => space.default)?.spaceId;
-    // This credential's spaces are replaced; another's stay as it last left them until it syncs.
+    // This credential's spaces are replaced; another's stay as it last left them until it syncs. One that
+    // lists a space rewritten here no longer trusts a 304: its ETag may stand for the earlier copy.
+    const rewritten = new Set([...after.keys()].filter((id) => contentOf(before.get(id)) !== contentOf(after.get(id))));
+    const others = Object.entries(ours?.credentials ?? {}).map(([key, row]): [string, LocalCredential] => {
+      if (key === me || !row.etag || !row.spaces.some((id) => rewritten.has(id))) return [key, row];
+      const rest = { ...row };
+      delete rest.etag;
+      return [key, rest];
+    });
     const credentials: Record<string, LocalCredential> = {
-      ...(ours?.credentials ?? {}),
+      ...Object.fromEntries(others),
       [me]: { ...(whole ? { etag: newTag } : {}), spaces: [...after.keys()], ...(home ? { home } : {}), at },
     };
     const kept = listedBy(credentials).filter((id) => after.has(id) || before.has(id));
@@ -269,6 +277,13 @@ export async function syncSkills(options: SyncOptions): Promise<SyncResult> {
   } finally {
     await release?.().catch(() => undefined);
   }
+}
+
+/** What a space holds as another credential's ETag would see it: its skills, their text and the find-skill switch. */
+function contentOf(space: LocalSpace | undefined): string {
+  if (!space) return "";
+  const skills = space.skills.map((skill) => `${skill.id}:${skill.sha256}:${skill.folder}`).sort();
+  return JSON.stringify([space.findSkills, space.name ?? null, skills]);
 }
 
 function findOf(spaces: ReadonlyMap<string, LocalSpace>, home: string | undefined): boolean {
@@ -382,7 +397,7 @@ async function prune(root: string, before: ReadonlyMap<string, LocalSpace>, afte
     if (!kept.has(space.spaceId)) removed += space.skills.length;
     else if (after.has(space.spaceId)) removed += space.skills.filter((skill) => !after.get(space.spaceId)!.skills.some((row) => row.id === skill.id)).length;
   }
-  const keepTop = new Set([INDEX_FILE, USAGE_FILE, LOCK_FILE, ...kept]);
+  const keepTop = new Set([INDEX_FILE, USAGE_FILE, LOCK_FILE, `${LOCK_FILE}.takeover`, ...kept]);
   for (const entry of await readdir(root, { withFileTypes: true })) {
     if (!keepTop.has(entry.name)) await rm(join(root, entry.name), { recursive: true, force: true });
   }

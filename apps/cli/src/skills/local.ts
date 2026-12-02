@@ -51,7 +51,8 @@ export type LocalSkills = SkillTools & {
   findSkills(): Promise<boolean | null>;
   /**
    * Looks at the copy again (one `stat`; the runtime may have synced it), tells the listeners when the switch
-   * changed, and syncs when this key's copy is older than `STALE_MS`.
+   * changed, and syncs when this key's copy is older than `STALE_MS`: less often while syncing fails, and
+   * never again in this process once Ensemble answered that it has no skills manifest.
    */
   check(): Promise<void>;
   /** Runs `check` every `everyMs` (5 minutes) without keeping the process alive. Returns the stop. */
@@ -60,6 +61,8 @@ export type LocalSkills = SkillTools & {
 
 /** How often `ensemble mcp` looks at the copy while it runs: a `stat`, and a conditional request at most every `STALE_MS`. */
 export const CHECK_MS = 5 * 60_000;
+/** While syncing keeps failing, the wait before the next try doubles from `CHECK_MS` up to this. */
+export const BACKOFF_MAX_MS = 60 * 60_000;
 
 export function localSkills(options: LocalSkillsOptions): LocalSkills {
   const now = options.now ?? (() => new Date());
@@ -69,11 +72,27 @@ export function localSkills(options: LocalSkillsOptions): LocalSkills {
   let running: Promise<SyncResult> | null = null;
   let copy: LocalCopy | null = null;
   let finders = new Map<string, SkillFinder>();
+  // Syncs this process starts by itself: after a failure the next waits twice as long (up to an hour);
+  // an Ensemble without the skills manifest (an older server) is not asked again while the process runs.
+  let failures = 0;
+  let retryAt = 0;
+  let unavailable = false;
+  const due = () => !running && !unavailable && now().getTime() >= retryAt;
 
   const sync = (): Promise<SyncResult> => {
     running ??= syncSkills({ root: options.root, apiBase: options.apiBase, via: "bridge", headers: { authorization: `Bearer ${options.token}` }, fetch: options.fetch, rawBase: options.rawBase, now })
       .then(async (result) => {
-        if (result.status === "updated" || result.status === "unchanged") await tell();
+        if (result.status === "updated" || result.status === "unchanged") {
+          failures = 0;
+          retryAt = 0;
+          unavailable = false;
+          await tell();
+        } else if (result.status === "unavailable") {
+          unavailable = true;
+        } else if (result.status === "failed") {
+          failures += 1;
+          retryAt = now().getTime() + Math.min(CHECK_MS * 2 ** failures, BACKOFF_MAX_MS);
+        }
         return result;
       })
       .finally(() => {
@@ -108,10 +127,11 @@ export function localSkills(options: LocalSkillsOptions): LocalSkills {
   const ready = async (): Promise<LocalCopy> => {
     let read = await current();
     if (!ours(read)) {
+      if (!running && !due()) return read;
       const first = sync();
       await Promise.race([first, new Promise((resolve) => setTimeout(resolve, FIRST_WAIT_MS).unref?.())]);
       read = await current();
-    } else if (!running && now().getTime() - Date.parse(mine(read)!.at) > STALE_MS) {
+    } else if (due() && now().getTime() - Date.parse(mine(read)!.at) > STALE_MS) {
       void sync();
     }
     return read;
@@ -121,7 +141,7 @@ export function localSkills(options: LocalSkillsOptions): LocalSkills {
     const read = await current();
     await tell();
     const at = mine(read)?.at;
-    if (!running && (!at || now().getTime() - Date.parse(at) > STALE_MS)) await sync();
+    if (due() && (!at || now().getTime() - Date.parse(at) > STALE_MS)) await sync();
   }
 
   async function findSkills(): Promise<boolean | null> {
