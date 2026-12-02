@@ -22,8 +22,8 @@ const groups: Array<[SettingsTab, string, string, Array<string | [string, string
   ["notifications", "nudges", "Nudges", [["Nudges", "nudge bell waiting reminders"], ["Tell me when agent work waits for review", "review notification agent finished done"], ["Ask when work goes quiet", "quiet nudges stale idle"], ["Days before a quiet nudge", "stale idle untouched days"]]],
   ["notifications", "routines", "Routines", [["Routines", "schedule scheduled work assistant recurring"], "Run my routines"]],
   ["shortcuts", "shortcuts", "Keyboard shortcuts", [["Keyboard shortcuts", "hotkeys key bindings remap keys"]]],
-  ["assistant", "assistant", "The assistant", [["Write policy", "preview apply changes permissions", "When it wants to change something"], ["Default model preset", "default complexity tier low medium high max"], ["Ask Ensemble model", "ask ensemble inline @ensemble comment page task deliverable tier model session"], ["What it may change", "allowed write areas permissions"]]],
-  ["assistant", "models", "Models", [["Models", "model presets thinking provider tier low medium high max"], ["Your AI subscriptions", "subscription plan claude chatgpt codex cursor copilot pro max plus sign in computer app"], "Which model each tier uses"]],
+  ["assistant", "assistant", "The assistant", [["Change approval", "write policy preview apply changes permissions when it wants to change something"], ["Default chat model", "default model preset complexity tier low medium high max"], ["Ask Ensemble model", "ask ensemble inline @ensemble comment page task deliverable tier model session"], ["What it may change", "allowed write areas permissions"]]],
+  ["assistant", "models", "Models", [["Models", "model presets thinking provider tier low medium high max"], ["Your AI subscriptions", "subscription plan claude chatgpt codex cursor copilot pro max plus sign in computer app"], ["Model tiers", "which model each tier uses"]]],
   ["assistant", "automations", "Automations", [["Automations", "ai automation background model calls switches on off"], ["Meeting automations", "meeting transcript notes action items tasks proposals prep brief recap series model tier"], ["Brief before a meeting", "meeting prep minutes before"], ["Summarize uploaded files", "file summary document upload tier model"], ["Learn skills from finished work", "skills learning completed work"]]],
   ["assistant", "watchers", "Watching for you", [["Watching for you", "watchers monitor follow up tell me when"]]],
   ["assistant", "prompts", "Prompts", [["Prompts", "system instructions model requests"]]],
@@ -52,10 +52,16 @@ const groups: Array<[SettingsTab, string, string, Array<string | [string, string
 
 const REQUIRES: Record<string, SettingsCondition> = { "this-mac": "desktop", watchers: "watchers", imports: "imports" };
 const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+// The settings map and saved links use these anchors independently of the visible labels.
+const anchorSuffix: Record<string, string> = {
+  "Change approval": "write-policy",
+  "Default chat model": "default-model-preset",
+  "Model tiers": "which-model-each-tier-uses",
+};
 export const SETTINGS_DESTINATIONS: SettingsDestination[] = groups.flatMap(([tab, section, heading, entries]) => (entries.some(entry => (typeof entry === "string" ? entry : entry[0]) === heading) ? entries : [heading, ...entries]).map((entry) => {
   const [label, keywords = "", target = label] = typeof entry === "string" ? [entry] : entry;
   // A guest's own computers are theirs in any space; the rest of Connections is the owner's.
-  return { id: `jump-${section}-${slug(label!)}`, tab, section, heading, label: label!, target: target!, keywords: `${heading} ${keywords}`, ownerOnly: (tab === "connections" && section !== "devices") || tab === "data" || section === "features" || section === "recap-tiles" || section === "this-mac" || section === "terminal", requires: REQUIRES[section] ?? (label === "Brief before a meeting" ? "meetings" : undefined) };
+  return { id: `jump-${section}-${anchorSuffix[label!] ?? slug(label!)}`, tab, section, heading, label: label!, target: target!, keywords: `${heading} ${keywords}`, ownerOnly: (tab === "connections" && section !== "devices") || tab === "data" || section === "features" || section === "recap-tiles" || section === "this-mac" || section === "terminal", requires: REQUIRES[section] ?? (label === "Brief before a meeting" ? "meetings" : undefined) };
 }));
 SETTINGS_DESTINATIONS.push(
   { id: "jump-model-keys", tab:"assistant", section:"models", label:"API keys", target:"API keys", keywords:"api keys model providers credentials anthropic openai google gemini github copilot ollama provider", dialog:"keys" },

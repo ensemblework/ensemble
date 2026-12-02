@@ -101,6 +101,8 @@ export function isActivityControlPath(path: string): boolean {
 export function moduleForPath(path: string): OptionalModule | null {
   const raw = normalizePath(path);
   if (isActivityControlPath(raw)) return null;
+  // A computer's copy of the skills covers every space a key reaches; the routes leave out each space with Skills off.
+  if (raw === "/api/bridge/skills/manifest" || /^\/api\/bridge\/skills\/[^/]+\/body$/.test(raw)) return null;
   if (
     raw === "/code" ||
     raw.startsWith("/code/") ||

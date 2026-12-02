@@ -65,10 +65,12 @@ export type FindSkillResult = {
 };
 
 const attr = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+/** A closing tag of the wrapper inside a skill's text or a file name would end the wrapper early. */
+const inert = (text: string) => text.replace(/<\/(skill_content|skill_resources)\s*>/gi, "&lt;/$1>");
 
 /** One skill's text as an agent gets it: wrapped, with the folder and resources it may read itself. */
 export function skillContent(card: SkillCard, body: string): LoadedSkill {
-  const resources = [...(card.resources ?? [])];
+  const resources = (card.resources ?? []).map(inert);
   const source = card.origin ? ` source="${attr(`${card.origin.repo}@${card.origin.commit.slice(0, 7)}`)}"` : "";
   const license = card.origin?.license ? ` license="${attr(card.origin.license)}"` : "";
   const listed = resources.length
@@ -78,7 +80,7 @@ export function skillContent(card: SkillCard, body: string): LoadedSkill {
     id: card.id,
     name: card.name,
     kind: card.kind,
-    content: `<skill_content name="${attr(card.name)}" kind="${card.kind}"${source}${license}>\n${withoutFrontMatter(body).trim()}\n</skill_content>${listed}`,
+    content: `<skill_content name="${attr(card.name)}" kind="${card.kind}"${source}${license}>\n${inert(withoutFrontMatter(body).trim())}\n</skill_content>${listed}`,
     ...(card.folder ? { folder: card.folder } : {}),
     resources,
   };

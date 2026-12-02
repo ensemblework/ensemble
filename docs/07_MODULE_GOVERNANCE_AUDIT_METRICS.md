@@ -48,7 +48,7 @@ Pinning, reopening, active jobs, a learning pass waiting for its model or a conf
 
 `/api/deleted` lists, restores and empties Trash in the current space. Standalone notes keep their document and discussions until purge; task pages follow their task. A thread of the Code tab's agent is in Trash only while it is in the Code tab's Bin, and keeps the Bin's own timing: Trash's purge leaves it, and emptying Trash deletes it for good as the Bin does, after its agent session ([41 §6](41_AGENT_SESSIONS.md#6-deleting-and-cleaning-up)). Retention never removes workspace checkouts. People, skills, files and projects do not expire from inactivity.
 
-The Skills page deletes through `DELETE /api/skills/:id`, which permanently removes the skill and its versions and feedback immediately, outside the Trash window ([04 §1](04_MODULE_SKILL_FORGE.md#1-storage-and-editing)). An agent role deleted through `DELETE /api/roles/:id` goes to Trash, with Undo, and is purged with it ([04 §9](04_MODULE_SKILL_FORGE.md#9-roles)).
+The Skills page deletes through `DELETE /api/skills/:id`, which permanently removes the skill and its versions and feedback immediately, outside the Trash window ([04 §1](04_MODULE_SKILL_FORGE.md#1-storage-and-editing)). An agent role deleted through `DELETE /api/roles/:id` goes to Trash, with Undo, and is purged with it ([04 §8](04_MODULE_SKILL_FORGE.md#8-roles)).
 
 ### 1.2 Private reminders and platform notifications
 
@@ -99,7 +99,7 @@ Retention deletes entries older than 30 days each day (`deleteOldAiActivity`, §
 
 | Path | Control |
 | --- | --- |
-| Hub assistant local writes | Per-tool classification, allowed write areas, module and sharing checks. Default write policy "Just do it": Hub writes run at once and are undoable; connected-app writes, settings and agent assignments always wait for Apply |
+| Hub assistant local writes | Per-tool classification, allowed write areas, module and sharing checks. Default write policy "Apply now (with Undo)": Hub writes run at once and are undoable; connected-app writes, settings and agent assignments always wait for Apply |
 | Sensitive assistant actions | Calendar/app writes, dependent workflows, skills and settings changes go through their tool's Apply path |
 | Connected MCP writes | Server/tool enablement, schema validation and confirmation; read-only annotations affect classification but grant nothing |
 | Assigned research/code jobs | Saved run profile, tools, folder trust, Ask / Review only / Unattended mode, sandbox, network and Git permissions, budgets |

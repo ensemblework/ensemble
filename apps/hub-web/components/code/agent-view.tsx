@@ -102,7 +102,7 @@ import { computerAgent, engineAssign, engineModel } from "@/lib/engine-models";
 import { usePersistentState } from "@/lib/prefs";
 import { addQuote, composeMessage, quoteLines, QUOTE_MAX, type AgentQuote } from "@/lib/code-quote";
 import { defaultProfile, profileAgent, quickProfile } from "@/lib/run-profiles";
-import { TEAM_OFF, sameTeam, teamToSend } from "@/lib/roles";
+import { TEAM_OFF, isChildThread, sameTeam, teamToSend } from "@/lib/roles";
 import { traceEntries } from "@/lib/run-trace";
 import { teamRound, teamToolLine, teamWorking } from "@/lib/code-team";
 import { KeepPicker, refreshThreads, turnMenu, useCodeThreads, useSeenThreads } from "./agent-actions";
@@ -247,7 +247,6 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
   const teamAtWork = teamWorking(team);
   const round = useMemo(() => teamRound(thread.data?.wakes, teamAtWork), [thread.data?.wakes, teamAtWork]);
   const lead = threadId ? (thread.data?.thread.parent ?? null) : null;
-  const child = Boolean(threadId && (lead || thread.data?.thread.role || listed?.parentId));
   const roleNames = useMemo(() => new Map(team.map((row) => [row.id, row.role.name])), [team]);
 
   // A finished turn changed the folder: the sessions list, source control and open files read it again.
@@ -403,6 +402,8 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
         threadId={threadId}
         threadToolsOff={threadId ? (thread.data?.thread.toolsOff ?? null) : null}
         threadTeam={threadId ? (thread.data?.thread.team ?? null) : null}
+        threadNew={!threadId || Boolean(thread.data && !thread.data.turns.length)}
+        threadChild={Boolean(threadId) && (isChildThread(thread.data?.thread) || isChildThread(listed))}
         place={place}
         placeInfo={placeInfo}
         draftable={!threadId && Boolean(onDraft || onProject)}
@@ -421,7 +422,6 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
         onCancelFork={() => setForking(null)}
         quote={quote}
         project={threadId ? (listed?.project ?? null) : (place.project ?? null)}
-        child={child}
         teamAtWork={teamAtWork && !live}
         above={
           threadId && teamAtWork ? (
@@ -1240,6 +1240,8 @@ function Composer({
   threadId,
   threadToolsOff,
   threadTeam,
+  threadNew,
+  threadChild,
   place,
   placeInfo,
   draftable,
@@ -1258,7 +1260,6 @@ function Composer({
   onCancelFork,
   quote,
   project,
-  child,
   teamAtWork,
   above,
   onSend,
@@ -1269,6 +1270,10 @@ function Composer({
   threadToolsOff: string[] | null;
   /** The thread's team, as its latest turn ran (null for a new thread, or one from before teams). */
   threadTeam: TeamChoice | null;
+  /** No thread yet, or one with no turns: it starts from its project's team. */
+  threadNew: boolean;
+  /** A role's thread working for its lead: no team of its own. */
+  threadChild: boolean;
   place: ThreadPlace;
   placeInfo: CodeThreadPlace;
   draftable: boolean;
@@ -1290,8 +1295,6 @@ function Composer({
   quote: { quote: AgentQuote; ask?: string; nonce: number } | null;
   /** The thread's project, or a new thread's. */
   project: { id: string; name: string } | null;
-  /** A role's thread of a team: it never leads one, so it has no Team chip. */
-  child: boolean;
   /** The lead waits while its team works: the message goes to the lead, and the team keeps on. */
   teamAtWork: boolean;
   /** Over the place strip: the team strip while the thread's team works. */
@@ -1353,33 +1356,47 @@ function Composer({
   // Tools: what was changed here, else the thread's own, else the run profile's (a new thread).
   const [toolsChoice, setToolsChoice] = useState<string[] | null>(null);
   const [teamChoice, setTeamChoice] = useState<TeamChoice | null>(null);
+  /** The team was changed here and is not yet the project's default. */
+  const teamChanged = useRef(false);
   const shownThread = useRef(threadId);
   useEffect(() => {
     // A different thread starts from its own choices; a new one that just started keeps what was picked.
     if (shownThread.current && shownThread.current !== threadId) {
       setToolsChoice(null);
       setTeamChoice(null);
+      teamChanged.current = false;
     }
     shownThread.current = threadId;
   }, [threadId]);
   const toolsOff = toolsChoice ?? threadToolsOff ?? profile?.toolsOff ?? [];
-  // Team: what was changed here, else the thread's own, else its project's default (a new thread). A change
-  // here becomes the project's default for its new threads.
+  // Team: what was changed here, else the thread's own, else its project's default for a thread with no turns
+  // yet. A thread that has turns and none with a team (from before teams, its last turn in a cloud, or sent
+  // before the roles loaded) stays off. A change here becomes the project's default for its new threads,
+  // saved once: when the picker closes or the message goes.
   const roles = useRoles(!viewOnly);
   const roleList = roles.data?.roles ?? [];
   const codeProjects = useCodeProjects();
   const projectTeam = project ? (codeProjects.data?.projects.find((row) => row.id === project.id)?.team ?? null) : null;
-  const team = teamChoice ?? threadTeam ?? projectTeam ?? TEAM_OFF;
+  const team = teamChoice ?? threadTeam ?? (threadNew ? projectTeam : null) ?? TEAM_OFF;
   const client = useQueryClient();
+  const toast = useToast();
   const chooseTeam = (next: TeamChoice) => {
     setTeamChoice(next);
-    if (!project || sameTeam(teamToSend(next, roleList), projectTeam)) return;
-    void api.setCodeProjectTeam(project.id, teamToSend(next, roleList)).then(() => client.invalidateQueries({ queryKey: ["code-projects"] }), () => undefined);
+    teamChanged.current = true;
+  };
+  const keepTeamDefault = () => {
+    if (!teamChanged.current || !teamChoice || !project) return;
+    teamChanged.current = false;
+    const next = teamToSend(teamChoice, roleList);
+    if (sameTeam(next, projectTeam)) return;
+    void api.setCodeProjectTeam(project.id, next).then(
+      () => client.invalidateQueries({ queryKey: ["code-projects"] }),
+      (error: Error) => toast(`New threads in ${project.name} keep their old team: ${error.message}`, { tone: "error" }),
+    );
   };
   // Not in an agent's cloud or a role's own thread, and only once there are roles to choose (the Skills module's Roles tab).
-  const teamShown = !viewOnly && !child && roleList.length > 0;
+  const teamShown = !viewOnly && !threadChild && roleList.length > 0;
 
-  const toast = useToast();
   const [text, setText] = useState("");
   const [quotes, setQuotes] = useState<AgentQuote[]>([]);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -1442,6 +1459,7 @@ function Composer({
     // In the agent's cloud: the computer only starts it from the folder's GitHub repository, with the model, thinking and
     // context picked here; each cloud takes what it can (CLOUD_OFFERS tuning), and runs by its own rules.
     const inCloud = cloudOn && starter && !forking;
+    const sendsTeam = teamShown && !inCloud;
     const tuning = engineAssign(engine, { model: choice.model, effort: choice.effort, context: choice.context, fast: choice.fast }, view);
     const input: Omit<AssignInput, "taskId"> = inCloud ? {
       kind: "code",
@@ -1478,11 +1496,16 @@ function Composer({
       ...(profile.secrets?.length ? { secrets: profile.secrets } : {}),
       ...(toolsOff.length ? { toolsOff } : {}),
       // Every turn says its team, off included, so the thread reads it back as it was.
-      ...(teamShown ? { team: teamToSend(team, roleList) } : {}),
+      ...(sendsTeam ? { team: teamToSend(team, roleList) } : {}),
       ...(profile.instructions.trim() ? { profileInstructions: profile.instructions.trim() } : {}),
     };
     setText("");
     setQuotes([]);
+    if (sendsTeam) {
+      // The thread shows what this turn carries until it reads it back.
+      if (!teamChoice) setTeamChoice(team);
+      keepTeamDefault();
+    }
     const ok = await onSend(shown, input, live && !forking ? how : "send");
     if (ok) menu.clear();
     else {
@@ -1616,7 +1639,7 @@ function Composer({
             </Popover>
             )}
             {cloudOn ? null : <ToolsPicker value={toolsOff} onChange={setToolsChoice} scope="thread" />}
-            {cloudOn || !teamShown ? null : <TeamPicker value={team} onChange={chooseTeam} scope="thread" variant="chip" roles={roleList} agents={agents} computer={where} />}
+            {cloudOn || !teamShown ? null : <TeamPicker value={team} onChange={chooseTeam} onClose={keepTeamDefault} scope="thread" variant="chip" roles={roleList} agents={agents} computer={where} />}
             <div className="flex-1" />
             {cloudOffer && !forking ? (
               <button

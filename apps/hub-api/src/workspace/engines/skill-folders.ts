@@ -22,7 +22,7 @@ import { lstat, open, readdir, realpath, rm, rmdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { SKILLS, type BundledSkill } from "@ensemble/prompts";
-import { skillMdForFolder } from "@ensemble/skill-library/skill-md";
+import { frontMatterOf, skillMdForFolder } from "@ensemble/skill-library/skill-md";
 import type { CodeEngine } from "@ensemble/shared-types";
 import { gitBlobSha, shaAlgorithm } from "@ensemble/skill-library/github";
 import { readLocalCopy, skillFolderPath } from "@ensemble/skill-library/local";
@@ -216,8 +216,14 @@ async function trackedIn(root: string, rel: string): Promise<Set<string> | null>
   return names;
 }
 
-/** Ensemble's mark in a SKILL.md it wrote (`skillFile`). */
-const MARK = /^---\n[\s\S]*?^ {2}ensemble\.source: "(?:bundled|owner|library)"$[\s\S]*?^---$/m;
+/** Ensemble's mark in the front matter of a SKILL.md it wrote (`skillFile`, `skillMdForFolder`). */
+const MARK = /^ {2}ensemble\.source: "(?:bundled|owner|library)"$/m;
+
+/** Whether a SKILL.md carries Ensemble's mark (and, given `id`, that skill's id) in its front matter. */
+function marked(text: string, id: string | null): boolean {
+  const yaml = frontMatterOf(text)?.yaml;
+  return Boolean(yaml && MARK.test(yaml) && (!id || yaml.includes(`\n  ensemble.id: ${JSON.stringify(id)}`)));
+}
 
 /** A file's bytes, never through a link; null when it is not a regular file. */
 async function readBytes(path: string): Promise<Buffer | null> {
@@ -255,7 +261,7 @@ async function filesUnder(dir: string, prefix = ""): Promise<string[] | null> {
  * files beside it Ensemble recorded (`siblings`), each as it wrote it. Null for anything else: someone's
  * own, or Ensemble's changed since.
  */
-async function asLeft(dir: string, sha: string | undefined, markCounts: boolean, siblings: Record<string, string> = {}): Promise<string | null> {
+async function asLeft(dir: string, sha: string | undefined, markCounts: boolean, siblings: Record<string, string> = {}, markedId: string | null = null): Promise<string | null> {
   if (!(await isFolder(dir))) return null;
   const entries = await filesUnder(dir);
   if (!entries) return null;
@@ -267,7 +273,8 @@ async function asLeft(dir: string, sha: string | undefined, markCounts: boolean,
   }
   const text = await readRegular(join(dir, "SKILL.md"));
   if (text === null) return null;
-  return (sha ? sha256(text) === sha : markCounts && MARK.test(text)) ? text : null;
+  if (sha) return sha256(text) === sha ? text : null;
+  return markCounts ? (marked(text, null) ? text : null) : markedId && marked(text, markedId) ? text : null;
 }
 
 /**
@@ -364,7 +371,10 @@ export async function writeSkillFolder(root: string, engine: string, skills: rea
     if (!SKILL_NAME.test(skill.name) || tracked?.has(skill.name)) continue;
     let dir = join(folder, skill.name);
     if (await lstat(dir).then(() => true, () => false)) {
-      const text = tracked ? await asLeft(dir, before[skill.name], manifest === null, filesBefore[skill.name]) : null;
+      // A library skill's folder an older runtime left out of the record (it knew only ensemble- and owner- folders) is
+      // still Ensemble's when it carries the mark and this skill's id.
+      const markedId = skill.source === "library" && !before[skill.name] ? skill.id : null;
+      const text = tracked ? await asLeft(dir, before[skill.name], manifest === null, filesBefore[skill.name], markedId) : null;
       if (text === null) continue;
       if (text !== skill.text) await writeSafely(dir, "SKILL.md", skill.text);
     } else {

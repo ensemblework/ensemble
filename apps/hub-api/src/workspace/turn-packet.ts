@@ -287,6 +287,17 @@ export function todayIn(timezone: string, now = new Date()): string {
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
+const SKILL_BODY_CHARS = 40_000;
+
+/** A skill's text for the packet, at most 40,000 characters; a library skill cut there says so and where the whole text is. */
+function skillBody(skill: { provenance: string; body: string; source: Prisma.JsonValue | null }): string {
+  if (skill.body.length <= SKILL_BODY_CHARS || skill.provenance !== "library") return clip(skill.body, SKILL_BODY_CHARS);
+  const parsed = SkillSource.safeParse(skill.source);
+  const where = parsed.success && parsed.data.kind !== "text" ? ` The whole skill: ${parsed.data.url}` : "";
+  const note = `\n\n(This skill is cut at ${SKILL_BODY_CHARS.toLocaleString("en-US")} of its ${skill.body.length.toLocaleString("en-US")} characters.${where})\n`;
+  return `${skill.body.slice(0, SKILL_BODY_CHARS - note.length).trimEnd()}${note}`;
+}
+
 /** A library skill's kind, licence and source (GitHub: repository, commit and folder) for its packet entry. */
 function librarySource(skill: { provenance: string; source: Prisma.JsonValue | null; license: string | null }): Pick<OwnerSkill, "kind" | "license" | "source"> {
   if (skill.provenance !== "library") return {};
@@ -335,7 +346,7 @@ export async function packetSource(db: Db, userId: string, job: { taskId: string
     ? (await db.skill.findMany({ where: { userId, id: { in: skillIds }, deletedAt: null, enabled: true }, select: { id: true, slug: true, name: true, description: true, body: true, scope: true, provenance: true, source: true, license: true }, take: 12 }))
         .filter((skill) => !purposeOf(skill.scope))
         .slice(0, 6)
-        .map((skill): OwnerSkill => ({ id: skill.id, slug: skill.slug, name: skill.name, description: clip(skill.description, 2000), body: clip(skill.body, 40_000), ...librarySource(skill) }))
+        .map((skill): OwnerSkill => ({ id: skill.id, slug: skill.slug, name: skill.name, description: clip(skill.description, 2000), body: skillBody(skill), ...librarySource(skill) }))
     : [];
   const timezone = (await loadSettings(db, userId).catch(() => null))?.timezone ?? null;
   // The skills of the role this turn works as: the lead's own role in a team, or the role of a child thread.

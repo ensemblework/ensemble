@@ -4,7 +4,9 @@ import test from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { CodeTurn } from "@/lib/api";
 import type { RoleRecord } from "@/lib/roles";
+import { ToastProvider } from "../toast.js";
 import { CodeHome } from "./code-home.js";
 
 Object.defineProperty(globalThis, "self", { configurable: true, value: window });
@@ -21,10 +23,18 @@ const PLACE = { deviceId: null, deviceName: null, folder: null, workdir: null };
 const row = (id: string, title: string, turns = 1) => ({ id, title, createdAt: at, updatedAt: at, turns, last: null, place: PLACE, project: BILLING });
 const MADE = row("9a1c2a7c-5b3c-4f4e-9a21-3d1c2b4a5e6f", "Plan the invoices", 0);
 const OLD = row("7b1c2a7c-5b3c-4f4e-9a21-3d1c2b4a5e6f", "Fix the totals");
+function turn(id: string, extra: Partial<CodeTurn> = {}): CodeTurn {
+  return {
+    id, taskId: id, title: "Fix the totals", priority: "p1", kind: "code", status: "succeeded", position: null, executionMode: "native", delivery: "local",
+    useCredentials: false, askBeforePublish: false, folder: "", repoUrl: null, branch: "", provider: "claude-code", model: "sonnet", progress: null, summary: "Done.",
+    error: null, turns: 1, toolCalls: 0, tokensIn: 0, tokensOut: 0, maxToolCalls: 80, maxMinutes: null, continueFromJobId: null, instructions: "Fix the totals", runId: null, files: [], reviewId: null,
+    createdAt: at, startedAt: at, finishedAt: at, ...extra,
+  } as CodeTurn;
+}
 
 type Sent = { method: string; path: string; body: Record<string, unknown> };
 
-function server(answers: Record<string, unknown>) {
+function server(answers: Record<string, unknown>, failing: string[] = []) {
   const sent: Sent[] = [];
   const real = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -32,6 +42,7 @@ function server(answers: Record<string, unknown>) {
     const path = url.replace(/^https?:\/\/[^/]+/, "").split("?")[0]!;
     const method = init?.method ?? "GET";
     if (method !== "GET") sent.push({ method, path, body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown> });
+    if (failing.includes(`${method} ${path}`)) return new Response(JSON.stringify({ error: "The settings could not be saved." }), { status: 500, headers: { "Content-Type": "application/json" } });
     const answer = answers[`${method} ${path}`] ?? answers[path] ?? (path === "/api/settings" ? { settings: { ideTheme: { activeId: "builtin:ensemble-default", favourites: [] } } } : {});
     return new Response(JSON.stringify(answer), { status: 200, headers: { "Content-Type": "application/json" } });
   }) as typeof fetch;
@@ -46,7 +57,7 @@ const ANSWERS = (team: unknown) => ({
   "/api/agent/threads": { threads: [OLD], thread: MADE },
   "/api/agent/projects": { projects: [{ ...BILLING, folder: null, deviceId: null, team, threads: 1, at }] },
   [`/api/agent/threads/${MADE.id}`]: { thread: { id: MADE.id, title: MADE.title, place: PLACE }, turns: [] },
-  [`/api/agent/threads/${OLD.id}`]: { thread: { id: OLD.id, title: OLD.title, place: PLACE, team: { on: true, roleIds: ["lead", "r"] } }, turns: [] },
+  [`/api/agent/threads/${OLD.id}`]: { thread: { id: OLD.id, title: OLD.title, place: PLACE, team: { on: true, roleIds: ["lead", "r"] } }, turns: [turn("j-old")] },
   [`PATCH /api/agent/projects/${BILLING.id}`]: { project: { ...BILLING, folder: null, deviceId: null, team: null, threads: 1, at } },
   "/api/agent/assign": { jobId: "j9" },
   "/api/subscriptions": { computers: [{ id: "c1", name: "This Mac", local: true, online: true, agents: [{ id: "claude-code", via: "cli", version: "1", signedIn: true, models: [{ id: "sonnet", label: "Sonnet", isDefault: true }], checkedAt: at }] }] },
@@ -57,7 +68,7 @@ async function mount() {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
-  await act(async () => root.render(<QueryClientProvider client={client}><CodeHome jobId={null} file={null} onCloseRun={() => undefined} /></QueryClientProvider>));
+  await act(async () => root.render(<QueryClientProvider client={client}><ToastProvider><CodeHome jobId={null} file={null} onCloseRun={() => undefined} /></ToastProvider></QueryClientProvider>));
   const view = {
     host,
     async settle() {
@@ -86,7 +97,11 @@ async function mount() {
   return view;
 }
 
-test("a new thread in a project starts with the project's team; a change there goes on the turn and becomes the project's default", async () => {
+const projectPatches = (sent: Sent[]) => sent.filter((call) => call.method === "PATCH" && call.path === `/api/agent/projects/${BILLING.id}`).map((call) => call.body.team);
+const close = () => act(async () => document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
+const flip = (name: string) => act(async () => document.querySelector<HTMLButtonElement>(`[data-testid="team-choices"] [role="switch"][aria-label="${name}"]`)!.click());
+
+test("a new thread in a project starts with the project's team; changes go on the turn and become the project's default once, when the picker closes", async () => {
   const fake = server(ANSWERS({ on: true, roleIds: ["lead", "b"] }));
   const view = await mount();
   try {
@@ -95,14 +110,59 @@ test("a new thread in a project starts with the project's team; a change there g
     await view.settle();
     assert.equal(view.chip()?.getAttribute("aria-label"), "Team, 1 role", "the project's team");
     await act(async () => view.chip()!.click());
-    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="team-choices"] [role="switch"][aria-label="Reviewer"]')!.click());
+    await flip("Reviewer");
+    await flip("Builder");
+    await flip("Builder");
     await view.settle();
     assert.equal(view.chip()?.getAttribute("aria-label"), "Team, 2 roles");
-    assert.deepEqual(fake.sent.filter((call) => call.method === "PATCH").map((call) => [call.path, call.body.team]), [[`/api/agent/projects/${BILLING.id}`, { on: true, roleIds: ["lead", "b", "r"] }]], "the project's new threads start with it");
-    await act(async () => document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
+    assert.deepEqual(projectPatches(fake.sent), [], "nothing saved while the picker is open");
+    await close();
+    await view.settle();
+    assert.deepEqual(projectPatches(fake.sent), [{ on: true, roleIds: ["lead", "b", "r"] }], "saved once, as it was left");
     await view.send("Plan the invoices");
     const turn = fake.sent.find((call) => call.path === "/api/agent/assign")!.body;
     assert.deepEqual(turn.team, { on: true, roleIds: ["lead", "b", "r"] });
+    assert.equal(projectPatches(fake.sent).length, 1, "sending does not save it again");
+  } finally {
+    await view.done();
+    fake.restore();
+  }
+});
+
+test("a change sent while the picker is open is saved as the project's default with the message, once", async () => {
+  const fake = server(ANSWERS(null));
+  const view = await mount();
+  try {
+    const group = view.host.querySelector<HTMLElement>('section[data-kind="project"][aria-label="Billing"]')!;
+    await act(async () => group.querySelector<HTMLButtonElement>('button[aria-label="New thread in Billing"]')!.click());
+    await view.settle();
+    assert.equal(view.chip()?.getAttribute("aria-label"), "Team, off");
+    await act(async () => view.chip()!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="team-choices"] [role="switch"][aria-label="Work as a team"]')!.click());
+    await view.send("Plan the invoices");
+    assert.deepEqual(fake.sent.find((call) => call.path === "/api/agent/assign")!.body.team, { on: true, roleIds: ["lead", "b", "r"] });
+    assert.deepEqual(projectPatches(fake.sent), [{ on: true, roleIds: ["lead", "b", "r"] }]);
+    await close();
+    await view.settle();
+    assert.equal(projectPatches(fake.sent).length, 1, "closing the picker after does not save it again");
+  } finally {
+    await view.done();
+    fake.restore();
+  }
+});
+
+test("when the project's default cannot be saved, a notice says so", async () => {
+  const fake = server(ANSWERS(null), [`PATCH /api/agent/projects/${BILLING.id}`]);
+  const view = await mount();
+  try {
+    const group = view.host.querySelector<HTMLElement>('section[data-kind="project"][aria-label="Billing"]')!;
+    await act(async () => group.querySelector<HTMLButtonElement>('button[aria-label="New thread in Billing"]')!.click());
+    await view.settle();
+    await act(async () => view.chip()!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="team-choices"] [role="switch"][aria-label="Work as a team"]')!.click());
+    await close();
+    await view.settle();
+    assert.match(document.body.textContent ?? "", /New threads in Billing keep their old team: The settings could not be saved\./);
   } finally {
     await view.done();
     fake.restore();
@@ -136,6 +196,64 @@ test("without roles there is no Team chip, and turns carry no team", async () =>
     await view.settle();
     assert.equal(view.chip(), null);
     await view.send("Make a page that plans next week");
+    assert.equal(fake.sent.find((call) => call.path === "/api/agent/assign")?.body.team, undefined);
+  } finally {
+    await view.done();
+    fake.restore();
+  }
+});
+
+test("a thread with turns and no team on them stays off when its project's default is on: from before teams, its last turn in a cloud, or sent before the roles loaded", async () => {
+  const EARLIER = row("6c1c2a7c-5b3c-4f4e-9a21-3d1c2b4a5e6f", "Older thread");
+  const CLOUD = row("5d1c2a7c-5b3c-4f4e-9a21-3d1c2b4a5e6f", "Cloud thread");
+  const EARLY = row("4e1c2a7c-5b3c-4f4e-9a21-3d1c2b4a5e6f", "Sent before roles");
+  const answers = {
+    ...ANSWERS({ on: true, roleIds: ["lead", "b"] }),
+    "/api/agent/threads": { threads: [EARLIER, CLOUD, EARLY, MADE] },
+    [`/api/agent/threads/${EARLIER.id}`]: { thread: { id: EARLIER.id, title: EARLIER.title, place: PLACE }, turns: [turn("j-earlier")] },
+    [`/api/agent/threads/${CLOUD.id}`]: { thread: { id: CLOUD.id, title: CLOUD.title, place: PLACE, team: null }, turns: [turn("j-team", {}), turn("j-cloud", { cloudAgent: "claude-code" } as Partial<CodeTurn>)] },
+    [`/api/agent/threads/${EARLY.id}`]: { thread: { id: EARLY.id, title: EARLY.title, place: PLACE, team: null }, turns: [turn("j-early")] },
+  };
+  const fake = server(answers);
+  const view = await mount();
+  try {
+    for (const [index, thread] of [EARLIER, CLOUD, EARLY].entries()) {
+      const open = [...view.host.querySelectorAll<HTMLElement>("button, a")].find((node) => node.textContent?.includes(thread.title))!;
+      await act(async () => open.click());
+      await view.settle();
+      assert.equal(view.chip()?.getAttribute("aria-label"), "Team, off", thread.title);
+      await view.send(`Carry on ${index}`);
+      const turns = fake.sent.filter((call) => call.path === "/api/agent/assign");
+      assert.deepEqual(turns.at(-1)?.body.team, { on: false, roleIds: [] }, thread.title);
+    }
+    assert.deepEqual(projectPatches(fake.sent), [], "nothing changed, nothing saved");
+
+    // A thread made in the project with no turn yet still starts from the project's team.
+    const made = [...view.host.querySelectorAll<HTMLElement>("button, a")].find((node) => node.textContent?.includes(MADE.title))!;
+    await act(async () => made.click());
+    await view.settle();
+    assert.equal(view.chip()?.getAttribute("aria-label"), "Team, 1 role");
+  } finally {
+    await view.done();
+    fake.restore();
+  }
+});
+
+test("a role's own thread, working for its lead, has no Team chip and its turns carry no team", async () => {
+  const CHILD = { ...row("3f1c2a7c-5b3c-4f4e-9a21-3d1c2b4a5e6f", "Builder · Retry wrapper"), parentId: OLD.id, role: { id: "b", name: "Builder" } };
+  const answers = {
+    ...ANSWERS({ on: true, roleIds: ["lead", "b"] }),
+    "/api/agent/threads": { threads: [CHILD, OLD] },
+    [`/api/agent/threads/${CHILD.id}`]: { thread: { id: CHILD.id, title: CHILD.title, place: PLACE, parent: { id: OLD.id, title: OLD.title }, role: { id: "b", name: "Builder" } }, turns: [turn("j-child")] },
+  };
+  const fake = server(answers);
+  const view = await mount();
+  try {
+    const open = [...view.host.querySelectorAll<HTMLElement>("button, a")].find((node) => node.textContent?.includes("Retry wrapper"))!;
+    await act(async () => open.click());
+    await view.settle();
+    assert.equal(view.chip(), null);
+    await view.send("Use three attempts");
     assert.equal(fake.sent.find((call) => call.path === "/api/agent/assign")?.body.team, undefined);
   } finally {
     await view.done();

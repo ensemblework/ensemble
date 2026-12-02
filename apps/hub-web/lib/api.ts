@@ -329,7 +329,7 @@ export async function request<T>(path: string, init?: RequestInit & { json?: unk
 export const get = <T>(path: string) => request<T>(path);
 export const post = <T>(path: string, json?: unknown) => request<T>(path, { method: "POST", json: json ?? {} });
 export const patch = <T>(path: string, json: unknown, base?: SaveObject) => request<T>(path, { method: "PATCH", json, base: base ?? knownRecords.get(path) });
-export const put = <T>(path: string, json: unknown) => serialWrite(path, () => request<T>(path, { method: "PUT", json, base: knownRecords.get(path) }));
+export const put = <T>(path: string, json: unknown, base?: SaveObject) => serialWrite(path, () => request<T>(path, { method: "PUT", json, base: base ?? knownRecords.get(path) }));
 export const del = <T>(path: string, json?: unknown) => request<T>(path, json === undefined ? { method: "DELETE" } : { method: "DELETE", json });
 
 const qs = (params: Record<string, string | number | boolean | undefined | null>) => {
@@ -693,7 +693,7 @@ export type SkillRecord = {
   body: string;
   enabled: boolean;
   provenance: string;
-  /** `library`: added from a source (docs/04 §8); `learned`: every other skill. */
+  /** `library`: added from a source (docs/04 §9); `learned`: every other skill. */
   kind: SkillKind;
   confidence: number;
   acceptanceRate: number | null;
@@ -1931,8 +1931,8 @@ export const api = bindClient({
   deleteRepo: (id: string) => del<void>(`/api/repos/${id}`),
   preferences: () => get<{ preferences: PreferenceRecord[] }>("/api/preferences"),
   /** `undo`: a label for the undo history (a tile layout change); the answer then names the entry. */
-  putPreference: (key: string, value: unknown, undo?: string) =>
-    put<{ preference: PreferenceRecord; undoEntryId?: string | null }>(preferencePath(key), undo ? { value, undo } : { value }),
+  putPreference: (key: string, value: unknown, undo?: string, base?: SaveObject) =>
+    put<{ preference: PreferenceRecord; undoEntryId?: string | null }>(preferencePath(key), undo ? { value, undo } : { value }, base),
   setModules: (id: string, on: boolean) => put<{ modules: string }>("/api/settings/modules", { id, on }),
   deletePreference: (key: string) => serialWrite(preferencePath(key), () => del(preferencePath(key))),
   /** `exclude: "uploads"` leaves out uploaded files; `before` is the previous page's `nextCursor`. */
@@ -2002,8 +2002,8 @@ export const api = bindClient({
    * never clashes with its own save; a save on its way survives opening another page.
    */
   patchRole: (id: string, data: AgentRolePatch) => serialWrite(`/api/roles/${id}`, () => request<{ role: AgentRoleRecord }>(`/api/roles/${id}`, { method: "PATCH", json: data, base: knownRecords.get(`/api/roles/${id}`), surviveNavigation: true })),
-  /** To Trash; `undoEntryId` undoes it (`POST /api/undo`), and Trash restores it. */
-  deleteRole: (id: string) => del<{ undoEntryId: string }>(`/api/roles/${id}`),
+  /** To Trash; `undoEntryId` undoes it (`POST /api/undo`), and Trash restores it. After the role's saves on their way. */
+  deleteRole: (id: string) => serialWrite(`/api/roles/${id}`, () => del<{ undoEntryId: string }>(`/api/roles/${id}`)),
   /** The roles in `ids` first, in that order; the rest after them as they were. */
   reorderRoles: (ids: string[]) => post<{ roles: AgentRoleRecord[] }>("/api/roles/reorder", { ids }),
   /** The instructions typed last, as the tab closes (see `saveSkillOnLeave`). */
@@ -2047,9 +2047,10 @@ export const api = bindClient({
   codeProjects: () => get<{ projects: AgentsProject[] }>("/api/agent/projects"),
   /** A new Ensemble project by its name, or one that exists by its id, into the Agents sidebar. */
   addCodeProject: (data: ({ name: string } | { id: string }) & { folder?: string | null; deviceId?: string | null }) => post<{ project: AgentsProject }>("/api/agent/projects", data),
-  setCodeProjectFolder: (id: string, data: { folder: string | null; deviceId?: string | null }) => patch<{ project: AgentsProject }>(`/api/agent/projects/${id}`, data),
-  /** The team a project's new threads start with; null for none. Its roles must be this space's. */
-  setCodeProjectTeam: (id: string, team: TeamChoice | null) => patch<{ project: AgentsProject }>(`/api/agent/projects/${id}`, { team }),
+  setCodeProjectFolder: (id: string, data: { folder: string | null; deviceId?: string | null }) => serialWrite(`/api/agent/projects/${id}`, () => patch<{ project: AgentsProject }>(`/api/agent/projects/${id}`, data)),
+  /** The team a project's new threads start with; null for none. Its roles must be this space's. One write at a time per project. */
+  setCodeProjectTeam: (id: string, team: TeamChoice | null) =>
+    serialWrite(`/api/agent/projects/${id}`, () => request<{ project: AgentsProject }>(`/api/agent/projects/${id}`, { method: "PATCH", json: { team }, surviveNavigation: true })),
   removeCodeProject: (id: string) => del<{ ok: true }>(`/api/agent/projects/${id}`),
   /**
    * `toolsOff` and `team` are the latest turn's: the next turn carries them on (null team: no turn chose one). A lead's

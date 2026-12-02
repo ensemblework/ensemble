@@ -11,7 +11,7 @@ import type { FastifyInstance } from "fastify";
 import { TeamChoice, type CodeSettingsShape } from "@ensemble/shared-types";
 import { MODULE_DENIED, hasModule } from "@ensemble/shared-types/modules";
 import { CODE_THREAD_PREFIX } from "../lib/node-tasks.js";
-import { loadSettings, saveSettings } from "../lib/settings.js";
+import { changeSettings, loadSettings } from "../lib/settings.js";
 import { sseHub } from "../lib/sse.js";
 import { keptTeam } from "../roles/team.js";
 
@@ -108,10 +108,13 @@ export async function codeProjectRoutes(app: FastifyInstance): Promise<void> {
       id = made.id;
       sseHub.publish(request.userId, { event: "context", data: { kind: "project", id } });
     }
-    const entries = (await loadSettings(prisma, request.userId)).code.projects;
-    const before = entries.find((row) => row.id === id);
-    const entry: Entry = { ...before, id, folder: body.folder !== undefined ? (body.folder ?? null) : (before?.folder ?? null), deviceId: body.deviceId !== undefined ? (body.deviceId ?? null) : (before?.deviceId ?? null) };
-    const saved = await saveSettings(prisma, request.userId, { code: { projects: withEntry(entries, entry) } });
+    const projectId = id;
+    const saved = await changeSettings(prisma, request.userId, (settings) => {
+      const entries = settings.code.projects;
+      const before = entries.find((row) => row.id === projectId);
+      const entry: Entry = { ...before, id: projectId, folder: body.folder !== undefined ? (body.folder ?? null) : (before?.folder ?? null), deviceId: body.deviceId !== undefined ? (body.deviceId ?? null) : (before?.deviceId ?? null) };
+      return { code: { projects: withEntry(entries, entry) } };
+    });
     return reply.code(body.id ? 200 : 201).send({ project: await one(request.userId, id, saved.code.projects) });
   });
 
@@ -131,21 +134,25 @@ export async function codeProjectRoutes(app: FastifyInstance): Promise<void> {
       const found = await prisma.agentRole.count({ where: { userId: request.userId, id: { in: roleIds }, deletedAt: null } });
       if (found !== roleIds.length) return reply.code(400).send({ error: "A role in that team is not one of this space's roles." });
     }
-    let entries = (await loadSettings(prisma, request.userId)).code.projects;
-    if (body.folder !== undefined) {
-      const before = entries.find((row) => row.id === id);
-      entries = withEntry(entries, { ...before, id, folder: body.folder, deviceId: body.folder ? (body.deviceId ?? null) : null });
-    }
-    if (body.team !== undefined) entries = withTeam(entries, id, body.team);
-    const saved = await saveSettings(prisma, request.userId, { code: { projects: entries } });
+    // Read and saved under the settings lock: a team and a folder saved at once both stay.
+    const saved = await changeSettings(prisma, request.userId, (settings) => {
+      let entries = settings.code.projects;
+      if (body.folder !== undefined) {
+        const before = entries.find((row) => row.id === id);
+        entries = withEntry(entries, { ...before, id, folder: body.folder, deviceId: body.folder ? (body.deviceId ?? null) : null });
+      }
+      if (body.team !== undefined) entries = withTeam(entries, id, body.team);
+      return { code: { projects: entries } };
+    });
     return { project: await one(request.userId, id, saved.code.projects) };
   });
 
   // Off the sidebar; the Ensemble project and its threads stay. A project with threads shows again.
   app.delete("/api/agent/projects/:id", async (request) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    const entries = (await loadSettings(prisma, request.userId)).code.projects;
-    if (entries.some((row) => row.id === id)) await saveSettings(prisma, request.userId, { code: { projects: entries.filter((row) => row.id !== id) } });
+    if ((await loadSettings(prisma, request.userId)).code.projects.some((row) => row.id === id)) {
+      await changeSettings(prisma, request.userId, (settings) => ({ code: { projects: settings.code.projects.filter((row) => row.id !== id) } }));
+    }
     return { ok: true };
   });
 }

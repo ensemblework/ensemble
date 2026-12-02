@@ -32,7 +32,7 @@ The other agents run on your computer only:
 |---|---|
 | Assign to agent | **Runs on** → the agent's cloud ("Codex cloud"…), or **Agent's cloud** with another agent or Auto |
 | Run profiles (Settings → Agents) | **Runs in**: the computer or the agent's cloud |
-| Settings → Models, Which model each tier uses | **Runs tasks in**, per tier: where tasks done with Auto at that tier run |
+| Settings → Models, Model tiers | **Runs tasks in**, per tier: where tasks done with Auto at that tier run |
 | Agents tab | **Cloud** beside the agent picker: each message runs in the agent's cloud |
 | Ensemble assistant and its routines | When you ask, with a cloud run profile, or with Auto by the task's tier |
 | The CLI | `/run` with a cloud run profile |
@@ -66,7 +66,7 @@ A run whose model its cloud did not offer says so on its card.
 
 **Run profiles.** In **Settings → Agents → Run profiles**, a profile for Codex, GitHub Copilot, Cursor or Claude Code has **Runs in**: the computer, or the agent's cloud (with the Codex environment, and Cursor's pull request choice). Quick assign, the assistant and the CLI's `/run` use it as Assign does.
 
-**Model tiers.** In **Settings → Models → Which model each tier uses**, a tier on Codex, GitHub Copilot, Cursor or Claude Code has **Runs tasks in**: your computer or the agent's cloud. Tasks done with Auto at that tier (Assign, Quick assign, the assistant and its routines) then run in that cloud, started from the computer the task goes to, when that computer can start it now; otherwise on the computer, so the setting never blocks a run. Choosing a computer under **Runs on** in Assign keeps that run there. Chats and automations that use the tier's model are unchanged.
+**Model tiers.** In **Settings → Models → Model tiers**, a tier on Codex, GitHub Copilot, Cursor or Claude Code has **Runs tasks in**: your computer or the agent's cloud. Tasks done with Auto at that tier (Assign, Quick assign, the assistant and its routines) then run in that cloud, started from the computer the task goes to, when that computer can start it now; otherwise on the computer, so the setting never blocks a run. Choosing a computer under **Runs on** in Assign keeps that run there. Chats and automations that use the tier's model are unchanged.
 
 **The Agents tab.** With Codex, GitHub Copilot, Cursor or Claude Code picked, **Cloud** beside the agent runs each message in the agent's cloud, from the thread's folder (its GitHub remote and current branch: push your commits first) on a computer that starts cloud runs. The cloud starts a session of its own, so each message starts a new run there with a record of the thread so far (each message and its reply, newest kept). The turn says where it is, with **Open in** and when it last synced. A cloud turn takes no steer: send the next message when it is done, or stop following it. The default run profile's **Runs in** sets where the chip starts; a fork's first message runs on the computer.
 

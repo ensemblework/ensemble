@@ -8,7 +8,6 @@ import { isHmTime, isIsoDate, nextNotificationAt, parseDue } from "../lib/clock.
 import { recordUndoBatch, recordUndoInTransaction } from "../lib/undo.js";
 import { syncFileText } from "../files/visibility.js";
 import { notOutOfBin, restoreTeam } from "../workspace/thread-bin.js";
-import { notifySkillsChanged } from "../skills/notify.js";
 import { CODE_THREAD_PREFIX } from "../lib/node-tasks.js";
 
 type Tx = Prisma.TransactionClient;
@@ -340,7 +339,6 @@ export async function softDelete(tx: Tx, userId: string, kind: TrashKind, id: st
   if (!existing) throw notFound(`That ${kind} was not found.`);
   const updated = await delegate.update({ where: { id }, data: { deletedAt: now } });
   if (kind === "document") await syncFileText(tx, id);
-  if (kind === "skill") notifySkillsChanged(userId);
   const label = String(existing.title ?? existing.name ?? existing.fullName ?? existing.filename ?? kind);
   // A Code thread's team (roles/team-run.ts): its roles' child threads go with it, and Undo brings them back with it.
   const children = kind === "task" && String(existing.sourceRef ?? "").startsWith(CODE_THREAD_PREFIX) ? await tx.task.findMany({ where: { userId, parentTaskId: id, deletedAt: null } }) : [];
@@ -426,5 +424,4 @@ export async function restoreOne(db: Db, userId: string, kind: TrashKind, id: st
   if (result.count === 0) throw notFound(`That ${kind} was not found.`);
   if (deletedAt) await restoreTeam(db, userId, id, deletedAt);
   if (kind === "document") await syncFileText(db, id);
-  if (kind === "skill") notifySkillsChanged(userId);
 }

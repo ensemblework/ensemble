@@ -44,9 +44,9 @@ Open recent chats in the dock to return to a conversation. Use its delete button
 
 Choose how Hub changes run in **Settings → Assistant**:
 
-- **Just do it (undoable)** is the default: Hub writes run immediately with Undo.
-- **Preview** holds changes for Apply in the chat.
-- **Needs me** holds them on the Needs me page.
+- **Apply now (with Undo)** is the default: Hub writes run immediately with Undo.
+- **Preview in chat** holds changes for Apply in the chat.
+- **Queue in Needs me** holds them on the Needs me page.
 
 `holdsAssistantWrite` in `agent.ts` applies the saved `settings.assistant.writePolicy` values `immediate`, `preview` and `needs-me`. Connected-app writes (area `apps`) and `alwaysHold` tools always wait for Apply ([34 §2](34_ASSISTANT_ACTIONS.md#2-writes-that-always-wait-for-apply)).
 
@@ -86,7 +86,7 @@ Custom boards (`tools/boards.ts`) share `pages/boards.ts` with `routes/page-boar
 
 Task labels are names (`tools/tasks.ts`): `hub_create_tasks` and `hub_update_task` go through `services/tasks.ts`, where a name takes the spelling of the label the task's board has, in any case, and a new one joins that board's list (`labels/board-labels.ts`, [02 §3.2](02_MODULE_INTERACTION_HUB_UI.md#labels)). The `label` filter of `hub_list_tasks` and `hub_delete_tasks` matches whatever the case.
 
-Profile layouts differ from the widgets view ([34 §3](34_ASSISTANT_ACTIONS.md#3-tiles-and-layouts)). Personal skills use versioned routes ([04](04_MODULE_SKILL_FORGE.md)). The skill tools see learned skills only: `hub_list_skills` leaves library skills (added from a source) out, typed `@skill:` mentions do not match them, and `hub_read_skill` and `hub_manage_skill` refuse a library skill's id ([04 §5](04_MODULE_SKILL_FORGE.md#5-assistant-management)).
+Profile layouts differ from the widgets view ([34 §3](34_ASSISTANT_ACTIONS.md#3-tiles-and-layouts)). Personal skills use versioned routes ([04](04_MODULE_SKILL_FORGE.md)). The skill tools see learned skills only: `hub_list_skills` and `hub_search_work` leave library skills (added from a source) out, typed `@skill:` mentions do not match them, and `hub_read_skill`, `hub_manage_skill`, `hub_delete_entity`, `hub_restore_entity` and `hub_manage_record` refuse a library skill's id ([04 §9.4](04_MODULE_SKILL_FORGE.md#94-what-agents-get)).
 
 ### 8.2 Connected apps
 

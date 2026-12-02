@@ -5,15 +5,22 @@ import { CATALOG, type CatalogSkill } from "@ensemble/skill-library";
 import { Check, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Popover, SkeletonRows, cx } from "@/components/ui";
-import { api, type SkillRecord } from "@/lib/api";
+import { api, type SkillSummary } from "@/lib/api";
 import { libraryIdFor, type PendingSkill } from "@/lib/role-skill-adds";
 import { libraryName, librarySource } from "../library";
 import { moveInMenu } from "./menu-keys";
 
 type Row = { key: string; name: string; hint: string; on: boolean; pick: () => void };
 
+/** The skills without their bodies (`GET /api/skills?view=list`): what roles need to name and match them. */
+export const SKILL_LIST_KEY = ["skills", "list"] as const;
+
+export function useSkillList() {
+  return useQuery({ queryKey: SKILL_LIST_KEY, queryFn: api.skillList, staleTime: 30_000 });
+}
+
 /** Library skills turned on first, then the rest, each group A to Z. */
-function libraryOrder(a: SkillRecord, b: SkillRecord): number {
+function libraryOrder(a: SkillSummary, b: SkillSummary): number {
   return Number(b.enabled) - Number(a.enabled) || libraryName(a).localeCompare(libraryName(b));
 }
 
@@ -43,7 +50,7 @@ export function RoleSkillsPicker({
 }
 
 function SkillChoices({ value, onChange, pending, onCatalog }: { value: string[]; onChange: (next: string[]) => void; pending: readonly PendingSkill[]; onCatalog: (skill: CatalogSkill) => void }) {
-  const skills = useQuery({ queryKey: ["skills"], queryFn: api.skills, staleTime: 30_000 });
+  const skills = useSkillList();
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
   const chosen = new Set(value);
@@ -78,18 +85,22 @@ function SkillChoices({ value, onChange, pending, onCatalog }: { value: string[]
       </label>
       {skills.isLoading ? <div className="px-2 py-1"><SkeletonRows count={4} rowClassName="h-7" /></div> : null}
       {skills.data && !shown.length ? <p className="px-2 py-2 text-[12.5px] text-muted">Nothing matches.</p> : null}
-      {shown.map(([label, rows]) => (
-        <div key={label} role="group" aria-label={label}>
-          <div className="px-2 pb-0.5 pt-1.5 text-[11.5px] font-medium text-faint" aria-hidden>{label}</div>
-          {rows.map((row) => (
-            <button key={row.key} type="button" role="menuitemcheckbox" aria-checked={row.on} onClick={row.pick} className="row-tile flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] [@media(pointer:coarse)]:min-h-10">
-              <span className="inline-flex w-3.5 shrink-0">{row.on ? <Check size={13} className="text-accent" aria-hidden /> : null}</span>
-              <span className="min-w-0 flex-1 truncate">{row.name}</span>
-              {row.hint ? <span className={cx("ml-auto max-w-[45%] shrink-0 truncate text-[11px] text-faint")}>{row.hint}</span> : null}
-            </button>
+      {shown.length ? (
+        <div role="menu" aria-label="Skills">
+          {shown.map(([label, rows]) => (
+            <div key={label} role="group" aria-label={label}>
+              <div className="px-2 pb-0.5 pt-1.5 text-[11.5px] font-medium text-faint" aria-hidden>{label}</div>
+              {rows.map((row) => (
+                <button key={row.key} type="button" role="menuitemcheckbox" aria-checked={row.on} onClick={row.pick} className="row-tile flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] [@media(pointer:coarse)]:min-h-10">
+                  <span className="inline-flex w-3.5 shrink-0">{row.on ? <Check size={13} className="text-accent" aria-hidden /> : null}</span>
+                  <span className="min-w-0 flex-1 truncate">{row.name}</span>
+                  {row.hint ? <span className={cx("ml-auto max-w-[45%] shrink-0 truncate text-[11px] text-faint")}>{row.hint}</span> : null}
+                </button>
+              ))}
+            </div>
           ))}
         </div>
-      ))}
+      ) : null}
     </div>
   );
 }

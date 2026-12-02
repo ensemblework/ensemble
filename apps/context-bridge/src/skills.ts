@@ -14,6 +14,9 @@ export const SKILL_TOOL_NAMES = ["ensemble_find_skill", "ensemble_load_skill"] a
 
 export const FIND_SKILL_INSTRUCTION = "Before starting a task, call ensemble_find_skill with what you are about to do: it loads the owner's skills that fit, and their text is how they want the work done.";
 
+/** For a session whose find-skill tools are off now but may come back while it runs (the CLI's local answerer). */
+export const FIND_SKILL_LATER = "When ensemble_find_skill is offered, call it before starting a task: it loads the owner's skills that fit.";
+
 export type FindSkillArgs = {
   task: string;
   repo?: string;

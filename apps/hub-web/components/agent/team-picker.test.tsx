@@ -141,3 +141,71 @@ test("Assign › More options › Team starts from the run profile, is for this 
     globalThis.fetch = realFetch;
   }
 });
+
+test("the Team popover keeps its switch and footer in view: only the role list scrolls", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Harness seen={[]} variant="chip" />));
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="team-picker"]')!.click());
+    const panel = document.querySelector<HTMLElement>("[data-popover]")!;
+    const classes = (node: Element | null) => new Set((node?.getAttribute("class") ?? "").split(/\s+/));
+    assert.ok(classes(panel).has("overflow-hidden") && classes(panel).has("flex-col") && !classes(panel).has("overflow-auto"), "the panel itself never scrolls");
+    const choices = panel.querySelector('[data-testid="team-choices"]')!;
+    const list = choices.querySelector('[data-testid="team-roles"]')!;
+    for (const name of ["min-h-0", "flex-1", "overflow-y-auto"]) assert.ok(classes(list).has(name), `the list: ${name}`);
+    const [head, line, , foot] = [...choices.children];
+    for (const part of [head!, line!, foot!]) assert.ok(classes(part).has("shrink-0"), `${part.textContent} stays`);
+    assert.match(foot!.textContent ?? "", /Edit roles/);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+test("Assign › Save to leaves the team out of the profile when the Team row is hidden (a run in the agent's cloud)", async () => {
+  const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+  const saved: Array<Record<string, unknown>> = [];
+  const profile = RunProfile.parse({ id: "p1", name: "Cloud", engine: "claude-code", target: "cloud", deviceId: "device-1", team: { on: true, roleIds: ["lead", "b"] } });
+  const settings = Settings.parse({ runProfiles: [profile], defaultRunProfileId: "p1" });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (path === "/api/settings" && init?.method === "PATCH") {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      saved.push(body);
+      return json({ settings: Settings.parse({ ...settings, ...body }) });
+    }
+    if (path === "/api/settings") return json({ settings });
+    if (path === "/api/tasks/task-1") return json({ task: { id: "task-1", title: "Add retries to the API client", status: "todo", complexity: "medium" } });
+    if (path === "/api/devices") return json({ serverRunner: false, devices: [{ id: "device-1", name: "Studio Mac", platform: "macos", appVersion: "cli-0.9.0", capabilities: { engines: [...CODE_ENGINES], cloudRuns: 2 }, folders: [], lastSeenAt: null, createdAt: at }] });
+    if (path === "/api/subscriptions") return json({ preferred: null, computers: [{ id: "device-1", name: "Studio Mac", platform: "macos", local: false, online: true, lastSeenAt: null, appVersion: "cli-0.9.0", ready: true, agents: [CLAUDE, CODEX] }] });
+    if (path === "/api/roles") return json({ roles: ROLES });
+    return json({ error: "not found" }, 404);
+  }) as typeof fetch;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
+  client.setQueryData(["shell"], { modules: "code,runs,skills,workspace" });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent?.includes(text));
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><AssignDialog open onClose={() => {}} taskId="task-1" /></QueryClientProvider>));
+    await settle();
+    await act(async () => button("More options")!.click());
+    await settle();
+    assert.equal(document.querySelector('[data-testid="assign-team"]'), null, "no Team row for a run in the agent's cloud");
+    assert.doesNotMatch(button("More options")?.textContent ?? "", /Team/);
+    await act(async () => button("Save to")!.click());
+    await settle();
+    const runProfiles = saved.at(-1)?.runProfiles as RunProfile[] | undefined;
+    assert.ok(runProfiles?.length, "the profile was saved");
+    assert.equal(runProfiles![0]!.team, undefined, "without the hidden team");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    client.clear();
+    globalThis.fetch = realFetch;
+  }
+});

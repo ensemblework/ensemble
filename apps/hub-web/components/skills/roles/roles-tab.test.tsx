@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { catalogRole, catalogSkill } from "@ensemble/skill-library";
 import { fakeGithub, repoOf } from "../../../../../packages/skill-library/src/fixtures.js";
-import { clearPending } from "@/lib/role-skill-adds";
+import { clearPending, pendingSkills } from "@/lib/role-skill-adds";
 import type { RoleRecord } from "@/lib/roles";
 import { ToastProvider } from "../../toast.js";
 import { SAVE_DELAY_MS } from "../skill-library.js";
@@ -46,11 +46,12 @@ function stubFetch(answer: (call: Call) => Response | undefined) {
   return { calls, sent, restore: () => { globalThis.fetch = original; } };
 }
 
-async function mount(roles: RoleRecord[], selectedId: string | null, skills: unknown[] = []) {
+/** `skills`: the Library and Learned skills as `GET /api/skills?view=list` gives them; null leaves them to be fetched. */
+async function mount(roles: RoleRecord[], selectedId: string | null, skills: unknown[] | null = []) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: Infinity }, mutations: { retry: false } } });
   client.setQueryData(["shell"], { modules: "code,skills,workspace", hostCode: true });
   client.setQueryData(["roles"], { roles });
-  client.setQueryData(["skills"], { skills });
+  if (skills) client.setQueryData(["skills", "list"], { skills });
   client.setQueryData(["subscriptions"], { computers: [], preferred: null });
   const selected: Array<string | null> = [];
   let state: SkillsPageState = { tab: "roles", search: "", setSearch: () => undefined, selectedId, hrefFor: (id) => `/skills?tab=roles&role=${id}`, select: (id) => void selected.push(id), openAdd: () => undefined };
@@ -329,6 +330,110 @@ test("a template's role is made with its skills already in the Library; the rest
     const failed = chips.querySelector('[data-pending="failed"]')!;
     assert.match(failed.textContent ?? "", /Playwright best practices/);
     assert.ok(failed.querySelector('button[aria-label="Retry adding Playwright best practices"]'));
+  } finally {
+    globalThis.fetch = stubbed;
+    fetch.restore();
+    clearPending();
+    await view.done();
+  }
+});
+
+test("the editor and its skills picker read the skills list without bodies", async () => {
+  const learned = { id: "s9", name: "Ensemble UI rules", description: "", provenance: "declared", kind: "learned", enabled: true, source: null };
+  const fetch = stubFetch((call) => (call.path === "/api/skills?view=list" ? json({ skills: [learned] }) : undefined));
+  const view = await mount([REVIEWER], "r1", null);
+  try {
+    await act(async () => button(view.host, "Add skill")!.click());
+    await wait();
+    const picker = document.querySelector('[data-testid="role-skills-picker"]')!;
+    const menu = picker.querySelector('[role="menu"]')!;
+    assert.ok(menu, "the rows are a menu");
+    assert.equal(menu.contains(picker.querySelector('input[aria-label="Find a skill"]')), false, "the search box is outside it");
+    assert.ok(menu.querySelector('[role="group"][aria-label="Learned"] [role="menuitemcheckbox"]'));
+    const reads = fetch.calls.filter((call) => call.method === "GET" && call.path.startsWith("/api/skills")).map((call) => call.path);
+    assert.deepEqual([...new Set(reads)], ["/api/skills?view=list"]);
+  } finally {
+    fetch.restore();
+    await view.done();
+  }
+});
+
+test("deleting a role drops its waiting instructions and the catalog skills on their way, quietly", async () => {
+  clearPending();
+  const builder = role("b", "Builder");
+  const tdd = catalogSkill("tdd")!;
+  const github = fakeGithub([repoOf(tdd.source.repo, { [`${tdd.source.path}/SKILL.md`]: "---\nname: tdd\ndescription: Use when testing tdd.\nlicense: MIT\n---\n\n# tdd\n" }, { commit: tdd.source.commit })]);
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const fetch = stubFetch((call) => {
+    if (call.method === "DELETE") return json({ undoEntryId: "u1" });
+    if (call.method === "PATCH") return json({ error: "That role is gone." }, 404);
+    if (call.method === "POST" && call.path === "/api/skills/library") return json({ added: [{ id: "lib-tdd", name: "tdd", source: { kind: "github", catalogId: "tdd" } }], already: [], errors: [] });
+    if (call.path === "/api/roles") return json({ roles: [REVIEWER] });
+    return undefined;
+  });
+  const stubbed = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.startsWith("https://api.github.com") || url.startsWith("https://raw.githubusercontent.com")) {
+      await gate;
+      return github.fetch(url.replace("https://api.github.com", github.api).replace("https://raw.githubusercontent.com", github.raw));
+    }
+    return stubbed(input, init);
+  }) as typeof globalThis.fetch;
+  const view = await mount([builder, REVIEWER], "b");
+  try {
+    const editor = view.host.querySelector<HTMLElement>('[data-role-editor="b"]')!;
+    await act(async () => button(editor, /^Instructions/)!.click());
+    await typeInto(editor.querySelector<HTMLTextAreaElement>('textarea[aria-label="Instructions"]')!, "Keep each slice small.");
+    await act(async () => button(editor, "Add skill")!.click());
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemcheckbox"]')].find((row) => row.textContent?.includes(tdd.name))!.click());
+    assert.deepEqual(pendingSkills("b").map((row) => [row.catalogId, row.state]), [["tdd", "adding"]]);
+
+    await act(async () => editor.querySelector<HTMLButtonElement>('button[aria-label="More for Builder"]')!.click());
+    await act(async () => button(document.body, "Delete")!.click());
+    await wait();
+    assert.deepEqual(pendingSkills("b"), [], "its chips go with it");
+    release();
+    for (let i = 0; i < 10; i += 1) await wait();
+    assert.ok(fetch.calls.some((call) => call.method === "POST" && call.path === "/api/skills/library"), "the skill still joins the Library");
+    assert.deepEqual(fetch.sent("PATCH"), [], "nothing is saved to the deleted role");
+    assert.deepEqual(pendingSkills("b"), []);
+    assert.doesNotMatch(document.body.textContent ?? "", /That role is gone/);
+    assert.match(document.body.textContent ?? "", /Deleted Builder\./);
+  } finally {
+    globalThis.fetch = stubbed;
+    fetch.restore();
+    clearPending();
+    await view.done();
+  }
+});
+
+test("on the empty tab one role is made at a time: while a template card works, New role waits", async () => {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const fetch = stubFetch(() => undefined);
+  const stubbed = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === "POST" && String(input).endsWith("/api/roles")) {
+      await stubbed(input, init);
+      await gate;
+      return json({ role: role("rv", "Reviewer", { templateId: "reviewer" }) }, 201);
+    }
+    return stubbed(input, init);
+  }) as typeof globalThis.fetch;
+  const view = await mount([], null, [{ id: "own", name: "code-review", description: "", provenance: "library", kind: "library", enabled: true, source: null }]);
+  try {
+    const empty = view.host.querySelector('[data-testid="roles-empty"]')!;
+    await act(async () => empty.querySelector<HTMLButtonElement>('[data-template-id="reviewer"]')!.click());
+    await wait();
+    const header = button(view.host, /New role/)!;
+    assert.equal(header.disabled, true, "the header's New role waits");
+    assert.ok([...empty.querySelectorAll<HTMLButtonElement>("[data-template-id]")].every((card) => card.disabled));
+    await act(async () => empty.querySelector<HTMLButtonElement>('[data-template-id="reviewer"]')!.click());
+    release();
+    for (let i = 0; i < 5; i += 1) await wait();
+    assert.equal(fetch.sent("POST").filter(([path]) => path === "/api/roles").length, 1, "made once");
   } finally {
     globalThis.fetch = stubbed;
     fetch.restore();

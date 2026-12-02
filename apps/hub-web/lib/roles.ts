@@ -1,5 +1,5 @@
 /**
- * Agent roles (docs/04 §9) and the team a Code thread or a run works with (`TeamChoice`): what the Roles
+ * Agent roles (docs/04 §8) and the team a Code thread or a run works with (`TeamChoice`): what the Roles
  * tab, the Team chip in the Agents composer and Assign's Team row show and change. The lead's role (the
  * Orchestrator template's, `leads`) can be in a team but is never counted among the roles the lead hands
  * work to.
@@ -65,6 +65,17 @@ export function teamLabel(choice: TeamChoice | null | undefined, roles: readonly
   const members = teamMembers(choice, roles);
   if (!members.length) return { text: "Off", names: "" };
   return { text: plural(members.length, "role"), names: members.map((role) => role.name).join(", ") };
+}
+
+/**
+ * A role's child thread, which works for its lead's team and has none of its own: its thread says so with
+ * `parent` and `role`, its row in the sessions list with `parentId`. Read from any shape, so a thread
+ * without these fields is never one.
+ */
+export function isChildThread(thread: unknown): boolean {
+  if (!thread || typeof thread !== "object") return false;
+  const row = thread as { parent?: unknown; parentId?: unknown; role?: unknown };
+  return Boolean(row.parent || row.parentId || row.role);
 }
 
 /** A project's default team as the Agents settings keep it (`settings.code.projects[].team`). */

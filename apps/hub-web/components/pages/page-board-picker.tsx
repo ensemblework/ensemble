@@ -6,6 +6,7 @@ import { useState } from "react";
 import { api } from "@/lib/api";
 import { Dialog } from "../ui";
 import { useToast } from "../toast";
+import { labelListKey } from "@/lib/labels";
 import { boardHref } from "@/lib/page-boards";
 import Link from "next/link";
 
@@ -35,13 +36,13 @@ function BoardPickerDialog({ kind, id, onDefault, onClose }: { kind: "page" | "t
       void client.invalidateQueries({ queryKey: ["boards"] });
       void client.invalidateQueries({ queryKey: ["pages"] });
       void client.invalidateQueries({ queryKey: ["tasks"] });
+      void client.invalidateQueries({ queryKey: labelListKey(kind === "task" ? { task: id } : { page: id }) });
       onClose();
     },
   });
   const error = boards.error || directory.error || save.error;
   return <Dialog open onClose={onClose} title="Where does this page belong?" width={450}>
     <form className="flex flex-col gap-4" onSubmit={(event) => { event.preventDefault(); if (boardId === "ensemble") { onClose(); onDefault?.(); } else save.mutate(); }}>
-      <p className="text-[13px] leading-5 text-muted">Move this page to a board and column. Its writing stays intact, and you can always find it in Pages.</p>
       <label className="text-[13px]">Board<select className="field mt-1 w-full" aria-label="Board" value={boardId} onChange={(event) => { setChoice(event.target.value); setColumn(null); }}>
         <option value="">{kind === "task" ? "Ensemble board" : "No board · independent page"}</option>
         {onDefault && <option value="ensemble">Ensemble board · turn into a task</option>}

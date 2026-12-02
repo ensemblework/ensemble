@@ -8,7 +8,7 @@ import type { SkillFile, SkillSource, SkillUpstream } from "@ensemble/shared-typ
 import type { CatalogSkill } from "./types.js";
 import { discoverSkills, keepPreferred, manifestPaths, matchesFilter, nameKey, skillFiles, skillGroupings, type DiscoveredSkill, type TreeEntry } from "./discover.js";
 import { skillFlags, type SkillFlag } from "./flags.js";
-import { GithubError, listTree, rawFile, repoInfo, resolveCommit, sha256Hex, type Fetch, type GithubErrorKind, type GithubOptions, type RepoInfo } from "./github.js";
+import { GithubError, listTree, rawFile, repoInfo, resolveCommit, sha256Hex, type Fetch, type GithubErrorKind, type GithubOptions, type GithubTree, type RepoInfo } from "./github.js";
 import { parseSkillInput, type GithubInput, type SkillInput, type SkillInputErrorKind, type UrlInput } from "./input.js";
 import { LICENSE_FILE, spdxFromText, spdxId } from "./license.js";
 import { parseSkillMd, type ParsedSkillMd } from "./skill-md.js";
@@ -88,10 +88,28 @@ export type ReadOptions = {
   signal?: AbortSignal;
   /** Stamped on every candidate's source (`SkillSource.catalogId`). */
   catalogId?: string;
+  /** Shared by several reads from the same repositories (a template's catalog skills): each tree and repository answer once. */
+  cache?: ReadCache;
   /** For tests. */
   api?: string;
   raw?: string;
 };
+
+/** What reads sharing it have asked GitHub's API: a repository's tree at a commit, and its info. */
+export type ReadCache = { trees: Map<string, Promise<GithubTree>>; info: Map<string, Promise<RepoInfo | null>> };
+
+export const readCache = (): ReadCache => ({ trees: new Map(), info: new Map() });
+
+/** `cache`'s answer for `key`, asking once; a failed answer is not kept. */
+function once<T>(cache: Map<string, Promise<T>> | undefined, key: string, ask: () => Promise<T>): Promise<T> {
+  if (!cache) return ask();
+  const known = cache.get(key);
+  if (known) return known;
+  const asked = ask();
+  cache.set(key, asked);
+  asked.catch(() => cache.delete(key));
+  return asked;
+}
 
 const short = (commit: string) => commit.slice(0, 7);
 
@@ -166,8 +184,8 @@ async function pinned(input: GithubInput, gh: GithubOptions): Promise<{ ref: str
  * that can hold skills are listed one by one instead: the link's folder, else `skills`, `plugins` and
  * the agents' folders, at most 8 listings.
  */
-export async function repoTree(repo: string, commit: string, root: string, gh: GithubOptions): Promise<TreeEntry[]> {
-  const listed = await listTree(repo, commit, gh);
+export async function repoTree(repo: string, commit: string, root: string, gh: GithubOptions, cache?: ReadCache): Promise<TreeEntry[]> {
+  const listed = await once(cache?.trees, `${repo.toLowerCase()}@${commit}`, () => listTree(repo, commit, gh));
   if (!listed.truncated) return listed.entries;
   const top = await listTree(repo, commit, { ...gh, recursive: false });
   const entries: TreeEntry[] = [...top.entries];
@@ -220,14 +238,24 @@ async function licenseOf(parsed: ParsedSkillMd, folder: string, tree: readonly T
 async function readGithub(input: GithubInput, options: ReadOptions): Promise<SourceRead> {
   const gh: GithubOptions = { fetch: options.fetch, ...(options.token ? { token: options.token } : {}), ...(options.signal ? { signal: options.signal } : {}), ...(options.api ? { api: options.api } : {}), ...(options.raw ? { raw: options.raw } : {}) };
   const { ref, commit, path, info } = await pinned(input, gh);
-  const tree = await repoTree(input.repo, commit, path ?? "", gh);
-  const read = async (file: string) => rawFile(input.repo, commit, file, gh).catch((error: unknown) => {
-    if (error instanceof GithubError && (error.kind === "not_found" || error.kind === "too_large")) return null;
-    throw error;
-  });
+  const tree = await repoTree(input.repo, commit, path ?? "", gh, options.cache);
+  // Each file once per read: a repository's LICENSE serves all its skills.
+  const files = new Map<string, Promise<string | null>>();
+  const read = (file: string) => {
+    if (!files.has(file)) {
+      files.set(
+        file,
+        rawFile(input.repo, commit, file, gh).catch((error: unknown) => {
+          if (error instanceof GithubError && (error.kind === "not_found" || error.kind === "too_large")) return null;
+          throw error;
+        }),
+      );
+    }
+    return files.get(file)!;
+  };
   let infoRead: Promise<RepoInfo | null> | null = info ? Promise.resolve(info) : null;
   const repoLicense = async () => {
-    infoRead ??= repoInfo(input.repo, gh).catch(() => null);
+    infoRead ??= once(options.cache?.info, input.repo.toLowerCase(), () => repoInfo(input.repo, gh).catch(() => null));
     return (await infoRead)?.license ?? null;
   };
   const repoName = input.repo.slice(input.repo.indexOf("/") + 1);
@@ -448,30 +476,67 @@ async function wellKnown(url: URL, get: (address: string) => Promise<Response | 
   return null;
 }
 
-/** The newest text of a library skill from GitHub: its folder at the head of its ref, for the update review. */
-export async function readLatest(source: Extract<SkillSource, { kind: "github" }>, options: ReadOptions): Promise<SkillCandidate> {
-  const read = await readSkillSource({ kind: "github", repo: source.repo, ref: source.ref, ...(source.path !== "." ? { path: source.path } : {}), skills: [] }, { ...options, ...(source.catalogId ? { catalogId: source.catalogId } : {}) });
-  const same = read.candidates.find((candidate) => candidate.path === source.path) ?? (read.candidates.length === 1 ? read.candidates[0] : undefined);
-  if (!same) throw new SkillImportError("not_found", "The skill is no longer at its source.");
+type GithubSource = Extract<SkillSource, { kind: "github" }>;
+
+/** A skill read from one file that is not a SKILL.md (a single-file import): that file's name. */
+function singleFileOf(source: GithubSource): string | undefined {
+  return source.files.length === 1 && source.files[0]!.path.toLowerCase() !== "skill.md" ? source.files[0]!.path : undefined;
+}
+
+/** The file a GitHub skill's text is: its SKILL.md, or the one file it was read from. */
+export function skillFileOf(source: GithubSource): SkillFile | undefined {
+  return source.files.find((file) => file.path.toLowerCase() === "skill.md") ?? (singleFileOf(source) ? source.files[0] : undefined);
+}
+
+const MOVED = "This skill moved or was removed upstream.";
+
+/**
+ * The newest text of a library skill from GitHub, for the update review: the same folder (and file, for
+ * a single-file skill) at the head of its ref. Another skill is never offered in its place.
+ */
+export async function readLatest(source: GithubSource, options: ReadOptions): Promise<SkillCandidate> {
+  const file = singleFileOf(source);
+  const input: GithubInput = { kind: "github", repo: source.repo, ref: source.ref, ...(source.path !== "." ? { path: source.path } : {}), ...(file ? { file } : {}), skills: [] };
+  let read: SourceRead;
+  try {
+    read = await readSkillSource(input, { ...options, ...(source.catalogId ? { catalogId: source.catalogId } : {}) });
+  } catch (error) {
+    if (error instanceof SkillImportError && (error.kind === "not_found" || error.kind === "no_skills" || error.kind === "not_a_skill")) throw new SkillImportError("not_found", MOVED);
+    throw error;
+  }
+  const same = read.candidates.find((candidate) => candidate.path === source.path);
+  if (!same) throw new SkillImportError("not_found", MOVED);
   return same;
 }
 
 export type UpstreamCheck =
-  | { id: string; commit: string; treeSha?: string; changed: boolean; missing?: boolean; upstream: SkillUpstream }
+  | {
+      id: string;
+      commit: string;
+      /** Whether the skill has a newer version than it holds: `updateAvailable(source, upstream)`. */
+      changed: boolean;
+      /** Its folder or file is gone at the head of its ref. */
+      missing?: boolean;
+      /** `upstream` is newer than the one stored: send it to `PATCH /api/skills/:id/upstream`. */
+      record: boolean;
+      upstream: SkillUpstream;
+    }
   | { id: string; error: SkillImportErrorKind; message: string; resetAt?: string };
 
 /**
- * Whether GitHub skills changed upstream: one commit lookup per repository and ref, and the tree only
- * for those whose commit moved. A folder skill compares its folder's tree id, a root or single-file
- * skill its own files' ids. `upstream` is what `PATCH /api/skills/:id/upstream` takes, for the changed ones.
+ * Whether GitHub skills changed upstream: one commit lookup per repository and ref, and a tree listing
+ * only when that commit is not the newest one already seen (`upstream`, else the skill's own commit).
+ * A folder skill is compared by its folder's tree id, a root or single-file skill by its file's blob id,
+ * the same rule as `updateAvailable`. Record `upstream` for the rows marked `record`, changed or not,
+ * so the next check of an unchanged skill costs no tree listing.
  */
-export async function checkUpstream(skills: ReadonlyArray<{ id: string; source: SkillSource | null | undefined }>, options: ReadOptions): Promise<UpstreamCheck[]> {
+export async function checkUpstream(skills: ReadonlyArray<{ id: string; source: SkillSource | null | undefined; upstream?: SkillUpstream | null }>, options: ReadOptions): Promise<UpstreamCheck[]> {
   const gh: GithubOptions = { fetch: options.fetch, ...(options.token ? { token: options.token } : {}), ...(options.signal ? { signal: options.signal } : {}), ...(options.api ? { api: options.api } : {}), ...(options.raw ? { raw: options.raw } : {}) };
-  const groups = new Map<string, Array<{ id: string; source: Extract<SkillSource, { kind: "github" }> }>>();
+  const groups = new Map<string, Array<{ id: string; source: GithubSource; upstream: SkillUpstream | null }>>();
   for (const skill of skills) {
     if (skill.source?.kind !== "github") continue;
     const key = `${skill.source.repo.toLowerCase()}#${skill.source.ref}`;
-    groups.set(key, [...(groups.get(key) ?? []), { id: skill.id, source: skill.source }]);
+    groups.set(key, [...(groups.get(key) ?? []), { id: skill.id, source: skill.source, upstream: skill.upstream ?? null }]);
   }
   const out: UpstreamCheck[] = [];
   for (const rows of groups.values()) {
@@ -479,28 +544,25 @@ export async function checkUpstream(skills: ReadonlyArray<{ id: string; source: 
     try {
       const commit = await resolveCommit(repo, ref, gh);
       const checkedAt = new Date().toISOString();
-      const moved = rows.filter((row) => row.source.commit !== commit);
-      for (const row of rows.filter((one) => one.source.commit === commit)) {
-        out.push({ id: row.id, commit, ...(row.source.treeSha ? { treeSha: row.source.treeSha } : {}), changed: false, upstream: { commit, ...(row.source.treeSha ? { treeSha: row.source.treeSha } : {}), checkedAt } });
+      const known = (row: (typeof rows)[number]) => row.upstream?.commit ?? row.source.commit;
+      for (const row of rows.filter((one) => known(one) === commit)) {
+        const upstream = row.upstream ?? { commit, ...(row.source.treeSha ? { treeSha: row.source.treeSha } : {}), checkedAt };
+        out.push({ id: row.id, commit, changed: updateAvailable(row.source, upstream), record: false, upstream });
       }
+      const moved = rows.filter((row) => known(row) !== commit);
       if (!moved.length) continue;
       const tree = await repoTree(repo, commit, "", gh);
       const byPath = new Map(tree.map((entry) => [entry.path, entry]));
       for (const row of moved) {
         const folder = row.source.path === "." ? "" : row.source.path;
-        let treeSha: string | undefined;
-        let changed: boolean;
-        let missing = false;
-        if (row.source.treeSha) {
-          treeSha = folder ? byPath.get(folder)?.sha : undefined;
-          missing = !treeSha || byPath.get(folder)?.type !== "tree";
-          changed = missing || treeSha !== row.source.treeSha;
-        } else {
-          const now = row.source.files.map((file) => byPath.get(folder ? `${folder}/${file.path}` : file.path)?.sha);
-          missing = !row.source.files.length || now.some((sha) => !sha);
-          changed = missing || row.source.files.some((file, index) => file.sha !== now[index]);
-        }
-        out.push({ id: row.id, commit, ...(treeSha ? { treeSha } : {}), changed, ...(missing ? { missing } : {}), upstream: { commit, ...(treeSha ? { treeSha } : {}), checkedAt } });
+        const own = skillFileOf(row.source);
+        const folderEntry = folder ? byPath.get(folder) : undefined;
+        const treeSha = row.source.treeSha && folderEntry?.type === "tree" ? folderEntry.sha : undefined;
+        const fileEntry = own ? byPath.get(folder ? `${folder}/${own.path}` : own.path) : undefined;
+        const blobSha = !row.source.treeSha && fileEntry?.type === "blob" ? fileEntry.sha : undefined;
+        const missing = row.source.treeSha ? !treeSha : !blobSha;
+        const upstream: SkillUpstream = { commit, ...(treeSha ? { treeSha } : {}), ...(blobSha ? { blobSha } : {}), checkedAt };
+        out.push({ id: row.id, commit, changed: updateAvailable(row.source, upstream), ...(missing ? { missing } : {}), record: true, upstream });
       }
     } catch (error) {
       const kind: SkillImportErrorKind = error instanceof GithubError ? error.kind : "network";
@@ -511,10 +573,17 @@ export async function checkUpstream(skills: ReadonlyArray<{ id: string; source: 
   return out;
 }
 
-/** True when a library skill's source has a newer version upstream than the one it holds. */
+/**
+ * True when a library skill's source has a newer version upstream than the one it holds: its folder's
+ * tree id differs, or (a skill with no folder of its own) its file's blob id. A newer commit that names
+ * neither (the skill is gone there) counts as newer: the review then says it moved.
+ */
 export function updateAvailable(source: SkillSource | null | undefined, upstream: SkillUpstream | null | undefined): boolean {
   if (source?.kind !== "github" || !upstream || upstream.commit === source.commit) return false;
-  return source.treeSha && upstream.treeSha ? source.treeSha !== upstream.treeSha : true;
+  if (source.treeSha && upstream.treeSha) return source.treeSha !== upstream.treeSha;
+  const own = skillFileOf(source);
+  if (!source.treeSha && own && upstream.blobSha) return own.sha !== upstream.blobSha;
+  return true;
 }
 
 export type DiffLine = { kind: "same" | "add" | "remove"; text: string; /** 1-based, in the old text */ old?: number; /** 1-based, in the new text */ new?: number };

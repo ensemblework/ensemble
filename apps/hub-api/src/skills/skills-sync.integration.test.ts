@@ -195,3 +195,67 @@ test("find-skill on the hosted /mcp ranks the space's skills, loads the clearly 
   assert.equal(off.spaces[0]!.findSkills, false, "the computer's copy carries the switch");
   assert.equal(off.spaces[0]!.skills.length, 3, "and still holds the skills, for the Agents tab");
 });
+
+test("skills.changed also follows Trash, Undo, the Skills module and the account's spaces, once each is saved", async () => {
+  const { mira, learned, fieldnote } = await world();
+  const deviceKey = await h.asToken(mira, "device");
+  const device = await db.device.create({ data: { userId: mira.id, name: "Studio Mac", platform: "macos", tokenId: deviceKey.id, lastSeenAt: new Date() } });
+  await flushSkillsChanged();
+  const heard = frames(device.id);
+  const { softDelete } = await import("../services/records.js");
+  const told = async (what: string, spaceId: string = mira.id) => {
+    await flushSkillsChanged();
+    assert.deepEqual(heard.heard.splice(0), [{ event: "skills.changed", data: { spaceId } }], what);
+  };
+
+  // To Trash as the assistant's hub_delete_entity does, in a transaction with its Undo entry.
+  const trashed = await db.$transaction((tx) => softDelete(tx, mira.id, "skill", learned.id, "me"));
+  assert.ok(trashed.label);
+  await flushSkillsChanged();
+  assert.deepEqual(heard.heard.splice(0), [], "nothing from inside the transaction");
+  const undone = await mira.inject({ method: "POST", url: "/api/undo", payload: {} });
+  assert.equal(undone.statusCode, 200, undone.body);
+  await told("undo brings it back");
+  const redone = await mira.inject({ method: "POST", url: "/api/redo", payload: {} });
+  assert.equal(redone.statusCode, 200, redone.body);
+  await told("redo puts it back in Trash");
+  const restored = await mira.inject({ method: "POST", url: "/api/deleted/restore", payload: { kind: "skill", id: learned.id } });
+  assert.equal(restored.json<{ restored: number }>().restored, 1);
+  await told("restore from the Trash page");
+  await db.skill.update({ where: { id: learned.id }, data: { deletedAt: new Date() } });
+  await mira.inject({ method: "POST", url: "/api/deleted/restore", payload: {} });
+  await told("Restore all");
+
+  const off = await mira.inject({ method: "PUT", url: "/api/settings/modules", payload: { id: "skills", on: false } });
+  assert.equal(off.statusCode, 200, off.body);
+  await told("Skills turned off");
+  const key = await mint(mira);
+  const manifest = await key.get("/api/bridge/skills/manifest");
+  assert.equal(manifest.statusCode, 200, "a key's own space with Skills off still answers for the others");
+  const spaces = SkillManifest.parse(manifest.json()).spaces;
+  assert.deepEqual(spaces.map((space) => [space.spaceId, space.findSkills, space.skills.length]), [[mira.id, false, 0], [fieldnote, true, 1]]);
+  await mira.inject({ method: "PUT", url: "/api/settings/modules", payload: { id: "skills", on: true } });
+  await told("Skills on again");
+
+  const renamed = await mira.inject({ method: "PATCH", url: `/api/spaces/${fieldnote}`, payload: { name: "Fieldnote Labs" } });
+  assert.equal(renamed.statusCode, 200, renamed.body);
+  await told("a space renamed", fieldnote);
+  const gone = await mira.inject({ method: "DELETE", url: `/api/spaces/${fieldnote}`, payload: { confirmation: "Fieldnote Labs" } });
+  assert.equal(gone.statusCode, 204, gone.body);
+  await told("a space deleted", fieldnote);
+  heard.stop();
+});
+
+test("a skill about the repository counts more there: its source or its scope names it", async () => {
+  const { mira } = await world();
+  await db.skill.create({ data: { userId: mira.id, slug: "fieldnote-debugging", name: "Fieldnote debugging", description: "Find the root cause of a bug before fixing it.", body: "## How\n\nReproduce first.\n", provenance: "declared", scope: { repos: ["fieldnote/app"] } } });
+  const key = await mint(mira);
+  const manifest = SkillManifest.parse((await key.get("/api/bridge/skills/manifest")).json());
+  const entry = manifest.spaces[0]!.skills.find((skill) => skill.slug === "fieldnote-debugging")!;
+  assert.deepEqual(entry.repos, ["fieldnote/app"]);
+  assert.deepEqual(manifest.spaces[0]!.skills.find((skill) => skill.slug === "systematic-debugging")!.repos, ["obra/superpowers"]);
+  const task = encodeURIComponent("find the root cause of a failing test");
+  const score = async (repo: string, name: string) => (await key.get(`/api/bridge/skills/find?task=${task}&repo=${repo}&limit=5`)).json<{ matches: Array<{ name: string; score: number }> }>().matches.find((row) => row.name === name)!.score;
+  assert.ok((await score("fieldnote/app", "Fieldnote debugging")) > (await score("acme/other", "Fieldnote debugging")) * 1.2, "named in its scope");
+  assert.ok((await score("obra/superpowers", "systematic-debugging")) > (await score("acme/other", "systematic-debugging")) * 1.2, "a library skill's own repository");
+});

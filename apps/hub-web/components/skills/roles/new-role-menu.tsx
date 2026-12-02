@@ -3,11 +3,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { CATALOG, catalogSkill, type CatalogRole, type CatalogSkill } from "@ensemble/skill-library";
 import { ChevronDown, Plus } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import { ROLES_KEY } from "@/components/agent/team-picker";
 import { useToast } from "@/components/toast";
 import { Popover, Spinner, cx } from "@/components/ui";
-import { api, type SkillRecord } from "@/lib/api";
+import { api, type SkillSummary } from "@/lib/api";
 import { plural } from "@/lib/format";
 import { joinCatalogSkills, libraryIdFor, pendingSkills } from "@/lib/role-skill-adds";
 import type { RoleRecord } from "@/lib/roles";
@@ -15,12 +15,34 @@ import { useSkillsPage } from "../skills-page";
 import { addCatalogSkillsToLibrary } from "./catalog-library";
 import { moveInMenu } from "./menu-keys";
 import { focusNameOf } from "./role-focus";
+import { SKILL_LIST_KEY } from "./role-skills-picker";
 
 /** `name`, or "name 2", "name 3"… when a role has it. */
 export function freeName(name: string, roles: readonly Pick<RoleRecord, "name">[]): string {
   const taken = new Set(roles.map((role) => role.name.toLowerCase()));
   if (!taken.has(name.toLowerCase())) return name;
   for (let n = 2; ; n += 1) if (!taken.has(`${name} ${n}`.toLowerCase())) return `${name} ${n}`;
+}
+
+/**
+ * What is being made now ("blank", a template's id, `copy:<id>`), one thing at a time for the whole page:
+ * the header's New role and the empty tab's cards share it, so one click cannot make a role twice.
+ */
+let makingNow: string | null = null;
+const makingListeners = new Set<() => void>();
+function setMakingNow(next: string | null) {
+  makingNow = next;
+  for (const listener of makingListeners) listener();
+}
+function useMakingNow(): string | null {
+  return useSyncExternalStore(
+    (listener) => {
+      makingListeners.add(listener);
+      return () => makingListeners.delete(listener);
+    },
+    () => makingNow,
+    () => null,
+  );
 }
 
 /**
@@ -32,13 +54,13 @@ export function useRoleMaking() {
   const client = useQueryClient();
   const toast = useToast();
   const { select } = useSkillsPage();
-  const [making, setMaking] = useState<string | null>(null);
+  const making = useMakingNow();
 
   const roles = () => client.getQueryData<{ roles: RoleRecord[] }>(ROLES_KEY)?.roles ?? [];
-  const library = async (): Promise<SkillRecord[]> => {
-    const cached = client.getQueryData<{ skills: SkillRecord[] }>(["skills"]);
+  const library = async (): Promise<SkillSummary[]> => {
+    const cached = client.getQueryData<{ skills: SkillSummary[] }>(SKILL_LIST_KEY);
     if (cached) return cached.skills;
-    const loaded = await client.fetchQuery({ queryKey: ["skills"], queryFn: () => api.skills() });
+    const loaded = await client.fetchQuery({ queryKey: SKILL_LIST_KEY, queryFn: () => api.skillList() });
     return loaded?.skills ?? [];
   };
   const keep = (role: RoleRecord) => client.setQueryData<{ roles: RoleRecord[] }>(ROLES_KEY, (current) => (current ? { roles: [...current.roles.filter((row) => row.id !== role.id), role] } : { roles: [role] }));
@@ -64,14 +86,14 @@ export function useRoleMaking() {
   );
 
   const run = async (key: string, work: () => Promise<void>) => {
-    if (making) return;
-    setMaking(key);
+    if (makingNow) return;
+    setMakingNow(key);
     try {
       await work();
     } catch (error) {
       toast((error as Error).message, { tone: "error" });
     } finally {
-      setMaking(null);
+      setMakingNow(null);
     }
   };
 

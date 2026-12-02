@@ -12,7 +12,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isCodeEngine } from "@ensemble/shared-types";
-import { ChevronRight, CircleAlert, Clock, Copy, ExternalLink, FolderGit2, FolderKanban, FolderOpen, FolderPlus, GitBranch, Hand, House, MoreHorizontal, PanelLeft, Pin, Plus, RotateCcw, Search, Square, Trash2, X } from "lucide-react";
+import { ChevronRight, CircleAlert, Clock, Copy, ExternalLink, Folder, FolderOpen, FolderPlus, GitBranch, Hand, House, MoreHorizontal, PanelLeft, Pin, Plus, RotateCcw, Search, Square, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AgentActivityMark } from "../motion/agent-activity-mark";
@@ -228,7 +228,7 @@ export function AgentSessions({
     const shut = collapsed.includes(group.key) && !needle && !group.threads.some((row) => row.id === selected);
     const open = more.includes(group.key) || Boolean(needle);
     const shown = open ? group.threads : group.threads.slice(0, SHOWN);
-    const Icon = group.kind === "pinned" ? Pin : group.kind === "project" ? FolderKanban : group.folder ? FolderGit2 : House;
+    const Icon = group.kind === "pinned" ? Pin : Folder;
     const here = isCurrent(group);
     const project = group.kind === "project";
     const newPlace: ThreadPlace = project ? { deviceId, folder: group.folder, project: { id: group.projectId!, name: group.label } } : { deviceId: group.deviceId, folder: group.folder };
@@ -451,7 +451,7 @@ function Worktrees({ rows }: { rows: WorktreeLink[] }) {
           {rows.map((row) => (
             <li key={row.path}>
               <Link href={row.href} className="code-session" title={row.path}>
-                <span className="agent-thread-mark"><FolderOpen size={12} className="text-muted" aria-hidden /></span>
+                <span className="agent-thread-mark"><Folder size={12} className="text-muted" aria-hidden /></span>
                 <span className="min-w-0 flex-1 truncate">{row.name}</span>
                 {row.branch ? <span className="code-session-model">{row.branch}</span> : null}
                 {row.at ? <span className="code-session-time">{shortAgo(row.at)}</span> : null}

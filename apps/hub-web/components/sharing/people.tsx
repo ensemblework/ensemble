@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Eye, Info, LocateFixed, Users } from "lucide-react";
 import { api, type PresenceEntry, type SharingPerson } from "@/lib/api";
 import { followStore, useFollowing } from "@/lib/follow";
@@ -246,7 +246,7 @@ const FOCUSABLE = "button:not([disabled]), a[href]";
  */
 export function PeoplePanel({ label, opener, focus, children }: { label: string; opener: RefObject<HTMLElement | null>; focus?: string | null; children: ReactNode }) {
   const panel = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = panel.current;
     // The popover is placed, and only then visible, in the render after this one.
     const frame = window.requestAnimationFrame(() => {
@@ -255,6 +255,7 @@ export function PeoplePanel({ label, opener, focus, children }: { label: string;
     });
     return () => {
       window.cancelAnimationFrame(frame);
+      // Restore the clicked avatar before the outer popover falls back to its first trigger.
       const active = document.activeElement;
       if (!active || active === document.body || node?.contains(active)) opener.current?.focus();
     };
