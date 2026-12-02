@@ -72,14 +72,16 @@
       "source": {
         "repo": "obra/superpowers",
         "path": "skills/executing-plans",
-        "ref": "main"
+        "ref": "main",
+        "commit": "22f0b463e7a5e579904dd6211a520321035526f7"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 331186,
+        "stars": 331233,
         "installs": 280012
       },
-      "hasScripts": false
+      "hasScripts": true,
+      "fileCount": 3
     },
     {
       "id": "using-git-worktrees",
@@ -89,14 +91,16 @@
       "source": {
         "repo": "obra/superpowers",
         "path": "skills/using-git-worktrees",
-        "ref": "main"
+        "ref": "main",
+        "commit": "22f0b463e7a5e579904dd6211a520321035526f7"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 331186,
+        "stars": 331233,
         "installs": 251896
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 1
     },
     {
       "id": "incremental-implementation",
@@ -106,14 +110,16 @@
       "source": {
         "repo": "addyosmani/agent-skills",
         "path": "skills/incremental-implementation",
-        "ref": "main"
+        "ref": "main",
+        "commit": "e997ac5b9a74eab332d5e9793bb38a38c8cfdd74"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 122031,
+        "stars": 122047,
         "installs": 84049
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 2
     },
     {
       "id": "improve-codebase-architecture",
@@ -123,14 +129,16 @@
       "source": {
         "repo": "mattpocock/skills",
         "path": "skills/engineering/improve-codebase-architecture",
-        "ref": "main"
+        "ref": "main",
+        "commit": "fe3b143d813e0d9f0b22531e4e4c5f239745d643"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 337712,
+        "stars": 337741,
         "installs": 1334576
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 3
     },
     {
       "id": "code-review",
@@ -140,14 +148,16 @@
       "source": {
         "repo": "mattpocock/skills",
         "path": "skills/engineering/code-review",
-        "ref": "main"
+        "ref": "main",
+        "commit": "fe3b143d813e0d9f0b22531e4e4c5f239745d643"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 337712,
+        "stars": 337741,
         "installs": 963415
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 2
     },
     {
       "id": "requesting-code-review",
@@ -157,14 +167,16 @@
       "source": {
         "repo": "obra/superpowers",
         "path": "skills/requesting-code-review",
-        "ref": "main"
+        "ref": "main",
+        "commit": "22f0b463e7a5e579904dd6211a520321035526f7"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 331186,
+        "stars": 331233,
         "installs": 299438
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 2
     },
     {
       "id": "receiving-code-review",
@@ -174,14 +186,16 @@
       "source": {
         "repo": "obra/superpowers",
         "path": "skills/receiving-code-review",
-        "ref": "main"
+        "ref": "main",
+        "commit": "22f0b463e7a5e579904dd6211a520321035526f7"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 331186,
+        "stars": 331233,
         "installs": 257064
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 1
     },
     {
       "id": "open-code-review-delegate",
@@ -191,14 +205,16 @@
       "source": {
         "repo": "alibaba/open-code-review",
         "path": "skills/open-code-review-delegate",
-        "ref": "main"
+        "ref": "main",
+        "commit": "03058127e595517ee064db128c3e9711a8714645"
       },
       "license": "Apache-2.0",
       "popularity": {
-        "stars": 57865,
+        "stars": 57873,
         "installs": 6540
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 1
     },
     {
       "id": "sentry-code-review",
@@ -208,14 +224,16 @@
       "source": {
         "repo": "getsentry/skills",
         "path": "skills/code-review",
-        "ref": "main"
+        "ref": "main",
+        "commit": "a582c51ee29d0f35e6ac321340796f77d43da733"
       },
       "license": "Apache-2.0",
       "popularity": {
         "stars": 1223,
         "installs": 6010
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 1
     },
     {
       "id": "code-review-excellence",
@@ -225,14 +243,16 @@
       "source": {
         "repo": "wshobson/agents",
         "path": "plugins/developer-essentials/skills/code-review-excellence",
-        "ref": "main"
+        "ref": "main",
+        "commit": "e66c24f24d475dff3d34cc3042038b4003ced44e"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 43147,
+        "stars": 43149,
         "installs": 31779
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 3
     },
     {
       "id": "iterate-pr",
@@ -242,14 +262,16 @@
       "source": {
         "repo": "getsentry/skills",
         "path": "skills/iterate-pr",
-        "ref": "main"
+        "ref": "main",
+        "commit": "a582c51ee29d0f35e6ac321340796f77d43da733"
       },
       "license": "Apache-2.0",
       "popularity": {
         "stars": 1223,
         "installs": 4824
       },
-      "hasScripts": true
+      "hasScripts": true,
+      "fileCount": 7
     },
     {
       "id": "commit",
@@ -259,14 +281,16 @@
       "source": {
         "repo": "getsentry/skills",
         "path": "skills/commit",
-        "ref": "main"
+        "ref": "main",
+        "commit": "a582c51ee29d0f35e6ac321340796f77d43da733"
       },
       "license": "Apache-2.0",
       "popularity": {
         "stars": 1223,
         "installs": 4991
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 1
     },
     {
       "id": "git-commit",
@@ -276,14 +300,16 @@
       "source": {
         "repo": "github/awesome-copilot",
         "path": "skills/git-commit",
-        "ref": "main"
+        "ref": "main",
+        "commit": "248b8a4c2574212218cf6b219c9d8c6eca1eefca"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 41781,
+        "stars": 41785,
         "installs": 49622
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 1
     },
     {
       "id": "pr-writer",
@@ -293,14 +319,16 @@
       "source": {
         "repo": "getsentry/skills",
         "path": "skills/pr-writer",
-        "ref": "main"
+        "ref": "main",
+        "commit": "a582c51ee29d0f35e6ac321340796f77d43da733"
       },
       "license": "Apache-2.0",
       "popularity": {
         "stars": 1223,
         "installs": 4774
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 5
     },
     {
       "id": "finishing-a-development-branch",
@@ -310,14 +338,16 @@
       "source": {
         "repo": "obra/superpowers",
         "path": "skills/finishing-a-development-branch",
-        "ref": "main"
+        "ref": "main",
+        "commit": "22f0b463e7a5e579904dd6211a520321035526f7"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 331186,
+        "stars": 331233,
         "installs": 248926
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 1
     },
     {
       "id": "test-driven-development",
@@ -327,14 +357,16 @@
       "source": {
         "repo": "obra/superpowers",
         "path": "skills/test-driven-development",
-        "ref": "main"
+        "ref": "main",
+        "commit": "22f0b463e7a5e579904dd6211a520321035526f7"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 331186,
+        "stars": 331233,
         "installs": 300172
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 2
     },
     {
       "id": "tdd",
@@ -344,14 +376,16 @@
       "source": {
         "repo": "mattpocock/skills",
         "path": "skills/engineering/tdd",
-        "ref": "main"
+        "ref": "main",
+        "commit": "fe3b143d813e0d9f0b22531e4e4c5f239745d643"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 337712,
+        "stars": 337741,
         "installs": 1311281
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 4
     },
     {
       "id": "webapp-testing",
@@ -361,14 +395,16 @@
       "source": {
         "repo": "anthropics/skills",
         "path": "skills/webapp-testing",
-        "ref": "main"
+        "ref": "main",
+        "commit": "6e83444ffacecd38b93d1be8381967de84a427f6"
       },
       "license": "Apache-2.0",
       "popularity": {
-        "stars": 203558,
+        "stars": 203572,
         "installs": 220634
       },
-      "hasScripts": true
+      "hasScripts": true,
+      "fileCount": 6
     },
     {
       "id": "playwright-best-practices",
@@ -378,14 +414,16 @@
       "source": {
         "repo": "currents-dev/playwright-best-practices-skill",
         "path": "playwright-best-practices",
-        "ref": "main"
+        "ref": "main",
+        "commit": "0b75b5835a87de1fdd202ba965f3bc5a27738fdf"
       },
       "license": "MIT",
       "popularity": {
         "stars": 448,
         "installs": 114730
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 59
     },
     {
       "id": "systematic-debugging",
@@ -395,14 +433,16 @@
       "source": {
         "repo": "obra/superpowers",
         "path": "skills/systematic-debugging",
-        "ref": "main"
+        "ref": "main",
+        "commit": "22f0b463e7a5e579904dd6211a520321035526f7"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 331186,
+        "stars": 331233,
         "installs": 357860
       },
-      "hasScripts": true
+      "hasScripts": true,
+      "fileCount": 6
     },
     {
       "id": "diagnosing-bugs",
@@ -412,14 +452,16 @@
       "source": {
         "repo": "mattpocock/skills",
         "path": "skills/engineering/diagnosing-bugs",
-        "ref": "main"
+        "ref": "main",
+        "commit": "fe3b143d813e0d9f0b22531e4e4c5f239745d643"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 337712,
+        "stars": 337741,
         "installs": 999013
       },
-      "hasScripts": true
+      "hasScripts": true,
+      "fileCount": 3
     },
     {
       "id": "verification-before-completion",
@@ -429,14 +471,16 @@
       "source": {
         "repo": "obra/superpowers",
         "path": "skills/verification-before-completion",
-        "ref": "main"
+        "ref": "main",
+        "commit": "22f0b463e7a5e579904dd6211a520321035526f7"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 331186,
+        "stars": 331233,
         "installs": 299004
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 1
     },
     {
       "id": "triage",
@@ -446,14 +490,16 @@
       "source": {
         "repo": "mattpocock/skills",
         "path": "skills/engineering/triage",
-        "ref": "main"
+        "ref": "main",
+        "commit": "fe3b143d813e0d9f0b22531e4e4c5f239745d643"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 337712,
+        "stars": 337741,
         "installs": 1136403
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 4
     },
     {
       "id": "brainstorming",
@@ -463,14 +509,16 @@
       "source": {
         "repo": "obra/superpowers",
         "path": "skills/brainstorming",
-        "ref": "main"
+        "ref": "main",
+        "commit": "22f0b463e7a5e579904dd6211a520321035526f7"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 331186,
+        "stars": 331233,
         "installs": 451265
       },
-      "hasScripts": true
+      "hasScripts": true,
+      "fileCount": 8
     },
     {
       "id": "writing-plans",
@@ -480,14 +528,16 @@
       "source": {
         "repo": "obra/superpowers",
         "path": "skills/writing-plans",
-        "ref": "main"
+        "ref": "main",
+        "commit": "22f0b463e7a5e579904dd6211a520321035526f7"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 331186,
+        "stars": 331233,
         "installs": 323766
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 1
     },
     {
       "id": "grill-me",
@@ -497,14 +547,16 @@
       "source": {
         "repo": "mattpocock/skills",
         "path": "skills/productivity/grill-me",
-        "ref": "main"
+        "ref": "main",
+        "commit": "fe3b143d813e0d9f0b22531e4e4c5f239745d643"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 337712,
+        "stars": 337741,
         "installs": 1647572
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 2
     },
     {
       "id": "subagent-driven-development",
@@ -514,14 +566,16 @@
       "source": {
         "repo": "obra/superpowers",
         "path": "skills/subagent-driven-development",
-        "ref": "main"
+        "ref": "main",
+        "commit": "22f0b463e7a5e579904dd6211a520321035526f7"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 331186,
+        "stars": 331233,
         "installs": 274256
       },
-      "hasScripts": false
+      "hasScripts": true,
+      "fileCount": 15
     },
     {
       "id": "dispatching-parallel-agents",
@@ -531,14 +585,16 @@
       "source": {
         "repo": "obra/superpowers",
         "path": "skills/dispatching-parallel-agents",
-        "ref": "main"
+        "ref": "main",
+        "commit": "22f0b463e7a5e579904dd6211a520321035526f7"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 331186,
+        "stars": 331233,
         "installs": 252741
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 1
     },
     {
       "id": "delegate-research",
@@ -548,14 +604,16 @@
       "source": {
         "repo": "warpdotdev/common-skills",
         "path": ".agents/skills/research",
-        "ref": "main"
+        "ref": "main",
+        "commit": "8792394ff1b655e0af451b8fabb68ef0cfcbd208"
       },
       "license": "MIT",
       "popularity": {
         "stars": 761,
         "installs": 22825
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 1
     },
     {
       "id": "doc-coauthoring",
@@ -565,14 +623,16 @@
       "source": {
         "repo": "anthropics/skills",
         "path": "skills/doc-coauthoring",
-        "ref": "main"
+        "ref": "main",
+        "commit": "6e83444ffacecd38b93d1be8381967de84a427f6"
       },
       "license": null,
       "popularity": {
-        "stars": 203558,
+        "stars": 203572,
         "installs": 108947
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 1
     },
     {
       "id": "documentation-and-adrs",
@@ -582,14 +642,16 @@
       "source": {
         "repo": "addyosmani/agent-skills",
         "path": "skills/documentation-and-adrs",
-        "ref": "main"
+        "ref": "main",
+        "commit": "e997ac5b9a74eab332d5e9793bb38a38c8cfdd74"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 122031,
+        "stars": 122047,
         "installs": 87001
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 1
     },
     {
       "id": "last30days",
@@ -599,14 +661,16 @@
       "source": {
         "repo": "mvanhorn/last30days-skill",
         "path": "skills/last30days",
-        "ref": "main"
+        "ref": "main",
+        "commit": "9549d211bc68559e42d29463c6febee29d57a193"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 79391,
+        "stars": 79419,
         "installs": 72884
       },
-      "hasScripts": true
+      "hasScripts": true,
+      "fileCount": 208
     },
     {
       "id": "primary-source-research",
@@ -616,14 +680,16 @@
       "source": {
         "repo": "mattpocock/skills",
         "path": "skills/engineering/research",
-        "ref": "main"
+        "ref": "main",
+        "commit": "fe3b143d813e0d9f0b22531e4e4c5f239745d643"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 337712,
+        "stars": 337741,
         "installs": 868012
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 2
     },
     {
       "id": "frontend-design",
@@ -633,14 +699,16 @@
       "source": {
         "repo": "anthropics/skills",
         "path": "skills/frontend-design",
-        "ref": "main"
+        "ref": "main",
+        "commit": "6e83444ffacecd38b93d1be8381967de84a427f6"
       },
       "license": "Apache-2.0",
       "popularity": {
-        "stars": 203558,
+        "stars": 203572,
         "installs": 1197795
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 2
     },
     {
       "id": "ui-ux-pro-max",
@@ -650,14 +718,16 @@
       "source": {
         "repo": "nextlevelbuilder/ui-ux-pro-max-skill",
         "path": ".claude/skills/ui-ux-pro-max",
-        "ref": "main"
+        "ref": "main",
+        "commit": "5b829a25718a9156c809403bc09d259ca87e89b7"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 157430,
+        "stars": 157476,
         "installs": 486108
       },
-      "hasScripts": true
+      "hasScripts": true,
+      "fileCount": 86
     },
     {
       "id": "web-design-guidelines",
@@ -667,14 +737,16 @@
       "source": {
         "repo": "vercel-labs/agent-skills",
         "path": "skills/web-design-guidelines",
-        "ref": "main"
+        "ref": "main",
+        "commit": "5a37a6329fbad3666c3207392a6a7c0110e92efb"
       },
       "license": null,
       "popularity": {
-        "stars": 35345,
+        "stars": 35346,
         "installs": 933721
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 2
     },
     {
       "id": "impeccable",
@@ -684,14 +756,16 @@
       "source": {
         "repo": "pbakaus/impeccable",
         "path": ".agents/skills/impeccable",
-        "ref": "main"
+        "ref": "main",
+        "commit": "4832897cc8393c2000e5f0c6d92b85bb1cd7940a"
       },
       "license": "Apache-2.0",
       "popularity": {
-        "stars": 120800,
+        "stars": 120828,
         "installs": 452138
       },
-      "hasScripts": true
+      "hasScripts": true,
+      "fileCount": 69
     },
     {
       "id": "vercel-react-best-practices",
@@ -701,14 +775,16 @@
       "source": {
         "repo": "vercel-labs/agent-skills",
         "path": "skills/react-best-practices",
-        "ref": "main"
+        "ref": "main",
+        "commit": "5a37a6329fbad3666c3207392a6a7c0110e92efb"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 35345,
+        "stars": 35346,
         "installs": 953224
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 76
     },
     {
       "id": "vercel-composition-patterns",
@@ -718,14 +794,16 @@
       "source": {
         "repo": "vercel-labs/agent-skills",
         "path": "skills/composition-patterns",
-        "ref": "main"
+        "ref": "main",
+        "commit": "5a37a6329fbad3666c3207392a6a7c0110e92efb"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 35345,
+        "stars": 35346,
         "installs": 485735
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 14
     },
     {
       "id": "security-review",
@@ -735,14 +813,16 @@
       "source": {
         "repo": "getsentry/skills",
         "path": "skills/security-review",
-        "ref": "main"
+        "ref": "main",
+        "commit": "a582c51ee29d0f35e6ac321340796f77d43da733"
       },
       "license": "Apache-2.0 AND CC-BY-SA-4.0",
       "popularity": {
         "stars": 1223,
         "installs": 25607
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 23
     },
     {
       "id": "differential-review",
@@ -752,14 +832,16 @@
       "source": {
         "repo": "trailofbits/skills",
         "path": "plugins/differential-review/skills/differential-review",
-        "ref": "main"
+        "ref": "main",
+        "commit": "149d7b21f4067765b82e67029730b42d228ef4b4"
       },
       "license": "CC-BY-SA-4.0",
       "popularity": {
-        "stars": 8606,
+        "stars": 8609,
         "installs": 12209
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 7
     },
     {
       "id": "security-and-hardening",
@@ -769,14 +851,16 @@
       "source": {
         "repo": "addyosmani/agent-skills",
         "path": "skills/security-and-hardening",
-        "ref": "main"
+        "ref": "main",
+        "commit": "e997ac5b9a74eab332d5e9793bb38a38c8cfdd74"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 122031,
+        "stars": 122047,
         "installs": 96756
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 3
     },
     {
       "id": "diagram-design",
@@ -786,14 +870,16 @@
       "source": {
         "repo": "cathrynlavery/diagram-design",
         "path": "skills/diagram-design",
-        "ref": "main"
+        "ref": "main",
+        "commit": "8a6398c954b61fd98e0a7cfbd4f384ec10e1b7d6"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 77692,
+        "stars": 77725,
         "installs": 37487
       },
-      "hasScripts": true
+      "hasScripts": true,
+      "fileCount": 336
     },
     {
       "id": "excalidraw-diagram-generator",
@@ -803,14 +889,16 @@
       "source": {
         "repo": "github/awesome-copilot",
         "path": "skills/excalidraw-diagram-generator",
-        "ref": "main"
+        "ref": "main",
+        "commit": "248b8a4c2574212218cf6b219c9d8c6eca1eefca"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 41781,
+        "stars": 41785,
         "installs": 35096
       },
-      "hasScripts": true
+      "hasScripts": true,
+      "fileCount": 16
     },
     {
       "id": "humanizer",
@@ -820,14 +908,16 @@
       "source": {
         "repo": "blader/humanizer",
         "path": ".",
-        "ref": "main"
+        "ref": "main",
+        "commit": "a32f24407364c74c812b43c15926d638bee1e072"
       },
       "license": "MIT",
       "popularity": {
-        "stars": 76210,
+        "stars": 76229,
         "installs": 15292
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 4
     },
     {
       "id": "writing-clearly-and-concisely",
@@ -837,14 +927,16 @@
       "source": {
         "repo": "softaworks/agent-toolkit",
         "path": "skills/writing-clearly-and-concisely",
-        "ref": "main"
+        "ref": "main",
+        "commit": "3027f20f3181758385a1bb8c022d4041dfb4de84"
       },
       "license": "MIT",
       "popularity": {
         "stars": 2743,
         "installs": 4437
       },
-      "hasScripts": false
+      "hasScripts": false,
+      "fileCount": 8
     }
   ],
   "roles": [
