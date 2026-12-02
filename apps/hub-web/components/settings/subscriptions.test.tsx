@@ -82,8 +82,8 @@ test("an agent's app without the agent says so, and Set up asks that computer to
     assert.ok(tile("cursor-agent"), "the Cursor app's plan is shown with the ones found");
     assert.equal(tile("cursor-agent").dataset.state, "setup");
     assert.match(tile("cursor-agent").textContent ?? "", /Needs setup/);
-    assert.match(tile("cursor-agent").querySelector('[data-testid="subscription-app-found"]')?.textContent ?? "", /^Cursor app found\. Set up its agent\.$/);
-    assert.match(tile("copilot-cli").querySelector('[data-testid="subscription-app-found"]')?.textContent ?? "", /^VS Code found\. Set up Copilot CLI\.$/);
+    assert.match(tile("cursor-agent").querySelector('[data-testid="subscription-app-found"]')?.textContent ?? "", /Cursor app found.*installs its agent.*sign-in on Homeserver/);
+    assert.match(tile("copilot-cli").querySelector('[data-testid="subscription-app-found"]')?.textContent ?? "", /VS Code found.*installs Copilot CLI.*sign-in on Homeserver/);
     assert.equal(tile("claude-code").dataset.state, "signed-out");
     assert.equal(view.host.querySelector('[data-subscription="gemini-cli"]'), null, "a plan with neither its app nor its agent waits in Manage subscriptions");
     assert.equal(tile("cursor-agent").querySelector('a[href="https://cursor.com/cli"]'), null, "one button, not the install link");

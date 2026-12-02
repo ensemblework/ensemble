@@ -90,7 +90,7 @@ export function SubscriptionsDialog({
               <span className="text-[15px] font-semibold">AI subscriptions</span>
               <Tag tone={signedIn ? "green" : "gray"}>{signedIn ? `${signedIn} signed in` : "none signed in"}</Tag>
             </div>
-            <p className="mt-0.5 text-[12.5px] text-muted">Plans you already pay for. They run on your computer with your own sign-in; Ensemble never sees it.</p>
+            <p className="mt-0.5 text-[12.5px] text-muted">Your plan runs on your computer. Your sign-in stays there.</p>
           </div>
           <div className="flex shrink-0 items-center gap-1">
             {checkButton}

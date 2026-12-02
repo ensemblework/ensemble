@@ -4,14 +4,13 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AssistantToolArea, Settings } from "@ensemble/shared-types";
-import { ASSISTANT_WRITE_AREAS } from "@ensemble/shared-types";
+import { ASSISTANT_WRITE_AREAS, isSubscriptionProvider } from "@ensemble/shared-types";
 import { api } from "@/lib/api";
 import { relative } from "@/lib/format";
-import { tierModelName } from "@/lib/included";
 import { useToast } from "../toast";
 import { SectionCard, SettingRow, Toggle } from "../ui";
 import { Modal } from "./modal";
-import { TIERS } from "./models";
+import { TierOptions } from "./models";
 import { navigateSettings, useSettingsLocation } from "./url-state";
 
 type Patch = (patch: Record<string, unknown>) => void;
@@ -37,35 +36,27 @@ export function AssistantSection({ settings, patch }: Props) {
   const assistant = settings.assistant;
   const location = useSettingsLocation();
   return (
-    <SectionCard title="The assistant" description="How it changes things, and what it may change.">
+    <SectionCard title="The assistant">
       <div className="divide-y divide-[var(--line)]">
-        <SettingRow title="When it wants to change something" description="Connected apps and settings always wait for Apply." info="Apply changes immediately with Undo, preview them in chat, or queue them in Needs me. Connected-app and settings changes always need Apply.">
-          <select aria-label="Write policy" value={assistant.writePolicy} onChange={(event) => patch({ assistant: { writePolicy: event.target.value } })} className="field w-56 truncate">
-            <option value="immediate">Just do it (undoable)</option>
-            <option value="preview">Show me a preview first</option>
-            <option value="needs-me">Queue it on Needs me</option>
+        <SettingRow title="Change approval" description={<span id="assistant-approval-help">Connected apps and settings always require Apply.</span>}>
+          <select aria-label="Change approval" aria-describedby="assistant-approval-help" value={assistant.writePolicy} onChange={(event) => patch({ assistant: { writePolicy: event.target.value } })} className="field w-56 truncate">
+            <option value="immediate">Apply now (with Undo)</option>
+            <option value="preview">Preview in chat</option>
+            <option value="needs-me">Queue in Needs me</option>
           </select>
         </SettingRow>
-        <SettingRow title="Default model preset" description="The tier a new chat starts on." info="Starting model for chat. Override it per message.">
-          <select aria-label="Default complexity" value={assistant.defaultTier} onChange={(event) => patch({ assistant: { defaultTier: event.target.value } })} className="field w-56 truncate">
-            {TIERS.map((tier) => (
-              <option key={tier.id} value={tier.id}>
-                {tier.label.replace(" model", "")} · {tierModelName(settings.models[tier.id].provider, settings.models[tier.id].model)}
-              </option>
-            ))}
+        <SettingRow title="Default chat model">
+          <select aria-label="Default chat model" value={assistant.defaultTier} onChange={(event) => patch({ assistant: { defaultTier: event.target.value } })} className="field w-56 truncate">
+            <TierOptions models={settings.models} />
           </select>
         </SettingRow>
         <SettingRow
           title="Ask Ensemble model"
-          description="The tier @ensemble answers with in pages, tasks and deliverables."
-          info="On an AI plan, each page gets one short chat with your agent: asking again there continues it (a second ask waits for the first), and the chat is deleted from your agent 30 minutes after its last answer."
+          description="For @ensemble in pages, tasks and deliverables."
+          info={isSubscriptionProvider(settings.models[assistant.askTier ?? "medium"].provider) ? "Asking again on the same page continues its chat. Ensemble deletes that chat from the agent 30 minutes after its last answer." : undefined}
         >
           <select aria-label="Ask Ensemble model" value={assistant.askTier ?? "medium"} onChange={(event) => patch({ assistant: { askTier: event.target.value } })} className="field w-56 truncate">
-            {TIERS.map((tier) => (
-              <option key={tier.id} value={tier.id}>
-                {tier.label.replace(" model", "")} · {tierModelName(settings.models[tier.id].provider, settings.models[tier.id].model)}
-              </option>
-            ))}
+            <TierOptions models={settings.models} />
           </select>
         </SettingRow>
         <SettingRow title="What it may change" description={<span data-testid="changes-summary">{changesSummary(assistant)}</span>}>
@@ -89,7 +80,7 @@ export function ChangesDialog({ open, onClose, settings, patch }: Props & { open
       open={open}
       onClose={onClose}
       title="What the assistant may change"
-      description="Your own data inside Ensemble. Every change can be undone from the app bar."
+      description="Use Undo in the app bar to reverse changes inside Ensemble."
       width={560}
       testId="changes-dialog"
       footer={
@@ -121,7 +112,7 @@ export function ChangesDialog({ open, onClose, settings, patch }: Props & { open
       <div className="mt-4 border-t border-line pt-2">
         <SettingRow
           title="Connected apps"
-          info="Allow changes in connected apps. Each still needs your Apply. Sending mail, opening a pull request or posting to chat always keeps its own approval."
+          description="Each change needs your approval."
         >
           <Toggle label="Connected apps" checked={assistant.connectedAppWrites !== false} onChange={(connectedAppWrites) => patch({ assistant: { connectedAppWrites } })} />
         </SettingRow>

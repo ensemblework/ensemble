@@ -425,6 +425,15 @@ export const nodeMemoryRouteCoverage: Readonly<Record<string, readonly RouteChec
   "DELETE /api/node/nodes/:id/memory/:memoryId": ["happy-path", "isolation"],
 };
 
+/** Agent roles (routes/roles.integration.test.ts). */
+export const roleRouteCoverage: Readonly<Record<string, readonly RouteCheck[]>> = {
+  "GET /api/roles": ["happy-path", "isolation"],
+  "POST /api/roles": ["happy-path", "invalid-input", "relation-isolation"],
+  "PATCH /api/roles/:id": ["happy-path", "isolation", "unknown-id", "invalid-input", "relation-isolation"],
+  "DELETE /api/roles/:id": ["happy-path", "isolation", "unknown-id"],
+  "POST /api/roles/reorder": ["happy-path", "isolation", "unknown-id", "invalid-input"],
+};
+
 export const routeCoverage: Readonly<Record<string, readonly RouteCheck[]>> = {
   "POST /api/email/inbound": ["happy-path", "invalid-input"],
   "GET /api/docs/session": ["happy-path", "isolation"],
@@ -467,6 +476,7 @@ export const routeCoverage: Readonly<Record<string, readonly RouteCheck[]>> = {
   ...subscriptionRouteCoverage,
   ...runtimeClaimRouteCoverage,
   ...includedRouteCoverage,
+  ...roleRouteCoverage,
   ...sharingRouteCoverage,
   ...linksRouteCoverage,
   ...fileRouteCoverage,

@@ -10,16 +10,16 @@ import { ACCENT_PRESETS, resolveAccent } from "@/lib/accent";
 import { APPEARANCE_KEY, DEFAULT_APPEARANCE, markAccentWrite, publishAppearance, readAppearance, usePersistentState } from "@/lib/prefs";
 import { radioKeyTarget } from "@/lib/radio-keys";
 import { useToast } from "../toast";
-import { InfoTip, Range, SectionCard, Segmented, SettingRow, Toggle, cx } from "../ui";
+import { Range, SectionCard, Segmented, SettingRow, Toggle, cx } from "../ui";
 
 type Patch = (patch: Record<string, unknown>) => void;
 
-const FONTS: Array<{ id: AppearanceSettings["font"]; label: string; detail: string; family: string }> = [
-  { id: "system", label: "Ensemble", detail: "Figtree, the default face.", family: "var(--font-sans), ui-sans-serif, sans-serif" },
-  { id: "inter", label: "Inter", detail: "Clean grotesque UI face when installed; falls back safely.", family: "Inter, ui-sans-serif, sans-serif" },
-  { id: "plex", label: "IBM Plex Sans", detail: "Friendly, readable sans for long task notes.", family: "'IBM Plex Sans', ui-sans-serif, sans-serif" },
-  { id: "georgia", label: "Georgia", detail: "Readable serif for people who prefer book-like text.", family: "Georgia, serif" },
-  { id: "mono", label: "Monospace", detail: "Everything in a code face, for the terminal-minded.", family: "var(--font-mono)" },
+const FONTS: Array<{ id: AppearanceSettings["font"]; label: string; family: string }> = [
+  { id: "system", label: "Ensemble (Figtree)", family: "var(--font-sans), ui-sans-serif, sans-serif" },
+  { id: "inter", label: "Inter", family: "Inter, ui-sans-serif, sans-serif" },
+  { id: "plex", label: "IBM Plex Sans", family: "'IBM Plex Sans', ui-sans-serif, sans-serif" },
+  { id: "georgia", label: "Georgia", family: "Georgia, serif" },
+  { id: "mono", label: "Monospace", family: "var(--font-mono)" },
 ];
 
 export function AppearanceSection({ patch }: { patch: Patch }) {
@@ -56,8 +56,8 @@ export function AppearanceSection({ patch }: { patch: Patch }) {
   const swatch = (preset: (typeof ACCENT_PRESETS)[number]) => (theme === "light" ? preset.light : preset.dark);
   return (
     <div className="space-y-5">
-      <SectionCard title="Theme" description="Light or dark, the palette, the pattern behind your work and the accent." info="Applies at once in this browser, stays after a reload, and reaches your other open Ensemble tabs.">
-        <SettingRow title="Mode" description={appearance.theme === "system" ? `Follows this device: ${theme} now.` : `Always ${appearance.theme}.`}>
+      <SectionCard title="Theme">
+        <SettingRow title="Mode" description={appearance.theme === "system" ? `This device is in ${theme} mode.` : undefined}>
           <Segmented
             label="Mode"
             value={appearance.theme}
@@ -72,11 +72,7 @@ export function AppearanceSection({ patch }: { patch: Patch }) {
         <ColorThemePicker appearance={appearance} onChange={(colorTheme) => update({ colorTheme })} />
         <DoodlePicker value={appearance.doodle ?? "theme"} onChange={(doodle) => update({ doodle })} />
         <div className="mt-6" data-jump-label="Accent">
-          <div className="flex items-center gap-1.5">
-            <h3 className="text-[14px] font-[550]">Accent</h3>
-            <InfoTip text="Satin Gold is the default. Presets are tuned for dark and light. A custom color is adjusted so text on it stays readable." />
-          </div>
-          <p className="mt-[3px] text-[12px] text-muted">The highlight on buttons, selections and focus.</p>
+          <h3 className="text-[14px] font-[550]">Accent</h3>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             {ACCENT_PRESETS.map((preset) => {
               const on = !custom && appearance.accent === preset.id;
@@ -111,9 +107,9 @@ export function AppearanceSection({ patch }: { patch: Patch }) {
         </div>
       </SectionCard>
 
-      <SectionCard title="Text" description="Size and typeface for this browser.">
+      <SectionCard title="Text">
         <div className="divide-y divide-[var(--line)]">
-          <SettingRow title="Text size" description={appearance.textScale === 100 ? "The default." : "The default is 100%."}>
+          <SettingRow title="Text size">
             <div className="flex w-56 max-w-full items-center gap-3">
               <div className="min-w-0 flex-1">
                 <Range label="Text size" min={80} max={130} step={5} value={appearance.textScale} onChange={(textScale) => update({ textScale })} />
@@ -133,6 +129,7 @@ export function AppearanceSection({ patch }: { patch: Patch }) {
                   key={font.id}
                   type="button"
                   role="radio"
+                  aria-label={font.label}
                   aria-checked={index === selectedFont}
                   tabIndex={index === selectedFont ? 0 : -1}
                   onClick={() => update({ font: font.id })}
@@ -150,8 +147,7 @@ export function AppearanceSection({ patch }: { patch: Patch }) {
                     {font.label}
                     {index === selectedFont ? <Check size={14} className="text-accent" aria-hidden /> : null}
                   </div>
-                  <div className="truncate text-[12px] text-muted">{font.detail}</div>
-                  <div className="mt-0.5 truncate text-[14px] font-semibold" style={{ fontFamily: font.family }}>
+                  <div className="mt-0.5 truncate text-[14px] font-semibold" aria-hidden style={{ fontFamily: font.family }}>
                     Plan today, review tomorrow.
                   </div>
                 </button>
@@ -161,18 +157,18 @@ export function AppearanceSection({ patch }: { patch: Patch }) {
         </div>
       </SectionCard>
 
-      <SectionCard title="Layout and motion" description="How the sidebar, panels and menus behave in this browser.">
+      <SectionCard title="Layout and motion">
         <div className="divide-y divide-[var(--line)]">
-          <SettingRow title="Auto-collapse sidebar" description="An icon rail that opens when you point at it." info="Keep an icon rail; hover or focus to expand it.">
+          <SettingRow title="Auto-collapse sidebar" description="Hover over the icons or focus them to expand the sidebar.">
             <Toggle label="Auto-collapse sidebar" checked={appearance.sidebarAutoCollapse} onChange={(sidebarAutoCollapse) => update({ sidebarAutoCollapse })} />
           </SettingRow>
-          <SettingRow title="Pages panel position" description="Which side the Pages browser opens on." info="The left position keeps main navigation as an icon rail.">
+          <SettingRow title="Pages panel position" description="The left position keeps the main sidebar collapsed.">
             <Segmented label="Pages panel position" value={appearance.pagesPanelSide} options={[{ id: "left", label: "Left" }, { id: "right", label: "Right" }]} onChange={(pagesPanelSide) => update({ pagesPanelSide })} />
           </SettingRow>
-          <SettingRow title="Ensemble's right-click menu" description="Actions for text, blocks, cards and pages." info="Actions for what you right-click: text, blocks, cards, pages. Off, the browser's own menu shows instead. Shift + right-click always gives the browser's.">
+          <SettingRow title="Ensemble's right-click menu" description="Shift + right-click opens the browser menu.">
             <Toggle label="Ensemble's right-click menu" checked={appearance.contextMenu !== false} onChange={(contextMenu) => update({ contextMenu })} />
           </SettingRow>
-          <SettingRow title="Reduce motion" description={appearance.reduceMotion ? "On: animation is kept to a minimum." : "Off: follows this device's setting."} info="Reduce animation here, whatever the device says.">
+          <SettingRow title="Reduce motion" description="When off, Ensemble follows your device’s motion setting.">
             <Toggle label="Reduce motion" checked={appearance.reduceMotion} onChange={(reduceMotion) => update({ reduceMotion })} />
           </SettingRow>
         </div>

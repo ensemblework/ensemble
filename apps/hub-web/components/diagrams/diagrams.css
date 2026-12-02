@@ -617,25 +617,6 @@
   align-items: center;
   gap: 2px;
 }
-.dg-crumb {
-  flex: none;
-  padding: 4px 6px;
-  border-radius: 6px;
-  color: var(--muted);
-  font-size: 13.5px;
-  transition:
-    background-color 150ms var(--ease),
-    color 150ms var(--ease);
-}
-.dg-crumb:hover {
-  background: var(--hover);
-  color: var(--ink);
-}
-.dg-crumb-sep {
-  flex: none;
-  color: var(--faint);
-  opacity: 0.7;
-}
 .dg-title {
   min-width: 7ch;
   max-width: 100%;

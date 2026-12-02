@@ -89,6 +89,8 @@ export const ROLE_SUMMARY_MAX = 200;
 export const ROLE_INSTRUCTIONS_MAX = 8_000;
 export const ROLE_SKILLS_MAX = 24;
 export const TEAM_ROLES_MAX = 12;
+/** Roles in one space. */
+export const ROLES_MAX = 100;
 
 export const AgentRoleMode = z.enum(["prefer", "always"]);
 export type AgentRoleMode = z.infer<typeof AgentRoleMode>;
@@ -106,6 +108,8 @@ export const AgentRole = z.object({
   effort: z.string().nullable(),
   mode: AgentRoleMode,
   canEdit: z.boolean(),
+  /** The lead's own role: in a team, the thread's agent plans with its instructions and skills and is never handed work. Agent, model, mode and canEdit do not apply. */
+  leads: z.boolean(),
   /** The catalog role it was made from. */
   templateId: z.string().nullable(),
   position: z.number().int(),
@@ -113,6 +117,19 @@ export const AgentRole = z.object({
   updatedAt: z.string(),
 });
 export type AgentRole = z.infer<typeof AgentRole>;
+
+/** One of a role's skills as the API lists it with the role: a skill of the space that is not deleted. */
+export const AgentRoleSkill = z.object({
+  id: z.string(),
+  name: z.string(),
+  kind: SkillKind,
+  enabled: z.boolean(),
+});
+export type AgentRoleSkill = z.infer<typeof AgentRoleSkill>;
+
+/** A role as `/api/roles` returns it: `skillIds` and `skills` name the role's skills that still exist, in its order. */
+export const AgentRoleRecord = AgentRole.extend({ skills: z.array(AgentRoleSkill) });
+export type AgentRoleRecord = z.infer<typeof AgentRoleRecord>;
 
 /** Create a role; every field but the name has a default. */
 export const AgentRoleInput = z.object({
@@ -125,6 +142,7 @@ export const AgentRoleInput = z.object({
   effort: z.string().min(1).max(40).nullable().optional(),
   mode: AgentRoleMode.optional(),
   canEdit: z.boolean().optional(),
+  leads: z.boolean().optional(),
 });
 export type AgentRoleInput = z.infer<typeof AgentRoleInput>;
 

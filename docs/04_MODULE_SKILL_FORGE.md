@@ -114,3 +114,35 @@ The Skills page is `apps/hub-web/app/(hub)/skills` with `components/skills/skill
 | DELETE | `/api/skills/:id` | Permanently delete the skill, retained versions and feedback |
 
 `/score` reads bullet lines in the body of the form `- must-include: …`, `- must-not-include: …`, `- max-words: N` and `- min-words: N`, and reports pass/fail for each. It is a literal text check, not a quality judgement.
+
+## 8. Roles
+
+An agent role is a kind of work a lead agent can hand off: a name, a one-line `summary` the lead sees, `instructions` (up to 8,000 characters), the skills it uses (Learned or Library, up to 24), the agent, model and effort it runs on, its hand-off `mode` and whether it may change files (`canEdit`, on by default). Roles are space content in the `skills` module, up to 100 live ones per space (create, Trash restore and Undo refuse one more with 409; Undo keeps its entry for later), stored in `AgentRole` (`agent_roles`); shapes and limits are in `packages/shared-types/src/skills.ts` (`AgentRole`, `AgentRoleInput`, `AgentRolePatch`, `AgentRoleRecord`, `TeamChoice`). The routes are `apps/hub-api/src/routes/roles.ts`.
+
+- **Runs on.** `agent` is a coding agent's engine id (`CODE_ENGINES`); `model` and `effort` are its model and effort. No agent means the lead's own agent, model and effort, so a model or effort given without an agent is not kept.
+- **Mode.** `prefer` (the default) or `always`, written into the role's line for the lead.
+- **Lead role** (`leads`). The lead's own role: in a team, the thread's agent plans with its instructions and skills and is never handed work; its agent, model, mode and file access do not apply. A space has at most one live lead role (the partial unique index `agent_roles_one_lead`). A second role made from the Orchestrator template is a plain role, `leads: true` on a create or an edit is refused (409) while another role leads, and a lead role that comes back from Trash or Undo while another leads comes back plain.
+- **Skills.** Every id in `skillIds` must be a skill of the space that is not deleted (400 otherwise). The API returns a role's `skillIds` and `skills` (id, name, kind, enabled) for its skills that still exist, in the role's order; the stored list keeps the others, so a skill restored from Trash comes back to the role.
+- **Slug.** Made from the name when the role is created, unique in the space with Trash included (`reviewer`, `reviewer-2`), and kept when the name changes.
+
+**Templates.** `packages/skill-library/src/catalog.json` holds ten template roles: Orchestrator, Builder, Tester, Reviewer, Bug triage, Security auditor, Docs writer, Researcher, Publisher and UI designer, each with its summary, instructions, mode, `canEdit`, `leads` (the Orchestrator only), catalog skills and a model `tier` hint (`cheap`, `standard` or `strong`). `templateRoleInput` in `src/catalog.ts` turns one into a role's fields. The Orchestrator's instructions carry the default pipeline (plan; build; review, test and bug triage at the same time; a fix loop of at most five rounds, with a fresh Builder thread from round 4; a security audit and a final review; the Publisher last), keep the lead to small answers and tiny edits the person asks for, and end its turn once it hands work off, until Ensemble wakes it with the reports. Every other template starts with one rule that comes before any of its skills: no sub-agents, and no push, merge or release unless the role's instructions allow it and the person approved; none of them carries a skill that hands work to other agents. The Reviewer, Bug triage and Security auditor rank findings Critical, Important, Minor, each with `file:line` and evidence; Bug triage carries a severity rubric; the Publisher never pushes, opens a pull request, merges or releases without the person's approval. `POST /api/roles` with `templateId` takes the template's fields for what the request leaves out and keeps `templateId`; a template's name already in use gets a number ("Reviewer 2"). The server never fetches a template's skills: the person's browser or computer adds them to the Library first and passes their ids in `skillIds`.
+
+**Teams.** A team is a choice of roles, `TeamChoice` `{on, roleIds}` (up to 12 roles), kept in three places:
+
+- each Code turn's job, as `context.team` from `team` on `POST /api/agent/assign` (kept when the team is off; Run again keeps it); `GET /api/agent/threads/:id` returns the latest turn's as `thread.team`;
+- a Code project, as the team its new threads start with: `settings.code.projects[].team`, set by `PATCH /api/agent/projects/:id {team}` (its roles must be the space's; null clears it) or the settings `PATCH`;
+- a run profile, as `RunProfile.team`.
+
+`resolveTeam` (`apps/hub-api/src/roles/team.ts`) reads a choice that is on: `lead`, the chosen lead role, if any, and `roles`, the others in the person's order. Roles in Trash or of another space, and skills that are off, deleted or of another space, are left out. `teamCatalogLines` writes one line per role for the lead: name and slug, summary, where it runs ("same as you", or agent · model · effort), mode, "Read only." without file access, and its skill names.
+
+**Delete and transfer.** `DELETE /api/roles/:id` moves a role to Trash (`GET /api/deleted` lists it as kind `role`) with an Undo entry; Trash restores it (`roles/store.ts`, under the limit and the one-lead rule) or purges it with the rest ([07 §1.1](07_MODULE_GOVERNANCE_AUDIT_METRICS.md#11-completed-and-deleted-data-retention)). The ledger records `role.create`, `role.edit` and `role.delete`. Moving a computer's local data into an account brings its roles, their skills following the ids those skills get there ([DESKTOP §1.3](DESKTOP.md#13-moving-to-an-account)).
+
+| Method | Route | Behaviour |
+| --- | --- | --- |
+| GET | `/api/roles` | The space's roles, the lead role first, then by `position` |
+| POST | `/api/roles` | Create from fields, or from a template (`templateId`); 409 at 100 roles or for a second lead |
+| PATCH | `/api/roles/:id` | Change the fields given; `_base` (the role as last read) refuses an edit that clashes with a newer save (409 `SAVE_CONFLICT`) |
+| DELETE | `/api/roles/:id` | To Trash; returns `undoEntryId` |
+| POST | `/api/roles/reorder` | `{ids}` first, in that order; the other roles after them as they were |
+
+Tests: `apps/hub-api/src/routes/roles.integration.test.ts` (routes, teams on threads and projects, `resolveTeam`), `src/transfer/transfer.integration.test.ts`, and `packages/skill-library/src/catalog.test.ts` (every template is a valid role).

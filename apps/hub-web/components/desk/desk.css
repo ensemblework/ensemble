@@ -594,6 +594,9 @@ body[data-desk-moving="1"], body[data-desk-moving="1"] * { cursor: grabbing !imp
 .desk .tempty-act { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--ink-2); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
 .desk .tempty-act:hover { background: var(--hover); border-color: var(--line); color: var(--ink); }
 .desk .tempty-act:focus-visible { outline: none; box-shadow: 0 0 0 2px rgb(var(--accent-rgb) / 0.55); }
+.desk .proposal-actions > button { padding: 4px 8px; font-size: 13px; font-weight: 500; line-height: 1.4; }
+.desk .proposal-actions .kbd { min-inline-size: 1.5em; text-align: center; font-size: 11px; line-height: 1.4; }
+.desk .proposal-actions .btn-primary .kbd { background: transparent; border-color: color-mix(in srgb, currentColor 35%, transparent); color: inherit; }
 .desk .tile[data-rows="2"] .tempty { gap: 4px; padding-bottom: 2px; }
 .desk .tile[data-rows="2"] .tempty-icon { width: 28px; height: 28px; margin-bottom: 0; }
 @media (max-width: 767px) { .desk .tile[data-rows="2"] .tempty-icon { width: 34px; height: 34px; } }
@@ -733,8 +736,10 @@ body[data-desk-moving="1"], body[data-desk-moving="1"] * { cursor: grabbing !imp
 .desk .project-bar > i { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--chart-teal); }
 .desk .lfoot > button.lmore { border: 0; background: transparent; font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; }
 
-.desk .lens-start { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-tile); background: var(--tile); }
-.desk .lens-start-head { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 260px; }
+.desk .lens-overview { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); }
+.desk .lens-start { position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px; padding: 14px 16px; padding-inline-end: 48px; border: 1px solid var(--line); border-radius: var(--r-tile); background: var(--tile); }
+.desk .lens-start-dismiss { position: absolute; inset-block-start: 14px; inset-inline-end: 8px; }
+.desk .lens-start-head { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 0 auto; }
 .desk .lens-start-icon { width: 30px; height: 30px; flex-shrink: 0; display: grid; place-items: center; border-radius: 999px; background: rgb(var(--accent-rgb) / 0.12); color: var(--accent); }
 .desk .lens-start-head h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .desk .lens-start-chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -746,6 +751,8 @@ body[data-desk-moving="1"], body[data-desk-moving="1"] * { cursor: grabbing !imp
 /* Phones: tiles grow with their content. A list row tile fills at least the tile's phone height, so it draws
    as many rows as that holds (or its saved height's rows, when more); the other lists keep their saved count. */
 @media (max-width: 767px) {
+  .desk .lens-start { padding-inline-end: 16px; }
+  .desk .lens-start-head { flex-basis: 100%; padding-inline-end: 32px; }
   .desk .bento :is(.people-list, .project-list, .focus-list, .agent-list) { flex: 0 0 auto; }
   .desk .bento .llist { flex: 1 0 auto; }
   .desk .bento .lfoot { margin-top: auto; }
