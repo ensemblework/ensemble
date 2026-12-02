@@ -22,8 +22,9 @@ import { ProviderLogo } from "@/components/connectors/provider-logo";
 import { useToast } from "@/components/toast";
 import { Popover, SkeletonRows, cx } from "@/components/ui";
 import { AgentIcon } from "@/components/agent-icon";
-import { api, type AgentsProject, type CodeThread } from "@/lib/api";
+import { api, type AgentsProject, type CodeThread, type TeamChildState } from "@/lib/api";
 import { folderName, groupThreads, isLive, shortAgo, type ProjectFolder, type ThreadGroup } from "@/lib/code-agent";
+import { CHILD_STATE_LABEL, bareTitle, childStateOf, childUnfinished, nestTeams } from "@/lib/code-team";
 import { usePersistentState } from "@/lib/prefs";
 import { useKeyLabel, useLinkNavigate } from "./quick-open";
 import { refreshThreads, threadMenu, threadState, useCodeThreads, useDeleteThread, useRenameThread, useSeenThreads } from "./agent-actions";
@@ -32,6 +33,7 @@ import { ShortcutsButton } from "./ide-chrome";
 import { PlanUsageStrip } from "@/components/usage/plan-usage";
 import { FontsControl, ThemeControl } from "./ide-theme";
 import { ProjectPicker, type ProjectChoice } from "./project-picker";
+import { TeamMark } from "./team-strip";
 
 /** Where a thread works, and the Ensemble project it is in. */
 export type ThreadPlace = { deviceId: string | null; folder: string | null; project?: { id: string; name: string } | null };
@@ -98,6 +100,8 @@ export function AgentSessions({
   const projects = useCodeProjects();
   const [pinned, setPinned] = usePersistentState<string[]>("ensemble.code.pinned", []);
   const [collapsed, setCollapsed] = usePersistentState<string[]>("ensemble.code.closedGroups", []);
+  // A lead's team shows under it while one of its roles is unfinished or it is open; a fold here is kept.
+  const [teamsOpen, setTeamsOpen] = usePersistentState<Record<string, boolean>>("ensemble.code.teams", {});
   const [query, setQuery] = useState("");
   const [renaming, setRenaming] = useState<string | null>(null);
   const [more, setMore] = useState<string[]>([]);
@@ -111,11 +115,12 @@ export function AgentSessions({
 
   const all = useMemo(() => (threads.data?.threads ?? []).filter((row) => !machine || (row.place.deviceId ?? null) === (machine.deviceId ?? null)), [threads.data, machine?.deviceId]);
   const needle = query.trim().toLowerCase();
+  // A team's roles' threads go under their lead, not in a group of their own.
+  const nested = useMemo(() => nestTeams(needle ? all.filter((row) => row.title.toLowerCase().includes(needle)) : all), [all, needle]);
   const groups = useMemo(() => {
-    const shown = needle ? all.filter((row) => row.title.toLowerCase().includes(needle)) : all;
-    const list = groupThreads(shown, new Set(pinned), { projects: needle ? [] : projects.data?.projects ?? [], repos, deviceId, current: needle ? null : (current?.folder ?? null) });
+    const list = groupThreads(nested.top, new Set(pinned), { projects: needle ? [] : projects.data?.projects ?? [], repos, deviceId, current: needle ? null : (current?.folder ?? null) });
     return needle ? list.filter((group) => group.threads.length) : list;
-  }, [all, pinned, needle, projects.data, repos, deviceId, current?.folder]);
+  }, [nested, pinned, needle, projects.data, repos, deviceId, current?.folder]);
   const known = new Map((projects.data?.projects ?? []).map((row) => [row.id, row]));
 
   const refreshProjects = () => {
@@ -158,6 +163,9 @@ export function AgentSessions({
 
   const togglePin = (id: string) => setPinned((list) => (list.includes(id) ? list.filter((row) => row !== id) : [id, ...list].slice(0, 50)));
   const toggleGroup = (key: string) => setCollapsed((list) => (list.includes(key) ? list.filter((row) => row !== key) : [...list, key]));
+  const teamOpen = (lead: CodeThread, team: CodeThread[]) =>
+    team.some((row) => row.id === selected) || (teamsOpen[lead.id] ?? (lead.id === selected || team.some((row) => childUnfinished(childStateOf(row)))));
+  const toggleTeam = (id: string, open: boolean) => setTeamsOpen((map) => Object.fromEntries([...Object.entries(map).filter(([key]) => key !== id), [id, !open]].slice(-100)));
 
   const rowMenu = (thread: CodeThread) =>
     threadMenu(thread, {
@@ -259,8 +267,11 @@ export function AgentSessions({
         </div>
         {shut ? null : (
           <ul role="group">
-            {shown.map((thread) => (
-              <li key={thread.id}>
+            {shown.map((thread) => {
+              const team = nested.children.get(thread.id) ?? [];
+              const open = team.length > 0 && teamOpen(thread, team);
+              return (
+              <li key={thread.id} className={team.length ? "code-session-team" : undefined}>
                 {renaming === thread.id ? (
                   <RenameRow
                     title={thread.title}
@@ -279,10 +290,28 @@ export function AgentSessions({
                     onRename={viewOnly ? null : () => setRenaming(thread.id)}
                     onDelete={viewOnly ? null : () => remove.mutate(thread.id)}
                     onMenu={(event) => openContextMenu(event, () => rowMenu(thread))}
+                    teamWorking={team.some((row) => childUnfinished(childStateOf(row)))}
                   />
                 )}
+                {team.length ? (
+                  <>
+                    {renaming === thread.id ? null : <button type="button" className="code-session-fold" aria-expanded={open} aria-label={open ? "Hide its team" : "Show its team"} title={open ? "Hide its team" : "Show its team"} onClick={() => toggleTeam(thread.id, open)}>
+                      <ChevronRight size={11} className={cx("transition-transform", open && "rotate-90")} aria-hidden />
+                    </button>}
+                    {open ? (
+                      <TeamRows
+                        lead={thread}
+                        team={team}
+                        selected={selected}
+                        onOpen={onSelect}
+                        onMenu={(row, event) => openContextMenu(event, () => rowMenu(row))}
+                      />
+                    ) : null}
+                  </>
+                ) : null}
               </li>
-            ))}
+              );
+            })}
             {group.threads.length > SHOWN && !needle ? (
               <li>
                 <button type="button" className="agent-more" onClick={() => setMore((list) => (list.includes(group.key) ? list.filter((row) => row !== group.key) : [...list, group.key]))}>
@@ -508,7 +537,7 @@ export function shortModel(model: string | null | undefined): string {
   return model.replace(/^(?:claude|anthropic|openai|google|models)[-/]/i, "").replace(/-\d{8}$/, "");
 }
 
-function SessionRow({ thread, state, selected, onVisible, onOpen, onRename, onDelete, onMenu }: { thread: CodeThread; state: keyof typeof STATE_LABEL; selected: boolean; onVisible?: (id: string | null) => void; onOpen: () => void; onRename: (() => void) | null; onDelete: (() => void) | null; onMenu: (event: React.MouseEvent) => void }) {
+function SessionRow({ thread, state, selected, onVisible, onOpen, onRename, onDelete, onMenu, teamWorking = false }: { thread: CodeThread; state: keyof typeof STATE_LABEL; selected: boolean; onVisible?: (id: string | null) => void; onOpen: () => void; onRename: (() => void) | null; onDelete: (() => void) | null; onMenu: (event: React.MouseEvent) => void; /** Its team's roles work while it waits: still, and "Team" where its time is. */ teamWorking?: boolean }) {
   const status = thread.last?.status;
   const live = status && isLive(status);
   const Icon = state !== "read" && state !== "running" && state !== "new" ? STATE_ICON[state] : null;
@@ -552,7 +581,51 @@ function SessionRow({ thread, state, selected, onVisible, onOpen, onRename, onDe
         <span className="sr-only">, {STATE_LABEL[state]}</span>
       </span>
       {model ? <span className="code-session-model" title={thread.last?.model}>{model}</span> : null}
-      <span className="code-session-time">{live || state === "failed" || state === "waiting_approval" ? STATE_LABEL[state] : shortAgo(thread.updatedAt)}</span>
+      <span className="code-session-time">{live || state === "failed" || state === "waiting_approval" ? STATE_LABEL[state] : teamWorking ? "Team" : shortAgo(thread.updatedAt)}</span>
+    </button>
+  );
+}
+
+/**
+ * A lead's roles' threads under it, oldest first: each with its state (as the lead's own thread knows it once read,
+ * else from its latest run), its role, its title and how it is doing or how long ago it worked.
+ */
+function TeamRows({ lead, team, selected, onOpen, onMenu }: { lead: CodeThread; team: CodeThread[]; selected: string | null; onOpen: (thread: CodeThread) => void; onMenu: (thread: CodeThread, event: React.MouseEvent) => void }) {
+  // The lead's thread, when it has been read: it knows a role waiting on a question. Never fetched from here.
+  const detail = useQuery({ queryKey: ["code-thread", lead.id], queryFn: () => api.codeThread(lead.id), enabled: false });
+  const known = new Map((detail.data?.children ?? []).map((row) => [row.id, row.state]));
+  return (
+    <ul role="group" aria-label={`${lead.title}: its team`} data-testid="agent-session-team">
+      {team.map((row) => (
+        <li key={row.id}>
+          <ChildRow thread={row} state={known.get(row.id) ?? childStateOf(row)} selected={row.id === selected} onOpen={() => onOpen(row)} onMenu={(event) => onMenu(row, event)} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ChildRow({ thread, state, selected, onOpen, onMenu }: { thread: CodeThread; state: TeamChildState; selected: boolean; onOpen: () => void; onMenu: (event: React.MouseEvent) => void }) {
+  const role = thread.role?.name ?? null;
+  const time = state === "running" || state === "needs_you" || state === "queued" ? CHILD_STATE_LABEL[state] : shortAgo(thread.updatedAt);
+  return (
+    <button
+      type="button"
+      className={cx("code-session is-child", selected && "is-selected")}
+      aria-current={selected ? "true" : undefined}
+      title={thread.title}
+      onClick={onOpen}
+      onContextMenu={onMenu}
+      data-testid="agent-session-child"
+      data-state={state}
+    >
+      <TeamMark state={state} />
+      {role ? <span className="code-session-role">{role}</span> : null}
+      <span className="min-w-0 flex-1 truncate text-faint">
+        {role ? bareTitle(role, thread.title) : thread.title}
+        <span className="sr-only">, {CHILD_STATE_LABEL[state]}</span>
+      </span>
+      <span className="code-session-time" data-tone={state === "running" ? "run" : state === "needs_you" ? "need" : undefined}>{time}</span>
     </button>
   );
 }

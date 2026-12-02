@@ -1,0 +1,156 @@
+/**
+ * A Code thread's team as the Agents tab shows it (docs/16 §9 Work as a team): the team strip over the lead's
+ * message box, the right panel's Team, the roles' threads nested under their lead in the sessions, and the
+ * lead's hand-offs in its turns. The team itself is hub-api's (`roles/team-run.ts` `teamView`).
+ */
+import type { CodeThread, TeamChild, TeamChildState, TeamFinding, TeamReport, TeamSeverity } from "./api";
+import { ensembleTool } from "./code-agent";
+
+/** A child still to start, at work, or waiting for the person: the strip shows while one is. */
+export const childUnfinished = (state: TeamChildState): boolean => state === "queued" || state === "running" || state === "needs_you";
+
+/** Whether a lead's team is at work: any of its children unfinished. */
+export const teamWorking = (children: readonly Pick<TeamChild, "state">[] | null | undefined): boolean => Boolean(children?.some((child) => childUnfinished(child.state)));
+
+/**
+ * A child's state from its row in the sessions list (its latest run), as hub-api's `childState` reads it; a
+ * question the agent asked is known only to the lead's own thread (`TeamChild.state`).
+ */
+export function childStateOf(thread: Pick<CodeThread, "last">): TeamChildState {
+  const status = thread.last?.status;
+  if (!status || status === "queued" || status === "claimed") return "queued";
+  if (status === "waiting_approval") return "needs_you";
+  if (status === "running" || status === "stopping") return "running";
+  if (status === "succeeded") return "done";
+  if (status === "cancelled") return "stopped";
+  return "failed";
+}
+
+export const CHILD_STATE_LABEL: Record<TeamChildState, string> = { queued: "Queued", running: "Running", needs_you: "Needs you", done: "Done", failed: "Failed", stopped: "Stopped" };
+
+/** The thread's own title without its role: "Builder · Retry wrapper" is "Retry wrapper". */
+export function bareTitle(role: string, title: string): string {
+  const prefix = `${role} · `;
+  return title.startsWith(prefix) ? title.slice(prefix.length) : title;
+}
+
+/**
+ * The lead's roles' threads, each under its lead, oldest first as the lead made them; every other thread (and a
+ * role's thread whose lead is not listed, as when a search leaves it out) stays on its own.
+ */
+export function nestTeams(threads: readonly CodeThread[]): { top: CodeThread[]; children: Map<string, CodeThread[]> } {
+  const listed = new Set(threads.map((row) => row.id));
+  const children = new Map<string, CodeThread[]>();
+  const top: CodeThread[] = [];
+  for (const thread of threads) {
+    if (thread.parentId && listed.has(thread.parentId)) children.set(thread.parentId, [...(children.get(thread.parentId) ?? []), thread]);
+    else top.push(thread);
+  }
+  for (const [id, rows] of children) children.set(id, [...rows].sort((a, b) => a.createdAt.localeCompare(b.createdAt)));
+  return { top, children };
+}
+
+/**
+ * The team's round: the one its roles work on now (each wake of the lead ends one), or, with none at work, the last
+ * one; out of the wakes the team gets since the person's last message before it pauses.
+ */
+export function teamRound(wakes: { count: number; max: number } | null | undefined, working: boolean): { round: number; max: number } | null {
+  if (!wakes) return null;
+  return { round: Math.max(1, working ? wakes.count + 1 : wakes.count), max: wakes.max };
+}
+
+/** "Round 2 of 30 · 1 working · 1 needs you": the strip's summary, a part with nothing left out. */
+export function stripSummary(children: readonly Pick<TeamChild, "state">[], round: { round: number; max: number } | null): Array<{ text: string; tone?: "warn" }> {
+  const working = children.filter((child) => child.state === "running").length;
+  const needs = children.filter((child) => child.state === "needs_you").length;
+  return [
+    ...(round ? [{ text: `Round ${round.round} of ${round.max}` }] : []),
+    ...(working ? [{ text: `${working} working` }] : []),
+    ...(needs ? [{ text: `${needs} needs you`, tone: "warn" as const }] : []),
+  ];
+}
+
+const RANK: Record<TeamSeverity, number> = { critical: 0, important: 1, minor: 2 };
+
+/** Findings ranked Critical, Important, Minor, each kept in its order within its rank. */
+export function rankFindings(findings: readonly TeamFinding[]): TeamFinding[] {
+  return findings.map((finding, index) => ({ finding, index })).sort((a, b) => RANK[a.finding.severity] - RANK[b.finding.severity] || a.index - b.index).map((row) => row.finding);
+}
+
+export function findingCounts(findings: readonly Pick<TeamFinding, "severity">[]): Record<TeamSeverity, number> {
+  const counts: Record<TeamSeverity, number> = { critical: 0, important: 0, minor: 0 };
+  for (const finding of findings) counts[finding.severity] += 1;
+  return counts;
+}
+
+/** "lib/api.ts:88", or the file alone when the finding names no line. */
+export const findingPlace = (finding: Pick<TeamFinding, "file" | "line">): string | null => (finding.file ? (finding.line ? `${finding.file}:${finding.line}` : finding.file) : null);
+
+/**
+ * A child's line in the strip: a finished round with what its report found ("Round 1 done · 1 critical,
+ * 1 important", else "Done"); otherwise the latest step, the question, or why it stopped (hub-api's last line).
+ */
+export function childLine(child: Pick<TeamChild, "state" | "lastLine" | "jobId" | "round">, reports: readonly Pick<TeamReport, "jobId" | "findings">[]): string {
+  if (child.state === "done") {
+    const report = reports.find((row) => row.jobId === child.jobId);
+    const counts = findingCounts(report?.findings ?? []);
+    const found = [counts.critical ? `${counts.critical} critical` : "", counts.important ? `${counts.important} important` : ""].filter(Boolean).join(", ");
+    return found ? `Round ${child.round} done · ${found}` : "Done";
+  }
+  if (child.state === "queued") return "Queued";
+  if (child.state === "stopped") return "Stopped";
+  if (child.state === "needs_you") return child.lastLine || "Needs you";
+  if (child.state === "failed") return child.lastLine || "Failed";
+  return child.lastLine || "Working";
+}
+
+/** A finished round's report as the strip's marks show it: done, stopped, or failed. */
+export function reportState(report: Pick<TeamReport, "outcome">): TeamChildState {
+  if (report.outcome === "stopped") return "stopped";
+  if (report.outcome === "failed" || report.outcome === "interrupted" || report.outcome === "blocked") return "failed";
+  return "done";
+}
+
+function inputOf(text: string): Record<string, unknown> {
+  try {
+    const value = JSON.parse(text) as unknown;
+    return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+const firstLine = (value: unknown, max = 90): string | null => {
+  if (typeof value !== "string") return null;
+  const line = value.split("\n").map((row) => row.trim()).find(Boolean);
+  if (!line) return null;
+  return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
+};
+
+/**
+ * A lead's hand-off (its team's run tools, hub-api roles/team-run.ts) as a plain line: "Handed to Builder ·
+ * Retry wrapper", "Sent to Builder · Fix the 401", "Updated the team's plan". `roleOf` names a role's thread by its
+ * id. Null for any other tool call.
+ */
+export function teamToolLine(name: string, args: string, output: string | null | undefined, roleOf: (id: string) => string | null): { label: string; detail: string | null; failed: boolean } | null {
+  const tool = ensembleTool(name);
+  if (tool !== "ensemble_delegate" && tool !== "ensemble_message_role" && tool !== "ensemble_team") return null;
+  const input = inputOf(args);
+  const answer = inputOf(output ?? "");
+  const refused = typeof answer.error === "string" ? firstLine(answer.error, 140) : null;
+  if (tool === "ensemble_delegate") {
+    const named = typeof answer.role === "string" ? answer.role : typeof answer.id === "string" ? roleOf(answer.id) : null;
+    const asked = typeof input.role === "string" ? input.role.trim() : "";
+    const role = named ?? (asked ? asked.charAt(0).toUpperCase() + asked.slice(1) : "a role");
+    if (refused) return { label: `Could not hand a step to ${role}`, detail: refused, failed: true };
+    return { label: `Handed to ${role}`, detail: firstLine(input.title) ?? firstLine(input.task), failed: false };
+  }
+  if (tool === "ensemble_message_role") {
+    const role = (typeof input.id === "string" ? roleOf(input.id) : null) ?? "a role";
+    if (refused) return { label: `Could not send to ${role}`, detail: refused, failed: true };
+    return { label: `Sent to ${role}`, detail: firstLine(input.message), failed: false };
+  }
+  const plan = Array.isArray(input.plan) ? input.plan : null;
+  if (refused) return { label: "Could not read the team", detail: refused, failed: true };
+  return plan ? { label: "Updated the team's plan", detail: `${plan.length} ${plan.length === 1 ? "step" : "steps"}`, failed: false } : { label: "Checked on the team", detail: null, failed: false };
+}

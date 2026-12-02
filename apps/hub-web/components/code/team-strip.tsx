@@ -1,0 +1,167 @@
+"use client";
+
+/**
+ * The team strip over a lead thread's message box (docs/16 §9 Work as a team), as Orca's worker dock: while
+ * any of its roles' threads is queued, at work or waiting for the person, one row each with its state, role,
+ * agent and model, its latest line and Needs you, each opening that thread as a tab. Its head says the round
+ * and how many work or need you, stops the roles (not the lead) and folds the rows away (per thread, kept).
+ */
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { ArrowUpRight, Check, ChevronDown, CircleAlert, Hand, Square, UsersRound } from "lucide-react";
+import { Fragment, useMemo } from "react";
+import { AgentIcon } from "@/components/agent-icon";
+import { choiceLabel, type PickerAgent } from "@/components/agent/agent-picker";
+import { useRoleAgents } from "@/components/agent/role-agents";
+import { useRoles } from "@/components/agent/team-picker";
+import { ProviderLogo } from "@/components/connectors/provider-logo";
+import { useToast } from "@/components/toast";
+import { cx } from "@/components/ui";
+import { api, type TeamChild, type TeamChildState, type TeamReport } from "@/lib/api";
+import { CHILD_STATE_LABEL, childLine, stripSummary } from "@/lib/code-team";
+import { usePersistentState } from "@/lib/prefs";
+import type { RoleRecord } from "@/lib/roles";
+import { AgentActivityMark } from "../motion/agent-activity-mark";
+import { refreshThreads } from "./agent-actions";
+
+/**
+ * A role's thread's state as a mark, in the strip, the sessions and the Team panel: Open infinity only while it
+ * works (still with Reduce motion or `motion` off), a hand when it needs you, a check when done, an alert when it
+ * failed, a faint ring while queued or stopped.
+ */
+export function TeamMark({ state, motion = true, size = 13 }: { state: TeamChildState; motion?: boolean; size?: number }) {
+  return (
+    <span className="agent-thread-mark" title={CHILD_STATE_LABEL[state]} data-team-state={state}>
+      {state === "running" ? <AgentActivityMark size="micro" kind={motion ? "infinity" : null} /> : null}
+      {state === "needs_you" ? (
+        <Hand size={size} className="agent-state-icon text-warn" aria-hidden />
+      ) : state === "done" ? (
+        <Check size={size} className="agent-state-icon text-ok" aria-hidden />
+      ) : state === "failed" ? (
+        <CircleAlert size={size} className="agent-state-icon text-danger" aria-hidden />
+      ) : (
+        <span className="code-session-dot agent-state-icon" aria-hidden />
+      )}
+    </span>
+  );
+}
+
+/** Where a role's thread runs: its agent and model, or "Same as the lead" for a role set to the lead's. */
+export function ChildRunsOn({ child, roles, agents }: { child: Pick<TeamChild, "role" | "agent" | "model">; roles: readonly RoleRecord[]; agents: PickerAgent[] }) {
+  const role = roles.find((row) => row.id === child.role.id);
+  const same = role ? !role.agent : !child.agent;
+  const text = same || !child.agent ? "Same as the lead" : choiceLabel(agents, { provider: child.agent, model: child.model ?? "" });
+  return (
+    <>
+      {same || !child.agent ? <AgentIcon size={11} className="shrink-0" aria-hidden /> : <ProviderLogo id={child.agent} size={11} />}
+      <span className="min-w-0 truncate">{text}</span>
+    </>
+  );
+}
+
+export function TeamStrip({
+  threadId,
+  team,
+  reports,
+  round,
+  motion,
+  viewOnly,
+  onOpen,
+}: {
+  /** The lead's thread. */
+  threadId: string;
+  team: TeamChild[];
+  reports: TeamReport[];
+  round: { round: number; max: number } | null;
+  /** The thread is on screen: a role at work turns its mark. */
+  motion: boolean;
+  viewOnly: boolean;
+  /** Opens a role's thread as a tab. */
+  onOpen: (id: string) => void;
+}) {
+  const client = useQueryClient();
+  const toast = useToast();
+  const roles = useRoles().data?.roles ?? [];
+  const agents = useRoleAgents();
+  const [folded, setFolded] = usePersistentState<string[]>("ensemble.code.teamStrip", []);
+  const shut = folded.includes(threadId);
+  const summary = useMemo(() => stripSummary(team, round), [team, round]);
+  const stop = useMutation({
+    mutationFn: () => api.stopCodeTeam(threadId),
+    onSettled: () => refreshThreads(client, threadId),
+    onError: (error: Error) => toast(error.message, { tone: "error" }),
+  });
+  const fold = () => setFolded((list) => (list.includes(threadId) ? list.filter((id) => id !== threadId) : [threadId, ...list].slice(0, 100)));
+  return (
+    <div className="team-strip" role="region" aria-label="Team" data-testid="team-strip">
+      <div className="team-strip-head">
+        <UsersRound size={13} className="shrink-0" aria-hidden />
+        <span className="shrink-0 font-medium text-ink">Team</span>
+        <span className="team-strip-summary" role="status" aria-atomic="true" data-testid="team-strip-summary">
+          {summary.map((part, index) => (
+            <Fragment key={part.text}>
+              {index ? <span className="text-faint" aria-hidden>·</span> : null}
+              <span className={cx("whitespace-nowrap", part.tone === "warn" && "text-warn")}>{part.text}</span>
+            </Fragment>
+          ))}
+        </span>
+        <span className="flex-1" />
+        {viewOnly ? null : (
+          <button type="button" className="btn-ghost team-strip-stop" disabled={stop.isPending} onClick={() => stop.mutate()} title="Stop the roles at work. The lead stays as it is">
+            <Square size={10} className="fill-current" aria-hidden /> Stop team
+          </button>
+        )}
+        <button type="button" className="icon-btn h-6 w-6 shrink-0" aria-expanded={!shut} aria-label={shut ? "Expand the team" : "Collapse the team"} title={shut ? "Expand the team" : "Collapse the team"} onClick={fold}>
+          <ChevronDown size={14} className={cx("transition-transform", shut && "-rotate-90")} aria-hidden />
+        </button>
+      </div>
+      {shut ? null : (
+        <ul className="team-strip-rows" role="list" aria-label="Roles">
+          {team.map((child) => {
+            const line = childLine(child, reports);
+            return (
+              // The row opens the thread for a pointer; its last button does for the keyboard.
+              <li key={child.id} className="team-row" data-state={child.state} data-testid="team-row" onClick={() => onOpen(child.id)}>
+                <TeamMark state={child.state} motion={motion} />
+                <span className="team-row-role" title={child.role.name}>
+                  {child.role.name}
+                  <span className="sr-only">, {CHILD_STATE_LABEL[child.state]}</span>
+                </span>
+                <span className="team-row-who">
+                  <ChildRunsOn child={child} roles={roles} agents={agents} />
+                </span>
+                <span className={cx("team-row-line", (child.state === "done" || child.state === "queued") && "is-quiet")} title={line}>{line}</span>
+                {child.needsYou ? (
+                  <button
+                    type="button"
+                    className="team-needs"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onOpen(child.id);
+                    }}
+                    title={child.question ? `Answer in its thread: ${child.question}` : "Answer in its thread"}
+                  >
+                    <Hand size={12} aria-hidden /> Needs you
+                  </button>
+                ) : (
+                  <span aria-hidden />
+                )}
+                <button
+                  type="button"
+                  className="icon-btn team-row-open"
+                  aria-label={`Open ${child.role.name}'s thread`}
+                  title="Open its thread"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onOpen(child.id);
+                  }}
+                >
+                  <ArrowUpRight size={14} aria-hidden />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}

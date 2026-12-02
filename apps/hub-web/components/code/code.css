@@ -2036,3 +2036,267 @@ html[data-ide-resizing="horizontal"] * {
   background: rgb(var(--accent-rgb) / 0.12);
   color: var(--accent);
 }
+
+/* A lead thread's team (docs/16 §9 Work as a team): the strip over its message box (team-strip.tsx), its turns'
+   wake line and hand-offs, the right panel's Team (team-panel.tsx) and the roles' threads under the lead. */
+.team-strip {
+  container-type: inline-size;
+  margin-bottom: 8px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--sidebar);
+}
+.team-strip-head {
+  display: flex;
+  height: 32px;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px 0 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.team-strip-summary {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+}
+.team-strip-stop {
+  height: 24px;
+  flex-shrink: 0;
+  gap: 6px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+.team-strip-rows {
+  padding: 3px 0;
+  border-top: 1px solid var(--line);
+}
+.team-row {
+  display: grid;
+  grid-template-columns: 20px 112px 150px minmax(0, 1fr) auto 28px;
+  height: 30px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px 0 10px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.team-row:hover {
+  background: var(--hover);
+}
+.team-row-role {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.team-row-who {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--faint);
+}
+.team-row-line {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.team-row-line.is-quiet {
+  color: var(--faint);
+}
+.team-needs {
+  display: inline-flex;
+  height: 22px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--warn) 50%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--warn);
+}
+.team-needs:hover {
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+}
+.team-row-open {
+  width: 26px;
+  height: 26px;
+}
+/* Narrow: the agent column goes first, then the last line; the role, its state and Open stay. */
+@container (max-width: 640px) {
+  .team-row {
+    grid-template-columns: 20px 112px minmax(0, 1fr) auto 28px;
+  }
+  .team-row-who {
+    display: none;
+  }
+}
+@container (max-width: 440px) {
+  .team-row {
+    grid-template-columns: 20px minmax(0, 1fr) auto 28px;
+  }
+  .team-row-line {
+    display: none;
+  }
+}
+.agent-wake,
+.agent-lead-line {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.team-step {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--hover);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.team-step[data-status="done"] {
+  background: rgb(var(--ok-rgb) / 0.16);
+  color: var(--ok);
+}
+.team-step[data-status="doing"] {
+  background: rgb(var(--accent-rgb) / 0.18);
+  color: var(--ink);
+}
+.team-report {
+  margin: 0 4px;
+}
+.team-report-top {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  text-align: left;
+}
+.team-report-top:hover {
+  background: var(--hover);
+}
+.team-report-top .agent-thread-mark {
+  width: 14px;
+}
+.team-report-chev {
+  flex-shrink: 0;
+  color: var(--faint);
+  transition: transform var(--dur-fast) var(--ease);
+}
+.team-report-top[aria-expanded="true"] .team-report-chev {
+  transform: rotate(90deg);
+}
+.team-report-body {
+  padding: 2px 8px 8px 28px;
+}
+.team-findings {
+  margin-top: 4px;
+}
+.team-finding {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 2px 8px;
+  padding: 5px 0;
+  line-height: 17px;
+}
+.team-finding + .team-finding {
+  border-top: 1px solid var(--line);
+}
+.team-finding-place {
+  grid-column: 2;
+  justify-self: start;
+  max-width: 100%;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+}
+.team-finding-place.is-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.team-report-text {
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+.team-report-text.is-folded {
+  max-height: 8.5em;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent);
+  mask-image: linear-gradient(to bottom, #000 60%, transparent);
+}
+/* A lead's roles' threads, under it in the sessions (agent-sessions.tsx): its fold sits in the row's gutter. */
+.code-session-team {
+  position: relative;
+}
+.code-session-fold {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--faint);
+}
+.code-session-fold:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.code-session-fold:focus-visible {
+  outline: 1px solid rgb(var(--accent-rgb) / 0.8);
+}
+.code-session.is-child {
+  position: relative;
+  height: 26px;
+  padding-left: 38px;
+}
+.code-session.is-child::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 26px;
+  width: 1px;
+  background: var(--line-strong);
+}
+.code-session-role {
+  flex-shrink: 0;
+  font-weight: 500;
+  color: var(--ink);
+}
+.code-session-time[data-tone="run"] {
+  color: var(--accent);
+}
+.code-session-time[data-tone="need"] {
+  color: var(--warn);
+}

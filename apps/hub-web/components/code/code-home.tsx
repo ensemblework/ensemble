@@ -9,7 +9,8 @@
  * time (`lib/code-home.ts`). `/code?job=<id>&file=<path>` opens a run's files read-only in a tab.
  */
 import { useQuery } from "@tanstack/react-query";
-import { FileCode2, FolderOpen, GitPullRequestArrow, Laptop, Lock, Plus, TerminalSquare, X } from "lucide-react";
+import { isCodeEngine } from "@ensemble/shared-types";
+import { FileCode2, FolderOpen, GitPullRequestArrow, Laptop, Lock, Plus, TerminalSquare, UsersRound, X } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { openContextMenu } from "@/components/context-menu/menu-store";
@@ -28,6 +29,8 @@ import { AgentIcon } from "@/components/agent-icon";
 import { AgentSessions, useCodeProjects, type ThreadPlace } from "@/components/code/agent-sessions";
 import { AgentView, type FolderChoice, type PlaceChoice } from "@/components/code/agent-view";
 import { SessionPanel } from "@/components/code/session-panel";
+import { TeamSessionPanel, useThreadTeam } from "@/components/code/team-panel";
+import { ProviderLogo } from "@/components/connectors/provider-logo";
 import { agentHref, sessionsMinWidth, type IdeView } from "@/lib/code-agent";
 import { MachineSwitcher } from "@/components/code/machine-switcher";
 import { FolderPicker } from "@/components/code/folder-picker";
@@ -37,7 +40,7 @@ import { repoName, repoSecond, shortBranch, viewFor } from "@/lib/code-repos";
 import { parseQuickInput, rankByLabel } from "@/lib/code-quick-open";
 import { usePersistentState } from "@/lib/prefs";
 
-type HomePanel = "session" | "reviews";
+type HomePanel = "session" | "reviews" | "team";
 type Filter = "needs" | "reviewed" | "all";
 
 /** The threads Code's home keeps open as tabs at most; the oldest closes first. */
@@ -75,7 +78,6 @@ export function CodeHome({
   const navigate = useLinkNavigate();
   const { fontSize, setFontSize } = layout;
   const [panelPick, setPanel] = usePersistentState<string>("ensemble.code.homePanel", "session");
-  const panel: HomePanel = panelPick === "reviews" || panelPick === "scm" ? "reviews" : "session";
   const [picking, setPicking] = useState(false);
   // What the middle shows: a thread, the run's files, or a terminal.
   const [tab, setTab] = useState<"thread" | "run" | "terminal">(jobId && initialView !== "agent" ? "run" : "thread");
@@ -184,6 +186,15 @@ export function CodeHome({
   const noComputer = home.mode === "computers" && home.devices.isSuccess && places.length === 0;
   const job = useQuery({ queryKey: ["job", jobId], queryFn: () => api.job(jobId!), enabled: Boolean(jobId) });
   const activeThread = homeThread ? threadTitles.get(homeThread) ?? null : null;
+  // A thread that leads a team has Team in the right panel; opening one whose role needs you shows it.
+  const team = useThreadTeam(homeThread);
+  const panel: HomePanel = panelPick === "reviews" || panelPick === "scm" ? "reviews" : panelPick === "team" && team.led ? "team" : "session";
+  const teamChecked = useRef<string | null>(null);
+  useEffect(() => {
+    if (!homeThread || !team.loaded || teamChecked.current === homeThread) return;
+    teamChecked.current = homeThread;
+    if (team.needsYou) setPanel("team");
+  }, [homeThread, team.loaded, team.needsYou, setPanel]);
   const activePlace: ThreadPlace = activeThread ? { deviceId: activeThread.place.deviceId, folder: activeThread.place.folder, project: activeThread.project ?? null } : agentDraft;
 
   // Ctrl/⌘+O opens a folder, Ctrl/⌘+Alt+N a new thread.
@@ -278,11 +289,12 @@ export function CodeHome({
       kind: "thread",
       title,
       hint: live ? `${title} · working` : title,
-      icon: <AgentIcon size={13} className={live ? "text-accent" : "text-muted"} aria-hidden />,
+      // A team role's thread shows the agent it runs on.
+      icon: row?.parentId && row.last?.engine && isCodeEngine(row.last.engine) ? <ProviderLogo id={row.last.engine} size={12} /> : <AgentIcon size={13} className={live ? "text-accent" : "text-muted"} aria-hidden />,
       data: { "thread-tab": key },
       closeLabel: "Close the thread's tab",
       onClose: threadTabs.length > 1 || key !== NEW_THREAD ? () => closeThread(key) : undefined,
-      onDoubleClick: key === NEW_THREAD || viewOnly ? undefined : () => threadTab.startRename(key),
+      onDoubleClick: key === NEW_THREAD || viewOnly || row?.parentId ? undefined : () => threadTab.startRename(key),
       renaming: threadTab.renaming === key ? <ThreadNameField title={title} onDone={(next) => threadTab.finishRename(key, next)} /> : undefined,
       onMenu: (event) =>
         openContextMenu(event, () => threadTab.menu(key, [{ items: [{ id: "close", label: "Close", icon: X, run: () => closeThread(key) }] }], { viewOnly, openFolder: (place) => navigate.go(agentHref(place, {})) })),
@@ -348,6 +360,7 @@ export function CodeHome({
 
   const panelItems: PanelItem[] = [
     { id: "session", icon: AgentIcon, label: "What the agent did" },
+    ...(team.led ? [{ id: "team", icon: UsersRound, label: "Team", badge: team.needsYou }] : []),
     { id: "reviews", icon: GitPullRequestArrow, label: "Changes to review", badge: needs.length },
     ...(canTerminal ? [{ id: "terminal", icon: TerminalSquare, label: `New terminal (${label("ctrl+`")})`, action: openTerminal }] : []),
   ];
@@ -369,6 +382,13 @@ export function CodeHome({
     >
       {panel === "reviews" ? (
         <ReviewsPanel home={home} />
+      ) : panel === "team" ? (
+        <TeamSessionPanel
+          threadId={homeThread}
+          folder={activePlace.folder}
+          onOpenThread={(id) => openThread(id)}
+          onOpenFile={activePlace.folder ? (path) => navigate.go(agentHref(activePlace, { view: "editor", file: path })) : null}
+        />
       ) : (
         <SessionPanel threadId={homeThread} place={activePlace} onOpenFile={(path) => (activePlace.folder ? navigate.go(agentHref(activePlace, { view: "editor", file: path })) : undefined)} />
       )}

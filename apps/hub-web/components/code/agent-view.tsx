@@ -51,6 +51,7 @@ import {
   SquareTerminal,
   Table,
   Users,
+  UsersRound,
   WifiOff,
   Workflow,
   X,
@@ -103,6 +104,7 @@ import { addQuote, composeMessage, quoteLines, QUOTE_MAX, type AgentQuote } from
 import { defaultProfile, profileAgent, quickProfile } from "@/lib/run-profiles";
 import { TEAM_OFF, sameTeam, teamToSend } from "@/lib/roles";
 import { traceEntries } from "@/lib/run-trace";
+import { teamRound, teamToolLine, teamWorking } from "@/lib/code-team";
 import { KeepPicker, refreshThreads, turnMenu, useCodeThreads, useSeenThreads } from "./agent-actions";
 import { useCodeProjects, type ThreadPlace } from "./agent-sessions";
 import { ProjectPicker, type ProjectChoice } from "./project-picker";
@@ -113,6 +115,7 @@ import { FolderPicker } from "./folder-picker";
 import { useLinkNavigate } from "./quick-open";
 import { SessionStart, TurnStates } from "./turn-states";
 import { ThreadRail } from "./thread-rail";
+import { TeamStrip } from "./team-strip";
 
 type Mode = "ask" | "review" | "unattended";
 
@@ -127,6 +130,7 @@ const NO_FOLDER_SUGGESTIONS = ["Make a page that plans next week", "Draw a diagr
 
 const MAX_MESSAGE = 8000;
 const POLL_MS = 1500;
+const TEAM_POLL_MS = 3000;
 /** How often an open thread says it is open, so its requests stay in it (hub-api lib/code-watch.ts). */
 const WATCH_MS = 15_000;
 
@@ -215,8 +219,8 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
     queryKey: ["code-thread", threadId],
     queryFn: () => api.codeThread(threadId!),
     enabled: Boolean(threadId),
-    // Live turns are read often; server events (components/live.tsx) bring changes sooner still.
-    refetchInterval: (query) => (query.state.data?.turns.some((turn) => isLive(turn.status)) ? POLL_MS : false),
+    // Live turns are read often, a team at work less so; server events (components/live.tsx) bring changes sooner still.
+    refetchInterval: (query) => (query.state.data?.turns.some((turn) => isLive(turn.status)) ? POLL_MS : teamWorking(query.state.data?.children) ? TEAM_POLL_MS : false),
   });
   useThreadWatch(viewOnly ? null : threadId, visible);
   const turns = useMemo(() => (threadId ? (thread.data?.turns ?? []) : []), [threadId, thread.data]);
@@ -238,6 +242,13 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
   const forkFrom = forking && forking.threadId === threadId ? forking.jobId : null;
   // A deleted thread's tab closes with it.
   const asks = useMemo(() => (threadId ? (thread.data?.asks ?? []) : []), [threadId, thread.data]);
+  // A thread that leads a team (docs/16 §9): its roles' threads, their reports and the round; a role's own thread has its lead.
+  const team = useMemo(() => (threadId ? (thread.data?.children ?? []) : []), [threadId, thread.data]);
+  const teamAtWork = teamWorking(team);
+  const round = useMemo(() => teamRound(thread.data?.wakes, teamAtWork), [thread.data?.wakes, teamAtWork]);
+  const lead = threadId ? (thread.data?.thread.parent ?? null) : null;
+  const child = Boolean(threadId && (lead || thread.data?.thread.role || listed?.parentId));
+  const roleNames = useMemo(() => new Map(team.map((row) => [row.id, row.role.name])), [team]);
 
   // A finished turn changed the folder: the sessions list, source control and open files read it again.
   const lastStatus = last?.status;
@@ -318,7 +329,7 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
   useEffect(() => () => editingRef.current?.([]), []);
 
   // The history rail: each message's words, a steer marked.
-  const railMessages = useMemo(() => turns.map((turn) => ({ id: turn.id, text: splitMentions(turn.instructions ?? "").text, steer: Boolean(turn.steer) })), [turns]);
+  const railMessages = useMemo(() => turns.filter((turn) => !turn.wake).map((turn) => ({ id: turn.id, text: splitMentions(turn.instructions ?? "").text, steer: Boolean(turn.steer) })), [turns]);
   // A thread with nothing in it yet starts as a new chat does: the box in the middle, under a question.
   const empty = !turns.length && !sending && !(threadId && thread.isLoading) && !thread.error;
   return (
@@ -339,6 +350,15 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
               <span className="min-w-0 flex-1">{(thread.error as Error).message}</span>
               <button type="button" className="btn-ghost text-[12px]" onClick={() => void thread.refetch()}>Retry</button>
             </div>
+          ) : null}
+          {lead ? (
+            <p className="agent-lead-line" data-testid="agent-lead-line">
+              <UsersRound size={12} className="shrink-0" aria-hidden />
+              <span className="shrink-0">Working for the lead:</span>
+              <button type="button" className="min-w-0 truncate text-accent hover:underline" onClick={() => onThread(lead.id)} title={`Open ${lead.title}`}>
+                {lead.title}
+              </button>
+            </p>
           ) : null}
           {!turns.length && !sending ? (
             threadId && thread.isLoading ? (
@@ -370,6 +390,7 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
               onGrow={() => setContentTick((tick) => tick + 1)}
               onEditing={isLive(turn.status) ? setEditing : null}
               onFork={viewOnly || isLive(turn.status) || turn.status === "queued" ? null : () => setForking({ threadId: threadId!, jobId: turn.id })}
+              roleOf={(id) => roleNames.get(id) ?? null}
             />
           ))}
           {sending ? <UserMessage text={sending.text} mentions={[]} steer={sending.steer} pending /> : null}
@@ -400,6 +421,13 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
         onCancelFork={() => setForking(null)}
         quote={quote}
         project={threadId ? (listed?.project ?? null) : (place.project ?? null)}
+        child={child}
+        teamAtWork={teamAtWork && !live}
+        above={
+          threadId && teamAtWork ? (
+            <TeamStrip threadId={threadId} team={team} reports={thread.data?.reports ?? []} round={round} motion={visible} viewOnly={viewOnly} onOpen={(id) => onThread(id)} />
+          ) : null
+        }
         onSend={send}
         onStop={stop}
       />
@@ -467,6 +495,7 @@ function Turn({
   onGrow,
   onEditing,
   onFork,
+  roleOf,
 }: {
   turn: CodeTurn;
   showMotion: boolean;
@@ -488,6 +517,8 @@ function Turn({
   onGrow: () => void;
   onEditing: ((paths: string[]) => void) | null;
   onFork: (() => void) | null;
+  /** A role's thread of this thread's team, by its id: the lead's hand-offs name it. */
+  roleOf: (id: string) => string | null;
 }) {
   const live = isLive(turn.status);
   const [open, setOpen] = useState<boolean | null>(null);
@@ -566,7 +597,7 @@ function Turn({
             runId: turn.runId ?? null,
             reviewHref: turn.files?.length ? reviewHref() : null,
             quote: () => onQuote(reply),
-            again: live ? null : () => onAgain(asked.text, asked.mentions),
+            again: live || turn.wake ? null : () => onAgain(asked.text, asked.mentions),
             fork: onFork,
             viewOnly,
             go,
@@ -575,7 +606,15 @@ function Turn({
       }
     >
       <SessionStart turn={turn} />
-      <UserMessage text={asked.text} mentions={asked.mentions} steer={turn.steer} />
+      {turn.wake ? (
+        <p className="agent-wake" data-testid="agent-wake">
+          <UsersRound size={12} className="shrink-0" aria-hidden />
+          <span>Woken by the team</span>
+          <InfoTip label="About this turn" text="Your team's roles finished their steps. Ensemble started this turn of the lead with each role's report and the findings counted; Team in the right panel shows the reports." />
+        </p>
+      ) : (
+        <UserMessage text={asked.text} mentions={asked.mentions} steer={turn.steer} />
+      )}
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center gap-1">
           <button type="button" className="agent-work-toggle" aria-expanded={expanded} onClick={() => setOpen(!expanded)}>
@@ -619,7 +658,7 @@ function Turn({
           <div className="agent-work" data-testid="agent-work">
             {run.isLoading && turn.runId ? <div className="py-1 pl-6"><Spinner size={12} /></div> : null}
             {!rows.length && !run.isLoading && !live ? <p className="pl-6 text-[12px] text-faint">No tool calls.</p> : null}
-            {rows.map((row) => <WorkLine key={row.id} row={row} onOpenFile={onOpenFile} />)}
+            {rows.map((row) => <WorkLine key={row.id} row={row} onOpenFile={onOpenFile} roleOf={roleOf} />)}
             {thinking && lastRow?.type !== "thinking" && turn.status === "running" ? (
               <div className="agent-work-row">
                 <span className="agent-work-gutter" aria-hidden />
@@ -684,9 +723,24 @@ function TurnLog({ turn, live }: { turn: CodeTurn; live: boolean }) {
 
 
 /** One row of a turn's work: a thought, something the agent said on the way, or a tool call. */
-function WorkLine({ row, onOpenFile }: { row: WorkRow; onOpenFile: (path: string) => void }) {
+function WorkLine({ row, onOpenFile, roleOf }: { row: WorkRow; onOpenFile: (path: string) => void; roleOf: (id: string) => string | null }) {
   const [open, setOpen] = useState(false);
   if (row.type === "thinking") return <ThoughtRow text={row.text} />;
+  // A lead's hand-off to a role of its team is a plain line: who got the step, and what it is.
+  const handoff = row.type === "tool" ? teamToolLine(row.name, row.args, row.output, roleOf) : null;
+  if (handoff) {
+    return (
+      <div className={cx("agent-work-row", handoff.failed && "text-danger")} data-kind="team">
+        <span className="agent-work-gutter">
+          <UsersRound size={13} className={handoff.failed ? "text-danger" : "text-muted"} aria-hidden />
+        </span>
+        <span className="flex min-w-0 flex-1 items-center gap-2">
+          <span className="shrink-0">{handoff.label}</span>
+          {handoff.detail ? <span className="min-w-0 truncate text-faint" title={handoff.detail}>· {handoff.detail}</span> : null}
+        </span>
+      </div>
+    );
+  }
   if (row.type === "message") {
     return (
       <div className="agent-work-row items-start">
@@ -1204,6 +1258,9 @@ function Composer({
   onCancelFork,
   quote,
   project,
+  child,
+  teamAtWork,
+  above,
   onSend,
   onStop,
 }: {
@@ -1233,6 +1290,12 @@ function Composer({
   quote: { quote: AgentQuote; ask?: string; nonce: number } | null;
   /** The thread's project, or a new thread's. */
   project: { id: string; name: string } | null;
+  /** A role's thread of a team: it never leads one, so it has no Team chip. */
+  child: boolean;
+  /** The lead waits while its team works: the message goes to the lead, and the team keeps on. */
+  teamAtWork: boolean;
+  /** Over the place strip: the team strip while the thread's team works. */
+  above: ReactNode;
   onSend: (shown: string, input: Omit<AssignInput, "taskId">, how: "send" | "steer" | "replace") => Promise<boolean>;
   onStop: () => Promise<void>;
 }) {
@@ -1313,8 +1376,8 @@ function Composer({
     if (!project || sameTeam(teamToSend(next, roleList), projectTeam)) return;
     void api.setCodeProjectTeam(project.id, teamToSend(next, roleList)).then(() => client.invalidateQueries({ queryKey: ["code-projects"] }), () => undefined);
   };
-  // Not in an agent's cloud, and only once there are roles to choose (the Skills module's Roles tab).
-  const teamShown = !viewOnly && roleList.length > 0;
+  // Not in an agent's cloud or a role's own thread, and only once there are roles to choose (the Skills module's Roles tab).
+  const teamShown = !viewOnly && !child && roleList.length > 0;
 
   const toast = useToast();
   const [text, setText] = useState("");
@@ -1468,6 +1531,7 @@ function Composer({
             ))}
           </div>
         ) : null}
+        {above}
         <PlaceBar
           place={place}
           placeInfo={placeInfo}
@@ -1517,8 +1581,8 @@ function Composer({
                 void send(working && (event.metaKey || event.ctrlKey) ? "replace" : working ? "steer" : "send");
               }
             }}
-            placeholder={viewOnly ? "View only" : working && cloudLive ? "Your next message (sends when it is done)" : working ? "Steer: say what to change. It keeps its work." : quotes.length ? "Ask about this code" : "Ask anything. Type @ for a task, a page or a file"}
-            aria-label={working ? "Steer the agent: say what to change" : `Message ${agent?.label ?? "your agent"}`}
+            placeholder={viewOnly ? "View only" : working && cloudLive ? "Your next message (sends when it is done)" : working ? "Steer: say what to change. It keeps its work." : teamAtWork ? "Message the lead. The team keeps working." : quotes.length ? "Ask about this code" : "Ask anything. Type @ for a task, a page or a file"}
+            aria-label={working ? "Steer the agent: say what to change" : teamAtWork ? "Message the lead" : `Message ${agent?.label ?? "your agent"}`}
             className="block w-full resize-none bg-transparent px-3.5 pt-3 text-[13.5px] leading-6 outline-none placeholder:text-faint"
           />
           <MentionPopover menu={menu} />

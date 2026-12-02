@@ -266,7 +266,7 @@ export function SessionPanel({
 function ModelCall({ turn, number }: { turn: CodeTurn; number: number }) {
   const live = isLive(turn.status);
   const failed = turn.status === "failed" || turn.status === "blocked" || turn.status === "interrupted";
-  const asked = splitMentions(turn.instructions ?? "").text.split("\n")[0] ?? "";
+  const asked = turn.wake ? "Woken by the team" : (splitMentions(turn.instructions ?? "").text.split("\n")[0] ?? "");
   const body = (
     <>
       <span className="code-call-number">{number}</span>
@@ -297,7 +297,7 @@ function ModelCall({ turn, number }: { turn: CodeTurn; number: number }) {
   );
 }
 
-function Section({ title, count, action, children }: { title: string; count?: number; action?: ReactNode; children: ReactNode }) {
+export function Section({ title, count, action, children }: { title: string; count?: number; action?: ReactNode; children: ReactNode }) {
   return (
     <section className="code-panel-section" aria-label={title}>
       <h3 className="code-panel-section-title">
