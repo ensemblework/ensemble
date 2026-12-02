@@ -10,6 +10,7 @@ import { z } from "zod";
 import { SKILL_BODY_MAX, SkillSource, SkillUpstream, skillKind, type SkillSource as SkillSourceValue } from "@ensemble/shared-types";
 import { parseSkillMd } from "@ensemble/skill-library/skill-md";
 import { spdxId } from "@ensemble/skill-library/license";
+import { catalogSkill } from "@ensemble/skill-library/catalog";
 import { appendLedger } from "../lib/ledger.js";
 import { lockUserTransaction } from "../lib/user-lock.js";
 import { notifySkillsChanged } from "./notify.js";
@@ -59,9 +60,12 @@ export function sourceLabel(source: SkillSourceValue): string {
 const FETCHED = /^(?:Added|Updated) from /;
 export const isFetchedNote = (note: string | null | undefined) => FETCHED.test(note ?? "");
 
-/** The key two adds of one skill share: its repository and folder, or its address. */
+/** The key two adds of one skill share: its repository and folder (and file, for a skill read from one file), or its address. */
 function sameSource(source: SkillSourceValue): string | null {
-  if (source.kind === "github") return `github:${source.repo.toLowerCase()}:${source.path}`;
+  if (source.kind === "github") {
+    const single = source.files.length === 1 && source.files[0]!.path.toLowerCase() !== "skill.md" ? `:${source.files[0]!.path}` : "";
+    return `github:${source.repo.toLowerCase()}:${source.path}${single}`;
+  }
   if (source.kind === "url") return `url:${source.url}`;
   return null;
 }
@@ -83,7 +87,18 @@ function folderName(source: SkillSourceValue): string | undefined {
 }
 
 /** The text read as a skill: its name, description and licence, or why it is not one. */
+/** A source that names a catalog skill is that skill's: the catalog's repository and folder. */
+function catalogMismatch(source: SkillSourceValue): string | null {
+  if (source.kind !== "github" || !source.catalogId) return null;
+  const entry = catalogSkill(source.catalogId);
+  if (!entry) return "That skill is not in the catalog.";
+  return entry.source.repo.toLowerCase() === source.repo.toLowerCase() && entry.source.path === source.path ? null : "That is not where the catalog's skill is.";
+}
+
 function readSkill(item: LibraryItem): { name: string; slugBase: string; description: string; license: string | null } | { error: string } {
+  const mismatch = catalogMismatch(item.source);
+  if (mismatch) return { error: mismatch };
+  // parseSkillMd refuses front matter over 16,384 characters before reading it, and reads in one linear pass.
   const parsed = parseSkillMd(item.body, folderName(item.source) ?? item.name);
   if (!parsed.ok) return { error: parsed.reason };
   const name = (item.name ?? parsed.name).slice(0, NAME_MAX);
@@ -253,6 +268,9 @@ export async function updateLibrarySkill(prisma: Db, who: LibraryActor, id: stri
     if (!current) throw new LibraryError("Skill not found.", 404);
     if (current.provenance !== "library") throw new LibraryError("Only a skill added from a source can be updated from it.", 400);
     if (current.version !== update.expectedVersion) throw new LibraryError("The skill changed. Read it again before updating.", 409);
+    // An update comes from where the skill came from: never another repository, folder or address.
+    const stored = storedSource(current.source);
+    if (!stored || sameSource(stored) !== sameSource(update.source) || stored.kind !== update.source.kind) throw new LibraryError("This text is from another source than the skill's.", 400);
     changed = current.body !== update.body || JSON.stringify(current.source) !== JSON.stringify(update.source);
     const next = await tx.skill.update({
       where: { id },

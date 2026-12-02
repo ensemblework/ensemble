@@ -20,6 +20,7 @@ import { dueDay } from "../../context/retrieve.js";
 import { noteProjectDeleted } from "../../workspace/project-delete.js";
 import { trustForIngested } from "../../bridge/text.js";
 import { askComputerWeb, COMPUTER_FOUND, computerNothing, computerSearchInput, computerSearchResults, LOCAL_ONLY_NOTHING, webLocalOnly } from "./computer-web.js";
+import { refuseLibrarySkill } from "../../lib/skill-kinds.js";
 
 /** Searches one Hub chat turn may make for a quick question; then the model reads what it found or answers (web-research playbook). */
 export const WEB_SEARCHES_PER_TURN = 3;
@@ -245,6 +246,7 @@ export const graphTools = [
       if (input.kind === "skill" && ctx.modules !== undefined && !hasModule(ctx.modules, "skills")) {
         throw new Error("Not part of this template.");
       }
+      if (input.kind === "skill") await refuseLibrarySkill(ctx.prisma, ctx.userId, input.id);
       const result = await inTransaction(ctx, (tx) => softDelete(tx, ctx.userId, input.kind, input.id, "agent"));
       // A project's Codex projects on the person's computers go once it has stayed in Trash 10 minutes.
       if (input.kind === "project") void noteProjectDeleted(ctx.prisma, ctx.userId, input.id).catch(() => undefined);
@@ -266,6 +268,7 @@ export const graphTools = [
       if (input.kind === "skill" && ctx.modules !== undefined && !hasModule(ctx.modules, "skills")) {
         throw new Error("Not part of this template.");
       }
+      if (input.kind === "skill") await refuseLibrarySkill(ctx.prisma, ctx.userId, input.id);
       const { restoreOne } = await import("../../services/records.js");
       await restoreOne(ctx.prisma, ctx.userId, input.kind, input.id);
       return toolOk(`Restored the ${input.kind}.`, { ok: true }, { invalidate: [input.kind] });

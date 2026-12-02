@@ -19,7 +19,7 @@ const { buildHubState, loadOpenPage } = await import("../assistant/state.js");
 const { resolveTypedMentions } = await import("../assistant/mentions.js");
 const { applyMinedSkills } = await import("../jobs/skill-mining.js");
 const { ownerSkills, skillTool } = await import("../node/skills.js");
-const { listSkills, readItem } = await import("../bridge/service.js");
+const { buildBrief, listSkills, readItem, searchHub } = await import("../bridge/service.js");
 const { packetSource } = await import("../workspace/turn-packet.js");
 const { skillsToWrite, writeSkillFolder } = await import("../workspace/engines/skill-folders.js");
 const { keepRunContext } = await import("../workspace/run-context.js");
@@ -38,7 +38,7 @@ const github = (path: string, over: Record<string, unknown> = {}) => ({
   commit: COMMIT,
   path,
   treeSha: TREE,
-  url: `https://github.com/obra/superpowers/tree/${COMMIT}/${path}`,
+  url: `https://github.com/${typeof over.repo === "string" ? over.repo : "obra/superpowers"}/tree/${COMMIT}/${path}`,
   files: [
     { path: "SKILL.md", size: 120, sha: BLOB },
     { path: "scripts/find.sh", size: 30, sha: BLOB, exec: true },
@@ -103,6 +103,20 @@ test("the same source twice comes back as already there; a name in use gets a nu
   assert.equal(text.added[0]!.license, null);
   const url = await add(user, [{ body: skillMd("release"), source: { kind: "url", url: "https://example.com/skills/release/SKILL.md", sha256: "a".repeat(64) } }]);
   assert.equal((await read(user, url.added[0]!.id)).versions[0].note, "Added from example.com");
+  const checked = await add(user, [
+    { body: skillMd("systematic-debugging"), source: github("skills/systematic-debugging", { catalogId: "systematic-debugging", url: `https://github.com/obra/superpowers/tree/${COMMIT}/skills/systematic-debugging` }) },
+    { body: skillMd("fake"), source: github("skills/fake", { catalogId: "systematic-debugging" }) },
+    { body: skillMd("unknown"), source: github("skills/unknown", { catalogId: "no-such-skill" }) },
+    { body: skillMd("elsewhere"), source: github("skills/elsewhere", { url: "https://evil.example/obra/superpowers" }) },
+  ]);
+  assert.equal(checked.added.length, 1, "the catalog's own skill");
+  assert.deepEqual(checked.errors.map((row) => [row.index, row.error]), [
+    [1, "That is not where the catalog's skill is."],
+    [2, "That skill is not in the catalog."],
+    [3, "Expected a link to the repository on github.com."],
+  ]);
+  const hostile = await add(user, [{ body: `---\nname: x\ndescription: d\na${" ".repeat(99_900)}x\n---\n`, source: { kind: "text" } }]);
+  assert.match(hostile.errors[0]!.error, /over 16,384 characters/, "refused before it is read");
   const tooMany = await user.inject({ method: "POST", url: "/api/skills/library", payload: { items: Array.from({ length: 51 }, () => ({})) } });
   assert.equal(tooMany.statusCode, 400);
   const empty = await user.inject({ method: "POST", url: "/api/skills/library", payload: { items: [] } });
@@ -129,6 +143,11 @@ test("update from the source: a new version with its source, a stale screen is r
   const learned = (await user.inject({ method: "POST", url: "/api/skills", payload: { name: "Mine" } })).json().skill;
   const refused = await user.inject({ method: "POST", url: `/api/skills/${learned.id}/update`, payload: { body: newer, source: github("skills/writing-plans"), expectedVersion: 1 } });
   assert.equal(refused.statusCode, 400);
+  for (const other of [github("skills/other"), github("skills/writing-plans", { repo: "acme/fork" }), { kind: "url", url: "https://example.com/SKILL.md", sha256: "a".repeat(64) }]) {
+    const moved = await user.inject({ method: "POST", url: `/api/skills/${id}/update`, payload: { body: newer, source: other, expectedVersion: 2 } });
+    assert.equal(moved.statusCode, 400, "an update never comes from another source");
+    assert.match(moved.json().error, /another source/);
+  }
   const notSkill = await user.inject({ method: "POST", url: `/api/skills/${id}/update`, payload: { body: "plain text", source: github("skills/writing-plans"), expectedVersion: 2 } });
   assert.equal(notSkill.statusCode, 400);
   assert.match(notSkill.json().error, /not a skill/);
@@ -212,6 +231,12 @@ test("the Hub assistant uses learned skills only: state, task state, mentions an
     await assert.rejects(manage.run(context(user), manage.input.parse(input)), /library skill/);
   }
   assert.ok(await h.prisma.skill.findUnique({ where: { id: library!.id } }), "nothing was changed");
+  const searched = (await tool(user, "hub_search_work", { query: "frontend design release notes" })).data as { hits?: Array<{ id: string }> };
+  assert.ok(!JSON.stringify(searched).includes(library!.id), "hub_search_work (the assistant's and Node's) never finds a library skill");
+  await assert.rejects(tool(user, "hub_delete_entity", { kind: "skill", id: library!.id }), /library skill/);
+  await assert.rejects(tool(user, "hub_restore_entity", { kind: "skill", id: library!.id }), /library skill/);
+  const record = getTool("hub_manage_record")!;
+  await assert.rejects(async () => record.preview!(context(user), record.input.parse({ action: "restore", kind: "skill", id: library!.id })), /library skill/);
   const mentions = await resolveTypedMentions(h.prisma, user.id, FULL_MODULE_SET, "Use @skill:frontend-design and @skill:Release notes", []);
   assert.deepEqual(mentions.map((mention) => mention.id), [learned.id]);
   const task = await h.prisma.task.create({ data: { userId: user.id, title: "Ship the page", createdBy: "me", skillIds: [learned.id, library!.id] } });
@@ -244,19 +269,29 @@ test("Ensemble Node leaves library skills out, in its catalogue and node_skill",
 
 test("the Context Bridge says which kind a skill is, where it came from and its licence", async () => {
   const user = await h.asUser();
-  await user.inject({ method: "POST", url: "/api/skills", payload: { name: "Mine" } });
+  const mine = (await user.inject({ method: "POST", url: "/api/skills", payload: { name: "Mine" } })).json().skill;
   const [library] = (await add(user, [{ body: skillMd("diagram-design"), source: github("skills/diagram-design") }])).added;
   const listed = await listSkills(h.prisma, user.id, { limit: 10, includeDisabled: false });
   const row = listed.skills.find((skill) => skill.id === library!.id)!;
   assert.deepEqual([row.kind, row.skillKind, row.license], ["skill", "library", "MIT"]);
   assert.deepEqual(row.source, { kind: "github", repo: "obra/superpowers", commit: COMMIT, path: "skills/diagram-design", url: `https://github.com/obra/superpowers/tree/${COMMIT}/skills/diagram-design` });
   assert.match(row.trustLabel, /added from a source/);
+  assert.equal(row.trust, "untrusted", "third-party text");
   assert.deepEqual(listed.skills.find((skill) => skill.name === "Mine")!.source, null);
   assert.equal(listed.skills.find((skill) => skill.name === "Mine")!.skillKind, "learned");
   const item = await readItem(h.prisma, user.id, "skill", library!.id, 0, 8000, FULL_MODULE_SET);
   assert.ok(item.found);
   const shown = item.item as Record<string, any>;
-  assert.deepEqual([shown.kind, shown.skillKind, shown.source.commit, shown.license], ["skill", "library", COMMIT, "MIT"]);
+  assert.deepEqual([shown.kind, shown.skillKind, shown.source.commit, shown.license, shown.trust], ["skill", "library", COMMIT, "MIT", "untrusted"]);
+  const found = await searchHub(h.prisma, user.id, "diagram", 5, FULL_MODULE_SET);
+  const hit = found.results.find((result) => result.id === library!.id)!;
+  assert.deepEqual([hit.trust, hit.trustLabel.startsWith("A skill the person added from a source")], ["untrusted", true]);
+  // howIWork: learned skills only, so a full library never pushes them out.
+  await add(user, Array.from({ length: 45 }, (_, index) => ({ body: skillMd(`extra-${index}`), source: github(`skills/extra-${index}`) })));
+  const task = await h.prisma.task.create({ data: { userId: user.id, title: "Draw the pipeline", createdBy: "me", skillIds: [mine.id, library!.id] } });
+  const brief = await buildBrief(h.prisma, user.id, { task: task.id, limit: 8 }, FULL_MODULE_SET);
+  const howIWork = (brief as { howIWork: Array<{ skill: string; skillKind: string }> }).howIWork;
+  assert.ok(howIWork.length > 0 && howIWork.every((row) => row.skillKind === "learned"), JSON.stringify(howIWork.map((row) => row.skill)));
   assert.equal(shown.source.files, undefined);
 });
 
@@ -287,6 +322,13 @@ test("Code tab: a library skill linked or mentioned is written as library-<slug>
   const kept = await h.prisma.run.findUniqueOrThrow({ where: { id: run.id } });
   assert.deepEqual((kept.skillSignatures as Array<{ name: string; source: string }>).map((row) => `${row.source}:${row.name}`).sort(), ["library:library-systematic-debugging", "owner:owner-house-style"]);
   assert.ok((await h.prisma.skill.findUniqueOrThrow({ where: { id: library!.id } })).lastUsedAt, "Last used is written for library skills too");
+
+  // A library skill longer than the packet carries is cut there, and says so with its source link.
+  const long = `${skillMd("long-skill")}${"Step.\n".repeat(8_000)}`;
+  const [big] = (await add(user, [{ body: long, source: github("skills/long-skill") }])).added;
+  const cut = (await packetSource(h.prisma, user.id, { taskId: task.id, instructions: `Go.\n\n(Mentioned in Ensemble: @long-skill [skill] ensemble://skill/${big!.id})` })).skills.find((skill) => skill.id === big!.id)!;
+  assert.ok(cut.body.length <= 40_000);
+  assert.match(cut.body, /\(This skill is cut at 40,000 of its 48,\d{3} characters\. The whole skill: https:\/\/github\.com\/obra\/superpowers\/tree\/22f0b46[0-9a-f]+\/skills\/long-skill\)\n$/);
 });
 
 test("the service is reusable outside the route (P2's bridge): it adds for the given space and actor", async () => {
