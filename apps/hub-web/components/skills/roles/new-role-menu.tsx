@@ -150,14 +150,14 @@ export function templateRows(roles: readonly RoleRecord[]): Array<{ template: Ca
   return CATALOG.roles.map((template) => ({ template, added: made.has(template.id) }));
 }
 
-/** The header's "New role": a blank role first, then the templates (SPEC §6.4). */
+/** The header's "New role": a blank role first, then the templates (SPEC §6.4), all eleven in view without scrolling. */
 export function NewRoleMenu({ roles }: { roles: readonly RoleRecord[] }) {
   const { making, blank, fromTemplate } = useRoleMaking();
   return (
     <Popover
       align="right"
       width={340}
-      maxHeight={540}
+      maxHeight={600}
       trigger={(open, toggle) => (
         <button type="button" className="btn-primary" aria-haspopup="menu" aria-expanded={open} onClick={toggle} disabled={Boolean(making)}>
           {making ? <Spinner size={14} /> : <Plus size={14} aria-hidden />} New role <ChevronDown size={13} aria-hidden />
