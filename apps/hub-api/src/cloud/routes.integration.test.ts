@@ -145,6 +145,16 @@ test("a cloud run: checked when assigned, given only to a computer that starts t
     const retried = await prisma.workspaceJob.findFirstOrThrow({ where: { taskId: task.id, status: "queued" }, orderBy: { createdAt: "desc" } });
     assert.equal((retried.context as { cloudRun?: { agent: string } }).cloudRun?.agent, "codex", "Run again is a new run in the same cloud");
     assert.equal(retried.continueFromJobId, null);
+
+    // A Codex without `codex cloud` hands the run off to a terminal window there: it ends here while the work goes on.
+    assert.equal(retried.markDone, true);
+    const handed = (await app.inject({ method: "POST", url: "/api/devices/self/claim", headers: device })).json() as { id: string; leaseToken: string };
+    assert.equal(handed.id, retried.id);
+    const handoff = { agent: "codex", ref: null, url: "https://chatgpt.com/codex", status: "handed_off", repo: "octo/app", startedAt: now(), syncedAt: now() };
+    assert.equal((await app.inject({ method: "POST", url: `/api/devices/self/jobs/${handed.id}/progress`, headers: device, payload: { leaseToken: handed.leaseToken, progress: "Started from a terminal window", events: [], cloud: handoff } })).statusCode, 200);
+    const done = await app.inject({ method: "POST", url: `/api/devices/self/jobs/${handed.id}/complete`, headers: device, payload: { leaseToken: handed.leaseToken, outcome: "succeeded", summary: "Started in Codex cloud from a terminal window on this computer.", results: [] } });
+    assert.equal(done.statusCode, 200, done.body);
+    assert.notEqual((await prisma.task.findUniqueOrThrow({ where: { id: task.id } })).status, "done", "a hand-off is not the work done");
   } finally {
     await app.close();
     await prisma.workspaceJob.deleteMany({ where: { userId: user.id } });
@@ -294,13 +304,13 @@ test("a computer without a GitHub sign-in has the web start and read its Copilot
   if (!(await databaseReady())) return t.skip("Postgres is not reachable");
   const { saveAccount } = await import("../connectors/accounts.js");
   const realFetch = globalThis.fetch;
-  const github: Array<{ method: string; path: string; token: string }> = [];
+  const github: Array<{ method: string; path: string; token: string; model?: string }> = [];
   const tasks = new Map<string, { state: string; pull: number | null }>();
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
     if (url.hostname !== "api.github.com") return realFetch(input, init);
     const token = String(new Headers(init?.headers).get("authorization") ?? "").replace(/^Bearer /, "");
-    github.push({ method: init?.method ?? "GET", path: url.pathname, token });
+    github.push({ method: init?.method ?? "GET", path: url.pathname, token, ...(init?.body ? { model: (JSON.parse(String(init.body)) as { model?: string }).model } : {}) });
     const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
     if (url.pathname === "/agents/tasks") return json(200, { tasks: [] });
     if (url.pathname === "/agents/repos/octo/app/tasks" && init?.method === "POST") {
@@ -338,15 +348,17 @@ test("a computer without a GitHub sign-in has the web start and read its Copilot
     assert.deepEqual([after.ready, after.account], [true, "octo"], "connecting GitHub counts at the next check");
 
     const task = await prisma.task.create({ data: { userId: user.id, title: "Fix login", createdBy: "me", status: "todo" } });
-    const made = await app.inject({ method: "POST", url: "/api/agent/assign", headers, payload: { taskId: task.id, kind: "code", engine: "copilot-cli", deviceId: studio.device.id, target: "cloud", repoUrl: "octo/app" } });
+    const made = await app.inject({ method: "POST", url: "/api/agent/assign", headers, payload: { taskId: task.id, kind: "code", engine: "copilot-cli", model: "claude-opus-4.6", reasoningEffort: "xhigh", contextTier: "long_context", deviceId: studio.device.id, target: "cloud", repoUrl: "octo/app" } });
     assert.equal(made.statusCode, 201, made.body);
-    const spec = (await app.inject({ method: "POST", url: "/api/devices/self/claim", headers: device })).json() as { id: string; leaseToken: string };
+    const spec = (await app.inject({ method: "POST", url: "/api/devices/self/claim", headers: device })).json() as { id: string; leaseToken: string; model: string; reasoningEffort: string; contextTier: string };
+    assert.deepEqual([spec.model, spec.reasoningEffort, spec.contextTier], ["claude-opus-4.6", "xhigh", "long_context"], "the computer gets the model, thinking and context picked");
     const call = (payload: Record<string, unknown>, lease = spec.leaseToken) => app.inject({ method: "POST", url: `/api/devices/self/jobs/${spec.id}/copilot`, headers: device, payload: { leaseToken: lease, ...payload } });
 
     assert.equal((await call({ op: "start", repo: "octo/app", prompt: "Fix login" }, "not-the-lease")).statusCode, 409);
     const started = await call({ op: "start", repo: "octo/app", base: "main", prompt: "Fix login" });
     assert.equal(started.statusCode, 200, started.body);
-    assert.equal((started.json() as { task: { id: string } }).task.id, "task-1");
+    assert.deepEqual([(started.json() as { task: { id: string }; model: string }).task.id, (started.json() as { model: string }).model], ["task-1", "claude-opus-4.6"]);
+    assert.equal(github.find((row) => row.method === "POST")?.model, "claude-opus-4.6", "the web starts it with the run's own model");
     assert.doesNotMatch(started.body, /gho_connection/, "the token stays on the web");
     assert.ok(github.every((row) => row.token === "gho_connection"));
 

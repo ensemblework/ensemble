@@ -304,7 +304,7 @@ The Code tab has its own agent, so the assistant's button and panel step aside t
 
 ### Run a message in the agent's own cloud
 
-With Codex, GitHub Copilot, Cursor or Claude Code picked, **Cloud** beside the agent runs each message in that agent's cloud on your plan, from the thread's folder's GitHub repository, and it keeps going when the computer is off. Each message starts a new run there with a record of the thread so far. The turn shows where it runs and when it last synced; it takes no steer. See [43](43_CLOUD_RUNS.md).
+With Codex, GitHub Copilot, Cursor or Claude Code picked, **Cloud** beside the agent runs each message in that agent's cloud on your plan, from the thread's folder's GitHub repository, and it keeps going when the computer is off. Each message starts a new run there with a record of the thread so far, and with the model and **Thinking and context** picked beside the chip; the ⓘ under the composer says which of them that cloud takes. The turn shows where it runs and when it last synced; it takes no steer. See [43](43_CLOUD_RUNS.md).
 
 ### Watch, steer and answer the agent
 

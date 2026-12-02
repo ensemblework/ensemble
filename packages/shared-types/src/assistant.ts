@@ -441,7 +441,7 @@ export const RunProfile = z.object({
   toolsOff: ToolsOff.optional(),
   /** Roles (beta): this profile's agent and model per kind of delegated work, over the global ones. Used only while Roles are on. */
   roles: RoleMap.optional(),
-  /** The agent roles (`/api/roles`) a run assigned with this profile works with as a team. Unset: no team. */
+  /** A team of agent roles (`/api/roles`) saved with this profile. Unset: none. */
   team: TeamChoice.optional(),
   /**
    * Where runs go: the profile's computer (unset), or the agent's own cloud on the person's plan, started

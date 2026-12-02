@@ -2,11 +2,19 @@
  * Codex cloud (docs/43), through the person's own Codex and its ChatGPT sign-in: `codex cloud exec` starts
  * a task in a Codex environment, `codex cloud list --json` reads its status and diff summary, and
  * `codex cloud diff` the changes once it is ready. Codex has no way to stop a cloud task from outside its app.
- * Commands and fields follow openai/codex `codex-rs/cloud-tasks` (Apache-2.0).
+ * Commands and fields follow openai/codex `codex-rs/cloud-tasks` (Apache-2.0). Those commands pick no model:
+ * Codex cloud runs its own.
+ *
+ * Codex 0.175 and later have no `codex cloud` (openai/codex#65173): they start a cloud task only from their own
+ * screen, `codex --cloud [--env <id>] [prompt]`. With such a Codex the computer opens a terminal window running
+ * exactly that, with the model and thinking level picked, and the run is handed off as Claude Code's is (claude.ts).
  */
+import { homedir } from "node:os";
 import { CLOUD_OFFERS, codexCloudStatus, type CloudAgentState, type CloudRunState, type SubscriptionAgent } from "@ensemble/shared-types";
 import { codexAgentBinary, codexEnv } from "../../subscriptions/detect.js";
-import { CloudStartError, runTool, toolError, type CloudRepo } from "./tool.js";
+import { openLink } from "../../workspace/handoff.js";
+import { CloudStartError, noScreen, runTool, toolError, type CloudRepo, type Ran } from "./tool.js";
+import type { CloudTuning } from "./run.js";
 
 export type CodexCloudTask = {
   id: string;
@@ -98,10 +106,55 @@ async function program(): Promise<string> {
   return found.path;
 }
 
-async function list(path: string, cursor?: string | null): Promise<{ tasks: CodexCloudTask[]; cursor: string | null; error: string | null }> {
+/** Codex 0.175 and later answer `codex cloud …` with "unrecognized subcommand 'cloud'". */
+export function codexCloudRetired(ran: Pick<Ran, "stdout" | "stderr">): boolean {
+  return /unrecognized subcommand '?cloud'?/i.test(`${ran.stderr}\n${ran.stdout}`);
+}
+
+const CODEX_NO_SCREEN = "This Codex starts cloud tasks only from a terminal window (codex --cloud), and this computer has no screen to open one. Start it from a computer with a desktop.";
+
+async function list(path: string, cursor?: string | null): Promise<{ tasks: CodexCloudTask[]; cursor: string | null; error: string | null; retired?: boolean }> {
   const ran = await runTool(path, ["cloud", "list", "--json", "--limit", "20", ...(cursor ? ["--cursor", cursor] : [])], { env: codexEnv(), timeoutMs: 45_000 });
-  if (ran.code !== 0) return { tasks: [], cursor: null, error: toolError(ran, "Codex cloud did not answer.") };
+  if (ran.code !== 0) return { tasks: [], cursor: null, error: toolError(ran, "Codex cloud did not answer."), retired: codexCloudRetired(ran) };
   return { ...parseCodexList(ran.stdout), error: null };
+}
+
+/** A Codex without `codex cloud`: ready when it has `--cloud` and this computer can open a terminal window. */
+async function detectCodexHandoff(path: string, base: { id: "codex"; checkedAt: string }, screenless = noScreen()): Promise<CloudAgentState> {
+  const help = await runTool(path, ["--help"], { env: codexEnv(), timeoutMs: 20_000 });
+  if (!/--cloud\b/.test(help.stdout)) return { ...base, ready: false, problem: "This Codex has no way to start Codex cloud tasks from outside its app. Update Codex." };
+  if (screenless) return { ...base, ready: false, handoff: true, problem: CODEX_NO_SCREEN };
+  return { ...base, ready: true, handoff: true };
+}
+
+/** `codex --cloud` for a task: the environment when one is known, the model and thinking level picked, then the task. */
+export function codexCloudArgs(prompt: string, environment: string | null, tuning?: CloudTuning): string[] {
+  const effort = tuning?.effort && /^[a-z]{1,20}$/.test(tuning.effort) ? tuning.effort : null;
+  return ["--cloud", ...(environment ? ["--env", environment] : []), ...(tuning?.model ? ["-m", tuning.model] : []), ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : []), "--", prompt];
+}
+
+/** The environment a hand-off names, by id where Codex listed it; none when nothing fits (Codex asks in its window). */
+function handoffEnvironment(named: string | undefined, repo: string, known: Array<{ id: string; label: string | null }>): string | null {
+  const name = named?.trim();
+  if (name) return known.find((env) => env.label?.toLowerCase() === name.toLowerCase())?.id ?? name;
+  try {
+    return pickCodexEnvironment(undefined, repo, known);
+  } catch {
+    return null;
+  }
+}
+
+async function handOffCodex(path: string, input: { prompt: string; repo: CloudRepo; environment?: string; known: Array<{ id: string; label: string | null }>; tuning?: CloudTuning }, open: typeof openLink): Promise<{ state: CloudRunState; summary: string }> {
+  if (noScreen()) throw new CloudStartError(CODEX_NO_SCREEN);
+  const environment = handoffEnvironment(input.environment, input.repo.repo, input.known);
+  await open({ url: null, commands: [], terminal: { folder: input.repo.folder ?? homedir(), program: path, args: codexCloudArgs(input.prompt, environment, input.tuning) } }).catch((error: unknown) => {
+    throw new CloudStartError(`A terminal window could not be opened on this computer, and this Codex starts cloud tasks only from one: ${error instanceof Error ? error.message.slice(0, 160) : String(error)}`);
+  });
+  const now = new Date().toISOString();
+  return {
+    state: { agent: "codex", ref: null, url: CLOUD_OFFERS.codex.home, status: "handed_off", vendorStatus: null, progress: "Started from a terminal window on this computer", repo: input.repo.repo, base: input.repo.base, environment, startedAt: now, syncedAt: now },
+    summary: `Started in Codex cloud from a terminal window on this computer, on ${input.repo.repo}${environment ? ` (environment ${environment})` : ""}. This Codex starts cloud tasks only there. Follow it, and open its pull request, at chatgpt.com/codex. Ensemble cannot read its progress: mark the task done in Ensemble when it is.`,
+  };
 }
 
 export async function detectCodexCloud(agent: SubscriptionAgent | undefined, checkedAt: string): Promise<CloudAgentState> {
@@ -113,20 +166,32 @@ export async function detectCodexCloud(agent: SubscriptionAgent | undefined, che
   const path = await codexAgentBinary();
   if (!path) return { ...base, ready: false, problem: "Codex is not on this computer." };
   const read = await list(path.path);
+  if (read.retired) return detectCodexHandoff(path.path, base);
   if (read.error) return { ...base, ready: false, problem: read.error };
   return { ...base, ready: true, environments: codexEnvironments(read.tasks) };
 }
 
-export async function startCodexCloud(input: { prompt: string; repo: CloudRepo; environment?: string; known: Array<{ id: string; label: string | null }> }): Promise<CloudRunState> {
+/**
+ * Starts a Codex cloud task with `codex cloud exec`, or hands it off to `codex --cloud` in a terminal window where this
+ * Codex has no `codex cloud` (`handoff`, from the last check, or found now).
+ */
+export async function startCodexCloud(
+  input: { prompt: string; repo: CloudRepo; environment?: string; known: Array<{ id: string; label: string | null }>; handoff?: boolean; tuning?: CloudTuning },
+  open: typeof openLink = openLink,
+): Promise<{ state: CloudRunState; summary: string }> {
   const path = await program();
-  const known = input.known.length ? input.known : codexEnvironments((await list(path)).tasks);
+  if (input.handoff) return handOffCodex(path, input, open);
+  const listed = input.known.length ? null : await list(path);
+  if (listed?.retired) return handOffCodex(path, input, open);
+  const known = listed ? codexEnvironments(listed.tasks) : input.known;
   const environment = pickCodexEnvironment(input.environment, input.repo.repo, known);
   const args = ["cloud", "exec", "--env", environment, ...(input.repo.base ? ["--branch", input.repo.base] : []), "-"];
   const ran = await runTool(path, args, { cwd: input.repo.folder ?? undefined, input: input.prompt, env: codexEnv(), timeoutMs: 120_000 });
+  if (ran.code !== 0 && codexCloudRetired(ran)) return handOffCodex(path, { ...input, known }, open);
   const task = ran.code === 0 ? codexTaskFrom(ran.stdout) : null;
   if (!task) throw new CloudStartError(`Codex cloud did not take the task: ${toolError(ran, "no task link came back")}`, ran.code === 0 ? "failed" : "blocked");
   const now = new Date().toISOString();
-  return { agent: "codex", ref: task.id, url: task.url, status: "running", vendorStatus: "pending", progress: null, repo: input.repo.repo, base: input.repo.base, environment, startedAt: now, syncedAt: now };
+  return { state: { agent: "codex", ref: task.id, url: task.url, status: "running", vendorStatus: "pending", progress: null, repo: input.repo.repo, base: input.repo.base, environment, startedAt: now, syncedAt: now }, summary: "" };
 }
 
 /** One sync's reads of Codex cloud, shared by its runs: the newest pages of tasks. */

@@ -246,6 +246,7 @@ test("agent roles move with their skills: ids follow the account's, a role with 
   const other = await db.agentRole.create({ data: { userId: computer.id, slug: "reviewer", name: "Reviewer", instructions: "Review it my way.", skillIds: [review.id, notes.id], mode: "always", canEdit: false } });
   await db.agentRole.create({ data: { userId: computer.id, slug: "orchestrator", name: "Orchestrator", instructions: "Plan it my way.", leads: true } });
   const fresh = await db.agentRole.create({ data: { userId: computer.id, slug: "researcher", name: "Researcher", skillIds: [review.id], templateId: "researcher" } });
+  await db.agentRole.create({ data: { userId: computer.id, slug: "planner", name: "Planner", leads: true, deletedAt: new Date() } });
 
   const account = await h.asUser();
   const accountNotes = await db.skill.create({ data: { userId: account.id, slug: "write-notes", name: "Write notes", body: "Short notes." } });
@@ -256,9 +257,9 @@ test("agent roles move with their skills: ids follow the account's, a role with 
 
   // Same database, so every id is another account's: each row gets a new id and the role's skills follow.
   const result = await sendLocalData({ db, userId: computer.id, apiBase: "http://api.test", token: key.token, fetchImpl: fetchVia(key) });
-  assert.deepEqual(result.counts.agent_roles, { added: 3, merged: 1, skipped: 0 });
+  assert.deepEqual(result.counts.agent_roles, { added: 4, merged: 1, skipped: 0 });
   const roles = await db.agentRole.findMany({ where: { userId: account.id }, orderBy: { slug: "asc" } });
-  assert.deepEqual(roles.map((role) => role.slug), ["builder", "orchestrator", "orchestrator-from-computer", "researcher", "reviewer", "reviewer-from-computer"]);
+  assert.deepEqual(roles.map((role) => role.slug), ["builder", "orchestrator", "orchestrator-from-computer", "planner", "researcher", "reviewer", "reviewer-from-computer"]);
   const movedReview = await db.skill.findFirstOrThrow({ where: { userId: account.id, slug: "code-review" } });
   assert.notEqual(movedReview.id, review.id);
 
@@ -272,6 +273,8 @@ test("agent roles move with their skills: ids follow the account's, a role with 
   const leaders = roles.filter((role) => role.leads);
   assert.deepEqual(leaders.map((role) => role.id), [lead.id], "the account's lead keeps leading");
   assert.equal(roles.find((role) => role.slug === "orchestrator-from-computer")?.leads, false);
+  const planner = roles.find((role) => role.slug === "planner")!;
+  assert.deepEqual([planner.leads, planner.deletedAt !== null], [false, true], "a lead in the computer's Trash arrives plain, so restoring it later makes no second lead");
   const researcher = roles.find((role) => role.slug === "researcher")!;
   assert.notEqual(researcher.id, fresh.id);
   assert.deepEqual([researcher.skillIds, researcher.templateId], [[movedReview.id], "researcher"]);

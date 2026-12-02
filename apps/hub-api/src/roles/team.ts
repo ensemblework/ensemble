@@ -1,6 +1,6 @@
 /**
- * A team: the agent roles (`/api/roles`, docs/04 §8) a Code thread or an assigned run works with, chosen
- * per thread (`context.team` on each turn's job), per project (`settings.code.projects[].team`) or per run
+ * A team: the agent roles (`/api/roles`, docs/04 §8) a Code thread or an assigned run works with, kept on
+ * each turn's job (`context.team`), as a project's default (`settings.code.projects[].team`) and on a run
  * profile (`RunProfile.team`). `resolveTeam` reads the chosen roles as the lead sees them: its own lead
  * role, if one is chosen, and the roles it hands work to.
  */
@@ -44,8 +44,7 @@ export type ResolvedTeam = {
 /**
  * The roles of a team that is on, each with its enabled skills, in the order the person keeps their roles
  * (position). Roles in Trash or of another space, and skills that are off, deleted or of another space,
- * are left out. Of several lead roles chosen, the first leads and the others are left out. A team that is
- * off has no roles.
+ * are left out. A team that is off has no roles.
  */
 export async function resolveTeam(prisma: Pick<PrismaClient, "agentRole" | "skill">, spaceId: string, choice: TeamChoice | null | undefined): Promise<ResolvedTeam> {
   if (!choice?.on || !choice.roleIds.length) return { lead: null, roles: [] };

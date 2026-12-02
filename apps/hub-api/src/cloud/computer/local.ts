@@ -7,7 +7,7 @@
  */
 import type { FastifyInstance } from "fastify";
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { cloudRunOf, cloudStatusLabel, cloudEnded } from "@ensemble/shared-types";
+import { cloudModel, cloudRunOf, cloudStatusLabel, cloudEnded } from "@ensemble/shared-types";
 import { CLOUD_LEASE_MS, LEASE_REJECTED, LIVE_DEVICE_STATUSES } from "../../devices/constants.js";
 import { finishDeviceJob } from "../../devices/finish.js";
 import { redactText } from "../../lib/redact.js";
@@ -16,6 +16,7 @@ import { pageAgentText } from "../../pages/agent-context.js";
 import { RemoteError } from "../../remote/client.js";
 import { timing } from "../../remote/contract.js";
 import { cloudRequestOf, LOCAL_CLOUD_OWNER } from "../request.js";
+import { contextTierOf, fastOf } from "../../workspace/trust.js";
 import { startCloudRun, syncCloudRuns, type CloudSink } from "./run.js";
 import { useCopilotWebCheck, type CopilotWeb } from "./copilot.js";
 import { env } from "../../config.js";
@@ -28,9 +29,8 @@ export function isLocalCloudJob(job: { deviceId: string | null; leaseOwner: stri
 
 const live = (status: string) => (LIVE_DEVICE_STATUSES as readonly string[]).includes(status);
 
-/** This computer's own database as the place a cloud run's state goes. */
-/** Copilot's cloud agent with the GitHub connection in this computer's own Hub, for a run of that Hub. */
-function localCopilot(): CopilotWeb {
+/** Copilot's cloud agent with the GitHub connection in this computer's own Hub, for a run of that Hub, with the run's model. */
+function localCopilot(prisma: PrismaClient): CopilotWeb {
   const token = async () => {
     const found = await providerAccessToken(env.ENSEMBLE_DEV_USER_ID, "github").catch(() => null);
     if (!found) throw new Error(GITHUB_CONNECT);
@@ -43,7 +43,10 @@ function localCopilot(): CopilotWeb {
       await checkAgentTasks(found.token);
       return { ready: true, account: found.account };
     },
-    start: async (_id, _lease, input) => startAgentTask(await token(), input.repo, { prompt: input.prompt, base: input.base }),
+    start: async (id, _lease, input) => {
+      const job = await prisma.workspaceJob.findUnique({ where: { id }, select: { model: true } });
+      return startAgentTask(await token(), input.repo, { prompt: input.prompt, base: input.base, model: cloudModel(job?.model) });
+    },
     read: async (_id, _lease, input) => {
       const key = await token();
       const task = await readAgentTask(key, input.repo, input.task);
@@ -52,10 +55,11 @@ function localCopilot(): CopilotWeb {
   };
 }
 
+/** This computer's own database as the place a cloud run's state goes. */
 export function localCloudSink(prisma: PrismaClient): CloudSink {
   return {
     journal: "local",
-    copilot: localCopilot(),
+    copilot: localCopilot(prisma),
     async progress(id, leaseToken, body) {
       const job = await prisma.workspaceJob.findFirst({ where: { id, deviceId: null, leaseOwner: LOCAL_CLOUD_OWNER, leaseToken } });
       if (!job || !live(job.status)) throw new RemoteError(409, LEASE_REJECTED);
@@ -130,6 +134,10 @@ export async function startLocalCloudRun(prisma: PrismaClient, jobId: string, lo
       repoUrl: job.repoUrl,
       folderLabel: null,
       folder: job.externalRoot,
+      model: job.model,
+      reasoningEffort: job.reasoningEffort,
+      contextTier: contextTierOf(job.context),
+      fast: fastOf(job.context),
     },
     request,
     log,

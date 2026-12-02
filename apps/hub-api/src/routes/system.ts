@@ -12,6 +12,7 @@ import { appendLedger } from "../lib/ledger.js";
 import { loadSettings } from "../lib/settings.js";
 import { deleteFromBin, notOutOfBin, NOT_THREAD } from "../workspace/thread-bin.js";
 import { sseHub } from "../lib/sse.js";
+import { restoreRoles } from "../roles/store.js";
 import { encrypt } from "../lib/secrets.js";
 import { listActivities } from "../lib/activity.js";
 import { GITHUB_GIT_PROVIDER } from "../lib/git-auth.js";
@@ -357,8 +358,16 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
     const kinds = (body.kind ? [body.kind] : (Object.keys(DELEGATES) as Array<keyof typeof DELEGATES>)).filter(
       (kind) => ((kind !== "skill" && kind !== "role") || hasModule(request.modules, "skills")) && (kind !== "diagram" || hasModule(request.modules, "diagrams")),
     );
+    // Roles first: one that does not fit the space's limit refuses the restore before anything else comes back.
+    kinds.sort((a, b) => Number(b === "role") - Number(a === "role"));
     let restored = 0;
     for (const kind of kinds) {
+      if (kind === "role") {
+        const roles = await prisma.$transaction((tx) => restoreRoles(tx, request.userId, body.id));
+        if (roles) sseHub.publish(request.userId, { event: "roles", data: { action: "restore" } });
+        restored += roles;
+        continue;
+      }
       if (kind === "document") {
         // A file's text comes back with it.
         restored += await prisma.$transaction(async (tx) => {

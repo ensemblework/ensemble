@@ -132,8 +132,8 @@ export const Assign = z.object({
    */
   toolsOff: ToolsOff.optional(),
   /**
-   * The agent roles (`/api/roles`) this run works with as a team: a Code thread's choice, or its run
-   * profile's. Kept on the job (`context.team`), so the next turn and a reopened thread take the latest.
+   * The agent roles (`/api/roles`) this run works with as a team, such as a Code thread's choice. Kept on
+   * the job (`context.team`), so the next turn and a reopened thread take the latest.
    */
   team: TeamChoice.optional(),
   /**
@@ -622,7 +622,13 @@ async function createLocalCloudJob(prisma: PrismaClient, userId: string, task: A
       reasoningEffort: body.reasoningEffort ?? null,
       instructions: body.instructions,
       resourceKeys: [],
-      context: { ...((options.context as Record<string, unknown> | undefined) ?? {}), cloudRun: cloudRequestFor(agent, body.cloud, body.chat === true && body.surface === "code" ? await threadSoFar(prisma, userId, task.id) : "") } as Prisma.InputJsonValue,
+      context: {
+        ...((options.context as Record<string, unknown> | undefined) ?? {}),
+        // The context window and fast mode picked, read as a computer's run reads them (trust.ts).
+        ...(body.contextTier === "long_context" ? { contextTier: "long_context" } : {}),
+        ...(body.fast === true ? { fast: true } : {}),
+        cloudRun: cloudRequestFor(agent, body.cloud, body.chat === true && body.surface === "code" ? await threadSoFar(prisma, userId, task.id) : ""),
+      } as Prisma.InputJsonValue,
     },
   });
   const holder = await handOver(prisma, userId, task, "in_progress", options);

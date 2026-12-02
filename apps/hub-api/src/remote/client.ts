@@ -65,7 +65,7 @@ export interface HostedClient {
   /** Whether the person's GitHub connection reaches Copilot's cloud agent (docs/43); null from a server without the route. */
   cloudGithub?(): Promise<{ ready: boolean; account: string | null; problem?: string | null } | null>;
   /** A Copilot cloud run's GitHub call made by the web with the person's GitHub connection (cloud/routes.ts). */
-  copilotTask?(jobId: string, leaseToken: string, body: { op: "start"; repo: string; base: string | null; prompt: string } | { op: "read"; repo: string; task: string }): Promise<{ task: AgentTask; pullRequest?: string | null }>;
+  copilotTask?(jobId: string, leaseToken: string, body: { op: "start"; repo: string; base: string | null; prompt: string } | { op: "read"; repo: string; task: string }): Promise<{ task: AgentTask; pullRequest?: string | null; model?: string | null; modelSkipped?: string | null }>;
   ask(jobId: string, leaseToken: string, body: Record<string, unknown>): Promise<{ decisionId: string }>;
   decision(decisionId: string, timeoutSeconds: number, signal: AbortSignal): Promise<unknown>;
   /** Answered here: the card on the web closes with the same answer. Older servers answer 404. */
@@ -294,7 +294,7 @@ export function hostedClient(base: string, token: string): HostedClient {
     async copilotTask(jobId, leaseToken, body) {
       const res = await call("POST", ROUTES.copilotTask(jobId), { leaseToken, ...body });
       if (res.status >= 400) throw new RemoteError(res.status, messageOf(res.body, "Ensemble could not reach Copilot's cloud agent with your GitHub connection."));
-      return res.body as { task: AgentTask; pullRequest?: string | null };
+      return res.body as { task: AgentTask; pullRequest?: string | null; model?: string | null; modelSkipped?: string | null };
     },
     async reattach(jobId, body) {
       const res = await call("POST", ROUTES.reattach(jobId), body);
