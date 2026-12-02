@@ -78,6 +78,16 @@ Learned changes are published directly after the notice; there is no review/acce
 
 `hub_manage_skill` waits for Apply and uses the skill routes; updates pass `expectedVersion` from `hub_read_skill`, and creation takes the initial body. These tools never start a preview or mining pass.
 
+## 8. The Library
+
+The Skills page has three tabs: **Learned** (the skills above, written by you or learned from your work), **Library** and **Roles**. A Library skill is one someone else wrote, added from GitHub, skills.sh, a web link or a file. Ensemble fetches its `SKILL.md` and never rewrites it: the miner leaves it alone and the assistant does not get it (§2 lists who does).
+
+**Adding.** Choose **Add skills** on the Library tab. Type to search the catalog of reviewed skills (by category, most installed first), or paste a GitHub repository, folder or `SKILL.md` link, a skills.sh page, `owner/repo` or a command such as `npx skills add owner/repo`; you can also drop a `SKILL.md` on the dialog. Your browser reads public repositories from GitHub itself: Ensemble's server never fetches them. A repository with several skills lists them to choose from; skills already in your Library are listed apart, one over 100,000 characters cannot be added, and a name you already use gets a number (`code-review-2`). Before adding, the preview shows what the skill asks of an agent (running commands, web addresses, keys or files outside the project, skipped confirmations, each with the lines that say so), its text, its licence and commit, and its files. Adding turns it on. A private repository, GitHub's request limit or a site that does not let the browser read the file says so, with the CLI command that can add it (`ensemble skills add owner/repo`).
+
+**What is kept.** Ensemble keeps `SKILL.md` and a list of the skill's other files (references and scripts) with their GitHub ids; the files themselves stay on GitHub, and the detail links each one at the commit it was fetched from. The source line shows the repository, commit, licence (or *No licence*, which may not allow reuse or sharing), how many files and scripts, and when it was fetched or that you edited it. Edit changes the whole `SKILL.md`, front matter included, and marks the skill *Edited*. **Remove from library** asks first, names the roles that use the skill, and deletes it.
+
+**Updates.** When the Library opens, your browser asks GitHub whether each source has a newer commit, at most once a day per skill (**Check for updates** on the count line checks now), and only then compares the skill's folder. A newer version shows *Update available* on the card and in the detail; nothing changes until you choose **Review update**: the diff of `SKILL.md` (three lines of context, flags on added lines, new scripts), and a warning when you edited the skill, since your edits are replaced. **Update** replaces the text; the previous one stays in version history. A source that can no longer be reached (deleted, renamed or made private) says so; the skill keeps working as it is.
+
 ## 7. Privacy and tests
 
 Skills are space-scoped and follow module and sharing access. Bodies can hold private instructions and learned guidance from the person's work; they are not anonymized. Export follows other space data. A skill's download and its shared view show the instructions without a front matter block. Deletion through `/api/skills/:id` is permanent; it does not put the skill in Trash.
@@ -92,7 +102,7 @@ The code is in `apps/hub-api`: `routes/skills.ts`, `jobs/skill-mining.ts` and `a
 
 A skill with provenance `library` is one fetched from a source: `Skill.source` (and `SkillVersion.source` for each version) records where its text came from, `license`, `fetchedAt`, `upstream` the newest commit seen there, and `edited` whether a person changed the body since. Their shapes are in `packages/shared-types/src/skills.ts` (`SkillSource`, `SkillUpstream`), which also defines the `AgentRole` table's API shape and limits. `packages/skill-library` holds the curated catalog (`src/catalog.json`: skills from public repositories pinned by repository, path and ref, their categories and ten template roles) with typed lookups in `src/catalog.ts`.
 
-The Skills page is `apps/hub-web/app/(hub)/skills` with `components/skills/skill-library.tsx`. Morning brief defaults come from `cowork/morning-skill.ts` through `routines/service.ts` at signup; the saved body is `AssistantRoutine.instruction`.
+The Skills page is `apps/hub-web/app/(hub)/skills` with `components/skills/` (`skills-page.tsx` the tabs and layout, `skill-library.tsx` Learned, `library-*.tsx` the Library, `add-skills-dialog.tsx` Add skills, `update-review.tsx` and `update-check.ts` updates). Morning brief defaults come from `cowork/morning-skill.ts` through `routines/service.ts` at signup; the saved body is `AssistantRoutine.instruction`.
 
 ### 6. API
 
