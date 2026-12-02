@@ -73,6 +73,7 @@ export async function dayZoneOf(prisma: PrismaClient | Prisma.TransactionClient,
 
 export async function saveSettings(prisma: PrismaClient | Prisma.TransactionClient, spaceOrUser: string, patch: unknown, base?: Plain): Promise<SettingsType> {
   const userId = keysFor(spaceOrUser);
+  let switched = false;
   const write = async (db: PrismaClient | Prisma.TransactionClient) => {
     // The save builds on what is stored; conflicts are judged against what the screen was shown,
     // which has the sign-in address in place of an email never chosen.
@@ -87,15 +88,19 @@ export async function saveSettings(prisma: PrismaClient | Prisma.TransactionClie
     });
     // Saved with the sandbox beta's defaults (or a choice made since): never switched off at startup.
     await markSandboxBeta(db, userId);
-    // The computers' copies of the skills carry this switch (skills/manifest.ts).
-    if (stored.skills.findInEditors !== next.skills.findInEditors) notifySkillsChanged(userId);
+    switched = stored.skills.findInEditors !== next.skills.findInEditors;
     return withSignInEmail(db, userId, next);
   };
-  if (isHosted()) return withHostedUserLock(prisma, userId, write, isPlain(patch) && "connections" in patch);
-  if ("$transaction" in prisma) return prisma.$transaction(async (tx) => {
+  // The computers' copies of the skills carry find-skill's switch (skills/manifest.ts): told once it is saved.
+  const told = (saved: SettingsType) => {
+    if (switched) notifySkillsChanged(userId);
+    return saved;
+  };
+  if (isHosted()) return told(await withHostedUserLock(prisma, userId, write, isPlain(patch) && "connections" in patch));
+  if ("$transaction" in prisma) return told(await prisma.$transaction(async (tx) => {
     await lockUserTransaction(tx, userId);
     return write(tx);
-  });
+  }));
   await lockUserTransaction(prisma, userId);
-  return write(prisma);
+  return told(await write(prisma));
 }

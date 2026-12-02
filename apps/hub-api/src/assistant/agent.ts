@@ -101,6 +101,7 @@ import type { Assembled } from "@ensemble/prompts";
 import type { Redis } from "ioredis";
 import { webSearchLimit } from "./tools/graph.js";
 import { agentOwnWeb } from "./tools/computer-web.js";
+import { notifySkillsChangedBy } from "../skills/notify.js";
 
 /** Bodies handed back to the model, so one long note cannot eat the window. */
 export const MAX_TOOL_RESULT_CHARS = 6000;
@@ -1724,6 +1725,8 @@ async function runTool(
       ...(refs.length ? { refs } : {}),
       ...where,
     };
+    // A write that already committed (no Apply transaction around it) and changed a skill: the computers' copies follow.
+    if (!ctx.tx) notifySkillsChangedBy(space?.id ?? ctx.userId, result);
     if (result.invalidate?.length) {
       // Told where it happened, as the person acting there (their tabs in that space refresh).
       const acted = async () =>

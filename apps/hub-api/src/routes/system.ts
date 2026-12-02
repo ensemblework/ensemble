@@ -23,6 +23,7 @@ import { commentTrashDetail, commentTrashText, trashHref } from "../lib/trash-it
 import { forgetCatalog, modelCatalog } from "../lib/model-catalog.js";
 import { forgetAccountKeys } from "../remote/account-keys.js";
 import { proposalsOf } from "../connectors/meetings/proposals.js";
+import { notifySkillsChanged } from "../skills/notify.js";
 
 const MODEL_CATALOG_TTL_MS = 15_000;
 const MODEL_CATALOG_MAX = 32;
@@ -353,6 +354,7 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
       (kind) => (kind !== "skill" || hasModule(request.modules, "skills")) && (kind !== "diagram" || hasModule(request.modules, "diagrams")),
     );
     let restored = 0;
+    let restoredSkills = 0;
     for (const kind of kinds) {
       if (kind === "document") {
         // A file's text comes back with it.
@@ -380,10 +382,13 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
       const delegate = DELEGATES[kind] as unknown as {
         updateMany: (args: unknown) => Promise<{ count: number }>;
       };
-      restored += (await delegate.updateMany({ where: { ...where, ...(kind === "page" ? { taskId: null } : {}), ...(kind === "task" ? notOutOfBin() : {}) }, data: { deletedAt: null } })).count;
+      const count = (await delegate.updateMany({ where: { ...where, ...(kind === "page" ? { taskId: null } : {}), ...(kind === "task" ? notOutOfBin() : {}) }, data: { deletedAt: null } })).count;
+      restored += count;
+      if (kind === "skill") restoredSkills += count;
     }
     sseHub.publish(request.userId, { event: "task", data: { action: "restore" } });
     sseHub.publish(request.userId, { event: "page", data: { action: "restore" } });
+    if (restoredSkills) notifySkillsChanged(request.userId);
     return { restored };
   });
 
