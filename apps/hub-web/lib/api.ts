@@ -12,6 +12,7 @@ import type { ApplyFailure } from "./assistant-apply";
 import type { CollabBatch, CollabJoin, CollabSend } from "@/components/editor/collab";
 import { MODULE_DENIED } from "@ensemble/shared-types/modules";
 import type { BoardLabelList, BoardLabelRecord, BoardPage, CreatePageBoard, DirectoryPage, LabelColor, PageBoardRecord, PatchPageBoard } from "@ensemble/shared-types";
+import type { AgentRoleInput, AgentRolePatch, AgentRoleRecord, TeamChoice } from "@ensemble/shared-types";
 import { placeHeaders, PLACE_BLOCKED_EVENT } from "./active-place";
 import { chooseSave } from "./save-conflict";
 import { mergeSaveObject, saveObject, type SaveConflict, type SaveObject } from "@ensemble/shared-types/save-merge";
@@ -29,7 +30,7 @@ export const HUB_API = resolveHubApi({
 export const API = typeof window === "undefined" ? HUB_API : "";
 let knownSettings: Settings | null = null;
 const knownRecords = new Map<string, SaveObject>();
-const recordCollection = /^\/api\/(tasks|people|projects|repos|meetings\/sessions|deliverables|skills|plots|routines|comments)(?:\/([a-zA-Z0-9-]+))?$/;
+const recordCollection = /^\/api\/(tasks|people|projects|repos|meetings\/sessions|deliverables|skills|roles|plots|routines|comments)(?:\/([a-zA-Z0-9-]+))?$/;
 const preferencePath = (key: string) => `/api/preferences/${encodeURIComponent(key)}`;
 /** The largest body sent with `keepalive`, under the browsers' 64 KB limit with room for another small one. */
 export const KEEPALIVE_BYTES = 48_000;
@@ -74,8 +75,8 @@ function rememberRecords(path: string, answer: unknown, startedAt = Number.POSIT
     if (saveObject(record) && typeof record.id === "string") knownRecords.set(`${root}/${record.id}`, record);
   };
   remember(answer);
-  for (const key of ["task", "person", "project", "repo", "session", "deliverable", "skill", "plot", "routine", "comment"]) remember(answer[key]);
-  for (const key of ["tasks", "people", "projects", "repos", "sessions", "deliverables", "skills", "plots", "routines", "comments"]) {
+  for (const key of ["task", "person", "project", "repo", "session", "deliverable", "skill", "role", "plot", "routine", "comment"]) remember(answer[key]);
+  for (const key of ["tasks", "people", "projects", "repos", "sessions", "deliverables", "skills", "roles", "plots", "routines", "comments"]) {
     const records = answer[key];
     if (Array.isArray(records)) records.forEach(remember);
   }
@@ -1043,6 +1044,8 @@ export type AssignInput = {
   secrets?: string[];
   /** Connected-app tools the run may not use: its profile's, a one-off choice or its Code thread's. */
   toolsOff?: string[];
+  /** The agent roles the run works with as a team (`/api/roles`): its Code thread's or its run profile's. Kept with the thread. */
+  team?: TeamChoice;
   /** In a sandboxed run, outside the work folder. Default: Settings. */
   outsideAccess?: "none" | "read" | "read-write";
   markDone?: boolean;
@@ -1108,9 +1111,10 @@ export type CodeThread = {
 
 /**
  * A project of the Agents sidebar (`GET /api/agent/projects`): an Ensemble project made, picked or used
- * there, the folder its new threads start in (null: a new folder in Ensemble's workspace) and its threads.
+ * there, the folder its new threads start in (null: a new folder in Ensemble's workspace), the team they
+ * start with (null: none) and its threads.
  */
-export type AgentsProject = { id: string; name: string; folder: string | null; deviceId: string | null; threads: number; at: string };
+export type AgentsProject = { id: string; name: string; folder: string | null; deviceId: string | null; team: TeamChoice | null; threads: number; at: string };
 
 /** Where a turn's reply was kept (`POST /api/agent/threads/:id/save`): a page, a task's page, meeting notes or a deliverable. */
 export type KeptPage = { kind: "page" | "task" | "meeting" | "deliverable"; id: string; pageId: string | null; taskId: string | null; title: string; href: string };
@@ -1905,6 +1909,20 @@ export const api = bindClient({
       // No fetch while the document is torn down.
     }
   },
+  /** The space's agent roles, the lead's first, then in the person's order, each with its skills that still exist. */
+  roles: () => get<{ roles: AgentRoleRecord[] }>("/api/roles"),
+  /**
+   * A new role. With `templateId` (a catalog role, @ensemble/skill-library) the template's fields fill what is
+   * not given and its name gets a number when taken; add the template's skills to the Library first and pass
+   * their ids as `skillIds`. 409 at 100 roles, or for a second lead.
+   */
+  createRole: (data: Partial<AgentRoleInput> & { templateId?: string }) => post<{ role: AgentRoleRecord }>("/api/roles", data),
+  /** Only the fields given change; the role as last read goes as `_base` (409 `SAVE_CONFLICT` on a clash). No agent clears model and effort. */
+  patchRole: (id: string, data: AgentRolePatch, base?: SaveObject) => patch<{ role: AgentRoleRecord }>(`/api/roles/${id}`, data, base),
+  /** To Trash; `undoEntryId` undoes it (`POST /api/undo`), and Trash restores it. */
+  deleteRole: (id: string) => del<{ undoEntryId: string }>(`/api/roles/${id}`),
+  /** The roles in `ids` first, in that order; the rest after them as they were. */
+  reorderRoles: (ids: string[]) => post<{ roles: AgentRoleRecord[] }>("/api/roles/reorder", { ids }),
   scoreSkill: (id: string, draft: string) =>
     post<{ words: number; score: number | null; results: Array<{ rule: string; pass: boolean }>; note?: string }>(
       `/api/skills/${id}/score`,
@@ -1933,8 +1951,11 @@ export const api = bindClient({
   /** A new Ensemble project by its name, or one that exists by its id, into the Agents sidebar. */
   addCodeProject: (data: ({ name: string } | { id: string }) & { folder?: string | null; deviceId?: string | null }) => post<{ project: AgentsProject }>("/api/agent/projects", data),
   setCodeProjectFolder: (id: string, data: { folder: string | null; deviceId?: string | null }) => patch<{ project: AgentsProject }>(`/api/agent/projects/${id}`, data),
+  /** The team a project's new threads start with; null for none. Its roles must be this space's. */
+  setCodeProjectTeam: (id: string, team: TeamChoice | null) => patch<{ project: AgentsProject }>(`/api/agent/projects/${id}`, { team }),
   removeCodeProject: (id: string) => del<{ ok: true }>(`/api/agent/projects/${id}`),
-  codeThread: (id: string) => get<{ thread: { id: string; title: string; place: CodeThreadPlace; toolsOff?: string[] }; turns: CodeTurn[]; asks?: AgentDecisionRecord[] }>(`/api/agent/threads/${id}`),
+  /** `toolsOff` and `team` are the latest turn's: the next turn carries them on (null team: no turn chose one). */
+  codeThread: (id: string) => get<{ thread: { id: string; title: string; place: CodeThreadPlace; toolsOff?: string[]; team?: TeamChoice | null }; turns: CodeTurn[]; asks?: AgentDecisionRecord[] }>(`/api/agent/threads/${id}`),
   /** The thread is open on screen (`open`) or closed: while open its requests are answered in it, not in Needs me. */
   watchCodeThread: (id: string, open = true) => post<void>(`/api/agent/threads/${id}/watch`, { open }),
   /** The Code tab is in front of the person, or no longer: a thread's finished turn notifies only while it is not. */
