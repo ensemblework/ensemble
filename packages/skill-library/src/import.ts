@@ -262,7 +262,7 @@ async function readGithub(input: GithubInput, options: ReadOptions): Promise<Sou
   const more = Math.max(0, toRead.length - READ_MAX);
   const groupings = skillGroupings(manifests, path ?? "");
 
-  const read_ = await inParallel(toRead.slice(0, READ_MAX), async (skill) => {
+  const fetched = await inParallel(toRead.slice(0, READ_MAX), async (skill) => {
     const text = await read(skill.skillMd);
     if (text === null) return { skill, error: "Its SKILL.md could not be read." } as const;
     const openaiYaml = skill.openaiYaml ? ((await read(skill.openaiYaml)) ?? undefined) : undefined;
@@ -272,7 +272,7 @@ async function readGithub(input: GithubInput, options: ReadOptions): Promise<Sou
 
   type Ok = { skill: DiscoveredSkill; text: string; parsed: ParsedSkillMd; path: string; copies: string[] };
   const ok: Ok[] = [];
-  for (const row of read_) {
+  for (const row of fetched) {
     if ("error" in row) {
       skipped.push({ path: row.skill.path, reason: row.error! });
       continue;
