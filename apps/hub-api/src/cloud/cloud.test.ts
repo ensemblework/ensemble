@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { cloudRefusal, threadRecord } from "./request.js";
-import { codexEnvironments, codexTaskFrom, diffFiles, parseCodexList, pickCodexEnvironment } from "./computer/codex.js";
+import { codexCloudArgs, codexCloudRetired, codexEnvironments, codexTaskFrom, diffFiles, parseCodexList, pickCodexEnvironment } from "./computer/codex.js";
 import { copilotCreated, ghVersionOk, parseCopilotSessions, sessionForJob } from "./computer/copilot.js";
 import { cursorLog } from "./computer/cursor.js";
 import { cloudPrompt } from "./computer/prompt.js";
-import { noScreen } from "./computer/claude.js";
-import { logChunks } from "./computer/run.js";
+import { claudeCloudArgs, noScreen } from "./computer/claude.js";
+import { cloudTuning, logChunks } from "./computer/run.js";
 import { CloudStartError } from "./computer/tool.js";
 
 test("Codex cloud's list, task link and diff are read as codex cloud prints them", () => {
@@ -126,4 +126,22 @@ test("Claude Code on the web opens a terminal window, so a Linux computer with n
   assert.equal(noScreen("linux", { WAYLAND_DISPLAY: "wayland-0" }), false);
   assert.equal(noScreen("darwin", {}), false);
   assert.equal(noScreen("win32", {}), false);
+});
+
+test("a cloud run takes the model, thinking and context picked, in each agent's own words; the agent's default asks for none", () => {
+  assert.deepEqual(cloudTuning({ model: "default", reasoningEffort: "default" }), { model: null, effort: null, context: null, fast: false });
+  const picked = cloudTuning({ model: "claude-sonnet-4-6", reasoningEffort: "High", contextTier: "long_context", fast: true });
+  assert.deepEqual(picked, { model: "claude-sonnet-4-6", effort: "high", context: "long_context", fast: true });
+  // Claude Code: its 1M window is part of the model's name, and --model and --effort go before --cloud and the task.
+  assert.deepEqual(claudeCloudArgs("Fix login", picked), { args: ["--model", "claude-sonnet-4-6[1m]", "--effort", "high", "--cloud", "Fix login"], model: "claude-sonnet-4-6[1m]" });
+  assert.deepEqual(claudeCloudArgs("Fix login", { model: "opus", effort: "xhigh", context: "long_context", fast: false }).args, ["--model", "opus", "--effort", "xhigh", "--cloud", "Fix login"], "a model with one 1M window keeps its name");
+  assert.deepEqual(claudeCloudArgs("Fix login").args, ["--cloud", "Fix login"]);
+  // Codex without `codex cloud`: its own screen, with the task after `--` so a task that starts with a dash stays the task.
+  assert.deepEqual(codexCloudArgs("-x fix it", "env_1", { model: "gpt-6.1-terra", effort: "high", context: null, fast: false }), ["--cloud", "--env", "env_1", "-m", "gpt-6.1-terra", "-c", 'model_reasoning_effort="high"', "--", "-x fix it"]);
+  assert.deepEqual(codexCloudArgs("Fix login", null, { model: null, effort: 'high" model="x', context: null, fast: false }), ["--cloud", "--", "Fix login"], "a thinking level that is not a word is left out");
+});
+
+test("a Codex that has no codex cloud (0.175 and later) is told apart from one that failed", () => {
+  assert.equal(codexCloudRetired({ stdout: "", stderr: "error: unrecognized subcommand 'cloud'\n\nUsage: codex [OPTIONS] [PROMPT]\n" }), true);
+  assert.equal(codexCloudRetired({ stdout: "", stderr: "Error: not signed in to ChatGPT" }), false);
 });
