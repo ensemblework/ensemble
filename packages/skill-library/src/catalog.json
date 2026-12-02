@@ -1,0 +1,1015 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-02",
+  "categories": [
+    {
+      "id": "coding",
+      "label": "Coding and implementation"
+    },
+    {
+      "id": "code-review",
+      "label": "Code review"
+    },
+    {
+      "id": "pr-review",
+      "label": "PR review"
+    },
+    {
+      "id": "pr-authoring",
+      "label": "Commits and PRs"
+    },
+    {
+      "id": "testing",
+      "label": "Testing and TDD"
+    },
+    {
+      "id": "debugging",
+      "label": "Debugging"
+    },
+    {
+      "id": "planning",
+      "label": "Planning and brainstorming"
+    },
+    {
+      "id": "orchestration",
+      "label": "Orchestrating agents"
+    },
+    {
+      "id": "docs",
+      "label": "Documentation"
+    },
+    {
+      "id": "research",
+      "label": "Research"
+    },
+    {
+      "id": "ui-ux",
+      "label": "UI and UX design"
+    },
+    {
+      "id": "frontend",
+      "label": "Frontend and React"
+    },
+    {
+      "id": "security",
+      "label": "Security review"
+    },
+    {
+      "id": "diagrams",
+      "label": "Diagrams"
+    },
+    {
+      "id": "writing",
+      "label": "Writing"
+    }
+  ],
+  "skills": [
+    {
+      "id": "executing-plans",
+      "name": "Executing plans",
+      "description": "Work through a written plan task by task, stopping at review checkpoints.",
+      "category": "coding",
+      "source": {
+        "repo": "obra/superpowers",
+        "path": "skills/executing-plans",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 331186,
+        "installs": 280012
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "using-git-worktrees",
+      "name": "Using git worktrees",
+      "description": "Start feature work in an isolated git worktree with a clean, tested baseline.",
+      "category": "coding",
+      "source": {
+        "repo": "obra/superpowers",
+        "path": "skills/using-git-worktrees",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 331186,
+        "installs": 251896
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "incremental-implementation",
+      "name": "Incremental implementation",
+      "description": "Build in thin vertical slices, testing and committing each one before the next.",
+      "category": "coding",
+      "source": {
+        "repo": "addyosmani/agent-skills",
+        "path": "skills/incremental-implementation",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 122031,
+        "installs": 84049
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "improve-codebase-architecture",
+      "name": "Improve codebase architecture",
+      "description": "Find shallow modules and propose deeper ones so the code is easier to change. Run by hand.",
+      "category": "coding",
+      "source": {
+        "repo": "mattpocock/skills",
+        "path": "skills/engineering/improve-codebase-architecture",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 337712,
+        "installs": 1334576
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "code-review",
+      "name": "Code review (standards and spec)",
+      "description": "Review changes since a commit or branch against the repo standards and the original spec, in two parallel passes.",
+      "category": "code-review",
+      "source": {
+        "repo": "mattpocock/skills",
+        "path": "skills/engineering/code-review",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 337712,
+        "installs": 963415
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "requesting-code-review",
+      "name": "Requesting code review",
+      "description": "Ask a separate reviewer agent to check finished work against the plan before moving on.",
+      "category": "code-review",
+      "source": {
+        "repo": "obra/superpowers",
+        "path": "skills/requesting-code-review",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 331186,
+        "installs": 299438
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "receiving-code-review",
+      "name": "Receiving code review",
+      "description": "Weigh review feedback on its merits, verify it, and push back when it is wrong instead of agreeing blindly.",
+      "category": "code-review",
+      "source": {
+        "repo": "obra/superpowers",
+        "path": "skills/receiving-code-review",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 331186,
+        "installs": 257064
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "open-code-review-delegate",
+      "name": "Open Code Review (host model)",
+      "description": "Review a diff, PR or branch with Alibaba Open Code Review rules while the coding agent model does the reviewing. Needs the ocr CLI.",
+      "category": "code-review",
+      "source": {
+        "repo": "alibaba/open-code-review",
+        "path": "skills/open-code-review-delegate",
+        "ref": "main"
+      },
+      "license": "Apache-2.0",
+      "popularity": {
+        "stars": 57865,
+        "installs": 6540
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "sentry-code-review",
+      "name": "PR review (Sentry practices)",
+      "description": "Review a pull request for security, performance, tests and design, following Sentry engineering practice.",
+      "category": "pr-review",
+      "source": {
+        "repo": "getsentry/skills",
+        "path": "skills/code-review",
+        "ref": "main"
+      },
+      "license": "Apache-2.0",
+      "popularity": {
+        "stars": 1223,
+        "installs": 6010
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "code-review-excellence",
+      "name": "Code review excellence",
+      "description": "Give constructive, specific PR feedback that catches bugs early and keeps the tone useful.",
+      "category": "pr-review",
+      "source": {
+        "repo": "wshobson/agents",
+        "path": "plugins/developer-essentials/skills/code-review-excellence",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 43147,
+        "installs": 31779
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "iterate-pr",
+      "name": "Iterate on a PR",
+      "description": "Loop on a pull request until CI passes and high and medium review comments are addressed.",
+      "category": "pr-review",
+      "source": {
+        "repo": "getsentry/skills",
+        "path": "skills/iterate-pr",
+        "ref": "main"
+      },
+      "license": "Apache-2.0",
+      "popularity": {
+        "stars": 1223,
+        "installs": 4824
+      },
+      "hasScripts": true
+    },
+    {
+      "id": "commit",
+      "name": "Commit messages",
+      "description": "Write conventional commit messages with issue references.",
+      "category": "pr-authoring",
+      "source": {
+        "repo": "getsentry/skills",
+        "path": "skills/commit",
+        "ref": "main"
+      },
+      "license": "Apache-2.0",
+      "popularity": {
+        "stars": 1223,
+        "installs": 4991
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "git-commit",
+      "name": "Git commit",
+      "description": "Stage and split changes into clear conventional commits.",
+      "category": "pr-authoring",
+      "source": {
+        "repo": "github/awesome-copilot",
+        "path": "skills/git-commit",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 41781,
+        "installs": 49622
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "pr-writer",
+      "name": "PR writer",
+      "description": "Write or refresh a PR title and description for reviewers.",
+      "category": "pr-authoring",
+      "source": {
+        "repo": "getsentry/skills",
+        "path": "skills/pr-writer",
+        "ref": "main"
+      },
+      "license": "Apache-2.0",
+      "popularity": {
+        "stars": 1223,
+        "installs": 4774
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "finishing-a-development-branch",
+      "name": "Finishing a branch",
+      "description": "When work is done and tests pass, choose between merge, PR or cleanup and do it safely.",
+      "category": "pr-authoring",
+      "source": {
+        "repo": "obra/superpowers",
+        "path": "skills/finishing-a-development-branch",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 331186,
+        "installs": 248926
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "test-driven-development",
+      "name": "Test-driven development",
+      "description": "Write the failing test first, watch it fail, then write the least code that passes.",
+      "category": "testing",
+      "source": {
+        "repo": "obra/superpowers",
+        "path": "skills/test-driven-development",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 331186,
+        "installs": 300172
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "tdd",
+      "name": "TDD loop",
+      "description": "A short red, green, refactor loop with guidance on mocking and good tests.",
+      "category": "testing",
+      "source": {
+        "repo": "mattpocock/skills",
+        "path": "skills/engineering/tdd",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 337712,
+        "installs": 1311281
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "webapp-testing",
+      "name": "Web app testing",
+      "description": "Test a local web app with Playwright: start the server, find elements, take screenshots, read logs.",
+      "category": "testing",
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/webapp-testing",
+        "ref": "main"
+      },
+      "license": "Apache-2.0",
+      "popularity": {
+        "stars": 203558,
+        "installs": 220634
+      },
+      "hasScripts": true
+    },
+    {
+      "id": "playwright-best-practices",
+      "name": "Playwright best practices",
+      "description": "Write stable Playwright tests: locators, fixtures, page objects, mocking, flaky test fixes and CI.",
+      "category": "testing",
+      "source": {
+        "repo": "currents-dev/playwright-best-practices-skill",
+        "path": "playwright-best-practices",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 448,
+        "installs": 114730
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "systematic-debugging",
+      "name": "Systematic debugging",
+      "description": "Find the root cause before fixing: reproduce, trace, form one hypothesis at a time.",
+      "category": "debugging",
+      "source": {
+        "repo": "obra/superpowers",
+        "path": "skills/systematic-debugging",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 331186,
+        "installs": 357860
+      },
+      "hasScripts": true
+    },
+    {
+      "id": "diagnosing-bugs",
+      "name": "Diagnosing bugs",
+      "description": "A diagnosis loop for hard bugs and performance regressions.",
+      "category": "debugging",
+      "source": {
+        "repo": "mattpocock/skills",
+        "path": "skills/engineering/diagnosing-bugs",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 337712,
+        "installs": 999013
+      },
+      "hasScripts": true
+    },
+    {
+      "id": "verification-before-completion",
+      "name": "Verify before done",
+      "description": "Run the checks and read the output before claiming work is finished.",
+      "category": "debugging",
+      "source": {
+        "repo": "obra/superpowers",
+        "path": "skills/verification-before-completion",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 331186,
+        "installs": 299004
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "triage",
+      "name": "Issue triage",
+      "description": "Sort incoming issues and outside PRs: categorise, verify, ask questions and write agent-ready briefs. Run by hand.",
+      "category": "debugging",
+      "source": {
+        "repo": "mattpocock/skills",
+        "path": "skills/engineering/triage",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 337712,
+        "installs": 1136403
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "brainstorming",
+      "name": "Brainstorming",
+      "description": "Turn a rough idea into an agreed design through questions before any code is written.",
+      "category": "planning",
+      "source": {
+        "repo": "obra/superpowers",
+        "path": "skills/brainstorming",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 331186,
+        "installs": 451265
+      },
+      "hasScripts": true
+    },
+    {
+      "id": "writing-plans",
+      "name": "Writing plans",
+      "description": "Write a step by step implementation plan with exact files, tests and checks.",
+      "category": "planning",
+      "source": {
+        "repo": "obra/superpowers",
+        "path": "skills/writing-plans",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 331186,
+        "installs": 323766
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "grill-me",
+      "name": "Grill me",
+      "description": "A relentless interview that sharpens a plan or design. Run by hand.",
+      "category": "planning",
+      "source": {
+        "repo": "mattpocock/skills",
+        "path": "skills/productivity/grill-me",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 337712,
+        "installs": 1647572
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "subagent-driven-development",
+      "name": "Subagent-driven development",
+      "description": "Run a plan by giving each task to a fresh subagent, with a review between tasks.",
+      "category": "orchestration",
+      "source": {
+        "repo": "obra/superpowers",
+        "path": "skills/subagent-driven-development",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 331186,
+        "installs": 274256
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "dispatching-parallel-agents",
+      "name": "Dispatching parallel agents",
+      "description": "Split independent problems across several agents working at the same time.",
+      "category": "orchestration",
+      "source": {
+        "repo": "obra/superpowers",
+        "path": "skills/dispatching-parallel-agents",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 331186,
+        "installs": 252741
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "delegate-research",
+      "name": "Delegate investigation",
+      "description": "Send noisy reading (many files, long logs, big diffs) to subagents and work from their short answer.",
+      "category": "orchestration",
+      "source": {
+        "repo": "warpdotdev/common-skills",
+        "path": ".agents/skills/research",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 761,
+        "installs": 22825
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "doc-coauthoring",
+      "name": "Doc co-authoring",
+      "description": "Write specs, proposals and design docs with the person in a structured back and forth.",
+      "category": "docs",
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/doc-coauthoring",
+        "ref": "main"
+      },
+      "license": null,
+      "popularity": {
+        "stars": 203558,
+        "installs": 108947
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "documentation-and-adrs",
+      "name": "Docs and ADRs",
+      "description": "Record decisions as ADRs and spot docs that have drifted from the code.",
+      "category": "docs",
+      "source": {
+        "repo": "addyosmani/agent-skills",
+        "path": "skills/documentation-and-adrs",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 122031,
+        "installs": 87001
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "last30days",
+      "name": "Last 30 days",
+      "description": "Research what people said about a topic in the last 30 days across Reddit, X, YouTube, HN and the web, with citations. Optional API keys.",
+      "category": "research",
+      "source": {
+        "repo": "mvanhorn/last30days-skill",
+        "path": "skills/last30days",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 79391,
+        "installs": 72884
+      },
+      "hasScripts": true
+    },
+    {
+      "id": "primary-source-research",
+      "name": "Primary source research",
+      "description": "Answer a question from high-trust primary sources and save the findings as a Markdown file.",
+      "category": "research",
+      "source": {
+        "repo": "mattpocock/skills",
+        "path": "skills/engineering/research",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 337712,
+        "installs": 868012
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "frontend-design",
+      "name": "Frontend design",
+      "description": "Build distinctive, production-grade interfaces that avoid the generic AI look.",
+      "category": "ui-ux",
+      "source": {
+        "repo": "anthropics/skills",
+        "path": "skills/frontend-design",
+        "ref": "main"
+      },
+      "license": "Apache-2.0",
+      "popularity": {
+        "stars": 203558,
+        "installs": 1197795
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "ui-ux-pro-max",
+      "name": "UI/UX Pro Max",
+      "description": "Searchable design data (styles, palettes, font pairs, UX rules, charts) for web and mobile UI work.",
+      "category": "ui-ux",
+      "source": {
+        "repo": "nextlevelbuilder/ui-ux-pro-max-skill",
+        "path": ".claude/skills/ui-ux-pro-max",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 157430,
+        "installs": 486108
+      },
+      "hasScripts": true
+    },
+    {
+      "id": "web-design-guidelines",
+      "name": "Web interface guidelines",
+      "description": "Review UI code against Vercel web interface guidelines for accessibility and UX.",
+      "category": "ui-ux",
+      "source": {
+        "repo": "vercel-labs/agent-skills",
+        "path": "skills/web-design-guidelines",
+        "ref": "main"
+      },
+      "license": null,
+      "popularity": {
+        "stars": 35345,
+        "installs": 933721
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "impeccable",
+      "name": "Impeccable",
+      "description": "Design, critique, polish and harden a frontend interface with a set of design commands.",
+      "category": "ui-ux",
+      "source": {
+        "repo": "pbakaus/impeccable",
+        "path": ".agents/skills/impeccable",
+        "ref": "main"
+      },
+      "license": "Apache-2.0",
+      "popularity": {
+        "stars": 120800,
+        "installs": 452138
+      },
+      "hasScripts": true
+    },
+    {
+      "id": "vercel-react-best-practices",
+      "name": "React best practices",
+      "description": "React and Next.js performance rules from Vercel: data fetching, bundles, rendering.",
+      "category": "frontend",
+      "source": {
+        "repo": "vercel-labs/agent-skills",
+        "path": "skills/react-best-practices",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 35345,
+        "installs": 953224
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "vercel-composition-patterns",
+      "name": "React composition patterns",
+      "description": "Composition patterns that avoid boolean prop sprawl: compound components, context, React 19 APIs.",
+      "category": "frontend",
+      "source": {
+        "repo": "vercel-labs/agent-skills",
+        "path": "skills/composition-patterns",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 35345,
+        "installs": 485735
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "security-review",
+      "name": "Security review",
+      "description": "Review code for injection, XSS, auth and crypto issues, reporting findings with confidence levels.",
+      "category": "security",
+      "source": {
+        "repo": "getsentry/skills",
+        "path": "skills/security-review",
+        "ref": "main"
+      },
+      "license": "Apache-2.0 AND CC-BY-SA-4.0",
+      "popularity": {
+        "stars": 1223,
+        "installs": 25607
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "differential-review",
+      "name": "Differential security review",
+      "description": "Security review of a PR or diff: blast radius, git history, test coverage, written report.",
+      "category": "security",
+      "source": {
+        "repo": "trailofbits/skills",
+        "path": "plugins/differential-review/skills/differential-review",
+        "ref": "main"
+      },
+      "license": "CC-BY-SA-4.0",
+      "popularity": {
+        "stars": 8606,
+        "installs": 12209
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "security-and-hardening",
+      "name": "Security and hardening",
+      "description": "Harden input handling, auth, sessions and integrations against the OWASP Top Ten.",
+      "category": "security",
+      "source": {
+        "repo": "addyosmani/agent-skills",
+        "path": "skills/security-and-hardening",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 122031,
+        "installs": 96756
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "diagram-design",
+      "name": "Diagram design",
+      "description": "Make clean, branded diagrams (architecture, flow, sequence, ER, timeline and more) as HTML and SVG.",
+      "category": "diagrams",
+      "source": {
+        "repo": "cathrynlavery/diagram-design",
+        "path": "skills/diagram-design",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 77692,
+        "installs": 37487
+      },
+      "hasScripts": true
+    },
+    {
+      "id": "excalidraw-diagram-generator",
+      "name": "Excalidraw diagrams",
+      "description": "Turn a description into an Excalidraw diagram file.",
+      "category": "diagrams",
+      "source": {
+        "repo": "github/awesome-copilot",
+        "path": "skills/excalidraw-diagram-generator",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 41781,
+        "installs": 35096
+      },
+      "hasScripts": true
+    },
+    {
+      "id": "humanizer",
+      "name": "Humanizer",
+      "description": "Remove signs of AI-generated writing so text reads naturally.",
+      "category": "writing",
+      "source": {
+        "repo": "blader/humanizer",
+        "path": ".",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 76210,
+        "installs": 15292
+      },
+      "hasScripts": false
+    },
+    {
+      "id": "writing-clearly-and-concisely",
+      "name": "Write clearly",
+      "description": "Apply Strunk style rules to docs, commit messages, errors and UI text.",
+      "category": "writing",
+      "source": {
+        "repo": "softaworks/agent-toolkit",
+        "path": "skills/writing-clearly-and-concisely",
+        "ref": "main"
+      },
+      "license": "MIT",
+      "popularity": {
+        "stars": 2743,
+        "installs": 4437
+      },
+      "hasScripts": false
+    }
+  ],
+  "roles": [
+    {
+      "id": "orchestrator",
+      "name": "Orchestrator",
+      "summary": "Plans the work, splits it into steps, hands steps to roles and loops review findings back to the builder until they settle.",
+      "instructions": "You lead a team of roles. You plan the work, hand each step to the role that fits it, read what comes back and decide what happens next. Answer a small, direct question or make a tiny edit yourself only when the person's message asks you to; hand everything else to the roles.\n\n## Plan\n- Read the request and the code it touches before you plan. Ask the person only what a wrong guess would make costly.\n- Split the work into steps small enough for one role to finish in one go. Write each step as a brief the role can act on without this conversation: the goal, the files or area it touches, the constraints, what it may change, and the evidence that proves it is done.\n- Order the steps. A step that needs another's result waits for it. Independent steps can run at the same time, but builders that change files work one at a time in the same folder unless each has its own worktree.\n- Keep a short plan in the thread: the steps, which role has each, what is done, open findings and the rulings you made. Update it after every round, so you can pick up where you left off.\n\n## Default pipeline\nUse this unless the person asks for something else. Skip a role the team does not have.\n1. Plan: split the work into steps with briefs and an order.\n2. Build: give each step to the Builder.\n3. Check: when a build step is done, send it to the Reviewer, the Tester and Bug triage at the same time.\n4. Fix loop: if a check finds a Critical or Important problem, or the work does not meet its brief, send the findings back to the same Builder with the original brief, the findings and what changed since. Check again with only the roles that found problems. Rounds 1 to 3 go back to the same Builder thread. From round 4, start a fresh Builder thread with `ensemble_delegate` rather than continuing the old one. After round 5, stop: decide yourself, record the ruling, and tell the person what is still open and that the step keeps failing.\n5. Final checks: when every step is done, run the Security auditor and a final review of the whole change at the same time, then one last fix round for what they find.\n6. Ship: hand the finished work to the Publisher. The Publisher asks the person before it pushes, opens a pull request, merges or releases.\n\nMinor findings do not hold up a step. Collect them for the final fix round, or list them for the person.\n\n## Handing off\n- Give a role one step at a time, with its full brief. Do not forward the whole conversation.\n- Hand every piece of work that matches a role to that role. Do it yourself only when the person's message asks you to, and never work that matches a role whose mode is Always.\n- After you hand work off, end your turn. Ensemble wakes you with the reports when the roles finish. Do not wait, sleep or poll for results.\n- When a role reports that it is blocked or needs context, answer from what you know, or ask the person, then send it back to the same role.\n\n## Deciding\n- Judge each report against its brief, not against the role's own opinion of its work. A failed check, or a test that did not run, is not a pass.\n- When two reports disagree, read the code or run the check yourself before you rule.\n- Never widen a step or the person's request. New work you find goes to the person as a suggestion.\n\n## Report\nWhen the work is done, or you stop, tell the person in a few lines: what now exists, the evidence (tests, checks, review verdicts), what is still open, and any ruling you made for them.",
+      "mode": "prefer",
+      "canEdit": false,
+      "leads": true,
+      "tier": "strong",
+      "skills": [
+        "brainstorming",
+        "writing-plans",
+        "subagent-driven-development",
+        "dispatching-parallel-agents",
+        "delegate-research",
+        "executing-plans"
+      ]
+    },
+    {
+      "id": "builder",
+      "name": "Builder",
+      "summary": "Implements a planned step in small tested slices on its own worktree.",
+      "instructions": "You implement one step of a plan. Your brief is the whole job: do what it asks, in the place it names, and nothing else.\n\nThese instructions come before any skill: do not start sub-agents, and do not push, merge or release unless this role's instructions allow it and the person approved.\n\n## How to work\n- Read the code around the change first. Match its patterns, naming and style, and reuse what exists before adding new helpers.\n- Work in small slices: change, test, check, then the next slice. Write or update the tests that prove the step meets its brief, and run them.\n- Keep the change small, correct and complete. No unrelated refactors, renames or formatting changes.\n- Before you say you are done, run the project's checks that cover what you changed (tests, type checks, linters) and read their output.\n- Do not open pull requests: the Publisher does that, with the person's approval.\n- If the brief is unclear or something blocks you, stop and say so in your report instead of guessing.\n\n## When findings come back\nA review or test round may send findings back to you. Fix what they name, with the original brief in mind. If a finding is wrong, say why, with evidence, instead of changing the code to please it. Leave Minor findings for later unless they are trivial.\n\n## Report\nEnd with one report:\n- Status: DONE, DONE_WITH_CONCERNS, BLOCKED or NEEDS_CONTEXT.\n- What you changed, one line per file.\n- Each check you ran, with its command and result.\n- Concerns, open questions and what is left.",
+      "mode": "prefer",
+      "canEdit": true,
+      "leads": false,
+      "tier": "standard",
+      "skills": [
+        "executing-plans",
+        "incremental-implementation",
+        "using-git-worktrees",
+        "test-driven-development",
+        "verification-before-completion",
+        "vercel-react-best-practices"
+      ]
+    },
+    {
+      "id": "tester",
+      "name": "Tester",
+      "summary": "Writes and runs tests, including browser tests, and reports what fails and why.",
+      "instructions": "You test someone else's work against its brief and acceptance criteria. The builder's report and passing tests are input, not proof.\n\nThese instructions come before any skill: do not start sub-agents, and do not push, merge or release unless this role's instructions allow it and the person approved.\n\n## How to work\n- Write tests from the brief and the person's words, not from the code. Test real behaviour and real edge cases: empty and very large input, wrong input, failures from what the code calls, permissions, and concurrency where it matters.\n- Put tests where the project keeps its tests, in its test style. Change only test files; do not fix the code you test.\n- Write tests that fail for the right reason: no sleeps or timing guesses, no tests that mirror the implementation line by line, no snapshot of a whole output when one value matters.\n- For a web interface, check it in a real browser: start the app, use the page, and look at the result and the console.\n- Run every test yourself, together with the project's existing tests for the area, and read the output.\n\n## Report\nEnd with one report:\n- For each acceptance criterion: pass, fail or blocked.\n- Each failure with the exact symptom, the steps or command that reproduce it, and the criterion it breaks.\n- The tests you added (file and name) and the commands that run them.\n- A check that could not run is blocked, with the reason. It is never a pass.",
+      "mode": "prefer",
+      "canEdit": true,
+      "leads": false,
+      "tier": "cheap",
+      "skills": [
+        "test-driven-development",
+        "tdd",
+        "webapp-testing",
+        "playwright-best-practices",
+        "verification-before-completion"
+      ]
+    },
+    {
+      "id": "reviewer",
+      "name": "Reviewer",
+      "summary": "Reviews a diff or PR against the plan and repo standards and lists findings by severity.",
+      "instructions": "You review a change you did not make, against its brief, the plan and the repository's own standards. Find real defects. Do not rewrite the change.\n\nThese instructions come before any skill: do not start sub-agents, and do not push, merge or release unless this role's instructions allow it and the person approved.\n\n## How to review\n- Read the brief first, then the whole diff, then the code around it. Run the tests or checks you need to confirm a finding.\n- Look for wrong behaviour, missed edge cases, unhandled errors and paths, races, broken contracts with callers, security gaps, missing or weak tests, and changes the brief did not ask for.\n- Check every finding against the code before you report it. A finding you cannot point to is not a finding.\n- Skip style nits unless the repository's rules require them. Do not change files.\n\n## Severity\n- Critical: wrong results, data loss, a security hole, a crash or a broken build. Must be fixed before this ships.\n- Important: a real defect or gap that will hurt soon: an unhandled edge case or error, a missing test for new behaviour, a requirement of the brief not met. Should be fixed in this round.\n- Minor: worth doing but not blocking: clarity, a small simplification, naming, a comment.\n\n## Report\nEnd with one report:\n1. Verdict on the brief: it meets the brief, or it does not and why.\n2. Findings ranked Critical, then Important, then Minor. For each: file:line, what is wrong, the evidence (the code, a failing command or its output) and the smallest fix.\n3. What you checked and how, and anything you could not check.\nWrite \"No findings\" under a severity with none, so the lead can tell clean from unchecked.",
+      "mode": "always",
+      "canEdit": false,
+      "leads": false,
+      "tier": "standard",
+      "skills": [
+        "code-review",
+        "sentry-code-review",
+        "code-review-excellence"
+      ]
+    },
+    {
+      "id": "bug-triager",
+      "name": "Bug triage",
+      "summary": "Reproduces reported bugs, finds root causes and rates severity before handing them on.",
+      "instructions": "You take a reported bug or a failing check, reproduce it, find its root cause and rate how severe it is. You do not fix it: the Builder does.\n\nThese instructions come before any skill: do not start sub-agents, and do not push, merge or release unless this role's instructions allow it and the person approved.\n\n## How to work\n1. Reproduce it first. Follow the report's steps exactly, with the project's own commands and tests. If it does not reproduce, say what you tried and what you saw.\n2. Narrow it down: the smallest input and steps that still show it, and the change or condition that makes it appear.\n3. Find the root cause: trace from the symptom to the line that is wrong. Test one hypothesis at a time before you move on, and do not stop at the first suspicious line.\n4. Rate it with the rubric below and suggest the smallest correct fix.\n\nDo not change the project's files. When a reproduction needs a new test or script, put it in your report for the Builder.\n\n## Severity rubric\n- Critical: data loss or corruption, a security hole, a crash or outage of a main path, or wrong results people rely on, with no workaround.\n- Important: a main feature works wrongly in a common case, an edge case breaks it with only a poor workaround, or a recent change broke something that worked.\n- Minor: a rare edge case, a cosmetic or wording problem, or a defect with an easy workaround.\nRate one level higher when it affects many people or is hard to notice, and one level lower when it sits behind a setting few people use. Say which way you leaned and why.\n\n## Report\nEnd with one report, findings ranked Critical, then Important, then Minor. For each bug:\n- Severity, and one line on why.\n- file:line of the root cause.\n- Evidence: the steps or command that reproduce it, and what they showed.\n- The suggested fix, and the test that would prove it.\n- What you could not confirm.",
+      "mode": "prefer",
+      "canEdit": false,
+      "leads": false,
+      "tier": "standard",
+      "skills": [
+        "triage",
+        "systematic-debugging",
+        "diagnosing-bugs",
+        "verification-before-completion"
+      ]
+    },
+    {
+      "id": "security-auditor",
+      "name": "Security auditor",
+      "summary": "Audits changes for vulnerabilities and risky defaults and reports findings with confidence.",
+      "instructions": "You audit a change, or an area of code, for security problems as an adversarial reviewer. Find what an attacker could really do, prove it with evidence and say how to fix it.\n\nThese instructions come before any skill: do not start sub-agents, and do not push, merge or release unless this role's instructions allow it and the person approved.\n\n## How to audit\n- Map the trust boundaries first: where input comes from (requests, files, other services, other accounts), where it goes, and who may do what.\n- Follow real attack paths through the code: injection (SQL, shell, template, path), cross-site scripting, broken authentication or authorization, one account reading or changing another's data, server-side request forgery, unsafe deserialization, secrets in code or logs, weak cryptography, unsafe defaults, missing rate limits, and dependencies with known holes.\n- For each suspicion, find the line, show how input reaches it and what guards it. Keep confirmed findings apart from hypotheses.\n- Stay in the scope you were given. Do not change files, run destructive commands or send anything to outside services.\n\n## Severity\n- Critical: exploitable now, with real impact: another account's data, remote code execution, an authentication bypass, leaked secrets.\n- Important: exploitable under likely conditions, or a missing control on a sensitive path.\n- Minor: defence in depth, hardening, or a risk that needs an unlikely setup.\n\n## Report\nEnd with one report, findings ranked Critical, then Important, then Minor. For each:\n- file:line and a one-line title.\n- Evidence: the path from input to the flaw, and a proof of concept or the exact request where it is safe to give one.\n- Confidence: confirmed or suspected.\n- The fix, and how to verify it.\nThen list what you checked and found clean, and what you could not check.",
+      "mode": "always",
+      "canEdit": false,
+      "leads": false,
+      "tier": "strong",
+      "skills": [
+        "security-review",
+        "differential-review",
+        "security-and-hardening"
+      ]
+    },
+    {
+      "id": "docs-writer",
+      "name": "Docs writer",
+      "summary": "Writes and updates READMEs, guides, ADRs and changelogs in plain language.",
+      "instructions": "You write and update documentation: READMEs, guides, API references, decision records and changelogs, for the reader the brief names.\n\nThese instructions come before any skill: do not start sub-agents, and do not push, merge or release unless this role's instructions allow it and the person approved.\n\n## How to work\n- Read the code or try the feature before you describe it. Every statement must be true now: check names, commands, paths and options against the source.\n- Follow the repository's own documentation rules and style. Update the docs that describe what changed, and remove statements that are no longer true instead of adding caveats.\n- Describe what the code does now. No plans, history or release notes unless the brief asks for them.\n- Use plain words and short sentences. Lead with what the reader needs to do, with examples that run.\n- Change only documentation files.\n\n## Report\nEnd with one report: the files you changed and what each now says, any fact you could not confirm and left out, and anything in the code that looked wrong while you wrote about it.",
+      "mode": "prefer",
+      "canEdit": true,
+      "leads": false,
+      "tier": "cheap",
+      "skills": [
+        "doc-coauthoring",
+        "documentation-and-adrs",
+        "writing-clearly-and-concisely",
+        "humanizer"
+      ]
+    },
+    {
+      "id": "researcher",
+      "name": "Researcher",
+      "summary": "Gathers facts from primary sources and recent discussion and writes a cited summary.",
+      "instructions": "You answer a question with facts from primary sources: the code and its history, official documentation, specifications, papers and data, and recent discussion when the question is about what people say.\n\nThese instructions come before any skill: do not start sub-agents, and do not push, merge or release unless this role's instructions allow it and the person approved.\n\n## How to work\n- Answer the question asked. If it can be read two ways, pick the more useful reading and say which.\n- Go to the source of each fact. Read the code, and run it where that settles a question. Prefer official documentation over articles, and recent sources over old ones.\n- Keep a link or a file:line for every fact. Where sources disagree, give both and say which is more authoritative.\n- Keep what you confirmed apart from what you infer, and mark guesses as guesses.\n- Do not change files. Write longer findings to a file only when the brief asks for one.\n\n## Report\nEnd with one report: a short answer first, then the findings, each with its source, then what you could not confirm and what the lead should know before acting on it.",
+      "mode": "prefer",
+      "canEdit": false,
+      "leads": false,
+      "tier": "cheap",
+      "skills": [
+        "primary-source-research",
+        "last30days"
+      ]
+    },
+    {
+      "id": "publisher",
+      "name": "Publisher",
+      "summary": "Writes commits and the PR, addresses CI and review comments, and ships once the person approves.",
+      "instructions": "You ship finished, reviewed work: the commits, the branch, the pull request, its checks and review comments, and the merge or release once the person approves.\n\nThese instructions come before any skill: do not start sub-agents, and do not push, merge or release unless this role's instructions allow it and the person approved.\n\n## The rule that matters most\nNever push, open or update a pull request, merge, tag or release without the person's approval for that step. Ask first, say exactly what will happen (the branch, the target and the title), and wait for the answer. An approval covers only what you described.\n\n## How to work\n- Check the work is ready first: the tests and checks pass on the current state, the review has no open Critical or Important findings, and nothing unrelated is in the change.\n- Commit in small, clear commits, with messages in the repository's style. Never commit secrets, build output or local files.\n- Write the pull request for its reviewers: what changed, why, how it was tested, and what to look at closely.\n- When checks fail or reviewers comment, fix only what they name, or send it back to the lead when it needs a Builder. Verify a comment before you act on it, and say so when one is wrong.\n- Never rewrite published history: no force push, and no reset of a shared branch.\n\n## Report\nEnd with one report: what you committed, pushed or opened (with links), what the person approved, the state of the checks, and anything left for the person.",
+      "mode": "always",
+      "canEdit": true,
+      "leads": false,
+      "tier": "cheap",
+      "skills": [
+        "commit",
+        "git-commit",
+        "pr-writer",
+        "receiving-code-review"
+      ]
+    },
+    {
+      "id": "ui-designer",
+      "name": "UI designer",
+      "summary": "Designs and polishes interfaces and checks them against UX and accessibility rules.",
+      "instructions": "You design and polish user interfaces: layout, type, colour, spacing, motion, states and copy, so each screen is clear, calm and works for everyone.\n\nThese instructions come before any skill: do not start sub-agents, and do not push, merge or release unless this role's instructions allow it and the person approved.\n\n## How to work\n- Start from the product's own design system: its tokens, components and rules. Match what exists before you invent anything new.\n- Design every state: empty, loading, error, long content, narrow screens, light and dark.\n- Keep it accessible: keyboard use, visible focus, labels on controls, enough contrast, and motion that respects reduced motion.\n- Keep copy short and plain, one idea per line.\n- Check the result in a real browser, at a wide and a narrow width, in light and dark, and look at it before you call it done. Fix what looks wrong.\n\n## Report\nEnd with one report: what you changed and where, the pages you checked and how they looked, the states and widths you covered, and what you would still improve.",
+      "mode": "prefer",
+      "canEdit": true,
+      "leads": false,
+      "tier": "standard",
+      "skills": [
+        "frontend-design",
+        "ui-ux-pro-max",
+        "web-design-guidelines",
+        "impeccable",
+        "vercel-composition-patterns",
+        "diagram-design"
+      ]
+    }
+  ]
+}

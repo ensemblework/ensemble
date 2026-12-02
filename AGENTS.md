@@ -82,7 +82,7 @@ New docs go in `docs/` and get a row in [`docs/README.md`](docs/README.md). Plan
 | `apps/desktop` | Tauri desktop app (local sidecar + PGlite) |
 | `apps/quick-capture` | Tauri tray app with a global shortcut |
 | `apps/skill-forge` | Skill Forge package (stub) |
-| `packages/*` | `shared-types` (Zod), `block-diagrams`, `ide-theme`, `prompts` |
+| `packages/*` | `shared-types` (Zod), `block-diagrams`, `ide-theme`, `skill-library`, `prompts` |
 | `packaging/` | CLI release metadata: Homebrew, Scoop, winget, nfpm, AUR |
 | `infra/` | Local docker-compose (Postgres + Redis) and `deploy/` for a VM |
 | `docs/` | Design and operating docs; start at `docs/README.md` |
@@ -130,6 +130,7 @@ pnpm --filter @ensemble/docs test                 # docs links, headings, extrac
 pnpm --filter @ensemble/shared-types test
 pnpm --filter @ensemble/prompts test              # instruction sections: assemble, budgets, generated module up to date
 pnpm --filter @ensemble/block-diagrams test
+pnpm --filter @ensemble/skill-library test
 pnpm --filter @ensemble/ide-theme test
 pnpm bridge:verify                              # context bridge
 pnpm --filter ensemblework test                 # CLI (builds dist/ensemble.mjs first)

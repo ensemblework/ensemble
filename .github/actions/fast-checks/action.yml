@@ -44,6 +44,7 @@ runs:
       run: |
         pnpm version:check
         pnpm --filter @ensemble/shared-types typecheck
+        pnpm --filter @ensemble/skill-library typecheck
         pnpm --filter @ensemble/prompts typecheck
         pnpm --filter @ensemble/hub-api typecheck
         pnpm --filter @ensemble/hub-web typecheck
@@ -122,6 +123,12 @@ runs:
       run: |
         pnpm --filter @ensemble/shared-types exec tsx --test src/included.test.ts
         pnpm --filter @ensemble/hub-api exec tsx --test --test-concurrency=1 src/included/pricing.test.ts src/included/budget.integration.test.ts src/runtime/included.test.ts src/runtime/web-search.test.ts src/node/model.test.ts
+    - name: Skill catalog and skill shapes
+      if: inputs.part == 'all' || inputs.part == 'rest'
+      shell: bash
+      run: |
+        pnpm --filter @ensemble/skill-library test
+        pnpm --filter @ensemble/shared-types exec tsx --test src/skills.test.ts
     - name: Deployment guards, release scripts, route and test inventories and prompt sections
       if: inputs.part == 'all' || inputs.part == 'rest'
       shell: bash

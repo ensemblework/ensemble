@@ -2,21 +2,23 @@
  * The projects of the Agents sidebar (docs/16 §9): Ensemble's own projects (the Projects page), shown there
  * once a thread works in one or the person made or picked it there. A thread's project is its task's
  * `projectId`; a project made here is a new Ensemble project. `settings.code.projects` keeps the projects
- * picked here and the folder each one's new threads start in (null: a new folder in Ensemble's workspace).
- * Removing a project from the sidebar leaves the Ensemble project as it is.
+ * picked here, the folder each one's new threads start in (null: a new folder in Ensemble's workspace) and
+ * the team they start with (`/api/roles`). Removing a project from the sidebar leaves the Ensemble project
+ * as it is.
  */
 import { z } from "zod";
 import type { FastifyInstance } from "fastify";
-import type { CodeSettingsShape } from "@ensemble/shared-types";
+import { TeamChoice, type CodeSettingsShape } from "@ensemble/shared-types";
 import { MODULE_DENIED, hasModule } from "@ensemble/shared-types/modules";
 import { CODE_THREAD_PREFIX } from "../lib/node-tasks.js";
 import { loadSettings, saveSettings } from "../lib/settings.js";
 import { sseHub } from "../lib/sse.js";
+import { keptTeam } from "../roles/team.js";
 
 type Entry = CodeSettingsShape["projects"][number];
 
-/** A project as the Agents sidebar lists it. */
-export type AgentsProject = { id: string; name: string; folder: string | null; deviceId: string | null; threads: number; at: string };
+/** A project as the Agents sidebar lists it, with the team its new threads start with (null: none). */
+export type AgentsProject = { id: string; name: string; folder: string | null; deviceId: string | null; team: TeamChoice | null; threads: number; at: string };
 
 /**
  * The projects the sidebar shows: the ones made or picked there, then the ones a thread works in, each
@@ -33,7 +35,7 @@ export function agentsProjects(entries: readonly Entry[], projects: ReadonlyArra
     seen.add(id);
     const usage = used.get(id);
     const at = usage?.at && usage.at > project.updatedAt ? usage.at : project.updatedAt;
-    out.push({ id, name: project.name, folder: entry?.folder ?? null, deviceId: entry?.deviceId ?? null, threads: usage?.threads ?? 0, at: at.toISOString() });
+    out.push({ id, name: project.name, folder: entry?.folder ?? null, deviceId: entry?.deviceId ?? null, team: entry?.team ?? null, threads: usage?.threads ?? 0, at: at.toISOString() });
   };
   for (const entry of entries) add(entry.id, entry);
   for (const id of used.keys()) add(id, null);
@@ -43,6 +45,16 @@ export function agentsProjects(entries: readonly Entry[], projects: ReadonlyArra
 /** The registry with `entry` first, each project once, at most as many as the settings keep. */
 export function withEntry(entries: readonly Entry[], entry: Entry): Entry[] {
   return [entry, ...entries.filter((row) => row.id !== entry.id)].slice(0, 200);
+}
+
+/** The registry with a project's team set (null: none): in its place, or first when the project had no entry. */
+export function withTeam(entries: readonly Entry[], id: string, team: TeamChoice | null): Entry[] {
+  const change = (row: Entry): Entry => {
+    const { team: _old, ...rest } = row;
+    return team ? { ...rest, team: keptTeam(team) } : rest;
+  };
+  if (entries.some((row) => row.id === id)) return entries.map((row) => (row.id === id ? change(row) : row));
+  return withEntry(entries, change({ id, folder: null, deviceId: null }));
 }
 
 const PROJECT = { id: true, name: true, updatedAt: true } as const;
@@ -98,18 +110,34 @@ export async function codeProjectRoutes(app: FastifyInstance): Promise<void> {
     }
     const entries = (await loadSettings(prisma, request.userId)).code.projects;
     const before = entries.find((row) => row.id === id);
-    const entry: Entry = { id, folder: body.folder !== undefined ? (body.folder ?? null) : (before?.folder ?? null), deviceId: body.deviceId !== undefined ? (body.deviceId ?? null) : (before?.deviceId ?? null) };
+    const entry: Entry = { ...before, id, folder: body.folder !== undefined ? (body.folder ?? null) : (before?.folder ?? null), deviceId: body.deviceId !== undefined ? (body.deviceId ?? null) : (before?.deviceId ?? null) };
     const saved = await saveSettings(prisma, request.userId, { code: { projects: withEntry(entries, entry) } });
     return reply.code(body.id ? 200 : 201).send({ project: await one(request.userId, id, saved.code.projects) });
   });
 
-  // The folder a project's new threads start in; null for a new folder in Ensemble's workspace.
+  /**
+   * The folder a project's new threads start in (null: a new folder in Ensemble's workspace), and the team
+   * they start with (null: none). Only what is given changes.
+   */
   app.patch("/api/agent/projects/:id", async (request, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    const body = z.object({ folder: z.string().trim().min(1).max(1000).nullable(), deviceId: z.string().uuid().nullish() }).parse(request.body ?? {});
+    const body = z
+      .object({ folder: z.string().trim().min(1).max(1000).nullable().optional(), deviceId: z.string().uuid().nullish(), team: TeamChoice.nullable().optional() })
+      .refine((row) => row.folder !== undefined || row.team !== undefined, "Give the project's folder or its team.")
+      .parse(request.body ?? {});
     if (!(await prisma.project.findFirst({ where: { id, userId: request.userId, deletedAt: null }, select: { id: true } }))) return reply.code(404).send({ error: "That project is gone." });
-    const entries = (await loadSettings(prisma, request.userId)).code.projects;
-    const saved = await saveSettings(prisma, request.userId, { code: { projects: withEntry(entries, { id, folder: body.folder, deviceId: body.folder ? (body.deviceId ?? null) : null }) } });
+    if (body.team?.roleIds.length) {
+      const roleIds = [...new Set(body.team.roleIds)];
+      const found = await prisma.agentRole.count({ where: { userId: request.userId, id: { in: roleIds }, deletedAt: null } });
+      if (found !== roleIds.length) return reply.code(400).send({ error: "A role in that team is not one of this space's roles." });
+    }
+    let entries = (await loadSettings(prisma, request.userId)).code.projects;
+    if (body.folder !== undefined) {
+      const before = entries.find((row) => row.id === id);
+      entries = withEntry(entries, { ...before, id, folder: body.folder, deviceId: body.folder ? (body.deviceId ?? null) : null });
+    }
+    if (body.team !== undefined) entries = withTeam(entries, id, body.team);
+    const saved = await saveSettings(prisma, request.userId, { code: { projects: entries } });
     return { project: await one(request.userId, id, saved.code.projects) };
   });
 

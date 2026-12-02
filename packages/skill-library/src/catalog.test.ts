@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { AgentRoleInput, ROLE_INSTRUCTIONS_MAX } from "@ensemble/shared-types";
+import { CATALOG, CATALOG_CATEGORIES, catalogRole, catalogSkill, catalogSkillsIn, templateRoleInput } from "./catalog.js";
+
+const unique = (values: string[]) => new Set(values).size === values.length;
+
+test("ids are unique", () => {
+  assert.ok(unique(CATALOG.categories.map((category) => category.id)), "categories");
+  assert.ok(unique(CATALOG.skills.map((skill) => skill.id)), "skills");
+  assert.ok(unique(CATALOG.roles.map((role) => role.id)), "roles");
+  for (const id of [...CATALOG.categories, ...CATALOG.skills, ...CATALOG.roles].map((item) => item.id)) {
+    assert.match(id, /^[a-z0-9][a-z0-9-]*$/, id);
+  }
+});
+
+test("every skill is in a category, and every category has skills", () => {
+  const categories = new Set(CATALOG_CATEGORIES.map((category) => category.id));
+  for (const skill of CATALOG.skills) assert.ok(categories.has(skill.category), `${skill.id}: ${skill.category}`);
+  for (const category of CATALOG_CATEGORIES) assert.ok(catalogSkillsIn(category.id).length > 0, category.id);
+});
+
+test("every role's skills are in the catalog", () => {
+  for (const role of CATALOG.roles) {
+    assert.ok(role.skills.length > 0, role.id);
+    assert.ok(unique(role.skills), role.id);
+    for (const id of role.skills) assert.ok(catalogSkill(id), `${role.id}: ${id}`);
+  }
+});
+
+test("sources name owner/name and a path inside the repository", () => {
+  for (const { id, source } of CATALOG.skills) {
+    assert.match(source.repo, /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/, id);
+    assert.ok(source.ref, id);
+    if (source.commit !== undefined) assert.match(source.commit, /^[0-9a-f]{40}$/, id);
+    const { path } = source;
+    assert.ok(path === "." || (!path.startsWith("/") && !path.endsWith("/") && !path.includes("\\")), `${id}: ${path}`);
+    assert.ok(path === "." || path.split("/").every((part) => part !== "" && part !== "." && part !== ".."), `${id}: ${path}`);
+  }
+});
+
+test("each skill states its licence, or null when the source has none", () => {
+  for (const skill of CATALOG.skills) {
+    assert.ok("license" in skill, skill.id);
+    assert.ok(skill.license === null || /^[A-Za-z0-9.+-]+( (AND|OR|WITH) [A-Za-z0-9.+-]+)*$/.test(skill.license), `${skill.id}: ${skill.license}`);
+  }
+});
+
+test("names, descriptions and summaries are short plain text", () => {
+  const texts = [
+    ...CATALOG.categories.map((category) => [category.id, category.label] as const),
+    ...CATALOG.skills.flatMap((skill) => [[skill.id, skill.name], [skill.id, skill.description]] as const),
+    ...CATALOG.roles.flatMap((role) => [[role.id, role.name], [role.id, role.summary]] as const),
+  ];
+  for (const [id, text] of texts) {
+    assert.ok(text.trim() === text && text.length > 0, id);
+    assert.doesNotMatch(text, /—|–|--/, `${id}: ${text}`);
+    assert.ok(text.length <= 200, `${id}: ${text.length} characters`);
+  }
+});
+
+test("lookups", () => {
+  assert.equal(catalogSkill("systematic-debugging")?.source.repo, "obra/superpowers");
+  assert.equal(catalogSkill("missing"), undefined);
+  assert.equal(catalogRole("reviewer")?.name, "Reviewer");
+  assert.equal(catalogRole("missing"), undefined);
+  assert.ok(catalogSkillsIn("testing").every((skill) => skill.category === "testing"));
+  assert.deepEqual(catalogSkillsIn("missing"), []);
+});
+
+test("every template role makes a valid role", () => {
+  assert.equal(CATALOG.roles.length, 10);
+  for (const role of CATALOG.roles) {
+    const input = templateRoleInput(role);
+    assert.deepEqual(AgentRoleInput.parse(input), input, role.id);
+    assert.ok(["prefer", "always"].includes(role.mode), role.id);
+    assert.equal(typeof role.canEdit, "boolean", role.id);
+    assert.ok(["cheap", "standard", "strong"].includes(role.tier), role.id);
+  }
+});
+
+test("template instructions are plain Markdown within the limit", () => {
+  for (const role of CATALOG.roles) {
+    const text = role.instructions;
+    assert.ok(text.trim() === text && text.length > 200, role.id);
+    assert.ok(text.length <= ROLE_INSTRUCTIONS_MAX, `${role.id}: ${text.length} characters`);
+    assert.doesNotMatch(text, /—|–|--/, role.id);
+    assert.match(text, /^## Report$/m, `${role.id} ends in a report`);
+  }
+});
+
+test("the roles that report findings rank them and point at the code", () => {
+  for (const id of ["reviewer", "bug-triager", "security-auditor"]) {
+    const text = catalogRole(id)!.instructions;
+    assert.match(text, /ranked Critical, then Important, then Minor/, id);
+    assert.match(text, /file:line/, id);
+    assert.match(text, /[Ee]vidence/, id);
+  }
+  assert.match(catalogRole("bug-triager")!.instructions, /^## Severity rubric$/m);
+});
+
+test("the orchestrator carries the default pipeline and ends its turn after handing off", () => {
+  const text = catalogRole("orchestrator")!.instructions;
+  assert.match(text, /^## Default pipeline$/m);
+  for (const role of ["Builder", "Reviewer", "Tester", "Bug triage", "Security auditor", "Publisher"]) assert.ok(text.includes(role), role);
+  assert.match(text, /After round 5, stop/);
+  assert.match(text, /end your turn\. Ensemble wakes you/);
+  assert.equal(catalogRole("orchestrator")!.canEdit, false);
+  assert.deepEqual(CATALOG.roles.filter((role) => role.leads).map((role) => role.id), ["orchestrator"], "the orchestrator is the one lead role");
+});
+
+test("roles the lead hands work to put their instructions before any skill and carry no skill that delegates", () => {
+  const delegating = ["requesting-code-review", "open-code-review-delegate", "delegate-research", "dispatching-parallel-agents", "subagent-driven-development", "iterate-pr", "finishing-a-development-branch"];
+  for (const id of delegating) assert.ok(catalogSkill(id), `${id} stays in the catalog`);
+  for (const role of CATALOG.roles.filter((item) => !item.leads)) {
+    assert.match(role.instructions, /^These instructions come before any skill: do not start sub-agents, and do not push, merge or release unless this role's instructions allow it and the person approved\.$/m, role.id);
+    for (const id of delegating) assert.ok(!role.skills.includes(id), `${role.id}: ${id}`);
+  }
+  assert.ok(catalogRole("orchestrator")!.skills.includes("delegate-research"));
+});
+
+test("the orchestrator hands the work off and starts a fresh builder after three rounds", () => {
+  const text = catalogRole("orchestrator")!.instructions;
+  assert.match(text, /From round 4, start a fresh Builder thread with `ensemble_delegate`/);
+  assert.doesNotMatch(text, /stronger model|You do not write the code yourself|clearly quicker/);
+  assert.match(text, /only when the person's message asks you to/);
+});
+
+test("the publisher never ships without the person's approval", () => {
+  const publisher = catalogRole("publisher")!;
+  assert.match(publisher.instructions, /Never push, open or update a pull request, merge, tag or release without the person's approval/);
+  assert.match(publisher.summary, /approves/);
+  assert.equal(publisher.mode, "always");
+});

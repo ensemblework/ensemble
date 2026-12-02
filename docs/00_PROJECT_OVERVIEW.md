@@ -243,7 +243,7 @@ The repository’s current license is [FSL-1.1-MIT](../LICENSE.md).
 | `Task`, `TaskPage`, `PageBoard`, `BoardLabel`, `PageRevision`, `PageTemplate` | Work and its documents, page-board/column membership, board-specific overview tiles, each board's labels (items keep the names), nesting, revisions, private templates |
 | `Person`, `PersonIdentity`, `Project`, `Repo`, `Deliverable`, project links | Saved context; external identities are separate from display names |
 | `Artifact`, `ArtifactChunk`, `Extraction`, `ContextSuppression` | Saved source content, extracted metadata, deletion suppressions. Vector/tsvector columns are unused |
-| `Skill`, `SkillVersion`, `SkillFeedback` | Current personal instruction (authoritative), versions, feedback |
+| `Skill`, `SkillVersion`, `SkillFeedback`, `AgentRole` | Current personal instruction (authoritative), versions, feedback; agent roles (instructions, skills, agent and model) |
 | `WorkspaceJob`, `Run`, `RunStep`, `Approval`, `AgentDecision`, `SessionHandoff` | Assignment, attempts, evidence, exact continuations; a Code tab turn's packet and completion states on its `Run`, and the handoff record a new agent session starts from |
 | `AssistantConversation`, `AssistantMessage`, `AssistantWorkflow` | Chat, tool proposals and receipts, dependent-write checkpoints |
 | `AssistantRoutine` | Scheduled assistant work, instruction, cadence, latest status and conversation; nullable `builtInKey` is unique per owner |
