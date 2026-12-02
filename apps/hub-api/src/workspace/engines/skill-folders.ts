@@ -10,13 +10,19 @@
  * the same kind of name (a repository's tracked `ensemble-context`). So Ensemble keeps a record of what
  * it wrote (`.ensemble/skills.json`, out of git) and touches only those folders, while they are as it
  * left them; never a folder git tracks, a link, or anything on a read-only turn.
+ *
+ * A library skill also gets the files beside its SKILL.md (references, prompts, scripts) when this
+ * computer's copy of the owner's skills has them (`withStoredFiles`, docs/26 §3.1), each checked
+ * against its git blob id and recorded with it.
  */
 import { createHash } from "node:crypto";
-import { lstat, readdir, realpath, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, readdir, realpath, rm, rmdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { SKILLS, type BundledSkill } from "@ensemble/prompts";
 import type { CodeEngine } from "@ensemble/shared-types";
+import { blobSha, readLocalCopy, skillFolderPath } from "@ensemble/skill-library/local";
 import { git } from "../../lib/git.js";
 import { skillInstructions } from "../../lib/skill-body.js";
 import { within } from "../guard.js";
@@ -71,8 +77,11 @@ const slug = (text: string) =>
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
-/** One skill as written: its folder's name (also its `name`), where it came from and its SKILL.md. */
-export type WrittenSkill = { name: string; source: "ensemble" | "owner"; id: string | null; description: string; sha256: string; text: string };
+/** A file beside a skill's SKILL.md: its path in the skill, its git blob id, and the file it is copied from. */
+export type SkillSibling = { path: string; sha: string; from: string };
+
+/** One skill as written: its folder's name (also its `name`), where it came from, its SKILL.md and the files beside it. */
+export type WrittenSkill = { name: string; source: "ensemble" | "owner"; id: string | null; description: string; sha256: string; text: string; files?: readonly SkillSibling[] };
 
 /** SKILL.md with only the frontmatter every agent accepts: name (the folder's), description, license, metadata. */
 function skillFile(input: { name: string; description: string; license?: string; metadata: Record<string, string>; body: string }): string {
@@ -127,17 +136,22 @@ export type SkillFolder = {
 const MANIFEST_DIR = [".ensemble"] as const;
 const MANIFEST_FILE = "skills.json";
 const MANIFEST_SCHEMA = "ensemble.skills.v1";
-const SKILL_NAME = /^(?:ensemble|owner)-[a-z0-9-]{1,80}$/;
+const SKILL_NAME = /^(?:ensemble|owner|library)-[a-z0-9-]{1,80}$/;
 /** Each skill folder (`.claude/skills`) → the folders Ensemble wrote there → the SHA-256 of the SKILL.md it wrote. */
 type Manifest = Record<string, Record<string, string>>;
+/** The same folders → the files Ensemble wrote beside each SKILL.md → their git blob ids. */
+type Siblings = Record<string, Record<string, Record<string, string>>>;
+
+/** A path inside the skill folder: relative, `/` separated, no `.` or `..` part. */
+const SIBLING_PATH = /^(?!\/)(?!.*(?:^|\/)\.\.?(?:\/|$))[^\\]{1,1024}$/;
 
 /** Ensemble's record of the skill folders it wrote here; null when there is none (or it cannot be read). */
-async function readManifest(root: string): Promise<Manifest | null> {
+async function readManifest(root: string): Promise<{ folders: Manifest; files: Siblings } | null> {
   if (!(await isFolder(join(root, ...MANIFEST_DIR)))) return null;
   const text = await readRegular(join(root, ...MANIFEST_DIR, MANIFEST_FILE));
   if (text === null) return null;
   try {
-    const parsed = JSON.parse(text) as { schema?: unknown; folders?: unknown };
+    const parsed = JSON.parse(text) as { schema?: unknown; folders?: unknown; files?: unknown };
     if (parsed.schema !== MANIFEST_SCHEMA || typeof parsed.folders !== "object" || parsed.folders === null) return null;
     const out: Manifest = {};
     for (const [rel, names] of Object.entries(parsed.folders)) {
@@ -145,16 +159,24 @@ async function readManifest(root: string): Promise<Manifest | null> {
       const kept = Object.entries(names).filter((entry): entry is [string, string] => SKILL_NAME.test(entry[0]) && typeof entry[1] === "string" && /^[0-9a-f]{64}$/.test(entry[1]));
       if (kept.length) out[rel] = Object.fromEntries(kept);
     }
-    return out;
+    const files: Siblings = {};
+    for (const [rel, names] of Object.entries(typeof parsed.files === "object" && parsed.files !== null ? parsed.files : {})) {
+      for (const [name, paths] of Object.entries(typeof names === "object" && names !== null ? names : {})) {
+        if (!out[rel]?.[name] || typeof paths !== "object" || paths === null) continue;
+        const kept = Object.entries(paths).filter((entry): entry is [string, string] => SIBLING_PATH.test(entry[0]) && entry[0] !== "SKILL.md" && typeof entry[1] === "string" && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(entry[1]));
+        if (kept.length) (files[rel] ??= {})[name] = Object.fromEntries(kept);
+      }
+    }
+    return { folders: out, files };
   } catch {
     return null;
   }
 }
 
-async function writeManifest(root: string, manifest: Manifest): Promise<void> {
+async function writeManifest(root: string, manifest: Manifest, files: Siblings): Promise<void> {
   const dir = await folderIn(root, MANIFEST_DIR);
   if (!dir) return;
-  await writeSafely(dir, MANIFEST_FILE, `${JSON.stringify({ schema: MANIFEST_SCHEMA, folders: manifest }, null, 2)}\n`);
+  await writeSafely(dir, MANIFEST_FILE, `${JSON.stringify({ schema: MANIFEST_SCHEMA, folders: manifest, ...(Object.keys(files).length ? { files } : {}) }, null, 2)}\n`);
   await excludeInGit(root, [`${MANIFEST_DIR.join("/")}/${MANIFEST_FILE}`], "Ensemble's record of the skills it wrote (Code tab)").catch(() => []);
 }
 
@@ -171,20 +193,113 @@ async function trackedIn(root: string, rel: string): Promise<Set<string> | null>
 }
 
 /** Ensemble's mark in a SKILL.md it wrote (`skillFile`). */
-const MARK = /^---\n[\s\S]*?^ {2}ensemble\.source: "(?:bundled|owner)"$[\s\S]*?^---$/m;
+const MARK = /^---\n[\s\S]*?^ {2}ensemble\.source: "(?:bundled|owner|library)"$[\s\S]*?^---$/m;
+
+/** A file's bytes, never through a link; null when it is not a regular file. */
+async function readBytes(path: string): Promise<Buffer | null> {
+  const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch(() => null);
+  if (!handle) return null;
+  try {
+    return (await handle.stat()).isFile() ? await handle.readFile() : null;
+  } finally {
+    await handle.close();
+  }
+}
+
+const blobOf = (bytes: Uint8Array, sha: string) => blobSha(bytes, sha.length === 64 ? "sha256" : "sha1");
+
+/** Every file under `dir` by path, or null when a link is among them. */
+async function filesUnder(dir: string, prefix = ""): Promise<string[] | null> {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => null);
+  if (!entries) return null;
+  const out: string[] = [];
+  for (const entry of entries) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isSymbolicLink()) return null;
+    if (entry.isDirectory()) {
+      const inner = await filesUnder(join(dir, entry.name), rel);
+      if (!inner) return null;
+      out.push(...inner);
+    } else out.push(rel);
+  }
+  return out;
+}
 
 /**
- * A skill folder as Ensemble left it, with its SKILL.md text: a real folder holding nothing but that
- * file, with the text Ensemble recorded writing (`sha`), or Ensemble's mark when there is no record at
- * all. Null for anything else: someone's own, or Ensemble's changed since.
+ * A skill folder as Ensemble left it, with its SKILL.md text: a real folder holding that file, with the
+ * text Ensemble recorded writing (`sha`) or Ensemble's mark when there is no record at all, and only the
+ * files beside it Ensemble recorded (`siblings`), each as it wrote it. Null for anything else: someone's
+ * own, or Ensemble's changed since.
  */
-async function asLeft(dir: string, sha: string | undefined, markCounts: boolean): Promise<string | null> {
+async function asLeft(dir: string, sha: string | undefined, markCounts: boolean, siblings: Record<string, string> = {}): Promise<string | null> {
   if (!(await isFolder(dir))) return null;
-  const entries = await readdir(dir).catch(() => null);
-  if (!entries || entries.some((name) => name !== "SKILL.md" && !/^\.SKILL\.md\.[0-9a-f]+\.tmp$/.test(name))) return null;
+  const entries = await filesUnder(dir);
+  if (!entries) return null;
+  for (const path of entries) {
+    if (path === "SKILL.md" || /(?:^|\/)\.[^/]+\.[0-9a-f]+\.tmp$/.test(path)) continue;
+    const want = siblings[path];
+    const bytes = want ? await readBytes(join(dir, ...path.split("/"))) : null;
+    if (!want || !bytes || blobOf(bytes, want) !== want) return null;
+  }
   const text = await readRegular(join(dir, "SKILL.md"));
   if (text === null) return null;
   return (sha ? sha256(text) === sha : markCounts && MARK.test(text)) ? text : null;
+}
+
+/**
+ * The files beside a skill's SKILL.md, from this computer's copy of the owner's skills: each the bytes its
+ * git blob id names, or left out. Files Ensemble wrote for an earlier turn and not wanted now go.
+ */
+async function writeSiblings(dir: string, wanted: readonly SkillSibling[], before: Record<string, string>): Promise<Record<string, string>> {
+  const written: Record<string, string> = {};
+  for (const file of wanted) {
+    const parts = file.path.split("/");
+    if (file.path === "SKILL.md" || !SIBLING_PATH.test(file.path)) continue;
+    const parent = await folderIn(dir, parts.slice(0, -1));
+    if (!parent) continue;
+    const target = join(parent, parts[parts.length - 1]!);
+    const current = await readBytes(target);
+    if (current && blobOf(current, file.sha) === file.sha) {
+      written[file.path] = file.sha;
+      continue;
+    }
+    if (current === null && (await lstat(target).then(() => true, () => false))) continue;
+    const bytes = await readBytes(file.from);
+    if (!bytes || blobOf(bytes, file.sha) !== file.sha) continue;
+    await writeSafely(parent, parts[parts.length - 1]!, bytes);
+    written[file.path] = file.sha;
+  }
+  for (const path of Object.keys(before)) {
+    if (path in written) continue;
+    const parts = path.split("/");
+    await rm(join(dir, ...parts), { force: true }).catch(() => undefined);
+    // Folders it leaves empty go too; one with anything else in it stays.
+    for (let depth = parts.length - 1; depth > 0; depth -= 1) {
+      if (!(await rmdir(join(dir, ...parts.slice(0, depth))).then(() => true, () => false))) break;
+    }
+  }
+  return written;
+}
+
+/**
+ * Gives each library skill of a turn the files beside its SKILL.md that this computer's copy of the
+ * owner's skills in `root` holds (remote/skills.ts), by the skill's id. Skills without any are left as they are.
+ */
+export async function withStoredFiles(skills: readonly WrittenSkill[], root: string): Promise<WrittenSkill[]> {
+  if (!skills.some((skill) => skill.id)) return [...skills];
+  const copy = await readLocalCopy(root).catch(() => null);
+  if (!copy?.spaces.size) return [...skills];
+  return skills.map((skill) => {
+    if (!skill.id) return skill;
+    for (const space of copy.spaces.values()) {
+      const stored = space.skills.find((row) => row.id === skill.id);
+      const files = stored?.files?.filter((file) => file.ok) ?? [];
+      if (!stored || !files.length) continue;
+      const folder = skillFolderPath(copy, space, stored);
+      return { ...skill, files: files.map((file) => ({ path: file.path, sha: file.sha, from: join(folder, ...file.path.split("/")) })) };
+    }
+    return skill;
+  });
 }
 
 /**
@@ -204,8 +319,10 @@ export async function writeSkillFolder(root: string, engine: string, skills: rea
   const target = join(real, ...parts);
   if (real === resolve(home) || skillRootsHere(home).some((own) => within(own, target))) return null;
   const rel = parts.join("/");
-  const manifest = await readManifest(real);
+  const record = await readManifest(real);
+  const manifest = record?.folders ?? null;
   const before = manifest?.[rel] ?? {};
+  const filesBefore = record?.files[rel] ?? {};
   if (!skills.length && !Object.keys(before).length) return null;
   const folder = await folderIn(real, parts);
   if (!folder) return null;
@@ -213,31 +330,38 @@ export async function writeSkillFolder(root: string, engine: string, skills: rea
   const tracked = await trackedIn(real, rel);
   const wanted = new Set(skills.map((skill) => skill.name));
   const now: Record<string, string> = {};
+  const filesNow: Record<string, Record<string, string>> = {};
   for (const [name, sha] of Object.entries(before)) {
     if (wanted.has(name) || !tracked || tracked.has(name)) continue;
-    if ((await asLeft(join(folder, name), sha, false)) !== null) await rm(join(folder, name), { recursive: true, force: true });
+    if ((await asLeft(join(folder, name), sha, false, filesBefore[name])) !== null) await rm(join(folder, name), { recursive: true, force: true });
   }
   const written: WrittenSkill[] = [];
   for (const skill of skills) {
     if (!SKILL_NAME.test(skill.name) || tracked?.has(skill.name)) continue;
-    const dir = join(folder, skill.name);
+    let dir = join(folder, skill.name);
     if (await lstat(dir).then(() => true, () => false)) {
-      const text = tracked ? await asLeft(dir, before[skill.name], manifest === null) : null;
+      const text = tracked ? await asLeft(dir, before[skill.name], manifest === null, filesBefore[skill.name]) : null;
       if (text === null) continue;
       if (text !== skill.text) await writeSafely(dir, "SKILL.md", skill.text);
     } else {
       const made = await folderIn(folder, [skill.name]);
       if (!made) continue;
+      dir = made;
       await writeSafely(made, "SKILL.md", skill.text);
     }
     now[skill.name] = sha256(skill.text);
+    const siblings = skill.files?.length || filesBefore[skill.name] ? await writeSiblings(dir, skill.files ?? [], filesBefore[skill.name] ?? {}) : {};
+    if (Object.keys(siblings).length) filesNow[skill.name] = siblings;
     written.push(skill);
   }
-  if (JSON.stringify(now) !== JSON.stringify(before)) {
+  if (JSON.stringify(now) !== JSON.stringify(before) || JSON.stringify(filesNow) !== JSON.stringify(filesBefore)) {
     const next: Manifest = { ...(manifest ?? {}) };
+    const nextFiles: Siblings = { ...(record?.files ?? {}) };
     if (Object.keys(now).length) next[rel] = now;
     else delete next[rel];
-    await writeManifest(real, next);
+    if (Object.keys(filesNow).length) nextFiles[rel] = filesNow;
+    else delete nextFiles[rel];
+    await writeManifest(real, next, nextFiles);
   }
   const excluded = written.length ? await excludeInGit(real, written.map((skill) => `${rel}/${skill.name}/`), "Ensemble's skills for the agent (Code tab)").catch(() => []) : [];
   return { folder, rel, skills: written, excluded };

@@ -4,15 +4,15 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Download, ExternalLink, Laptop, LogIn, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
-import { AGENT_APP_INFO, appWithoutAgent, claudeUpdateNote, SUBSCRIPTION_INFO, SUBSCRIPTION_PROVIDERS, type AgentApp, type Settings, type SubscriptionAgent, type SubscriptionProvider, type UsageWindow, usageKind } from "@ensemble/shared-types";
+import { useEffect, useId, useState } from "react";
+import { AGENT_APP_INFO, appWithoutAgent, claudeUpdateNote, SUBSCRIPTION_INFO, SUBSCRIPTION_PROVIDERS, type AgentApp, type Settings, type SubscriptionAgent, type SubscriptionProvider, type UsageWindow } from "@ensemble/shared-types";
 import { api, type SubscriptionComputer, type SubscriptionsView } from "@/lib/api";
 import { relative } from "@/lib/format";
 import { useNow } from "@/lib/plan-usage";
-import { PlanWindowRow } from "../usage/plan-usage";
+import { PlanWindowRows } from "../usage/plan-usage";
 import { modelFacts } from "@/lib/engine-models";
 import { useToast } from "../toast";
-import { cx, InfoTip, Spinner, Skeleton, Tag } from "../ui";
+import { cx, Spinner, Skeleton, Tag } from "../ui";
 import { ConnectComputerButton } from "./connect-computer";
 import { navigateSettings, useSettingsLocation } from "./url-state";
 import { SubscriptionsDialog } from "./subscriptions-dialog";
@@ -59,12 +59,6 @@ const viaText = (agent: SubscriptionAgent): string => {
   return `via ${program}${agent.version ? ` ${agent.version}` : ""}`;
 };
 
-/** The agent's app is on the computer and the agent is not: what Set up does there, for the ⓘ. */
-const SET_UP_INFO: Record<AgentApp, (computer: string) => string> = {
-  "cursor-app": (computer) => `Set up runs Cursor's own installer on ${computer}, as the app's cursor agent command does, then Cursor's sign-in in a terminal window there. The agent in the app's Agents window works only inside the app.`,
-  "vscode-copilot": (computer) => `Copilot in VS Code runs inside VS Code. Set up installs GitHub's Copilot CLI on ${computer} (with WinGet on Windows), then Copilot's sign-in in a terminal window there.`,
-};
-
 /** `app`: the agent's app found on the computer without the agent ("Cursor app found. Set up its agent"). */
 export function statusOf(agent: SubscriptionAgent | null, app: AgentApp | null = null): { tone: "green" | "orange" | "gray" | "blue"; text: string } {
   if (!agent) return app ? { tone: "orange", text: "Needs setup" } : { tone: "gray", text: "Not on this computer" };
@@ -87,10 +81,8 @@ function defaultModel(agent: SubscriptionAgent): string {
 export function UsageBars({ windows, label }: { windows: UsageWindow[]; label: string }) {
   const now = useNow();
   return (
-    <div className="space-y-2" aria-label={`${label} usage`} data-testid="subscription-limits">
-      {windows.map((window) => (
-        <PlanWindowRow key={window.id} window={{ ...window, kind: usageKind(window), ensemble: null }} now={now} />
-      ))}
+    <div className="space-y-1.5" role="group" aria-label={`${label} usage`} data-testid="subscription-limits">
+      <PlanWindowRows windows={windows} now={now} />
     </div>
   );
 }
@@ -119,20 +111,20 @@ export function SubscriptionTile({
   app?: AgentApp | null;
   onSetUp?: () => void;
   settingUp?: boolean;
-  /** In the Manage dialog: every model, and what the plan is. */
+  /** Show the plan requirements and installed program in Manage subscriptions. */
   full?: boolean;
 }) {
   const info = SUBSCRIPTION_INFO[id];
   const status = statusOf(agent, app);
   const using = tiersUsing(settings, id);
+  const factsId = useId();
   const [model, setModel] = useState<string>(() => (agent ? defaultModel(agent) : "default"));
   useEffect(() => {
     if (agent && !agent.models.some((row) => row.id === model)) setModel(defaultModel(agent));
   }, [agent, model]);
   const usable = Boolean(agent && computer?.online && computer.ready && agent.signedIn !== false && !agent.problem);
   const chosen = agent?.models.find((row) => row.id === model) ?? null;
-  // Cost and context sizes, where the agent reports them (GitHub Copilot).
-  const facts = chosen && (chosen.cost || chosen.contexts?.length) ? modelFacts(chosen) : "";
+  const facts = full ? modelFacts(chosen) : "";
   return (
     <div className="tile flex min-w-0 flex-col gap-3 rounded-xl bg-raised p-3.5" data-subscription={id} data-state={agent ? (agent.signedIn === false ? "signed-out" : "found") : app ? "setup" : "missing"}>
       <div className="flex items-start gap-3">
@@ -142,43 +134,27 @@ export function SubscriptionTile({
             <span className="text-[14px] font-semibold">{info.label}</span>
             <Tag tone={status.tone}>{status.text}</Tag>
           </div>
-          <div className="mt-0.5 truncate text-[12px] text-muted">{agent ? viaText(agent) : info.plan}</div>
+          {full ? <p className="mt-0.5 text-[12px] text-muted">Works with {info.plan}.</p> : null}
+          {full && agent ? <p className="text-[12px] text-faint">{viaText(agent)}</p> : null}
         </div>
       </div>
       {agent?.problem ? <p className="text-[12px] text-warn">{agent.problem}</p> : null}
       {agent && id === "claude-code" && claudeUpdateNote(agent.version) ? <p className="text-[12px] text-muted" data-testid="subscription-update-note">{claudeUpdateNote(agent.version)}</p> : null}
       {agent?.limits?.length ? <UsageBars windows={agent.limits} label={info.label} /> : null}
-      {agent ? (
-        <div className="flex flex-wrap gap-1" aria-label={`${info.label} models`}>
-          {(full ? agent.models : agent.models.slice(0, 6)).map((row) => (
-            <button
-              key={row.id}
-              type="button"
-              title={modelFacts(row) || row.id}
-              onClick={() => setModel(row.id)}
-              aria-pressed={row.id === model}
-              className={cx(
-                "rounded-full border px-2 py-0.5 text-[11.5px] transition-colors",
-                row.id === model ? "border-accent bg-[var(--accent-soft)] text-ink" : "border-line text-muted hover:border-line-strong hover:text-ink",
-              )}
-            >
-              {row.label}
-            </button>
-          ))}
-          {!full && agent.models.length > 6 ? <span className="px-1 py-0.5 text-[11.5px] text-faint">+{agent.models.length - 6} more in the tier pickers</span> : null}
-          {facts ? <p className="w-full px-0.5 text-[11.5px] text-faint" data-testid="subscription-model-facts">{chosen!.label}: {facts}</p> : null}
+      {agent?.models.length ? (
+        <div>
+          <select className="field w-full truncate" aria-label={`${info.label} model`} aria-describedby={facts ? factsId : undefined} value={model} onChange={(event) => setModel(event.target.value)}>
+            {agent.models.map((row) => <option key={row.id} value={row.id}>{row.label}</option>)}
+          </select>
+          {facts ? <p id={factsId} className="mt-1 text-[12px] text-muted" data-testid="subscription-model-facts">{facts}</p> : null}
         </div>
       ) : app ? (
-        <p className="flex items-center gap-1 text-[12px] text-muted" data-testid="subscription-app-found">
-          {AGENT_APP_INFO[app].name} found. Set up {AGENT_APP_INFO[app].setsUp}.
-          <InfoTip text={SET_UP_INFO[app](computer?.name ?? "your computer")} />
+        <p className="text-[12px] text-muted" data-testid="subscription-app-found">
+          {AGENT_APP_INFO[app].name} found. Setup installs {AGENT_APP_INFO[app].setsUp} and opens sign-in on {computer?.name ?? "your computer"}.
         </p>
-      ) : (
-        <p className="text-[12px] text-muted">Needs {info.program}.</p>
-      )}
-      {full ? <p className="text-[12px] text-faint">Works with {info.plan}.</p> : null}
+      ) : full && !agent ? <p className="text-[12px] text-muted">Needs {info.program}.</p> : null}
       <div className="mt-auto flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[11.5px] text-faint">{using.length ? `In use: ${using.join(", ")}` : ""}</span>
+        {using.length ? <span className="text-[12px] text-muted">In use: {using.join(", ")}</span> : null}
         <div className="flex flex-wrap items-center gap-1.5">
           {!agent && id === "antigravity" ? (
             // Antigravity has nothing to install by hand: Sign in installs Google's agent, then opens Google's sign-in.
@@ -205,7 +181,7 @@ export function SubscriptionTile({
               disabled={!usable}
               onClick={() => patch({ models: Object.fromEntries(TIER_IDS.map((tier) => [tier, { provider: id, model, effort: "default", ...(settings.models[tier].context === "long_context" ? { context: "default" } : {}) }])) })}
             >
-              {using.length === TIER_IDS.length && TIER_IDS.every((tier) => settings.models[tier].model === model) ? <Check size={11} aria-hidden /> : null} Use for everything
+              {using.length === TIER_IDS.length && TIER_IDS.every((tier) => settings.models[tier].model === model) ? <Check size={11} aria-hidden /> : null} Use for all tiers
             </button>
           ) : null}
         </div>
@@ -278,7 +254,7 @@ export function SubscriptionsCard({ settings, patch }: { settings: Settings; pat
     />
   );
   const checkButton = computer ? (
-    <button type="button" className="btn shrink-0" onClick={() => check.mutate()} disabled={check.isPending || !computer.online || !computer.ready} title="Look for subscriptions on this computer again">
+    <button type="button" className="btn shrink-0" onClick={() => check.mutate()} disabled={check.isPending || !computer.online || !computer.ready}>
       {check.isPending ? <Spinner /> : <RefreshCw size={14} aria-hidden />} Check again
     </button>
   ) : null;
@@ -286,13 +262,11 @@ export function SubscriptionsCard({ settings, patch }: { settings: Settings; pat
     <div className="rounded-xl border border-line bg-panel p-4" data-testid="subscriptions-card">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="flex items-center gap-1.5 text-[14.5px] font-semibold" data-jump-label="Your AI subscriptions">
+          <h3 className="text-[14.5px] font-semibold" data-jump-label="Your AI subscriptions">
             Your AI subscriptions
-            <InfoTip text="Use the Claude, ChatGPT, Cursor or Copilot plan you already pay for. It runs on your own computer with your own sign-in, so the assistant, @ensemble on pages and the rest of Ensemble's AI cost you nothing extra here." />
           </h3>
-          <p className="mt-0.5 text-[12.5px] text-muted">Plans you already pay for, on your own computer.</p>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex max-w-full flex-wrap items-center gap-1.5">
           {checkButton}
           <button type="button" className="btn shrink-0" aria-haspopup="dialog" onClick={() => navigateSettings({ dialog: "subscriptions" })} data-testid="subscriptions-manage">
             Manage subscriptions
@@ -306,8 +280,7 @@ export function SubscriptionsCard({ settings, patch }: { settings: Settings; pat
           <div className="flex min-w-0 items-start gap-3">
             <Laptop size={18} className="mt-0.5 shrink-0 text-muted" aria-hidden />
             <div className="min-w-0 text-[12.5px] text-muted">
-              <div className="text-[13.5px] font-medium text-ink">Connect your computer first</div>
-              Install Ensemble on the computer that has the Claude or ChatGPT app and sign in with this account. Its subscriptions then show up here.
+              Sign in to Ensemble on the computer where you use your AI plan.
             </div>
           </div>
           <ConnectComputerButton className="btn-primary" />
@@ -322,7 +295,7 @@ export function SubscriptionsCard({ settings, patch }: { settings: Settings; pat
             </div>
           ) : computer.online && computer.ready ? (
             <p className="mt-3 text-[12.5px] text-muted" data-testid="subscriptions-none-found">
-              None found on {computer.name} yet. Manage subscriptions shows every plan Ensemble can use and how to add it.
+              No subscriptions found on {computer.name}. Open Manage subscriptions to set one up.
             </p>
           ) : null}
         </>

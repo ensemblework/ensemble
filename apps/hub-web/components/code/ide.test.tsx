@@ -107,7 +107,10 @@ test("a run's review opens its first changed file in the editor, with the review
     assert.ok(view.host.querySelector('[data-testid="review-editor"]'), "the editor");
     assert.ok(view.host.querySelector(".cm-chunkBar-agent"), "the agent's change, with its actions");
     assert.ok(view.host.querySelector('aside[aria-label="Sessions"] [data-testid="agent-sessions"]'), "the sessions on the left");
-    assert.ok(view.host.querySelector('aside[aria-label="Side panel"]'), "the panel on the right");
+    const panel = view.host.querySelector('aside[aria-label="Side panel"]')!;
+    assert.match(view.host.querySelector('aside[aria-label="Sessions"]')?.textContent ?? "", /This server/);
+    assert.doesNotMatch(panel.textContent ?? "", /This server/);
+    assert.match(panel.querySelector('[title="/work/app"]')?.textContent ?? "", /app.*ensemble\/job-1/);
     await act(async () => view.host.querySelector<HTMLButtonElement>('aside[aria-label="Side panel"] [aria-label^="Explorer"]')!.click());
     await settle(4);
     assert.ok(view.host.textContent?.includes("README.md"), "the folder, from the computer");
@@ -160,7 +163,7 @@ test("F4 shows the whole file, Ctrl+B hides the sessions and Ctrl+Alt+B the pane
     assert.ok(view.host.querySelector('aside[aria-label="Sessions"]'));
     await press("b", { ctrlKey: true, code: "KeyB" });
     assert.equal(view.host.querySelector('aside[aria-label="Sessions"]'), null);
-    assert.ok(view.host.querySelector('button[aria-label="Show the sessions"]'), "a button at the tab row brings them back");
+    assert.ok(view.host.querySelector('button[aria-label="Show the sessions · This server"]'), "a button at the tab row brings them back");
     assert.ok(view.host.querySelector('aside[aria-label="Side panel"]'));
     await press("b", { ctrlKey: true, altKey: true, code: "KeyB" });
     assert.equal(view.host.querySelector('aside[aria-label="Side panel"]'), null);
@@ -216,6 +219,11 @@ test("on a phone the editor opens unobstructed, and choosing a file closes the p
   try {
     assert.equal(view.host.querySelector('aside[aria-label="Side panel"]'), null);
     assert.equal(view.host.querySelector('aside[aria-label="Sessions"]'), null);
+    const computer = view.host.querySelector<HTMLButtonElement>('[aria-label="Show the sessions · This server"]')!;
+    assert.equal(computer.textContent?.trim(), "This server");
+    await act(async () => computer.click());
+    assert.match(view.host.querySelector('aside[aria-label="Sessions"]')?.textContent ?? "", /This server/);
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[aria-label="Hide the sessions"]')!.click());
     await act(async () => view.host.querySelector<HTMLButtonElement>('button[aria-label="Show the panel"]')!.click());
     await settle();
     assert.ok(view.host.querySelector('aside[aria-label="Side panel"]'));

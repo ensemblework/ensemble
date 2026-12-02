@@ -16,11 +16,12 @@ const RUN = "/home/me/ensemble-workspace/runs/082db2b5-7f47-467a-ae2a-d3c265595b
 function server(answers: Record<string, unknown>) {
   const asked: string[] = [];
   const real = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     asked.push(url);
     const path = url.replace(/^https?:\/\/[^/]+/, "").split("?")[0]!;
-    const answer = answers[path] ?? (path === "/api/settings" ? { settings: { ideTheme: { activeId: "builtin:ensemble-default", favourites: [] } } } : {});
+    const route = path.endsWith("/code") && init?.body ? `${path}:${JSON.parse(String(init.body)).path}` : path;
+    const answer = answers[route] ?? (path === "/api/settings" ? { settings: { ideTheme: { activeId: "builtin:ensemble-default", favourites: [] } } } : {});
     return new Response(JSON.stringify(answer), { status: 200, headers: { "Content-Type": "application/json" } });
   }) as typeof fetch;
   return { asked, restore: () => void (globalThis.fetch = real) };
@@ -109,6 +110,63 @@ test("Ctrl+Shift+= scales the threads, as in a repository's window", async () =>
       });
     }
     assert.equal(scaled(), "1.15");
+  } finally {
+    await view.done();
+    fake.restore();
+  }
+});
+
+test("the selected computer appears once on the left, switches its reviews, and can be found with the sessions collapsed", async () => {
+  const devices = [
+    { id: "studio", name: "Studio Mac", online: true, capabilities: { code: true } },
+    { id: "lab", name: "Lab workstation", online: true, capabilities: { code: true } },
+  ];
+  const thread = { id: "t-studio", title: "Plan the sampler", createdAt: "2026-10-28T07:00:00Z", updatedAt: "2026-10-28T07:00:00Z", turns: 0, last: null, place: { deviceId: "studio", deviceName: "Studio Mac", folder: null, workdir: null } };
+  const review = { id: "r1", title: "Check the sampler", repoPath: "/work/sampler", branch: "audio", createdAt: "2026-10-28T07:00:00Z", completedAt: null, added: 2, removed: 1 };
+  const fake = server({
+    "/api/shell": { hostCode: false },
+    "/api/devices": { devices },
+    "/api/agent/threads": { threads: [thread] },
+    "/api/agent/threads/t-studio": { thread, turns: [] },
+    "/api/devices/studio/code:/api/code/reviews": { reviews: [review] },
+    "/api/devices/lab/code:/api/code/reviews": { reviews: [] },
+  });
+  const view = await mount({ hostCode: false });
+  try {
+    const sessions = view.host.querySelector('[aria-label="Sessions"]')!;
+    const panel = view.host.querySelector('[aria-label="Side panel"]')!;
+    const switcher = sessions.querySelector<HTMLButtonElement>('[data-testid="machine-switch"]')!;
+    assert.equal(switcher.textContent?.trim(), "Studio Mac");
+    assert.doesNotMatch(sessions.textContent ?? "", /Agents/);
+    assert.doesNotMatch(panel.textContent ?? "", /Studio Mac/);
+    await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label^="Changes to review"]')!.click());
+    const link = panel.querySelector('a[href="/code/review?device=studio&review=r1"]')!;
+    assert.match(link.textContent ?? "", /sampler · audio/);
+    assert.doesNotMatch(panel.textContent ?? "", /Studio Mac/);
+    await act(async () => sessions.querySelector<HTMLButtonElement>('[data-testid="agent-session"]')!.click());
+    const threadPlace = view.host.querySelector(':not(.hidden) > [data-testid="agent-view"] [data-testid="agent-placebar"]')!;
+    assert.doesNotMatch(threadPlace.textContent ?? "", /Studio Mac/);
+    await act(async () => switcher.click());
+    const options = document.querySelectorAll<HTMLButtonElement>('[aria-label="Computers"] [role="option"]');
+    assert.equal(options[0]?.getAttribute("aria-selected"), "true");
+    assert.match(options[1]?.textContent ?? "", /Lab workstation/);
+    await act(async () => options[1]!.click());
+    assert.match(switcher.textContent ?? "", /Lab workstation/);
+    assert.ok(view.host.querySelector('[data-thread-tab="t-studio"][aria-selected="true"]'), "switching computers keeps the open thread");
+    assert.match(threadPlace.textContent ?? "", /Thread on Studio Mac/);
+    assert.equal(panel.querySelector('a[href*="review=r1"]'), null);
+    assert.ok(view.host.querySelector('[data-testid="agent-folder"]'), "the working folder control is separate");
+
+    await act(async () => sessions.querySelector<HTMLButtonElement>('[aria-label="Hide the sessions"]')!.click());
+    const reopen = view.host.querySelector<HTMLButtonElement>('[aria-label="Show the sessions · Lab workstation"]')!;
+    assert.equal(reopen.textContent?.trim(), "Lab workstation");
+    await act(async () => reopen.click());
+    assert.equal(view.host.querySelector('[aria-label="Sessions"] [data-testid="machine-switch"]')?.textContent?.trim(), "Lab workstation");
+    const reopened = view.host.querySelector<HTMLButtonElement>('[data-testid="machine-switch"]')!;
+    await act(async () => reopened.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Computers"] [role="option"]')!.click());
+    assert.ok(view.host.querySelector('[data-thread-tab="t-studio"][aria-selected="true"]'));
+    assert.doesNotMatch(threadPlace.textContent ?? "", /Studio Mac/);
   } finally {
     await view.done();
     fake.restore();

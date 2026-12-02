@@ -12,6 +12,7 @@ import { accountIdOf, ownsOpenSpace, settingsUserOf } from "../lib/auth.js";
 import { sharedWithMe } from "../sharing/store.js";
 import { sseHub } from "../lib/sse.js";
 import { lockUserTransaction } from "../lib/user-lock.js";
+import { notifySkillsChanged } from "../skills/notify.js";
 
 /** Not a UUID check: the local and desktop account id is "local". Ownership is checked by `mine`. */
 const Id = z.string().trim().min(1).max(64);
@@ -102,6 +103,7 @@ export async function spacesRoutes(app: FastifyInstance): Promise<void> {
     }
     await prisma.user.update({ where: { id: accountIdOf(request) }, data: { lastSpaceId: spaceId } });
     await appendLedger({ userId: accountIdOf(request), actor: "me", action: "space.create", payload: { spaceId, templateId: template.id, settings: body.settings.mode } });
+    notifySkillsChanged(spaceId);
     setSpaceCookie(reply, request, spaceId);
     const listed = await listSpaces(prisma, accountIdOf(request));
     return reply.code(201).send({ space: listed.spaces.find((row) => row.id === spaceId), activeId: spaceId });
@@ -132,6 +134,7 @@ export async function spacesRoutes(app: FastifyInstance): Promise<void> {
         data: { ...(body.name !== undefined ? { spaceName: body.name } : {}), ...(body.icon !== undefined ? { spaceIcon: body.icon } : {}) },
       });
     });
+    if (body.name !== undefined) notifySkillsChanged(id);
     const listed = await listSpaces(prisma, accountIdOf(request));
     return { space: listed.spaces.find((row) => row.id === id) };
   });
@@ -161,6 +164,7 @@ export async function spacesRoutes(app: FastifyInstance): Promise<void> {
     sseHub.close(id);
     await prisma.user.updateMany({ where: { id: accountIdOf(request), lastSpaceId: id }, data: { lastSpaceId: null } });
     await appendLedger({ userId: accountIdOf(request), actor: "me", action: "space.delete", payload: { spaceId: id } });
+    notifySkillsChanged(id, accountIdOf(request));
     if (request.userId === id) setSpaceCookie(reply, request, null);
     return reply.code(204).send();
   });

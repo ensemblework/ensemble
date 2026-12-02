@@ -132,6 +132,12 @@ test("the list shows each file with its kind, size and source, and hosted usage 
   const view = await mount(<FilesScreen />, (call) => (call.url.pathname === "/api/documents" ? { files: FILES, usage: HOSTED } : undefined));
   try {
     await waitFor(() => Boolean(document.querySelector('[data-file-row="f2"]')), "the files");
+    const heading = document.querySelector("h1");
+    assert.equal(heading?.textContent, "Files");
+    assert.ok(heading?.classList.contains("sr-only"), "the shell supplies the visible title");
+    const controls = document.querySelector('[role="group"][aria-label="File controls"]')!;
+    assert.ok(controls.querySelector('input[type="search"]'));
+    assert.ok(controls.contains(button(/^Upload$/)));
     assert.match(document.querySelector('[data-testid="file-usage"]')?.textContent ?? "", /4 of 10 files · 18 MB of 50 MB/);
     const budget = document.querySelector<HTMLAnchorElement>('[data-file-row="f2"]')!;
     assert.equal(budget.getAttribute("href"), "/files/f2");

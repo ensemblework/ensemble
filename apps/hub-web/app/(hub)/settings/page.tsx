@@ -12,7 +12,7 @@ import type { SettingsHit } from "@/components/settings/settings-search";
 import { navigateSettings, useSettingsLocation, type SettingsTab } from "@/components/settings/url-state";
 import { confirmLeaveSettings, hasUnsaved } from "@/components/settings/unsaved";
 import { useToast } from "@/components/toast";
-import { PageHeader, SkeletonRows } from "@/components/ui";
+import { SkeletonRows } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
 import { useSpaceAccess } from "@/lib/access";
 import { useClientPlatform } from "@/lib/platform";
@@ -304,15 +304,8 @@ export default function SettingsPage() {
     // clip, not hidden: nothing (a jump, a focused field) can scroll this frame, which a person could not scroll back.
     <div className="frame-clip absolute inset-0">
       <div ref={mainRef} className="relative h-full overflow-y-auto" data-settings-main>
-        <div className="settings-shell mx-auto w-full px-4 pb-16 pt-6 sm:px-6 lg:px-10 lg:pt-8">
-          <PageHeader
-            title="Settings"
-            actions={
-              <span className="text-[12px] text-muted" aria-live="polite">
-                {saveError ? <><span role="alert">{saveError}</span> <button type="button" className="btn" onClick={() => void flush()}>Retry save</button></> : saving === "saving" ? "Saving…" : saving === "saved" ? "All settings saved" : ""}
-              </span>
-            }
-          />
+        <div className="settings-shell mx-auto w-full px-4 pb-16 pt-2 sm:px-6 lg:px-10 lg:pt-5">
+          <h1 className="sr-only">Settings</h1>
           {access.guest ? (
             <div className="mb-5 rounded-lg border border-line bg-panel px-4 py-3 text-[12.5px] leading-5 text-muted">
               You&apos;re in {access.owner ?? "someone"}&apos;s space. Settings here are your own: your theme, models, keys, notifications and
@@ -330,6 +323,9 @@ export default function SettingsPage() {
               className="min-w-0 max-w-[760px] space-y-5"
               data-settings-tab={location.tab}
             >
+              <div aria-live="polite" hidden={!saveError && saving === "idle"} className="text-right text-[12px] text-muted">
+                {saveError ? <><span role="alert">{saveError}</span> <button type="button" className="btn" onClick={() => void flush()}>Retry save</button></> : saving === "saving" ? "Saving…" : saving === "saved" ? "All settings saved" : null}
+              </div>
               {!props ? (
                 <SkeletonRows count={6} />
               ) : location.tab === "appearance" ? (

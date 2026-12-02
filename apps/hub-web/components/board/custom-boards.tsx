@@ -21,7 +21,7 @@ export function CustomBoards() {
   const [creating, setCreating] = useState(false);
   if (inItemView()) return null;
   return <section className="custom-boards" aria-label="Your boards">
-    <header><div><span className="cb-eyebrow">A SPACE FOR EACH KIND OF WORK</span><h2>Your boards</h2></div>
+    <header><h2>Your boards</h2>
       {access.ready && access.canEdit && <button type="button" className="btn" onClick={() => setCreating(true)}><Plus size={15} />New board</button>}
     </header>
     {boards.isError ? <LoadError what="your boards" error={boards.error} onRetry={() => void boards.refetch()} /> : boards.isPending ? <p className="text-[13px] text-muted" role="status">Loading your boards…</p> : <div className="cb-grid">
@@ -30,7 +30,7 @@ export function CustomBoards() {
         <h3>{board.title}</h3><p>{board.description || `${plural(board.pageCount, "page")} · ${plural(board.columns.length, "column")}`}</p>
         <div className="cb-column-preview">{board.columns.slice(0, 5).map((column) => <span key={column.id} data-board-color={column.color}><i />{column.name}</span>)}</div>
       </Link>)}
-      {access.ready && access.canEdit && <button type="button" className="cb-new-card" onClick={() => setCreating(true)}><Plus size={22} /><strong>Create a board</strong><span>Research, learning, personal…</span></button>}
+      {access.ready && access.canEdit && <button type="button" className="cb-new-card" onClick={() => setCreating(true)}><Plus size={22} /><strong>Create a board</strong></button>}
       {!boards.data.boards.length && !access.canEdit && <p className="text-[13px] text-muted">No custom boards in this space.</p>}
     </div>}
     {creating && <BoardSettings onClose={() => setCreating(false)} />}

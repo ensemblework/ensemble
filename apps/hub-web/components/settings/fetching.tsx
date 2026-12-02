@@ -38,8 +38,7 @@ export function FetchSection({ settings, patch }: { settings: Settings; patch: P
   return (
     <SectionCard
       title="Sync people"
-      description={last && new Date(last).getTime() <= Date.now() ? `Contact details from your connected apps. Last synced ${friendlyDateTime(last)}.` : "Contact details from your connected apps. No sync yet."}
-      info="Sync when you need it: it reads contact details only. Messages, files and other items are saved only when you ask the assistant or upload them."
+      description={`Only contact details from connected apps. ${last && new Date(last).getTime() <= Date.now() ? `Last synced ${friendlyDateTime(last)}.` : "No sync yet."}`}
       actions={
         <button type="button" className="btn-primary" onClick={() => syncAll.mutate()} disabled={syncAll.isPending}>
           <FetchGlyph active={syncAll.isPending} slot="connector.sync" size={12} /> Sync people

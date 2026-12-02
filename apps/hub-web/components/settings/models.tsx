@@ -8,9 +8,9 @@ import { KeyRound } from "lucide-react";
 import Link from "next/link";
 import { CLOUD_OFFERS, INCLUDED_LABEL, INCLUDED_PROVIDER, isCloudAgent, isSubscriptionProvider, SUBSCRIPTION_INFO, type IncludedUsage, type ModelMeta, type ModelProvider, type Settings, type SubscriptionAgent } from "@ensemble/shared-types";
 import { api, type Complexity, type ModelCatalog } from "@/lib/api";
-import { relative } from "@/lib/format";
+import { plural, relative } from "@/lib/format";
 import { contextSizes } from "@/lib/engine-models";
-import { includedBlocked, includedLocalOnly, includedNote, resetDay, useIncludedUsage, wholeCredits } from "@/lib/included";
+import { includedBlocked, includedLocalOnly, includedNote, resetDay, tierModelName, useIncludedUsage, wholeCredits } from "@/lib/included";
 import { IncludedLocalOnly } from "@/components/metrics/included-credits";
 import { useQuotaMarks } from "@/lib/model-quota";
 import { FetchGlyph } from "@/components/motion/slot";
@@ -26,12 +26,20 @@ import { navigateSettings, useSettingsLocation } from "./url-state";
 type Patch = (patch: Record<string, unknown>) => void;
 type Props = { settings: Settings; patch: Patch };
 
-export const TIERS: Array<{ id: Complexity; label: string; hint: string }> = [
-  { id: "easy", label: "Low model", hint: "Replies, triage, small edits. Also the default for the chat and for fetch triage." },
-  { id: "medium", label: "Medium model", hint: "Most delegated tasks." },
-  { id: "high", label: "High model", hint: "Refactors, investigations, multi-file changes and learning skills from completed work." },
-  { id: "max", label: "Max model", hint: "Architecture and migrations. Slowest, best." },
+const TIERS: Array<{ id: Complexity; label: string }> = [
+  { id: "easy", label: "Low" },
+  { id: "medium", label: "Medium" },
+  { id: "high", label: "High" },
+  { id: "max", label: "Max" },
 ];
+
+export function TierOptions({ models }: Pick<Settings, "models">) {
+  return TIERS.map((tier) => {
+    const { provider, model } = models[tier.id];
+    const name = isSubscriptionProvider(provider) && model === "default" ? `${SUBSCRIPTION_INFO[provider].label} default` : tierModelName(provider, model);
+    return <option key={tier.id} value={tier.id}>{tier.label} · {name}</option>;
+  });
+}
 
 const PROVIDERS: Array<{ id: ModelProvider; label: string }> = [
   { id: "google", label: "Gemini" },
@@ -74,7 +82,7 @@ export function subscriptionModels(agent: SubscriptionAgent | null): { models: s
 export function keySummary(credentials: ReadonlyArray<{ provider: string; source: string }> | undefined): string {
   if (!credentials) return "Checking keys…";
   const named = credentials.filter((row) => row.source !== "none").map((row) => label(row.provider));
-  if (!named.length) return "No keys yet. Add one so the assistant can answer.";
+  if (!named.length) return "No API keys added.";
   if (named.length === 1) return `${named[0]} has a key.`;
   if (named.length <= 3) return `${named.slice(0, -1).join(", ")} and ${named[named.length - 1]} have keys.`;
   return `${named.slice(0, 2).join(", ")} and ${named.length - 2} more have keys.`;
@@ -134,15 +142,13 @@ export function ModelsSection({ settings, patch }: Props) {
   const usage = includedOffered && credits.data?.available ? credits.data : null;
   // Credits are said only where they are spent: a tier on Ensemble's included models.
   const usesIncluded = TIERS.some((tier) => settings.models[tier.id].provider === INCLUDED_PROVIDER);
+  const offersCloud = TIERS.some((tier) => isCloudAgent(settings.models[tier.id].provider));
   const pickerAgents = agentOptions({ catalog: catalog.data, computer: computer && computer.online && computer.ready ? computer : null, includedNote: usage ? includedNote(usage) : null });
   const available = (catalog.data?.providers ?? []).reduce((sum, row) => sum + (row.available && row.provider !== INCLUDED_PROVIDER ? row.models.length : 0), 0);
   const runtimeDown = catalog.data && !catalog.data.runtime;
   const noKeys = keys.data && !keys.data.credentials.some((row) => row.source !== "none");
   return (
-    <SectionCard
-      title="Models"
-      info="Use an AI plan or API keys. Task complexity selects a tier; chat starts with your default preset."
-    >
+    <SectionCard title="Models">
       <SubscriptionsCard settings={settings} patch={patch} />
       {usage && usesIncluded ? <IncludedCreditsLine usage={usage} /> : includedLocalOnly(catalog.data) ? <IncludedLocalOnly /> : null}
       <div className="row-tile mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-raised px-3 py-2.5" data-testid="model-keys-row">
@@ -153,7 +159,7 @@ export function ModelsSection({ settings, patch }: Props) {
             <div className={`text-[12.5px] ${(noKeys && !includedOffered) || runtimeDown ? "text-warn" : "text-muted"}`}>
               {runtimeDown
                 ? (assistantErrorText(catalog.data?.error ?? ASSISTANT_UNAVAILABLE))
-                : `${noKeys && includedOffered ? "No keys yet. The included models answer without one." : keySummary(keys.data?.credentials)}${catalog.data?.runtime && available ? ` ${available} models available.` : ""}`}
+                : `${keySummary(keys.data?.credentials)}${catalog.data?.runtime && available ? ` ${plural(available, "model")} available.` : ""}`}
             </div>
           </div>
         </div>
@@ -163,19 +169,20 @@ export function ModelsSection({ settings, patch }: Props) {
       </div>
       <div className="mb-2 mt-5 flex flex-wrap items-end justify-between gap-2">
         <div>
-          <h3 className="flex items-center gap-1.5 text-[13px] font-semibold">
-            Which model each tier uses
-            <InfoTip text="Models and their thinking levels come from each provider's model list or documentation. Lists refresh every week." />
-          </h3>
-          <p className="text-[12px] text-muted" data-testid="models-fetched">
-            {catalog.data?.fetchedAt ? `Lists fetched ${relative(catalog.data.fetchedAt)}.` : "Lists refresh every week."}
-          </p>
+          <div className="flex items-center gap-1.5">
+            <h3 className="text-[13px] font-semibold">Model tiers</h3>
+            {offersCloud ? <InfoTip label="Where tier tasks run" text="Auto can run tasks in the agent’s cloud on your plan. If your computer can’t start a cloud run, the task runs on the computer. See Agents → Your agents’ clouds for each provider’s model and thinking options." /> : null}
+          </div>
+          <p className="text-[12px] text-muted">Ensemble chooses a tier by task complexity.</p>
         </div>
-        <button type="button" className="btn" onClick={() => refresh.mutate()} disabled={refresh.isPending}>
-          <FetchGlyph active={refresh.isPending} size={12} /> {catalog.data?.runtime === false ? "Retry" : "Refresh model lists"}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {catalog.data?.fetchedAt ? <span className="text-[12px] text-muted" data-testid="models-fetched">Updated {relative(catalog.data.fetchedAt)}</span> : null}
+          <button type="button" className="btn" onClick={() => refresh.mutate()} disabled={refresh.isPending}>
+            <FetchGlyph active={refresh.isPending} size={12} /> {catalog.data?.runtime === false ? "Retry" : "Refresh model lists"}
+          </button>
+        </div>
       </div>
-      <div className="space-y-5">
+      <div className="divide-y divide-[var(--line)]">
         {TIERS.map((tier) => {
           const value = settings.models[tier.id];
           const plan = isSubscriptionProvider(value.provider);
@@ -184,9 +191,9 @@ export function ModelsSection({ settings, patch }: Props) {
           const providerName = label(value.provider);
           const tierModel = modelOf(pickerAgents, { provider: value.provider, model: value.model });
           return (
-            <div key={tier.id} data-tier={tier.id}>
+            <div key={tier.id} className="py-3" data-tier={tier.id}>
               <div className="flex flex-wrap items-center gap-1.5 text-[13px] font-medium">
-                {tier.label} <InfoTip text={tier.hint} />
+                {tier.label}
                 {provider && !provider.available ? <Tag tone="orange">no key for {providerName}</Tag> : null}
                 {provider && !provider.chat ? <Tag tone="orange">Cursor cannot run the chat</Tag> : null}
                 {provider?.available && provider.models.length && !provider.models.includes(value.model) ? <Tag tone="orange">{value.provider === INCLUDED_PROVIDER ? "model not offered" : "model not offered to your key"}</Tag> : null}
@@ -196,10 +203,10 @@ export function ModelsSection({ settings, patch }: Props) {
                 {value.provider === INCLUDED_PROVIDER && catalog.data && !includedOffered ? <Tag tone="orange">included models are not set up here</Tag> : null}
                 {value.provider === INCLUDED_PROVIDER && usage && includedBlocked(usage) ? <Tag tone="orange">{usage.paused ? `paused until ${resetDay(usage.resetsAt)}` : "no credits left"}</Tag> : null}
               </div>
-              <div className="mt-1.5 flex gap-2" data-tier-picker>
+              <div className="mt-1.5 flex flex-col gap-2 sm:flex-row" data-tier-picker>
                 <div className="min-w-0 flex-1">
                   <AgentPicker
-                    label={`${tier.label}: agent and model`}
+                    label={`${tier.label} model: agent and model`}
                     agents={pickerAgents}
                     value={{ provider: value.provider, model: value.model, effort: value.effort, ...(value.context === "long_context" ? { context: "long_context" as const } : {}) }}
                     onChange={(next) => {
@@ -210,8 +217,8 @@ export function ModelsSection({ settings, patch }: Props) {
                   />
                 </div>
                 <TuningPicker
-                  label={`${tier.label}: thinking and context`}
-                  width="w-[15.5rem]"
+                  label={`${tier.label} model: thinking and context`}
+                  width="w-full sm:w-[15.5rem]"
                   allowFast={false}
                   value={{ provider: value.provider, model: value.model, effort: value.effort, ...(value.context === "long_context" ? { context: "long_context" as const } : {}) }}
                   model={tierModel}
@@ -220,14 +227,9 @@ export function ModelsSection({ settings, patch }: Props) {
               </div>
               {isCloudAgent(value.provider) ? (
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-[12.5px] text-muted" data-tier-cloud>
-                  <span className="flex items-center gap-1.5">
-                    Runs tasks in
-                    <InfoTip
-                      text={`Tasks this tier's agent does, with Auto (Assign, Quick assign, the assistant and its routines): on your computer, or in ${CLOUD_OFFERS[value.provider].name} on your plan, started from a computer that starts cloud runs and kept going when it is off. Without one that can start it now, they run on the computer. ${CLOUD_OFFERS[value.provider].tuning} Chats and automations that use this model are unchanged.`}
-                    />
-                  </span>
+                  <span>Runs tasks in</span>
                   <Segmented
-                    label={`${tier.label}: runs tasks in`}
+                    label={`${tier.label} model: runs tasks in`}
                     value={value.cloud ? "cloud" : "computer"}
                     options={[{ id: "computer", label: "Your computer" }, { id: "cloud", label: CLOUD_OFFERS[value.provider].name }]}
                     onChange={(where) => patch({ models: { [tier.id]: { cloud: where === "cloud" } } })}

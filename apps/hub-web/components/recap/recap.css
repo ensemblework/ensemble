@@ -8,9 +8,7 @@
 
 /* ── Header ─────────────────────────────────────────────────────────────── */
 .recap-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px 20px; align-items: end; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
-.recap-kicker { display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; color: var(--faint); }
-.recap-kicker i { width: 6px; height: 6px; border-radius: 99px; background: var(--recap-you); }
-.recap-title { margin-top: 8px; font-size: 34px; line-height: 1.05; }
+.recap-title { font-size: 34px; line-height: 1.05; }
 .recap-title small { font-size: 0.62em; color: var(--muted); margin-right: 0.3em; }
 .recap-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .recap-nav { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); padding: 2px; }
@@ -144,27 +142,61 @@
 }
 
 /* ── When you worked ───────────────────────────────────────────────────── */
-.recap-heat { display: grid; grid-template-columns: 34px repeat(24, minmax(0, 1fr)) 58px; gap: 3px; align-items: center; }
-.recap-heat-hours { font-size: 10.5px; color: var(--faint); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.recap-heat-row { font-size: 11.5px; color: var(--muted); }
-.recap-heat-total { padding-left: 6px; text-align: right; font-size: 11px; color: var(--faint); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.recap-heat-cell { display: block; height: 16px; border-radius: 3px; background: var(--recap-track); }
-.recap-heat-cell[data-level="1"] { background: color-mix(in srgb, var(--recap-you) 24%, transparent); }
-.recap-heat-cell[data-level="2"] { background: color-mix(in srgb, var(--recap-you) 44%, transparent); }
-.recap-heat-cell[data-level="3"] { background: color-mix(in srgb, var(--recap-you) 68%, transparent); }
-.recap-heat-cell[data-level="4"] { background: var(--recap-you); }
-.recap-heat-cell[data-future] { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
-.recap-heat-scale { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--faint); }
-.recap-heat-scale i { width: 10px; height: 10px; border-radius: 2.5px; }
-.recap-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.recap-chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 99px; border: 1px solid var(--line); background: var(--hover); font-size: 12px; color: var(--muted); white-space: nowrap; }
-.recap-chip b { color: var(--ink); font-weight: 600; }
-.recap-heat-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
-@media (max-width: 480px) {
-  .recap-heat { grid-template-columns: 28px repeat(24, minmax(0, 1fr)) 0; gap: 2px; }
-  /* Kept in the grid (a hidden cell would shift every row); the column is zero wide. */
-  .recap-heat-total { visibility: hidden; overflow: hidden; padding: 0; }
-  .recap-heat-cell { height: 12px; border-radius: 2px; }
+/* Empty hours form a continuous track. Only recorded minutes break it into hourly marks. */
+.recap-when { container-type: inline-size; }
+.recap-heat { container-type: inline-size; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.recap-heat-line { display: grid; grid-template-columns: 3.8em minmax(0, 1fr) 4.4em; gap: 8px; align-items: center; min-height: 28px; }
+.recap-heat-line > :last-child { text-align: right; }
+.recap-heat-axis { min-height: 21px; margin-bottom: 4px; font-size: inherit; }
+.recap-heat-axis > :first-child { padding-left: 15px; }
+.recap-heat-periods { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; white-space: nowrap; }
+.recap-heat-band { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); height: 12px; overflow: hidden; border-radius: 2px; background: var(--recap-track); }
+.recap-heat [data-level="1"] { background: color-mix(in srgb, var(--recap-you) 35%, var(--tile)); }
+.recap-heat [data-level="2"] { background: color-mix(in srgb, var(--recap-you) 56%, var(--tile)); }
+.recap-heat [data-level="3"] { background: color-mix(in srgb, var(--recap-you) 78%, var(--tile)); }
+.recap-heat [data-level="4"] { background: var(--recap-you); }
+.recap-heat-details summary { list-style: none; cursor: pointer; border-radius: 4px; }
+.recap-heat-details summary::-webkit-details-marker { display: none; }
+.recap-heat-details summary:hover, .recap-heat-details[open] summary { background: var(--hover); }
+.recap-heat-details summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.recap-heat-day { display: inline-flex; align-items: center; gap: 3px; color: var(--ink-2); font-weight: 500; }
+.recap-heat-day svg { flex: none; color: var(--muted); }
+.recap-heat-details[open] .recap-heat-day svg { transform: rotate(90deg); }
+.recap-heat-total { white-space: nowrap; color: var(--ink-2); }
+.recap-heat-upcoming { display: flex; align-items: center; gap: 8px; min-height: 28px; padding-left: 15px; }
+.recap-heat-future-rule { flex: 1; border-top: 1px dashed var(--line-strong); }
+.recap-heat-reading { margin: 3px 0 8px 15px; padding: 3px 10px 6px; border-left: 2px solid var(--line-strong); }
+.recap-heat-reading dl > div { display: flex; justify-content: space-between; gap: 8px; padding-block: 2px; }
+.recap-heat-reading dd { color: var(--ink); }
+.recap-heat-reading p { margin-top: 3px; }
+.recap-heat-date { margin-bottom: 4px; color: var(--ink-2); font-weight: 500; }
+.recap-heat-scale, .recap-heat-key, .recap-heat-key > span { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.recap-heat-scale { margin-top: 12px; }
+.recap-heat-key { gap: 4px 9px; }
+.recap-heat-key > span { gap: 4px; white-space: nowrap; }
+.recap-heat-key i { width: 9px; height: 9px; background: var(--recap-track); border-radius: 2px; }
+.recap-heat-summary b { color: var(--ink-2); font-weight: 600; }
+.recap-empty { flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; color: var(--muted); font-size: 13px; }
+@container (max-width: 290px) {
+  .recap-heat-line { gap: 4px; }
+  .recap-heat-axis .recap-heat-periods > :nth-child(even) { display: none; }
+  .recap-heat-axis .recap-heat-periods > :nth-child(odd) { grid-column: span 2; }
+}
+@container (max-width: 235px) {
+  .recap-when .recap-tile-head { flex-wrap: wrap; gap: 4px 6px; }
+  .recap-when .recap-tile-head h2 { flex: 1; min-width: 0; white-space: normal; }
+  .recap-when .recap-tile-meta { order: 1; width: 100%; }
+  .recap-heat-axis { grid-template-columns: minmax(0, 1fr); }
+  .recap-heat-axis > :first-child, .recap-heat-axis > :last-child { display: none; }
+  .recap-heat-details summary { grid-template-columns: minmax(0, 1fr) auto; row-gap: 3px; padding-block: 4px; }
+  .recap-heat-details summary .recap-heat-total { grid-column: 2; grid-row: 1; }
+  .recap-heat-details summary .recap-heat-periods { grid-column: 1 / -1; grid-row: 2; }
+  .recap-heat-band { height: 9px; }
+}
+@media (pointer: coarse) {
+  .recap-heat-details summary { min-height: 44px; }
+  .recap-tile-acts { opacity: 1; }
+  .recap-tile-acts button { width: 32px; height: 32px; }
 }
 
 /* ── Where time went ───────────────────────────────────────────────────── */

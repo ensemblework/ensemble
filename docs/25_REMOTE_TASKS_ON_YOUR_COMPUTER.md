@@ -52,6 +52,8 @@ Ensemble on the web stores no file contents from a computer, with one exception:
 
 Local secrets stay local. The exception runs the other way: with *Settings → Models* `keysOnComputers` on (the default), `GET /api/devices/self/model-keys` gives the computer the account's model keys for its own model calls, except keys with a custom base URL; the ledger records once a day which providers' keys a computer read.
 
+The owner's enabled skills go the same way, to the computer's copy in `<data>/skills` ([26 §3.1](26_CLI.md#31-your-skills-on-this-computer)). The runtime asks for `GET /api/devices/self/skills/manifest` with `If-None-Match` when its event stream opens, on the frame `skills.changed {spaceId}`, and on a heartbeat six hours after its last check (`remote/skills.ts`); a `304` is the usual answer, and a changed body comes from `GET /api/devices/self/skills/:id/body`. The server sends `skills.changed` to every paired computer of the space's owner once a change is saved: a skill of that space created, edited, turned on or off, a version restored, deleted, moved to Trash or back (the Trash page, the assistant, an editor's action), changed by Undo or redo, or learned by the miner; *Let editors find my skills* turned on or off, or the Skills module (in Settings or by the assistant, both through `setOwnModule` in `lib/own-modules.ts`, or by a marketplace desk); the space made, renamed or deleted. `saveSettings` given a caller's transaction sends nothing; the caller tells the computers after it commits. Changes to one space within 3 seconds are one frame (`skills/notify.ts`).
+
 ### 4.4 Web UI
 
 Open **Assign** and choose an available computer. **Where it works** restores the run profile's saved folder. The shared-folder quick list stays available beside **Choose**, which opens the Code tab's folder picker on that computer. Choosing an unshared folder there asks first, then saves a label in that computer's `remote.json` and publishes it immediately (`POST /api/code/folders/trust` with `share: true`, Code API 7; the web refuses the call to an older computer and while *Change code from the web* is off there). The path mapping stays on the computer; the profile can keep its picked path as well as the label.
@@ -496,7 +498,7 @@ A run can belong to a shared space while running on a member's own computer. Mem
 
 ## 7. What synchronizes
 
-Assignments, bounded context and attachments, progress, decisions, results, usage and review metadata cross the protocol, plus model keys as described in §4.2. So do the worker's report and the files it attaches, unless the computer keeps them (§4.11), and the bounded answers of a node's tool calls (§4.10).
+Assignments, bounded context and attachments, progress, decisions, results, usage and review metadata cross the protocol, plus model keys and the owner's skills as described in §4.2. So do the worker's report and the files it attaches, unless the computer keeps them (§4.11), and the bounded answers of a node's tool calls (§4.10).
 
 The local database, arbitrary folder contents, the local ledger and other credentials do not.
 
@@ -1153,6 +1155,8 @@ How each part of desktop control works on Windows through Cua Driver (§11.11), 
 | POST | `/api/devices/self/logins/:loginId/state` | A sign-in the computer saw end by itself (`logins` 2: signed in, a human check passed, its work gone, its time out, or a problem while it waits): that computer's card follows, and its node is woken unless its own `browser_login_check` already told it ([35 §8.16.1](35_ENSEMBLE_NODE.md#8161-signing-in)) |
 | POST | `/api/devices/self/logins/:loginId/state` | A sign-in changed on this computer by itself (`LoginStatePost {status, message?, via?}`: seen done, its tab or work gone, its time run out, or a problem the card should show): the server updates its card (`logins: 2`, §10.1; a 404 is ignored) |
 | GET | `/api/devices/self/model-keys` | The account's model keys (§4.2) |
+| GET | `/api/devices/self/skills/manifest` | The enabled skills of every space the account owns (`SkillManifest`: each skill's SHA-256, kind, source, licence, and each space's *Let editors find my skills*), with an `ETag`; `304` for a matching `If-None-Match` (§4.2) |
+| GET | `/api/devices/self/skills/:id/body` | One of those skills' `SKILL.md` text, `ETag` its SHA-256 |
 | GET / POST | `/api/devices/self/included`, `/api/devices/self/included/turn` | Included models (§4.9) |
 | GET / POST | `/api/devices/self/assistant-turns/:id` and `/files/:fileId`, `/tool`, `/ask`, `/stream`, `/done` | Assistant turns on a subscription and the files on their message (§4.9); `/ask` asks a node's owner about one of the agent's own calls; 409 for a runtime other than the one that read the turn first |
 | POST | `/api/devices/self/activity` | This computer's part of its owner's AI activity log (`ActivityPost`, at most 200 entries: its agents' tool calls, agent tasks' prompts and answers, errors and warning or error log lines), stored on the account it is paired with; a run named by its web id is kept only when it is that account's ([07 §1.4](07_MODULE_GOVERNANCE_AUDIT_METRICS.md#14-the-ai-activity-log)) |

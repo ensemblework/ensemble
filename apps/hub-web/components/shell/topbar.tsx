@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Menu, MoreHorizontal, Redo2, RefreshCw, Undo2 } from "lucide-react";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { sidebarRailForced } from "@/lib/sidebar-rail";
@@ -19,32 +19,50 @@ import { NotificationBell } from "./notification-bell";
 import { SharedBadge, SpacePeople } from "../sharing/people";
 import { desktopExport } from "@/lib/desktop-export";
 import { SpaceSwitcher } from "./space-switcher";
+import { useDesktopParam } from "@/lib/desktop-param";
+import { PageCrumbs, type Crumb } from "../pages/page-crumbs";
+import { BoardLocation, NoteLocation, TaskLocation } from "./detail-location";
 
-const TITLES: Array<[string, string]> = [
-  ["/today", "Today"],
-  ["/pages", "Pages"],
-  ["/shared", "Shared with you"],
-  ["/board", "Task board"],
-  ["/needs-me", "Needs me"],
-  ["/runs", "Runs"],
-  ["/context", "Context"],
-  ["/skills", "Skills"],
-  ["/workspace", "Runs"],
-  ["/code", "Agents"],
-  ["/diagrams", "Diagrams"],
-  ["/plots", "Plots"],
-  ["/files", "Files"],
-  ["/metrics", "Metrics"],
-  ["/connect", "Connect"],
-  ["/meetings", "Meeting notes"],
-  ["/routines", "Routines"],
-  ["/recap", "Weekly recap"],
-  ["/settings", "Settings"],
-  ["/tasks", "Task"],
-  ["/start", "Start"],
-  ["/trash", "Trash"],
-  ["/completed", "Completed"],
-];
+const SECTION_TITLES: Record<string, string> = {
+  today: "Today",
+  pages: "Pages",
+  shared: "Shared with you",
+  "shared-by-me": "Shared by me",
+  board: "Task board",
+  "needs-me": "Needs me",
+  runs: "Runs",
+  context: "Context",
+  skills: "Skill library",
+  workspace: "Runs",
+  code: "Agents",
+  diagrams: "Diagrams",
+  plots: "Plots",
+  files: "Files",
+  metrics: "Metrics",
+  connect: "Connect",
+  meetings: "Meeting notes",
+  routines: "Routines",
+  recap: "Weekly recap",
+  settings: "Settings",
+  tasks: "Task",
+  start: "Start",
+  trash: "Trash",
+  completed: "Completed",
+  marketplace: "Templates",
+  welcome: "Welcome",
+  projects: "Projects",
+  spaces: "Spaces",
+};
+
+const DETAIL_PARENTS: Record<string, Crumb> = {
+  files: { href: "/files", label: "Files" },
+  diagrams: { href: "/diagrams", label: "Diagrams" },
+  plots: { href: "/plots", label: "Plots" },
+  projects: { href: "/context?tab=projects", label: "Projects" },
+  connect: { href: "/connect", label: "All apps" },
+  marketplace: { href: "/marketplace", label: "All templates" },
+  code: { href: "/code", label: "Agents" },
+};
 
 export function useUndoRedo() {
   const client = useQueryClient();
@@ -113,14 +131,18 @@ export function TopBar({ onToggleSidebar, drawerOpen = false }: { onToggleSideba
   const redoName = canRedo ? undoButtonLabel("Redo", shell.data?.redoLabel) : "Nothing to redo";
   // Connected apps are the owner's: someone a space is shared with does not fetch them.
   const guest = Boolean(shell.data?.space?.shared);
-  const title = TITLES.find(([prefix]) => pathname.startsWith(prefix))?.[1] ?? "Ensemble";
   const webShelf = !desktopExport();
-  const pageId = pathname.match(/^\/pages\/([^/]+)$/)?.[1];
-  const taskId = pathname.match(/^\/tasks\/([^/]+)$/)?.[1];
-  // Subscribe to the editor's cached title without issuing a second content request.
-  const page = useQuery({ queryKey: ["standalone-page", pageId], queryFn: () => api.standalonePage(pageId!), enabled: false });
-  const task = useQuery({ queryKey: ["task", taskId], queryFn: () => api.task(taskId!), enabled: false });
-  const itemTitle = pageId ? page.data?.title : taskId ? task.data?.task.title : undefined;
+  const params = useSearchParams();
+  const [, section = "", segment] = pathname.split("/");
+  const title = (section === "board" && shell.data?.labels?.board) || SECTION_TITLES[section] || "Ensemble";
+  const detailId = useDesktopParam(segment);
+  const boardId = section === "board" ? params.get("board") : null;
+  const parent = segment ? DETAIL_PARENTS[section] : undefined;
+  let location: React.ReactNode;
+  if (boardId) location = <BoardLocation id={boardId} />;
+  else if (segment && section === "pages") location = <NoteLocation id={detailId} />;
+  else if (segment && section === "tasks") location = <TaskLocation id={detailId} />;
+  else if (parent) location = <PageCrumbs crumbs={[parent]} />;
 
   const fetchNow = useMutation({
     mutationFn: api.fetchNow,
@@ -156,13 +178,13 @@ export function TopBar({ onToggleSidebar, drawerOpen = false }: { onToggleSideba
   }, [undo, redo]);
 
   return (
-    <header className={cx("topbar relative grid h-11 shrink-0 items-center gap-3 border-b border-line px-3", webShelf ? "grid-cols-[minmax(0,1fr)_auto]" : "grid-cols-[minmax(max-content,1fr)_minmax(0,560px)_minmax(max-content,1fr)] max-md:grid-cols-[auto_minmax(0,1fr)_auto]")}>
-      <div className="flex min-w-0 items-center gap-2">
+    <header className={cx("topbar relative grid h-11 shrink-0 items-center gap-1.5 border-b border-line px-2 sm:gap-3 sm:px-3", webShelf ? "grid-cols-[minmax(0,1fr)_auto]" : "grid-cols-[minmax(0,1fr)_minmax(0,30%)_minmax(max-content,1fr)] max-md:grid-cols-[minmax(0,1fr)_auto_auto]")}>
+      <div className="topbar-location flex min-w-0 items-center gap-2" data-detail={location ? "" : undefined}>
         <button type="button" className="topbar-sidebar-toggle icon-btn" onClick={onToggleSidebar} aria-label="Toggle sidebar" aria-expanded={sidebarExpanded}>
           <Menu size={16} />
         </button>
-        {webShelf ? <><SpaceSwitcher breadcrumb /><span aria-hidden className="hidden text-faint sm:block">/</span></> : <HomeLogoLink size={24} wordmark={false} className="md:hidden" />}
-        <div className="hidden min-w-0 truncate text-[13.5px] font-medium sm:block">{title}{webShelf && itemTitle ? <> <span aria-hidden className="px-1 text-faint">›</span> {itemTitle}</> : null}</div>
+        {webShelf ? <><SpaceSwitcher breadcrumb />{!location && <span aria-hidden className="hidden text-faint sm:block">/</span>}</> : <HomeLogoLink size={24} wordmark={false} className="md:hidden" />}
+        {location ?? <span aria-current="page" title={title} className="min-w-0 truncate text-[13.5px] font-semibold">{title}</span>}
         <SharedBadge />
       </div>
       {!webShelf && <div className="flex min-w-0 justify-center">

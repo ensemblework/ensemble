@@ -14,7 +14,7 @@ import { useToast } from "@/components/toast";
 import { standalonePageHref } from "@/components/pages/page-href";
 import { plural, relative, shortDate } from "@/lib/format";
 import { usePersistentState } from "@/lib/prefs";
-import { PageHeader, SkeletonRows } from "@/components/ui";
+import { SkeletonRows } from "@/components/ui";
 import { LoadError } from "@/components/load-error";
 import { PAGE_SORTS, PAGE_STEP, isPageSort, parentTrail, searchPages, type PageSort } from "@/components/pages/pages-list";
 import { boardHref, boardPageHref, groupBoardPages } from "@/lib/page-boards";
@@ -43,7 +43,7 @@ function PhoneActions() {
       .catch((error: Error) => toast(error.message, { tone: "error" }))
       .finally(() => setCreating(false));
   };
-  return <div className="flex gap-2 md:hidden">
+  return <div className="mb-3 flex justify-end gap-2 md:hidden">
     <button type="button" className="btn-primary min-h-10 px-3.5" disabled={creating} onClick={create}><Plus size={15} aria-hidden />New page</button>
     {access.guest ? null : <button type="button" className="btn min-h-10 px-3.5" onClick={() => setImporting(true)}><Import size={15} aria-hidden />Import</button>}
     {importing ? <ImportDialog open onClose={() => setImporting(false)} initialSource="notion" /> : null}
@@ -98,11 +98,12 @@ export default function PagesPage() {
     </li>;
   };
 
-  return <div className="mx-auto max-w-5xl px-6 pb-20 pt-10 sm:px-10">
-    <PageHeader title="Pages" actions={<PhoneActions />} />
+  return <div className="mx-auto max-w-5xl px-6 pb-20 pt-5 sm:px-8">
+    <h1 className="sr-only">Pages</h1>
+    <PhoneActions />
     {pages.error && pages.data ? <div className="work-load-error" role="alert">Couldn't refresh your pages.<button type="button" className="btn" disabled={pages.isFetching} onClick={() => void pages.refetch()}>Try again</button></div> : null}
     {pages.error && !pages.data ? <LoadError error={pages.error} what="your pages" retrying={pages.isFetching} onRetry={() => { void pages.refetch(); }} /> : pages.isLoading ? <div aria-busy="true"><span className="sr-only" role="status">Loading your pages…</span><SkeletonRows count={3} /></div> : <>
-      <div className="mt-6 flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <input
           type="search"
           aria-label="Search pages"

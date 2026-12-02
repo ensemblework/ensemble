@@ -44,9 +44,9 @@ Open recent chats in the dock to return to a conversation. Use its delete button
 
 Choose how Hub changes run in **Settings → Assistant**:
 
-- **Just do it (undoable)** is the default: Hub writes run immediately with Undo.
-- **Preview** holds changes for Apply in the chat.
-- **Needs me** holds them on the Needs me page.
+- **Apply now (with Undo)** is the default: Hub writes run immediately with Undo.
+- **Preview in chat** holds changes for Apply in the chat.
+- **Queue in Needs me** holds them on the Needs me page.
 
 `holdsAssistantWrite` in `agent.ts` applies the saved `settings.assistant.writePolicy` values `immediate`, `preview` and `needs-me`. Connected-app writes (area `apps`) and `alwaysHold` tools always wait for Apply ([34 §2](34_ASSISTANT_ACTIONS.md#2-writes-that-always-wait-for-apply)).
 

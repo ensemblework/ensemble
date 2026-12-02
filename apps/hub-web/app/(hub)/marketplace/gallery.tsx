@@ -84,11 +84,9 @@ export function MarketplaceGallery({ cards, activeTemplateId }: { cards: Gallery
   }, [q, persona, codeOff, shown, cursor, router]);
 
   return (
-    <div className="mx-auto min-w-0 max-w-[1180px] px-4 pb-24 pt-8 sm:px-10">
-      <div className="text-[13px] text-muted">Templates</div>
-      <h1 className="display mt-1 text-[32px] leading-none">A desk for the work you do</h1>
-      <p className="mt-2 max-w-[42rem] text-[14px] text-muted">Eight desks, each built around the one thing its person watches. Your tasks, people and notes stay.</p>
-      <div className="mt-5 flex flex-wrap items-center gap-2">
+    <div className="mx-auto min-w-0 max-w-[1180px] px-4 pb-24 pt-5 sm:px-10">
+      <h1 className="sr-only">Templates</h1>
+      <div className="flex flex-wrap items-center gap-2">
         <input
           ref={search}
           value={q}

@@ -11,7 +11,8 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { CompletionSchema, parseCompletion, saveCompletion, type Completion } from "./completion.js";
 import { steerPrompt } from "./engine-watch.js";
-import { codingSkills, skillsToWrite, writeSkillFolder, type SkillFolder } from "./engines/skill-folders.js";
+import { codingSkills, skillsToWrite, withStoredFiles, writeSkillFolder, type SkillFolder } from "./engines/skill-folders.js";
+import { deviceSkillsRoot } from "../remote/skills.js";
 import { buildHandoff, HandoffRecord, renderHandoff, saveHandoff, writeHandoffFile, type HandoffReason } from "./handoff-record.js";
 import { ownWords } from "./mentioned.js";
 import { continuesSessionOf, handoffReasonOf, sessionOperation, type SessionOperation } from "./sessions.js";
@@ -120,7 +121,9 @@ export async function prepareCodeTurn(ctx: Pick<JobContext, "prisma" | "job" | "
   // A role that may not change files works in a folder that is not read only itself: its own skills are written there
   // (it takes the folder like any role, so no other role's skills are there with them). Only a read-only folder gets none.
   const folderReadOnly = ctx.accessMode === "review" && !(role && !role.canEdit && !role.folderReadOnly);
-  const written = await writeSkillFolder(ctx.root, job.provider ?? "", skillsToWrite(codingSkills(), ownSkills), { readOnly: folderReadOnly }).catch(skipped("could not write the skills for the agent"));
+  // A library skill's files beside its SKILL.md come from this computer's copy of the owner's skills.
+  const toWrite = await withStoredFiles(skillsToWrite(codingSkills(), ownSkills), deviceSkillsRoot()).catch(() => skillsToWrite(codingSkills(), ownSkills));
+  const written = await writeSkillFolder(ctx.root, job.provider ?? "", toWrite, { readOnly: folderReadOnly }).catch(skipped("could not write the skills for the agent"));
   const skills = written?.skills.length ? written : null;
 
   let handoff: CodeTurn["handoff"] = null;

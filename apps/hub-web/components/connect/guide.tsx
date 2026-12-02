@@ -138,9 +138,6 @@ export default function Guide() {
 
   return (
     <div className="mx-auto max-w-[1040px] px-6 pb-24 pt-6 md:px-10">
-      <Link href="/connect" className="mb-4 inline-flex items-center gap-1.5 text-[13px] text-muted hover:text-ink">
-        <ArrowLeft size={14} /> All apps
-      </Link>
       <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
         <div className="flex items-center gap-3">
           <AppMark id={app.id} size={36} />

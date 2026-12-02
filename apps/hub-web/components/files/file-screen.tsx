@@ -3,7 +3,7 @@
 /** @jsxImportSource react */
 
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Download, ExternalLink, FilePlus2, Info, Maximize2, MoreHorizontal, Paperclip, Presentation, Trash2, Upload, X } from "lucide-react";
+import { Download, ExternalLink, FilePlus2, Info, Maximize2, MoreHorizontal, Paperclip, Presentation, Trash2, Upload, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
@@ -159,12 +159,9 @@ export function FileScreen({ id }: { id: string }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-file-screen={file.id}>
-      {/* One thin bar: back, the name (details on the info icon), the viewer's own controls, the file's actions. */}
+      {/* The file toolbar: the name (details on the info icon), the viewer's own controls, the file's actions. */}
       <header className="file-bar shrink-0 border-b border-line">
         <div className="file-bar-title">
-          <Link href="/files" className="icon-btn" aria-label="Back to Files" title="Files">
-            <ArrowLeft size={16} aria-hidden />
-          </Link>
           <FileIcon kind={file.kind ?? format.kind} size={20} />
           <h1 className="min-w-0 truncate text-[14px] font-semibold" title={file.filename}>
             {file.filename}

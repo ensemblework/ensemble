@@ -1,0 +1,205 @@
+/**
+ * find-skill answered on this computer (docs/CONTEXT_BRIDGE.md §5.6, docs/26 §3.1): `ensemble mcp` keeps
+ * the copy of the owner's skills in `<data>/skills` in step with one conditional request when it starts
+ * (and when the copy is half an hour old and an editor asks), and answers `ensemble_find_skill` and
+ * `ensemble_load_skill` from the files. No server call per find or load.
+ */
+import type { FindSkillArgs, LoadSkillArgs, SkillTools } from "@ensemble/context-bridge/skills";
+import { cardFor, findSkill, type SkillFinder } from "@ensemble/skill-library";
+import {
+  copyStamp,
+  credentialIn,
+  credentialKey,
+  loadLocalSkill,
+  localBody,
+  localFinder,
+  localResource,
+  readLocalCopy,
+  readUsage,
+  recordUse,
+  spaceOf,
+  syncSkills,
+  type LocalCopy,
+  type SyncResult,
+} from "@ensemble/skill-library/local";
+
+/** How long a copy is trusted before a find asks Ensemble again (one conditional request). */
+export const STALE_MS = 30 * 60_000;
+/** How long a find waits for the first copy on a computer that has none. */
+const FIRST_WAIT_MS = 4_000;
+
+export const FIND_OFF = "The owner turned off “Let editors find my skills” for this space (Settings › Connections › Editors & agents in Ensemble).";
+const NO_COPY = "Ensemble has not copied the owner's skills to this computer yet. Try again in a moment, or run `ensemble skills sync`.";
+
+export type LocalSkillsOptions = {
+  root: string;
+  apiBase: string;
+  token: string;
+  /** The key's own space: calls that name none look there. */
+  spaceId?: string;
+  fetch?: typeof fetch;
+  rawBase?: string;
+  now?: () => Date;
+};
+
+export type LocalSkills = SkillTools & {
+  /** Brings the copy up to date now; a call while one runs waits for it. */
+  sync(): Promise<SyncResult>;
+  /** Told when the key's space starts or stops letting editors find skills (a sync here, or the runtime's). */
+  onChange(listener: (findSkills: boolean) => void): void;
+  /** Whether the copy says editors may find skills in the key's space; null when this key has not synced it. */
+  findSkills(): Promise<boolean | null>;
+  /**
+   * Looks at the copy again (one `stat`; the runtime may have synced it), tells the listeners when the switch
+   * changed, and syncs when this key's copy is older than `STALE_MS`: less often while syncing fails, and
+   * never again in this process once Ensemble answered that it has no skills manifest.
+   */
+  check(): Promise<void>;
+  /** Runs `check` every `everyMs` (5 minutes) without keeping the process alive. Returns the stop. */
+  watch(everyMs?: number): () => void;
+};
+
+/** How often `ensemble mcp` looks at the copy while it runs: a `stat`, and a conditional request at most every `STALE_MS`. */
+export const CHECK_MS = 5 * 60_000;
+/** While syncing keeps failing, the wait before the next try doubles from `CHECK_MS` up to this. */
+export const BACKOFF_MAX_MS = 60 * 60_000;
+
+export function localSkills(options: LocalSkillsOptions): LocalSkills {
+  const now = options.now ?? (() => new Date());
+  const listeners: Array<(on: boolean) => void> = [];
+  const credential = credentialKey("bridge", `Bearer ${options.token}`);
+  let told: boolean | null = null;
+  let running: Promise<SyncResult> | null = null;
+  let copy: LocalCopy | null = null;
+  let finders = new Map<string, SkillFinder>();
+  // Syncs this process starts by itself: after a failure the next waits twice as long (up to an hour);
+  // an Ensemble without the skills manifest (an older server) is not asked again while the process runs.
+  let failures = 0;
+  let retryAt = 0;
+  let unavailable = false;
+  const due = () => !running && !unavailable && now().getTime() >= retryAt;
+
+  const sync = (): Promise<SyncResult> => {
+    running ??= syncSkills({ root: options.root, apiBase: options.apiBase, via: "bridge", headers: { authorization: `Bearer ${options.token}` }, fetch: options.fetch, rawBase: options.rawBase, now })
+      .then(async (result) => {
+        if (result.status === "updated" || result.status === "unchanged") {
+          failures = 0;
+          retryAt = 0;
+          unavailable = false;
+          await tell();
+        } else if (result.status === "unavailable") {
+          unavailable = true;
+        } else if (result.status === "failed") {
+          failures += 1;
+          retryAt = now().getTime() + Math.min(CHECK_MS * 2 ** failures, BACKOFF_MAX_MS);
+        }
+        return result;
+      })
+      .finally(() => {
+        running = null;
+      });
+    return running;
+  };
+
+  const current = async (): Promise<LocalCopy> => {
+    const stamp = await copyStamp(options.root);
+    if (!copy || copy.stamp !== stamp) {
+      copy = await readLocalCopy(options.root);
+      finders = new Map();
+    }
+    return copy;
+  };
+
+  /** This key's part of the copy: the spaces it listed and its own space. */
+  const mine = (read: LocalCopy) => (read.index?.apiBase === options.apiBase ? credentialIn(read, credential) : null);
+  const ours = (read: LocalCopy) => mine(read) !== null;
+  const home = (read: LocalCopy) => options.spaceId ?? mine(read)?.home;
+
+  /** Tells the listeners when the switch differs from what they were last told. */
+  async function tell(): Promise<void> {
+    const on = await findSkills();
+    if (on === null || on === told) return;
+    told = on;
+    for (const listener of listeners) listener(on);
+  }
+
+  /** The copy to answer from: waits briefly for a first one, and refreshes a stale one in the background. */
+  const ready = async (): Promise<LocalCopy> => {
+    let read = await current();
+    if (!ours(read)) {
+      if (!running && !due()) return read;
+      const first = sync();
+      await Promise.race([first, new Promise((resolve) => setTimeout(resolve, FIRST_WAIT_MS).unref?.())]);
+      read = await current();
+    } else if (due() && now().getTime() - Date.parse(mine(read)!.at) > STALE_MS) {
+      void sync();
+    }
+    return read;
+  };
+
+  async function check(): Promise<void> {
+    const read = await current();
+    await tell();
+    const at = mine(read)?.at;
+    if (due() && (!at || now().getTime() - Date.parse(at) > STALE_MS)) await sync();
+  }
+
+  async function findSkills(): Promise<boolean | null> {
+    const read = await current();
+    if (!ours(read)) return null;
+    return spaceOf(read, undefined, home(read), mine(read)!.spaces)?.findSkills ?? null;
+  }
+
+  const finderFor = async (wanted: string | undefined) => {
+    const read = await ready();
+    if (!ours(read)) throw new Error(NO_COPY);
+    const space = spaceOf(read, wanted, home(read), mine(read)!.spaces);
+    if (!space) throw new Error(wanted ? `This computer has no copy of the skills of that space. Run \`ensemble skills sync\`.` : NO_COPY);
+    if (!space.findSkills) throw new Error(FIND_OFF);
+    let finder = finders.get(space.spaceId);
+    if (!finder) {
+      finder = await localFinder(read, space, await readUsage(options.root));
+      finders.set(space.spaceId, finder);
+    }
+    return finder;
+  };
+
+  return {
+    sync,
+    findSkills,
+    check,
+    watch(everyMs = CHECK_MS) {
+      const timer = setInterval(() => void check().catch(() => undefined), everyMs);
+      timer.unref?.();
+      return () => clearInterval(timer);
+    },
+    onChange: (listener) => void listeners.push(listener),
+    async find(args: FindSkillArgs, space) {
+      const finder = await finderFor(space);
+      const answer = await findSkill(finder, args, async (ids) => {
+        const out = new Map<string, string>();
+        for (const id of ids) {
+          const text = await localBody(finder.cards.get(id)!);
+          if (text !== null) out.set(id, text);
+        }
+        return out;
+      }, { now: now().getTime() });
+      await recordUse(options.root, answer.loadedAutomatically, now());
+      return answer;
+    },
+    async load(args: LoadSkillArgs, space) {
+      const finder = await finderFor(space);
+      const card = cardFor(finder, args.id);
+      if (!card) throw new Error("No enabled skill has that id or name here. Call ensemble_find_skill and use an id it returns.");
+      if (args.resource) {
+        const file = await localResource(card, args.resource);
+        if ("error" in file) throw new Error(file.error);
+        return { id: card.id, name: card.name, resource: { path: args.resource, ...file }, folder: card.folder };
+      }
+      const loaded = await loadLocalSkill(card);
+      if (!loaded) throw new Error("That skill's text is missing on this computer. Run `ensemble skills sync`.");
+      await recordUse(options.root, [card.id], now());
+      return { ...loaded, ...(card.origin ? { source: { repo: card.origin.repo, commit: card.origin.commit, path: card.origin.path, license: card.origin.license ?? null } } : {}) };
+    },
+  };
+}

@@ -14,7 +14,8 @@ import { crossSpaceRefusal, defaultSpaceOf, spaceName } from "./spaces.js";
 import { hubUrl, isUuid } from "./text.js";
 import { maxFileBytes } from "../files/store.js";
 import { loadSettings } from "../lib/settings.js";
-import { dueDay } from "@ensemble/shared-types";
+import { dueDay, hasModule } from "@ensemble/shared-types";
+import { findSkillsOn } from "../skills/manifest.js";
 
 const STATUSES: TaskStatus[] = ["proposed", "todo", "in_progress", "waiting_approval", "blocked", "done", "dropped"];
 
@@ -143,11 +144,12 @@ export async function bridgeWriteRoutes(app: FastifyInstance): Promise<void> {
 
   app.get("/api/bridge/whoami", async (request) => {
     const home = defaultSpaceOf(request);
-    const [current, homeName, keyName, crossRefused] = await Promise.all([
+    const [current, homeName, keyName, crossRefused, findSkills] = await Promise.all([
       spaceName(prisma, request.userId),
       home === request.userId ? Promise.resolve(undefined) : spaceName(prisma, home),
       request.tokenId ? keyNameOf(prisma, request) : Promise.resolve(undefined),
       crossSpaceRefusal(prisma, request),
+      hasModule(request.modules, "skills") ? findSkillsOn(prisma, request.userId) : Promise.resolve(false),
     ]);
     const canUseApps = bridgeAppsRejected(request) === null;
     // The connected apps by name, so an editor's tool descriptions can say what it may reach.
@@ -164,6 +166,8 @@ export async function bridgeWriteRoutes(app: FastifyInstance): Promise<void> {
       crossSpace: crossRefused === null,
       ...(crossRefused ? { crossSpaceNote: crossRefused } : {}),
       keyName,
+      // ensemble_find_skill and ensemble_load_skill are offered (Settings › Connections › Editors & agents).
+      findSkills,
     };
   });
 

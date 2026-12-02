@@ -791,9 +791,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
     return (
       <IdeSpace diagram className="flex h-full min-h-0 flex-col">
         <header className="dg-topbar is-compact">
-          <Link href="/diagrams" className="dg-back" aria-label="Back to diagrams">
-            <ChevronLeft size={18} aria-hidden />
-          </Link>
+          {shared && <Link href="/diagrams" className="dg-back" aria-label="Back to diagrams"><ChevronLeft size={18} aria-hidden /></Link>}
           <h1 className="dg-topbar-title min-w-0 flex-1 truncate">{title}</h1>
           <button type="button" className="btn-primary dg-primary" disabled={exporting} onClick={() => void exportAs("svg")}>
             <Download size={15} aria-hidden />
@@ -958,13 +956,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
     <IdeSpace diagram className="flex h-full min-h-0 flex-col">
       {focus ? null : (
         <header className="dg-topbar">
-          <nav aria-label="Breadcrumb" className="dg-crumbs">
-            {shared ? null : (
-              <>
-                <Link href="/diagrams" className="dg-crumb">Diagrams</Link>
-                <ChevronRight size={14} aria-hidden className="dg-crumb-sep" />
-              </>
-            )}
+          <div className="dg-crumbs">
             <input
               value={model.meta.title}
               aria-label="Diagram title"
@@ -973,7 +965,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
               onChange={(event) => commit(setTitle(model, event.target.value), "title")}
               readOnly={readOnly}
             />
-          </nav>
+          </div>
           {readOnly ? (
             <span className="dg-badge"><Eye size={13} aria-hidden />View only</span>
           ) : (

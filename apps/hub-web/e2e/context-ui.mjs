@@ -1,6 +1,6 @@
 /**
  * Context: old `?view=` links land on the five tabs, removing a person can be undone, Repos adds and marks
- * repositories, and the graph is a list only on a phone. 1440 and 390.
+ * repositories, and the graph fills the workspace and a phone can switch between list and canvas. 1440 and 390.
  * Run: node apps/hub-web/e2e/context-ui.mjs
  */
 import assert from "node:assert/strict";
@@ -100,15 +100,24 @@ async function main() {
   await page.locator('[data-lens-panel="repos"]').getByText("ada/notes").waitFor();
   await page.screenshot({ path: `${SHOTS}/context-repos-1440.png` });
 
-  // The graph is a canvas on a wide screen and a list on a phone.
+  // The canvas fills the desktop work area. A phone starts with a list and can switch to the canvas.
   await page.goto(`${WEB}/context?tab=graph`, { waitUntil: "networkidle" });
   await page.locator('[data-lens-panel="graph"]').waitFor();
   assert.equal(await page.getByPlaceholder("Find people or work…").count(), 0, "no phone list at 1440");
+  const canvas = page.locator('canvas[aria-label="Context graph"]');
+  await canvas.waitFor();
+  const bounds = await canvas.boundingBox();
+  const workspace = await page.locator("#main-content").boundingBox();
+  assert.ok(bounds && workspace && bounds.width >= workspace.width - 3 && bounds.height > workspace.height * 0.75, "the graph fills the available workspace");
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, colorScheme: "dark", isMobile: true, hasTouch: true });
   await phone.context().addCookies([{ name: "ensemble_session", value: session, url: WEB }]);
   await phone.goto(`${WEB}/context?tab=graph`, { waitUntil: "networkidle" });
   await phone.getByPlaceholder("Find people or work…").waitFor();
   await phone.screenshot({ path: `${SHOTS}/context-graph-390.png` });
+  await phone.getByRole("button", { name: "Show graph", exact: true }).tap();
+  await phone.locator('canvas[aria-label="Context graph"]').waitFor();
+  await phone.getByRole("button", { name: "Show list", exact: true }).tap();
+  await phone.getByRole("textbox", { name: "Search graph" }).waitFor();
   await phone.goto(`${WEB}/context?tab=people`, { waitUntil: "networkidle" });
   await phone.getByRole("button", { name: "Actions for Ada Lovelace" }).waitFor();
   const overflow = await phone.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

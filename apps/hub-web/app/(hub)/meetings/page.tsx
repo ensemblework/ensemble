@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, CalendarDays, ChevronLeft, ClipboardPaste, FileText, ListChecks, MessageSquare, Plus, Search, Trash2, Upload, Users, X } from "lucide-react";
-import { Dialog, InfoTip, PageHeader, SkeletonRows, Spinner } from "@/components/ui";
+import { Dialog, PageToolbar, SkeletonRows, Spinner } from "@/components/ui";
 import { MeetingAiPanel } from "@/components/meetings/meeting-ai";
 import { MeetingNoteDetail, personHref } from "@/components/meetings/imported-notes";
 import { useToast } from "@/components/toast";
@@ -29,9 +29,6 @@ type Selected = { kind: "session" | "note"; id: string };
 type ShelfItem =
   | { kind: "session"; id: string; title: string; at: string; row: MeetingSessionRecord }
   | { kind: "note"; id: string; title: string; at: string; row: ImportedMeetingNote };
-
-const ABOUT =
-  "A meeting note is a page that knows its meeting: the calendar event, the people in it, the whole transcript (by speaker and time, searchable), and the decisions and action items you can turn into tasks. Take notes as it happens, or bring a meeting in from a transcript file, Teams, Google Meet, Zoom or a meeting-notes app.";
 
 const ADMIN = /AADSTS(65001|90094|90008)|admin|approv|consent/i;
 /** Until /api/meetings/sources answers; the API's limit is TRANSCRIPT_FILE_MAX_BYTES. */
@@ -312,10 +309,9 @@ function MeetingsBody() {
   });
 
   return (
-    <div className="page-read meeting-workspace mx-auto max-w-[1120px] px-6 pb-24 pt-8">
-      <PageHeader
+    <div className="page-read meeting-workspace mx-auto max-w-[1120px] px-6 pb-24 pt-5">
+      <PageToolbar
         title="Meeting notes"
-        description={<span className="inline-flex items-center gap-1">Notes, transcripts and next steps for every meeting.<InfoTip label="What meeting notes add" text={ABOUT} /></span>}
         actions={
           <>
             <ImportMenu sources={sources.data} failed={sources.isError} onRetry={() => void sources.refetch()} onUpload={() => setDialog({ mode: "upload" })} onPaste={() => setDialog({ mode: "paste" })} onRemote={setRemote} />

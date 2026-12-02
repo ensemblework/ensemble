@@ -24,7 +24,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { LoadError } from "@/components/load-error";
-import { PageHeader, Segmented, Skeleton } from "@/components/ui";
+import { PageToolbar, Segmented, Skeleton } from "@/components/ui";
 import { useToast } from "@/components/toast";
 import { api, type DiagramSummary } from "@/lib/api";
 import { relative } from "@/lib/format";
@@ -120,10 +120,9 @@ export default function DiagramsPage() {
   const count = diagrams.length;
 
   return (
-    <div className="mx-auto max-w-[1120px] px-4 pb-24 pt-8 sm:px-10">
-      <PageHeader
+    <div className="mx-auto max-w-[1120px] px-4 pb-24 pt-5 sm:px-10">
+      <PageToolbar
         title="Diagrams"
-        description="Describe a system in plain text, or start from a few blocks and rearrange them."
         actions={
           <button type="button" className="btn-primary dg-primary" disabled={create.isPending} aria-expanded={showGallery} aria-controls="diagram-gallery" onClick={openGallery}>
             <Plus size={15} aria-hidden />

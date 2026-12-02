@@ -141,14 +141,14 @@ export const SETTINGS_MAP: readonly SettingsMapEntry[] = [
 
   // ── Assistant ─────────────────────────────────────────────────────────────
   ...group("assistant", "The assistant", [
-    { id: "assistant.write-policy", label: "When the assistant wants to change something", keywords: "write policy preview apply immediate needs me approve", about: "Whether its changes wait for Apply. Only you can change this.", href: at("assistant", "jump-assistant-write-policy") },
-    { id: "assistant.default-tier", label: "Default model preset", keywords: "default preset tier low medium high max complexity chat model", about: "The tier the chat starts on: easy (Low), medium, high or max.", href: at("assistant", "jump-assistant-default-model-preset"), key: "assistant.defaultTier", rule: { type: "enum", values: ["easy", "medium", "high", "max"] } },
+    { id: "assistant.write-policy", label: "Change approval", keywords: "write policy preview apply immediate needs me approve when the assistant wants to change something", about: "Whether its changes wait for Apply. Only you can change this.", href: at("assistant", "jump-assistant-write-policy") },
+    { id: "assistant.default-tier", label: "Default chat model", keywords: "default preset tier low medium high max complexity chat model", about: "The tier the chat starts on: easy (Low), medium, high or max.", href: at("assistant", "jump-assistant-default-model-preset"), key: "assistant.defaultTier", rule: { type: "enum", values: ["easy", "medium", "high", "max"] } },
     { id: "assistant.changes", label: "What the assistant may change", keywords: "permissions allowed writes areas connected apps", about: "The areas it may change and whether it may propose changes in connected apps.", href: "/settings?tab=assistant&dialog=changes" },
   ]),
   ...group("assistant", "Models", [
     { id: "models.subscriptions", label: "Your AI subscriptions", keywords: "subscription plan claude chatgpt codex cursor copilot pro max plus sign in computer app", about: "Use your Claude, ChatGPT, Cursor or Copilot plan, on your own computer, for Ensemble's AI.", href: at("assistant", "jump-models-your-ai-subscriptions") },
     { id: "models.keys", label: "API keys", keywords: "api key keys credentials model providers anthropic openai google gemini copilot ollama openrouter provider", about: "API keys per provider, the Ollama address and the GitHub token for private clones.", href: "/settings?tab=assistant&dialog=keys" },
-    { id: "models.tiers", label: "Which model each tier uses", keywords: "model provider tier low medium high max choose model included ensemble credits azure claude haiku sonnet gpt luna sol", about: "Pick the provider and model for each tier: models included with Ensemble, or the models your keys reach.", href: at("assistant", "jump-models-models") },
+    { id: "models.tiers", label: "Model tiers", keywords: "which model each tier uses model provider tier low medium high max choose model included ensemble credits azure claude haiku sonnet gpt luna sol", about: "Pick the provider and model for each tier: models included with Ensemble, or the models your keys reach.", href: at("assistant", "jump-models-models") },
     ...TIERS.map(([tier, name]) => ({
       id: `models.${tier}.effort`,
       label: `${name} model thinking`,
@@ -220,6 +220,7 @@ export const SETTINGS_MAP: readonly SettingsMapEntry[] = [
   ]),
   ...group("connections", "Editors & agents", [
     { id: "editors.connect", label: "Editors & agents", keywords: "editor vscode cursor claude code codex copilot mcp hooks connect", about: "Connect an editor or AI app to Ensemble (MCP and hooks).", href: at("connections", "jump-editors-editors-agents"), ownerOnly: true },
+    { id: "editors.find-skills", label: "Let editors find my skills", keywords: "skills find skill mcp editor claude cursor codex copilot library learned load", about: "Editors connected to Ensemble find and load your skills for the task at hand.", href: at("connections", "jump-editors-let-editors-find-my-skills"), ownerOnly: true },
     { id: "editors.token", label: "Personal token", keywords: "api token personal token hooks credentials", about: "Tokens for hooks and scripts.", href: at("connections", "jump-editors-personal-token"), ownerOnly: true },
     { id: "editors.requests", label: "Which sessions come to Needs me", keywords: "needs me editor sessions prompts hooks", about: "Only tasks Ensemble opened; their connections are set up automatically.", href: at("connections", "editors"), ownerOnly: true },
   ]),

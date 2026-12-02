@@ -19,6 +19,7 @@ import { actorFor, currentScope, isVisitor, nodeActingIn, type RequestScope } fr
 import { syncFileText } from "../files/visibility.js";
 import { tidyUndoLabel } from "./undo-label.js";
 import { actingAccount, assigneeOf, taskAssignmentChanged } from "../services/task-assignee.js";
+import { notifySkillsChanged } from "../skills/notify.js";
 import { returningRole, RoleRoomError } from "../roles/store.js";
 
 export type UndoModel =
@@ -622,6 +623,8 @@ async function runEntry(db: PrismaClient, userId: string, entryId: string | unde
     throw new UndoConflict(entry.label);
   }
   await flipStoredCalls(db, userId, entry.id, direction);
+  // A skill, or the settings with find-skill's switch, changed: the computers' copies follow (skills/notify.ts).
+  if (patches.some((patch) => patch.model === "skill" || (patch.model === "preference" && patch.fields.value))) notifySkillsChanged(userId);
   // A project put back in Trash (its deletion redone, its creation undone): its Codex projects on the person's
   // computers go too, as when it was deleted (workspace/project-delete.ts).
   const trashed = patches.filter((patch) => patch.model === "project" && (patch.kind === "create" ? direction === "undo" : (direction === "undo" ? patch.fields.deletedAt?.before : patch.fields.deletedAt?.after) != null));

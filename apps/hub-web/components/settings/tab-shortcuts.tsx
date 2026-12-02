@@ -77,15 +77,7 @@ export function ShortcutsTab() {
     <>
       <SectionCard
         title="Keyboard shortcuts"
-        description={changed ? `Any shortcut marked Change can take new keys. ${changed} changed.` : "Any shortcut marked Change can take new keys."}
-        info={
-          <>
-            {apple
-              ? "Use Command or Option with a key. Shortcuts your browser or macOS already uses are refused, so nothing like Command-P stops printing."
-              : "Use Ctrl or Alt with a key. Shortcuts your browser or system already uses are refused, so nothing like Ctrl+P stops printing."}{" "}
-            Two-key shortcuts such as G then T work anywhere you are not typing; a chord you add works alongside them.
-          </>
-        }
+        description={`Use ${apple ? "Command or Option" : "Ctrl or Alt"} with a key. Browser and system shortcuts are reserved.${changed ? ` ${changed} changed.` : ""}`}
         actions={
           changed ? (
             <button type="button" className="btn" disabled={save.isPending} onClick={() => void confirmAction({ title: "Reset every shortcut?", body: "All shortcuts go back to the keys Ensemble came with.", confirm: "Reset all" }).then((yes) => yes && save.mutate({}))}>

@@ -105,6 +105,13 @@ try {
   // A click on the board beside the peek closes it, like Notion.
   await page.getByRole("heading", { name: "Research", exact: true }).click();
   await page.waitForFunction(() => !new URL(location.href).searchParams.get("peek"));
+  // A direct link keeps the return path through the task's own board in the fixed header.
+  await page.goto(`${WEB}/tasks/${taskId}`);
+  await page.locator("header.topbar").getByRole("link", { name: "Back to Research", exact: true }).click();
+  await page.waitForURL((url) => url.pathname === "/board" && url.searchParams.get("board") === boardId);
+  await page.locator("header.topbar").getByRole("link", { name: "Back to All boards", exact: true }).click();
+  await page.waitForURL(`${WEB}/board`);
+  await page.getByRole("region", { name: "Your boards" }).getByRole("link", { name: /Research/ }).click();
   // A notes-only page comes from More.
   await page.getByRole("button", { name: "More board actions", exact: true }).click();
   await page.getByRole("button", { name: /New page \(notes only\)/ }).click();
@@ -161,6 +168,7 @@ try {
     await page.locator(".comment-marker").first().waitFor();
     const text = page.locator(".ProseMirror p").first();
     await text.scrollIntoViewIfNeeded();
+    assert.ok(await page.locator("header.topbar").getByRole("link", { name: "Back to Pages", exact: true }).isVisible(), "Back stays in the app bar at every width");
     const before = await text.boundingBox();
     await page.locator(".comment-marker").first().click();
     const thread = page.getByRole("dialog", { name: "Comment", exact: true });

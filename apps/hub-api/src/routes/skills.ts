@@ -14,6 +14,7 @@ import { declareModule } from "../lib/module-gate.js";
 import { guardedSave, saveBase } from "../lib/save-conflict.js";
 import { actorFor } from "../sharing/context.js";
 import type { Prisma } from "@prisma/client";
+import { notifySkillsChanged } from "../skills/notify.js";
 
 const KEEP_VERSIONS = 3;
 
@@ -110,6 +111,7 @@ export async function skillRoutes(app: FastifyInstance): Promise<void> {
           },
           include: { versions: { orderBy: { version: "desc" }, take: KEEP_VERSIONS } },
         });
+        notifySkillsChanged(request.userId);
         return reply.code(201).send({ skill });
       } catch (error) {
         // Another request took the same slug between the read and the write.
@@ -158,6 +160,7 @@ export async function skillRoutes(app: FastifyInstance): Promise<void> {
     if (bodyChanged) {
       await appendLedger({ userId: request.userId, actor: "me", action: "skill.edit", payload: { id, version: updated.version } });
     }
+    notifySkillsChanged(request.userId);
     return { skill: updated };
   });
 
@@ -182,6 +185,7 @@ export async function skillRoutes(app: FastifyInstance): Promise<void> {
     });
     if (!restored) return reply.code(404).send({ error: "Version not found." });
     await appendLedger({ userId: request.userId, actor: "me", action: "skill.restore", payload: { id, from: version, version: restored.version } });
+    notifySkillsChanged(request.userId);
     return { skill: restored };
   });
 
@@ -230,6 +234,7 @@ export async function skillRoutes(app: FastifyInstance): Promise<void> {
     const { id } = request.params as { id: string };
     const result = await prisma.skill.deleteMany({ where: { id, userId: request.userId } });
     if (!result.count) return reply.code(404).send({ error: "Skill not found." });
+    notifySkillsChanged(request.userId);
     return reply.code(204).send();
   });
 }

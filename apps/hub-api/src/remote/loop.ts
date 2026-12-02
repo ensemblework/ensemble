@@ -56,11 +56,12 @@ import { cachedCloudAgents, detectCloudAgents } from "../cloud/computer/detect.j
 import { cloudSpecOf, startCloudRun, syncCloudRuns, webCloudSink } from "../cloud/computer/run.js";
 import { useCopilotWebCheck } from "../cloud/computer/copilot.js";
 import { startSetUp, startSignIn } from "../subscriptions/signin.js";
-import { type ActivityPost, BROWSER_API, WEB_API, CLI_LOGINS_API, CODE_API, deviceOwnedEvents, LIVE_API, LOGINS_API, TAKEOVER_API, LEGACY_SUMMARY_CHARS, LOG_CHUNK_BYTES, LOG_JOB_BYTES, MAX_UPLOADED_STEPS, missionOf, NODE_FILES_API, NODE_TOOLS_API, ONLINE_WINDOW_MS, parseAnswer, PROJECT_DELETE_API, parseClaim, RUNTIME_REPLACED_EVENT, STEP_POST_BYTES, timing, type ObservedSettings, type RunTotals, type UploadedStep } from "./contract.js";
+import { type ActivityPost, BROWSER_API, WEB_API, CLI_LOGINS_API, CODE_API, deviceOwnedEvents, LIVE_API, LOGINS_API, TAKEOVER_API, LEGACY_SUMMARY_CHARS, LOG_CHUNK_BYTES, LOG_JOB_BYTES, MAX_UPLOADED_STEPS, missionOf, NODE_FILES_API, NODE_TOOLS_API, ONLINE_WINDOW_MS, parseAnswer, PROJECT_DELETE_API, parseClaim, RUNTIME_REPLACED_EVENT, SKILLS_CHANGED_EVENT, STEP_POST_BYTES, timing, type ObservedSettings, type RunTotals, type UploadedStep } from "./contract.js";
 import { anyObserved, observedFromEvents, sameObserved } from "../workspace/engines/observed.js";
 import { actionHash, decisionOptions, judgeAnswer, publishedFolders, riskOf, scrubOutgoing, type LocalDecision } from "./policy.js";
 import { dropDeviceToken, installId, loadHeld, loadSettings, readDeviceToken, saveHeld, updateSettings, type HeldJob, type RemoteSettings } from "./store.js";
 import { launcherRemoved } from "./installed.js";
+import { syncDeviceSkills, syncDeviceSkillsIfStale } from "./skills.js";
 import { homedir } from "node:os";
 
 const userId = () => env.ENSEMBLE_DEV_USER_ID;
@@ -404,8 +405,13 @@ async function session(app: FastifyInstance, base: string, token: string, parent
     }
   };
   let streamUp = false;
+  // The owner's skills, copied here for editors and the Agents tab (remote/skills.ts): now, on `skills.changed`, and rarely besides.
+  const skillsLog = (message: string, error?: unknown) => app.log.warn({ err: error }, message);
   // Each heartbeat also claims: the server refuses a claim past the person's concurrent runs, and a slot can free without a wake-up.
-  const heartbeat = setInterval(() => void beat(app, client, signal).then(() => claim()).catch(fail), timing().heartbeatMs);
+  const heartbeat = setInterval(() => {
+    void beat(app, client, signal).then(() => claim()).catch(fail);
+    syncDeviceSkillsIfStale(base, token, skillsLog);
+  }, timing().heartbeatMs);
   // Log batches only. Claim is not on this timer: a 2s claim poll would burn the hosted command budget.
   // One mirror at a time: a job's last posts can take longer than the timer, and two at once would send twice.
   let mirroring: Promise<void> | null = null;
@@ -419,6 +425,7 @@ async function session(app: FastifyInstance, base: string, token: string, parent
     await beat(app, client, signal);
     await claim();
     await mirrorOnce();
+    syncDeviceSkills(base, token, skillsLog);
     streamUp = true;
     try {
       const onFrame = (event: string, data: unknown) => {
@@ -476,6 +483,7 @@ async function session(app: FastifyInstance, base: string, token: string, parent
         if (event === "assistant.session.delete") void answerAssistantSessionDelete(client, data).catch(() => undefined);
         // The person deleted a project 10 minutes ago: the Codex projects Ensemble made for it here go too.
         if (event === "project.delete") void answerProjectDelete(client, data).catch(() => undefined);
+        if (event === SKILLS_CHANGED_EVENT) syncDeviceSkills(base, token, skillsLog);
         if (event === "agents.refresh") void detectAgents({ force: true }).then(() => detectCloudAgents({ force: true })).then(() => beat(app, client, signal)).catch(fail);
         // The plans' usage only, read again for the web's usage views (docs/30 §8.1).
         if (event === "agents.usage") void refreshUsage().then(() => beat(app, client, signal)).catch(fail);

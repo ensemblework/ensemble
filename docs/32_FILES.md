@@ -4,7 +4,7 @@ Keep original documents in **Files**, preview supported formats, and attach them
 
 Open a file to preview it, download the original, attach it to a page or use the supported edit and conversion actions. Files that cannot be previewed still show their details and a download action.
 
-Files keeps itself current: a file added, edited or moved to Trash anywhere (another tab, the assistant, an editor) shows here without reopening the screen. The grid draws 60 files at a time, with **Show more** for the rest. **Move to Trash** offers Undo to the space's owner, who can also restore the file from Trash. With view-only access to a shared space, files can be opened and downloaded, without Upload, Add from your apps, dropping files, Make a page, Attach, Move to Trash or spreadsheet editing.
+A completed upload refreshes the Files list even when the live connection is offline. Live updates also show files added, edited or moved to Trash in another tab, by the assistant or by an editor. The grid draws 60 files at a time, with **Show more** for the rest. **Move to Trash** offers Undo to the space's owner, who can also restore the file from Trash. With view-only access to a shared space, files can be opened and downloaded, without Upload, Add from your apps, dropping files, Make a page, Attach, Move to Trash or spreadsheet editing.
 
 ## 1. What each kind of file can do
 
@@ -164,7 +164,7 @@ The table is `FILE_FORMATS` in `packages/shared-types/src/files.ts`. The format 
 
 Every file, previewable or not, can be attached to pages and downloaded.
 
-A file's own screen (`components/files/file-screen.tsx`) is the file under one thin bar: back to Files, the name (its size, pages, source and any notes about it behind the information icon), the viewer's own controls (page, zoom, fit, sheets; `Toolbar` in `viewers/shared.tsx` draws into the bar there), and the actions as icons (Convert to a page, Full screen or Present, Download, Attach to a page, Delete).
+A file's own screen (`components/files/file-screen.tsx`) keeps Back to Files in the app bar. Its viewer toolbar holds the name (its size, pages, source and any notes about it behind the information icon), the viewer's own controls (page, zoom, fit, sheets; `Toolbar` in `viewers/shared.tsx` draws into the bar there), and the actions as icons (Convert to a page, Full screen or Present, Download, Attach to a page, Delete).
 
 On a narrow screen the viewer's controls take a second row; on a phone Full screen or Present stays an icon and the other actions share a ⋯ menu, and on touch screens the bar's controls are 40 px. A PDF keeps an 8 px margin around its pages when the viewer is under 640 px wide.
 

@@ -4,7 +4,7 @@
 
 import { Check, Plus, X } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type Ref } from "react";
 import { dueDateProblem } from "@/lib/due-date";
 import { dateOnlyDue } from "@/lib/format";
 import Link from "next/link";
@@ -13,15 +13,34 @@ import { DateInput } from "../date-time";
 import { api, type DeskLive } from "@/lib/api";
 import { CONTEXT_DESCRIPTIONS, PROFILE_CONTEXT } from "./context-tabs";
 import type { Role } from "../onboarding/roles";
-export function CustomizeContext({ role, tabs, ready }: { role: Role; tabs: string[]; ready: boolean }) {
+export function CustomizeContext({ role, tabs, ready, triggerRef, onRestoreGetStarted }: {
+  role: Role; tabs: string[]; ready: boolean; triggerRef: Ref<HTMLButtonElement>; onRestoreGetStarted?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const client = useQueryClient();
   const save = useMutation({ mutationFn: (next: string[]) => api.putPreference(`context.tabs.${role}`, next), onSuccess: () => client.invalidateQueries({ queryKey: ["preferences"] }) });
-  return <><button type="button" className="btn shrink-0 max-sm:h-10 max-sm:w-10 max-sm:justify-center max-sm:px-0" title="Add a tab" disabled={!ready} onClick={() => setOpen(true)}><Plus size={14} aria-hidden /><span className="max-sm:sr-only">Add a tab</span></button>
+  return <>
+    <button
+      type="button"
+      ref={triggerRef}
+      className="btn shrink-0 max-sm:h-10 max-sm:w-10 max-sm:justify-center max-sm:px-0"
+      title="Add a tab"
+      aria-haspopup="dialog"
+      aria-description={onRestoreGetStarted ? "You can also restore Get started here." : undefined}
+      disabled={!ready}
+      onClick={() => setOpen(true)}
+    >
+      <Plus size={14} aria-hidden /><span className="max-sm:sr-only">Add a tab</span>
+    </button>
     <Dialog open={open} onClose={() => setOpen(false)} title="Make Context yours" width={620}>
       <p className="mb-4 text-[13px] text-muted">Choose what belongs in your work. Removing a tab keeps its data. Your choices follow you across Ensemble.</p>
       <div className="space-y-2">{PROFILE_CONTEXT[role].optional.map(label => { const active = tabs.includes(label); return <button type="button" key={label} aria-pressed={active} disabled={save.isPending} className={`flex w-full items-center gap-3 rounded-xl border p-3 text-left ${active ? "border-accent bg-accent-soft" : "border-line hover:bg-hover"}`} onClick={() => save.mutate(active ? tabs.filter(tab => tab !== label) : [...tabs, label])}><span className="min-w-0 flex-1"><strong className="block text-[14px]">{label}</strong><span className="mt-1 block text-[12px] text-muted">{CONTEXT_DESCRIPTIONS[label]}</span></span>{active ? <Check size={18} className="text-accent" /> : <Plus size={18} className="text-muted" />}</button>; })}</div>
       <p className="mt-4 text-[12px] text-muted">Always included: {PROFILE_CONTEXT[role].fixed.join(", ")}.</p>
+      {onRestoreGetStarted && (
+        <button type="button" className="btn mt-4" onClick={() => { setOpen(false); onRestoreGetStarted(); }}>
+          Show Get started on Overview
+        </button>
+      )}
       {save.error && <p role="alert" className="mt-2 text-danger">Could not save your tabs. Try again.</p>}
     </Dialog></>;
 }
