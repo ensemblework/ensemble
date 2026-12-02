@@ -1,7 +1,7 @@
 "use client";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Held } from "@/components/motion/held";
 import { RunsSkeleton } from "@/components/motion/skeletons";
 import { RunPreview } from "@/components/runs/run-preview";
@@ -9,6 +9,7 @@ import { RunRow } from "@/components/runs/run-row";
 import { RunQueue } from "@/components/runs/run-queue";
 import { Empty, PageToolbar, QueryError } from "@/components/ui";
 import { api } from "@/lib/api";
+import { nestRuns } from "@/lib/run-status";
 import { useModuleOn } from "@/lib/use-module";
 
 const LIVE_JOB = new Set(["queued", "claimed", "running", "stopping", "waiting_approval"]);
@@ -52,8 +53,18 @@ export default function RunsPage() {
               <Empty>No runs yet. Hand a task to the agent from its page or from Today.</Empty>
             ) : (
               <>
-                {rows.map((run) => (
-                  <RunRow key={run.id} run={run} onOpen={() => open(run.id)} />
+                {nestRuns(rows).map(({ run, steps }) => (
+                  <Fragment key={run.id}>
+                    <RunRow run={run} onOpen={() => open(run.id)} />
+                    {steps.length ? (
+                      // A team's steps under the lead's turn that handed them out.
+                      <div role="group" aria-label={`Steps the lead handed out in ${run.title}`} className="ml-3 border-l border-[var(--line-strong)] pl-3 sm:ml-[9px] sm:pl-4" data-testid="run-steps">
+                        {steps.map((step) => (
+                          <RunRow key={step.id} run={step} onOpen={() => open(step.id)} />
+                        ))}
+                      </div>
+                    ) : null}
+                  </Fragment>
                 ))}
                 <div className="mt-4 text-[13px]">
                   {total > rows.length ? (

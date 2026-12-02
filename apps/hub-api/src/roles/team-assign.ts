@@ -83,19 +83,19 @@ export function teamPlaceProblem(input: {
   repoUrl: boolean;
 }): string | null {
   if (input.member) return "A team works only in the space owner's own space. Assign it without a team here.";
-  if (!isCodeEngine(input.engine)) return "Ensemble's agent works alone. Pick a coding agent to lead the team.";
+  if (!isCodeEngine(input.engine)) return "Ensemble's agent works alone. Pick a coding agent under Agent to lead a team.";
   const agent = ENGINE_LABELS[input.engine as CodeEngine];
-  if (input.cloud && isCloudAgent(input.engine)) return `A team works on your computer, not in ${CLOUD_OFFERS[input.engine].name}. Run it on a computer, or turn the team off.`;
-  if (!input.computer && !input.local) return `${agent} runs on your own computer with your own sign-in. Pick one of your paired computers.`;
+  if (input.cloud && isCloudAgent(input.engine)) return `Teams work on your computer, not in ${CLOUD_OFFERS[input.engine].name}. Choose a computer under Runs on to work as a team.`;
+  if (!input.computer && !input.local) return `Teams work on one of your computers. ${agent} runs on your own computer with your own sign-in. Choose one under Runs on.`;
   if (input.computer) {
     const caps = input.computer.capabilities;
     if (!deviceEngines(caps).includes(input.engine)) return `Ensemble on ${input.computer.name} is too old to run ${agent} there. Update it on that computer, then assign again.`;
-    if (!deviceRunsTeams(caps) || !deviceCodesWithAgent(caps)) return `Ensemble on ${input.computer.name} is too old to work as a team. Update it on that computer (\`ensemble update\`, or the desktop app's update), or turn the team off.`;
+    if (!deviceRunsTeams(caps) || !deviceCodesWithAgent(caps)) return `Ensemble on ${input.computer.name} is too old for teams. Update it there with \`ensemble update\`, or the desktop app's update.`;
   }
-  if (input.continues) return "A team starts a thread of its own, so it does not continue an earlier task. Choose a folder, or turn the team off.";
-  if (input.pullRequest) return "Ensemble opens no pull request for a team: its roles open their own. Choose another Git option, or turn the team off.";
-  if (input.repoUrl) return "A team works in a folder on the computer, not in a fresh clone. Choose a folder, or turn the team off.";
-  if (!input.folder) return "A team works in a folder. Choose one with Choose… under Where it works, or give the task's project a folder in Agents.";
+  if (input.continues) return "A team starts a thread of its own. It does not continue an earlier task. Choose Its own checkout or a folder under Where it works.";
+  if (input.pullRequest) return "Ensemble opens no pull request for a team. Its roles open their own. Choose another Git option to work as a team.";
+  if (input.repoUrl) return "Teams work in a folder on the computer, not in a fresh clone. Choose a folder under Where it works.";
+  if (!input.folder) return "Teams work in a folder. Choose one with Choose… under Where it works, or give the task's project a folder on that computer in Agents.";
   return null;
 }
 

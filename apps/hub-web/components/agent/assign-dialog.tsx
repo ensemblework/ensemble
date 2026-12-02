@@ -23,6 +23,7 @@ import { TeamPicker, useTeamRoles } from "./team-picker";
 import { ToolsPicker } from "./tools-picker";
 import { plural } from "@/lib/format";
 import { TEAM_OFF, teamIsOn, teamMembers, teamToSend } from "@/lib/roles";
+import { assignTeamBlock, teamFolderFor } from "@/lib/team-assign";
 import { CloudPlaceFields, CloudRunNote, CloudSetupNote } from "./cloud-run";
 import { cleanCloudPlace, cloudBlocker, cloudSetupNeed, cloudStarters, suggestedCloudAgent } from "@/lib/cloud-runs";
 import { FolderPicker } from "../code/folder-picker";
@@ -512,8 +513,9 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
   const agentApps = useQuery({ queryKey: ["agent-apps"], queryFn: api.agentApps, enabled: open, staleTime: 60_000 });
   const apps = agentApps.data?.targets ?? [];
   const appMode = inApp && codeRun && !selectedDevice && apps.length > 0;
-  // A team works under a coding agent on a computer: not in an agent's cloud, its app, or Ensemble alone.
-  const teamRow = roleList.length > 0 && Boolean(codeEngine) && kind === "code" && !cloudPick && !appMode;
+  // A team works under a coding agent on a computer, in a folder (lib/team-assign.ts); the row says why when it cannot.
+  const teamRow = roleList.length > 0;
+  const codeProjects = useQuery({ queryKey: ["code-projects"], queryFn: api.codeProjects, enabled: open && teamRow, staleTime: 30_000 });
   const deviceAcceptsWeb = (selectedDevice?.capabilities as { acceptWebApprovals?: unknown } | null)?.acceptWebApprovals !== false;
   // The chosen earlier run stays one of the listed ones (the list follows the computer); with none
   // chosen, this task's own latest run is, as carrying it on is the usual reason to continue.
@@ -555,6 +557,23 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
         branch: prBranch,
       })
     : null;
+  // Why the chosen team cannot work on this run as chosen; the server refuses the same (lib/team-assign.ts).
+  const teamFolder = teamFolderFor({ place, folder, projectId: task.data?.task.projectId, deviceId: selectedDevice?.id ?? null, projects: codeProjects.data?.projects ?? [] });
+  const teamBlock = teamRow
+    ? assignTeamBlock({
+        engine: codeEngine,
+        cloud: Boolean(cloudPick),
+        app: appMode ? (apps.find((target) => target.id === appTarget) ?? apps[0])?.name ?? "its app" : null,
+        computer: selectedDevice ? { name: computerName(selectedDevice.name), capabilities: selectedDevice.capabilities } : null,
+        local: desktopShell() && runOn === "server" && serverRunner,
+        place,
+        pullRequest: prOn,
+        folder: teamFolder,
+      })
+    : null;
+  const teamOn = teamRow && !teamBlock && teamIsOn(team, roleList);
+  // A profile keeps its team unless it can never lead one (Ensemble's agent, the agent's cloud or its app); a reason of this run only leaves it be.
+  const teamFits = teamRow && Boolean(codeEngine) && !cloudPick && !appMode;
 
   const orchestration = settings.data?.settings.orchestration;
   const savedProfiles = settings.data?.settings.runProfiles ?? [];
@@ -583,7 +602,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
     pullRequest: prOn ? { base: pullRequest.base.trim(), merge: pullRequest.merge } : null,
     ...(profileSecrets.length ? { secrets: profileSecrets } : {}),
     ...(toolsOff.length ? { toolsOff } : {}),
-    ...(teamRow && teamIsOn(team, roleList) ? { team: teamToSend(team, roleList) } : {}),
+    ...(teamFits && teamIsOn(team, roleList) ? { team: teamToSend(team, roleList) } : {}),
     // The tier's cloud under Auto is the tier's, not the profile's: no change to the profile.
     ...(target === "cloud" && cloudEngine && !(tierCloud && !runOnPicked) ? { target: "cloud" as const, cloud: cleanCloudPlace(cloudEngine, cloudPlace), place: folderLabel ? { kind: "folder" as const, label: folderLabel } : { kind: "checkout" as const } } : {}),
   };
@@ -792,7 +811,10 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
           ...(place === "continue" ? { continueFromJobId: continueFrom } : {}),
           ...(place === "fresh" && newSession ? { newSession: true } : {}),
           ...(outside ? { outsideAccess: outside } : {}),
-          ...(teamRow ? { team: teamToSend(team, roleList) } : {}),
+          // A team that cannot work here goes with none: the row says why (lib/team-assign.ts).
+          ...(teamRow && !teamBlock ? { team: teamToSend(team, roleList) } : {}),
+          // The team's folder by its path: a computer's shared folder name alone is not one.
+          ...(teamOn && selectedDevice && place === "folder" && teamFolder ? { folder: teamFolder } : {}),
         });
         if (selectedDevice) {
           // Only the profile's saved folder, unchanged, goes as its place; a folder picked here is a one-off choice, as it always was.
@@ -804,10 +826,12 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
       if (selectedDevice) input.deviceId = selectedDevice.id;
       return api.assign(input);
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
       toast(
         cloudAgent
           ? `Sent to ${starter?.name ?? "your computer"}, which starts it in ${CLOUD_OFFERS[cloudAgent].name}${starter?.online === false ? " when it is back" : ""}.`
+          : result.threadId
+          ? `The team's lead is queued${selectedDevice ? ` for ${selectedDevice.name}` : ""}. Follow it on the task.`
           : selectedDevice
           ? `Queued for ${selectedDevice.name}. If it is asleep or Ensemble is not running there, it starts when it is back.`
           : startsNow
@@ -897,7 +921,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
     !network && !prOn && !cloudPick ? "internet off" : null,
     outside && !cloudPick ? `outside: ${outside}` : null,
     toolsOff.length && !cloudPick ? "some apps off" : null,
-    teamRow && teamIsOn(team, roleList) ? `Team · ${plural(teamMembers(team, roleList).length, "role")}` : null,
+    teamRow && teamIsOn(team, roleList) ? (teamBlock ? "Team · off for this run" : `Team · ${plural(teamMembers(team, roleList).length, "role")}`) : null,
     appMode ? `opens in ${chosen?.name ?? "its app"}` : null,
   ].filter(Boolean);
 
@@ -1225,7 +1249,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
               {teamRow ? (
                 <div data-testid="assign-team">
                   <Label tip="The lead plans the task and hands steps to these roles, each in its own thread on the same computer. Starts from the run profile; a change here is for this run only.">Team</Label>
-                  <TeamPicker scope="run" variant="field" value={team} onChange={setTeam} roles={roleList} agents={agents} computer={agentWhere} />
+                  <TeamPicker scope="run" variant="field" value={team} onChange={setTeam} roles={roleList} agents={agents} computer={agentWhere} blocked={teamBlock} />
                 </div>
               ) : null}
               <div>

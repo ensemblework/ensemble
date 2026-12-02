@@ -3,7 +3,7 @@ import { api, type AssignInput } from "./api";
 import { engineAssign } from "./engine-models";
 import { defaultProfile, quickProfile } from "./run-profiles";
 
-export function quickAssignInput(taskId: string, profile: RunProfile): AssignInput {
+export function quickAssignInput(taskId: string, profile: RunProfile, options: { guest?: boolean } = {}): AssignInput {
   const engine = profile.engine;
   const model = profile.model?.trim();
   const [provider, modelId] = model?.includes("::") ? model.split("::", 2) : [undefined, model];
@@ -25,8 +25,8 @@ export function quickAssignInput(taskId: string, profile: RunProfile): AssignInp
     // The saved secrets the profile names: the run gets only those on the computer.
     ...(profile.secrets?.length ? { secrets: profile.secrets } : {}),
     ...(profile.toolsOff?.length ? { toolsOff: profile.toolsOff } : {}),
-    // The profile's team, as the full dialog starts with it.
-    ...(profile.team?.on && profile.team.roleIds.length ? { team: profile.team } : {}),
+    // The profile's team, as the full dialog starts with it; a team is the space owner's, so none in a space shared with you.
+    ...(profile.team?.on && profile.team.roleIds.length && !options.guest ? { team: profile.team } : {}),
     // The server makes the rest consistent: commits allowed, the internet on.
     ...(profile.pullRequest ? { pullRequest: { base: profile.pullRequest.base, merge: profile.pullRequest.merge }, delivery: "commit" as const, network: true } : {}),
   };
@@ -37,10 +37,10 @@ export function quickAssignInput(taskId: string, profile: RunProfile): AssignInp
  * dialog. Where it runs: the profile's computer, else this server when it runs code, else a paired
  * computer; Ensemble's agent with no computer anywhere researches and writes on the server.
  */
-export async function quickAssignTask(taskId: string): Promise<{ jobId: string; profile: string }> {
-  const [{ settings }, computers] = await Promise.all([api.settings(), api.devices()]);
+export async function quickAssignTask(taskId: string): Promise<{ jobId: string; threadId?: string; profile: string }> {
+  const [{ settings }, computers, shell] = await Promise.all([api.settings(), api.devices(), api.shell().catch(() => null)]);
   const profile = defaultProfile(settings.runProfiles, settings.defaultRunProfileId, quickProfile(settings.orchestration));
-  const input = quickAssignInput(taskId, profile);
+  const input = quickAssignInput(taskId, profile, { guest: Boolean(shell?.space?.shared) });
   const problem = runPlaceProblem(profile.place, profile.deviceId, computers.devices.find((device) => device.id === profile.deviceId) ?? null);
   if (problem) throw new Error(problem);
   if (!input.deviceId && profile.place?.kind !== "folder" && (!computers.serverRunner || input.engine !== "ensemble")) {

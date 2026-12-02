@@ -190,15 +190,15 @@ test("an assignment a team cannot take is refused with the reason, and leaves no
     assert.match(sent.json<{ error: string }>().error, reason);
   };
   const loose = await db.task.create({ data: { userId: s.user.id, title: "No project", owner: "me", status: "todo" } });
-  await refused({ taskId: loose.id }, /A team works in a folder/);
-  await refused({ target: "cloud" }, /not in Copilot cloud agent|not in GitHub Copilot|A team works on your computer/);
+  await refused({ taskId: loose.id }, /Teams work in a folder\./);
+  await refused({ target: "cloud" }, /Teams work on your computer, not in /);
   await refused({ engine: "ensemble", model: undefined }, /Ensemble's agent works alone/);
   await refused({ pullRequest: { base: "main", merge: "ask" }, delivery: "commit" }, /Ensemble opens no pull request for a team/);
   await refused({ repoUrl: "acme/app" }, /not in a fresh clone/);
   const older = await setup({ ...CAPS, team: 0 });
   const sent = await older.user.inject({ method: "POST", url: "/api/agent/assign", payload: older.assign });
   assert.equal(sent.statusCode, 403);
-  assert.match(sent.json<{ error: string }>().error, /Ensemble on Studio is too old to work as a team/);
+  assert.match(sent.json<{ error: string }>().error, /Ensemble on Studio is too old for teams/);
   assert.equal(await db.task.count({ where: { userId: { in: [s.user.id, older.user.id] }, forTaskId: { not: null } } }), 0, "nothing half made");
 
   // In a space shared with them, a member gets no team.
@@ -237,7 +237,7 @@ test("a run profile's saved folder and an explicit folder are the team's folder;
   const base = { engine: "copilot-cli", cloud: false, member: false, computer: { name: "Studio", capabilities: CAPS }, local: false, folder: "/w", continues: false, pullRequest: false, repoUrl: false };
   assert.equal(teamPlaceProblem(base), null);
   assert.match(teamPlaceProblem({ ...base, continues: true })!, /does not continue an earlier task/);
-  assert.match(teamPlaceProblem({ ...base, computer: null })!, /Pick one of your paired computers/);
+  assert.match(teamPlaceProblem({ ...base, computer: null })!, /Teams work on one of your computers\./);
   assert.equal(teamPlaceProblem({ ...base, computer: null, local: true }), null, "the desktop app runs a team on this computer");
 
   const none = { kind: "none" } as const;

@@ -15,14 +15,16 @@ import { api } from "@/lib/api";
 import { plural } from "@/lib/format";
 import { chosenRoles, setTeamRole, switchTeam, teamIsOn, teamLabel, teamMembers, type RoleRecord } from "@/lib/roles";
 import { useModuleOn } from "@/lib/use-module";
+import type { TeamBlock } from "@/lib/team-assign";
 import type { PickerAgent } from "./agent-picker";
 import { RoleMark, roleRunsOn } from "./role-agents";
 
-export type TeamScope = "thread" | "run";
+export type TeamScope = "thread" | "run" | "profile";
 
 const TIP: Record<TeamScope, string> = {
   thread: "The lead plans the work and hands steps to these roles, each in its own thread on this computer, and loops review findings back to the builder until they settle. Kept with this thread; new threads in this project start with the same team.",
   run: "The lead plans the work and hands steps to these roles, each in its own thread on the same computer, and loops review findings back to the builder until they settle. Only this run; Save to keeps it in the profile.",
+  profile: "The lead plans the task and hands steps to these roles, each in its own thread on the same computer, and loops review findings back to the builder until they settle. Runs with this profile, Quick assign included, start with this team.",
 };
 
 export const ROLES_KEY = ["roles"] as const;
@@ -55,6 +57,7 @@ export function TeamPicker({
   agents,
   computer,
   onClose,
+  blocked,
 }: {
   value: TeamChoice;
   onChange: (next: TeamChoice) => void;
@@ -67,12 +70,29 @@ export function TeamPicker({
   computer?: string | null;
   /** The picker closed: where a choice is kept for later, it is saved then rather than on every switch. */
   onClose?: () => void;
+  /** Why the team cannot work on this run as chosen (lib/team-assign.ts): the field is off, with the reason under it. */
+  blocked?: TeamBlock | null;
 }) {
   const access = useSpaceAccess();
   const members = teamMembers(value, roles);
   const on = teamIsOn(value, roles);
   const label = teamLabel(value, roles);
   if (access.guest) return null;
+  if (blocked && variant === "field") {
+    return (
+      <div data-testid="team-picker-blocked">
+        <button type="button" disabled aria-disabled="true" aria-describedby="team-blocked-reason" className="field flex h-9 w-full cursor-not-allowed items-center gap-2 px-2.5 text-left text-[13px] opacity-50" aria-label="Team, off">
+          <UsersRound size={13} className="shrink-0 text-muted" aria-hidden />
+          <span className="min-w-0 flex-1 truncate">Off</span>
+          <ChevronDown size={13} className="shrink-0 text-faint" aria-hidden />
+        </button>
+        <p id="team-blocked-reason" className="mt-1.5 flex items-center gap-1 text-[12px] leading-[18px] text-muted" role="status">
+          <span className="min-w-0">{blocked.line}</span>
+          <InfoTip text={blocked.tip} label="Why the team is off" />
+        </p>
+      </div>
+    );
+  }
   return (
     <Popover
       width={340}
