@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CATALOG, CATALOG_CATEGORIES, catalogRole, catalogSkill, catalogSkillsIn } from "./catalog.js";
+import { AgentRoleInput, ROLE_INSTRUCTIONS_MAX } from "@ensemble/shared-types";
+import { CATALOG, CATALOG_CATEGORIES, catalogRole, catalogSkill, catalogSkillsIn, templateRoleInput } from "./catalog.js";
 
 const unique = (values: string[]) => new Set(values).size === values.length;
 
@@ -65,4 +66,51 @@ test("lookups", () => {
   assert.equal(catalogRole("missing"), undefined);
   assert.ok(catalogSkillsIn("testing").every((skill) => skill.category === "testing"));
   assert.deepEqual(catalogSkillsIn("missing"), []);
+});
+
+test("every template role makes a valid role", () => {
+  assert.equal(CATALOG.roles.length, 10);
+  for (const role of CATALOG.roles) {
+    const input = templateRoleInput(role);
+    assert.deepEqual(AgentRoleInput.parse(input), input, role.id);
+    assert.ok(["prefer", "always"].includes(role.mode), role.id);
+    assert.equal(typeof role.canEdit, "boolean", role.id);
+    assert.ok(["cheap", "standard", "strong"].includes(role.tier), role.id);
+  }
+});
+
+test("template instructions are plain Markdown within the limit", () => {
+  for (const role of CATALOG.roles) {
+    const text = role.instructions;
+    assert.ok(text.trim() === text && text.length > 200, role.id);
+    assert.ok(text.length <= ROLE_INSTRUCTIONS_MAX, `${role.id}: ${text.length} characters`);
+    assert.doesNotMatch(text, /—|–|--/, role.id);
+    assert.match(text, /^## Report$/m, `${role.id} ends in a report`);
+  }
+});
+
+test("the roles that report findings rank them and point at the code", () => {
+  for (const id of ["reviewer", "bug-triager", "security-auditor"]) {
+    const text = catalogRole(id)!.instructions;
+    assert.match(text, /ranked Critical, then Important, then Minor/, id);
+    assert.match(text, /file:line/, id);
+    assert.match(text, /[Ee]vidence/, id);
+  }
+  assert.match(catalogRole("bug-triager")!.instructions, /^## Severity rubric$/m);
+});
+
+test("the orchestrator carries the default pipeline and ends its turn after handing off", () => {
+  const text = catalogRole("orchestrator")!.instructions;
+  assert.match(text, /^## Default pipeline$/m);
+  for (const role of ["Builder", "Reviewer", "Tester", "Bug triage", "Security auditor", "Publisher"]) assert.ok(text.includes(role), role);
+  assert.match(text, /After round 5, stop/);
+  assert.match(text, /end your turn\. Ensemble wakes you/);
+  assert.equal(catalogRole("orchestrator")!.canEdit, false);
+});
+
+test("the publisher never ships without the person's approval", () => {
+  const publisher = catalogRole("publisher")!;
+  assert.match(publisher.instructions, /Never push, open or update a pull request, merge, tag or release without the person's approval/);
+  assert.match(publisher.summary, /approves/);
+  assert.equal(publisher.mode, "always");
 });
