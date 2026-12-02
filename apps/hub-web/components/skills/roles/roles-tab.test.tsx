@@ -54,7 +54,7 @@ async function mount(roles: RoleRecord[], selectedId: string | null, skills: unk
   if (skills) client.setQueryData(["skills", "list"], { skills });
   client.setQueryData(["subscriptions"], { computers: [], preferred: null });
   const selected: Array<string | null> = [];
-  let state: SkillsPageState = { tab: "roles", search: "", setSearch: () => undefined, selectedId, hrefFor: (id) => `/skills?tab=roles&role=${id}`, select: (id) => void selected.push(id), openAdd: () => undefined };
+  let state: SkillsPageState = { tab: "roles", query: "", selectedId, hrefFor: (id) => `/skills?tab=roles&role=${id}`, select: (id) => void selected.push(id), openAdd: () => undefined };
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);

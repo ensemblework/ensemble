@@ -1,28 +1,31 @@
 "use client";
 
-import { useMutation, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { updateAvailable } from "@ensemble/skill-library/upstream";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { FileText, Link as LinkIcon } from "lucide-react";
 import Link from "next/link";
+import { useMemo } from "react";
 import { ProviderLogo } from "@/components/connectors/provider-logo";
 import { useToast } from "@/components/toast";
 import { QueryError, SkeletonRows, Tag, Toggle, cx } from "@/components/ui";
-import { api, type SkillRecord } from "@/lib/api";
+import { api, type SkillSummary } from "@/lib/api";
 import { plural } from "@/lib/format";
-import { cardDescription, groupLibrary, hasUpdate, isManualOnly, libraryName, matchLibrary, type LibrarySource } from "./library";
-import { CountLine, NoMatch, useSkillsPage } from "./skills-page";
+import { cardDescription, groupLibrary, isManualOnly, libraryName, type LibrarySource } from "./library";
+import { applySkill } from "./skill-data";
+import { CountLine, NoMatch, useSkillsPage, type ListStatus } from "./skills-page";
 
-/** Library skills grouped by source, with the update check on the count line (`end`). */
-export function LibraryList({ query, skills, selectedId, search, end }: { query: Pick<UseQueryResult<unknown>, "error" | "isLoading" | "refetch">; skills: SkillRecord[]; selectedId: string | null; search: string; end?: React.ReactNode }) {
+/** Library skills grouped by source (`matched`: those the search kept), with the update check on the count line (`end`). */
+export function LibraryList({ query, skills, matched, selectedId, search, end }: { query: Pick<ListStatus, "error" | "isLoading" | "refetch">; skills: SkillSummary[]; matched: SkillSummary[]; selectedId: string | null; search: string; end?: React.ReactNode }) {
   const client = useQueryClient();
   const toast = useToast();
-  const list = matchLibrary(skills, search);
-  const groups = groupLibrary(list);
+  const list = matched;
+  const groups = useMemo(() => groupLibrary(list), [list]);
   const toggle = useMutation({
     mutationFn: (input: { id: string; enabled: boolean }) => api.patchSkill(input.id, { enabled: input.enabled }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["skills"] }),
+    onSuccess: (result) => applySkill(client, result.skill),
     onError: (error) => toast((error as Error).message, { tone: "error" }),
   });
-  const sources = groupLibrary(skills).length;
+  const sources = useMemo(() => groupLibrary(skills).length, [skills]);
   return (
     <div>
       <CountLine end={end}>{search.trim() ? `${list.length} of ${plural(skills.length, "skill")}` : `${plural(skills.length, "skill")} · ${plural(sources, "source")}`}</CountLine>
@@ -35,8 +38,8 @@ export function LibraryList({ query, skills, selectedId, search, end }: { query:
       ) : (
         <div>
         {groups.map((group) => (
-          <section key={group.source.key} aria-label={group.source.label} className="first:[&>h3]:mt-0">
-            <h3 className="mb-1.5 mt-4 flex items-center gap-1.5 px-0.5 text-[12px] font-medium text-muted">
+          <section key={group.source.key} aria-label={group.source.label} className="mt-4 first:mt-0">
+            <h3 className="mb-1.5 flex items-center gap-1.5 px-0.5 text-[12px] font-medium text-muted">
               <SourceMark source={group.source} />
               <span className="min-w-0 truncate">{group.source.label}</span>
               <span className="ml-auto font-normal text-faint">{group.skills.length}</span>
@@ -62,11 +65,11 @@ export function SourceMark({ source, size = 13 }: { source: Pick<LibrarySource, 
   return <Icon size={size} className="shrink-0" aria-hidden />;
 }
 
-function LibraryCard({ skill, active, pending, onToggle }: { skill: SkillRecord; active: boolean; pending: boolean | undefined; onToggle: (enabled: boolean) => void }) {
+function LibraryCard({ skill, active, pending, onToggle }: { skill: SkillSummary; active: boolean; pending: boolean | undefined; onToggle: (enabled: boolean) => void }) {
   const { hrefFor } = useSkillsPage();
   const name = libraryName(skill);
   const description = cardDescription(skill.description);
-  const update = hasUpdate(skill);
+  const update = updateAvailable(skill.source, skill.upstream);
   const manual = isManualOnly(skill);
   const off = !(pending ?? skill.enabled);
   return (

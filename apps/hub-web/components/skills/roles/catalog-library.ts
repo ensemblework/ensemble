@@ -1,5 +1,5 @@
 import { catalogInput, readCache, readSkillSource, type CatalogSkill } from "@ensemble/skill-library";
-import { api, type LibrarySkillInput } from "@/lib/api";
+import { api, type LibrarySkillInput, type SkillSummary } from "@/lib/api";
 
 type Answer = { catalogId: string; skillId?: string; error?: string };
 
@@ -10,7 +10,7 @@ type Answer = { catalogId: string; skillId?: string; error?: string };
  * Skills of one repository share its tree listing (`readCache`), so a template costs one GitHub API request
  * per repository, not per skill.
  */
-export async function addCatalogSkillsToLibrary(skills: CatalogSkill[]): Promise<Answer[]> {
+export async function addCatalogSkillsToLibrary(skills: CatalogSkill[], onAdded?: (rows: SkillSummary[]) => void): Promise<Answer[]> {
   const cache = readCache();
   const reads = await Promise.all(
     skills.map(async (skill): Promise<{ skill: CatalogSkill; item?: LibrarySkillInput; error?: string }> => {
@@ -28,6 +28,7 @@ export async function addCatalogSkillsToLibrary(skills: CatalogSkill[]): Promise
   if (ready.length) {
     try {
       const result = await api.addLibrarySkills(ready.map((row) => row.item));
+      if (result.added.length) onAdded?.(result.added);
       for (const added of result.added) {
         const catalogId = added.source?.kind === "github" ? added.source.catalogId : undefined;
         if (catalogId) answers.set(catalogId, { catalogId, skillId: added.id });

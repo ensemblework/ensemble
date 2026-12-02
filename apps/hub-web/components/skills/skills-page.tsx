@@ -22,11 +22,26 @@ export function skillsHref(tab: SkillsTab, id?: string | null, extra?: Record<st
   return query ? `/skills?${query}` : "/skills";
 }
 
+/**
+ * The Skills page address of a skill an agent got, by its folder name in the agent's skill folder
+ * (hub-api `skill-folders.ts`): `owner-<slug>` a Learned skill, `library-<slug>` a Library one. Ensemble's
+ * bundled skills (`ensemble-<name>`) have no page.
+ */
+export function skillFolderHref(folder: string, skills: ReadonlyArray<{ id: string; slug: string; provenance: string }>): string | null {
+  const match = /^(owner|library)-(.+)$/.exec(folder);
+  if (!match) return null;
+  const library = match[1] === "library";
+  const skill = skills.find((row) => (row.provenance === "library") === library && folderSlug(row.slug) === match[2]);
+  return skill ? skillsHref(library ? "library" : "learned", skill.id) : null;
+}
+
+/** A slug as skill folders write it. */
+const folderSlug = (text: string) => text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 56).replace(/-+$/, "") || "skill";
+
 export type SkillsPageState = {
   tab: SkillsTab;
-  /** The search words, the same on every tab. */
-  search: string;
-  setSearch: (value: string) => void;
+  /** The search words the lists match, the same on every tab: they follow the box once typing lets them (`useDeferredValue`). */
+  query: string;
   /** The open item of this tab, from the address. */
   selectedId: string | null;
   /** The address that opens an item of this tab. */
@@ -46,6 +61,16 @@ export function useSkillsPage(): SkillsPageState {
   if (!state) throw new Error("useSkillsPage is used outside the Skills page.");
   return state;
 }
+
+/** The search box's own text: only the box re-renders on each keystroke, the lists follow `query`. */
+export type SkillsSearch = { search: string; setSearch: (value: string) => void };
+
+const SkillsSearchContext = createContext<SkillsSearch>({ search: "", setSearch: () => {} });
+
+export const SkillsSearchProvider = SkillsSearchContext.Provider;
+
+/** How a tab's list loaded, without the query object (whose identity changes on every render). */
+export type ListStatus = { isLoading: boolean; isSuccess: boolean; error: Error | null; refetch: () => unknown };
 
 /** Wide screens show the list and the open item side by side (`lg`, 1024 px). */
 export const WIDE_QUERY = "(min-width: 1024px)";
@@ -69,7 +94,7 @@ export function useOpenFirst(firstId: string | null | undefined): string | null 
 
 /** The search box at the top of each tab's list. */
 export function ListSearch({ placeholder }: { placeholder: string }) {
-  const { search, setSearch } = useSkillsPage();
+  const { search, setSearch } = useContext(SkillsSearchContext);
   return (
     <div className="tile compound-field flex items-center gap-1.5 rounded-md bg-panel px-2 py-1.5">
       <Search size={13} className="text-faint" aria-hidden />

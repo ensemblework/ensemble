@@ -430,7 +430,7 @@ export function AssistantDock() {
   const [optimistic, setOptimistic] = useState<AssistantMessageRecord[]>([]);
   const scroller = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
-  const mention = useMentionMenu({ value: draft, onValue: setDraft, inputRef: input });
+  const mention = useMentionMenu({ value: draft, onValue: setDraft, inputRef: input, learnedSkillsOnly: true });
   const format = useChatFormat(draft, setDraft);
   const attachments = useChatAttachments();
   const [dropping, setDropping] = useState(false);

@@ -73,7 +73,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       const key = group === "meetings" ? "meeting-session" : group;
       if (!key) return;
       void client.invalidateQueries({ queryKey: [key] });
-      const details: Record<string, string[]> = { tasks: ["task"], projects: ["project"], plots: ["plot", "plot-workspace"], comments: ["page-comments"] };
+      const details: Record<string, string[]> = { tasks: ["task"], projects: ["project"], plots: ["plot", "plot-workspace"], comments: ["page-comments"], skills: ["skill"] };
       for (const detail of details[group] ?? []) void client.invalidateQueries({ queryKey: [detail] });
     };
     window.addEventListener(SAVE_CHOSEN_EVENT, refresh);

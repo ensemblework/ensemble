@@ -63,7 +63,7 @@ export const INVALIDATES: Record<string, string[][]> = {
   roles: [["roles"]],
   context: [["people"], ["projects"], ["project"], ["repos"], ["graph"], ["entities"], ["artifacts"], ["desk-live"], ["widget-feed"], ["context-item"]],
   sync: [["connections"], ["calendar"], ["artifacts"], ["shell"]],
-  "assistant.acted": [["tasks"], ["desk-live"], ["labels"], ["projects"], ["deliverables"], ["reminders"], ["skills"], ["graph"], ["shell"]],
+  "assistant.acted": [["tasks"], ["desk-live"], ["labels"], ["projects"], ["deliverables"], ["reminders"], ["skills"], ["skill"], ["graph"], ["shell"]],
   "reminder.due": [["reminders"], ["shell"]],
   routine: [["routines"], ["morning-brief"], ["notifications"], ["assistant-messages"], ["assistant-chats"]],
   // An Undo can also bring back a person or project removed on Context, or a deleted role.
