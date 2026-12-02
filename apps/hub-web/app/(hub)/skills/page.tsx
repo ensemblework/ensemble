@@ -1,31 +1,89 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { Plus } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect } from "react";
-import { PageHeader } from "@/components/ui";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { PageHeader, Tabs } from "@/components/ui";
 import { api } from "@/lib/api";
-import { SkillList, SkillPane, useSkillOrder } from "@/components/skills/skill-library";
+import { LearnedTab } from "@/components/skills/learned-tab";
+import { LibraryTab } from "@/components/skills/library-tab";
+import { NewSkillButton } from "@/components/skills/skill-library";
+import { RolesAction, RolesTab, useRolesTab } from "@/components/skills/roles/roles-tab";
+import { SkillsPageProvider, skillsHref, type SkillsPageState, type SkillsTab } from "@/components/skills/skills-page";
+
+const TAB_LABELS: Record<SkillsTab, string> = { learned: "Learned", library: "Library", roles: "Roles" };
+
+type AddRequest = { input?: string; catalogId?: string };
 
 export default function SkillsPage() {
   const params = useSearchParams();
   const router = useRouter();
   const skills = useQuery({ queryKey: ["skills"], queryFn: api.skills });
-  const ordered = useSkillOrder(skills.data?.skills);
-  const requested = params.get("skill");
-  // The open skill is in the address from the start, so turning it off or a reorder never swaps the pane.
+  const roles = useRolesTab();
+  const [search, setSearch] = useState("");
+  const [add, setAdd] = useState<AddRequest | null>(null);
+
+  const all = skills.data?.skills;
+  const learned = useMemo(() => all?.filter((skill) => skill.provenance !== "library"), [all]);
+  const library = useMemo(() => all?.filter((skill) => skill.provenance === "library"), [all]);
+
+  const asked = params.get("tab");
+  const skillId = params.get("skill");
+  // A link with only `?skill=` (a run's skills, the Agents tab) opens the tab the skill is on.
+  const tab: SkillsTab =
+    asked === "library" || (asked === "roles" && roles.shown) ? asked
+      : !asked && skillId && library?.some((skill) => skill.id === skillId) ? "library"
+        : "learned";
+  const selectedId = tab === "roles" ? params.get("role") : skillId;
+
+  // Each tab keeps the item it had open, so switching back returns to it.
+  const opened = useRef<Partial<Record<SkillsTab, string>>>({});
+  if (selectedId) opened.current[tab] = selectedId;
+
+  const go = useCallback((href: string) => router.replace(href, { scroll: false }), [router]);
+  const select = useCallback((id: string | null) => {
+    if (!id) delete opened.current[tab];
+    go(skillsHref(tab, id));
+  }, [go, tab]);
+  const hrefFor = useCallback((id: string) => skillsHref(tab, id), [tab]);
+  const openAdd = useCallback((initial?: AddRequest) => setAdd(initial ?? {}), []);
+
+  // `?add` opens Add skills; `?add=<link or owner/repo>` opens it reading that.
+  const addParam = params.get("add");
   useEffect(() => {
-    if (!requested && ordered[0]) router.replace(`/skills?skill=${ordered[0].id}`, { scroll: false });
-  }, [requested, ordered, router]);
-  const selectedId = requested ?? ordered[0]?.id ?? null;
+    if (addParam === null) return;
+    setAdd({ input: addParam || undefined });
+    go(skillsHref("library", tab === "library" ? selectedId : null));
+  }, [addParam, go, tab, selectedId]);
+
+  const state = useMemo<SkillsPageState>(() => ({ tab, search, setSearch, selectedId, hrefFor, select, openAdd }), [tab, search, selectedId, hrefFor, select, openAdd]);
+  const tabs = (["learned", "library", "roles"] as const)
+    .filter((id) => id !== "roles" || roles.shown)
+    .map((id) => ({ id, label: TAB_LABELS[id], badge: id === "learned" ? learned?.length : id === "library" ? library?.length : roles.count }));
 
   return (
-    <div className="mx-auto max-w-[1180px] px-4 pb-24 pt-8 sm:px-10">
-      <PageHeader title="Skill library" />
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[300px_minmax(0,1fr)]">
-        <SkillList query={skills} skills={ordered} selectedId={selectedId} onCreated={(id) => router.replace(`/skills?skill=${id}`, { scroll: false })} onDeleted={(id) => id === selectedId && router.replace("/skills", { scroll: false })} />
-        <SkillPane loaded={skills.isSuccess} skill={skills.data?.skills.find((skill) => skill.id === selectedId) ?? null} requested={requested} />
+    <SkillsPageProvider value={state}>
+      <div className="mx-auto max-w-[1180px] px-4 pb-24 pt-8 sm:px-10">
+        <PageHeader
+          title="Skills"
+          keepActions
+          actions={
+            tab === "learned" ? <NewSkillButton />
+              : tab === "library" ? (
+                <button type="button" className="btn-primary" onClick={() => openAdd()}>
+                  <Plus size={14} aria-hidden /> Add skills
+                </button>
+              ) : <RolesAction />
+          }
+        />
+        <Tabs label="Skills" stretch tabs={tabs} value={tab} onChange={(next) => go(skillsHref(next, opened.current[next]))} panelId="skills-panel" />
+        <div id="skills-panel" role="tabpanel" aria-label={TAB_LABELS[tab]}>
+          {tab === "learned" ? <LearnedTab query={skills} skills={learned} />
+            : tab === "library" ? <LibraryTab query={skills} skills={library} />
+              : <RolesTab />}
+        </div>
       </div>
-    </div>
+    </SkillsPageProvider>
   );
 }

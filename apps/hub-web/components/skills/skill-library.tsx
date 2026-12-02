@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { ChevronRight, Eye, PenLine, Plus, Search, Trash2, X } from "lucide-react";
+import { ChevronRight, Eye, PenLine, Plus, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/toast";
@@ -14,6 +14,7 @@ import { ExportMenu } from "@/components/export-menu";
 import { skillDoc } from "@/lib/export/items";
 import { MarkdownText } from "@/components/markdown-text";
 import { skillPreview } from "@/lib/skill-preview";
+import { CountLine, NoMatch, useSkillsPage } from "./skills-page";
 
 const VIEW_KEY = "ensemble.skills.view";
 /** The body saves this long after the person stops typing. */
@@ -56,10 +57,35 @@ export function useSkillOrder(skills: SkillRecord[] | undefined): SkillRecord[] 
   return ordered;
 }
 
-export function SkillList({ query, skills, selectedId, onCreated, onDeleted }: { query: UseQueryResult<{ skills: SkillRecord[] }>; skills: SkillRecord[]; selectedId: string | null; onCreated: (id: string) => void; onDeleted: (id: string) => void }) {
+/** Learned's action in the page header: names a new skill and opens it. */
+export function NewSkillButton() {
   const client = useQueryClient();
   const toast = useToast();
-  const [search, setSearch] = useState("");
+  const { select } = useSkillsPage();
+  const create = useMutation({
+    mutationFn: async () => {
+      const name = await askText({ title: "New skill", label: "What should the agent get good at?", placeholder: "Writing release notes", confirm: "Create skill" });
+      if (!name) return null;
+      return api.createSkill(name);
+    },
+    onSuccess: (created) => {
+      if (!created) return;
+      void client.invalidateQueries({ queryKey: ["skills"] });
+      select(created.skill.id);
+    },
+    onError: (error) => toast((error as Error).message, { tone: "error" }),
+  });
+  return (
+    <button type="button" className="btn-primary" disabled={create.isPending} onClick={() => create.mutate()}>
+      <Plus size={14} aria-hidden /> New skill
+    </button>
+  );
+}
+
+/** Learned skills: the count line and the cards. The search box above it is the page's (`ListSearch`). */
+export function SkillList({ query, skills, selectedId, search, onDeleted }: { query: Pick<UseQueryResult<unknown>, "error" | "isLoading" | "refetch">; skills: SkillRecord[]; selectedId: string | null; search: string; onDeleted: (id: string) => void }) {
+  const client = useQueryClient();
+  const toast = useToast();
   const list = matchSkills(skills, search);
   const toggle = useMutation({
     mutationFn: (input: { id: string; enabled: boolean }) => api.patchSkill(input.id, { enabled: input.enabled }),
@@ -77,43 +103,15 @@ export function SkillList({ query, skills, selectedId, onCreated, onDeleted }: {
     },
     onError: (error) => toast((error as Error).message, { tone: "error" }),
   });
-  const create = useMutation({
-    mutationFn: async () => {
-      const name = await askText({ title: "New skill", label: "What should the agent get good at?", placeholder: "Writing release notes", confirm: "Create skill" });
-      if (!name) return null;
-      return api.createSkill(name);
-    },
-    onSuccess: (created) => {
-      if (!created) return;
-      void client.invalidateQueries({ queryKey: ["skills"] });
-      onCreated(created.skill.id);
-    },
-    onError: (error) => toast((error as Error).message, { tone: "error" }),
-  });
   return (
     <div>
-      <div className="tile compound-field flex items-center gap-1.5 rounded-md bg-panel px-2 py-1.5">
-        <Search size={13} className="text-faint" aria-hidden />
-        <input
-          value={search}
-          aria-label="Search skills"
-          onChange={(event) => setSearch(event.target.value)}
-          placeholder="Search skills…"
-          className="flex-1 bg-transparent text-[13px] outline-none placeholder:text-faint"
-        />
-      </div>
-      <div className="mb-2 mt-3 flex items-center justify-between text-[12.5px] text-muted">
-        <span>{search.trim() ? `${list.length} of ${plural(skills.length, "skill")}` : plural(list.length, "skill")}</span>
-        <button type="button" className="btn-ghost py-0.5" onClick={() => create.mutate()}>
-          <Plus size={13} /> New skill
-        </button>
-      </div>
+      <CountLine>{search.trim() ? `${list.length} of ${plural(skills.length, "skill")}` : plural(list.length, "skill")}</CountLine>
       {query.error ? (
         <QueryError error={query.error} retry={() => void query.refetch()} />
       ) : query.isLoading ? (
         <SkeletonRows count={6} />
       ) : list.length === 0 ? (
-        skills.length ? <p className="rounded-md border border-dashed border-line px-3 py-3 text-[13px] text-muted" role="status">No skills match “{search.trim()}”.</p> : <Empty>No skills yet. Create one to teach the agent how you like things done.</Empty>
+        skills.length ? <NoMatch noun="skills" search={search} /> : <Empty>No skills yet. Create one to teach the agent how you like things done.</Empty>
       ) : (
         <div className="space-y-2">
           {list.map((skill) => (
@@ -122,6 +120,7 @@ export function SkillList({ query, skills, selectedId, onCreated, onDeleted }: {
               className={cx("tile group relative rounded-md px-3 py-2.5", skill.id === selectedId ? "bg-accent-soft" : "bg-panel")}
               data-active={skill.id === selectedId || undefined}
               data-skill-card={skill.id}
+              data-item-id={skill.id}
             >
               <div className="flex min-w-0 items-center justify-between gap-2 pr-7">
                 <Link href={`/skills?skill=${skill.id}`} replace scroll={false} className="min-w-0 flex-1 break-words text-[13.5px] font-semibold after:absolute after:inset-0" aria-current={skill.id === selectedId ? "true" : undefined}>{skill.name}</Link>

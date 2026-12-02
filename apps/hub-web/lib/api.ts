@@ -1,6 +1,6 @@
 import { browserTimeZone } from "./time-zones";
 import type { SecretAnswer, SecretTarget } from "./node-secret";
-import type { McpOAuthConnections, McpOAuthConsent, McpOAuthDecision, ToolCatalog } from "@ensemble/shared-types";
+import type { McpOAuthConnections, McpOAuthConsent, McpOAuthDecision, SkillSource, SkillUpstream, ToolCatalog } from "@ensemble/shared-types";
 import type { LoginAnswer, LoginTarget } from "./node-login";
 import type { IdeTheme, ThemeDirectoryExtension } from "@ensemble/ide-theme";
 import { emptyWorkspace, type AgentApp, type AssistantRef, type CodeEngine, type ContextTier, type IncludedUsage, type ModelMeta, type PageDocument, type PageMention, type Settings, type SubscriptionAgent, type SubscriptionProvider, type TaskPageContent, type UsageChange, type UsageKind, type UsageWindow } from "@ensemble/shared-types";
@@ -696,7 +696,14 @@ export type SkillRecord = {
   evidence: string[];
   /** When a run was last given this skill (hub-api `keepRunContext`); null: never. */
   lastUsedAt?: string | null;
-  versions: Array<{ id: string; version: number; note: string | null; createdAt: string; body: string }>;
+  versions: Array<{ id: string; version: number; note: string | null; createdAt: string; body: string; source?: SkillSource | null }>;
+  /** Library skills (`provenance: "library"`): where the text was fetched from, and the newest seen there. */
+  source?: SkillSource | null;
+  license?: string | null;
+  fetchedAt?: string | null;
+  upstream?: SkillUpstream | null;
+  /** Changed by a person since it was fetched. */
+  edited?: boolean;
 };
 
 export type RunSummary = {

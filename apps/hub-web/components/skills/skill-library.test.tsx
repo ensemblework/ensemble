@@ -72,14 +72,16 @@ test("the list says when a search has no match, never that there are no skills; 
   const fetch = stubFetch(() => undefined);
   const skills = [skill(), skill({ id: "s2", name: "Learned digest", provenance: "mined", minedFrom: 3, evidence: ["task-1", "task-2"] })];
   const query = { isLoading: false, error: null, refetch: async () => undefined } as never;
-  const view = await mount(<SkillList query={query} skills={skills} selectedId="s1" onCreated={() => {}} onDeleted={() => {}} />);
+  const view = await mount(<SkillList query={query} skills={skills} selectedId="s1" search="" onDeleted={() => {}} />);
   try {
     const text = view.host.textContent ?? "";
     assert.match(text, /Written by you/);
     assert.match(text, /Learned from 3 completed items/);
     assert.doesNotMatch(text, /your rule|declared|mined|\d+%/, "no raw provenance or unexplained percentage");
-    await typeInto(view.host.querySelector('input[aria-label="Search skills"]')!, "zzz");
+    assert.doesNotMatch(text, /New skill/, "creating a skill is the page header's action");
+    await view.render(<SkillList query={query} skills={skills} selectedId="s1" search="zzz" onDeleted={() => {}} />);
     assert.match(view.host.textContent ?? "", /No skills match “zzz”\./);
+    assert.match(view.host.textContent ?? "", /0 of 2 skills/);
     assert.doesNotMatch(view.host.textContent ?? "", /No skills yet/);
   } finally {
     fetch.restore();
@@ -90,7 +92,7 @@ test("the list says when a search has no match, never that there are no skills; 
 test("a failed load offers Try again, and a failed switch says why", async () => {
   let refetched = 0;
   const failed = { isLoading: false, error: new Error("Could not load skills."), refetch: async () => { refetched += 1; } } as never;
-  const view = await mount(<SkillList query={failed} skills={[]} selectedId={null} onCreated={() => {}} onDeleted={() => {}} />);
+  const view = await mount(<SkillList query={failed} skills={[]} selectedId={null} search="" onDeleted={() => {}} />);
   try {
     assert.match(view.host.textContent ?? "", /Could not load skills\./);
     assert.doesNotMatch(view.host.textContent ?? "", /No skills yet/);
@@ -102,7 +104,7 @@ test("a failed load offers Try again, and a failed switch says why", async () =>
 
   const fetch = stubFetch((call) => (call.method === "PATCH" ? json({ error: "The skill changed. Read it again before editing." }, 409) : undefined));
   const loaded = { isLoading: false, error: null, refetch: async () => undefined } as never;
-  const list = await mount(<SkillList query={loaded} skills={[skill()]} selectedId="s1" onCreated={() => {}} onDeleted={() => {}} />);
+  const list = await mount(<SkillList query={loaded} skills={[skill()]} selectedId="s1" search="" onDeleted={() => {}} />);
   try {
     await act(async () => (list.host.querySelector('[role="switch"]') as HTMLButtonElement).click());
     await wait(50);
