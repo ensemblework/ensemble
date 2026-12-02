@@ -25,6 +25,8 @@ export function quickAssignInput(taskId: string, profile: RunProfile): AssignInp
     // The saved secrets the profile names: the run gets only those on the computer.
     ...(profile.secrets?.length ? { secrets: profile.secrets } : {}),
     ...(profile.toolsOff?.length ? { toolsOff: profile.toolsOff } : {}),
+    // The profile's team, as the full dialog starts with it.
+    ...(profile.team?.on && profile.team.roleIds.length ? { team: profile.team } : {}),
     // The server makes the rest consistent: commits allowed, the internet on.
     ...(profile.pullRequest ? { pullRequest: { base: profile.pullRequest.base, merge: profile.pullRequest.merge }, delivery: "commit" as const, network: true } : {}),
   };

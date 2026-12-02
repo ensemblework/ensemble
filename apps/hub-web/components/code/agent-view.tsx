@@ -18,7 +18,7 @@
  * drawn with Ensemble's own components.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CLOUD_OFFERS, computerStartsCloudTurns, isCloudAgent, isCodeEngine, type CodeEngine, type PageMention } from "@ensemble/shared-types";
+import { CLOUD_OFFERS, computerStartsCloudTurns, isCloudAgent, isCodeEngine, type CodeEngine, type PageMention, type TeamChoice } from "@ensemble/shared-types";
 import { cloudFix, cloudJobTone, cloudSetupNeed, cloudStarters } from "@/lib/cloud-runs";
 import { CloudRunLine } from "@/components/agent/cloud-run";
 import {
@@ -61,6 +61,7 @@ import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "reac
 import { AgentIcon, EnsembleIcon } from "@/components/agent-icon";
 import { AgentActivityMark } from "../motion/agent-activity-mark";
 import { AgentPicker, TuningPicker, agentOptions, modelOf, type AgentChoice } from "@/components/agent/agent-picker";
+import { TeamPicker, useRoles } from "@/components/agent/team-picker";
 import { ToolsPicker } from "@/components/agent/tools-picker";
 import { ChatText } from "@/components/chat-text";
 import { copyText } from "@/components/context-menu/builders";
@@ -100,6 +101,7 @@ import { computerAgent, engineAssign, engineModel } from "@/lib/engine-models";
 import { usePersistentState } from "@/lib/prefs";
 import { addQuote, composeMessage, quoteLines, QUOTE_MAX, type AgentQuote } from "@/lib/code-quote";
 import { defaultProfile, profileAgent, quickProfile } from "@/lib/run-profiles";
+import { TEAM_OFF, sameTeam, teamToSend } from "@/lib/roles";
 import { traceEntries } from "@/lib/run-trace";
 import { KeepPicker, refreshThreads, turnMenu, useCodeThreads, useSeenThreads } from "./agent-actions";
 import { useCodeProjects, type ThreadPlace } from "./agent-sessions";
@@ -379,6 +381,7 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
       <Composer
         threadId={threadId}
         threadToolsOff={threadId ? (thread.data?.thread.toolsOff ?? null) : null}
+        threadTeam={threadId ? (thread.data?.thread.team ?? null) : null}
         place={place}
         placeInfo={placeInfo}
         draftable={!threadId && Boolean(onDraft || onProject)}
@@ -1182,6 +1185,7 @@ function PlaceBar({ place, placeInfo, project, editable, onDraft, onProject, pla
 function Composer({
   threadId,
   threadToolsOff,
+  threadTeam,
   place,
   placeInfo,
   draftable,
@@ -1206,6 +1210,8 @@ function Composer({
   threadId: string | null;
   /** The thread's switched-off tools, as its latest turn ran (null for a new thread). */
   threadToolsOff: string[] | null;
+  /** The thread's team, as its latest turn ran (null for a new thread, or one from before teams). */
+  threadTeam: TeamChoice | null;
   place: ThreadPlace;
   placeInfo: CodeThreadPlace;
   draftable: boolean;
@@ -1283,13 +1289,32 @@ function Composer({
             : null;
   // Tools: what was changed here, else the thread's own, else the run profile's (a new thread).
   const [toolsChoice, setToolsChoice] = useState<string[] | null>(null);
+  const [teamChoice, setTeamChoice] = useState<TeamChoice | null>(null);
   const shownThread = useRef(threadId);
   useEffect(() => {
     // A different thread starts from its own choices; a new one that just started keeps what was picked.
-    if (shownThread.current && shownThread.current !== threadId) setToolsChoice(null);
+    if (shownThread.current && shownThread.current !== threadId) {
+      setToolsChoice(null);
+      setTeamChoice(null);
+    }
     shownThread.current = threadId;
   }, [threadId]);
   const toolsOff = toolsChoice ?? threadToolsOff ?? profile?.toolsOff ?? [];
+  // Team: what was changed here, else the thread's own, else its project's default (a new thread). A change
+  // here becomes the project's default for its new threads.
+  const roles = useRoles(!viewOnly);
+  const roleList = roles.data?.roles ?? [];
+  const codeProjects = useCodeProjects();
+  const projectTeam = project ? (codeProjects.data?.projects.find((row) => row.id === project.id)?.team ?? null) : null;
+  const team = teamChoice ?? threadTeam ?? projectTeam ?? TEAM_OFF;
+  const client = useQueryClient();
+  const chooseTeam = (next: TeamChoice) => {
+    setTeamChoice(next);
+    if (!project || sameTeam(teamToSend(next, roleList), projectTeam)) return;
+    void api.setCodeProjectTeam(project.id, teamToSend(next, roleList)).then(() => client.invalidateQueries({ queryKey: ["code-projects"] }), () => undefined);
+  };
+  // Not in an agent's cloud, and only once there are roles to choose (the Skills module's Roles tab).
+  const teamShown = !viewOnly && roleList.length > 0;
 
   const toast = useToast();
   const [text, setText] = useState("");
@@ -1387,6 +1412,8 @@ function Composer({
       ...(profile.maxTurns ? { maxTurns: profile.maxTurns } : {}),
       ...(profile.secrets?.length ? { secrets: profile.secrets } : {}),
       ...(toolsOff.length ? { toolsOff } : {}),
+      // Every turn says its team, off included, so the thread reads it back as it was.
+      ...(teamShown ? { team: teamToSend(team, roleList) } : {}),
       ...(profile.instructions.trim() ? { profileInstructions: profile.instructions.trim() } : {}),
     };
     setText("");
@@ -1523,6 +1550,7 @@ function Composer({
             </Popover>
             )}
             {cloudOn ? null : <ToolsPicker value={toolsOff} onChange={setToolsChoice} scope="thread" />}
+            {cloudOn || !teamShown ? null : <TeamPicker value={team} onChange={chooseTeam} scope="thread" variant="chip" roles={roleList} agents={agents} computer={computerName} />}
             <div className="flex-1" />
             {cloudOffer && !forking ? (
               <button
