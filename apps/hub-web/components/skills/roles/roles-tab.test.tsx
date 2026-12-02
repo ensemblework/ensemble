@@ -1,0 +1,273 @@
+import "../../ui-test-dom.js";
+import assert from "node:assert/strict";
+import test from "node:test";
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { catalogRole } from "@ensemble/skill-library";
+import type { RoleRecord } from "@/lib/roles";
+import { ToastProvider } from "../../toast.js";
+import { SAVE_DELAY_MS } from "../skill-library.js";
+import { SkillsPageProvider, type SkillsPageState } from "../skills-page.js";
+import { RolesAction, RolesTab } from "./roles-tab.js";
+
+(globalThis as { React?: typeof React }).React = React;
+Object.defineProperty(globalThis, "self", { configurable: true, value: window });
+
+const at = "2026-12-02T10:00:00Z";
+function role(id: string, name: string, over: Partial<RoleRecord> = {}): RoleRecord {
+  return { id, slug: id, name, summary: "", instructions: "", skillIds: [], skills: [], agent: null, model: null, effort: null, mode: "prefer", canEdit: true, leads: false, templateId: null, position: 0, createdAt: at, updatedAt: at, ...over };
+}
+const REVIEWER = role("r1", "Reviewer", {
+  summary: "Reviews a diff or PR against the plan and repo standards.",
+  templateId: "reviewer",
+  mode: "always",
+  canEdit: false,
+  skillIds: ["s1", "s2"],
+  skills: [{ id: "s1", name: "code-review", kind: "library", enabled: true }, { id: "s2", name: "Ensemble UI rules", kind: "learned", enabled: false }],
+});
+const LEAD = role("lead", "Orchestrator", { leads: true, templateId: "orchestrator", summary: "Plans the work." });
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const wait = (ms = 20) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+
+type Call = { method: string; path: string; body: Record<string, unknown> | undefined };
+function stubFetch(answer: (call: Call) => Response | undefined) {
+  const calls: Call[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const call = { method: init?.method ?? "GET", path: String(input).replace(/^.*\/api\//, "/api/"), body: init?.body ? JSON.parse(String(init.body)) : undefined };
+    calls.push(call);
+    return answer(call) ?? json({});
+  }) as typeof fetch;
+  const sent = (method: string) => calls.filter((call) => call.method === method).map((call) => { const { _base, ...fields } = call.body ?? {}; return [call.path, fields] as const; });
+  return { calls, sent, restore: () => { globalThis.fetch = original; } };
+}
+
+async function mount(roles: RoleRecord[], selectedId: string | null) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: Infinity }, mutations: { retry: false } } });
+  client.setQueryData(["shell"], { modules: "code,skills,workspace", hostCode: true });
+  client.setQueryData(["roles"], { roles });
+  client.setQueryData(["skills"], { skills: [] });
+  client.setQueryData(["subscriptions"], { computers: [], preferred: null });
+  const selected: Array<string | null> = [];
+  let state: SkillsPageState = { tab: "roles", search: "", setSearch: () => undefined, selectedId, hrefFor: (id) => `/skills?tab=roles&role=${id}`, select: (id) => void selected.push(id), openAdd: () => undefined };
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const render = () => act(async () => root.render(<QueryClientProvider client={client}><ToastProvider><SkillsPageProvider value={state}><RolesAction /><RolesTab /></SkillsPageProvider></ToastProvider></QueryClientProvider>));
+  await render();
+  return {
+    host,
+    client,
+    selected,
+    async open(id: string | null) {
+      state = { ...state, selectedId: id };
+      await render();
+    },
+    async done() {
+      await act(async () => root.unmount());
+      host.remove();
+      client.clear();
+    },
+  };
+}
+
+const typeInto = (element: HTMLTextAreaElement | HTMLInputElement, value: string) => act(async () => {
+  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value")!.set!;
+  setter.call(element, value);
+  element.dispatchEvent(new Event("input", { bubbles: true }));
+});
+const button = (root: ParentNode, text: string | RegExp) => [...root.querySelectorAll<HTMLButtonElement>("button")].find((row) => (typeof text === "string" ? row.textContent?.trim() === text : text.test(row.textContent ?? "")));
+
+test("the list says where each role runs and how many skills it has; the lead's says it leads", async () => {
+  const fetch = stubFetch(() => undefined);
+  const view = await mount([LEAD, REVIEWER, role("b", "Builder", { agent: "codex", model: "gpt-6.1-terra" })], "r1");
+  try {
+    const cards = [...view.host.querySelectorAll<HTMLElement>("[data-item-id]")];
+    assert.deepEqual(cards.map((card) => card.dataset.itemId), ["lead", "r1", "b"]);
+    assert.match(cards[0]!.textContent ?? "", /Leads the team\s*·\s*0 skills/);
+    assert.match(cards[1]!.textContent ?? "", /Always/);
+    assert.match(cards[1]!.textContent ?? "", /Same as the lead\s*·\s*2 skills/);
+    assert.match(cards[2]!.textContent ?? "", /Codex · gpt-6\.1-terra\s*·\s*0 skills/);
+    assert.doesNotMatch(cards[0]!.textContent ?? "", /Always/, "the lead is never Always");
+    assert.equal(cards[1]!.querySelector("a")?.getAttribute("aria-current"), "true");
+    assert.match(view.host.textContent ?? "", /3 roles/);
+  } finally {
+    fetch.restore();
+    await view.done();
+  }
+});
+
+test("the editor saves the name on blur (Escape puts it back), and Hand-off and Can change files at once", async () => {
+  const fetch = stubFetch((call) => (call.method === "PATCH" ? json({ role: { ...REVIEWER, ...call.body } }) : undefined));
+  const view = await mount([REVIEWER], "r1");
+  try {
+    const editor = view.host.querySelector<HTMLElement>('[data-role-editor="r1"]')!;
+    assert.match(editor.textContent ?? "", /From the Reviewer template/);
+    const name = editor.querySelector<HTMLInputElement>('input[aria-label="Role name"]')!;
+    await act(async () => name.focus());
+    await typeInto(name, "Careful reviewer");
+    await act(async () => name.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    assert.equal(name.value, "Reviewer", "Escape puts back the saved name");
+    await typeInto(name, "   ");
+    await act(async () => name.blur());
+    assert.equal(name.value, "Reviewer", "an empty name keeps the old one");
+    await act(async () => name.focus());
+    await typeInto(name, "Careful reviewer");
+    await act(async () => name.blur());
+    await wait();
+    const summary = editor.querySelector<HTMLInputElement>('input[aria-label="What it does"]')!;
+    assert.equal(summary.placeholder, "What it does, in one line");
+
+    await act(async () => button(editor, "Prefer")!.click());
+    await act(async () => editor.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Can change files"]')!.click());
+    await wait();
+    assert.deepEqual(fetch.sent("PATCH"), [
+      ["/api/roles/r1", { name: "Careful reviewer" }],
+      ["/api/roles/r1", { mode: "prefer" }],
+      ["/api/roles/r1", { canEdit: true }],
+    ]);
+    assert.equal(editor.querySelector('[data-testid="role-save-state"]')?.textContent, "Saved");
+    // A chip per skill: a Learned one says so, one that is off says so.
+    const chips = editor.querySelector('[data-testid="role-skills"]')!;
+    assert.match(chips.textContent ?? "", /code-review/);
+    assert.match(chips.textContent ?? "", /Ensemble UI rulesLearnedOff/);
+    await act(async () => chips.querySelector<HTMLButtonElement>('button[aria-label="Remove code-review"]')!.click());
+    await wait();
+    assert.deepEqual(fetch.sent("PATCH").at(-1), ["/api/roles/r1", { skillIds: ["s2"] }]);
+  } finally {
+    fetch.restore();
+    await view.done();
+  }
+});
+
+test("instructions save after typing stops, start from the template text, and typing waiting is saved when another role opens", async () => {
+  const builder = role("b", "Builder", { templateId: "builder" });
+  const fetch = stubFetch((call) => (call.method === "PATCH" ? json({ role: { ...builder, ...call.body } }) : undefined));
+  const view = await mount([builder, REVIEWER], "b");
+  try {
+    const editor = () => view.host.querySelector<HTMLElement>("[data-role-editor]")!;
+    const disclosure = button(editor(), /^Instructions/)!;
+    assert.match(disclosure.textContent ?? "", /None/);
+    await act(async () => disclosure.click());
+    const start = button(editor(), "Start from the template text")!;
+    await act(async () => start.click());
+    const box = editor().querySelector<HTMLTextAreaElement>('textarea[aria-label="Instructions"]')!;
+    assert.equal(box.value, catalogRole("builder")!.instructions);
+    assert.equal(button(editor(), "Start from the template text"), undefined, "offered only while the box is empty");
+    assert.equal(editor().querySelector('[data-testid="role-save-state"]')?.textContent, "Unsaved changes");
+    await wait(SAVE_DELAY_MS + 50);
+    assert.deepEqual(fetch.sent("PATCH"), [["/api/roles/b", { instructions: catalogRole("builder")!.instructions }]]);
+    assert.equal(editor().querySelector('[data-testid="role-save-state"]')?.textContent, "Saved");
+
+    await typeInto(editor().querySelector<HTMLTextAreaElement>('textarea[aria-label="Instructions"]')!, "Keep each slice small.");
+    await view.open("r1");
+    await wait();
+    assert.deepEqual(fetch.sent("PATCH").at(-1), ["/api/roles/b", { instructions: "Keep each slice small." }], "saved, not dropped");
+    assert.equal(view.host.querySelector("[data-role-editor]")?.getAttribute("data-role-editor"), "r1");
+  } finally {
+    fetch.restore();
+    await view.done();
+  }
+});
+
+test("the lead's role runs on the thread's own agent: no agent picker, Hand-off or Can change files", async () => {
+  const fetch = stubFetch(() => undefined);
+  const view = await mount([LEAD, REVIEWER], "lead");
+  try {
+    const editor = view.host.querySelector<HTMLElement>('[data-role-editor="lead"]')!;
+    assert.match(editor.querySelector('[data-testid="role-lead-runs-on"]')?.textContent ?? "", /The thread's own agent · the lead plans with this role/);
+    assert.equal(editor.querySelector('[data-picker="agent"]'), null);
+    assert.doesNotMatch(editor.textContent ?? "", /Hand-off|Can change files/);
+  } finally {
+    fetch.restore();
+    await view.done();
+  }
+
+  const other = stubFetch(() => undefined);
+  const plain = await mount([REVIEWER], "r1");
+  try {
+    const picker = plain.host.querySelector<HTMLButtonElement>('[data-picker="agent"]')!;
+    assert.match(picker.textContent ?? "", /Same as the lead · the thread's agent and model/);
+  } finally {
+    other.restore();
+    await plain.done();
+  }
+});
+
+test("deleting a role opens the next one and offers Undo; Duplicate makes a copy and opens it", async () => {
+  const builder = role("b", "Builder");
+  const fetch = stubFetch((call) => {
+    if (call.method === "DELETE") return json({ undoEntryId: "u1" });
+    if (call.method === "POST" && call.path === "/api/roles") return json({ role: role("copy", String(call.body?.name), { templateId: "reviewer" }) }, 201);
+    if (call.path === "/api/undo") return json({ label: "Moved", entryId: "u1" });
+    if (call.path === "/api/roles") return json({ roles: [REVIEWER, builder] });
+    return undefined;
+  });
+  const view = await mount([REVIEWER, builder], "r1");
+  try {
+    const editor = view.host.querySelector<HTMLElement>('[data-role-editor="r1"]')!;
+    await act(async () => editor.querySelector<HTMLButtonElement>('button[aria-label="More for Reviewer"]')!.click());
+    await act(async () => button(document.body, "Duplicate")!.click());
+    await wait();
+    const made = fetch.calls.find((call) => call.method === "POST" && call.path === "/api/roles")!;
+    assert.equal(made.body?.name, "Reviewer copy");
+    assert.deepEqual(made.body?.skillIds, ["s1", "s2"]);
+    assert.equal(made.body?.leads, false);
+    assert.equal(view.selected.at(-1), "copy");
+
+    await act(async () => editor.querySelector<HTMLButtonElement>('button[aria-label="More for Reviewer"]')!.click());
+    await act(async () => button(document.body, "Delete")!.click());
+    await wait();
+    assert.equal(view.selected.at(-1), "b", "the next role opens");
+    assert.ok(fetch.calls.some((call) => call.method === "DELETE" && call.path === "/api/roles/r1"));
+    assert.match(document.body.textContent ?? "", /Deleted Reviewer\./);
+    await act(async () => button(document.body, "Undo")!.click());
+    await wait();
+    assert.ok(fetch.calls.some((call) => call.path === "/api/undo" && call.body?.entryId === "u1"));
+  } finally {
+    fetch.restore();
+    await view.done();
+  }
+});
+
+test("no roles: a blank role or a template in one click; a blank one opens with its name selected", async () => {
+  const blank = role("new", "New role");
+  const fetch = stubFetch((call) => (call.method === "POST" && call.path === "/api/roles" ? json({ role: blank }, 201) : undefined));
+  const view = await mount([], null);
+  try {
+    const empty = view.host.querySelector('[data-testid="roles-empty"]')!;
+    assert.match(empty.textContent ?? "", /No roles yet/);
+    assert.equal(empty.querySelectorAll("[data-template-id]").length, 10);
+    assert.match(empty.querySelector('[data-template-id="orchestrator"]')?.textContent ?? "", /Orchestrator.*6 skills/);
+    await act(async () => button(empty, "Blank role")!.click());
+    await wait();
+    assert.deepEqual(fetch.sent("POST"), [["/api/roles", { name: "New role" }]]);
+    assert.equal(view.selected.at(-1), "new");
+    await view.open("new");
+    await wait();
+    const name = view.host.querySelector<HTMLInputElement>('[data-role-editor="new"] input[aria-label="Role name"]')!;
+    assert.equal(document.activeElement, name, "the name is focused to type over");
+  } finally {
+    fetch.restore();
+    await view.done();
+  }
+});
+
+test("New role lists Blank role first, then the ten templates, marking ones already made", async () => {
+  const fetch = stubFetch(() => undefined);
+  const view = await mount([REVIEWER], "r1");
+  try {
+    await act(async () => button(view.host, /New role/)!.click());
+    const menu = document.querySelector('[data-testid="new-role-menu"]')!;
+    const items = [...menu.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent ?? "");
+    assert.equal(items.length, 11);
+    assert.match(items[0]!, /Blank role/);
+    assert.match(items.find((text) => text.startsWith("Reviewer")) ?? "", /Added$/);
+    assert.match(items.find((text) => text.startsWith("Builder")) ?? "", /6 skills$/);
+  } finally {
+    fetch.restore();
+    await view.done();
+  }
+});

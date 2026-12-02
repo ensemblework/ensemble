@@ -1,0 +1,407 @@
+"use client";
+
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { catalogRole, catalogSkill, type CatalogSkill } from "@ensemble/skill-library";
+import { ROLE_INSTRUCTIONS_MAX, type AgentRolePatch, type AgentRoleSkill, type ReasoningEffort } from "@ensemble/shared-types";
+import { ChevronRight, CornerDownRight, Ellipsis, Plus, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AgentIcon } from "@/components/agent-icon";
+import { AgentPicker, TuningPicker, modelOf, type AgentChoice, type PickerAgent } from "@/components/agent/agent-picker";
+import { ROLES_KEY } from "@/components/agent/team-picker";
+import { useToast } from "@/components/toast";
+import { InfoTip, Popover, Segmented, SettingRow, Spinner, Toggle, cx } from "@/components/ui";
+import { api, type SkillRecord } from "@/lib/api";
+import { plural } from "@/lib/format";
+import { dropPending, usePendingSkills, type PendingSkill } from "@/lib/role-skill-adds";
+import type { RoleRecord } from "@/lib/roles";
+import { libraryName } from "../library";
+import { SAVE_DELAY_MS } from "../skill-library";
+import { RoleSkillsPicker } from "./role-skills-picker";
+import { takeNameFocus } from "./role-focus";
+
+/** Longest name and one line the editor takes (the API allows a little more). */
+const NAME_MAX = 60;
+const SUMMARY_MAX = 160;
+
+const TIPS = {
+  skills: "The role gets these skills when it works: Learned and Library skills, or one from the catalog, which joins your Library. A skill that is off stays off.",
+  runsOn: "Same as the lead: the thread's agent and model. A role whose agent is not on that computer fails its hand-off and says why; Ensemble never swaps in another model.",
+  lead: "The Orchestrator is the lead's own role: when it is in a team, the thread's agent plans with its skills and instructions. It is never handed work.",
+  handOff: "Prefer: the lead hands this kind of work to the role when it fits. Always: the lead never does this kind of work itself.",
+  canEdit: "Off: the role reads, runs checks and reports, and its edits are refused. It never gets a broader mode than the lead's thread.",
+};
+
+const SECTION = "mt-[18px] border-t border-line";
+const CHIP = "inline-flex h-[26px] max-w-full items-center gap-[5px] rounded-md bg-[color-mix(in_srgb,var(--kind-skill)_16%,transparent)] pl-2 pr-1 text-[12.5px] text-ink";
+const CHIP_X = "inline-flex size-[18px] shrink-0 items-center justify-center rounded text-muted hover:bg-hover hover:text-ink";
+
+/** The fields a change puts on the role in the list at once, before the API answers. */
+function applied(role: RoleRecord, patch: AgentRolePatch, skills: AgentRoleSkill[] | null): RoleRecord {
+  const next: RoleRecord = { ...role, ...(patch as Partial<RoleRecord>) };
+  if (patch.agent === null) Object.assign(next, { model: null, effort: null });
+  if (skills) next.skills = skills;
+  return next;
+}
+
+/**
+ * Saves a role's fields, one request at a time (`api.patchRole`), showing each change at once. A change
+ * that clashes with one made elsewhere asks which to keep (`chooseSave`); one that fails is undone.
+ */
+export function useRoleSave(role: RoleRecord) {
+  const client = useQueryClient();
+  const toast = useToast();
+  const [saving, setSaving] = useState(0);
+  const inFlight = useRef(0);
+  const id = role.id;
+  const save = useCallback(
+    (patch: AgentRolePatch, skills: AgentRoleSkill[] | null = null) => {
+      client.setQueryData<{ roles: RoleRecord[] }>(ROLES_KEY, (current) => (current ? { roles: current.roles.map((row) => (row.id === id ? applied(row, patch, skills) : row)) } : current));
+      inFlight.current += 1;
+      setSaving((count) => count + 1);
+      return api.patchRole(id, patch).then(
+        ({ role: saved }) => {
+          inFlight.current -= 1;
+          // The last answer has every change before it; an earlier one would undo a later change on screen.
+          if (!inFlight.current) client.setQueryData<{ roles: RoleRecord[] }>(ROLES_KEY, (current) => (current ? { roles: current.roles.map((row) => (row.id === saved.id ? saved : row)) } : current));
+          setSaving((count) => count - 1);
+          return saved;
+        },
+        (error: Error) => {
+          inFlight.current -= 1;
+          setSaving((count) => count - 1);
+          void client.invalidateQueries({ queryKey: ROLES_KEY });
+          toast(error.message, { tone: "error" });
+          throw error;
+        },
+      );
+    },
+    [client, id, toast],
+  );
+  return { save, saving: saving > 0 };
+}
+
+/** A field that saves when it loses focus or on Enter. Escape puts back what was saved; an empty name keeps the old one. */
+function FieldSave({ value: saved, label, placeholder, maxLength, required = false, className, onSave, inputRef }: { value: string; label: string; placeholder?: string; maxLength: number; required?: boolean; className: string; onSave: (value: string) => void; inputRef?: React.Ref<HTMLInputElement> }) {
+  const [value, setValue] = useState(saved);
+  const editing = useRef(false);
+  useEffect(() => {
+    if (!editing.current) setValue(saved);
+  }, [saved]);
+  const commit = () => {
+    const next = value.trim();
+    if (required && !next) return setValue(saved);
+    if (next !== saved) onSave(next);
+    setValue(next);
+  };
+  return (
+    <input
+      ref={inputRef}
+      value={value}
+      aria-label={label}
+      placeholder={placeholder}
+      maxLength={maxLength}
+      onChange={(event) => setValue(event.target.value)}
+      onFocus={() => (editing.current = true)}
+      onBlur={() => {
+        editing.current = false;
+        commit();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") (event.target as HTMLInputElement).blur();
+        if (event.key === "Escape") setValue(saved);
+      }}
+      className={cx("field w-full", className)}
+    />
+  );
+}
+
+/** A role's agent as the picker holds it; null is the same as the lead's. */
+function roleChoice(role: RoleRecord): AgentChoice | null {
+  return role.agent ? { provider: role.agent, model: role.model ?? "", effort: role.effort ?? "default" } : null;
+}
+
+function choicePatch(choice: AgentChoice | null): AgentRolePatch {
+  if (!choice) return { agent: null };
+  return { agent: choice.provider, model: choice.model.trim() || null, effort: choice.effort === "default" ? null : (choice.effort as ReasoningEffort) };
+}
+
+/** The name a skill shows on its chip: a Library skill's catalog name when it came from the catalog. */
+function chipName(skill: AgentRoleSkill, records: Map<string, SkillRecord>): string {
+  const record = records.get(skill.id);
+  return record && record.provenance === "library" ? libraryName(record) : skill.name;
+}
+
+/**
+ * A role's editor (SPEC §6.2): name and one line save on blur or Enter, the rest at once, and the
+ * instructions `SAVE_DELAY_MS` after typing stops. Typing waiting to be saved is saved when another role
+ * opens or the page closes, and the server's copy replaces the box only when nothing typed is waiting.
+ */
+export function RoleEditor({
+  role,
+  agents,
+  onDuplicate,
+  onDelete,
+  onAddCatalog,
+  onRetry,
+}: {
+  role: RoleRecord;
+  agents: PickerAgent[];
+  onDuplicate: () => void;
+  onDelete: () => void;
+  /** A catalog skill picked for the role: it joins the Library, then the role. */
+  onAddCatalog: (skill: CatalogSkill) => void;
+  onRetry: (catalogId: string) => void;
+}) {
+  const toast = useToast();
+  const { save, saving } = useRoleSave(role);
+  const skillList = useQuery({ queryKey: ["skills"], queryFn: api.skills, staleTime: 30_000 });
+  const records = new Map((skillList.data?.skills ?? []).map((skill) => [skill.id, skill]));
+  const pending = usePendingSkills(role.id);
+  const template = role.templateId ? catalogRole(role.templateId) : undefined;
+  const nameRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!takeNameFocus(role.id)) return;
+    nameRef.current?.focus();
+    nameRef.current?.select();
+  }, [role.id]);
+
+  const [instructions, setInstructions] = useState(role.instructions);
+  const [instructionsOpen, setInstructionsOpen] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  /** Typed and not yet sent. */
+  const waiting = useRef<string | null>(null);
+  /** Sent and not yet answered. */
+  const sending = useRef(0);
+  useEffect(() => {
+    if (waiting.current === null && sending.current === 0) setInstructions(role.instructions);
+  }, [role.instructions]);
+  const send = useCallback(() => {
+    window.clearTimeout(timer.current);
+    const value = waiting.current;
+    waiting.current = null;
+    if (value === null) return;
+    sending.current += 1;
+    setDirty(false);
+    save({ instructions: value }).then(
+      () => {
+        sending.current -= 1;
+      },
+      () => {
+        sending.current -= 1;
+        // Waiting again, so leaving sends it. Newer typing already holds the whole text.
+        if (waiting.current === null) waiting.current = value;
+        setDirty(true);
+      },
+    );
+  }, [save]);
+  const type = (value: string) => {
+    setInstructions(value);
+    setDirty(true);
+    waiting.current = value;
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(send, SAVE_DELAY_MS);
+  };
+
+  // Leaving: what is typed is saved, not dropped (another role opened, the tab hidden or closed).
+  const id = role.id;
+  const leaving = useRef(toast);
+  leaving.current = toast;
+  useEffect(() => {
+    const leave = () => {
+      window.clearTimeout(timer.current);
+      const value = waiting.current;
+      waiting.current = null;
+      if (value !== null) api.saveRoleOnLeave(id, value);
+    };
+    window.addEventListener("pagehide", leave);
+    return () => {
+      window.removeEventListener("pagehide", leave);
+      window.clearTimeout(timer.current);
+      const value = waiting.current;
+      waiting.current = null;
+      if (value !== null) void api.patchRole(id, { instructions: value }).catch((error: Error) => leaving.current(error.message, { tone: "error" }));
+    };
+  }, [id]);
+
+  const skillIds = role.skills.map((skill) => skill.id);
+  const setSkills = (ids: string[]) => {
+    const byId = new Map(role.skills.map((skill) => [skill.id, skill]));
+    const next = ids.flatMap((skillId) => {
+      const known = byId.get(skillId);
+      if (known) return [known];
+      const record = records.get(skillId);
+      return record ? [{ id: record.id, name: record.name, kind: record.provenance === "library" ? ("library" as const) : ("learned" as const), enabled: record.enabled }] : [];
+    });
+    void save({ skillIds: next.map((skill) => skill.id) }, next).catch(() => undefined);
+  };
+
+  const choice = roleChoice(role);
+  const chosenModel = choice ? modelOf(agents, choice) : null;
+  const tuningModel = chosenModel ? { ...chosenModel, contexts: [] } : null;
+  const state = dirty ? "Unsaved changes" : saving ? "Saving…" : "Saved";
+  // Threads that chose the role in the last week, when the API counts them.
+  const used = (role as RoleRecord & { usedThisWeek?: number }).usedThisWeek;
+
+  return (
+    <div className="tile min-w-0 rounded-lg bg-panel p-5" data-role-editor={role.id}>
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <FieldSave inputRef={nameRef} value={role.name} label="Role name" maxLength={NAME_MAX} required className="text-[16px] font-semibold" onSave={(name) => void save({ name }).catch(() => undefined)} />
+          <FieldSave value={role.summary} label="What it does" placeholder="What it does, in one line" maxLength={SUMMARY_MAX} className="mt-1.5 text-[13px]" onSave={(summary) => void save({ summary }).catch(() => undefined)} />
+          <p className="mt-1.5 px-0.5 text-[12px] text-faint">{template ? `From the ${template.name} template` : "Your own role"}</p>
+        </div>
+        <Popover
+          align="right"
+          width={180}
+          trigger={(open, toggle) => (
+            <button type="button" className="icon-btn shrink-0" aria-label={`More for ${role.name}`} title="Duplicate or delete" aria-haspopup="menu" aria-expanded={open} onClick={toggle}>
+              <Ellipsis size={15} aria-hidden />
+            </button>
+          )}
+        >
+          {(close) => (
+            <div role="menu" aria-label={`More for ${role.name}`}>
+              <button type="button" role="menuitem" className="row-tile flex w-full items-center rounded-md px-2 py-1.5 text-left text-[13px]" onClick={() => { close(); onDuplicate(); }}>Duplicate</button>
+              <button type="button" role="menuitem" className="row-tile flex w-full items-center rounded-md px-2 py-1.5 text-left text-[13px] hover:text-danger" onClick={() => { close(); onDelete(); }}>Delete</button>
+            </div>
+          )}
+        </Popover>
+      </div>
+
+      <section className={cx(SECTION, "pt-4")} aria-labelledby={`${id}-skills`}>
+        <div className="mb-1.5 flex items-center gap-1.5 text-[12.5px] font-medium">
+          <h3 id={`${id}-skills`}>Skills</h3>
+          <InfoTip text={TIPS.skills} label="About role skills" />
+          <span className="ml-auto font-normal text-faint">{role.skills.length + pending.filter((row) => row.state === "adding").length}</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5" data-testid="role-skills">
+          {!role.skills.length && !pending.length ? <span className="text-[12.5px] text-faint">No skills yet.</span> : null}
+          {role.skills.map((skill) => {
+            const name = chipName(skill, records);
+            return (
+              <span key={skill.id} className={CHIP} title={skill.kind === "learned" ? "Learned" : librarySourceTitle(records.get(skill.id))}>
+                <span className="min-w-0 truncate">{name}</span>
+                {skill.kind === "learned" ? <span className="text-[11px] text-faint">Learned</span> : null}
+                {!skill.enabled ? <span className="text-[11px] text-faint">Off</span> : null}
+                <button type="button" className={CHIP_X} aria-label={`Remove ${name}`} onClick={() => setSkills(skillIds.filter((skillId) => skillId !== skill.id))}>
+                  <X size={11} aria-hidden />
+                </button>
+              </span>
+            );
+          })}
+          {pending.map((row) => <PendingChip key={row.catalogId} row={row} onRetry={() => onRetry(row.catalogId)} onRemove={() => dropPending(role.id, row.catalogId)} />)}
+          <RoleSkillsPicker
+            value={skillIds}
+            onChange={setSkills}
+            pending={pending}
+            onCatalog={onAddCatalog}
+            trigger={(open, toggle) => (
+              <button type="button" className="btn-ghost px-2 py-0.5 text-[12.5px]" aria-haspopup="dialog" aria-expanded={open} onClick={toggle}>
+                <Plus size={13} aria-hidden /> Add skill
+              </button>
+            )}
+          />
+        </div>
+      </section>
+
+      <section className={cx(SECTION, "pt-4")} aria-labelledby={`${id}-runs`}>
+        <div className="mb-1.5 flex items-center gap-1.5 text-[12.5px] font-medium">
+          <h3 id={`${id}-runs`}>Runs on</h3>
+          <InfoTip text={role.leads ? TIPS.lead : TIPS.runsOn} label="About Runs on" />
+        </div>
+        {role.leads ? (
+          <div className="picker-trigger h-10 cursor-default hover:border-line" data-testid="role-lead-runs-on">
+            <AgentIcon size={15} className="shrink-0" aria-hidden />
+            <span className="min-w-0 flex-1 truncate">
+              <span className="font-medium">The thread&apos;s own agent</span> <span className="text-muted">· the lead plans with this role</span>
+            </span>
+          </div>
+        ) : (
+          <div className="flex gap-2">
+            <div className="min-w-0 flex-1">
+              <AgentPicker label="Agent and model" agents={agents} value={choice} auto={{ title: "Same as the lead", text: "the thread's agent and model", choice: null }} onChange={(next) => void save(choicePatch(next)).catch(() => undefined)} />
+            </div>
+            {choice ? <TuningPicker label="Thinking" value={choice} model={tuningModel} allowFast={false} onChange={(next) => void save({ effort: next.effort === "default" ? null : (next.effort as ReasoningEffort) }).catch(() => undefined)} /> : null}
+          </div>
+        )}
+      </section>
+
+      {role.leads ? null : (
+        <section className={cx(SECTION, "pt-1")} aria-label="Hand-off and files">
+          <div className="divide-y divide-[var(--line)]">
+            <SettingRow title="Hand-off" info={TIPS.handOff}>
+              <Segmented label="Hand-off" value={role.mode} options={[{ id: "prefer", label: "Prefer" }, { id: "always", label: "Always" }]} onChange={(mode) => void save({ mode }).catch(() => undefined)} />
+            </SettingRow>
+            <SettingRow title="Can change files" info={TIPS.canEdit}>
+              <Toggle label="Can change files" checked={role.canEdit} onChange={(canEdit) => void save({ canEdit }).catch(() => undefined)} />
+            </SettingRow>
+          </div>
+        </section>
+      )}
+
+      <section className={cx(SECTION, "pt-3")}>
+        <button type="button" onClick={() => setInstructionsOpen(!instructionsOpen)} aria-expanded={instructionsOpen} className="flex items-center gap-1 text-[13px] font-medium">
+          <ChevronRight size={13} className={cx("transition-transform", instructionsOpen && "rotate-90")} aria-hidden />
+          Instructions
+          <span className="ml-1 font-normal text-faint">{instructions.length ? plural(instructions.length, "character") : "None"}</span>
+        </button>
+        {instructionsOpen ? (
+          <div className="mt-2">
+            <textarea
+              value={instructions}
+              aria-label="Instructions"
+              maxLength={ROLE_INSTRUCTIONS_MAX}
+              placeholder="What this role should always do or avoid. Its skills and one line already go to the agent."
+              onChange={(event) => type(event.target.value)}
+              className="field h-[132px] w-full resize-y text-[13px] leading-5"
+            />
+            <div className="mt-1 flex min-h-6 items-center justify-between gap-2 text-[12px]">
+              {!instructions && template?.instructions ? (
+                <button type="button" className="btn-ghost -ml-1.5 px-1.5 py-0.5 text-[12px]" onClick={() => type(template.instructions)}>
+                  <CornerDownRight size={13} aria-hidden /> Start from the template text
+                </button>
+              ) : <span />}
+              <span className="text-faint">{instructions.length.toLocaleString("en-US")} / {ROLE_INSTRUCTIONS_MAX.toLocaleString("en-US")}</span>
+            </div>
+          </div>
+        ) : null}
+      </section>
+
+      <div className="mt-3 flex flex-wrap gap-x-3 text-[12.5px] text-muted">
+        <span data-testid="role-save-state">{state}</span>
+        {typeof used === "number" ? <span className="text-faint">{used ? `Used by ${plural(used, "thread")} this week` : "Not used yet"}</span> : null}
+      </div>
+    </div>
+  );
+}
+
+function librarySourceTitle(record: SkillRecord | undefined): string | undefined {
+  const source = record?.source;
+  if (source?.kind === "github") return source.repo;
+  return undefined;
+}
+
+/** A catalog skill on its way into the role, or one that could not be added (with Retry). */
+function PendingChip({ row, onRetry, onRemove }: { row: PendingSkill; onRetry: () => void; onRemove: () => void }) {
+  const name = catalogSkill(row.catalogId)?.name ?? row.name;
+  if (row.state === "adding") {
+    return (
+      <span className={cx(CHIP, "pr-2")} title="Adding it to your library" data-pending="adding">
+        <span className="min-w-0 truncate">{name}</span>
+        <Spinner size={12} />
+      </span>
+    );
+  }
+  return (
+    <span className={cx(CHIP, "border border-[color:var(--danger)]")} title={row.error ?? "Could not add it to your library."} data-pending="failed">
+      <span className="min-w-0 truncate">{name}</span>
+      <button type="button" className="rounded px-1 text-[11.5px] font-medium text-danger hover:underline" onClick={onRetry} aria-label={`Retry adding ${name}`}>
+        Retry
+      </button>
+      <button type="button" className={CHIP_X} aria-label={`Remove ${name}`} onClick={onRemove}>
+        <X size={11} aria-hidden />
+      </button>
+    </span>
+  );
+}

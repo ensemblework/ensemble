@@ -1924,12 +1924,30 @@ export const api = bindClient({
    * their ids as `skillIds`. 409 at 100 roles, or for a second lead.
    */
   createRole: (data: Partial<AgentRoleInput> & { templateId?: string }) => post<{ role: AgentRoleRecord }>("/api/roles", data),
-  /** Only the fields given change; the role as last read goes as `_base` (409 `SAVE_CONFLICT` on a clash). No agent clears model and effort. */
-  patchRole: (id: string, data: AgentRolePatch, base?: SaveObject) => patch<{ role: AgentRoleRecord }>(`/api/roles/${id}`, data, base),
+  /**
+   * Only the fields given change; the role as last read goes as `_base` (409 `SAVE_CONFLICT` on a clash). No agent
+   * clears model and effort. One at a time per role, each against the role as the last answer left it, so typing
+   * never clashes with its own save; a save on its way survives opening another page.
+   */
+  patchRole: (id: string, data: AgentRolePatch) => serialWrite(`/api/roles/${id}`, () => request<{ role: AgentRoleRecord }>(`/api/roles/${id}`, { method: "PATCH", json: data, base: knownRecords.get(`/api/roles/${id}`), surviveNavigation: true })),
   /** To Trash; `undoEntryId` undoes it (`POST /api/undo`), and Trash restores it. */
   deleteRole: (id: string) => del<{ undoEntryId: string }>(`/api/roles/${id}`),
   /** The roles in `ids` first, in that order; the rest after them as they were. */
   reorderRoles: (ids: string[]) => post<{ roles: AgentRoleRecord[] }>("/api/roles/reorder", { ids }),
+  /** The instructions typed last, as the tab closes (see `saveSkillOnLeave`). */
+  saveRoleOnLeave: (id: string, instructions: string) => {
+    try {
+      void fetch(`${API}/api/roles/${id}`, {
+        method: "PATCH",
+        keepalive: true,
+        credentials: "include",
+        headers: { "Content-Type": "application/json", ...itemViewHeaders() },
+        body: JSON.stringify({ instructions }),
+      }).catch(() => undefined);
+    } catch {
+      // No fetch while the document is torn down.
+    }
+  },
   scoreSkill: (id: string, draft: string) =>
     post<{ words: number; score: number | null; results: Array<{ rule: string; pass: boolean }>; note?: string }>(
       `/api/skills/${id}/score`,
