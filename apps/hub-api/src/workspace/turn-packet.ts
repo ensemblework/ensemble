@@ -15,6 +15,7 @@ import { createHash } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { assemble, type AssembledSection, type DroppedSection, type SectionRequest } from "@ensemble/prompts";
+import { SkillSource } from "@ensemble/shared-types";
 import { workContext } from "../context/graph/packet.js";
 import { graphKind, type ItemRef } from "../context/graph/refs.js";
 import { CODE_THREAD_PREFIX } from "../lib/node-tasks.js";
@@ -44,13 +45,20 @@ export const ContextItem = z.object({
 });
 export type ContextItem = z.infer<typeof ContextItem>;
 
-/** One of the owner's own skills, linked to the task or named in the thread. */
+/**
+ * One of the owner's own skills, linked to the task or named in the thread. A library skill's body is
+ * its SKILL.md as fetched (front matter included) and it names its source: the commit and folder its
+ * other files (references, scripts) can be fetched from by the computer.
+ */
 export const OwnerSkill = z.object({
   id: z.string().max(100),
   slug: z.string().max(200),
   name: z.string().max(200),
   description: z.string().max(2000),
   body: z.string().max(40_000),
+  kind: z.enum(["learned", "library"]).optional(),
+  license: z.string().max(200).nullable().optional(),
+  source: z.object({ repo: z.string().max(200), commit: z.string().max(64), path: z.string().max(1024) }).optional(),
 });
 export type OwnerSkill = z.infer<typeof OwnerSkill>;
 
@@ -274,6 +282,14 @@ export function todayIn(timezone: string, now = new Date()): string {
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
+/** A library skill's kind, licence and source (GitHub: repository, commit and folder) for its packet entry. */
+function librarySource(skill: { provenance: string; source: Prisma.JsonValue | null; license: string | null }): Pick<OwnerSkill, "kind" | "license" | "source"> {
+  if (skill.provenance !== "library") return {};
+  const parsed = SkillSource.safeParse(skill.source);
+  const source = parsed.success && parsed.data.kind === "github" ? { repo: parsed.data.repo, commit: parsed.data.commit, path: parsed.data.path } : undefined;
+  return { kind: "library", license: skill.license, ...(source ? { source } : {}) };
+}
+
 /**
  * The records a Code tab turn's packet is about, where the account's records are: the records the
  * thread's messages name (newest first) and the job's task when it is a task on a board, the
@@ -311,10 +327,10 @@ export async function packetSource(db: Db, userId: string, job: { taskId: string
   const project = projectId ? await projectBrief(db as PrismaClient, userId, projectId).catch(() => null) : null;
   const skillIds = [...new Set([...(task?.skillIds ?? []), ...tasks.flatMap((row) => row.skillIds), ...[...named.values()].filter((row) => row.kind === "skill").map((row) => row.id)])];
   const skills = skillIds.length
-    ? (await db.skill.findMany({ where: { userId, id: { in: skillIds }, deletedAt: null, enabled: true }, select: { id: true, slug: true, name: true, description: true, body: true, scope: true }, take: 12 }))
+    ? (await db.skill.findMany({ where: { userId, id: { in: skillIds }, deletedAt: null, enabled: true }, select: { id: true, slug: true, name: true, description: true, body: true, scope: true, provenance: true, source: true, license: true }, take: 12 }))
         .filter((skill) => !purposeOf(skill.scope))
         .slice(0, 6)
-        .map((skill) => ({ id: skill.id, slug: skill.slug, name: skill.name, description: clip(skill.description, 2000), body: clip(skill.body, 40_000) }))
+        .map((skill): OwnerSkill => ({ id: skill.id, slug: skill.slug, name: skill.name, description: clip(skill.description, 2000), body: clip(skill.body, 40_000), ...librarySource(skill) }))
     : [];
   const timezone = (await loadSettings(db, userId).catch(() => null))?.timezone ?? null;
   // What done means, as those tasks say it, each criterion with an id of its own.

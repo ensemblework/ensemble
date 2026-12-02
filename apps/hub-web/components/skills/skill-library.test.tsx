@@ -19,7 +19,8 @@ const wait = (ms = 20) => act(async () => { await new Promise((resolve) => setTi
 function skill(over: Partial<SkillRecord> = {}): SkillRecord {
   return {
     id: "s1", slug: "partner-status", name: "Partner status update", description: "Short note to a partner", version: 2, body: "Name the event they can replay.",
-    enabled: true, provenance: "declared", confidence: 0.8, acceptanceRate: null, minedFrom: 0, evidence: ["demo:branch"], lastUsedAt: null,
+    enabled: true, provenance: "declared", kind: "learned", confidence: 0.8, acceptanceRate: null, minedFrom: 0, evidence: ["demo:branch"], lastUsedAt: null,
+    source: null, license: null, fetchedAt: null, upstream: null, edited: false,
     versions: [
       { id: "v2", version: 2, note: "edited", createdAt: "2026-11-20T10:00:00Z", body: "Name the event they can replay." },
       { id: "v1", version: 1, note: "created", createdAt: "2026-11-19T10:00:00Z", body: "## When to use\n\nOld instructions about **replays**." },

@@ -83,3 +83,24 @@ test("with learning off, completed work moves to Trash without a model call", as
   assert.equal(await db.task.count({ where: { id: { in: ids }, deletedAt: null } }), 0);
   assert.equal(await db.skill.count({ where: { userId: user.id } }), 0);
 });
+
+test("learning never reads or changes a library skill: a draft with its slug becomes a learned skill of its own", async () => {
+  const user = await h.asUser();
+  const fetched = "---\nname: pr-summaries\ndescription: Use when summarising PRs.\n---\n\nFrom a repository.\n";
+  const library = await db.skill.create({ data: { userId: user.id, slug: "pr-summaries", name: "pr-summaries", body: fetched, provenance: "library", source: { kind: "text" }, versions: { create: { version: 1, body: fetched, note: "Added from pasted text" } } } });
+  await db.skill.create({ data: { userId: user.id, slug: "house-style", name: "House style", body: "Short sentences.", provenance: "declared" } });
+  const ids = await completed(user.id, 10, 70);
+  await db.preference.create({ data: { userId: user.id, key: "hub.retention-mining", value: { after: new Date(Date.now() - 1000).toISOString(), tasks: ids, deliverables: [] }, source: "system" } });
+  const prompts: string[] = [];
+  const run: Run = async (input) => {
+    prompts.push(input.prompt);
+    return answer([{ slug: "pr-summaries", name: "PR summaries", description: "Weekly PR summaries", body: "Bullets with links." }]);
+  };
+  await runRetention(app, user.id, { deletedDays: 30, completedDays: 60, miningRun: run });
+  const existing = (JSON.parse(prompts[0]!) as { existingSkills: Array<{ slug: string }> }).existingSkills.map((row) => row.slug);
+  assert.deepEqual(existing, ["house-style"], "the model never reads a library skill");
+  const kept = await db.skill.findUniqueOrThrow({ where: { id: library.id } });
+  assert.deepEqual([kept.body, kept.version, kept.provenance], [fetched, 1, "library"]);
+  const learned = await db.skill.findFirstOrThrow({ where: { userId: user.id, provenance: "mined" } });
+  assert.deepEqual([learned.slug, learned.body], ["pr-summaries-2", "Bullets with links."]);
+});

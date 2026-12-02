@@ -39,6 +39,17 @@ test("sources name owner/name and a path inside the repository", () => {
   }
 });
 
+test("every skill is pinned to a reviewed commit, with its file count (scripts/build-skill-catalog.mjs)", () => {
+  for (const skill of CATALOG.skills) {
+    assert.match(skill.source.commit ?? "", /^[0-9a-f]{40}$/, skill.id);
+    assert.ok(Number.isInteger(skill.fileCount) && skill.fileCount! >= 1, skill.id);
+  }
+  // Both ship scripts beside SKILL.md (scripts/task-start, scripts/sdd-repo…).
+  assert.equal(catalogSkill("executing-plans")?.hasScripts, true);
+  assert.equal(catalogSkill("subagent-driven-development")?.hasScripts, true);
+  assert.equal(catalogSkill("humanizer")?.hasScripts, false, "a root skill's repository tooling is not its scripts");
+});
+
 test("each skill states its licence, or null when the source has none", () => {
   for (const skill of CATALOG.skills) {
     assert.ok("license" in skill, skill.id);

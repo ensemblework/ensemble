@@ -31,9 +31,11 @@ export function isSkillPath(path: string): boolean {
   return path.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 }
 const RelativePath = z.string().refine(isSkillPath, "Expected a relative path inside the folder.");
+/** A file's path: inside the folder, never the folder itself. */
+const FilePath = z.string().refine((path) => path !== "." && isSkillPath(path), "Expected a file's relative path inside the folder.");
 
 export const SkillFile = z.object({
-  path: RelativePath,
+  path: FilePath,
   size: z.number().int().nonnegative(),
   /** The git blob id. */
   sha: GitSha,
@@ -45,7 +47,7 @@ const HttpUrl = z.string().url().max(2000).refine((value) => /^https?:\/\//i.tes
 
 const GithubSource = z.object({
   kind: z.literal("github"),
-  repo: z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/, "Expected owner/name."),
+  repo: z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/, "Expected owner/name."),
   /** The branch or tag the person asked for; `commit` is what it pointed at. */
   ref: z.string().min(1).max(255),
   commit: GitSha,

@@ -59,7 +59,7 @@ ensemble/
 │   ├── block-diagrams/    Diagram DSL: parse, layout, SVG, Mermaid (docs/21)
 │   ├── ide-theme/         VS Code theme conversion and built-in Code-tab themes
 │   ├── skill-library/     The curated skills catalog (catalog.json: skills, categories, template roles)
-│                          and its typed lookups
+│                          and its typed lookups; reading skills from GitHub and links (docs/04 §8)
 │   └── prompts/           The models' instructions as Markdown sections (constitution, node, assistant),
 │                          the bundled skills embedded from skills/, their generated modules and
 │                          assemble() (packages/prompts/README.md)
