@@ -740,13 +740,14 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
     mutationFn: () => {
       if (blocker) throw new Error(blocker.text);
       if (cloudAgent) {
-        // A cloud run: the agent and its model, where it works, and the computer that starts it. Run settings stay the vendor's.
+        // A cloud run: the agent with its model, thinking and context (each cloud takes what it can), where it works, and the
+        // computer that starts it. Its run settings stay the vendor's.
         const named = agent && isCodeEngine(agent.provider) ? agent : null;
         return api.assign({
           taskId,
           kind: "code",
           instructions,
-          ...(named ? engineAssign(cloudAgent, { model: named.model, effort: named.effort, context: named.context, fast: named.fast }) : { engine: cloudAgent }),
+          ...(named ? engineAssign(cloudAgent, { model: named.model, effort: named.effort, context: named.context, fast: named.fast }, chosenModel ? { model: null, efforts: chosenModel.levels, defaultEffort: chosenModel.defaultEffort, contexts: chosenModel.contexts, fast: chosenModel.fast } : undefined) : { engine: cloudAgent }),
           markDone: cloudAgent === "claude-code" ? false : markDone,
           deviceId: runOn,
           target: "cloud",
@@ -973,7 +974,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
                 }}
               />
             </div>
-            {agent && !(target === "cloud" && cloudEngine) ? <TuningPicker label="Thinking and context" value={agent} model={chosenModel} onChange={setAgent} /> : null}
+            {agent ? <TuningPicker label="Thinking and context" value={agent} model={chosenModel} onChange={setAgent} /> : null}
           </div>
           {codeEngine && selectedDevice && !computerRuns(codeEngine, selectedDevice.capabilities) ? (
             <p className="mt-1.5 text-[12px] leading-[18px] text-warn" role="status">
@@ -1007,7 +1008,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
                     if (option.icon === "agent-cloud") {
                       setTarget("cloud");
                       setRunOnPicked(true);
-                      // Another agent has no cloud: switch to one that does (its default model; the cloud picks its own).
+                      // Another agent has no cloud: switch to one that does, on its default model.
                       const next = cloudEngine ?? suggestedCloudAgent(devices, subscriptions.data?.computers ?? []);
                       if (!cloudEngine) setAgent({ provider: next, model: "", effort: "default" });
                       // The computer that starts it: one that can now and is online, else the first.

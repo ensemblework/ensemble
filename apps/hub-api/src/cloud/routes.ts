@@ -8,7 +8,7 @@
 import type { Device } from "@prisma/client";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { cloudRunOf } from "@ensemble/shared-types";
+import { cloudModel, cloudRunOf } from "@ensemble/shared-types";
 import { providerAccessToken } from "../connectors/tokens.js";
 import { INTERRUPTED_ERROR, LIVE_DEVICE_STATUSES } from "../devices/constants.js";
 import { pairingsOf } from "../devices/earlier.js";
@@ -21,7 +21,7 @@ const TAKE_BACK_MS = 30 * 24 * 3600_000;
 /** How long a working GitHub connection for Copilot's cloud agent is taken as working. */
 const GITHUB_CHECK_MS = 10 * 60_000;
 
-type HeldLease = { ok: false; status: number; message: string } | { ok: true; job: { userId: string; context: unknown; cloud: unknown } };
+type HeldLease = { ok: false; status: number; message: string } | { ok: true; job: { userId: string; context: unknown; cloud: unknown; model: string | null } };
 type Deps = {
   ownDevice: (app: FastifyInstance, request: FastifyRequest, reply: FastifyReply) => Promise<Device | null>;
   holdLease: (app: FastifyInstance, device: Device, jobId: string, leaseToken: string) => Promise<HeldLease>;
@@ -129,9 +129,10 @@ export async function cloudDeviceRoutes(app: FastifyInstance, deps: Deps): Promi
     if (!token) return reply.code(409).send({ error: GITHUB_CONNECT });
     try {
       if (body.op === "start") {
-        const task = await startAgentTask(token.token, body.repo, { prompt: body.prompt, base: body.base ?? null });
-        await appendLedger({ userId: held.job.userId, actor: "system", action: "cloud.copilot_start", payload: { jobId: id, deviceId: device.id, repo: body.repo, task: task.id } });
-        return { task };
+        // The run's own model (Assign, the Agents tab, a run profile), whichever computer asks.
+        const started = await startAgentTask(token.token, body.repo, { prompt: body.prompt, base: body.base ?? null, model: cloudModel(held.job.model) });
+        await appendLedger({ userId: held.job.userId, actor: "system", action: "cloud.copilot_start", payload: { jobId: id, deviceId: device.id, repo: body.repo, task: started.task.id, model: started.model, modelSkipped: started.modelSkipped } });
+        return started;
       }
       const task = await readAgentTask(token.token, body.repo, body.task);
       return { task, pullRequest: await agentTaskPullRequest(token.token, body.repo, task).catch(() => null) };

@@ -87,8 +87,30 @@ export async function githubLogin(token: string): Promise<string | null> {
     .catch(() => null);
 }
 
-export function startAgentTask(token: string, repo: string, input: { prompt: string; base?: string | null }): Promise<AgentTask> {
-  return call<AgentTask>(token, "POST", `/agents/repos/${repoPath(repo)}/tasks`, { prompt: input.prompt, create_pull_request: true, ...(input.base ? { base_ref: input.base } : {}) }, repo);
+export type AgentTaskStart = {
+  task: AgentTask;
+  /** The model the task runs with, when one was asked for and GitHub took it. */
+  model: string | null;
+  /** A model asked for that GitHub would not take for the cloud agent: the task runs GitHub's choice. */
+  modelSkipped: string | null;
+};
+
+/**
+ * Starts a task with the model asked for. GitHub offers the cloud agent only some models, which depend on the plan and
+ * the organization's policy, and refuses others (422): the task then starts again with GitHub's own choice.
+ */
+export async function startAgentTask(token: string, repo: string, input: { prompt: string; base?: string | null; model?: string | null }): Promise<AgentTaskStart> {
+  const body = { prompt: input.prompt, create_pull_request: true, ...(input.base ? { base_ref: input.base } : {}) };
+  const model = input.model?.trim() || null;
+  const path = `/agents/repos/${repoPath(repo)}/tasks`;
+  if (model) {
+    try {
+      return { task: await call<AgentTask>(token, "POST", path, { ...body, model }, repo), model, modelSkipped: null };
+    } catch (error) {
+      if (!(error instanceof AgentTasksError) || error.status !== 422) throw error;
+    }
+  }
+  return { task: await call<AgentTask>(token, "POST", path, body, repo), model: null, modelSkipped: model };
 }
 
 export function readAgentTask(token: string, repo: string, id: string): Promise<AgentTask> {
@@ -118,7 +140,8 @@ export async function agentTaskPullRequest(token: string, repo: string, task: Ag
 }
 
 /** A task just started, as its run's state. */
-export function agentTaskStarted(task: AgentTask, repo: string, base: string | null, via: "api" | "web"): CloudRunState {
+export function agentTaskStarted(start: AgentTaskStart, repo: string, base: string | null, via: "api" | "web"): CloudRunState {
+  const { task } = start;
   const now = new Date().toISOString();
   return {
     agent: "copilot-cli",
@@ -132,6 +155,8 @@ export function agentTaskStarted(task: AgentTask, repo: string, base: string | n
     repo,
     base,
     pullRequest: null,
+    model: start.model,
+    modelSkipped: start.modelSkipped,
     startedAt: now,
     syncedAt: now,
   };
