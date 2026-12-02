@@ -7,7 +7,7 @@ import { busyNote, librarySource } from "./library";
 /** Short chip labels for the catalog's categories (their full labels head the grid). */
 export const CATEGORY_CHIPS: Record<string, string> = {
   coding: "Coding", "code-review": "Code review", "pr-review": "PR review", "pr-authoring": "Commits and PRs", testing: "Testing",
-  debugging: "Debugging", planning: "Planning", orchestration: "Orchestration", docs: "Docs", research: "Research",
+  debugging: "Debugging", planning: "Planning", orchestration: "Orchestration", docs: "Docs", research: "Research", papers: "Papers",
   "ui-ux": "UI and UX", frontend: "Frontend", security: "Security", diagrams: "Diagrams", writing: "Writing",
 };
 
