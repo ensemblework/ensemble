@@ -304,7 +304,7 @@ test("a template's role is made with its skills already in the Library; the rest
     if (url.startsWith("https://api.github.com")) return github.fetch(url.replace("https://api.github.com", github.api));
     if (url.startsWith("https://raw.githubusercontent.com")) return github.fetch(url.replace("https://raw.githubusercontent.com", github.raw));
     return stubbed(input, init);
-  }) as typeof fetch;
+  }) as typeof globalThis.fetch;
   const view = await mount([REVIEWER], "r1", [inLibrary]);
   try {
     await act(async () => button(view.host, /New role/)!.click());
