@@ -33,6 +33,7 @@
     "@ensemble/ide-theme": "workspace:*",
     "@ensemble/prompts": "workspace:*",
     "@ensemble/shared-types": "workspace:*",
+    "@ensemble/skill-library": "workspace:*",
     "@fastify/compress": "^9.2.0",
     "@fastify/cors": "^11.0.1",
     "@modelcontextprotocol/sdk": "^1.31.0",
