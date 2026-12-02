@@ -208,7 +208,7 @@ test("the Hub assistant uses learned skills only: state, task state, mentions an
   await assert.rejects(tool(user, "hub_read_skill", { skillId: library!.id }), /library skill/);
   const manage = getTool("hub_manage_skill")!;
   for (const input of [{ action: "update", skillId: library!.id, expectedVersion: 1, body: "x" }, { action: "delete", skillId: library!.id }, { action: "restore", skillId: library!.id, version: 1 }]) {
-    await assert.rejects(manage.preview!(context(user), manage.input.parse(input)), /library skill/);
+    await assert.rejects(async () => manage.preview!(context(user), manage.input.parse(input)), /library skill/);
     await assert.rejects(manage.run(context(user), manage.input.parse(input)), /library skill/);
   }
   assert.ok(await h.prisma.skill.findUnique({ where: { id: library!.id } }), "nothing was changed");
