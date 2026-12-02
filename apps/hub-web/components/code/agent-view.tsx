@@ -1552,7 +1552,7 @@ function Composer({
             </Popover>
             )}
             {cloudOn ? null : <ToolsPicker value={toolsOff} onChange={setToolsChoice} scope="thread" />}
-            {cloudOn || !teamShown ? null : <TeamPicker value={team} onChange={chooseTeam} scope="thread" variant="chip" roles={roleList} agents={agents} computer={computerName} />}
+            {cloudOn || !teamShown ? null : <TeamPicker value={team} onChange={chooseTeam} scope="thread" variant="chip" roles={roleList} agents={agents} computer={where} />}
             <div className="flex-1" />
             {cloudOffer && !forking ? (
               <button
