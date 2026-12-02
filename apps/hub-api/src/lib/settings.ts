@@ -10,8 +10,10 @@ import { guardedSave } from "./save-conflict.js";
 import { markSandboxBeta } from "./sandbox-beta.js";
 import { lockUserTransaction } from "./user-lock.js";
 import { dayZone } from "./clock.js";
+import { notifySkillsChanged } from "../skills/notify.js";
 
-const KEY = "hub.settings";
+/** The preference row a space's settings are kept in. */
+export const SETTINGS_KEY = "hub.settings";
 
 type Plain = Record<string, unknown>;
 
@@ -44,7 +46,7 @@ async function withSignInEmail(prisma: PrismaClient | Prisma.TransactionClient, 
 
 /** The settings as stored, with defaults for what is missing. */
 async function storedSettings(prisma: PrismaClient | Prisma.TransactionClient, userId: string): Promise<SettingsType> {
-  const row = await prisma.preference.findFirst({ where: { userId, key: KEY, deletedAt: null } });
+  const row = await prisma.preference.findFirst({ where: { userId, key: SETTINGS_KEY, deletedAt: null } });
   const base = await withIncludedDefaults(prisma, userId, parseStoredSettings(row?.value ?? {}));
   if (!row) return { ...base, autonomy: env.ENSEMBLE_AUTONOMY_LEVEL, timezone: env.ENSEMBLE_TIMEZONE };
   const raw = row.value as Record<string, unknown> | null;
@@ -79,12 +81,14 @@ export async function saveSettings(prisma: PrismaClient | Prisma.TransactionClie
     const next = Settings.parse(deepMerge(stored, changed));
     checkConnectorLimit(next.connections);
     await db.preference.upsert({
-      where: { userId_key: { userId, key: KEY } },
-      create: { userId, key: KEY, value: next, source: "me" },
+      where: { userId_key: { userId, key: SETTINGS_KEY } },
+      create: { userId, key: SETTINGS_KEY, value: next, source: "me" },
       update: { value: next, source: "me", deletedAt: null },
     });
     // Saved with the sandbox beta's defaults (or a choice made since): never switched off at startup.
     await markSandboxBeta(db, userId);
+    // The computers' copies of the skills carry this switch (skills/manifest.ts).
+    if (stored.skills.findInEditors !== next.skills.findInEditors) notifySkillsChanged(userId);
     return withSignInEmail(db, userId, next);
   };
   if (isHosted()) return withHostedUserLock(prisma, userId, write, isPlain(patch) && "connections" in patch);

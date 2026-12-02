@@ -7,3 +7,5 @@ export * from "./flags.js";
 export * from "./license.js";
 export * from "./github.js";
 export * from "./import.js";
+export * from "./rank.js";
+export * from "./find.js";

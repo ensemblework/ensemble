@@ -76,6 +76,12 @@ function splitFrontMatter(source: string): FrontMatter {
   return { yaml: rest.slice(0, end.index).replace(/\n$/, ""), body: after, line: 2 };
 }
 
+/** A text's front matter block (its YAML) and the text after it; null when it has none it can read. */
+export function frontMatterOf(source: string): { yaml: string; body: string } | null {
+  const split = splitFrontMatter(source.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n"));
+  return split && !("error" in split) ? split : null;
+}
+
 /** Reads a YAML map strictly, then once more reading a value with ": " in it as text. */
 export function readYaml(source: string): { map: YamlMap; warnings: string[] } | { error: string } {
   try {

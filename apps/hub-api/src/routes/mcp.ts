@@ -5,6 +5,9 @@ import { buildCatalogServer } from "@ensemble/context-bridge/catalog";
 import { HubError, type HubCallOptions, type HubClient } from "@ensemble/context-bridge/hub";
 import { maxFileBytes } from "../files/store.js";
 import { NODE_SPACE_HEADER } from "../lib/auth.js";
+import { hasModule } from "@ensemble/shared-types";
+import { SKILL_TOOL_NAMES } from "@ensemble/context-bridge/skills";
+import { findSkillsOn } from "../skills/manifest.js";
 import { mcpBearerChallenge } from "../mcp-oauth/protocol.js";
 import { z } from "zod";
 
@@ -64,6 +67,19 @@ function hubFor(app: FastifyInstance, authorization: string, requestSpace: strin
   };
 }
 
+/**
+ * Whether this request lists or calls find-skill (or starts a session, whose instructions name it): only then
+ * is the owner's "Let editors find my skills" read.
+ */
+function asksForSkills(body: unknown): boolean {
+  const messages = Array.isArray(body) ? body : [body];
+  return messages.some((message) => {
+    const row = message as { method?: unknown; params?: { name?: unknown } } | null;
+    if (row?.method === "initialize" || row?.method === "tools/list") return true;
+    return row?.method === "tools/call" && (SKILL_TOOL_NAMES as readonly unknown[]).includes(row.params?.name);
+  });
+}
+
 export async function mcpRoutes(app: FastifyInstance): Promise<void> {
   app.get("/mcp", async (_request, reply) => reply.header("Allow", "POST").code(405).send({ error: "Method not allowed." }));
   app.delete("/mcp", async (_request, reply) => reply.header("Allow", "POST").code(405).send({ error: "Method not allowed." }));
@@ -83,6 +99,8 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
       canUseApps: request.tokenScope === "full" || (request.tokenScope === "bridge" && request.tokenCanUseApps === true),
       // Ensemble on the web cannot read the editor's disk: uploads come as base64.
       localFiles: false,
+      // find-skill from Ensemble's own ranking (skills/find.ts); the CLI answers it from the computer's copy.
+      findSkills: asksForSkills(request.body) && hasModule(request.modules, "skills") && (await findSkillsOn(app.prisma, request.userId)),
     };
     const server = tools === "catalog" || (tools !== "legacy" && request.tokenOAuthGrantId)
       ? await buildCatalogServer(deps)

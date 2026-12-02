@@ -51,7 +51,7 @@ export function ConnectionsTab({ settings, patch }: { settings: Settings; patch:
       </div>
       <div id="editors" className="scroll-mt-6">
         <span id="connect" className="block scroll-mt-6" aria-hidden />
-        <EditorsSection />
+        <EditorsSection settings={settings} patch={patch} />
       </div>
       <div id="devices" className="scroll-mt-6">
         <DevicesSection />

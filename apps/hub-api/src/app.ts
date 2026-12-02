@@ -62,6 +62,7 @@ import { completedRoutes } from "./routes/completed.js";
 import { ensembleRoutes } from "./routes/ensemble.js";
 import { bridgeRoutes } from "./bridge/routes.js";
 import { bridgeWriteRoutes } from "./bridge/write-routes.js";
+import { bridgeSkillRoutes, deviceSkillRoutes } from "./skills/routes.js";
 import { bridgeActionRoutes } from "./bridge/action-routes.js";
 import { connectRoutes } from "./routes/connect.js";
 import { coworkRoutes } from "./routes/cowork.js";
@@ -342,6 +343,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
     runSecretRoutes,
     browserLoginRoutes,
     deviceRoutes,
+    deviceSkillRoutes,
     deviceCodeRoutes,
     subscriptionRoutes,
     terminalRoutes,
@@ -350,6 +352,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
     completedRoutes,
     ensembleRoutes,
     bridgeRoutes,
+    bridgeSkillRoutes,
     bridgeWriteRoutes,
     bridgeActionRoutes,
     connectRoutes,
