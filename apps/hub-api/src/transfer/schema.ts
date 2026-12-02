@@ -19,6 +19,7 @@ export const TRANSFER_TABLES = [
   "skills",
   "skill_versions",
   "skill_feedback",
+  "agent_roles",
   "people",
   "person_identities",
   "repos",

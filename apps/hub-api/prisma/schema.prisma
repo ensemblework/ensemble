@@ -1521,6 +1521,8 @@ model AgentRole {
   /// prefer | always
   mode         String    @default("prefer")
   canEdit      Boolean   @default(true) @map("can_edit")
+  /// The lead's own role: the thread's agent plans with its instructions and skills; agent, model, mode and canEdit do not apply.
+  leads        Boolean   @default(false)
   /// The catalog role it was made from (packages/skill-library).
   templateId   String?   @map("template_id")
   position     Int       @default(0)

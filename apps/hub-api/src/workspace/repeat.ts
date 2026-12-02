@@ -5,6 +5,7 @@ import { contextTierOf, fastOf, outsideAccessOf } from "./trust.js";
 import { pullRequestOf } from "./pull-request.js";
 import { jobToolsOff } from "../assistant/tool-policy.js";
 import { cloudRequestOf } from "../cloud/request.js";
+import { jobTeam } from "../roles/team.js";
 
 export function repeatAssignment(old: WorkspaceJob) {
   const sameFolder = !old.deviceId && old.kind === "code" && !old.externalRoot && Boolean(old.repoPath);
@@ -40,8 +41,9 @@ export function repeatAssignment(old: WorkspaceJob) {
         maxMinutes: old.maxMinutes ?? undefined,
         maxToolCalls: old.maxToolCalls,
         maxTurns: old.maxTurns ?? undefined,
-        // A resumed, repeated or follow-up run keeps the apps its run had switched off.
+        // A resumed, repeated or follow-up run keeps the apps its run had switched off, and its team.
         ...(jobToolsOff(old.context).length ? { toolsOff: jobToolsOff(old.context) } : {}),
+        ...(jobTeam(old.context) ? { team: jobTeam(old.context)! } : {}),
         ...(cloud ? { target: "cloud" as const, cloud: { ...(cloud.environment ? { environment: cloud.environment } : {}), ...(cloud.base ? { base: cloud.base } : {}), ...(cloud.pullRequest !== undefined ? { pullRequest: cloud.pullRequest } : {}) } } : {}),
       });
 }

@@ -38,6 +38,7 @@ export type UndoModel =
   | "deliverable"
   | "person"
   | "skill"
+  | "agentRole"
   | "meetingNote"
   | "meetingSession"
   | "repo"
@@ -88,6 +89,7 @@ const JSON_NULLABLE: Record<UndoModel, readonly string[]> = {
   deliverable: [],
   person: [],
   skill: ["proposedChanges"],
+  agentRole: [],
   meetingNote: ["extraction"],
   meetingSession: ["content"],
   repo: [],
@@ -117,6 +119,7 @@ const DELEGATE: Record<UndoModel, string> = {
   deliverable: "deliverable",
   person: "person",
   skill: "skill",
+  agentRole: "agentRole",
   meetingNote: "meetingNote",
   meetingSession: "meetingSession",
   repo: "repo",
@@ -135,6 +138,7 @@ const TRASHABLE = new Set<UndoModel>([
   "deliverable",
   "person",
   "skill",
+  "agentRole",
   "meetingNote",
   "meetingSession",
   "repo",
