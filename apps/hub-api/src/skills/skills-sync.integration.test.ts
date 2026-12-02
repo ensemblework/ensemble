@@ -246,6 +246,39 @@ test("skills.changed also follows Trash, Undo, the Skills module and the account
   heard.stop();
 });
 
+test("the Skills module switched by the assistant is told too; settings saved in a caller's transaction are left to the caller", async () => {
+  const { mira } = await world();
+  const deviceKey = await h.asToken(mira, "device");
+  const device = await db.device.create({ data: { userId: mira.id, name: "Studio Mac", platform: "macos", tokenId: deviceKey.id, lastSeenAt: new Date() } });
+  await flushSkillsChanged();
+  const heard = frames(device.id);
+  const after = async () => {
+    await flushSkillsChanged();
+    return heard.heard.splice(0);
+  };
+  const { setOwnModule } = await import("../lib/own-modules.js");
+  const { saveSettings } = await import("../lib/settings.js");
+
+  // hub_update_settings with features.skills calls setOwnModule, as PUT /api/settings/modules does.
+  await setOwnModule(db, mira.id, "skills", false);
+  assert.deepEqual(await after(), [{ event: "skills.changed", data: { spaceId: mira.id } }]);
+  await setOwnModule(db, mira.id, "skills", false);
+  assert.deepEqual(await after(), [], "nothing switched, nothing sent");
+  await setOwnModule(db, mira.id, "skills", true);
+  assert.deepEqual(await after(), [{ event: "skills.changed", data: { spaceId: mira.id } }]);
+  await setOwnModule(db, mira.id, "code", false);
+  assert.deepEqual(await after(), [], "another module is not the computers' business");
+
+  await db.$transaction(async (tx) => {
+    await saveSettings(tx, mira.id, { skills: { findInEditors: false } });
+    assert.deepEqual(await after(), [], "nothing from inside the transaction");
+  });
+  assert.deepEqual(await after(), [], "the caller tells them after its commit");
+  await saveSettings(db, mira.id, { skills: { findInEditors: true } });
+  assert.deepEqual(await after(), [{ event: "skills.changed", data: { spaceId: mira.id } }], "saved on its own, it tells them");
+  heard.stop();
+});
+
 test("a skill about the repository counts more there: its source or its scope names it", async () => {
   const { mira } = await world();
   await db.skill.create({ data: { userId: mira.id, slug: "fieldnote-debugging", name: "Fieldnote debugging", description: "Find the root cause of a bug before fixing it.", body: "## How\n\nReproduce first.\n", provenance: "declared", scope: { repos: ["fieldnote/app"] } } });
@@ -258,4 +291,13 @@ test("a skill about the repository counts more there: its source or its scope na
   const score = async (repo: string, name: string) => (await key.get(`/api/bridge/skills/find?task=${task}&repo=${repo}&limit=5`)).json<{ matches: Array<{ name: string; score: number }> }>().matches.find((row) => row.name === name)!.score;
   assert.ok((await score("fieldnote/app", "Fieldnote debugging")) > (await score("acme/other", "Fieldnote debugging")) * 1.2, "named in its scope");
   assert.ok((await score("obra/superpowers", "systematic-debugging")) > (await score("acme/other", "systematic-debugging")) * 1.2, "a library skill's own repository");
+});
+
+test("a skill's scope names a repository under a repo key, in a GitHub link or after repo:, never as a path", async () => {
+  const { reposOf } = await import("./manifest.js");
+  assert.deepEqual(reposOf({ repos: ["fieldnote/app", "apps/web"] }, undefined), ["fieldnote/app", "apps/web"], "a repo key holds repositories");
+  assert.deepEqual(reposOf({ repository: "acme/site.git" }, undefined), ["acme/site"]);
+  assert.deepEqual(reposOf({ paths: ["apps/web", "src/lib"], area: "docs/guides" }, undefined), [], "paths are not repositories");
+  assert.deepEqual(reposOf({ note: "Made from https://github.com/acme/api/pull/12 and for repo: acme/app." }, undefined), ["acme/api", "acme/app"]);
+  assert.deepEqual(reposOf({ files: ["apps/web/page.tsx"] }, { kind: "github", repo: "obra/superpowers", ref: "main", commit: "c".repeat(40), path: ".", url: "https://github.com/obra/superpowers", files: [] }), ["obra/superpowers"]);
 });

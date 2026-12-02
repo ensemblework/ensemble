@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, publicLinkUrl } from "@/lib/api";
 import { friendlyDateTime } from "@/lib/format";
-import { Dialog, PageHeader, SectionCard, SkeletonRows } from "@/components/ui";
+import { Dialog, PageToolbar, SectionCard, SkeletonRows } from "@/components/ui";
 
 export default function SharedByMe() {
   const client = useQueryClient();
@@ -16,7 +16,7 @@ export default function SharedByMe() {
   const removeSpace = useMutation({ mutationFn: ({ spaceId, personId }: { spaceId: string; personId: string }) => api.removeMember(spaceId, personId), onSuccess: refresh });
   const turnOff = useMutation({ mutationFn: api.removePublicLink, onSuccess: refresh });
   if (data.isPending || links.isPending) return <SkeletonRows count={5} />;
-  return <div className="mx-auto max-w-[1000px] px-4 pb-20 pt-8 sm:px-8"><PageHeader title="Shared by me" description="See who has access to your work, and turn off links you no longer need." />
+  return <div className="mx-auto max-w-[1000px] px-4 pb-20 pt-5 sm:px-8"><PageToolbar title="Shared by me" />
     <input className="field mb-6 w-full max-w-sm" aria-label="Search what you shared" placeholder="Find a person or page…" value={search} onChange={event => setSearch(event.target.value)} />
     {data.error || links.error ? <p role="alert" className="mb-4 text-danger">Sharing could not load.<button type="button" className="btn ml-2" onClick={() => { void data.refetch(); void links.refetch(); }}>Retry</button></p> : null}
     {remove.error || turnOff.error || removeSpace.error ? <p role="alert" className="mb-4 text-danger">{remove.error?.message ?? turnOff.error?.message ?? removeSpace.error?.message}</p> : null}

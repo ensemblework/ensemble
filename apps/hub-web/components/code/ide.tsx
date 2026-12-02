@@ -66,7 +66,7 @@ import { SessionPanel } from "@/components/code/session-panel";
 import { TeamSessionPanel, useThreadTeam } from "@/components/code/team-panel";
 import { ProviderLogo } from "@/components/connectors/provider-logo";
 import { agentHref, sessionsMinWidth, type IdeView } from "@/lib/code-agent";
-import { useCodeHome } from "@/lib/code-home";
+import { placeOfDevice, useCodeHome } from "@/lib/code-home";
 import { AgentIcon } from "@/components/agent-icon";
 import { FONTS_PICKER_EVENT, IdeSpace, THEME_PICKER_EVENT } from "@/components/code/ide-theme";
 import type { ChunkCounts, ReviewEditorHandle, ReviewMode } from "@/components/code/review-editor";
@@ -746,6 +746,7 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
             : flash?.path === active
               ? { text: flash.text, tone: "faint" }
               : null;
+  const machine = home.states.find((state) => state.place.key === key)?.place ?? (computer ? placeOfDevice(computer) : null);
   const where = target.kind === "device" ? computer?.name ?? "your computer" : null;
   const placeName = where ?? (desktopShell() ? "This computer" : "This server");
   const repoView = viewFor(data.repo, repoViews(knownRepos.data));
@@ -1145,15 +1146,15 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
         onVisibleSelected={setVisibleSession}
         current={here}
         machine={{ deviceId: here.deviceId, online: reachable }}
-        machineSwitch={home.states.length > 1 ? (
+        machineSwitch={machine || home.states.length > 1 ? (
           <MachineSwitcher
             places={home.states.map((state) => state.place)}
-            current={home.states.find((state) => state.place.target.kind === target.kind && (target.kind !== "device" || (state.place.target.kind === "device" && state.place.target.deviceId === target.deviceId)))?.place ?? null}
-            onPick={(place) => {
+            current={machine}
+            onPick={home.states.length > 1 ? (place) => {
               if (place.target.kind !== "device" || place.target.deviceId === here.deviceId) return;
               setComputerId(place.target.deviceId);
               navigate.go("/code");
-            }}
+            } : undefined}
           />
         ) : null}
         repos={home.repos.map((repo) => ({ path: repo.path, name: repo.name, branch: shortBranch(repo.branch), at: repo.at, kind: repo.kind }))}
@@ -1261,7 +1262,7 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
     >
       {split ? null : (
         <div className="code-tabbar" data-testid="ide-tabs-editor">
-          <SideToggle layout={layout} side="sessions" />
+          <SideToggle layout={layout} side="sessions" computerName={machine?.name} />
           <WorkTabs tabs={[...threadWorkTabs(), ...fileWorkTabs(), ...terminalWorkTabs()]} active={activeTabKey} onSelect={selectTab} />
           {newMenu}
           <span className="flex-1" />
@@ -1274,7 +1275,7 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
         <div className={cx("flex min-h-0 min-w-0 flex-1 flex-col", !editorShown && "hidden")} data-testid="ide-editor-pane">
           {split ? (
             <div className="code-tabbar" data-testid="ide-tabs-editor">
-              <SideToggle layout={layout} side="sessions" />
+              <SideToggle layout={layout} side="sessions" computerName={machine?.name} />
               <WorkTabs tabs={[...fileWorkTabs(), ...terminalWorkTabs()]} active={fileKey} onSelect={selectTab} />
               {newMenu}
               <span className="flex-1" />

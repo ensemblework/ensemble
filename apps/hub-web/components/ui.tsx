@@ -69,6 +69,21 @@ export function PageHeader({
   );
 }
 
+/** On a collection screen, the app bar displays the title and the main landmark keeps its heading. */
+export function PageToolbar({ title, actions, description }: { title: string; actions?: React.ReactNode; description?: string }) {
+  return (
+    <>
+      <h1 className="sr-only">{title}</h1>
+      {actions || description ? (
+        <div className="mb-4 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+          {description && <p className="min-w-0 flex-1 text-[13px] leading-5 text-muted">{description}</p>}
+          {actions && <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">{actions}</div>}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 export function Tag({ tone = "gray", children, className }: { tone?: Tone; children: React.ReactNode; className?: string }) {
   return (
     <span className={cx("tag", className)} style={toneStyle(tone)}>

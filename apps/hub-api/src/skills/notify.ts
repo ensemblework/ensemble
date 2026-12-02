@@ -3,7 +3,8 @@
  * manifest holds changes: each computer then asks for the manifest again, one conditional request
  * (docs/26 §3.1). Changes to one space within a few seconds become one event. Called after the change
  * is committed: the skill routes, Trash, Undo and redo, an assistant or editor tool that changed a skill,
- * the miner, the find-skill switch, the Skills module, and making, renaming or deleting a space.
+ * the miner, the find-skill switch, the Skills module (`setOwnModule`, a marketplace desk), and making,
+ * renaming or deleting a space.
  */
 import { SKILLS_CHANGED_EVENT } from "../remote/contract.js";
 

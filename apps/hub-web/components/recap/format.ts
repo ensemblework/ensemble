@@ -72,9 +72,10 @@ export const surfaceLabel = (surface: string) => SURFACES[surface] ?? surface.ch
 /** The consecutive hours with the most screen time across the week, or null. */
 export function peakWindow(rhythm: number[][], span = 3): { from: number; to: number; minutes: number } | null {
   const byHour = Array.from({ length: 24 }, (_, hour) => rhythm.reduce((sum, row) => sum + (row[hour] ?? 0), 0));
+  const clock = [...byHour, ...byHour];
   let best: { from: number; to: number; minutes: number } | null = null;
-  for (let from = 0; from + span <= 24; from++) {
-    const minutes = byHour.slice(from, from + span).reduce((a, b) => a + b, 0);
+  for (let from = 0; from < 24; from++) {
+    const minutes = clock.slice(from, from + span).reduce((a, b) => a + b, 0);
     if (minutes > 0 && (!best || minutes > best.minutes)) best = { from, to: from + span, minutes };
   }
   return best;

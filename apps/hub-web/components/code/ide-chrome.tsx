@@ -404,9 +404,9 @@ export function CodeFrame({ layout, full, sessions, panel, children, testId }: {
     <IdeSpace className={cx("code-frame flex min-h-0 min-w-0 flex-col overflow-hidden bg-bg", full ? "fixed inset-0 z-[70]" : "relative h-full")} root>
       <div className="relative flex min-h-0 min-w-0 flex-1" data-testid={testId}>
         {sessions}
-        <main className="code-main flex min-w-0 flex-1 flex-col" style={textScale(layout.fontSize)}>
+        <div className="code-main flex min-w-0 flex-1 flex-col" style={textScale(layout.fontSize)}>
           {children}
-        </main>
+        </div>
         {panel}
       </div>
       <ShortcutsHost />
@@ -418,24 +418,27 @@ export function CodeFrame({ layout, full, sessions, panel, children, testId }: {
  * The tab row's side buttons. The sessions' button shows while they are hidden (they hide from their own
  * header). The panel's is always there, at the right end, as Orca's: one button shows or hides it.
  */
-export function SideToggle({ layout, side }: { layout: IdeLayout; side: "sessions" | "panel" }) {
+export function SideToggle({ layout, side, computerName }: { layout: IdeLayout; side: "sessions" | "panel"; computerName?: string }) {
   const label = useKeyLabel();
   const open = side === "sessions" ? layout.sessionsOpen : layout.sideOpen;
-  if (side === "sessions" && open && !layout.phone) return null;
+  if (side === "sessions" && open) return null;
   const Icon = side === "sessions" ? PanelLeft : PanelRight;
-  const name = side === "sessions" ? "Show the sessions" : open ? "Hide the panel" : "Show the panel";
+  const action = side === "sessions" ? "Show the sessions" : open ? "Hide the panel" : "Show the panel";
+  const name = computerName ? `${action} · ${computerName}` : action;
   const keys = label(side === "sessions" ? "mod+b" : "mod+alt+b");
   return (
     <button
       type="button"
-      className={cx("icon-btn my-auto h-7 w-7 shrink-0", side === "panel" && open && "text-ink")}
+      className={cx("my-auto h-7 shrink-0", computerName ? "btn-ghost" : "icon-btn w-7", side === "panel" && open && "text-ink")}
       title={`${name} (${keys})`}
       aria-label={name}
+      aria-expanded={side === "sessions" ? open : undefined}
       aria-pressed={side === "panel" ? open : undefined}
       data-testid={side === "panel" ? "code-panel-toggle" : undefined}
       onClick={() => (side === "sessions" ? layout.setSessionsOpen(!open) : layout.setSideOpen(!open))}
     >
-      <Icon size={14} />
+      <Icon size={14} aria-hidden />
+      {computerName ? <span className="max-w-[min(20vw,9rem)] truncate text-[12px]">{computerName}</span> : null}
     </button>
   );
 }
