@@ -2,6 +2,8 @@
 
 Write a personal skill to tell the assistant and assigned agents how you like work done. Open **Skills** in the space where you want to use it, then edit its Markdown instructions. Skills keep version history. App actions use typed tools and playbooks instead ([11](11_HOW_THE_ASSISTANT_WORKS.md)).
 
+Skills come in two kinds (`skillKind` in `packages/shared-types/src/skills.ts`). **Learned** skills are yours: written by you or learned from your completed work (§4). **Library** skills are added from a source, such as a folder of a GitHub repository, a skills.sh link or a `SKILL.md` address (§8). Ensemble fetches a library skill and keeps its text as it was fetched; it never learns into one or rewrites one. The Hub assistant, the completed-work learning and Ensemble Node use learned skills only; agents you assign work to and editors connected through the Context Bridge get both (§2).
+
 Ensemble Node also comes with Ensemble's own skills (planning, checking work before saying it is done, debugging, research, shopping and more, §2.1). Your enabled personal skills join them: a node lists the ones that fit your message, gets the best one in full when your words call for it plainly, and reads any other in full when it starts that kind of work. A personal skill with the same name as one of Ensemble's replaces it for your nodes.
 
 ## 1. Storage and editing
@@ -22,12 +24,15 @@ Read it again before editing." The Markdown body is what agents follow.
 
 | Consumer | What it gets |
 |---|---|
-| Workspace agent brief (`workspace/agent.ts`, `taskSkills`) | Only the enabled skills linked to the task (`skillIds`), never one with a dedicated `scope.purpose`; up to 6, each body cut to 900 characters |
-| Context Bridge brief (`bridge/service.ts`, `rankSkills`) | Enabled skills ranked: linked on the task +5, scope mentions the repository +3, the project +2, the task type +2. The top 3 with a score (else the top 3), bodies excerpted to 1,800 characters. Only current bodies; version history is never exposed |
-| Hub assistant (`assistant/state.ts`) | The names and descriptions of enabled skills (up to 12, not one with `scope.purpose`) in its instructions; it reads a body with `hub_read_skill` when one applies |
-| Ensemble Node (`node/skills.ts`) | One catalogue with Ensemble's bundled skills (§2.1): the enabled skills (not one with `scope.purpose`) whose name, description or first 1,000 characters share words with the turn's request, one line each, in a turn its owner started and reads alone, and the best one's body in full (up to 1,500 characters) when the request has its keywords or name; `node_skill` reads one in full by its name ([35 §5.6](35_ENSEMBLE_NODE.md#56-context-db-memory-and-skills-implementation-reference)). Node turns leave the assistant's own list out |
+| Workspace agent brief (`workspace/agent.ts`, `taskSkills`) | Only the enabled skills linked to the task (`skillIds`), never one with a dedicated `scope.purpose`; up to 6, each body cut to 900 characters (a library skill's without its front matter) |
+| Code tab turn (`workspace/turn-packet.ts`, `engines/skill-folders.ts`) | The enabled skills linked to the thread's tasks or @mentioned in it, written into the agent's skill folder: `owner-<name>` for learned skills, `library-<name>` for library ones (§8.4) |
+| Context Bridge brief (`bridge/service.ts`, `rankSkills`) | Enabled skills of both kinds ranked: linked on the task +5, scope mentions the repository +3, the project +2, the task type +2. The top 3 with a score (else the top 3), bodies excerpted to 1,800 characters. Only current bodies; version history is never exposed. Each says its `skillKind` |
+| Hub assistant (`assistant/state.ts`) | The names and descriptions of enabled learned skills (up to 12, not one with `scope.purpose`) in its instructions; it reads a body with `hub_read_skill` when one applies. Never a library skill |
+| Ensemble Node (`node/skills.ts`) | One catalogue with Ensemble's bundled skills (§2.1): the enabled learned skills (not one with `scope.purpose`) whose name, description or first 1,000 characters share words with the turn's request, one line each, in a turn its owner started and reads alone, and the best one's body in full (up to 1,500 characters) when the request has its keywords or name; `node_skill` reads one in full by its name ([35 §5.6](35_ENSEMBLE_NODE.md#56-context-db-memory-and-skills-implementation-reference)). Node turns leave the assistant's own list out. Never a library skill |
 
-Workspace runs record the supplied skills' ids and content signatures in `Run.skillIds` and `Run.skillSignatures`, including an explicit empty list when none were supplied, and set each supplied skill's `lastUsedAt` (`keepRunContext` in `workspace/run-context.ts`). A run's sheet in Runs names them (*Skills given*, each opening on the Skills page). A coding agent's `SKILL.md` carries Ensemble's front matter only; a block at the top of a body is left out (`skillInstructions` in `lib/skill-body.ts`). The instruction fingerprint and linked context pack keep their provenance ([06 §4](06_MODULE_WORKSPACE_AND_SURFACES.md#4-evidence-and-review)).
+`LEARNED_ONLY` (`lib/skill-kinds.ts`, provenance other than `library`) is the one rule the assistant, the learning and Node filter with; `lib/skill-kinds.test.ts` checks every skill query in those files uses it.
+
+Workspace runs record the supplied skills' ids and content signatures in `Run.skillIds` and `Run.skillSignatures` (`source` is `ensemble`, `owner` or `library`), including an explicit empty list when none were supplied, and set each supplied skill's `lastUsedAt` (`keepRunContext` in `workspace/run-context.ts`). A run's sheet in Runs names them (*Skills given*, each opening on the Skills page). A coding agent's `SKILL.md` for a learned skill carries Ensemble's front matter only; a block at the top of a body is left out (`skillInstructions` in `lib/skill-body.ts`). A library skill keeps its own (§8.4). The instruction fingerprint and linked context pack keep their provenance ([06 §4](06_MODULE_WORKSPACE_AND_SURFACES.md#4-evidence-and-review)).
 
 A skill is guidance, never a permission, credential or schedule.
 
@@ -52,8 +57,8 @@ Choose the model in **Settings → Automations → Learn personal skills from co
 
 1. Wait for a batch: nothing starts until at least **10** unpinned completed tasks and deliverables (`SKILL_LEARNING_MIN_ITEMS`) are past the completed window (a day early, for the notice). A batch takes the oldest, at most 50 of each.
 2. Give at least **24 hours' notice** (a notification naming the model) before learning from the work and moving it to Trash. Pinning an item in Completed keeps it out.
-3. Call the model Settings → Automations → *Learn personal skills from completed work* names (`automations.skillLearning.tier`, High by default) with bounded evidence and the current skill bodies. Each item brings its title, type, labels, project, description, notes and page text, the latest finished run's report (its summary and the kinds of results) and what the person wrote for it themselves (their messages, emails or pull request texts linked to the task), within a 90,000-character budget. That is where how they write PR descriptions or emails is learned from.
-4. Validate the structured result. New guidance for an existing skill is appended under `## Learned from completed work` as a new version; new slugs become new skills. The miner never edits routines or creates a skill with the reserved slug `morning-brief`.
+3. Call the model Settings → Automations → *Learn personal skills from completed work* names (`automations.skillLearning.tier`, High by default) with bounded evidence and the current learned skill bodies (never a library skill's). Each item brings its title, type, labels, project, description, notes and page text, the latest finished run's report (its summary and the kinds of results) and what the person wrote for it themselves (their messages, emails or pull request texts linked to the task), within a 90,000-character budget. That is where how they write PR descriptions or emails is learned from.
+4. Validate the structured result. New guidance for an existing learned skill is appended under `## Learned from completed work` as a new version; new slugs become new skills. A draft whose slug is a library skill's becomes a learned skill with the next free slug (`pr-summaries-2`); the library skill is left as it is. The miner never edits routines or creates a skill with the reserved slug `morning-brief`.
 5. Write completion summaries and move the batch to Trash in the same transaction as the skill changes. The notification says how many skills changed and, when a fallback answered, which model.
 
 **When the model cannot answer.** A model that is an AI plan on the person's computer is checked first (`pickComputer`): offline, not signed in or not installed counts as unavailable, as does any failed call. The batch then waits and says so (one notification, then at most one every 3 days, `waitingSince`/`noticeAt` on the batch).
@@ -72,25 +77,25 @@ Learned changes are published directly after the notice; there is no review/acce
 
 | Request | Tool |
 | --- | --- |
-| Find current or disabled skills | `hub_list_skills` |
+| Find current or disabled learned skills | `hub_list_skills` |
 | Read a body in chunks, with retained version metadata | `hub_read_skill` |
 | Create, update (body/name/description/enabled), restore a version or delete | `hub_manage_skill` |
 
-`hub_manage_skill` waits for Apply and uses the skill routes; updates pass `expectedVersion` from `hub_read_skill`, and creation takes the initial body. These tools never start a preview or mining pass.
+`hub_manage_skill` waits for Apply and uses the skill routes; updates pass `expectedVersion` from `hub_read_skill`, and creation takes the initial body. These tools never start a preview or mining pass. They work on learned skills only: `hub_list_skills` leaves library skills out, and `hub_read_skill` and `hub_manage_skill` refuse a library skill's id (at the preview and again at Apply) with "That is a library skill… Change it on the Skills page." The same tools answer the Context Bridge's `ensemble_act`.
 
 ## 7. Privacy and tests
 
 Skills are space-scoped and follow module and sharing access. Bodies can hold private instructions and learned guidance from the person's work; they are not anonymized. Export follows other space data. A skill's download and its shared view show the instructions without a front matter block. Deletion through `/api/skills/:id` is permanent; it does not put the skill in Trash.
 
-Tests (under `apps/hub-api/src`): `jobs/retention.integration.test.ts` (mining with a fixture model), `test/resources.integration.test.ts`, `test/testing-report.integration.test.ts` and `routes/skills-library.integration.test.ts` (skill routes, the plain new body, restore, off skills, last used), `assistant/workspace-actions.integration.test.ts` (skill tools). They use fixture models, so they cover versioning and retention, not the quality of a live model's output.
+Tests (under `apps/hub-api/src`): `jobs/retention.integration.test.ts` and `jobs/skill-learning.integration.test.ts` (mining with a fixture model, library skills left alone), `test/resources.integration.test.ts`, `test/testing-report.integration.test.ts` and `routes/skills-library.integration.test.ts` (skill routes, the plain new body, restore, off skills, last used), `skills/library.integration.test.ts` (adding, already there, slugs, updates, upstream, edited, restore with its source, limits, the list view, the learned-only consumers, the bridge's fields, Code tab folders), `lib/skill-kinds.test.ts` (every learned-only query uses the rule), `assistant/workspace-actions.integration.test.ts` (skill tools). They use fixture models, so they cover versioning and retention, not the quality of a live model's output. `packages/skill-library` has its own tests on recorded repository trees (§8.1).
 
 ## In the code
 
-The code is in `apps/hub-api`: `routes/skills.ts`, `jobs/skill-mining.ts` and `assistant/tools/skills.ts`; Ensemble Node's catalogue is `node/skills.ts`. `apps/skill-forge` is an empty Python package stub; there are no `forge:*` or `ensemble-forge` commands. Skills are the `skills` module. Bundled skills are the root `skills/` folder, embedded by `packages/prompts` (§2.1).
+The code is in `apps/hub-api`: `routes/skills.ts`, `skills/library.ts` (adding and updating library skills), `skills/slugs.ts`, `skills/versions.ts`, `lib/skill-kinds.ts`, `jobs/skill-mining.ts` and `assistant/tools/skills.ts`; Ensemble Node's catalogue is `node/skills.ts`. Reading skills from their sources is `packages/skill-library` (§8.1). `apps/skill-forge` is an empty Python package stub; there are no `forge:*` or `ensemble-forge` commands. Skills are the `skills` module. Bundled skills are the root `skills/` folder, embedded by `packages/prompts` (§2.1).
 
 `Skill` holds the current body, name, slug, description, scope, enabled/deleted state and version; `SkillVersion` holds past bodies. Bodies live in the database, not in files. The API returns the newest **three** versions, current included (`KEEP_VERSIONS`), and a body edit deletes older ones.
 
-A skill with provenance `library` is one fetched from a source: `Skill.source` (and `SkillVersion.source` for each version) records where its text came from, `license`, `fetchedAt`, `upstream` the newest commit seen there, and `edited` whether a person changed the body since. Their shapes are in `packages/shared-types/src/skills.ts` (`SkillSource`, `SkillUpstream`), which also defines the `AgentRole` table's API shape and limits. `packages/skill-library` holds the curated catalog (`src/catalog.json`: skills from public repositories pinned by repository, path and ref, their categories and ten template roles) with typed lookups in `src/catalog.ts`.
+A skill with provenance `library` is one fetched from a source: `Skill.source` (and `SkillVersion.source` for each version) records where its text came from, `license`, `fetchedAt`, `upstream` the newest commit seen there, and `edited` whether a person changed the body since. Their shapes are in `packages/shared-types/src/skills.ts` (`SkillSource`, `SkillUpstream`), which also defines the `AgentRole` table's API shape and limits. `packages/skill-library` holds the curated catalog (`src/catalog.json`: skills from public repositories pinned by repository, path, ref and reviewed commit, with their file counts and whether they ship scripts, their categories and ten template roles) with typed lookups in `src/catalog.ts`.
 
 The Skills page is `apps/hub-web/app/(hub)/skills` with `components/skills/skill-library.tsx`. Morning brief defaults come from `cowork/morning-skill.ts` through `routines/service.ts` at signup; the saved body is `AssistantRoutine.instruction`.
 
@@ -98,12 +103,55 @@ The Skills page is `apps/hub-web/app/(hub)/skills` with `components/skills/skill
 
 | Method | Route | Behaviour |
 | --- | --- | --- |
-| GET | `/api/skills`, `/api/skills/:id` | Current records with up to three retained versions |
-| POST | `/api/skills` | Create, optionally with an initial body |
-| PATCH | `/api/skills/:id` | Edit name/description/body/enabled; optional `expectedVersion` |
-| POST | `/api/skills/:id/restore` | Publish a retained version as a new version; optional `expectedVersion` (409 when the skill changed) |
+| GET | `/api/skills`, `/api/skills/:id` | Current records with up to three retained versions, each with its `kind` (`learned` or `library`) and library fields |
+| GET | `/api/skills?view=list` | Every skill without bodies or versions: `kind`, `source` without its file list, `fileCount`, `license`, `upstream`, `edited`, `fetchedAt` (`skillSummary` in `skills/library.ts`) |
+| POST | `/api/skills` | Create a learned skill, optionally with an initial body (name 1 to 200 characters, description up to 2,000, body up to 100,000) |
+| PATCH | `/api/skills/:id` | Edit name/description/body/enabled, with the same limits; optional `expectedVersion`. A body edit on a library skill sets `edited` |
+| POST | `/api/skills/:id/restore` | Publish a retained version as a new version; optional `expectedVersion` (409 when the skill changed). A library skill's version brings back its source |
+| POST | `/api/skills/library` | Add library skills: `{items: [{body, source, license?, name?}]}` (at most 50) → `{added, already, errors}` (§8.2) |
+| POST | `/api/skills/:id/update` | A library skill's newer text from its source: `{body, source, license?, expectedVersion}` (§8.3) |
+| PATCH | `/api/skills/:id/upstream` | The newest commit seen at a library skill's source: `{upstream: {commit, treeSha?, checkedAt}}` |
 | POST | `/api/skills/:id/test` | Sample output from the Easy model; no tools, no external actions; needs a verified account; normal usage applies |
 | POST | `/api/skills/:id/score` | Check a `draft` against the skill's rule lines |
 | DELETE | `/api/skills/:id` | Permanently delete the skill, retained versions and feedback |
 
 `/score` reads bullet lines in the body of the form `- must-include: …`, `- must-not-include: …`, `- max-words: N` and `- min-words: N`, and reports pass/fail for each. It is a literal text check, not a quality judgement.
+
+## 8. Library skills
+
+A library skill is a `SKILL.md` (the Agent Skills format: front matter with `name` and `description`, then instructions) added from where it is published. Its record is a `Skill` with provenance `library`: the text exactly as fetched (front matter included) in `body`, `source`, `license`, `fetchedAt`, `upstream` and `edited`. Every route, version, restore, sharing, Trash and export rule of §1 applies to it as to a learned skill.
+
+### 8.1 Reading a source (the person's side)
+
+Ensemble's server never fetches a skill. The person's side reads it, the browser or the CLI, with `packages/skill-library` (pure TypeScript, fetch given by the caller, no dependencies):
+
+| Module | What it does |
+| --- | --- |
+| `input.ts` `parseSkillInput` | What a person pastes: `owner/repo`, `owner/repo@skill`, `owner/repo@v1.2.3` or `@<commit>` (a pin), `owner/repo/folder`, `#ref` and `#ref@skill`, `github:`, `git@github.com:`, `skills add` and `skills use` commands run with `npx`, `bunx`, `pnpm dlx` or `yarn dlx` (their `-s` and `--skill` names kept), `npx add-skill`, GitHub repository, `tree`, `blob`, `commit` and raw links, skills.sh links (a pointer to the GitHub repository; skills.sh itself sends no CORS headers), any other address. Refusals have a kind and one line: `empty`, `not_understood`, `local_path` (the CLI reads folders), `unsupported_host` (GitLab, Bitbucket, Azure Repos), `skills_sh_pack`, `project_guidance` (`AGENTS.md`, `CLAUDE.md`) |
+| `github.ts` | `resolveCommit`, `repoInfo` (default branch, licence, stars), `listTree` (recursive, `truncated` noted), `rawFile` (raw.githubusercontent.com, outside the API's limit), `gitBlobSha`; errors typed `not_found`, `private_or_missing`, `rate_limited` (with when it resets), `too_large`, `network` |
+| `discover.ts` `discoverSkills` | Which folders hold skills, from the tree: a link's folder that is a skill is that skill alone; else a root `SKILL.md`, `skills/` and the agents' folders (`.agents/skills`, `.claude/skills`, `.github/skills`…) and `plugins/*/skills` to depth 3, folders `skills.sh.json` names, Claude plugin `marketplace.json` and `plugin.json` skills, the root one level deep, else any `SKILL.md` to depth 5. Never below `node_modules`, `dist`, `build`, tests, fixtures, examples, `deprecated`, `in-progress` or templates, nor a skill the repository installed for its own agents (its `skills-lock.json`). Copies of one skill (impeccable has one in 22 agent folders) come back once, from `skills/`, then plugins, `.agents/skills`, `.claude/skills`, other agent folders, the rest. Labels for a pick list: a marketplace's plugin names, `skills.sh.json` groupings or the `skills/<category>/` folder |
+| `skill-md.ts` `parseSkillMd` | Lenient front matter: a BOM, CRLF, `---` or `---yaml`, a YAML subset (maps, lists, quoted, plain, literal and folded block scalars, flow lists and maps) read without a YAML library or a JS engine, one retry reading a value with ": " in it as text. Missing `description`: not a skill, with the reason. Missing `name`: the folder's. Gives the slug, licence (and a licence file it names), `allowed-tools`, `metadata`, `manualOnly` (`disable-model-invocation: true`, or Codex's `agents/openai.yaml` `allow_implicit_invocation: false`), Codex's card text and warnings |
+| `flags.ts` `skillFlags` | What to look at before adding, each with its lines and the text matched: runs commands or installs packages, fetches or posts to web addresses, reads keys, tokens or files outside the project, skips confirmations or approvals (`allowed-tools` included), has scripts the agent may run, over 100,000 characters. Flags inform; only the size refuses |
+| `import.ts` | `readSkillSource(input, {fetch, token?})`: the repository at a pinned commit, its skills with body, licence (front matter, a licence file it names, the folder's, the repository's, then GitHub's), files (a root skill lists only its own: text beside it and what its text points to, never repository tooling), flags, warnings and the `SkillSource` to send. A site's `/.well-known/agent-skills/index.json` (or `/.well-known/skills/`) lists its skills; a direct `SKILL.md` address is read as it is. `checkUpstream`, `readLatest`, `updateAvailable` and `diffLines` for updates (§8.3) |
+
+A public repository costs three API requests (the repository, the ref's commit, the tree); SKILL.md files and licences come from raw files. `scripts/build-skill-catalog.mjs` (`pnpm --filter @ensemble/skill-library catalog:build`) pins each catalog skill to the commit its ref points at and sets `hasScripts`, `fileCount` and stars from the tree (`--installs` also refreshes skills.sh installs, at most 30 requests a minute); it rewrites only the `skills` entries and `generatedAt`. `catalog:check` reports drift and exits 1 when there is some. The package's tests read recorded repository trees (`src/fixtures`, `scripts/record-fixtures.mjs`), never the network.
+
+### 8.2 Adding
+
+`POST /api/skills/library` (`addLibrarySkills` in `skills/library.ts`) checks each item: `source` against `SkillSource` (a GitHub folder pinned to a commit with its file list, at most 512 files and 16 MiB; an address with the text's SHA-256; or pasted text), the body up to 100,000 characters and read as a `SKILL.md` (no description: refused with the reason). It adds the skill turned on, named by its front matter (or `name`), its description from the front matter, its licence (`license` given, else the front matter's), and version 1 noted "Added from obra/superpowers · 22f0b46" (an address: its host; text: "pasted text") with the source on the version. A name whose slug is in use gets a number. A source the space already has (the same repository and folder at any commit, or the same address) is not added again: `already` gives the item's index and the skill there. Items are checked one by one, so one bad item does not stop the others (`errors`, by index). Each addition is in the ledger (`skill.add`). The function takes the space and the ledger actor, so other routes can call it.
+
+### 8.3 Updates
+
+On the person's side, `checkUpstream` looks up each repository's ref once (one API request per repository) and lists the tree only when the commit moved. A folder skill compares its folder's tree id, a root or single-file skill its own files' ids; `changed` says whether that skill moved, `missing` when it is gone. The newest commit seen of a changed one goes to `PATCH /api/skills/:id/upstream`, which changes nothing else; `updateAvailable(source, upstream)` tells from the two whether to offer an update. `readLatest` reads the skill's folder at the head of its ref and `diffLines` (Myers, line numbers on both sides) gives the review.
+
+`POST /api/skills/:id/update` (`updateLibrarySkill`) takes the new text and source with `expectedVersion` (409 when the skill changed since), refuses a learned skill (400) and text that is not a skill. It writes a new version noted "Updated from obra/superpowers · a1b2c3d" with its source, takes the description and licence from the new text, sets `fetchedAt`, clears `upstream` and `edited`, and keeps three versions as an edit does; the old text stays in history. It is in the ledger (`skill.update`). A person's own body edit sets `edited`, and its version keeps the source the text came from. Restoring a version brings back that version's source; restoring a version Ensemble fetched clears `edited`, any other sets it.
+
+### 8.4 What agents get
+
+| Where | A library skill |
+| --- | --- |
+| Hub assistant, completed-work learning, Ensemble Node | Never (`LEARNED_ONLY`, §2) |
+| Task runs | When linked to the task: its instructions without its front matter in the brief, recorded with `source: "library"` |
+| Code tab turns | When linked to the thread's tasks or @mentioned: its `SKILL.md` as `library-<slug>/SKILL.md` in the agent's skill folder, with its own front matter (allowed tools, manual-only and the rest), `name` set to the folder's, the description on one line (at most 1,024 characters) and `metadata` marked `ensemble.source: "library"` with its id, repository, commit and folder. `.ensemble/skills.json` lists it under `library` with the same marks. Its other files (references, scripts) are not written. The packet's skill entry carries `kind`, `license` and `source` (repository, commit, folder) for the computer. Recorded on the run with `source: "library"` ([16 §9](16_CODE_TAB.md#9-the-agent), [30 §10.1](30_ENGINES.md#101-coding-agents-1)) |
+| Context Bridge | Listed and readable with `skillKind: "library"`, `source` (repository, commit, folder and link, or the address) and `license`, labelled as text written at its source ([CONTEXT_BRIDGE](CONTEXT_BRIDGE.md)) |
+
