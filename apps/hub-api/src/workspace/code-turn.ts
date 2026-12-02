@@ -20,6 +20,7 @@ import { acceptanceOf, buildPacket, packetRecordOf, packetSource, packetSummary,
 import type { JobContext } from "./tools.js";
 import { contextPart, keepRunContext, runContextOf, type RunSkill } from "./run-context.js";
 import { childRoleOf, isTeamLeadTurn, teamPacket, teamSnapshotOf, teamStepOf, teamWakeOf } from "../roles/orchestration.js";
+import { TEAM_WORKTREES_EVENT } from "../roles/team-worktrees.js";
 
 /** The owner's run profile instructions for Code tab turns, as the composer sent them (`context.profileInstructions`). */
 export function profileInstructionsOf(context: unknown): string | null {
@@ -114,8 +115,12 @@ export async function prepareCodeTurn(ctx: Pick<JobContext, "prisma" | "job" | "
   const source = input.source ?? parsePacketSource((job.context as { codePacket?: unknown } | null)?.codePacket) ?? (await packetSource(prisma, ctx.userId, job));
 
   // A lead's own role and a child thread's role bring their skills, after the ones the thread links.
+  const role = childRoleOf(job.context);
   const ownSkills = [...source.skills, ...(source.roleSkills ?? []).filter((skill) => !source.skills.some((linked) => linked.id === skill.id))];
-  const written = await writeSkillFolder(ctx.root, job.provider ?? "", skillsToWrite(codingSkills(), ownSkills), { readOnly: ctx.accessMode === "review" }).catch(skipped("could not write the skills for the agent"));
+  // A role that may not change files works in a folder that is not read only itself: its own skills are written there
+  // (it takes the folder like any role, so no other role's skills are there with them). Only a read-only folder gets none.
+  const folderReadOnly = ctx.accessMode === "review" && !(role && !role.canEdit && !role.folderReadOnly);
+  const written = await writeSkillFolder(ctx.root, job.provider ?? "", skillsToWrite(codingSkills(), ownSkills), { readOnly: folderReadOnly }).catch(skipped("could not write the skills for the agent"));
   const skills = written?.skills.length ? written : null;
 
   let handoff: CodeTurn["handoff"] = null;
@@ -139,7 +144,6 @@ export async function prepareCodeTurn(ctx: Pick<JobContext, "prisma" | "job" | "
 
   const steer = steerOf(job.context);
   const leads = isTeamLeadTurn(job.context) ? teamSnapshotOf(job.context) : null;
-  const role = childRoleOf(job.context);
   const built = buildPacket({
     owner: input.owner,
     root: ctx.root,
@@ -157,7 +161,8 @@ export async function prepareCodeTurn(ctx: Pick<JobContext, "prisma" | "job" | "
     previous: resumed ? await lastDelivered(prisma, job, job.continueFromJobId) : null,
     // A team's lead gets its roles and how to run the work; a role's thread, its role (roles/orchestration.ts).
     team: leads ? teamPacket(leads, input.owner) : null,
-    role: role ? { name: role.name, instructions: role.instructions } : null,
+    // In a read-only folder the role's skills come in the packet instead.
+    role: role ? { name: role.name, instructions: role.instructions, branch: role.worktree?.branch ?? null, ...(folderReadOnly && source.roleSkills?.length ? { skills: source.roleSkills.map((skill) => ({ name: skill.name, body: skill.body })) } : {}) } : null,
     from: role && teamStepOf(job.context) ? "lead" : teamWakeOf(job.context) ? "team" : "owner",
   });
   // A steer leads with the note that the turn at work was cut off for it, before what changed and the message.
@@ -198,6 +203,8 @@ export const CodeTurnResult = z.object({
   skillIds: z.array(z.string().max(100)).max(12).optional(),
   skills: z.array(z.object({ name: z.string().max(100), source: z.enum(["ensemble", "owner"]), sha256: z.string().max(80) })).max(40).optional(),
   handoff: z.object({ reason: z.enum(["agent", "subscription", "fork", "session_gone"]), record: HandoffRecord }).optional(),
+  /** A team lead's turn: what became of its roles' worktrees as it ended (roles/team-worktrees.ts). */
+  worktrees: z.array(z.object({ name: z.string().max(100), branch: z.string().max(200).nullable(), state: z.enum(["removed", "kept"]), reason: z.string().max(300).nullable() })).max(50).optional(),
 });
 export type CodeTurnResult = z.infer<typeof CodeTurnResult>;
 
@@ -208,6 +215,8 @@ export async function codeTurnResultOf(db: Db, job: { id: string; runId: string 
   const completion = parseCompletion(run?.completion);
   const record = packetRecordOf(run?.packet);
   const handoff = await db.sessionHandoff.findFirst({ where: { jobId: job.id }, orderBy: { createdAt: "desc" }, select: { reason: true, record: true } });
+  const trees = await db.workspaceEvent.findFirst({ where: { jobId: job.id, kind: TEAM_WORKTREES_EVENT }, orderBy: { sequence: "desc" }, select: { data: true } });
+  const worktrees = (trees?.data as { worktrees?: unknown } | null)?.worktrees;
   const deep = <T>(value: T): T => {
     if (typeof value === "string") return scrub(value) as T;
     if (Array.isArray(value)) return value.map(deep) as T;
@@ -220,6 +229,7 @@ export async function codeTurnResultOf(db: Db, job: { id: string; runId: string 
     ...(run?.skillIds.length ? { skillIds: run.skillIds } : {}),
     ...(Array.isArray(run?.skillSignatures) && run.skillSignatures.length ? { skills: run.skillSignatures } : {}),
     ...(handoff ? { handoff: { reason: handoff.reason, record: deep(handoff.record) } } : {}),
+    ...(Array.isArray(worktrees) && worktrees.length ? { worktrees } : {}),
   });
   return parsed.success && Object.keys(parsed.data).length ? parsed.data : null;
 }
@@ -227,6 +237,7 @@ export async function codeTurnResultOf(db: Db, job: { id: string; runId: string 
 /** Keeps what a computer sent about a Code tab turn on the web's run, and its handoff record with the web's ids. */
 export async function keepCodeTurnResult(db: Db, job: { id: string; userId: string; taskId: string; continueFromJobId: string | null }, runId: string, result: CodeTurnResult): Promise<void> {
   if (result.completion) await saveCompletion(db, runId, result.completion as Completion);
+  if (result.worktrees?.length) await db.workspaceEvent.create({ data: { jobId: job.id, kind: TEAM_WORKTREES_EVENT, data: { worktrees: result.worktrees } } });
   await db.run.update({
     where: { id: runId },
     data: {

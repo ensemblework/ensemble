@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 process.env.DATABASE_URL ??= "postgresql://x";
-const { answerCodex, codexApprovalPolicy } = await import("./codex.js");
+const { answerCodex, codexApprovalPolicy, codexSandboxMode } = await import("./codex.js");
 const { RpcConnection: AppServer } = await import("./rpc.js");
 
 type Ctx = Parameters<typeof answerCodex>[0];
@@ -81,6 +81,15 @@ test("Codex asks before commands in Ask mode in a folder that is not trusted, an
   assert.equal(codexApprovalPolicy({ sandboxed: true, accessMode: "auto", trusted: true, job: { unattended: true } }), "on-request");
   // Without the sandbox nothing else would see its commands: the run's rules answer each one.
   assert.equal(codexApprovalPolicy({ sandboxed: false, accessMode: "auto", trusted: true, job: { unattended: true } }), "untrusted");
+});
+
+test("a read-only run (a team's role that may not change files) is read only in Codex: its read-only sandbox, and every call asks", () => {
+  for (const sandboxed of [true, false]) {
+    for (const unattended of [true, false]) assert.equal(codexApprovalPolicy({ sandboxed, accessMode: "review", trusted: true, job: { unattended } }), "untrusted");
+  }
+  assert.equal(codexSandboxMode({ sandboxed: true, accessMode: "review" }), "read-only");
+  assert.equal(codexSandboxMode({ sandboxed: true, accessMode: "auto" }), "workspace-write");
+  assert.equal(codexSandboxMode({ sandboxed: false, accessMode: "review" }), "danger-full-access", "without the sandbox the run's rules answer every call");
 });
 
 test("the app-server connection pairs responses, answers Codex's requests, and passes notifications on", async () => {
