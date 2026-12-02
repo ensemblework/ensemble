@@ -15,7 +15,7 @@
 import { join } from "node:path";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { CLOUD_OFFERS, cloudOutcome, cloudRunOf, cloudStatusLabel, type CloudAgent, type CloudRunState } from "@ensemble/shared-types";
+import { CLOUD_OFFERS, cloudModel, cloudOutcome, cloudRunOf, cloudStatusLabel, type CloudAgent, type CloudRunState } from "@ensemble/shared-types";
 import { CloudSpec, CloudRequest } from "../request.js";
 import { RemoteError, type HostedClient } from "../../remote/client.js";
 
@@ -37,7 +37,10 @@ export function webCloudSink(client: HostedClient): CloudSink {
       ? {
           copilot: {
             check: () => client.cloudGithub?.() ?? Promise.resolve(null),
-            start: async (id, lease, input) => (await client.copilotTask!(id, lease, { op: "start", ...input })).task,
+            start: async (id, lease, input) => {
+              const started = await client.copilotTask!(id, lease, { op: "start", ...input });
+              return { task: started.task, model: started.model ?? null, modelSkipped: started.modelSkipped ?? null };
+            },
             read: async (id, lease, input) => {
               const read = await client.copilotTask!(id, lease, { op: "read", ...input });
               return { task: read.task, pullRequest: read.pullRequest ?? null };
@@ -47,8 +50,11 @@ export function webCloudSink(client: HostedClient): CloudSink {
       : {}),
   };
 }
-/** The claim fields a cloud run is started from; a run of this computer's own Hub names its folder by path. */
-export type CloudStart = Pick<JobSpec, "id" | "leaseToken" | "title" | "task" | "instructions" | "attachments" | "repoUrl" | "folderLabel"> & {
+/**
+ * The claim fields a cloud run is started from, with the model, thinking and context the person picked (each vendor takes
+ * what it can: `cloudTuning`); a run of this computer's own Hub names its folder by path.
+ */
+export type CloudStart = Pick<JobSpec, "id" | "leaseToken" | "title" | "task" | "instructions" | "attachments" | "repoUrl" | "folderLabel" | "model" | "reasoningEffort" | "contextTier" | "fast"> & {
   folder?: string | null;
   /** Why the folder a turn named cannot be read here (remote/accept.ts `cloudTurnFolder`): the run ends with it. */
   folderProblem?: string;
@@ -112,6 +118,14 @@ export function forgetCloudJournalForTests(): void {
   journals.clear();
 }
 
+/** The model, thinking level, context window and fast mode a cloud run asks for; null where the agent's default is meant. */
+export type CloudTuning = { model: string | null; effort: string | null; context: "default" | "long_context" | null; fast: boolean };
+
+export function cloudTuning(spec: Pick<CloudStart, "model" | "reasoningEffort" | "contextTier" | "fast">): CloudTuning {
+  const effort = spec.reasoningEffort?.trim().toLowerCase() ?? "";
+  return { model: cloudModel(spec.model), effort: effort && effort !== "default" ? effort : null, context: spec.contextTier ?? null, fast: spec.fast === true };
+}
+
 /** A claim's `cloud`, when it carries a valid one. */
 export function cloudSpecOf(spec: JobSpec): CloudSpec | null {
   if (spec.cloud === undefined) return null;
@@ -138,12 +152,13 @@ export async function startCloudRun(client: CloudSink, spec: CloudStart, request
     if (spec.folderProblem) throw new CloudStartError(spec.folderProblem);
     const repo = await cloudRepo({ repoUrl: spec.repoUrl, folderLabel: spec.folderLabel, folder: spec.folder, taskRepo: request.repo, base: request.base });
     const prompt = cloudPrompt(spec, request.agent, repo.repo, request.thread);
+    const tuning = cloudTuning(spec);
     if (request.agent === "codex") {
-      const known = cachedCloudAgents()?.find((row) => row.id === "codex")?.environments ?? [];
-      state = await startCodexCloud({ prompt, repo, environment: request.environment, known });
-    } else if (request.agent === "copilot-cli") state = await startCopilotCloud({ prompt, repo }, client.copilot ? { api: client.copilot, jobId: spec.id, leaseToken: spec.leaseToken } : undefined);
-    else if (request.agent === "cursor-agent") state = await startCursorCloud({ prompt, repo, pullRequest: request.pullRequest !== false });
-    else ({ state, summary } = await startClaudeCloud({ prompt, repo }));
+      const checked = cachedCloudAgents()?.find((row) => row.id === "codex");
+      ({ state, summary } = await startCodexCloud({ prompt, repo, environment: request.environment, known: checked?.environments ?? [], handoff: checked?.handoff === true, tuning }));
+    } else if (request.agent === "copilot-cli") state = await startCopilotCloud({ prompt, repo, model: tuning.model }, client.copilot ? { api: client.copilot, jobId: spec.id, leaseToken: spec.leaseToken } : undefined);
+    else if (request.agent === "cursor-agent") state = await startCursorCloud({ prompt, repo, pullRequest: request.pullRequest !== false, model: tuning.model });
+    else ({ state, summary } = await startClaudeCloud({ prompt, repo, tuning }));
   } catch (error) {
     const outcome = error instanceof CloudStartError ? error.outcome : "failed";
     const message = error instanceof Error ? error.message : String(error);

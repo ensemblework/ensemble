@@ -63,7 +63,9 @@ export function CloudRunsSection() {
           const limits = found?.computer.agents.find((row) => row.id === agent)?.limits ?? [];
           const own = found?.state?.limits ?? [];
           const started = subscriptions.data?.cloudStarted?.[agent];
-          const info = `${offer.usage}${offer.alsoUses ? ` It also uses ${offer.alsoUses}.` : ""} Plans: ${offer.plans}. Needs: ${offer.needs}. Where the work lands: ${offer.lands}.${offer.follows ? "" : " Ensemble cannot read its progress, so its runs end once they start there."}`;
+          // A Codex without `codex cloud` (0.175 and later) starts it from a terminal window there, as Claude Code does.
+          const follows = offer.follows && !found?.state?.handoff;
+          const info = `${offer.usage}${offer.alsoUses ? ` It also uses ${offer.alsoUses}.` : ""} Plans: ${offer.plans}. Needs: ${offer.needs}. ${offer.tuning} Where the work lands: ${offer.lands}.${follows ? "" : ` ${found?.state?.handoff ? `${found.computer.name} starts it in a terminal window, and ` : ""}Ensemble cannot read its progress, so its runs end once they start there.`}`;
           return (
             <SettingRow
               key={agent}

@@ -12,7 +12,7 @@ import { LIVE_DEVICE_STATUSES } from "./constants.js";
 import { announceClosedDecisions, expireDeviceDecisions, wakeQueuedDevices } from "./settle.js";
 import { requireVerifiedUser } from "../lib/hosted-access.js";
 import type { RunTotals } from "../remote/contract.js";
-import { runPlanUsageOf } from "@ensemble/shared-types";
+import { cloudRunOf, runPlanUsageOf } from "@ensemble/shared-types";
 import { observedUpdate } from "../workspace/engines/observed.js";
 import type { StepReport } from "../node/report.js";
 import { keepCodeTurnResult, type CodeTurnResult } from "../workspace/code-turn.js";
@@ -145,7 +145,9 @@ export async function finishDeviceJob(
     // An assigned run on a computer that runs its checks again: its task is done only when they passed.
     const assigned = job.kind === "code" && !isChatTurn(job.context) && input.verifies === true;
     const checks = assigned ? (input.completion?.checks ?? null) : null;
-    const ended = taskStatusAfter({ outcome: RUN_END[outcome], markDone: job.markDone, checks, hasChecks: assigned && !checks && outcome === "succeeded" && (await hadChecks(tx, job, input.report ?? null)) });
+    // A run handed off to an agent's cloud (a terminal window that starts it there) ends here while its work goes on: never done yet.
+    const handedOff = cloudRunOf(job.cloud)?.status === "handed_off";
+    const ended = taskStatusAfter({ outcome: RUN_END[outcome], markDone: job.markDone && !handedOff, checks, hasChecks: assigned && !checks && outcome === "succeeded" && (await hadChecks(tx, job, input.report ?? null)) });
     const next = ended.status;
     // Moved only from the status the claim left it in: one its owner set while the run worked or its checks ran stands.
     const moved = await settleTask(tx, { userId: job.userId, taskId: job.taskId, jobId: job.id, runId, expected: taskStatusAtStartOf(job.context) ?? "in_progress", status: next, question: ended.question ?? error, reason: error ?? verifiedReason(ended.verified), verified: ended.verified, now });
