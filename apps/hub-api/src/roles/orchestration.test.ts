@@ -1,0 +1,213 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { SubscriptionAgent } from "@ensemble/shared-types";
+import {
+  bareTitle,
+  childRoleOf,
+  childState,
+  childTitle,
+  DelegateInput,
+  findRole,
+  inputProblem,
+  isTeamLeadTurn,
+  MessageRoleInput,
+  parseFindings,
+  roleTargetProblem,
+  runOutcome,
+  teamContextOf,
+  TeamInput,
+  teamPacket,
+  teamSpecOf,
+  teamSlotsFull,
+  wakeDecision,
+  wakeMessage,
+  type ChildThread,
+  type LeadTurn,
+  type TeamRole,
+} from "./orchestration.js";
+
+const role = (over: Partial<TeamRole> = {}): TeamRole => ({ id: "r1", slug: "builder", name: "Builder", summary: "Writes the code.", instructions: "", mode: "prefer", canEdit: true, agent: null, model: null, effort: null, skills: [], ...over });
+const lead = (over: Record<string, unknown> = {}) => ({ chat: true, surface: "code", teamRoles: { lead: null, roles: [role()] }, ...over });
+const turn = (id: string, status: string, reports: string[] | null = null): LeadTurn => ({ id, status, wake: reports ? { reports, round: 1 } : null });
+const child = (taskId: string, ...runs: Array<[string, string]>): ChildThread => ({ taskId, runs: runs.map(([id, status]) => ({ id, status })) });
+
+test("a lead turn is a Code tab turn with a resolved team and no role of its own; a child never leads", () => {
+  assert.equal(isTeamLeadTurn(lead()), true);
+  assert.equal(isTeamLeadTurn(lead({ surface: undefined })), false, "a chat turn outside the Code tab");
+  assert.equal(isTeamLeadTurn(lead({ teamRoles: { lead: null, roles: [] } })), false, "a team with no role to hand work to");
+  assert.equal(isTeamLeadTurn(lead({ role: { id: "r1", slug: "builder", name: "Builder", leadTaskId: "t1" } })), false, "children get no team tools (depth 1)");
+  assert.equal(isTeamLeadTurn({ chat: true, surface: "code" }), false);
+  assert.equal(childRoleOf({ role: { id: "r1", slug: "builder", name: "Builder", leadTaskId: "t1" } })?.isolation, "shared");
+});
+
+test("a role is found by its slug, its name in any case or its id", () => {
+  const roles = [role(), role({ id: "r2", slug: "reviewer", name: "Code Reviewer" })];
+  assert.equal(findRole(roles, "builder")?.id, "r1");
+  assert.equal(findRole(roles, "code reviewer")?.id, "r2");
+  assert.equal(findRole(roles, "`reviewer`")?.id, "r2");
+  assert.equal(findRole(roles, "r2")?.id, "r2");
+  assert.equal(findRole(roles, "publisher"), null);
+});
+
+test("tool inputs: delegate needs a role and a task; isolation defaults to shared; plan statuses are read leniently", () => {
+  assert.deepEqual(DelegateInput.parse({ role: "builder", task: "Add retries." }), { role: "builder", task: "Add retries.", isolation: "shared" });
+  const missing = DelegateInput.safeParse({ role: "builder" });
+  assert.equal(missing.success, false);
+  assert.match(inputProblem(missing.error!), /task/);
+  assert.equal(DelegateInput.safeParse({ role: "builder", task: "x", isolation: "cloud" }).success, false);
+  assert.equal(MessageRoleInput.safeParse({ id: "not-an-id", message: "Fix it." }).success, false);
+  const plan = TeamInput.parse({ plan: [{ title: "Build", roles: ["Builder"], status: "in progress" }, { title: "Review", status: "Completed" }, { title: "Ship" }] }).plan!;
+  assert.deepEqual(plan.map((step) => step.status), ["doing", "done", "todo"]);
+  assert.equal(TeamInput.safeParse({ plan: [{ title: "Build", status: "someday" }] }).success, false);
+});
+
+test("a role whose agent or model is not on that computer is refused with the reason, never swapped", () => {
+  const agents: SubscriptionAgent[] = [
+    { id: "copilot-cli", via: "cli", version: "1", signedIn: true, models: [{ id: "gpt-6.1-terra", label: "GPT-6.1 Terra" }, { id: "mai-code-2", label: "MAI Code 2" }], checkedAt: "now" },
+    { id: "codex", via: "cli", version: "1", signedIn: false, models: [], checkedAt: "now" },
+  ];
+  const computer = "Studio Mac";
+  assert.equal(roleTargetProblem({ role: role(), agents, computer }), null, "same as the lead");
+  assert.equal(roleTargetProblem({ role: role({ agent: "copilot-cli", model: "mai-code-2" }), agents, computer }), null);
+  assert.equal(roleTargetProblem({ role: role({ agent: "copilot-cli", model: "copilot::gpt-6.1-terra" }), agents, computer }), null);
+  assert.match(roleTargetProblem({ role: role({ agent: "copilot-cli", model: "gpt-9" }), agents, computer })!, /does not offer/);
+  assert.match(roleTargetProblem({ role: role({ agent: "codex" }), agents, computer })!, /not signed in on Studio Mac/);
+  assert.match(roleTargetProblem({ role: role({ agent: "claude-code" }), agents, computer })!, /not set up on Studio Mac/);
+  assert.match(roleTargetProblem({ role: role({ agent: "claude-code" }), agents, engines: ["codex"], computer })!, /cannot run/);
+});
+
+test("at most four children of one lead take a slot; more wait, other leads' children do not count", () => {
+  const of = (lead: string, id: string) => ({ id, context: { role: { id: "r1", slug: "builder", name: "Builder", leadTaskId: lead } } });
+  const running = ["a", "b", "c", "d"].map((id) => of("L1", id));
+  assert.equal(teamSlotsFull(of("L1", "e"), running.slice(0, 3)), false);
+  assert.equal(teamSlotsFull(of("L1", "e"), running), true);
+  assert.equal(teamSlotsFull(of("L2", "e"), running), false);
+  assert.equal(teamSlotsFull({ id: "x", context: {} }, running), false, "a run outside a team");
+});
+
+test("wake: nothing while the lead or any child works; one wake with every child's newest report once all settle", () => {
+  const turns = [turn("p1", "succeeded")];
+  assert.deepEqual(wakeDecision({ turns: [turn("p1", "running")], children: [child("c1", ["j1", "succeeded"])] }), { kind: "wait", reason: "lead" });
+  assert.deepEqual(wakeDecision({ turns, children: [child("c1", ["j1", "succeeded"]), child("c2", ["j2", "running"])] }), { kind: "wait", reason: "children" });
+  assert.deepEqual(wakeDecision({ turns, children: [child("c1", ["j1", "succeeded"]), child("c2", ["j2", "failed"])] }), {
+    kind: "wake",
+    round: 1,
+    reports: [
+      { taskId: "c1", jobId: "j1", covers: ["j1"] },
+      { taskId: "c2", jobId: "j2", covers: ["j2"] },
+    ],
+  });
+});
+
+test("wake: reports already delivered are not sent again; a child's earlier runs are covered by its newest", () => {
+  const children = [child("c1", ["j1", "succeeded"], ["j3", "succeeded"]), child("c2", ["j2", "succeeded"])];
+  const turns = [turn("p1", "succeeded"), turn("w1", "succeeded", ["j1", "j2"])];
+  assert.deepEqual(wakeDecision({ turns, children }), { kind: "wake", round: 2, reports: [{ taskId: "c1", jobId: "j3", covers: ["j3"] }] });
+  assert.deepEqual(wakeDecision({ turns: [...turns, turn("w2", "succeeded", ["j3"])], children }), { kind: "none" });
+  const interrupted = [child("c1", ["j1", "interrupted"], ["j2", "succeeded"])];
+  assert.deepEqual(wakeDecision({ turns: [turn("p1", "succeeded")], children: interrupted }), { kind: "wake", round: 1, reports: [{ taskId: "c1", jobId: "j2", covers: ["j1", "j2"] }] });
+});
+
+test("wake: a round the person stopped wakes no one, nor does a lead the person stopped", () => {
+  assert.deepEqual(wakeDecision({ turns: [turn("p1", "succeeded")], children: [child("c1", ["j1", "cancelled"])] }), { kind: "none" });
+  assert.deepEqual(wakeDecision({ turns: [turn("p1", "cancelled")], children: [child("c1", ["j1", "succeeded"])] }), { kind: "none" });
+  // A stopped role's report still goes with the next round that has one.
+  const decision = wakeDecision({ turns: [turn("p1", "succeeded")], children: [child("c1", ["j1", "cancelled"]), child("c2", ["j2", "succeeded"])] });
+  assert.equal(decision.kind, "wake");
+});
+
+test("wake: after the cap of wakes since the person's last message the team stops; a new message starts the count again", () => {
+  const wakes = Array.from({ length: 3 }, (_, index) => turn(`w${index}`, "succeeded", [`old${index}`]));
+  const children = [child("c1", ["j9", "succeeded"])];
+  assert.deepEqual(wakeDecision({ turns: [turn("p1", "succeeded"), ...wakes], children, cap: 3 }), { kind: "cap", wakes: 3 });
+  assert.equal(wakeDecision({ turns: [turn("p1", "succeeded"), ...wakes, turn("p2", "succeeded")], children, cap: 3 }).kind, "wake");
+});
+
+test("findings come from severity headings or labels, ranked, with their file and line", () => {
+  const report = [
+    "I reviewed the retry wrapper.",
+    "",
+    "## Critical",
+    "- Retries never stop on a 4xx (lib/api.ts:42)",
+    "",
+    "**Important (2):**",
+    "1. `lib/retry.ts:10` the backoff ignores Retry-After",
+    "2. No test for the jitter",
+    "",
+    "Minor: none",
+    "- [minor] src/util/time.ts:7: rename `ms` to `delayMs`",
+    "Overall the change is close.",
+    "- This list item is not a finding.",
+  ].join("\n");
+  assert.deepEqual(parseFindings(report), [
+    { severity: "critical", text: "Retries never stop on a 4xx", file: "lib/api.ts", line: 42 },
+    { severity: "important", text: "the backoff ignores Retry-After", file: "lib/retry.ts", line: 10 },
+    { severity: "important", text: "No test for the jitter" },
+    { severity: "minor", text: "rename `ms` to `delayMs`", file: "src/util/time.ts", line: 7 },
+  ]);
+  assert.deepEqual(parseFindings("- **Important:** missing await in app/page.tsx:3\n- Critical: SQL built from input (db.py:88)"), [
+    { severity: "critical", text: "SQL built from input", file: "db.py", line: 88 },
+    { severity: "important", text: "missing await in", file: "app/page.tsx", line: 3 },
+  ]);
+  assert.deepEqual(parseFindings("All good. Minor changes to the layout were made."), [], "a sentence is not a finding");
+  assert.deepEqual(parseFindings("Done: added retries and tests."), []);
+});
+
+test("a wake's message names each role, its outcome and findings, and stays within a turn's size", () => {
+  const text = wakeMessage({
+    owner: "Mira",
+    round: 2,
+    entries: [
+      { taskId: "c1", role: "Builder", runsOn: "GitHub Copilot · mai-code-2", outcome: "done", text: "Added retries.", findings: [] },
+      { taskId: "c2", role: "Reviewer", runsOn: "GitHub Copilot · gpt-6.1-terra", outcome: "done", text: "x".repeat(20_000), findings: [{ severity: "critical", text: "loops" }] },
+    ],
+  });
+  assert.match(text, /^Ensemble: your team finished round 2\./);
+  assert.match(text, /Builder \(thread c1, GitHub Copilot · mai-code-2\): done\.\nAdded retries\./);
+  assert.match(text, /Findings: 1 critical, 0 important, 0 minor\./);
+  assert.match(text, /ensemble_message_role/);
+  assert.ok(text.length <= 7800, String(text.length));
+  assert.doesNotMatch(text, /—|--/);
+});
+
+test("a child's state, outcome and title", () => {
+  assert.equal(childState(null, false), "queued");
+  assert.equal(childState({ status: "claimed", startedAt: null }, false), "queued");
+  assert.equal(childState({ status: "running", startedAt: new Date() }, false), "running");
+  assert.equal(childState({ status: "running", startedAt: new Date() }, true), "needs_you");
+  assert.equal(childState({ status: "succeeded", startedAt: new Date() }, false), "done");
+  assert.equal(childState({ status: "cancelled", startedAt: null }, false), "stopped");
+  assert.equal(childState({ status: "interrupted", startedAt: null }, false), "failed");
+  assert.equal(runOutcome({ status: "succeeded", report: { outcome: "fail" } }), "fail");
+  assert.equal(runOutcome({ status: "cancelled" }), "stopped");
+  assert.equal(childTitle("Builder", "Retry wrapper"), "Builder · Retry wrapper");
+  assert.equal(bareTitle("Builder", "Builder · Retry wrapper"), "Retry wrapper");
+  assert.equal(bareTitle("Builder", "Other"), "Other");
+});
+
+test("a claim carries a turn's team, and the computer keeps it on its own copy of the job", () => {
+  const leadContext = lead({ teamWake: { reports: ["j1"], round: 2 } });
+  const spec = teamSpecOf(leadContext)!;
+  assert.deepEqual(Object.keys(spec).sort(), ["roles", "wake"]);
+  assert.deepEqual(teamContextOf(spec), { teamRoles: leadContext.teamRoles, teamWake: { reports: ["j1"], round: 2 } });
+  const child = { chat: true, surface: "code", role: { id: "r1", slug: "builder", name: "Builder", leadTaskId: "t1", worktree: { name: "team-a-b", branch: "team/builder-b" } }, teamStep: true };
+  const childSpec = teamSpecOf(child)!;
+  assert.equal(childSpec.roles, undefined, "a child carries its role, never a team");
+  const kept = teamContextOf(childSpec);
+  assert.equal(isTeamLeadTurn({ chat: true, surface: "code", ...kept }), false);
+  assert.equal(childRoleOf(kept)?.worktree?.branch, "team/builder-b");
+  assert.equal(kept.teamStep, true);
+  assert.equal(teamSpecOf({ chat: true }), null);
+  assert.deepEqual(teamContextOf({ role: { name: "no id" } }), {}, "a team this computer cannot read is left out");
+});
+
+test("the lead's catalog lists each role it hands work to; its own role's instructions say how to run the team", () => {
+  const snapshot = { lead: role({ id: "o", slug: "orchestrator", name: "Orchestrator", instructions: "Build, then review in parallel.\nShip last." }), roles: [role({ agent: "copilot-cli", model: "mai-code-2" }), role({ id: "r2", slug: "reviewer", name: "Reviewer", canEdit: false, mode: "always" })] };
+  const packet = teamPacket(snapshot, "Mira");
+  assert.equal(packet.roles.length, 2);
+  assert.match(packet.roles[0]!, /^- Builder \(`builder`\): Writes the code\. Runs on: GitHub Copilot · mai-code-2\. Mode: prefer\./);
+  assert.match(packet.roles[1]!, /Runs on: same as you\. Mode: always\. Read only\./);
+  assert.deepEqual(packet.how, ["Your own role is Orchestrator. How Mira wants you to run the team:", "Build, then review in parallel.", "Ship last."]);
+  const plain = teamPacket({ ...snapshot, lead: null }, "Mira");
+  assert.match(plain.how[0]!, /^How to run the work: plan the steps[\s\S]*after five rounds[\s\S]*when Mira asks/);
+});
