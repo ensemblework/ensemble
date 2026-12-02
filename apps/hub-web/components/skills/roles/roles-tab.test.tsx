@@ -4,7 +4,7 @@ import test from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { catalogRole, catalogSkill } from "@ensemble/skill-library";
+import { CATALOG, catalogRole, catalogSkill } from "@ensemble/skill-library";
 import { fakeGithub, repoOf } from "../../../../../packages/skill-library/src/fixtures.js";
 import { clearPending, pendingSkills } from "@/lib/role-skill-adds";
 import type { RoleRecord } from "@/lib/roles";
@@ -248,7 +248,7 @@ test("no roles: a blank role or a template in one click; a blank one opens with 
   try {
     const empty = view.host.querySelector('[data-testid="roles-empty"]')!;
     assert.match(empty.textContent ?? "", /No roles yet/);
-    assert.equal(empty.querySelectorAll("[data-template-id]").length, 10);
+    assert.equal(empty.querySelectorAll("[data-template-id]").length, CATALOG.roles.length);
     assert.match(empty.querySelector('[data-template-id="orchestrator"]')?.textContent ?? "", /Orchestrator.*6 skills/);
     await act(async () => button(empty, "Blank role")!.click());
     await wait();
@@ -264,17 +264,17 @@ test("no roles: a blank role or a template in one click; a blank one opens with 
   }
 });
 
-test("New role lists Blank role first, then the ten templates, marking ones already made", async () => {
+test("New role lists Blank role first, then every template, marking ones already made", async () => {
   const fetch = stubFetch(() => undefined);
   const view = await mount([REVIEWER], "r1");
   try {
     await act(async () => button(view.host, /New role/)!.click());
     const menu = document.querySelector('[data-testid="new-role-menu"]')!;
     const items = [...menu.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent ?? "");
-    assert.equal(items.length, 11);
+    assert.equal(items.length, CATALOG.roles.length + 1);
     assert.match(items[0]!, /Blank role/);
     assert.match(items.find((text) => text.startsWith("Reviewer")) ?? "", /Added$/);
-    assert.match(items.find((text) => text.startsWith("Builder")) ?? "", /6 skills$/);
+    assert.match(items.find((text) => text.startsWith("Builder")) ?? "", new RegExp(`${catalogRole("builder")!.skills.length} skills$`));
   } finally {
     fetch.restore();
     await view.done();

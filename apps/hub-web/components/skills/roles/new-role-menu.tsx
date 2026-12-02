@@ -150,7 +150,7 @@ export function templateRows(roles: readonly RoleRecord[]): Array<{ template: Ca
   return CATALOG.roles.map((template) => ({ template, added: made.has(template.id) }));
 }
 
-/** The header's "New role": a blank role first, then the ten templates (SPEC §6.4). */
+/** The header's "New role": a blank role first, then the templates (SPEC §6.4). */
 export function NewRoleMenu({ roles }: { roles: readonly RoleRecord[] }) {
   const { making, blank, fromTemplate } = useRoleMaking();
   return (
