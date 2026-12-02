@@ -204,7 +204,7 @@ export const CodeTurnResult = z.object({
   completion: CompletionSchema.optional(),
   packet: PacketSummarySchema.optional(),
   skillIds: z.array(z.string().max(100)).max(12).optional(),
-  skills: z.array(z.object({ name: z.string().max(100), source: z.enum(["ensemble", "owner"]), sha256: z.string().max(80) })).max(40).optional(),
+  skills: z.array(z.object({ name: z.string().max(100), source: z.enum(["ensemble", "owner", "library"]), sha256: z.string().max(80) })).max(40).optional(),
   handoff: z.object({ reason: z.enum(["agent", "subscription", "fork", "session_gone"]), record: HandoffRecord }).optional(),
   /** A team lead's turn: what became of its roles' worktrees as it ended (roles/team-worktrees.ts). */
   worktrees: z.array(z.object({ name: z.string().max(100), branch: z.string().max(200).nullable(), state: z.enum(["removed", "kept"]), reason: z.string().max(300).nullable() })).max(50).optional(),

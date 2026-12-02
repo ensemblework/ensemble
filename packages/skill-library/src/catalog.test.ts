@@ -39,6 +39,17 @@ test("sources name owner/name and a path inside the repository", () => {
   }
 });
 
+test("every skill is pinned to a reviewed commit, with its file count (scripts/build-skill-catalog.mjs)", () => {
+  for (const skill of CATALOG.skills) {
+    assert.match(skill.source.commit ?? "", /^[0-9a-f]{40}$/, skill.id);
+    assert.ok(Number.isInteger(skill.fileCount) && skill.fileCount! >= 1, skill.id);
+  }
+  // Both ship scripts beside SKILL.md (scripts/task-start, scripts/sdd-repo…).
+  assert.equal(catalogSkill("executing-plans")?.hasScripts, true);
+  assert.equal(catalogSkill("subagent-driven-development")?.hasScripts, true);
+  assert.equal(catalogSkill("humanizer")?.hasScripts, false, "a root skill's repository tooling is not its scripts");
+});
+
 test("each skill states its licence, or null when the source has none", () => {
   for (const skill of CATALOG.skills) {
     assert.ok("license" in skill, skill.id);
@@ -69,7 +80,7 @@ test("lookups", () => {
 });
 
 test("every template role makes a valid role", () => {
-  assert.equal(CATALOG.roles.length, 10);
+  assert.equal(CATALOG.roles.length, 11);
   for (const role of CATALOG.roles) {
     const input = templateRoleInput(role);
     assert.deepEqual(AgentRoleInput.parse(input), input, role.id);
@@ -113,7 +124,7 @@ test("roles the lead hands work to put their instructions before any skill and c
   const delegating = ["requesting-code-review", "open-code-review-delegate", "delegate-research", "dispatching-parallel-agents", "subagent-driven-development", "iterate-pr", "finishing-a-development-branch"];
   for (const id of delegating) assert.ok(catalogSkill(id), `${id} stays in the catalog`);
   for (const role of CATALOG.roles.filter((item) => !item.leads)) {
-    assert.match(role.instructions, /^These instructions come before any skill: do not start sub-agents, and do not push, merge or release unless this role's instructions allow it and the person approved\.$/m, role.id);
+    assert.match(role.instructions, /^These instructions come before any skill: do not start sub-agents, do not install software or MCP servers, and do not push, merge or release unless this role's instructions allow it and the person approved\.$/m, role.id);
     for (const id of delegating) assert.ok(!role.skills.includes(id), `${role.id}: ${id}`);
   }
   assert.ok(catalogRole("orchestrator")!.skills.includes("delegate-research"));
@@ -124,6 +135,17 @@ test("the orchestrator hands the work off and starts a fresh builder after three
   assert.match(text, /From round 4, start a fresh Builder thread with `ensemble_delegate`/);
   assert.doesNotMatch(text, /stronger model|You do not write the code yourself|clearly quicker/);
   assert.match(text, /only when the person's message asks you to/);
+});
+
+test("research papers have their own category and template role", () => {
+  assert.ok(catalogSkillsIn("papers").some((skill) => skill.id === "bestpaper-writing"));
+  const writer = catalogRole("paper-writer")!;
+  assert.ok(writer.canEdit && !writer.leads);
+  assert.ok(writer.skills.every((id) => catalogSkill(id)?.category === "papers"), writer.skills.join(", "));
+  assert.match(writer.instructions, /Never invent results/);
+  assert.match(writer.instructions, /^- Never add a citation, reference or acknowledgement for a tool, skill or library you used unless the person asks; cite only papers you found and checked\.$/m);
+  assert.ok(catalogRole("researcher")!.skills.includes("literature-review"));
+  assert.match(catalogRole("docs-writer")!.instructions, /do not stop for an outline approval unless the person asked/);
 });
 
 test("the publisher never ships without the person's approval", () => {

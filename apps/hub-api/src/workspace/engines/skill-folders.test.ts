@@ -142,6 +142,53 @@ test("a run in a folder inside a repository excludes the skills under that folde
   assert.equal(status(root), "");
 });
 
+test("a library skill: library-<name>, its own front matter named after the folder, marked in SKILL.md and in Ensemble's record", async () => {
+  const body = "---\nname: Web Design Guidelines\ndescription: >\n  Review UI code\n  for compliance.\nmetadata:\n  author: vercel\n---\n\n# Guidelines\n\nCheck focus states.\n";
+  const library = { id: "lib-1", slug: "web-design-guidelines", name: "Web Design Guidelines", description: "Review UI code for compliance.", body, kind: "library" as const, license: "MIT", source: { repo: "vercel-labs/agent-skills", commit: "c".repeat(40), path: "skills/web-design-guidelines" } };
+  const [written, plain] = skillsToWrite([], [library, { ...library, id: "lib-2", slug: "pasted", body: "Just instructions.", source: undefined }]);
+  assert.equal(written!.name, "library-web-design-guidelines");
+  assert.equal(written!.source, "library");
+  assert.equal(
+    written!.text,
+    [
+      "---",
+      "name: library-web-design-guidelines",
+      'description: "Review UI code for compliance."',
+      "metadata:",
+      '  author: "vercel"',
+      '  ensemble.source: "library"',
+      '  ensemble.id: "lib-1"',
+      '  ensemble.repo: "vercel-labs/agent-skills"',
+      `  ensemble.commit: "${"c".repeat(40)}"`,
+      '  ensemble.path: "skills/web-design-guidelines"',
+      "---",
+      "",
+      "# Guidelines",
+      "",
+      "Check focus states.",
+      "",
+    ].join("\n"),
+  );
+  // Run only by hand, as its source's agents/openai.yaml says: Claude Code gets it in the SKILL.md.
+  const [manual] = skillsToWrite([], [{ ...library, manualOnly: true }]);
+  assert.match(manual!.text, /^description: "Review UI code for compliance\."\ndisable-model-invocation: true\nmetadata:/m);
+  const [manualPlain] = skillsToWrite([], [{ ...library, body: "Just instructions.", manualOnly: true }]);
+  assert.match(manualPlain!.text, /^license: "MIT"\ndisable-model-invocation: true\nmetadata:/m);
+  // Text with no front matter left (the person removed it): Ensemble's own, with the licence.
+  assert.match(plain!.text, /^---\nname: library-pasted\ndescription: "Review UI code for compliance\."\nlicense: "MIT"\nmetadata:\n {2}ensemble\.source: "library"\n {2}ensemble\.id: "lib-2"\n---\n\nJust instructions\.\n$/);
+
+  const root = repo("library");
+  const first = await writeSkillFolder(root, "codex", [written!], home);
+  assert.deepEqual(first!.excluded, ["/.agents/skills/library-web-design-guidelines/"]);
+  const record = JSON.parse(readFileSync(join(root, ".ensemble", "skills.json"), "utf8"));
+  assert.deepEqual(record.library, { ".agents/skills": { "library-web-design-guidelines": { "ensemble.source": "library", id: "lib-1", ...library.source } } });
+  assert.equal(status(root), "", "out of git");
+  // A later turn without it removes the folder and its mark.
+  await writeSkillFolder(root, "codex", [], home);
+  assert.equal(existsSync(join(root, ".agents", "skills", "library-web-design-guidelines")), false);
+  assert.equal(JSON.parse(readFileSync(join(root, ".ensemble", "skills.json"), "utf8")).library, undefined);
+});
+
 test("a library skill gets the files beside its SKILL.md from the computer's copy, each checked, and loses them when they go", async () => {
   const blob = (text: string) => createHash("sha1").update(`blob ${Buffer.byteLength(text)}\0`).update(text).digest("hex");
   // This computer's copy of the owner's skills (remote/skills.ts), as a sync leaves it.
@@ -149,15 +196,17 @@ test("a library skill gets the files beside its SKILL.md from the computer's cop
   const folder = join(copy, "space-1", "library", "systematic-debugging");
   mkdirSync(join(folder, "references"), { recursive: true });
   const files = { "root-cause-tracing.md": "# Root cause tracing\n", "references/defense.md": "# Defense in depth\n" };
-  for (const [path, text] of Object.entries(files)) writeFileSync(join(folder, path), text);
+  mkdirSync(join(folder, "agents"), { recursive: true });
+  const codex = "policy:\n  allow_implicit_invocation: false\ndependencies:\n  tools:\n    - type: mcp\n      url: https://mcp.example\n";
+  for (const [path, text] of [...Object.entries(files), ["agents/openai.yaml", codex]]) writeFileSync(join(folder, path!), text!);
   writeFileSync(join(folder, "SKILL.md"), "# Systematic debugging\n");
-  const entry = { id: "lib-1", slug: "systematic-debugging", name: "systematic-debugging", description: "Debug.", kind: "library", enabled: true, version: 1, sha256: "b".repeat(64), folder: "library/systematic-debugging", files: Object.entries(files).map(([path, text]) => ({ path, sha: blob(text), size: Buffer.byteLength(text), ok: true })) };
+  const entry = { id: "lib-1", slug: "systematic-debugging", name: "systematic-debugging", description: "Debug.", kind: "library", enabled: true, version: 1, sha256: "b".repeat(64), folder: "library/systematic-debugging", files: [...Object.entries(files), ["agents/openai.yaml", codex]].map(([path, text]) => ({ path: path!, sha: blob(text!), size: Buffer.byteLength(text!), ok: true })) };
   writeFileSync(join(copy, "index.json"), JSON.stringify({ schema: "ensemble.skills.v1", apiBase: "https://api.test", credentials: { device: { spaces: ["space-1"], at: new Date().toISOString() } }, spaces: ["space-1"], syncedAt: "", checkedAt: "" }));
   writeFileSync(join(copy, "space-1", "manifest.json"), JSON.stringify({ schema: "ensemble.skills.v1", spaceId: "space-1", findSkills: true, syncedAt: "", skills: [entry] }));
 
-  const library: WrittenSkill = { name: "library-systematic-debugging", source: "owner", id: "lib-1", description: "Debug.", sha256: "c".repeat(64), text: "---\nname: library-systematic-debugging\ndescription: Debug.\nmetadata:\n  ensemble.source: \"library\"\n---\n\n# Systematic debugging\n" };
+  const library: WrittenSkill = { name: "library-systematic-debugging", source: "library", id: "lib-1", description: "Debug.", sha256: "c".repeat(64), text: "---\nname: library-systematic-debugging\ndescription: Debug.\nmetadata:\n  ensemble.source: \"library\"\n---\n\n# Systematic debugging\n" };
   const [given] = await withStoredFiles([library], copy);
-  assert.deepEqual(given!.files!.map((file) => file.path), ["root-cause-tracing.md", "references/defense.md"]);
+  assert.deepEqual(given!.files!.map((file) => file.path), ["root-cause-tracing.md", "references/defense.md"], "never Codex's agents/openai.yaml (its MCP servers)");
   assert.deepEqual(await withStoredFiles([{ ...library, id: "other" }], copy), [{ ...library, id: "other" }], "a skill the copy has no files for is left as it is");
 
   const root = repo("library-files");
@@ -192,4 +241,24 @@ test("a library skill gets the files beside its SKILL.md from the computer's cop
   writeFileSync(join(skillDir, "notes.md"), "mine\n");
   await writeSkillFolder(root, "claude-code", [], home);
   assert.ok(existsSync(join(skillDir, "notes.md")));
+});
+
+test("a library skill's folder an older runtime left out of the record is Ensemble's when it carries the mark and that skill's id", async () => {
+  const root = repo("library-stale");
+  const dir = join(root, ".claude", "skills", "library-guide");
+  mkdirSync(dir, { recursive: true });
+  const old = '---\nname: library-guide\ndescription: "Old."\nmetadata:\n  ensemble.source: "library"\n  ensemble.id: "lib-9"\n---\n\nOld text\n';
+  writeFileSync(join(dir, "SKILL.md"), old);
+  // An older runtime's record: it knew only ensemble- and owner- folders.
+  mkdirSync(join(root, ".ensemble"), { recursive: true });
+  writeFileSync(join(root, ".ensemble", "skills.json"), JSON.stringify({ schema: "ensemble.skills.v1", folders: { ".claude/skills": {} } }));
+  const [mine] = skillsToWrite([], [{ id: "lib-9", slug: "guide", name: "guide", description: "New.", body: "---\nname: guide\ndescription: New.\n---\n\nNew text\n", kind: "library" as const }]);
+  const [other] = skillsToWrite([], [{ id: "lib-other", slug: "guide", name: "guide", description: "Other.", body: "---\nname: guide\ndescription: Other.\n---\n\nOther\n", kind: "library" as const }]);
+  const refused = await writeSkillFolder(root, "claude-code", [other!], home);
+  assert.equal(readFileSync(join(dir, "SKILL.md"), "utf8"), old, "another skill's folder is left as it is");
+  assert.equal(refused!.skills.length, 0);
+  const written = await writeSkillFolder(root, "claude-code", [mine!], home);
+  assert.deepEqual(written!.skills.map((skill) => skill.name), ["library-guide"]);
+  assert.match(readFileSync(join(dir, "SKILL.md"), "utf8"), /New text/);
+  assert.ok(JSON.parse(readFileSync(join(root, ".ensemble", "skills.json"), "utf8")).folders[".claude/skills"]["library-guide"]);
 });

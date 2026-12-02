@@ -1,9 +1,10 @@
 /**
  * `ensemble skills` (docs/26 §2.2): the copy of the owner's skills on this computer, which editors find
  * and load through `ensemble mcp`. `list`, `sync`, `where` and `get` read or refresh the copy in
- * `<data>/skills`; nothing here changes a skill in Ensemble.
+ * `<data>/skills`; `add` adds library skills to Ensemble from a source this computer reads (add.ts).
  */
 import { readFile } from "node:fs/promises";
+import { addSkills, terminalAsk } from "./add.js";
 import { join } from "node:path";
 import { cardFor, skillFinder, withoutFrontMatter } from "@ensemble/skill-library";
 import { credentialIn, credentialKey, localCards, readLocalCopy, skillFolderPath, skillsRoot, spaceOf, syncSkills, type LocalCopy, type LocalSpace, type SyncResult } from "@ensemble/skill-library/local";
@@ -15,9 +16,16 @@ export type SkillsCommandOptions = {
   json?: boolean;
   space?: string;
   print?: (line: string) => void;
+  /** `add`: the skills to add by name, every one found, no question before adding. */
+  skills?: string[];
+  all?: boolean;
+  yes?: boolean;
+  /** `add`: a question on the terminal (tests answer it); this computer's GitHub token. */
+  ask?: ((question: string) => Promise<string>) | null;
+  githubToken?: string | null;
 };
 
-export const SKILLS_USAGE = "Usage: ensemble skills [list] [--space S] [--json] | sync [--json] | where [name] [--space S] | get <name> [--space S]";
+export const SKILLS_USAGE = "Usage: ensemble skills [list] [--space S] [--json] | sync [--json] | where [name] [--space S] | get <name> [--space S] | add <source> [--skill NAME]… [--all] [--yes] [--space S] [--json]";
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
@@ -63,6 +71,29 @@ export async function runSkillsCommand(args: string[], options: SkillsCommandOpt
   const print = options.print ?? ((line: string) => console.log(line));
   const root = skillsRoot(options.dataHome);
   const [subcommand = "list", ...rest] = args;
+
+  if (subcommand === "add") {
+    const source = rest.join(" ").trim();
+    if (!source) throw new Error(SKILLS_USAGE);
+    const added = await addSkills(source, {
+      apiBase: options.apiBase,
+      token: options.token,
+      skills: options.skills ?? [],
+      all: options.all === true,
+      yes: options.yes === true,
+      json: options.json === true,
+      ...(options.space ? { space: options.space } : {}),
+      print,
+      ask: options.ask === undefined ? terminalAsk() : options.ask,
+      ...(options.githubToken !== undefined ? { githubToken: options.githubToken } : {}),
+    });
+    // Bring this computer's copy in step at once, so editors find the new skills now.
+    if (added?.added.length && options.token) {
+      const synced = await syncSkills({ root, apiBase: options.apiBase, via: "bridge", headers: { authorization: `Bearer ${options.token}` } });
+      if (!options.json) print(syncLine(synced));
+    }
+    return;
+  }
 
   if (subcommand === "sync") {
     if (!options.token) throw new Error("Run `ensemble login` first: the copy is fetched with your Ensemble key.");

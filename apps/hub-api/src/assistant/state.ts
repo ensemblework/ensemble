@@ -4,6 +4,7 @@ import { dueDay, hasModule } from "@ensemble/shared-types";
 import { workWeekLine } from "../lib/clock.js";
 import { truncateText } from "../lib/text.js";
 import { LOCAL_ACCOUNT_NAME } from "../lib/desktop-user.js";
+import { LEARNED_ONLY } from "../lib/skill-kinds.js";
 import { purposeOf } from "../lib/skill-purpose.js";
 import { keysFor } from "../sharing/context.js";
 import { defaultSpaceName } from "../spaces/store.js";
@@ -18,7 +19,7 @@ export async function buildHubState(prisma: PrismaClient, userId: string, module
   const [skills, account, space] = await Promise.all([
     hasModule(modules, "skills")
       ? prisma.skill.findMany({
-          where: { userId, deletedAt: null, enabled: true },
+          where: { userId, deletedAt: null, enabled: true, ...LEARNED_ONLY },
           select: { id: true, name: true, slug: true, description: true, scope: true },
           orderBy: { updatedAt: "desc" },
           take: 24,
@@ -271,7 +272,7 @@ export async function loadOpenPage(
         ? await prisma.person.findMany({ where: { id: { in: task.people }, userId }, select: { name: true } })
         : [];
       const skills = task.skillIds.length && hasModule(modules, "skills")
-        ? await prisma.skill.findMany({ where: { id: { in: task.skillIds }, userId }, select: { name: true } })
+        ? await prisma.skill.findMany({ where: { id: { in: task.skillIds }, userId, ...LEARNED_ONLY }, select: { name: true } })
         : [];
       const deliverables = await prisma.deliverable.findMany({
         where: { userId, deletedAt: null, OR: [{ id: task.deliverableId ?? "" }, { projectId: task.projectId ?? "" }] },

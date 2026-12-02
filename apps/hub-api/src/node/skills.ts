@@ -18,6 +18,7 @@ import { hasModule } from "@ensemble/shared-types";
 import { defineTool, toolOk, ToolBlockedError, type AnyHubTool } from "../assistant/types.js";
 import { activeContextConfig, DEFAULT_TOOL_TIERS, type SkillsConfig, type ToolTiersConfig } from "../context/config.js";
 import { purposeOf } from "../lib/skill-purpose.js";
+import { LEARNED_ONLY } from "../lib/skill-kinds.js";
 import { truncateText } from "../lib/text.js";
 import { skillInstructions } from "../lib/skill-body.js";
 import { stem, STOPWORDS } from "../workspace/session-choice/text.js";
@@ -234,11 +235,11 @@ export function inlineGuidance(choices: readonly SkillChoice[], config: SkillsCo
   return kept.length ? { name, source, text: [...kept, rest].join("\n"), cut: true } : null;
 }
 
-/** The owner's enabled personal skills (not one made for a feature), as catalogue entries. */
+/** The owner's enabled learned skills (not one made for a feature, not a library one), as catalogue entries. */
 export async function ownerSkills(prisma: PrismaClient, spaceId: string, modules: string | null | undefined): Promise<CatalogueSkill[]> {
   if (!hasModule(modules, "skills")) return [];
   const rows = await prisma.skill.findMany({
-    where: { userId: spaceId, deletedAt: null, enabled: true },
+    where: { userId: spaceId, deletedAt: null, enabled: true, ...LEARNED_ONLY },
     select: { id: true, name: true, description: true, body: true, scope: true },
     orderBy: { updatedAt: "desc" },
     take: 50,
@@ -302,7 +303,7 @@ export function skillTool(scope: { prisma: PrismaClient; node: { userId: string 
       if (scope.ownerOnly && !scope.lineage.fromNonOwner) {
         const user = await prisma.user.findUnique({ where: { id: node.userId }, select: { moduleSet: true } });
         if (hasModule(user?.moduleSet, "skills")) {
-          const rows = await prisma.skill.findMany({ where: { userId: node.userId, deletedAt: null, enabled: true }, select: { id: true, name: true, slug: true, description: true, body: true, scope: true }, take: 200 });
+          const rows = await prisma.skill.findMany({ where: { userId: node.userId, deletedAt: null, enabled: true, ...LEARNED_ONLY }, select: { id: true, name: true, slug: true, description: true, body: true, scope: true }, take: 200 });
           const own = rows.filter((row) => !purposeOf(row.scope)).find((row) => row.name.trim().toLowerCase() === lower || row.slug.toLowerCase() === lower || row.id === wanted);
           if (own) {
             return toolOk(

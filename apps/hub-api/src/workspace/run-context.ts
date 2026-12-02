@@ -13,7 +13,7 @@ const INT_MAX = 2_147_483_647;
 const Signature = z.object({
   id: z.string().max(ID_CHARS).nullable(),
   name: z.string().max(NAME_CHARS),
-  source: z.enum(["ensemble", "owner"]),
+  source: z.enum(["ensemble", "owner", "library"]),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
 });
 

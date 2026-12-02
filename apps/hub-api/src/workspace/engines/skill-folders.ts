@@ -2,8 +2,9 @@
  * Skills in the coding agent's own skill folder (docs/30 §10): for a Code tab turn, Ensemble's bundled
  * skills (root `skills/`, embedded by packages/prompts) and the owner's skills linked to the thread go
  * into the one project skill folder the agent that runs reads (`.claude/skills` for Claude Code,
- * `.agents/skills` for Codex, …; research/12 §2), inside the run's folder only: `ensemble-<name>` and
- * `owner-<name>` folders with a portable SKILL.md each, kept out of git through `.git/info/exclude`.
+ * `.agents/skills` for Codex, …; research/12 §2), inside the run's folder only: `ensemble-<name>`,
+ * `owner-<name>` and `library-<name>` folders with a portable SKILL.md each, kept out of git through
+ * `.git/info/exclude`. A library skill keeps its own front matter (its name made the folder's).
  * Never the owner's own skill folders (their home's), which every session of theirs loads.
  *
  * The folder is shared with the repository and the owner, who may keep skills of their own there under
@@ -21,8 +22,10 @@ import { lstat, open, readdir, realpath, rm, rmdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { SKILLS, type BundledSkill } from "@ensemble/prompts";
+import { frontMatterOf, skillMdForFolder } from "@ensemble/skill-library/skill-md";
 import type { CodeEngine } from "@ensemble/shared-types";
-import { blobSha, readLocalCopy, skillFolderPath } from "@ensemble/skill-library/local";
+import { gitBlobSha, shaAlgorithm } from "@ensemble/skill-library/github";
+import { readLocalCopy, skillFolderPath } from "@ensemble/skill-library/local";
 import { git } from "../../lib/git.js";
 import { skillInstructions } from "../../lib/skill-body.js";
 import { within } from "../guard.js";
@@ -81,16 +84,27 @@ const sha256 = (text: string) => createHash("sha256").update(text).digest("hex")
 export type SkillSibling = { path: string; sha: string; from: string };
 
 /** One skill as written: its folder's name (also its `name`), where it came from, its SKILL.md and the files beside it. */
-export type WrittenSkill = { name: string; source: "ensemble" | "owner"; id: string | null; description: string; sha256: string; text: string; files?: readonly SkillSibling[] };
+export type WrittenSkill = {
+  name: string;
+  source: "ensemble" | "owner" | "library";
+  id: string | null;
+  description: string;
+  sha256: string;
+  text: string;
+  files?: readonly SkillSibling[];
+  /** A library skill's source: where its other files are (`.ensemble/skills.json` keeps it). */
+  origin?: { repo: string; commit: string; path: string };
+};
 
-/** SKILL.md with only the frontmatter every agent accepts: name (the folder's), description, license, metadata. */
-function skillFile(input: { name: string; description: string; license?: string; metadata: Record<string, string>; body: string }): string {
+/** SKILL.md with only the frontmatter every agent accepts: name (the folder's), description, license, manual-only, metadata. */
+function skillFile(input: { name: string; description: string; license?: string; manualOnly?: boolean; metadata: Record<string, string>; body: string }): string {
   const meta = Object.entries(input.metadata).map(([key, value]) => `  ${key}: ${JSON.stringify(value)}`);
   return [
     "---",
     `name: ${input.name}`,
     `description: ${JSON.stringify(input.description.replace(/\s+/g, " ").trim().slice(0, 1024))}`,
     ...(input.license ? [`license: ${JSON.stringify(input.license)}`] : []),
+    ...(input.manualOnly ? ["disable-model-invocation: true"] : []),
     ...(meta.length ? ["metadata:", ...meta] : []),
     "---",
     "",
@@ -99,7 +113,7 @@ function skillFile(input: { name: string; description: string; license?: string;
   ].join("\n");
 }
 
-/** The skills to write for a turn: the bundled ones as `ensemble-<name>`, the owner's as `owner-<name>`. */
+/** The skills to write for a turn: the bundled ones as `ensemble-<name>`, the owner's as `owner-<name>`, library ones as `library-<name>`. */
 export function skillsToWrite(bundled: readonly BundledSkill[], owner: readonly OwnerSkill[]): WrittenSkill[] {
   const out: WrittenSkill[] = [];
   const taken = new Set<string>();
@@ -111,11 +125,20 @@ export function skillsToWrite(bundled: readonly BundledSkill[], owner: readonly 
     out.push({ name, source: "ensemble", id: null, description: skill.description, sha256: skill.sha256 || sha256(text), text });
   }
   for (const skill of owner) {
-    let name = `owner-${slug(skill.slug || skill.name)}`;
+    const library = skill.kind === "library";
+    let name = `${library ? "library" : "owner"}-${slug(skill.slug || skill.name)}`;
     if (taken.has(name)) name = `${name.slice(0, 55)}-${skill.id.slice(0, 6).toLowerCase().replace(/[^a-z0-9]/g, "")}`;
     if (taken.has(name)) continue;
     taken.add(name);
     const description = skill.description.trim() || `Use when the request fits ${skill.name}.`;
+    if (library) {
+      const metadata = { "ensemble.source": "library", "ensemble.id": skill.id, ...(skill.source ? { "ensemble.repo": skill.source.repo, "ensemble.commit": skill.source.commit, "ensemble.path": skill.source.path } : {}) };
+      // Its own front matter (manual-only, licence…) cut to what describes it, named after the folder; Ensemble's when the text has none left.
+      const manualOnly = skill.manualOnly === true;
+      const text = skillMdForFolder(skill.body, name, metadata, { manualOnly }) ?? skillFile({ name, description, ...(skill.license ? { license: skill.license } : {}), manualOnly, metadata, body: skillInstructions(skill.body) });
+      out.push({ name, source: "library", id: skill.id, description, sha256: sha256(text), text, ...(skill.source ? { origin: skill.source } : {}) });
+      continue;
+    }
     // One front matter block, Ensemble's: an old one in the owner's body would be a second.
     const text = skillFile({ name, description, metadata: { "ensemble.source": "owner", "ensemble.id": skill.id }, body: skillInstructions(skill.body) });
     out.push({ name, source: "owner", id: skill.id, description, sha256: sha256(text), text });
@@ -139,6 +162,8 @@ const MANIFEST_SCHEMA = "ensemble.skills.v1";
 const SKILL_NAME = /^(?:ensemble|owner|library)-[a-z0-9-]{1,80}$/;
 /** Each skill folder (`.claude/skills`) → the folders Ensemble wrote there → the SHA-256 of the SKILL.md it wrote. */
 type Manifest = Record<string, Record<string, string>>;
+/** Each skill folder → its library skills' marks: `ensemble.source: "library"`, the skill's id and where its other files are. */
+type LibraryMarks = Record<string, Record<string, { "ensemble.source": "library"; id: string | null; repo?: string; commit?: string; path?: string }>>;
 /** The same folders → the files Ensemble wrote beside each SKILL.md → their git blob ids. */
 type Siblings = Record<string, Record<string, Record<string, string>>>;
 
@@ -146,12 +171,12 @@ type Siblings = Record<string, Record<string, Record<string, string>>>;
 const SIBLING_PATH = /^(?!\/)(?!.*(?:^|\/)\.\.?(?:\/|$))[^\\]{1,1024}$/;
 
 /** Ensemble's record of the skill folders it wrote here; null when there is none (or it cannot be read). */
-async function readManifest(root: string): Promise<{ folders: Manifest; files: Siblings } | null> {
+async function readManifest(root: string): Promise<{ folders: Manifest; files: Siblings; library: LibraryMarks } | null> {
   if (!(await isFolder(join(root, ...MANIFEST_DIR)))) return null;
   const text = await readRegular(join(root, ...MANIFEST_DIR, MANIFEST_FILE));
   if (text === null) return null;
   try {
-    const parsed = JSON.parse(text) as { schema?: unknown; folders?: unknown; files?: unknown };
+    const parsed = JSON.parse(text) as { schema?: unknown; folders?: unknown; files?: unknown; library?: unknown };
     if (parsed.schema !== MANIFEST_SCHEMA || typeof parsed.folders !== "object" || parsed.folders === null) return null;
     const out: Manifest = {};
     for (const [rel, names] of Object.entries(parsed.folders)) {
@@ -167,16 +192,17 @@ async function readManifest(root: string): Promise<{ folders: Manifest; files: S
         if (kept.length) (files[rel] ??= {})[name] = Object.fromEntries(kept);
       }
     }
-    return { folders: out, files };
+    const library = typeof parsed.library === "object" && parsed.library !== null && !Array.isArray(parsed.library) ? (parsed.library as LibraryMarks) : {};
+    return { folders: out, files, library };
   } catch {
     return null;
   }
 }
 
-async function writeManifest(root: string, manifest: Manifest, files: Siblings): Promise<void> {
+async function writeManifest(root: string, manifest: Manifest, files: Siblings, library: LibraryMarks): Promise<void> {
   const dir = await folderIn(root, MANIFEST_DIR);
   if (!dir) return;
-  await writeSafely(dir, MANIFEST_FILE, `${JSON.stringify({ schema: MANIFEST_SCHEMA, folders: manifest, ...(Object.keys(files).length ? { files } : {}) }, null, 2)}\n`);
+  await writeSafely(dir, MANIFEST_FILE, `${JSON.stringify({ schema: MANIFEST_SCHEMA, folders: manifest, ...(Object.keys(files).length ? { files } : {}), ...(Object.keys(library).length ? { library } : {}) }, null, 2)}\n`);
   await excludeInGit(root, [`${MANIFEST_DIR.join("/")}/${MANIFEST_FILE}`], "Ensemble's record of the skills it wrote (Code tab)").catch(() => []);
 }
 
@@ -192,8 +218,14 @@ async function trackedIn(root: string, rel: string): Promise<Set<string> | null>
   return names;
 }
 
-/** Ensemble's mark in a SKILL.md it wrote (`skillFile`). */
-const MARK = /^---\n[\s\S]*?^ {2}ensemble\.source: "(?:bundled|owner|library)"$[\s\S]*?^---$/m;
+/** Ensemble's mark in the front matter of a SKILL.md it wrote (`skillFile`, `skillMdForFolder`). */
+const MARK = /^ {2}ensemble\.source: "(?:bundled|owner|library)"$/m;
+
+/** Whether a SKILL.md carries Ensemble's mark (and, given `id`, that skill's id) in its front matter. */
+function marked(text: string, id: string | null): boolean {
+  const yaml = frontMatterOf(text)?.yaml;
+  return Boolean(yaml && MARK.test(yaml) && (!id || yaml.includes(`\n  ensemble.id: ${JSON.stringify(id)}`)));
+}
 
 /** A file's bytes, never through a link; null when it is not a regular file. */
 async function readBytes(path: string): Promise<Buffer | null> {
@@ -206,7 +238,7 @@ async function readBytes(path: string): Promise<Buffer | null> {
   }
 }
 
-const blobOf = (bytes: Uint8Array, sha: string) => blobSha(bytes, sha.length === 64 ? "sha256" : "sha1");
+const blobOf = (bytes: Uint8Array, sha: string) => gitBlobSha(bytes, shaAlgorithm(sha));
 
 /** Every file under `dir` by path, or null when a link is among them. */
 async function filesUnder(dir: string, prefix = ""): Promise<string[] | null> {
@@ -231,7 +263,7 @@ async function filesUnder(dir: string, prefix = ""): Promise<string[] | null> {
  * files beside it Ensemble recorded (`siblings`), each as it wrote it. Null for anything else: someone's
  * own, or Ensemble's changed since.
  */
-async function asLeft(dir: string, sha: string | undefined, markCounts: boolean, siblings: Record<string, string> = {}): Promise<string | null> {
+async function asLeft(dir: string, sha: string | undefined, markCounts: boolean, siblings: Record<string, string> = {}, markedId: string | null = null): Promise<string | null> {
   if (!(await isFolder(dir))) return null;
   const entries = await filesUnder(dir);
   if (!entries) return null;
@@ -239,11 +271,12 @@ async function asLeft(dir: string, sha: string | undefined, markCounts: boolean,
     if (path === "SKILL.md" || /(?:^|\/)\.[^/]+\.[0-9a-f]+\.tmp$/.test(path)) continue;
     const want = siblings[path];
     const bytes = want ? await readBytes(join(dir, ...path.split("/"))) : null;
-    if (!want || !bytes || blobOf(bytes, want) !== want) return null;
+    if (!want || !bytes || (await blobOf(bytes, want)) !== want) return null;
   }
   const text = await readRegular(join(dir, "SKILL.md"));
   if (text === null) return null;
-  return (sha ? sha256(text) === sha : markCounts && MARK.test(text)) ? text : null;
+  if (sha) return sha256(text) === sha ? text : null;
+  return markCounts ? (marked(text, null) ? text : null) : markedId && marked(text, markedId) ? text : null;
 }
 
 /**
@@ -259,13 +292,13 @@ async function writeSiblings(dir: string, wanted: readonly SkillSibling[], befor
     if (!parent) continue;
     const target = join(parent, parts[parts.length - 1]!);
     const current = await readBytes(target);
-    if (current && blobOf(current, file.sha) === file.sha) {
+    if (current && (await blobOf(current, file.sha)) === file.sha) {
       written[file.path] = file.sha;
       continue;
     }
     if (current === null && (await lstat(target).then(() => true, () => false))) continue;
     const bytes = await readBytes(file.from);
-    if (!bytes || blobOf(bytes, file.sha) !== file.sha) continue;
+    if (!bytes || (await blobOf(bytes, file.sha)) !== file.sha) continue;
     await writeSafely(parent, parts[parts.length - 1]!, bytes);
     written[file.path] = file.sha;
   }
@@ -282,8 +315,15 @@ async function writeSiblings(dir: string, wanted: readonly SkillSibling[], befor
 }
 
 /**
+ * Codex's settings for a skill (`agents/openai.yaml`: its card, its MCP servers): never copied into an
+ * agent's folder. The manual-only policy it may hold is written into the SKILL.md instead.
+ */
+const NOT_FOR_AGENTS = /^agents\/openai\.ya?ml$/i;
+
+/**
  * Gives each library skill of a turn the files beside its SKILL.md that this computer's copy of the
- * owner's skills in `root` holds (remote/skills.ts), by the skill's id. Skills without any are left as they are.
+ * owner's skills in `root` holds (remote/skills.ts), by the skill's id, but `agents/openai.yaml`.
+ * Skills without any are left as they are.
  */
 export async function withStoredFiles(skills: readonly WrittenSkill[], root: string): Promise<WrittenSkill[]> {
   if (!skills.some((skill) => skill.id)) return [...skills];
@@ -293,7 +333,7 @@ export async function withStoredFiles(skills: readonly WrittenSkill[], root: str
     if (!skill.id) return skill;
     for (const space of copy.spaces.values()) {
       const stored = space.skills.find((row) => row.id === skill.id);
-      const files = stored?.files?.filter((file) => file.ok) ?? [];
+      const files = stored?.files?.filter((file) => file.ok && !NOT_FOR_AGENTS.test(file.path)) ?? [];
       if (!stored || !files.length) continue;
       const folder = skillFolderPath(copy, space, stored);
       return { ...skill, files: files.map((file) => ({ path: file.path, sha: file.sha, from: join(folder, ...file.path.split("/")) })) };
@@ -340,7 +380,10 @@ export async function writeSkillFolder(root: string, engine: string, skills: rea
     if (!SKILL_NAME.test(skill.name) || tracked?.has(skill.name)) continue;
     let dir = join(folder, skill.name);
     if (await lstat(dir).then(() => true, () => false)) {
-      const text = tracked ? await asLeft(dir, before[skill.name], manifest === null, filesBefore[skill.name]) : null;
+      // A library skill's folder an older runtime left out of the record (it knew only ensemble- and owner- folders) is
+      // still Ensemble's when it carries the mark and this skill's id.
+      const markedId = skill.source === "library" && !before[skill.name] ? skill.id : null;
+      const text = tracked ? await asLeft(dir, before[skill.name], manifest === null, filesBefore[skill.name], markedId) : null;
       if (text === null) continue;
       if (text !== skill.text) await writeSafely(dir, "SKILL.md", skill.text);
     } else {
@@ -354,14 +397,21 @@ export async function writeSkillFolder(root: string, engine: string, skills: rea
     if (Object.keys(siblings).length) filesNow[skill.name] = siblings;
     written.push(skill);
   }
-  if (JSON.stringify(now) !== JSON.stringify(before) || JSON.stringify(filesNow) !== JSON.stringify(filesBefore)) {
+  const marks: LibraryMarks[string] = {};
+  for (const skill of written) {
+    if (skill.source === "library") marks[skill.name] = { "ensemble.source": "library", id: skill.id, ...(skill.origin ?? {}) };
+  }
+  const library: LibraryMarks = { ...(record?.library ?? {}) };
+  if (Object.keys(marks).length) library[rel] = marks;
+  else delete library[rel];
+  if (JSON.stringify(now) !== JSON.stringify(before) || JSON.stringify(filesNow) !== JSON.stringify(filesBefore) || JSON.stringify(library) !== JSON.stringify(record?.library ?? {})) {
     const next: Manifest = { ...(manifest ?? {}) };
     const nextFiles: Siblings = { ...(record?.files ?? {}) };
     if (Object.keys(now).length) next[rel] = now;
     else delete next[rel];
     if (Object.keys(filesNow).length) nextFiles[rel] = filesNow;
     else delete nextFiles[rel];
-    await writeManifest(real, next, nextFiles);
+    await writeManifest(real, next, nextFiles, library);
   }
   const excluded = written.length ? await excludeInGit(real, written.map((skill) => `${rel}/${skill.name}/`), "Ensemble's skills for the agent (Code tab)").catch(() => []) : [];
   return { folder, rel, skills: written, excluded };

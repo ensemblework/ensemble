@@ -5,6 +5,7 @@
  * builds the index from its local copy, the hosted `/mcp` from one database read.
  */
 import type { SkillKind } from "@ensemble/shared-types";
+import { frontMatterOf, readYaml } from "./skill-md.js";
 
 export type RankDoc = {
   id: string;
@@ -170,22 +171,20 @@ function fileWords(path: string): string[] {
   return words;
 }
 
-/** A skill text without a leading YAML front matter block. */
+/** A skill text without its front matter block (`frontMatterOf` in skill-md.ts). */
 export function withoutFrontMatter(text: string): string {
-  const fence = /^﻿?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
-  return fence ? text.slice(fence[0].length).replace(/^\s*\n/, "") : text;
+  const split = frontMatterOf(text);
+  return split ? split.body.replace(/^\s*\n/, "") : text;
 }
 
-/**
- * One plain scalar from a front matter block (`when_to_use: …`), or undefined. Only what ranking needs;
- * the importer's parser reads front matter in full.
- */
+/** One value of a skill's front matter (`when_to_use`) as text, read with the importer's parser; undefined when there is none. */
 export function frontMatterValue(text: string, key: string): string | undefined {
-  const fence = /^﻿?---\r?\n([\s\S]*?)\r?\n---/.exec(text);
-  if (!fence) return undefined;
-  const line = fence[1]!.split(/\r?\n/).find((row) => row.startsWith(`${key}:`));
-  const value = line?.slice(key.length + 1).trim().replace(/^(["'])([\s\S]*)\1$/, "$2");
-  return value && !/^[|>]/.test(value) ? value : undefined;
+  const split = frontMatterOf(text);
+  const read = split ? readYaml(split.yaml) : null;
+  if (!read || "error" in read) return undefined;
+  const value = read.map[key];
+  if (typeof value === "string") return value.trim() || undefined;
+  return typeof value === "number" || typeof value === "boolean" ? String(value) : undefined;
 }
 
 function headingsOf(body: string): string {

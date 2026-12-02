@@ -25,6 +25,8 @@ import {
   type Settings,
 } from "@ensemble/shared-types";
 import { complete } from "../lib/runtime.js";
+import { isLearned, LEARNED_ONLY } from "../lib/skill-kinds.js";
+import { nextSlug, slugStem } from "../skills/slugs.js";
 import { RuntimeError } from "../lib/runtime-error.js";
 import { loadSettings } from "../lib/settings.js";
 import { pickComputer } from "../subscriptions/turn.js";
@@ -281,7 +283,7 @@ export async function prepareSkillMining(
       db.task.findMany({ where: { userId, workspaceJobs: NO_ACTIVE, id: { in: batch.tasks }, pinned: false, deletedAt: null, status: { in: ["done", "dropped"] }, completedAt: { lte: cutoff } }, select: { id: true } }),
       db.deliverable.findMany({ where: { userId, id: { in: batch.deliverables }, pinned: false, deletedAt: null, status: "completed", completedAt: { lte: cutoff } }, select: { id: true } }),
     ]),
-    db.skill.findMany({ where: { userId, deletedAt: null }, orderBy: { updatedAt: "desc" }, take: 40, select: { slug: true, version: true, name: true, body: true } }),
+    db.skill.findMany({ where: { userId, deletedAt: null, ...LEARNED_ONLY }, orderBy: { updatedAt: "desc" }, take: 40, select: { slug: true, version: true, name: true, body: true } }),
   ]);
   const [taskRows, deliverableRows] = current;
   if (!taskRows.length && !deliverableRows.length) {
@@ -350,8 +352,15 @@ export async function prepareSkillMining(
 /** Apply with the completion records and Trash transitions in the same transaction. */
 export async function applyMinedSkills(tx: Prisma.TransactionClient, userId: string, plan: MiningPlan): Promise<void> {
   let changed = 0;
-  for (const draft of plan.drafts) {
-    const existing = await tx.skill.findUnique({ where: { userId_slug: { userId, slug: draft.slug } } });
+  for (const planned of plan.drafts) {
+    let draft = planned;
+    let existing = await tx.skill.findUnique({ where: { userId_slug: { userId, slug: draft.slug } } });
+    // A library skill's slug is never the miner's: the draft becomes a learned skill of its own.
+    if (existing && !isLearned(existing)) {
+      const taken = await tx.skill.findMany({ where: { userId, slug: { startsWith: slugStem(draft.slug) } }, select: { slug: true } });
+      draft = { ...draft, slug: nextSlug(draft.slug, taken.map((row) => row.slug)) };
+      existing = null;
+    }
     if (existing && (existing.deletedAt || existing.version !== plan.versions[draft.slug])) throw new Error("A skill changed while mining. Completed items are kept for the next run.");
     if (!existing && plan.versions[draft.slug] !== undefined) throw new Error("A skill was removed while mining.");
     if (existing) {

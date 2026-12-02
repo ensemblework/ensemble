@@ -1,6 +1,6 @@
 import { browserTimeZone } from "./time-zones";
 import type { SecretAnswer, SecretTarget } from "./node-secret";
-import type { McpOAuthConnections, McpOAuthConsent, McpOAuthDecision, ToolCatalog } from "@ensemble/shared-types";
+import type { McpOAuthConnections, McpOAuthConsent, McpOAuthDecision, SkillKind, SkillSource, SkillUpstream, ToolCatalog } from "@ensemble/shared-types";
 import type { LoginAnswer, LoginTarget } from "./node-login";
 import type { IdeTheme, ThemeDirectoryExtension } from "@ensemble/ide-theme";
 import { emptyWorkspace, type AgentApp, type AssistantRef, type CodeEngine, type ContextTier, type IncludedUsage, type ModelMeta, type PageDocument, type PageMention, type Settings, type SubscriptionAgent, type SubscriptionProvider, type TaskPageContent, type UsageChange, type UsageKind, type UsageWindow } from "@ensemble/shared-types";
@@ -70,6 +70,8 @@ function rememberRecords(path: string, answer: unknown, startedAt = Number.POSIT
   }
   const match = recordCollection.exec(path.split("?")[0]!);
   if (!match || !saveObject(answer)) return;
+  // A list without bodies (`/api/skills?view=list`) is no save base for a body.
+  if (/[?&]view=list(?:&|$)/.test(path)) return;
   const root = `/api/${match[1]}`;
   const remember = (record: unknown) => {
     if (saveObject(record) && typeof record.id === "string") knownRecords.set(`${root}/${record.id}`, record);
@@ -691,13 +693,45 @@ export type SkillRecord = {
   body: string;
   enabled: boolean;
   provenance: string;
+  /** `library`: added from a source (docs/04 §9); `learned`: every other skill. */
+  kind: SkillKind;
   confidence: number;
   acceptanceRate: number | null;
   minedFrom: number;
   evidence: string[];
   /** When a run was last given this skill (hub-api `keepRunContext`); null: never. */
   lastUsedAt?: string | null;
-  versions: Array<{ id: string; version: number; note: string | null; createdAt: string; body: string }>;
+  /** A library skill's source (repository, commit, folder and files); null for learned skills. */
+  source: SkillSource | null;
+  /** SPDX id, or the source's own words; null: none found. */
+  license: string | null;
+  fetchedAt: string | null;
+  /** The newest commit seen at the source (`updateAvailable` in @ensemble/skill-library tells whether it is newer). */
+  upstream: SkillUpstream | null;
+  /** A person changed the body since it was last fetched. */
+  edited: boolean;
+  versions: Array<{ id: string; version: number; note: string | null; createdAt: string; body: string; source?: SkillSource | null }>;
+};
+
+/** A skill in `GET /api/skills?view=list`: no body or versions, the source without its file list. */
+export type SkillSummary = Pick<SkillRecord, "id" | "slug" | "name" | "description" | "version" | "enabled" | "provenance" | "kind" | "confidence" | "minedFrom" | "license" | "fetchedAt" | "upstream" | "edited"> & {
+  lastUsedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  source: DistributiveOmit<SkillSource, "files"> | null;
+  /** Files listed in a GitHub source. */
+  fileCount: number;
+};
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+/** One skill to add to the library: what @ensemble/skill-library's readSkillSource gives (a candidate's body, source and licence). */
+export type LibrarySkillInput = { body: string; source: SkillSource; license?: string | null; name?: string };
+
+export type AddLibrarySkillsResult = {
+  added: SkillSummary[];
+  /** Already in the library from the same source: the input's index and the skill there. */
+  already: Array<{ index: number; id: string; name: string }>;
+  errors: Array<{ index: number; error: string }>;
 };
 
 export type RunSummary = {
@@ -1924,6 +1958,19 @@ export const api = bindClient({
 
   // skills
   skills: () => get<{ skills: SkillRecord[] }>("/api/skills"),
+  /** Every skill without bodies or versions: the Library's list. */
+  skillList: () => get<{ skills: SkillSummary[] }>("/api/skills?view=list"),
+  /** Adds skills fetched from their sources, turned on; one already there from the same source comes back in `already`. */
+  addLibrarySkills: (items: LibrarySkillInput[]) => post<AddLibrarySkillsResult>("/api/skills/library", { items }),
+  /** A library skill's newer text from its source; `expectedVersion` is the version on screen (409 when it changed since). */
+  updateLibrarySkill: (id: string, input: { body: string; source: SkillSource; license?: string | null; expectedVersion: number }) => post<{ skill: SkillRecord }>(`/api/skills/${id}/update`, input),
+  /**
+   * "Replace yours" (a name in use): the library skill takes another source's text and source. 409 with
+   * `id` (ApiError `data`) when another skill in the library already comes from that source.
+   */
+  replaceLibrarySkill: (id: string, input: { body: string; source: SkillSource; license?: string | null; expectedVersion: number }) => post<{ skill: SkillRecord }>(`/api/skills/${id}/replace`, input),
+  /** The newest commit seen at a library skill's source: send `upstream` for the rows `checkUpstream` marks `record`. */
+  recordSkillUpstream: (id: string, upstream: SkillUpstream) => patch<{ skill: SkillSummary }>(`/api/skills/${id}/upstream`, { upstream }),
   skill: (id: string) => get<{ skill: SkillRecord }>(`/api/skills/${id}`),
   morningBrief: () => get<{ routine: Routine | null; enabled: boolean; brief: string | null }>("/api/brief/today"),
   testSkill: (id: string, prompt?: string) => post<{ title: string; body: string }>(`/api/skills/${id}/test`, { prompt }),

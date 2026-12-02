@@ -8,13 +8,19 @@
   "exports": {
     ".": "./src/index.ts",
     "./catalog": "./src/catalog.ts",
+    "./skill-md": "./src/skill-md.ts",
+    "./license": "./src/license.ts",
+    "./github": "./src/github.ts",
+    "./import": "./src/import.ts",
     "./rank": "./src/rank.ts",
     "./find": "./src/find.ts",
     "./local": "./src/local/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test src/*.test.ts src/local/*.test.ts"
+    "test": "node --import tsx --test src/*.test.ts src/local/*.test.ts",
+    "catalog:build": "node --import tsx scripts/build-skill-catalog.mjs",
+    "catalog:check": "node --import tsx scripts/build-skill-catalog.mjs --check"
   },
   "dependencies": {
     "@ensemble/shared-types": "workspace:*"
