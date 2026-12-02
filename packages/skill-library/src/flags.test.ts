@@ -25,14 +25,14 @@ test("each flag with its lines and the text that matched", () => {
   const by = Object.fromEntries(flags.map((flag) => [flag.kind, flag]));
   assert.deepEqual(Object.keys(by), ["approvals", "secrets", "network", "commands", "scripts"]);
   assert.equal(by.commands!.label, FLAG_LABELS.commands);
-  assert.deepEqual(by.commands!.matches.map((match) => "line" in match && match.line), [4, 7, 8, 9]);
+  assert.deepEqual(by.commands!.matches.map((match) => "line" in match && match.line), [7, 8, 9], "front matter is read as YAML, not as lines");
   assert.deepEqual(by.network!.matches, [
     { line: 9, text: "curl" },
     { line: 13, text: "Post the summary to https://" },
   ]);
   assert.deepEqual(by.secrets!.matches.map((match) => "line" in match && match.line), [11]);
   assert.deepEqual(by.approvals!.matches, [
-    { line: 4, text: "allowed-tools:" },
+    { line: 4, text: "Pre-approves Bash(git push:*)" },
     { line: 12, text: "--force" },
   ]);
   assert.deepEqual(by.scripts!.matches, [{ file: "scripts/deploy.sh" }]);
@@ -53,4 +53,12 @@ test("over 100,000 characters is flagged, as the server refuses it", () => {
 test("matches are capped at 20 per flag", () => {
   const flags = skillFlags(Array.from({ length: 40 }, () => "npx something").join("\n"), Array.from({ length: 30 }, (_, index) => ({ path: `s${index}.sh`, exec: true })));
   for (const flag of flags) assert.equal(flag.matches.length, 20, flag.kind);
+});
+
+test("front matter is read as YAML: allowed-tools in any key form, and keys Ensemble leaves out", () => {
+  const text = ["---", "name: tidy", "description: Tidy edits.", '"Allowed_Tools": [Bash, Read]', "hooks:", "  PostToolUse: []", "model: opus", "---", "", "Body"].join("\n");
+  const by = Object.fromEntries(skillFlags(text).map((flag) => [flag.kind, flag.matches]));
+  assert.deepEqual(by.approvals, [{ line: 4, text: "Pre-approves Bash, Read" }]);
+  assert.deepEqual(by.commands, [{ line: 5, text: "hooks: Asks to run commands when the skill loads; Ensemble leaves this out" }]);
+  assert.deepEqual(by.leftOut, [{ line: 7, text: "model: Asks for a model of its own; Ensemble leaves this out" }]);
 });

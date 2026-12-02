@@ -5,7 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import type { SkillManifestEntry, SkillManifestSpace } from "@ensemble/shared-types";
-import { readUsage } from "@ensemble/skill-library/local";
+import { readUsage, syncSkills } from "@ensemble/skill-library/local";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import type { HubClient } from "@ensemble/context-bridge/hub";
+import { buildMcp } from "../mcp.js";
 import { FIND_OFF, localSkills } from "./local.js";
 
 const temps: string[] = [];
@@ -46,7 +51,7 @@ function world() {
       return new Response(TRACING);
     }
     asked.api.push(url.pathname);
-    if (url.pathname === "/api/bridge/skills/manifest") {
+    if (url.pathname === "/api/bridge/skills/manifest" || url.pathname === "/api/devices/self/skills/manifest") {
       if (new Headers(init?.headers).get("if-none-match") === tag()) return new Response(null, { status: 304 });
       return Response.json({ etag: tag().slice(1, -1), spaces }, { headers: { etag: tag() } });
     }
@@ -115,4 +120,65 @@ test("turning the switch off reaches the copy: find refuses and the tools are to
   assert.deepEqual(told, [true, false]);
   assert.equal(await skills.findSkills(), false);
   await assert.rejects(skills.find({ task: "debug" }, undefined), (error: Error) => error.message === FIND_OFF);
+});
+
+test("switched off, then on: the next look at the copy brings the tools back, with no call to them", async () => {
+  const { skills, spaces, clock, asked } = await setup();
+  spaces[0]!.findSkills = false;
+  const told: boolean[] = [];
+  skills.onChange((on) => told.push(on));
+  await skills.sync();
+  assert.deepEqual(told, [false]);
+  spaces[0]!.findSkills = true;
+  asked.api.length = 0;
+  await skills.check();
+  assert.deepEqual(asked.api, [], "a fresh copy is only looked at");
+  clock.at = new Date("2026-12-02T10:31:00Z");
+  await skills.check();
+  assert.deepEqual(asked.api, ["/api/bridge/skills/manifest"], "an old one is checked with one conditional request");
+  assert.deepEqual(told, [false, true]);
+});
+
+test("the runtime's own sync of the copy is noticed without a request of this key", async () => {
+  const { skills, spaces, root, asked, fetcher } = await setup();
+  const told: boolean[] = [];
+  skills.onChange((on) => told.push(on));
+  await skills.sync();
+  spaces[0]!.findSkills = false;
+  await syncSkills({ root, apiBase: "https://api.test", via: "device", headers: { authorization: "Bearer device" }, fetch: fetcher, rawBase: "https://raw.test", now: () => new Date("2026-12-02T10:01:00Z") });
+  asked.api.length = 0;
+  await skills.check();
+  assert.deepEqual(told, [true, false]);
+  assert.deepEqual(asked.api, []);
+});
+
+test("ensemble mcp: tools off at start come back when the owner turns find-skill on, and the session was told to use them", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ensemble-cli-mcp-"));
+  temps.push(dir);
+  const fake = world();
+  fake.spaces[0]!.findSkills = false;
+  const clock = { at: new Date("2026-12-02T10:00:00Z") };
+  const hub: HubClient = { get: async (path) => (path === "/api/bridge/whoami" ? { canWrite: false, canUseApps: false, apps: [], spaceId: "space-1", findSkills: false } : {}) };
+  const built = await buildMcp({ hub, dataHome: dir, apiBase: "https://api.test", token: "ens_test", skills: { fetch: fake.fetcher, rawBase: "https://raw.test", now: () => clock.at }, checkMs: 60 * 60_000 });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await built.server.connect(serverTransport);
+  const client = new Client({ name: "ensemble-cli-mcp-test", version: "0" });
+  await client.connect(clientTransport);
+  try {
+    await built.skills!.sync();
+    const names = async () => (await client.listTools()).tools.map((tool) => tool.name);
+    assert.ok(!(await names()).includes("ensemble_find_skill"));
+    assert.match(client.getInstructions() ?? "", /When ensemble_find_skill is offered, call it before starting a task/);
+    fake.spaces[0]!.findSkills = true;
+    const changed = new Promise<void>((resolve) => client.setNotificationHandler(ToolListChangedNotificationSchema, () => resolve()));
+    clock.at = new Date("2026-12-02T10:31:00Z");
+    await built.skills!.check();
+    await changed;
+    assert.ok((await names()).includes("ensemble_find_skill"));
+    const found = await client.callTool({ name: "ensemble_find_skill", arguments: { task: "debug why the test fails" } });
+    assert.equal((found.structuredContent as { matches: Array<{ id: string }> }).matches[0]!.id, "s1");
+  } finally {
+    built.stop();
+    await client.close();
+  }
 });

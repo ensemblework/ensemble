@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import type { SkillManifestEntry, SkillManifestSpace } from "@ensemble/shared-types/skills";
-import { INDEX_FILE, takeSyncLock, type LocalIndex, type LocalSpace } from "./store.js";
+import { credentialKey, INDEX_FILE, takeSyncLock, type LocalIndex, type LocalSpace } from "./store.js";
 import { blobSha } from "../fixtures.js";
 import { syncSkills } from "./sync.js";
 import { localFinder, localResource, readLocalCopy, recordUse, readUsage, spaceOf, storedSkillFiles } from "./read.js";
@@ -99,6 +99,9 @@ function fakeWorld() {
   };
   return { state, fetcher, put, reset };
 }
+
+const readIndex = async (root: string) => JSON.parse(await readFile(join(root, INDEX_FILE), "utf8")) as LocalIndex;
+const keyTag = (index: LocalIndex) => index.credentials[credentialKey("bridge", "Bearer ens_test")]?.etag;
 
 const options = (root: string, fetcher: typeof fetch, now = () => new Date("2026-12-02T10:00:00Z")) => ({ root, apiBase: API, via: "bridge" as const, headers: { authorization: "Bearer ens_test" }, fetch: fetcher, rawBase: RAW, now });
 
@@ -202,7 +205,7 @@ test("a file that does not match its blob id is not written; one GitHub could no
   assert.equal(files["root-cause-tracing.md"]!.retry, undefined);
   assert.equal(files["references/defense-in-depth.md"]!.retry, true);
   assert.equal(existsSync(join(root, "space-1/library/systematic-debugging/root-cause-tracing.md")), false);
-  assert.ok((JSON.parse(await readFile(join(root, INDEX_FILE), "utf8")) as LocalIndex).etags.bridge, "files that fail do not hold back the manifest");
+  assert.ok(keyTag(await readIndex(root)), "files that fail do not hold back the manifest");
 
   world.state.raw.set(`${base}/references/defense-in-depth.md`, { status: 200, text: DEBUG_FILES[1]!.text });
   world.reset();
@@ -226,7 +229,7 @@ test("a body that changed while copying keeps the manifest from being saved, so 
   assert.equal(first.status, "updated");
   assert.match(first.error ?? "", /next sync/);
   assert.equal(existsSync(join(root, "space-1/learned/weekly-digest/SKILL.md")), false);
-  assert.equal((JSON.parse(await readFile(join(root, INDEX_FILE), "utf8")) as LocalIndex).etags.bridge, undefined);
+  assert.equal(keyTag(await readIndex(root)), undefined);
   world.state.wrongBody.clear();
   world.reset();
   assert.equal((await syncSkills(options(root, world.fetcher))).status, "updated");
@@ -333,4 +336,95 @@ test("the copy answers find-skill, its files and usage without the network", asy
   world.reset();
   assert.equal((await syncSkills(options(root, world.fetcher))).status, "unchanged", "usage.json is kept by a sync");
   assert.ok(existsSync(join(root, "usage.json")));
+});
+
+/** One Ensemble answering several credentials, each with the spaces it reaches. */
+function sharedWorld(bodies: Record<string, string>, reach: Record<string, { via: "bridge" | "device"; spaces: SkillManifestSpace[] }>) {
+  const asked: string[] = [];
+  const tagOf = (spaces: SkillManifestSpace[]) => `"${sha256(JSON.stringify(spaces))}"`;
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    const auth = new Headers(init?.headers).get("authorization") ?? "";
+    const who = reach[auth];
+    if (!who) return Response.json({ error: "Sign in to Ensemble first." }, { status: 401 });
+    asked.push(`${auth} ${url.pathname}`);
+    if (url.pathname.endsWith("/skills/manifest")) {
+      const tag = tagOf(who.spaces);
+      if (new Headers(init?.headers).get("if-none-match") === tag) return new Response(null, { status: 304 });
+      return Response.json({ etag: tag.slice(1, -1), spaces: who.spaces }, { headers: { etag: tag } });
+    }
+    const id = /\/skills\/([^/]+)\/body$/.exec(url.pathname)?.[1];
+    return id && bodies[id] ? new Response(bodies[id]) : Response.json({ error: "Skill not found." }, { status: 404 });
+  };
+  const run = (root: string, auth: string, at = "2026-12-02T10:00:00Z") =>
+    syncSkills({ root, apiBase: API, via: reach[auth]!.via, headers: { authorization: auth }, fetch: fetcher, rawBase: RAW, now: () => new Date(at) });
+  return { asked, run };
+}
+
+const space = (spaceId: string, skills: SkillManifestEntry[], extra: Partial<SkillManifestSpace> = {}): SkillManifestSpace => ({ spaceId, name: spaceId, findSkills: true, ...extra, skills });
+
+test("the runtime and an editor key share the copy: each keeps the spaces it lists, and neither trusts a 304 on a copy missing them", async () => {
+  const root = await tempRoot();
+  const a = learnedEntry("a1", "standup", "## A\n");
+  const b = learnedEntry("b1", "digest", "## B\n");
+  const world = sharedWorld({ a1: "## A\n", b1: "## B\n" }, {
+    "Bearer dev_token": { via: "device", spaces: [space("space-a", [a], { default: true }), space("space-b", [b])] },
+    // A key made inside space B reaches only B.
+    "Bearer ens_narrow": { via: "bridge", spaces: [space("space-b", [b], { default: true })] },
+  });
+  assert.equal((await world.run(root, "Bearer dev_token")).status, "updated");
+  assert.equal((await world.run(root, "Bearer ens_narrow")).status, "updated");
+  assert.ok(existsSync(join(root, "space-a/learned/standup/SKILL.md")), "the key's sync leaves the runtime's other space");
+  const device = await world.run(root, "Bearer dev_token");
+  assert.equal(device.status, "unchanged");
+  assert.ok(existsSync(join(root, "space-a/manifest.json")));
+
+  const index = await readIndex(root);
+  assert.deepEqual(index.spaces.sort(), ["space-a", "space-b"]);
+  assert.deepEqual(index.credentials.device!.spaces, ["space-a", "space-b"]);
+  assert.deepEqual(index.credentials[credentialKey("bridge", "Bearer ens_narrow")]!.spaces, ["space-b"]);
+  assert.equal(index.credentials[credentialKey("bridge", "Bearer ens_narrow")]!.home, "space-b");
+
+  // A space whose manifest went missing is fetched again in full, not trusted on a 304.
+  await rm(join(root, "space-a", "manifest.json"));
+  world.asked.length = 0;
+  assert.equal((await world.run(root, "Bearer dev_token")).status, "updated");
+  assert.ok(world.asked.includes("Bearer dev_token /api/devices/self/skills/a1/body"));
+  assert.ok(existsSync(join(root, "space-a/manifest.json")));
+});
+
+test("keys of two accounts on one computer never remove each other's spaces, and each answers only from its own", async () => {
+  const root = await tempRoot();
+  const mira = learnedEntry("m1", "release-notes", "## Mira\n");
+  const ben = learnedEntry("n1", "release-notes", "## Ben\n");
+  const world = sharedWorld({ m1: "## Mira\n", n1: "## Ben\n" }, {
+    "Bearer ens_mira": { via: "bridge", spaces: [space("mira-home", [mira], { default: true })] },
+    "Bearer ens_ben": { via: "bridge", spaces: [space("ben-home", [ben], { default: true })] },
+  });
+  await world.run(root, "Bearer ens_mira");
+  await world.run(root, "Bearer ens_ben");
+  assert.equal((await world.run(root, "Bearer ens_mira")).status, "unchanged");
+  assert.ok(existsSync(join(root, "mira-home/learned/release-notes/SKILL.md")) && existsSync(join(root, "ben-home/learned/release-notes/SKILL.md")));
+
+  const copy = await readLocalCopy(root);
+  const miraKey = copy.index!.credentials[credentialKey("bridge", "Bearer ens_mira")]!;
+  assert.equal(spaceOf(copy, undefined, miraKey.home, miraKey.spaces)!.spaceId, "mira-home");
+  assert.equal(spaceOf(copy, "ben-home", undefined, miraKey.spaces), undefined, "another account's space is out of reach");
+  assert.equal(spaceOf(copy, undefined, "space-not-synced", miraKey.spaces), undefined, "the key's own space, not synced yet, is not replaced by another");
+
+  // A key nobody has synced with for a month no longer keeps its spaces.
+  await world.run(root, "Bearer ens_mira", "2027-01-10T10:00:00Z");
+  assert.ok(!existsSync(join(root, "ben-home")));
+});
+
+test("a lock held by a running sync on this computer is never taken over, however long it takes", async () => {
+  const root = await tempRoot();
+  await mkdir(root, { recursive: true });
+  const { hostname } = await import("node:os");
+  await writeFile(join(root, ".sync.lock"), JSON.stringify({ pid: process.pid, host: hostname(), at: Date.now() - 20 * 60_000 }));
+  assert.equal(await takeSyncLock(root), null);
+  await writeFile(join(root, ".sync.lock"), JSON.stringify({ pid: process.pid, host: "other-computer", at: Date.now() - 20 * 60_000 }));
+  const taken = await takeSyncLock(root);
+  assert.ok(taken, "one written elsewhere and old is taken over");
+  await taken!();
 });

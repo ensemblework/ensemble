@@ -693,7 +693,7 @@ export type SkillRecord = {
   body: string;
   enabled: boolean;
   provenance: string;
-  /** `library`: added from a source (docs/04 §8); `learned`: every other skill. */
+  /** `library`: added from a source (docs/04 §9); `learned`: every other skill. */
   kind: SkillKind;
   confidence: number;
   acceptanceRate: number | null;

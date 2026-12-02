@@ -8,7 +8,6 @@ import { isHmTime, isIsoDate, nextNotificationAt, parseDue } from "../lib/clock.
 import { recordUndoBatch, recordUndoInTransaction } from "../lib/undo.js";
 import { syncFileText } from "../files/visibility.js";
 import { notOutOfBin } from "../workspace/thread-bin.js";
-import { notifySkillsChanged } from "../skills/notify.js";
 
 type Tx = Prisma.TransactionClient;
 type Db = PrismaClient | Tx;
@@ -339,7 +338,6 @@ export async function softDelete(tx: Tx, userId: string, kind: TrashKind, id: st
   if (!existing) throw notFound(`That ${kind} was not found.`);
   const updated = await delegate.update({ where: { id }, data: { deletedAt: now } });
   if (kind === "document") await syncFileText(tx, id);
-  if (kind === "skill") notifySkillsChanged(userId);
   const label = String(existing.title ?? existing.name ?? existing.fullName ?? existing.filename ?? kind);
   await recordUndoInTransaction(tx, {
     userId,
@@ -408,5 +406,4 @@ export async function restoreOne(db: Db, userId: string, kind: TrashKind, id: st
   const result = await delegate.updateMany({ where: { id, userId, deletedAt: { not: null }, ...(kind === "task" ? notOutOfBin() : {}) }, data: { deletedAt: null } });
   if (result.count === 0) throw notFound(`That ${kind} was not found.`);
   if (kind === "document") await syncFileText(db, id);
-  if (kind === "skill") notifySkillsChanged(userId);
 }

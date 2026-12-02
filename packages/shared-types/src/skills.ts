@@ -69,6 +69,11 @@ export const SkillSource = z
   ])
   .superRefine((source, ctx) => {
     if (source.kind !== "github") return;
+    const home = `https://github.com/${source.repo}`.toLowerCase();
+    const url = source.url.toLowerCase();
+    if (url !== home && !url.startsWith(`${home}/`)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["url"], message: "Expected a link to the repository on github.com." });
+    }
     if (source.files.reduce((sum, file) => sum + file.size, 0) > SKILL_FILES_BYTES_MAX) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["files"], message: "The skill's files are larger than 16 MiB together." });
     }
@@ -78,10 +83,11 @@ export const SkillSource = z
   });
 export type SkillSource = z.infer<typeof SkillSource>;
 
-/** The newest commit seen upstream. */
+/** The newest commit seen upstream, with the skill's folder tree id there, or its file's blob id for a skill with no folder of its own. */
 export const SkillUpstream = z.object({
   commit: GitSha,
   treeSha: GitSha.optional(),
+  blobSha: GitSha.optional(),
   checkedAt: z.string().datetime(),
 });
 export type SkillUpstream = z.infer<typeof SkillUpstream>;
@@ -173,6 +179,8 @@ export const SkillManifestEntry = z.object({
   manualOnly: z.boolean().optional(),
   source: SkillSource.optional(),
   license: z.string().max(200).nullable().optional(),
+  /** Repositories the skill is about (`owner/name`): a library skill's own, and those its scope names. */
+  repos: z.array(z.string().max(200)).max(20).optional(),
 });
 export type SkillManifestEntry = z.infer<typeof SkillManifestEntry>;
 

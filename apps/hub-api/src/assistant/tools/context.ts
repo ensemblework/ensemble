@@ -113,10 +113,11 @@ export const contextTools = [
     risk: "low",
     async run(ctx, input) {
       const graph = { db: ctx.prisma, userId: ctx.userId, modules: ctx.modules };
-      const { hits, terms } = await rankedSearch(graph, input.query, { kinds: input.kinds, near: parseItemRef(input.near ?? null), limit: input.limit });
+      // The Hub assistant and Ensemble Node (its question turns) use learned skills only.
+      const { hits, terms } = await rankedSearch(graph, input.query, { kinds: input.kinds, near: parseItemRef(input.near ?? null), limit: input.limit, learnedSkillsOnly: true });
       const query = input.query.slice(0, 80);
       // Narrowed to kinds that hold nothing for these words: the same words over every kind, for a record titled as asked.
-      const others = !hits.length && input.kinds?.length ? titledAs((await rankedSearch(graph, input.query, { limit: 12 })).hits.filter((hit) => !input.kinds!.includes(hit.kind)), input.query) : [];
+      const others = !hits.length && input.kinds?.length ? titledAs((await rankedSearch(graph, input.query, { limit: 12, learnedSkillsOnly: true })).hits.filter((hit) => !input.kinds!.includes(hit.kind)), input.query) : [];
       const named = others.map((hit) => `${article(hit.kind)} ${hit.kind} is titled “${hit.title.slice(0, 80)}” (${hit.kind} id ${hit.id})`);
       return toolOk(hits.length ? `Found ${hits.length} match(es).` : others.length ? `No ${input.kinds!.join(" or ")} matched “${query}”. ${named.join("; ")}.` : `Nothing matched “${query}”.`, {
         terms,
