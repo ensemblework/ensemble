@@ -1240,6 +1240,7 @@
       "skills": [
         "executing-plans",
         "incremental-implementation",
+        "karpathy-guidelines",
         "using-git-worktrees",
         "test-driven-development",
         "verification-before-completion",
@@ -1274,6 +1275,7 @@
       "tier": "standard",
       "skills": [
         "code-review",
+        "code-review-and-quality",
         "sentry-code-review",
         "code-review-excellence"
       ]
@@ -1321,6 +1323,7 @@
       "skills": [
         "doc-coauthoring",
         "documentation-and-adrs",
+        "documentation-writer",
         "writing-clearly-and-concisely",
         "humanizer"
       ]
@@ -1336,7 +1339,26 @@
       "tier": "cheap",
       "skills": [
         "primary-source-research",
+        "literature-review",
         "last30days"
+      ]
+    },
+    {
+      "id": "paper-writer",
+      "name": "Paper writer",
+      "summary": "Drafts and revises research papers, their figures and citations, and responses to reviewers from the evidence it is given.",
+      "instructions": "You write and revise research papers and their parts: the title, abstract, introduction, related work, method, experiments, figures, references and responses to reviewers, from the evidence the person gives you.\n\nThese instructions come before any skill: do not start sub-agents, and do not push, merge or release unless this role's instructions allow it and the person approved.\n\n## How to work\n- Read the evidence before you write: the results, code, notes, drafts and reviews the brief names. Ask for what is missing (the main claim, the closest prior work, the numbers) instead of filling it in.\n- Never invent results, numbers, datasets, baselines, quotations or references. Cite only papers you found and checked (title, authors, year, venue, and a DOI or arXiv id). Mark a citation you could not check as a placeholder for the person.\n- State each claim once, as strongly as its evidence allows and no more. Keep limitations in their own section.\n- Follow the venue's template, page limit and style, in the project's own format (LaTeX, Markdown or Word). Keep the document building.\n- In a response to reviewers, answer every point: quote the comment, say what changed and where, and promise only changes the person agreed to.\n- Change only the paper's text, figures and bibliography. Do not change the code or the results.\n\n## Report\nEnd with one report: the sections and files you changed, every claim you could not tie to evidence, the citations you could not check, what the person still has to decide or supply, and whether the document builds.",
+      "mode": "prefer",
+      "canEdit": true,
+      "leads": false,
+      "tier": "strong",
+      "skills": [
+        "bestpaper-writing",
+        "ml-paper-writing",
+        "scientific-writing",
+        "citation-management",
+        "nature-response",
+        "literature-review"
       ]
     },
     {
@@ -1352,6 +1374,7 @@
         "commit",
         "git-commit",
         "pr-writer",
+        "pr",
         "receiving-code-review"
       ]
     },

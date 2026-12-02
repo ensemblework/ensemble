@@ -80,7 +80,7 @@ test("lookups", () => {
 });
 
 test("every template role makes a valid role", () => {
-  assert.equal(CATALOG.roles.length, 10);
+  assert.equal(CATALOG.roles.length, 11);
   for (const role of CATALOG.roles) {
     const input = templateRoleInput(role);
     assert.deepEqual(AgentRoleInput.parse(input), input, role.id);
@@ -135,6 +135,15 @@ test("the orchestrator hands the work off and starts a fresh builder after three
   assert.match(text, /From round 4, start a fresh Builder thread with `ensemble_delegate`/);
   assert.doesNotMatch(text, /stronger model|You do not write the code yourself|clearly quicker/);
   assert.match(text, /only when the person's message asks you to/);
+});
+
+test("research papers have their own category and template role", () => {
+  assert.ok(catalogSkillsIn("papers").some((skill) => skill.id === "bestpaper-writing"));
+  const writer = catalogRole("paper-writer")!;
+  assert.ok(writer.canEdit && !writer.leads);
+  assert.ok(writer.skills.every((id) => catalogSkill(id)?.category === "papers"), writer.skills.join(", "));
+  assert.match(writer.instructions, /Never invent results/);
+  assert.ok(catalogRole("researcher")!.skills.includes("literature-review"));
 });
 
 test("the publisher never ships without the person's approval", () => {
