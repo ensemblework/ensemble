@@ -124,7 +124,7 @@ test("roles the lead hands work to put their instructions before any skill and c
   const delegating = ["requesting-code-review", "open-code-review-delegate", "delegate-research", "dispatching-parallel-agents", "subagent-driven-development", "iterate-pr", "finishing-a-development-branch"];
   for (const id of delegating) assert.ok(catalogSkill(id), `${id} stays in the catalog`);
   for (const role of CATALOG.roles.filter((item) => !item.leads)) {
-    assert.match(role.instructions, /^These instructions come before any skill: do not start sub-agents, and do not push, merge or release unless this role's instructions allow it and the person approved\.$/m, role.id);
+    assert.match(role.instructions, /^These instructions come before any skill: do not start sub-agents, do not install software or MCP servers, and do not push, merge or release unless this role's instructions allow it and the person approved\.$/m, role.id);
     for (const id of delegating) assert.ok(!role.skills.includes(id), `${role.id}: ${id}`);
   }
   assert.ok(catalogRole("orchestrator")!.skills.includes("delegate-research"));
@@ -143,7 +143,9 @@ test("research papers have their own category and template role", () => {
   assert.ok(writer.canEdit && !writer.leads);
   assert.ok(writer.skills.every((id) => catalogSkill(id)?.category === "papers"), writer.skills.join(", "));
   assert.match(writer.instructions, /Never invent results/);
+  assert.match(writer.instructions, /^- Never add a citation, reference or acknowledgement for a tool, skill or library you used unless the person asks; cite only papers you found and checked\.$/m);
   assert.ok(catalogRole("researcher")!.skills.includes("literature-review"));
+  assert.match(catalogRole("docs-writer")!.instructions, /do not stop for an outline approval unless the person asked/);
 });
 
 test("the publisher never ships without the person's approval", () => {
