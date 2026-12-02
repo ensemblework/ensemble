@@ -7,7 +7,7 @@ import { hasAttached, withMentionedContent } from "./mentioned.js";
 import { stat } from "node:fs/promises";
 import { z } from "zod";
 import type { Actor, Prisma, PrismaClient } from "@prisma/client";
-import { CLOUD_OFFERS, CloudPlace, CODE_ENGINES, ContextTier, ENGINE_LABELS, isCloudAgent, isCodeEngine, mergeToolsOff, PullRequestPlan, pullRequestHeadRefusal, runLimits, RunPlace, runPlaceProblem, ToolsOff, type CodeEngine, type ModelTier } from "@ensemble/shared-types";
+import { CLOUD_OFFERS, CloudPlace, CODE_ENGINES, ContextTier, ENGINE_LABELS, isCloudAgent, isCodeEngine, mergeToolsOff, PullRequestPlan, pullRequestHeadRefusal, runLimits, RunPlace, runPlaceProblem, TeamChoice, ToolsOff, type CodeEngine, type ModelTier } from "@ensemble/shared-types";
 import { cloudComputer, cloudRefusal, cloudRequestFor, LOCAL_CLOUD_OWNER, threadSoFar } from "../cloud/request.js";
 import { deviceAssignment } from "../devices/assign.js";
 import { CLOUD_LEASE_MS, deviceOnline, serverRunnerEnabled, serverRunsOwnCode } from "../devices/constants.js";
@@ -33,6 +33,7 @@ import { currentDevice } from "../devices/successor.js";
 import { kick } from "./worker.js";
 import { actorFor, keysFor } from "../sharing/context.js";
 import { actingAccount, assigneeOf, taskAssignmentChanged } from "../services/task-assignee.js";
+import { keptTeam } from "../roles/team.js";
 
 export const Assign = z.object({
   taskId: z.string().uuid(),
@@ -130,6 +131,11 @@ export const Assign = z.object({
    */
   toolsOff: ToolsOff.optional(),
   /**
+   * The agent roles (`/api/roles`) this run works with as a team, such as a Code thread's choice. Kept on
+   * the job (`context.team`), so the next turn and a reopened thread take the latest.
+   */
+  team: TeamChoice.optional(),
+  /**
    * `cloud`: run it in the coding agent's own cloud on the person's plan (Codex cloud, Copilot cloud agent,
    * Cursor cloud agents, Claude Code on the web), started from `deviceId`, where the agent is signed in
    * (cloud/request.ts, docs/43). Unset or `computer`: on the computer.
@@ -146,6 +152,13 @@ function withToolsOff(context: Prisma.InputJsonValue | undefined, toolsOff: read
   if (!toolsOff?.length) return context;
   const base = typeof context === "object" && context !== null && !Array.isArray(context) ? (context as Record<string, unknown>) : {};
   return { ...base, toolsOff: mergeToolsOff(toolsOff) } as Prisma.InputJsonValue;
+}
+
+/** A context with the run's team choice in it, kept even when the team is off so a thread remembers it. */
+function withTeam(context: Prisma.InputJsonValue | undefined, team: TeamChoice | undefined): Prisma.InputJsonValue | undefined {
+  if (!team) return context;
+  const base = typeof context === "object" && context !== null && !Array.isArray(context) ? (context as Record<string, unknown>) : {};
+  return { ...base, team: keptTeam(team) } as Prisma.InputJsonValue;
 }
 
 function withSecrets(context: Prisma.InputJsonValue | undefined, secrets: readonly string[] | undefined): Prisma.InputJsonValue | undefined {
@@ -462,7 +475,7 @@ async function createDeviceJob(
   }, { space: userId, runner });
   // Trust is checked on that computer, where the folder is; Review only and unattended wait there for it.
   const mode = requestedMode(body);
-  const baseContext = contextWith(withWebOff(withCodeTurn(withToolsOff(withSecrets(body.newSession ? withNewSession(options.context) : options.context, body.secrets), body.toolsOff), cloudAgent ? { ...body, fork: false } : body), await nodeWebOff(prisma, options.context)), body.outsideAccess ?? orchestration.outsideAccess, codeTurn ? { surface: "code", ...(codeFolder ? { codeFolder } : {}) } : null, body.contextTier, body.pullRequest, body.fast === true);
+  const baseContext = contextWith(withWebOff(withCodeTurn(withTeam(withToolsOff(withSecrets(body.newSession ? withNewSession(options.context) : options.context, body.secrets), body.toolsOff), body.team), cloudAgent ? { ...body, fork: false } : body), await nodeWebOff(prisma, options.context)), body.outsideAccess ?? orchestration.outsideAccess, codeTurn ? { surface: "code", ...(codeFolder ? { codeFolder } : {}) } : null, body.contextTier, body.pullRequest, body.fast === true);
   const job = await createCappedJob(prisma, owner, {
     data: {
       ...(options.operationId ? { operationId: options.operationId } : {}),
@@ -858,7 +871,7 @@ export async function createJob(prisma: PrismaClient, userId: string, input: Ass
       maxMinutes: body.maxMinutes ?? runLimits(settings.orchestration).maxMinutes,
       maxTurns: body.maxTurns ?? runLimits(settings.orchestration).maxTurns,
       maxToolCalls: body.maxToolCalls ?? 80,
-      context: contextWith(withWebOff(withCodeTurn(withToolsOff(withDecided(withSecrets(options.context, body.secrets), null, project), body.toolsOff), body), await nodeWebOff(prisma, options.context)), body.outsideAccess ?? settings.orchestration.outsideAccess, body.chat === true ? (body.surface === "code" ? { surface: "code" } : {}) : null, body.contextTier, body.pullRequest, body.fast === true),
+      context: contextWith(withWebOff(withCodeTurn(withTeam(withToolsOff(withDecided(withSecrets(options.context, body.secrets), null, project), body.toolsOff), body.team), body), await nodeWebOff(prisma, options.context)), body.outsideAccess ?? settings.orchestration.outsideAccess, body.chat === true ? (body.surface === "code" ? { surface: "code" } : {}) : null, body.contextTier, body.pullRequest, body.fast === true),
     },
   });
   // The decision and every candidate's signals, kept to calibrate the weights (session-choice/config.ts).

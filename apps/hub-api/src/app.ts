@@ -45,6 +45,7 @@ import { calendarRoutes } from "./routes/calendar.js";
 import { pageBoardRoutes } from "./routes/page-boards.js";
 import { labelRoutes } from "./routes/labels.js";
 import { skillRoutes } from "./routes/skills.js";
+import { roleRoutes } from "./routes/roles.js";
 import { runRoutes } from "./routes/runs.js";
 import { systemRoutes } from "./routes/system.js";
 import { codeRoutes } from "./routes/code.js";
@@ -331,6 +332,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
     settingsRoutes,
     contextRoutes,
     skillRoutes,
+    roleRoutes,
     runRoutes,
     systemRoutes,
     codeRoutes,
