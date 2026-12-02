@@ -1141,7 +1141,42 @@ export type CodeThread = {
   /** In the Bin: when it was deleted and when it goes for good. */
   deletedAt?: string;
   purgeAt?: string;
+  /** A role's child thread: its lead's thread, to nest it under, and the role it works as (null for any other thread). */
+  parentId?: string | null;
+  role?: { id: string; name: string } | null;
 };
+
+/** A role's child thread as its lead's thread lists it (the team strip and Team panel): its state now. */
+export type TeamChildState = "queued" | "running" | "needs_you" | "done" | "failed" | "stopped";
+export type TeamChild = {
+  /** The child thread's id. */
+  id: string;
+  /** Its title without the role ("Retry wrapper"); the thread's own title is "Builder · Retry wrapper". */
+  title: string;
+  role: { id: string; name: string };
+  agent: string | null;
+  model: string | null;
+  state: TeamChildState;
+  /** Its latest step while it works, its first reply line when done, the question when it needs you. */
+  lastLine: string | null;
+  needsYou: boolean;
+  question: string | null;
+  /** Its turns so far: the first step is round 1, each follow-up from the lead one more. */
+  round: number;
+  isolation: "shared" | "worktree";
+  /** Its own branch, for a role in its own worktree. */
+  branch: string | null;
+  /** Its last finished turn's report. */
+  report: string | null;
+  jobId: string | null;
+  updatedAt: string;
+};
+export type TeamSeverity = "critical" | "important" | "minor";
+export type TeamFinding = { severity: TeamSeverity; text: string; file?: string; line?: number };
+/** One finished turn of a role's thread: its report and the findings it lists, ranked. */
+export type TeamReport = { childId: string; jobId: string; role: string; agent: string | null; model: string | null; round: number; outcome: string; text: string; findings: TeamFinding[]; at: string };
+/** One step of the lead's plan, as it last kept it (`ensemble_team {plan}`). */
+export type TeamPlanStep = { title: string; roles: string[]; status: "todo" | "doing" | "done" };
 
 /**
  * A project of the Agents sidebar (`GET /api/agent/projects`): an Ensemble project made, picked or used
@@ -1210,6 +1245,8 @@ export type CodeTurn = AgentJob & {
   packet?: TurnPacket | null;
   /** The handoff record a new session got: why, and the agent and model it took over from. */
   handoff?: { id: string; reason: "agent" | "subscription" | "fork" | "session_gone"; from: string; model: string; chars: number } | null;
+  /** A lead's turn Ensemble started with its roles' reports (its message is Ensemble's, not the person's). */
+  wake?: boolean;
 };
 
 export type JobEvent = { id: string; kind: string; data: Record<string, unknown>; at: string };
@@ -2014,8 +2051,24 @@ export const api = bindClient({
   /** The team a project's new threads start with; null for none. Its roles must be this space's. */
   setCodeProjectTeam: (id: string, team: TeamChoice | null) => patch<{ project: AgentsProject }>(`/api/agent/projects/${id}`, { team }),
   removeCodeProject: (id: string) => del<{ ok: true }>(`/api/agent/projects/${id}`),
-  /** `toolsOff` and `team` are the latest turn's: the next turn carries them on (null team: no turn chose one). */
-  codeThread: (id: string) => get<{ thread: { id: string; title: string; place: CodeThreadPlace; toolsOff?: string[]; team?: TeamChoice | null }; turns: CodeTurn[]; asks?: AgentDecisionRecord[] }>(`/api/agent/threads/${id}`),
+  /**
+   * `toolsOff` and `team` are the latest turn's: the next turn carries them on (null team: no turn chose one). A lead's
+   * thread also has its team (`children`, the lead's `plan`, the roles' `reports` newest first, and Ensemble's `wakes` of
+   * the lead since the person's last message); a role's child thread has its lead (`parent`), its `role` and its title
+   * without the role (`roleTitle`).
+   */
+  codeThread: (id: string) =>
+    get<{
+      thread: { id: string; title: string; place: CodeThreadPlace; toolsOff?: string[]; team?: TeamChoice | null; parent?: { id: string; title: string } | null; role?: { id: string; name: string } | null; roleTitle?: string };
+      turns: CodeTurn[];
+      asks?: AgentDecisionRecord[];
+      children?: TeamChild[];
+      plan?: TeamPlanStep[] | null;
+      reports?: TeamReport[];
+      wakes?: { count: number; max: number };
+    }>(`/api/agent/threads/${id}`),
+  /** Stops a lead thread's roles at work (its children), not the lead: the team strip's "Stop team". */
+  stopCodeTeam: (id: string) => post<{ stopped: number }>(`/api/agent/threads/${id}/team/stop`),
   /** The thread is open on screen (`open`) or closed: while open its requests are answered in it, not in Needs me. */
   watchCodeThread: (id: string, open = true) => post<void>(`/api/agent/threads/${id}/watch`, { open }),
   /** The Code tab is in front of the person, or no longer: a thread's finished turn notifies only while it is not. */

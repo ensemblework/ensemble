@@ -23,6 +23,7 @@ import { loadSettings } from "../lib/settings.js";
 import { purposeOf } from "../lib/skill-purpose.js";
 import { projectBrief } from "./agent-projects.js";
 import { mentionsIn } from "./mentioned.js";
+import { childRoleOf, MAX_RUNNING_CHILDREN, teamSnapshotOf } from "../roles/orchestration.js";
 
 export const PACKET_SCHEMA = "code.packet.v1";
 
@@ -67,6 +68,8 @@ export const PacketSource = z.object({
   items: z.array(ContextItem).max(300).default([]),
   project: z.object({ id: z.string().max(100), name: z.string().max(300), brief: z.string().max(12_000), hash: z.string().max(64) }).nullable().default(null),
   skills: z.array(OwnerSkill).max(12).default([]),
+  /** The skills of the role the turn works as: the lead's own role in a team, or a child thread's role (roles/orchestration.ts). */
+  roleSkills: z.array(OwnerSkill).max(24).optional(),
   /** The board task's own acceptance criteria (its description), when it has them. */
   acceptance: z.array(z.object({ id: z.string().max(20), text: z.string().max(600) })).max(12).default([]),
   timezone: z.string().max(100).nullable().default(null),
@@ -87,6 +90,8 @@ export const Delivered = z.object({
   items: z.record(z.string(), z.object({ h: z.string(), label: z.string() })),
   skills: z.array(z.string()),
   acceptance: z.string().nullable().default(null),
+  /** The team the agent leads (its catalog and how to run it), by hash; null when it leads none. */
+  team: z.string().nullable().default(null),
   date: z.string(),
   /** The version of the whole packet that started the session. */
   base: z.string(),
@@ -296,7 +301,7 @@ function librarySource(skill: { provenance: string; source: Prisma.JsonValue | n
  * Ensemble project (named in the thread, else the tasks'), the owner's skills linked to those tasks
  * or named in the thread, the tasks' acceptance criteria, and the owner's time zone.
  */
-export async function packetSource(db: Db, userId: string, job: { taskId: string; instructions: string }): Promise<PacketSource> {
+export async function packetSource(db: Db, userId: string, job: { taskId: string; instructions: string; context?: unknown }): Promise<PacketSource> {
   const task = await db.task.findFirst({ where: { id: job.taskId, userId }, select: { id: true, projectId: true, skillIds: true, sourceRef: true } });
   const board = Boolean(task && !task.sourceRef.startsWith(CODE_THREAD_PREFIX));
   const earlier = await db.workspaceJob.findMany({ where: { userId, taskId: job.taskId }, orderBy: { createdAt: "desc" }, take: 50, select: { instructions: true } });
@@ -333,6 +338,14 @@ export async function packetSource(db: Db, userId: string, job: { taskId: string
         .map((skill): OwnerSkill => ({ id: skill.id, slug: skill.slug, name: skill.name, description: clip(skill.description, 2000), body: clip(skill.body, 40_000), ...librarySource(skill) }))
     : [];
   const timezone = (await loadSettings(db, userId).catch(() => null))?.timezone ?? null;
+  // The skills of the role this turn works as: the lead's own role in a team, or the role of a child thread.
+  const roleSkillIds = [...new Set((childRoleOf(job.context)?.skills ?? teamSnapshotOf(job.context)?.lead?.skills ?? []).map((skill) => skill.id))];
+  const roleSkills = roleSkillIds.length
+    ? (await db.skill.findMany({ where: { userId, id: { in: roleSkillIds }, deletedAt: null, enabled: true }, select: { id: true, slug: true, name: true, description: true, body: true } }))
+        .sort((a, b) => roleSkillIds.indexOf(a.id) - roleSkillIds.indexOf(b.id))
+        .slice(0, 24)
+        .map((skill) => ({ id: skill.id, slug: skill.slug, name: skill.name, description: clip(skill.description, 2000), body: clip(skill.body, 40_000) }))
+    : [];
   // What done means, as those tasks say it, each criterion with an id of its own.
   const acceptance: Criterion[] = [];
   for (const row of tasks.flatMap((one) => acceptanceOf(one.description))) {
@@ -341,7 +354,7 @@ export async function packetSource(db: Db, userId: string, job: { taskId: string
     for (let next = 1; acceptance.some((known) => known.id === id); next += 1) id = `AC-${next}`;
     acceptance.push({ id, text: row.text });
   }
-  return { items: items.slice(0, 300), project: project ? { ...project, brief: clip(project.brief, 12_000) } : null, skills, acceptance, timezone };
+  return { items: items.slice(0, 300), project: project ? { ...project, brief: clip(project.brief, 12_000) } : null, skills, ...(roleSkills.length ? { roleSkills } : {}), acceptance, timezone };
 }
 
 /** A fact as one line: its list, then the line. */
@@ -393,7 +406,15 @@ export type PacketInput = {
   message: string;
   /** What the session's last packet delivered; null starts the session with the whole packet. */
   previous: Delivered | null;
+  /** The team the turn's agent leads: each role's catalog line and how to run the work (roles/orchestration.ts `teamPacket`). */
+  team?: TeamPacket | null;
+  /** The role a child thread's agent works as, and its instructions. */
+  role?: { name: string; instructions: string } | null;
+  /** Whose words the message is: the owner's, the team lead's (a child's step) or Ensemble's (a wake with the roles' reports). */
+  from?: "owner" | "lead" | "team";
 };
+
+export type TeamPacket = { roles: string[]; how: string[] };
 
 export type BuiltPacket = { prompt: string; record: PacketRecord };
 
@@ -433,6 +454,13 @@ export function buildPacket(input: PacketInput): BuiltPacket {
   const criteria = input.acceptance.map((row) => `- ${row.id}: ${row.text}`);
   const vars = { owner: input.owner, root: input.root };
   const previous = input.previous;
+  const team = input.team?.roles.length ? input.team : null;
+  const teamHash = team ? hash(JSON.stringify(team)) : null;
+  const role = input.role ?? null;
+  const teamVars = team ? { roles: team.roles, how: team.how, running: String(MAX_RUNNING_CHILDREN) } : null;
+  // The team's catalog and a role's framing come before the rest of the context tier, which keeps its own budget.
+  const teamTokens = Math.ceil(([...(team?.roles ?? []), ...(team?.how ?? []), role?.instructions ?? ""].join("\n").length + (team ? 2400 : 0) + (role ? 1200 : 0)) / 4);
+  const message = { name: input.from === "lead" ? ("code/90-message-lead" as const) : input.from === "team" ? ("code/90-message-team" as const) : ("code/90-message" as const), tier: "volatile" as const };
   let mode: PacketMode;
   let sections: SectionRequest[];
   const counts = { sent: 0, changed: 0, added: 0, removed: 0 };
@@ -449,12 +477,14 @@ export function buildPacket(input: PacketInput): BuiltPacket {
       ...STABLE.map((name) => ({ name, tier: "stable" as const, ...(name === "code/02-rules" ? { vars: { rules: input.rules } } : {}) })),
       ...(profile ? [{ name: "code/10-profile" as const, tier: "context" as const, priority: 0, vars: { profile } }] : []),
       { name: "code/11-skills", tier: "context", priority: 1, vars: { folder: listed?.folder ?? "", skills } },
+      ...(teamVars ? [{ name: "code/14-team" as const, tier: "context" as const, priority: -1, vars: teamVars }] : []),
+      ...(role ? [{ name: "code/15-role" as const, tier: "context" as const, priority: -1, vars: { role: role.name, instructions: role.instructions.trim() ? `Your role's instructions, from ${input.owner}:\n${role.instructions.trim()}` : "" } }] : []),
       ...(projectText ? [{ name: "code/12-project" as const, tier: "context" as const, priority: 2, vars: { project: projectText } }] : []),
       { name: "code/13-context", tier: "context", priority: 3, vars: { items: slice.lines }, trim: "items" },
       { name: "code/20-acceptance", tier: "volatile", vars: { criteria } },
       { name: "code/21-date", tier: "volatile", vars: { date, timezone: input.timezone } },
       ...(input.handoff ? [{ name: "code/22-earlier" as const, tier: "volatile" as const, vars: { handoff: input.handoff.text } }] : []),
-      { name: "code/90-message", tier: "volatile" },
+      message,
     ];
   } else {
     const changes: Array<{ line: string; key: string | null }> = [];
@@ -499,20 +529,23 @@ export function buildPacket(input: PacketInput): BuiltPacket {
     if (previous.profile && !profile) shown.push("- The run profile's instructions given earlier no longer apply.");
     if (previous.skills.length && !names.length) shown.push("- The skills listed earlier are no longer in your skill folder.");
     const acceptanceChanged = criteria.length > 0 && hash(criteria.join("\n")) !== previous.acceptance;
+    const teamChanged = teamHash !== previous.team;
     sections = [
       { name: "code/30-changes", tier: "volatile", vars: { changes: shown } },
       ...(projectChanged && projectText ? [{ name: "code/12-project" as const, tier: "volatile" as const, vars: { project: projectText } }] : []),
       ...(rulesChanged ? [{ name: "code/31-rules-now" as const, tier: "volatile" as const, vars: { rules: input.rules } }] : []),
       ...(profileChanged ? [{ name: "code/32-profile-now" as const, tier: "volatile" as const, vars: { profile: profile! } }] : []),
       ...(skillsChanged ? [{ name: "code/33-skills-now" as const, tier: "volatile" as const, vars: { folder: listed!.folder, skills } }] : []),
+      ...(teamChanged && teamVars ? [{ name: "code/34-team-now" as const, tier: "volatile" as const, vars: teamVars }] : []),
+      ...(teamChanged && !teamVars ? [{ name: "code/34-team-off" as const, tier: "volatile" as const }] : []),
       ...(acceptanceChanged ? [{ name: "code/20-acceptance" as const, tier: "volatile" as const, vars: { criteria } }] : []),
       ...(date !== previous.date ? [{ name: "code/21-date" as const, tier: "volatile" as const, vars: { date, timezone: input.timezone } }] : []),
     ];
-    mode = shown.length || rulesChanged || profileChanged || skillsChanged || acceptanceChanged || date !== previous.date ? "delta" : "none";
-    if (mode === "delta") sections.push({ name: "code/90-message", tier: "volatile" });
+    mode = shown.length || rulesChanged || profileChanged || skillsChanged || acceptanceChanged || teamChanged || date !== previous.date ? "delta" : "none";
+    if (mode === "delta") sections.push(message);
     else sections = [];
   }
-  const assembled = assemble({ surface: "code", sections, vars, budgets: { context: CONTEXT_TOKENS } });
+  const assembled = assemble({ surface: "code", sections, vars, budgets: { context: CONTEXT_TOKENS + (team || role ? teamTokens : 0) } });
   // A fact left out to fit the budget was not delivered: the next turn sends it as new.
   const trimmed = assembled.dropped.find((row) => row.name === "code/13-context");
   if (trimmed && mode === "full") {
@@ -535,6 +568,7 @@ export function buildPacket(input: PacketInput): BuiltPacket {
     ]),
     skills: input.skills === "unchanged" ? (previous?.skills ?? []) : (listed?.list.map((skill) => skill.name) ?? []),
     acceptance: criteria.length ? hash(criteria.join("\n")) : (previous?.acceptance ?? null),
+    team: teamHash,
     date,
     base: previous?.base ?? assembled.version,
   };

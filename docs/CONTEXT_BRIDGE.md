@@ -259,7 +259,7 @@ Calls run on Ensemble's server, so the hosted URL and the CLI reach the same app
 | Deleting a routine or a file; editing a file's original | No | Yes | Yes |
 | Assigning work to agents, workflows, watchers, stopping runs | No | Yes | Yes, plus its own sessions, computers and crews |
 
-A coding agent that Ensemble starts on a paired computer has `ensemble_actions` and `ensemble_act` in its run's own MCP server, under the job's lease, with the everyday part of the list (§5.1), and `ensemble_apps` and `ensemble_app_call` with the connected apps as above (§5.2; the person's own agent in Chat has the apps too), only in its owner's own space ([30 §9](30_ENGINES.md)).
+A coding agent that Ensemble starts on a paired computer has `ensemble_actions` and `ensemble_act` in its run's own MCP server, under the job's lease, with the everyday part of the list (§5.1), and `ensemble_apps` and `ensemble_app_call` with the connected apps as above (§5.2; the person's own agent in Chat has the apps too), only in its owner's own space ([30 §9](30_ENGINES.md)). A Code tab turn that leads a team also has `ensemble_delegate`, `ensemble_message_role` and `ensemble_team` there ([16 §9](16_CODE_TAB.md#work-as-a-team)): run tools, not actions, so no key and no editor connected through `ensemble mcp` ever gets them.
 
 So every way an agent reaches Ensemble (a key in an editor, a run Ensemble starts, the assistant, a node) reaches the person's connected apps through it.
 

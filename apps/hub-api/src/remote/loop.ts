@@ -167,6 +167,9 @@ export async function deviceCapabilities(app: FastifyInstance): Promise<Record<s
     // Chat turns of the web's Code tab agent run here, in a folder Code may use here (the claim's `chat`, `surface`, `codeFolder`);
     // 2: with their turn packet, forks and handoff records, and the checks run again here (the claim's `packet`, `fork`).
     codeAgent: 2,
+    // A thread's team runs here: a lead's run tools (relayed to the web) and its roles' child threads, with their
+    // role, skills and worktrees (the claim's `team`, roles/orchestration.ts).
+    team: 1,
     // A permission answered on the web "for this run" becomes a rule of the run here (remote/policy.ts `judgeAnswer`).
     runAnswers: 1,
     // An assigned run's checks (the agent's, and the commands the claim's `acceptance` names) run again here when the

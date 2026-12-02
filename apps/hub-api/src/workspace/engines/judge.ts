@@ -39,9 +39,11 @@ export type EngineAnswer = { decision: "allow" | "deny"; message?: string; updat
 /**
  * The run's own Ensemble tools that pass without a prompt; ensemble_act and ensemble_app_call change things and are
  * asked about like a command. web_search, web_read and web_map only read the public web, in this computer's own browser,
- * and refuse by themselves when the run has the internet off (its browser operation is loopback-only).
+ * and refuse by themselves when the run has the internet off (its browser operation is loopback-only). A team lead's
+ * run tools start its roles' threads, which the person turned on with the team and which ask for their own calls in
+ * the lead's mode or a narrower one (roles/team-run.ts).
  */
-export const ENSEMBLE_OWN_TOOLS = ["ask_person", "report_result", "attach_evidence", "ensemble_list_tasks", "ensemble_search", "ensemble_create_task", "ensemble_context", "ensemble_actions", "ensemble_apps", "secret_http", "web_search", "web_read", "web_map"] as const;
+export const ENSEMBLE_OWN_TOOLS = ["ask_person", "report_result", "attach_evidence", "ensemble_list_tasks", "ensemble_search", "ensemble_create_task", "ensemble_context", "ensemble_actions", "ensemble_apps", "secret_http", "web_search", "web_read", "web_map", "ensemble_delegate", "ensemble_message_role", "ensemble_team"] as const;
 
 const ALLOW: EngineAnswer = { decision: "allow" };
 const READS = new Set(["Read", "Glob", "Grep", "LS", "NotebookRead"]);

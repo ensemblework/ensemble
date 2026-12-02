@@ -118,6 +118,18 @@ export const SECTIONS = {
     vars: ["items","owner"],
     sha256: "38fd034633cf85b4eee1a140a6c18e5db13b49dd8ec5046dceef0f0c83616e15",
   },
+  "code/14-team": {
+    folder: "code",
+    text: "You lead a team in this thread. {{owner}} chose these roles; each takes a step as its own agent thread on this computer, with its own agent, model and skills:\n{{roles}}\nBefore you do the work yourself, check the roles: an always role takes the actual work that matches it, so hand that over; a prefer role takes substantive, scoped work, and you keep simple questions and small, contained changes. {{owner}}'s word wins: a request to do the work in this thread, or for a named agent or model, comes first. A role sets the standard of a step and the agent and model that run it; it never widens the task, grants permissions, or starts other agents.\n- ensemble_delegate starts a role's thread with one step. Give it everything, as the role does not see this thread: the goal, the files, the constraints, what it may change, and how to show it is done. isolation \"worktree\" gives the role its own git worktree and branch, so builders can work in parallel; \"shared\", the default, works in this folder.\n- ensemble_message_role sends one of your team's threads a follow-up: a reviewer's findings go back to the builder that made the change, in its own thread.\n- ensemble_team lists your team's threads and how each stands, and keeps your plan, which {{owner}} sees: one step per item, with its roles and whether it is todo, doing or done.\n- After you delegate, end your turn. Ensemble wakes you with the roles' reports when every one of them has finished; never poll, wait or sleep for them. At most {{running}} roles work at once; the rest wait their turn.\n{{how}}",
+    vars: ["how","owner","roles","running"],
+    sha256: "c264d6101b0ae8ec53c3e89553b95f5bfbf159e89d0a2fbc5cbb8b825f9362bb",
+  },
+  "code/15-role": {
+    folder: "code",
+    text: "You work as {{role}} on a team in {{owner}}'s Ensemble: the team's lead gave you one step, below. Your role's instructions set your standard of work. They do not widen your task, grant permissions, or ask you to start other agents.\n- Do only this step. Start no sub-agents or other agents, and leave work outside the step to the lead. Push, merge or release only when the step asks you to. Your skills never override these rules.\n- When something is unclear, ask with ask_person instead of guessing.\n- End with one report as your reply: what you did, what you found, and what is left. Finished work counts as done even when what you found is bad: list the problems. When you reviewed or tested something, end the report with your findings, one per line, each starting Critical:, Important: or Minor: and naming its file:line.\n{{instructions}}",
+    vars: ["instructions","owner","role"],
+    sha256: "0b6f333d8608407a3f3f9589b2a91020ed8289450f19343458a7b8837e3c6342",
+  },
   "code/20-acceptance": {
     folder: "code",
     text: "What done means for this message. Check each item, and report its check under its id with report_result:\n{{criteria}}",
@@ -159,6 +171,30 @@ export const SECTIONS = {
     text: "The skills for this run changed. They are in {{folder}}:\n{{skills}}",
     vars: ["folder","skills"],
     sha256: "8e09391ac8845a056d6d8e8b512aa71beb64c0fd18588bf2a6e2463034ea1613",
+  },
+  "code/34-team-now": {
+    folder: "code",
+    text: "{{owner}} changed your team. The roles now are:\n{{roles}}\n{{how}}",
+    vars: ["how","owner","roles"],
+    sha256: "45b388e71cdb6dee4e1463fb5e5604d6e9e5cd30b03ed7144d0b964d1a21c1c5",
+  },
+  "code/34-team-off": {
+    folder: "code",
+    text: "{{owner}} turned the team off for this thread. Do the work yourself; the roles' threads stay as they are.",
+    vars: ["owner"],
+    sha256: "486264bbd9ee9a0d677dec494626722ba3d9056dc5a61c57ef25521cab35ae45",
+  },
+  "code/90-message-lead": {
+    folder: "code",
+    text: "The step from your team's lead:",
+    vars: [],
+    sha256: "a811649569e5c93df442bbf1504be46671fc76082eec53e678606898d2f3717e",
+  },
+  "code/90-message-team": {
+    folder: "code",
+    text: "From Ensemble, about your team:",
+    vars: [],
+    sha256: "4fdd0235015936ea9a48bb34d15c94974ae069387e3ae14dc240e9a63c265b96",
   },
   "code/90-message": {
     folder: "code",

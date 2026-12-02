@@ -73,6 +73,8 @@ async function tick(app: FastifyInstance): Promise<void> {
   await app.prisma.includedCreditBalance.deleteMany({ where: { period: { lt: new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 7) } } });
   await expireStale();
   await sweepExpiredDeviceLeases(app).catch((error: unknown) => app.log.error({ err: error }, "device lease sweep failed"));
+  // A team's lead whose wake was missed (this Ensemble restarted between a role's end and the wake) is woken now.
+  void import("../roles/team-run.js").then(({ sweepTeams }) => sweepTeams(app.prisma)).catch((error: unknown) => app.log.error({ err: error }, "team wake sweep failed"));
   if (Date.now() - lastInteractionPurge > 86_400_000) {
     lastInteractionPurge = Date.now();
     void purgeInteractionEvents(app.prisma).catch((error: unknown) => app.log.error({ err: error }, "interaction log purge failed"));

@@ -105,6 +105,7 @@ function start(app: FastifyInstance, job: WorkspaceJob): void {
       killGroup(job.id);
       sseHub.publish(job.userId, { event: "workspace", data: { id: job.id } });
       kick();
+      void settleTeamOf(app, job.id);
     });
   inFlight.set(job.id, done);
 }
@@ -257,10 +258,31 @@ export async function interruptJob(app: FastifyInstance, jobId: string, message:
   sseHub.publish(job.userId, { event: "workspace", data: { id: job.id } });
 }
 
-/** Stops one job now: a queued job is cancelled, a running one is aborted and its processes killed. */
-export async function stopJob(app: FastifyInstance, userId: string, jobId: string): Promise<boolean> {
+/** The end of a team's run: its lead wakes when that was the last of its roles at work (roles/team-run.ts). */
+async function settleTeamOf(app: FastifyInstance, jobId: string): Promise<void> {
+  const { settleTeam } = await import("../roles/team-run.js");
+  await settleTeam(app.prisma, jobId).catch((error: unknown) => app.log.warn({ err: error, jobId }, "could not wake the team's lead"));
+}
+
+/**
+ * Stops one job now: a queued job is cancelled, a running one is aborted and its processes killed. Stopping a
+ * team's lead stops its roles' threads too, unless `team` is false (a steer stops the turn, not the team).
+ */
+export async function stopJob(app: FastifyInstance, userId: string, jobId: string, options: { team?: boolean } = {}): Promise<boolean> {
   const job = await app.prisma.workspaceJob.findFirst({ where: { id: jobId, userId } });
   if (!job) return false;
+  const stopped = await stopOne(app, userId, job);
+  const { isTeamLeadTurn } = await import("../roles/orchestration.js");
+  if (options.team !== false && isTeamLeadTurn(job.context)) {
+    const { stopTeam } = await import("../roles/team-run.js");
+    await stopTeam(app, userId, job.taskId);
+  }
+  // A queued run cancelled at once has ended: its team may be settled now.
+  if (job.status === "queued") await settleTeamOf(app, job.id);
+  return stopped;
+}
+
+async function stopOne(app: FastifyInstance, userId: string, job: WorkspaceJob): Promise<boolean> {
   if (job.deviceId) {
     if (job.status === "queued") {
       await app.prisma.workspaceJob.update({ where: { id: job.id }, data: { status: "cancelled", finishedAt: new Date(), error: "Removed from the queue.", progress: "Cancelled" } });

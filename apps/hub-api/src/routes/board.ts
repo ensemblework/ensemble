@@ -13,6 +13,7 @@ import { answerRequestedMove } from "../services/tasks.js";
 import { guardedSave, lockSave, saveBase } from "../lib/save-conflict.js";
 import { pendingApprovalsWhere } from "../lib/needs-me.js";
 import { ENSEMBLE_KEY, resolveLabels } from "../labels/board-labels.js";
+import { CODE_THREAD_PREFIX } from "../lib/node-tasks.js";
 
 const MoveBody = z.object({
   status: TaskStatus,
@@ -126,6 +127,8 @@ export async function boardRoutes(app: FastifyInstance): Promise<void> {
       return { ...result, undoEntryId: lastUndoId(tx) ?? null };
     });
     await appendLedger({ userId: request.userId, actor: "me", action: "task.delete", taskId: id });
+    // A Code thread that leads a team: its roles' threads went with it, and those at work stop (roles/team-run.ts).
+    if (existing.sourceRef.startsWith(CODE_THREAD_PREFIX)) await (await import("../roles/team-run.js")).stopTeam(app, request.userId, id).catch(() => 0);
     sseHub.publish(request.userId, { event: "task", data: { id, action: "delete" } });
     return { undoEntryId: removed.undoEntryId, label: removed.label };
   });

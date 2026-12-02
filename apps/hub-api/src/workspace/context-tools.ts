@@ -9,13 +9,14 @@
  * (`POST /api/devices/self/jobs/:id/context`), answered for the job's own space only.
  */
 import { recordContent } from "./mentioned.js";
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient, WorkspaceJob } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { itemNeighbors, GraphError, type GraphCtx } from "../context/graph/neighbors.js";
 import { workContext } from "../context/graph/packet.js";
 import { parseItemRef } from "../context/graph/refs.js";
 import { rankedSearch, SEARCH_KINDS, type SearchKind } from "../context/graph/search.js";
 import { jobToolsOff } from "../assistant/tool-policy.js";
+import type { TeamToolName } from "../roles/team-run.js";
 
 export const CONTEXT_TOOLS = ["ensemble_context", "ensemble_search"] as const;
 export type ContextToolName = (typeof CONTEXT_TOOLS)[number];
@@ -209,6 +210,26 @@ export async function runRunAction(input: { app: FastifyInstance; userId: string
     return client.jobAct(hosted.hostedId, hosted.leaseToken, { name, args });
   }
   return answerRunAction(input.app, input.userId, input.modules, name, args, jobToolsOff(input.jobContext));
+}
+
+/**
+ * Runs one of a team lead's run tools (`ensemble_delegate`, `ensemble_message_role`, `ensemble_team`,
+ * roles/team-run.ts) for its job: on the web for a job claimed from there (under its lease), where the child
+ * threads are made so the Hub sees them and this computer claims them, else on this Ensemble.
+ */
+export async function runTeamTool(input: { prisma: PrismaClient; job: WorkspaceJob }, name: TeamToolName, args: Record<string, unknown>): Promise<string> {
+  const hosted = await hostedLease(input.job.context);
+  if (hosted) {
+    const [{ loadSettings, readDeviceToken }, { hostedClient, remoteApiBase }] = await Promise.all([import("../remote/store.js"), import("../remote/client.js")]);
+    const base = remoteApiBase() ?? loadSettings().apiBase;
+    const token = await readDeviceToken();
+    if (!base || !token) return JSON.stringify({ error: "This computer is not connected to Ensemble on the web right now, so no role was started. Do the step yourself, or try again." });
+    const client = hostedClient(base, token);
+    if (!client.jobTeam) return JSON.stringify({ error: "This Ensemble cannot start roles on the web." });
+    return client.jobTeam(hosted.hostedId, hosted.leaseToken, { name, args });
+  }
+  const { answerTeamTool } = await import("../roles/team-run.js");
+  return answerTeamTool(input.prisma, input.job, name, args);
 }
 
 /** The hosted job a local run mirrors, and its lease, when this computer runs work for an account on the web. */
