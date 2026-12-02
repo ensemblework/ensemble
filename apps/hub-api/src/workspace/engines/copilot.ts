@@ -27,7 +27,7 @@ import { copilotSessionName, nameCopilotSession, titledPrompt } from "./app-sess
 import type { EngineResult } from "./claude-code.js";
 import { ACP_CLIENT_CAPABILITIES, answerElicitation } from "./elicitation.js";
 import { ENSEMBLE_OWN_TOOLS, judgeEngineCall, type EngineAnswer, type EngineCall } from "./judge.js";
-import { engineStarted, EngineTransientError, hookScriptPath, SIGNED_OUT, UNREACHABLE, mcpEnv, registerEngineRun, SessionGoneError, unregisterEngineRun } from "./registry.js";
+import { engineStarted, EngineTransientError, hookScriptPath, SIGNED_OUT, UNREACHABLE, mcpEnv, readOnlyEnv, registerEngineRun, SessionGoneError, unregisterEngineRun } from "./registry.js";
 import { windowTier } from "./observed.js";
 import { RpcConnection } from "./rpc.js";
 import { copilotUpdateAgent, SUB_AGENT, SubAgentLog } from "./sub-agents.js";
@@ -218,7 +218,7 @@ export async function runCopilot(
     JSON.stringify({ mcpServers: { ensemble: { type: "local", command: process.execPath, args: [hookScriptPath("ensemble-ask-mcp.mjs")], env: ensembleMcp, tools: ["*"], timeout: 86_400_000 } } }),
     { mode: 0o600 },
   );
-  const env = { ...copilotEnv(ensembleMcp), ...ctx.secretEnv };
+  const env = { ...copilotEnv(ensembleMcp), ...ctx.secretEnv, ...readOnlyEnv(ctx) };
   const model = str(options.model) && options.model !== "default" ? options.model!.trim() : null;
   const effort = str(options.effort) && options.effort !== "default" ? options.effort!.trim() : null;
   const effortFlag = effort && COPILOT_EFFORTS.has(effort) && (!options.efforts?.length || options.efforts.includes(effort));

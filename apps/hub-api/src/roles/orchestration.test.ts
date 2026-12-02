@@ -258,6 +258,46 @@ test("findings: a fenced findings block of JSON lines is read first and alone", 
   assert.deepEqual(parseFindings("All good.\n```findings\n```"), [], "an empty block: none");
 });
 
+test("findings: the last block counts, so a quoted earlier round is not read; the prompt's example is a form, never a finding", () => {
+  const report = [
+    "Round 1 said:",
+    "```findings",
+    '{"severity": "critical", "file": "old.ts", "line": 1, "text": "Fixed since."}',
+    "```",
+    "This round:",
+    "```findings",
+    '{"severity": "minor", "text": "Name the constant."}',
+    "```",
+    "```findings",
+    '{"severity": "critical", "text": "a block that never closes"}',
+  ].join("\n");
+  assert.deepEqual(parseFindings(report), [{ severity: "minor", text: "Name the constant." }]);
+  // The worker contract's example (code/15-role) copied as it is: no finding.
+  assert.deepEqual(parseFindings('Done.\n```findings\n{"severity": "<severity>", "file": "<path>", "line": <line number>, "text": "<the finding>"}\n```'), []);
+});
+
+test("findings: reading a report takes time linear in its length, whatever it quotes", () => {
+  const timed = (label: string, text: string) => {
+    const started = performance.now();
+    parseFindings(text);
+    const ms = performance.now() - started;
+    assert.ok(ms < 50, `${label}: ${ms.toFixed(1)} ms`);
+  };
+  timed("a severity, 100k spaces and a stray character", `Critical${" ".repeat(100_000)}x`);
+  timed("a heading, 70 tabs and a dash", `## Important${"\t".repeat(70)}-`);
+  timed("a heading, 10k mixed whitespace and a word", `**Minor (2)**${" \t".repeat(5000)}:x`);
+  timed("a 20 kB run of path characters", `- Critical: ${"a".repeat(20_000)}`);
+  timed("a 20 kB path of dots", `- Critical: ${"a.".repeat(10_000)}b`);
+  timed("50k open brackets", `- Important: ${"[".repeat(50_000)}`);
+  timed("link openers that never close", `- Important: ${"[a](".repeat(12_000)}`);
+  timed("dashes around a word", `- Minor: ${"- ".repeat(25_000)}x${" -".repeat(25_000)}`);
+  timed("many fence openers", "```findings\n".repeat(30_000));
+  timed("a megabyte of findings", "- Critical: lib/a.ts:1 x\n".repeat(50_000));
+  // Still read as before.
+  assert.deepEqual(parseFindings(`## Important${"\t".repeat(70)}\n- lib/a.ts:3 retries a 400`), [{ severity: "important", text: "retries a 400", file: "lib/a.ts", line: 3 }]);
+  assert.deepEqual(parseFindings(`- Critical:${" ".repeat(5000)}( lib/b.ts:9 ) drops the last chunk`), [{ severity: "critical", text: "drops the last chunk", file: "lib/b.ts", line: 9 }]);
+});
+
 test("wake: the person's stop, or a message with the team off, closes every run made before it", () => {
   const t = (minutes: number) => new Date(Date.UTC(2026, 11, 3, 10, minutes));
   const turns: LeadTurn[] = [{ id: "p1", status: "succeeded", wake: null, team: true, createdAt: t(0) }];

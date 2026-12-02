@@ -18,7 +18,7 @@ import { checkGit, expandHome, GuardError, harmlessPath, holdsProtected, isNever
 import { gitSubcommand } from "../clone.js";
 import { parseShell } from "../shell-parse.js";
 import { allowOrRefuse, askPerson, attachedValues, cloneForAgent, floorRefusal, granted, outsideArgs, outsidePath, plainArgs, quietArgs, realOutside, RUN_RULE_SOURCE, segmentReadsOnly, WRITE_TOOL, type JobContext } from "../tools.js";
-import { gitWrites } from "../git-read.js";
+import { gitParts, gitWrites } from "../git-read.js";
 import type { ShellSegment } from "../shell-parse.js";
 import { dangerousCommand, dangerousMessage } from "../../device-tools/dangerous.js";
 import { inSkillFolder, skillRootsHere, skillScript } from "./skills.js";
@@ -129,6 +129,69 @@ export async function quietCommand(root: string, parsed: ShellSegment[], sandbox
   }
   return true;
 }
+
+/** Programs that change files whatever they are given. */
+const WRITERS = new Set([
+  "rm", "rmdir", "unlink", "shred", "mv", "cp", "ln", "install", "touch", "mkdir", "mkfifo", "mknod", "chmod", "chown", "chgrp", "chattr", "truncate", "dd", "tee", "patch",
+  "rsync", "split", "csplit", "tar", "unzip", "zip", "gzip", "gunzip", "bzip2", "bunzip2", "xz", "unxz", "zstd",
+]);
+/** Git commands with a form that changes the work tree, the index, refs or settings: such a form of them writes. */
+const GIT_WRITES = new Set([
+  "add", "am", "apply", "bisect", "branch", "checkout", "checkout-index", "cherry-pick", "clean", "clone", "commit", "config", "fetch", "filter-branch", "gc", "init", "lfs",
+  "maintenance", "merge", "mv", "notes", "prune", "pull", "push", "read-tree", "rebase", "remote", "repack", "replace", "reset", "restore", "revert", "rm", "sparse-checkout",
+  "stash", "submodule", "switch", "tag", "update-index", "update-ref", "worktree",
+]);
+/** Package managers, and the words that make them install, remove or update packages (writing the folder's modules and lock files). */
+const PACKAGE_MANAGERS = new Set(["npm", "pnpm", "yarn", "bun", "pip", "pip3", "pipx", "uv", "poetry", "pdm", "conda", "mamba", "micromamba", "gem", "bundle", "bundler", "composer", "cargo", "go", "deno", "dotnet", "brew", "apt", "apt-get", "dnf", "yum", "pacman", "apk", "port"]);
+const PACKAGE_WRITES = new Set(["install", "i", "in", "ci", "add", "a", "remove", "rm", "r", "uninstall", "un", "update", "up", "upgrade", "dedupe", "prune", "link", "unlink", "rebuild", "sync", "lock", "get", "tidy", "vendor", "init", "create", "new", "import", "patch", "version", "pack", "publish", "venv"]);
+
+type Access = { kind: "reads" } | { kind: "writes"; why: string } | { kind: "unknown" };
+
+/**
+ * What one shell segment of a read-only run does to files: `reads` (a program that only reads, its words as judged:
+ * `segmentReadsOnly`, with no write redirect; git only where its repository's settings start no program, and without
+ * the sandbox only what `quietArgs` passes, as before), `writes` with why (a program that changes files, a write form
+ * of git, a package install, an in-place edit, `--write` or `--fix`, a redirect into a file), or `unknown` (anything
+ * else: a test runner, a script, a wrapper that starts another program).
+ */
+async function segmentAccess(root: string, segment: ShellSegment, sandboxed: boolean): Promise<Access> {
+  const redirect = segment.redirects.find((one) => one.write && !harmlessPath(resolve(segment.cwd, expandHome(one.path))));
+  if (redirect) return { kind: "writes", why: `it writes ${redirect.path}.` };
+  if (!segment.argv.length) return { kind: "reads" };
+  const name = programName(segment.argv[0]!);
+  const args = segment.argv.slice(1);
+  if (name !== "curl" && (await segmentReadsOnly(segment))) {
+    const quiet = sandboxed ? name !== "git" || (await quietArgs(root, segment.argv, segment.cwd)) : name !== "git" && (await quietArgs(root, segment.argv, segment.cwd));
+    if (quiet) return { kind: "reads" };
+  }
+  if (WRITERS.has(name)) return { kind: "writes", why: `${name} changes files.` };
+  if (name === "git") {
+    const sub = gitParts(segment.argv)?.sub;
+    if (sub && GIT_WRITES.has(sub)) return { kind: "writes", why: `git ${sub} changes the repository or its files.` };
+    return { kind: "unknown" };
+  }
+  if ((name === "sed" || name === "perl" || name === "ruby") && args.some((arg) => /^-[a-zA-Z]*i/.test(arg) || /^--in-place/.test(arg))) return { kind: "writes", why: `${name} edits files in place.` };
+  if (name === "find" && args.some((arg) => arg === "-delete" || arg.startsWith("-fprint") || arg === "-fls")) return { kind: "writes", why: "find deletes or writes files." };
+  if (PACKAGE_MANAGERS.has(name)) {
+    const words = args.filter((arg) => !arg.startsWith("-")).slice(0, 3);
+    if (words.some((word) => PACKAGE_WRITES.has(word)) || (!words.length && (name === "yarn" || name === "bundle"))) return { kind: "writes", why: `${name} installs, removes or updates packages.` };
+  }
+  if (args.some((arg) => /^--(write|fix)(=|$)/.test(arg))) return { kind: "writes", why: "it rewrites files." };
+  return { kind: "unknown" };
+}
+
+/** A read-only run's command as a whole: `writes` when any part does, `reads` when every part does, else `unknown`. */
+export async function readOnlyAccess(root: string, parsed: ShellSegment[], sandboxed: boolean): Promise<Access> {
+  let unknown = false;
+  for (const segment of parsed) {
+    const access = await segmentAccess(root, segment, sandboxed);
+    if (access.kind === "writes") return access;
+    unknown ||= access.kind === "unknown";
+  }
+  return unknown || !parsed.some((segment) => segment.argv.length) ? { kind: "unknown" } : { kind: "reads" };
+}
+
+const READ_ONLY_HOW = "Read with cat, ls, rg, grep, find, or git status, diff, log, show and blame, and say in your report what should change.";
 
 /** Ensemble runs a clone for the engine (tools.ts `cloneForAgent`); tests replace it. */
 let cloneRunner: typeof cloneForAgent = cloneForAgent;
@@ -247,6 +310,19 @@ async function shell(ctx: JobContext, command: string, withdrawn?: AbortSignal, 
     }
     return answer;
   };
+  // A read-only run: an agent's own sandbox leaves the folder it works in writable (Codex's read-only sandbox does not,
+  // but its request to run a command does not say whether that command leaves the sandbox). So a command goes ahead
+  // only when it plainly reads; one that changes files is refused; anything else is asked about on a card that says
+  // the run is read only, or refused when nobody is there to answer. Nothing runs outside the sandbox. A command
+  // Ensemble runs itself in its sandbox (a check it runs again, `ownCommands`) is held to the folder's read-only grant there.
+  if (ctx.accessMode === "review" && !(ctx.ownCommands && ctx.sandboxed && !unsandboxed)) {
+    if (unsandboxed && ctx.sandboxed) return { decision: "deny", message: "This run is read only: nothing runs outside its sandbox." };
+    const access: Access = posix ? await readOnlyAccess(ctx.root, parsed, ctx.sandboxed) : { kind: "unknown" };
+    if (access.kind === "reads") return ALLOW;
+    if (access.kind === "writes") return { decision: "deny", message: `This run is read only: ${access.why} ${READ_ONLY_HOW}` };
+    if (ctx.job.unattended) return { decision: "deny", message: `This run is read only, and Ensemble cannot tell that this command only reads, so it does not run it with nobody there to ask. ${READ_ONLY_HOW}` };
+    return noted(refused(await allowOrRefuse(ctx, "command", true, { toolName: "Bash", title: `This run is read only. Run ${command.slice(0, 110)}? Ensemble cannot tell that it only reads.`, command }, withdrawn)));
+  }
   // Outside the OS sandbox: unattended goes ahead; a command whose every outside path is in a folder the
   // person already let the run work in (the reason the sandbox stopped it) goes ahead in Review only; else ask once.
   if (unsandboxed && ctx.sandboxed) {

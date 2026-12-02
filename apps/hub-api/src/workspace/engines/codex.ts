@@ -28,7 +28,7 @@ import { claudeFilesystem, engineSandboxPaths, openRoots, type EngineResult } fr
 import { answerForm } from "./elicitation.js";
 import { judgeEngineCall, type EngineAnswer } from "./judge.js";
 import { RpcConnection } from "./rpc.js";
-import { engineStarted, engineTrust, hookScriptPath, mcpEnv, registerEngineRun, SessionBusyError, SessionGoneError, unregisterEngineRun } from "./registry.js";
+import { engineStarted, engineTrust, hookScriptPath, mcpEnv, readOnlyEnv, registerEngineRun, SessionBusyError, SessionGoneError, unregisterEngineRun } from "./registry.js";
 import { BUSY_CARD, BUSY_WAIT, CodexThreadBusy, resumeCodexThread } from "./session-restart.js";
 import { otherCodexThread, SUB_AGENT, SubAgentLog } from "./sub-agents.js";
 import { EngineTrace } from "./trace.js";
@@ -191,7 +191,7 @@ export async function runCodex(
   const credential = registerEngineRun(ctx);
   const ensembleMcp = mcpEnv(credential, options.chat === true, ctx.job.context);
   // The provider key from the login shell when this runtime (the desktop app, a login service) did not inherit it.
-  const env: NodeJS.ProcessEnv = { ...withoutHostSession(process.env), ...codexProviderKeyEnv(), ...ctx.secretEnv, ...ensembleMcp };
+  const env: NodeJS.ProcessEnv = { ...withoutHostSession(process.env), ...codexProviderKeyEnv(), ...ctx.secretEnv, ...readOnlyEnv(ctx), ...ensembleMcp };
   // A key variable the person's own model provider reads (`env_key` in config.toml) stays: it is their provider, not an API account billed instead of the plan.
   for (const key of KEY_VARIABLES) if (key !== codexProviderKey()) delete env[key];
   delete env.ENSEMBLE_DESKTOP_TOKEN;

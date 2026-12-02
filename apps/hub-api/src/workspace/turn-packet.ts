@@ -355,10 +355,10 @@ export async function packetSource(db: Db, userId: string, job: { taskId: string
   // The skills of the role this turn works as: the lead's own role in a team, or the role of a child thread.
   const roleSkillIds = [...new Set((childRoleOf(job.context)?.skills ?? teamSnapshotOf(job.context)?.lead?.skills ?? []).map((skill) => skill.id))];
   const roleSkills = roleSkillIds.length
-    ? (await db.skill.findMany({ where: { userId, id: { in: roleSkillIds }, deletedAt: null, enabled: true }, select: { id: true, slug: true, name: true, description: true, body: true } }))
+    ? (await db.skill.findMany({ where: { userId, id: { in: roleSkillIds }, deletedAt: null, enabled: true }, select: { id: true, slug: true, name: true, description: true, body: true, provenance: true, source: true, license: true } }))
         .sort((a, b) => roleSkillIds.indexOf(a.id) - roleSkillIds.indexOf(b.id))
         .slice(0, 24)
-        .map((skill) => ({ id: skill.id, slug: skill.slug, name: skill.name, description: clip(skill.description, 2000), body: clip(skill.body, 40_000) }))
+        .map((skill): OwnerSkill => ({ id: skill.id, slug: skill.slug, name: skill.name, description: clip(skill.description, 2000), body: skillBody(skill), ...librarySource(skill) }))
     : [];
   // What done means, as those tasks say it, each criterion with an id of its own.
   const acceptance: Criterion[] = [];
@@ -401,6 +401,24 @@ function sliceLines(items: readonly ContextItem[]): { lines: string[]; facts: Ar
 
 export type PacketSkills = { folder: string; list: Array<{ name: string; description: string }> };
 
+/** A skill that comes in the packet, at most this many characters; all of them together at most `PACKET_SKILLS_CHARS`. */
+export const PACKET_SKILL_CHARS = 3000;
+export const PACKET_SKILLS_CHARS = 9000;
+
+/** Skills that come in the packet (`code/16-role-skills`), in their order, each clipped to its size, until they fill the whole. */
+export function packetSkills<T extends { name: string; body: string }>(skills: readonly T[]): T[] {
+  const out: T[] = [];
+  let used = 0;
+  for (const skill of skills) {
+    const body = clip(skill.body.trim(), PACKET_SKILL_CHARS);
+    const size = skill.name.length + 2 + body.length + (out.length ? 1 : 0);
+    if (used + size > PACKET_SKILLS_CHARS) break;
+    used += size;
+    out.push({ ...skill, body });
+  }
+  return out;
+}
+
 export type PacketInput = {
   owner: string;
   root: string;
@@ -422,11 +440,13 @@ export type PacketInput = {
   previous: Delivered | null;
   /** The team the turn's agent leads: each role's catalog line and how to run the work (roles/orchestration.ts `teamPacket`). */
   team?: TeamPacket | null;
+  /** The role a child thread's agent works as: its instructions and the branch of its own worktree. */
+  role?: { name: string; instructions: string; branch?: string | null } | null;
   /**
-   * The role a child thread's agent works as: its instructions, the branch of its own worktree, and its skills when
-   * they could not go into the skill folder (a folder shared read only).
+   * The skills of a read-only turn, which gets nothing written in its folder (read-only runs share it, workspace/assign.ts
+   * `readOnlyKeys`): its role's, the thread's and Ensemble's, in that order, bounded (`packetSkills`).
    */
-  role?: { name: string; instructions: string; branch?: string | null; skills?: Array<{ name: string; body: string }> } | null;
+  inlineSkills?: Array<{ name: string; body: string }> | null;
   /** Whose words the message is: the owner's, the team lead's (a child's step) or Ensemble's (a wake with the roles' reports). */
   from?: "owner" | "lead" | "team";
 };
@@ -482,14 +502,9 @@ export function buildPacket(input: PacketInput): BuiltPacket {
         role.instructions.trim() ? `Your role's instructions, from ${input.owner}:\n${role.instructions.trim()}` : "",
       ].filter(Boolean).join("\n")
     : "";
-  // A role's skills in the packet, bounded, only when they could not be written to its skill folder.
-  const roleSkills: string[] = [];
-  for (const skill of role?.skills ?? []) {
-    const item = `${skill.name}:\n${clip(skill.body.trim(), 3000)}`;
-    if (roleSkills.join("\n").length + item.length > 9000) break;
-    roleSkills.push(item);
-  }
-  const teamTokens = Math.ceil(([...(team?.roles ?? []), ...(team?.how ?? []), roleText, ...roleSkills].join("\n").length + (team ? 2400 : 0) + (role ? 1200 : 0)) / 4);
+  // A read-only turn's skills in the packet, bounded: nothing is written in its folder.
+  const inlineSkills = packetSkills(input.inlineSkills ?? []).map((skill) => `${skill.name}:\n${skill.body}`);
+  const teamTokens = Math.ceil(([...(team?.roles ?? []), ...(team?.how ?? []), roleText, ...inlineSkills].join("\n").length + (team ? 2400 : 0) + (role ? 1200 : 0) + (inlineSkills.length ? 400 : 0)) / 4);
   const message = { name: input.from === "lead" ? ("code/90-message-lead" as const) : input.from === "team" ? ("code/90-message-team" as const) : ("code/90-message" as const), tier: "volatile" as const };
   let mode: PacketMode;
   let sections: SectionRequest[];
@@ -509,7 +524,7 @@ export function buildPacket(input: PacketInput): BuiltPacket {
       { name: "code/11-skills", tier: "context", priority: 1, vars: { folder: listed?.folder ?? "", skills } },
       ...(teamVars ? [{ name: "code/14-team" as const, tier: "context" as const, priority: -1, vars: teamVars }] : []),
       ...(role ? [{ name: "code/15-role" as const, tier: "context" as const, priority: -1, vars: { role: role.name, instructions: roleText } }] : []),
-      ...(roleSkills.length ? [{ name: "code/16-role-skills" as const, tier: "context" as const, priority: -1, vars: { skills: roleSkills } }] : []),
+      ...(inlineSkills.length ? [{ name: "code/16-role-skills" as const, tier: "context" as const, priority: -1, vars: { skills: inlineSkills } }] : []),
       ...(projectText ? [{ name: "code/12-project" as const, tier: "context" as const, priority: 2, vars: { project: projectText } }] : []),
       { name: "code/13-context", tier: "context", priority: 3, vars: { items: slice.lines }, trim: "items" },
       { name: "code/20-acceptance", tier: "volatile", vars: { criteria } },
@@ -576,7 +591,7 @@ export function buildPacket(input: PacketInput): BuiltPacket {
     if (mode === "delta") sections.push(message);
     else sections = [];
   }
-  const assembled = assemble({ surface: "code", sections, vars, budgets: { context: CONTEXT_TOKENS + (team || role ? teamTokens : 0) } });
+  const assembled = assemble({ surface: "code", sections, vars, budgets: { context: CONTEXT_TOKENS + (team || role || inlineSkills.length ? teamTokens : 0) } });
   // A fact left out to fit the budget was not delivered: the next turn sends it as new.
   const trimmed = assembled.dropped.find((row) => row.name === "code/13-context");
   if (trimmed && mode === "full") {

@@ -941,3 +941,94 @@ test("code-team-mini (finding 18): the run's own agent reads its own session's s
     }
   }
 });
+
+test("a read-only run with the sandbox on runs only commands that read: a change is refused, anything else asked about", async () => {
+  const { execFileSync } = await import("node:child_process");
+  // A real repository as the folder, so read-only git is judged as git finds it there.
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), "judge-review-")));
+  try {
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
+    mkdirSync(join(repo, "src"));
+    writeFileSync(join(repo, "src", "a.ts"), "export const a = 1;\n");
+    execFileSync("git", ["-c", "user.email=t@example.test", "-c", "user.name=T", "add", "."], { cwd: repo });
+    execFileSync("git", ["-c", "user.email=t@example.test", "-c", "user.name=T", "commit", "-q", "-m", "first"], { cwd: repo });
+    const reader = (unattended: boolean, answer: "allow" | "deny" = "allow") => answering(answer, { root: repo, accessMode: "review", sandboxed: true, strength: "strong", job: { unattended, accessMode: "review", provider: "claude-code" } });
+    // The review's probe: every one of these changes the folder, refused whether or not someone is there, and never asked about.
+    const changes = [
+      "sed -i 's/1/2/' src/a.ts",
+      "echo x > src/a.ts",
+      "echo x >> src/a.ts",
+      "rm -rf src",
+      "git checkout .",
+      "git checkout -- .",
+      "git clean -fdx",
+      "git reset --hard HEAD",
+      "git stash",
+      "npx prettier --write .",
+      "npm install left-pad",
+      "pip install requests",
+      "mv src/a.ts src/b.ts",
+      "cp src/a.ts src/b.ts",
+      "touch src/new.ts",
+      "cat src/a.ts | tee src/b.ts",
+      "find . -name '*.ts' -delete",
+      "perl -pi -e 's/1/2/' src/a.ts",
+      "ls && rm src/a.ts",
+      "xargs rm < list.txt",
+    ];
+    for (const command of changes) {
+      for (const unattended of [true, false]) {
+        const { run, asked } = reader(unattended);
+        const answer = await judgeEngineCall(run, { tool: "Bash", input: { command } });
+        assert.equal(answer.decision, "deny", `${command} (unattended: ${unattended})`);
+        assert.match(answer.message ?? "", /read only/, command);
+        assert.equal(asked.length, 0, `${command} is refused, not asked about`);
+      }
+    }
+    // Reading goes ahead without anyone.
+    const reads = ["cat src/a.ts", "ls -la src", "rg const src", "grep -rn const src", "find . -name '*.ts'", "git status", "git diff", "git log --oneline -5", "git show HEAD", "git blame src/a.ts", "sed -n 1,5p src/a.ts", "head -20 src/a.ts | wc -l", "cd src && ls", "ls > /dev/null"];
+    for (const command of reads) {
+      const { run, asked } = reader(true);
+      assert.equal((await judgeEngineCall(run, { tool: "Bash", input: { command } })).decision, "allow", command);
+      assert.equal(asked.length, 0, command);
+    }
+    // Anything else: refused with nobody there, else asked about on a card that says the run is read only.
+    for (const command of ["npm test", "node scripts/check.js", "make", "python3 -m pytest", "bash scripts/check.sh"]) {
+      const alone = reader(true);
+      const refused = await judgeEngineCall(alone.run, { tool: "Bash", input: { command } });
+      assert.equal(refused.decision, "deny", command);
+      assert.match(refused.message ?? "", /cannot tell that this command only reads/, command);
+      const watched = reader(false);
+      assert.equal((await judgeEngineCall(watched.run, { tool: "Bash", input: { command } })).decision, "allow", command);
+      assert.equal(watched.asked.length, 1, command);
+      assert.match(watched.asked[0]!, /^This run is read only\. Run /, command);
+      assert.equal((await judgeEngineCall(reader(false, "deny").run, { tool: "Bash", input: { command } })).decision, "deny", command);
+    }
+    // Never outside the sandbox, even to read.
+    assert.equal((await judgeEngineCall(reader(false).run, { tool: "Bash", input: { command: "cat src/a.ts", dangerouslyDisableSandbox: true } })).decision, "deny");
+    // An outside read the person allowed does not let the command write inside.
+    const noAccess = answering("allow", { root: repo, accessMode: "review", sandboxed: true, strength: "strong", outsideAccess: "none", job: { unattended: false, accessMode: "review" } });
+    assert.equal((await judgeEngineCall(noAccess.run, { tool: "Bash", input: { command: `cat ${join(homedir(), "ensemble-judge-test", "notes.md")} > src/a.ts` } })).decision, "deny");
+    // A check Ensemble runs again itself, in its own sandbox, keeps the folder's read-only grant there.
+    const own = answering("allow", { root: repo, accessMode: "review", sandboxed: true, strength: "strong", ownCommands: true, job: { unattended: true, accessMode: "review" } } as never);
+    assert.equal((await judgeEngineCall(own.run, { tool: "Bash", input: { command: "npm test" } })).decision, "allow");
+    // Without the sandbox only quiet reads go ahead, git not among them, as before.
+    const bare = answering("allow", { root: repo, accessMode: "review", sandboxed: false, strength: "advisory", job: { unattended: true, accessMode: "review" } });
+    assert.equal((await judgeEngineCall(bare.run, { tool: "Bash", input: { command: "cat src/a.ts" } })).decision, "allow");
+    assert.equal((await judgeEngineCall(bare.run, { tool: "Bash", input: { command: "git log" } })).decision, "deny");
+    assert.equal((await judgeEngineCall(bare.run, { tool: "Bash", input: { command: "git stash" } })).decision, "deny");
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("Claude Code's sandbox keeps a read-only run's folder unwritable", async () => {
+  const { engineSandboxPaths } = await import("./claude-code.js");
+  const run = { root: "/work/app", job: { unattended: false }, accessMode: "review" as const, outsideAccess: null, grants: [] };
+  const paths = await engineSandboxPaths(run as never);
+  assert.deepEqual(paths.readOnly, ["/work/app"]);
+  const filesystem = claudeFilesystem({ access: paths.access, home: "/home/mira", writable: paths.writable, closed: [], readOnly: paths.readOnly });
+  assert.ok(filesystem.denyWrite.includes("/work/app"), "the folder is on the sandbox's deny list, not only off its allow list");
+  assert.equal(filesystem.allowWrite.includes("/work/app"), false);
+  assert.deepEqual((await engineSandboxPaths({ ...run, accessMode: "auto" } as never)).readOnly, []);
+});

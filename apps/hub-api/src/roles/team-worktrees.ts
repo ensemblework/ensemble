@@ -2,7 +2,9 @@
  * Team worktrees on the computer that runs a team's roles (docs/16 §9, docs/41 §6). A role's child thread in its
  * own worktree works in `<workspace>/worktrees/team-<lead>-<child>` on the branch `team/<role>-<child>`. Its worktree
  * goes once its work is safe elsewhere: when its branch is merged into the lead's folder and nothing runs in it
- * (checked as each of the lead's turns ends here), or when its thread is deleted for good (its sessions' clean-up).
+ * (checked as each of the lead's turns that handed out no step ends here: one that did may have a follow-up for it on its
+ * way), or when its thread is deleted for good (its sessions' clean-up). A later turn of that role makes it again from its
+ * branch (`ensureRoleWorktree`).
  * Only a clean worktree goes (`removeWorktrees`), and its branch always stays; one that cannot go is kept, with the
  * reason, which the lead's turn reports for the Team panel (`team_worktrees` event, `CodeTurnResult.worktrees`).
  */
@@ -11,9 +13,28 @@ import { basename, dirname, join } from "node:path";
 import type { PrismaClient } from "@prisma/client";
 import { workspaceRoot } from "../workspace/guard.js";
 import { runTrustedGit } from "../workspace/git-gate.js";
-import { commonDir, currentBranch, removeWorktrees } from "../workspace/worktrees.js";
+import { commonDir, currentBranch, prepareWorktree, removeWorktrees, worktreePath } from "../workspace/worktrees.js";
+import type { ChildRole } from "./orchestration.js";
 
 export const TEAM_WORKTREES_EVENT = "team_worktrees";
+/** The lead's turn handed out a step (`ensemble_delegate`, `ensemble_message_role`): an event on its run, so its end leaves the team's worktrees alone. */
+export const TEAM_STEP_EVENT = "team_step";
+
+/**
+ * A later turn of a role in its own worktree: the worktree, made again from its branch in the lead's folder (`source`:
+ * the role's own on this computer, one a claim names only once checked, remote/accept.ts) when the clean-up removed it
+ * after its branch was merged. Its repository's git folder, which the
+ * turn may write its commits to; null when the role has no worktree. Throws with the reason when it cannot be made.
+ */
+export async function ensureRoleWorktree(userId: string, role: Pick<ChildRole, "worktree"> | null, source: string | undefined): Promise<string | null> {
+  if (!role?.worktree) return null;
+  const workspace = await workspaceRoot();
+  const there = await commonDir(userId, worktreePath(workspace, role.worktree.name));
+  if (there) return there;
+  if (!source) throw new Error(`The worktree of this thread is gone, and Ensemble does not know the folder to make it again from its branch ${role.worktree.branch}.`);
+  const made = await prepareWorktree({ userId, folder: source, workspace, spec: { name: role.worktree.name, branch: role.worktree.branch } });
+  return made.gitDir;
+}
 
 export type TeamWorktreeState = { name: string; branch: string | null; state: "removed" | "kept"; reason: string | null };
 
@@ -30,6 +51,16 @@ export async function teamWorktreeName(path: string | null | undefined): Promise
 async function merged(userId: string, folder: string, ref: string): Promise<boolean> {
   const answer = await runTrustedGit({ userId, cwd: folder, args: ["merge-base", "--is-ancestor", ref, "HEAD"], timeoutMs: 30_000 }).catch(() => null);
   return answer?.exitCode === 0;
+}
+
+/**
+ * As a lead's turn ends here: its team's worktrees whose branch is merged into the folder go (`cleanTeamWorktrees`),
+ * unless the turn handed out a step (a `team_step` event), as a follow-up for one of them may still be on its way from
+ * the web; the next turn that hands out none cleans them. Null when nothing was looked at.
+ */
+export async function leadTurnWorktrees(prisma: Pick<PrismaClient, "workspaceJob" | "workspaceEvent">, userId: string, jobId: string): Promise<TeamWorktreeState[] | null> {
+  if (await prisma.workspaceEvent.count({ where: { jobId, kind: TEAM_STEP_EVENT } })) return null;
+  return cleanTeamWorktrees(prisma, userId, { merged: true });
 }
 
 /**

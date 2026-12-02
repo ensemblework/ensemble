@@ -16,7 +16,7 @@ import { createHttpHarness } from "../test/http.js";
 
 const h = await createHttpHarness();
 const db = h.prisma;
-const { keepCodeTurn, keepCodeTurnContext, prepareCodeTurn, codeTurnResultOf, keepCodeTurnResult } = await import("./code-turn.js");
+const { keepCodeTurn, keepCodeTurnContext, prepareCodeTurn, codeTurnResultOf, keepCodeTurnResult, settleCodeTurnSkills } = await import("./code-turn.js");
 const { completionOf, markAccepted, parseCompletion, saveCompletion, verifyRun } = await import("./completion.js");
 const { steerPrompt } = await import("./engine-watch.js");
 const { HANDOFF_CHARS, renderHandoff, parseHandoff } = await import("./handoff-record.js");
@@ -379,26 +379,38 @@ test("a run's minutes and turns have no limit of Ensemble's own: the old saved d
   assert.deepEqual([orchestration.maxMinutes, orchestration.maxTurns], [60, 40]);
 });
 
-test("a team's read-only role gets its own skills in its folder; in a folder shared read only they come in the packet; a worktree role is told its branch", async () => {
+test("read-only roles get their skills in the message and write nothing, side by side; a writer's role skills leave the folder with its turn", async () => {
   const { user, root, turn, base } = await setup("team-roles");
   const skill = await db.skill.create({ data: { userId: user.id, slug: "review-checklist", name: "Review checklist", description: "Use when reviewing a change.", body: "Run the tests, then read the diff line by line.", provenance: "library" } });
   const reviewer = { id: "r1", slug: "reviewer", name: "Reviewer", instructions: "Rank findings.", canEdit: false, skills: [{ id: skill.id, slug: skill.slug, name: skill.name, kind: "library" }], leadTaskId: randomUUID() };
   const readOnly = (job: Awaited<ReturnType<typeof turn>>): Ctx => ({ prisma: db, job, userId: user.id, root, secretEnv: {}, accessMode: "review" }) as unknown as Ctx;
+  // Two readers on one engine at once: each gets its role's skills, then Ensemble's, in its message; the folder is untouched.
   const one = await prepareCodeTurn(readOnly(await turn({ context: { role: reviewer, teamStep: true } })), { ...base, resume: null });
-  assert.ok(existsSync(join(root, ".claude", "skills", "owner-review-checklist", "SKILL.md")), "written for the reviewer, though the run reads only");
+  const two = await prepareCodeTurn(readOnly(await turn({ context: { role: { ...reviewer, id: "r2", name: "Bug triage", slug: "bug-triager" }, teamStep: true } })), { ...base, resume: null });
+  for (const built of [one, two]) {
+    assert.match(built.prompt, /This run is read only, so Ensemble writes nothing in its folder: your skills follow here[\s\S]*Review checklist:\nRun the tests, then read the diff line by line\./);
+    assert.ok((built.inline ?? []).length > 1, "the role's skill and Ensemble's own, for the run's record");
+    assert.equal(built.inline![0]!.name, "library-review-checklist");
+    assert.ok(built.inline!.slice(1).every((row) => row.source === "ensemble"));
+    assert.equal(built.skills, null);
+    assert.equal(built.afterTurn, null);
+  }
   assert.match(one.prompt, /You work as Reviewer on a team/);
-  assert.match(one.prompt, /```findings/);
-  assert.doesNotMatch(one.prompt, /Your role's skills follow here/);
+  assert.match(one.prompt, /```findings\n\{"severity": "<severity>", "file": "<path>", "line": <line number>, "text": "<the finding>"\}\n```/);
+  assert.ok(!existsSync(join(root, ".claude")), "nothing is written in the folder");
+  assert.ok(!existsSync(join(root, ".ensemble")), "not even the skills record");
 
-  const shared = await setup("team-roles-readonly");
-  const sharedSkill = await db.skill.create({ data: { userId: shared.user.id, slug: "review-checklist", name: "Review checklist", description: "Use when reviewing a change.", body: "Run the tests, then read the diff line by line.", provenance: "library" } });
-  const inShared = { ...reviewer, folderReadOnly: true, skills: [{ ...reviewer.skills[0]!, id: sharedSkill.id }] };
-  const two = await prepareCodeTurn(({ prisma: db, job: await shared.turn({ context: { role: inShared, teamStep: true } }), userId: shared.user.id, root: shared.root, secretEnv: {}, accessMode: "review" }) as unknown as Ctx, { ...shared.base, resume: null });
-  assert.ok(!existsSync(join(shared.root, ".claude")), "nothing is written in a folder shared read only");
-  assert.match(two.prompt, /Your role's skills follow here[\s\S]*Review checklist:\nRun the tests, then read the diff line by line\./);
+  // A writer's role skills are in the folder for its turn, and leave with it; the thread's and Ensemble's stay.
+  const builder = { id: "b1", slug: "builder", name: "Builder", leadTaskId: randomUUID(), skills: [{ id: skill.id, slug: skill.slug, name: skill.name, kind: "library" }] };
+  const writing = await prepareCodeTurn(({ prisma: db, job: await turn({ context: { role: builder, teamStep: true } }), userId: user.id, root, secretEnv: {}, accessMode: "read-write" }) as unknown as Ctx, { ...base, resume: null });
+  assert.ok(existsSync(join(root, ".claude", "skills", "library-review-checklist", "SKILL.md")), "the builder's own skill, for its turn");
+  assert.ok(writing.afterTurn?.length && writing.afterTurn.every((row) => row.name !== "library-review-checklist"));
+  await settleCodeTurnSkills({ root, job: { provider: "claude-code" } } as never, writing);
+  assert.ok(!existsSync(join(root, ".claude", "skills", "library-review-checklist")), "gone once its turn ends");
+  assert.ok(existsSync(join(root, ".claude", "skills", writing.afterTurn![0]!.name, "SKILL.md")), "Ensemble's own stay");
 
   const tree = await setup("team-roles-worktree");
-  const builder = { id: "b1", slug: "builder", name: "Builder", leadTaskId: randomUUID(), isolation: "worktree", worktree: { name: "team-aaaa-bbbb", branch: "team/builder-bbbb" } };
-  const three = await prepareCodeTurn(tree.ctx(await tree.turn({ context: { role: builder, teamStep: true } })), { ...tree.base, resume: null });
+  const worker = { id: "b1", slug: "builder", name: "Builder", leadTaskId: randomUUID(), isolation: "worktree", worktree: { name: "team-aaaa-bbbb", branch: "team/builder-bbbb" } };
+  const three = await prepareCodeTurn(tree.ctx(await tree.turn({ context: { role: worker, teamStep: true } })), { ...tree.base, resume: null });
   assert.match(three.prompt, /on the branch team\/builder-bbbb: commit your work there before you report/);
 });
