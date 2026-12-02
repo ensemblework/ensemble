@@ -67,6 +67,8 @@ import { runCredentials } from "../credentials/run-env.js";
 import { evidenceDir } from "../evidence/files.js";
 import { collectRunResult, RESULT_FILE } from "../evidence/run-tools.js";
 import { keepCodeTurn, keepCodeTurnContext, prepareCodeTurn, type CodeTurn } from "./code-turn.js";
+import { isTeamChildTurn, isTeamLeadTurn } from "../roles/orchestration.js";
+import { cleanTeamWorktrees, TEAM_WORKTREES_EVENT } from "../roles/team-worktrees.js";
 import { contextPart, instructionHash, keepRunContext, runContextOf, type RunSkill } from "./run-context.js";
 import { checkFolder, saveCompletion, settleTask, taskStatusAfter, verifiedReason, verifyRun, type Completion } from "./completion.js";
 import { BASELINE_EVENT, checkBaseline, checkChanges, earlierBaseline, END_EVENT, type CheckBaseline } from "./check-files.js";
@@ -1635,6 +1637,15 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
       return null;
     });
   }
+  // A team's lead turn ends: its roles' worktrees whose branches are merged into the folder go (the branches stay), and
+  // what became of each is kept for the Team panel (roles/team-worktrees.ts; a paired computer sends it with the turn).
+  if (codeAgent && isTeamLeadTurn(job.context) && outcome !== "interrupted") {
+    const trees = await cleanTeamWorktrees(prisma, userId, { merged: true }).catch((failure: unknown) => {
+      harnessWarn(failure, "could not clean the team's worktrees");
+      return [];
+    });
+    if (trees.length) await ctx.event(TEAM_WORKTREES_EVENT, { worktrees: trees }).catch(() => undefined);
+  }
   const reported = parseReport((await prisma.workspaceJob.findUnique({ where: { id: job.id }, select: { report: true } }).catch(() => null))?.report);
   const ended = taskStatusAfter({ outcome, markDone: job.markDone, checks: assigned ? (completion?.checks ?? null) : null, hasChecks: assigned && (acceptance.length > 0 || Boolean(reported?.checks?.some((check) => check.rerun))) });
 
@@ -1711,7 +1722,8 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
   const nodeRun = await prisma.nodeRun.findUnique({ where: { jobId: job.id }, select: { id: true } }).catch(() => null);
   // A Code tab thread's turn notifies only while the person is away from the Code tab, and opens the thread.
   if (codeTurnOf(job.context) && !nodeRun) {
-    if (outcome !== "cancelled") await noticeCodeTurn(prisma, { userId, taskId: job.taskId, title: job.task.title, summary, failed: outcome === "success" ? null : (error ?? summary) }).catch(() => undefined);
+    // A role's finished step goes to its lead, whose own reply notifies; one that failed notifies too.
+    if (outcome !== "cancelled" && !(outcome === "success" && isTeamChildTurn(job.context))) await noticeCodeTurn(prisma, { userId, taskId: job.taskId, title: job.task.title, summary, failed: outcome === "success" ? null : (error ?? summary) }).catch(() => undefined);
   } else if (outcome === "success" && !chat && moved && taskStatus === "waiting_approval" && !nodeRun) await noticeReadyForReview(prisma, { userId, taskId: job.taskId, title: job.task.title, summary, runId: run.id }).catch(() => undefined);
   if ((outcome !== "success" || ended.verified === "failed") && outcome !== "cancelled" && !nodeRun && !codeTurnOf(job.context)) await prisma.notification.create({
     data: {

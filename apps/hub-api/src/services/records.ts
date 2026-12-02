@@ -391,8 +391,12 @@ export async function trashTasks(tx: Tx, userId: string, ids: readonly string[],
     const missing = unique.length - existing.length;
     throw notFound(`${missing} of those ${unique.length} tasks ${missing === 1 ? "is" : "are"} not on the board (already in Trash, or a wrong id).`);
   }
-  await tx.task.updateMany({ where: { userId, id: { in: unique }, deletedAt: null }, data: { deletedAt: new Date() } });
-  const after = new Map((await tx.task.findMany({ where: { userId, id: { in: unique } } })).map((row) => [row.id, row]));
+  // A Code thread's team (roles/team-run.ts): its roles' child threads go with it, in the same Undo entry.
+  const threads = existing.filter((row) => row.sourceRef.startsWith(CODE_THREAD_PREFIX)).map((row) => row.id);
+  const children = threads.length ? await tx.task.findMany({ where: { userId, parentTaskId: { in: threads }, deletedAt: null, id: { notIn: unique } } }) : [];
+  const moved = [...existing, ...children];
+  await tx.task.updateMany({ where: { userId, id: { in: moved.map((row) => row.id) }, deletedAt: null }, data: { deletedAt: new Date() } });
+  const after = new Map((await tx.task.findMany({ where: { userId, id: { in: moved.map((row) => row.id) } } })).map((row) => [row.id, row]));
   const titles = existing.map((row) => row.title);
   await recordUndoBatch(tx, {
     userId,
@@ -400,7 +404,7 @@ export async function trashTasks(tx: Tx, userId: string, ids: readonly string[],
     kind: "delete",
     actor,
     subject: "task",
-    forward: existing.map((row) => ({
+    forward: moved.map((row) => ({
       op: "update" as const,
       model: "task" as const,
       id: row.id,

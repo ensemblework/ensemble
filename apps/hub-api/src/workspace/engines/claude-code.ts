@@ -115,7 +115,8 @@ export async function engineSandboxPaths(ctx: Pick<JobContext, "root" | "job" | 
   const access: OutsideAccess = ctx.job.unattended && chosen !== "none" && ctx.accessMode !== "review" ? "read-write" : chosen;
   // As Ensemble's own agent (`runWritable`): folders the person allowed, and in an unattended run the whole workspace.
   const shared = ctx.accessMode === "review" ? [] : [...(ctx.job.unattended ? await workspaceFolders() : []), ...(ctx.grants ?? [])].filter((folder) => !holdsProtected(folder));
-  return { access, writable: [...new Set([ctx.root, await cacheDir(), ...shared])] };
+  // A read-only run (`review`) writes nothing in its folder: only the agent's caches stay writable.
+  return { access, writable: [...new Set([...(ctx.accessMode === "review" ? [] : [ctx.root]), await cacheDir(), ...shared])] };
 }
 
 /**

@@ -24,9 +24,10 @@ import { profileInstructionsOf } from "../workspace/code-turn.js";
 import { GuardError, workspaceRoot } from "../workspace/guard.js";
 import { repeatAssignment } from "../workspace/repeat.js";
 import { OUTSIDE_TOOL, RUN_RULE_SOURCE } from "../workspace/tools.js";
-import { codeTurnOf, outsideAccessOf } from "../workspace/trust.js";
-import { prepareWorktree } from "../workspace/worktrees.js";
+import { codeTurnOf, outsideAccessOf, type OutsideAccess } from "../workspace/trust.js";
+import { commonDir, prepareWorktree, worktreePath } from "../workspace/worktrees.js";
 import { jobTeam } from "./team.js";
+import { TEAM_WORKTREES_EVENT, type TeamWorktreeState } from "./team-worktrees.js";
 import {
   bareTitle,
   childRoleOf,
@@ -38,6 +39,7 @@ import {
   isLive,
   isTeamLeadTurn,
   MAX_RUNNING_CHILDREN,
+  MAX_STEPS_PER_MESSAGE,
   MAX_WAKES,
   MessageRoleInput,
   modelId,
@@ -67,6 +69,16 @@ export const isTeamTool = (name: string): name is TeamToolName => (TEAM_TOOLS as
 
 /** The lead's plan as `ensemble_team {plan}` last kept it: an event on the lead's run. */
 export const TEAM_PLAN_EVENT = "team_plan";
+/** The person stopped the team's work (Stop team, stopping the lead, deleting its thread): an event on the lead's latest run. */
+export const TEAM_STOP_EVENT = "team_stop";
+/** A wake that could not be made, by its operation id: an event on the lead's latest run, for the notice and the retry. */
+export const WAKE_FAILED_EVENT = "team_wake_failed";
+/** The lead's turns read for a wake or the Team panel: the latest ones. */
+const TURN_WINDOW = 400;
+/** The children's runs read for a wake or the Team panel: the latest ones. */
+const RUN_WINDOW = 2000;
+/** A wake that failed is tried again only after this long. */
+const WAKE_RETRY_MS = 30 * 60_000;
 
 type Db = PrismaClient;
 
@@ -112,15 +124,61 @@ async function placeProblem(prisma: Db, lead: WorkspaceJob, role: TeamRole): Pro
   return roleTargetProblem({ role, agents: await localAgents(), computer: "this computer" });
 }
 
-/** The child's first turn: the role's agent, model and effort (the lead's when it names none) in the lead's place and mode. */
+const MODE_RANK = { ask: 0, review: 1, unattended: 2 } as const;
+const DELIVERY_RANK = { local: 0, commit: 1, push: 2 } as const;
+const OUTSIDE_RANK: Record<OutsideAccess, number> = { none: 0, read: 1, "read-write": 2 };
+type Mode = keyof typeof MODE_RANK;
+const narrower = <T extends string>(rank: Record<T, number>, a: T, b: T): T => (rank[a] <= rank[b] ? a : b);
+const lower = (a: number | null | undefined, b: number | null | undefined) => (a && b ? Math.min(a, b) : (a ?? b ?? undefined));
+
+/** The lead's turn as a child's ceiling: its mode, file access, internet, git limit, sandbox, apps, secrets and limits. */
+export type LeadLimits = Pick<WorkspaceJob, "unattended" | "accessMode" | "networkAccess" | "delivery" | "askBeforePublish" | "useCredentials" | "executionMode" | "maxMinutes" | "maxTurns" | "maxToolCalls" | "context">;
+
+const leadMode = (lead: Pick<WorkspaceJob, "unattended" | "accessMode">): Mode => (lead.unattended ? "unattended" : lead.accessMode === "auto" ? "review" : "ask");
+
+/**
+ * A child's turn no broader than the lead's turn that sends it, field by field: the narrower mode, read only when the
+ * role may not change files or either is read only, the internet and the person's git sign-in only when both have
+ * them, the narrower git limit, asking before publishing and the sandbox when either has them, every app either has
+ * off, only the secrets both may use, the narrower outside-folder access and the lower limits. Every turn Ensemble
+ * starts in a child (`ensemble_delegate`, `ensemble_message_role`) goes through it, against the lead's turn as it is now.
+ */
+export function clampToLead(assign: AssignInput, lead: LeadLimits, role: { canEdit: boolean }): AssignInput {
+  const childMode: Mode = assign.mode ?? (assign.unattended ? "unattended" : "ask");
+  const readOnly = !role.canEdit || lead.accessMode === "review" || assign.accessMode === "review";
+  const context = (lead.context ?? {}) as { secrets?: unknown };
+  const leadSecrets = Array.isArray(context.secrets) ? context.secrets.filter((name): name is string => typeof name === "string") : null;
+  const secrets = leadSecrets && assign.secrets ? assign.secrets.filter((name) => leadSecrets.includes(name)) : (leadSecrets ?? assign.secrets);
+  const leadOutside = outsideAccessOf(lead.context);
+  const outside = leadOutside && assign.outsideAccess ? narrower(OUTSIDE_RANK, leadOutside, assign.outsideAccess) : (leadOutside ?? assign.outsideAccess);
+  const toolsOff = [...new Set([...(assign.toolsOff ?? []), ...jobToolsOff(lead.context)])];
+  return Assign.parse({
+    ...assign,
+    mode: narrower(MODE_RANK, childMode, leadMode(lead)),
+    unattended: false,
+    accessMode: readOnly ? "review" : "read-write",
+    delivery: readOnly ? "local" : narrower(DELIVERY_RANK, assign.delivery, lead.delivery as keyof typeof DELIVERY_RANK),
+    askBeforePublish: assign.askBeforePublish || lead.askBeforePublish,
+    useCredentials: assign.useCredentials && lead.useCredentials && !readOnly,
+    network: (assign.network ?? lead.networkAccess) && lead.networkAccess,
+    sandbox: lead.executionMode === "sandbox" ? true : assign.sandbox,
+    ...(outside ? { outsideAccess: outside } : {}),
+    ...(lower(assign.maxMinutes, lead.maxMinutes) ? { maxMinutes: lower(assign.maxMinutes, lead.maxMinutes) } : {}),
+    ...(lower(assign.maxTurns, lead.maxTurns) ? { maxTurns: lower(assign.maxTurns, lead.maxTurns) } : {}),
+    maxToolCalls: lower(assign.maxToolCalls, lead.maxToolCalls) ?? lead.maxToolCalls,
+    ...(toolsOff.length ? { toolsOff } : {}),
+    ...(secrets ? { secrets } : {}),
+  });
+}
+
+/** The child's first turn: the role's agent, model and effort (the lead's when it names none) in the lead's place, clamped to the lead. */
 function childAssign(lead: WorkspaceJob, role: TeamRole, input: { taskId: string; folder: string; instructions: string }): AssignInput {
   const own = Boolean(role.agent);
   const engine = (role.agent ?? lead.provider) as CodeEngine;
   const model = own ? modelId(role.model) : modelId(lead.model);
   const effort = own ? role.effort : lead.reasoningEffort;
-  const context = (lead.context ?? {}) as { secrets?: unknown; contextTier?: unknown; fast?: unknown };
-  const readOnly = !role.canEdit || lead.accessMode === "review";
-  return Assign.parse({
+  const context = (lead.context ?? {}) as { contextTier?: unknown; fast?: unknown };
+  const base = Assign.parse({
     taskId: input.taskId,
     kind: "code",
     chat: true,
@@ -135,22 +193,16 @@ function childAssign(lead: WorkspaceJob, role: TeamRole, input: { taskId: string
     folder: input.folder,
     branchMode: "as-is",
     markDone: false,
-    // Never broader than the lead's: its mode, its git limit, its sandbox and network; a role that may not change files reads only.
-    mode: lead.unattended ? "unattended" : lead.accessMode === "auto" ? "review" : "ask",
-    accessMode: readOnly ? "review" : "read-write",
-    delivery: readOnly ? "local" : lead.delivery,
-    askBeforePublish: lead.askBeforePublish,
-    useCredentials: lead.useCredentials && !readOnly,
-    sandbox: lead.executionMode === "sandbox",
-    network: lead.networkAccess,
-    ...(outsideAccessOf(lead.context) ? { outsideAccess: outsideAccessOf(lead.context)! } : {}),
-    ...(lead.maxMinutes ? { maxMinutes: lead.maxMinutes } : {}),
-    ...(lead.maxTurns ? { maxTurns: lead.maxTurns } : {}),
-    maxToolCalls: lead.maxToolCalls,
-    ...(jobToolsOff(lead.context).length ? { toolsOff: jobToolsOff(lead.context) } : {}),
-    ...(Array.isArray(context.secrets) ? { secrets: context.secrets } : {}),
+    delivery: lead.delivery,
+    mode: leadMode(lead),
     ...(profileInstructionsOf(lead.context) ? { profileInstructions: profileInstructionsOf(lead.context)! } : {}),
   });
+  return clampToLead(base, lead, role);
+}
+
+/** The next turn of a child thread: its session goes on, with the lead's message, clamped to the lead's turn as it is now. */
+function nextChildTurn(last: WorkspaceJob, lead: WorkspaceJob, role: { canEdit: boolean }, instructions: string): AssignInput {
+  return clampToLead(nextTurn(last, instructions), lead, role);
 }
 
 /** The next turn of a thread: its last turn's agent, model, place and mode, continuing its session, with a new message. */
@@ -170,6 +222,28 @@ function nextTurn(last: WorkspaceJob, instructions: string): AssignInput {
     ...(Array.isArray(context.secrets) ? { secrets: context.secrets } : {}),
     ...(profileInstructionsOf(last.context) ? { profileInstructions: profileInstructionsOf(last.context)! } : {}),
   });
+}
+
+/** The lead thread's latest turns, oldest first, and whether older ones were left out. */
+async function latestTurns(prisma: Db, userId: string, taskId: string): Promise<{ turns: WorkspaceJob[]; truncated: boolean }> {
+  const rows = await prisma.workspaceJob.findMany({ where: { userId, taskId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: TURN_WINDOW });
+  return { turns: rows.reverse(), truncated: rows.length === TURN_WINDOW };
+}
+
+/** The person's stops of a lead's team, from its turns' events. */
+async function teamStops(prisma: Db, turnIds: readonly string[]): Promise<Date[]> {
+  if (!turnIds.length) return [];
+  const rows = await prisma.workspaceEvent.findMany({ where: { jobId: { in: [...turnIds] }, kind: TEAM_STOP_EVENT }, select: { createdAt: true } });
+  return rows.map((row) => row.createdAt);
+}
+
+/**
+ * The person stopped the team's work (`reason`: Stop team, the lead stopped, its thread deleted): kept on the lead's
+ * latest turn, so every role's run made before it is closed and no later wake carries it (`teamClosedAt`).
+ */
+export async function recordTeamStop(prisma: Db, userId: string, leadTaskId: string, reason: "team" | "lead" | "deleted"): Promise<void> {
+  const latest = await prisma.workspaceJob.findFirst({ where: { userId, taskId: leadTaskId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { id: true } });
+  if (latest) await prisma.workspaceEvent.create({ data: { jobId: latest.id, kind: TEAM_STOP_EVENT, data: { reason } } });
 }
 
 /** Children of a lead at work or waiting to start (queued, claimed, running, waiting for the person or stopping). */
@@ -193,8 +267,18 @@ async function delegate(prisma: Db, lead: WorkspaceJob, snapshot: TeamSnapshot, 
   if (!folder) return { error: "A team works in the thread's folder, and this thread has none. Do the step yourself, or ask the person to open the thread in a folder." };
   const problem = await placeProblem(prisma, lead, role);
   if (problem) return { error: problem };
+  // At most so many steps since the person's last message, so a lead cannot fan out without end.
+  const { turns } = await latestTurns(prisma, lead.userId, leadTask.id);
+  const since = [...turns].reverse().find((turn) => !teamWakeOf(turn.context))?.createdAt ?? null;
+  const steps = await prisma.task.count({ where: { userId: lead.userId, parentTaskId: leadTask.id, ...(since ? { createdAt: { gte: since } } : {}) } });
+  if (steps >= MAX_STEPS_PER_MESSAGE) return { error: `You have handed out ${steps} steps since the person's last message, the most a team takes. Finish with what the roles reported, or send a follow-up to one of their threads with ensemble_message_role.` };
   const taskId = randomUUID();
-  const worktree = input.isolation === "worktree" ? { name: `team-${lead.taskId.slice(0, 8)}-${taskId.slice(0, 8)}`, branch: `team/${role.slug.slice(0, 40)}-${taskId.slice(0, 8)}` } : null;
+  const probe = childAssign(lead, role, { taskId, folder, instructions: input.task });
+  // A read-only role reads the shared folder; a worktree is for a role that commits its work on its branch.
+  const readOnly = probe.accessMode === "review";
+  if (input.isolation === "worktree" && !readOnly && probe.delivery === "local") return { error: 'A role in its own worktree commits its work on its branch, and this thread allows no commits (its git limit is "local"). Delegate with isolation "shared", or ask the person to allow commits.' };
+  const isolation = readOnly ? "shared" : input.isolation;
+  const worktree = isolation === "worktree" ? { name: `team-${lead.taskId.slice(0, 8)}-${taskId.slice(0, 8)}`, branch: `team/${role.slug.slice(0, 40)}-${taskId.slice(0, 8)}` } : null;
   let place = folder;
   let gitDir: string | null = null;
   if (worktree && !lead.deviceId) {
@@ -209,7 +293,7 @@ async function delegate(prisma: Db, lead: WorkspaceJob, snapshot: TeamSnapshot, 
   }
   const title = (input.title?.trim() || threadTitle(input.task) || role.name).slice(0, 160);
   await prisma.task.create({ data: { id: taskId, userId: lead.userId, title: childTitle(role.name, title), owner: "agent", status: "todo", sourceKind: "other", sourceRef: leadTask.sourceRef, createdBy: "agent", parentTaskId: leadTask.id } });
-  const childRole: ChildRole = { id: role.id, slug: role.slug, name: role.name, summary: role.summary, instructions: role.instructions, canEdit: role.canEdit, skills: role.skills, leadTaskId: leadTask.id, isolation: input.isolation, worktree };
+  const childRole: ChildRole = { id: role.id, slug: role.slug, name: role.name, summary: role.summary, instructions: role.instructions, canEdit: role.canEdit, skills: role.skills, leadTaskId: leadTask.id, isolation, folderReadOnly: lead.accessMode === "review", worktree };
   const before = await runningChildren(prisma, lead.userId, leadTask.id);
   let jobId: string;
   try {
@@ -229,6 +313,7 @@ async function delegate(prisma: Db, lead: WorkspaceJob, snapshot: TeamSnapshot, 
     role: role.name,
     status: before >= MAX_RUNNING_CHILDREN ? "waiting" : "queued",
     ...(worktree ? { branch: worktree.branch } : {}),
+    ...(isolation !== input.isolation ? { isolation, note: "A read-only role reads the shared folder: it gets no worktree." } : {}),
     next: before >= MAX_RUNNING_CHILDREN ? `It starts when one of the ${MAX_RUNNING_CHILDREN} roles at work finishes. End your turn: Ensemble wakes you with the reports.` : "End your turn when you have delegated what can start now: Ensemble wakes you with the reports. Do not poll.",
   };
 }
@@ -237,16 +322,30 @@ async function messageRole(prisma: Db, lead: WorkspaceJob, input: { id: string; 
   if (lead.cancelRequestedAt) return { error: "The person stopped this turn, so nothing more starts from it." };
   const child = await prisma.task.findFirst({ where: { id: input.id, userId: lead.userId, parentTaskId: lead.taskId, deletedAt: null }, select: { id: true } });
   if (!child) return { error: "That is not one of your team's threads. ensemble_team lists them." };
-  const last = await prisma.workspaceJob.findFirst({ where: { taskId: child.id, userId: lead.userId }, orderBy: { createdAt: "desc" } });
+  const last = await prisma.workspaceJob.findFirst({ where: { taskId: child.id, userId: lead.userId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
   const role = childRoleOf(last?.context);
   if (!last || !role) return { error: "That thread has no turn to continue." };
+  // On this computer a worktree removed once its branch was merged is made again from that branch.
+  if (role.worktree && !lead.deviceId) {
+    const folder = await threadFolder(prisma, lead);
+    const path = worktreePath(await workspaceRoot(), role.worktree.name);
+    if (folder && !(await commonDir(lead.userId, path))) {
+      const made = await prepareWorktree({ userId: lead.userId, folder, workspace: await workspaceRoot(), spec: role.worktree }).catch(() => null);
+      if (!made) return { error: `The worktree of that thread is gone and could not be made again from its branch ${role.worktree.branch}.` };
+    }
+  }
   let jobId: string;
   try {
-    const created = await createJob(prisma, lead.userId, nextTurn(last, input.message), { parentJobId: lead.id, actor: "agent", context: { role, teamStep: true } as Prisma.InputJsonValue });
+    const created = await createJob(prisma, lead.userId, nextChildTurn(last, lead, role, input.message), { parentJobId: lead.id, actor: "agent", context: { role, teamStep: true } as Prisma.InputJsonValue });
     if (!created) throw new Error("That thread is gone.");
     jobId = created.jobId;
   } catch (error) {
     return { error: failure(error) };
+  }
+  // Its commits land in the repository's own git folder, which every worktree shares.
+  if (role.worktree && !lead.deviceId) {
+    const gitDir = await commonDir(lead.userId, worktreePath(await workspaceRoot(), role.worktree.name));
+    if (gitDir) await prisma.decisionRule.create({ data: { userId: lead.userId, source: RUN_RULE_SOURCE, toolName: OUTSIDE_TOOL, pattern: gitDir, decision: "allow", sessionId: jobId } });
   }
   await appendLedger({ userId: lead.userId, actor: "agent", action: "code.team_message", taskId: child.id, payload: { lead: lead.taskId, leadJobId: lead.id, jobId } });
   return { id: child.id, role: role.name, status: isLive(last.status) ? "queued after its current turn" : "queued", next: "End your turn: Ensemble wakes you with the report." };
@@ -258,7 +357,9 @@ async function messageRole(prisma: Db, lead: WorkspaceJob, input: { id: string; 
  */
 export async function answerTeamTool(prisma: Db, lead: WorkspaceJob, name: TeamToolName, args: Record<string, unknown>): Promise<string> {
   const snapshot = isTeamLeadTurn(lead.context) ? teamSnapshotOf(lead.context) : null;
-  if (!snapshot) return text({ error: "Only a thread's lead with its team on hands work to roles. Do the work yourself." });
+  // A role's own thread never leads a team, however its turn was sent (one level only).
+  const thread = snapshot ? await prisma.task.findFirst({ where: { id: lead.taskId, userId: lead.userId }, select: { parentTaskId: true } }) : null;
+  if (!snapshot || !thread || thread.parentTaskId || lead.runnerAccountId) return text({ error: "Only a thread's lead with its team on hands work to roles. Do the work yourself." });
   if (name === "ensemble_delegate") {
     const parsed = DelegateInput.safeParse(args);
     return text(parsed.success ? await delegate(prisma, lead, snapshot, parsed.data) : { error: inputProblem(parsed.error) });
@@ -304,22 +405,32 @@ export async function settleTeam(prisma: Db, jobId: string): Promise<void> {
   if (lead) await wakeLead(prisma, job.userId, lead);
 }
 
+/** The children of a lead thread and their latest runs, oldest first. */
+async function childRunsOf(prisma: Db, userId: string, leadTaskId: string) {
+  const childTasks = await prisma.task.findMany({ where: { userId, parentTaskId: leadTaskId, deletedAt: null }, select: { id: true, title: true, updatedAt: true }, orderBy: { createdAt: "asc" } });
+  const runs = childTasks.length ? (await prisma.workspaceJob.findMany({ where: { userId, taskId: { in: childTasks.map((row) => row.id) } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: RUN_WINDOW })).reverse() : [];
+  return { childTasks, runs };
+}
+
 async function wakeLead(prisma: Db, userId: string, leadTaskId: string): Promise<void> {
   const leadTask = await prisma.task.findFirst({ where: { id: leadTaskId, userId, deletedAt: null }, select: { id: true, title: true } });
   if (!leadTask) return;
-  const turns = await prisma.workspaceJob.findMany({ where: { userId, taskId: leadTaskId }, orderBy: { createdAt: "asc" }, take: 400 });
-  const childTasks = await prisma.task.findMany({ where: { userId, parentTaskId: leadTaskId, deletedAt: null }, select: { id: true, title: true }, orderBy: { createdAt: "asc" } });
-  const runs = childTasks.length ? await prisma.workspaceJob.findMany({ where: { userId, taskId: { in: childTasks.map((row) => row.id) } }, orderBy: { createdAt: "asc" } }) : [];
+  const { turns, truncated } = await latestTurns(prisma, userId, leadTaskId);
+  if (!turns.length) return;
+  const { childTasks, runs } = await childRunsOf(prisma, userId, leadTaskId);
   const decision = wakeDecision({
-    turns: turns.map((turn) => ({ id: turn.id, status: turn.status, wake: teamWakeOf(turn.context) })),
-    children: childTasks.map((child) => ({ taskId: child.id, runs: runs.filter((run) => run.taskId === child.id).map((run) => ({ id: run.id, status: run.status })) })),
+    turns: turns.map((turn) => ({ id: turn.id, status: turn.status, wake: teamWakeOf(turn.context), team: Boolean(teamSnapshotOf(turn.context)), createdAt: turn.createdAt })),
+    children: childTasks.map((child) => ({ taskId: child.id, runs: runs.filter((run) => run.taskId === child.id).map((run) => ({ id: run.id, status: run.status, createdAt: run.createdAt })) })),
+    stops: await teamStops(prisma, turns.map((turn) => turn.id)),
+    // Runs older than the turns read are not this round's.
+    since: truncated ? turns[0]!.createdAt : null,
   });
   if (decision.kind === "wait" || decision.kind === "none") return;
   const last = turns.at(-1)!;
   const lastPerson = [...turns].reverse().find((turn) => !teamWakeOf(turn.context)) ?? turns[0]!;
   const url = `/code?view=agent&thread=${encodeURIComponent(leadTaskId)}`;
-  const subject = `team:${leadTaskId}`;
   if (decision.kind === "cap") {
+    const subject = `team:${leadTaskId}`;
     const told = await prisma.notification.findFirst({ where: { userId, subject, createdAt: { gte: lastPerson.createdAt } }, select: { id: true } });
     if (!told) {
       await prisma.notification.create({ data: { userId, kind: "agent", title: `Team paused: ${leadTask.title}`.slice(0, 200), body: `Ensemble woke the lead ${decision.wakes} times since your last message. Read the roles' reports, then message the lead to go on.`, url, subject } });
@@ -330,6 +441,12 @@ async function wakeLead(prisma: Db, userId: string, leadTaskId: string): Promise
   // The team the round ran with; a team the person turned off since wakes no one.
   const snapshot = teamSnapshotOf(last.context);
   if (!snapshot || childRoleOf(last.context)) return;
+  const covers = decision.reports.flatMap((report) => report.covers).sort();
+  const operationId = `team-wake:${leadTaskId}:${createHash("sha256").update(covers.join(",")).digest("hex").slice(0, 32)}`;
+  // A wake that failed for these reports is tried again only after a while, not at every sweep.
+  const failed = await prisma.workspaceEvent.findMany({ where: { jobId: { in: turns.map((turn) => turn.id) }, kind: WAKE_FAILED_EVENT }, orderBy: { sequence: "desc" }, take: 20, select: { createdAt: true, data: true } });
+  const before = failed.filter((row) => (row.data as { operationId?: unknown } | null)?.operationId === operationId);
+  if (before[0] && Date.now() - before[0].createdAt.getTime() < WAKE_RETRY_MS) return;
   const owner = firstName((await prisma.user.findUnique({ where: { id: userId }, select: { name: true } }))?.name);
   const byId = new Map(runs.map((run) => [run.id, run]));
   const entries = decision.reports.map((report) => {
@@ -338,8 +455,6 @@ async function wakeLead(prisma: Db, userId: string, leadTaskId: string): Promise
     const body = reportText(run);
     return { taskId: report.taskId, role: role?.name ?? "A role", runsOn: runsOnLabel(run.provider, run.model), outcome: runOutcome(run), text: body, findings: parseFindings(body) };
   });
-  const covers = decision.reports.flatMap((report) => report.covers).sort();
-  const operationId = `team-wake:${leadTaskId}:${createHash("sha256").update(covers.join(",")).digest("hex").slice(0, 32)}`;
   try {
     const created = await createJob(prisma, userId, { ...nextTurn(last, wakeMessage({ owner, round: decision.round, entries })), ...(jobTeam(last.context) ? { team: jobTeam(last.context)! } : {}) }, {
       operationId,
@@ -350,26 +465,57 @@ async function wakeLead(prisma: Db, userId: string, leadTaskId: string): Promise
   } catch (error) {
     // Another caller woke it first with the same reports.
     if ((error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") || /unique constraint|operation_id/i.test(failure(error))) return;
-    await appendLedger({ userId, actor: "system", action: "code.team_wake_failed", taskId: leadTaskId, payload: { error: failure(error).slice(0, 500) } });
-    await prisma.notification.create({ data: { userId, kind: "agent", title: `Team finished, the lead did not start: ${leadTask.title}`.slice(0, 200), body: failure(error).slice(0, 300), url, subject } });
+    const reason = failure(error).slice(0, 500);
+    await prisma.workspaceEvent.create({ data: { jobId: last.id, kind: WAKE_FAILED_EVENT, data: { operationId, error: reason } } });
+    await appendLedger({ userId, actor: "system", action: "code.team_wake_failed", taskId: leadTaskId, payload: { operationId, error: reason } });
+    // Said once for these reports, under a subject of its own (the 30-wake notice keeps `team:<thread>`).
+    if (!before.length) {
+      const subject = `team-wake-failed:${leadTaskId}`;
+      await prisma.notification.create({ data: { userId, kind: "agent", title: `Team finished, the lead did not start: ${leadTask.title}`.slice(0, 200), body: reason.slice(0, 300), url, subject } });
+      sseHub.publish(userId, { event: "notification", data: { subject } });
+    }
   }
 }
 
 /**
- * Leads with a child run that ended in the last two hours, settled again: a wake missed because this Ensemble
- * restarted between a run's end and its wake is made now (`settleTeam` is idempotent). The scheduler runs it,
- * over the child threads of the last week (`Task.parentTaskId` is indexed).
+ * Leads whose team may owe them a wake, settled again: a lead thread with a child run or a turn of its own that ended
+ * in the last two hours, so a wake missed when this Ensemble restarted between a run's end and its wake is made now
+ * (`settleTeam` is idempotent and backs off after a failure). The scheduler runs it over the child threads of the last
+ * week (`Task.parentTaskId` is indexed), newest first, page by page.
  */
 export async function sweepTeams(prisma: Db, now = new Date()): Promise<void> {
-  const children = await prisma.task.findMany({ where: { parentTaskId: { not: null }, deletedAt: null, createdAt: { gte: new Date(now.getTime() - 7 * 86_400_000) } }, select: { id: true, userId: true, parentTaskId: true }, take: 2000 });
-  if (!children.length) return;
-  const ended = await prisma.workspaceJob.findMany({
-    where: { userId: { in: [...new Set(children.map((row) => row.userId))] }, taskId: { in: children.map((row) => row.id) }, finishedAt: { gte: new Date(now.getTime() - 2 * 3600_000) } },
-    select: { taskId: true },
-  });
-  const ids = new Set(ended.map((row) => row.taskId));
-  const leads = new Map(children.filter((row) => ids.has(row.id)).map((row) => [`${row.userId}:${row.parentTaskId}`, { userId: row.userId, lead: row.parentTaskId! }]));
+  const since = new Date(now.getTime() - 2 * 3600_000);
+  const leads = new Map<string, { userId: string; lead: string }>();
+  let cursor: string | null = null;
+  for (let page = 0; page < 20; page += 1) {
+    const children: Array<{ id: string; userId: string; parentTaskId: string | null }> = await prisma.task.findMany({
+      where: { parentTaskId: { not: null }, deletedAt: null, createdAt: { gte: new Date(now.getTime() - 7 * 86_400_000) } },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 500,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      select: { id: true, userId: true, parentTaskId: true },
+    });
+    if (!children.length) break;
+    cursor = children.at(-1)!.id;
+    for (const userId of new Set(children.map((row) => row.userId))) {
+      const mine = children.filter((row) => row.userId === userId);
+      const threads = [...new Set([...mine.map((row) => row.id), ...mine.map((row) => row.parentTaskId!)])];
+      const ended = await prisma.workspaceJob.findMany({ where: { userId, taskId: { in: threads }, finishedAt: { gte: since } }, select: { taskId: true } });
+      const touched = new Set(ended.map((row) => row.taskId));
+      for (const row of mine) if (touched.has(row.id) || touched.has(row.parentTaskId!)) leads.set(`${userId}:${row.parentTaskId}`, { userId, lead: row.parentTaskId! });
+    }
+    if (children.length < 500) break;
+  }
   for (const { userId, lead } of leads.values()) await wakeLead(prisma, userId, lead).catch(() => undefined);
+}
+
+/**
+ * After a task went to Trash: a Code thread that led a team took its roles' threads with it (`softDelete`); those at
+ * work stop, and the stop is kept, so nothing from them wakes the thread if it is restored. Anything else: nothing.
+ */
+export async function afterThreadDeleted(app: FastifyInstance, userId: string, taskId: string): Promise<void> {
+  if (!(await app.prisma.task.count({ where: { userId, parentTaskId: taskId } }))) return;
+  await stopTeam(app, userId, taskId, "deleted");
 }
 
 /** The live runs of a lead thread's children: what "Stop team" and stopping the lead stop. */
@@ -380,10 +526,15 @@ export async function liveChildRuns(prisma: Db, userId: string, leadTaskId: stri
   return live.map((row) => row.id);
 }
 
-/** Stops a lead thread's children (not the lead); the number of runs asked to stop. */
-export async function stopTeam(app: FastifyInstance, userId: string, leadTaskId: string): Promise<number> {
+/**
+ * Stops a lead thread's children (not the lead) and records the person's stop (`reason`), so the stopped round wakes
+ * no one now or later; the number of runs asked to stop.
+ */
+export async function stopTeam(app: FastifyInstance, userId: string, leadTaskId: string, reason: "team" | "lead" | "deleted" = "team"): Promise<number> {
   const { stopJob } = await import("../workspace/worker.js");
   const ids = await liveChildRuns(app.prisma, userId, leadTaskId);
+  const children = await app.prisma.task.count({ where: { userId, parentTaskId: leadTaskId } });
+  if (children) await recordTeamStop(app.prisma, userId, leadTaskId, reason);
   for (const id of ids) await stopJob(app, userId, id);
   return ids.length;
 }
@@ -402,7 +553,13 @@ export type TeamChild = {
   /** Its turns so far: the first step is round 1, each follow-up from the lead one more. */
   round: number;
   isolation: "shared" | "worktree";
+  /** Its branch, for a role in its own worktree. */
   branch: string | null;
+  /**
+   * Its worktree, for a role in one: `active` while it is there, `removed` once its branch was merged (the branch
+   * stays), `kept` with the reason (its branch not merged yet, changes not committed). Read as the lead's turns end.
+   */
+  worktree: { name: string; branch: string; state: "active" | "kept" | "removed"; reason: string | null } | null;
   report: string | null;
   jobId: string | null;
   updatedAt: string;
@@ -422,22 +579,32 @@ const lineOf = (value: string | null | undefined) => value?.split("\n").map((lin
 
 /**
  * What the Agents tab shows of a lead thread's team: its children, the lead's plan and the roles' reports, newest
- * first; null for a thread that never led one. `runs`: the thread's own runs, oldest first, when the caller has them.
+ * first; null for a thread that never led one. `runs`: the thread's latest runs, oldest first, when the caller has them.
  */
 export async function teamView(prisma: Db, userId: string, taskId: string, runs?: ReadonlyArray<{ id: string; context: unknown }>): Promise<TeamView | null> {
-  const children = await prisma.task.findMany({ where: { userId, parentTaskId: taskId, deletedAt: null }, orderBy: { createdAt: "asc" }, take: 50, select: { id: true, title: true, updatedAt: true } });
-  const leadRuns = runs ?? (await prisma.workspaceJob.findMany({ where: { userId, taskId }, orderBy: { createdAt: "asc" }, take: 400, select: { id: true, context: true } }));
+  const children = await prisma.task.findMany({ where: { userId, parentTaskId: taskId, deletedAt: null }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 50, select: { id: true, title: true, updatedAt: true } }).then((rows) => rows.reverse());
+  const leadRuns = runs ?? (await latestTurns(prisma, userId, taskId)).turns;
   const led = leadRuns.some((run) => teamSnapshotOf(run.context));
   if (!children.length && !led) return null;
-  const planEvent = led ? await prisma.workspaceEvent.findFirst({ where: { jobId: { in: leadRuns.map((run) => run.id) }, kind: TEAM_PLAN_EVENT }, orderBy: { sequence: "desc" } }) : null;
+  const ids = leadRuns.map((run) => run.id);
+  const planEvent = led ? await prisma.workspaceEvent.findFirst({ where: { jobId: { in: ids }, kind: TEAM_PLAN_EVENT }, orderBy: { sequence: "desc" } }) : null;
   const plan = TeamPlan.safeParse((planEvent?.data as { steps?: unknown } | null)?.steps);
   const wakes = { count: wakesSincePerson(leadRuns.map((run) => Boolean(teamWakeOf(run.context)))), max: MAX_WAKES };
+  // What became of the team's worktrees, as the lead's turns last found them (team-worktrees.ts).
+  const trees = new Map<string, TeamWorktreeState>();
+  for (const event of led ? await prisma.workspaceEvent.findMany({ where: { jobId: { in: ids }, kind: TEAM_WORKTREES_EVENT }, orderBy: { sequence: "asc" }, select: { data: true } }) : []) {
+    const rows = (event.data as { worktrees?: unknown } | null)?.worktrees;
+    for (const row of Array.isArray(rows) ? (rows as TeamWorktreeState[]) : []) if (row && typeof row.name === "string") trees.set(row.name, row);
+  }
   const childRuns = children.length
-    ? await prisma.workspaceJob.findMany({
-        where: { userId, taskId: { in: children.map((row) => row.id) } },
-        orderBy: { createdAt: "asc" },
-        select: { id: true, taskId: true, status: true, provider: true, model: true, progress: true, summary: true, error: true, report: true, startedAt: true, createdAt: true, finishedAt: true, context: true },
-      })
+    ? (
+        await prisma.workspaceJob.findMany({
+          where: { userId, taskId: { in: children.map((row) => row.id) } },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          take: RUN_WINDOW,
+          select: { id: true, taskId: true, status: true, provider: true, model: true, progress: true, summary: true, error: true, report: true, startedAt: true, createdAt: true, finishedAt: true, context: true },
+        })
+      ).reverse()
     : [];
   const asks = childRuns.length ? await prisma.agentDecision.findMany({ where: { userId, status: "pending", sessionId: { in: childRuns.map((run) => run.id) }, expiresAt: { gt: new Date() } }, orderBy: { requestedAt: "asc" }, select: { sessionId: true, title: true, detail: true } }) : [];
   const askOf = new Map<string, string>();
@@ -473,6 +640,7 @@ export async function teamView(prisma: Db, userId: string, taskId: string, runs?
       round: own.length,
       isolation: role?.isolation ?? "shared",
       branch: role?.worktree?.branch ?? null,
+      worktree: role?.worktree ? { name: role.worktree.name, branch: role.worktree.branch, state: (trees.get(role.worktree.name)?.state ?? "active") as "active" | "kept" | "removed", reason: trees.get(role.worktree.name)?.reason ?? null } : null,
       report: done,
       jobId: last?.id ?? null,
       updatedAt: new Date(Math.max(child.updatedAt.getTime(), ...(last ? [(last.finishedAt ?? last.startedAt ?? last.createdAt).getTime()] : []))).toISOString(),

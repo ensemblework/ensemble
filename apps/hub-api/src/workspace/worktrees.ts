@@ -46,7 +46,7 @@ async function usableRepository(userId: string, folder: string): Promise<{ gitDi
   return { gitDir };
 }
 
-async function currentBranch(userId: string, path: string): Promise<string | null> {
+export async function currentBranch(userId: string, path: string): Promise<string | null> {
   const branch = await git(userId, path, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
   return branch.exitCode === 0 ? branch.output.trim() || null : null;
 }

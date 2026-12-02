@@ -275,7 +275,7 @@ export async function stopJob(app: FastifyInstance, userId: string, jobId: strin
   const { isTeamLeadTurn } = await import("../roles/orchestration.js");
   if (options.team !== false && isTeamLeadTurn(job.context)) {
     const { stopTeam } = await import("../roles/team-run.js");
-    await stopTeam(app, userId, job.taskId);
+    await stopTeam(app, userId, job.taskId, "lead");
   }
   // A queued run cancelled at once has ended: its team may be settled now.
   if (job.status === "queued") await settleTeamOf(app, job.id);

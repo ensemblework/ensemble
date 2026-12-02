@@ -327,7 +327,9 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
     const job = await prisma.workspaceJob.findFirst({ where: { id, userId: request.userId }, select: { userId: true, runnerAccountId: true } });
     const refusal = job ? await runnerRefusal(app, job) : null;
     if (refusal) return reply.code(403).send({ error: refusal });
-    const ok = await stopJob(app, request.userId, id);
+    // `team: false` stops the turn and leaves a team it leads at work ("Stop and send" in the Agents tab, as a steer does).
+    const { team } = z.object({ team: z.boolean().optional() }).parse(request.body ?? {});
+    const ok = await stopJob(app, request.userId, id, { team });
     return ok ? reply.code(204).send() : reply.code(404).send({ error: "Job not found." });
   });
 

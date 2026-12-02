@@ -419,8 +419,11 @@ export type PacketInput = {
   previous: Delivered | null;
   /** The team the turn's agent leads: each role's catalog line and how to run the work (roles/orchestration.ts `teamPacket`). */
   team?: TeamPacket | null;
-  /** The role a child thread's agent works as, and its instructions. */
-  role?: { name: string; instructions: string } | null;
+  /**
+   * The role a child thread's agent works as: its instructions, the branch of its own worktree, and its skills when
+   * they could not go into the skill folder (a folder shared read only).
+   */
+  role?: { name: string; instructions: string; branch?: string | null; skills?: Array<{ name: string; body: string }> } | null;
   /** Whose words the message is: the owner's, the team lead's (a child's step) or Ensemble's (a wake with the roles' reports). */
   from?: "owner" | "lead" | "team";
 };
@@ -470,7 +473,20 @@ export function buildPacket(input: PacketInput): BuiltPacket {
   const role = input.role ?? null;
   const teamVars = team ? { roles: team.roles, how: team.how, running: String(MAX_RUNNING_CHILDREN) } : null;
   // The team's catalog and a role's framing come before the rest of the context tier, which keeps its own budget.
-  const teamTokens = Math.ceil(([...(team?.roles ?? []), ...(team?.how ?? []), role?.instructions ?? ""].join("\n").length + (team ? 2400 : 0) + (role ? 1200 : 0)) / 4);
+  const roleText = role
+    ? [
+        role.branch ? `You work in your own git worktree of the folder, on the branch ${role.branch}: commit your work there before you report, and name the branch in your report.` : "",
+        role.instructions.trim() ? `Your role's instructions, from ${input.owner}:\n${role.instructions.trim()}` : "",
+      ].filter(Boolean).join("\n")
+    : "";
+  // A role's skills in the packet, bounded, only when they could not be written to its skill folder.
+  const roleSkills: string[] = [];
+  for (const skill of role?.skills ?? []) {
+    const item = `${skill.name}:\n${clip(skill.body.trim(), 3000)}`;
+    if (roleSkills.join("\n").length + item.length > 9000) break;
+    roleSkills.push(item);
+  }
+  const teamTokens = Math.ceil(([...(team?.roles ?? []), ...(team?.how ?? []), roleText, ...roleSkills].join("\n").length + (team ? 2400 : 0) + (role ? 1200 : 0)) / 4);
   const message = { name: input.from === "lead" ? ("code/90-message-lead" as const) : input.from === "team" ? ("code/90-message-team" as const) : ("code/90-message" as const), tier: "volatile" as const };
   let mode: PacketMode;
   let sections: SectionRequest[];
@@ -489,7 +505,8 @@ export function buildPacket(input: PacketInput): BuiltPacket {
       ...(profile ? [{ name: "code/10-profile" as const, tier: "context" as const, priority: 0, vars: { profile } }] : []),
       { name: "code/11-skills", tier: "context", priority: 1, vars: { folder: listed?.folder ?? "", skills } },
       ...(teamVars ? [{ name: "code/14-team" as const, tier: "context" as const, priority: -1, vars: teamVars }] : []),
-      ...(role ? [{ name: "code/15-role" as const, tier: "context" as const, priority: -1, vars: { role: role.name, instructions: role.instructions.trim() ? `Your role's instructions, from ${input.owner}:\n${role.instructions.trim()}` : "" } }] : []),
+      ...(role ? [{ name: "code/15-role" as const, tier: "context" as const, priority: -1, vars: { role: role.name, instructions: roleText } }] : []),
+      ...(roleSkills.length ? [{ name: "code/16-role-skills" as const, tier: "context" as const, priority: -1, vars: { skills: roleSkills } }] : []),
       ...(projectText ? [{ name: "code/12-project" as const, tier: "context" as const, priority: 2, vars: { project: projectText } }] : []),
       { name: "code/13-context", tier: "context", priority: 3, vars: { items: slice.lines }, trim: "items" },
       { name: "code/20-acceptance", tier: "volatile", vars: { criteria } },

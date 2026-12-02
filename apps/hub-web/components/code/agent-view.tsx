@@ -298,7 +298,8 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
       if (how === "steer" && working) {
         await api.steerCodeThread(id, { jobId: working.id, turn: input });
       } else {
-        if (how === "replace" && working) await api.stopJob(working.id);
+        // The turn stops for the new message; a team it leads keeps working, as with a steer.
+        if (how === "replace" && working) await api.stopJob(working.id, { team: false });
         const previous = id === threadId ? last?.id : undefined;
         await api.assign({ ...input, taskId: id, ...(previous ? { continueFromJobId: previous } : {}) });
       }

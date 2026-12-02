@@ -128,7 +128,7 @@ export async function boardRoutes(app: FastifyInstance): Promise<void> {
     });
     await appendLedger({ userId: request.userId, actor: "me", action: "task.delete", taskId: id });
     // A Code thread that leads a team: its roles' threads went with it, and those at work stop (roles/team-run.ts).
-    if (existing.sourceRef.startsWith(CODE_THREAD_PREFIX)) await (await import("../roles/team-run.js")).stopTeam(app, request.userId, id).catch(() => 0);
+    if (existing.sourceRef.startsWith(CODE_THREAD_PREFIX)) await (await import("../roles/team-run.js")).afterThreadDeleted(app, request.userId, id).catch(() => undefined);
     sseHub.publish(request.userId, { event: "task", data: { id, action: "delete" } });
     return { undoEntryId: removed.undoEntryId, label: removed.label };
   });

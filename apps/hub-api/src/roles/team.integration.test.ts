@@ -93,7 +93,8 @@ test("a lead's turn keeps its resolved team, and its claim carries the roles and
 test("delegate makes a child thread with the role's agent, model, mode and skills; the last child's end wakes the lead once", async () => {
   const s = await setup();
   const first = await lead(s);
-  const built = await tool(s, first, "ensemble_delegate", { role: "builder", task: "Add a retry wrapper to lib/api.ts with exponential backoff.", title: "Retry wrapper" });
+  // The builder in its own worktree, so the reviewer (who takes the folder, as every role in it does) can run beside it.
+  const built = await tool(s, first, "ensemble_delegate", { role: "builder", task: "Add a retry wrapper to lib/api.ts with exponential backoff.", title: "Retry wrapper", isolation: "worktree" });
   assert.equal(built.role, "Builder");
   assert.equal(built.status, "queued");
   const reviewed = await tool(s, first, "ensemble_delegate", { role: "Reviewer", task: "Review the retry wrapper in lib/api.ts." });
@@ -267,7 +268,7 @@ test("a computer whose Ensemble runs no teams refuses a team turn with its versi
 
 test("on this computer alone: a role in its own worktree gets one made now, and its end wakes the lead here", async () => {
   const { execFileSync } = await import("node:child_process");
-  const { mkdtempSync, writeFileSync, realpathSync } = await import("node:fs");
+  const { existsSync, mkdtempSync, writeFileSync, realpathSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { setTeamAgentsForTests, answerTeamTool } = await import("./team-run.js");
@@ -289,7 +290,7 @@ test("on this computer alone: a role in its own worktree gets one made now, and 
     const thread = await db.task.create({ data: { userId: user.id, title: "Retries", owner: "agent", status: "todo", sourceRef: "code:local-test", createdBy: "me" } });
     const { resolveTeam } = await import("./team.js");
     const teamRoles = await resolveTeam(db, user.id, { on: true, roleIds: [roles.id] });
-    const leadJob = await db.workspaceJob.create({ data: { userId: user.id, taskId: thread.id, kind: "code", status: "running", executionMode: "native", model: "gpt-6.1-terra", provider: "copilot-cli", externalRoot: repo, repoPath: repo, accessMode: "auto", context: { chat: true, surface: "code", teamRoles } } });
+    const leadJob = await db.workspaceJob.create({ data: { userId: user.id, taskId: thread.id, kind: "code", status: "running", executionMode: "native", model: "gpt-6.1-terra", provider: "copilot-cli", externalRoot: repo, repoPath: repo, accessMode: "auto", delivery: "commit", context: { chat: true, surface: "code", teamRoles } } });
     const answer = JSON.parse(await answerTeamTool(db, leadJob, "ensemble_delegate", { role: "builder", task: "Add retries.", isolation: "worktree" })) as { id: string; branch: string; error?: string };
     assert.equal(answer.error, undefined, JSON.stringify(answer));
     const child = await db.workspaceJob.findFirstOrThrow({ where: { taskId: answer.id } });
@@ -307,10 +308,227 @@ test("on this computer alone: a role in its own worktree gets one made now, and 
     const wake = await db.workspaceJob.findFirstOrThrow({ where: { taskId: thread.id, id: { not: leadJob.id } } });
     assert.deepEqual([wake.continueFromJobId, wake.deviceId, wake.provider], [leadJob.id, null, "copilot-cli"]);
     assert.match(wake.instructions, /Builder \(thread .*\): done\.\nAdded retries on branch team\/builder-/);
+
+    // Its worktree stays while its branch is not in the folder; once merged it goes, and the branch stays.
+    const { cleanTeamWorktrees } = await import("./team-worktrees.js");
+    const tree = child.externalRoot!;
+    writeFileSync(join(tree, "retry.ts"), "export const retries = 3;\n");
+    execFileSync("git", ["-c", "user.email=t@example.test", "-c", "user.name=T", "add", "."], { cwd: tree });
+    execFileSync("git", ["-c", "user.email=t@example.test", "-c", "user.name=T", "commit", "-q", "-m", "retries"], { cwd: tree });
+    const kept = await cleanTeamWorktrees(db, user.id, { merged: true });
+    assert.deepEqual(kept.map((row) => [row.state, row.reason]), [["kept", `Its branch ${answer.branch} is not merged into the folder yet.`]]);
+    git("merge", "-q", answer.branch);
+    const removed = await cleanTeamWorktrees(db, user.id, { merged: true });
+    assert.deepEqual(removed.map((row) => row.state), ["removed"]);
+    assert.equal(existsSync(tree), false);
+    assert.match(execFileSync("git", ["branch", "--list", answer.branch], { cwd: repo }).toString(), /team\/builder-/, "the branch stays");
+    made = null;
+    // The Team panel says so, from the lead's turn that found it.
+    await db.workspaceEvent.create({ data: { jobId: wake.id, kind: "team_worktrees", data: { worktrees: removed } } });
+    const { teamView } = await import("./team-run.js");
+    assert.equal((await teamView(db, user.id, thread.id))!.children[0]!.worktree?.state, "removed");
+    // A follow-up to that role makes its worktree again from its branch.
+    await db.workspaceJob.update({ where: { id: wake.id }, data: { status: "running" } });
+    const followed = JSON.parse(await answerTeamTool(db, { ...wake, status: "running" }, "ensemble_message_role", { id: answer.id, message: "Also log each retry." })) as { error?: string };
+    assert.equal(followed.error, undefined, JSON.stringify(followed));
+    assert.equal(existsSync(join(tree, "retry.ts")), true);
+    made = tree;
   } finally {
     setTeamAgentsForTests(null);
     if (desktop === undefined) delete process.env.ENSEMBLE_DESKTOP;
     else process.env.ENSEMBLE_DESKTOP = desktop;
     if (made && repo) execFileSync("git", ["worktree", "remove", "--force", made], { cwd: repo });
   }
+});
+
+test("a child's turn is clamped to the lead's turn that sends it, field by field", async () => {
+  const { clampToLead } = await import("./team-run.js");
+  const { Assign } = await import("../workspace/assign.js");
+  const wide = Assign.parse({ taskId: "6f1c2b9e-0d1e-4f62-9a55-1b2c3d4e5f60", kind: "code", chat: true, surface: "code", engine: "codex", mode: "unattended", delivery: "push", network: true, useCredentials: true, sandbox: false, toolsOff: ["notion"], secrets: ["API_A", "API_B"], outsideAccess: "read-write", maxMinutes: 60, maxToolCalls: 200 });
+  const lead = { unattended: false, accessMode: "auto", networkAccess: true, delivery: "commit", askBeforePublish: true, useCredentials: false, executionMode: "sandbox", maxMinutes: 30, maxTurns: null, maxToolCalls: 80, context: { toolsOff: ["gmail"], secrets: ["API_B", "API_C"], outsideAccess: "read" } };
+  const out = clampToLead(wide, lead, { canEdit: true });
+  assert.deepEqual(
+    { mode: out.mode, accessMode: out.accessMode, delivery: out.delivery, network: out.network, useCredentials: out.useCredentials, sandbox: out.sandbox, askBeforePublish: out.askBeforePublish, secrets: out.secrets, outsideAccess: out.outsideAccess, maxMinutes: out.maxMinutes, maxToolCalls: out.maxToolCalls },
+    { mode: "review", accessMode: "read-write", delivery: "commit", network: true, useCredentials: false, sandbox: true, askBeforePublish: true, secrets: ["API_B"], outsideAccess: "read", maxMinutes: 30, maxToolCalls: 80 },
+  );
+  assert.ok(out.toolsOff?.includes("notion") && out.toolsOff?.includes("gmail"), JSON.stringify(out.toolsOff));
+  const reader = clampToLead(wide, { ...lead, networkAccess: false }, { canEdit: false });
+  assert.deepEqual([reader.accessMode, reader.delivery, reader.network], ["review", "local", false]);
+});
+
+test("ensemble_message_role holds the follow-up to the lead's turn as it is now, not to the child's old settings", async () => {
+  const s = await setup();
+  const first = await lead(s, "Build it.", { mode: "unattended", delivery: "push", network: true });
+  const built = await tool(s, first, "ensemble_delegate", { role: "builder", task: "Build the retry wrapper.", isolation: "worktree" });
+  const builderJob = await db.workspaceJob.findFirstOrThrow({ where: { taskId: built.id as string } });
+  assert.deepEqual([builderJob.unattended, builderJob.accessMode, builderJob.delivery], [true, "read-write", "push"]);
+  await complete(s, first, "Delegated.");
+  await complete(s, (await claim(s))!, "Built.");
+  const wake = (await claim(s))!;
+  // The person narrowed the lead since: Ask, read only, no internet, no commits.
+  await db.workspaceJob.update({ where: { id: wake.id }, data: { unattended: false, accessMode: "review", networkAccess: false, delivery: "local", useCredentials: false } });
+  await tool(s, wake, "ensemble_message_role", { id: built.id, message: "Fix the backoff." });
+  const follow = await db.workspaceJob.findFirstOrThrow({ where: { taskId: built.id as string }, orderBy: { createdAt: "desc" } });
+  assert.equal(follow.continueFromJobId, builderJob.id);
+  assert.deepEqual({ accessMode: follow.accessMode, unattended: follow.unattended, network: follow.networkAccess, delivery: follow.delivery }, { accessMode: "review", unattended: false, network: false, delivery: "local" });
+});
+
+test("the person's stop sticks: a stopped round never wakes the lead, now or after their next message", async () => {
+  // Stop team after one role finished.
+  const s = await setup();
+  const first = await lead(s);
+  await tool(s, first, "ensemble_delegate", { role: "tester", task: "Test part A.", isolation: "worktree" });
+  await tool(s, first, "ensemble_delegate", { role: "tester", task: "Test part B.", isolation: "worktree" });
+  await complete(s, first, "Delegated.");
+  const one = (await claim(s))!;
+  const two = (await claim(s))!;
+  await complete(s, one, "Part A passed.");
+  assert.deepEqual((await s.user.inject({ method: "POST", url: `/api/agent/threads/${s.thread.id}/team/stop` })).json(), { stopped: 1 });
+  await complete(s, two, "Stopped.", "cancelled");
+  assert.equal((await wakes(s)).length, 0);
+  const next = await lead(s, "What happened?");
+  const c = await tool(s, next, "ensemble_delegate", { role: "tester", task: "Test part B again.", isolation: "worktree" });
+  await complete(s, next, "Part A passed, part B was stopped; I started it again.");
+  assert.equal((await wakes(s)).length, 0, "the stopped round is closed");
+  await complete(s, (await claim(s))!, "Part B passed.");
+  const woken = await wakes(s);
+  assert.equal(woken.length, 1, "a step handed out again wakes the lead");
+  assert.deepEqual((woken[0]!.context as { teamWake: { reports: string[] } }).teamWake.reports, [(await db.workspaceJob.findFirstOrThrow({ where: { taskId: c.id as string } })).id]);
+
+  // Stopping the lead while a role works.
+  const t = await setup();
+  const lead1 = await lead(t);
+  await tool(t, lead1, "ensemble_delegate", { role: "tester", task: "Test part A.", isolation: "worktree" });
+  await tool(t, lead1, "ensemble_delegate", { role: "tester", task: "Test part B.", isolation: "worktree" });
+  const a = (await claim(t))!;
+  const b = (await claim(t))!;
+  await complete(t, a, "Part A passed.");
+  assert.equal((await t.user.inject({ method: "POST", url: `/api/agent/jobs/${lead1.id}/stop` })).statusCode, 204);
+  await complete(t, lead1, "Stopped.", "cancelled");
+  await complete(t, b, "Stopped.", "cancelled");
+  const after = await lead(t, "What happened?");
+  await complete(t, after, "Part A passed; part B was stopped.");
+  assert.equal((await wakes(t)).length, 0, "no wake after the person's next message either");
+
+  // A message with the team off closes the round too.
+  const u = await setup();
+  const lead2 = await lead(u);
+  await tool(u, lead2, "ensemble_delegate", { role: "tester", task: "Test part A.", isolation: "worktree" });
+  await complete(u, lead2, "Delegated.");
+  const role = (await claim(u))!;
+  const off = await u.user.inject({ method: "POST", url: "/api/agent/assign", payload: { ...u.turn, taskId: u.thread.id, continueFromJobId: lead2.id, instructions: "Do it yourself.", team: { ...u.team, on: false } } });
+  assert.equal(off.statusCode, 201, off.body);
+  const offTurn = (await claim(u))!;
+  await complete(u, offTurn, "Done myself.");
+  await complete(u, role, "Part A passed.");
+  const on = await lead(u, "Carry on.");
+  await complete(u, on, "Nothing left.");
+  assert.equal((await wakes(u)).length, 0);
+});
+
+test("a long thread's wake reads its latest turns: never one while the lead works, and it continues the latest", async () => {
+  const s = await setup();
+  const first = await lead(s);
+  await complete(s, first, "Ready.");
+  const context = (await db.workspaceJob.findUniqueOrThrow({ where: { id: first.id } })).context as object;
+  const old = Date.now() - 86_400_000;
+  await db.workspaceJob.createMany({ data: Array.from({ length: 400 }, (_, index) => ({ userId: s.user.id, taskId: s.thread.id, kind: "code", status: "succeeded" as const, executionMode: "native", model: "gpt-6.1-terra", provider: "copilot-cli", deviceId: s.device.id, context, createdAt: new Date(old + index), finishedAt: new Date(old + index) })) });
+  const live = await lead(s, "Build it.");
+  await tool(s, live, "ensemble_delegate", { role: "tester", task: "Test it.", isolation: "worktree" });
+  await complete(s, (await claim(s))!, "Tested.");
+  assert.equal((await wakes(s)).length, 0, "the lead still works");
+  await complete(s, live, "Delegated.");
+  const woken = await wakes(s);
+  assert.equal(woken.length, 1);
+  assert.equal(woken[0]!.continueFromJobId, live.id);
+  const view = (await s.user.inject({ method: "GET", url: `/api/agent/threads/${s.thread.id}` })).json<{ turns: Array<{ id: string }>; thread: { place: { folder: string | null } }; wakes: { count: number } }>();
+  assert.equal(view.turns.at(-1)!.id, woken[0]!.id, "the thread shows its latest turns");
+  assert.equal(view.thread.place.folder, FOLDER, "and where it works, from its first turn");
+  assert.equal(view.wakes.count, 1);
+});
+
+test("a wake that cannot be made notifies once, under its own subject, and is tried again only after a while", async () => {
+  const { sweepTeams } = await import("./team-run.js");
+  const s = await setup();
+  const first = await lead(s);
+  await tool(s, first, "ensemble_delegate", { role: "tester", task: "Test it.", isolation: "worktree" });
+  await complete(s, first, "Delegated.");
+  const child = (await claim(s))!;
+  // The computer stops running teams: its lead's wake is refused.
+  await db.device.update({ where: { id: s.device.id }, data: { capabilities: { ...CAPS, team: 0 } } });
+  await complete(s, child, "Tested.");
+  for (let sweep = 0; sweep < 3; sweep += 1) await sweepTeams(db);
+  const notices = await db.notification.findMany({ where: { userId: s.user.id, subject: { startsWith: "team" } } });
+  assert.deepEqual(notices.map((row) => row.subject), [`team-wake-failed:${s.thread.id}`]);
+  assert.equal(await db.workspaceEvent.count({ where: { kind: "team_wake_failed", job: { taskId: s.thread.id } } }), 1, "not tried again at every sweep");
+  assert.equal((await wakes(s)).length, 0);
+});
+
+test("one level only, read-only roles, commits for worktrees, a cap on steps, shared spaces and Stop and send", async () => {
+  const s = await setup();
+  const first = await lead(s);
+  // A read-only role reads the shared folder: no worktree for it.
+  const review = await tool(s, first, "ensemble_delegate", { role: "reviewer", task: "Review it.", isolation: "worktree" });
+  assert.equal(review.isolation, "shared");
+  const reviewJob = await db.workspaceJob.findFirstOrThrow({ where: { taskId: review.id as string } });
+  assert.deepEqual([(reviewJob.context as { role: { isolation: string; worktree: unknown } }).role.isolation, (reviewJob.context as { role: { worktree: unknown } }).role.worktree], ["shared", null]);
+  assert.ok(reviewJob.resourceKeys.includes(`dir:${FOLDER}`), "it takes the folder, like every role in it");
+  // A turn sent straight to a role's thread with the team on leads no team.
+  const direct = await s.user.inject({ method: "POST", url: "/api/agent/assign", payload: { ...s.turn, taskId: review.id, folder: FOLDER, instructions: "Lead a team.", team: s.team } });
+  assert.equal(direct.statusCode, 201, direct.body);
+  const directJob = await db.workspaceJob.findUniqueOrThrow({ where: { id: direct.json<{ jobId: string }>().jobId } });
+  assert.equal((directJob.context as { teamRoles?: unknown }).teamRoles, undefined);
+  // A fork of a role's thread is a thread of its own, without the role.
+  const done = await db.workspaceJob.create({ data: { userId: s.user.id, taskId: review.id as string, kind: "code", status: "succeeded", executionMode: "native", model: "gpt-6.1-terra", provider: "copilot-cli", deviceId: s.device.id, context: reviewJob.context as object, finishedAt: new Date() } });
+  const fork = await s.user.inject({ method: "POST", url: `/api/agent/threads/${review.id}/fork`, payload: { jobId: done.id, turn: { ...s.turn, instructions: "Take it from here." } } });
+  assert.equal(fork.statusCode, 200, fork.body);
+  const forked = await db.workspaceJob.findUniqueOrThrow({ where: { id: fork.json<{ jobId: string }>().jobId } });
+  assert.equal((forked.context as { role?: unknown }).role, undefined);
+  await s.user.inject({ method: "POST", url: `/api/agent/jobs/${forked.id}/stop` });
+
+  // A worktree role commits on its branch: refused where the thread allows no commits.
+  await s.user.inject({ method: "POST", url: `/api/agent/threads/${s.thread.id}/team/stop` });
+  await complete(s, first, "Stopped.", "cancelled");
+  const local = await lead(s, "Build it.", { delivery: "local" });
+  assert.match(String((await tool(s, local, "ensemble_delegate", { role: "tester", task: "Test it.", isolation: "worktree" })).error), /allows no commits/);
+  // At most 12 steps since the person's last message.
+  for (let index = 0; index < 12; index += 1) assert.equal((await tool(s, local, "ensemble_delegate", { role: "tester", task: `Check ${index}.` })).error, undefined);
+  assert.match(String((await tool(s, local, "ensemble_delegate", { role: "tester", task: "One more." })).error), /handed out 12 steps since the person's last message/);
+  // Stop and send stops the lead's turn and leaves its roles at work.
+  const kept = await db.workspaceJob.count({ where: { task: { parentTaskId: s.thread.id }, status: "queued" } });
+  assert.equal((await s.user.inject({ method: "POST", url: `/api/agent/jobs/${local.id}/stop`, payload: { team: false } })).statusCode, 204);
+  assert.equal(await db.workspaceJob.count({ where: { task: { parentTaskId: s.thread.id }, status: "queued" } }), kept);
+
+  // In a space shared with them, a member's turn leads no team.
+  const { runInScope } = await import("../sharing/context.js");
+  const { createJob } = await import("../workspace/assign.js");
+  const member = await h.asUser();
+  await db.spaceMember.create({ data: { spaceId: s.user.id, accountId: member.id, role: "editor", addedBy: s.user.id } });
+  const memberToken = await h.asToken(member, "device");
+  const theirs = await db.device.create({ data: { userId: member.id, tokenId: memberToken.id, name: "Member laptop", platform: "linux", appVersion: "0.9.16", lastSeenAt: new Date(), capabilities: CAPS as object } });
+  const made = await runInScope({ spaceId: s.user.id, accountId: member.id, access: { kind: "member", role: "editor", ownerId: s.user.id } }, () =>
+    createJob(db, s.user.id, { ...(s.turn as object), deviceId: theirs.id, taskId: s.thread.id, folder: FOLDER, instructions: "Work as a team.", team: s.team } as never),
+  );
+  const memberJob = await db.workspaceJob.findUniqueOrThrow({ where: { id: made!.jobId } });
+  assert.equal((memberJob.context as { teamRoles?: unknown }).teamRoles, undefined);
+});
+
+test("a read-only run's sandbox leaves its folder unwritable", async () => {
+  const { engineSandboxPaths } = await import("../workspace/engines/claude-code.js");
+  const ctx = { root: "/work/app", job: { unattended: false }, accessMode: "review" as const, outsideAccess: null, grants: [] };
+  assert.equal((await engineSandboxPaths(ctx as never)).writable.includes("/work/app"), false);
+  assert.equal((await engineSandboxPaths({ ...ctx, accessMode: "auto" } as never)).writable.includes("/work/app"), true);
+});
+
+test("trashing a lead's thread by any path takes its roles' threads and stops them, and the stop sticks", async () => {
+  const { trashTasks } = await import("../services/records.js");
+  const { afterThreadDeleted } = await import("./team-run.js");
+  const s = await setup();
+  const first = await lead(s);
+  const child = await tool(s, first, "ensemble_delegate", { role: "tester", task: "Test it.", isolation: "worktree" });
+  await db.$transaction((tx) => trashTasks(tx, s.user.id, [s.thread.id], "agent"));
+  assert.ok((await db.task.findUniqueOrThrow({ where: { id: child.id as string } })).deletedAt, "the batch delete takes the child");
+  await afterThreadDeleted(h.app, s.user.id, s.thread.id);
+  assert.equal((await db.workspaceJob.findFirstOrThrow({ where: { taskId: child.id as string } })).status, "cancelled");
+  assert.equal(await db.workspaceEvent.count({ where: { kind: "team_stop", job: { taskId: s.thread.id } } }), 1);
 });
