@@ -12,6 +12,7 @@ import { parseSkillMd } from "@ensemble/skill-library/skill-md";
 import { spdxId } from "@ensemble/skill-library/license";
 import { appendLedger } from "../lib/ledger.js";
 import { lockUserTransaction } from "../lib/user-lock.js";
+import { notifySkillsChanged } from "./notify.js";
 import { nextSlug, slugify, slugStem } from "./slugs.js";
 import { KEEP_VERSIONS, trimVersions } from "./versions.js";
 
@@ -215,6 +216,7 @@ export async function addLibrarySkills(prisma: Db, who: LibraryActor, items: unk
       });
       result.already.push(...created.same);
       result.added.push(...created.made.map((row) => skillSummary(row.skill)));
+      if (created.made.length) notifySkillsChanged(who.spaceId);
       for (const { skill } of created.made) {
         const source = storedSource(skill.source)!;
         await appendLedger({ userId: who.spaceId, actor: who.actor, action: "skill.add", payload: { id: skill.id, source: source.kind, ...(source.kind === "github" ? { repo: source.repo, path: source.path, commit: source.commit } : {}), ...(source.kind === "url" ? { url: source.url } : {}) } });
@@ -273,6 +275,7 @@ export async function updateLibrarySkill(prisma: Db, who: LibraryActor, id: stri
   if (changed) {
     await appendLedger({ userId: who.spaceId, actor: who.actor, action: "skill.update", payload: { id, version: skill.version, ...(update.source.kind === "github" ? { repo: update.source.repo, commit: update.source.commit } : {}) } });
   }
+  notifySkillsChanged(who.spaceId);
   return skill;
 }
 
@@ -283,5 +286,6 @@ export async function recordUpstream(prisma: Db, who: Pick<LibraryActor, "spaceI
   if (!current) throw new LibraryError("Skill not found.", 404);
   if (current.provenance !== "library") throw new LibraryError("Only a skill added from a source has an upstream.", 400);
   const skill = await prisma.skill.update({ where: { id }, data: { upstream: upstream as Prisma.InputJsonValue }, select: SUMMARY_SELECT });
+  notifySkillsChanged(who.spaceId);
   return skillSummary(skill);
 }

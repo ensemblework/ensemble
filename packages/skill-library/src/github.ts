@@ -147,15 +147,21 @@ export async function rawFile(repo: string, commit: string, path: string, option
 
 const hex = (buffer: ArrayBuffer) => [...new Uint8Array(buffer)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 
-/** Git's blob id for `bytes`: SHA-1 of `blob <length>\0` and the bytes, what a tree lists for the file. */
-export async function gitBlobSha(bytes: Uint8Array | string): Promise<string> {
+/**
+ * Git's blob id for `bytes`: the hash of `blob <length>\0` and the bytes, what a tree lists for the
+ * file. SHA-1, or SHA-256 in a repository that uses it.
+ */
+export async function gitBlobSha(bytes: Uint8Array | string, algorithm: "sha1" | "sha256" = "sha1"): Promise<string> {
   const data = typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes;
   const header = new TextEncoder().encode(`blob ${data.byteLength}\0`);
   const all = new Uint8Array(header.byteLength + data.byteLength);
   all.set(header, 0);
   all.set(data, header.byteLength);
-  return hex(await crypto.subtle.digest("SHA-1", all));
+  return hex(await crypto.subtle.digest(algorithm === "sha256" ? "SHA-256" : "SHA-1", all));
 }
+
+/** The algorithm a git object id was made with, by its length. */
+export const shaAlgorithm = (sha: string): "sha1" | "sha256" => (sha.length === 64 ? "sha256" : "sha1");
 
 /** SHA-256 of a text's UTF-8 bytes, hex. */
 export async function sha256Hex(text: string): Promise<string> {

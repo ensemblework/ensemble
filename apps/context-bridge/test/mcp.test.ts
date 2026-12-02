@@ -14,6 +14,9 @@ import { startHttpServer } from "../src/http.js";
 import { assertReadOnlyNames } from "../src/read-only.js";
 import { ACTION_TOOL_NAMES, APP_TOOL_NAMES, buildServer, buildServerForKey, TOOL_NAMES, WRITE_TOOL_NAMES } from "../src/server.js";
 import { FILES, IDS, SPACES, startMockHub } from "./mock-hub.js";
+import { SKILL_TOOL_NAMES, type SkillTools } from "../src/skills.js";
+import type { RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 
 /** Folders for file tests live beside the tests, never in the system's temporary folder. */
 const WORK = fileURLToPath(new URL("./.work/", import.meta.url));
@@ -503,5 +506,77 @@ describe("stdio and streamable http", () => {
     await client.close();
     await http.close();
     await mock.close();
+  });
+});
+
+describe("find-skill through the bridge", () => {
+  const connect = async (server: ReturnType<typeof buildServer>) => {
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    const client = new Client({ name: "ensemble-skills-test", version: "0.0.0" });
+    await client.connect(clientTransport);
+    return client;
+  };
+
+  it("offers ensemble_find_skill and ensemble_load_skill only while the owner lets editors find skills", async () => {
+    const off = await startMockHub();
+    const on = await startMockHub({ findSkills: true });
+    try {
+      const plain = await connect(await buildServerForKey({ hub: hubFor(off.url) }));
+      const names = (await plain.listTools()).tools.map((tool) => tool.name);
+      for (const name of SKILL_TOOL_NAMES) assert.ok(!names.includes(name), name);
+      assert.doesNotMatch(plain.getInstructions() ?? "", /ensemble_find_skill/);
+
+      const client = await connect(await buildServerForKey({ hub: hubFor(on.url) }));
+      const tools = (await client.listTools()).tools;
+      const find = tools.find((tool) => tool.name === "ensemble_find_skill");
+      assert.ok(find);
+      assert.equal(find.annotations?.readOnlyHint, true);
+      assert.match(find.description ?? "", /^Call this before starting a task/);
+      assert.ok(tools.some((tool) => tool.name === "ensemble_load_skill"));
+      assert.match(client.getInstructions() ?? "", /Before starting a task, call ensemble_find_skill/);
+
+      const found = await client.callTool({ name: "ensemble_find_skill", arguments: { task: "write the PR description", files: ["src/a.ts"], kinds: ["learned"], limit: 2, space: SPACES.home } });
+      assert.notEqual(found.isError, true, textOf(found));
+      const echoed = (found.structuredContent as { echoed: Record<string, string> }).echoed;
+      assert.deepEqual(echoed, { task: "write the PR description", repo: null, files: JSON.stringify(["src/a.ts"]), kinds: "learned", limit: "2" });
+      assert.ok(on.spaces.some((row) => row.hit === "GET /api/bridge/skills/find" && row.space === SPACES.home), "the space a call names goes with it");
+      const loaded = await client.callTool({ name: "ensemble_load_skill", arguments: { id: IDS.skill, resource: "references/a.md" } });
+      assert.match(textOf(loaded), /<skill_content name=\\"PR descriptions\\"/);
+      assert.equal((loaded.structuredContent as { echoed: { resource: string } }).echoed.resource, "references/a.md");
+      assert.deepEqual(on.writes, [], "both are reads");
+    } finally {
+      await off.close();
+      await on.close();
+    }
+  });
+
+  it("a local answerer keeps the tools registered while off, so they come back without a restart", async () => {
+    const mock = await startMockHub();
+    try {
+      const asked: string[] = [];
+      const local: SkillTools = {
+        find: async (args, space) => {
+          asked.push(`find ${args.task} ${space ?? "default"}`);
+          return { matches: [], loadedAutomatically: [], skills: [], note: "No matching skills; carry on." };
+        },
+        load: async (args) => ({ id: args.id }),
+      };
+      const registered = new Map<string, RegisteredTool>();
+      const client = await connect(buildServer({ hub: hubFor(mock.url), findSkills: false, skills: local, onTool: (name, tool) => registered.set(name, tool) }));
+      const listed = async () => (await client.listTools()).tools.map((tool) => tool.name);
+      assert.ok(!(await listed()).includes("ensemble_find_skill"));
+      const changed = new Promise<void>((resolve) => client.setNotificationHandler(ToolListChangedNotificationSchema, () => resolve()));
+      registered.get("ensemble_find_skill")!.enable();
+      registered.get("ensemble_load_skill")!.enable();
+      await changed;
+      assert.ok((await listed()).includes("ensemble_find_skill"));
+      const answer = await client.callTool({ name: "ensemble_find_skill", arguments: { task: "plan the release" } });
+      assert.match(textOf(answer), /carry on/);
+      assert.deepEqual(asked, ["find plan the release default"]);
+      assert.equal(mock.spaces.filter((row) => row.hit.includes("/skills/")).length, 0, "a local answer never asks Ensemble");
+    } finally {
+      await mock.close();
+    }
   });
 });

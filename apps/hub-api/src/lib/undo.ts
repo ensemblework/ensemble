@@ -19,6 +19,7 @@ import { actorFor, currentScope, isVisitor, nodeActingIn, type RequestScope } fr
 import { syncFileText } from "../files/visibility.js";
 import { tidyUndoLabel } from "./undo-label.js";
 import { actingAccount, assigneeOf, taskAssignmentChanged } from "../services/task-assignee.js";
+import { notifySkillsChanged } from "../skills/notify.js";
 
 export type UndoModel =
   | "partRow"
@@ -477,6 +478,7 @@ function mismatch(patch: UndoPatch, row: Record<string, unknown> | null, directi
 async function applyPatch(db: Db, userId: string, patch: UndoPatch, direction: "undo" | "redo"): Promise<void> {
   const now = new Date();
   const rowDelegate = delegate(db, patch.model);
+  if (patch.model === "skill") notifySkillsChanged(userId);
   if (patch.kind === "create") {
     if (patch.model === "watcher") {
       await rowDelegate.update({

@@ -25,7 +25,7 @@ export async function readRegular(path: string): Promise<string | null> {
 }
 
 /** Writes a file in a real folder through a new file renamed over it, so a link in its place is replaced, never followed. */
-export async function writeSafely(dir: string, name: string, text: string): Promise<void> {
+export async function writeSafely(dir: string, name: string, text: string | Uint8Array): Promise<void> {
   if (!(await isFolder(dir))) throw new Error(`${dir} is not a folder.`);
   const temporary = join(dir, `.${name}.${randomBytes(6).toString("hex")}.tmp`);
   await writeFile(temporary, text, { flag: "wx", mode: 0o644 });
