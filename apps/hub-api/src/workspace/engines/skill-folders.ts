@@ -272,7 +272,7 @@ async function writeSiblings(dir: string, wanted: readonly SkillSibling[], befor
   for (const path of Object.keys(before)) {
     if (path in written) continue;
     const parts = path.split("/");
-    await rm(join(dir, ...parts), { force: true });
+    await rm(join(dir, ...parts), { force: true }).catch(() => undefined);
     // Folders it leaves empty go too; one with anything else in it stays.
     for (let depth = parts.length - 1; depth > 0; depth -= 1) {
       if (!(await rmdir(join(dir, ...parts.slice(0, depth))).then(() => true, () => false))) break;

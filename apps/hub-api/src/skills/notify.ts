@@ -4,8 +4,6 @@
  * space within a few seconds become one event. Callers: the skill routes, Trash and Undo for skills, the
  * miner, the settings switch, and the library's import and update.
  */
-import { prisma } from "../lib/prisma.js";
-import { publishDeviceFrame } from "../devices/revoke-notify.js";
 import { SKILLS_CHANGED_EVENT } from "../remote/contract.js";
 
 const WAIT_MS = 3_000;
@@ -13,6 +11,8 @@ const WAIT_MS = 3_000;
 const pending = new Map<string, ReturnType<typeof setTimeout>>();
 
 async function send(spaceId: string): Promise<void> {
+  // Loaded when a change is sent, so settings and the routes that call this stay light to import.
+  const [{ prisma }, { publishDeviceFrame }] = await Promise.all([import("../lib/prisma.js"), import("../devices/revoke-notify.js")]);
   const space = await prisma.user.findUnique({ where: { id: spaceId }, select: { id: true, ownerId: true } });
   if (!space) return;
   const account = space.ownerId ?? space.id;
