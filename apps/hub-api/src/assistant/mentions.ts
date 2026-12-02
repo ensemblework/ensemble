@@ -6,6 +6,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import { dateMention, hasModule, mentionAlias, type MentionKind, type PageMention } from "@ensemble/shared-types";
+import { LEARNED_ONLY } from "../lib/skill-kinds.js";
 
 const TOKEN = /(^|[\s([{"'“‘])@([A-Za-z]+):/g;
 const MAX_TOKENS = 20;
@@ -65,7 +66,7 @@ async function rowsNamed(db: Prisma.TransactionClient, userId: string, modules: 
       return keyed((await db.deliverable.findMany({ where: { userId, deletedAt: null, OR: named("title", names) }, select: { id: true, title: true }, take })).map((row) => ({ id: row.id, label: row.title })));
     case "skill":
       if (!hasModule(modules, "skills")) return [];
-      return keyed((await db.skill.findMany({ where: { userId, deletedAt: null, OR: named("name", names) }, select: { id: true, name: true }, take })).map((row) => ({ id: row.id, label: row.name })));
+      return keyed((await db.skill.findMany({ where: { userId, deletedAt: null, ...LEARNED_ONLY, OR: named("name", names) }, select: { id: true, name: true }, take })).map((row) => ({ id: row.id, label: row.name })));
     case "diagram":
       if (!hasModule(modules, "diagrams")) return [];
       return keyed((await db.blockDiagram.findMany({ where: { userId, deletedAt: null, OR: named("title", names) }, select: { id: true, title: true }, take })).map((row) => ({ id: row.id, label: row.title })));
