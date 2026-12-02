@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
@@ -455,4 +455,29 @@ test("a lock held by a running sync on this computer is never taken over, howeve
   const taken = await takeSyncLock(root);
   assert.ok(taken, "one written elsewhere and old is taken over");
   await taken!();
+});
+
+test("a stale lock is taken over by one process only, never by two at once", async () => {
+  const { hostname } = await import("node:os");
+  for (let round = 0; round < 5; round += 1) {
+    const root = await tempRoot();
+    await mkdir(root, { recursive: true });
+    await writeFile(join(root, ".sync.lock"), JSON.stringify({ pid: process.pid, host: "other-computer", at: Date.now() - 20 * 60_000 }));
+    const taken = await Promise.all(Array.from({ length: 6 }, () => takeSyncLock(root)));
+    assert.equal(taken.filter(Boolean).length, 1, `round ${round}`);
+    assert.equal(JSON.parse(await readFile(join(root, ".sync.lock"), "utf8")).host, hostname());
+    assert.ok(!existsSync(join(root, ".sync.lock.takeover")));
+  }
+  // A takeover that died part way leaves its marker; once it is old it no longer blocks one.
+  const root = await tempRoot();
+  await mkdir(root, { recursive: true });
+  await writeFile(join(root, ".sync.lock"), JSON.stringify({ pid: process.pid, host: "other-computer", at: Date.now() - 20 * 60_000 }));
+  await writeFile(join(root, ".sync.lock.takeover"), "");
+  assert.equal(await takeSyncLock(root), null, "a takeover under way is left to finish");
+  const old = new Date(Date.now() - 60_000);
+  await utimes(join(root, ".sync.lock.takeover"), old, old);
+  assert.equal(await takeSyncLock(root), null);
+  const release = await takeSyncLock(root);
+  assert.ok(release);
+  await release!();
 });

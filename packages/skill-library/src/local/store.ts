@@ -19,6 +19,8 @@ export const LOCK_FILE = ".sync.lock";
 const LOCK_STALE_MS = 10 * 60_000;
 /** No sync runs this long: a lock this old is taken over even when its pid is alive (a pid reused since). */
 const LOCK_MAX_MS = 60 * 60_000;
+/** Taking over a stale lock takes milliseconds; a marker older than this is from a process that died doing it. */
+const TAKEOVER_STALE_MS = 30_000;
 
 /** `bridge`: an editor key (`ensemble mcp`); `device`: this computer's runtime. */
 export type SyncVia = "bridge" | "device";
@@ -247,12 +249,47 @@ export async function takeSyncLock(root: string, now = Date.now()): Promise<(() 
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const held = await readJson<LockRecord>(path);
+      const text = await readFile(path, "utf8").catch(() => null);
+      if (text === null) continue;
+      const held = parseLock(text);
       const age = held ? now - held.at : now - (await stat(path).then((info) => info.mtimeMs, () => now));
       const stale = !held ? age > 10_000 : held.host === mine.host ? !alive(held.pid) || age > LOCK_MAX_MS : age > LOCK_STALE_MS;
-      if (!stale) return null;
-      await rm(path, { force: true });
+      if (!stale || !(await takeOver(path, text))) return null;
     }
   }
   return null;
+}
+
+function parseLock(text: string): LockRecord | null {
+  try {
+    const held = JSON.parse(text) as LockRecord | null;
+    return typeof held?.pid === "number" && typeof held.at === "number" ? held : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Removes a stale lock for one process only: the one that creates the takeover marker, and only while the
+ * lock is still the text it judged stale (not one another process wrote since). False when another is taking over.
+ */
+async function takeOver(path: string, judged: string): Promise<boolean> {
+  const marker = `${path}.takeover`;
+  try {
+    await (await open(marker, "wx", 0o600)).close();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    // A takeover that died part way is cleared for the next attempt.
+    const age = Date.now() - (await stat(marker).then((info) => info.mtimeMs, () => Date.now()));
+    if (age > TAKEOVER_STALE_MS) await rm(marker, { force: true });
+    return false;
+  }
+  try {
+    const text = await readFile(path, "utf8").catch(() => null);
+    if (text !== judged) return text === null;
+    await rm(path, { force: true });
+    return true;
+  } finally {
+    await rm(marker, { force: true });
+  }
 }
