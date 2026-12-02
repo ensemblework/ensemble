@@ -259,7 +259,17 @@ function aboutRepo(index: SkillIndex, position: number, repo: string): boolean {
   const doc = index.docs[position]!;
   const name = repo.split("/").pop();
   if (doc.repos?.some((row) => row.toLowerCase() === repo || row.toLowerCase() === name)) return true;
-  return repo.includes("/") && index.texts[position]!.includes(repo);
+  return repo.includes("/") && namesRepo(index.texts[position]!, repo);
+}
+
+/** `owner/name` as a whole in the text: not the end of a longer owner, nor the start of a longer name. */
+function namesRepo(text: string, repo: string): boolean {
+  for (let at = text.indexOf(repo); at >= 0; at = text.indexOf(repo, at + 1)) {
+    const before = text[at - 1] ?? "";
+    const after = text.slice(at + repo.length, at + repo.length + 2);
+    if (!/[a-z0-9._-]/.test(before) && !/^(?:[a-z0-9_-]|\.[a-z0-9_-])/.test(after)) return true;
+  }
+  return false;
 }
 
 type QueryTerm = { term: string; weight: number; of: string };
