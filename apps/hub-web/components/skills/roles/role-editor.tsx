@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { catalogRole, catalogSkill, type CatalogSkill } from "@ensemble/skill-library";
 import { ROLE_INSTRUCTIONS_MAX, type AgentRolePatch, type AgentRoleSkill, type ReasoningEffort } from "@ensemble/shared-types";
 import { ChevronRight, CornerDownRight, Ellipsis, Plus, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AgentIcon } from "@/components/agent-icon";
 import { AgentPicker, TuningPicker, modelOf, type AgentChoice, type PickerAgent } from "@/components/agent/agent-picker";
 import { ROLES_KEY } from "@/components/agent/team-picker";
@@ -81,13 +81,33 @@ export function useRoleSave(role: RoleRecord) {
   return { save, saving: saving > 0 };
 }
 
-/** A field that saves when it loses focus or on Enter. Escape puts back what was saved; an empty name keeps the old one. */
-function FieldSave({ value: saved, label, placeholder, maxLength, required = false, className, onSave, inputRef }: { value: string; label: string; placeholder?: string; maxLength: number; required?: boolean; className: string; onSave: (value: string) => void; inputRef?: React.Ref<HTMLInputElement> }) {
+/**
+ * A one-line field that saves when it loses focus or on Enter. Escape puts back what was saved; an empty
+ * name keeps the old one. It wraps instead of cutting its text off when the editor is narrow.
+ */
+function FieldSave({ value: saved, label, placeholder, maxLength, required = false, className, onSave, inputRef }: { value: string; label: string; placeholder?: string; maxLength: number; required?: boolean; className: string; onSave: (value: string) => void; inputRef?: React.RefObject<HTMLTextAreaElement | null> }) {
   const [value, setValue] = useState(saved);
   const editing = useRef(false);
+  const own = useRef<HTMLTextAreaElement>(null);
+  const box = inputRef ?? own;
   useEffect(() => {
     if (!editing.current) setValue(saved);
   }, [saved]);
+  // As tall as its text, borders included, whatever the width.
+  useLayoutEffect(() => {
+    const node = box.current;
+    if (!node) return;
+    const fit = () => {
+      const style = getComputedStyle(node);
+      node.style.height = "auto";
+      node.style.height = `${node.scrollHeight + (Number.parseFloat(style.borderTopWidth) || 0) + (Number.parseFloat(style.borderBottomWidth) || 0)}px`;
+    };
+    fit();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(fit);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [box, value]);
   const commit = () => {
     const next = value.trim();
     if (required && !next) return setValue(saved);
@@ -95,23 +115,27 @@ function FieldSave({ value: saved, label, placeholder, maxLength, required = fal
     setValue(next);
   };
   return (
-    <input
-      ref={inputRef}
+    <textarea
+      ref={box}
+      rows={1}
       value={value}
       aria-label={label}
       placeholder={placeholder}
       maxLength={maxLength}
-      onChange={(event) => setValue(event.target.value)}
+      onChange={(event) => setValue(event.target.value.replace(/\s*\n\s*/g, " "))}
       onFocus={() => (editing.current = true)}
       onBlur={() => {
         editing.current = false;
         commit();
       }}
       onKeyDown={(event) => {
-        if (event.key === "Enter") (event.target as HTMLInputElement).blur();
+        if (event.key === "Enter") {
+          event.preventDefault();
+          event.currentTarget.blur();
+        }
         if (event.key === "Escape") setValue(saved);
       }}
-      className={cx("field w-full", className)}
+      className={cx("field block w-full resize-none overflow-hidden", className)}
     />
   );
 }
@@ -159,7 +183,7 @@ export function RoleEditor({
   const records = new Map((skillList.data?.skills ?? []).map((skill) => [skill.id, skill]));
   const pending = usePendingSkills(role.id);
   const template = role.templateId ? catalogRole(role.templateId) : undefined;
-  const nameRef = useRef<HTMLInputElement>(null);
+  const nameRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (!takeNameFocus(role.id)) return;
     nameRef.current?.focus();

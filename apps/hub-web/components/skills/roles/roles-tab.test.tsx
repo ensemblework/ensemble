@@ -107,7 +107,7 @@ test("the editor saves the name on blur (Escape puts it back), and Hand-off and 
   try {
     const editor = view.host.querySelector<HTMLElement>('[data-role-editor="r1"]')!;
     assert.match(editor.textContent ?? "", /From the Reviewer template/);
-    const name = editor.querySelector<HTMLInputElement>('input[aria-label="Role name"]')!;
+    const name = editor.querySelector<HTMLTextAreaElement>('[aria-label="Role name"]')!;
     await act(async () => name.focus());
     await typeInto(name, "Careful reviewer");
     await act(async () => name.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
@@ -119,8 +119,14 @@ test("the editor saves the name on blur (Escape puts it back), and Hand-off and 
     await typeInto(name, "Careful reviewer");
     await act(async () => name.blur());
     await wait();
-    const summary = editor.querySelector<HTMLInputElement>('input[aria-label="What it does"]')!;
+    const summary = editor.querySelector<HTMLTextAreaElement>('[aria-label="What it does"]')!;
     assert.equal(summary.placeholder, "What it does, in one line");
+    assert.equal(summary.tagName, "TEXTAREA", "a long line wraps instead of being cut off");
+    await act(async () => summary.focus());
+    await typeInto(summary, "Reviews diffs\nand PRs");
+    assert.equal(summary.value, "Reviews diffs and PRs", "it stays one line of text");
+    await act(async () => summary.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    await act(async () => summary.blur());
 
     await act(async () => button(editor, "Prefer")!.click());
     await act(async () => editor.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Can change files"]')!.click());
@@ -249,7 +255,7 @@ test("no roles: a blank role or a template in one click; a blank one opens with 
     assert.equal(view.selected.at(-1), "new");
     await view.open("new");
     await wait();
-    const name = view.host.querySelector<HTMLInputElement>('[data-role-editor="new"] input[aria-label="Role name"]')!;
+    const name = view.host.querySelector<HTMLTextAreaElement>('[data-role-editor="new"] [aria-label="Role name"]')!;
     assert.equal(document.activeElement, name, "the name is focused to type over");
   } finally {
     fetch.restore();
