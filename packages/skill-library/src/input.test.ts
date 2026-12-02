@@ -124,3 +124,10 @@ test("what cannot be read says why", () => {
   const result = parseSkillInput("");
   assert.equal(result.ok ? "" : result.message, "Paste a GitHub or skills.sh link, or an npx skills command.");
 });
+
+test("a malformed escape in a link is a refusal, never an exception", () => {
+  assert.doesNotThrow(() => parseSkillInput("https://skills.sh/obra/superpowers/%E0%A4%A"));
+  const result = parseSkillInput("https://skills.sh/obra/superpowers/%E0%A4%A");
+  assert.equal(result.ok ? "" : result.error, "not_understood");
+  assert.equal(parseSkillInput("a".repeat(5_000)).ok, false, "longer than anything pasted");
+});

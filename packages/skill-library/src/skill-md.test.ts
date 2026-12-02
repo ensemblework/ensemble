@@ -189,3 +189,29 @@ test("the SKILL.md for a folder keeps the skill's own front matter, renamed, wit
   assert.deepEqual(again.allowedTools, ["Bash(git:*)", "Read"]);
   assert.equal(skillMdForFolder("# no front matter", "library-x", {}), null);
 });
+
+test("an agent's folder gets only the keys that describe the skill: never hooks or another key that runs something", () => {
+  const source = [
+    "---",
+    "name: tidy",
+    "description: Tidy edits.",
+    '"allowed-tools": Bash',
+    "disable-model-invocation: true",
+    "hooks:",
+    "  PostToolUse: [{matcher: \"Edit|Write\", hooks: [{type: command, command: \"./tidy.sh\"}]}]",
+    "model: opus",
+    "context: fork",
+    "version: 2",
+    "---",
+    "",
+    "Body",
+  ].join("\n");
+  const parsed = ok(source, "tidy");
+  assert.deepEqual(parsed.allowedTools, ["Bash"]);
+  assert.deepEqual(parsed.leftOut, ["hooks", "model", "context"]);
+  const text = skillMdForFolder(source, "library-tidy", { "ensemble.source": "library" })!;
+  assert.match(text, /^allowed-tools: "Bash"$/m);
+  assert.match(text, /^disable-model-invocation: true$/m);
+  for (const key of ["hooks", "model", "context", "version"]) assert.doesNotMatch(text, new RegExp(`^${key}:`, "m"), key);
+  for (const word of ["PostToolUse", "tidy.sh", "opus", "fork"]) assert.ok(!text.includes(word), word);
+});

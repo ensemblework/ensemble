@@ -260,3 +260,56 @@ test("diffLines: same, added, removed and replaced lines, with line numbers", ()
   assert.equal(shuffled.lines.filter((line) => line.kind === "remove").length, 3000, "past the edit limit it is all replaced");
   assert.equal(blobSha("x").length, 40);
 });
+
+test("an unchanged skill in a moved repository is recorded, so the next check costs one request", async () => {
+  const files = { "skills/alpha/SKILL.md": "---\nname: alpha\ndescription: First.\n---\nA\n", "README.md": "one" };
+  const before = repoOf("acme/kit", files);
+  const after = repoOf("acme/kit", { ...files, "README.md": "two" });
+  const [alpha] = (await readSkillSource("acme/kit", options(fakeGithub([before])))).candidates;
+  const moved = fakeGithub([after], { refs: { "acme/kit#old": before } });
+  const [first] = await checkUpstream([{ id: "a", source: alpha!.source }], options(moved));
+  assert.ok(first && "record" in first && first.record && !first.changed, "recorded, not changed");
+  assert.equal(apiCalls(moved), 2);
+  const again = fakeGithub([after], { refs: { "acme/kit#old": before } });
+  const [second] = await checkUpstream([{ id: "a", source: alpha!.source, upstream: first.upstream }], options(again));
+  assert.ok(second && "record" in second && !second.record && !second.changed);
+  assert.equal(apiCalls(again), 1, "the head is the commit already seen: no tree");
+});
+
+test("a root skill's update is its SKILL.md's blob, the same in the check and in updateAvailable", async () => {
+  const base = { "SKILL.md": "---\nname: root\ndescription: d\n---\nBody\n", "README.md": "r" };
+  const [skill] = (await readSkillSource("acme/root", options(fakeGithub([repoOf("acme/root", base)])))).candidates;
+  const readme = repoOf("acme/root", { ...base, "README.md": "changed" });
+  const [check] = await checkUpstream([{ id: "r", source: skill!.source }], options(fakeGithub([readme])));
+  assert.ok(check && "upstream" in check && check.upstream.blobSha && !check.changed);
+  assert.equal(updateAvailable(skill!.source, check.upstream), false, "no false update without a tree id");
+  const edited = repoOf("acme/root", { ...base, "SKILL.md": `${base["SKILL.md"]}More.\n` });
+  const [moved] = await checkUpstream([{ id: "r", source: skill!.source }], options(fakeGithub([edited])));
+  assert.ok(moved && "upstream" in moved && moved.changed && updateAvailable(skill!.source, moved.upstream));
+});
+
+test("updates follow the exact source: a single-file skill is read from its file, and a moved skill is never swapped for another", async () => {
+  const one = { "docs/guide.md": "---\nname: guide\ndescription: The guide.\n---\nGuide\n", "docs/sub/SKILL.md": "---\nname: other\ndescription: Other.\n---\nOther\n" };
+  const repo = repoOf("acme/single", one);
+  const [guide] = (await readSkillSource("https://github.com/acme/single/blob/main/docs/guide.md", options(fakeGithub([repo])))).candidates;
+  assert.ok(guide!.source.kind === "github");
+  const newer = repoOf("acme/single", { ...one, "docs/guide.md": `${one["docs/guide.md"]}More\n` });
+  const latest = await readLatest(guide!.source, options(fakeGithub([newer])));
+  assert.equal(latest.name, "guide");
+  assert.match(latest.body, /More/);
+  const gone = repoOf("acme/single", { "docs/sub/SKILL.md": one["docs/sub/SKILL.md"] });
+  const moved = await refused(readLatest(guide!.source, options(fakeGithub([gone]))));
+  assert.equal(moved.message, "This skill moved or was removed upstream.");
+  const folder = repoOf("acme/folder", { "skills/a/SKILL.md": "---\nname: a\ndescription: A.\n---\nA\n" });
+  const [a] = (await readSkillSource("acme/folder/skills/a", options(fakeGithub([folder])))).candidates;
+  assert.ok(a!.source.kind === "github");
+  const replaced = repoOf("acme/folder", { "skills/a/b/SKILL.md": "---\nname: b\ndescription: B.\n---\nB\n" });
+  assert.equal((await refused(readLatest(a!.source, options(fakeGithub([replaced]))))).message, "This skill moved or was removed upstream.");
+});
+
+test("a repository's licence file is read once for all its skills", async () => {
+  const gh = fakeGithub([fixture("obra/superpowers")]);
+  await readSkillSource("obra/superpowers", options(gh));
+  assert.equal(gh.calls.filter((url) => url.startsWith(gh.raw) && /\/LICENSE$/.test(url)).length, 1);
+});
+

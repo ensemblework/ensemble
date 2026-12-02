@@ -39,7 +39,12 @@ export type DiscoverOptions = {
 
 const CONTAINER_DEPTH = 3;
 const FALLBACK_DEPTH = 5;
-/** Path parts never searched: build output, tests and examples (their fixtures hold SKILL.md files), retired skills. */
+/**
+ * Folders never searched below: build output, tests and examples (their fixtures hold SKILL.md files),
+ * retired skills, templates. A skill's own folder may have one of these names (`skills/build`), unless it
+ * sits right in the folder searched (`dist/SKILL.md`, a `template/` to copy) or is a test fixture.
+ */
+const OWN_SKIPPED = new Set(["node_modules", ".git", "__pycache__", "fixtures", "__fixtures__", "testdata", "__tests__"]);
 const SKIPPED = new Set(["node_modules", ".git", "dist", "build", "out", "__pycache__", ".venv", "venv", "vendor", "test", "tests", "__tests__", "spec", "fixtures", "__fixtures__", "testdata", "examples", "example", "deprecated", "archive", "archived", "in-progress", "template", "templates"]);
 
 const lower = (text: string) => text.toLowerCase();
@@ -181,7 +186,9 @@ export function discoverSkills(tree: readonly TreeEntry[], options: DiscoverOpti
   }
   const skipped = (folder: string) => {
     const below = (root ? folder.slice(root.length + 1) : folder).split("/").filter(Boolean);
-    return below.some((part) => SKIPPED.has(lower(part)));
+    const own = below.pop();
+    if (below.some((part) => SKIPPED.has(lower(part)))) return true;
+    return own !== undefined && (OWN_SKIPPED.has(lower(own)) || (!below.length && SKIPPED.has(lower(own))));
   };
   const { containers, groups, installed } = declared(root, options.manifests ?? {});
 
@@ -308,17 +315,29 @@ export function skillFiles(tree: readonly TreeEntry[], folder: string, body = ""
     .sort((a, b) => a.path.localeCompare(b.path));
 }
 
+const PATH_MAX = 300;
+
 /** Relative paths a SKILL.md's text points to: link targets, code spans and bare paths with a folder in them. */
 export function referencedPaths(body: string): Set<string> {
   const out = new Set<string>();
   const add = (raw: string) => {
+    if (raw.length > PATH_MAX) return;
     const path = raw.trim().replace(/^<|>$/g, "").replace(/[#?].*$/, "").replace(/^\.\//, "").replace(/[.,;:)]+$/, "");
     if (!path || /^[a-z][a-z0-9+.-]*:/i.test(path) || path.startsWith("/") || path.startsWith("~") || path.split("/").includes("..")) return;
     if (!/^[\w.@-]+(?:\/[\w.@-]+)*\/?$/.test(path)) return;
     out.add(path);
   };
-  for (const match of body.matchAll(/\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) add(match[1]!);
-  for (const match of body.matchAll(/`([^`\n]+)`/g)) for (const word of match[1]!.split(/\s+/)) if (word.includes("/") || /\.\w{1,5}$/.test(word)) add(word);
-  for (const match of body.matchAll(/(?:^|[\s(])((?:\.\/)?[\w.-]+\/[\w./-]+)/gm)) add(match[1]!);
+  // Link targets, `](target)`: up to the `)` or a space. Each scan is bounded, as the text comes from anywhere.
+  const target = /[^\s)]{0,302}/y;
+  for (let at = body.indexOf("]("); at >= 0; ) {
+    target.lastIndex = at + 2;
+    const found = target.exec(body)![0];
+    add(found);
+    // Links do not nest: the next one starts after this one.
+    at = body.indexOf("](", at + 2 + Math.max(found.length, 0));
+  }
+  for (const match of body.matchAll(/`([^`\n]{1,300})`/g)) for (const word of match[1]!.split(/\s+/)) if (word.includes("/") || /\.\w{1,5}$/.test(word)) add(word);
+  // Bare paths: words with a folder in them.
+  for (const word of body.split(/[\s()<>"'`[\]{},;]+/)) if (word.includes("/")) add(word);
   return out;
 }

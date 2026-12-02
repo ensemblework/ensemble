@@ -1,10 +1,11 @@
 /**
  * A SKILL.md read leniently, as the Agent Skills client guide asks: a BOM is fine, front matter only
- * when line 1 is `---`, YAML only (never a JS engine), one retry that reads a value with ": " in it as
- * text, the folder's name when `name` is missing, and a skip with a reason only when there is no
- * description or the YAML cannot be read at all.
+ * when line 1 is `---`, YAML only (never a JS engine), a value with ": " in it read as text, the
+ * folder's name when `name` is missing, and a skip with a reason only when there is no description or
+ * the YAML cannot be read at all. Front matter over 16,384 characters, or with a line over 4,000, is
+ * refused before it is read: what agents read there is short, and the text comes from anywhere.
  */
-import { isMap, parseYamlMap, YamlError, yamlText, type YamlMap, type YamlValue } from "./yaml.js";
+import { isMap, parseYamlMap, yamlText, type YamlMap, type YamlValue } from "./yaml.js";
 
 export type { YamlMap, YamlValue } from "./yaml.js";
 
@@ -13,6 +14,39 @@ export const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const NAME_MAX = 64;
 const DESCRIPTION_MAX = 1024;
 const LONG_LINES = 500;
+export const FRONT_MATTER_MAX = 16_384;
+export const FRONT_MATTER_LINE_MAX = 4_000;
+
+/**
+ * The front matter keys an agent's skill folder gets (`skillMdForFolder`): what the skill is, its
+ * licence and how it may be invoked. Every other key is left out.
+ */
+export const AGENT_KEYS: readonly string[] = ["name", "description", "license", "compatibility", "metadata", "allowed-tools", "disable-model-invocation", "user-invocable", "argument-hint", "when_to_use"];
+
+/**
+ * Keys that make an agent run something, or run differently, when the skill loads (Claude Code runs a
+ * skill's `hooks`). Never written into an agent's folder; flagged in the preview.
+ */
+export const EXECUTABLE_KEYS: Readonly<Record<string, string>> = {
+  hooks: "Asks to run commands when the skill loads",
+  shell: "Asks for the shell its commands run in",
+  context: "Asks to run in a context of its own",
+  agent: "Asks for another agent to run it",
+  model: "Asks for a model of its own",
+  effort: "Asks for a thinking effort of its own",
+  paths: "Asks to load itself for some files",
+};
+
+/** A key compared whatever its case, hyphens or underscores (`allowed-tools`, `allowedTools`, `Allowed_Tools`). */
+export const keyForm = (key: string) => key.toLowerCase().replace(/[-_\s]/g, "");
+
+/** The value of `key` in any of its forms. */
+function field(map: YamlMap, key: string): YamlValue | undefined {
+  if (Object.hasOwn(map, key)) return map[key];
+  const want = keyForm(key);
+  const found = Object.keys(map).find((name) => keyForm(name) === want);
+  return found === undefined ? undefined : map[found];
+}
 
 export type ParsedSkillMd = {
   ok: true;
@@ -26,6 +60,8 @@ export type ParsedSkillMd = {
   /** The file `license` points to (`LICENSE.txt`), relative to the skill's folder. */
   licenseFile: string | null;
   allowedTools: string[];
+  /** Front matter keys that make an agent run something when the skill loads (`EXECUTABLE_KEYS`): never written for an agent. */
+  leftOut: string[];
   compatibility: string | null;
   metadata: YamlMap;
   /** The agent never loads it by itself (`disable-model-invocation: true`, Codex's `allow_implicit_invocation: false`). */
@@ -65,11 +101,13 @@ type FrontMatter = { yaml: string; body: string; line: number } | { error: strin
 
 /** The front matter block and the text after it; null when line 1 is not `---`. */
 function splitFrontMatter(source: string): FrontMatter {
-  const open = /^---[ \t]*(\S*)[ \t]*\n/.exec(source);
-  if (!open) return null;
-  if (open[1] && !/^ya?ml$/i.test(open[1])) return { error: `The front matter is marked ${open[1]}, not YAML.` };
+  const firstEnd = source.indexOf("\n");
+  if (firstEnd < 0 || !source.startsWith("---")) return null;
+  const marker = source.slice(3, firstEnd).trim();
+  if (/\s/.test(marker)) return null;
+  if (marker && !/^ya?ml$/i.test(marker)) return { error: `The front matter is marked ${marker.slice(0, 20)}, not YAML.` };
   const close = /^(?:---|\.\.\.)[ \t]*$/m;
-  const rest = source.slice(open[0].length);
+  const rest = source.slice(firstEnd + 1);
   const end = close.exec(rest);
   if (!end) return { error: "The front matter has no closing --- line." };
   const after = rest.slice(end.index + end[0].length).replace(/^\n/, "");
@@ -82,19 +120,39 @@ export function frontMatterOf(source: string): { yaml: string; body: string } | 
   return split && !("error" in split) ? split : null;
 }
 
-/** Reads a YAML map strictly, then once more reading a value with ": " in it as text. */
-export function readYaml(source: string): { map: YamlMap; warnings: string[] } | { error: string } {
+/**
+ * Reads front matter YAML once (a value with ": " in it is read as text, with a warning), or says why
+ * it cannot: too long, or not YAML. `keyLines` gives each top-level key's line in `source`.
+ */
+export function readYaml(source: string, firstLine = 1): { map: YamlMap; warnings: string[]; keyLines: Record<string, number> } | { error: string; tooLong?: true } {
+  if (source.length > FRONT_MATTER_MAX) return { error: `is over ${FRONT_MATTER_MAX.toLocaleString("en-US")} characters`, tooLong: true };
+  let start = 0;
+  for (let line = firstLine; start <= source.length; line += 1) {
+    const end = source.indexOf("\n", start);
+    if ((end < 0 ? source.length : end) - start > FRONT_MATTER_LINE_MAX) return { error: `has a line over ${FRONT_MATTER_LINE_MAX.toLocaleString("en-US")} characters (line ${line})`, tooLong: true };
+    if (end < 0) break;
+    start = end + 1;
+  }
   try {
     return parseYamlMap(source);
-  } catch (strict) {
-    try {
-      const read = parseYamlMap(source, { lenient: true });
-      const line = strict instanceof YamlError ? ` (line ${strict.line})` : "";
-      return { map: read.map, warnings: [...read.warnings, `Read a front matter value with “: ” in it as text${line}.`] };
-    } catch (error) {
-      return { error: error instanceof Error ? error.message : String(error) };
-    }
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
   }
+}
+
+export type FrontMatterRead = { map: YamlMap; warnings: string[]; keyLines: Record<string, number>; bodyLine: number };
+
+/**
+ * A SKILL.md's front matter read: its keys, warnings, the line (1-based, in the whole text) of each
+ * top-level key and of the first body line. Null when it has none or it cannot be read.
+ */
+export function readFrontMatter(source: string): FrontMatterRead | null {
+  const split = frontMatterOf(source);
+  if (!split) return null;
+  const read = readYaml(split.yaml);
+  if ("error" in read) return null;
+  const keyLines = Object.fromEntries(Object.entries(read.keyLines).map(([key, line]) => [key, line + 1]));
+  return { ...read, keyLines, bodyLine: (split.yaml ? split.yaml.split("\n").length : 0) + 3 };
 }
 
 /** `allowed-tools` as a list: a list, or one string split on spaces and commas outside parentheses. */
@@ -124,6 +182,7 @@ const falsy = (value: YamlValue | undefined) => value === false || value === "fa
 
 /** A file a licence string points to: `LICENSE`, `LICENSE.txt`, "Complete terms in LICENSE.txt". */
 export function licenseFileIn(license: string): string | null {
+  if (license.length > 300) return null;
   const match = /(?:^|[\s(:"'`])((?:[\w.-]+\/)*(?:LICEN[CS]E|COPYING)(?:[.-][\w.-]*)?)(?=$|[\s).,"'`])/i.exec(license);
   return match ? match[1]!.replace(/\.$/, "").replace(/^\.\//, "") : null;
 }
@@ -137,8 +196,8 @@ export function parseSkillMd(source: string, folderName?: string, options: { ope
   const split = splitFrontMatter(normalized);
   if (!split) return { ok: false, reason: "It has no front matter: a SKILL.md starts with its name and description between --- lines.", warnings: [] };
   if ("error" in split) return { ok: false, reason: split.error, warnings: [] };
-  const read = readYaml(split.yaml);
-  if ("error" in read) return { ok: false, reason: `Its front matter is not valid YAML: ${read.error}.`, warnings: [] };
+  const read = readYaml(split.yaml, 2);
+  if ("error" in read) return { ok: false, reason: "tooLong" in read ? `Its front matter ${read.error}.` : `Its front matter is not valid YAML: ${read.error}.`, warnings: [] };
   const fields = read.map;
   const warnings = [...read.warnings];
 
@@ -161,7 +220,7 @@ export function parseSkillMd(source: string, folderName?: string, options: { ope
   const compatibility = text(fields.compatibility)?.trim() || null;
 
   const display: ParsedSkillMd["display"] = { name: null, description: null };
-  let manualOnly = truthy(fields["disable-model-invocation"]);
+  let manualOnly = truthy(field(fields, "disable-model-invocation"));
   if (options.openaiYaml) {
     const codex = readYaml(options.openaiYaml.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n"));
     if ("error" in codex) warnings.push(`agents/openai.yaml could not be read: ${codex.error}.`);
@@ -186,7 +245,8 @@ export function parseSkillMd(source: string, folderName?: string, options: { ope
     description,
     license,
     licenseFile: license ? licenseFileIn(license) : null,
-    allowedTools: toolList(fields["allowed-tools"]),
+    allowedTools: toolList(field(fields, "allowed-tools")),
+    leftOut: Object.keys(fields).filter((key) => Object.hasOwn(EXECUTABLE_KEYS, keyForm(key))),
     compatibility,
     metadata,
     manualOnly,
@@ -199,17 +259,18 @@ export function parseSkillMd(source: string, folderName?: string, options: { ope
 }
 
 /**
- * The SKILL.md to put in a folder named `name`: the skill's own front matter with `name` set to the
- * folder's, the description on one line (at most 1,024 characters, what every agent accepts) and
- * `metadata` extended with `extra`. Null when `source` has no front matter to keep.
+ * The SKILL.md to put in a folder named `name`: the skill's own front matter cut to `AGENT_KEYS` (never
+ * `hooks` or another key that runs something), `name` set to the folder's, the description on one line
+ * (at most 1,024 characters, what every agent accepts) and `metadata` extended with `extra`. Null when
+ * `source` has no front matter to keep.
  */
 export function skillMdForFolder(source: string, name: string, extra: Record<string, string>): string | null {
   const parsed = parseSkillMd(source, name);
   if (!parsed.ok) return null;
-  const { name: _name, description: _description, metadata: _metadata, ...rest } = parsed.frontMatter;
+  const kept = Object.fromEntries(Object.entries(parsed.frontMatter).filter(([key]) => AGENT_KEYS.includes(key) && key !== "name" && key !== "description" && key !== "metadata"));
   const fields: YamlMap = {
     description: parsed.description.replace(/\s+/g, " ").trim().slice(0, DESCRIPTION_MAX),
-    ...rest,
+    ...kept,
     metadata: { ...parsed.metadata, ...extra },
   };
   // A folder name plain, as agents' own skills write it.
