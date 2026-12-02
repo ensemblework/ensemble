@@ -18,13 +18,14 @@ import { guardedSave, saveBase } from "../lib/save-conflict.js";
 import { sseHub } from "../lib/sse.js";
 import { recordUndoInTransaction } from "../lib/undo.js";
 import { lockUserTransaction } from "../lib/user-lock.js";
+import { leadClash, ROLE_ORDER, ROLE_ROOM } from "../roles/store.js";
 import { nextSlug } from "./skills.js";
 
 type Db = Pick<Prisma.TransactionClient, "agentRole" | "skill">;
 
 const SLUG_LENGTH = 60;
-/** The lead's role first, then the person's order. */
-export const ROLE_ORDER = [{ leads: "desc" }, { position: "asc" }, { createdAt: "asc" }, { id: "asc" }] satisfies Prisma.AgentRoleOrderByWithRelationInput[];
+/** The database refused a second lead (a request outside the lock, or a role back from Trash meanwhile). */
+const SECOND_LEAD = "Another role already leads your teams.";
 
 function slugify(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, SLUG_LENGTH) || "role";
@@ -125,7 +126,7 @@ export async function roleRoutes(app: FastifyInstance): Promise<void> {
       // One create or reorder at a time per space: the count, the name, the slug and the position stay true.
       await lockUserTransaction(tx, request.userId);
       const live = await tx.agentRole.findMany({ where: { userId: request.userId, deletedAt: null }, select: { name: true, position: true, leads: true } });
-      if (live.length >= ROLES_MAX) throw failure(409, `A space can have up to ${ROLES_MAX} roles. Delete one to make room.`);
+      if (live.length >= ROLES_MAX) throw failure(409, ROLE_ROOM);
       // A space has one lead role: a second Orchestrator from the template is a plain role.
       const leader = live.find((row) => row.leads);
       if (given.leads === true && leader) throw failure(409, `${leader.name} already leads your teams.`);
@@ -153,6 +154,8 @@ export async function roleRoutes(app: FastifyInstance): Promise<void> {
           position: Math.max(-1, ...live.map((row) => row.position)) + 1,
         },
       });
+    }).catch((error: unknown) => {
+      throw leadClash(error) ? failure(409, SECOND_LEAD) : error;
     });
     await appendLedger({ userId: request.userId, actor: "me", action: "role.create", payload: { id: created.id, ...(created.templateId ? { templateId: created.templateId } : {}) } });
     sseHub.publish(request.userId, { event: "roles", data: { id: created.id, action: "create" } });
@@ -165,6 +168,8 @@ export async function roleRoutes(app: FastifyInstance): Promise<void> {
     const { id } = request.params as { id: string };
     const body = PatchRole.parse(request.body ?? {});
     const updated = await prisma.$transaction(async (tx) => {
+      // Making a role lead takes the space's lock first, as create does, so two cannot both see no other lead.
+      if (body.leads === true) await lockUserTransaction(tx, request.userId);
       await tx.$queryRaw`SELECT id FROM agent_roles WHERE id = ${id} AND user_id = ${request.userId} FOR UPDATE`;
       const row = await tx.agentRole.findFirst({ where: { id, userId: request.userId, deletedAt: null } });
       if (!row) return null;
@@ -192,6 +197,8 @@ export async function roleRoutes(app: FastifyInstance): Promise<void> {
       if (effort !== row.effort) data.effort = effort;
       if (!Object.keys(data).length) return { row, fields: [] as string[] };
       return { row: await tx.agentRole.update({ where: { id }, data }), fields: Object.keys(data) };
+    }).catch((error: unknown) => {
+      throw leadClash(error) ? failure(409, SECOND_LEAD) : error;
     });
     if (!updated) return reply.code(404).send({ error: "Role not found." });
     if (updated.fields.length) {

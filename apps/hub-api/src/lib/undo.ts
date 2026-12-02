@@ -19,6 +19,7 @@ import { actorFor, currentScope, isVisitor, nodeActingIn, type RequestScope } fr
 import { syncFileText } from "../files/visibility.js";
 import { tidyUndoLabel } from "./undo-label.js";
 import { actingAccount, assigneeOf, taskAssignmentChanged } from "../services/task-assignee.js";
+import { returningRole, RoleRoomError } from "../roles/store.js";
 
 export type UndoModel =
   | "partRow"
@@ -495,7 +496,8 @@ async function applyPatch(db: Db, userId: string, patch: UndoPatch, direction: "
       return;
     }
     if (!TRASHABLE.has(patch.model)) throw new UndoConflict(patch.id);
-    await rowDelegate.update({ where: { id: patch.id }, data: { deletedAt: direction === "undo" ? now : null } });
+    const back = patch.model === "agentRole" && direction === "redo" ? await returningRole(db as Prisma.TransactionClient, userId, patch.id) : {};
+    await rowDelegate.update({ where: { id: patch.id }, data: { deletedAt: direction === "undo" ? now : null, ...back } });
     if (patch.model === "document") await syncFileText(db, patch.id);
     return;
   }
@@ -505,6 +507,8 @@ async function applyPatch(db: Db, userId: string, patch: UndoPatch, direction: "
   }
   if (STAMPED_MODELS.has(DELEGATE[patch.model])) data.updatedAt = now;
   const decoded = decodeSnapshot(patch.model, data);
+  // A role out of Trash keeps the space's rules: room for it, and one lead (roles/store.ts).
+  if (patch.model === "agentRole" && "deletedAt" in decoded && decoded.deletedAt === null) Object.assign(decoded, await returningRole(db as Prisma.TransactionClient, userId, patch.id));
   // Content put back is a new revision, so open editors and live pages see it changed.
   if (patch.model === "taskPage" && "content" in patch.fields) decoded.revision = { increment: 1 };
   // Putting back who has a task tells Ensemble Node, as the change itself did (docs/35 §6.6).
@@ -611,6 +615,8 @@ async function runEntry(db: PrismaClient, userId: string, entryId: string | unde
       });
     });
   } catch (error) {
+    // No room for a role yet: the entry stays, to run once there is.
+    if (error instanceof RoleRoomError) throw error;
     await db.undoEntry.delete({ where: { id: entry.id } }).catch(() => undefined);
     if (error instanceof UndoConflict) throw error;
     throw new UndoConflict(entry.label);
@@ -625,6 +631,7 @@ async function runEntry(db: PrismaClient, userId: string, entryId: string | unde
     const parsed = row ? Settings.safeParse(row.value) : null;
     if (parsed?.success) sseHub.publish(userId, { event: "assistant.acted", data: { keys: ["settings"], appearance: parsed.data.appearance } });
   }
+  if (patches.some((patch) => patch.model === "agentRole")) sseHub.publish(userId, { event: "roles", data: { action: direction } });
   await appendLedger({ userId, actor: entry.actor, action: direction, payload: { id: entry.id, label: entry.label } });
   const state = await undoState(db, userId);
   sseHub.publish(userId, {

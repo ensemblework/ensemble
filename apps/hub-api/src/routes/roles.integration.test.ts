@@ -264,11 +264,9 @@ test("a team resolves to its lead and the roles it hands work to, with their ena
   assert.deepEqual(await resolveTeam(db, mira.id, null), { lead: null, roles: [] });
   assert.deepEqual((await resolveTeam(db, theo.id, choice)).roles.map((role) => role.name), ["Theirs"], "each space reads its own roles");
 
-  // Of two lead roles, the first in the person's order leads; the other is left out.
-  const second = await db.agentRole.create({ data: { userId: mira.id, slug: "planner", name: "Planner", leads: true, position: -1 } });
-  const two = await resolveTeam(db, mira.id, { on: true, roleIds: [lead.id, second.id, builder.id] });
-  assert.equal(two.lead?.id, second.id);
-  assert.deepEqual(two.roles.map((role) => role.name), ["Builder"]);
+  // The database itself keeps one live lead per space; one in Trash is no lead.
+  await assert.rejects(db.agentRole.create({ data: { userId: mira.id, slug: "planner", name: "Planner", leads: true } }));
+  await db.agentRole.create({ data: { userId: mira.id, slug: "old-planner", name: "Old planner", leads: true, deletedAt: new Date() } });
 
   assert.deepEqual(teamCatalogLines(team.roles), [
     `- Builder (\`builder\`): ${catalogRole("builder")!.summary} Runs on: Codex · gpt-6.1 · medium effort. Mode: prefer. Skills: none.`,
@@ -342,7 +340,120 @@ test("a project keeps the team its new threads start with", async () => {
   assert.equal(off.statusCode, 200, off.body);
   assert.deepEqual(off.json<{ project: { team: TeamChoice; folder: string | null } }>().project.team, { on: false, roleIds: [] });
 
-  // The settings PATCH takes it too.
-  const viaSettings = await mira.inject({ method: "GET", url: "/api/settings" });
-  assert.ok(viaSettings.json<{ settings: { code: { projects: Array<{ id: string; team?: TeamChoice }> } } }>().settings.code.projects.some((row) => row.id === used.id && row.team?.on === false));
+  // The settings PATCH takes it too, and the Agents sidebar reads it back.
+  const current = (await mira.inject({ method: "GET", url: "/api/settings" })).json<{ settings: { code: { projects: Array<{ id: string; team?: TeamChoice }> } } }>().settings.code.projects;
+  assert.ok(current.some((row) => row.id === used.id && row.team?.on === false));
+  const both = { on: true, roleIds: [builder.id] };
+  const patched = await mira.inject({ method: "PATCH", url: "/api/settings", payload: { code: { projects: current.map((row) => (row.id === used.id ? { ...row, team: both } : row)) } } });
+  assert.equal(patched.statusCode, 200, patched.body);
+  const sidebar = (await mira.inject({ method: "GET", url: "/api/agent/projects" })).json<{ projects: Array<{ id: string; team: TeamChoice | null }> }>().projects;
+  assert.deepEqual(sidebar.find((row) => row.id === used.id)?.team, both);
+  const wrong = await mira.inject({ method: "PATCH", url: "/api/settings", payload: { code: { projects: [{ id: used.id, team: { on: true, roleIds: "all" } }] } } });
+  assert.equal(wrong.statusCode, 400);
+});
+
+test("a lead role back from Undo or Trash comes back plain while another role leads", async () => {
+  const user = await h.asUser();
+  const first = await create(user, { templateId: "orchestrator" });
+  const { undoEntryId } = (await user.inject({ method: "DELETE", url: `/api/roles/${first.id}` })).json<{ undoEntryId: string }>();
+  const second = await create(user, { templateId: "orchestrator" });
+  assert.equal(second.leads, true, "with the first in Trash, the new one leads");
+  const undone = await user.inject({ method: "POST", url: "/api/undo", payload: { entryId: undoEntryId } });
+  assert.equal(undone.statusCode, 200, undone.body);
+  const leads = (roles: Role[]) => roles.filter((role) => role.leads).map((role) => role.id);
+  assert.deepEqual(leads(await list(user)), [second.id], "Undo brings the first back as a plain role");
+  assert.equal((await list(user)).length, 2);
+  // Redo deletes it again, and a second Undo brings it back plain again.
+  assert.equal((await user.inject({ method: "POST", url: "/api/redo", payload: { entryId: undoEntryId } })).statusCode, 200);
+  assert.deepEqual((await list(user)).map((role) => role.id), [second.id]);
+
+  const planner = await create(user, { name: "Planner" });
+  await user.inject({ method: "PATCH", url: `/api/roles/${second.id}`, payload: { leads: false } });
+  assert.equal((await user.inject({ method: "PATCH", url: `/api/roles/${planner.id}`, payload: { leads: true } })).statusCode, 200);
+  await user.inject({ method: "DELETE", url: `/api/roles/${planner.id}` });
+  const lead = await create(user, { name: "Lead", leads: true });
+  const restored = await user.inject({ method: "POST", url: "/api/deleted/restore", payload: { kind: "role", id: planner.id } });
+  assert.equal(restored.json<{ restored: number }>().restored, 1);
+  assert.deepEqual(leads(await list(user)), [lead.id], "Trash brings Planner back as a plain role");
+
+  // With no live lead, a lead role from Trash leads again; restoring all brings back only one lead.
+  await user.inject({ method: "DELETE", url: `/api/roles/${lead.id}` });
+  await user.inject({ method: "PATCH", url: `/api/roles/${planner.id}`, payload: { leads: true } });
+  await user.inject({ method: "DELETE", url: `/api/roles/${planner.id}` });
+  const all = await user.inject({ method: "POST", url: "/api/deleted/restore", payload: {} });
+  assert.equal(all.statusCode, 200, all.body);
+  assert.equal(leads(await list(user)).length, 1);
+});
+
+test("two edits that each make a role lead leave one lead", async () => {
+  const user = await h.asUser();
+  const [a, b] = [await create(user, { name: "A" }), await create(user, { name: "B" })];
+  const answers = await Promise.all([
+    user.inject({ method: "PATCH", url: `/api/roles/${a.id}`, payload: { leads: true } }),
+    user.inject({ method: "PATCH", url: `/api/roles/${b.id}`, payload: { leads: true } }),
+    user.inject({ method: "POST", url: "/api/roles", payload: { name: "C", leads: true } }),
+  ]);
+  assert.deepEqual(answers.map((answer) => answer.statusCode).sort(), [200, 409, 409]);
+  assert.equal((await list(user)).filter((role) => role.leads).length, 1);
+});
+
+test("Trash and Undo keep the hundred-role limit", async () => {
+  const user = await h.asUser();
+  const role = await create(user, { name: "Spare" });
+  const { undoEntryId } = (await user.inject({ method: "DELETE", url: `/api/roles/${role.id}` })).json<{ undoEntryId: string }>();
+  await db.agentRole.createMany({ data: Array.from({ length: 100 }, (_, n) => ({ userId: user.id, slug: `role-${n}`, name: `Role ${n}`, position: n })) });
+  const restore = await user.inject({ method: "POST", url: "/api/deleted/restore", payload: { kind: "role", id: role.id } });
+  assert.equal(restore.statusCode, 409);
+  assert.match(restore.json<{ error: string }>().error, /up to 100 roles/);
+  const all = await user.inject({ method: "POST", url: "/api/deleted/restore", payload: {} });
+  assert.equal(all.statusCode, 409, "restoring everything is refused before anything comes back");
+  const undo = await user.inject({ method: "POST", url: "/api/undo", payload: { entryId: undoEntryId } });
+  assert.equal(undo.statusCode, 409);
+  assert.match(undo.json<{ error: string }>().error, /up to 100 roles/);
+  assert.equal(await db.agentRole.count({ where: { userId: user.id, deletedAt: null } }), 100);
+  // Once there is room, the same Undo works.
+  await db.agentRole.updateMany({ where: { userId: user.id, slug: "role-0" }, data: { deletedAt: new Date() } });
+  assert.equal((await user.inject({ method: "POST", url: "/api/undo", payload: { entryId: undoEntryId } })).statusCode, 200);
+  assert.ok((await list(user)).some((row) => row.id === role.id));
+});
+
+test("in a shared space an editor works with the owner's roles and a viewer only reads them", async () => {
+  const person = async (name: string) => {
+    const user = await h.asUser();
+    await db.user.update({ where: { id: user.id }, data: { name, onboardingRole: "student", onboardingCompletedAt: new Date(), emailVerifiedAt: new Date() } });
+    return user;
+  };
+  const mira = await person("Mira Chen");
+  const ben = await person("Ben Ortiz");
+  const cara = await person("Cara Diaz");
+  for (const [member, role] of [[ben, "editor"], [cara, "viewer"]] as const) {
+    const added = await mira.inject({ method: "POST", url: `/api/sharing/spaces/${mira.id}/members`, payload: { personId: member.id, role } });
+    assert.equal(added.statusCode, 201, added.body);
+  }
+  const inSpace = (user: HttpUser, request: Parameters<HttpUser["inject"]>[0]) => h.app.inject({ ...request, headers: { cookie: `${user.cookie}; ensemble_space=${mira.id}` } });
+  const review = await skill(mira, "Code review");
+  const owners = await create(mira, { name: "Reviewer" });
+
+  const listed = await inSpace(ben, { method: "GET", url: "/api/roles" });
+  assert.deepEqual(listed.json<{ roles: Role[] }>().roles.map((role) => role.id), [owners.id]);
+  const made = await inSpace(ben, { method: "POST", url: "/api/roles", payload: { name: "Tester", skillIds: [review.id] } });
+  assert.equal(made.statusCode, 201, made.body);
+  const tester = made.json<{ role: Role }>().role;
+  assert.equal((await db.agentRole.findUniqueOrThrow({ where: { id: tester.id } })).userId, mira.id, "the editor's role is the space's");
+  assert.equal((await inSpace(ben, { method: "PATCH", url: `/api/roles/${owners.id}`, payload: { summary: "Reviews changes." } })).statusCode, 200);
+  assert.equal((await inSpace(ben, { method: "POST", url: "/api/roles/reorder", payload: { ids: [tester.id] } })).statusCode, 200);
+  const theirs = await skill(ben, "Ben's own skill");
+  assert.equal((await inSpace(ben, { method: "PATCH", url: `/api/roles/${tester.id}`, payload: { skillIds: [theirs.id] } })).statusCode, 400, "a skill from the editor's own space is not this space's");
+  assert.equal((await inSpace(ben, { method: "DELETE", url: `/api/roles/${tester.id}` })).statusCode, 200);
+
+  assert.equal((await inSpace(cara, { method: "GET", url: "/api/roles" })).statusCode, 200);
+  for (const request of [
+    { method: "POST" as const, url: "/api/roles", payload: { name: "Nope" } },
+    { method: "PATCH" as const, url: `/api/roles/${owners.id}`, payload: { name: "Nope" } },
+    { method: "DELETE" as const, url: `/api/roles/${owners.id}` },
+    { method: "POST" as const, url: "/api/roles/reorder", payload: { ids: [owners.id] } },
+  ]) {
+    assert.equal((await inSpace(cara, request)).statusCode, 403, `${request.method} ${request.url}`);
+  }
+  assert.deepEqual((await list(ben)).map((role) => role.id), [], "the editor's own space has none of them");
 });
