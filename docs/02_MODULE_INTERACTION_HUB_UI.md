@@ -75,6 +75,8 @@ Ctrl/Cmd+B, I, E and Shift+X wrap the selection in bold, italic, code and strike
 
 `app/(hub)` holds the signed-in routes. `components/shell` provides the rail, phone navigation, space switcher, Pages browser, search and floating assistant. The top bar's sidebar button switches the sidebar between full and rail (on a phone it opens the navigation drawer).
 
+The app bar names the current section at desktop and phone widths. Collection screens open on their controls or content. Files groups search, grid/list, import and upload together, and Needs me opens on the review queue. Each collection also has a screen-reader heading in the main content.
+
 On detail screens, Back stays in the app bar while the content scrolls. A custom board links to **All boards**, a task to its board, and a nested page to its parent. File, plot, diagram, project, template, connection-guide and code-review screens link to their collections. On small screens the arrow keeps the destination as its accessible name (`components/shell/topbar.tsx`, `detail-location.tsx`).
 
 With *Auto-collapse sidebar* on, the Pages panel docked on the left, or a Code navigator open on the web, the sidebar stays a rail (with auto-collapse, pointing at it or focusing its controls opens it), so on a computer that button and the rail's Expand button are hidden (`sidebarRailForced` in `lib/sidebar-rail.ts`, rules in `app/globals.css`). `/` enters the sign-in/onboarding flow.
@@ -275,7 +277,7 @@ Context tabs depend on profession. Engineer defaults are Overview, People, Proje
 
 Repos leads with the Repos tile, which lists every repository (Show all). Someone who can edit adds one by its GitHub `owner/name` from the tile's + or its empty state (`POST /api/repos`). The Tests tab holds one Tests tile, the name Today's tile uses.
 
-Empty Overview tiles share a Get started strip and reappear as tiles when they have content. Dismiss the strip with × or restore it from **Add a tab → Show Get started on Overview**. The choice follows your account for that desk in that space. Student Assignments are board tasks; Engineer Mocks are mock services/test doubles. Learning, Hearings and other specialized records stay reachable without a Today tile. On a phone, Graph is a searchable connection list. Data behaviour: [03](03_MODULE_CONTEXT_ENGINE.md).
+Empty Overview tiles share a Get started strip and reappear as tiles when they have content. Dismiss the strip with × or restore it from **Add a tab → Show Get started on Overview**. The choice follows your account for that desk in that space. Student Assignments are board tasks; Engineer Mocks are mock services/test doubles. Learning, Hearings and other specialized records stay reachable without a Today tile. On a phone, Graph starts with a searchable connection list. **Show graph** opens the canvas and **Show list** returns to the list. Data behaviour: [03](03_MODULE_CONTEXT_ENGINE.md).
 
 #### Open a person and their linked work
 
@@ -293,7 +295,7 @@ The page body is the block editor (`components/project/project-body.tsx`), saved
 
 Below it, `components/project/linked-work.tsx` lists Tasks, Deliverables and Meeting notes: each adds a new one in place (Enter adds and keeps the row open), Tasks and Meeting notes also link existing ones from a search picker, and a row's × takes it off the project. Deliverables tick complete in place. Meeting notes made there open in Meeting notes, which can also choose a project from its header.
 
-Graph interaction help is behind its information icon.
+Context → Graph fills the space below the Context tabs. **Find in graph** locates records, **Filters** shows or hides node types, and **Options** can focus the graph around a person or project. Select a node to inspect its links. Zoom, fit and full screen are available on the canvas (`components/context/graph.tsx`).
 
 ### 3.6 Skills
 
@@ -331,7 +333,7 @@ Renamed jump ids keep working as aliases.
 
 | Tab | Cards |
 | --- | --- |
-| Account | Account (profile, password, linked login methods, export), Avatar, Time zone and email, Features (owner), Weekly recap tiles (owner), This computer (desktop app), About Ensemble |
+| Account | Account (profile, password, linked login methods, export), Avatar, Time zone and email, Features (owner), This computer (desktop app), About Ensemble |
 | Appearance | Theme (mode, color theme, doodle, accent), Text (size, app font), Layout and motion (auto-collapse sidebar, Pages panel side, Ensemble's right-click menu, reduce motion), Reset appearance |
 | Notifications | Notifications on this device (one switch; Send a test once on), Quiet hours, Nudges (agent work waiting for review, work gone quiet; Untouched for is disabled while its switch is off), Routines. The Quick capture shortcut is on the Shortcuts tab with the others |
 | Shortcuts | Key bindings by group, with change, conflict checks and reset |
@@ -423,11 +425,11 @@ Its scheduled runs happen at most once per local day; Run now is explicit. A sav
 
 Decisions are those written in meeting notes (read from the notes, not the generated recap) and the answers to approvals and to questions Ensemble's own runs asked ("Approved: …", "Rejected: …", "Answered: …", "Declined: …"), each linking to its task (or run). Permission prompts are tool approvals and are not counted: an editor's (Cursor, Claude Code) and Ensemble Node's computer-tool cards. Waiting on you and "Needs me is clear" count what Needs me holds, by its own rules: open requests you can answer, waiting tasks and Ensemble Node's cards (`needsMeCounts` in `src/node/needs-me.ts`, the same count as the sidebar badge and Today's "need you", `needsMe` in `/api/shell`); someone a space is shared with does not count the owner's editors' prompts. The overdue total counts every task past due by the same day rule as the list; the list sent and exported holds the first 100, and the export says how many more. Active minutes are rounded once for the week; the days and the areas are whole minutes that add up to it. A meeting's day is the day it started in the person's zone.
 
-Tiles: Daily rhythm (tasks finished per day by you and by agents, tasks added as a dashed bar; a bulk-add day is clipped and labelled), Highlights (delivered milestones, high-priority tasks, project progress, active days, first agent run, Needs me clear), When you worked (weekday × hour) and Where time went (top five areas), Projects moved, Agent work (success rate, runs by agent), Looking ahead (due through the end of next week, overdue, waiting in Needs me; a past week shows what it left open) and the week item by item.
+Tiles: Daily rhythm (tasks finished per day by you and by agents, tasks added as a dashed bar; a bulk-add day is clipped and labelled), Highlights (delivered milestones, high-priority tasks, project progress, active days, first agent run, Needs me clear), When you worked (hourly activity grouped into four six-hour bands per day, with daily totals, expandable hourly details and one row for upcoming days) and Where time went (top five areas), Projects moved, Agent work (success rate, runs by agent), Looking ahead (due through the end of next week, overdue, waiting in Needs me; a past week shows what it left open) and the week item by item.
 
-The tiles are arranged as on Today (`useTileControls` with `heights: false`, `components/recap/layout.ts`): drag the grip to move a tile, drag the corner or use the ⋯ menu to change its width (3–12 columns; Daily rhythm at least 6), and Remove tile. Tiles keep the height of their content. On a tablet, When you worked, Where time went, Projects moved and Agent work share rows in pairs until the person arranges the recap; after that any tile of 6 columns or fewer takes half a row. A phone shows one column. The arrangement is saved in `desk.recap.layout`. Settings › Account › Weekly recap (`components/recap/settings-section.tsx`) switches each tile on or off and resets the layout; a removed tile's notice says so and offers Undo.
+The tiles are arranged as on Today (`useTileControls` with `heights: false`, `components/recap/layout.ts`): drag the grip to move a tile, drag the corner or use the ⋯ menu to change its width (3–12 columns; Daily rhythm at least 6), and Remove tile. Tiles keep the height of their content. On a tablet, When you worked, Where time went, Projects moved and Agent work share rows in pairs until the person arranges the recap; after that any tile of 6 columns or fewer takes half a row. A phone shows one column. The arrangement is saved in `desk.recap.layout`. A removed tile offers Undo immediately. On the recap itself, **Tiles** appears when a tile has been removed. Choose a tile there to add it back. A customized layout also offers **Reset layout**.
 
-A tile with nothing to show that week is left out (no Highlights, no agent runs, no active time, no project work, an empty Daily rhythm) without changing the layout. Rows follow the person's arrangement: a tile left out this week gives its columns to the last tile drawn in its row, which then shows no width corner or width steps (`recapPlaces`), and a short row the person made stays as it is. Removing a tile (its ⋯ menu or Settings) gives its columns to the last other tile of its row in the saved layout, so the row stays full and that width can still be changed (`closeRowGap`). On a tablet an odd half-row tile takes the whole row. Arrow keys on a grip step past the tiles on screen only (`drawn` in `useTileControls`). A failed change of week shows the error with Try again, not the previous week.
+A tile with nothing to show that week is left out (no Highlights, no agent runs, no active time, no project work, an empty Daily rhythm) without changing the layout. Rows follow the person's arrangement: a tile left out this week gives its columns to the last tile drawn in its row, which then shows no width corner or width steps (`recapPlaces`), and a short row the person made stays as it is. Removing a tile from its ⋯ menu gives its columns to the last other tile of its row in the saved layout, so the row stays full and that width can still be changed (`closeRowGap`). On a tablet an odd half-row tile takes the whole row. Arrow keys on a grip step past the tiles on screen only (`drawn` in `useTileControls`). A failed change of week shows the error with Try again, not the previous week.
 
 Active in Ensemble is the signed-in person's own screen time from the interaction log ([07 §1.3](07_MODULE_GOVERNANCE_AUDIT_METRICS.md#13-the-operators-interaction-log-and-dashboards)), not hours worked. A week with nothing recorded shows one "A quiet week" card.
 
@@ -748,7 +750,7 @@ Desktop panel preferences and saved tile sizes are unchanged.
 
 Phone form fields use at least 16 px text to avoid Safari zooming the page on focus. The on-screen keyboard resizes the app rather than covering the field (`interactiveWidget: "resizes-content"` in `app/layout.tsx`), and on a phone Search and jump sits at the top of the screen. Search and jump opens above the assistant's panel.
 
-On a phone, Pages is the full-screen `/pages` list, with New page and Import in its header; the Pages panel does not open there (`app/(hub)/layout.tsx`), and if the window narrows while it is open it fills the screen. A task or page peek fills the width without its resize edge or its Full screen button.
+On a phone, Pages is the full-screen `/pages` list, with New page and Import above the list; the Pages panel does not open there (`app/(hub)/layout.tsx`), and if the window narrows while it is open it fills the screen. A task or page peek fills the width without its resize edge or its Full screen button.
 
 Below 641 pixels the page editor's gutter keeps only the block handle (blocks are added with /), so text gets the width.
 

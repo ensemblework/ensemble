@@ -85,6 +85,7 @@ async function mount(search: string, skills: SkillRecord[], options: { answer?: 
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
   return {
     host, replaced, render, client, calls: fetch.calls,
+    buttons: () => [...host.querySelectorAll("button")].map((button) => button.textContent?.trim() ?? ""),
     reads: (path: string) => fetch.calls.filter((call) => call.method === "GET" && call.path === path).length,
     tab: (name: string) => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((tab) => tab.textContent?.startsWith(name)),
     async type(value: string) {
@@ -104,7 +105,9 @@ test("tabs live in the address: Learned by default, the Library's own action, co
     const tabs = [...view.host.querySelectorAll('[role="tab"]')].map((tab) => tab.getAttribute("aria-label") ?? tab.textContent);
     assert.deepEqual(tabs, ["Learned 2", "Library 4"], "no Roles tab yet");
     assert.equal(view.tab("Learned")?.getAttribute("aria-selected"), "true");
-    assert.match(view.host.querySelector(".page-head")?.textContent ?? "", /Skills\s*New skill/);
+    assert.equal(view.host.querySelector("h1")?.textContent, "Skills");
+    assert.ok(view.buttons().includes("New skill"), "Learned's action");
+    assert.ok(!view.buttons().includes("Add skills"));
     assert.match(view.host.textContent ?? "", /Release notes/);
     assert.doesNotMatch(view.host.textContent ?? "", /Systematic debugging/, "Learned lists no Library skill");
     assert.deepEqual(view.replaced, ["/skills?skill=l1"], "a wide screen opens the first skill");
@@ -113,7 +116,8 @@ test("tabs live in the address: Learned by default, the Library's own action, co
     assert.equal(view.replaced.at(-1), "/skills?tab=library");
     await view.render("tab=library&skill=b2");
     assert.equal(view.tab("Library")?.getAttribute("aria-selected"), "true");
-    assert.match(view.host.querySelector(".page-head")?.textContent ?? "", /Add skills/);
+    assert.ok(view.buttons().includes("Add skills"), "the Library's action");
+    assert.ok(!view.buttons().includes("New skill"));
     // Back to Learned and again to the Library: each tab keeps the skill it had open.
     await act(async () => view.tab("Learned")!.click());
     assert.equal(view.replaced.at(-1), "/skills");

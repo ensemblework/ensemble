@@ -212,13 +212,6 @@ export function TodayRouteSkeleton() {
 export function ContextRouteSkeleton() {
   return (
     <DeskShell id="context">
-      <div className="mb-[18px]">
-        <div className="mb-1 flex items-center gap-2">
-          <Painted className="h-5 w-28 rounded-full" />
-        </div>
-        <Painted className="h-9 w-36" />
-        <Painted className="mt-1.5 h-4 w-[min(520px,72vw)]" />
-      </div>
       <div className="mb-4 flex w-fit gap-1 rounded-[10px] border border-line p-[3px]">
         {Array.from({ length: 4 }, (_, index) => (
           <Painted key={index} index={index} className="h-7 w-[4.5rem] rounded-md" />
@@ -229,20 +222,12 @@ export function ContextRouteSkeleton() {
   );
 }
 
-/** Board: header, filters, five columns. */
+/** Board toolbar and columns. */
 export function BoardRouteSkeleton() {
   return (
     <div className="board-frame flex min-h-full min-w-0 flex-col" data-route-loading="board">
       <div className="board-chrome relative z-20 bg-bg">
-        <div className="px-4 pt-6 sm:px-6">
-          <div className="page-head">
-            <div>
-              <Skeleton className="h-8 w-48" />
-              <Skeleton className="mt-2 h-4 w-72" />
-            </div>
-          </div>
-        </div>
-        <div className="flex w-full min-w-0 flex-wrap items-center gap-2 px-4 pb-3 pt-2 sm:px-6">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-2 px-4 pb-3 pt-4 sm:px-6">
           <Skeleton className="h-8 min-w-0 flex-1 basis-[9rem]" />
           <Skeleton className="h-8 w-28" />
           <Skeleton className="h-8 w-32" />
@@ -262,14 +247,11 @@ export function BoardRouteSkeleton() {
   );
 }
 
-/** Marketplace: title, filters, two heroes, then the card grid. */
+/** Marketplace: filters and the template gallery. */
 export function MarketplaceRouteSkeleton() {
   return (
-    <div className="mx-auto min-w-0 max-w-[1180px] px-4 pb-24 pt-8 sm:px-10" data-route-loading="marketplace">
-      <Skeleton className="h-4 w-24" />
-      <Skeleton className="mt-2 h-8 w-80 max-w-full" />
-      <Skeleton className="mt-2 h-4 w-full max-w-[42rem]" />
-      <div className="mt-5 flex flex-wrap items-center gap-2">
+    <div className="mx-auto min-w-0 max-w-[1180px] px-4 pb-24 pt-5 sm:px-10" data-route-loading="marketplace">
+      <div className="flex flex-wrap items-center gap-2">
         <Skeleton className="h-9 w-full sm:w-64" />
         {Array.from({ length: 4 }, (_, index) => (
           <Skeleton key={index} index={index} className="h-9 w-24" />

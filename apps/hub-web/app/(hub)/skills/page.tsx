@@ -4,7 +4,7 @@ import { Plus } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { PageHeader, Tabs } from "@/components/ui";
+import { PageToolbar, Tabs } from "@/components/ui";
 import { LearnedTab } from "@/components/skills/learned-tab";
 import { LibraryTab } from "@/components/skills/library-tab";
 import { useSkillList } from "@/components/skills/skill-data";
@@ -84,10 +84,9 @@ export default function SkillsPage() {
   return (
     <SkillsPageProvider value={state}>
       <SkillsSearchProvider value={searchBox}>
-        <div className="mx-auto max-w-[1180px] px-4 pb-24 pt-8 sm:px-10">
-          <PageHeader
+        <div className="mx-auto max-w-[1180px] px-4 pb-24 pt-5 sm:px-10">
+          <PageToolbar
             title="Skills"
-            keepActions
             actions={
               tab === "learned" ? <NewSkillButton />
                 : tab === "library" ? (

@@ -7,7 +7,7 @@ import { RunsSkeleton } from "@/components/motion/skeletons";
 import { RunPreview } from "@/components/runs/run-preview";
 import { RunRow } from "@/components/runs/run-row";
 import { RunQueue } from "@/components/runs/run-queue";
-import { Empty, PageHeader, QueryError } from "@/components/ui";
+import { Empty, PageToolbar, QueryError } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useModuleOn } from "@/lib/use-module";
 
@@ -42,8 +42,8 @@ export default function RunsPage() {
   const open = (id: string) => router.replace(`/runs?run=${id}`, { scroll: false });
   const close = () => router.replace("/runs", { scroll: false });
   return (
-    <div className="mx-auto max-w-[1240px] px-4 pb-24 pt-8 sm:px-10">
-      {queueOn ? <RunQueue /> : <PageHeader title="Runs" />}
+    <div className="mx-auto max-w-[1240px] px-4 pb-24 pt-5 sm:px-10">
+      {queueOn ? <RunQueue /> : <PageToolbar title="Runs" />}
       {historyOn ? (
         <section className={queueOn ? "mt-10 border-t border-line pt-6" : ""} aria-label="Recent runs">
           <h2 className="mb-3 text-[16px] font-semibold">Recent runs</h2>
