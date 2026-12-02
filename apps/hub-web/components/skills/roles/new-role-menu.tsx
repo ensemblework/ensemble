@@ -13,6 +13,7 @@ import { joinCatalogSkills, libraryIdFor, pendingSkills } from "@/lib/role-skill
 import type { RoleRecord } from "@/lib/roles";
 import { useSkillsPage } from "../skills-page";
 import { addCatalogSkillsToLibrary } from "./catalog-library";
+import { moveInMenu } from "./menu-keys";
 import { focusNameOf } from "./role-focus";
 
 /** `name`, or "name 2", "name 3"… when a role has it. */
@@ -146,7 +147,7 @@ export function NewRoleMenu({ roles }: { roles: readonly RoleRecord[] }) {
       )}
     >
       {(close) => (
-        <div role="menu" aria-label="New role" data-testid="new-role-menu">
+        <div role="menu" aria-label="New role" data-testid="new-role-menu" onKeyDown={moveInMenu}>
           <button type="button" role="menuitem" className="row-tile flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px]" onClick={() => { close(); void blank(); }}>
             <Plus size={14} aria-hidden /> Blank role
           </button>

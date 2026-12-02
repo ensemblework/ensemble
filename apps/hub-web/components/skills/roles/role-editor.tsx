@@ -16,6 +16,7 @@ import { dropPending, usePendingSkills, type PendingSkill } from "@/lib/role-ski
 import type { RoleRecord } from "@/lib/roles";
 import { libraryName } from "../library";
 import { SAVE_DELAY_MS } from "../skill-library";
+import { moveInMenu } from "./menu-keys";
 import { RoleSkillsPicker } from "./role-skills-picker";
 import { takeNameFocus } from "./role-focus";
 
@@ -261,7 +262,7 @@ export function RoleEditor({
           )}
         >
           {(close) => (
-            <div role="menu" aria-label={`More for ${role.name}`}>
+            <div role="menu" aria-label={`More for ${role.name}`} onKeyDown={moveInMenu}>
               <button type="button" role="menuitem" className="row-tile flex w-full items-center rounded-md px-2 py-1.5 text-left text-[13px]" onClick={() => { close(); onDuplicate(); }}>Duplicate</button>
               <button type="button" role="menuitem" className="row-tile flex w-full items-center rounded-md px-2 py-1.5 text-left text-[13px] hover:text-danger" onClick={() => { close(); onDelete(); }}>Delete</button>
             </div>
@@ -341,13 +342,13 @@ export function RoleEditor({
       )}
 
       <section className={cx(SECTION, "pt-3")}>
-        <button type="button" onClick={() => setInstructionsOpen(!instructionsOpen)} aria-expanded={instructionsOpen} className="flex items-center gap-1 text-[13px] font-medium">
+        <button type="button" onClick={() => setInstructionsOpen(!instructionsOpen)} aria-expanded={instructionsOpen} aria-controls={`${id}-instructions`} className="flex items-center gap-1 text-[13px] font-medium">
           <ChevronRight size={13} className={cx("transition-transform", instructionsOpen && "rotate-90")} aria-hidden />
           Instructions
           <span className="ml-1 font-normal text-faint">{instructions.length ? plural(instructions.length, "character") : "None"}</span>
         </button>
         {instructionsOpen ? (
-          <div className="mt-2">
+          <div className="mt-2" id={`${id}-instructions`}>
             <textarea
               value={instructions}
               aria-label="Instructions"

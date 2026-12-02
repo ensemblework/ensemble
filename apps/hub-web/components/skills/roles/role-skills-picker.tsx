@@ -8,6 +8,7 @@ import { Popover, SkeletonRows, cx } from "@/components/ui";
 import { api, type SkillRecord } from "@/lib/api";
 import { libraryIdFor, type PendingSkill } from "@/lib/role-skill-adds";
 import { libraryName, librarySource } from "../library";
+import { moveInMenu } from "./menu-keys";
 
 type Row = { key: string; name: string; hint: string; on: boolean; pick: () => void };
 
@@ -69,18 +70,8 @@ function SkillChoices({ value, onChange, pending, onCatalog }: { value: string[]
   const groups: Array<[string, Row[]]> = [["Library", sections.library], ["Learned", sections.learned], ["Catalog", sections.catalog]];
   const shown = groups.filter(([, rows]) => rows.length);
 
-  const move = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const items = [...event.currentTarget.querySelectorAll<HTMLElement>('input, [role="menuitemcheckbox"]')];
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    const next = items[Math.max(0, Math.min(items.length - 1, at + (event.key === "ArrowDown" ? 1 : -1)))];
-    if (!next) return;
-    event.preventDefault();
-    next.focus();
-  };
-
   return (
-    <div role="dialog" aria-label="Add a skill" className="flex flex-col" onKeyDown={move} data-testid="role-skills-picker">
+    <div role="dialog" aria-label="Add a skill" className="flex flex-col" onKeyDown={(event) => (event.key === "Home" || event.key === "End") && event.target instanceof HTMLInputElement ? undefined : moveInMenu(event, 'input, [role="menuitemcheckbox"]')} data-testid="role-skills-picker">
       <label className="compound-field mx-1 mb-1.5 mt-1 flex h-8 items-center gap-1.5 rounded-md border border-line bg-panel px-2">
         <Search size={13} className="shrink-0 text-faint" aria-hidden />
         <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find a skill" aria-label="Find a skill" className="min-w-0 flex-1 bg-transparent text-[12.5px] outline-none placeholder:text-faint" />
