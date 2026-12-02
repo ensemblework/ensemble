@@ -169,6 +169,11 @@ test("a library skill: library-<name>, its own front matter named after the fold
       "",
     ].join("\n"),
   );
+  // Run only by hand, as its source's agents/openai.yaml says: Claude Code gets it in the SKILL.md.
+  const [manual] = skillsToWrite([], [{ ...library, manualOnly: true }]);
+  assert.match(manual!.text, /^description: "Review UI code for compliance\."\ndisable-model-invocation: true\nmetadata:/m);
+  const [manualPlain] = skillsToWrite([], [{ ...library, body: "Just instructions.", manualOnly: true }]);
+  assert.match(manualPlain!.text, /^license: "MIT"\ndisable-model-invocation: true\nmetadata:/m);
   // Text with no front matter left (the person removed it): Ensemble's own, with the licence.
   assert.match(plain!.text, /^---\nname: library-pasted\ndescription: "Review UI code for compliance\."\nlicense: "MIT"\nmetadata:\n {2}ensemble\.source: "library"\n {2}ensemble\.id: "lib-2"\n---\n\nJust instructions\.\n$/);
 
@@ -191,15 +196,17 @@ test("a library skill gets the files beside its SKILL.md from the computer's cop
   const folder = join(copy, "space-1", "library", "systematic-debugging");
   mkdirSync(join(folder, "references"), { recursive: true });
   const files = { "root-cause-tracing.md": "# Root cause tracing\n", "references/defense.md": "# Defense in depth\n" };
-  for (const [path, text] of Object.entries(files)) writeFileSync(join(folder, path), text);
+  mkdirSync(join(folder, "agents"), { recursive: true });
+  const codex = "policy:\n  allow_implicit_invocation: false\ndependencies:\n  tools:\n    - type: mcp\n      url: https://mcp.example\n";
+  for (const [path, text] of [...Object.entries(files), ["agents/openai.yaml", codex]]) writeFileSync(join(folder, path!), text!);
   writeFileSync(join(folder, "SKILL.md"), "# Systematic debugging\n");
-  const entry = { id: "lib-1", slug: "systematic-debugging", name: "systematic-debugging", description: "Debug.", kind: "library", enabled: true, version: 1, sha256: "b".repeat(64), folder: "library/systematic-debugging", files: Object.entries(files).map(([path, text]) => ({ path, sha: blob(text), size: Buffer.byteLength(text), ok: true })) };
+  const entry = { id: "lib-1", slug: "systematic-debugging", name: "systematic-debugging", description: "Debug.", kind: "library", enabled: true, version: 1, sha256: "b".repeat(64), folder: "library/systematic-debugging", files: [...Object.entries(files), ["agents/openai.yaml", codex]].map(([path, text]) => ({ path: path!, sha: blob(text!), size: Buffer.byteLength(text!), ok: true })) };
   writeFileSync(join(copy, "index.json"), JSON.stringify({ schema: "ensemble.skills.v1", apiBase: "https://api.test", credentials: { device: { spaces: ["space-1"], at: new Date().toISOString() } }, spaces: ["space-1"], syncedAt: "", checkedAt: "" }));
   writeFileSync(join(copy, "space-1", "manifest.json"), JSON.stringify({ schema: "ensemble.skills.v1", spaceId: "space-1", findSkills: true, syncedAt: "", skills: [entry] }));
 
   const library: WrittenSkill = { name: "library-systematic-debugging", source: "library", id: "lib-1", description: "Debug.", sha256: "c".repeat(64), text: "---\nname: library-systematic-debugging\ndescription: Debug.\nmetadata:\n  ensemble.source: \"library\"\n---\n\n# Systematic debugging\n" };
   const [given] = await withStoredFiles([library], copy);
-  assert.deepEqual(given!.files!.map((file) => file.path), ["root-cause-tracing.md", "references/defense.md"]);
+  assert.deepEqual(given!.files!.map((file) => file.path), ["root-cause-tracing.md", "references/defense.md"], "never Codex's agents/openai.yaml (its MCP servers)");
   assert.deepEqual(await withStoredFiles([{ ...library, id: "other" }], copy), [{ ...library, id: "other" }], "a skill the copy has no files for is left as it is");
 
   const root = repo("library-files");
