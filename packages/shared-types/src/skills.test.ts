@@ -127,9 +127,12 @@ test("a manifest lists each space's skills", () => {
     etag: "\"abc\"",
     spaces: [{
       spaceId: "space-1",
+      name: "Fieldnote",
+      findSkills: false,
+      default: true,
       skills: [
         { id: "s1", slug: "digest", name: "Digest", description: "", kind: "learned", enabled: true, version: 2, sha256: "b".repeat(64) },
-        { id: "s2", slug: "systematic-debugging", name: "Systematic debugging", description: "Find the root cause.", kind: "library", enabled: false, version: 1, sha256: "c".repeat(64), manualOnly: true, source: github },
+        { id: "s2", slug: "systematic-debugging", name: "Systematic debugging", description: "Find the root cause.", kind: "library", enabled: false, version: 1, sha256: "c".repeat(64), size: 1200, manualOnly: true, source: github, license: "MIT" },
       ],
     }],
   };

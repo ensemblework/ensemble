@@ -89,6 +89,9 @@ export const ROUTES = {
   assistantDone: (turnId: string) => `/api/devices/self/assistant-turns/${encodeURIComponent(turnId)}/done`,
   /** This computer's part of its owner's AI activity log (lib/ai-activity.ts, `ActivityPost`): its agents' tool calls, runs, errors and log lines. */
   activity: "/api/devices/self/activity",
+  /** The owner's enabled skills (`SkillManifest`, `ETag`), and one body: the computer's copy (remote/skills.ts). */
+  skillsManifest: "/api/devices/self/skills/manifest",
+  skillBody: (skillId: string) => `/api/devices/self/skills/${encodeURIComponent(skillId)}/body`,
 } as const;
 
 const ms = (name: string, fallback: number) => {
@@ -179,6 +182,9 @@ export function runtimeInstanceOf(headers: Record<string, string | string[] | un
 
 /** The last frame on a runtime's event stream when another runtime of the same computer opened a newer one. */
 export const RUNTIME_REPLACED_EVENT = "device.replaced";
+
+/** A space's skills changed (`{spaceId}`): the computer asks for the skills manifest again (skills/notify.ts, remote/skills.ts). */
+export const SKILLS_CHANGED_EVENT = "skills.changed";
 
 /** The heading the task page goes under inside `task.description`, for computers that do not read `task.page`. */
 export const PAGE_HEADING = "## The task page (what the person wrote; the task itself)";

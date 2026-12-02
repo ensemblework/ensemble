@@ -24,7 +24,8 @@
     "./seal": "./src/seal.ts",
     "./takeover": "./src/takeover.ts",
     "./desk-layout": "./src/desk-layout.ts",
-    "./workspace-tiles": "./src/workspace-tiles.generated.ts"
+    "./workspace-tiles": "./src/workspace-tiles.generated.ts",
+    "./skills": "./src/skills.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

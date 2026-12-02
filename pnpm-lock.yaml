@@ -707,10 +707,11 @@ importers:
         version: 5.9.3
 
   packages/skill-library:
-    devDependencies:
+    dependencies:
       '@ensemble/shared-types':
         specifier: workspace:*
         version: link:../shared-types
+    devDependencies:
       '@types/node':
         specifier: ^22.20.4
         version: 22.20.4

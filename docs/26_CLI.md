@@ -204,8 +204,9 @@ Editors can start the MCP server on stdio or use the hosted URL.
 
 | Command | What it does |
 |---|---|
-| `ensemble mcp` | MCP server on stdio (editors run this); writes only with a key that may make changes |
+| `ensemble mcp` | MCP server on stdio (editors run this); writes only with a key that may make changes. Finds and loads your skills from this computer's copy (§3.1) |
 | `ensemble mcp setup [editor…] [--all] [--print] [--hosted]`, `mcp remove <editor>`, `mcp editors` | Write editor config (§6) |
+| `ensemble skills [list] [--space S] [--json] \| sync [--json] \| where [name] \| get <name>` | This computer's copy of your skills (§3.1): `list` shows each space's skills, their files and any not fetched; `sync` brings the copy up to date now with your key; `where` prints the folder, or one skill's; `get` prints a skill's text (`apps/cli/src/skills/command.ts`) |
 
 #### Check and install updates
 
@@ -220,7 +221,7 @@ Read the installed version or install the newest available CLI release.
 
 ## 5. MCP: local CLI or hosted URL
 
-Both expose the same Context Bridge capabilities from `apps/context-bridge` (`buildServer` in `src/server.ts`; [CONTEXT_BRIDGE](CONTEXT_BRIDGE.md)): 22 read tools, with `ensemble_brief`, `ensemble_context` and `ensemble_search` reading the task's context and the graph around it, `ensemble_files` and `ensemble_get_file` giving the person's files themselves, `ensemble_docs` searching the public product documentation, and `ensemble_spaces` listing the spaces a key may use; `ensemble_actions` and `ensemble_act`, which read the rest of Ensemble and run its changes (tasks, pages, boards, diagrams, plots, new files, projects, people, meeting notes, skills, routines, reminders) when the key may make changes; `ensemble_create_task`, `ensemble_update_task` and `ensemble_upload_file` for such a key; and `ensemble_apps` and `ensemble_app_call` for a key that may use the connected apps ([CONTEXT_BRIDGE §5](CONTEXT_BRIDGE.md#5-tools-and-resources)).
+Both expose the same Context Bridge capabilities from `apps/context-bridge` (`buildServer` in `src/server.ts`; [CONTEXT_BRIDGE](CONTEXT_BRIDGE.md)): 22 read tools, `ensemble_find_skill` and `ensemble_load_skill` while you let editors find your skills ([CONTEXT_BRIDGE §5.6](CONTEXT_BRIDGE.md#56-finding-the-owners-skills)), with `ensemble_brief`, `ensemble_context` and `ensemble_search` reading the task's context and the graph around it, `ensemble_files` and `ensemble_get_file` giving the person's files themselves, `ensemble_docs` searching the public product documentation, and `ensemble_spaces` listing the spaces a key may use; `ensemble_actions` and `ensemble_act`, which read the rest of Ensemble and run its changes (tasks, pages, boards, diagrams, plots, new files, projects, people, meeting notes, skills, routines, reminders) when the key may make changes; `ensemble_create_task`, `ensemble_update_task` and `ensemble_upload_file` for such a key; and `ensemble_apps` and `ensemble_app_call` for a key that may use the connected apps ([CONTEXT_BRIDGE §5](CONTEXT_BRIDGE.md#5-tools-and-resources)).
 
 Every tool but `ensemble_spaces` takes an optional `space` (a space's id or exact name).
 
@@ -228,7 +229,7 @@ Every tool but `ensemble_spaces` takes an optional `space` (a space's id or exac
 
 No match is explicit and links the docs home; an unavailable index is a tool error, not an invented procedure. Hosted lookup needs the same `ens_` key as every hosted bridge tool, with no changes or connected-app grants. Reading the [public site](https://docs.ensemblework.com) directly needs no account or key ([40](40_PUBLIC_DOCUMENTATION.md)).
 
-- **Local:** `ensemble mcp` runs on stdio and reads `https://api.ensemblework.com/api/bridge/*` with the saved key, asking `GET /api/bridge/whoami` once at start which tools to offer. It reads the git repository from the editor's working folder for `ensemble_brief` and a file on this computer for `ensemble_upload_file`'s `path`, and saves a file into the working folder for `ensemble_get_file`'s `saveTo`.
+- **Local:** `ensemble mcp` runs on stdio and reads `https://api.ensemblework.com/api/bridge/*` with the saved key, asking `GET /api/bridge/whoami` once at start which tools to offer. It reads the git repository from the editor's working folder for `ensemble_brief` and a file on this computer for `ensemble_upload_file`'s `path`, and saves a file into the working folder for `ensemble_get_file`'s `saveTo`. `ensemble_find_skill` and `ensemble_load_skill` read this computer's copy of your skills (§3.1), never the server.
 - **Hosted:** `POST https://api.ensemblework.com/mcp` with a static key or OAuth access token in `Authorization: Bearer ens_…`. Stateless Streamable HTTP with JSON responses (`apps/hub-api/src/routes/mcp.ts`). Every call goes through normal `/api/bridge` checks. Missing bearer or cookie-only requests get 401 with `WWW-Authenticate: Bearer realm="Ensemble", resource_metadata="<API origin>/.well-known/oauth-protected-resource/mcp"`. Device keys get 403; authenticated `GET` and `DELETE` return 405. The server cannot read the editor's disk: brief needs the task or repository/branch, uploads take `dataBase64`, and files are inline up to 20 MB. `x-ensemble-space` selects an owned space. Bodies follow the Files limit. Rate limit: `ENSEMBLE_RATE_MCP_LIMIT` per user per `ENSEMBLE_RATE_MCP_WINDOW_SEC` (240 per 60 s).
 
 Keys for the hosted URL come from Connect your apps (`POST /api/connect/token`) or `ensemble login`. A bridge key can read `/api/bridge`, call `/mcp`, run the read actions (`/api/bridge/act/*`) and revoke itself at `/api/cli/logout`.
@@ -360,6 +361,27 @@ CLI sign-in and editor `ens_` keys do not consume an open-place slot. They keep 
 | Data | `ENSEMBLE_DATA_HOME`, else the desktop app's folder, shared with it: macOS `~/Library/Application Support/com.ensemblework.desktop`, Windows `%APPDATA%\com.ensemblework.desktop`, Linux `$XDG_DATA_HOME/com.ensemblework.desktop` or `~/.local/share/com.ensemblework.desktop` |
 | Inside data | `pglite/` (database), `secret.key` (encrypts model keys, the device token and the sealing key), `remote.json` (pairing, shared folders, switches, capture sites, the secrets mode), `cloud-runs.json` and `cloud-runs-local.json` (cloud runs this computer is starting or following: what the web or its own Hub may not have yet, [43](43_CLOUD_RUNS.md)), `seal-key.json` (this pairing's key pair for secrets typed on the web, the private key encrypted; mode 0600), `seal-seen.json` (encrypted values already taken), `api.json` (running runtime: port, token, pid, which launcher started it), `runtime.lock`, `logs/runner.log` (rotated at 10 MB), `runner.pid`, `update-check.json`, `backups/`, `evidence/<run>/` (files a run's agent attached, removed 30 days after the run), `browser/` (the browser broker's profiles), `logins.json` (logins saved for the browser, encrypted; mode 0600), `playwright/` (Chromium and ffmpeg from `ensemble capture setup`), `capture/` (capture's lease file), `desktop/` (the model's latest screenshots; on Linux the desktop portal's restore token, mode 0600, and `agent-screen/` with the agent screen's own settings, data and GNOME Shell log; on macOS `cua-driver/`, Cua Driver's own folder, and `cua/` with screenshots in flight and recordings before they are saved, [25 §11](25_REMOTE_TASKS_ON_YOUR_COMPUTER.md#11-desktop-control-on-the-computer)) |
 | Workspace | `~/ensemble-workspace` (`ENSEMBLE_WORKSPACE_ROOT` overrides), shared with the app |
+| Your skills | `<data>/skills`, shared with the app (§3.1) |
+
+### 3.1 Your skills on this computer
+
+Editors connected through `ensemble mcp` find and load your skills from a copy on this computer, so no skill is fetched from Ensemble while an agent works. The copy holds the enabled skills (learned and library) of every space your account owns, laid out per space (`packages/skill-library/src/local/`):
+
+| Path in `<data>/skills` | What |
+|---|---|
+| `index.json` | The server it came from, the manifest's `ETag` for each credential (your key, this computer's device token), when it was last synced and checked |
+| `<space id>/manifest.json` | The space's name, whether *Let editors find my skills* is on there, and each skill: id, kind, name, description, SHA-256 of its text, source and licence, and for a library skill each file with its git blob id and whether it was fetched (with why not) |
+| `<space id>/learned/<slug>/SKILL.md`, `<space id>/library/<slug>/SKILL.md` | The skill's text, exactly as Ensemble has it |
+| `<space id>/library/<slug>/<path>` | A library skill's other files (references, prompts, scripts), never executable |
+| `usage.json` | How often each skill was loaded here, and when last |
+
+**Keeping it in step** (`syncSkills` in `local/sync.ts`) costs one request when nothing changed: `GET /api/bridge/skills/manifest` (or `/api/devices/self/skills/manifest` from the runtime) with `If-None-Match`, answered `304`. Otherwise only skills whose SHA-256 changed are fetched, one `…/skills/:id/body` each (four at a time), checked against the manifest's hash; skills and spaces gone from the manifest are removed. A library skill's files come from `https://raw.githubusercontent.com/<repo>/<commit>/<path>/<file>` at the commit Ensemble recorded, never from Ensemble: each must have its listed size and git blob id, or it is left out with the reason. One GitHub could not send (a network error, 429 or 5xx) is tried again half an hour later, on a later sync; Ensemble is not asked for that.
+
+**When.** The runtime syncs when its event stream opens, on `skills.changed`, and six hours after its last check ([25 §4.2](25_REMOTE_TASKS_ON_YOUR_COMPUTER.md#42-stored-model-and-job-data)). `ensemble mcp` syncs with your key when it starts, without holding up the editor: a find waits up to 4 seconds for a first copy, then answers from whatever copy there is, and checks again in the background once the copy is 30 minutes old. Unreachable at start, it offers find-skill as the copy last said. `ensemble skills sync` syncs at once.
+
+**Safety.** One sync runs at a time per computer (`.sync.lock`; a lock whose process is gone is taken over). Every file is written to a temporary file and renamed into place. Nothing is written through a link: a link or file in the way inside the copy is replaced by a real folder, and a copy folder that is itself a link is refused. Paths stay inside the skill's folder, names some computers cannot hold are left out, and the sizes follow the skill limits (100,000 characters of text, 512 files, 16 MiB of files per skill).
+
+The runtime's Code tab turns copy a library skill's files from here into the skill folder they write for the agent (`withStoredFiles` in `workspace/engines/skill-folders.ts`, [04 §2.2](04_MODULE_SKILL_FORGE.md#22-skills-on-your-computer)).
 
 A data folder from an early CLI (`~/Library/Application Support/Ensemble CLI`, `%LOCALAPPDATA%\Ensemble`, `~/.local/share/ensemble`) is moved to the shared folder once, before the first runner starts, unless the shared folder already has a database (`apps/cli/src/migrate.ts`).
 

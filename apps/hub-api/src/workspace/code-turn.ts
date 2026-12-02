@@ -11,7 +11,8 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { CompletionSchema, parseCompletion, saveCompletion, type Completion } from "./completion.js";
 import { steerPrompt } from "./engine-watch.js";
-import { codingSkills, skillsToWrite, writeSkillFolder, type SkillFolder } from "./engines/skill-folders.js";
+import { codingSkills, skillsToWrite, withStoredFiles, writeSkillFolder, type SkillFolder } from "./engines/skill-folders.js";
+import { deviceSkillsRoot } from "../remote/skills.js";
 import { buildHandoff, HandoffRecord, renderHandoff, saveHandoff, writeHandoffFile, type HandoffReason } from "./handoff-record.js";
 import { ownWords } from "./mentioned.js";
 import { continuesSessionOf, handoffReasonOf, sessionOperation, type SessionOperation } from "./sessions.js";
@@ -112,7 +113,9 @@ export async function prepareCodeTurn(ctx: Pick<JobContext, "prisma" | "job" | "
   const resumed = operation === "resume" && Boolean(input.resume);
   const source = input.source ?? parsePacketSource((job.context as { codePacket?: unknown } | null)?.codePacket) ?? (await packetSource(prisma, ctx.userId, job));
 
-  const written = await writeSkillFolder(ctx.root, job.provider ?? "", skillsToWrite(codingSkills(), source.skills), { readOnly: ctx.accessMode === "review" }).catch(skipped("could not write the skills for the agent"));
+  // A library skill's files beside its SKILL.md come from this computer's copy of the owner's skills.
+  const toWrite = await withStoredFiles(skillsToWrite(codingSkills(), source.skills), deviceSkillsRoot()).catch(() => skillsToWrite(codingSkills(), source.skills));
+  const written = await writeSkillFolder(ctx.root, job.provider ?? "", toWrite, { readOnly: ctx.accessMode === "review" }).catch(skipped("could not write the skills for the agent"));
   const skills = written?.skills.length ? written : null;
 
   let handoff: CodeTurn["handoff"] = null;
