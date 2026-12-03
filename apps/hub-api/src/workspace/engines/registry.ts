@@ -51,6 +51,14 @@ export function mcpEnv(credential: string, chat: boolean, context?: unknown): Re
   };
 }
 /**
+ * A read-only run's environment for its agent: git takes no optional lock (`git status` refreshing the index), so
+ * read-only runs side by side in one folder never hold `.git/index.lock` or leave one behind for the next writer.
+ */
+export function readOnlyEnv(ctx: Pick<JobContext, "accessMode">): Record<string, string> {
+  return ctx.accessMode === "review" ? { GIT_OPTIONAL_LOCKS: "0" } : {};
+}
+
+/**
  * The engine could not start or carry on for a reason that passes: the system keychain was locked
  * right after a restart, the network or the provider's servers were down. The run waits and tries
  * again (agent.ts) instead of failing with a wrong diagnosis.

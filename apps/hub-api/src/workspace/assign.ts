@@ -458,6 +458,18 @@ export function worktreeKeys(keys: string[], context: unknown): string[] {
 }
 
 /**
+ * A run that only reads (its access mode `review` as made: a role that may not change files, a folder shared read only)
+ * and works in no worktree of its own holds its folder as a reader: `read:<folder>` (`read-label:<label>`) in place of
+ * `dir:` (`label:`). Readers of one folder run side by side; a run that changes it waits for them and they for it, and a
+ * reader lets an older queued change go first (queue-policy.ts `sameResource`, `olderChange`).
+ */
+export function readOnlyKeys(keys: string[], accessMode: string, context: unknown): string[] {
+  const mission = (context as { mission?: { worktree?: unknown } | null } | null | undefined)?.mission?.worktree;
+  if (accessMode !== "review" || childRoleOf(context)?.worktree || mission) return keys;
+  return keys.map((key) => (key.startsWith("dir:") ? `read:${key.slice(4)}` : key.startsWith("label:") ? `read-label:${key.slice(6)}` : key));
+}
+
+/**
  * A job for a paired computer. The server stores the request and does not run it.
  * Trust, unattended, and the sandbox stay on that computer.
  */
@@ -531,7 +543,7 @@ async function createDeviceJob(
       model,
       reasoningEffort: body.reasoningEffort ?? (body.model ? null : tierEffort),
       instructions: body.instructions,
-      resourceKeys: cloudAgent ? [] : worktreeKeys(assigned.resourceKeys, options.context),
+      resourceKeys: cloudAgent ? [] : readOnlyKeys(worktreeKeys(assigned.resourceKeys, options.context), mode.accessMode, options.context),
       maxMinutes: body.maxMinutes ?? runLimits(orchestration).maxMinutes,
       maxTurns: body.maxTurns ?? runLimits(orchestration).maxTurns,
       maxToolCalls: body.maxToolCalls ?? 80,
@@ -820,6 +832,15 @@ export async function createJob(prisma: PrismaClient, userId: string, input: Ass
     if (body.continueFromJobId) {
       const previous = await prisma.workspaceJob.findFirst({ where: { id: body.continueFromJobId, userId }, select: { id: true, kind: true, continueFromJobId: true, externalRoot: true, repoPath: true } });
       if (!previous || previous.kind !== "code") throw new GuardError("Pick an earlier code task to continue from.");
+      // A role's thread in its own worktree: made again from its branch when the team's clean-up removed it. A claim from
+      // the web had it made as this computer took it, from a folder checked there (remote/accept.ts `teamWorktree`).
+      const role = childRoleOf(options.context);
+      if (role?.worktree && jobOrigin(options.context) !== "web") {
+        const { ensureRoleWorktree } = await import("../roles/team-worktrees.js");
+        await ensureRoleWorktree(userId, role, role.worktree.source).catch((error: unknown) => {
+          throw new GuardError(`${error instanceof Error ? error.message : String(error)}`.slice(0, 600));
+        });
+      }
       continueFrom = previous.id;
       let rootId = previous.id;
       let parent = previous.continueFromJobId;
@@ -896,7 +917,7 @@ export async function createJob(prisma: PrismaClient, userId: string, input: Ass
       model,
       reasoningEffort: body.reasoningEffort ?? (body.model ? null : tierEffort),
       instructions: body.instructions,
-      resourceKeys,
+      resourceKeys: readOnlyKeys(resourceKeys, accessMode, options.context),
       maxMinutes: body.maxMinutes ?? runLimits(settings.orchestration).maxMinutes,
       maxTurns: body.maxTurns ?? runLimits(settings.orchestration).maxTurns,
       maxToolCalls: body.maxToolCalls ?? 80,

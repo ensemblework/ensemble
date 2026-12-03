@@ -258,6 +258,52 @@ test("findings: a fenced findings block of JSON lines is read first and alone", 
   assert.deepEqual(parseFindings("All good.\n```findings\n```"), [], "an empty block: none");
 });
 
+test("findings: the last block counts, so a quoted earlier round is not read; the prompt's example is a form, never a finding", () => {
+  const rounds = [
+    "Round 1 said:",
+    "```findings",
+    '{"severity": "critical", "file": "old.ts", "line": 1, "text": "Fixed since."}',
+    "```",
+    "This round:",
+    "```findings",
+    '{"severity": "minor", "text": "Name the constant."}',
+    "```",
+  ];
+  assert.deepEqual(parseFindings(rounds.join("\n")), [{ severity: "minor", text: "Name the constant." }]);
+  // A last block that never closes is the role's own, cut short: an earlier, quoted block never stands in for it.
+  const cut = ["Round 1 said:", ...rounds.slice(1, 4), "This round:", "```findings", '{"severity": "minor", "text": "Name the constant."}'];
+  assert.deepEqual(parseFindings(cut.join("\n")), [], "an unclosed own block is not an old round's");
+  assert.deepEqual(parseFindings([...rounds, "```findings", '{"severity": "critical", "text": "a block that never closes"}'].join("\n")), []);
+  // What follows its opening is still read by the text rules.
+  assert.deepEqual(parseFindings([...cut.slice(0, 5), "```findings", "- Important: src/api.ts:42 retries an answer of 400"].join("\n")), [{ severity: "important", text: "retries an answer of 400", file: "src/api.ts", line: 42 }]);
+  // The worker contract's example (code/15-role) copied as it is: no finding.
+  assert.deepEqual(parseFindings('Done.\n```findings\n{"severity": "<severity>", "file": "<path>", "line": <line number>, "text": "<the finding>"}\n```'), []);
+});
+
+test("findings: reading a report takes time linear in its length, whatever it quotes", () => {
+  // Each case takes a few milliseconds (about 20 for a megabyte); a pattern that backtracks takes seconds on these inputs.
+  // The bound sits far from both, so a loaded machine or CI does not fail it.
+  const timed = (label: string, text: string) => {
+    const started = performance.now();
+    parseFindings(text);
+    const ms = performance.now() - started;
+    assert.ok(ms < 500, `${label}: ${ms.toFixed(1)} ms`);
+  };
+  timed("a severity, 100k spaces and a stray character", `Critical${" ".repeat(100_000)}x`);
+  timed("a heading, 70 tabs and a dash", `## Important${"\t".repeat(70)}-`);
+  timed("a heading, 10k mixed whitespace and a word", `**Minor (2)**${" \t".repeat(5000)}:x`);
+  timed("a 20 kB run of path characters", `- Critical: ${"a".repeat(20_000)}`);
+  timed("a 20 kB path of dots", `- Critical: ${"a.".repeat(10_000)}b`);
+  timed("50k open brackets", `- Important: ${"[".repeat(50_000)}`);
+  timed("link openers that never close", `- Important: ${"[a](".repeat(12_000)}`);
+  timed("dashes around a word", `- Minor: ${"- ".repeat(25_000)}x${" -".repeat(25_000)}`);
+  timed("many fence openers", "```findings\n".repeat(30_000));
+  timed("a megabyte of findings", "- Critical: lib/a.ts:1 x\n".repeat(50_000));
+  // Still read as before.
+  assert.deepEqual(parseFindings(`## Important${"\t".repeat(70)}\n- lib/a.ts:3 retries a 400`), [{ severity: "important", text: "retries a 400", file: "lib/a.ts", line: 3 }]);
+  assert.deepEqual(parseFindings(`- Critical:${" ".repeat(5000)}( lib/b.ts:9 ) drops the last chunk`), [{ severity: "critical", text: "drops the last chunk", file: "lib/b.ts", line: 9 }]);
+});
+
 test("wake: the person's stop, or a message with the team off, closes every run made before it", () => {
   const t = (minutes: number) => new Date(Date.UTC(2026, 11, 3, 10, minutes));
   const turns: LeadTurn[] = [{ id: "p1", status: "succeeded", wake: null, team: true, createdAt: t(0) }];

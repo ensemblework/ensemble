@@ -64,8 +64,11 @@ export const ChildRole = z.object({
   isolation: Isolation.default("shared"),
   /** The lead's folder is itself read only (a folder shared read only): nothing is written there, not even the role's skills. */
   folderReadOnly: z.boolean().default(false),
-  /** Its own git worktree of the lead's folder, on its own branch. */
-  worktree: z.object({ name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/), branch: z.string().max(200).regex(/^(?![-.])[A-Za-z0-9._/-]+$/) }).nullable().default(null),
+  /**
+   * Its own git worktree of the lead's folder, on its own branch; `source`, the lead's folder on that computer, which a
+   * later turn makes the worktree again from when it was removed (roles/team-worktrees.ts `ensureRoleWorktree`).
+   */
+  worktree: z.object({ name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/), branch: z.string().max(200).regex(/^(?![-.])[A-Za-z0-9._/-]+$/), source: z.string().max(4096).optional() }).nullable().default(null),
 });
 export type ChildRole = z.infer<typeof ChildRole>;
 
@@ -283,41 +286,81 @@ const BARE = "(critical|blockers?|blocking|important|major|minor|nits?)";
 const SEP = "(?::|·|\\||\\s[-\\u2013\\u2014]\\s)";
 /** What a severity says when it has nothing: `Critical: 0`, `Minor: none found`. */
 const NONE = "(?:\\d+|none(?: found)?|n/a|nothing(?: found)?|no (?:issues|findings)(?: found)?)";
+/*
+ * The line patterns run on a line whose whitespace runs are one space each (`parseFindings`), so each optional space is
+ * ` ?`, never a run of adjacent `\s*`: a report is the agent's text and can quote anything, and these stay linear.
+ */
 /** A heading or a count line for one severity: `## Critical`, `**Important (2):**`, `Minor issues:`, `Important: 1`, `Critical: none`. */
-const HEADING = new RegExp(`^\\s*(?:#{1,6}\\s*)?(?:\\*\\*|__)?\\s*${ANY}(?:\\s+(?:issues?|findings?|severity))?\\s*(?:\\(\\d+\\))?\\s*:?\\s*(?:\\*\\*|__)?\\s*:?\\s*(?:${NONE}\\.?)?\\s*(?:\\*\\*|__)?\\s*$`, "i");
+const HEADING = new RegExp(`^ ?(?:#{1,6} ?)?(?:\\*\\*|__)? ?${ANY}(?: (?:issues?|findings?|severity))? ?(?:\\(\\d+\\))? ?:? ?(?:\\*\\*|__)? ?:? ?(?:${NONE}\\.?)? ?(?:\\*\\*|__)? ?$`, "i");
 /** One finding with its severity on the line: `- Critical: …`, `1. **Important:** …`, `[minor] …`, `Major - …`. */
-const INLINE = new RegExp(`^\\s*(?:[-*+•]|\\d{1,3}[.)])?\\s*(?:(?:\\[|\\(|\\*\\*|__)\\s*${ANY}\\s*:?\\s*(?:\\]|\\)|\\*\\*|__)\\s*${SEP}?|${BARE}\\s*${SEP})\\s*(.+)$`, "i");
-const ITEM = /^\s*(?:[-*+•]|\d{1,3}[.)])\s+(.+)$/;
-const PLACE = /`?((?:[A-Za-z]:)?[A-Za-z0-9_@~.\/\\-]*[A-Za-z0-9_-]\.[A-Za-z0-9]{1,10}):(\d{1,6})(?::\d{1,5})?(?:-\d{1,6})?`?/;
+const INLINE = new RegExp(`^ ?(?:[-*+•]|\\d{1,3}[.)])? ?(?:(?:\\[|\\(|\\*\\*|__) ?${ANY} ?:? ?(?:\\]|\\)|\\*\\*|__) ?${SEP}?|${BARE} ?${SEP}) ?(.+)$`, "i");
+const ITEM = /^ ?(?:[-*+•]|\d{1,3}[.)]) (.+)$/;
+/** A `file:line`, starting where a path can start (the look-behind keeps it linear on a long run of path characters). */
+const PLACE = /(?<![A-Za-z0-9_@~.\/\\-])`?((?:[A-Za-z]:)?[A-Za-z0-9_@~.\/\\-]*[A-Za-z0-9_-]\.[A-Za-z0-9]{1,10}):(\d{1,6})(?::\d{1,5})?(?:-\d{1,6})?`?/;
 const NOTHING = new RegExp(`^${NONE}\\.?$`, "i");
-const FENCE = /```findings[^\n]*\n([\s\S]*?)```/i;
+/** What is around a finding's words once its place is out: spaces, colons, middle dots, commas and dashes. */
+const EDGE = /[\s:·,\-\u2013\u2014]/;
 const RANK: Record<Severity, number> = { critical: 0, important: 1, minor: 2 };
 const MAX_FINDINGS = 50;
+/** A report is read up to this many characters (its end, where the findings are), each line up to `MAX_LINE` once its whitespace runs are one space. */
+const MAX_REPORT = 100_000;
+const MAX_LINE = 2000;
+/** A finding's words are read up to this many characters, before its place is looked for. */
+const MAX_FINDING = 600;
 
 /** A Markdown link as its words (`[src/a.ts:3](src/a.ts#L3)` reads `src/a.ts:3`), its target's `#L<n>` kept as the line. */
 const unlinked = (text: string) =>
-  text.replace(/\[([^\]]+)\]\(([^)\s]*)\)/g, (_whole, label: string, target: string) => {
+  text.replace(/\[([^[\]]+)\]\(([^()\s]*)\)/g, (_whole, label: string, target: string) => {
     const line = /#L(\d+)/.exec(target)?.[1];
     return line && !/:\d+/.test(label) ? `${label}:${line}` : label;
   });
 
+/** `text` without the spaces, colons, middle dots, commas and dashes at either end. */
+function trimEdges(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && EDGE.test(text[start]!)) start += 1;
+  while (end > start && EDGE.test(text[end - 1]!)) end -= 1;
+  return text.slice(start, end);
+}
+
 function finding(severity: Severity, raw: string): Finding | null {
-  let text = unlinked(raw).replace(/\*\*|__/g, "").replace(/\s+/g, " ").trim();
+  let text = unlinked(raw.slice(0, MAX_FINDING)).replace(/\*\*|__/g, "").replace(/\s+/g, " ").trim();
   if (!text || NOTHING.test(text)) return null;
   const place = PLACE.exec(text);
   if (place) {
     // The place goes in its own fields; the words around it stay.
-    text = text.replace(place[0], "").replace(/\(\s*\)|\[\s*\]/g, "").replace(/^[\s:·,\-\u2013\u2014]+|[\s:·,\-\u2013\u2014]+$/g, "").replace(/\s{2,}/g, " ").trim() || place[0].replace(/`/g, "");
+    text = trimEdges(text.replace(place[0], "").replace(/\( *\)|\[ *\]/g, "")).replace(/ {2,}/g, " ") || place[0].replace(/`/g, "");
   }
   return { severity, text: text.slice(0, 500), ...(place ? { file: place[1]!.replace(/\\/g, "/"), line: Number(place[2]) } : {}) };
 }
 
-/** The findings of a fenced `findings` block, one JSON object a line (`{"severity", "text", "file"?, "line"?}`); null without one. */
-function fencedFindings(text: string): Finding[] | null {
-  const block = FENCE.exec(text)?.[1];
-  if (block === undefined) return null;
+/**
+ * The findings of the last fenced `findings` block, one JSON object a line (`{"severity", "text", "file"?, "line"?}`),
+ * when it is closed; null without one. The last, so a report that quotes an earlier round's block before its own is read
+ * by its own. A last block that never closes is the role's own too, cut short: its earlier blocks never stand in for it,
+ * and the lines after its opening are read by the text rules (`{ from }`).
+ */
+function fencedFindings(lines: readonly string[]): Finding[] | { from: number } | null {
+  let open: string[] | null = null;
+  let openedAt = -1;
+  let block: string[] | null = null;
+  for (const [index, line] of lines.entries()) {
+    const start = line.trimStart();
+    if (open) {
+      if (start.startsWith("```")) {
+        block = open;
+        open = null;
+      } else open.push(line);
+    } else if (/^```findings/i.test(start)) {
+      open = [];
+      openedAt = index;
+    }
+  }
+  if (open) return { from: openedAt + 1 };
+  if (!block) return null;
   const out: Finding[] = [];
-  for (const line of block.split("\n")) {
+  for (const line of block) {
     if (!line.trim()) continue;
     try {
       const row = JSON.parse(line) as { severity?: unknown; text?: unknown; file?: unknown; line?: unknown };
@@ -342,20 +385,26 @@ const ranked = (rows: readonly Finding[]) =>
     .map(({ row }) => row);
 
 /**
- * The findings a role's report lists, ranked Critical, Important, Minor. A fenced `findings` block of JSON lines
- * (what the worker contract asks for) is read first and alone. Otherwise: list items under a severity heading or
+ * The findings a role's report lists, ranked Critical, Important, Minor. The last fenced `findings` block of JSON lines
+ * (what the worker contract asks for) is read first and alone; when it never closes, only what follows its opening is
+ * read, by the rules below. Otherwise: list items under a severity heading or
  * count line ("Critical:", "## Important", "**Minor (1)**", "Important: 1"), and lines that start with a severity
  * label and a separator ("- Critical: …", "[minor] …", "Major - …"), each with its `file:line` when it names one.
  * Prose that only starts with such a word ("High-level summary", "Low-risk change", "Minor-version bump") and
- * "Critical: none" are no findings; reports in other shapes give none, never a guess.
+ * "Critical: none" are no findings; reports in other shapes give none, never a guess. The report's last
+ * `MAX_REPORT` characters are read, each line up to `MAX_LINE`, in time linear in their length.
  */
 export function parseFindings(text: string): Finding[] {
-  const fenced = fencedFindings(text);
-  if (fenced) return ranked(fenced);
+  const report = text.length > MAX_REPORT ? text.slice(-MAX_REPORT) : text;
+  const all = report.split(/\r?\n/);
+  const fenced = fencedFindings(all);
+  if (Array.isArray(fenced)) return ranked(fenced);
+  const lines = fenced ? all.slice(fenced.from) : all;
   const out: Finding[] = [];
   let current: Severity | null = null;
-  for (const line of text.replace(/\r\n/g, "\n").split("\n")) {
-    if (!line.trim()) continue;
+  for (const raw of lines) {
+    if (!raw.trim()) continue;
+    const line = raw.replace(/\s+/g, " ").slice(0, MAX_LINE);
     const heading = HEADING.exec(line);
     if (heading) {
       current = SEVERITY_WORDS[heading[1]!.toLowerCase()] ?? null;
@@ -374,7 +423,7 @@ export function parseFindings(text: string): Finding[] {
       continue;
     }
     // An indented line goes on with the item above it; anything else ends the list.
-    if (/^\s{2,}\S/.test(line) && current) continue;
+    if (/^\s{2,}\S/.test(raw) && current) continue;
     current = null;
   }
   return ranked(out);
@@ -461,7 +510,7 @@ export function runsOnLabel(engine: string | null, model: string | null): string
  */
 export function defaultHow(owner: string): string[] {
   return [
-    `How to run the work: plan the steps and keep the plan with ensemble_team. Hand each step to the role that fits; run independent steps at the same time and dependent ones in order. Send Critical and Important findings back to the builder that made the change, then have it reviewed again; after five rounds, decide what is left yourself. Push, open a pull request or publish only through a publisher role or when ${owner} asks. When the work is done, answer ${owner}: what changed, how it was checked, and what is left.`,
+    `How to run the work: plan the steps and keep the plan with ensemble_team. Hand each step to the role that fits; run independent steps at the same time and dependent ones in order. Roles that only read the folder work side by side; a role that changes files takes the folder in turn, unless it has its own worktree. Send Critical and Important findings back to the builder that made the change, then have it reviewed again; after five rounds, decide what is left yourself. Push, open a pull request or publish only through a publisher role or when ${owner} asks. When the work is done, answer ${owner}: what changed, how it was checked, and what is left.`,
   ];
 }
 

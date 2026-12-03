@@ -16,7 +16,8 @@ import { codeRepoRoots } from "../lib/code-folders.js";
 import { codeThreadRef } from "../lib/node-tasks.js";
 import { allowedRepo, GitError } from "../lib/git.js";
 import { OUTSIDE_TOOL, RUN_RULE_SOURCE } from "../workspace/tools.js";
-import { commonDir, prepareWorktree, worktreePath, type MadeWorktree } from "../workspace/worktrees.js";
+import { prepareWorktree, type MadeWorktree } from "../workspace/worktrees.js";
+import { ensureRoleWorktree } from "../roles/team-worktrees.js";
 import { childRoleOf, teamContextOf, type ChildRole } from "../roles/orchestration.js";
 import { webContext } from "./origin.js";
 import { agentProjectOf } from "../workspace/agent-projects.js";
@@ -107,7 +108,7 @@ export async function acceptClaimed(app: FastifyInstance, client: HostedClient, 
     const tree = mission ? await intoWorktree(app, spec, resolved, mission) : null;
     // A thread's team (roles/orchestration.ts): a lead's roles, or a role's child thread, maybe in its own worktree of the lead's folder.
     const team = codeTurn ? teamContextOf(spec.team) : {};
-    const roleTree = await teamWorktree(resolved, childRoleOf(team));
+    const roleTree = await teamWorktree(app.prisma, resolved, childRoleOf(team));
     const context = {
       ...webContext(spec.id),
       ...(spec.resume ? { resumeOf: spec.resume } : {}),
@@ -228,11 +229,12 @@ async function intoWorktree(app: FastifyInstance, spec: JobSpec, plan: LocalPlan
 
 /**
  * A role's child thread in its own git worktree of the lead's folder: its first turn makes it (on its own branch,
- * from the folder's last commit) and works there; every turn may commit to the repository's git folder, which the
- * worktree shares. Returns that git folder, or null for a thread without one. A worktree that cannot be made fails
- * the turn with the reason, which the lead reads in the role's report.
+ * from the folder's last commit) and works there; a later turn works there too, and makes it again from its branch when
+ * the team's clean-up removed it (`ensureRoleWorktree`), from the lead's folder when that is one Code may use here. Every
+ * turn may commit to the repository's git folder, which the worktree shares. Returns that git folder, or null for a
+ * thread without one. A worktree that cannot be made fails the turn with the reason, which the lead reads in the role's report.
  */
-async function teamWorktree(plan: LocalPlan, role: ChildRole | null): Promise<string | null> {
+export async function teamWorktree(prisma: PrismaClient, plan: LocalPlan, role: ChildRole | null): Promise<string | null> {
   if (!role?.worktree) return null;
   const userId = env.ENSEMBLE_DEV_USER_ID;
   if (!plan.assign.continueFromJobId && plan.assign.folder) {
@@ -240,7 +242,8 @@ async function teamWorktree(plan: LocalPlan, role: ChildRole | null): Promise<st
     plan.assign.folder = made.path;
     return made.gitDir;
   }
-  return commonDir(userId, worktreePath(await workspaceRoot(), role.worktree.name));
+  const source = role.worktree.source ? await allowedRepo(expandHome(role.worktree.source), await codeRepoRoots(prisma, userId)).catch(() => undefined) : undefined;
+  return ensureRoleWorktree(userId, role, source);
 }
 
 async function withContinue(app: FastifyInstance, spec: JobSpec, plan: Exclude<ReturnType<typeof planLocalJob>, Refusal>) {

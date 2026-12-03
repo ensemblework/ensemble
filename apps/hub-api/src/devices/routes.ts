@@ -776,7 +776,7 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
     if (!held.ok) return reply.code(held.status).send({ error: held.message });
     const body = z.object({ name: z.string().refine(isTeamTool, "Unknown tool."), args: z.record(z.string(), z.unknown()).default({}) }).parse(request.body);
     if (held.job.userId !== device.userId) return reply.code(403).send({ error: "A team works only in your own space. Do this step yourself." });
-    return { text: await answerTeamTool(prisma, held.job, body.name as Parameters<typeof answerTeamTool>[2], body.args) };
+    return { text: await answerTeamTool(prisma, held.job, body.name as Parameters<typeof answerTeamTool>[2], body.args, { stop: async (userId, jobId) => (await import("../workspace/worker.js")).stopJob(app, userId, jobId, { team: false }) }) };
   });
 
   app.post("/api/devices/self/jobs/:id/progress", async (request, reply) => {

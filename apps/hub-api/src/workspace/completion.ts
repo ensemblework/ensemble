@@ -492,7 +492,9 @@ export async function rerunChecks(ctx: JobContext, report: StepReport | null, op
   const began = now();
   const ran = new Set<string>();
   let stop: string | null = null;
-  const once = async (base: Omit<CheckRun, "verdict" | "reason">, judgeCtx: JobContext = ctx): Promise<CheckRun> => {
+  // Ensemble runs the checks itself, in its own sandbox (`run`), which keeps a read-only run's folder read only.
+  const own: JobContext = { ...ctx, ownCommands: true };
+  const once = async (base: Omit<CheckRun, "verdict" | "reason">, judgeCtx: JobContext = own): Promise<CheckRun> => {
     stop ??= options.signal.aborted ? "The run was stopped before this check ran." : ((await options.stopped?.().catch(() => null)) ?? null);
     if (stop) return { ...base, verdict: "not_run", reason: stop };
     if (now() - began >= totalMs) return { ...base, verdict: "not_run", reason: `Ensemble's time for checking this run (${Math.round(totalMs / 60_000)} minutes for all its checks) was spent before this check ran: not verified.` };
@@ -617,13 +619,13 @@ export async function rerunChecks(ctx: JobContext, report: StepReport | null, op
   }
   // The owner allows them on one card unless the run is unattended. Once allowed they run as in Review only; a read-only run stays read-only.
   const runnable = planned.filter((row) => !row.problem).map((row) => row.base);
-  let judgeCtx = ctx;
+  let judgeCtx = own;
   let refused: string | null = null;
   if (runnable.length && !ctx.job.unattended) {
     stop ??= options.signal.aborted ? "The run was stopped before this check ran." : ((await options.stopped?.().catch(() => null)) ?? null);
     if (!stop) {
       const answer = await ownerAllows(ctx, [...new Set(runnable.map((row) => row.command))], options);
-      if (answer === "allow") judgeCtx = { ...ctx, accessMode: ctx.accessMode === "review" ? "review" : "auto" };
+      if (answer === "allow") judgeCtx = { ...own, accessMode: ctx.accessMode === "review" ? "review" : "auto" };
       else if (!options.signal.aborted) refused = answer === "deny" ? DENIED : UNANSWERED;
     }
   }

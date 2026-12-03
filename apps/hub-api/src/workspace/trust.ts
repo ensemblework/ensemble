@@ -15,6 +15,9 @@
  * - Run unattended (`unattended` flag): nothing asks. The run may work anywhere the floor allows:
  *   its folder, the whole workspace and the person's own folders. Decisions are made by the agent
  *   and reported.
+ * - A read-only run (`review`): no file changes, no network. Its commands go ahead in Ensemble's own runner,
+ *   whose sandbox keeps the folder read only; a coding agent's commands only when they plainly read
+ *   (engines/judge.ts), else they are asked about, or refused when nobody is there to answer.
  * Reading outside the folder goes ahead in every mode (Settings → "Outside the Ensemble workspace": read,
  * the default, or read and write; "No access" asks first, and refuses when nobody answers).
  * Trust is a path, on this device, stored as a DecisionRule with toolName `path`; the workspace
@@ -102,6 +105,12 @@ export function commandGate(input: {
   outsideAccess?: "none" | "read" | "read-write";
   /** For an outside path: where it lies. Unset means beyond the workspace. */
   zone?: OutsideZone;
+  /**
+   * The run's commands go through Ensemble's own runner, whose sandbox keeps a read-only run's folder read only.
+   * Unset means they may not: a coding agent's own sandbox (Claude Code, Copilot, Cursor, Gemini) leaves the folder
+   * it works in writable, so its judge lets a read-only run run only commands that read (engines/judge.ts).
+   */
+  folderReadOnly?: boolean;
 }): GateResult {
   const strength = input.strength ?? "strong";
   const readOnly = input.accessMode === "review";
@@ -121,9 +130,9 @@ export function commandGate(input: {
     return "prompt";
   }
   if (readOnly) {
-    // Read-only: never a write, never the network. Commands run under a read-only grant.
+    // Read-only: never a write, never the network. A command goes ahead only where the sandbox keeps the folder read only.
     if (input.action === "write" || input.action === "network" || input.action === "push" || input.action === "credential" || input.action === "remote" || input.action === "escape") return "block";
-    if (strength === "strong") return "allow";
+    if (strength === "strong" && input.folderReadOnly === true) return "allow";
     return input.unattended ? "block" : "prompt";
   }
   if (input.unattended) return "allow";

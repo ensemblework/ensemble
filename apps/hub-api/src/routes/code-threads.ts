@@ -340,6 +340,8 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
     const steering = LIVE_TURN.has(active.status) || (active.status === "queued");
     const created = await createJob(prisma, request.userId, input, steering ? { context: { steer: { update: input.instructions } } } : {});
     if (!created) return reply.code(404).send({ error: "That thread is gone." });
+    // A message with the team off: the roles still at work stop (roles/team-run.ts).
+    await (await import("../roles/team-run.js")).afterTeamMessage(app, request.userId, created.jobId).catch((error: unknown) => request.log.warn({ err: error }, "could not stop the team's roles"));
     if (steering) {
       // What waited after the stopped turn now waits after this one.
       await prisma.workspaceJob.updateMany({ where: { continueFromJobId: active.id, status: "queued", id: { not: created.jobId } }, data: { continueFromJobId: created.jobId } });
