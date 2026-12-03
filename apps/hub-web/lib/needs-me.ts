@@ -2,6 +2,8 @@
  * Needs me in words: the one count every surface shows, a request's tool as a plain verb, and
  * a request's details as labelled lines instead of developer data.
  */
+import type { AgentDecisionRecord } from "./api";
+import { untilLabel } from "./format";
 
 type ShellCounts = { needsMe?: number; approvals?: number; decisions?: number; nodeApprovals?: number } | null | undefined;
 
@@ -158,4 +160,20 @@ export function leftLabel(seconds: number): string {
   if (left >= 90 * 60) return `${Math.round(left / 3600)} h left`;
   if (left >= 60) return `${Math.round(left / 60)} min left`;
   return "Less than a minute left";
+}
+
+type Timed = Pick<AgentDecisionRecord, "status" | "holdUntil" | "surfacedAt" | "decideAt" | "recommendedByAgent"> & { detail: Pick<AgentDecisionRecord["detail"], "recommended"> };
+
+/**
+ * When a run's ask moves on by itself, in words (hub-api workspace/ask-timers.ts): to Needs me once its
+ * wait in the thread ends, or Ensemble's answer to a question at its deadline. Null: it waits for you.
+ */
+export function askTimerNote(decision: Timed, now = Date.now()): string | null {
+  if (decision.status !== "pending") return null;
+  const held = decision.holdUntil && !decision.surfacedAt ? Date.parse(decision.holdUntil) : Number.NaN;
+  if (held > now) return `Goes to Needs me in ${untilLabel((held - now) / 1000)} if you don't answer here`;
+  const decideAt = decision.decideAt ? Date.parse(decision.decideAt) : Number.NaN;
+  if (!(decideAt > now)) return null;
+  const left = untilLabel((decideAt - now) / 1000);
+  return decision.recommendedByAgent && decision.detail.recommended ? `Ensemble picks the recommended option in ${left} if nobody answers` : `The agent decides in ${left} if nobody answers`;
 }

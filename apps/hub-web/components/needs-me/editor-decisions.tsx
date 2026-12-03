@@ -11,6 +11,7 @@ import { api, ApiError, type AgentDecisionRecord, type SessionOrigin } from "@/l
 import { deviceDecisionView } from "@/lib/device-copy";
 import { relative } from "@/lib/format";
 import { inputFields, leftLabel, toolVerb } from "@/lib/needs-me";
+import { AskTimerLine } from "./ask-timer";
 
 const SOURCE: Record<string, { label: string; tone: "blue" | "purple" | "orange" | "gray" }> = {
   cursor: { label: "Cursor", tone: "blue" },
@@ -113,6 +114,7 @@ function EnsembleCard({ decision }: { decision: AgentDecisionRecord }) {
       </div>
       <SessionLine origin={decision.origin} />
       <div className="mt-1.5 text-[15px] font-semibold">{decision.title}</div>
+      <AskTimerLine decision={decision} />
       {!question && decision.detail.command ? (
         <pre className="mt-2 overflow-auto whitespace-pre-wrap rounded-md border border-line bg-raised p-2.5 font-mono text-[12.5px]">{decision.detail.command}</pre>
       ) : null}
@@ -229,6 +231,7 @@ function DeviceCard({ decision }: { decision: AgentDecisionRecord }) {
       </div>
       <SessionLine origin={decision.origin} />
       <div className="mt-1.5 text-[15px] font-semibold">{decision.title}</div>
+      <AskTimerLine decision={decision} />
       {decision.detail.command ? <pre className="mt-2 overflow-auto whitespace-pre-wrap rounded-md border border-line bg-raised p-2.5 font-mono text-[12.5px]">{decision.detail.command}</pre> : null}
       {view.kind === "approve-on-computer" ? (
         <div className="mt-3 rounded-md border border-line bg-raised px-3 py-2 text-[13px] text-muted">

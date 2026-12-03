@@ -99,6 +99,7 @@ import {
   type WorkRow,
 } from "@/lib/code-agent";
 import { deviceDecisionView } from "@/lib/device-copy";
+import { AskTimerLine } from "@/components/needs-me/ask-timer";
 import { computerAgent, engineAssign, engineModel } from "@/lib/engine-models";
 import { usePersistentState } from "@/lib/prefs";
 import { addQuote, composeMessage, quoteLines, QUOTE_MAX, type AgentQuote } from "@/lib/code-quote";
@@ -860,6 +861,7 @@ function AskCard({ decision, threadId, viewOnly }: { decision: AgentDecisionReco
         <span className="agent-ask-mark" aria-hidden>{question ? "?" : "!"}</span>
         <div className="min-w-0 flex-1">
           <div className="text-[13px] font-medium text-ink">{decision.title}</div>
+          <AskTimerLine decision={decision} className="mt-0.5 text-[11.5px] text-faint" />
           {!question && decision.detail.command ? <pre className="agent-term mt-1.5">{decision.detail.command}</pre> : null}
           {!question && decision.cwd ? <div className="mt-1 truncate font-mono text-[11.5px] text-faint">{decision.cwd}</div> : null}
         </div>

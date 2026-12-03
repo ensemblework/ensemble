@@ -1638,11 +1638,25 @@ export type AgentDecisionRecord = {
   /** settled: answered in the tool's own window before anyone answered here. */
   status: "pending" | "decided" | "expired" | "settled";
   decision: "allow" | "deny" | null;
-  scope: "once" | "session" | "always" | null;
+  /** `auto`: Ensemble answered because nobody did (Needs me's Decided for you). */
+  scope: "once" | "session" | "always" | "auto" | null;
   reason: string | null;
   requestedAt: string;
   decidedAt: string | null;
   expiresAt: string;
+  /** While ahead, it waits in its Code tab thread and not in Needs me (hub-api workspace/ask-timers.ts). */
+  holdUntil?: string | null;
+  /** When it reached Needs me. */
+  surfacedAt?: string | null;
+  /** When Ensemble answers it if nobody has. Null: it waits for you. */
+  decideAt?: string | null;
+  /** The recommended option is the agent's own (Ensemble picks it at `decideAt`); false: only Ensemble's fallback. */
+  recommendedByAgent?: boolean | null;
+  /** Ensemble answered it: when, and the option it picked (null: it asked the agent to choose). */
+  autoDecidedAt?: string | null;
+  autoChoice?: string | null;
+  /** Decided for you: its Code tab thread, else its run, else its task. */
+  link?: string | null;
   /** In a shared space: false when only someone else (the runner, or the owner) may answer. */
   canAnswer?: boolean;
   runnerAccountId?: string | null;
@@ -1839,6 +1853,9 @@ export const api = bindClient({
     get<{ decisions: AgentDecisionRecord[] }>(`/api/decisions${qs({ status, surface: "hub" })}`),
   decideAgent: (id: string, data: { decision: "allow" | "deny"; scope: "once" | "session" | "always"; reason?: string; confirmed?: boolean }) =>
     post<{ decision: AgentDecisionRecord }>(`/api/decisions/${id}/decide`, data),
+  /** Needs me's Decided for you: questions Ensemble answered because nobody did, newest first. */
+  decidedForYou: () => get<{ decisions: AgentDecisionRecord[] }>(`/api/decisions${qs({ status: "auto", surface: "hub" })}`),
+  dismissDecided: (id: string) => post<void>(`/api/decisions/${id}/dismiss`, {}),
   decisionRules: () => get<{ rules: DecisionRuleRecord[] }>("/api/decision-rules"),
   deleteDecisionRule: (id: string) => del<void>(`/api/decision-rules/${id}`),
   editorSetup: () => get<{ node: string; script: string; apiUrl: string; local?: boolean; connected?: string[] }>("/api/editors/setup"),
