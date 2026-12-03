@@ -371,13 +371,16 @@ export function outsideReadAllowed(ctx: JobContext): boolean {
   return gate(ctx, "outside", false, false) === "allow";
 }
 
-/** "Allow for this run" / "Deny for this run" answers, saved by the decide route: the very command, or one of its kind (`commandKind`). */
+/**
+ * "Allow for this run" / "Deny for this run" answers, saved by the decide route: the very command, or one of its kind
+ * (`commandKind`). In a read-only run only the very command: `pnpm test` allowed there does not cover `pnpm test -u`.
+ */
 async function runRule(ctx: JobContext, toolName: string, command: string | undefined): Promise<"allow" | "deny" | null> {
   if (!ctx.prisma) return null;
   const where = { userId: ctx.userId, source: RUN_RULE_SOURCE, sessionId: ctx.job.id, toolName };
   const rule = await ctx.prisma.decisionRule.findFirst({ where: { ...where, pattern: { in: [command ?? "*", "*"] } }, orderBy: { createdAt: "desc" } });
   if (rule) return rule.decision === "deny" ? "deny" : "allow";
-  const kind = command ? ruleKind(ctx, toolName, command) : null;
+  const kind = command && ctx.accessMode !== "review" ? ruleKind(ctx, toolName, command) : null;
   if (!kind) return null;
   const rows = await ctx.prisma.decisionRule.findMany({ where, orderBy: { createdAt: "desc" }, take: 200 });
   const same = rows.find((row) => ruleKind(ctx, toolName, row.pattern) === kind);

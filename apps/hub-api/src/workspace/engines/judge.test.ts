@@ -1012,13 +1012,207 @@ test("a read-only run with the sandbox on runs only commands that read: a change
     // A check Ensemble runs again itself, in its own sandbox, keeps the folder's read-only grant there.
     const own = answering("allow", { root: repo, accessMode: "review", sandboxed: true, strength: "strong", ownCommands: true, job: { unattended: true, accessMode: "review" } } as never);
     assert.equal((await judgeEngineCall(own.run, { tool: "Bash", input: { command: "npm test" } })).decision, "allow");
-    // Without the sandbox only quiet reads go ahead, git not among them, as before.
+    // Without the sandbox only quiet reads go ahead, git not among them, as before: git that reads is asked about, never refused as a change.
     const bare = answering("allow", { root: repo, accessMode: "review", sandboxed: false, strength: "advisory", job: { unattended: true, accessMode: "review" } });
     assert.equal((await judgeEngineCall(bare.run, { tool: "Bash", input: { command: "cat src/a.ts" } })).decision, "allow");
-    assert.equal((await judgeEngineCall(bare.run, { tool: "Bash", input: { command: "git log" } })).decision, "deny");
-    assert.equal((await judgeEngineCall(bare.run, { tool: "Bash", input: { command: "git stash" } })).decision, "deny");
+    const log = await judgeEngineCall(bare.run, { tool: "Bash", input: { command: "git log" } });
+    assert.equal(log.decision, "deny");
+    assert.match(log.message ?? "", /cannot tell that this command only reads/);
+    assert.match((await judgeEngineCall(bare.run, { tool: "Bash", input: { command: "git stash" } })).message ?? "", /git stash changes the repository/);
   } finally {
     rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+/** A real repository with one commit, for read-only runs to read; removed by `done`. */
+async function reviewRepo(): Promise<{ repo: string; done: () => void }> {
+  const { execFileSync } = await import("node:child_process");
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), "judge-review-")));
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
+  mkdirSync(join(repo, "src"));
+  writeFileSync(join(repo, "src", "a.ts"), "export const a = 1;\n");
+  execFileSync("git", ["-c", "user.email=t@example.test", "-c", "user.name=T", "add", "."], { cwd: repo });
+  execFileSync("git", ["-c", "user.email=t@example.test", "-c", "user.name=T", "commit", "-q", "-m", "first"], { cwd: repo });
+  return { repo, done: () => rmSync(repo, { recursive: true, force: true }) };
+}
+
+const reviewRun = (repo: string, sandboxed: boolean, unattended: boolean, answer: "allow" | "deny" = "allow") =>
+  answering(answer, { root: repo, accessMode: "review", sandboxed, strength: sandboxed ? "strong" : "advisory", job: { unattended, accessMode: "review", provider: "claude-code" } });
+
+test("a read-only run asks about git that only reads and refuses only the forms that change the repository, with the reason", async () => {
+  const { repo, done } = await reviewRepo();
+  try {
+    // The review's list: read forms are asked about with the sandbox off, never refused as changes.
+    const reads = ["git branch", "git branch -a", "git branch --list 'feat/*'", "git tag", "git tag -l 'v*'", "git stash list", "git stash show", "git remote -v", "git worktree list", "git config --get user.name", "git config user.name", "git config --list", "git notes list"];
+    // With the sandbox on, forms the read list does not know are asked about too.
+    const unclear = ["git submodule status", "git clean -n", "git clean -nd", "git apply --check fix.patch", "git apply --stat fix.patch", "git bisect log", "git lfs ls-files", "git remote show origin"];
+    for (const [command, sandboxed] of [...reads.map((command) => [command, false] as const), ...unclear.flatMap((command) => [[command, false], [command, true]] as const)]) {
+      const watched = reviewRun(repo, sandboxed, false);
+      const answer = await judgeEngineCall(watched.run, { tool: "Bash", input: { command } });
+      assert.equal(answer.decision, "allow", `${command} (sandbox ${sandboxed}): ${answer.message}`);
+      assert.equal(watched.asked.length, 1, `${command} (sandbox ${sandboxed}) is asked about`);
+      assert.match(watched.asked[0]!, /^This run is read only\. Run /);
+      const alone = await judgeEngineCall(reviewRun(repo, sandboxed, true).run, { tool: "Bash", input: { command } });
+      assert.match(alone.message ?? "", /cannot tell that this command only reads/, `${command} (sandbox ${sandboxed}) unattended`);
+    }
+    // With the sandbox on, the reads the read list knows go ahead in a repository that starts nothing.
+    for (const command of reads) {
+      const sandboxed = reviewRun(repo, true, true);
+      assert.equal((await judgeEngineCall(sandboxed.run, { tool: "Bash", input: { command } })).decision, "allow", command);
+      assert.equal(sandboxed.asked.length, 0, command);
+    }
+    // The forms that change it: refused whoever is watching, with what they change.
+    const changes: Array<[string, RegExp]> = [
+      ["git branch feature", /git branch changes the repository or its files/],
+      ["git branch -D main", /git branch changes/],
+      ["git tag v1.0", /git tag changes the repository or its files/],
+      ["git tag -d v1.0", /git tag changes/],
+      ["git stash", /git stash changes/],
+      ["git stash pop", /git stash changes/],
+      ["git config user.name Mira", /git config changes the repository's settings/],
+      ["git config --unset user.name", /git config changes the repository's settings/],
+      ["git remote add fork https://example.test/x.git", /git remote changes the repository's settings/],
+      ["git worktree prune", /git worktree changes/],
+      ["git clean -fdx", /git clean changes/],
+      ["git apply fix.patch", /git apply changes/],
+      ["git bisect start", /git bisect changes/],
+      ["git lfs track '*.psd'", /git lfs changes/],
+      ["git commit -m wip", /git commit changes the repository or its files/],
+      ["git notes add -m x", /git notes changes/],
+    ];
+    for (const [command, reason] of changes) {
+      for (const [sandboxed, unattended] of [[false, false], [true, false], [true, true]] as const) {
+        const { run, asked } = reviewRun(repo, sandboxed, unattended);
+        const answer = await judgeEngineCall(run, { tool: "Bash", input: { command } });
+        assert.equal(answer.decision, "deny", `${command} (sandbox ${sandboxed})`);
+        assert.match(answer.message ?? "", /^This run is read only: /, command);
+        assert.match(answer.message ?? "", reason, command);
+        assert.equal(asked.length, 0, `${command} is refused, not asked about`);
+      }
+    }
+  } finally {
+    done();
+  }
+});
+
+test("a read-only run with the sandbox on: version checks go ahead, a redirect into the temporary folders is no change, a heredoc or a carriage return is asked about", async () => {
+  const { symlinkSync: link } = await import("node:fs");
+  const { repo, done } = await reviewRepo();
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), "judge-scratch-")));
+  try {
+    for (const command of ["node -v", "node --version", "pnpm -v", "npm --version", "python3 --version", "python -V", "go version", "git --version", "ruby -v", "java -version", "cd src && node -v"]) {
+      const { run, asked } = reviewRun(repo, true, true);
+      assert.equal((await judgeEngineCall(run, { tool: "Bash", input: { command } })).decision, "allow", command);
+      assert.equal(asked.length, 0, command);
+    }
+    // Not a version check: a program in the folder, more words, a toolchain that runs the project's own copy, the sandbox off.
+    for (const [command, sandboxed] of [["./node -v", true], ["node -v src/a.ts", true], ["yarn -v", true], ["cargo --version", true], ["NODE_OPTIONS=--require=./x.js node -v", true], ["node -v", false]] as const) {
+      const answer = await judgeEngineCall(reviewRun(repo, sandboxed, true).run, { tool: "Bash", input: { command } });
+      assert.equal(answer.decision, "deny", `${command} (sandbox ${sandboxed})`);
+      assert.match(answer.message ?? "", /cannot tell that this command only reads/, command);
+    }
+    // The temporary folders are scratch: a redirect there goes ahead (the hard floor still applies), the folder stays unchanged.
+    for (const command of [`git diff HEAD > ${join(scratch, "review.diff")}`, `cat src/a.ts >> ${join(scratch, "notes.md")}`, `rg const src 2> ${join(scratch, "err.txt")}`]) {
+      const { run, asked } = reviewRun(repo, true, true);
+      assert.equal((await judgeEngineCall(run, { tool: "Bash", input: { command } })).decision, "allow", command);
+      assert.equal(asked.length, 0, command);
+    }
+    // A link there into the folder is the folder; the temporary folder by its variable is asked about; the folder itself is refused.
+    link(join(repo, "src"), join(scratch, "into-src"));
+    const into = await judgeEngineCall(reviewRun(repo, true, true).run, { tool: "Bash", input: { command: `echo x > ${join(scratch, "into-src", "a.ts")}` } });
+    assert.equal(into.decision, "deny");
+    assert.match(into.message ?? "", /read.only/);
+    const variable = reviewRun(repo, true, false);
+    assert.equal((await judgeEngineCall(variable.run, { tool: "Bash", input: { command: "git diff > $TMPDIR/review.diff" } })).decision, "allow");
+    assert.equal(variable.asked.length, 1, "where $TMPDIR points is the shell's to say: asked");
+    assert.match((await judgeEngineCall(reviewRun(repo, true, true).run, { tool: "Bash", input: { command: "echo x > src/a.ts" } })).message ?? "", /it writes src\/a\.ts/);
+    // Only redirects: the file tools still change nothing outside the folder in a read-only run.
+    assert.equal((await judgeEngineCall(reviewRun(repo, true, true).run, { tool: "Write", input: { file_path: join(scratch, "x.md") } })).decision, "deny");
+    // What the shell runs may not be what the words show: a heredoc or a carriage return is never only a read.
+    for (const command of ["cat <<EOF\nhello\nEOF", "cat src/a.ts\r", "rg const src <<< x"]) {
+      const alone = await judgeEngineCall(reviewRun(repo, true, true).run, { tool: "Bash", input: { command } });
+      assert.equal(alone.decision, "deny", JSON.stringify(command));
+      assert.match(alone.message ?? "", /cannot tell that this command only reads/, JSON.stringify(command));
+      const watched = reviewRun(repo, true, false);
+      assert.equal((await judgeEngineCall(watched.run, { tool: "Bash", input: { command } })).decision, "allow");
+      assert.equal(watched.asked.length, 1, JSON.stringify(command));
+    }
+  } finally {
+    done();
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("Allow for this run on a read-only card covers that very command, not others of its kind", async () => {
+  const { repo, done } = await reviewRepo();
+  try {
+    const saved = (rows: Array<{ pattern: string; decision: string }>) => ({
+      findFirst: async ({ where }: { where: { pattern?: { in?: string[] } } }) => rows.find((row) => where.pattern?.in?.includes(row.pattern)) ?? null,
+      findMany: async () => rows,
+      create: async ({ data }: { data: unknown }) => data,
+    });
+    const rows = [{ pattern: "pnpm test", decision: "allow" }];
+    const reader = reviewRun(repo, true, false);
+    (reader.run.prisma as unknown as { decisionRule: unknown }).decisionRule = saved(rows);
+    assert.equal((await judgeEngineCall(reader.run, { tool: "Bash", input: { command: "pnpm test" } })).decision, "allow");
+    assert.equal(reader.asked.length, 0, "the command the person allowed");
+    for (const command of ["pnpm test -u", "pnpm test -- --update-snapshots"]) {
+      assert.equal((await judgeEngineCall(reader.run, { tool: "Bash", input: { command } })).decision, "allow");
+    }
+    assert.equal(reader.asked.length, 2, "the same program with other words is asked about again");
+    // A run that may change its folder keeps the kind: the same program doing the same thing with other flags.
+    const writer = answering("allow", { root: repo, accessMode: "auto", trusted: false, job: { unattended: false } });
+    (writer.run.prisma as unknown as { decisionRule: unknown }).decisionRule = saved(rows);
+    assert.equal((await judgeEngineCall(writer.run, { tool: "Bash", input: { command: "pnpm test -u" } })).decision, "allow");
+    assert.equal(writer.asked.length, 0);
+  } finally {
+    done();
+  }
+});
+
+test("Claude Code starts a read-only run with its folder on the sandbox's deny list (the settings it is given), and git without optional locks", async () => {
+  const { runClaudeCode } = await import("./claude-code.js");
+  // The run's MCP server would reach Ensemble here; the stand-in never calls it.
+  (await import("./registry.js")).setLocalPort(9);
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "judge-claude-")));
+  const bin = join(dir, "bin");
+  const folder = join(dir, "work");
+  mkdirSync(bin);
+  mkdirSync(folder);
+  // A stand-in for Claude Code that answers with the sandbox settings and the variable it was started with.
+  writeFileSync(
+    join(bin, "claude"),
+    [
+      "#!/usr/bin/env node",
+      "const args = process.argv.slice(2);",
+      'if (args[0] === "--version" || args[0] === "--help") { console.log("2.1.999 (Claude Code)"); process.exit(0); }',
+      'const settings = JSON.parse(args[args.indexOf("--settings") + 1]);',
+      'const say = (value) => process.stdout.write(JSON.stringify(value) + "\\n");',
+      'say({ type: "system", subtype: "init", model: "claude-test" });',
+      'say({ type: "result", subtype: "success", is_error: false, num_turns: 1, result: JSON.stringify({ sandbox: settings.sandbox, locks: process.env.GIT_OPTIONAL_LOCKS ?? null }), usage: { input_tokens: 1, output_tokens: 1 } });',
+    ].join("\n"),
+  );
+  chmodSync(join(bin, "claude"), 0o755);
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path ?? ""}`;
+  try {
+    const started = async (accessMode: "review" | "auto") => {
+      const run = ctx({ root: folder, accessMode, sandboxed: true, outsideAccess: "read", grants: [], signal: new AbortController().signal, job: { id: `job-settings-${accessMode}`, unattended: false, accessMode, provider: "claude-code", context: {} } } as never);
+      const result = await runClaudeCode(run, { prompt: "Review the change.", stopCheck: async () => undefined });
+      return JSON.parse(result.text) as { sandbox: { enabled: boolean; filesystem: { allowWrite: string[]; denyWrite: string[] } }; locks: string | null };
+    };
+    const review = await started("review");
+    assert.equal(review.sandbox.enabled, true);
+    assert.ok(review.sandbox.filesystem.denyWrite.includes(folder), JSON.stringify(review.sandbox.filesystem));
+    assert.equal(review.sandbox.filesystem.allowWrite.includes(folder), false);
+    assert.equal(review.locks, "0");
+    const writes = await started("auto");
+    assert.equal(writes.sandbox.filesystem.denyWrite.includes(folder), false);
+    assert.ok(writes.sandbox.filesystem.allowWrite.includes(folder));
+    assert.equal(writes.locks, null);
+  } finally {
+    process.env.PATH = path;
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
