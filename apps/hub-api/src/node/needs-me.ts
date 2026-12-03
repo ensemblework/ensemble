@@ -71,13 +71,18 @@ export function agentLabel(engine: string | null | undefined): string | null {
   return isCodeEngine(engine) ? ENGINE_LABELS[engine] : null;
 }
 
-/** Where a request comes from: the session's agent, folder and computer, and the node it works for. */
+/**
+ * Where a request comes from: the session's agent, folder and computer, and the node it works for; for a role's thread
+ * of a team (docs/16 §9), the role and its lead's thread, where the person answers the team's asks.
+ */
 export type SessionOrigin = {
   agent: string | null;
   folder: string | null;
   computer: string | null;
   task: { id: string; title: string } | null;
   node: { slug: string; name: string; roomId: string; room: string | null; url: string | null } | null;
+  role?: string | null;
+  lead?: { id: string; title: string } | null;
 };
 
 /** The last part of a repository's address, as a folder name. */
@@ -95,7 +100,7 @@ export async function sessionOrigins(prisma: PrismaClient, spaceId: string, jobI
   const [jobs, runs] = await Promise.all([
     prisma.workspaceJob.findMany({
       where: { id: { in: ids }, userId: spaceId },
-      select: { id: true, provider: true, folderLabel: true, repoUrl: true, taskId: true, task: { select: { title: true } }, device: { select: { name: true } } },
+      select: { id: true, provider: true, folderLabel: true, repoUrl: true, taskId: true, task: { select: { title: true, parentTaskId: true } }, device: { select: { name: true } } },
     }),
     prisma.nodeRun.findMany({ where: { jobId: { in: ids }, userId: spaceId }, select: { jobId: true, nodeId: true, roomId: true, messageId: true, settings: true } }),
   ]);
@@ -103,6 +108,14 @@ export async function sessionOrigins(prisma: PrismaClient, spaceId: string, jobI
     ? await Promise.all([
         prisma.nodeAgent.findMany({ where: { id: { in: runs.map((row) => row.nodeId) } }, select: { id: true, slug: true, name: true } }),
         prisma.nodeRoom.findMany({ where: { id: { in: runs.map((row) => row.roomId) } }, select: { id: true, title: true } }),
+      ])
+    : [[], []];
+  // A role's thread of a team: its role, from its run, and its lead's thread.
+  const children = jobs.filter((job) => job.task.parentTaskId);
+  const [roles, leads] = children.length
+    ? await Promise.all([
+        prisma.workspaceJob.findMany({ where: { id: { in: children.map((job) => job.id) } }, select: { id: true, context: true } }),
+        prisma.task.findMany({ where: { id: { in: [...new Set(children.map((job) => job.task.parentTaskId!))] }, userId: spaceId, deletedAt: null }, select: { id: true, title: true } }),
       ])
     : [[], []];
   const site = nodeWebOrigin();
@@ -117,6 +130,9 @@ export async function sessionOrigins(prisma: PrismaClient, spaceId: string, jobI
       folder: text(job.folderLabel) ?? repoName(job.repoUrl),
       computer: text(job.device?.name),
       task: { id: job.taskId, title: job.task.title },
+      ...(job.task.parentTaskId
+        ? { role: text(record(record(roles.find((row) => row.id === job.id)?.context).role).name), lead: leads.find((row) => row.id === job.task.parentTaskId) ?? null }
+        : {}),
       node:
         run && node
           ? {

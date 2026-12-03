@@ -16,6 +16,7 @@ import { Prisma, type PrismaClient, type WorkspaceJob } from "@prisma/client";
 import { parseSubscriptionAgents, threadTitle, type CodeEngine, type SubscriptionAgent } from "@ensemble/shared-types";
 import { jobToolsOff } from "../assistant/tool-policy.js";
 import { deviceEngines } from "../devices/labels.js";
+import { publicDecision } from "../lib/decisions.js";
 import { appendLedger } from "../lib/ledger.js";
 import { sseHub } from "../lib/sse.js";
 import { jobOrigin } from "../remote/origin.js";
@@ -52,7 +53,9 @@ import {
   TeamInput,
   TeamPlan,
   teamSnapshotOf,
+  teamSpecOf,
   teamWakeOf,
+  WAITING_MAX,
   wakeDecision,
   wakeMessage,
   wakesSincePerson,
@@ -62,6 +65,8 @@ import {
   type PlanStep,
   type TeamRole,
   type TeamSnapshot,
+  type TeamSpec,
+  type TeamWaiting,
   type TeamWake,
 } from "./orchestration.js";
 
@@ -114,11 +119,14 @@ export async function threadFolder(prisma: Db, job: Pick<WorkspaceJob, "id" | "u
   return null;
 }
 
-/** Why a role cannot run where the lead's thread is, or null when it can. */
-async function placeProblem(prisma: Db, lead: WorkspaceJob, role: TeamRole): Promise<string | null> {
+/**
+ * Why a role (or the lead's own role, for the agent it names) cannot run on that computer, or null when it can: a paired
+ * computer (`deviceId`) by the agents it reported, else this computer's Ensemble by the agents signed in here.
+ */
+export async function targetProblem(prisma: Db, deviceId: string | null, role: Pick<TeamRole, "name" | "agent" | "model" | "effort">): Promise<string | null> {
   if (!role.agent) return null;
-  if (lead.deviceId) {
-    const device = await prisma.device.findFirst({ where: { id: lead.deviceId, revokedAt: null }, select: { name: true, capabilities: true } });
+  if (deviceId) {
+    const device = await prisma.device.findFirst({ where: { id: deviceId, revokedAt: null }, select: { name: true, capabilities: true } });
     if (!device) return "The thread's computer is no longer paired, so no role can start there.";
     const caps = (device.capabilities ?? {}) as { agents?: unknown };
     return roleTargetProblem({ role, agents: parseSubscriptionAgents(caps.agents), engines: deviceEngines(device.capabilities), computer: device.name });
@@ -340,7 +348,7 @@ async function delegate(prisma: Db, lead: WorkspaceJob, snapshot: TeamSnapshot, 
   if (!leadTask) return { error: "This thread is gone." };
   const folder = await threadFolder(prisma, lead);
   if (!folder) return { error: "A team works in the thread's folder, and this thread has none. Do the step yourself, or ask the person to open the thread in a folder." };
-  const problem = await placeProblem(prisma, lead, role);
+  const problem = await targetProblem(prisma, lead.deviceId, role);
   if (problem) return { error: problem };
   const taskId = randomUUID();
   const probe = childAssign(lead, role, { taskId, folder, instructions: input.task });
@@ -717,19 +725,73 @@ export type TeamChild = {
 
 export type TeamReport = { childId: string; jobId: string; role: string; agent: string | null; model: string | null; round: number; outcome: string; text: string; findings: Finding[]; at: string };
 
+/**
+ * A role's question or permission request that waits for the person, whole, as the lead's thread shows it to answer
+ * there ("Reviewer asks"): the role, and the role's thread, which shows it too. Whichever answers first wins.
+ */
+export type TeamAsk = ReturnType<typeof publicDecision> & { role: { id: string; name: string }; thread: { id: string; title: string } };
+
 export type TeamView = {
   children: TeamChild[];
   plan: PlanStep[] | null;
   reports: TeamReport[];
   /** Ensemble's wakes of the lead since the person's last message, and the cap. */
   wakes: { count: number; max: number };
+  /** The roles' pending asks, oldest first. */
+  asks: TeamAsk[];
 };
 
 const lineOf = (value: string | null | undefined) => value?.split("\n").map((line) => line.trim()).find(Boolean) ?? null;
 
+/** The question an ask puts to the person: its question (or its first one), else its title. */
+function askQuestion(ask: { title: string; detail: unknown }): string {
+  const detail = (ask.detail ?? {}) as { question?: unknown; questions?: Array<{ question?: unknown }> };
+  const question = typeof detail.question === "string" ? detail.question : typeof detail.questions?.[0]?.question === "string" ? detail.questions[0].question : ask.title;
+  return String(question).slice(0, 300);
+}
+
+/** A permission request as one line: its title, and the command when the title does not already show it. */
+function askRequest(ask: { title: string; detail: unknown }): string {
+  const command = (ask.detail as { command?: unknown } | null)?.command;
+  const text = typeof command === "string" && command.trim() && !ask.title.includes(command.trim()) ? `${ask.title} (${command.trim().split("\n")[0]})` : ask.title;
+  return text.slice(0, 400);
+}
+
 /**
- * What the Agents tab shows of a lead thread's team: its children, the lead's plan and the roles' reports, newest
- * first; null for a thread that never led one. `runs`: the thread's latest runs, oldest first, when the caller has them.
+ * The roles of a lead's team that wait for the person now, oldest ask first: each role's thread with a run at work and
+ * its pending question or permission request. Told to the lead's next turn (`code/35-team-waiting`), which never answers them.
+ */
+export async function waitingRoles(prisma: Db, userId: string, leadTaskId: string): Promise<TeamWaiting[]> {
+  const children = await prisma.task.findMany({ where: { userId, parentTaskId: leadTaskId, deletedAt: null }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 50, select: { id: true } });
+  if (!children.length) return [];
+  const live = await prisma.workspaceJob.findMany({ where: { userId, taskId: { in: children.map((row) => row.id) }, status: { in: ["claimed", "running", "waiting_approval"] } }, select: { id: true, taskId: true, context: true } });
+  if (!live.length) return [];
+  const asks = await prisma.agentDecision.findMany({
+    where: { userId, status: "pending", sessionId: { in: live.map((run) => run.id) }, expiresAt: { gt: new Date() } },
+    orderBy: { requestedAt: "asc" },
+    take: WAITING_MAX,
+    select: { sessionId: true, event: true, title: true, detail: true },
+  });
+  return asks.flatMap((ask) => {
+    const run = live.find((row) => row.id === ask.sessionId);
+    if (!run) return [];
+    const question = ask.event === "question";
+    return [{ role: childRoleOf(run.context)?.name ?? "A role", thread: run.taskId, kind: question ? ("question" as const) : ("permission" as const), text: question ? askQuestion(ask) : askRequest(ask) }];
+  });
+}
+
+/** A turn's team as its claim carries it (`teamSpecOf`): a lead's turn also says which of its roles wait for the person now. */
+export async function claimTeam(prisma: Db, job: Pick<WorkspaceJob, "userId" | "taskId" | "context">): Promise<TeamSpec | null> {
+  const spec = teamSpecOf(job.context);
+  if (!spec?.roles || spec.role) return spec;
+  const waiting = await waitingRoles(prisma, job.userId, job.taskId).catch(() => []);
+  return waiting.length ? { ...spec, waiting } : spec;
+}
+
+/**
+ * What the Agents tab shows of a lead thread's team: its children, the lead's plan, the roles' reports, newest first,
+ * and their asks waiting for the person (`asks`), answered in the lead's thread as in their own; null for a thread that
+ * never led one. `runs`: the thread's latest runs, oldest first, when the caller has them.
  */
 export async function teamView(prisma: Db, userId: string, taskId: string, runs?: ReadonlyArray<{ id: string; context: unknown }>): Promise<TeamView | null> {
   const children = await prisma.task.findMany({ where: { userId, parentTaskId: taskId, deletedAt: null }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 50, select: { id: true, title: true, updatedAt: true } }).then((rows) => rows.reverse());
@@ -756,14 +818,12 @@ export async function teamView(prisma: Db, userId: string, taskId: string, runs?
         })
       ).reverse()
     : [];
-  const asks = childRuns.length ? await prisma.agentDecision.findMany({ where: { userId, status: "pending", sessionId: { in: childRuns.map((run) => run.id) }, expiresAt: { gt: new Date() } }, orderBy: { requestedAt: "asc" }, select: { sessionId: true, title: true, detail: true } }) : [];
+  // The roles' pending asks, held in their thread or not: the lead's thread shows them to answer there, by role.
+  const asks = childRuns.length ? await prisma.agentDecision.findMany({ where: { userId, status: "pending", sessionId: { in: childRuns.map((run) => run.id) }, expiresAt: { gt: new Date() } }, orderBy: { requestedAt: "asc" }, take: 50 }) : [];
   const askOf = new Map<string, string>();
-  for (const ask of asks) {
-    const detail = (ask.detail ?? {}) as { question?: unknown; questions?: Array<{ question?: unknown }> };
-    const question = typeof detail.question === "string" ? detail.question : typeof detail.questions?.[0]?.question === "string" ? detail.questions[0].question : ask.title;
-    if (ask.sessionId && !askOf.has(ask.sessionId)) askOf.set(ask.sessionId, String(question).slice(0, 300));
-  }
+  for (const ask of asks) if (ask.sessionId && !askOf.has(ask.sessionId)) askOf.set(ask.sessionId, askQuestion(ask));
   const reports: TeamReport[] = [];
+  const teamAsks: TeamAsk[] = [];
   const out = children.map((child) => {
     const own = childRuns.filter((run) => run.taskId === child.id);
     const last = own.at(-1) ?? null;
@@ -775,11 +835,13 @@ export async function teamView(prisma: Db, userId: string, taskId: string, runs?
       const body = reportText(run);
       reports.push({ childId: child.id, jobId: run.id, role: role?.name ?? "Role", agent: run.provider, model: modelId(run.model), round: index + 1, outcome: runOutcome(run), text: clip(body, 6000), findings: parseFindings(body), at: (run.finishedAt ?? run.createdAt).toISOString() });
     });
+    const title = role ? bareTitle(role.name, child.title) : child.title;
+    for (const ask of asks) if (own.some((run) => run.id === ask.sessionId)) teamAsks.push({ ...publicDecision(ask), role: { id: role?.id ?? "", name: role?.name ?? "Role" }, thread: { id: child.id, title } });
     const lastLine = !last ? null : state === "running" ? (last.progress ?? null) : state === "queued" ? "Queued" : state === "stopped" ? "Stopped" : state === "failed" ? `Failed: ${lineOf(last.error) ?? "no reason given"}` : state === "needs_you" ? (question ? `Asks: ${question}` : "Needs you") : lineOf(last.summary);
     const done = last && !isLive(last.status) ? reportText(last) : null;
     return {
       id: child.id,
-      title: role ? bareTitle(role.name, child.title) : child.title,
+      title,
       role: { id: role?.id ?? "", name: role?.name ?? "Role" },
       agent: last?.provider ?? null,
       model: modelId(last?.model),
@@ -797,5 +859,6 @@ export async function teamView(prisma: Db, userId: string, taskId: string, runs?
     };
   });
   reports.sort((a, b) => b.at.localeCompare(a.at));
-  return { children: out, plan: plan.success ? plan.data : null, reports: reports.slice(0, 60), wakes };
+  teamAsks.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+  return { children: out, plan: plan.success ? plan.data : null, reports: reports.slice(0, 60), wakes, asks: teamAsks };
 }

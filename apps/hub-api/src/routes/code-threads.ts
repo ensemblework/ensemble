@@ -253,6 +253,8 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
       children: team?.children ?? [],
       plan: team?.plan ?? null,
       reports: team?.reports ?? [],
+      // The roles' asks waiting for the person, answered here as in their own threads (roles/team-run.ts `TeamAsk`).
+      teamAsks: team?.asks ?? [],
       ...(team ? { wakes: team.wakes } : {}),
     };
   });

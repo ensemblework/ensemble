@@ -3,10 +3,11 @@
  * answered (docs/16 §9, docs/02 §3.3). Both runs' asks (`askPerson` in workspace/tools.ts) and a paired
  * computer's (`POST /api/devices/self/jobs/:id/ask`) come through `placeAsk`.
  *
- * - **Agents tab first.** An ask of a Code tab thread made while the person has that thread open or is on
- *   the Agents tab waits there for `AGENTS_TAB_HOLD_MS` (`holdUntil`): no alert, not in Needs me. Still
- *   unanswered then, or at once when the person is elsewhere, it goes to Needs me with an urgent alert
- *   (`surfacedAt`). `watchingAsk` is the one check of where the person is.
+ * - **Agents tab first.** An ask of a Code tab thread made while the person has that thread (or, for a role's
+ *   thread of a team, its lead's) open or is on the Agents tab waits there for `AGENTS_TAB_HOLD_MS`
+ *   (`holdUntil`): no alert, not in Needs me. Still unanswered then, or at once when the person is elsewhere,
+ *   it goes to Needs me with an urgent alert (`surfacedAt`) that opens the thread, a role's its lead's.
+ *   `watchingAsk` is the one check of where the person is.
  * - **Decide timer.** A question of the agent's with options gets `decideAt` when it reaches Needs me:
  *   Settings › Agents' wait (`orchestration.decisionWaitMinutes`), and at the latest
  *   `DECIDE_BEFORE_EXPIRY_MS` before the card expires (the agents wait as long as the card lives).
@@ -59,11 +60,13 @@ const jobOf = (row: Pick<AgentDecision, "detail" | "sessionId">) => text(record(
 const nodeRun = async (prisma: Db, jobId: string) => Boolean(await prisma.nodeRun.findUnique({ where: { jobId }, select: { id: true } }));
 
 /**
- * Whether the person is where a Code tab thread's ask shows: that thread open on a screen now, or the
- * Agents tab. The one check that holds an ask.
+ * Whether the person is where a Code tab thread's ask shows: that thread open on a screen now, its lead's thread for a
+ * role's thread of a team (the lead's thread shows its roles' asks), or the Agents tab. The one check that holds an ask.
  */
-export async function watchingAsk(userId: string, threadId: string): Promise<boolean> {
-  return (await onCodeTab(userId)) || (await isWatched(userId, threadId));
+export async function watchingAsk(prisma: Pick<Db, "task">, userId: string, threadId: string): Promise<boolean> {
+  if ((await onCodeTab(userId)) || (await isWatched(userId, threadId))) return true;
+  const thread = await prisma.task.findFirst({ where: { id: threadId, userId }, select: { parentTaskId: true } }).catch(() => null);
+  return isWatched(userId, thread?.parentTaskId);
 }
 
 /** Whether Ensemble may answer this ask once its time is up: a question of the agent's, with options. */
@@ -165,7 +168,7 @@ export async function placeAsk(
 ): Promise<"held" | "surfaced"> {
   const taskId = decisionTaskId(row);
   const thread = input.ownSpace === false ? null : await threadUrl(prisma, row.userId, taskId);
-  if (thread && taskId && (await watchingAsk(row.userId, taskId))) {
+  if (thread && taskId && (await watchingAsk(prisma, row.userId, taskId))) {
     const holdUntil = new Date(Date.now() + AGENTS_TAB_HOLD_MS);
     await prisma.agentDecision.updateMany({ where: { id: row.id, status: "pending" }, data: { holdUntil } });
     arm(`hold:${row.id}`, holdUntil, () => surfaceAsk(prisma, row.id));

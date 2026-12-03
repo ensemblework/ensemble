@@ -255,7 +255,7 @@ test("a team resolves to its lead and the roles it hands work to, with their ena
   const choice: TeamChoice = { on: true, roleIds: [reviewer.id, theirs.id, trashed.id, builder.id, lead.id, reviewer.id] };
   const team = await resolveTeam(db, mira.id, choice);
   assert.equal(team.lead?.id, lead.id);
-  assert.deepEqual([team.lead?.agent, team.lead?.model], [null, null], "the lead runs as the thread's own agent");
+  assert.deepEqual([team.lead?.agent, team.lead?.model], ["claude-code", "opus"], "the lead's own agent, for a team that names none");
   assert.deepEqual(team.lead?.skills, [{ id: plans.id, slug: plans.slug, name: "Writing plans", kind: "library" }]);
   assert.deepEqual(team.roles.map((role) => role.name), ["Builder", "Reviewer"], "in the person's order; Trash and other spaces left out");
   assert.deepEqual(team.roles[1]!.skills.map((row) => row.name), ["Code review"], "a skill that is off is left out");
@@ -337,6 +337,7 @@ test("a project keeps the team its new threads start with", async () => {
 
   // A project shown only because a thread works in it gets an entry for its team.
   const used = await db.project.create({ data: { userId: mira.id, name: "Atlas", createdBy: "me" } });
+  await db.task.create({ data: { userId: mira.id, title: "Atlas thread", owner: "agent", status: "todo", sourceKind: "other", sourceRef: "code:local:atlas", createdBy: "me", projectId: used.id } });
   const off = await mira.inject({ method: "PATCH", url: `/api/agent/projects/${used.id}`, payload: { team: { on: false, roleIds: [] } } });
   assert.equal(off.statusCode, 200, off.body);
   assert.deepEqual(off.json<{ project: { team: TeamChoice; folder: string | null } }>().project.team, { on: false, roleIds: [] });

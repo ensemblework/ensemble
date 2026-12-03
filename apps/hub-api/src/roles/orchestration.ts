@@ -98,9 +98,38 @@ export function teamStepOf(context: unknown): boolean {
   return field(context, "teamStep") === true;
 }
 
-/** What a claim carries about a turn's team (JobSpec `team`): the computer keeps it on its copy of the job. */
-export const TeamSpec = z.object({ roles: TeamSnapshot.optional(), role: ChildRole.optional(), wake: TeamWake.optional(), step: z.boolean().optional() });
+/** Most roles' asks a lead's turn is told about. */
+export const WAITING_MAX = 12;
+
+/**
+ * A role of the lead's team that waits for the person (roles/team-run.ts `waitingRoles`): its thread, and its question
+ * or what it asks to do. The lead's next turn is told, so it neither hands the step out again nor stalls on it.
+ */
+export const TeamWaiting = z.object({
+  role: z.string().max(ROLE_NAME_MAX),
+  thread: z.string().max(100),
+  kind: z.enum(["question", "permission"]),
+  text: z.string().max(400),
+});
+export type TeamWaiting = z.infer<typeof TeamWaiting>;
+
+/**
+ * What a claim carries about a turn's team (JobSpec `team`): the computer keeps it on its copy of the job. `waiting`, a
+ * lead's turn only: its roles that wait for the person as the web read them when the turn was claimed.
+ */
+export const TeamSpec = z.object({ roles: TeamSnapshot.optional(), role: ChildRole.optional(), wake: TeamWake.optional(), step: z.boolean().optional(), waiting: z.array(TeamWaiting).max(WAITING_MAX).optional() });
 export type TeamSpec = z.infer<typeof TeamSpec>;
+
+/** `context.teamWaiting` on a lead's turn a computer took from the web: its roles that wait for the person, as the claim said. */
+export function teamWaitingOf(context: unknown): TeamWaiting[] {
+  const parsed = z.array(TeamWaiting).max(WAITING_MAX).safeParse(field(context, "teamWaiting"));
+  return parsed.success ? parsed.data : [];
+}
+
+/** One line per role that waits for the person, for the lead's packet (`code/35-team-waiting`). */
+export function waitingLines(waiting: readonly TeamWaiting[]): string[] {
+  return waiting.map((row) => `- ${row.role} (thread ${row.thread}) ${row.kind === "question" ? "asks" : "asks to"}: ${row.text.replace(/\s+/g, " ").trim()}`);
+}
 
 /** A job's team for its claim, or null for a turn outside a team. */
 export function teamSpecOf(context: unknown): TeamSpec | null {
@@ -116,7 +145,13 @@ export function teamContextOf(value: unknown): Record<string, unknown> {
   const parsed = TeamSpec.safeParse(value);
   if (!parsed.success) return {};
   const spec = parsed.data;
-  return { ...(spec.roles ? { teamRoles: spec.roles } : {}), ...(spec.role ? { role: spec.role } : {}), ...(spec.wake ? { teamWake: spec.wake } : {}), ...(spec.step ? { teamStep: true } : {}) };
+  return {
+    ...(spec.roles ? { teamRoles: spec.roles } : {}),
+    ...(spec.role ? { role: spec.role } : {}),
+    ...(spec.wake ? { teamWake: spec.wake } : {}),
+    ...(spec.step ? { teamStep: true } : {}),
+    ...(spec.roles && !spec.role && spec.waiting?.length ? { teamWaiting: spec.waiting } : {}),
+  };
 }
 
 /** A Code tab turn whose agent leads a team: it gets the team's catalog and the run tools. A child never does (depth 1). */

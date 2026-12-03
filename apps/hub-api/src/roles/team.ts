@@ -35,7 +35,10 @@ export function keptTeam(choice: TeamChoice): TeamChoice {
 }
 
 export type ResolvedTeam = {
-  /** The lead's own role: the thread's agent plans with its instructions and skills. Its agent, model, mode and file access do not apply. */
+  /**
+   * The lead's own role: the thread's agent plans with its instructions and skills. Its agent, model and effort are what
+   * a team's lead runs on when the person names none (roles/team-assign.ts `withLeadAgent`); its mode and file access do not apply.
+   */
   lead: ResolvedRole | null;
   /** The roles the lead hands work to. */
   roles: ResolvedRole[];
@@ -65,9 +68,9 @@ export async function resolveTeam(prisma: Pick<PrismaClient, "agentRole" | "skil
     instructions: row.instructions,
     mode: row.mode === "always" ? "always" : "prefer",
     canEdit: row.canEdit,
-    agent: row.leads ? null : row.agent,
-    model: row.leads ? null : row.model,
-    effort: row.leads ? null : row.effort,
+    agent: row.agent,
+    model: row.agent ? row.model : null,
+    effort: row.agent ? row.effort : null,
     skills: [...new Set(row.skillIds)].flatMap((id) => byId.get(id) ?? []),
   });
   const lead = rows.find((row) => row.leads);

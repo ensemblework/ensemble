@@ -190,6 +190,12 @@ export const SECTIONS = {
     vars: ["owner"],
     sha256: "c2ac83682e1535a5ecd35241d687a1c647618e37f277e43a961b92337eb0ab15",
   },
+  "code/35-team-waiting": {
+    folder: "code",
+    text: "These roles of your team wait for {{owner}} now:\n{{waiting}}\n{{owner}} answers them in this thread or in Needs me, and each role goes on once answered. Do not hand those steps out again, and do not wait or poll for the answers: go on with work that does not depend on them, or end your turn. Never answer a role's question or allow its request yourself.",
+    vars: ["owner","waiting"],
+    sha256: "8a2784b54b580669357e7fd817da1aeaad6e420b0c5039a0ac49dded88cf1770",
+  },
   "code/90-message-lead": {
     folder: "code",
     text: "The step from your team's lead:",

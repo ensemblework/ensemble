@@ -1519,14 +1519,15 @@ model AgentRole {
   instructions String    @default("")
   /// Skill ids, learned or library.
   skillIds     String[]  @default([]) @map("skill_ids")
-  /// Engine id, model (provider::model) and effort. Null: the same as the lead's.
+  /// Engine id, model (provider::model) and effort. Null: the same as the lead's (for the lead's own role: the thread's or run's agent).
   agent        String?
   model        String?
   effort       String?
   /// prefer | always
   mode         String    @default("prefer")
   canEdit      Boolean   @default(true) @map("can_edit")
-  /// The lead's own role: the thread's agent plans with its instructions and skills; agent, model, mode and canEdit do not apply.
+  /// The lead's own role: the thread's agent plans with its instructions and skills, and runs on its agent, model and effort when the
+  /// person names none (a new team thread, a team assignment left to Auto); mode and canEdit do not apply.
   /// One live lead per space (partial unique index agent_roles_one_lead in the migration).
   leads        Boolean   @default(false)
   /// The catalog role it was made from (packages/skill-library).
