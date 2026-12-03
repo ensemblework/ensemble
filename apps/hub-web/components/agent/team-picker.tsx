@@ -183,8 +183,8 @@ export function TeamChoices({
       <div role="list" aria-label="Roles" aria-disabled={!on || undefined} className={cx("min-h-0 flex-1 overflow-y-auto border-t border-line py-1", !on && "opacity-50")} data-testid="team-roles">
         {roles.length ? (
           roles.map((role) => {
-            const agent = role.agent && !role.leads && agents ? agents.find((row) => row.id === role.agent) : undefined;
-            const missing = agents && role.agent && !role.leads && !agent?.ready ? `${agent?.label ?? ENGINE_LABELS[role.agent as CodeEngine] ?? role.agent} is not signed in on ${computer ?? "this computer"}` : null;
+            const agent = role.agent && agents ? agents.find((row) => row.id === role.agent) : undefined;
+            const missing = agents && role.agent && !agent?.ready ? `${agent?.label ?? ENGINE_LABELS[role.agent as CodeEngine] ?? role.agent} is not signed in on ${computer ?? "this computer"}` : null;
             return (
               <div key={role.id} role="listitem" className="flex items-center gap-2.5 py-1.5 pl-3 pr-2.5 hover:bg-hover [@media(pointer:coarse)]:min-h-10">
                 <span className="min-w-0 flex-1">

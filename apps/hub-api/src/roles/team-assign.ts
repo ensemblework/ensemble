@@ -20,9 +20,9 @@ import { Assign, createJob, handOver, withTierAgent, type AssignInput, type Crea
 import { GuardError } from "../workspace/guard.js";
 import { MENTIONS_MARK } from "../workspace/mentioned.js";
 import { codeTurnOf } from "../workspace/trust.js";
-import { childRoleOf, isLive, wakeDecision, type WakeDecision } from "./orchestration.js";
-import { resolveTeam } from "./team.js";
-import { childRunsOf, latestTurns, teamStops } from "./team-run.js";
+import { childRoleOf, isLive, modelId, wakeDecision, type WakeDecision } from "./orchestration.js";
+import { resolveTeam, type ResolvedRole } from "./team.js";
+import { childRunsOf, latestTurns, targetProblem, teamStops } from "./team-run.js";
 
 type Db = PrismaClient;
 
@@ -99,6 +99,42 @@ export function teamPlaceProblem(input: {
   return null;
 }
 
+/**
+ * A team's run that names no agent (Auto: Ensemble's agent, no model, no agent session) runs its lead on the lead role's
+ * agent, model and thinking, when that role names an agent (docs/04 §8). Null when it does not apply: the run keeps what
+ * it names, or the task's tier decides as for a run alone.
+ */
+export function leadPick(input: AssignInput, lead: Pick<ResolvedRole, "agent" | "model" | "effort"> | null): AssignInput | null {
+  if (!lead?.agent || !isCodeEngine(lead.agent) || input.engine !== "ensemble" || input.model?.trim() || input.session) return null;
+  const model = modelId(lead.model);
+  const effort = lead.effort && lead.effort !== "default" ? lead.effort : undefined;
+  return { ...input, engine: lead.agent, model: model ?? undefined, reasoningEffort: effort };
+}
+
+/**
+ * The lead role's agent, model and thinking on the computer the run goes to (`deviceId`, else this computer's Ensemble),
+ * checked as a role's are (`targetProblem`): set up and signed in there, the model one it offers, the thinking one it
+ * takes. Refused with the reason, never another agent or model in its place.
+ */
+async function leadProblem(prisma: Db, deviceId: string | null, lead: ResolvedRole): Promise<string | null> {
+  const problem = await targetProblem(prisma, deviceId, lead);
+  return problem ? `${problem} Or pick another agent for this run.` : null;
+}
+
+/**
+ * A Code tab message of a thread working as a team that names no agent: its lead's agent, model and thinking from the
+ * lead role (`leadPick`), checked on that computer (`leadProblem`). As it came otherwise.
+ */
+export async function withLeadAgent(prisma: Db, userId: string, input: AssignInput): Promise<AssignInput> {
+  if (!input.team?.on || input.engine !== "ensemble" || input.model?.trim()) return input;
+  const team = await resolveTeam(prisma, userId, input.team);
+  const picked = team.roles.length ? leadPick(input, team.lead) : null;
+  if (!picked || !team.lead) return input;
+  const problem = await leadProblem(prisma, input.deviceId ?? null, team.lead);
+  if (problem) throw new GuardError(problem);
+  return picked;
+}
+
 /** The thread's first message: the person's words for this attempt, a branch it asked for, and the task as a mention. */
 export function teamMessage(task: Pick<Task, "id" | "title">, input: Pick<AssignInput, "instructions" | "branchMode" | "branch">): string {
   const branch = input.branch?.trim();
@@ -121,8 +157,9 @@ export async function startTeam(prisma: Db, userId: string, task: Task, input: A
   if (actorFor(userId)) throw new GuardError(reason({ member: true })!);
   const team = await resolveTeam(prisma, userId, input.team);
   if (!team.roles.length) return null;
-  // The task's own tier decides an agent left to it, as for a run alone (the thread's own task has none).
-  const tiered = withTierAgent(input, settings.models[task.complexity]);
+  // An agent left to Auto: the lead role's when it names one, else the task's own tier, as for a run alone (the thread's own task has none).
+  const led = leadPick(input, team.lead);
+  const tiered = led ?? withTierAgent(input, settings.models[task.complexity]);
   const device = input.deviceId ? await prisma.device.findFirst({ where: { id: input.deviceId, userId, revokedAt: null }, select: { id: true, name: true, capabilities: true } }) : null;
   if (input.deviceId && !device) throw new GuardError("That computer is not paired.");
   const folder = teamFolder(input);
@@ -139,6 +176,8 @@ export async function startTeam(prisma: Db, userId: string, task: Task, input: A
     repoUrl: Boolean(input.repoUrl?.trim()),
   });
   if (problem) throw new GuardError(problem);
+  const leadRefusal = led && team.lead ? await leadProblem(prisma, device?.id ?? null, team.lead) : null;
+  if (leadRefusal) throw new GuardError(leadRefusal);
   // The lead's first turn is checked before its thread is made, so a refused one leaves nothing behind.
   const threadId = randomUUID();
   const turn = Assign.parse({

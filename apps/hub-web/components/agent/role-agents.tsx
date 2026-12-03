@@ -2,7 +2,7 @@
 
 /**
  * Where an agent role runs, in words and as a mark: the agent and model it is set to, the same as the
- * lead's, or the lead's own role. The Roles tab, the Team picker and Assign's Team row all say it the same way.
+ * lead's, or the lead's own role (on its own agent, or the thread's). The Roles tab, the Team picker and Assign's Team row all say it the same way.
  */
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
@@ -50,15 +50,18 @@ export function useRoleAgents(): PickerAgent[] {
   return useMemo(() => unionAgents(computers ?? []), [computers]);
 }
 
-/** "Codex · GPT-6.1 Terra", "Same as the lead", or, for the lead's own role, `lead`. */
+/**
+ * "Codex · GPT-6.1 Terra", "Same as the lead", or, for the lead's own role, "Leads on Codex · GPT-6.1 Terra" when it
+ * names an agent, else `lead`.
+ */
 export function roleRunsOn(role: Pick<RoleRecord, "agent" | "model" | "leads">, agents: PickerAgent[], lead = "Leads the team"): string {
-  if (role.leads) return lead;
+  if (role.leads) return role.agent ? `Leads on ${choiceLabel(agents, { provider: role.agent, model: role.model ?? "" })}` : lead;
   if (!role.agent) return "Same as the lead";
   return choiceLabel(agents, { provider: role.agent, model: role.model ?? "" });
 }
 
-/** The vendor's mark for a role set to an agent, else Ensemble's agent mark. */
-export function RoleMark({ role, size }: { role: Pick<RoleRecord, "agent" | "leads">; size: number }) {
-  if (role.agent && !role.leads) return <ProviderLogo id={role.agent} size={size} />;
+/** The vendor's mark for a role set to an agent (the lead's own role too), else Ensemble's agent mark. */
+export function RoleMark({ role, size }: { role: Pick<RoleRecord, "agent">; size: number }) {
+  if (role.agent) return <ProviderLogo id={role.agent} size={size} />;
   return <AgentIcon size={size} className="shrink-0" aria-hidden />;
 }

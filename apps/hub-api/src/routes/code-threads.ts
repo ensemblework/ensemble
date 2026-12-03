@@ -254,6 +254,8 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
       children: team?.children ?? [],
       plan: team?.plan ?? null,
       reports: team?.reports ?? [],
+      // The roles' asks waiting for the person, answered here as in their own threads (roles/team-run.ts `TeamAsk`).
+      teamAsks: team?.asks ?? [],
       ...(team ? { wakes: team.wakes } : {}),
     };
   });
@@ -295,8 +297,9 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
   });
 
   /**
-   * The thread is open on a screen now: what its agent asks meanwhile waits here first. Closed: its asks
-   * held here go to Needs me shortly unless the person is still on the Agents tab (workspace/ask-timers.ts).
+   * The thread is open on a screen now: what its agent asks meanwhile, and a lead's roles, waits here first. Closed:
+   * its asks held here go to Needs me shortly unless the person is still on the Agents tab or on another thread that
+   * shows them, a role's thread or its lead's (`watchingAsk` in workspace/ask-timers.ts).
    */
   app.post("/api/agent/threads/:id/watch", async (request, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);

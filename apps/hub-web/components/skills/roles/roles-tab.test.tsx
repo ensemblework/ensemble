@@ -181,14 +181,21 @@ test("instructions save after typing stops, start from the template text, and ty
   }
 });
 
-test("the lead's role runs on the thread's own agent: no agent picker, Hand-off or Can change files", async () => {
-  const fetch = stubFetch(() => undefined);
+test("the lead's role runs on the thread's agent unless it names its own: a Runs on picker, no Hand-off or Can change files", async () => {
+  const fetch = stubFetch((call) => (call.method === "PATCH" ? json({ role: { ...LEAD, agent: "codex", model: "gpt-6.1-terra" } }) : undefined));
   const view = await mount([LEAD, REVIEWER], "lead");
   try {
+    await act(async () => view.client.setQueryData(["subscriptions"], { computers: [{ id: "c1", name: "Studio", local: true, online: true, agents: [{ id: "codex", via: "cli", version: "1", signedIn: true, models: [{ id: "gpt-6.1-terra", label: "GPT-6.1 Terra", isDefault: true }], checkedAt: at }] }], preferred: null }));
     const editor = view.host.querySelector<HTMLElement>('[data-role-editor="lead"]')!;
-    assert.match(editor.querySelector('[data-testid="role-lead-runs-on"]')?.textContent ?? "", /The thread's own agent · the lead plans with this role/);
-    assert.equal(editor.querySelector('[data-picker="agent"]'), null);
+    const picker = editor.querySelector<HTMLButtonElement>('[data-testid="role-lead-runs-on"] [data-picker="agent"]')!;
+    assert.match(picker.textContent ?? "", /The thread's agent · as picked where you write/);
     assert.doesNotMatch(editor.textContent ?? "", /Hand-off|Can change files/);
+    await act(async () => picker.click());
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((node) => node.textContent?.includes("GPT-6.1 Terra"))!.click());
+    await wait();
+    assert.deepEqual(fetch.sent("PATCH").at(-1), ["/api/roles/lead", { agent: "codex", model: "gpt-6.1-terra", effort: null }]);
+    // The list says where it leads.
+    assert.match(view.host.textContent ?? "", /Leads on Codex · GPT-6\.1 Terra/);
   } finally {
     fetch.restore();
     await view.done();

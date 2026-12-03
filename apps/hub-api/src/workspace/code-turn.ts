@@ -21,7 +21,8 @@ import { isCodeAgentTurn, steerOf } from "./trust.js";
 import { acceptanceOf, buildPacket, packetRecordOf, packetSkills, packetSource, packetSummary, PacketSummarySchema, parsePacketSource, type Criterion, type Delivered, type PacketRecord, type PacketSource } from "./turn-packet.js";
 import type { JobContext } from "./tools.js";
 import { contextPart, keepRunContext, runContextOf, type RunSkill } from "./run-context.js";
-import { childRoleOf, isTeamLeadTurn, teamPacket, teamSnapshotOf, teamStepOf, teamWakeOf } from "../roles/orchestration.js";
+import { childRoleOf, isTeamLeadTurn, teamPacket, teamSnapshotOf, teamStepOf, teamWaitingOf, teamWakeOf, waitingLines } from "../roles/orchestration.js";
+import { jobOrigin } from "../remote/origin.js";
 import { TEAM_WORKTREES_EVENT } from "../roles/team-worktrees.js";
 
 /** The owner's run profile instructions for Code tab turns, as the composer sent them (`context.profileInstructions`). */
@@ -160,6 +161,8 @@ export async function prepareCodeTurn(ctx: Pick<JobContext, "prisma" | "job" | "
 
   const steer = steerOf(job.context);
   const leads = isTeamLeadTurn(job.context) ? teamSnapshotOf(job.context) : null;
+  // A lead hears which of its roles wait for the owner: as the web said when this computer took the turn, else read here.
+  const waiting = !leads ? [] : jobOrigin(job.context) === "web" ? teamWaitingOf(job.context) : await import("../roles/team-run.js").then(({ waitingRoles }) => waitingRoles(prisma, ctx.userId, job.taskId)).catch(skipped("could not read the team's waiting roles"));
   const built = buildPacket({
     owner: input.owner,
     root: ctx.root,
@@ -177,6 +180,7 @@ export async function prepareCodeTurn(ctx: Pick<JobContext, "prisma" | "job" | "
     previous: resumed ? await lastDelivered(prisma, job, job.continueFromJobId) : null,
     // A team's lead gets its roles and how to run the work; a role's thread, its role (roles/orchestration.ts).
     team: leads ? teamPacket(leads, input.owner) : null,
+    waiting: waitingLines(waiting ?? []),
     role: role ? { name: role.name, instructions: role.instructions, branch: role.worktree?.branch ?? null } : null,
     inlineSkills: inline,
     from: role && teamStepOf(job.context) ? "lead" : teamWakeOf(job.context) ? "team" : "owner",

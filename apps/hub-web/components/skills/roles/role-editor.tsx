@@ -5,7 +5,6 @@ import { catalogRole, catalogSkill, type CatalogSkill } from "@ensemble/skill-li
 import { ROLE_INSTRUCTIONS_MAX, type AgentRolePatch, type AgentRoleSkill, type ReasoningEffort } from "@ensemble/shared-types";
 import { ChevronRight, CornerDownRight, Ellipsis, Plus, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AgentIcon } from "@/components/agent-icon";
 import { AgentPicker, TuningPicker, modelOf, type AgentChoice, type PickerAgent } from "@/components/agent/agent-picker";
 import { ROLES_KEY } from "@/components/agent/team-picker";
 import { useToast } from "@/components/toast";
@@ -28,7 +27,7 @@ const SUMMARY_MAX = 160;
 const TIPS = {
   skills: "The role gets these skills when it works: Learned and Library skills, or one from the catalog, which joins your Library. A skill that is off stays off.",
   runsOn: "Same as the lead: the thread's agent and model. A role whose agent is not on that computer fails its hand-off and says why; Ensemble never swaps in another model.",
-  lead: "The Orchestrator is the lead's own role: when it is in a team, the thread's agent plans with its skills and instructions. It is never handed work.",
+  lead: "The Orchestrator is the lead's own role: in a team, the lead plans with its skills and instructions, and it is never handed work. Set an agent here and new team threads, and team assignments left to Auto, lead on it; you can still change it there. Where that agent is not on the computer, Ensemble says so and never swaps in another.",
   handOff: "Prefer: the lead hands this kind of work to the role when it fits. Always: the lead never does this kind of work itself.",
   canEdit: "Off: the role reads, runs checks and reports, and its edits are refused. It never gets a broader mode than the lead's thread.",
 };
@@ -339,21 +338,19 @@ export function RoleEditor({
           <h3 id={`${id}-runs`}>Runs on</h3>
           <InfoTip text={role.leads ? TIPS.lead : TIPS.runsOn} label="About Runs on" />
         </div>
-        {role.leads ? (
-          <div className="picker-trigger h-10 cursor-default hover:border-line" data-testid="role-lead-runs-on">
-            <AgentIcon size={15} className="shrink-0" aria-hidden />
-            <span className="min-w-0 flex-1 truncate">
-              <span className="font-medium">The thread&apos;s own agent</span> <span className="text-muted">· the lead plans with this role</span>
-            </span>
+        <div className="flex flex-col gap-2 sm:flex-row" data-testid={role.leads ? "role-lead-runs-on" : undefined}>
+          <div className="min-w-0 flex-1">
+            <AgentPicker
+              label="Agent and model"
+              agents={agents}
+              value={choice}
+              // The lead's own role: the thread's agent unless it names one; any other role: the lead's.
+              auto={role.leads ? { title: "The thread's agent", text: "as picked where you write", choice: null } : { title: "Same as the lead", text: "the thread's agent and model", choice: null }}
+              onChange={(next) => void save(choicePatch(next)).catch(() => undefined)}
+            />
           </div>
-        ) : (
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <div className="min-w-0 flex-1">
-              <AgentPicker label="Agent and model" agents={agents} value={choice} auto={{ title: "Same as the lead", text: "the thread's agent and model", choice: null }} onChange={(next) => void save(choicePatch(next)).catch(() => undefined)} />
-            </div>
-            {choice ? <TuningPicker label="Thinking" value={choice} model={tuningModel} allowFast={false} onChange={(next) => void save({ effort: next.effort === "default" ? null : (next.effort as ReasoningEffort) }).catch(() => undefined)} /> : null}
-          </div>
-        )}
+          {choice ? <TuningPicker label="Thinking" value={choice} model={tuningModel} allowFast={false} onChange={(next) => void save({ effort: next.effort === "default" ? null : (next.effort as ReasoningEffort) }).catch(() => undefined)} /> : null}
+        </div>
       </section>
 
       {role.leads ? null : (

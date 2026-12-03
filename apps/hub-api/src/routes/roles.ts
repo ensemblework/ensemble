@@ -2,7 +2,8 @@
  * Agent roles (docs/04 §8): a name, a one-line summary, instructions, the skills the role uses, the agent,
  * model and effort it runs on (null: the same as the lead's), its hand-off mode and whether it may change
  * files. A lead role (`leads`, the Orchestrator template's) is the lead's own: the thread's agent plans with
- * its instructions and skills. Space content like skills. A template role is a catalog role
+ * its instructions and skills, and its agent, model and effort are the lead's when the person names none. Space
+ * content like skills. A template role is a catalog role
  * (@ensemble/skill-library): its skills are added to the Library by the person's own browser or computer
  * first (the server never fetches a skill), and the role is created with the ids they got there. Deleting a
  * role puts it in Trash, with Undo.

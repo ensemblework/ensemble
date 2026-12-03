@@ -3,7 +3,8 @@
 /**
  * The team strip over a lead thread's message box (docs/16 §9 Work as a team), as Orca's worker dock: while
  * any of its roles' threads is queued, at work or waiting for the person, one row each with its state, role,
- * agent and model, its latest line and Needs you, each opening that thread as a tab. Its head says the round
+ * agent and model, its latest line and Needs you (which goes to the role's ask in the lead's thread, or opens the
+ * role's thread when the ask is not there), each row opening that thread as a tab. Its head says the round
  * and how many work or need you, stops the roles (not the lead) and folds the rows away (per thread, kept). Roles
  * at work, waiting or stopped come first; finished ones fold into one "N done" row, and the rows scroll past six.
  */
@@ -66,6 +67,8 @@ export function TeamStrip({
   round,
   motion,
   onOpen,
+  onNeeds,
+  asksHere = [],
 }: {
   /** The lead's thread. */
   threadId: string;
@@ -76,6 +79,10 @@ export function TeamStrip({
   motion: boolean;
   /** Opens a role's thread as a tab. */
   onOpen: (id: string) => void;
+  /** Needs you: the role's ask in the lead's thread, answered there. */
+  onNeeds?: (id: string) => void;
+  /** The roles' threads whose ask shows in the lead's thread now: Needs you of any other opens the role's thread. */
+  asksHere?: readonly string[];
 }) {
   const client = useQueryClient();
   const toast = useToast();
@@ -101,6 +108,9 @@ export function TeamStrip({
   const row = (child: TeamChild) => {
     const line = childLine(child, reports);
     const tree = worktreeLine(child.worktree);
+    // A run waiting with no card in the lead's thread (none pending yet, or not one of its asks): its own thread.
+    const here = Boolean(onNeeds) && asksHere.includes(child.id);
+    const go = here ? "Answer here" : "Open its thread";
     return (
       // The row opens the thread for a pointer; its last button does for the keyboard.
       <li key={child.id} className="team-row" data-state={child.state} data-testid="team-row" onClick={() => onOpen(child.id)}>
@@ -121,9 +131,10 @@ export function TeamStrip({
             className="team-needs"
             onClick={(event) => {
               event.stopPropagation();
-              onOpen(child.id);
+              (here && onNeeds ? onNeeds : onOpen)(child.id);
             }}
-            title={child.question ? `Answer in its thread: ${child.question}` : "Answer in its thread"}
+            title={child.question ? `${go}: ${child.question}` : go}
+            aria-label={`${child.role.name} needs you: ${go.toLowerCase()}`}
           >
             <Hand size={12} aria-hidden /> Needs you
           </button>

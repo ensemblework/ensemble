@@ -92,10 +92,13 @@ export async function isWatched(userId: string, threadId: string | null | undefi
   }
 }
 
-/** The link that opens a Code tab thread, when the run's task is one. Null for other runs. */
+/**
+ * The link that opens a Code tab thread, when the run's task is one; for a role's thread of a team, its lead's thread,
+ * where the person answers the team's asks (docs/16 §9). Null for other runs.
+ */
 export async function threadUrl(prisma: Pick<PrismaClient, "task">, userId: string, taskId: string | null | undefined): Promise<string | null> {
   if (!taskId) return null;
-  const task = await prisma.task.findFirst({ where: { id: taskId, userId }, select: { sourceRef: true } }).catch(() => null);
+  const task = await prisma.task.findFirst({ where: { id: taskId, userId }, select: { sourceRef: true, parentTaskId: true } }).catch(() => null);
   if (!task?.sourceRef.startsWith(CODE_THREAD_PREFIX)) return null;
-  return `/code?view=agent&thread=${encodeURIComponent(taskId)}`;
+  return `/code?view=agent&thread=${encodeURIComponent(task.parentTaskId ?? taskId)}`;
 }

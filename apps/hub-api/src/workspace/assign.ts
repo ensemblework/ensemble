@@ -768,6 +768,11 @@ export async function createJob(prisma: PrismaClient, userId: string, input: Ass
     if (started) return started;
   }
   input = await withRunPlace(prisma, userId, input);
+  // A Code tab message working as a team that names no agent: the lead role's agent, checked on that computer (roles/team-assign.ts).
+  if (input.chat === true && input.surface === "code" && input.team?.on && input.target !== "cloud" && !task.parentTaskId && !actorFor(userId) && jobOrigin(options.context) !== "web") {
+    const { withLeadAgent } = await import("../roles/team-assign.js");
+    input = await withLeadAgent(prisma, userId, input);
+  }
   const tier = settings.models[task.complexity];
   const choice = await chooseFor(prisma, userId, task, input, tier, options, settings.orchestration.linkedSessions !== false);
   let requested: AssignInput = input;

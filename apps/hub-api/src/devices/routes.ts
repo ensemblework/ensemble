@@ -75,7 +75,7 @@ import { CodeTurnResult, profileInstructionsOf } from "../workspace/code-turn.js
 import { runContextFrom } from "../workspace/run-context.js";
 import { packetSource } from "../workspace/turn-packet.js";
 import { teamSpecOf } from "../roles/orchestration.js";
-import { answerTeamTool, isTeamTool } from "../roles/team-run.js";
+import { answerTeamTool, claimTeam, isTeamTool } from "../roles/team-run.js";
 import { activeConfig } from "../workspace/session-choice/config.js";
 import { factsOf } from "../workspace/session-choice/related.js";
 import { recordChoiceOutcome } from "../workspace/session-choice/outcome.js";
@@ -645,8 +645,9 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
         ...(codePacket ? { packet: codePacket } : {}),
         ...(codeTurn && profileInstructionsOf(next.context) ? { profileInstructions: profileInstructionsOf(next.context) } : {}),
         ...(codeTurn && forkOf(next.context) ? { fork: true } : {}),
-        // A thread's team: a lead's resolved roles, a role's child thread, a wake (roles/orchestration.ts). Sent only to a computer that runs teams.
-        ...(codeTurn && teamSpecOf(next.context) ? { team: teamSpecOf(next.context) } : {}),
+        // A thread's team: a lead's resolved roles and its roles that wait for the person, a role's child thread, a wake
+        // (roles/team-run.ts `claimTeam`). Sent only to a computer that runs teams.
+        ...(codeTurn && teamSpecOf(next.context) ? { team: await claimTeam(prisma, next) } : {}),
         // Older computers ignore it and finish as before; the web then keeps its old rule for their runs.
         ...(acceptance ? { acceptance } : {}),
         // A cloud run: the computer starts it in the agent's own cloud and follows it there (cloud/computer/run.ts).
