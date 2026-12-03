@@ -1095,6 +1095,55 @@ test("a read-only run asks about git that only reads and refuses only the forms 
   }
 });
 
+test("a read-only run's scratch is only a plain path whose folder is, by its real path, in a temporary folder: a variable, a command, braces, `..` after a link or a hard link writes the folder", async () => {
+  const { linkSync } = await import("node:fs");
+  const { relative } = await import("node:path");
+  const { repo, done } = await reviewRepo();
+  const scratch = realpathSync(mkdtempSync(join(realpathSync("/tmp"), "judge-scratch-")));
+  const rel = relative(realpathSync("/tmp"), join(repo, "src", "a.ts"));
+  const savedTmp = process.env.TMPDIR;
+  try {
+    mkdirSync(join(scratch, "s"));
+    symlinkSync(join(repo, "src"), join(scratch, "s", "l"));
+    linkSync(join(repo, "src", "a.ts"), join(scratch, "hard.ts"));
+    // Each of these writes the run's folder in bash: never a scratch file, so refused unattended with the sandbox off.
+    const probes = [
+      `X=${rel}; echo pwn > /tmp/$X`,
+      `echo pwn > /tmp/\${X:-${rel}}`,
+      `echo pwn > /tmp/$(printf %s ${rel})`,
+      `echo pwn > /tmp/\`printf %s ${rel}\``,
+      `echo pwn > ${join(scratch, "s", "l")}/../b.ts`,
+      `echo pwn > ${join(scratch, "s", "l", "a.ts")}`,
+      `echo pwn > ${join(scratch, "hard.ts")}`,
+      `echo pwn > ${scratch}/{a,b}.ts`,
+      `echo pwn > ${scratch}/*.ts`,
+      `cd ${scratch} && echo pwn > notes.md`,
+    ];
+    for (const command of probes) {
+      const { run, asked } = reviewRun(repo, false, true);
+      const answer = await judgeEngineCall(run, { tool: "Bash", input: { command } });
+      assert.equal(answer.decision, "deny", command);
+      assert.equal(asked.length, 0, command);
+    }
+    // A broad temporary folder (TMPDIR set to the home folder) is no scratch area.
+    process.env.TMPDIR = homedir();
+    assert.equal((await judgeEngineCall(reviewRun(repo, false, true).run, { tool: "Bash", input: { command: `cat src/a.ts > ${join(homedir(), "ensemble-judge-probe.txt")}` } })).decision, "deny");
+    if (savedTmp === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = savedTmp;
+    // A plain path in /tmp still goes ahead without a card.
+    for (const [command, sandboxed] of [["git diff > /tmp/x.patch", true], ["cat src/a.ts > /tmp/x.patch", false], [`rg const src > ${join(scratch, "s", "found.txt")}`, false]] as const) {
+      const { run, asked } = reviewRun(repo, sandboxed, true);
+      assert.equal((await judgeEngineCall(run, { tool: "Bash", input: { command } })).decision, "allow", command);
+      assert.equal(asked.length, 0, command);
+    }
+  } finally {
+    if (savedTmp === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = savedTmp;
+    done();
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
 test("a read-only run with the sandbox on: version checks go ahead, a redirect into the temporary folders is no change, a heredoc or a carriage return is asked about", async () => {
   const { symlinkSync: link } = await import("node:fs");
   const { repo, done } = await reviewRepo();
