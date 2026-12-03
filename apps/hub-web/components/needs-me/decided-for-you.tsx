@@ -12,7 +12,7 @@ import { SessionLine } from "./editor-decisions";
 type DecidedList = { decisions: AgentDecisionRecord[] };
 const KEY = ["decisions", "auto"] as const;
 
-/** Where a decided question's work is: its Code tab thread, else its run, else its task. */
+/** Where a decided question's work is: its Code tab thread, else its run, else its task (the server links only to screens the person has). */
 function linkLabel(link: string): string {
   if (link.startsWith("/code")) return "Open the thread";
   if (link.startsWith("/runs")) return "Open the run";
@@ -41,11 +41,21 @@ function DecidedCard({ decision }: { decision: AgentDecisionRecord }) {
     onSettled: () => void client.invalidateQueries({ queryKey: KEY }),
   });
   const when = decision.autoDecidedAt ?? decision.decidedAt;
+  const form = decision.detail.form === true;
+  const outcome = picked ? "Ensemble picked the recommended option" : form ? "Nobody answered, so Ensemble cancelled the form" : "Nobody answered, so Ensemble left it to the agent";
+  // Why nothing was picked: a form, no option the agent marked, or a computer that did not say which it marked.
+  const why = picked
+    ? null
+    : form
+      ? "The form was cancelled, and the agent carries on without it."
+      : decision.recommendedByAgent === false
+        ? "The agent marked no option as its recommendation, so it chooses and says which in its reply."
+        : "Its computer did not say which option the agent recommended, so the agent chooses and says which in its reply.";
   return (
     <div className="tile rounded-lg bg-panel p-4" data-testid="decided-card">
       <div className="flex flex-wrap items-center gap-2">
         <Tag tone="gray">{decision.origin?.agent ?? "Ensemble agent"}</Tag>
-        <span className="text-[12px] text-muted">{picked ? "Ensemble picked the recommended option" : "Ensemble let the agent choose"}</span>
+        <span className="text-[12px] text-muted">{outcome}</span>
         <span className="text-[12px] text-muted" title={when ? new Date(when).toLocaleString() : undefined}>
           · {relative(when)}
         </span>
@@ -71,7 +81,7 @@ function DecidedCard({ decision }: { decision: AgentDecisionRecord }) {
           ))}
         </ol>
       ) : null}
-      {picked ? null : <p className="mt-2 text-[12.5px] text-muted">The agent marked no option, so it chose and says which in its reply.</p>}
+      {why ? <p className="mt-2 text-[12.5px] text-muted">{why}</p> : null}
       {decision.link ? (
         <Link href={decision.link} className="mt-3 inline-flex items-center gap-1 text-[12.5px] text-accent hover:underline">
           {linkLabel(decision.link)} <ArrowUpRight size={12} aria-hidden />
@@ -95,7 +105,7 @@ export function DecidedForYou() {
         <span>
           <Hourglass size={16} aria-hidden />
           Decided for you
-          <InfoTip text="Questions nobody answered in time, answered by Ensemble with the agent's recommended option. Set the wait in Settings › Agents. Permissions always wait for you." />
+          <InfoTip text="Questions nobody answered in time, answered by Ensemble with the agent's recommended option. The agent is told it was not your answer. Set the wait in Settings › Agents. Permissions, and questions about permissions, security, cost, deleting things or anything that leaves your computer, always wait for you." />
         </span>
         <small>{rows.length}</small>
       </header>

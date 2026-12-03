@@ -175,8 +175,8 @@ export function CodeHome({
   };
   // A thread's tab carries its menu and rename (agent-actions.tsx).
   const threadTab = useThreadTabActions(closeThread);
-  // While Code is in front of the person, a thread's finished turn shows in the list instead of notifying.
-  useCodePresence();
+  // While the Agents tab is in front of the person, a thread's finished turn shows in the list instead of notifying, and its asks wait in the thread first.
+  useCodePresence("agents");
   const threadRows = threadList.data?.threads ?? [];
   const threadTitles = new Map(threadRows.map((row) => [row.id, row]));
   const sessionsMin = sessionsMinWidth(threadRows.filter((row) => (row.place.deviceId ?? null) === selectedId).map((row) => row.title));

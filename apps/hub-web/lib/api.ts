@@ -1632,6 +1632,8 @@ export type AgentDecisionRecord = {
     multiSelect?: boolean;
     /** Short label the tool gave the question. */
     header?: string | null;
+    /** A field of an agent's form: nobody answering cancels the form (hub-api workspace/ask-timers.ts). */
+    form?: boolean;
   };
   sessionId: string | null;
   cwd: string | null;
@@ -1650,7 +1652,7 @@ export type AgentDecisionRecord = {
   surfacedAt?: string | null;
   /** When Ensemble answers it if nobody has. Null: it waits for you. */
   decideAt?: string | null;
-  /** The recommended option is the agent's own (Ensemble picks it at `decideAt`); false: only Ensemble's fallback. */
+  /** The recommended option is the agent's own (Ensemble picks it at `decideAt`); false: only Ensemble's fallback; null: not known (an older computer). */
   recommendedByAgent?: boolean | null;
   /** Ensemble answered it: when, and the option it picked (null: it asked the agent to choose). */
   autoDecidedAt?: string | null;
@@ -2056,10 +2058,13 @@ export const api = bindClient({
   removeCodeProject: (id: string) => serialWrite(`/api/agent/projects/${id}`, () => del<{ ok: true }>(`/api/agent/projects/${id}`)),
   /** `toolsOff` and `team` are the latest turn's: the next turn carries them on (null team: no turn chose one). */
   codeThread: (id: string) => get<{ thread: { id: string; title: string; place: CodeThreadPlace; toolsOff?: string[]; team?: TeamChoice | null }; turns: CodeTurn[]; asks?: AgentDecisionRecord[] }>(`/api/agent/threads/${id}`),
-  /** The thread is open on screen (`open`) or closed: while open its requests are answered in it, not in Needs me. */
+  /** The thread is open on screen (`open`) or closed: what its agent asks while it is open waits in it first, then goes to Needs me. */
   watchCodeThread: (id: string, open = true) => post<void>(`/api/agent/threads/${id}/watch`, { open }),
-  /** The Code tab is in front of the person, or no longer: a thread's finished turn notifies only while it is not. */
-  codePresence: (present: boolean) => post<void>("/api/agent/code-presence", { present }),
+  /**
+   * One browser tab of Code is in front of the person, or no longer, by its own `tab` id: a thread's finished turn notifies
+   * only while no tab is; on the Agents tab (`surface: "agents"`) a thread's ask also waits in the thread first.
+   */
+  codePresence: (present: boolean, tab: string, surface: "agents" | "editor") => post<void>("/api/agent/code-presence", { present, tab, surface }),
   /** A message while a turn works: taken into a turn not started yet, else it steers the one at work. */
   steerCodeThread: (id: string, data: { jobId: string; turn: Omit<AssignInput, "taskId"> }) => post<{ jobId: string; delivery: "amended" | "steered" | "queued" }>(`/api/agent/threads/${id}/steer`, data),
   /** A new thread from one of a thread's turns: its first message starts a new session with a handoff record of the thread so far. */

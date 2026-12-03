@@ -130,7 +130,7 @@ const NO_FOLDER_SUGGESTIONS = ["Make a page that plans next week", "Draw a diagr
 
 const MAX_MESSAGE = 8000;
 const POLL_MS = 1500;
-/** How often an open thread says it is open, so its requests stay in it (hub-api lib/code-watch.ts). */
+/** How often an open thread says it is open, so what its agent asks waits in it first (hub-api lib/code-watch.ts). */
 const WATCH_MS = 15_000;
 
 export type { AgentQuote };
@@ -152,8 +152,9 @@ function useNow(active: boolean): number {
 }
 
 /**
- * While the thread is on screen it says so every few seconds: its agent's requests are then answered
- * here and stay out of Needs me. Hidden or closed, it says so once, and they go back there.
+ * While the thread is on screen it says so every few seconds: what its agent asks meanwhile waits here for
+ * 2 minutes before it also goes to Needs me. Hidden or closed, it says so once, and an ask still held goes to
+ * Needs me shortly unless the person is on the Agents tab (hub-api workspace/ask-timers.ts).
  */
 function useThreadWatch(threadId: string | null, visible: boolean) {
   const client = useQueryClient();

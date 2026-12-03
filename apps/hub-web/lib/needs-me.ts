@@ -162,7 +162,7 @@ export function leftLabel(seconds: number): string {
   return "Less than a minute left";
 }
 
-type Timed = Pick<AgentDecisionRecord, "status" | "holdUntil" | "surfacedAt" | "decideAt" | "recommendedByAgent"> & { detail: Pick<AgentDecisionRecord["detail"], "recommended"> };
+type Timed = Pick<AgentDecisionRecord, "status" | "holdUntil" | "surfacedAt" | "decideAt" | "recommendedByAgent"> & { detail: Pick<AgentDecisionRecord["detail"], "recommended" | "form"> };
 
 /**
  * When a run's ask moves on by itself, in words (hub-api workspace/ask-timers.ts): to Needs me once its
@@ -175,5 +175,6 @@ export function askTimerNote(decision: Timed, now = Date.now()): string | null {
   const decideAt = decision.decideAt ? Date.parse(decision.decideAt) : Number.NaN;
   if (!(decideAt > now)) return null;
   const left = untilLabel((decideAt - now) / 1000);
-  return decision.recommendedByAgent && decision.detail.recommended ? `Ensemble picks the recommended option in ${left} if nobody answers` : `The agent decides in ${left} if nobody answers`;
+  if (decision.detail.form) return `Ensemble cancels the form in ${left} if nobody answers`;
+  return decision.recommendedByAgent && decision.detail.recommended ? `Ensemble picks the recommended option in ${left} if nobody answers` : `Ensemble leaves it to the agent in ${left} if nobody answers`;
 }

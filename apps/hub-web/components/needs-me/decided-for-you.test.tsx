@@ -67,20 +67,35 @@ async function mount(rows: AgentDecisionRecord[]) {
 const options = (card: Element) => [...card.querySelectorAll(".decided-option")].map((row) => `${row.textContent}${row.hasAttribute("data-picked") ? " [picked]" : ""}`);
 
 test("Decided for you shows the question, every option with the agent's recommendation, what was picked, when, and a link to the thread", async () => {
-  const view = await mount([decided(), decided({ id: "d2", title: "Keep the old column names?", detail: { options: ["Yes", "No"], recommended: "Yes" }, decision: "deny", reason: null, recommendedByAgent: false, autoChoice: null, link: "/runs?run=r2" })]);
+  const view = await mount([
+    decided(),
+    decided({ id: "d2", title: "Keep the old column names?", detail: { options: ["Yes", "No"], recommended: "Yes" }, decision: "deny", reason: null, recommendedByAgent: false, autoChoice: null, link: "/runs?run=r2" }),
+    decided({ id: "d3", title: "Which region?", detail: { options: ["eu", "us"], recommended: "eu" }, decision: "deny", reason: null, recommendedByAgent: null, autoChoice: null, link: "/tasks/t3" }),
+    decided({ id: "d4", title: "How should I refactor? (Strategy)", detail: { options: ["Conservative", "Aggressive"], recommended: "Conservative", form: true }, decision: "deny", reason: null, recommendedByAgent: false, autoChoice: null, link: null }),
+  ]);
   try {
     const section = view.host.querySelector('[data-testid="decided-for-you"]')!;
-    assert.match(section.querySelector("header")?.textContent ?? "", /Decided for you.*2/);
-    const [picked, chose] = [...section.querySelectorAll('[data-testid="decided-card"]')];
+    assert.match(section.querySelector("header")?.textContent ?? "", /Decided for you.*4/);
+    const [picked, chose, unknown, form] = [...section.querySelectorAll('[data-testid="decided-card"]')];
     assert.match(picked!.textContent ?? "", /Ensemble picked the recommended option\s*· 5 min ago/);
     assert.deepEqual(options(picked!), ["AexportsRecommended Picked [picked]", "Breports", "Ca new table"]);
     assert.equal(picked!.querySelector("a")?.getAttribute("href"), "/code?view=agent&thread=t1");
     assert.equal(picked!.querySelector("a")?.textContent?.trim(), "Open the thread");
     // Ensemble's fallback is not the agent's recommendation: nothing is marked and nothing picked.
-    assert.match(chose!.textContent ?? "", /Ensemble let the agent choose/);
+    assert.match(chose!.textContent ?? "", /Nobody answered, so Ensemble left it to the agent/);
     assert.deepEqual(options(chose!), ["AYes", "BNo"]);
-    assert.match(chose!.textContent ?? "", /The agent marked no option, so it chose and says which in its reply\./);
+    assert.match(chose!.textContent ?? "", /The agent marked no option as its recommendation, so it chooses and says which in its reply\./);
     assert.equal(chose!.querySelector("a")?.textContent?.trim(), "Open the run");
+    // An older computer did not say: the copy does not claim the agent marked nothing.
+    assert.match(unknown!.textContent ?? "", /Nobody answered, so Ensemble left it to the agent/);
+    assert.match(unknown!.textContent ?? "", /Its computer did not say which option the agent recommended/);
+    assert.doesNotMatch(unknown!.textContent ?? "", /marked no option/);
+    assert.equal(unknown!.querySelector("a")?.textContent?.trim(), "Open the task");
+    // A form is cancelled, not chosen; with no screen to link to there is no link.
+    assert.match(form!.textContent ?? "", /Nobody answered, so Ensemble cancelled the form/);
+    assert.match(form!.textContent ?? "", /The form was cancelled, and the agent carries on without it\./);
+    assert.doesNotMatch(form!.textContent ?? "", /chooses|says which/);
+    assert.equal(form!.querySelector("a"), null);
     assert.doesNotMatch(section.textContent ?? "", /—|--/);
   } finally {
     await view.done();
