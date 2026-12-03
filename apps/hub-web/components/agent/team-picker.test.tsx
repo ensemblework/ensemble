@@ -39,7 +39,7 @@ function Picker({ seen, variant }: { seen: TeamChoice[]; variant: "chip" | "fiel
 /** The picker in the person's own space, or (`shared`) in one shared with them. */
 function Harness({ seen, variant, shared = null }: { seen: TeamChoice[]; variant: "chip" | "field"; shared?: typeof SHARED | null }) {
   const [client] = useState(() => {
-    const made = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const made = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: Infinity } } });
     made.setQueryData(["shell"], { modules: "code,skills,workspace", space: { id: "s1", name: "Space", shared } });
     return made;
   });

@@ -12,13 +12,9 @@ import type { SubscriptionAgent } from "@ensemble/shared-types";
 import { createHttpHarness } from "../test/http.js";
 
 const h = await createHttpHarness();
+// The simulated computer leaves runs at work: they end first, so the harness deletes the accounts (Postgres refuses otherwise).
+after(() => h.close({ endRuns: true }));
 const db = h.prisma;
-const users: string[] = [];
-// Runs a test leaves at work end with it, so the harness can delete its accounts (Postgres refuses with runs at work).
-after(async () => {
-  await db.workspaceJob.updateMany({ where: { userId: { in: users }, status: { in: ["queued", "claimed", "running", "stopping", "waiting_approval"] } }, data: { status: "cancelled", finishedAt: new Date() } });
-  await h.close();
-});
 const { saveSettings } = await import("../lib/settings.js");
 const { reportTeamTask, startTeam, teamFolder, teamMessage, teamPlaceProblem, teamTaskState } = await import("./team-assign.js");
 const { sweepTeams } = await import("./team-run.js");
@@ -32,7 +28,6 @@ type Spec = { id: string; leaseToken: string; instructions: string; provider: st
 
 async function setup(capabilities: Record<string, unknown> = CAPS) {
   const user = await h.asUser();
-  users.push(user.id);
   const token = await h.asToken(user, "device");
   const device = await db.device.create({ data: { userId: user.id, tokenId: token.id, name: "Studio", platform: "linux", appVersion: "0.9.16", lastSeenAt: new Date(), capabilities: capabilities as object } });
   const project = await db.project.create({ data: { userId: user.id, name: "App", createdBy: "me" } });
