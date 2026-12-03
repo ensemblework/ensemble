@@ -285,7 +285,7 @@ Only the run's files git still sees are staged (on disk, or tracked and so stage
 
 ## 9. The agent
 
-Code is your own agent's place first: Claude Code, Codex, Cursor's agent, GitHub Copilot, Grok Build, OpenCode, Gemini CLI, Antigravity, Mistral Vibe, Qwen Code or Kimi Code, signed in on the computer it runs on ([30](30_ENGINES.md)). Ensemble does not take the provider's sign-in or run the agent on its servers. No repository is needed: a thread can work in a folder, or in no folder at all for work such as a page, a board, a diagram or a plot (it then gets a new folder in Ensemble's workspace when it needs one).
+Code is your own agent's place first: Claude Code, Codex, Cursor's agent, Copilot, Grok Build, OpenCode, Gemini CLI, Antigravity, Mistral Vibe, Qwen Code or Kimi Code, signed in on the computer it runs on ([30](30_ENGINES.md)). Ensemble does not take the provider's sign-in or run the agent on its servers. No repository is needed: a thread can work in a folder, or without a folder for pages, boards, diagrams or plots (it then gets a new folder in Ensemble's workspace when it needs one).
 
 | You want to… | Do this |
 |---|---|
@@ -302,6 +302,8 @@ Code is your own agent's place first: Claude Code, Codex, Cursor's agent, GitHub
 | Rename, pin, delete | Double-click or F2 renames, in the list or on the thread's tab; right-click a thread (or its tab) for Open, Rename, Pin, Open the folder in the editor, New thread in this folder (or project), Move to a project, Keep the last reply in Ensemble, Copy a link, Stop and Delete. Delete (or the Delete key) is at once, with Undo: the thread waits 7 days in the **Bin** at the foot of the sessions (its list opens over the button), where it can be restored or deleted for good, then goes by itself. The agent's own session waits with it, so a restored thread goes on where it was; once the thread leaves the Bin its session is deleted from the agent ([41 §6](41_AGENT_SESSIONS.md#6-deleting-and-cleaning-up)). Right-click a folder (or use its ⋯) for a new thread there, its window or its path; a project for a new thread in it, its folder (choose, change or none), *Open the project* and, while it has no threads, *Remove from Agents* (the Ensemble project stays); right-click a turn to copy it, quote it, keep it, review its changes, open its run, use its message again or **Fork from here** (the next message starts a new thread in the same folder, in a new session with a handoff record of this one up to that turn; this thread stays as it is) |
 
 The Code tab has its own agent, so the assistant's button and panel step aside there and come back as they were on any other tab.
+
+### Message controls
 
 The composer’s controls wrap within its available width. Long lines of typed code wrap without a horizontal input scrollbar. Project and folder choices use plain folder icons. The cloud icon retains its selected state, accessible name and setup guidance.
 
