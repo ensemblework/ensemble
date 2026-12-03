@@ -49,7 +49,7 @@ const PROVIDERS: Array<{ id: ModelProvider; label: string }> = [
   { id: "kimi", label: "Kimi" },
   { id: "qwen", label: "Qwen" },
   { id: "openrouter", label: "OpenRouter" },
-  { id: "copilot", label: "GitHub Copilot" },
+  { id: "copilot", label: "Copilot" },
   { id: "cursor", label: "Cursor (assign to agent)" },
   { id: "ollama", label: "Ollama (local)" },
 ];

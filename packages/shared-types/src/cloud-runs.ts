@@ -74,7 +74,7 @@ export const CLOUD_OFFERS: Record<CloudAgent, CloudOffer> = {
     tuning: "Codex cloud picks its own model and thinking for cloud tasks.",
   },
   "copilot-cli": {
-    name: "Copilot cloud agent",
+    name: "Copilot cloud",
     startsWith: "GitHub's agent tasks API",
     needs: "A GitHub sign-in Ensemble can use: your GitHub connection (Settings, Connections), gh auth login, or a GitHub token on the computer",
     follows: true,
@@ -85,12 +85,12 @@ export const CLOUD_OFFERS: Record<CloudAgent, CloudOffer> = {
     sharedLimits: true,
     alsoUses: "GitHub Actions minutes or cloud sandbox time for the agent's machine",
     where: "repository",
-    setup: { label: "Copilot cloud agent settings", url: "https://github.com/settings/copilot/coding_agent" },
+    setup: { label: "Copilot cloud settings", url: "https://github.com/settings/copilot/coding_agent" },
     home: "https://github.com/copilot/agents",
     tuning: "It takes the model when GitHub offers it to the cloud agent, else uses GitHub's choice. GitHub sets its thinking and context.",
   },
   "cursor-agent": {
-    name: "Cursor cloud agents",
+    name: "Cursor cloud",
     startsWith: "Cursor's Cloud Agents API",
     needs: "A Cursor API key in Settings, Models, and Cursor connected to GitHub",
     follows: true,

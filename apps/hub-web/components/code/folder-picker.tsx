@@ -13,14 +13,14 @@
  * so a folder that is not one can become one as it is picked.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ChevronRight, Folder, FolderGit2, FolderPlus, Home, Laptop, Monitor, FileText, Search, ShieldCheck, Boxes } from "lucide-react";
+import { ArrowLeft, ChevronRight, Folder, FolderPlus, Home, Laptop, Monitor, FileText, Search, ShieldCheck, Boxes } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, Spinner, cx } from "@/components/ui";
 import type { CodeBrowse, CodeBrowsePlace } from "@/lib/api";
 import { repoViews } from "@/lib/code-repos";
 import { codeApiFor, type CodeTarget } from "@/lib/code-target";
 
-const PLACE_ICON: Record<CodeBrowsePlace["kind"], typeof Folder> = { home: Home, desktop: Monitor, documents: FileText, projects: Folder, workspace: Boxes, code: FolderGit2 };
+const PLACE_ICON: Record<CodeBrowsePlace["kind"], typeof Folder> = { home: Home, desktop: Monitor, documents: FileText, projects: Folder, workspace: Boxes, code: Folder };
 
 /** A computer on an older Ensemble answers the picker's calls with "Update Ensemble on …". */
 export const tooOldForPicker = (error: unknown) => error instanceof Error && /^Update Ensemble on /.test(error.message);
@@ -153,7 +153,7 @@ function PickerBody({ target, computerName, action, onPick, onClose, fallback, s
           <div className="mt-3 max-h-[50dvh] overflow-y-auto rounded-lg border border-line">
             {knownRows.map((row) => (
               <button key={row.path} type="button" disabled={share} className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-hover disabled:opacity-50" onClick={() => onPick({ path: row.path, name: row.name })}>
-                <FolderGit2 size={14} className="shrink-0 text-muted" aria-hidden />
+                <Folder size={14} className="shrink-0 text-muted" aria-hidden />
                 <span className="min-w-0 flex-1 truncate">{row.name}</span>
                 <span className="max-w-[45%] truncate font-mono text-[11px] text-faint">{row.path}</span>
               </button>
@@ -236,7 +236,7 @@ function PickerBody({ target, computerName, action, onPick, onClose, fallback, s
               }}
               data-path={entry.path}
             >
-              {entry.repo ? <FolderGit2 size={15} className="shrink-0 text-accent" aria-hidden /> : <Folder size={15} className="shrink-0 text-muted" aria-hidden />}
+              <Folder size={15} className={cx("shrink-0", entry.repo ? "text-accent" : "text-muted")} aria-hidden />
               <span className="min-w-0 flex-1 truncate">{entry.name}</span>
               {entry.repo ? <span className="shrink-0 text-[11px] text-faint">repository</span> : null}
               <ChevronRight size={13} className="shrink-0 text-faint" aria-hidden />

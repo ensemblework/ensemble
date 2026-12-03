@@ -123,7 +123,7 @@ test("the strip has one row per role's thread, with its state, where it runs, it
     const text = (row: HTMLElement) => row.textContent ?? "";
     assert.match(text(rows[0]!), /Builder.*Codex · GPT-6\.1 Terra.*Fixing 2 findings from round 1 in lib\/api\.ts/);
     assert.match(text(rows[3]!), /Reviewer.*Claude Code · Opus 5\.5.*Round 1 done · 1 critical, 1 important/);
-    assert.match(text(rows[1]!), /Tester.*GitHub Copilot · MAI Code 2.*Asks: may it start the dev server on port 3000\?.*Needs you/);
+    assert.match(text(rows[1]!), /Tester.*Copilot · MAI Code 2.*Asks: may it start the dev server on port 3000\?.*Needs you/);
     assert.match(text(rows[2]!), /Security auditor.*Same as the lead.*Queued/);
     // Marks: a hand, a check, a faint ring; only a role at work could move.
     assert.equal(rows[3]!.querySelector('[data-team-state="done"] svg.text-ok') !== null, true);

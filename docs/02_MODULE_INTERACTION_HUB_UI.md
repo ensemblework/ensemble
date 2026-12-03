@@ -93,6 +93,8 @@ Views and settings stay listed while your work is still being searched; Enter pr
 
 Hover or focus a tool row to pin or unpin it. On touch, use **All tools › Edit pins**. Today, Needs me and Files start pinned. Drag pinned links or use the right-click menu’s **Move up** and **Move down**; the shelf can also be empty. Pins and their order are saved per account in this browser (`components/shell/sidebar.tsx`, `shelf-tools.tsx`, `lib/shelf-pins.ts`). Resizing, keyboard nudges and double-click reset use the sidebar’s existing width preference.
 
+When pinned tools exceed the available height, the navigation scrolls. Its brand and settings controls stay outside the scrolling region, and rail icons keep their size (`components/shell/workspace-shelf.css`).
+
 **Agents** opens the Code tab ([16](16_CODE_TAB.md)), agent first, for profiles and modules that offer Code and the agent workspace (in a space shared with its Code, view only). It is the shelf's one way into Code: All tools does not list Code. No signed-in subscription shows Relay; one shows Ensemble plus that provider; otherwise the two most-used providers flank Ensemble. The top bar names the page *Agents*. The top-left Layers button switches spaces. The packaged desktop shell keeps its own sidebar and top-bar search.
 
 ### Resize the Pages panel
@@ -268,6 +270,8 @@ Each answered question is kept on its row (`autoDecidedAt`, `autoChoice`, ledger
 
 Runs combines the live workboard (`components/runs/run-queue.tsx`) with recent run history below it. A code run's sheet shows the checkout's folder name, with its path in the tooltip where the person may see it; fresh own-checkout folders use the task-named slug in [06 §2](06_MODULE_WORKSPACE_AND_SURFACES.md#2-context-and-preparation).
 
+Run details group the coding agent, requested model and thinking setting into compact metadata. A distinct reported model appears separately when available. **Usage** groups estimated dollars, Ensemble credits, tokens and vendor plan changes with their own units. Missing readings say **Not reported** (`components/runs/run-preview.tsx`).
+
 The board (`GET /api/workspace?live=1`, live jobs only) has one summary line, slots in use of the Task limits setting (running and waiting jobs each hold one) and *Local only* when every code job keeps its changes on the computer; a card names its git limit only when it may commit or push. Lanes stack in the order Needs you, Working now, Up next below 1280 pixels (two to a row from 1024) and sit Up next, Working now, Needs you from 1280. A board with nothing on it is one line, *Nothing running or queued*.
 
 - **Needs you** lists waiting jobs with what each asks (its permission request, in full on two lines). Rows of the `Approval` table are not listed, as Needs me does not list them ([3.3](#33-needs-me)). Each card has **Answer** (Needs me) and **Trace** (`/runs?run=<id>`).
@@ -371,7 +375,7 @@ Settings saves run in order and an unsaved draft stays in this tab, scoped to it
 
 Settings → Agents → **Run profiles** (`components/settings/run-profiles.tsx`) edits up to three saved ways to run work. **Runs on** names the computer, and **Where it works** chooses its own checkout or a folder with the Code tab's `FolderPicker`, beside the shared-folder quick list; a folder picked there is shared for runs after a confirmation and follows that computer's *Change code from the web* switch ([25 §4.4](25_REMOTE_TASKS_ON_YOUR_COMPUTER.md#44-web-ui)). Changing the computer clears its folder choice. A profile with an unpaired computer shows that error even while collapsed and offers **Choose computer** there. Folder and offline errors stay visible; summaries include the folder and computer. Assignment, saving and precedence are in [06 §1](06_MODULE_WORKSPACE_AND_SURFACES.md#1-assigning). For Codex, GitHub Copilot, Cursor and Claude Code, **Runs in** chooses the computer or the agent's own cloud, which hides the computer's run settings.
 
-Settings → Agents → **Your agents' clouds** (`components/settings/cloud-runs.tsx`) lists Codex cloud, Copilot cloud agent, Cursor cloud agents and Claude Code on the web: which computer can start a run there now or what to set up first, the account, the agent's usage windows, the runs Ensemble started there in the last 24 hours, and **Open**, **Check again** or **Set up** ([43](43_CLOUD_RUNS.md)).
+Settings → Agents → **Your agents' clouds** (`components/settings/cloud-runs.tsx`) lists Codex cloud, Copilot cloud, Cursor cloud and Claude Code on the web: which computer can start a run there now or what to set up first, the account, the agent's usage windows, the runs Ensemble started there in the last 24 hours, and **Open**, **Check again** or **Set up** ([43](43_CLOUD_RUNS.md)).
 
 #### Choose a background pattern
 
@@ -618,7 +622,9 @@ Graph (`components/context/graph.tsx`, layout in `lib/graph-layout.ts`) derives 
 
 Nodes are people, projects, repositories, tasks, deliverables, skills, meetings, pages, diagrams, plots and saved app items; links include project membership (with the role), task–project/repository/deliverable/skill, dependencies, work from a meeting, meeting attendees, work you wait on someone for (dashed, people-coloured), and mentions on pages (dashed).
 
-**Find in graph** lights matching nodes (Enter selects the first). Clicking a node opens a side panel with what links to it (`GET /api/context/item`); a linked record on the graph is selected in place, so the panel walks the graph, and **Focus here** keeps only what is within one or two links (the hop count is in the focus chip).
+**Find in graph** lights matching nodes (Enter selects the first). Clicking a node opens a resizable panel with grouped linked records (`GET /api/context/item`); a linked record on the graph is selected in place, so the panel walks the graph, and **Focus here** keeps only what is within one or two links (the hop count is in the focus chip).
+
+The panel starts at 320px and normally resizes from 240 to 560px while leaving at least 240px for the canvas. Drag its edge, use the separator’s Left/Right keys, or the panel menu’s width buttons. Home or double-click resets, End maximizes, and Escape cancels a drag. Width is kept in `ensemble.graph.details.width`. At container widths of 470px or less the panel stacks below the canvas.
 
 Wheel and pinch zoom handlers belong to the canvas, not the surrounding stage. The detail panel's linked-record region scrolls normally by wheel, touch or keyboard without zooming the graph, and contains its overscroll.
 
@@ -797,6 +803,8 @@ Saving, waiting for a person, queued, active and failed each have their own indi
 Tasks, pages and records keep one identity across views. Saved, pending, failed and completed states look different. Writing autosaves without calling a model; model sends, imports, approvals and irreversible actions are explicit. Drafts survive conflicts and errors. A queued job or a held assistant proposal is never shown as completed work.
 
 Loading feedback uses the smallest affected region (`components/motion/loading.tsx`, `skeletons.tsx`, `slot.tsx`). Ordinary actions have a delayed local indicator; boards, Today, pages and plot frames preserve their structure. Initial failures replace loaders with Retry, while usable cached content remains visible through refresh failures. Next loading boundaries own route readiness.
+
+Service outages, access failures, missing records and rate limits show short recovery messages. Initial workspace failures use `FailureScreen` (`components/load-error.tsx`) with Retry. Cached workspace content stays mounted during a later failure. The request client normalizes gateway HTML and runtime stacks, including Cloudflare tunnel responses, before they reach visible error copy (`lib/api.ts`).
 
 Inline Ask on pages, tasks and comment threads shows a local wait. In the assistant, inline Ask and Code, the Ensemble mark indicates activity; streamed answers display their Markdown without a trailing caret. Assigned work animates in its focused detail, not in the assignment button. Queued work and requests waiting for a person stay still. Sizes and lifecycle: [Brand and motion](BRAND.md#motion). The top bar reads personal AI activity even when the optional Workspace module is hidden, distinguishes checking/unavailable from confirmed idle, and reconciles activity on lifecycle events and reconnects.
 

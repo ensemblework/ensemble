@@ -6,7 +6,7 @@
  * project button and a thread's Move to project.
  */
 import { useQuery } from "@tanstack/react-query";
-import { Check, FolderKanban, Plus, X } from "lucide-react";
+import { Check, Folder, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { cx } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -83,7 +83,7 @@ export function ProjectPicker({
             onMouseEnter={() => setIndex(rowIndex)}
             onClick={() => choose(row)}
           >
-            {row.create ? <Plus size={13} className="shrink-0 text-accent" aria-hidden /> : <FolderKanban size={13} className="shrink-0 text-muted" aria-hidden />}
+            {row.create ? <Plus size={13} className="shrink-0 text-accent" aria-hidden /> : <Folder size={13} className="shrink-0 text-muted" aria-hidden />}
             <span className="min-w-0 flex-1 truncate">{row.create ? <>New project <span className="font-medium text-ink">{row.label}</span></> : row.label}</span>
             {row.id && row.id === current ? <Check size={13} className="shrink-0 text-accent" aria-hidden /> : null}
           </button>
@@ -91,7 +91,7 @@ export function ProjectPicker({
         {!rows.length ? <p className="px-2 py-1.5 text-[12px] text-faint">{projects.isLoading ? "Reading your projects…" : "Type a name for a new project."}</p> : null}
         {none ? (
           <button type="button" className="code-project-option" disabled={busy} onClick={() => onPick(null)}>
-            <X size={13} className="shrink-0 text-muted" aria-hidden />
+            <Folder size={13} className="shrink-0 text-muted" aria-hidden />
             <span className="min-w-0 flex-1 truncate">{none}</span>
           </button>
         ) : null}

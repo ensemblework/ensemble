@@ -165,7 +165,7 @@ See how much of each AI plan's limits you have used and when each starts over: t
 | **Agents**, at the foot of the sessions | One aligned meter and percentage for each of the first three plans with usage, showing its most-used window. Open the strip for the full roster, reset times and usage through Ensemble |
 | **Metrics** → *Your AI plans* | Every plan on your computers as a card; the provider filter shows one |
 | **Settings → Assistant → Models** | Each plan's tile; the agent picker shows the same beside its models |
-| Inside a run | *Plan usage*: what that run used of each window |
+| Inside a run | *Usage*: available cost estimates, tokens and vendor plan deltas, each in its reported unit |
 
 A bar turns amber at 80% and red at 90%. The part used through Ensemble is drawn solid, the rest lighter.
 
@@ -588,7 +588,7 @@ Every vendor request has 10 seconds and refuses a redirect (`askVendor` in `subs
 
 **The Hub's view.** `GET /api/subscriptions/usage[?deviceId=]` (`subscriptions/usage-view.ts`; class `personal`, the signed-in person's own computers whichever space is open) lists the latest reading of each signed-in agent on the person's online computers, one entry per plan account (the same account on two computers, by the account it names or by the same reset times, shows once, the freshest reading), the most used first, with the vendor's usage page (`USAGE_PAGES`) and each window's `ensemble` (`ensembleShare`): the points and counts Ensemble's runs used in the window's current period. Those runs finished in the last 32 days in the person's own spaces or ran on their computers in another (only their `evidence->'planUsage'` is read), ran on one of the computers of that plan's account (and with its account, when both name one), and have their reading after in that period (reset times within 15 minutes); runs that overlap are taken together, from their lowest reading before to their highest after.
 
-The Hub draws it with `components/usage/plan-usage.tsx`: `PlanUsageStrip` above the foot of `AgentSessions`, its roster in a popover, `PlanUsageSection` on Metrics, `PlanWindowRows` for the aligned usage meters in the agent picker (`UsageLine`) and plan cards and `runUsageText` for the run sheet's *Plan usage*. Windows with the same reset time share one reset label.
+The Hub draws it with `components/usage/plan-usage.tsx`: `PlanUsageStrip` above the foot of `AgentSessions`, its roster in a popover, `PlanUsageSection` on Metrics, `PlanWindowRows` for the aligned usage meters in the agent picker (`UsageLine`) and plan cards and the run sheet’s `RunUsage` in `components/runs/run-preview.tsx` for vendor units and percentage-point deltas. Windows with the same reset time share one reset label.
 
 Tests: `packages/shared-types/src/plan-usage.test.ts` (kinds, a run's change, Ensemble's share), `subscriptions/usage.test.ts` (each reader's answer, sign-ins, redirects refused, the view, a run's readings), `subscriptions/subscriptions.integration.test.ts` (the routes, isolation, the frames), `apps/hub-web/components/usage/plan-usage.test.tsx` and `components/runs/run-preview.test.tsx`.
 

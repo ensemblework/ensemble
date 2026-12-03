@@ -1,5 +1,5 @@
 import type { ConnectorCatalogEntry } from "@ensemble/shared-types";
-import { API, ApiError, del, get, patch, post, put } from "./api";
+import { API, ApiError, del, get, patch, post, put, responseErrorMessage } from "./api";
 
 /** One sync source a connector feeds (settings.connections key). */
 export type ConnectorSourceState = { enabled: boolean; lastSyncAt: string | null; lastError: string | null };
@@ -146,7 +146,7 @@ async function postMcp(input: McpConnectInput): Promise<McpConnectResult> {
     body = {};
   }
   if (!response.ok) {
-    const message = typeof body.error === "string" && body.error.trim() ? body.error.trim() : response.statusText || "Could not connect.";
+    const message = responseErrorMessage(text, response.status, "Could not connect.");
     throw new McpConnectError(message, response.status, typeof body.code === "string" ? body.code : null);
   }
   return body as unknown as McpConnectResult;

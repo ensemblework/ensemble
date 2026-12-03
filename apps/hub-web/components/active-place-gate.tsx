@@ -3,13 +3,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, api, request, SIGNED_OUT_EVENT } from "@/lib/api";
 import { acquirePlace, nextPlaceInput, PLACE_BLOCKED_EVENT, type OpenPlace, type PlaceAnswer } from "@/lib/active-place";
+import { FailureScreen } from "./load-error";
 import { InfoTip, Skeleton } from "./ui";
 
 export function ActivePlaceGate({ children, allowAnonymous = false }: { children: ReactNode; allowAnonymous?: boolean }) {
   const [entered, setEntered] = useState(false);
   const [allowed, setAllowed] = useState(false);
   const [places, setPlaces] = useState<OpenPlace[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Error | null>(null);
   const [busy, setBusy] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const join = useRef<(replace?: string) => Promise<void>>(async () => {});
@@ -59,7 +60,7 @@ export function ActivePlaceGate({ children, allowAnonymous = false }: { children
           } else window.location.href = `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
         } else if (cause instanceof ApiError && cause.status === 409) block(cause.data as PlaceAnswer);
         else {
-          setError(cause instanceof Error ? cause.message : "Could not check your open places.");
+          setError(cause instanceof Error ? cause : new Error("Could not check your open places."));
         }
       } finally {
         joining = false;
@@ -96,7 +97,7 @@ export function ActivePlaceGate({ children, allowAnonymous = false }: { children
           if (allowAnonymous) { setEntered(true); setAllowed(true); }
           else window.location.href = `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
         } else {
-          setError(cause instanceof Error ? cause.message : "Could not open Ensemble.");
+          setError(cause instanceof Error ? cause : new Error("Could not open Ensemble."));
           join.current = async () => { await start(); };
         }
       }
@@ -113,10 +114,17 @@ export function ActivePlaceGate({ children, allowAnonymous = false }: { children
     };
   }, [allowAnonymous]);
 
+  const retry = async () => {
+    setBusy(true);
+    try { await join.current(); }
+    finally { setBusy(false); }
+  };
+  if (!entered && error && !choosing) return <FailureScreen error={error} onRetry={() => void retry()} retrying={busy} what="your workspace" />;
+
   return <>
     {entered ? <div className="contents" inert={!allowed} aria-hidden={!allowed || undefined}>{children}</div> : null}
     {allowed && error ? <div role="status" className="fixed bottom-4 left-1/2 z-[110] flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-3 rounded-lg border border-line bg-panel p-3 text-sm text-muted shadow-pop">
-      {error}
+      {error.message}
       <button type="button" className="btn" disabled={busy} onClick={() => void join.current()}>Retry</button>
     </div> : null}
     {!allowed ? (
@@ -133,7 +141,7 @@ export function ActivePlaceGate({ children, allowAnonymous = false }: { children
             </ul>
             <button type="button" className="btn-primary mt-4 min-h-11" disabled={busy} onClick={() => void join.current("oldest")}>{busy ? "Checking…" : "Continue here"}</button>
           </> : error ? <h1 className="text-lg font-semibold">Could not open Ensemble</h1> : <Skeleton className="h-16 w-full" />}
-          {error ? <p className="mt-3 text-sm text-danger" role="alert">{error}</p> : null}
+          {error ? <p className="mt-3 text-sm text-danger" role="alert">{error.message}</p> : null}
           {error || places.length ? <button type="button" className="btn-ghost mt-3 min-h-11" disabled={busy} onClick={() => void join.current()}>Check again</button> : null}
         </section>
       </main>

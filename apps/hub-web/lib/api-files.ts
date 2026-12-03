@@ -1,5 +1,5 @@
 import type { FileImportSource, FileRecord, FileStyleProfile, FileUsage, PageDocument, SheetPatch } from "@ensemble/shared-types";
-import { API, ApiError, del, get, itemViewHeaders, post, put, request } from "./api";
+import { API, ApiError, del, get, itemViewHeaders, post, put, request, responseErrorMessage } from "./api";
 
 /** Files people uploaded or imported (routes/files.ts). Docs: docs/32_FILES.md. */
 export const FILE_QUERY = {
@@ -143,14 +143,8 @@ function sendWithProgress<T>(path: string, body: unknown, onProgress: (fraction:
         }
         return;
       }
-      let message = xhr.status === 413 ? "That file is too big to upload here." : `Upload failed (${xhr.status}).`;
-      try {
-        const parsed = JSON.parse(text) as { error?: unknown; message?: unknown };
-        const said = typeof parsed.error === "string" ? parsed.error : typeof parsed.message === "string" ? parsed.message : null;
-        if (said?.trim()) message = said.trim();
-      } catch {
-        // Not JSON; keep the status message.
-      }
+      const fallback = xhr.status === 413 ? "That file is too big to upload here." : `Upload failed (${xhr.status}).`;
+      const message = responseErrorMessage(text, xhr.status, fallback);
       reject(new ApiError(message, xhr.status));
     };
     if (signal?.aborted) return reject(new DOMException("The upload was cancelled.", "AbortError"));

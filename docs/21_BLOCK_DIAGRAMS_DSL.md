@@ -80,6 +80,8 @@ Package: `packages/block-diagrams`. It has no React and no DOM. The Hub UI is on
 
 ### History browser
 
+**More actions › Explain this diagram** shows layout and connection facts in a compact overview. Expand Notes, Blocks and groups, or Connections for the authored text and full topology. Shape and layout direction describe the drawing without inferring each block’s purpose or the direction of its arrows (`components/diagrams/diagram-explanation.ts`).
+
 **More actions › Version history** (`components/diagrams/diagram-more.tsx`) opens the shared `components/history/version-history.tsx` dialog also used by pages. Entries are grouped by day and show the saved time and title; Restore asks once before it replaces the diagram.
 
 When the work a diagram was drawn from has changed, a notice under the top bar offers **Refresh with AI**, which asks the assistant with the current diagram as context.

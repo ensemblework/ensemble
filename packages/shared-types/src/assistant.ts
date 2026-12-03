@@ -751,5 +751,5 @@ export const ASSISTANT_UNAVAILABLE = "The assistant is unavailable right now. Tr
 
 /** Network diagnostics are for operator logs, never a substitute for a model reply. */
 export function assistantErrorText(message: string): string {
-  return /model runtime|fetch failed|ECONNREFUSED|ENOTFOUND|failed to fetch|networkerror/i.test(message) ? ASSISTANT_UNAVAILABLE : message;
+  return /model runtime|fetch failed|ECONNREFUSED|ENOTFOUND|failed to fetch|networkerror|cloudflare.*(?:tunnel|gateway)|error code:\s*1033|<\/?(?:!doctype|html|head|body|script|style|title)(?:\s|>)/i.test(message) ? ASSISTANT_UNAVAILABLE : message;
 }

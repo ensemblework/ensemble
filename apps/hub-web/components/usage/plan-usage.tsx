@@ -102,15 +102,15 @@ export function PlanCard({ plan, now, framed = false, showComputer = false }: { 
   const noLimits = !plan.windows.length && NO_LIMIT_NOTES.has(plan.note ?? "");
   const status = noLimits ? (tier ? `${tier} · No plan limits` : "No plan limits for this sign-in") : (plan.note ?? "No usage reported yet.");
   return (
-    <section className={cx("min-w-0", framed && "tile rounded-xl bg-raised p-3.5")} data-plan={plan.agent} aria-label={`${plan.label} usage`}>
+    <section className={cx("min-w-0", framed && "tile rounded-xl bg-raised p-3.5")} data-plan={plan.agent} aria-label={`${SUBSCRIPTION_INFO[plan.agent].label} usage`}>
       <header className="flex items-center gap-2">
         <PlanMark id={plan.agent} size={20} />
         <span className="min-w-0 flex-1 text-[13px] font-medium [overflow-wrap:anywhere]">
-          {plan.label}
+          {SUBSCRIPTION_INFO[plan.agent].label}
           {tier && !noLimits ? <span className="font-normal text-muted"> · {tier}</span> : null}
         </span>
         {!plan.windows.length && plan.usagePage ? (
-          <a href={plan.usagePage} target="_blank" rel="noreferrer" aria-label={`${plan.label}'s usage page`} className="inline-flex shrink-0 items-center gap-1 text-[11px] text-accent hover:underline">
+          <a href={plan.usagePage} target="_blank" rel="noreferrer" aria-label={`${SUBSCRIPTION_INFO[plan.agent].label}'s usage page`} className="inline-flex shrink-0 items-center gap-1 text-[11px] text-accent hover:underline">
             Usage page <SquareArrowOutUpRight size={10} aria-hidden />
           </a>
         ) : null}
@@ -178,7 +178,7 @@ export function PlanUsageStrip({ deviceId }: { deviceId: string | null }) {
   if (!plans.length) return null;
   const shown = plans.slice(0, 3).map((plan) => {
     const window = barWindow(plan.windows)!;
-    return { plan, window, label: `${plan.label}, ${window.label}, ${percentText(window.usedPercent)} used` };
+    return { plan, window, label: `${SUBSCRIPTION_INFO[plan.agent].label}, ${window.label}, ${percentText(window.usedPercent)} used` };
   });
   const more = plans.length - shown.length;
   return (
@@ -199,8 +199,8 @@ export function PlanUsageStrip({ deviceId }: { deviceId: string | null }) {
           {shown.map(({ plan, window, label }) => (
             <span key={`${plan.agent}:${plan.computer.id}`} className="code-usage-row" data-plan={plan.agent} title={label}>
               <PlanMark id={plan.agent} size={16} />
-              <span className="truncate">{plan.label}</span>
-              <UsageMeter className="h-1" percent={window.usedPercent} ensemble={window.ensemble?.points} label={`${plan.label} ${window.label}`} />
+              <span className="truncate">{SUBSCRIPTION_INFO[plan.agent].label}</span>
+              <UsageMeter className="h-1" percent={window.usedPercent} ensemble={window.ensemble?.points} label={`${SUBSCRIPTION_INFO[plan.agent].label} ${window.label}`} />
               <span className={cx("text-right tabular-nums", TEXT[usageTone(window.usedPercent)])}>{percentText(window.usedPercent)}</span>
             </span>
           ))}

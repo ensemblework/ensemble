@@ -1,7 +1,8 @@
 .shelf-sidebar { height:100%; display:flex; flex-direction:column; min-height:0; gap:4px; padding:6px; background:var(--sidebar); border-right:1px solid var(--line); }
 .shelf-brand { display:flex; align-items:center; gap:8px; min-height:40px; margin:4px 0 8px; padding:0 6px; border-radius:8px; font-weight:600; }
+.shelf-scroll { display:flex; flex:1; flex-direction:column; gap:4px; min-height:0; min-width:0; overflow-x:hidden; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; scroll-padding-block:2px; padding:2px; margin:-2px; }
 .shelf-primary, .shelf-libraries, .shelf-pins nav { display:grid; gap:2px; min-width:0; }
-.shelf-primary, .shelf-all, .shelf-foot, .shelf-brand { flex:none; }
+.shelf-primary, .shelf-pins, .shelf-all, .shelf-foot, .shelf-brand, .shelf-sidebar > .sidebar-expand { flex:none; }
 .shelf-sidebar .nav-link, .shelf-link { display:flex; align-items:center; gap:9px; width:100%; min-width:0; min-height:34px; padding:5px 8px; border-radius:6px; font-size:13.5px; }
 .shelf-sidebar .nav-link > svg { flex:none; }
 .shelf-sidebar .nav-link[data-active] { background:var(--hover); border-color:transparent; box-shadow:none; }
@@ -10,7 +11,7 @@
 .shelf-libraries .nav-link { justify-content:center; gap:5px; min-height:38px; padding:4px; background:color-mix(in srgb,var(--panel) 64%,var(--sidebar)); font-size:13px; }
 .shelf-libraries .sidebar-label { flex:0 1 auto; }
 .shelf-libraries .nav-link:is(:hover,[data-active]) { background:var(--raised); }
-.shelf-pins { position:relative; min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+.shelf-pins { position:relative; min-width:0; }
 .shelf-all { margin-top:2px; }
 .shelf-foot { margin-top:auto; padding-top:6px; border-top:1px solid var(--line); }
 .shelf-tool-row { position:relative; display:flex; align-items:center; min-width:0; }
@@ -18,6 +19,7 @@
 .shelf-tool-row:is(:hover,:focus-within) > .shelf-pin, .shelf-pin:focus-visible { opacity:1; pointer-events:auto; background:var(--raised); }
 .shelf-tool-row:is(:hover,:focus-within) > .nav-link { padding-right:32px; }
 .shelf-tools-panel { padding:4px; }.shelf-tools-panel .shelf-tool-link { display:flex; align-items:center; gap:9px; width:100%; min-height:33px; padding:4px 33px 4px 8px; border-radius:6px; font-size:13px; }
+.shelf-tools-panel svg { flex:none; }
 .shelf-touch-edit { display:none; }
 .shelf-space-wrap { flex:0 1 auto; min-width:0; }.shelf-space-trigger { display:flex; align-items:center; min-width:0; max-width:100%; gap:7px; padding:4px; border-radius:6px; }.shelf-space-trigger:hover { background:var(--hover); }
 .shelf-marks { --mark-size:16px; display:inline-flex; align-items:center; justify-content:center; flex:none; gap:1px; color:var(--ink); }
@@ -27,7 +29,6 @@ html:is([data-sidebar="rail"],[data-pages-panel="left"],[data-code-panel="open"]
   .shelf-libraries { grid-template-columns:minmax(0,1fr); }
   .shelf-tool-row > .shelf-pin { display:none; }
   .nav-link, .shelf-brand { display:flex; justify-content:center; margin-inline:auto; width:100%; padding-inline:0; gap:0; }
-  .shelf-pins { scrollbar-width:none; }
   .shelf-libraries .nav-link { background:transparent; }.shelf-libraries .nav-link:is(:hover,[data-active]){background:var(--hover)}
   .shelf-marks { --mark-size:13px; gap:0; }.shelf-marks > svg { width:16px;height:16px; }
 }
@@ -36,4 +37,4 @@ html:is([data-sidebar="rail"],[data-pages-panel="left"],[data-code-panel="open"]
   .shelf-tools-panel[data-edit-pins] .shelf-pin { visibility:visible;opacity:1;pointer-events:auto;min-width:40px;min-height:40px; }
   .shelf-tools-panel .shelf-tool-link { min-height:44px; padding-right:44px; }
 }
-@media (max-width:767px) { .shelf-space-trigger > .sidebar-label { max-width:22vw; }.shelf-sidebar.sidebar-mobile { min-width:208px; }.shelf-sidebar.sidebar-mobile .shelf-brand{padding-right:36px;} }
+@media (max-width:767px) { .shelf-space-trigger > .sidebar-label { max-width:22vw; }.shelf-sidebar.sidebar-mobile { min-width:208px; }.shelf-sidebar.sidebar-mobile .nav-link { min-height:44px; }.shelf-sidebar.sidebar-mobile .shelf-brand{padding-right:36px;} }

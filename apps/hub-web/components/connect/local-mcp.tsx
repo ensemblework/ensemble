@@ -29,7 +29,7 @@ export function LocalMcp() {
       </p>
       <CopyBlock label="Claude Code" text={claude} />
       <CopyBlock label="Cursor, Claude Desktop, Windsurf and most apps (mcpServers JSON)" text={json} />
-      <CopyBlock label="VS Code and GitHub Copilot (.vscode/mcp.json)" text={vscode} />
+      <CopyBlock label="VS Code and Copilot (.vscode/mcp.json)" text={vscode} />
       <CopyBlock label="Codex (~/.codex/config.toml)" text={codex} />
     </div>
   );

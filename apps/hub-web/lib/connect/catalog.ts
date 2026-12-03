@@ -31,7 +31,7 @@ export const APPS: AppCard[] = [
   {
     id: "vscode",
     name: "VS Code",
-    get: "GitHub Copilot in Visual Studio Code can look up your tasks, people, and today’s plan.",
+    get: "Copilot in Visual Studio Code can look up your tasks, people, and today’s plan.",
     setupId: "vscode",
   },
   {
@@ -72,7 +72,7 @@ export const APPS: AppCard[] = [
   },
   {
     id: "copilot-cli",
-    name: "GitHub Copilot CLI",
+    name: "Copilot CLI",
     get: "The Copilot terminal app can read the same Ensemble context while you work in a folder.",
     setupId: "copilot-cli",
   },

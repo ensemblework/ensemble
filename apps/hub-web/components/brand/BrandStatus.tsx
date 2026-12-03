@@ -15,8 +15,8 @@ const COPY: Record<BrandStatusKind, { code: string; h: string; p: string; art: s
   },
   "500": {
     "code": "500 · error",
-    "h": "We dropped a stitch.",
-    "p": "Something broke on our side. Try again in a moment.",
+    "h": "Something went wrong.",
+    "p": "We couldn’t open this page. Try again in a moment.",
     "art": "Ensemble Woven Chorus"
   },
   "offline": {

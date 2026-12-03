@@ -101,8 +101,9 @@ export class ApiError extends Error {
     public readonly data: unknown = null,
   ) {
     const off = status === 404 && message === MODULE_DENIED;
-    super(off ? MODULE_OFF_MESSAGE : message);
+    super(off ? MODULE_OFF_MESSAGE : readableApiError(message, status));
     this.moduleOff = off;
+    if (!code && upstreamUnavailable(status, message)) this.code = "SERVICE_UNAVAILABLE";
   }
 }
 
@@ -127,6 +128,39 @@ function errorBody(text: string): unknown {
 }
 
 const OFFLINE = "Ensemble can't reach its server right now.";
+
+/** Proxy documents and runtime stacks belong in diagnostics, not visible error copy. */
+function errorDocument(text: string): boolean {
+  return /<\/?(?:html|head|body|script|style|title|meta|!doctype)(?:\s|>)/i.test(text)
+    || /<(?:div|section|span|link)\b[^>]*(?:class|id|href)=/i.test(text)
+    || /^\s*Traceback \(most recent call last\)/.test(text)
+    || /\n\s+at (?:async |new )?[\w.$]+.*\(?[^\n]*:\d+:\d+/.test(text);
+}
+
+function upstreamUnavailable(status: number, text: string): boolean {
+  return [502, 503, 504].includes(status) || (status >= 520 && status <= 530)
+    || /cloudflare[\s\S]{0,80}(?:tunnel|gateway)|error code:\s*1033/i.test(text);
+}
+
+/** A short fallback for an HTTP refusal whose body is not safe to display. */
+export function readableApiError(message: string, status = 500): string {
+  if ((status >= 520 && status <= 530) || /cloudflare[\s\S]{0,80}(?:tunnel|gateway)|error code:\s*1033/i.test(message)) return OFFLINE;
+  if (!errorDocument(message) && !/^\s*[\[{]/.test(message)) return message.replace(/\bGitHub Copilot\b/g, "Copilot");
+  if (upstreamUnavailable(status, message)) return OFFLINE;
+  if (status === 401) return "Your session has expired. Sign in again.";
+  if (status === 403) return "You don’t have access to this item.";
+  if (status === 404) return "This item could not be found.";
+  if (status === 408) return "The request took too long. Try again.";
+  if (status === 413) return "This file is too large to upload.";
+  if (status === 429) return "Too many requests. Wait a moment, then try again.";
+  return "Ensemble couldn’t complete the request. Try again.";
+}
+
+/** Reads an API or upstream error body without exposing a proxy’s HTML. */
+export function responseErrorMessage(text: string, status: number, fallback?: string): string {
+  const message = serverErrorMessage(text) ?? text.trim();
+  return readableApiError(message || fallback || "Ensemble couldn’t complete the request. Try again.", status);
+}
 
 /** The request never got an answer from hub-api (no network, or the proxy could not connect). A 500 is not this. */
 export function isUnreachable(error: unknown): boolean {
@@ -315,13 +349,19 @@ export async function request<T>(path: string, init?: RequestInit & { json?: unk
     const message = serverErrorMessage(text);
     if (message) throw new ApiError(message, response.status, code, data);
     if (unreachable(response.status, text)) throw new ApiError(OFFLINE, response.status);
-    throw new ApiError(text.trim() || response.statusText, response.status, code, data);
+    throw new ApiError(responseErrorMessage(text, response.status, response.statusText), response.status, code, data);
   }
   const method = (rest.method ?? "GET").toUpperCase();
   if (method !== "GET" && path.startsWith("/api/preferences/")) writtenAt.set(path, ++requestClock);
   if (method === "DELETE") knownRecords.delete(path);
   if (response.status === 204) return undefined as T;
-  const result: unknown = await response.json();
+  let result: unknown;
+  try {
+    result = await response.json();
+  } catch (error) {
+    if (isRequestCancelled(error)) throw new RequestCancelledError();
+    throw new ApiError("Ensemble received an unreadable response. Try again.", response.status, "INVALID_RESPONSE");
+  }
   rememberRecords(path, result, startedAt);
   return result as T;
 }

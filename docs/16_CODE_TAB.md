@@ -303,9 +303,11 @@ Code is your own agent's place first: Claude Code, Codex, Cursor's agent, GitHub
 
 The Code tab has its own agent, so the assistant's button and panel step aside there and come back as they were on any other tab.
 
+The composer’s controls wrap within its available width. Long lines of typed code wrap without a horizontal input scrollbar. Project and folder choices use plain folder icons. The cloud icon retains its selected state, accessible name and setup guidance.
+
 ### Run a message in the agent's own cloud
 
-With Codex, GitHub Copilot, Cursor or Claude Code picked, **Cloud** beside the agent runs each message in that agent's cloud on your plan, from the thread's folder's GitHub repository, and it keeps going when the computer is off. Each message starts a new run there with a record of the thread so far, and with the model and **Thinking and context** picked beside the chip; the ⓘ under the composer says which of them that cloud takes. The turn shows where it runs and when it last synced; it takes no steer. See [43](43_CLOUD_RUNS.md).
+With Codex, Copilot, Cursor or Claude Code picked, the cloud icon beside the agent runs each message in that agent's cloud on your plan, from the thread's folder's GitHub repository, and it keeps going when the computer is off. Each message starts a new run there with a record of the thread so far, and with the model and **Thinking and context** picked beside the chip; the cloud control’s tooltip names where it runs. The turn shows where it runs and when it last synced; it takes no steer. See [43](43_CLOUD_RUNS.md).
 
 ### Watch, steer and answer the agent
 

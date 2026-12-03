@@ -840,6 +840,109 @@
   background: var(--line);
 }
 
+/* Diagram explanations keep the overview visible while full inventories stay optional. */
+.dg-explain-dialog > :first-child {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: rgb(var(--raised-rgb));
+}
+.dg-explanation {
+  min-width: 0;
+  color: var(--ink);
+  font-size: 13.5px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.dg-explain-title {
+  margin-bottom: 4px;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-wrap: balance;
+}
+.dg-explain-meta {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.dg-explain-facts {
+  display: grid;
+  gap: 10px;
+  margin: 20px 0;
+}
+.dg-explain-facts > div {
+  display: grid;
+  grid-template-columns: minmax(0, 140px) minmax(0, 1fr);
+  gap: 12px;
+}
+.dg-explain-facts dt {
+  color: var(--muted);
+}
+.dg-explain-structure {
+  margin-bottom: 20px;
+}
+.dg-explain-details {
+  border-top: 1px solid var(--line);
+}
+.dg-explain-details > summary {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  border-radius: 6px;
+  font-weight: 500;
+  list-style: none;
+  cursor: pointer;
+}
+.dg-explain-details > summary::-webkit-details-marker {
+  display: none;
+}
+.dg-explain-details > summary:hover {
+  background: var(--hover);
+}
+.dg-explain-details > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.dg-explain-details > summary > svg {
+  flex: none;
+  color: var(--muted);
+}
+.dg-explain-details[open] > summary > svg {
+  transform: rotate(90deg);
+}
+.dg-explain-count {
+  margin-left: auto;
+  padding-right: 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.dg-explain-detail-body {
+  padding: 4px 8px 16px 23px;
+}
+.dg-explain-detail-body h5 {
+  margin: 12px 0 8px;
+  font-weight: 600;
+}
+.dg-explain-list {
+  display: grid;
+  gap: 12px;
+  list-style: none;
+}
+.dg-explain-list p {
+  white-space: pre-wrap;
+}
+.dg-explain-name {
+  font-weight: 500;
+}
+@media (max-width: 480px) {
+  .dg-explain-facts > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+
 /* ── the diagrams list ────────────────────────────────────────────────── */
 
 .dg-empty {

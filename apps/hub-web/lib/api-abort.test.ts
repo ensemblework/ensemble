@@ -100,4 +100,37 @@ test("meeting autosave survives SPA navigation while reads still cancel", async 
     await unloaded;
   } finally { restore(); }
 });
+test("Cloudflare tunnel pages and error 1033 become a service failure instead of visible markup", async () => {
+  for (const body of [
+    '<!DOCTYPE html><html><head><title>Cloudflare Tunnel error</title></head><body><h1>Error 1033</h1><script>gateway()</script></body></html>',
+    'error code: 1033',
+    JSON.stringify({ error: '<html><body>Cloudflare Tunnel error 1033</body></html>' }),
+  ]) {
+    const restore = installFetch((async () => new Response(body, { status: 530 })) as typeof fetch);
+    try {
+      await assert.rejects(api.health(), (error: unknown) => {
+        assert.ok(error instanceof ApiError);
+        assert.equal(error.status, 530);
+        assert.equal(error.message, OFFLINE);
+        assert.equal(error.code, "SERVICE_UNAVAILABLE");
+        return true;
+      });
+    } finally { restore(); }
+  }
+});
+
+test("an HTML success response becomes a recoverable invalid response error", async () => {
+  const restore = installFetch((async () => new Response('<!DOCTYPE html><html><body>Proxy sign-in</body></html>', {
+    headers: { "content-type": "text/html" },
+  })) as typeof fetch);
+  try {
+    await assert.rejects(api.health(), (error: unknown) => {
+      assert.ok(error instanceof ApiError);
+      assert.equal(error.code, "INVALID_RESPONSE");
+      assert.doesNotMatch(error.message, /<html|DOCTYPE|JSON/);
+      return true;
+    });
+  } finally { restore(); }
+});
+
 });

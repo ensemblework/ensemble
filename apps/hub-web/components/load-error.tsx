@@ -4,6 +4,7 @@
 
 import { CloudOff, RefreshCw, ServerCrash, TriangleAlert } from "lucide-react";
 import { describeLoadFailure } from "@/lib/load-failure";
+import { EnsembleMark } from "./brand/Logo";
 import { Spinner, cx } from "./ui";
 
 /**
@@ -17,6 +18,7 @@ export function LoadError({
   what = "this",
   retrying = false,
   compact = false,
+  fullPage = false,
   className,
   children,
 }: {
@@ -28,6 +30,8 @@ export function LoadError({
   retrying?: boolean;
   /** A tile or a panel rather than a whole screen. */
   compact?: boolean;
+  /** A centered recovery screen when the workspace has not loaded. */
+  fullPage?: boolean;
   className?: string;
   /** Extra actions beside Retry. */
   children?: React.ReactNode;
@@ -39,18 +43,19 @@ export function LoadError({
       role="alert"
       data-load-error={kind}
       className={cx(
-        "rounded-xl border border-line bg-panel text-[13px]",
-        compact ? "p-3" : "mx-auto my-6 max-w-lg p-5",
+        "text-[13px]",
+        fullPage ? "w-full max-w-[420px] text-center" : "rounded-xl border border-line bg-panel",
+        fullPage ? "px-2 py-6" : compact ? "p-3" : "mx-auto my-6 max-w-lg p-5",
         className,
       )}
     >
-      <div className="flex items-start gap-3">
-        <Icon size={compact ? 16 : 18} className="mt-0.5 shrink-0 text-muted" aria-hidden />
+      <div className={fullPage ? "flex flex-col items-center gap-5" : "flex items-start gap-3"}>
+        {fullPage ? <div className="grid size-16 place-items-center rounded-2xl border border-line bg-panel text-accent"><EnsembleMark size={36} title="Ensemble" /></div> : <Icon size={compact ? 16 : 18} className="mt-0.5 shrink-0 text-muted" aria-hidden />}
         <div className="min-w-0 flex-1">
-          <p className="font-medium text-ink">{title}</p>
-          <p className="mt-1 text-muted">{detail}</p>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <button type="button" className="btn" onClick={onRetry} disabled={retrying} aria-busy={retrying || undefined}>
+          {fullPage ? <h1 className="text-[26px] font-semibold leading-tight tracking-tight text-ink">{title}</h1> : <p className="font-medium text-ink">{title}</p>}
+          <p className={fullPage ? "mt-3 text-[14px] leading-6 text-muted" : "mt-1 text-muted"}>{detail}</p>
+          <div className={cx("flex flex-wrap items-center gap-2", fullPage ? "mt-6 justify-center" : "mt-3")}>
+            <button type="button" className={fullPage ? "btn-primary px-4" : "btn"} style={fullPage ? { minHeight: 44 } : undefined} onClick={onRetry} disabled={retrying} aria-busy={retrying || undefined}>
               {retrying ? <Spinner /> : <RefreshCw size={14} aria-hidden />}
               {retrying ? "Retrying…" : "Retry"}
             </button>
@@ -59,5 +64,16 @@ export function LoadError({
         </div>
       </div>
     </div>
+  );
+}
+
+
+export function FailureScreen({ error, onRetry, retrying = false, what = "this page" }: {
+  error: unknown; onRetry: () => void; retrying?: boolean; what?: string;
+}) {
+  return (
+    <main className="grid min-h-dvh place-items-center overflow-y-auto bg-bg px-6 py-12 text-ink">
+      <LoadError fullPage error={error} what={what} onRetry={onRetry} retrying={retrying} />
+    </main>
   );
 }

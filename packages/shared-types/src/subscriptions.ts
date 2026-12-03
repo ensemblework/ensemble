@@ -46,9 +46,9 @@ export const SUBSCRIPTION_INFO: Record<SubscriptionProvider, SubscriptionInfo> =
     install: { label: "Install Cursor's agent", url: "https://cursor.com/cli" },
   },
   "copilot-cli": {
-    label: "GitHub Copilot",
+    label: "Copilot",
     plan: "a Copilot plan",
-    program: "GitHub Copilot CLI (the copilot command)",
+    program: "Copilot CLI (the copilot command)",
     install: { label: "Install Copilot CLI", url: "https://github.com/features/copilot/cli" },
   },
   "grok-cli": {
@@ -105,7 +105,7 @@ export const ENGINE_LABELS: Record<CodeEngine, string> = {
   "claude-code": "Claude Code",
   codex: "Codex",
   "cursor-agent": "Cursor",
-  "copilot-cli": "GitHub Copilot",
+  "copilot-cli": "Copilot",
   "grok-cli": "Grok Build",
   opencode: "OpenCode",
   "gemini-cli": "Gemini CLI",
