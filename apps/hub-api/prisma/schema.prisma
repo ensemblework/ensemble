@@ -254,6 +254,8 @@ model Task {
   parentTaskId         String?       @map("parent_task_id")
   /// A Code thread a board task's team works in (roles/team-assign.ts): that task. Null for any other task.
   forTaskId            String?       @map("for_task_id")
+  /// On such a thread: the lead's turn whose settle was last reported to that task, so each settle moves it at most once.
+  teamSettledJobId     String?       @map("team_settled_job_id")
 
   planSteps     PlanStep[]
   runs          Run[]

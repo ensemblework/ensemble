@@ -1,13 +1,14 @@
 /**
  * A board task assigned to a team (docs/16 §9 *Team turns from an assignment*, docs/06 §3): Assign with the team
  * on starts the lead thread the Agents tab uses, a Code thread (an internal task, `code:<computer>:<folder>`) on
- * the chosen computer and in the task's folder, linked to the task by `Task.forTaskId`. Its first message mentions
- * the task, so the turn packet carries the task's page, acceptance criteria, linked skills and project brief
- * (workspace/turn-packet.ts); its turns carry the assignment's agent, model, mode, git limit and limits and the
- * roles the lead hands steps to (roles/team-run.ts). The task is with the agent while the team works; once the team
- * has settled (no turn of the lead or a role at work, no wake to come), its outcome moves the task as a run's end
- * does (`reportTeamTask`), and the task page shows the thread and its state (`taskTeam`).
+ * the chosen computer and in the folder the person chose (`teamFolder`), linked to the task by `Task.forTaskId`.
+ * Its first message mentions the task, so the turn packet carries the task's page, acceptance criteria, linked
+ * skills and project brief (workspace/turn-packet.ts); its turns carry the assignment's agent, model, mode, git
+ * limit and limits and the roles the lead hands steps to (roles/team-run.ts). The task is with the agent while the
+ * team works; once the team has settled (no turn of the lead or a role at work, no wake to come), its outcome moves
+ * the task once, as a run's end does (`reportTeamTask`), and the task page shows the thread and its state (`taskTeam`).
  */
+import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient, type Task, type WorkspaceJob } from "@prisma/client";
 import { CLOUD_OFFERS, ENGINE_LABELS, isCloudAgent, isCodeEngine, type CodeEngine, type Settings } from "@ensemble/shared-types";
 import { deviceCodesWithAgent, deviceEngines, deviceRunsTeams } from "../devices/labels.js";
@@ -45,19 +46,13 @@ const usablePath = (value: string | null | undefined): string | null => {
 };
 
 /**
- * The folder a team works in, by its path on the computer that runs it: the folder the assignment names (a path, as
- * Assign's folder picker gives it), else its run profile's saved folder, else the task's project folder on that
- * computer (Agents, `settings.code.projects`). Null when none is known: a shared folder's label alone, a new
- * checkout or a fresh clone gives the team no folder.
+ * The folder a team works in, by its path on the computer that runs it: only one the person chose, the folder the
+ * assignment names (a path, as Assign's Choose… or the project's folder under Where it works gives it), else its run
+ * profile's saved folder. Null otherwise: its own checkout, a fresh clone or a shared folder's label alone gives the
+ * team no folder, so it never works in the project's own folder unasked.
  */
-export function teamFolder(input: Pick<AssignInput, "folder" | "place" | "deviceId">, task: { projectId: string | null }, projects: Settings["code"]["projects"]): string | null {
-  const named = usablePath(input.folder);
-  if (named) return named;
-  const saved = input.place?.kind === "folder" ? usablePath(input.place.path) : null;
-  if (saved) return saved;
-  if (!task.projectId) return null;
-  const project = projects.find((row) => row.id === task.projectId && (row.deviceId ?? null) === (input.deviceId ?? null));
-  return usablePath(project?.folder);
+export function teamFolder(input: Pick<AssignInput, "folder" | "place">): string | null {
+  return usablePath(input.folder) ?? (input.place?.kind === "folder" ? usablePath(input.place.path) : null);
 }
 
 /** A computer as `teamPlaceProblem` reads it. */
@@ -77,7 +72,10 @@ export function teamPlaceProblem(input: {
   computer: TeamComputer | null;
   /** This Ensemble runs coding agents itself (the desktop app or the CLI's own runtime). */
   local: boolean;
+  /** The folder the person chose for it, by its path (`teamFolder`). */
   folder: string | null;
+  /** A folder named only by the label its computer shares it under: no path a team can work in. */
+  folderLabel: boolean;
   continues: boolean;
   pullRequest: boolean;
   repoUrl: boolean;
@@ -92,10 +90,12 @@ export function teamPlaceProblem(input: {
     if (!deviceEngines(caps).includes(input.engine)) return `Ensemble on ${input.computer.name} is too old to run ${agent} there. Update it on that computer, then assign again.`;
     if (!deviceRunsTeams(caps) || !deviceCodesWithAgent(caps)) return `Ensemble on ${input.computer.name} is too old for teams. Update it there with \`ensemble update\`, or the desktop app's update.`;
   }
-  if (input.continues) return "A team starts a thread of its own. It does not continue an earlier task. Choose Its own checkout or a folder under Where it works.";
+  // The name Where it works gives the computer's folders (apps/hub-web/lib/device-copy.ts folderPlace).
+  const place = `Pick “A folder on ${input.computer?.name.trim() || "your computer"}” under Where it works.`;
+  if (input.continues) return `A team starts a thread of its own. It does not continue an earlier task. ${place}`;
   if (input.pullRequest) return "Ensemble opens no pull request for a team. Its roles open their own. Choose another Git option to work as a team.";
-  if (input.repoUrl) return "Teams work in a folder on the computer, not in a fresh clone. Choose a folder under Where it works.";
-  if (!input.folder) return "Teams work in a folder. Choose one with Choose… under Where it works, or give the task's project a folder on that computer in Agents.";
+  if (input.repoUrl || (!input.folder && !input.folderLabel)) return `Teams work in a folder you choose. ${place}`;
+  if (!input.folder) return "Teams work in a folder you choose. Pick it with Choose… under Where it works, so the team has its path.";
   return null;
 }
 
@@ -117,7 +117,7 @@ export function teamMessage(task: Pick<Task, "id" | "title">, input: Pick<Assign
  * reason (`teamPlaceProblem`) when the assignment cannot go to a team.
  */
 export async function startTeam(prisma: Db, userId: string, task: Task, input: AssignInput, settings: Settings, options: CreateJobOptions): Promise<{ jobId: string; threadId: string } | null> {
-  const reason = (over: Partial<Parameters<typeof teamPlaceProblem>[0]>) => teamPlaceProblem({ engine: "", cloud: false, member: false, computer: null, local: false, folder: null, continues: false, pullRequest: false, repoUrl: false, ...over });
+  const reason = (over: Partial<Parameters<typeof teamPlaceProblem>[0]>) => teamPlaceProblem({ engine: "", cloud: false, member: false, computer: null, local: false, folder: null, folderLabel: false, continues: false, pullRequest: false, repoUrl: false, ...over });
   if (actorFor(userId)) throw new GuardError(reason({ member: true })!);
   const team = await resolveTeam(prisma, userId, input.team);
   if (!team.roles.length) return null;
@@ -125,7 +125,7 @@ export async function startTeam(prisma: Db, userId: string, task: Task, input: A
   const tiered = withTierAgent(input, settings.models[task.complexity]);
   const device = input.deviceId ? await prisma.device.findFirst({ where: { id: input.deviceId, userId, revokedAt: null }, select: { id: true, name: true, capabilities: true } }) : null;
   if (input.deviceId && !device) throw new GuardError("That computer is not paired.");
-  const folder = teamFolder(input, task, settings.code.projects);
+  const folder = teamFolder(input);
   const problem = teamPlaceProblem({
     engine: tiered.engine,
     cloud: input.target === "cloud",
@@ -133,28 +133,16 @@ export async function startTeam(prisma: Db, userId: string, task: Task, input: A
     computer: device,
     local: process.env.ENSEMBLE_DESKTOP === "1",
     folder,
+    folderLabel: Boolean(input.folderLabel?.trim() || (input.place?.kind === "folder" && input.place.label.trim())),
     continues: Boolean(input.continueFromJobId || input.session),
     pullRequest: Boolean(input.pullRequest),
     repoUrl: Boolean(input.repoUrl?.trim()),
   });
   if (problem) throw new GuardError(problem);
-  const thread = await prisma.task.create({
-    data: {
-      userId,
-      title: task.title.slice(0, 200),
-      owner: "agent",
-      status: "todo",
-      sourceKind: "other",
-      sourceRef: codeThreadRef(device?.id ?? null, folder),
-      createdBy: options.actor === "agent" || options.actor === "system" ? options.actor : "me",
-      projectId: task.projectId,
-      complexity: task.complexity,
-      forTaskId: task.id,
-    },
-    select: { id: true },
-  });
+  // The lead's first turn is checked before its thread is made, so a refused one leaves nothing behind.
+  const threadId = randomUUID();
   const turn = Assign.parse({
-    taskId: thread.id,
+    taskId: threadId,
     kind: "code",
     chat: true,
     surface: "code",
@@ -184,6 +172,32 @@ export async function startTeam(prisma: Db, userId: string, task: Task, input: A
     ...(input.toolsOff?.length ? { toolsOff: input.toolsOff } : {}),
     team: input.team,
   });
+  const thread = await prisma.task.create({
+    data: {
+      id: threadId,
+      userId,
+      title: task.title.slice(0, 200),
+      owner: "agent",
+      status: "todo",
+      sourceKind: "other",
+      sourceRef: codeThreadRef(device?.id ?? null, folder),
+      createdBy: options.actor === "agent" || options.actor === "system" ? options.actor : "me",
+      projectId: task.projectId,
+      complexity: task.complexity,
+      forTaskId: task.id,
+    },
+    select: { id: true },
+  });
+  // Anything that fails from here takes the thread with it, and its turn (`onDelete: Cascade`), and gives the task
+  // back as it was: no team half made.
+  let handed = false;
+  const undo = async () => {
+    await prisma.task.delete({ where: { id: thread.id } }).catch(() => undefined);
+    if (handed) {
+      const { owner, status, completedAt, assigneeNodeId, assigneeRoomId } = task;
+      await prisma.task.update({ where: { id: task.id }, data: { owner, status, completedAt, assigneeNodeId, assigneeRoomId } }).catch(() => undefined);
+    }
+  };
   const base = typeof options.context === "object" && options.context !== null && !Array.isArray(options.context) ? (options.context as Record<string, unknown>) : {};
   let created: { jobId: string } | null;
   try {
@@ -193,23 +207,48 @@ export async function startTeam(prisma: Db, userId: string, task: Task, input: A
       keepSettings: true,
       context: { ...base, teamTask: { id: task.id, markDone: input.markDone } satisfies TeamTask } as Prisma.InputJsonValue,
     });
+    if (created) {
+      const status = ["proposed", "done", "dropped", "blocked", "waiting_approval"].includes(task.status) ? "todo" : task.status;
+      handed = true;
+      const holder = await handOver(prisma, userId, task, status, options);
+      if (task.owner !== holder || task.status !== status) {
+        await prisma.taskTransition.create({ data: { userId, taskId: task.id, fromStatus: task.status, toStatus: status, fromOwner: task.owner, toOwner: holder, actor: options.actor ?? "me", reason: TEAM_ASSIGNED } });
+      }
+      await appendLedger({ userId, actor: options.actor ?? "me", action: "task.assign_team", taskId: task.id, payload: { threadId: thread.id, jobId: created.jobId, engine: tiered.engine, deviceId: device?.id ?? null, roles: team.roles.length, retryOf: options.retryOf ?? null } });
+    }
   } catch (error) {
-    await prisma.task.delete({ where: { id: thread.id } }).catch(() => undefined);
+    await undo();
     throw error;
   }
   if (!created) {
-    await prisma.task.delete({ where: { id: thread.id } }).catch(() => undefined);
+    await undo();
     return null;
   }
-  const status = ["proposed", "done", "dropped", "blocked", "waiting_approval"].includes(task.status) ? "todo" : task.status;
-  const holder = await handOver(prisma, userId, task, status, options);
-  if (task.owner !== holder || task.status !== status) {
-    await prisma.taskTransition.create({ data: { userId, taskId: task.id, fromStatus: task.status, toStatus: status, fromOwner: task.owner, toOwner: holder, actor: options.actor ?? "me", reason: "Assigned to a team" } });
-  }
-  await appendLedger({ userId, actor: options.actor ?? "me", action: "task.assign_team", taskId: task.id, payload: { threadId: thread.id, jobId: created.jobId, engine: tiered.engine, deviceId: device?.id ?? null, roles: team.roles.length, retryOf: options.retryOf ?? null } });
   sseHub.publish(userId, { event: "task", data: { id: thread.id, action: "create" } });
   sseHub.publish(userId, { event: "task", data: { id: task.id, action: "assign" } });
   return { jobId: created.jobId, threadId: thread.id };
+}
+
+/** Why the team moved its task, as its transitions say: any other move since the team started is someone else's, and stands. */
+const TEAM_ASSIGNED = "Assigned to a team";
+const TEAM_MOVED: Record<"started" | Exclude<TeamTaskState, "queued" | "working" | "needs_you">, string> = {
+  started: "The team started",
+  done: "The team finished",
+  stopped: "The team was stopped",
+  paused: "The team paused",
+  failed: "The team's lead stopped on an error",
+};
+const TEAM_REASONS = [TEAM_ASSIGNED, ...Object.values(TEAM_MOVED)];
+
+/**
+ * Whether a team thread may still move its task: it is the task's newest attempt (no team thread or run on the task
+ * made after it) and no one else moved the task since it started, so a status the person set stands.
+ */
+async function teamHoldsTask(db: Db | Prisma.TransactionClient, userId: string, taskId: string, thread: { createdAt: Date }): Promise<boolean> {
+  const since = { gt: thread.createdAt };
+  if (await db.task.count({ where: { userId, forTaskId: taskId, createdAt: since } })) return false;
+  if (await db.workspaceJob.count({ where: { userId, taskId, createdAt: since } })) return false;
+  return !(await db.taskTransition.count({ where: { userId, taskId, at: since, OR: [{ reason: null }, { reason: { notIn: TEAM_REASONS } }] } }));
 }
 
 /** Whether a task is a Code thread a board task's team works in: its turns report to that task, not on their own. */
@@ -219,13 +258,13 @@ export async function teamTaskThread(db: Pick<PrismaClient, "task"> | Prisma.Tra
 
 /** The lead's turn of an assigned team started: its task goes In progress, as a run's task does when it is claimed. */
 export async function teamTaskStarted(prisma: Db, threadId: string): Promise<void> {
-  const thread = await prisma.task.findUnique({ where: { id: threadId }, select: { userId: true, forTaskId: true } });
+  const thread = await prisma.task.findUnique({ where: { id: threadId }, select: { userId: true, forTaskId: true, createdAt: true } });
   if (!thread?.forTaskId) return;
   const task = await prisma.task.findFirst({ where: { id: thread.forTaskId, userId: thread.userId, deletedAt: null }, select: { id: true, status: true } });
-  if (!task) return;
+  if (!task || !(await teamHoldsTask(prisma, thread.userId, task.id, thread))) return;
   const moved = await prisma.task.updateMany({ where: { id: task.id, owner: "agent", status: { in: ["todo", "proposed", "blocked"] } }, data: { status: "in_progress", completedAt: null } });
   if (!moved.count) return;
-  await prisma.taskTransition.create({ data: { userId: thread.userId, taskId: task.id, fromStatus: task.status, toStatus: "in_progress", fromOwner: "agent", toOwner: "agent", actor: "agent", reason: "The team started" } });
+  await prisma.taskTransition.create({ data: { userId: thread.userId, taskId: task.id, fromStatus: task.status, toStatus: "in_progress", fromOwner: "agent", toOwner: "agent", actor: "agent", reason: TEAM_MOVED.started } });
   sseHub.publish(thread.userId, { event: "task", data: { id: task.id, action: "agent" } });
 }
 
@@ -291,33 +330,42 @@ async function standing(prisma: Db, userId: string, threadId: string, options: {
  * After a run of an assigned team's thread ended (the lead's or a role's): once the team has settled, its outcome moves
  * the task as a run's end does. Done (or waiting for review when the assignment did not mark it done) when the lead's
  * last turn succeeded, blocked with the reason when it failed or the team paused, back to To do when the person stopped
- * it. Moved only while the agent has the task and from where the team left it (To do, In progress, or Blocked), so a
- * status the person set stands; a later turn that settles again moves it again. Idempotent.
+ * it. Each settle is reported once (the thread keeps the lead's turn it settled on, `teamSettledJobId`, so the run's
+ * end and the scheduler's sweep never both move it), and moves the task only while the agent has it, from where the
+ * team left it (To do, In progress, or Blocked), when no newer attempt works on it and no one else moved it since the
+ * team started (`teamHoldsTask`): a status the person set stands.
  */
 export async function reportTeamTask(prisma: Db, userId: string, threadId: string): Promise<void> {
   // A thread deleted with its team at work still settles its task: its runs stopped with it.
   const found = await standing(prisma, userId, threadId, { deleted: true });
   if (!found || ["queued", "working", "needs_you"].includes(found.state)) return;
-  const { thread, latest, state } = found;
+  const { thread, latest } = found;
+  const state = found.state as keyof typeof TEAM_MOVED;
   const first = await prisma.workspaceJob.findFirst({ where: { userId, taskId: thread.id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { context: true } });
   const markDone = teamTaskOf(first?.context)?.markDone ?? true;
-  const task = await prisma.task.findFirst({ where: { id: thread.forTaskId, userId, deletedAt: null }, select: { id: true, title: true, status: true, owner: true } });
-  if (!task || task.owner !== "agent") return;
   const next = state === "done" ? (markDone ? "done" : "waiting_approval") : state === "stopped" ? "todo" : "blocked";
-  if (task.status === next || !["todo", "in_progress", "blocked"].includes(task.status)) return;
   const question =
     state === "paused"
       ? `The team paused after ${found.wakes} rounds since your last message. Read the roles' reports in the thread, then message the lead to go on.`
       : state === "failed"
         ? (firstLine(latest.error) ?? firstLine(latest.summary) ?? "The lead stopped on an error.").slice(0, 2000)
         : null;
-  const moved = await prisma.task.updateMany({
-    where: { id: task.id, owner: "agent", status: task.status },
-    data: { status: next, completedAt: next === "done" ? new Date() : null, ...(next === "blocked" ? { blockedQuestion: { question, options: [] } as Prisma.InputJsonValue } : {}) },
+  const task = await prisma.$transaction(async (tx) => {
+    // This settle, once: whoever comes second finds it reported.
+    const claimed = await tx.task.updateMany({ where: { id: thread.id, userId, OR: [{ teamSettledJobId: null }, { teamSettledJobId: { not: latest.id } }] }, data: { teamSettledJobId: latest.id } });
+    if (!claimed.count) return null;
+    const task = await tx.task.findFirst({ where: { id: thread.forTaskId, userId, deletedAt: null }, select: { id: true, title: true, status: true, owner: true } });
+    if (!task || task.owner !== "agent" || task.status === next || !["todo", "in_progress", "blocked"].includes(task.status)) return null;
+    if (!(await teamHoldsTask(tx, userId, task.id, thread))) return null;
+    const moved = await tx.task.updateMany({
+      where: { id: task.id, owner: "agent", status: task.status },
+      data: { status: next, completedAt: next === "done" ? new Date() : null, ...(next === "blocked" ? { blockedQuestion: { question, options: [] } as Prisma.InputJsonValue } : {}) },
+    });
+    if (!moved.count) return null;
+    await tx.taskTransition.create({ data: { userId, taskId: task.id, fromStatus: task.status, toStatus: next, fromOwner: "agent", toOwner: "agent", actor: "agent", reason: TEAM_MOVED[state], runId: latest.runId } });
+    return task;
   });
-  if (!moved.count) return;
-  const reason = state === "done" ? "The team finished" : state === "stopped" ? "The team was stopped" : state === "paused" ? "The team paused" : "The team's lead stopped on an error";
-  await prisma.taskTransition.create({ data: { userId, taskId: task.id, fromStatus: task.status, toStatus: next, fromOwner: "agent", toOwner: "agent", actor: "agent", reason, runId: latest.runId } });
+  if (!task) return;
   await appendLedger({ userId, actor: "agent", action: "task.team_settled", taskId: task.id, payload: { threadId: thread.id, jobId: latest.id, state, status: next } });
   // Like a run's end: only work that needs the person notifies. A paused team has said so already (roles/team-run.ts).
   if (next === "waiting_approval") {
