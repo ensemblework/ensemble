@@ -66,6 +66,13 @@ export function deviceForksCodeThreads(capabilities: unknown): boolean {
   return typeof value === "number" && value >= 2;
 }
 
+/** Whether a computer's runtime runs a Code tab thread's team: a lead's run tools and its roles' child threads (`capabilities.team` 1 or more). */
+export function deviceRunsTeams(capabilities: unknown): boolean {
+  if (!capabilities || typeof capabilities !== "object" || Array.isArray(capabilities)) return false;
+  const value = (capabilities as { team?: unknown }).team;
+  return typeof value === "number" && value >= 1;
+}
+
 /**
  * Whether a computer's runtime runs an assigned run's checks again when its agent says it is done, and
  * sends what they showed with the run's end (`capabilities.runVerification` 1 or more): only then does

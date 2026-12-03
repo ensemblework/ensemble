@@ -33,7 +33,9 @@ import { currentDevice } from "../devices/successor.js";
 import { kick } from "./worker.js";
 import { actorFor, keysFor } from "../sharing/context.js";
 import { actingAccount, assigneeOf, taskAssignmentChanged } from "../services/task-assignee.js";
-import { keptTeam } from "../roles/team.js";
+import { keptTeam, resolveTeam } from "../roles/team.js";
+import { isCodeThreadTask, isNodeTask } from "../lib/node-tasks.js";
+import { childRoleOf, teamSnapshotOf } from "../roles/orchestration.js";
 
 export const Assign = z.object({
   taskId: z.string().uuid(),
@@ -400,6 +402,28 @@ export interface CreateJobOptions {
    * web decides with (its setting included), and whether the person asked for a new agent session.
    */
   sessionChoice?: { facts: TaskFacts | null; config: SessionChoiceConfig | null; newSession: boolean };
+  /** The job that started this one: a team lead's turn that delegated it (roles/team-run.ts). */
+  parentJobId?: string;
+}
+
+/**
+ * A Code tab turn's team as its job keeps it (roles/orchestration.ts): a turn working as a team gets its roles
+ * resolved now (`context.teamRoles`), so an edit to a role later leaves this round as it was; a wake keeps the
+ * snapshot its lead had; a turn in a role's child thread keeps its role and never leads a team, however it was sent
+ * (one level only); a fork starts a thread of its own, without the role. A member's run in a space shared with them
+ * leads no team (the team's threads are the space owner's). A job claimed from the web carries the web's (remote/accept.ts).
+ */
+async function withTeamRoles(prisma: PrismaClient, userId: string, task: { parentTaskId: string | null }, body: AssignInput, options: CreateJobOptions): Promise<CreateJobOptions> {
+  if (body.chat !== true || body.surface !== "code" || body.target === "cloud" || jobOrigin(options.context) === "web") return options;
+  const base = typeof options.context === "object" && options.context !== null && !Array.isArray(options.context) ? (options.context as Record<string, unknown>) : {};
+  if (childRoleOf(base) || teamSnapshotOf(base)) return options;
+  const previous = body.continueFromJobId && !body.fork ? await prisma.workspaceJob.findFirst({ where: { id: body.continueFromJobId, userId }, select: { context: true } }) : null;
+  const role = childRoleOf(previous?.context);
+  if (role) return { ...options, context: { ...base, role } as Prisma.InputJsonValue };
+  if (!body.team?.on || task.parentTaskId || actorFor(userId)) return options;
+  const team = await resolveTeam(prisma, userId, body.team);
+  if (!team.roles.length) return options;
+  return { ...options, context: { ...base, teamRoles: team } as Prisma.InputJsonValue };
 }
 
 type AssignTask = NonNullable<Awaited<ReturnType<PrismaClient["task"]["findFirst"]>>>;
@@ -408,7 +432,7 @@ type AssignTask = NonNullable<Awaited<ReturnType<PrismaClient["task"]["findFirst
  * Who has the task once a run is made for it: the agent. A node's own run on a task with a node or crew
  * keeps it with them (docs/35 §6.6); anyone else's run takes it from them, and the node hears so.
  */
-async function handOver(prisma: PrismaClient, userId: string, task: AssignTask, status: AssignTask["status"], options: CreateJobOptions): Promise<AssignTask["owner"]> {
+export async function handOver(prisma: PrismaClient, userId: string, task: AssignTask, status: AssignTask["status"], options: CreateJobOptions): Promise<AssignTask["owner"]> {
   const byNode = (options.context as { node?: { nodeId?: unknown } } | undefined)?.node?.nodeId;
   const keep = task.owner === "node" && typeof byNode === "string";
   const updated = await prisma.task.update({
@@ -426,9 +450,24 @@ async function handOver(prisma: PrismaClient, userId: string, task: AssignTask, 
  * waits only for runs in that worktree, not for the folder's other runs: it never changes the folder itself.
  */
 export function worktreeKeys(keys: string[], context: unknown): string[] {
+  // A role's child thread in its own worktree of the lead's folder (roles/orchestration.ts ChildRole) leaves the folder to the others too.
+  const role = childRoleOf(context)?.worktree;
+  if (role) return [...keys.filter((key) => !key.startsWith("label:") && !key.startsWith("dir:")), `worktree:${role.name}`];
   const tree = (context as { mission?: { worktree?: { name?: unknown } | null } | null } | null | undefined)?.mission?.worktree;
   if (!tree || typeof tree.name !== "string" || !tree.name) return keys;
   return [...keys.filter((key) => !key.startsWith("label:")), `worktree:${tree.name}`];
+}
+
+/**
+ * A run that only reads (its access mode `review` as made: a role that may not change files, a folder shared read only)
+ * and works in no worktree of its own holds its folder as a reader: `read:<folder>` (`read-label:<label>`) in place of
+ * `dir:` (`label:`). Readers of one folder run side by side; a run that changes it waits for them and they for it, and a
+ * reader lets an older queued change go first (queue-policy.ts `sameResource`, `olderChange`).
+ */
+export function readOnlyKeys(keys: string[], accessMode: string, context: unknown): string[] {
+  const mission = (context as { mission?: { worktree?: unknown } | null } | null | undefined)?.mission?.worktree;
+  if (accessMode !== "review" || childRoleOf(context)?.worktree || mission) return keys;
+  return keys.map((key) => (key.startsWith("dir:") ? `read:${key.slice(4)}` : key.startsWith("label:") ? `read-label:${key.slice(6)}` : key));
 }
 
 /**
@@ -472,6 +511,7 @@ async function createDeviceJob(
     engine: body.engine,
     pullRequest: Boolean(body.pullRequest),
     fork: codeTurn && body.fork === true && !cloudAgent,
+    team: codeTurn && Boolean(teamSnapshotOf(options.context) || childRoleOf(options.context)),
   }, { space: userId, runner });
   // Trust is checked on that computer, where the folder is; Review only and unattended wait there for it.
   const mode = requestedMode(body);
@@ -504,10 +544,11 @@ async function createDeviceJob(
       model,
       reasoningEffort: body.reasoningEffort ?? (body.model ? null : tierEffort),
       instructions: body.instructions,
-      resourceKeys: cloudAgent ? [] : worktreeKeys(assigned.resourceKeys, options.context),
+      resourceKeys: cloudAgent ? [] : readOnlyKeys(worktreeKeys(assigned.resourceKeys, options.context), mode.accessMode, options.context),
       maxMinutes: body.maxMinutes ?? runLimits(orchestration).maxMinutes,
       maxTurns: body.maxTurns ?? runLimits(orchestration).maxTurns,
       maxToolCalls: body.maxToolCalls ?? 80,
+      ...(options.parentJobId ? { parentJobId: options.parentJobId } : {}),
       // The computer decides the session when it takes the job; the person's "new session" goes with it.
       context: cloudAgent ? ({ ...(baseContext as Record<string, unknown>), cloudRun: cloudRequestFor(cloudAgent, body.cloud, thread) } as Prisma.InputJsonValue) : baseContext,
     },
@@ -706,11 +747,26 @@ function withDecided(context: Prisma.InputJsonValue | undefined, choice: Choice 
   } as Prisma.InputJsonValue;
 }
 
-export async function createJob(prisma: PrismaClient, userId: string, input: AssignInput, options: CreateJobOptions = {}): Promise<{ jobId: string } | null> {
+/**
+ * A board task assigned with its team on (not a turn of a thread, not Ensemble Node's): its team's lead thread
+ * starts instead of a run alone (roles/team-assign.ts).
+ */
+export function assignsTeam(input: Pick<AssignInput, "team" | "chat">, task: { sourceRef: string }, options: CreateJobOptions): boolean {
+  if (!input.team?.on || !input.team.roleIds.length || input.chat) return false;
+  return !isCodeThreadTask(task) && !isNodeTask(task) && !nodeRun(options.context) && jobOrigin(options.context) !== "web";
+}
+
+export async function createJob(prisma: PrismaClient, userId: string, input: AssignInput, options: CreateJobOptions = {}): Promise<{ jobId: string; threadId?: string } | null> {
   await requireVerifiedUser(keysFor(userId));
   const task = await prisma.task.findFirst({ where: { id: input.taskId, userId, deletedAt: null } });
   if (!task) return null;
   const settings = await loadSettings(prisma, userId);
+  if (assignsTeam(input, task, options)) {
+    const { startTeam } = await import("../roles/team-assign.js");
+    // Null: no role left to hand work to, so the run goes ahead alone.
+    const started = await startTeam(prisma, userId, task, input, settings, options);
+    if (started) return started;
+  }
   input = await withRunPlace(prisma, userId, input);
   const tier = settings.models[task.complexity];
   const choice = await chooseFor(prisma, userId, task, input, tier, options, settings.orchestration.linkedSessions !== false);
@@ -732,6 +788,7 @@ export async function createJob(prisma: PrismaClient, userId: string, input: Ass
   if (choice && continuesLink) {
     await appendLedger({ userId, actor: options.actor ?? "me", action: "task.session_linked", taskId: task.id, payload: { sessionId: choice.session!.id, band: choice.band, why: choice.why } });
   }
+  options = await withTeamRoles(prisma, userId, task, input, options);
   const tiered = withTierAgent(input.session ? await inSession(prisma, userId, input) : requested, tier);
   const kinded = withPullRequest({ ...tiered, kind: autoKind(tiered, serverRunnerEnabled() && !actorFor(userId)) });
   const body: ResolvedAssign = { ...kinded, sandbox: sandboxFor(kinded, settings.orchestration) };
@@ -791,6 +848,15 @@ export async function createJob(prisma: PrismaClient, userId: string, input: Ass
     if (body.continueFromJobId) {
       const previous = await prisma.workspaceJob.findFirst({ where: { id: body.continueFromJobId, userId }, select: { id: true, kind: true, continueFromJobId: true, externalRoot: true, repoPath: true } });
       if (!previous || previous.kind !== "code") throw new GuardError("Pick an earlier code task to continue from.");
+      // A role's thread in its own worktree: made again from its branch when the team's clean-up removed it. A claim from
+      // the web had it made as this computer took it, from a folder checked there (remote/accept.ts `teamWorktree`).
+      const role = childRoleOf(options.context);
+      if (role?.worktree && jobOrigin(options.context) !== "web") {
+        const { ensureRoleWorktree } = await import("../roles/team-worktrees.js");
+        await ensureRoleWorktree(userId, role, role.worktree.source).catch((error: unknown) => {
+          throw new GuardError(`${error instanceof Error ? error.message : String(error)}`.slice(0, 600));
+        });
+      }
       continueFrom = previous.id;
       let rootId = previous.id;
       let parent = previous.continueFromJobId;
@@ -867,10 +933,11 @@ export async function createJob(prisma: PrismaClient, userId: string, input: Ass
       model,
       reasoningEffort: body.reasoningEffort ?? (body.model ? null : tierEffort),
       instructions: body.instructions,
-      resourceKeys,
+      resourceKeys: readOnlyKeys(resourceKeys, accessMode, options.context),
       maxMinutes: body.maxMinutes ?? runLimits(settings.orchestration).maxMinutes,
       maxTurns: body.maxTurns ?? runLimits(settings.orchestration).maxTurns,
       maxToolCalls: body.maxToolCalls ?? 80,
+      ...(options.parentJobId ? { parentJobId: options.parentJobId } : {}),
       context: contextWith(withWebOff(withCodeTurn(withTeam(withToolsOff(withDecided(withSecrets(options.context, body.secrets), null, project), body.toolsOff), body.team), body), await nodeWebOff(prisma, options.context)), body.outsideAccess ?? settings.orchestration.outsideAccess, body.chat === true ? (body.surface === "code" ? { surface: "code" } : {}) : null, body.contextTier, body.pullRequest, body.fast === true),
     },
   });

@@ -42,6 +42,7 @@ import {
   serverRunnerEnabled,
 } from "./constants.js";
 import { finishDeviceJob, type DeviceResult } from "./finish.js";
+import { teamTaskStarted } from "../roles/team-assign.js";
 import { deviceVerifiesRuns, folderLabels, rejectPathLabels } from "./labels.js";
 import { acceptanceChecksFor } from "../workspace/acceptance-checks.js";
 import { parseCompletion } from "../workspace/completion.js";
@@ -73,6 +74,8 @@ import { nodeProjectBrief, projectBrief } from "../workspace/agent-projects.js";
 import { CodeTurnResult, profileInstructionsOf } from "../workspace/code-turn.js";
 import { runContextFrom } from "../workspace/run-context.js";
 import { packetSource } from "../workspace/turn-packet.js";
+import { teamSpecOf } from "../roles/orchestration.js";
+import { answerTeamTool, isTeamTool } from "../roles/team-run.js";
 import { activeConfig } from "../workspace/session-choice/config.js";
 import { factsOf } from "../workspace/session-choice/related.js";
 import { recordChoiceOutcome } from "../workspace/session-choice/outcome.js";
@@ -513,6 +516,8 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
       // The run it continues was set as it was claimed: the one that actually ran before it (workspace/sessions.ts).
       Object.assign(next, await claimedLinks(prisma, next.id));
       await prisma.task.updateMany({ where: { id: next.taskId, owner: "agent", status: { in: ["todo", "proposed", "blocked"] } }, data: { status: "in_progress" } });
+      // The lead's turn of a board task's team: that task goes In progress too (roles/team-assign.ts).
+      if (codeTurnOf(next.context)) await teamTaskStarted(prisma, next.taskId).catch(() => undefined);
       // The status the run leaves its task in: its end moves the task only from there (devices/finish.ts).
       const startedAs = await prisma.task.findUnique({ where: { id: next.taskId }, select: { status: true } });
       if (startedAs) {
@@ -640,6 +645,8 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
         ...(codePacket ? { packet: codePacket } : {}),
         ...(codeTurn && profileInstructionsOf(next.context) ? { profileInstructions: profileInstructionsOf(next.context) } : {}),
         ...(codeTurn && forkOf(next.context) ? { fork: true } : {}),
+        // A thread's team: a lead's resolved roles, a role's child thread, a wake (roles/orchestration.ts). Sent only to a computer that runs teams.
+        ...(codeTurn && teamSpecOf(next.context) ? { team: teamSpecOf(next.context) } : {}),
         // Older computers ignore it and finish as before; the web then keeps its old rule for their runs.
         ...(acceptance ? { acceptance } : {}),
         // A cloud run: the computer starts it in the agent's own cloud and follows it there (cloud/computer/run.ts).
@@ -761,6 +768,22 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
     const space = await prisma.user.findUnique({ where: { id: held.job.userId }, select: { moduleSet: true } });
     // The run's own switches (its thread, profile or a one-off choice), from the job on the web.
     return { text: await answerRunAction(app, held.job.userId, space?.moduleSet ?? null, body.name as RunActionToolName, body.args, jobToolsOff(held.job.context)) };
+  });
+
+  /**
+   * A team lead's run tool (roles/team-run.ts), under the job's lease: a role's step becomes a child thread here,
+   * where the Hub sees it and the same computer claims it. Only in the computer owner's own space.
+   */
+  app.post("/api/devices/self/jobs/:id/team", { bodyLimit: 256 * 1024 }, async (request, reply) => {
+    const device = await ownDevice(app, request, reply);
+    if (!device) return;
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const lease = z.string().min(1).max(200).parse(request.headers["x-ensemble-job-lease"]);
+    const held = await holdLease(app, device, id, lease);
+    if (!held.ok) return reply.code(held.status).send({ error: held.message });
+    const body = z.object({ name: z.string().refine(isTeamTool, "Unknown tool."), args: z.record(z.string(), z.unknown()).default({}) }).parse(request.body);
+    if (held.job.userId !== device.userId) return reply.code(403).send({ error: "A team works only in your own space. Do this step yourself." });
+    return { text: await answerTeamTool(prisma, held.job, body.name as Parameters<typeof answerTeamTool>[2], body.args, { stop: async (userId, jobId) => (await import("../workspace/worker.js")).stopJob(app, userId, jobId, { team: false }) }) };
   });
 
   app.post("/api/devices/self/jobs/:id/progress", async (request, reply) => {

@@ -163,6 +163,16 @@ test("the Code tab's agent has Ensemble's actions, the ranked search and its rep
   assert.deepEqual(toolsFor({ ENSEMBLE_CODE_AGENT: "1" }).map((tool) => tool.name), toolsFor({}).map((tool) => tool.name));
 });
 
+test("a team's lead also has the run tools that hand work to its roles; no other turn has them", () => {
+  const lead = { ENSEMBLE_CHAT: "1", ENSEMBLE_CODE_AGENT: "1", ENSEMBLE_TEAM: "1" };
+  assert.deepEqual(toolsFor(lead).map((tool) => tool.name).slice(-3), ["ensemble_delegate", "ensemble_message_role", "ensemble_team"]);
+  assert.deepEqual(toolsFor(lead).find((tool) => tool.name === "ensemble_delegate")?.inputSchema.required, ["role", "task"]);
+  assert.match(instructionsFor(lead), /end your turn: Ensemble wakes you with the roles' reports/);
+  for (const env of [{}, { ENSEMBLE_CHAT: "1" }, { ENSEMBLE_CHAT: "1", ENSEMBLE_CODE_AGENT: "1" }, { ENSEMBLE_TEAM: "1" }]) {
+    assert.ok(!toolsFor(env).some((tool) => tool.name.startsWith("ensemble_delegate")), JSON.stringify(env));
+  }
+});
+
 test("a waiting question sends progress only when the agent gave a progress token", async () => {
   const sent: Array<{ params: { progressToken: unknown; progress: number } }> = [];
   assert.equal(typeof heartbeat({ params: {} }, (message: never) => sent.push(message), 5), "function");

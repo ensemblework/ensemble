@@ -33,7 +33,7 @@ import { LINUX_TOOLCHAIN_HOME } from "../sandbox/linux.js";
 import { TOOLCHAIN_HOME_READS } from "../sandbox/seatbelt.js";
 import type { JobContext } from "../tools.js";
 import type { OutsideAccess } from "../trust.js";
-import { engineStarted, engineTrust, hookScriptPath, mcpEnv, registerEngineRun, SessionGoneError, unregisterEngineRun } from "./registry.js";
+import { engineStarted, engineTrust, hookScriptPath, mcpEnv, readOnlyEnv, registerEngineRun, SessionGoneError, unregisterEngineRun } from "./registry.js";
 import { windowTier } from "./observed.js";
 import { skillRootsHere } from "./skills.js";
 import { addClaudeResult, CLAUDE_SETTINGS_ENV, claudeFromSubAgent, SUB_AGENT, SubAgentLog, withClaudeSubAgentLimits, type ClaudeSpend } from "./sub-agents.js";
@@ -108,14 +108,18 @@ export function claudeFilesystem(input: {
 
 /**
  * What an engine's own OS sandbox opens for this run: the outside setting it applies (every unattended
- * run may write the person's own folders, unless they chose No access) and the folders it may write.
+ * run may write the person's own folders, unless they chose No access), the folders it may write, and
+ * the folders it may only read: a read-only run's own folder, which Claude Code's sandbox would
+ * otherwise let commands write, as it always lets them write the folder they work in.
  */
-export async function engineSandboxPaths(ctx: Pick<JobContext, "root" | "job" | "accessMode" | "outsideAccess" | "grants">): Promise<{ access: OutsideAccess; writable: string[] }> {
+export async function engineSandboxPaths(ctx: Pick<JobContext, "root" | "job" | "accessMode" | "outsideAccess" | "grants">): Promise<{ access: OutsideAccess; writable: string[]; readOnly: string[] }> {
   const chosen = ctx.outsideAccess ?? "read";
   const access: OutsideAccess = ctx.job.unattended && chosen !== "none" && ctx.accessMode !== "review" ? "read-write" : chosen;
   // As Ensemble's own agent (`runWritable`): folders the person allowed, and in an unattended run the whole workspace.
   const shared = ctx.accessMode === "review" ? [] : [...(ctx.job.unattended ? await workspaceFolders() : []), ...(ctx.grants ?? [])].filter((folder) => !holdsProtected(folder));
-  return { access, writable: [...new Set([ctx.root, await cacheDir(), ...shared])] };
+  // A read-only run (`review`) writes nothing in its folder: only the agent's caches stay writable.
+  const review = ctx.accessMode === "review";
+  return { access, writable: [...new Set([...(review ? [] : [ctx.root]), await cacheDir(), ...shared])], readOnly: review ? [ctx.root] : [] };
 }
 
 /**
@@ -218,13 +222,13 @@ export async function runClaudeCode(
   const hookCommand = `"${process.execPath}" "${hookScriptPath()}" --source claude --engine`;
   const home = homedir();
   const closed = [...SECRET_PATHS.map((name) => join(home, name)), ...ensembleDataDenies({ home }), ENSEMBLE_SOURCE, dirname(await askpassPath())];
-  const { access, writable } = await engineSandboxPaths(ctx);
+  const { access, writable, readOnly } = await engineSandboxPaths(ctx);
   const filesystem = claudeFilesystem({
     access,
     home,
     writable,
     closed,
-    readOnly: [join(await workspaceRoot(), "files")],
+    readOnly: [join(await workspaceRoot(), "files"), ...readOnly],
     homeEntries: access === "read-write" ? await readdir(home).catch(() => []) : [],
     toolchain: (process.platform === "darwin" ? TOOLCHAIN_HOME_READS : process.platform === "linux" ? LINUX_TOOLCHAIN_HOME : []).map((name) => join(home, name)),
     skills: skillRootsHere(home),
@@ -261,7 +265,7 @@ export async function runClaudeCode(
     ...(name ? ["--name", name] : []),
   ];
   // A question may wait hours for the person; the tool call must not time out first.
-  const env: NodeJS.ProcessEnv = withClaudeSubAgentLimits({ ...withoutHostSession(process.env), ...ctx.secretEnv, ...mcpEnv(credential, options.chat === true, ctx.job.context), MCP_TOOL_TIMEOUT: String(86_400_000) });
+  const env: NodeJS.ProcessEnv = withClaudeSubAgentLimits({ ...withoutHostSession(process.env), ...ctx.secretEnv, ...readOnlyEnv(ctx), ...mcpEnv(credential, options.chat === true, ctx.job.context), MCP_TOOL_TIMEOUT: String(86_400_000) });
   for (const key of KEY_VARIABLES) delete env[key];
   delete env.ENSEMBLE_DESKTOP_TOKEN;
   delete env.ENSEMBLE_INTERNAL_TOKEN;

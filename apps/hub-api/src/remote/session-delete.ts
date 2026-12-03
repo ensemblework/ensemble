@@ -8,6 +8,7 @@ import { sessionToDelete } from "../workspace/engines/sub-agents.js";
 import { lockSession, runsOfSession, sessionOfJob, sessionDeletionOf } from "../workspace/sessions.js";
 import { stopJob } from "../workspace/worker.js";
 import { loadHeld } from "./store.js";
+import { cleanTeamWorktrees } from "../roles/team-worktrees.js";
 import { claimedHere, type HostedClient } from "./client.js";
 import type { CodeAnswer } from "./contract.js";
 
@@ -113,6 +114,9 @@ export async function deleteLocalJobSessions(app: FastifyInstance, ids: string[]
       seen.add(key);
     }
   }
+  // A team role's thread in its own worktree: the worktree goes with its sessions when nothing in it would be lost; its branch stays.
+  const trees = [...new Set(nativeJobs.map((job) => job.externalRoot).filter((path): path is string => Boolean(path)))];
+  if (trees.length) await cleanTeamWorktrees(app.prisma, accountId, { paths: trees, merged: false }).catch(() => []);
 }
 
 /** Answers the web's request; the one runtime of this computer that takes it deletes the sessions (`claimedHere`). */

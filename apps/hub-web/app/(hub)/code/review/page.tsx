@@ -7,7 +7,8 @@ import { CodeTargetProvider, type CodeTarget, type Source } from "@/lib/code-tar
 
 /**
  * A review or a checkout in the Code tab's IDE (`components/code/ide.tsx`). `?device=<id>`: on a
- * paired computer, through Ensemble on the web (docs/25 §4.7). `?file=<path>` opens that file first;
+ * paired computer, through Ensemble on the web (docs/25 §4.7). `?file=<path>` opens that file first
+ * (at `?line=<n>` when given);
  * `?view=agent|editor` shows the agent's thread or the editor (docs/16 §9).
  */
 export default function ReviewPage() {
@@ -20,7 +21,7 @@ export default function ReviewPage() {
   const view = params.get("view");
   return (
     <CodeTargetProvider value={target}>
-      <CodeIde key={`${device ?? ""}:${review ?? ""}:${repo ?? ""}`} source={source} initialFile={params.get("file")} initialView={view === "agent" || view === "editor" ? (view as IdeView) : null} initialThread={params.get("thread")} initialProject={params.get("project")} />
+      <CodeIde key={`${device ?? ""}:${review ?? ""}:${repo ?? ""}`} source={source} initialFile={params.get("file")} initialLine={Number(params.get("line")) || null} initialView={view === "agent" || view === "editor" ? (view as IdeView) : null} initialThread={params.get("thread")} initialProject={params.get("project")} />
     </CodeTargetProvider>
   );
 }

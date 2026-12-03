@@ -49,6 +49,12 @@ test("a profile's saved folder never falls back: its computer unpaired, offline 
   assert.equal(assignBlocker({ ...base, runOn: "gone", device: null, serverRunner: true, kind: "research" }), null, "without a saved folder the dialog picks another computer");
 });
 
+test("a team works in the project's folder by its path: no name the computer shares it under is needed then", () => {
+  const form = { ...base, place: "folder" as const, device: { name: "Studio Mac", folders: 1, online: true, sharedFolders: ["docs"] } };
+  assert.equal(assignBlocker(form)!.text, "Choose a folder Studio Mac has shared.");
+  assert.equal(assignBlocker({ ...form, folder: "/work/app", teamFolder: "/work/app" }), null);
+});
+
 test("no mode waits for a trusted folder or a sandbox; a coding agent needs one of the person's computers", () => {
   const here = { ...base, serverRunner: true, device: null, place: "folder" as const, folder: "/work/app", folderCheck: { ok: true, text: "Git repository" } };
   for (const mode of ["ask", "review", "unattended"] as const) assert.equal(assignBlocker({ ...here, mode }), null, mode);

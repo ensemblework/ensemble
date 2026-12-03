@@ -35,7 +35,7 @@ Web agent requests use three treatments from `packages/brand/web-activity/`. The
 
 | Treatment | Where it appears | Working motion |
 |---|---|---|
-| Open infinity | Code thread sidebar (20 × 18 px), activity pill (24 px), minimized assistant (32 px) | One moving opening covers 28% of the figure-eight's path, including the space reclaimed by the rounded ends. A lap takes about 1.9 s. |
+| Open infinity | Code thread sidebar and a team's roles at work in its strip (20 × 18 px), activity pill (24 px), minimized assistant (32 px) | One moving opening covers 28% of the figure-eight's path, including the space reclaimed by the rounded ends. A lap takes about 1.9 s. |
 | Loop exchange | Waiting for the first reply in the Hub, inline Ask, comments and docs helper | Two loops exchange places inside a 38 × 23 px slot. |
 | Open weave | A live assistant reply or tools, a Code turn at work (thinking, tools and writing), focused assigned-task and run detail, meeting reads and preparation | The two strands open into a traveling wave beside the text, in the same 38 × 23 px slot. |
 

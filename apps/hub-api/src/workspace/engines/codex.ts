@@ -28,7 +28,7 @@ import { claudeFilesystem, engineSandboxPaths, openRoots, type EngineResult } fr
 import { answerForm } from "./elicitation.js";
 import { judgeEngineCall, type EngineAnswer } from "./judge.js";
 import { RpcConnection } from "./rpc.js";
-import { engineStarted, engineTrust, hookScriptPath, mcpEnv, registerEngineRun, SessionBusyError, SessionGoneError, unregisterEngineRun } from "./registry.js";
+import { engineStarted, engineTrust, hookScriptPath, mcpEnv, readOnlyEnv, registerEngineRun, SessionBusyError, SessionGoneError, unregisterEngineRun } from "./registry.js";
 import { BUSY_CARD, BUSY_WAIT, CodexThreadBusy, resumeCodexThread } from "./session-restart.js";
 import { otherCodexThread, SUB_AGENT, SubAgentLog } from "./sub-agents.js";
 import { EngineTrace } from "./trace.js";
@@ -158,11 +158,19 @@ export async function answerCodex(
  * How Codex asks. Without its sandbox, before every command it does not consider safe, so the
  * run's rules (the outside-folder rule above all) see each one; most are answered by those rules
  * without the person. With its sandbox, the same in Ask mode in a folder that is not trusted, and
- * otherwise only when it wants to leave the sandbox.
+ * otherwise only when it wants to leave the sandbox. A read-only run (`review`: a folder shared read
+ * only, a team's role that may not change files) always asks, in Codex's read-only sandbox
+ * (`codexSandboxMode`), so no edit or command inside the folder goes past the run's rules.
  */
 export function codexApprovalPolicy(ctx: Pick<JobContext, "accessMode" | "trusted" | "sandboxed"> & { job: { unattended: boolean } }): "untrusted" | "on-request" {
-  if (!ctx.sandboxed) return "untrusted";
+  if (!ctx.sandboxed || ctx.accessMode === "review") return "untrusted";
   return ctx.accessMode === "read-write" && !ctx.job.unattended && !ctx.trusted ? "untrusted" : "on-request";
+}
+
+/** Codex's sandbox for a run: none without Ensemble's sandbox, read only for a read-only run, else the folder writable. */
+export function codexSandboxMode(ctx: Pick<JobContext, "accessMode" | "sandboxed">): "read-only" | "workspace-write" | "danger-full-access" {
+  if (!ctx.sandboxed) return "danger-full-access";
+  return ctx.accessMode === "review" ? "read-only" : "workspace-write";
 }
 
 export async function runCodex(
@@ -184,7 +192,7 @@ export async function runCodex(
   const credential = registerEngineRun(ctx);
   const ensembleMcp = mcpEnv(credential, options.chat === true, ctx.job.context);
   // The provider key from the login shell when this runtime (the desktop app, a login service) did not inherit it.
-  const env: NodeJS.ProcessEnv = { ...withoutHostSession(process.env), ...codexProviderKeyEnv(), ...ctx.secretEnv, ...ensembleMcp };
+  const env: NodeJS.ProcessEnv = { ...withoutHostSession(process.env), ...codexProviderKeyEnv(), ...ctx.secretEnv, ...readOnlyEnv(ctx), ...ensembleMcp };
   // A key variable the person's own model provider reads (`env_key` in config.toml) stays: it is their provider, not an API account billed instead of the plan.
   for (const key of KEY_VARIABLES) if (key !== codexProviderKey()) delete env[key];
   delete env.ENSEMBLE_DESKTOP_TOKEN;
@@ -352,7 +360,7 @@ export async function runCodex(
       cwd: ctx.root,
       approvalPolicy: codexApprovalPolicy(ctx),
       approvalsReviewer: "user",
-      sandbox: ctx.sandboxed ? "workspace-write" : "danger-full-access",
+      sandbox: codexSandboxMode(ctx),
       ...(options.model && options.model !== "default" ? { model: options.model } : {}),
       config: {
         // A folder the person trusted in Ensemble is trusted in Codex too, so its own .codex/ (hooks, rules,

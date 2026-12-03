@@ -47,9 +47,11 @@ import {
   TerminalSquare,
   Undo2,
   Upload,
+  UsersRound,
   WifiOff,
   X,
 } from "lucide-react";
+import { isCodeEngine } from "@ensemble/shared-types";
 import Link from "next/link";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
@@ -61,6 +63,8 @@ import { BranchMenu } from "@/components/code/branch-menu";
 import { AgentSessions, useCodeProjects, type ThreadPlace } from "@/components/code/agent-sessions";
 import { MachineSwitcher } from "@/components/code/machine-switcher";
 import { SessionPanel } from "@/components/code/session-panel";
+import { TeamSessionPanel, useThreadTeam } from "@/components/code/team-panel";
+import { ProviderLogo } from "@/components/connectors/provider-logo";
 import { agentHref, sessionsMinWidth, type IdeView } from "@/lib/code-agent";
 import { placeOfDevice, useCodeHome } from "@/lib/code-home";
 import { AgentIcon } from "@/components/agent-icon";
@@ -123,8 +127,8 @@ const AGENT_SIDE_MAX_SHARE = 0.48;
 
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((row, index) => row === b[index]);
 
-type Panel = "session" | "files" | "search" | "scm";
-const PANELS: readonly Panel[] = ["session", "files", "search", "scm"];
+type Panel = "session" | "team" | "files" | "search" | "scm";
+const PANELS: readonly Panel[] = ["session", "team", "files", "search", "scm"];
 export type { IdeView };
 /** What the command palette asks of the explorer. */
 type ExplorerAsk = "new-file" | "new-folder" | "collapse";
@@ -172,7 +176,7 @@ function Ring({ done, total }: { done: number; total: number }) {
 }
 
 /** The shortcut sheet, as `keyLabel` chords (`mod` is ⌘ on a Mac, Ctrl elsewhere). */
-export function CodeIde({ source, initialFile = null, initialView = null, initialThread = null, initialProject = null }: { source: Source; initialFile?: string | null; initialView?: IdeView | null; initialThread?: string | null; /** `?project=<id>`: a new thread here starts in that Ensemble project. */ initialProject?: string | null }) {
+export function CodeIde({ source, initialFile = null, initialLine = null, initialView = null, initialThread = null, initialProject = null }: { source: Source; initialFile?: string | null; initialLine?: number | null; initialView?: IdeView | null; initialThread?: string | null; /** `?project=<id>`: a new thread here starts in that Ensemble project. */ initialProject?: string | null }) {
   const access = useSpaceAccess();
   const client = useQueryClient();
   const toast = useToast();
@@ -191,7 +195,7 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
   const scm = useQuery({ queryKey: ["scm", key, info.data?.repo], queryFn: () => code.scm(info.data!.repo), enabled: Boolean(info.data?.repo) && !viewOnly, refetchInterval: 15_000, retry: false });
 
   const [panelPick, setPanel] = usePersistentState<string>("ensemble.code.sidebarPanel", "session");
-  const panel: Panel = PANELS.includes(panelPick as Panel) ? (panelPick as Panel) : "session";
+  const picked: Panel = PANELS.includes(panelPick as Panel) ? (panelPick as Panel) : "session";
   const [view, setViewState] = usePersistentState<IdeView>("ensemble.code.view", "agent");
   const viewRef = useRef(view);
   viewRef.current = view;
@@ -350,8 +354,9 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
       setTabs([first]);
       setActive(first);
       setRecent([first]);
+      if (initialFile && initialLine && initialLine > 0) setReveal({ path: initialFile, line: initialLine, nonce: Date.now() });
     }
-  }, [info.data, changed, active, initialFile]);
+  }, [info.data, changed, active, initialFile, initialLine]);
 
   const setState = useCallback((path: string, state: SaveState) => setSaveState((current) => (current[path] === state ? current : { ...current, [path]: state })), []);
 
@@ -690,6 +695,22 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
   // Code picked in a file and handed to a thread's message box (Add to chat), or sent at once (Ask).
   const [quote, setQuote] = useState<{ key: string; quote: AgentQuote; ask?: string; nonce: number } | null>(null);
 
+  // A thread that leads a team has Team in the right panel; opening one whose role needs you shows it. The thread in
+  // view is worked out as below (`threadId`), before the folder is read. A space shared with the person shows no team.
+  const teamThread = viewOnly || !repoPath
+    ? null
+    : openThreads[placeKey] !== undefined
+      ? openThreads[placeKey]!
+      : (threadList.data?.threads?.find((row) => (row.place.deviceId ?? null) === (target.kind === "device" ? target.deviceId : null) && row.place.folder === repoPath)?.id ?? null);
+  const team = useThreadTeam(teamThread);
+  const panel: Panel = picked === "team" && !team.led ? "session" : picked;
+  const teamChecked = useRef<string | null>(null);
+  useEffect(() => {
+    if (!teamThread || !team.loaded || teamChecked.current === teamThread) return;
+    teamChecked.current = teamThread;
+    if (team.needsYou) setPanel("team");
+  }, [teamThread, team.loaded, team.needsYou, setPanel]);
+
   if (info.isLoading) return <IdeLoading layout={layout} />;
   if (info.error || !info.data) {
     return (
@@ -761,6 +782,7 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
   const chosenThread = openThreads[placeKey];
   const threadId = chosenThread === undefined ? (threadList.data?.threads?.find((row) => isHere(row.place))?.id ?? null) : chosenThread;
   const setThread = (id: string | null) => setOpenThreads((map) => ({ ...map, [placeKey]: id }));
+
   const activeThreadKey = threadId ?? NEW_THREAD;
   const agentShown = view === "agent" || split;
   const savedTabs = threadTabsMap[placeKey] ?? [];
@@ -819,7 +841,7 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
   const threadTitles = new Map((threadList.data?.threads ?? []).map((row) => [row.id, row]));
   const agentTabs = threadTabs.map((key) => {
     const row = key === NEW_THREAD ? null : threadTitles.get(key);
-    return { key, title: key === NEW_THREAD ? "New thread" : (row?.title ?? "Thread"), live: row?.last?.status === "running" };
+    return { key, title: key === NEW_THREAD ? "New thread" : (row?.title ?? "Thread"), live: row?.last?.status === "running", child: Boolean(row?.parentId), engine: row?.last?.engine ?? null };
   });
   const editingPaths = new Set(Object.values(agentEditing).flat());
   const agentSide = Math.max(AGENT_SIDE_MIN, Math.min(sideLive, typeof window === "undefined" ? sideLive : Math.floor(window.innerWidth * AGENT_SIDE_MAX_SHARE)));
@@ -962,11 +984,12 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
       kind: "thread",
       title: thread.title,
       hint: thread.live ? `${thread.title} · working` : thread.title,
-      icon: <AgentIcon size={13} className={thread.live ? "text-accent" : "text-muted"} aria-hidden />,
+      // A team role's thread shows the agent it runs on.
+      icon: thread.child && thread.engine && isCodeEngine(thread.engine) ? <ProviderLogo id={thread.engine} size={12} /> : <AgentIcon size={13} className={thread.live ? "text-accent" : "text-muted"} aria-hidden />,
       data: { "thread-tab": thread.key },
       closeLabel: "Close the thread's tab",
       onClose: () => closeThread(thread.key),
-      onDoubleClick: thread.key === NEW_THREAD || viewOnly ? undefined : () => threadTab.startRename(thread.key),
+      onDoubleClick: thread.key === NEW_THREAD || viewOnly || thread.child ? undefined : () => threadTab.startRename(thread.key),
       renaming: threadTab.renaming === thread.key ? <ThreadNameField title={thread.title} onDone={(title) => threadTab.finishRename(thread.key, title)} /> : undefined,
       onMenu: (event) =>
         openContextMenu(event, () =>
@@ -1159,6 +1182,7 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
 
   const panelItems: PanelItem[] = [
     { id: "session", icon: AgentIcon, label: "What the agent did" },
+    ...(team.led ? [{ id: "team", icon: UsersRound, label: "Team", badge: team.needsYou }] : []),
     { id: "files", icon: Files, label: `Explorer (${label("mod+shift+e")})` },
     { id: "search", icon: Search, label: `Find in files (${label("mod+shift+f")})` },
     ...(viewOnly ? [] : [{ id: "scm", icon: GitBranch, label: `Source control (${label("ctrl+shift+g")})` }]),
@@ -1193,6 +1217,8 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
     <PanelAside layout={layout} items={panelItems} active={panel} onPick={(id) => setPanel(id)} header={panelHeader}>
       {panel === "session" ? (
         <SessionPanel threadId={threadId} place={here} onOpenFile={(path) => open(path)} />
+      ) : panel === "team" ? (
+        <TeamSessionPanel threadId={threadId} folder={data.repo} onOpenThread={(id) => openThread(id)} onOpenFile={(path, line) => open(path, line)} />
       ) : panel === "files" ? (
         <Explorer
           source={source}

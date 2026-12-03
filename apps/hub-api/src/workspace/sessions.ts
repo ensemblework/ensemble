@@ -623,6 +623,24 @@ export async function sessionTurn(tx: Prisma.TransactionClient, candidate: Pick<
   return { wait: false, links: { continueFromJobId: root, ...(candidate.folderLabel || candidate.repoUrl ? {} : { folderLabel: first.folderLabel, repoUrl: first.repoUrl }) } };
 }
 
+/**
+ * Where a queued run stands in the order claims keep across sessions (queue-policy.ts `olderChange`): the least
+ * `sequence` of it and the runs queued after it in its session (`queuedOrder`). A run steered or moved ahead of older
+ * ones takes their place, and every run of a session stands no earlier than the one before it there, so a reader never
+ * waits for a change that itself waits, through its session's queue, for that reader. A run in no session, or a
+ * session's first run, stands at its own sequence.
+ */
+export async function queueRank(db: Db, job: Pick<QueueRow, "id" | "userId" | "runnerAccountId" | "kind" | "provider" | "continueFromJobId"> & { sequence: bigint }): Promise<bigint> {
+  if (job.kind !== "code" || !isCodeEngine(job.provider)) return job.sequence;
+  const root = await rootOfRun(db, job);
+  if (root === job.id) return job.sequence;
+  const order = queuedOrder(await queueRows(db, job, root), root);
+  const at = order.findIndex((row) => row.id === job.id);
+  if (at < 0) return job.sequence;
+  const behind = await db.workspaceJob.findMany({ where: { id: { in: order.slice(at).map((row) => row.id) } }, select: { sequence: true } });
+  return behind.reduce((least, row) => (row.sequence < least ? row.sequence : least), job.sequence);
+}
+
 /** A claimed run's links as its claim set them: the run it continues and, for a fresh start, its folder. */
 export async function claimedLinks(db: Db, jobId: string): Promise<{ continueFromJobId: string | null; folderLabel: string | null; repoUrl: string | null }> {
   const row = await db.workspaceJob.findUnique({ where: { id: jobId }, select: { continueFromJobId: true, folderLabel: true, repoUrl: true } });

@@ -252,6 +252,10 @@ model Task {
   assigneeRoomId       String?       @map("assignee_room_id")
   /// The task this one was started from. Null for a top-level task.
   parentTaskId         String?       @map("parent_task_id")
+  /// A Code thread a board task's team works in (roles/team-assign.ts): that task. Null for any other task.
+  forTaskId            String?       @map("for_task_id")
+  /// On such a thread: the lead's turn whose settle was last reported to that task, so each settle moves it at most once.
+  teamSettledJobId     String?       @map("team_settled_job_id")
 
   planSteps     PlanStep[]
   runs          Run[]
@@ -284,6 +288,7 @@ model Task {
   @@index([assigneeNodeId])
   @@index([assigneeRoomId])
   @@index([parentTaskId])
+  @@index([forTaskId])
   @@index([people], type: Gin)
   @@index([dependsOn], type: Gin)
   @@map("tasks")

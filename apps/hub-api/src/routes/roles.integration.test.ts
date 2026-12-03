@@ -279,7 +279,8 @@ test("a team resolves to its lead and the roles it hands work to, with their ena
 test("a Code thread keeps its team on each turn, and the next turn and Run again take the latest", async () => {
   const user = await h.asUser();
   const key = await h.asToken(user, "device");
-  const laptop = await db.device.create({ data: { userId: user.id, name: "Desk", platform: "linux", appVersion: "cli-0.9.14", tokenId: key.id, capabilities: { engines: ["claude-code"], codeAgent: 2, sessions: 1 } as never, lastSeenAt: new Date() } });
+  // A computer that runs teams (capabilities.team): an older one refuses a team turn (roles/team.integration.test.ts).
+  const laptop = await db.device.create({ data: { userId: user.id, name: "Desk", platform: "linux", appVersion: "cli-0.9.14", tokenId: key.id, capabilities: { engines: ["claude-code"], codeAgent: 2, sessions: 1, team: 1 } as never, lastSeenAt: new Date() } });
   const builder = await create(user, { templateId: "builder" });
   const reviewer = await create(user, { templateId: "reviewer" });
   const made = await user.inject({ method: "POST", url: "/api/agent/threads", payload: { deviceId: laptop.id, folder: "/work/app", title: "Retry wrapper" } });
@@ -336,6 +337,7 @@ test("a project keeps the team its new threads start with", async () => {
 
   // A project shown only because a thread works in it gets an entry for its team.
   const used = await db.project.create({ data: { userId: mira.id, name: "Atlas", createdBy: "me" } });
+  await db.task.create({ data: { userId: mira.id, projectId: used.id, title: "Ledger", owner: "agent", status: "todo", sourceRef: "code:local:atlas", createdBy: "me" } });
   const off = await mira.inject({ method: "PATCH", url: `/api/agent/projects/${used.id}`, payload: { team: { on: false, roleIds: [] } } });
   assert.equal(off.statusCode, 200, off.body);
   assert.deepEqual(off.json<{ project: { team: TeamChoice; folder: string | null } }>().project.team, { on: false, roleIds: [] });

@@ -28,13 +28,15 @@ import { createTask } from "../services/tasks.js";
 import { Assign, createJob } from "../workspace/assign.js";
 import { jobToolsOff } from "../workspace/context-tools.js";
 import { jobTeam } from "../roles/team.js";
+import { bareTitle, childRoleOf, teamWakeOf } from "../roles/orchestration.js";
+import { stopTeam, teamView } from "../roles/team-run.js";
 import { MENTIONS_MARK, withMentionedContent, withoutAttached } from "../workspace/mentioned.js";
 import { codeTurnOf, steerOf } from "../workspace/trust.js";
 import { parseCompletion } from "../workspace/completion.js";
 import { parseHandoff, renderHandoff } from "../workspace/handoff-record.js";
 import { forkOf } from "../workspace/sessions.js";
 import { PacketSummarySchema } from "../workspace/turn-packet.js";
-import { binStart, deleteFromBin } from "../workspace/thread-bin.js";
+import { binStart, deleteFromBin, restoreTeam } from "../workspace/thread-bin.js";
 import { stopJob } from "../workspace/worker.js";
 import { leftCode } from "../workspace/ask-timers.js";
 import { card, onCurrentDevices } from "./agents.js";
@@ -151,7 +153,7 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
       where: { userId: request.userId, deletedAt: query.bin ? { gte: binFrom } : null, sourceRef: query.folder ? codeThreadRef(query.deviceId, query.folder) : { startsWith: CODE_THREAD_PREFIX } },
       orderBy: query.bin ? { deletedAt: "desc" } : { updatedAt: "desc" },
       take: 200,
-      select: { id: true, title: true, createdAt: true, updatedAt: true, deletedAt: true, project: { select: { id: true, name: true, deletedAt: true } } },
+      select: { id: true, title: true, createdAt: true, updatedAt: true, deletedAt: true, parentTaskId: true, project: { select: { id: true, name: true, deletedAt: true } } },
     });
     const jobs = tasks.length
       ? await prisma.workspaceJob.findMany({
@@ -169,9 +171,13 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
         .map((task) => {
           const turns = byTask.get(task.id) ?? [];
           const last = turns[turns.length - 1] ?? null;
+          // A role's child thread (roles/team-run.ts): its lead's thread and the role it works as, for nesting under the lead.
+          const role = task.parentTaskId ? childRoleOf(last?.context ?? turns[0]?.context) : null;
           return {
             id: task.id,
             title: task.title,
+            parentId: task.parentTaskId,
+            role: role ? { id: role.id, name: role.name } : null,
             createdAt: task.createdAt.toISOString(),
             updatedAt: (last && last.createdAt > task.updatedAt ? last.createdAt : task.updatedAt).toISOString(),
             turns: turns.length,
@@ -213,9 +219,12 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
 
   app.get("/api/agent/threads/:id", async (request, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    const task = await prisma.task.findFirst({ where: { id, userId: request.userId, deletedAt: null, sourceRef: { startsWith: CODE_THREAD_PREFIX } }, select: { id: true, title: true } });
+    const task = await prisma.task.findFirst({ where: { id, userId: request.userId, deletedAt: null, sourceRef: { startsWith: CODE_THREAD_PREFIX } }, select: { id: true, title: true, parentTaskId: true } });
     if (!task) return reply.code(404).send({ error: "That thread is gone." });
-    const jobs = await prisma.workspaceJob.findMany({ where: { userId: request.userId, taskId: id }, orderBy: { createdAt: "asc" }, take: 200, include: JOB_INCLUDE });
+    // The latest 200 turns, oldest first.
+    const jobs = (await prisma.workspaceJob.findMany({ where: { userId: request.userId, taskId: id }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 200, include: JOB_INCLUDE })).reverse();
+    // Where the thread works is read from its first turn, which a long thread's latest 200 leave out.
+    const first = jobs.length === 200 ? await prisma.workspaceJob.findFirst({ where: { userId: request.userId, taskId: id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { deviceId: true, externalRoot: true, repoPath: true, context: true, device: { select: { name: true } } } }) : (jobs[0] ?? null);
     await onCurrentDevices(prisma, jobs);
     const paths = await canUseHostCredentials(request.userId);
     const events = jobs.length ? await prisma.workspaceEvent.findMany({ where: { jobId: { in: jobs.map((job) => job.id) }, kind: SAVED_EVENT }, orderBy: { sequence: "asc" } }) : [];
@@ -232,19 +241,41 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
       : [];
     // A turn steered by a later message: it stopped for that message, which carries on its work.
     const steeredBy = new Map(jobs.filter((job) => steerOf(job.context) && job.continueFromJobId).map((job) => [job.continueFromJobId!, job.id]));
+    // A thread's team (roles/team-run.ts): a lead's children, plan and the roles' reports; a child's lead and role.
+    const { parentTaskId, ...own } = task;
+    const role = parentTaskId ? childRoleOf(jobs.at(-1)?.context ?? jobs[0]?.context) : null;
+    const lead = parentTaskId ? await prisma.task.findFirst({ where: { id: parentTaskId, userId: request.userId, deletedAt: null }, select: { id: true, title: true } }) : null;
+    const team = parentTaskId ? null : await teamView(prisma, request.userId, id, jobs);
     return {
       // The latest turn's switches and team carry on to the next: reopening or continuing keeps them (tool-policy.ts, roles/team.ts).
-      thread: { ...task, place: threadPlace(jobs[0] ?? null, paths), toolsOff: jobToolsOff(jobs.at(-1)?.context), team: jobTeam(jobs.at(-1)?.context) },
-      turns: jobs.map((job) => ({ ...card(job, undefined, { paths }), reviewId: job.review?.id ?? null, saved: saved.get(job.id) ?? [], steer: Boolean(steerOf(job.context)), steeredBy: steeredBy.get(job.id) ?? null, fork: Boolean(forkOf(job.context)), ...turnHarness(job) })),
+      thread: { ...own, place: threadPlace(first, paths), toolsOff: jobToolsOff(jobs.at(-1)?.context), team: jobTeam(jobs.at(-1)?.context), parent: lead, role: role ? { id: role.id, name: role.name } : null, ...(role ? { roleTitle: bareTitle(role.name, task.title) } : {}) },
+      turns: jobs.map((job) => ({ ...card(job, undefined, { paths }), reviewId: job.review?.id ?? null, saved: saved.get(job.id) ?? [], steer: Boolean(steerOf(job.context)), steeredBy: steeredBy.get(job.id) ?? null, fork: Boolean(forkOf(job.context)), wake: Boolean(teamWakeOf(job.context)), ...turnHarness(job) })),
       asks: asks.map(publicDecision),
+      children: team?.children ?? [],
+      plan: team?.plan ?? null,
+      reports: team?.reports ?? [],
+      ...(team ? { wakes: team.wakes } : {}),
     };
+  });
+
+  /** Stops a lead thread's roles at work (its children), not the lead (roles/team-run.ts). */
+  app.post("/api/agent/threads/:id/team/stop", async (request, reply) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const thread = await prisma.task.findFirst({ where: { id, userId: request.userId, deletedAt: null, sourceRef: { startsWith: CODE_THREAD_PREFIX } }, select: { id: true } });
+    if (!thread) return reply.code(404).send({ error: "That thread is gone." });
+    const stopped = await stopTeam(app, request.userId, id);
+    if (stopped) await appendLedger({ userId: request.userId, actor: "me", action: "code.team_stop", taskId: id, payload: { runs: stopped } });
+    return { stopped };
   });
 
   /** Brings a thread back from the Bin. */
   app.post("/api/agent/threads/:id/restore", async (request, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const deletedAt = (await prisma.task.findFirst({ where: { id, userId: request.userId }, select: { deletedAt: true } }))?.deletedAt ?? null;
     const restored = await prisma.task.updateMany({ where: { id, userId: request.userId, deletedAt: { gte: binStart() }, sourceRef: { startsWith: CODE_THREAD_PREFIX } }, data: { deletedAt: null } });
     if (!restored.count) return reply.code(404).send({ error: "That thread is not in the Bin." });
+    // Its roles' threads deleted with it come back with it (roles/team-run.ts).
+    if (deletedAt) await restoreTeam(prisma, request.userId, id, deletedAt);
     sseHub.publish(request.userId, { event: "task", data: { id, action: "restore" } });
     return { ok: true };
   });
@@ -320,11 +351,14 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
     const steering = LIVE_TURN.has(active.status) || (active.status === "queued");
     const created = await createJob(prisma, request.userId, input, steering ? { context: { steer: { update: input.instructions } } } : {});
     if (!created) return reply.code(404).send({ error: "That thread is gone." });
+    // A message with the team off: the roles still at work stop (roles/team-run.ts).
+    await (await import("../roles/team-run.js")).afterTeamMessage(app, request.userId, created.jobId).catch((error: unknown) => request.log.warn({ err: error }, "could not stop the team's roles"));
     if (steering) {
       // What waited after the stopped turn now waits after this one.
       await prisma.workspaceJob.updateMany({ where: { continueFromJobId: active.id, status: "queued", id: { not: created.jobId } }, data: { continueFromJobId: created.jobId } });
       const now = await prisma.workspaceJob.findUnique({ where: { id: active.id }, select: { status: true, cancelRequestedAt: true } });
-      if (now && LIVE_TURN.has(now.status) && now.status !== "stopping" && !now.cancelRequestedAt) await stopJob(app, request.userId, active.id);
+      // The turn stops for the message; a team it leads keeps working.
+      if (now && LIVE_TURN.has(now.status) && now.status !== "stopping" && !now.cancelRequestedAt) await stopJob(app, request.userId, active.id, { team: false });
       await appendLedger({ userId: request.userId, actor: "me", action: "code.agent_steer", taskId: id, payload: { from: active.id, jobId: created.jobId } });
     }
     return { jobId: created.jobId, delivery: steering ? ("steered" as const) : ("queued" as const) };
