@@ -85,7 +85,8 @@ export async function answerForm(
       await ctx.event("decision", { question, options, recommended: fallback?.label ?? String(value), by: "unattended" });
     } else {
       await ctx.progress(`Waiting for your answer: ${question.slice(0, 80)}`);
-      const answer = await ask(ctx, { event: "question", toolName: "question", title: question.slice(0, 300), options: field.choices.map((choice) => choice.label), allowCustom: field.typed !== null, recommended: fallback?.label ?? null }, withdrawn);
+      // A form's default may be the server's, not the agent's: never one Ensemble picks for the person.
+      const answer = await ask(ctx, { event: "question", toolName: "question", title: question.slice(0, 300), options: field.choices.map((choice) => choice.label), allowCustom: field.typed !== null, recommended: fallback?.label ?? null, recommendedByAgent: false }, withdrawn);
       if (answer.decision === "expired") return { action: "cancel" };
       const given = answer.decision === "allow" ? text(answer.answer) : null;
       if (given === null) {

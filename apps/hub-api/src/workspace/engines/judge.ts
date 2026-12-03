@@ -305,7 +305,8 @@ async function questions(ctx: JobContext, input: Record<string, unknown>, withdr
     const options = (Array.isArray(item.options) ? item.options : [])
       .map((option) => (option && typeof option === "object" ? str((option as { label?: unknown }).label) : null))
       .filter((label): label is string => Boolean(label));
-    const recommended = options.find((label) => /\(recommended\)/i.test(label)) ?? options[0] ?? null;
+    const marked = options.find((label) => /\(recommended\)/i.test(label)) ?? null;
+    const recommended = marked ?? options[0] ?? null;
     if (ctx.job.unattended) {
       if (!recommended) return { decision: "deny", message: "Nobody is watching this run. Decide yourself and list the decision in your summary." };
       answers[question] = recommended;
@@ -314,7 +315,7 @@ async function questions(ctx: JobContext, input: Record<string, unknown>, withdr
       continue;
     }
     await ctx.progress(`Waiting for your answer: ${question.slice(0, 80)}`);
-    const answer = await askPerson(ctx, { event: "question", toolName: "question", title: question, options, allowCustom: true, recommended }, withdrawn);
+    const answer = await askPerson(ctx, { event: "question", toolName: "question", title: question, options, allowCustom: true, recommended, recommendedByAgent: Boolean(marked) }, withdrawn);
     if (answer.decision !== "allow" || !answer.answer) return { decision: "deny", message: "The person did not answer this question. Make a sensible choice, say which in your summary, and continue." };
     answers[question] = answer.answer;
   }

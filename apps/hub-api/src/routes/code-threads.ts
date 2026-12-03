@@ -225,7 +225,7 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
       const list = (saved.get(event.jobId) ?? []).filter((row) => !(row.kind === place.kind && row.id === place.id));
       saved.set(event.jobId, [...list, place]);
     }
-    // The thread's own requests: it answers them in place while open (lib/code-watch.ts).
+    // The thread's own requests, answered in place; asked while the person is here, they wait here first (workspace/ask-timers.ts).
     const asks = jobs.length
       ? await prisma.agentDecision.findMany({ where: { userId: request.userId, status: "pending", sessionId: { in: jobs.map((job) => job.id) }, expiresAt: { gt: new Date() } }, orderBy: { requestedAt: "asc" }, take: 20 })
       : [];
@@ -262,19 +262,20 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(204).send();
   });
 
-  /** The thread is open on a screen now: its requests are answered there, not in Needs me (lib/code-watch.ts). */
+  /** The thread is open on a screen now: what its agent asks meanwhile waits here first (workspace/ask-timers.ts). */
   app.post("/api/agent/threads/:id/watch", async (request, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     const { open } = z.object({ open: z.boolean().default(true) }).parse(request.body ?? {});
     const thread = await prisma.task.findFirst({ where: { id, userId: request.userId, deletedAt: null, sourceRef: { startsWith: CODE_THREAD_PREFIX } }, select: { id: true } });
     if (!thread) return reply.code(404).send({ error: "That thread is gone." });
-    const changed = await (open ? watchThread(request.userId, id) : unwatchThread(request.userId, id)).catch(() => false);
-    // Needs me reads again when the thread opens or closes: its requests leave it or come back.
-    if (changed) sseHub.publish(request.userId, { event: "decision", data: { thread: id, watched: open } });
+    await (open ? watchThread(request.userId, id) : unwatchThread(request.userId, id)).catch(() => false);
     return reply.code(204).send();
   });
 
-  /** The Code tab is in front of the person (`present`), or no longer: a thread's finished turn then notifies or not (lib/code-watch.ts). */
+  /**
+   * The Code tab is in front of the person (`present`), or no longer: a thread's finished turn then notifies or not,
+   * and a thread's ask waits in the thread first (lib/code-watch.ts).
+   */
   app.post("/api/agent/code-presence", async (request, reply) => {
     const { present } = z.object({ present: z.boolean().default(true) }).parse(request.body ?? {});
     await markCodePresent(request.userId, present).catch(() => undefined);

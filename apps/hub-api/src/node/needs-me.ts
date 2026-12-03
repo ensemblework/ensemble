@@ -17,7 +17,6 @@ import { loadSettings } from "../lib/settings.js";
 import { NODE_TOOL_DECISION } from "./device-tool-decisions.js";
 import { RUN_DECISION_CARD } from "./run-decisions.js";
 import { canAnswerDecision, closeStaleRunDecisions } from "../lib/decisions.js";
-import { withoutWatchedThreads } from "../lib/code-watch.js";
 import { waitingTaskIds } from "../lib/needs-me.js";
 import { ON_BOARD } from "../lib/node-tasks.js";
 import { isGuestIn } from "../sharing/context.js";
@@ -163,18 +162,19 @@ export const HUB_DECISION_LIMIT = 500;
 
 /**
  * Requests the Hub's Needs me lists (`GET /api/decisions?surface=hub`), oldest first: a node's own
- * requests stay on Node, and someone a space is shared with sees its runs' questions, not the owner's
- * own editors' prompts.
+ * requests stay on Node, someone a space is shared with sees its runs' questions, not the owner's
+ * own editors' prompts, and an ask still held in its Code tab thread waits there (workspace/ask-timers.ts).
  */
 export async function hubDecisionRows(prisma: PrismaClient, userId: string): Promise<AgentDecision[]> {
   await closeStaleRunDecisions(prisma, userId);
+  const now = new Date();
   // A request past its time is closed on the next sweep: it no longer waits.
   const rows = await prisma.agentDecision.findMany({
-    where: { userId, status: "pending", expiresAt: { gt: new Date() }, ...hubDecisionsWhere(), ...(isGuestIn(userId) ? { source: "ensemble" } : {}) },
+    where: { userId, status: "pending", expiresAt: { gt: now }, OR: [{ holdUntil: null }, { holdUntil: { lte: now } }], ...hubDecisionsWhere(), ...(isGuestIn(userId) ? { source: "ensemble" } : {}) },
     orderBy: { requestedAt: "asc" },
     take: HUB_DECISION_LIMIT,
   });
-  return withoutWatchedThreads(userId, await withoutHiddenNodeRequests(prisma, userId, rows));
+  return withoutHiddenNodeRequests(prisma, userId, rows);
 }
 
 /** How many of those requests wait for this person: the ones only someone else can answer show, but do not count. */

@@ -2,7 +2,8 @@
  * In-process scheduler (docs/05 §2): the fetch times each person set (paused
  * unless ENSEMBLE_SCHEDULED_FETCH=on), the Today calendar's 30-minute refresh
  * (calendar/sync.ts), the assistant's routines that are due (routines/service.ts), a daily retention pass, expiry of
- * editor decisions nobody answered, an hourly sweep of blobs nothing uses (jobs/blob-sweep.ts), and the
+ * editor decisions nobody answered, runs' asks whose hold in a Code tab thread ended and questions past their
+ * deadline (workspace/ask-timers.ts), an hourly sweep of blobs nothing uses (jobs/blob-sweep.ts), and the
  * inline asks' agent sessions 30 minutes after their last answer (assistant/ask-sessions.ts).
  *
  * One minute tick. A slot runs once per user per local day, recorded in
@@ -27,6 +28,7 @@ import { markSchedulerEnabled, markSchedulerTick } from "./scheduler-clock.js";
 import { runDueRoutines } from "../routines/service.js";
 import { sweepWhenDue } from "../workspace/session-cleanup.js";
 import { sweepAskSessions } from "../assistant/ask-sessions.js";
+import { sweepAskTimers } from "../workspace/ask-timers.js";
 import { retryAssistantSessionDeletes } from "../assistant/delete-chat.js";
 import { sendProjectDeletes } from "../workspace/project-delete.js";
 import { purgeMcpOAuth } from "../mcp-oauth/service.js";
@@ -71,6 +73,8 @@ async function tick(app: FastifyInstance): Promise<void> {
   await app.prisma.accountDeletionLog.deleteMany({ where: { expiresAt: { lte: new Date() } } });
   // Allow two days for late settlement across a UTC month boundary.
   await app.prisma.includedCreditBalance.deleteMany({ where: { period: { lt: new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 7) } } });
+  // Before expiry: a question answered at its deadline is answered before its card would expire.
+  await sweepAskTimers(app).catch((error: unknown) => app.log.error({ err: error }, "ask timer sweep failed"));
   await expireStale();
   await sweepExpiredDeviceLeases(app).catch((error: unknown) => app.log.error({ err: error }, "device lease sweep failed"));
   if (Date.now() - lastInteractionPurge > 86_400_000) {

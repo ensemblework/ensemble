@@ -1,8 +1,9 @@
 /**
- * Which threads of the Code tab's agent the person has open now (docs/16 §9). An open thread says so
- * every few seconds (`POST /api/agent/threads/:id/watch`); while it does, its agent's questions and
- * permission requests are answered in the thread itself and stay out of Needs me and its alerts. Once
- * the thread is closed (or the tab hidden) the mark lapses and they wait in Needs me as any other run's.
+ * Where the person is on the Code tab (docs/16 §9): which of its agent's threads they have open now, and
+ * whether the tab itself is in front of them. An open thread says so every few seconds
+ * (`POST /api/agent/threads/:id/watch`), the tab every 20 s (`POST /api/agent/code-presence`). A thread's
+ * question or permission asked while they are there waits in the thread before it goes to Needs me
+ * (workspace/ask-timers.ts); the tab also quiets a finished turn's notice (workspace/review-notice.ts).
  */
 import type { PrismaClient } from "@prisma/client";
 import { CODE_THREAD_PREFIX } from "./node-tasks.js";
@@ -46,48 +47,26 @@ export async function unwatchThread(userId: string, threadId: string): Promise<b
   return (await redis.del(key(userId, threadId))) > 0;
 }
 
-/** The threads among `threadIds` that are open now. Never throws: without Redis nothing is watched. */
-export async function watchedThreads(userId: string, threadIds: readonly string[]): Promise<Set<string>> {
-  const ids = [...new Set(threadIds.filter(Boolean))];
-  if (!ids.length) return new Set();
-  try {
-    const values = await redis.mget(...ids.map((id) => key(userId, id)));
-    return new Set(ids.filter((_, index) => values[index]));
-  } catch {
-    return new Set();
-  }
-}
-
 /** The task a run's request belongs to, as its detail names it. */
 export function decisionTaskId(row: { detail?: unknown }): string | null {
   const detail = row.detail && typeof row.detail === "object" ? (row.detail as { taskId?: unknown }) : null;
   return typeof detail?.taskId === "string" ? detail.taskId : null;
 }
 
-/** Requests whose thread is open now are left out: the thread shows them. */
-export async function withoutWatchedThreads<T extends { detail?: unknown }>(userId: string, rows: T[]): Promise<T[]> {
-  if (!rows.length) return rows;
-  const watched = await watchedThreads(userId, rows.map(decisionTaskId).filter((id): id is string => Boolean(id)));
-  if (!watched.size) return rows;
-  return rows.filter((row) => {
-    const taskId = decisionTaskId(row);
-    return !taskId || !watched.has(taskId);
-  });
-}
-
-/** True while the thread a request belongs to is open: no Needs me alert for it. */
+/** True while the thread is open on a screen. Never throws: without Redis nothing is watched. */
 export async function isWatched(userId: string, threadId: string | null | undefined): Promise<boolean> {
   if (!threadId) return false;
-  return (await watchedThreads(userId, [threadId])).has(threadId);
+  try {
+    return Boolean(await redis.get(key(userId, threadId)));
+  } catch {
+    return false;
+  }
 }
 
-/**
- * How a run's new request alerts the person when the run is a turn of a Code tab thread: not at all
- * while the thread is open (it asks there), else with a link that opens the thread. Null for other runs.
- */
-export async function threadAlert(prisma: Pick<PrismaClient, "task">, userId: string, taskId: string | null | undefined): Promise<{ quiet: boolean; url: string } | null> {
+/** The link that opens a Code tab thread, when the run's task is one. Null for other runs. */
+export async function threadUrl(prisma: Pick<PrismaClient, "task">, userId: string, taskId: string | null | undefined): Promise<string | null> {
   if (!taskId) return null;
   const task = await prisma.task.findFirst({ where: { id: taskId, userId }, select: { sourceRef: true } }).catch(() => null);
   if (!task?.sourceRef.startsWith(CODE_THREAD_PREFIX)) return null;
-  return { quiet: await isWatched(userId, taskId), url: `/code?view=agent&thread=${encodeURIComponent(taskId)}` };
+  return `/code?view=agent&thread=${encodeURIComponent(taskId)}`;
 }

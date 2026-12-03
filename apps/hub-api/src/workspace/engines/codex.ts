@@ -112,7 +112,8 @@ export async function answerCodex(
       const answers: Record<string, { answers: string[] }> = {};
       for (const item of questions) {
         const options = (item.options ?? []).map((option) => option.label).filter(Boolean);
-        const recommended = options.find((label) => /\(recommended\)/i.test(label)) ?? options[0] ?? null;
+        const marked = options.find((label) => /\(recommended\)/i.test(label)) ?? null;
+        const recommended = marked ?? options[0] ?? null;
         if (ctx.job.unattended) {
           if (recommended) {
             answers[item.id] = { answers: [recommended] };
@@ -121,7 +122,7 @@ export async function answerCodex(
           }
           continue;
         }
-        const answer = await ask(ctx, { event: "question", toolName: "question", title: item.question, options, allowCustom: item.isOther !== false, recommended });
+        const answer = await ask(ctx, { event: "question", toolName: "question", title: item.question, options, allowCustom: item.isOther !== false, recommended, recommendedByAgent: Boolean(marked) });
         if (answer.decision === "allow" && answer.answer) answers[item.id] = { answers: [answer.answer] };
       }
       return { answers };

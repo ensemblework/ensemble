@@ -96,6 +96,8 @@ const RULES: Rule[] = [
   ["POST", "/api/agent/jobs/:id/retry", "runner"],
   ["POST", "/api/agent/jobs/:id/stop", "runner"],
   ["POST", "/api/decisions/:id/decide", "runner"],
+  // Decided for you: whoever could have answered the question clears it (routes/decisions.ts).
+  ["POST", "/api/decisions/:id/dismiss", "runner"],
   ["GET", "/api/agent/*", "shared"],
   ["GET", "/api/approvals", "shared"],
   ["GET", "/api/decisions", "shared"],
