@@ -151,3 +151,24 @@ test("the Nodes shelf is read again when a turn or a run starts or ends, once a 
     Object.defineProperty(globalThis, "EventSource", { configurable: true, writable: true, value: oldEvents });
   }
 });
+
+test("a long burst of turns and runs cannot put the shelf off: a read within the wait of the first event, and one after the last", async () => {
+  const { invalidateThrottled } = await import("@/lib/invalidate");
+  const client = new QueryClient();
+  const reads: number[] = [];
+  const start = Date.now();
+  client.invalidateQueries = (async () => { reads.push(Date.now() - start); }) as typeof client.invalidateQueries;
+  // An event every 40 ms for 400 ms, with a 100 ms wait.
+  for (let at = 0; at <= 400; at += 40) {
+    invalidateThrottled(client, ["throttle-test"], 100);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+  }
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  assert.ok(reads[0]! < 200, `first read ${reads[0]} ms after the first event`);
+  assert.ok(reads.length >= 4, `read every wait while the burst lasts: ${reads.join(", ")}`);
+  const last = reads.at(-1)!;
+  assert.ok(last >= 400, `a read after the last event: ${reads.join(", ")}`);
+  const settled = reads.length;
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.equal(reads.length, settled, "then nothing more");
+});

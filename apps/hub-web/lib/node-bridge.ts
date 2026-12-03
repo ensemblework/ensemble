@@ -76,27 +76,51 @@ export function nodePath(path: unknown): string | null {
 }
 
 /**
- * The Hub's signed-in pages `open` may go to, all in the `(hub)` route group: never a sign-in, sign-up, recovery,
- * device-approval, consent or public-link page, setup, nor the Nodes tab itself.
+ * The Hub's signed-in pages `open` shows in this tab, all in the `(hub)` route group (`node-bridge.test.ts` walks it:
+ * each of its pages is here or in `OPEN_EXCLUDED`).
  */
 export const OPEN_EXACT: ReadonlySet<string> = new Set([
-  "/today", "/board", "/needs-me", "/runs", "/workspace", "/context", "/skills", "/code", "/code/review", "/metrics", "/meetings",
-  "/routines", "/recap", "/completed", "/trash", "/connect", "/settings", "/spaces", "/shared", "/shared-by-me", "/diagrams", "/plots",
-  "/files", "/pages", "/marketplace", "/projects", "/tasks",
+  "/today", "/morning-brief", "/board", "/needs-me", "/runs", "/workspace", "/context", "/skills", "/code", "/code/review", "/metrics",
+  "/meetings", "/routines", "/recap", "/completed", "/trash", "/connect", "/settings", "/spaces", "/shared", "/shared-by-me", "/diagrams",
+  "/plots", "/files", "/pages", "/marketplace", "/projects", "/tasks",
 ]);
 /** One record under a page of the same group (`/files/<id>`). */
 export const OPEN_RECORDS: readonly string[] = ["/tasks/", "/pages/", "/files/", "/projects/", "/plots/", "/diagrams/", "/connect/", "/marketplace/"];
+/**
+ * `(hub)` pages `open` does not show in this tab: setup, the not-found pages and the catch-all open in a new tab, and
+ * the Nodes tab is where the link came from (its own pages move the frame instead).
+ */
+export const OPEN_EXCLUDED: ReadonlySet<string> = new Set(["/start", "/welcome", "/spaces/new", "/lost", "/unavailable", "/[...slug]", "/nodes", "/nodes/[...path]"]);
+/** Sign-in, sign-up, recovery, device approval and consent: never opened from Node, in any tab. */
+export const OPEN_REFUSED: readonly string[] = ["/login", "/signup", "/forgot", "/reset", "/verify", "/link", "/oauth"];
 
 function openable(pathname: string): boolean {
   if (OPEN_EXACT.has(pathname)) return true;
   return OPEN_RECORDS.some((prefix) => pathname.startsWith(prefix) && pathname.length > prefix.length && !pathname.slice(prefix.length).includes("/"));
 }
 
-/** A Hub page `open` may go to: Hub-relative, on the Hub's own origin, one of its signed-in pages (`OPEN_EXACT`, `OPEN_RECORDS`). */
-export function hubPath(path: unknown, hubOrigin: string): string | null {
+/** Where a link in Node to Ensemble opens: this tab's router, a new tab, or nowhere. */
+export type OpenTarget = { in: "hub"; path: string } | { in: "new-tab"; url: string };
+
+/**
+ * `open`'s path, Hub-relative and on the Hub's own origin: a signed-in page in this tab (Ensemble's home `/` is Today);
+ * sign-in, recovery, device approval and consent nowhere; any other page of the Hub (a public link `/p/<slug>`, an
+ * item shared with you `/shared/<id>`, setup) in a new tab, so a click is never a dead one.
+ */
+export function openTarget(path: unknown, hubOrigin: string): OpenTarget | null {
   const url = samePath(path, hubOrigin);
-  if (!url || !openable(url.pathname)) return null;
-  return `${url.pathname}${url.search}${url.hash}`;
+  if (!url) return null;
+  const tail = `${url.search}${url.hash}`;
+  if (url.pathname === "/") return { in: "hub", path: "/today" };
+  if (OPEN_REFUSED.some((route) => url.pathname === route || url.pathname.startsWith(`${route}/`))) return null;
+  if (openable(url.pathname) || isNodesPath(url.pathname)) return { in: "hub", path: `${url.pathname}${tail}` };
+  return { in: "new-tab", url: url.toString() };
+}
+
+/** `openTarget` when it stays in this tab: the Hub path, or null. */
+export function hubPath(path: unknown, hubOrigin: string): string | null {
+  const target = openTarget(path, hubOrigin);
+  return target?.in === "hub" ? target.path : null;
 }
 
 /** Query keys the Hub acts on wherever they appear (a space to open, a peek, a search match): never taken from Node's address. */

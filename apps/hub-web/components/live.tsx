@@ -6,7 +6,7 @@ import { HUB_API, api } from "@/lib/api";
 import { loadFailureKind } from "@/lib/load-failure";
 import { isSilentCancellation } from "@/lib/fetch-cancel";
 import { LIVE_OPENED_EVENT, LIVE_REOPENED_EVENT, PAGE_STEPS_EVENT, eventSourceInit, eventsStreamUrl } from "@/lib/events";
-import { invalidateSoon, invalidateWhereSoon } from "@/lib/invalidate";
+import { invalidateSoon, invalidateThrottled, invalidateWhereSoon } from "@/lib/invalidate";
 import { fileListOrRecord } from "@/lib/api-files";
 import { notify, notifyDecision } from "@/lib/notify";
 import { presenceStore } from "@/lib/presence";
@@ -37,7 +37,7 @@ export function refreshActedKey(client: QueryClient, key: string): void {
   else invalidateSoon(client, [key]);
 }
 
-/** How long a burst of activity starts and ends waits before the Nodes shelf is read again. */
+/** The longest a turn's or run's start or end waits before the Nodes shelf is read again. */
 export const SHELF_WAIT_MS = 1500;
 
 /** An activity change that can move the Nodes shelf: a turn (`assistant:`) or a run (`job:`) starting or ending. */
@@ -172,10 +172,10 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         });
       }
       // A turn or a run started or ended: the Nodes shelf item's faces and counts may have moved. Its steps in between
-      // change neither, and a burst of starts and ends is read once.
+      // change neither; a burst is read 1.5 s after its first event, then again after its last.
       source.addEventListener("activity.changed", (event) => {
         try {
-          if (shelfMoved(JSON.parse((event as MessageEvent<string>).data))) invalidateSoon(client, NODE_SHELF_KEY, SHELF_WAIT_MS);
+          if (shelfMoved(JSON.parse((event as MessageEvent<string>).data))) invalidateThrottled(client, NODE_SHELF_KEY, SHELF_WAIT_MS);
         } catch {
           // ignore malformed frames
         }

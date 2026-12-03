@@ -116,6 +116,24 @@ test("GET /api/node/shelf: the account's top three faces, what waits, who works;
   assert.equal((await h.app.inject({ url: "/api/node/shelf" })).statusCode, 401);
 });
 
+test("the shelf counts a run by its job's own state, not the poller's copy of it a few seconds behind", async () => {
+  const owner = await person();
+  const made = await createNode(owner, "developer");
+  const task = await h.prisma.task.create({ data: { userId: owner.id, title: "Ship it", owner: "agent", status: "in_progress", createdBy: "agent" } });
+  const job = (status: "running" | "succeeded" | "waiting_approval") => h.prisma.workspaceJob.create({ data: { userId: owner.id, taskId: task.id, kind: "code", provider: "codex", model: "default", status, executionMode: "sandbox" } });
+  const run = (jobId: string, status: string) => h.prisma.nodeRun.create({ data: { userId: owner.id, nodeId: made.node.id, roomId: made.room.id, jobId, taskId: task.id, status } });
+  const ended = await job("succeeded");
+  await run(ended.id, "running");
+  const read = async () => json(await owner.inject({ url: "/api/node/shelf" })) as { working: number; needsYou: number };
+  assert.equal((await read()).working, 0, "the run ended though the poller has not seen it yet");
+  const started = await job("running");
+  await run(started.id, "queued");
+  assert.equal((await read()).working, 1, "the run started though the poller still says queued");
+  const asking = await job("waiting_approval");
+  await run(asking.id, "running");
+  assert.equal((await read()).needsYou, 1, "a run waiting on its owner, by its job");
+});
+
 test("a node's run in the top bar names its node and opens its chat; another account's run does not", async () => {
   const owner = await person();
   const made = await createNode(owner, "researcher");

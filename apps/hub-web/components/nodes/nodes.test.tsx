@@ -93,10 +93,20 @@ test("the frame host: a deep link frames its page, hello gets init, the frame's 
     assert.equal(`${window.location.pathname}${window.location.search}`, "/nodes/r/xyz");
     assert.equal(document.title, "Atlas · Nodes");
 
-    await say({ type: "open", path: "/files/f1" });
-    await say({ type: "open", path: "//evil.test/files/f1" });
-    await say({ type: "open", path: "/no-such-page" });
-    assert.deepEqual(pushed, ["/files/f1"]);
+    const opened: Array<[string, string, string]> = [];
+    const windowOpen = window.open;
+    window.open = ((url: string, target: string, features: string) => { opened.push([url, target, features]); return null; }) as typeof window.open;
+    try {
+      await say({ type: "open", path: "/files/f1" });
+      await say({ type: "open", path: "/" });
+      await say({ type: "open", path: "//evil.test/files/f1" });
+      await say({ type: "open", path: "/link?code=ABCD-EFGH" });
+      await say({ type: "open", path: "/p/public-link-slug" });
+    } finally {
+      window.open = windowOpen;
+    }
+    assert.deepEqual(pushed, ["/files/f1", "/today"], "signed-in pages in this tab; Ensemble's home is Today");
+    assert.deepEqual(opened, [[`${window.location.origin}/p/public-link-slug`, "_blank", "noopener"]], "a public link in a new tab; device approval nowhere");
 
     await say({ type: "attention", needsYou: 4, working: 2, unread: 1 });
     assert.equal(client.getQueryData<NodeShelf>(["node-shelf"])?.needsYou, 4);

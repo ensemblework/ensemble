@@ -1,20 +1,22 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  HUB_RESERVED_PARAMS,
+  OPEN_EXACT,
+  OPEN_EXCLUDED,
+  OPEN_RECORDS,
+  addressedPath,
   frameSrc,
   guestOrigin,
   guestPathFor,
-  HUB_RESERVED_PARAMS,
-  OPEN_EXACT,
-  addressedPath,
-  OPEN_RECORDS,
   hostMessage,
   hubAddressFor,
   hubPath,
   hubPathFor,
   isNodesPath,
+  openTarget,
   nodePath,
   nodesTitle,
   readGuestMessage,
@@ -56,33 +58,57 @@ test("messages count only from Node's exact origin and frame, in contract v1's s
   assert.deepEqual(from(guest("signed-out")), { type: "signed-out" });
 });
 
-test("open goes only to the Hub's own app routes", () => {
+test("open: signed-in pages in this tab, other Hub pages in a new tab, sign-in and consent nowhere", () => {
   for (const [path, expected] of [
     ["/files/abc", "/files/abc"],
     ["/tasks/x?openSpace=y", "/tasks/x?openSpace=y"],
     ["/settings?tab=connections#devices", "/settings?tab=connections#devices"],
     ["/today", "/today"],
+    ["/morning-brief", "/morning-brief"],
     ["/pages/p1", "/pages/p1"],
-    ["/board", "/board"],
+    ["/board?board=b1", "/board?board=b1"],
+    // Ensemble's home is Today; a link to the Nodes tab moves the frame itself.
+    ["/", "/today"],
+    ["/nodes/r/abc", "/nodes/r/abc"],
   ] as const) {
+    assert.deepEqual(openTarget(path, HUB), { in: "hub", path: expected }, path);
     assert.equal(hubPath(path, HUB), expected, path);
   }
-  for (const bad of ["//evil.test/files/abc", "https://evil.test/today", "javascript:alert(1)", "files/abc", "/\\evil.test", "/no-such-page", "/files/abc/more", "/today\n", "", 7, null]) {
-    assert.equal(hubPath(bad, HUB), null, String(bad));
+  // Any other page of the Hub opens in a new tab, so a click is never a dead one.
+  for (const page of ["/p/abcdefghijklmnopqrstuvwxyz", "/shared/item-1", "/start", "/welcome", "/spaces/new", "/lost", "/unavailable", "/missing", "/no-such-page", "/files/abc/more"]) {
+    assert.deepEqual(openTarget(page, HUB), { in: "new-tab", url: `${HUB}${page}` }, page);
+    assert.equal(hubPath(page, HUB), null, page);
   }
-  // Ensemble's own sign-in, recovery, device approval, consent, public links and setup are not Node's to open.
-  for (const outside of ["/", "/login?next=/today", "/signup", "/forgot", "/reset", "/verify", "/link?code=ABCD-EFGH", "/oauth?request=x", "/p/abcdefghijklmnopqrstuvwxyz", "/shared/item-1", "/start", "/welcome", "/spaces/new", "/lost", "/unavailable", "/missing", "/nodes", "/nodes/r/abc"]) {
-    assert.equal(hubPath(outside, HUB), null, outside);
+  // Sign-in, sign-up, recovery, device approval and consent are never Node's to open.
+  for (const refused of ["/login?next=/today", "/signup", "/forgot", "/reset", "/verify", "/link?code=ABCD-EFGH", "/oauth?request=x", "/oauth/consent"]) {
+    assert.equal(openTarget(refused, HUB), null, refused);
+  }
+  for (const bad of ["//evil.test/files/abc", "https://evil.test/today", "javascript:alert(1)", "files/abc", "/\\evil.test", "/today\n", "", 7, null]) {
+    assert.equal(openTarget(bad, HUB), null, String(bad));
   }
 });
 
-test("open's pages are all in the signed-in (hub) route group", () => {
+/** Every page of the `(hub)` route group, as a route: `/files/[id]` for one record, `/nodes/[...path]` for a catch-all. */
+function hubPages(dir: string, base = ""): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    if (!entry.isDirectory()) return entry.name === "page.tsx" ? [base || "/"] : [];
+    const part = entry.name.startsWith("(") ? "" : `/${entry.name}`;
+    return hubPages(join(dir, entry.name), `${base}${part}`);
+  });
+}
+
+test("every (hub) page is either opened in this tab or deliberately not; a new one fails here until it is one of them", () => {
   const hub = join(import.meta.dirname, "../app/(hub)");
-  for (const route of OPEN_EXACT) assert.ok(existsSync(join(hub, route, "page.tsx")), route);
-  for (const prefix of OPEN_RECORDS) {
-    const dir = join(hub, prefix);
-    assert.ok(readdirSync(dir).some((name) => /^\[[a-z]+\]$/i.test(name) && existsSync(join(dir, name, "page.tsx"))), prefix);
+  const pages = hubPages(hub);
+  assert.ok(pages.includes("/today") && pages.includes("/files/[id]") && pages.includes("/nodes/[...path]"), pages.join(" "));
+  for (const route of pages) {
+    const record = /^(.*\/)\[[a-z]+\]$/i.exec(route)?.[1];
+    const placed = OPEN_EXACT.has(route) || (record !== undefined && OPEN_RECORDS.includes(record)) || OPEN_EXCLUDED.has(route);
+    assert.ok(placed, `${route}: add it to OPEN_EXACT or OPEN_RECORDS (lib/node-bridge.ts), or to OPEN_EXCLUDED`);
   }
+  // And nothing listed is gone.
+  for (const route of [...OPEN_EXACT, ...OPEN_EXCLUDED]) assert.ok(pages.includes(route), `${route} is not a (hub) page`);
+  for (const prefix of OPEN_RECORDS) assert.ok(pages.some((route) => route.startsWith(prefix) && /^\[[a-z]+\]$/i.test(route.slice(prefix.length))), prefix);
 });
 
 test("Hub addresses under /nodes and Node pages map both ways; a deep link frames its page", () => {

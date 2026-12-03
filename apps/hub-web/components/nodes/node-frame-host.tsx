@@ -19,9 +19,9 @@ import {
   guestPathFor,
   hostMessage,
   hubAddressFor,
-  hubPath,
   isNodesPath,
   nodesTitle,
+  openTarget,
   readGuestMessage,
   standaloneUrl,
   themeMode,
@@ -109,8 +109,10 @@ export default function NodeFrameHost({ active }: { active: boolean }) {
         follow(message.path, message.title ?? "");
         return;
       case "open": {
-        const path = hubPath(message.path, window.location.origin);
-        if (path) router.push(path);
+        const target = openTarget(message.path, window.location.origin);
+        if (target?.in === "hub") router.push(target.path);
+        // The click in the frame still counts as the person's: a new tab opens.
+        else if (target) window.open(target.url, "_blank", "noopener");
         return;
       }
       case "attention":

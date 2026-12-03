@@ -11,7 +11,9 @@ import { nodeWebOrigin } from "../lib/node-origin.js";
 export const SHELF_FACES = 3;
 
 /** Run states that mean a node's session is at work on a computer. */
-const AT_WORK = ["claimed", "running"];
+const AT_WORK = new Set(["claimed", "running"]);
+/** A run not over yet, as the poller last saw it (node/runs.ts); its job says where it is now. */
+const UNDER_WAY = ["queued", "claimed", "running", "stopping", "waiting_approval"];
 
 export type ShelfNode = { id: string; name: string; avatar: unknown; paused: boolean };
 export type NodeShelf = { nodeUrl: string | null; nodes: ShelfNode[]; total: number; needsYou: number; working: number };
@@ -45,20 +47,26 @@ export async function nodeShelf(prisma: PrismaClient, accountId: string, pending
   // Most accounts have no nodes: nothing else to read.
   if (!nodes.length) return { nodeUrl: nodeWebOrigin(), nodes: [], total: 0, needsYou: 0, working: 0 };
   const ids = nodes.map((node) => node.id);
-  const [cards, waiting, busyRuns, busyTurns, dms] = await Promise.all([
+  const [cards, runs, busyTurns, dms] = await Promise.all([
     pending(),
-    prisma.nodeRun.findMany({ where: { userId: accountId, status: "waiting_approval" }, select: { jobId: true }, take: 100 }),
-    prisma.nodeRun.findMany({ where: { userId: accountId, status: { in: AT_WORK } }, select: { nodeId: true }, take: 100 }),
+    prisma.nodeRun.findMany({ where: { userId: accountId, status: { in: UNDER_WAY } }, select: { jobId: true, nodeId: true, status: true }, take: 100 }),
     prisma.nodeTurn.findMany({ where: { userId: accountId, status: "running" }, select: { nodeId: true }, take: 100 }),
     prisma.nodeRoomMember.findMany({ where: { nodeId: { in: ids }, room: { kind: "dm", userId: accountId, archivedAt: null } }, select: { nodeId: true, room: { select: { lastMessageAt: true } } } }),
   ]);
+  // The poller's copy of a run's state lags its job by a few seconds: the job's own state, read by id, is what the
+  // Hub's activity event just said (a run that ended is no longer at work).
   const spoke = new Map<string, Date | null>();
   for (const row of dms) if (row.nodeId && time(row.room.lastMessageAt) > time(spoke.get(row.nodeId) ?? null)) spoke.set(row.nodeId, row.room.lastMessageAt);
   // A node whose DM has no message yet falls back to its latest turn: only those are read, so this is usually skipped.
   const quiet = ids.filter((id) => !spoke.has(id));
-  const turns = quiet.length
-    ? await prisma.nodeTurn.groupBy({ by: ["nodeId"], where: { nodeId: { in: quiet } }, _max: { createdAt: true } })
-    : [];
+  const [jobs, turns] = await Promise.all([
+    runs.length ? prisma.workspaceJob.findMany({ where: { id: { in: runs.map((run) => run.jobId) } }, select: { id: true, status: true } }) : [],
+    quiet.length ? prisma.nodeTurn.groupBy({ by: ["nodeId"], where: { nodeId: { in: quiet } }, _max: { createdAt: true } }) : [],
+  ]);
+  const live = new Map(jobs.map((job) => [job.id, job.status]));
+  const now = runs.map((run) => ({ ...run, status: live.get(run.jobId) ?? run.status }));
+  const waiting = now.filter((run) => run.status === "waiting_approval");
+  const busyRuns = now.filter((run) => AT_WORK.has(run.status));
   const turned = new Map(turns.map((row) => [row.nodeId, row._max.createdAt]));
   const top = nodes
     .map((node) => ({ node, createdAt: node.createdAt, spoke: spoke.get(node.id) ?? null, turned: turned.get(node.id) ?? null }))
