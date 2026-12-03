@@ -7,6 +7,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "@/components/toast";
 import { Empty, QueryError, SkeletonRows, Tag, Toggle, cx } from "@/components/ui";
 import { api, type SkillRecord, type SkillSummary } from "@/lib/api";
+import { RequestCancelledError } from "@/lib/fetch-cancel";
 import { ShareButton } from "@/components/sharing/share-dialog";
 import { dateTime, plural, relative } from "@/lib/format";
 import { askText } from "@/components/ask-dialog";
@@ -235,6 +236,10 @@ function FieldSave({ skill, field, label, placeholder, className }: { skill: Ski
  * Each save is compared with the copy the editor started from (`base`: the copy it read or took last, or the
  * answer to its own save or restore), never with a copy read while typing waits: text changed elsewhere in
  * the meantime then goes to the person to choose (409 `SAVE_CONFLICT`) instead of being written over.
+ * Saves and restores go one at a time, in the order asked.
+ *
+ * Closing the tab cancels saves on their way (`installFetchGuards`): the newest text not yet saved then goes
+ * as a keepalive request without a base, also for a skill the person already left.
  */
 export function useSkillBody(skill: SkillRecord) {
   const client = useQueryClient();
@@ -246,8 +251,10 @@ export function useSkillBody(skill: SkillRecord) {
   const pending = useRef<string | null>(null);
   /** Sent and not yet answered. */
   const sending = useRef(0);
+  /** The newest text handed to a save that has not answered, and that save. */
+  const newest = useRef<{ value: string; sent: Promise<unknown> } | null>(null);
   const base = useRef(skill);
-  /** Saves go one at a time, so each is compared with the answer to the one before. */
+  /** Saves and restores go one at a time, each compared with the answer to the one before. */
   const queue = useRef<Promise<unknown>>(Promise.resolve());
 
   useEffect(() => {
@@ -260,15 +267,26 @@ export function useSkillBody(skill: SkillRecord) {
   }, [skill]);
 
   const id = skill.id;
-  const saveBody = useCallback((value: string) => {
+  const enqueue = useCallback(<T extends { skill: SkillRecord }>(request: () => Promise<T>): Promise<T> => {
     const sent = queue.current.then(async () => {
-      const result = await api.saveSkillBody(id, value, base.current);
+      const result = await request();
       if (!olderThan(result.skill, base.current)) base.current = result.skill;
       return result;
     });
     queue.current = sent.catch(() => undefined);
     return sent;
-  }, [id]);
+  }, []);
+  const saveBody = useCallback((value: string) => {
+    const sent = enqueue(() => api.saveSkillBody(id, value, base.current));
+    const entry = { value, sent };
+    newest.current = entry;
+    // Answered, or refused: the text is saved, or waits again in `pending`. Cancelled (the tab closing): still the newest.
+    const settle = (error?: unknown) => {
+      if (newest.current === entry && !(error instanceof RequestCancelledError)) newest.current = null;
+    };
+    sent.then(() => settle(), settle);
+    return sent;
+  }, [enqueue, id]);
 
   const save = useMutation({
     mutationFn: saveBody,
@@ -276,8 +294,10 @@ export function useSkillBody(skill: SkillRecord) {
       sending.current += 1;
       setState("saving");
     },
-    onSuccess: (result) => {
+    onSuccess: (result, value) => {
       sending.current -= 1;
+      // Put back by an earlier save that failed: this one saved it.
+      if (pending.current === value) pending.current = null;
       if (pending.current === null && sending.current === 0) {
         // The text saved: the typing, or the saved copy when the person chose to keep that one.
         setBody(base.current.body);
@@ -287,10 +307,11 @@ export function useSkillBody(skill: SkillRecord) {
     },
     onError: (error, value) => {
       sending.current -= 1;
-      // Waiting again, so leaving the skill or the page sends it. Newer typing already holds the whole body.
-      if (pending.current === null) pending.current = value;
+      // Waiting again, so leaving the skill or the page sends it: the newest text handed to a save (a later
+      // save may be queued behind this one), unless newer typing already waits.
+      if (pending.current === null) pending.current = newest.current?.value ?? value;
       setState("dirty");
-      toast((error as Error).message, { tone: "error" });
+      if (!(error instanceof RequestCancelledError)) toast((error as Error).message, { tone: "error" });
     },
   });
   const send = useCallback(() => {
@@ -308,12 +329,12 @@ export function useSkillBody(skill: SkillRecord) {
   };
 
   // Leaving: what is typed is saved, not dropped (another skill opened, the tab hidden or closed).
-  const leaving = useRef({ client, toast, saveBody });
-  leaving.current = { client, toast, saveBody };
+  const leaving = useRef({ client, toast });
+  leaving.current = { client, toast };
   useEffect(() => {
     const leave = () => {
       window.clearTimeout(timer.current);
-      const value = pending.current;
+      const value = pending.current ?? newest.current?.value ?? null;
       pending.current = null;
       if (value !== null) api.saveSkillOnLeave(id, value);
     };
@@ -323,20 +344,36 @@ export function useSkillBody(skill: SkillRecord) {
       window.clearTimeout(timer.current);
       const value = pending.current;
       pending.current = null;
-      const { client: queries, toast: notify, saveBody: saveLast } = leaving.current;
-      if (value !== null) void saveLast(value).then((result) => applySkill(queries, result.skill), (error: Error) => notify(error.message, { tone: "error" }));
+      const { client: queries, toast: notify } = leaving.current;
+      if (value !== null) {
+        void saveBody(value).then((result) => applySkill(queries, result.skill), (error: Error) => {
+          if (!(error instanceof RequestCancelledError)) notify(error.message, { tone: "error" });
+        });
+      }
+      // A save still on its way or queued: if the tab closes first, its text goes as a keepalive request.
+      const left = newest.current;
+      if (!left) return;
+      const late = () => api.saveSkillOnLeave(id, left.value);
+      window.addEventListener("pagehide", late, { once: true });
+      const done = () => window.removeEventListener("pagehide", late);
+      left.sent.then(done, (error: unknown) => {
+        if (!(error instanceof RequestCancelledError)) done();
+      });
     };
-  }, [id]);
+  }, [id, saveBody]);
 
   const restore = useMutation({
     mutationFn: (version: number) => {
-      // The restored text replaces the editor: typing waiting to be saved must not write over it.
+      // The restored text replaces the editor: typing waiting to be saved must not write over it. Typing
+      // already handed to a save goes first; the version on screen is then that save's answer.
       window.clearTimeout(timer.current);
       pending.current = null;
-      return api.restoreSkill(skill.id, version, skill.version);
+      return enqueue(() => api.restoreSkill(id, version, base.current.version));
     },
     onSuccess: (result) => {
-      if (!olderThan(result.skill, base.current)) base.current = result.skill;
+      // Typing while the restore waited its turn was on the text it replaces.
+      window.clearTimeout(timer.current);
+      pending.current = null;
       setBody(result.skill.body);
       setState("saved");
       applySkill(client, result.skill);

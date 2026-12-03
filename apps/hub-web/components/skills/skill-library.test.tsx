@@ -5,7 +5,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { SkillRecord, SkillSummary } from "@/lib/api";
-import { beginNavigation } from "@/lib/fetch-cancel";
+import { abortAll, beginNavigation, resetFetchCancelState } from "@/lib/fetch-cancel";
 import { ToastProvider } from "../toast.js";
 import { answerSaveChoice, pendingSaveChoice } from "@/lib/save-conflict";
 import { SAVE_DELAY_MS, SkillDetail, SkillList, SkillPane, matchSkills, skillOrigin, stableOrder } from "./skill-library.js";
@@ -37,14 +37,14 @@ function skill(over: Partial<SkillRecord> = {}): SkillRecord {
 /** A list row (`?view=list`): no text or versions. */
 const row = (over: Partial<SkillRecord> = {}): SkillSummary => summaryOf(skill(over));
 
-type Call = { method: string; path: string; body: unknown };
-function stubFetch(answer: (call: Call) => Response | Promise<Response> | undefined) {
+type Call = { method: string; path: string; body: unknown; keepalive?: boolean };
+function stubFetch(answer: (call: Call, init?: RequestInit) => Response | Promise<Response> | undefined) {
   const calls: Call[] = [];
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const call = { method: init?.method ?? "GET", path: String(input).replace(/^.*\/api\//, "/api/"), body: init?.body ? JSON.parse(String(init.body)) : undefined };
+    const call = { method: init?.method ?? "GET", path: String(input).replace(/^.*\/api\//, "/api/"), body: init?.body ? JSON.parse(String(init.body)) : undefined, ...(init?.keepalive ? { keepalive: true } : {}) };
     calls.push(call);
-    return answer(call) ?? json({ shares: [] });
+    return answer(call, init) ?? json({ shares: [] });
   }) as typeof fetch;
   return { calls, restore: () => { globalThis.fetch = original; } };
 }
@@ -306,7 +306,8 @@ const buttonOf = (host: HTMLElement, text: string) => {
   const buttons = [...host.querySelectorAll("button")];
   return buttons.find((button) => button.textContent === text) ?? buttons.find((button) => button.textContent?.includes(text))!;
 };
-const bodySaves = (calls: Call[]) => calls.filter((call) => call.method === "PATCH" && "body" in (call.body as object)).map((call) => call.body as { body: string; _base?: { body: string } });
+const bodySaves = (calls: Call[]) => calls.filter((call) => call.method === "PATCH" && !call.keepalive && "body" in (call.body as object)).map((call) => call.body as { body: string; _base?: { body: string } });
+const keepalives = (calls: Call[]) => calls.filter((call) => call.keepalive).map((call) => [call.path, call.body]);
 /** A chooser left open by a failed assertion must not reach the next test. */
 const closeChoices = () => { while (pendingSaveChoice()) answerSaveChoice(null); };
 
@@ -494,6 +495,146 @@ test("a toggle made while an autosave is on its way stays as toggled when the au
     assert.equal(saveState(view.host), "Saved");
     assert.equal(editorOf(view.host).value, typed);
   } finally {
+    fetch.restore();
+    await view.done();
+  }
+});
+
+/**
+ * A Hub API for the tab-closing tests: `held` saves hang until released, and once `closing` is set no
+ * request answers (the page is going); a cancelled request fails as the browser's would.
+ */
+function closingApi(server: ReturnType<typeof skillServer>, held: (body: string) => boolean) {
+  let closing = false;
+  let release: (() => void) | undefined;
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  const fetch = stubFetch((call, init) => {
+    if (call.keepalive || call.method !== "PATCH") return server.answer(call);
+    const hangs = closing || held((call.body as { body: string }).body);
+    if (!hangs) return server.answer(call);
+    return new Promise<Response>((resolve, reject) => {
+      init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason));
+      if (!closing) void released.then(() => resolve(server.answer(call)!));
+    });
+  });
+  return {
+    fetch,
+    release: () => release!(),
+    close() { closing = true; },
+    /** After the test: cancel what still hangs and fire the leftover `pagehide` listeners into this stub. */
+    async end() {
+      await act(async () => resetFetchCancelState());
+      window.dispatchEvent(new Event("pagehide"));
+      fetch.restore();
+    },
+  };
+}
+
+test("closing the tab while a save is on its way and a newer one waits behind it sends the newer text", async () => {
+  // Both orders: the cancelled save's failure handled before `pagehide` reaches the editor, or after.
+  for (const handledFirst of [true, false]) {
+    const server = skillServer(skill());
+    const page = closingApi(server, (text) => text === "One.");
+    const view = await mount(<SkillPane loaded id="s1" requested="s1" />);
+    try {
+      await wait();
+      await typeInto(editorOf(view.host), "One.");
+      await wait(SAVE_DELAY_MS + 50);
+      await typeInto(editorOf(view.host), "One. Two.");
+      await wait(SAVE_DELAY_MS + 50);
+      assert.deepEqual(bodySaves(page.fetch.calls).map((save) => save.body), ["One."], "One. Two. waits behind One.");
+      // The tab closes: the fetch guards cancel every request on its way, then the editor hears `pagehide`.
+      page.close();
+      if (handledFirst) await act(async () => abortAll());
+      else abortAll();
+      await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+      assert.deepEqual(keepalives(page.fetch.calls), [["/api/skills/s1", { body: "One. Two." }]], handledFirst ? "after the failure" : "before the failure");
+      assert.doesNotMatch(document.body.textContent ?? "", /cancelled/i);
+    } finally {
+      await view.done();
+      await page.end();
+    }
+  }
+});
+
+test("a skill left while its save is on its way: closing the tab sends its newest text; once saved, nothing", async () => {
+  const server = skillServer(skill());
+  const page = closingApi(server, (text) => text === "One.");
+  const view = await mount(<SkillDetail skill={server.skill} />);
+  try {
+    await typeInto(editorOf(view.host), "One.");
+    await wait(SAVE_DELAY_MS + 50);
+    await typeInto(editorOf(view.host), "One. Two.");
+    // Another skill opens: "One. Two." waits behind "One.", which is still on its way.
+    await view.render(<SkillDetail key="s2" skill={skill({ id: "s2", name: "Relay incident note" })} />);
+    await wait();
+    assert.deepEqual(bodySaves(page.fetch.calls).map((save) => save.body), ["One."]);
+    page.close();
+    await act(async () => abortAll());
+    await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+    assert.deepEqual(keepalives(page.fetch.calls), [["/api/skills/s1", { body: "One. Two." }]], "the text of the skill left, not the open one's");
+  } finally {
+    await view.done();
+    await page.end();
+  }
+
+  const again = skillServer(skill());
+  const quiet = closingApi(again, (text) => text === "One.");
+  const second = await mount(<SkillDetail skill={again.skill} />);
+  try {
+    await typeInto(editorOf(second.host), "One.");
+    await wait(SAVE_DELAY_MS + 50);
+    await typeInto(editorOf(second.host), "One. Two.");
+    await second.render(<SkillDetail key="s2" skill={skill({ id: "s2", name: "Relay incident note" })} />);
+    await act(async () => quiet.release());
+    await wait();
+    assert.equal(again.skill.body, "One. Two.", "saved in order");
+    await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+    assert.deepEqual(keepalives(quiet.fetch.calls), [], "nothing left to send");
+  } finally {
+    await second.done();
+    await quiet.end();
+  }
+});
+
+test("Restore waits for a save asked before it, and names the version that save made", async () => {
+  const server = skillServer(skill());
+  const restoreAt: number[] = [];
+  let release: (() => void) | undefined;
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  const fetch = stubFetch((call) => {
+    if (call.path === "/api/skills/s1/restore") {
+      const { version, expectedVersion } = call.body as { version: number; expectedVersion: number };
+      restoreAt.push(expectedVersion);
+      if (expectedVersion !== server.skill.version) return json({ error: "The skill changed. Read it again before restoring." }, 409);
+      return json({ skill: server.set({ body: server.skill.versions.find((kept) => kept.version === version)!.body }) });
+    }
+    if (call.method === "PATCH" && (call.body as { body?: string }).body === "One.") return released.then(() => server.answer(call)!);
+    return server.answer(call);
+  });
+  const view = await mount(<SkillPane loaded id="s1" requested="s1" />);
+  try {
+    await wait();
+    const v1 = server.skill.versions.find((kept) => kept.version === 1)!.body;
+    await typeInto(editorOf(view.host), "One.");
+    await wait(SAVE_DELAY_MS + 50);
+    await typeInto(editorOf(view.host), "One. Two.");
+    await wait(SAVE_DELAY_MS + 50);
+    await act(async () => buttonOf(view.host, "Version history").click());
+    await act(async () => buttonOf(view.host, "View").click());
+    await act(async () => buttonOf(view.host, "Restore v1").click());
+    await wait();
+    assert.deepEqual(fetch.calls.filter((call) => call.method !== "GET").map((call) => call.path), ["/api/skills/s1"], "both wait behind the save on its way");
+    await act(async () => release!());
+    await wait(60);
+    assert.deepEqual(fetch.calls.filter((call) => call.method !== "GET").map((call) => [call.method, (call.body as { body?: string }).body ?? "restore"]), [["PATCH", "One."], ["PATCH", "One. Two."], ["POST", "restore"]], "in the order asked");
+    assert.deepEqual(restoreAt, [4], "the version the saves before it made");
+    assert.equal(server.conflicts.length, 0);
+    assert.equal(server.skill.body, v1);
+    assert.equal(editorOf(view.host).value, v1);
+    assert.equal(saveState(view.host), "Saved");
+  } finally {
+    closeChoices();
     fetch.restore();
     await view.done();
   }
