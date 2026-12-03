@@ -137,6 +137,7 @@ test("Assign › More options › Team starts from the run profile, is for this 
     assert.ok(row, "a Team row for a coding agent on a computer");
     assert.equal(row.querySelector('[data-testid="team-picker"]')?.textContent?.trim(), "1 role · Builder");
     await act(async () => row.querySelector<HTMLButtonElement>('[data-testid="team-picker"]')!.click());
+    assert.match(document.querySelector('[data-testid="team-roles"] [role="listitem"]')?.textContent ?? "", /Orchestrator\s*Leads: this run's own agent/);
     await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="team-choices"] [role="switch"][aria-label="Reviewer"]')!.click());
     await settle();
     assert.equal(row.querySelector('[data-testid="team-picker"]')?.textContent?.trim(), "2 roles · Builder, Reviewer");

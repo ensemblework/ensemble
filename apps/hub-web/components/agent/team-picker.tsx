@@ -150,7 +150,7 @@ export function TeamChoices({
                   <span className="block truncate text-[12.5px] text-ink">{role.name}</span>
                   <span className={cx("mt-px flex min-w-0 items-center gap-1.5 text-[11px]", missing ? "text-warn" : "text-faint")}>
                     {missing ? null : <RoleMark role={role} size={11} />}
-                    <span className="truncate">{missing ?? roleRunsOn(role, agents ?? [], "Leads: this thread's own agent")}</span>
+                    <span className="truncate">{missing ?? roleRunsOn(role, agents ?? [], scope === "run" ? "Leads: this run's own agent" : "Leads: this thread's own agent")}</span>
                     {role.mode === "always" && !role.leads && !missing ? <span className="shrink-0">· Always</span> : null}
                   </span>
                 </span>

@@ -2030,10 +2030,13 @@ export const api = bindClient({
   /** A new Ensemble project by its name, or one that exists by its id, into the Agents sidebar. */
   addCodeProject: (data: ({ name: string } | { id: string }) & { folder?: string | null; deviceId?: string | null }) => post<{ project: AgentsProject }>("/api/agent/projects", data),
   setCodeProjectFolder: (id: string, data: { folder: string | null; deviceId?: string | null }) => serialWrite(`/api/agent/projects/${id}`, () => patch<{ project: AgentsProject }>(`/api/agent/projects/${id}`, data)),
-  /** The team a project's new threads start with; null for none. Its roles must be this space's. One write at a time per project. */
+  /**
+   * The team a project's new threads start with; null for none. Its roles must be this space's. One write at a
+   * time per project. A project off the sidebar with no threads stays off it (project null).
+   */
   setCodeProjectTeam: (id: string, team: TeamChoice | null) =>
-    serialWrite(`/api/agent/projects/${id}`, () => request<{ project: AgentsProject }>(`/api/agent/projects/${id}`, { method: "PATCH", json: { team }, surviveNavigation: true })),
-  removeCodeProject: (id: string) => del<{ ok: true }>(`/api/agent/projects/${id}`),
+    serialWrite(`/api/agent/projects/${id}`, () => request<{ project: AgentsProject | null }>(`/api/agent/projects/${id}`, { method: "PATCH", json: { team }, surviveNavigation: true })),
+  removeCodeProject: (id: string) => serialWrite(`/api/agent/projects/${id}`, () => del<{ ok: true }>(`/api/agent/projects/${id}`)),
   /** `toolsOff` and `team` are the latest turn's: the next turn carries them on (null team: no turn chose one). */
   codeThread: (id: string) => get<{ thread: { id: string; title: string; place: CodeThreadPlace; toolsOff?: string[]; team?: TeamChoice | null }; turns: CodeTurn[]; asks?: AgentDecisionRecord[] }>(`/api/agent/threads/${id}`),
   /** The thread is open on screen (`open`) or closed: while open its requests are answered in it, not in Needs me. */
