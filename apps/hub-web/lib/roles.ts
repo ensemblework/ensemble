@@ -39,6 +39,21 @@ export function teamIsOn(choice: TeamChoice | null | undefined, roles: readonly 
   return teamMembers(choice, roles).length > 0;
 }
 
+/** The lead's own role in a team that is on (the Orchestrator template's, `leads`), or null. */
+export function teamLead(choice: TeamChoice | null | undefined, roles: readonly RoleRecord[]): RoleRecord | null {
+  if (!teamIsOn(choice, roles)) return null;
+  return chosenRoles(choice, roles).find((role) => role.leads) ?? null;
+}
+
+/**
+ * What a team's lead runs on when the person names no agent (docs/04 §8): its lead role's agent, model and thinking, as
+ * the agent picker holds a choice; null when the team is off or its lead role names no agent.
+ */
+export function leadChoice(choice: TeamChoice | null | undefined, roles: readonly RoleRecord[]): { provider: string; model: string; effort: string } | null {
+  const lead = teamLead(choice, roles);
+  return lead?.agent ? { provider: lead.agent, model: lead.model ?? "", effort: lead.effort ?? "default" } : null;
+}
+
 /** The choice as it goes on a turn or a run: roles that still exist, and off when none is left to hand work to. */
 export function teamToSend(choice: TeamChoice | null | undefined, roles: readonly RoleRecord[]): TeamChoice {
   const roleIds = chosenRoles(choice, roles).map((role) => role.id);

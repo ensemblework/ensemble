@@ -3,7 +3,8 @@
 /**
  * The team strip over a lead thread's message box (docs/16 §9 Work as a team), as Orca's worker dock: while
  * any of its roles' threads is queued, at work or waiting for the person, one row each with its state, role,
- * agent and model, its latest line and Needs you, each opening that thread as a tab. Its head says the round
+ * agent and model, its latest line and Needs you (which goes to the role's ask in the lead's thread), each row
+ * opening that thread as a tab. Its head says the round
  * and how many work or need you, stops the roles (not the lead) and folds the rows away (per thread, kept). Roles
  * at work, waiting or stopped come first; finished ones fold into one "N done" row, and the rows scroll past six.
  */
@@ -66,6 +67,7 @@ export function TeamStrip({
   round,
   motion,
   onOpen,
+  onNeeds,
 }: {
   /** The lead's thread. */
   threadId: string;
@@ -76,6 +78,8 @@ export function TeamStrip({
   motion: boolean;
   /** Opens a role's thread as a tab. */
   onOpen: (id: string) => void;
+  /** Needs you: the role's ask in the lead's thread, answered there (else its own thread opens). */
+  onNeeds?: (id: string) => void;
 }) {
   const client = useQueryClient();
   const toast = useToast();
@@ -121,9 +125,10 @@ export function TeamStrip({
             className="team-needs"
             onClick={(event) => {
               event.stopPropagation();
-              onOpen(child.id);
+              (onNeeds ?? onOpen)(child.id);
             }}
-            title={child.question ? `Answer in its thread: ${child.question}` : "Answer in its thread"}
+            title={child.question ? `Answer here: ${child.question}` : "Answer here"}
+            aria-label={`${child.role.name} needs you: answer here`}
           >
             <Hand size={12} aria-hidden /> Needs you
           </button>

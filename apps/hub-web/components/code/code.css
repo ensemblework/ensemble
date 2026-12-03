@@ -924,6 +924,49 @@ html[data-ide-resizing="horizontal"] * {
 .agent-ask-option:disabled {
   opacity: 0.6;
 }
+/* A role's ask in its lead's thread: who asks, and its own thread. */
+.agent-ask-who {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  margin: -2px 0 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.agent-ask-open {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 3px;
+  border-radius: 6px;
+  padding: 1px 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.agent-ask-open:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.agent-ask[data-team-ask]:focus {
+  outline: none;
+  box-shadow: 0 0 0 2px rgb(var(--accent-rgb) / 0.45);
+}
+/* The roles' asks at the end of a lead's thread, by the team strip (docs/16 §9). */
+.team-asks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.team-asks-head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
 /* Ensemble records a reply made or names, as cards. */
 .agent-records {
   display: grid;

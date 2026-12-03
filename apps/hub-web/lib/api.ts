@@ -484,6 +484,9 @@ export type SessionOrigin = {
   computer: string | null;
   task: { id: string; title: string } | null;
   node: { slug: string; name: string; roomId: string; room: string | null; url: string | null } | null;
+  /** A role's thread of a team: the role, and its lead's thread, where the team's asks are answered. */
+  role?: string | null;
+  lead?: { id: string; title: string } | null;
 };
 
 /** A card one of the person's Ensemble Node runs raised for its agent: a sign-in, captures to check (GET /api/node/approvals). */
@@ -1210,6 +1213,8 @@ export type TeamSeverity = "critical" | "important" | "minor";
 export type TeamFinding = { severity: TeamSeverity; text: string; file?: string; line?: number };
 /** One finished turn of a role's thread: its report and the findings it lists, ranked. */
 export type TeamReport = { childId: string; jobId: string; role: string; agent: string | null; model: string | null; round: number; outcome: string; text: string; findings: TeamFinding[]; at: string };
+/** A role's question or permission request waiting for the person, answered in the lead's thread as in its own: the role and its thread. */
+export type TeamAsk = AgentDecisionRecord & { role: { id: string; name: string }; thread: { id: string; title: string } };
 /** One step of the lead's plan, as it last kept it (`ensemble_team {plan}`). */
 export type TeamPlanStep = { title: string; roles: string[]; status: "todo" | "doing" | "done" };
 
@@ -2124,9 +2129,9 @@ export const api = bindClient({
   removeCodeProject: (id: string) => serialWrite(`/api/agent/projects/${id}`, () => del<{ ok: true }>(`/api/agent/projects/${id}`)),
   /**
    * `toolsOff` and `team` are the latest turn's: the next turn carries them on (null team: no turn chose one). A lead's
-   * thread also has its team (`children`, the lead's `plan`, the roles' `reports` newest first, and Ensemble's `wakes` of
-   * the lead since the person's last message); a role's child thread has its lead (`parent`), its `role` and its title
-   * without the role (`roleTitle`).
+   * thread also has its team (`children`, the lead's `plan`, the roles' `reports` newest first, their asks waiting for the
+   * person, `teamAsks`, and Ensemble's `wakes` of the lead since the person's last message); a role's child thread has its
+   * lead (`parent`), its `role` and its title without the role (`roleTitle`).
    */
   codeThread: (id: string) =>
     get<{
@@ -2136,6 +2141,7 @@ export const api = bindClient({
       children?: TeamChild[];
       plan?: TeamPlanStep[] | null;
       reports?: TeamReport[];
+      teamAsks?: TeamAsk[];
       wakes?: { count: number; max: number };
     }>(`/api/agent/threads/${id}`),
   /** Stops a lead thread's roles at work (its children), not the lead: the team strip's "Stop team". */

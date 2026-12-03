@@ -54,7 +54,7 @@ Settings → Assistant → Models uses the same picker for each complexity tier 
 
 ### With a team
 
-A run with its team on (at least one role besides the lead's own) does not run alone: Ensemble starts the lead's thread of the Agents tab for the task, the same kind of thread a team works in there ([16 §9](16_CODE_TAB.md#team-turns-from-an-assignment)). The assignment's agent, model, mode, Git limit, sandbox, internet, limits, secrets and app choices go to the lead, and every role's turn is held to them.
+A run with its team on (at least one role besides the lead's own) does not run alone: Ensemble starts the lead's thread of the Agents tab for the task, the same kind of thread a team works in there ([16 §9](16_CODE_TAB.md#team-turns-from-an-assignment)). The assignment's agent, model, mode, Git limit, sandbox, internet, limits, secrets and app choices go to the lead, and every role's turn is held to them. An agent left to Auto is the lead role's own when that role names one ([04 §8](04_MODULE_SKILL_FORGE.md#8-roles)), else the task's tier; the dialog's Auto shows it, and the run is refused with the reason when that agent, its model or its thinking level is not on that computer.
 
 | What | How |
 |---|---|

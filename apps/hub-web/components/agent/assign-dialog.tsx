@@ -22,7 +22,7 @@ import { AgentPicker, TuningPicker, agentOptions, choiceLabel, modelOf, type Age
 import { TeamPicker, useTeamRoles, useTeamRolesLoading } from "./team-picker";
 import { ToolsPicker } from "./tools-picker";
 import { plural } from "@/lib/format";
-import { TEAM_OFF, teamIsOn, teamMembers, teamToSend } from "@/lib/roles";
+import { TEAM_OFF, leadChoice, teamIsOn, teamLead, teamMembers, teamToSend } from "@/lib/roles";
 import { assignTeamBlock, projectFolderFor, teamFolderFor } from "@/lib/team-assign";
 import { CloudPlaceFields, CloudRunNote, CloudSetupNote } from "./cloud-run";
 import { cleanCloudPlace, cloudBlocker, cloudSetupNeed, cloudStarters, suggestedCloudAgent } from "@/lib/cloud-runs";
@@ -447,7 +447,12 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
   const complexity = (task.data?.task.complexity ?? "medium") as Complexity;
   const tier = settings.data?.settings.models[complexity];
   const tierChoice: AgentChoice | null = tier ? { provider: tier.provider, model: tier.model, effort: tier.effort, ...(tier.context === "long_context" ? { context: "long_context" as const } : {}) } : null;
-  const effective = agent ?? tierChoice;
+  // Teams are the space owner's: none in a space shared with you.
+  const roleList = useTeamRoles(open);
+  const rolesLoading = useTeamRolesLoading(open);
+  // With the team on and no agent picked, the lead role's agent, model and thinking lead it (docs/04 §8), before the tier.
+  const leadAuto: AgentChoice | null = !agent && roleList.length > 0 ? leadChoice(team, roleList) : null;
+  const effective = agent ?? leadAuto ?? tierChoice;
   const codeEngine: CodeEngine | null = effective && isCodeEngine(effective.provider) ? effective.provider : null;
   // The agent's own cloud: offered for every agent whose vendor has one; a computer here starts it.
   const cloudEngine = codeEngine && isCloudAgent(codeEngine) ? codeEngine : null;
@@ -507,9 +512,6 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
   // A run that can work in a folder (a coding agent, a paired computer, this server, or the profile's folder) is a code run; otherwise research and writing on the server.
   const codeRun = usesSavedFolder || Boolean(codeEngine) || selectedDevice !== null || serverRunner;
   const kind: "research" | "code" = codeRun ? "code" : "research";
-  // Teams are the space owner's: none in a space shared with you.
-  const roleList = useTeamRoles(open);
-  const rolesLoading = useTeamRolesLoading(open);
 
   // Earlier runs to continue: on the chosen computer (its folders are there), or on this server.
   const checkouts = useQuery({
@@ -802,8 +804,9 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
           ...(folderLabel ? { folderLabel } : {}),
         });
       }
-      // Auto: nothing is named, so the server uses the task's tier (its agent, model and thinking level).
-      const named = agent;
+      // Auto: nothing is named, so the server uses the team's lead role or the task's tier (its agent, model and thinking
+      // level). A team that cannot work here goes without it, so the lead role's agent shown under Auto is named instead.
+      const named = agent ?? (leadAuto && !(teamRow && !teamBlock) ? leadAuto : null);
       const engineRun = named && isCodeEngine(named.provider);
       const input: AssignInput = {
         taskId,
@@ -1009,18 +1012,19 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
         />
 
         <div {...attentionProps("agent")} data-testid="assign-agent">
-          <Label tip={roleList.length ? "With a team, this agent leads." : undefined}>Agent</Label>
+          <Label tip={roleList.length ? "With a team, this agent leads. On Auto, the team's lead role picks it when that role names an agent." : undefined}>Agent</Label>
           <div className="flex gap-2">
             <div className="min-w-0 flex-1">
               <AgentPicker
                 label="Agent and model"
                 agents={agents}
                 value={agent}
-                auto={{ text: autoText, choice: tierChoice }}
+                auto={leadAuto ? { text: `${teamLead(team, roleList)?.name ?? "The lead"} role → ${choiceLabel(agents, leadAuto)}`, choice: leadAuto } : { text: autoText, choice: tierChoice }}
                 onChange={(next) => {
                   setAgent(next);
                   setInApp(false);
-                  const engine = next ? (isCodeEngine(next.provider) ? next.provider : null) : tierChoice && isCodeEngine(tierChoice.provider) ? tierChoice.provider : null;
+                  const auto = leadAuto ?? tierChoice;
+                  const engine = next ? (isCodeEngine(next.provider) ? next.provider : null) : auto && isCodeEngine(auto.provider) ? auto.provider : null;
                   if (engine && runOn === "server" && !serverRunner) setRunOn(computerFor(engine) ?? "server");
                 }}
               />

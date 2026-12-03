@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { quickRunProfile, type RunProfile } from "@ensemble/shared-types";
 import { quickAssignInput } from "./quick-assign.js";
-import { matchRoles, sameTeam, setTeamRole, switchTeam, teamIsOn, teamLabel, teamMembers, teamToSend, type RoleRecord } from "./roles.js";
+import { leadChoice, matchRoles, sameTeam, setTeamRole, switchTeam, teamIsOn, teamLabel, teamLead, teamMembers, teamToSend, type RoleRecord } from "./roles.js";
 import { differs, profileFields } from "./run-profiles.js";
 
 const at = "2026-12-02T10:00:00Z";
@@ -61,4 +61,16 @@ test("a run profile's team counts as a change, and quick assign carries the defa
   assert.equal(differs({ ...profile, team: { on: false, roleIds: ["b"] } }, { ...fields, team: undefined }), false, "a team that is off is no team");
   assert.deepEqual(quickAssignInput("t1", profile).team, { on: true, roleIds: ["b", "r"] });
   assert.equal(quickAssignInput("t1", { ...profile, team: { on: false, roleIds: ["b"] } }).team, undefined);
+});
+
+test("a team's lead runs on its lead role's agent, model and thinking when that role names one, and only while the team is on", () => {
+  const led = role("lead", "Orchestrator", { leads: true, agent: "codex", model: "gpt-6.1-terra", effort: "high" });
+  const roles = [led, BUILDER, REVIEWER];
+  assert.equal(teamLead({ on: true, roleIds: ["lead", "b"] }, roles)?.id, "lead");
+  assert.deepEqual(leadChoice({ on: true, roleIds: ["lead", "b"] }, roles), { provider: "codex", model: "gpt-6.1-terra", effort: "high" });
+  assert.deepEqual(leadChoice({ on: true, roleIds: ["lead", "b"] }, [{ ...led, model: null, effort: null }, BUILDER]), { provider: "codex", model: "", effort: "default" }, "the agent's own default model");
+  assert.equal(leadChoice({ on: false, roleIds: ["lead", "b"] }, roles), null, "the team is off");
+  assert.equal(leadChoice({ on: true, roleIds: ["lead"] }, roles), null, "no role to hand work to: no team");
+  assert.equal(leadChoice({ on: true, roleIds: ["b", "r"] }, roles), null, "the lead role is not in the team");
+  assert.equal(leadChoice({ on: true, roleIds: ["lead", "b"] }, ROLES), null, "the lead role names no agent: the thread's own");
 });

@@ -18,11 +18,12 @@
  * drawn with Ensemble's own components.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CLOUD_OFFERS, computerStartsCloudTurns, isCloudAgent, isCodeEngine, type CodeEngine, type PageMention, type TeamChoice } from "@ensemble/shared-types";
+import { CLOUD_OFFERS, ENGINE_LABELS, computerStartsCloudTurns, isCloudAgent, isCodeEngine, type CodeEngine, type PageMention, type TeamChoice } from "@ensemble/shared-types";
 import { cloudFix, cloudJobTone, cloudSetupNeed, cloudStarters } from "@/lib/cloud-runs";
 import { CloudRunLine } from "@/components/agent/cloud-run";
 import {
   ArrowUp,
+  ArrowUpRight,
   Check,
   CheckCheck,
   CheckSquare,
@@ -73,7 +74,7 @@ import { MentionTextarea } from "@/components/mentions/mention-field";
 import { MentionPopover, useMentionMenu } from "@/components/mentions/mention-menu";
 import { useToast } from "@/components/toast";
 import { InfoTip, Popover, Spinner, Tag, cx } from "@/components/ui";
-import { api, type AgentDecisionRecord, type AssignInput, type CodeThread, type CodeThreadPlace, type CodeTurn, type KeptPage } from "@/lib/api";
+import { api, type AgentDecisionRecord, type AssignInput, type CodeThread, type CodeThreadPlace, type CodeTurn, type KeptPage, type TeamAsk } from "@/lib/api";
 import { desktopShell } from "@/lib/desktop-param";
 import { useAutoGrow } from "@/lib/auto-grow";
 import {
@@ -105,9 +106,9 @@ import { computerAgent, engineAssign, engineModel } from "@/lib/engine-models";
 import { usePersistentState } from "@/lib/prefs";
 import { addQuote, composeMessage, quoteLines, QUOTE_MAX, type AgentQuote } from "@/lib/code-quote";
 import { defaultProfile, profileAgent, quickProfile } from "@/lib/run-profiles";
-import { TEAM_OFF, isChildThread, sameTeam, teamToSend } from "@/lib/roles";
+import { TEAM_OFF, isChildThread, leadChoice, sameTeam, teamLead, teamToSend } from "@/lib/roles";
 import { traceEntries } from "@/lib/run-trace";
-import { teamPoll, teamRound, teamToolLine, teamWorking } from "@/lib/code-team";
+import { askLabel, teamPoll, teamRound, teamToolLine, teamWorking } from "@/lib/code-team";
 import { KeepPicker, refreshThreads, turnMenu, useCodeThreads, useSeenThreads } from "./agent-actions";
 import { useCodeProjects, type ThreadPlace } from "./agent-sessions";
 import { ProjectPicker, type ProjectChoice } from "./project-picker";
@@ -247,6 +248,8 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
   const asks = useMemo(() => (threadId ? (thread.data?.asks ?? []) : []), [threadId, thread.data]);
   // A thread that leads a team (docs/16 §9): its roles' threads, their reports and the round; a role's own thread has its lead.
   const team = useMemo(() => (threadId ? (thread.data?.children ?? []) : []), [threadId, thread.data]);
+  // Its roles' asks, answered here as in their own threads (docs/16 §9).
+  const teamAsks = useMemo(() => (threadId ? (thread.data?.teamAsks ?? []) : []), [threadId, thread.data]);
   const teamAtWork = teamWorking(team);
   const round = useMemo(() => teamRound(thread.data?.wakes, teamAtWork), [thread.data?.wakes, teamAtWork]);
   const lead = threadId ? (thread.data?.thread.parent ?? null) : null;
@@ -263,7 +266,7 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
   const scroller = useRef<HTMLDivElement>(null);
   const pinnedToEnd = useRef(true);
   const [contentTick, setContentTick] = useState(0);
-  const contentKey = `${turns.length}:${last?.status}:${last?.toolCalls}:${last?.progress}:${sending?.text ?? ""}:${asks.length}:${contentTick}`;
+  const contentKey = `${turns.length}:${last?.status}:${last?.toolCalls}:${last?.progress}:${sending?.text ?? ""}:${asks.length}:${teamAsks.length}:${contentTick}`;
   useEffect(() => {
     const box = scroller.current;
     if (box && pinnedToEnd.current) box.scrollTop = box.scrollHeight;
@@ -331,6 +334,15 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
   }, [editingKey]);
   useEffect(() => () => editingRef.current?.([]), []);
 
+  /** The strip's Needs you: the role's ask in this thread, brought into view and focused; its own thread when it has none here. */
+  const toAsk = (childId: string) => {
+    const card = [...(scroller.current?.querySelectorAll<HTMLElement>("[data-team-ask]") ?? [])].find((node) => node.dataset.teamAsk === childId);
+    if (!card) return onThread(childId);
+    pinnedToEnd.current = false;
+    card.scrollIntoView?.({ block: "center", behavior: document.documentElement.dataset.reduceMotion === "true" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    card.focus({ preventScroll: true });
+  };
+
   // The history rail: each message's words, a steer marked.
   const railMessages = useMemo(() => turns.filter((turn) => !turn.wake).map((turn) => ({ id: turn.id, text: splitMentions(turn.instructions ?? "").text, steer: Boolean(turn.steer) })), [turns]);
   // A thread with nothing in it yet starts as a new chat does: the box in the middle, under a question.
@@ -397,6 +409,7 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
             />
           ))}
           {sending ? <UserMessage text={sending.text} mentions={[]} steer={sending.steer} pending /> : null}
+          {threadId && teamAsks.length ? <TeamAsks asks={teamAsks} threadId={threadId} viewOnly={viewOnly} onOpen={(id) => onThread(id)} /> : null}
         </div>
       </div>
       <ThreadRail messages={railMessages} scroller={scroller} />
@@ -431,7 +444,7 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
         above={
           // A team works only in the person's own space: a space shared with them shows none.
           threadId && teamAtWork && !viewOnly ? (
-            <TeamStrip threadId={threadId} team={team} reports={thread.data?.reports ?? []} round={round} motion={visible} onOpen={(id) => onThread(id)} />
+            <TeamStrip threadId={threadId} team={team} reports={thread.data?.reports ?? []} round={round} motion={visible} onOpen={(id) => onThread(id)} onNeeds={toAsk} />
           ) : null
         }
         onSend={send}
@@ -879,10 +892,31 @@ function RecordCards({ records }: { records: RecordLink[] }) {
 }
 
 /**
- * A question or permission request of the turn, answered here in one step: Allow, Allow for this run,
- * Don't allow, or an option of a question. A computer that keeps an answer to itself says so.
+ * The roles' asks in their lead's thread (docs/16 §9), as Orca shows its workers' approvals in the coordinator's chat:
+ * each answered here as in the role's own thread, the first answer anywhere counting.
  */
-function AskCard({ decision, threadId, viewOnly }: { decision: AgentDecisionRecord; threadId: string; viewOnly: boolean }) {
+function TeamAsks({ asks, threadId, viewOnly, onOpen }: { asks: TeamAsk[]; threadId: string; viewOnly: boolean; onOpen: (id: string) => void }) {
+  return (
+    <section className="team-asks" aria-labelledby={`team-asks-${threadId}`} data-testid="team-asks">
+      <h3 id={`team-asks-${threadId}`} className="team-asks-head">
+        <UsersRound size={12} className="shrink-0" aria-hidden />
+        <span className="font-medium text-ink">Your team asks</span>
+        {asks.length > 1 ? <span className="text-faint">· {asks.length}</span> : null}
+        <InfoTip label="About your team's asks" text="Your roles ask you here, as in their own threads, and an answer in either place counts once. While this thread is open they wait here; then they go to Needs me. The lead is told who waits, and never answers for you." />
+      </h3>
+      {asks.map((ask) => (
+        <AskCard key={ask.id} decision={ask} threadId={threadId} viewOnly={viewOnly} asker={{ label: askLabel(ask.role.name, ask), role: ask.role.name, threadId: ask.thread.id, title: ask.thread.title, onOpen }} />
+      ))}
+    </section>
+  );
+}
+
+/**
+ * A question or permission request of the turn, answered here in one step: Allow, Allow for this run,
+ * Don't allow, or an option of a question. A computer that keeps an answer to itself says so. `asker`: a role's
+ * ask in its lead's thread, which names the role and opens the role's own thread.
+ */
+function AskCard({ decision, threadId, viewOnly, asker }: { decision: AgentDecisionRecord; threadId: string; viewOnly: boolean; asker?: { label: string; role: string; threadId: string; title: string; onOpen: (id: string) => void } }) {
   const client = useQueryClient();
   const toast = useToast();
   const [typed, setTyped] = useState("");
@@ -896,11 +930,15 @@ function AskCard({ decision, threadId, viewOnly }: { decision: AgentDecisionReco
       // Pressing Allow here is the confirmation: a risky allow is not asked twice.
       api.decideAgent(decision.id, { decision: input.decision, scope: device ? "once" : (input.scope ?? "once"), reason: input.reason, confirmed: input.decision === "allow" && decision.detail.confirm ? true : undefined }),
     onMutate: () => {
-      client.setQueryData<Awaited<ReturnType<typeof api.codeThread>>>(["code-thread", threadId], (old) => (old ? { ...old, asks: (old.asks ?? []).filter((row) => row.id !== decision.id) } : old));
+      // It leaves the thread it was answered in and, for a role's ask, the other of its two threads.
+      for (const id of asker ? [threadId, asker.threadId] : [threadId]) {
+        client.setQueryData<Awaited<ReturnType<typeof api.codeThread>>>(["code-thread", id], (old) => (old ? { ...old, asks: (old.asks ?? []).filter((row) => row.id !== decision.id), teamAsks: old.teamAsks?.filter((row) => row.id !== decision.id) } : old));
+      }
     },
     onError: (error: Error) => toast(error.message, { tone: "error" }),
     onSettled: () => {
-      void client.invalidateQueries({ queryKey: ["code-thread", threadId] });
+      // A role's ask shows in its own thread and its lead's: every open thread reads it again.
+      void client.invalidateQueries({ queryKey: ["code-thread"] });
       void client.invalidateQueries({ queryKey: ["decisions"] });
     },
   });
@@ -910,7 +948,19 @@ function AskCard({ decision, threadId, viewOnly }: { decision: AgentDecisionReco
   const outside = decision.toolName === "outside" || decision.toolName === "outside-read";
   const push = decision.toolName === "git push";
   return (
-    <div className="agent-ask" data-testid="agent-ask" role="group" aria-label={question ? "The agent asks" : "The agent asks to"}>
+    <div className="agent-ask" data-testid="agent-ask" role="group" aria-label={asker ? asker.label : question ? "The agent asks" : "The agent asks to"} data-team-ask={asker?.threadId} tabIndex={asker ? -1 : undefined}>
+      {asker ? (
+        <div className="agent-ask-who">
+          <Hand size={12} className="shrink-0 text-warn" aria-hidden />
+          <span className="min-w-0 flex-1 truncate">
+            <span className="font-medium text-ink">{asker.label}</span>
+            {asker.title ? <span className="text-faint"> · {asker.title}</span> : null}
+          </span>
+          <button type="button" className="agent-ask-open" onClick={() => asker.onOpen(asker.threadId)} aria-label={`Open ${asker.role}'s thread`}>
+            <span className="max-sm:hidden">Open its thread</span> <ArrowUpRight size={12} aria-hidden />
+          </button>
+        </div>
+      ) : null}
       <div className="flex items-start gap-2">
         <span className="agent-ask-mark" aria-hidden>{question ? "?" : "!"}</span>
         <div className="min-w-0 flex-1">
@@ -1336,37 +1386,6 @@ function Composer({
     const ready = agents.find((row) => row.ready);
     return ready ? { provider: ready.id, model: "", effort: "default" } : null;
   }, [profile, agents]);
-  const choice = saved && isCodeEngine(saved.provider) ? saved : fallback;
-  const agent = choice ? agents.find((row) => row.id === choice.provider) ?? null : null;
-  const pickerModel = choice ? modelOf(agents, choice) : null;
-  const mode: Mode = savedMode ?? profile?.mode ?? "review";
-  const ModeIcon = MODES.find((row) => row.id === mode)!.icon;
-  // In the agent's own cloud, on the person's plan (docs/43): for Codex, Copilot, Cursor and Claude Code, the chip by the
-  // agent picker, else the default run profile's choice. A fork's first message stays on the computer.
-  const [savedCloud, setSavedCloud] = usePersistentState<boolean | null>("ensemble.code.agentCloud", null);
-  const cloudEngine = choice && isCloudAgent(choice.provider) ? choice.provider : null;
-  const cloudOffer = cloudEngine ? CLOUD_OFFERS[cloudEngine] : null;
-  const cloudOn = Boolean(cloudEngine) && !forking && (savedCloud ?? (profile?.target === "cloud" && profile.engine === cloudEngine));
-  const pairedDevices = devices.data?.devices ?? [];
-  // An Agents-tab message needs a computer whose Ensemble starts one in a cloud (cloudRuns 2).
-  const starters = cloudEngine ? cloudStarters(cloudEngine, pairedDevices.filter((row) => computerStartsCloudTurns(row.capabilities))) : [];
-  const starter = starters.find((row) => row.id === deviceId) ?? starters.find((row) => row.state?.ready !== false && row.online) ?? starters[0] ?? null;
-  // A cloud that needs a sign-in in Ensemble (a GitHub connection, a Cursor key): the link goes there.
-  const starterFix = cloudEngine && starter?.state && !starter.state.ready ? cloudFix(cloudEngine) : null;
-  const cloudBlocker = !cloudOn || !cloudOffer || !devices.data
-    ? null
-    : !starter
-      ? (() => {
-          const need = cloudSetupNeed(pairedDevices);
-          return need.kind === "pair" ? `${cloudOffer.name} starts from one of your computers. Pair one first.` : `To start ${cloudOffer.name}, update Ensemble on ${need.computers}: run ensemble update there.`;
-        })()
-      : starter.state && !starter.state.ready
-        ? `${starter.name} cannot start ${cloudOffer.name} yet: ${(starter.state.problem ?? cloudOffer.needs).replace(/\.$/, "")}.`
-        : !place.folder
-          ? `${cloudOffer.name} clones the folder's GitHub repository: pick a folder above.`
-          : (deviceId ?? null) !== starter.id
-            ? `${cloudOffer.name} starts from ${starter.name}: pick a folder on ${starter.name}.`
-            : null;
   // Tools: what was changed here, else the thread's own, else the run profile's (a new thread).
   const [toolsChoice, setToolsChoice] = useState<string[] | null>(null);
   const [teamChoice, setTeamChoice] = useState<TeamChoice | null>(null);
@@ -1401,6 +1420,48 @@ function Composer({
   const codeProjects = useCodeProjects();
   const projectTeam = project ? (codeProjects.data?.projects.find((row) => row.id === project.id)?.team ?? null) : null;
   const team = teamChoice ?? threadTeam ?? (threadNew ? projectTeam : null) ?? TEAM_OFF;
+  // A new thread working as a team starts on its lead role's agent, model and thinking when that role names one
+  // (docs/04 §8), shown in the picker: a pick there wins for the thread, and turning the team off goes back.
+  const leadDefault = threadNew && !threadChild ? leadChoice(team, roleList) : null;
+  const leadKey = leadDefault ? `${leadDefault.provider}:${leadDefault.model}:${leadDefault.effort}` : "";
+  const [ownPick, setOwnPick] = useState(false);
+  useEffect(() => setOwnPick(false), [leadKey, threadId]);
+  const leading = Boolean(leadDefault) && !ownPick;
+  const choice: AgentChoice | null = leading ? leadDefault : saved && isCodeEngine(saved.provider) ? saved : fallback;
+  const pick = (next: AgentChoice | null) => {
+    setSaved(next);
+    setOwnPick(true);
+  };
+  const agent = choice ? agents.find((row) => row.id === choice.provider) ?? null : null;
+  const pickerModel = choice ? modelOf(agents, choice) : null;
+  const mode: Mode = savedMode ?? profile?.mode ?? "review";
+  const ModeIcon = MODES.find((row) => row.id === mode)!.icon;
+  // In the agent's own cloud, on the person's plan (docs/43): for Codex, Copilot, Cursor and Claude Code, the chip by the
+  // agent picker, else the default run profile's choice. A fork's first message stays on the computer.
+  const [savedCloud, setSavedCloud] = usePersistentState<boolean | null>("ensemble.code.agentCloud", null);
+  const cloudEngine = choice && isCloudAgent(choice.provider) ? choice.provider : null;
+  const cloudOffer = cloudEngine ? CLOUD_OFFERS[cloudEngine] : null;
+  const cloudOn = Boolean(cloudEngine) && !forking && (savedCloud ?? (profile?.target === "cloud" && profile.engine === cloudEngine));
+  const pairedDevices = devices.data?.devices ?? [];
+  // An Agents-tab message needs a computer whose Ensemble starts one in a cloud (cloudRuns 2).
+  const starters = cloudEngine ? cloudStarters(cloudEngine, pairedDevices.filter((row) => computerStartsCloudTurns(row.capabilities))) : [];
+  const starter = starters.find((row) => row.id === deviceId) ?? starters.find((row) => row.state?.ready !== false && row.online) ?? starters[0] ?? null;
+  // A cloud that needs a sign-in in Ensemble (a GitHub connection, a Cursor key): the link goes there.
+  const starterFix = cloudEngine && starter?.state && !starter.state.ready ? cloudFix(cloudEngine) : null;
+  const cloudBlocker = !cloudOn || !cloudOffer || !devices.data
+    ? null
+    : !starter
+      ? (() => {
+          const need = cloudSetupNeed(pairedDevices);
+          return need.kind === "pair" ? `${cloudOffer.name} starts from one of your computers. Pair one first.` : `To start ${cloudOffer.name}, update Ensemble on ${need.computers}: run ensemble update there.`;
+        })()
+      : starter.state && !starter.state.ready
+        ? `${starter.name} cannot start ${cloudOffer.name} yet: ${(starter.state.problem ?? cloudOffer.needs).replace(/\.$/, "")}.`
+        : !place.folder
+          ? `${cloudOffer.name} clones the folder's GitHub repository: pick a folder above.`
+          : (deviceId ?? null) !== starter.id
+            ? `${cloudOffer.name} starts from ${starter.name}: pick a folder on ${starter.name}.`
+            : null;
   const client = useQueryClient();
   const toast = useToast();
   const chooseTeam = (next: TeamChoice) => {
@@ -1451,9 +1512,12 @@ function Composer({
         ? cloudBlocker
         : !agents.some((row) => row.ready) && subscriptions.data
           ? `No coding agent is signed in on ${where}.`
-          : agent && !agent.ready
-            ? `${agent.label} is ${agent.note} on ${where}.`
-            : null;
+          : leading && leadDefault && !agent?.ready && subscriptions.data
+            ? // The lead role's agent is not there: said, never swapped for another.
+              `${teamLead(team, roleList)?.name ?? "The lead"} leads on ${agent?.label ?? ENGINE_LABELS[leadDefault.provider as CodeEngine] ?? leadDefault.provider}, which is ${agent?.note || "not set up"} on ${where}. Pick another agent here.`
+            : agent && !agent.ready
+              ? `${agent.label} is ${agent.note} on ${where}.`
+              : null;
   // A turn in an agent's cloud takes no steer: it goes on there (stop following it to send another now).
   const cloudLive = Boolean(live?.cloudAgent);
   // An offline computer keeps the message queued until it is back: a note, not a stop.
@@ -1526,6 +1590,8 @@ function Composer({
     };
     setText("");
     setQuotes([]);
+    // The lead's agent stays the thread's for its next messages, as a pick here would.
+    if (leading && leadDefault) setSaved(leadDefault);
     if (sendsTeam) {
       // The thread shows what this turn carries until it reads it back.
       if (!teamChoice) setTeamChoice(team);
@@ -1679,8 +1745,8 @@ function Composer({
                 <Cloud size={12} aria-hidden /> <span className="max-md:hidden">{cloudOn ? cloudOffer.name : "Cloud"}</span>
               </button>
             ) : null}
-            <AgentPicker value={choice} onChange={(next) => setSaved(next)} agents={agents} label="Agent and model" compact />
-            {choice ? <TuningPicker value={choice} model={pickerModel} onChange={(next) => setSaved(next)} label="Thinking and context" compact /> : null}
+            <AgentPicker value={choice} onChange={pick} agents={agents} label="Agent and model" compact />
+            {choice ? <TuningPicker value={choice} model={pickerModel} onChange={pick} label="Thinking and context" compact /> : null}
             {working && composed ? (
               <>
                 <button type="button" className="agent-chip" onClick={() => void send("replace")} disabled={!canSend} title="Stop what it is doing and send this instead (Ctrl+Enter)" aria-label="Stop and send">

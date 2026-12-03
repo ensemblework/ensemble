@@ -204,3 +204,23 @@ test("node requests that fail to load are a failure with Try again, not an empty
     await none.done();
   }
 });
+
+test("a role's ask of a team names the role and links its lead's thread, where the team's asks are answered", async () => {
+  const origin = { agent: "GitHub Copilot", folder: "app", computer: "Studio", task: { id: "t-builder", title: "Builder · Retry wrapper" }, node: null, role: "Builder", lead: { id: "lead-1", title: "Add retries to the API client" } };
+  const view = await mount([
+    request({ id: "d-run", source: "ensemble", toolName: "Bash", title: "Install the packages", detail: { command: "npm install", taskId: "t-builder", taskTitle: "Builder · Retry wrapper", jobId: "j1" }, origin }),
+    request({ id: "d-ask", source: "ensemble", event: "question", toolName: "Question", title: "Which table keeps the export?", detail: { options: ["exports", "reports"], taskId: "t-r", deviceId: "c1", deviceName: "Studio", tier: "ordinary" }, origin: { ...origin, role: "Reviewer" } }),
+  ]);
+  try {
+    const roles = [...view.host.querySelectorAll('[data-testid="ask-role"]')].map((node) => node.textContent);
+    assert.deepEqual(roles, ["Builder wants to run a command", "Reviewer asks"]);
+    const leads = [...view.host.querySelectorAll<HTMLAnchorElement>('[data-testid="ask-lead"]')];
+    assert.deepEqual(leads.map((link) => [link.textContent, link.getAttribute("href"), link.getAttribute("aria-label")]), [
+      ["Add retries to the API client", "/code?view=agent&thread=lead-1", "Open the lead's thread, Add retries to the API client"],
+      ["Add retries to the API client", "/code?view=agent&thread=lead-1", "Open the lead's thread, Add retries to the API client"],
+    ]);
+    assert.ok(![...view.host.querySelectorAll("a")].some((link) => link.getAttribute("href") === "/tasks/t-builder"), "not the role's internal thread task");
+  } finally {
+    await view.done();
+  }
+});

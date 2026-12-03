@@ -305,3 +305,107 @@ test("in a space shared with you the composer has no Team chip", async () => {
     fake.restore();
   }
 });
+
+test("a new team thread starts on its lead role's agent, model and thinking, shown in the picker; turning the team off goes back", async () => {
+  const answers = ANSWERS({ on: true, roleIds: ["lead", "b"] }) as Record<string, unknown>;
+  answers["/api/roles"] = { roles: [role("lead", "Orchestrator", { leads: true, agent: "codex", model: "gpt-6.1-terra", effort: "high" }), role("b", "Builder"), role("r", "Reviewer")] };
+  answers["/api/subscriptions"] = {
+    computers: [{
+      id: "c1", name: "This Mac", local: true, online: true,
+      agents: [
+        { id: "claude-code", via: "cli", version: "1", signedIn: true, models: [{ id: "sonnet", label: "Sonnet", isDefault: true }], checkedAt: at },
+        { id: "codex", via: "cli", version: "1", signedIn: true, models: [{ id: "gpt-6.1-terra", label: "GPT-6.1 Terra", isDefault: true, efforts: ["low", "medium", "high"] }], checkedAt: at },
+      ],
+    }],
+  };
+  const fake = server(answers);
+  const view = await mount();
+  const agent = () => [...view.host.querySelectorAll<HTMLButtonElement>('[data-picker="agent"]')].find((node) => !node.closest(".hidden"))!;
+  const teamSwitch = async () => {
+    await act(async () => view.chip()!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="team-choices"] [role="switch"][aria-label="Work as a team"]')!.click());
+    await close();
+    await view.settle();
+  };
+  try {
+    window.localStorage.setItem("ensemble.code.agent", JSON.stringify({ provider: "claude-code", model: "sonnet", effort: "default" }));
+    const group = view.host.querySelector<HTMLElement>('section[data-kind="project"][aria-label="Billing"]')!;
+    await act(async () => group.querySelector<HTMLButtonElement>('button[aria-label="New thread in Billing"]')!.click());
+    await view.settle();
+    assert.match(agent().textContent ?? "", /GPT-6\.1 Terra/, "the lead role's agent, in the picker");
+    await teamSwitch();
+    assert.match(agent().textContent ?? "", /Sonnet/, "the team off: the person's own pick again");
+    await teamSwitch();
+    assert.match(agent().textContent ?? "", /GPT-6\.1 Terra/, "on again: the lead's");
+    await view.send("Plan the invoices");
+    const turn = fake.sent.find((call) => call.path === "/api/agent/assign")!.body;
+    assert.deepEqual([turn.engine, turn.model, turn.reasoningEffort], ["codex", "gpt-6.1-terra", "high"]);
+    assert.deepEqual(JSON.parse(window.localStorage.getItem("ensemble.code.agent") ?? "null"), { provider: "codex", model: "gpt-6.1-terra", effort: "high" }, "the thread's next messages stay on it");
+  } finally {
+    await view.done();
+    fake.restore();
+  }
+});
+
+test("a new team thread whose lead role's agent is not signed in here says so and does not send, until another agent is picked", async () => {
+  const answers = ANSWERS({ on: true, roleIds: ["lead", "b"] }) as Record<string, unknown>;
+  answers["/api/roles"] = { roles: [role("lead", "Orchestrator", { leads: true, agent: "codex", model: "gpt-6.1-terra" }), role("b", "Builder"), role("r", "Reviewer")] };
+  answers["/api/subscriptions"] = {
+    computers: [{
+      id: "c1", name: "This Mac", local: true, online: true,
+      agents: [
+        { id: "claude-code", via: "cli", version: "1", signedIn: true, models: [{ id: "sonnet", label: "Sonnet", isDefault: true }], checkedAt: at },
+        { id: "codex", via: "cli", version: "1", signedIn: false, models: [{ id: "gpt-6.1-terra", label: "GPT-6.1 Terra", isDefault: true }], checkedAt: at },
+      ],
+    }],
+  };
+  const fake = server(answers);
+  const view = await mount();
+  try {
+    const group = view.host.querySelector<HTMLElement>('section[data-kind="project"][aria-label="Billing"]')!;
+    await act(async () => group.querySelector<HTMLButtonElement>('button[aria-label="New thread in Billing"]')!.click());
+    await view.settle();
+    const note = [...view.host.querySelectorAll<HTMLElement>(".agent-below-note")].find((node) => !node.closest(".hidden"));
+    assert.match(note?.textContent ?? "", /^Orchestrator leads on Codex, which is not signed in on this (computer|server)\. Pick another agent here\./);
+    await view.send("Plan the invoices");
+    assert.equal(fake.sent.filter((call) => call.path === "/api/agent/assign").length, 0, "nothing goes on another agent unasked");
+  } finally {
+    await view.done();
+    fake.restore();
+  }
+});
+
+test("a pick in the agent picker wins over the lead role's agent for the new thread", async () => {
+  const answers = ANSWERS({ on: true, roleIds: ["lead", "b"] }) as Record<string, unknown>;
+  answers["/api/roles"] = { roles: [role("lead", "Orchestrator", { leads: true, agent: "codex", model: "gpt-6.1-terra" }), role("b", "Builder"), role("r", "Reviewer")] };
+  answers["/api/subscriptions"] = {
+    computers: [{
+      id: "c1", name: "This Mac", local: true, online: true,
+      agents: [
+        { id: "claude-code", via: "cli", version: "1", signedIn: true, models: [{ id: "sonnet", label: "Sonnet", isDefault: true }], checkedAt: at },
+        { id: "codex", via: "cli", version: "1", signedIn: true, models: [{ id: "gpt-6.1-terra", label: "GPT-6.1 Terra", isDefault: true }], checkedAt: at },
+      ],
+    }],
+  };
+  const fake = server(answers);
+  const view = await mount();
+  const agent = () => [...view.host.querySelectorAll<HTMLButtonElement>('[data-picker="agent"]')].find((node) => !node.closest(".hidden"))!;
+  try {
+    const group = view.host.querySelector<HTMLElement>('section[data-kind="project"][aria-label="Billing"]')!;
+    await act(async () => group.querySelector<HTMLButtonElement>('button[aria-label="New thread in Billing"]')!.click());
+    await view.settle();
+    assert.match(agent().textContent ?? "", /GPT-6\.1 Terra/);
+    await act(async () => agent().click());
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((node) => node.textContent?.includes("Claude Code"))!.click());
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((node) => node.textContent?.includes("Sonnet"))!.click());
+    await view.settle();
+    assert.match(agent().textContent ?? "", /Sonnet/, "the person's pick, with the team still on");
+    assert.equal(view.chip()?.getAttribute("aria-label"), "Team, 1 role");
+    await view.send("Plan the invoices");
+    const turn = fake.sent.find((call) => call.path === "/api/agent/assign")!.body;
+    assert.deepEqual([turn.engine, turn.model], ["claude-code", "sonnet"]);
+  } finally {
+    await view.done();
+    fake.restore();
+  }
+});
