@@ -174,6 +174,12 @@ export const SECRET_PATHS = [
   ".local/share/keyrings",
   ".claude/.credentials.json",
   ".codex/auth.json",
+  // The Ensemble CLI's sign-in and pairing (apps/cli/src/paths.ts `resolveConfigDir`); data-denies.ts adds the folders
+  // XDG_CONFIG_HOME, ENSEMBLE_CONFIG_DIR and APPDATA name.
+  ".config/ensemble",
+  ".config/ensemble-test",
+  "AppData/Roaming/Ensemble",
+  "AppData/Roaming/Ensemble Testing",
   "AppData/Roaming/Microsoft/Credentials",
   "AppData/Local/Microsoft/Credentials",
   "AppData/Local/Google/Chrome",
@@ -307,24 +313,37 @@ export function globRefusal(pattern: string, write: boolean, home = HOME): strin
   const glob = (part: string) => /[*?[]/.test(part);
   // The words judged here have lost their quotes: every glob character counts, and a backslash is part of a name.
   const fits = (index: number, name: string) => (glob(parts[index]!) ? (globRegex(parts[index]!.replace(/\\/g, "\\\\"))?.test(name) ?? true) : parts[index] === name);
-  const reaches = (folder: string) => {
+  // A component that starts with `.` can match `..` (bash before 5.2, or without `globskipdots`): it climbs where the names before it lead.
+  if (parts.some((part, index) => glob(part) && part.startsWith(".") && fits(index, ".."))) return "It can climb out of its folder with `..`, so which files it reaches cannot be told. Name the files themselves.";
+  /**
+   * Whether the pattern can name `folder` or a path in it: its components matched in turn, a `**` matching any number
+   * of them (`globstar`). With `next`, what follows the folder must pass it too (given the index of the part after).
+   */
+  const reaches = (folder: string, next?: (index: number) => boolean) => {
     const names = split(folder);
-    return parts.length >= names.length && names.every((name, index) => fits(index, name));
+    const tried = new Set<number>();
+    const from = (index: number, at: number): boolean => {
+      if (at === names.length) return next ? next(index) : true;
+      if (index === parts.length || tried.has(index * (names.length + 1) + at)) return false;
+      tried.add(index * (names.length + 1) + at);
+      if (parts[index] === "**") return from(index + 1, at) || from(index, at + 1);
+      return fits(index, names[at]!) && from(index + 1, at + 1);
+    };
+    return from(0, 0);
   };
   for (const name of SECRET_PATHS) if (reaches(join(home, name))) return `~/${name} holds keys, sign-ins or browser data.`;
-  if ([...ensembleDataDenies({ home }), join(knownWorkspace(), ".askpass"), join(configuredWorkspace(), ".askpass")].some(reaches)) return "Ensemble's own data is off limits.";
+  if ([...ensembleDataDenies({ home }), join(knownWorkspace(), ".askpass"), join(configuredWorkspace(), ".askpass")].some((folder) => reaches(folder))) return "Ensemble's own data is off limits.";
   if (write) {
     for (const name of STARTUP_PATHS) if (reaches(join(home, name))) return `~/${name} runs at sign-in or start-up, so a run does not change it.`;
     for (const name of CONSENT_PATHS) if (reaches(join(home, name))) return `~/${name} holds consent and permissions only the owner grants. Ask your owner to allow it themselves.`;
     if (reaches(ENSEMBLE_SOURCE)) return "This is Ensemble's own code: a run does not change it.";
     for (const root of [...SYSTEM_ROOTS, ...windowsSystemRoots()]) if (reaches(root)) return `${root} holds the operating system or installed apps.`;
   }
-  for (const folder of ACCOUNT_FOLDERS) {
-    const names = split(folder);
-    if (parts.length > names.length && names.every((name, index) => fits(index, name)) && glob(parts[names.length]!)) return "Another account's files are off limits.";
-  }
-  // `/proc/*/environ`: a process's private files (`OTHER_PROCESS`), whichever process the glob reaches.
-  if (parts[0] === "proc" && parts.length > 2 && parts.slice(2).some((_, index) => PROCESS_PRIVATE.some((name) => fits(index + 2, name)))) return OTHER_PROCESS_MESSAGE;
+  // A glob where an account's name stands under a folder of accounts.
+  if (ACCOUNT_FOLDERS.some((folder) => reaches(folder, (index) => index < parts.length && glob(parts[index]!)))) return "Another account's files are off limits.";
+  // `/proc/*/environ`, `/proc/**`: a process's private files (`OTHER_PROCESS`), whichever process the glob reaches.
+  const privateAfter = (index: number) => parts.slice(index).includes("**") || parts.slice(index + 1).some((_, offset) => PROCESS_PRIVATE.some((name) => fits(index + 1 + offset, name)));
+  if (reaches("/proc", privateAfter)) return OTHER_PROCESS_MESSAGE;
   return null;
 }
 

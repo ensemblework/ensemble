@@ -18,18 +18,20 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { checkGit, expandHome, GuardError, harmlessPath, holdsProtected, isNeverProgram, isRemoteProgram, NETWORK_DEVICE, OTHER_ENVIRONMENTS, outsideRefusal, shellPath, showsEnvironments, within } from "../guard.js";
 import { gitSubcommand } from "../clone.js";
-import { atEachPlace, knownValues, MAX_COMMAND, parseShell } from "../shell-parse.js";
+import { atEachPlace, everyValue, knownValues, MAX_COMMAND, parseShell } from "../shell-parse.js";
 import {
   allowOrRefuse,
   askPerson,
   assignedValues,
   attachedValues,
   cloneForAgent,
+  floorReads,
   floorRefusal,
   gate,
   granted,
   outsideArgs,
   outsideFloor,
+  optionGlobRefusal,
   outsidePath,
   plainArgs,
   quietArgs,
@@ -38,7 +40,9 @@ import {
   segmentReadsOnly,
   unseenMessage,
   unseenPath,
+  valuedProgram,
   valuedSegment,
+  withListings,
   WRITE_TOOL,
   type JobContext,
 } from "../tools.js";
@@ -335,7 +339,12 @@ export function setCloneRunnerForTests(runner: typeof cloneForAgent | null): voi
  * sandbox stopped a command). `cwd`: the folder the agent runs it in, when it says (Codex's
  * approval names it); else the run's folder.
  */
-async function shell(ctx: JobContext, command: string, withdrawn?: AbortSignal, posix = true, unsandboxed = false, cwd = ctx.root): Promise<EngineAnswer> {
+function shell(ctx: JobContext, command: string, withdrawn?: AbortSignal, posix = true, unsandboxed = false, cwd = ctx.root): Promise<EngineAnswer> {
+  // One listing budget for all of the command's glob words (tools.ts `withListings`).
+  return withListings(() => judgeShell(ctx, command, withdrawn, posix, unsandboxed, cwd));
+}
+
+async function judgeShell(ctx: JobContext, command: string, withdrawn: AbortSignal | undefined, posix: boolean, unsandboxed: boolean, cwd: string): Promise<EngineAnswer> {
   if (command.length > MAX_COMMAND) return { decision: "deny", message: OPAQUE };
   // The hard floor's dangerous commands (wiping disks, locking the owner out, …): refused whatever the mode or anyone's answer.
   const hit = dangerousCommand(command);
@@ -410,11 +419,21 @@ async function shell(ctx: JobContext, command: string, withdrawn?: AbortSignal, 
   // Paths are judged where they really are: a link in the folder can lead out of it, a `..` after one back in.
   const realRoot = await realOutside(ctx.root);
   const placed = atEachPlace(parsed);
-  // The hard floor judges each word with the values the command gives its variables put in (`X=…; cat $X`).
+  // The hard floor judges each word as written and with every value the command gives its variables put in (`X=…; cat
+  // $X`); a path that holds a variable whose value the words may not show is `unseenPath`'s, with the values known for sure.
   const known = knownValues(parsed);
+  const values = everyValue(parsed);
   for (const each of placed) {
-    const writes = each.argv.length > 0 && !(await segmentReadsOnly(each));
-    const segment = valuedSegment(each, known);
+    const writes = each.argv.length > 0 && !(await floorReads(each, known));
+    const segment = valuedSegment(each, values);
+    // A program the command's own values name (`"${a[0]}" …`) is a file the shell opens; a glob word, with the shell's
+    // glob options set, is held to what it could reach.
+    for (const path of valuedProgram(each.argv, values)) {
+      const message = await floorRefusal(shellPath(each.cwd, path), false, realRoot);
+      if (message) return { decision: "deny", message };
+    }
+    const reach = optionGlobRefusal(each, writes);
+    if (reach) return { decision: "deny", message: reach };
     // A git config write to --global, --system or --file writes that file, wherever the command runs (git-read.ts).
     for (const path of gitWrites(segment.argv, segment.cwd)) {
       mark(path, true);
@@ -471,8 +490,8 @@ async function shell(ctx: JobContext, command: string, withdrawn?: AbortSignal, 
   for (const each of placed) {
     if (!each.argv.length) continue;
     const inside = within(realRoot, await realOutside(each.cwd));
-    const writes = !(await segmentReadsOnly(each));
-    const segment = valuedSegment(each, known);
+    const writes = !(await floorReads(each, known));
+    const segment = valuedSegment(each, values);
     for (const arg of [...plainArgs(segment.argv), ...attachedValues(segment.argv)]) {
       // Home paths and absolute paths in the run's folder are `outsideArgs`' (and not paths at all where a program takes text or a pattern).
       if (arg.startsWith("~") || (inside && (isAbsolute(arg) || /[*?[]/.test(arg)))) continue;
@@ -483,8 +502,9 @@ async function shell(ctx: JobContext, command: string, withdrawn?: AbortSignal, 
     }
   }
   // A file the command opens or redirects to that its words do not show (`cat "$f"`, `> /tmp/$X`): the hard floor cannot
-  // judge it, so it runs only where the person is asked about the command.
-  const unseen = placed.map((segment) => unseenPath(segment, known)).find((word) => word !== null);
+  // judge it, so outside the OS sandbox it runs only where the person is asked about the command. In the sandbox, the
+  // sandbox holds it to the run's folders and closes keys and Ensemble's data to it.
+  const unseen = ctx.sandboxed && !unsandboxed ? null : placed.map((segment) => unseenPath(segment, known)).find((word) => word !== null);
   if (unseen && gate(ctx, "command", true) !== "prompt") return { decision: "deny", message: unseenMessage(unseen) };
   let asked = false;
   for (const [path, write] of touched) {
@@ -541,7 +561,7 @@ function readsSignIns(program: string, argv: readonly string[]): boolean {
 }
 const SIGN_INS = "That reads the computer's saved passwords and keys, which never leave it through an agent.";
 const OPAQUE =
-  "Which files this command reaches cannot be told from its words (a `cd -` or `popd` with nowhere known to go back to, a `cd` or `~` after it sets CDPATH or HOME, or a command too long or intricate to read: very many programs, paths, folders or brace-list words). Name the folders and files themselves, or put a long script in a file and run that.";
+  "Which files this command reaches cannot be told from its words (a `cd -` or `popd` with nowhere known to go back to, a `cd`, `~`, `$HOME` or `$PWD` after it sets or empties CDPATH, HOME or PWD, or a command too long or intricate to read: very many programs, paths, glob words, folders or brace-list words). Name the folders and files themselves, or put a long script in a file and run that.";
 
 /**
  * A program that runs as the administrator (sudo and the like) or changes the system (its scheduler, its
@@ -603,7 +623,12 @@ async function questions(ctx: JobContext, input: Record<string, unknown>, withdr
  * files, other accounts: `outsideRefusal`). `neverPrograms: false` leaves those programs to the caller
  * (an Ensemble Node's turn asks its owner about them: subscriptions/node-own-tools.ts).
  */
-export async function judgeFloor(root: string, call: EngineCall, options: { neverPrograms?: boolean } = {}): Promise<EngineAnswer> {
+export function judgeFloor(root: string, call: EngineCall, options: { neverPrograms?: boolean } = {}): Promise<EngineAnswer> {
+  // One listing budget for all of a command's glob words (tools.ts `withListings`).
+  return withListings(() => floorJudged(root, call, options));
+}
+
+async function floorJudged(root: string, call: EngineCall, options: { neverPrograms?: boolean }): Promise<EngineAnswer> {
   const input = call.input ?? {};
   const guarded = async (path: string, write: boolean): Promise<EngineAnswer | null> => {
     const message = await floorRefusal(toolPath(root, path), write, root);
@@ -623,19 +648,27 @@ export async function judgeFloor(root: string, call: EngineCall, options: { neve
       if (program && isNeverProgram(program)) return { decision: "deny", message: `${program.split(/[\\/]/).pop()} is not run by agents in Ensemble (privilege, persistence or system settings).` };
     }
     const known = knownValues(parsed);
+    const values = everyValue(parsed);
     for (const each of atEachPlace(parsed)) {
       if (showsEnvironments(each.argv)) return { decision: "deny", message: OTHER_ENVIRONMENTS };
-      const writes = each.argv.length > 0 && !(await segmentReadsOnly(each));
+      const writes = each.argv.length > 0 && !(await floorReads(each, known));
       // Nobody is asked here: a file the words do not show is refused (`unseenPath`); the others are judged with the command's own values put in.
       const unseen = unseenPath(each, known);
       if (unseen) return { decision: "deny", message: unseenMessage(unseen) };
-      const segment = valuedSegment(each, known);
+      const segment = valuedSegment(each, values);
+      const reach = optionGlobRefusal(each, writes);
+      if (reach) return { decision: "deny", message: reach };
       // Every path a program names (its plain arguments too, in each folder it may run in) and every redirect.
       const named = segment.argv.length
         ? [...outsideArgs(root, segment.argv, segment.cwd), ...[...plainArgs(segment.argv), ...attachedValues(segment.argv)].map((arg) => shellPath(segment.cwd, arg))]
         : [];
       for (const path of named) {
         const refused = await guarded(path, writes);
+        if (refused) return refused;
+      }
+      // A program the command's own values name (`"${a[0]}" …`) is a file the shell opens to run it.
+      for (const path of valuedProgram(each.argv, values)) {
+        const refused = await guarded(shellPath(segment.cwd, path), false);
         if (refused) return refused;
       }
       for (const value of assignedValues(segment.argv)) {

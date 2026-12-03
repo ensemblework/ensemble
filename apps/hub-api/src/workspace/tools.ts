@@ -5,6 +5,7 @@
  */
 import { webOffOf } from "../node/web-beta.js";
 import { CONTEXT_TOOL_SPECS, runContextTool } from "./context-tools.js";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { lstat, mkdir, readdir, readFile, readlink, realpath, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -24,7 +25,7 @@ import { flagPlanted, type PlantedHit } from "./planted.js";
 import { blockedReason, checkGit, checkProgram, expandHome, gitCommand, gitHardening, globRefusal, GuardError, harmlessPath, holdsProtected, inTemp, isRemoteProgram, jailPath, knownWorkspace, outsideRefusal, parseCommand, relativeTo, shellPath, within, workspaceFolders } from "./guard.js";
 import { gitParts, gitReadsOnly } from "./git-read.js";
 import { discoverRepository, gitDirNamed, repositorySafe } from "./git-config.js";
-import { expandWord, firstGlobComponent, globRegex, hasGlob, programArgv, UNSEEN, type ShellSegment } from "./shell-parse.js";
+import { expandWord, firstGlobComponent, globRegex, hasGlob, programArgv, UNSEEN, withValues, type ShellSegment, type Values } from "./shell-parse.js";
 import { commandKind, urlKind } from "./command-kind.js";
 import type { RunChanges } from "./outside-changes.js";
 import { ghSandboxRefusal, runTrustedGh, runTrustedGit } from "./git-gate.js";
@@ -976,29 +977,58 @@ export function quietRead(argv: string[]): boolean {
 }
 
 /**
+ * What one command's checks share (`withListings`): each folder its glob words list, listed once, at most `MAX_LISTINGS`
+ * in all; at most `MAX_SCANNED` names matched against a glob and `MAX_JUDGED` names a glob matches judged, past which a
+ * glob word is judged by what it could reach (guard.ts `globRefusal`); and each path's verdict, found once. A command
+ * of many glob words takes no longer to judge than one with a few.
+ */
+type Listings = { left: number; scanned: number; judged: number; dirs: Map<string, Promise<string[] | null>>; verdicts: Map<string, Promise<string | null>> };
+const MAX_LISTINGS = 500;
+const MAX_SCANNED = 200_000;
+const MAX_JUDGED = 500;
+const listingScope = new AsyncLocalStorage<Listings>();
+const freshListings = (left = MAX_LISTINGS): Listings => ({ left, scanned: MAX_SCANNED, judged: MAX_JUDGED, dirs: new Map(), verdicts: new Map() });
+/** A folder that is not there: no names, not even `.` and `..`. */
+const MISSING: string[] = [];
+
+/** Runs `judge` with one listing budget for every glob word it judges (`Listings`). */
+export function withListings<T>(judge: () => Promise<T>): Promise<T> {
+  return listingScope.run(freshListings(), judge);
+}
+
+/**
  * The names a path with `*`, `?` or `[` can expand to, every component matched as the shell matches it (in any case,
- * dot names too, as with dotglob); null when they cannot all be listed (an unreadable folder, too many names).
+ * dot names too, as with dotglob, and `.` and `..` for a component that starts with `.`, as bash before 5.2 or without
+ * `globskipdots` matches them); null when they cannot all be listed (an unreadable folder, too many names, the
+ * command's listing budget spent: `Listings`) or a `**` component may match any depth (`globstar`).
  */
 export async function globMatches(path: string): Promise<string[] | null> {
+  const listings = listingScope.getStore() ?? freshListings(200);
   const [head, ...parts] = path.split(process.platform === "win32" ? /[\\/]/ : "/");
   let found = [head ? `${head}${sep}` : sep];
-  let listed = 0;
   // A `..` is kept as written: the system takes it from where a link before it led (`realOutside`).
   const into = (dir: string, name: string) => `${dir}${dir.endsWith(sep) ? "" : sep}${name}`;
   for (const part of parts) {
     if (!part || part === ".") continue;
+    if (part === "**") return null;
     if (!GLOB.test(part)) {
       found = found.map((dir) => into(dir, part));
       continue;
     }
     // The words judged here have lost their quotes: every glob character counts, and a backslash is part of a name.
     const regex = globRegex(part.replace(/\\/g, "\\\\"));
+    const dots = part.startsWith(".") ? [".", ".."] : [];
     const next: string[] = [];
     for (const dir of found) {
-      if ((listed += 1) > 200) return null;
-      const names = await readdir(dir).catch((error: NodeJS.ErrnoException) => (error.code === "ENOENT" || error.code === "ENOTDIR" ? [] : null));
-      if (names === null) return null;
-      for (const name of names) {
+      let listing = listings.dirs.get(dir);
+      if (!listing) {
+        if ((listings.left -= 1) < 0) return null;
+        listing = readdir(dir).catch((error: NodeJS.ErrnoException) => (error.code === "ENOENT" || error.code === "ENOTDIR" ? MISSING : null));
+        listings.dirs.set(dir, listing);
+      }
+      const names = await listing;
+      if (names === null || (listings.scanned -= names.length) < 0) return null;
+      for (const name of names === MISSING ? names : [...dots, ...names]) {
         if (regex && !regex.test(name)) continue;
         next.push(into(dir, name));
         if (next.length > 5_000) return null;
@@ -1014,7 +1044,16 @@ export async function globMatches(path: string): Promise<string[] | null> {
  * the shell expands them (`~/.ss?/id_rsa`): every name it can reach is judged by its real path; when they cannot all be
  * listed, it is refused if it could reach a protected folder (`globRefusal`). Names in `root` pass. Says why, with the path.
  */
-export async function floorRefusal(full: string, write: boolean, root?: string): Promise<string | null> {
+export function floorRefusal(full: string, write: boolean, root?: string): Promise<string | null> {
+  const listings = listingScope.getStore();
+  if (!listings) return floorVerdict(full, write, root, undefined);
+  const key = `${write ? "w" : "r"}\0${root ?? ""}\0${full}`;
+  let verdict = listings.verdicts.get(key);
+  if (!verdict) listings.verdicts.set(key, (verdict = floorVerdict(full, write, root, listings)));
+  return verdict;
+}
+
+async function floorVerdict(full: string, write: boolean, root: string | undefined, listings: Listings | undefined): Promise<string | null> {
   const judge = async (path: string) => {
     const real = await realOutside(path);
     if ((root !== undefined && within(root, real)) || harmlessPath(real)) return null;
@@ -1023,7 +1062,7 @@ export async function floorRefusal(full: string, write: boolean, root?: string):
   };
   if (!GLOB.test(full)) return judge(full);
   const matches = await globMatches(full);
-  if (matches === null) {
+  if (matches === null || (listings !== undefined && (listings.judged -= matches.length) < 0)) {
     const reach = globRefusal(full, write);
     return reach ? `${full}: ${reach}` : null;
   }
@@ -1044,7 +1083,8 @@ const FILE_PROGRAMS = new Set([
   "nl", "column", "tac", "rev", "fold", "paste", "join", "comm", "diff", "cmp", "file", "stat", "du", "ls", "tree", "find", "realpath", "readlink", "xxd", "od",
   "hexdump", "strings", "md5", "md5sum", "sha1sum", "sha256sum", "sha512sum", "shasum", "cksum", "base64", "cp", "mv", "rm", "ln", "tee", "touch", "chmod",
   "chown", "chgrp", "mkdir", "rmdir", "install", "truncate", "shred", "tar", "zip", "unzip", "gzip", "gunzip", "bzip2", "bunzip2", "xz", "unxz", "zcat",
-  "patch", "split", "iconv", "scp", "rsync", "open", "xdg-open", "vi", "vim", "nvim", "nano", "emacs", "code",
+  "patch", "split", "iconv", "scp", "rsync", "open", "xdg-open", "vi", "vim", "nvim", "nano", "emacs", "code", "cut", "fd", "df", "lsof", "expand",
+  "unexpand", "fmt", "pr", "csplit", "zgrep", "zless", "bzcat", "xzcat", "openssl", "ssh-keygen",
 ]);
 const GREP_VALUES = new Set(["-m", "-A", "-B", "-C", "-e", "--max-count", "--regexp"]);
 /** Their options whose value is a number, a field, a pattern or a name, never a file (jq's `--arg` takes a name and a value). */
@@ -1067,6 +1107,15 @@ const NOT_FILE_VALUES: Record<string, ReadonlySet<string>> = {
   sed: new Set(["-e", "-l"]),
   jq: new Set(["--arg", "--argjson"]),
   ls: new Set(["-I", "--hide", "--ignore"]),
+  cut: new Set(["-d", "-f", "-c", "-b", "--delimiter", "--fields", "--characters", "--bytes", "--output-delimiter"]),
+  fd: new Set(["-e", "--extension", "-t", "--type", "-d", "--max-depth", "--min-depth", "-E", "--exclude", "-S", "--size"]),
+  expand: new Set(["-t", "--tabs"]),
+  unexpand: new Set(["-t", "--tabs"]),
+  fmt: new Set(["-w", "-p", "-g", "--width", "--prefix", "--goal"]),
+  pr: new Set(["-w", "-l", "-o", "-h", "-N", "-W", "-S"]),
+  csplit: new Set(["-f", "-b", "-n", "--prefix", "--suffix-format", "--digits"]),
+  "ssh-keygen": new Set(["-C", "-t", "-b", "-N", "-P", "-O", "-n", "-I", "-V", "-z", "-Z", "-a", "-E", "-m"]),
+  openssl: new Set(["-passin", "-passout", "-pass", "-k", "-md", "-subj", "-days", "-newkey", "-name", "-algorithm", "-pkeyopt"]),
 };
 
 /**
@@ -1090,7 +1139,7 @@ export function fileOperands(argv: readonly string[]): string[] {
     return start < 0 ? [] : args.slice(start, end < 0 ? args.length : end);
   }
   const values = NOT_FILE_VALUES[program] ?? new Set<string>();
-  let first = (PATTERN_FIRST.has(program) && !args.some((arg) => /^(-[a-zA-Z]*[ef]|--(regexp|file|expression|from-file))/.test(arg))) || ["chmod", "chown", "chgrp"].includes(program);
+  let first = (PATTERN_FIRST.has(program) && !args.some((arg) => /^(-[a-zA-Z]*[ef]|--(regexp|file|expression|from-file))/.test(arg))) || ["chmod", "chown", "chgrp", "fd"].includes(program);
   const files: string[] = [];
   let ended = false;
   for (let index = 0; index < args.length; index += 1) {
@@ -1107,32 +1156,64 @@ export function fileOperands(argv: readonly string[]): string[] {
   return files;
 }
 
+export { withValues };
+
+/** A word as written and with the command's own values put in (`withValues`): the shell may change a value the parse does not follow, so both are judged. */
+const asWrittenAndValued = (word: string, known: Values): string[] => [...new Set([word, ...withValues(word, known)])];
+
 /**
- * A word with the values the command gives its variables put in (shell-parse.ts `knownValues`), each way, and each also
- * split at blanks as an unquoted expansion is; at most 64, else the word as written.
+ * A segment with the values the command gives its variables put in its arguments and redirects (`withValues`), for the
+ * hard floor: each word as written and with them put in.
  */
-export function withValues(word: string, known: ReadonlyMap<string, readonly string[]>): string[] {
-  if (!known.size || !word.includes("$")) return [word];
-  let versions = [""];
-  let last = 0;
-  for (const use of word.matchAll(/\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)/g)) {
-    const values = known.get(use[1] ?? use[2]!);
-    if (!values) continue;
-    const before = word.slice(last, use.index);
-    versions = versions.flatMap((version) => values.map((value) => version + before + value));
-    if (versions.length > 64) return [word];
-    last = use.index + use[0].length;
-  }
-  if (!last) return [word];
-  const whole = versions.map((version) => version + word.slice(last));
-  return [...new Set([...whole, ...whole.flatMap((version) => version.split(/\s+/).filter(Boolean))])];
+export function valuedSegment<T extends Pick<ShellSegment, "argv" | "redirects">>(segment: T, known: Values): T {
+  if (!known.size) return segment;
+  const argv = segment.argv.length ? [segment.argv[0]!, ...segment.argv.slice(1).flatMap((word) => asWrittenAndValued(word, known))] : [];
+  return { ...segment, argv, redirects: segment.redirects.flatMap((redirect) => asWrittenAndValued(redirect.path, known).map((path) => ({ ...redirect, path }))) };
 }
 
-/** A segment with the values the command gives its variables put in its arguments and redirects (`withValues`), for the hard floor. */
-export function valuedSegment<T extends Pick<ShellSegment, "argv" | "redirects">>(segment: T, known: ReadonlyMap<string, readonly string[]>): T {
-  if (!known.size) return segment;
-  const argv = segment.argv.length ? [segment.argv[0]!, ...segment.argv.slice(1).flatMap((word) => withValues(word, known))] : [];
-  return { ...segment, argv, redirects: segment.redirects.flatMap((redirect) => withValues(redirect.path, known).map((path) => ({ ...redirect, path }))) };
+/**
+ * Whether the hard floor judges a segment's paths as reads: its program only reads (`segmentReadsOnly`), it is a loop's
+ * or a case's words (`for f in a b`, which opens nothing), or it only reads once the command's own values are put in
+ * (`D=/usr/lib; ls $D`): each word with a variable takes only values the words show for sure (shell-parse.ts
+ * `knownValues`), none of them an option, a glob or an expansion, and with them the program only reads.
+ */
+export async function floorReads(segment: ShellSegment, known: Values): Promise<boolean> {
+  if (await segmentReadsOnly(segment)) return true;
+  if (["for", "select", "case"].includes(segment.argv[0] ?? "")) return true;
+  const words = segment.argv.slice(1);
+  if (!segment.argv.length || segment.argv[0]!.includes("$") || !words.some((word) => word.includes("$")) || segment.globs?.length) return false;
+  const argv = [segment.argv[0]!];
+  for (const word of words) {
+    const versions = word.includes("$") ? withValues(word, known) : [word];
+    if (word.includes("$") && versions.some((version) => version.includes("$") || UNSEEN.test(version) || version.startsWith("-") || GLOB.test(version))) return false;
+    argv.push(...versions);
+  }
+  return segmentReadsOnly({ ...segment, argv });
+}
+
+/**
+ * The program word with the command's own values put in, where one stands there (`"${a[0]}" …`, `$X …`): each is a file
+ * the shell opens to run, judged by the hard floor as a path it reads.
+ */
+export function valuedProgram(argv: readonly string[], known: Values): string[] {
+  const program = argv[0];
+  return program?.includes("$") ? withValues(program, known).filter((each) => each !== program) : [];
+}
+
+/**
+ * With the shell's glob options set (shell-parse.ts `globOptions`), each glob word of the segment is held to what it
+ * could reach, whatever its folders hold now (guard.ts `globRefusal`). Says why, with the word; null when none could.
+ */
+export function optionGlobRefusal(segment: Pick<ShellSegment, "argv" | "cwd" | "redirects" | "globOptions">, writes: boolean): string | null {
+  if (!segment.globOptions) return null;
+  const words = [...segment.argv.slice(1).map((word) => ({ word, write: writes })), ...segment.redirects.map((redirect) => ({ word: redirect.path, write: redirect.write }))];
+  for (const { word, write } of words) {
+    if (!GLOB.test(word)) continue;
+    const full = shellPath(segment.cwd, word);
+    const reach = globRefusal(full, write);
+    if (reach) return `${full}: ${reach}`;
+  }
+  return null;
 }
 
 /**
@@ -1141,7 +1222,7 @@ export function valuedSegment<T extends Pick<ShellSegment, "argv" | "redirects">
  * from outside the command, `$(…)`, a backtick command), or a relative one in a folder such a word named (`cd "$d"`).
  * The word, or null.
  */
-export function unseenPath(segment: Pick<ShellSegment, "argv" | "cwd" | "redirects">, known: ReadonlyMap<string, readonly string[]>): string | null {
+export function unseenPath(segment: Pick<ShellSegment, "argv" | "cwd" | "redirects">, known: Values): string | null {
   const unseenFolder = UNSEEN.test(segment.cwd);
   for (const word of [...fileOperands(segment.argv), ...segment.redirects.map((redirect) => redirect.path)]) {
     for (const version of withValues(word, known).map((each) => expandWord(each, undefined, segment.cwd))) {
