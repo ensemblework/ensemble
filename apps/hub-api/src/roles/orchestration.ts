@@ -120,10 +120,23 @@ export type TeamWaiting = z.infer<typeof TeamWaiting>;
 export const TeamSpec = z.object({ roles: TeamSnapshot.optional(), role: ChildRole.optional(), wake: TeamWake.optional(), step: z.boolean().optional(), waiting: z.array(TeamWaiting).max(WAITING_MAX).optional() });
 export type TeamSpec = z.infer<typeof TeamSpec>;
 
+/**
+ * The rows of a `waiting` list this Ensemble reads, at most `WAITING_MAX`, each on its own: a row it cannot read (a
+ * newer `kind`, a longer text) is left out alone, and the roles and the rest of the list stay.
+ */
+function waitingRows(value: unknown): TeamWaiting[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .flatMap((row) => {
+      const parsed = TeamWaiting.safeParse(row);
+      return parsed.success ? [parsed.data] : [];
+    })
+    .slice(0, WAITING_MAX);
+}
+
 /** `context.teamWaiting` on a lead's turn a computer took from the web: its roles that wait for the person, as the claim said. */
 export function teamWaitingOf(context: unknown): TeamWaiting[] {
-  const parsed = z.array(TeamWaiting).max(WAITING_MAX).safeParse(field(context, "teamWaiting"));
-  return parsed.success ? parsed.data : [];
+  return waitingRows(field(context, "teamWaiting"));
 }
 
 /** One line per role that waits for the person, for the lead's packet (`code/35-team-waiting`). */
@@ -140,17 +153,22 @@ export function teamSpecOf(context: unknown): TeamSpec | null {
   return Object.keys(spec).length ? spec : null;
 }
 
-/** A claim's team as the computer's job context keeps it; nothing when it carries none or one this computer cannot read. */
+/**
+ * A claim's team as the computer's job context keeps it; nothing when it carries none or one this computer cannot read.
+ * `waiting` is read apart from the rest (`waitingRows`), so a row of it this computer cannot read never costs the turn
+ * its team.
+ */
 export function teamContextOf(value: unknown): Record<string, unknown> {
-  const parsed = TeamSpec.safeParse(value);
+  const parsed = TeamSpec.omit({ waiting: true }).safeParse(value);
   if (!parsed.success) return {};
   const spec = parsed.data;
+  const waiting = spec.roles && !spec.role ? waitingRows(field(value, "waiting")) : [];
   return {
     ...(spec.roles ? { teamRoles: spec.roles } : {}),
     ...(spec.role ? { role: spec.role } : {}),
     ...(spec.wake ? { teamWake: spec.wake } : {}),
     ...(spec.step ? { teamStep: true } : {}),
-    ...(spec.roles && !spec.role && spec.waiting?.length ? { teamWaiting: spec.waiting } : {}),
+    ...(waiting.length ? { teamWaiting: waiting } : {}),
   };
 }
 

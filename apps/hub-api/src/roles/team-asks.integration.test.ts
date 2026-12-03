@@ -2,7 +2,8 @@
  * A team's asks through its lead (docs/16 §9 Team turns), against the database, with a simulated paired computer: a
  * role's question or permission request shows in the lead's thread by role and is answered there or in the role's own
  * thread, the first answer winning and reaching the role; the lead's thread on screen holds its roles' asks as their
- * own would, and Needs me then names the role and links the lead's thread; the lead's next turn hears which roles wait;
+ * own would, until the person leaves it, and Needs me then names the role and links the lead's thread; the lead's next
+ * turn hears which roles wait;
  * and the lead role's own agent, model and thinking lead a team left to Auto, checked on that computer.
  */
 import assert from "node:assert/strict";
@@ -16,7 +17,7 @@ after(() => h.close({ endRuns: true }));
 const db = h.prisma;
 const { saveSettings } = await import("../lib/settings.js");
 const { markCodePresent, unwatchThread, watchThread } = await import("../lib/code-watch.js");
-const { sweepAskTimers } = await import("../workspace/ask-timers.js");
+const { LEFT_GRACE_MS, releaseHeldAsks, sweepAskTimers } = await import("../workspace/ask-timers.js");
 const { waitingRoles } = await import("./team-run.js");
 const { teamContextOf, teamWaitingOf, waitingLines } = await import("./orchestration.js");
 
@@ -158,6 +159,35 @@ test("the lead's thread on screen holds its roles' asks; then Needs me names the
   assert.equal(placed.holdUntil, null);
   assert.ok(placed.surfacedAt);
   assert.equal((await db.notification.findFirstOrThrow({ where: { subject: `decision:${now}` } })).url, leadUrl(s));
+});
+
+test("leaving a role's thread keeps its ask held while the lead's thread is open; leaving the lead's thread sends it to Needs me", async () => {
+  const s = await setup();
+  const { child, childThread } = await builderAtWork(s);
+  await markCodePresent(s.user.id, false);
+  const watch = (id: string, open: boolean) => s.user.inject({ method: "POST", url: `/api/agent/threads/${id}/watch`, payload: { open } });
+  assert.equal((await watch(s.thread.id, true)).statusCode, 204);
+  assert.equal((await watch(childThread, true)).statusCode, 204);
+  const id = await ask(s, child, { title: "Which table keeps the export?", event: "question", options: ["exports", "reports"] });
+  const held = await db.agentDecision.findUniqueOrThrow({ where: { id } });
+  assert.ok(held.holdUntil);
+
+  // The role's thread closes; the lead's, which shows the ask too, is still open.
+  assert.equal((await watch(childThread, false)).statusCode, 204);
+  assert.equal(await releaseHeldAsks(db, s.user.id), 0);
+  assert.equal((await db.agentDecision.findUniqueOrThrow({ where: { id } })).surfacedAt, null);
+  assert.ok(!(await needsMe(s.user)).some((item) => item.id === id));
+
+  // The lead's thread closes too: shortly after, Needs me with its alert to the lead's thread, before its hold ends.
+  assert.equal((await watch(s.thread.id, false)).statusCode, 204);
+  const started = Date.now();
+  while (!(await db.notification.count({ where: { subject: `decision:${id}` } })) && Date.now() - started < LEFT_GRACE_MS + 5_000) await new Promise((resolve) => setTimeout(resolve, 50));
+  const surfaced = await db.agentDecision.findUniqueOrThrow({ where: { id } });
+  assert.ok(surfaced.surfacedAt, "in Needs me once the person left both threads");
+  assert.ok(surfaced.surfacedAt.getTime() < held.holdUntil.getTime(), "without waiting the rest of its hold");
+  assert.ok((await needsMe(s.user)).some((item) => item.id === id));
+  assert.equal((await db.notification.findFirstOrThrow({ where: { subject: `decision:${id}` } })).url, leadUrl(s));
+  assert.equal(await releaseHeldAsks(db, s.user.id), 0, "once");
 });
 
 test("the lead's next turn hears which roles wait for the person, and on what", async () => {
