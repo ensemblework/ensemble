@@ -12,6 +12,10 @@
  * `--exec`, `--output`, `--edit`/`-e`, `ls-remote` and `fetch` (they reach a remote and run its helpers), and any
  * config write. What a read finds in the repository itself (a pager, fsmonitor, a diff driver, a hook, a checked-out
  * submodule) is the callers' check (git-config.ts `repositorySafe`, through workspace/tools.ts).
+ *
+ * The other way round, for a read-only run's judge (engines/judge.ts `segmentAccess`): which forms change the
+ * repository (`gitChange`). A form that is no read and no change (a dry run, a listing git does not vouch for here) is left
+ * to the person.
  */
 import { homedir } from "node:os";
 import { resolve } from "node:path";
@@ -343,6 +347,112 @@ export function gitReadsOnly(argv: readonly string[], assigned = false): boolean
   }
   const spec = SPECS[sub];
   return spec ? readsWith(spec, rest) : false;
+}
+
+/** A short option among the argv's own (`-n`, `-fdn`), or a long one as typed or by a prefix of at least `least` letters (`--dry`). */
+const shortHas = (args: readonly string[], letter: string) => args.some((arg) => /^-[A-Za-z0-9]+$/.test(arg) && arg.slice(1).includes(letter));
+const longHas = (args: readonly string[], name: string, least = name.length) => args.some((arg) => arg.startsWith("--") && arg.length - 2 >= least && name.startsWith(arg.slice(2).split("=")[0]!));
+/** The argv's first word that is not an option: a nested subcommand (`stash list`, `submodule status`). */
+const firstWord = (args: readonly string[]) => args.find((arg) => !arg.startsWith("-"));
+const dryRun = (args: readonly string[]) => shortHas(args, "n") || longHas(args, "dry-run", 3);
+
+/** `git branch` and `git tag`: the options that change refs, and those that only list (a word after one is a pattern, not a name to make). */
+const REF_LISTING: Readonly<Record<"branch" | "tag", { short: string; long: readonly string[]; changeShort: string; changeLong: readonly string[] }>> = {
+  branch: {
+    short: "larvi",
+    long: ["list", "all", "remotes", "verbose", "contains", "no-contains", "merged", "no-merged", "points-at", "show-current", "format", "sort", "column", "no-column", "ignore-case", "omit-empty"],
+    changeShort: "dDmMcCfut",
+    changeLong: ["delete", "move", "copy", "force", "set-upstream-to", "set-upstream", "unset-upstream", "track", "no-track", "edit-description", "create-reflog", "recurse-submodules"],
+  },
+  tag: {
+    // `-v` verifies the tags it names.
+    short: "lniv",
+    long: ["list", "verify", "contains", "no-contains", "merged", "no-merged", "points-at", "sort", "format", "column", "no-column", "ignore-case", "omit-empty"],
+    changeShort: "asufdmFe",
+    changeLong: ["annotate", "sign", "local-user", "force", "delete", "message", "file", "edit", "cleanup", "trailer", "create-reflog"],
+  },
+};
+
+function refChanges(kind: "branch" | "tag", args: readonly string[]): boolean {
+  const spec = REF_LISTING[kind];
+  const long = (names: readonly string[]) => args.some((arg) => arg.startsWith("--") && names.includes(arg.slice(2).split("=")[0]!));
+  const short = (letters: string) => args.some((arg) => /^-[A-Za-z0-9]+$/.test(arg) && [...arg.slice(1)].some((letter) => letters.includes(letter)));
+  if (long(spec.changeLong) || short(spec.changeShort)) return true;
+  // A name with no listing option makes that branch or tag.
+  return args.some((arg) => !arg.startsWith("-")) && !long(spec.long) && !short(spec.short);
+}
+
+/** `git config`: a value to set, a key to change or remove, or the editor; not a read and not a form left unclear. */
+function configChanges(rest: readonly string[]): boolean {
+  if (configReads(rest)) return false;
+  if (rest[0] !== undefined && CONFIG_WRITE_WORDS.has(rest[0])) return true;
+  if (rest.some((arg) => arg === "-e" || /^--(add|replace-all|unset|unset-all|rename-section|remove-section|edit|append)(=|$)/.test(arg))) return true;
+  // `git config <key> <value>`: two words once each option has taken its value.
+  const words: string[] = [];
+  for (let index = 0; index < rest.length; index += 1) {
+    const arg = rest[index]!;
+    if (/^(-f|-t|--(file|blob|type|default|value|url|comment))$/.test(arg)) index += 1;
+    else if (!arg.startsWith("-")) words.push(arg);
+  }
+  return words.length >= 2;
+}
+
+/**
+ * The forms of the subcommands in `GIT_CHANGES` that list, show, check or try without changing anything (a dry run, a
+ * listing, a status): not a change, though not always a read either (`submodule status` runs git in each submodule,
+ * `bisect log` is not on the read list).
+ */
+const NO_CHANGE: Readonly<Record<string, (args: readonly string[]) => boolean>> = {
+  add: dryRun,
+  rm: dryRun,
+  mv: dryRun,
+  clean: dryRun,
+  prune: dryRun,
+  "read-tree": dryRun,
+  push: dryRun,
+  fetch: (args) => longHas(args, "dry-run", 3),
+  commit: (args) => longHas(args, "dry-run", 3),
+  apply: (args) => !longHas(args, "apply") && ["check", "stat", "numstat", "summary"].some((name) => longHas(args, name, 3)),
+  am: (args) => longHas(args, "show-current-patch", 4),
+  rebase: (args) => longHas(args, "show-current-patch", 4),
+  checkout: (args) => args.length === 0,
+  switch: (args) => args.length === 0,
+  stash: (args) => ["list", "show"].includes(firstWord(args) ?? ""),
+  worktree: (args) => [undefined, "list"].includes(firstWord(args)),
+  notes: (args) => [undefined, "list", "show", "get-ref"].includes(firstWord(args)),
+  submodule: (args) => [undefined, "status", "summary", "foreach"].includes(firstWord(args)),
+  bisect: (args) => [undefined, "log", "visualize", "view", "terms", "help"].includes(firstWord(args)),
+  "sparse-checkout": (args) => firstWord(args) === "list",
+  replace: (args) => args.length === 0 || shortHas(args, "l") || longHas(args, "list"),
+  lfs: (args) => {
+    const word = firstWord(args);
+    if (word === "track") return args.filter((arg) => !arg.startsWith("-")).length === 1;
+    if (word === "migrate") return args.filter((arg) => !arg.startsWith("-"))[1] === "info";
+    return [undefined, "ls-files", "status", "env", "version", "logs", "ext", "fsck", "locks", "pointer", "help"].includes(word);
+  },
+  remote: (args) => !["add", "rename", "remove", "rm", "set-head", "set-branches", "set-url", "prune", "update"].includes(firstWord(args) ?? ""),
+  config: (args) => !configChanges(args),
+  branch: (args) => !refChanges("branch", args),
+  tag: (args) => !refChanges("tag", args),
+};
+
+/** Git subcommands with a form that changes the work tree, the index, refs or settings. */
+const GIT_CHANGES = new Set([
+  "add", "am", "apply", "bisect", "branch", "checkout", "checkout-index", "cherry-pick", "clean", "clone", "commit", "config", "fetch", "filter-branch", "gc", "init", "lfs",
+  "maintenance", "merge", "mv", "notes", "prune", "pull", "push", "read-tree", "rebase", "remote", "repack", "replace", "reset", "restore", "revert", "rm", "sparse-checkout",
+  "stash", "submodule", "switch", "tag", "update-index", "update-ref", "worktree",
+]);
+
+/**
+ * The subcommand of a git argv that changes the work tree, the index, refs or settings as given (`git checkout .`,
+ * `git branch new`, `git stash`, `git config user.name x`); null for a read (`gitReadsOnly`), a listing, a dry run or a
+ * check (`git branch -a`, `git stash list`, `git clean -n`, `git apply --check`), and any form left unclear.
+ */
+export function gitChange(argv: readonly string[]): string | null {
+  if (gitReadsOnly(argv)) return null;
+  const parts = gitParts(argv);
+  if (!parts || !GIT_CHANGES.has(parts.sub)) return null;
+  return NO_CHANGE[parts.sub]?.(parts.rest) ? null : parts.sub;
 }
 
 /**

@@ -28,7 +28,7 @@ import { codeTurnOf, outsideAccessOf, type OutsideAccess } from "../workspace/tr
 import { prepareWorktree } from "../workspace/worktrees.js";
 import { cloudRequestOf } from "../cloud/request.js";
 import { jobTeam } from "./team.js";
-import { TEAM_WORKTREES_EVENT, type TeamWorktreeState } from "./team-worktrees.js";
+import { cleanTeamWorktrees, TEAM_STOP_EVENT, TEAM_WORKTREES_EVENT, type TeamWorktreeState } from "./team-worktrees.js";
 import {
   bareTitle,
   childRoleOf,
@@ -71,8 +71,6 @@ export const isTeamTool = (name: string): name is TeamToolName => (TEAM_TOOLS as
 
 /** The lead's plan as `ensemble_team {plan}` last kept it: an event on the lead's run. */
 export const TEAM_PLAN_EVENT = "team_plan";
-/** The person stopped the team's work (Stop team, stopping the lead, deleting its thread): an event on the lead's latest run. */
-export const TEAM_STOP_EVENT = "team_stop";
 /** A wake that could not be made, by its operation id: an event on the lead's latest run, for the notice and the retry. */
 export const WAKE_FAILED_EVENT = "team_wake_failed";
 /** The lead's turns read for a wake or the Team panel: the latest ones. */
@@ -499,7 +497,7 @@ export async function settleTeam(prisma: Db, jobId: string): Promise<void> {
   }
   const lead = await leadThreadOf(prisma, job);
   if (!lead) return;
-  await wakeLead(prisma, job.userId, lead);
+  await wakeLead(prisma, job.userId, lead, { clean: true });
   // A board task's team (roles/team-assign.ts): once it settled, its outcome moves the task.
   await reportTeamTask(prisma, job.userId, lead);
 }
@@ -511,7 +509,12 @@ export async function childRunsOf(prisma: Db, userId: string, leadTaskId: string
   return { childTasks, runs };
 }
 
-async function wakeLead(prisma: Db, userId: string, leadTaskId: string): Promise<void> {
+/**
+ * `clean`: a run of the team just ended here (`settleTeam`, not the scheduler's sweep). A round that ends with no wake
+ * (stopped, closed by a message with the team off, or at the cap) has no step on its way, so the team's merged
+ * worktrees on this computer go now (team-worktrees.ts), and the Team panel reads what became of them on the lead's latest turn.
+ */
+async function wakeLead(prisma: Db, userId: string, leadTaskId: string, options: { clean?: boolean } = {}): Promise<void> {
   const leadTask = await prisma.task.findFirst({ where: { id: leadTaskId, userId, deletedAt: null }, select: { id: true, title: true } });
   if (!leadTask) return;
   const { turns, truncated } = await latestTurns(prisma, userId, leadTaskId);
@@ -524,8 +527,13 @@ async function wakeLead(prisma: Db, userId: string, leadTaskId: string): Promise
     // Runs older than the turns read are not this round's.
     since: truncated ? turns[0]!.createdAt : null,
   });
-  if (decision.kind === "wait" || decision.kind === "none") return;
+  if (decision.kind === "wait") return;
   const latest = turns.at(-1)!;
+  if (options.clean && decision.kind !== "wake") {
+    const trees = await cleanTeamWorktrees(prisma, userId, { merged: true }).catch(() => []);
+    if (trees.length) await prisma.workspaceEvent.create({ data: { jobId: latest.id, kind: TEAM_WORKTREES_EVENT, data: { worktrees: trees } } });
+  }
+  if (decision.kind === "none") return;
   const lastPerson = [...turns].reverse().find((turn) => !turn.wake) ?? turns[0]!;
   const url = `/code?view=agent&thread=${encodeURIComponent(leadTaskId)}`;
   if (decision.kind === "cap") {

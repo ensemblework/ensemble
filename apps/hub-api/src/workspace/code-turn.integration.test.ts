@@ -31,7 +31,8 @@ type JobContext = Parameters<typeof verifyRun>[0];
 
 const scratch = mkdtempSync(join(tmpdir(), "ensemble-code-turn-"));
 after(async () => {
-  await h.close();
+  // Some runs are made at work and left so: they end before the accounts go (a dedicated Postgres test database).
+  await h.close({ endRuns: true });
   rmSync(scratch, { recursive: true, force: true });
 });
 

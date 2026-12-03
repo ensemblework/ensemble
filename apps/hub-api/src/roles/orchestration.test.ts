@@ -259,7 +259,7 @@ test("findings: a fenced findings block of JSON lines is read first and alone", 
 });
 
 test("findings: the last block counts, so a quoted earlier round is not read; the prompt's example is a form, never a finding", () => {
-  const report = [
+  const rounds = [
     "Round 1 said:",
     "```findings",
     '{"severity": "critical", "file": "old.ts", "line": 1, "text": "Fixed since."}',
@@ -268,20 +268,26 @@ test("findings: the last block counts, so a quoted earlier round is not read; th
     "```findings",
     '{"severity": "minor", "text": "Name the constant."}',
     "```",
-    "```findings",
-    '{"severity": "critical", "text": "a block that never closes"}',
-  ].join("\n");
-  assert.deepEqual(parseFindings(report), [{ severity: "minor", text: "Name the constant." }]);
+  ];
+  assert.deepEqual(parseFindings(rounds.join("\n")), [{ severity: "minor", text: "Name the constant." }]);
+  // A last block that never closes is the role's own, cut short: an earlier, quoted block never stands in for it.
+  const cut = ["Round 1 said:", ...rounds.slice(1, 4), "This round:", "```findings", '{"severity": "minor", "text": "Name the constant."}'];
+  assert.deepEqual(parseFindings(cut.join("\n")), [], "an unclosed own block is not an old round's");
+  assert.deepEqual(parseFindings([...rounds, "```findings", '{"severity": "critical", "text": "a block that never closes"}'].join("\n")), []);
+  // What follows its opening is still read by the text rules.
+  assert.deepEqual(parseFindings([...cut.slice(0, 5), "```findings", "- Important: src/api.ts:42 retries an answer of 400"].join("\n")), [{ severity: "important", text: "retries an answer of 400", file: "src/api.ts", line: 42 }]);
   // The worker contract's example (code/15-role) copied as it is: no finding.
   assert.deepEqual(parseFindings('Done.\n```findings\n{"severity": "<severity>", "file": "<path>", "line": <line number>, "text": "<the finding>"}\n```'), []);
 });
 
 test("findings: reading a report takes time linear in its length, whatever it quotes", () => {
+  // Each case takes a few milliseconds (about 20 for a megabyte); a pattern that backtracks takes seconds on these inputs.
+  // The bound sits far from both, so a loaded machine or CI does not fail it.
   const timed = (label: string, text: string) => {
     const started = performance.now();
     parseFindings(text);
     const ms = performance.now() - started;
-    assert.ok(ms < 50, `${label}: ${ms.toFixed(1)} ms`);
+    assert.ok(ms < 500, `${label}: ${ms.toFixed(1)} ms`);
   };
   timed("a severity, 100k spaces and a stray character", `Critical${" ".repeat(100_000)}x`);
   timed("a heading, 70 tabs and a dash", `## Important${"\t".repeat(70)}-`);

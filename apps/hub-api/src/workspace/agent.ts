@@ -68,7 +68,7 @@ import { evidenceDir } from "../evidence/files.js";
 import { collectRunResult, RESULT_FILE } from "../evidence/run-tools.js";
 import { keepCodeTurn, keepCodeTurnContext, prepareCodeTurn, settleCodeTurnSkills, type CodeTurn } from "./code-turn.js";
 import { isTeamChildTurn, isTeamLeadTurn } from "../roles/orchestration.js";
-import { leadTurnWorktrees, TEAM_WORKTREES_EVENT } from "../roles/team-worktrees.js";
+import { leadTurnWorktrees, TEAM_WORKTREES_EVENT, teamOffWorktrees } from "../roles/team-worktrees.js";
 import { contextPart, instructionHash, keepRunContext, runContextOf, type RunSkill } from "./run-context.js";
 import { checkFolder, saveCompletion, settleTask, taskStatusAfter, verifiedReason, verifyRun, type Completion } from "./completion.js";
 import { BASELINE_EVENT, checkBaseline, checkChanges, earlierBaseline, END_EVENT, type CheckBaseline } from "./check-files.js";
@@ -1645,11 +1645,13 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
       return null;
     });
   }
-  // A team's lead turn ends: its roles' worktrees whose branches are merged into the folder go (the branches stay), and
-  // what became of each is kept for the Team panel (roles/team-worktrees.ts; a paired computer sends it with the turn).
-  // Not after a turn that handed out a step: a follow-up for a role may still be on its way from the web.
-  if (codeAgent && isTeamLeadTurn(job.context) && outcome !== "interrupted") {
-    const trees = await leadTurnWorktrees(prisma, userId, job.id).catch((failure: unknown) => {
+  // A team's lead turn ends, or a turn of a thread that led one with its team off: its roles' worktrees whose branches are
+  // merged into the folder go (the branches stay), and what became of each is kept for the Team panel
+  // (roles/team-worktrees.ts; a paired computer sends it with the turn). Not after a lead's turn that handed out a step
+  // the person has not stopped since: a follow-up for a role may still be on its way from the web.
+  if (codeAgent && codeTurnOf(job.context) && !isTeamChildTurn(job.context) && outcome !== "interrupted") {
+    const lead = isTeamLeadTurn(job.context);
+    const trees = await (lead ? leadTurnWorktrees(prisma, userId, job.id, { stopped: outcome === "cancelled" }) : teamOffWorktrees(prisma, userId, job)).catch((failure: unknown) => {
       harnessWarn(failure, "could not clean the team's worktrees");
       return null;
     });

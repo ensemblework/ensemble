@@ -336,21 +336,28 @@ function finding(severity: Severity, raw: string): Finding | null {
 }
 
 /**
- * The findings of the last complete fenced `findings` block, one JSON object a line (`{"severity", "text", "file"?,
- * "line"?}`); null without one. The last, so a report that quotes an earlier round's block before its own is read by its own.
+ * The findings of the last fenced `findings` block, one JSON object a line (`{"severity", "text", "file"?, "line"?}`),
+ * when it is closed; null without one. The last, so a report that quotes an earlier round's block before its own is read
+ * by its own. A last block that never closes is the role's own too, cut short: its earlier blocks never stand in for it,
+ * and the lines after its opening are read by the text rules (`{ from }`).
  */
-function fencedFindings(lines: readonly string[]): Finding[] | null {
+function fencedFindings(lines: readonly string[]): Finding[] | { from: number } | null {
   let open: string[] | null = null;
+  let openedAt = -1;
   let block: string[] | null = null;
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     const start = line.trimStart();
     if (open) {
       if (start.startsWith("```")) {
         block = open;
         open = null;
       } else open.push(line);
-    } else if (/^```findings/i.test(start)) open = [];
+    } else if (/^```findings/i.test(start)) {
+      open = [];
+      openedAt = index;
+    }
   }
+  if (open) return { from: openedAt + 1 };
   if (!block) return null;
   const out: Finding[] = [];
   for (const line of block) {
@@ -379,7 +386,8 @@ const ranked = (rows: readonly Finding[]) =>
 
 /**
  * The findings a role's report lists, ranked Critical, Important, Minor. The last fenced `findings` block of JSON lines
- * (what the worker contract asks for) is read first and alone. Otherwise: list items under a severity heading or
+ * (what the worker contract asks for) is read first and alone; when it never closes, only what follows its opening is
+ * read, by the rules below. Otherwise: list items under a severity heading or
  * count line ("Critical:", "## Important", "**Minor (1)**", "Important: 1"), and lines that start with a severity
  * label and a separator ("- Critical: …", "[minor] …", "Major - …"), each with its `file:line` when it names one.
  * Prose that only starts with such a word ("High-level summary", "Low-risk change", "Minor-version bump") and
@@ -388,9 +396,10 @@ const ranked = (rows: readonly Finding[]) =>
  */
 export function parseFindings(text: string): Finding[] {
   const report = text.length > MAX_REPORT ? text.slice(-MAX_REPORT) : text;
-  const lines = report.split(/\r?\n/);
-  const fenced = fencedFindings(lines);
-  if (fenced) return ranked(fenced);
+  const all = report.split(/\r?\n/);
+  const fenced = fencedFindings(all);
+  if (Array.isArray(fenced)) return ranked(fenced);
+  const lines = fenced ? all.slice(fenced.from) : all;
   const out: Finding[] = [];
   let current: Severity | null = null;
   for (const raw of lines) {
