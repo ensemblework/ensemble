@@ -52,7 +52,7 @@ test("settings are recorded as asked, as sent and as the engine reported them, i
   assert.deepEqual(observed, { agent: "copilot-cli", model: "gpt-6.1-sol", effort: NOT_REPORTED, context: NOT_REPORTED, fast: NOT_REPORTED });
   assert.equal(
     settingsLine({ requested, resolved, observed }),
-    "GitHub Copilot · GPT 6.1 Sol · default effort · long context (requested); observed model gpt-6.1-sol, effort not reported, context not reported",
+    "Copilot · GPT 6.1 Sol · default effort · long context (requested); observed model gpt-6.1-sol, effort not reported, context not reported",
   );
   // Nothing asked: the line says what was sent; nothing reported yet says so.
   assert.equal(settingsLine({ requested: {}, resolved: { agent: "claude-code", model: "default", effort: "high", context: "default", fast: true } }), "Claude Code · default model · high effort · default context · fast mode (as sent); observed: nothing reported yet");
@@ -98,7 +98,7 @@ test("a setting the computer's agent cannot honour is refused once, with what to
   ]);
   const base = { engine: "copilot-cli", computer: "Mira's laptop", listing, effort: null, fast: false };
   const long = tuningProblem({ ...base, model: "gpt-6.1-sol", context: "long_context" });
-  assert.equal(long?.message, "GitHub Copilot on Mira's laptop does not offer long context for GPT 6.1 Sol.");
+  assert.equal(long?.message, "Copilot on Mira's laptop does not offer long context for GPT 6.1 Sol.");
   assert.match(long!.remedy, /context: default.*claude-opus-4\.8/);
   assert.equal(tuningProblem({ ...base, model: "claude-opus-4.8", context: "long_context" }), null);
   assert.match(tuningProblem({ ...base, model: "gpt-6.1-sol", context: "long_context", kept: { context: true } })!.message, /This session used long context, so it was kept\./);
@@ -110,7 +110,7 @@ test("a setting the computer's agent cannot honour is refused once, with what to
   assert.match(tuningProblem({ ...base, engine: "codex", listing: codex, model: "gpt-5", context: "long_context" })!.message, /^Codex has no long context window to choose\./);
   assert.match(tuningProblem({ ...base, engine: "codex", listing: codex, model: "gpt-5", context: null, fast: true })!.message, /^GPT-5 has no fast mode in Codex on Mira's laptop\./);
   assert.equal(tuningProblem({ ...base, engine: "codex", listing: codex, model: "gpt-5.5-codex", context: null, fast: true }), null);
-  assert.match(tuningProblem({ ...base, model: "gpt-6.1-sol", context: null, fast: true })!.message, /^GitHub Copilot has no fast mode\./);
+  assert.match(tuningProblem({ ...base, model: "gpt-6.1-sol", context: null, fast: true })!.message, /^Copilot has no fast mode\./);
   // Claude Code: long context needs a named model with a 1M window.
   const claude: SubscriptionAgent = { ...copilot([]), id: "claude-code" };
   assert.match(tuningProblem({ ...base, engine: "claude-code", listing: claude, model: null, context: "long_context" })!.message, /default model runs with its own window/);

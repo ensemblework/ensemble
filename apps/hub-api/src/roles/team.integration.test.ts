@@ -145,7 +145,7 @@ test("delegate makes a child thread with the role's agent, model, mode and skill
   const wake = woken[0]!;
   assert.equal(wake.continueFromJobId, first.id);
   assert.match(wake.instructions, /^Ensemble: your team finished round 1\./);
-  assert.match(wake.instructions, new RegExp(`Builder \\(thread ${builderTask.id}, GitHub Copilot · mai-code-2\\): done\\.`));
+  assert.match(wake.instructions, new RegExp(`Builder \\(thread ${builderTask.id}, Copilot · mai-code-2\\): done\\.`));
   assert.match(wake.instructions, /Reviewer \(thread .*\): done\.\nFindings: 0 critical, 1 important, 0 minor\./);
   assert.equal((wake.context as { teamWake: { reports: string[] } }).teamWake.reports.length, 2);
   assert.ok((wake.context as { teamRoles?: unknown }).teamRoles, "a wake leads with the round's team");

@@ -239,5 +239,5 @@ test("a team left to Auto leads on the lead role's agent, model and thinking, ch
   await db.agentRole.update({ where: { id: s.roles.orchestrator.id }, data: { agent: "copilot-cli", model: "gpt-7-sol", effort: null } });
   const model = await s.user.inject({ method: "POST", url: "/api/agent/assign", payload: { taskId: other.id, engine: "ensemble", deviceId: s.device.id, mode: "review", markDone: true, team: s.team, folder: FOLDER } });
   assert.equal(model.statusCode, 403, model.body);
-  assert.match(model.json<{ error: string }>().error, /^Orchestrator runs on GitHub Copilot with gpt-7-sol, which GitHub Copilot on Studio does not offer\./);
+  assert.match(model.json<{ error: string }>().error, /^Orchestrator runs on Copilot with gpt-7-sol, which Copilot on Studio does not offer\./);
 });

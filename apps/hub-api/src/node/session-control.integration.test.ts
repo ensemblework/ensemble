@@ -220,7 +220,7 @@ test("F4: a session continued with an explicit model and long context keeps both
   const card = (await read(mira, room.id)).find((row) => row.kind === "run" && row.data.jobId === first.id)!;
   assert.deepEqual(card.data.settings, recorded, "the run card carries the same settings");
   assert.equal(card.data.session.id, first.id);
-  assert.equal(card.data.session.agent, "GitHub Copilot");
+  assert.equal(card.data.session.agent, "Copilot");
 
   // The computer runs it and reports what Copilot said it runs with.
   const spec = (await claim(key))!;
@@ -234,7 +234,7 @@ test("F4: a session continued with an explicit model and long context keeps both
   assert.deepEqual((await h.prisma.workspaceJob.findUniqueOrThrow({ where: { id: first.id } })).observedSettings, { model: "gpt-6.1-sol", effort: "xhigh" });
   const refreshed = await refreshRunSettings(h.prisma, await h.prisma.nodeRun.findUniqueOrThrow({ where: { jobId: first.id } }));
   assert.deepEqual(refreshed!.observed, { agent: "copilot-cli", model: "gpt-6.1-sol", effort: "xhigh", context: "not_reported", fast: "not_reported" });
-  assert.equal(settingsLine(refreshed), "GitHub Copilot · GPT 6.1 Sol · Extra High effort · long context (requested); observed model gpt-6.1-sol, effort xhigh, context not reported");
+  assert.equal(settingsLine(refreshed), "Copilot · GPT 6.1 Sol · Extra High effort · long context (requested); observed model gpt-6.1-sol, effort xhigh, context not reported");
   await complete(key, spec, "succeeded", { model: "gpt-6.1-sol", files: [], observed: { model: "gpt-6.1-sol", effort: "xhigh", context: "long_context", contextTokens: 1_000_000 } });
   await refreshRunCard(h.prisma, await h.prisma.nodeRun.findUniqueOrThrow({ where: { jobId: first.id } }));
   const settled = (await read(mira, room.id)).find((row) => row.kind === "run" && row.data.jobId === first.id)!;
@@ -269,7 +269,7 @@ test("F4: a session continued with an explicit model and long context keeps both
   script = () => send({ model: "gpt-5-mini", title: "Mini" });
   await say(mira, room.id, "switch to GPT-5 mini");
   assert.equal(await h.prisma.workspaceJob.count({ where: { userId: mira.id } }), before, "no run is made with a setting quietly dropped");
-  assert.ok(results.some((text) => text.includes("GitHub Copilot on Mira's laptop does not offer long context for GPT-5 mini. This session used long context, so it was kept.")), results.join("\n"));
+  assert.ok(results.some((text) => text.includes("Copilot on Mira's laptop does not offer long context for GPT-5 mini. This session used long context, so it was kept.")), results.join("\n"));
   assert.ok(results.some((text) => text.includes("context: default")), "the refusal says what to do instead");
 
   // Naming the default window makes it go.
@@ -283,7 +283,7 @@ test("F4: a session continued with an explicit model and long context keeps both
   script = () => startCall("Fast", "Do it fast.", { agent: "copilot-cli", model: "gpt-6.1-sol", fast: true });
   await say(mira, room.id, "do it in fast mode");
   assert.equal(await h.prisma.workspaceJob.count({ where: { userId: mira.id } }), count);
-  assert.ok(results.some((text) => text.includes("GitHub Copilot has no fast mode.")), results.join("\n"));
+  assert.ok(results.some((text) => text.includes("Copilot has no fast mode.")), results.join("\n"));
 });
 
 test("the session card's routes act exactly as the node's tools: read, queue, steer, reorder, take out, replace and stop, for its owner's browser only", async () => {

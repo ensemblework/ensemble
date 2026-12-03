@@ -239,7 +239,7 @@ test("an agent that exits with nothing said before anything acted: the turn runs
     assert.equal(frames.turns.length, 4, "tried once more, not again");
     const said = await replies(plan.owner, plan.room.id, plan.node.id);
     assert.equal(said.length, 2);
-    assert.match(said[1]!.body, /GitHub Copilot stopped: exit 1/);
+    assert.match(said[1]!.body, /Copilot stopped: exit 1/);
   } finally {
     setTurnRetryDelaysForTests(null);
     frames.stop();
