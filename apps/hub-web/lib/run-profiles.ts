@@ -40,6 +40,7 @@ const KEYS: Array<keyof ProfileFields> = [
   "instructions",
   "pullRequest",
   "toolsOff",
+  "team",
   "target",
   "cloud",
 ];
@@ -50,11 +51,16 @@ function cloudKey(row: Pick<ProfileFields, "target" | "cloud">): string | null {
   return JSON.stringify([row.cloud?.environment?.trim() || null, row.cloud?.base?.trim() || null, row.cloud?.pullRequest ?? null]);
 }
 
+/** A team as one comparable value; none when it is off. */
+function teamKey(row: Pick<ProfileFields, "team">): string | null {
+  return row.team?.on && row.team.roleIds.length ? [...row.team.roleIds].sort().join("\n") : null;
+}
+
 /** True when the form no longer matches the profile it started from. */
 export function differs(profile: RunProfile, fields: ProfileFields): boolean {
   // An unset context window and "default" are the same choice.
   const value = (row: RunProfile | ProfileFields, key: keyof ProfileFields) =>
-    key === "place" ? (row.place?.kind === "folder" ? JSON.stringify([row.place.label, row.place.path ?? null]) : null) : key === "context" && row.context === "default" ? null : key === "fast" ? row.fast === true || null : key === "pullRequest" ? (row.pullRequest ? `${row.pullRequest.base}:${row.pullRequest.merge}` : null) : key === "toolsOff" ? ([...(row.toolsOff ?? [])].sort().join("\n") || null) : key === "target" ? (row.target === "cloud" ? "cloud" : null) : key === "cloud" ? cloudKey(row) : (row[key] ?? null);
+    key === "place" ? (row.place?.kind === "folder" ? JSON.stringify([row.place.label, row.place.path ?? null]) : null) : key === "context" && row.context === "default" ? null : key === "fast" ? row.fast === true || null : key === "pullRequest" ? (row.pullRequest ? `${row.pullRequest.base}:${row.pullRequest.merge}` : null) : key === "toolsOff" ? ([...(row.toolsOff ?? [])].sort().join("\n") || null) : key === "team" ? teamKey(row) : key === "target" ? (row.target === "cloud" ? "cloud" : null) : key === "cloud" ? cloudKey(row) : (row[key] ?? null);
   // A cloud profile without a computer starts from whichever one can: the one Assign picks is no change.
   const anyStarter = profile.target === "cloud" && !profile.deviceId;
   return KEYS.some((key) => !(anyStarter && key === "deviceId") && value(profile, key) !== value(fields, key));

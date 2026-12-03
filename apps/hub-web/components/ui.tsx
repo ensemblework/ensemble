@@ -442,6 +442,8 @@ export function Popover({
   className,
   fill = false,
   maxHeight = 340,
+  scrollInside = false,
+  onClose,
 }: {
   trigger: (open: boolean, toggle: () => void) => React.ReactNode;
   children: (close: () => void) => React.ReactNode;
@@ -451,6 +453,10 @@ export function Popover({
   fill?: boolean;
   /** The tallest the panel grows before it scrolls. */
   maxHeight?: number;
+  /** The panel is a column that never scrolls: its content scrolls a part of itself, so a head and foot stay in view. */
+  scrollInside?: boolean;
+  /** The panel closed, however (Escape, a click elsewhere, a pick, the trigger going away). */
+  onClose?: () => void;
 }) {
   const owner = useContext(ModalScope);
   const codeLayer = useContext(CodeLayer);
@@ -522,9 +528,17 @@ export function Popover({
     const panel = panelRef.current;
     if (!open || !visible || !panel || panel.contains(document.activeElement)) return;
     const items = Array.from(panel.querySelectorAll<HTMLElement>(POPOVER_FOCUSABLE));
-    (items.find((node) => node.matches("input, textarea, select")) ?? items[0])?.focus({ preventScroll: true });
+    // A panel may name its first control (`data-autofocus` on it or around it), so focus skips an ⓘ before it.
+    const named = panel.querySelector<HTMLElement>("[data-autofocus]");
+    const first = named?.matches(POPOVER_FOCUSABLE) ? named : named?.querySelector<HTMLElement>(POPOVER_FOCUSABLE);
+    (first ?? items.find((node) => node.matches("input, textarea, select")) ?? items[0])?.focus({ preventScroll: true });
   }, [open, visible]);
   const wasOpen = useRef(false);
+  const closed = useRef(onClose);
+  closed.current = onClose;
+  useEffect(() => () => {
+    if (wasOpen.current) closed.current?.();
+  }, []);
   useLayoutEffect(() => {
     if (open) {
       wasOpen.current = true;
@@ -532,6 +546,7 @@ export function Popover({
     }
     if (!wasOpen.current) return;
     wasOpen.current = false;
+    closed.current?.();
     // Focus left with the panel (Escape, a picked item). A click elsewhere keeps its own focus.
     const active = document.activeElement;
     if (active && active !== document.body) return;
@@ -547,7 +562,7 @@ export function Popover({
               data-popover=""
               data-modal-owner={owner}
               {...codeLayerProps(codeLayer)}
-              className="pop-in overflow-auto rounded-lg bg-raised p-1 shadow-pop"
+              className={cx("pop-in rounded-lg bg-raised p-1 shadow-pop", scrollInside ? "flex flex-col overflow-hidden" : "overflow-auto")}
               style={{
                 position: "fixed",
                 top: box?.top ?? 0,

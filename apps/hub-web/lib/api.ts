@@ -1978,12 +1978,30 @@ export const api = bindClient({
    * their ids as `skillIds`. 409 at 100 roles, or for a second lead.
    */
   createRole: (data: Partial<AgentRoleInput> & { templateId?: string }) => post<{ role: AgentRoleRecord }>("/api/roles", data),
-  /** Only the fields given change; the role as last read goes as `_base` (409 `SAVE_CONFLICT` on a clash). No agent clears model and effort. */
-  patchRole: (id: string, data: AgentRolePatch, base?: SaveObject) => patch<{ role: AgentRoleRecord }>(`/api/roles/${id}`, data, base),
-  /** To Trash; `undoEntryId` undoes it (`POST /api/undo`), and Trash restores it. */
-  deleteRole: (id: string) => del<{ undoEntryId: string }>(`/api/roles/${id}`),
+  /**
+   * Only the fields given change; the role as last read goes as `_base` (409 `SAVE_CONFLICT` on a clash). No agent
+   * clears model and effort. One at a time per role, each against the role as the last answer left it, so typing
+   * never clashes with its own save; a save on its way survives opening another page.
+   */
+  patchRole: (id: string, data: AgentRolePatch) => serialWrite(`/api/roles/${id}`, () => request<{ role: AgentRoleRecord }>(`/api/roles/${id}`, { method: "PATCH", json: data, base: knownRecords.get(`/api/roles/${id}`), surviveNavigation: true })),
+  /** To Trash; `undoEntryId` undoes it (`POST /api/undo`), and Trash restores it. After the role's saves on their way. */
+  deleteRole: (id: string) => serialWrite(`/api/roles/${id}`, () => del<{ undoEntryId: string }>(`/api/roles/${id}`)),
   /** The roles in `ids` first, in that order; the rest after them as they were. */
   reorderRoles: (ids: string[]) => post<{ roles: AgentRoleRecord[] }>("/api/roles/reorder", { ids }),
+  /** The instructions typed last, as the tab closes (see `saveSkillOnLeave`). */
+  saveRoleOnLeave: (id: string, instructions: string) => {
+    try {
+      void fetch(`${API}/api/roles/${id}`, {
+        method: "PATCH",
+        keepalive: true,
+        credentials: "include",
+        headers: { "Content-Type": "application/json", ...itemViewHeaders() },
+        body: JSON.stringify({ instructions }),
+      }).catch(() => undefined);
+    } catch {
+      // No fetch while the document is torn down.
+    }
+  },
   scoreSkill: (id: string, draft: string) =>
     post<{ words: number; score: number | null; results: Array<{ rule: string; pass: boolean }>; note?: string }>(
       `/api/skills/${id}/score`,
@@ -2011,10 +2029,14 @@ export const api = bindClient({
   codeProjects: () => get<{ projects: AgentsProject[] }>("/api/agent/projects"),
   /** A new Ensemble project by its name, or one that exists by its id, into the Agents sidebar. */
   addCodeProject: (data: ({ name: string } | { id: string }) & { folder?: string | null; deviceId?: string | null }) => post<{ project: AgentsProject }>("/api/agent/projects", data),
-  setCodeProjectFolder: (id: string, data: { folder: string | null; deviceId?: string | null }) => patch<{ project: AgentsProject }>(`/api/agent/projects/${id}`, data),
-  /** The team a project's new threads start with; null for none. Its roles must be this space's. */
-  setCodeProjectTeam: (id: string, team: TeamChoice | null) => patch<{ project: AgentsProject }>(`/api/agent/projects/${id}`, { team }),
-  removeCodeProject: (id: string) => del<{ ok: true }>(`/api/agent/projects/${id}`),
+  setCodeProjectFolder: (id: string, data: { folder: string | null; deviceId?: string | null }) => serialWrite(`/api/agent/projects/${id}`, () => patch<{ project: AgentsProject }>(`/api/agent/projects/${id}`, data)),
+  /**
+   * The team a project's new threads start with; null for none. Its roles must be this space's. One write at a
+   * time per project. A project off the sidebar with no threads stays off it (project null).
+   */
+  setCodeProjectTeam: (id: string, team: TeamChoice | null) =>
+    serialWrite(`/api/agent/projects/${id}`, () => request<{ project: AgentsProject | null }>(`/api/agent/projects/${id}`, { method: "PATCH", json: { team }, surviveNavigation: true })),
+  removeCodeProject: (id: string) => serialWrite(`/api/agent/projects/${id}`, () => del<{ ok: true }>(`/api/agent/projects/${id}`)),
   /** `toolsOff` and `team` are the latest turn's: the next turn carries them on (null team: no turn chose one). */
   codeThread: (id: string) => get<{ thread: { id: string; title: string; place: CodeThreadPlace; toolsOff?: string[]; team?: TeamChoice | null }; turns: CodeTurn[]; asks?: AgentDecisionRecord[] }>(`/api/agent/threads/${id}`),
   /** The thread is open on screen (`open`) or closed: while open its requests are answered in it, not in Needs me. */

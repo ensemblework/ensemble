@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, ChevronRight, Cloud, FolderOpen, GitBranch, GitPullRequest, Hand, Lock, MessageCircleQuestion, Monitor, Pencil, Plus, ShieldCheck, Star, Trash2, X } from "lucide-react";
 import { AgentIcon } from "@/components/agent-icon";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { CLOUD_OFFERS, ENGINE_LABELS, isCloudAgent, isCodeEngine, runLimits, type CloudPlace, type CodeEngine, type RunProfile } from "@ensemble/shared-types";
+import { CLOUD_OFFERS, ENGINE_LABELS, isCloudAgent, isCodeEngine, runLimits, type CloudPlace, type CodeEngine, type RunProfile, type TeamChoice } from "@ensemble/shared-types";
 import { api, type AssignInput, type Complexity, type EarlierRun, type HandoffApp } from "@/lib/api";
 import { useSpaceAccess } from "@/lib/access";
 import { desktopShell } from "@/lib/desktop-param";
@@ -19,7 +19,10 @@ import { useToast } from "../toast";
 import { BetaTag, Dialog, InfoTip, Spinner, Toggle, cx } from "../ui";
 import { activeComputer } from "../settings/subscriptions";
 import { AgentPicker, TuningPicker, agentOptions, choiceLabel, modelOf, type AgentChoice } from "./agent-picker";
+import { TeamPicker, useTeamRoles } from "./team-picker";
 import { ToolsPicker } from "./tools-picker";
+import { plural } from "@/lib/format";
+import { TEAM_OFF, teamIsOn, teamMembers, teamToSend } from "@/lib/roles";
 import { CloudPlaceFields, CloudRunNote, CloudSetupNote } from "./cloud-run";
 import { cleanCloudPlace, cloudBlocker, cloudSetupNeed, cloudStarters, suggestedCloudAgent } from "@/lib/cloud-runs";
 import { FolderPicker } from "../code/folder-picker";
@@ -393,6 +396,8 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
   const [profileSecrets, setProfileSecrets] = useState<string[]>([]);
   // Connected-app tools switched off: the profile's, or a change for this run only (the profile stays as it is).
   const [toolsOff, setToolsOff] = useState<string[]>([]);
+  // The agent roles the run works with as a team: the profile's, or a change for this run only.
+  const [team, setTeam] = useState<TeamChoice>(TEAM_OFF);
   // The OS sandbox is in beta: off until the run profile (or Settings › Sandbox by default) turns it on.
   const [sandbox, setSandbox] = useState(false);
   const [network, setNetwork] = useState(true);
@@ -495,6 +500,8 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
   // A run that can work in a folder (a coding agent, a paired computer, this server, or the profile's folder) is a code run; otherwise research and writing on the server.
   const codeRun = usesSavedFolder || Boolean(codeEngine) || selectedDevice !== null || serverRunner;
   const kind: "research" | "code" = codeRun ? "code" : "research";
+  // Teams are the space owner's: none in a space shared with you.
+  const roleList = useTeamRoles(open);
 
   // Earlier runs to continue: on the chosen computer (its folders are there), or on this server.
   const checkouts = useQuery({
@@ -505,6 +512,8 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
   const agentApps = useQuery({ queryKey: ["agent-apps"], queryFn: api.agentApps, enabled: open, staleTime: 60_000 });
   const apps = agentApps.data?.targets ?? [];
   const appMode = inApp && codeRun && !selectedDevice && apps.length > 0;
+  // A team works under a coding agent on a computer: not in an agent's cloud, its app, or Ensemble alone.
+  const teamRow = roleList.length > 0 && Boolean(codeEngine) && kind === "code" && !cloudPick && !appMode;
   const deviceAcceptsWeb = (selectedDevice?.capabilities as { acceptWebApprovals?: unknown } | null)?.acceptWebApprovals !== false;
   // The chosen earlier run stays one of the listed ones (the list follows the computer); with none
   // chosen, this task's own latest run is, as carrying it on is the usual reason to continue.
@@ -574,6 +583,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
     pullRequest: prOn ? { base: pullRequest.base.trim(), merge: pullRequest.merge } : null,
     ...(profileSecrets.length ? { secrets: profileSecrets } : {}),
     ...(toolsOff.length ? { toolsOff } : {}),
+    ...(teamRow && teamIsOn(team, roleList) ? { team: teamToSend(team, roleList) } : {}),
     // The tier's cloud under Auto is the tier's, not the profile's: no change to the profile.
     ...(target === "cloud" && cloudEngine && !(tierCloud && !runOnPicked) ? { target: "cloud" as const, cloud: cleanCloudPlace(cloudEngine, cloudPlace), place: folderLabel ? { kind: "folder" as const, label: folderLabel } : { kind: "checkout" as const } } : {}),
   };
@@ -610,6 +620,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
     setPrBranch("");
     setProfileSecrets(profile.secrets ?? []);
     setToolsOff(profile.toolsOff ?? []);
+    setTeam(profile.team ?? TEAM_OFF);
     setTarget(profile.target === "cloud" && isCloudAgent(profile.engine) ? "cloud" : "computer");
     setRunOnPicked(false);
     setCloudPlace(profile.cloud ?? {});
@@ -781,6 +792,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
           ...(place === "continue" ? { continueFromJobId: continueFrom } : {}),
           ...(place === "fresh" && newSession ? { newSession: true } : {}),
           ...(outside ? { outsideAccess: outside } : {}),
+          ...(teamRow ? { team: teamToSend(team, roleList) } : {}),
         });
         if (selectedDevice) {
           // Only the profile's saved folder, unchanged, goes as its place; a folder picked here is a one-off choice, as it always was.
@@ -885,6 +897,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
     !network && !prOn && !cloudPick ? "internet off" : null,
     outside && !cloudPick ? `outside: ${outside}` : null,
     toolsOff.length && !cloudPick ? "some apps off" : null,
+    teamRow && teamIsOn(team, roleList) ? `Team · ${plural(teamMembers(team, roleList).length, "role")}` : null,
     appMode ? `opens in ${chosen?.name ?? "its app"}` : null,
   ].filter(Boolean);
 
@@ -945,7 +958,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
         />
 
         <div {...attentionProps("agent")} data-testid="assign-agent">
-          <Label>Agent</Label>
+          <Label tip={roleList.length ? "With a team, this agent leads." : undefined}>Agent</Label>
           <div className="flex gap-2">
             <div className="min-w-0 flex-1">
               <AgentPicker
@@ -1207,6 +1220,12 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
                 <div>
                   <Label tip="Which connected apps this run may use. Starts from the run profile; a change here is for this run only. Save it to the profile with Save to.">Connected-app tools</Label>
                   <ToolsPicker scope="run" variant="field" value={toolsOff} onChange={setToolsOff} />
+                </div>
+              ) : null}
+              {teamRow ? (
+                <div data-testid="assign-team">
+                  <Label tip="The lead plans the task and hands steps to these roles, each in its own thread on the same computer. Starts from the run profile; a change here is for this run only.">Team</Label>
+                  <TeamPicker scope="run" variant="field" value={team} onChange={setTeam} roles={roleList} agents={agents} computer={agentWhere} />
                 </div>
               ) : null}
               <div>

@@ -83,3 +83,42 @@ test("another person's project cannot hold a thread or join the sidebar", async 
   assert.equal((await me.inject({ method: "PATCH", url: `/api/agent/projects/${theirs}`, payload: { folder: "/tmp" } })).statusCode, 404);
   assert.equal((await me.inject({ method: "POST", url: "/api/agent/projects", payload: {} })).statusCode, 400);
 });
+
+test("folders and teams saved at once for several projects all stay", async () => {
+  const me = await h.asUser();
+  const role = (await me.inject({ method: "POST", url: "/api/roles", payload: { name: "Builder" } })).json().role.id as string;
+  const ids = await Promise.all(["Billing", "Docs", "Search", "Mobile"].map(async (name) => (await me.inject({ method: "POST", url: "/api/agent/projects", payload: { name } })).json().project.id as string));
+  const team = { on: true, roleIds: [role] };
+  const answers = await Promise.all(
+    ids.flatMap((id, index) => [
+      me.inject({ method: "PATCH", url: `/api/agent/projects/${id}`, payload: { team } }),
+      me.inject({ method: "PATCH", url: `/api/agent/projects/${id}`, payload: { folder: `/work/${index}` } }),
+    ]),
+  );
+  assert.deepEqual(answers.map((answer) => answer.statusCode), ids.flatMap(() => [200, 200]));
+  const listed = (await me.inject({ method: "GET", url: "/api/agent/projects" })).json().projects as Array<Listed & { team: unknown }>;
+  for (const [index, id] of ids.entries()) {
+    const row = listed.find((item) => item.id === id);
+    assert.equal(row?.folder, `/work/${index}`, "the folder stays");
+    assert.deepEqual(row?.team, team, "the team stays");
+  }
+});
+
+test("a team saved after a project leaves the sidebar does not bring it back", async () => {
+  const me = await h.asUser();
+  const role = (await me.inject({ method: "POST", url: "/api/roles", payload: { name: "Reviewer" } })).json().role.id as string;
+  const picked = (await me.inject({ method: "POST", url: "/api/agent/projects", payload: { name: "Docs" } })).json().project.id as string;
+  const used = (await me.inject({ method: "POST", url: "/api/projects", payload: { name: "Billing" } })).json().project.id as string;
+  await me.inject({ method: "POST", url: "/api/agent/threads", payload: { folder: null, title: "Fix invoices", projectId: used } });
+  await me.inject({ method: "DELETE", url: `/api/agent/projects/${picked}` });
+  const team = { on: true, roleIds: [role] };
+
+  const late = await me.inject({ method: "PATCH", url: `/api/agent/projects/${picked}`, payload: { team } });
+  assert.equal(late.statusCode, 200);
+  assert.equal(late.json().project, null);
+  const kept = await me.inject({ method: "PATCH", url: `/api/agent/projects/${used}`, payload: { team } });
+  assert.deepEqual((kept.json().project as { team: unknown }).team, team, "a project with threads takes its team");
+
+  const listed = (await me.inject({ method: "GET", url: "/api/agent/projects" })).json().projects as Listed[];
+  assert.deepEqual(listed.map((row) => row.id), [used]);
+});
