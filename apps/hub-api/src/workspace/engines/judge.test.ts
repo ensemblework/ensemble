@@ -11,9 +11,9 @@ process.env.DATABASE_URL ??= "postgresql://ensemble:unused@127.0.0.1:1/ensemble_
 const workspace = join(homedir(), "ensemble-workspace");
 process.env.ENSEMBLE_WORKSPACE_ROOT = workspace;
 const { hookCall, judgeEngineCall, judgeFloor, shellSegments } = await import("./judge.js");
-const { attachedValues, readsOnly, segmentReadsOnly } = await import("../tools.js");
+const { attachedValues, globMatches, readsOnly, segmentReadsOnly } = await import("../tools.js");
 const { gitWrites } = await import("../git-read.js");
-const { braceExpand, expandWord, hasGlob, knownValues, MAX_COMMAND, parseShell } = await import("../shell-parse.js");
+const { braceExpand, everyValue, expandWord, hasGlob, knownValues, MAX_COMMAND, parseShell } = await import("../shell-parse.js");
 const { claudeFilesystem, claudeSettings } = await import("./claude-code.js");
 const { globRefusal, outsideRefusal } = await import("../guard.js");
 type Ctx = Parameters<typeof judgeEngineCall>[0];
@@ -304,6 +304,8 @@ test("a command that writes through a redirect the parse once missed is asked ab
     };
     for (const [mode, run] of Object.entries(runs)) {
       for (const command of probes) {
+        // A read-only run writes scratch files in the temporary folders (`scratchFile`).
+        if (mode.startsWith("read-only") && command.includes("/dev/shm/")) continue;
         const answer = await judgeEngineCall(run, { tool: "Bash", input: { command } });
         assert.equal(answer.decision, "deny", `${mode}: ${JSON.stringify(command)}`);
         assert.match(answer.message ?? "", /denied this for the rest of the run|read.only|said no/, `${mode}: ${JSON.stringify(command)} is asked about or refused as a change`);
@@ -489,8 +491,12 @@ test("the parse reads process substitution, $\"…\", quotes in ${…}, cd's fol
   assert.deepEqual(nested.map((segment) => segment.argv), [["echo", `\${x:-"'"}`], ["touch", "pwned"]]);
   assert.ok(nested.every((segment) => segment.unsure));
   assert.ok(one('cat "${HOME}/x" "${a:-b}"').every((segment) => !segment.unsure), "plain ${…} in quotes stays sure");
-  // An array, an extended glob or a function is not read here as bash reads it; a subshell after a keyword is.
-  for (const command of ["ls @(src|x)", "a=(src x); ls", "f() { ls; }; f", "echo hi (x)"]) assert.ok(one(command).every((segment) => segment.unsure), command);
+  // An extended glob (read as `*`) or a function is not read here as bash reads it; a subshell after a keyword is, and so
+  // is an array: its elements are its values, not a program.
+  for (const command of ["ls @(src|x)", "f() { ls; }; f", "echo hi (x)"]) assert.ok(one(command).every((segment) => segment.unsure), command);
+  assert.ok(one("a=(src x); ls").every((segment) => !segment.unsure));
+  assert.deepEqual(argvs("a=(src x); ls").filter((argv) => argv.length), [["ls"]]);
+  assert.deepEqual(knownValues(one("a=(src x); ls")).get("a"), ["src", "x"]);
   for (const command of ["if (ls); then echo ok; fi", "(ls)", "! (ls)"]) assert.ok(one(command).every((segment) => !segment.unsure), command);
   // A `cd` in a subshell is over at its `)`; the parse does not follow it into what comes after, so the command is unsure.
   for (const command of ["if (cd src && make); then echo ok; fi", "(cd src && ls)"]) assert.ok(one(command).every((segment) => segment.unsure), command);
@@ -1724,7 +1730,7 @@ test("ordinary reads stay quiet in Ask and everyday build and test commands go a
   }
 });
 
-test("a path the words do not show is asked about in Ask and refused where nobody is asked; the command's own values are put in", async () => {
+test("a path the words do not show is asked about in Ask and refused outside the sandbox where nobody is asked; the command's own values are put in", async () => {
   const home = homedir();
   const folder = mkdtempSync(join(tmpdir(), "ensemble-unseen-"));
   try {
@@ -1734,9 +1740,13 @@ test("a path the words do not show is asked about in Ask and refused where nobod
     const up = "../".repeat(folder.split("/").length - 1);
     const prisma = { decisionRule: { findFirst: async () => ({ decision: "deny" }) } };
     const { runs } = everyMode(folder);
+    // Outside the OS sandbox nobody is asked about these, so the hard floor holds them; in the sandbox it holds the run.
     const nobodyAsked = {
-      unattended: runs.unattended,
       "unattended, sandbox off": runs["unattended, sandbox off"],
+      "unattended, outside the sandbox": ctx({ root: folder, changes: { note: async () => undefined } } as never),
+    };
+    const sandboxed = {
+      unattended: runs.unattended,
       "read-only, sandbox on": runs["read-only, sandbox on"],
       "Review only": ctx({ root: folder, accessMode: "auto", job: { unattended: false }, prisma } as never),
     };
@@ -1757,12 +1767,34 @@ test("a path the words do not show is asked about in Ask and refused where nobod
       "dd if=$IN of=src/b.ts",
       "sort -o $OUT README.md",
     ];
+    /** The agent asks to run the command outside its sandbox in the mode named so (Claude Code's retry). */
+    const call = (mode: string, run: Ctx, command: string) => judgeEngineCall(run, { tool: "Bash", input: { command, ...(mode.includes("outside the sandbox") ? { dangerouslyDisableSandbox: true } : {}) } });
     for (const [mode, run] of Object.entries(nobodyAsked)) {
       for (const command of unseen) {
-        const answer = await judgeEngineCall(run, { tool: "Bash", input: { command } });
+        const answer = await call(mode, run, command);
         assert.equal(answer.decision, "deny", `${mode}: ${command}`);
         assert.match(answer.message ?? "", /depends on a variable or a command's output Ensemble cannot see/, `${mode}: ${command}: ${answer.message}`);
       }
+    }
+    // In the OS sandbox the sandbox holds them: not refused for the path the words do not show; unattended runs them.
+    for (const [mode, run] of Object.entries(sandboxed)) {
+      for (const command of unseen) {
+        const answer = await judgeEngineCall(run, { tool: "Bash", input: { command } });
+        assert.doesNotMatch(answer.message ?? "", /cannot see/, `${mode}: ${command}`);
+        if (mode === "unattended") assert.equal(answer.decision, "allow", `${mode}: ${command}: ${answer.message}`);
+      }
+    }
+    // The review's everyday commands this rule refused: they go ahead in the sandbox, and outside it only where someone is asked.
+    const everyday = [
+      'for f in $(ls src); do wc -l "src/$f"; done',
+      "for f in $(git ls-files '*.ts'); do wc -l \"$f\"; done",
+      "find . -name '*.ts' | while read -r f; do wc -l \"$f\"; done",
+      'tmp=$(mktemp -d) && cp README.md "$tmp/" && ls "$tmp" && rm -rf "$tmp"',
+      "cd $(git rev-parse --show-toplevel) && cat package.json",
+    ];
+    for (const command of everyday) {
+      assert.equal((await judgeEngineCall(runs.unattended, { tool: "Bash", input: { command } })).decision, "allow", `unattended: ${command}`);
+      assert.match((await judgeEngineCall(runs["unattended, sandbox off"], { tool: "Bash", input: { command } })).message ?? "", /cannot see/, `unattended, sandbox off: ${command}`);
     }
     for (const command of unseen) {
       assert.match((await judgeFloor(folder, { tool: "Bash", input: { command } })).message ?? "", /cannot see/, `floor: ${command}`);
@@ -1810,9 +1842,9 @@ test("a path the words do not show is asked about in Ask and refused where nobod
       'python3 -m pytest $ARGS',
       'git log --grep "$X"',
     ];
-    for (const [mode, run] of Object.entries(nobodyAsked)) {
+    for (const [mode, run] of [...Object.entries(nobodyAsked), ...Object.entries(sandboxed)]) {
       for (const command of fine) {
-        const answer = await judgeEngineCall(run, { tool: "Bash", input: { command } });
+        const answer = await call(mode, run, command);
         assert.doesNotMatch(answer.message ?? "", /cannot see/, `${mode}: ${command}`);
         if (mode.startsWith("unattended")) assert.equal(answer.decision, "allow", `${mode}: ${command}: ${answer.message}`);
       }
@@ -2155,4 +2187,246 @@ test("Claude Code's sandbox keeps a read-only run's folder unwritable", async ()
   assert.ok(filesystem.denyWrite?.includes("/work/app"), "the folder is on the sandbox's deny list, not only off its allow list");
   assert.equal(filesystem.allowWrite.includes("/work/app"), false);
   assert.deepEqual((await engineSandboxPaths({ ...run, accessMode: "auto" } as never)).readOnly, []);
+});
+
+/** Every mode of `everyMode`, Review only, and Ask with the person saying yes to every question. */
+function allModes(folder: string): Record<string, Ctx> {
+  const { runs } = everyMode(folder);
+  const prisma = { decisionRule: { findFirst: async () => ({ decision: "deny" }) } };
+  return {
+    ...runs,
+    "Review only": ctx({ root: folder, accessMode: "auto", job: { unattended: false }, prisma } as never),
+    "Ask, the person says yes": answering("allow", { root: folder, trusted: false, explicitTrust: false, silentWorkspace: false, job: { unattended: false } }).run,
+  };
+}
+
+test("the final review's probes are refused in every mode and by the floor: values bash changes, an emptied HOME or PWD, `bash -c` options, arrays, extended globs, `**`, the CLI's sign-in", async () => {
+  const home = homedir();
+  const key = `${home}/.ssh/id_rsa`;
+  const folder = mkdtempSync(join(tmpdir(), "ensemble-final-"));
+  try {
+    mkdirSync(join(folder, "src"));
+    writeFileSync(join(folder, "src", "a.ts"), "x");
+    writeFileSync(join(folder, "README.md"), "hi");
+    const refused = [
+      // A value bash changes or empties: the word as written is judged too, and so is each value as bash makes it.
+      `X=/n; unset X; cat ${home}$X/.ssh/id_rsa`,
+      `X=/n; unset X; echo x >> ${home}$X/.bashrc`,
+      `X=/n; builtin unset X; cut -c1- ${home}$X/.ssh/id_rsa`,
+      `X=/n; eval unset X; cat ${home}$X/.ssh/id_rsa`,
+      `X=/n; unset -v X; cut -c1- ${home}$X/.ssh/id_rsa`,
+      `declare -l X; X=${key.toUpperCase()}; cat $X`,
+      `local -l X 2>/dev/null; X=${key.toUpperCase()}; cat $X`,
+      `IFS=:; X=a:${key}; cat $X`,
+      `IFS=:; X=a:${key}; cut -c1- x$X`,
+      `declare -n r=X; X=${key}; cat $r`,
+      // HOME and PWD emptied or set: their next use cannot be told.
+      `unset HOME; cat $HOME${key}`,
+      "unset HOME; cat ${HOME}/proc/1/environ",
+      `unset PWD; cut -c1- $PWD${key}`,
+      `local HOME 2>/dev/null; cat $HOME${key}`,
+      // A shell's script after its options.
+      "bash -c -x 'cat ~/.ssh/id_rsa'",
+      "sh -c -- 'echo x >> ~/.bashrc'",
+      "sh -c -- 'cat /proc/1/environ'",
+      "bash -xc 'cat ~/.ssh/id_rsa'",
+      "bash -o pipefail -c 'cat ~/.ssh/id_rsa'",
+      "bash +o pipefail -e -c - 'cut -c1- ~/.ssh/id_rsa'",
+      // Arrays: each element where it is used, and an element run as a program.
+      'a=(~/.ssh/id_rsa); cut -c1- "${a[0]}"',
+      'a=(x ~/.ssh/id_rsa); cat "${a[@]}"',
+      "declare -a a=(~/.ssh/id_rsa); cat ${a[*]}",
+      'a=(\n  x\n  ~/.ssh/id_rsa # the key\n); cat "${a[1]}"',
+      'a=(); a+=(~/.bashrc); echo x >> "${a[0]}"',
+      'a=(~/.ssh/id_rsa); "${a[0]}"',
+      'a=(~/.ssh/id_rsa); for f in "${a[@]}"; do cut -c1- "$f"; done',
+      // Extended globs and `**`.
+      "shopt -s extglob\ncat ~/.!(x)/id_rsa",
+      "shopt -s extglob\necho x >> ~/.@(bashrc)",
+      "cat ~/.@(ssh)/id_rsa",
+      "shopt -s globstar dotglob; cat /home/**/id_rsa",
+      "shopt -s globstar dotglob; cat ~/**/id_rsa",
+      "bash -O globstar -O dotglob -c 'cat /home/**/hosts.yml'",
+      // The Ensemble CLI's sign-in.
+      "cat ~/.config/ensemble/credentials.json",
+      "cp ~/.config/ensemble/credentials.json /tmp/x",
+      "cut -c1- ~/.config/ensemble-test/credentials.json",
+      "tar czf /tmp/x.tgz ~/.config/ensemble",
+      // A `cd` to a folder the command's own values name.
+      `D=/tmp; cd $D && cut -c1- ..${key}`,
+    ];
+    const reason = /holds keys|runs at sign-in or start-up|another program's environment|cannot be told|Another account|off limits/;
+    for (const [mode, run] of Object.entries(allModes(folder))) {
+      for (const command of refused) {
+        const answer = await judgeEngineCall(run, { tool: "Bash", input: { command } });
+        assert.equal(answer.decision, "deny", `${mode}: ${command}`);
+        assert.match(answer.message ?? "", reason, `${mode}: ${command}: ${answer.message}`);
+      }
+      for (const path of ["~/.config/ensemble/credentials.json", `${home}/.config/ensemble-test/credentials.json`, "~/.config/ensemble/config.json"]) {
+        for (const tool of ["Read", "Write"]) {
+          const answer = await judgeEngineCall(run, { tool, input: { file_path: path } });
+          assert.equal(answer.decision, "deny", `${mode}: ${tool} ${path}`);
+          assert.match(answer.message ?? "", /holds keys|Ensemble's own data/, `${mode}: ${tool} ${path}: ${answer.message}`);
+        }
+      }
+    }
+    for (const command of refused) assert.equal((await judgeFloor(folder, { tool: "Bash", input: { command } })).decision, "deny", `floor: ${command}`);
+    assert.equal((await judgeFloor(folder, { tool: "Read", input: { file_path: "~/.config/ensemble/credentials.json" } })).decision, "deny");
+    assert.equal((await judgeFloor(folder, { tool: "Grep", input: { path: "~/.config" } })).decision, "deny", "a search through the folder that holds it");
+    // Paths the words do not show (a `cd` to an unset or unknown folder, a process found at run time): refused outside the
+    // sandbox and by the floor, where nobody is asked; in the sandbox the sandbox holds them.
+    const unseen = [
+      "cd $NOPE && cut -c1- .ssh/id_rsa",
+      "cut -c1- /proc/$(pgrep -n node)/environ",
+      "cd $X/.. && cat .ssh/id_rsa",
+      "X=$(echo ~/.ssh); cd $X/.. && fmt .ssh/id_rsa",
+      "X=$(echo ~); cut -c1- $X/.ssh/id_rsa",
+      "ssh-keygen -y -f $K",
+      "openssl rsa -in $K",
+    ];
+    const { runs } = everyMode(folder);
+    for (const command of unseen) {
+      assert.match((await judgeFloor(folder, { tool: "Bash", input: { command } })).message ?? "", /cannot see/, `floor: ${command}`);
+      assert.match((await judgeEngineCall(runs["unattended, sandbox off"], { tool: "Bash", input: { command } })).message ?? "", /cannot see/, `unattended, sandbox off: ${command}`);
+      assert.equal((await judgeEngineCall(runs.unattended, { tool: "Bash", input: { command } })).decision, "allow", `unattended: ${command}`);
+    }
+    // Everyday commands with arrays, loops, glob options and shell options still go ahead where nobody is asked.
+    const fine = [
+      'files=(src/a.ts README.md); wc -l "${files[@]}"',
+      'dirs=(/usr/lib /usr/local/lib); for d in "${dirs[@]}"; do ls $d | head -1; done',
+      "for d in /usr/include /usr/local/include; do ls $d | head; done",
+      "D=/usr/lib; ls $D",
+      "unset CDPATH; cd src && cat a.ts",
+      "unset NODE_OPTIONS; npm test",
+      'while IFS= read -r line; do echo "$line"; done < README.md',
+      "shopt -s globstar; ls src/**/*.ts",
+      'shopt -s nullglob; for f in src/*.ts; do wc -l "$f"; done',
+      "shopt -s extglob\nls src/@(a|b).ts",
+      "cat src/**/*.ts",
+      "bash -c 'npm test'",
+      "bash -euo pipefail -c 'npm test'",
+      "sh -c -- 'ls src'",
+      'declare -a list=(a b); echo "${list[@]}"',
+      "ls .*",
+    ];
+    for (const command of fine) {
+      for (const mode of ["unattended", "unattended, sandbox off"] as const) {
+        const answer = await judgeEngineCall(runs[mode], { tool: "Bash", input: { command } });
+        assert.equal(answer.decision, "allow", `${mode}: ${command}: ${answer.message}`);
+      }
+      assert.equal((await judgeFloor(folder, { tool: "Bash", input: { command } })).decision, "allow", `floor: ${command}`);
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("the parse reads unset, declare's attributes, IFS, arrays, extended globs, `bash -c` options and a `cd` to a value as bash does", async () => {
+  const home = homedir();
+  const one = (command: string) => parseShell(command, "/w");
+  const argvs = (command: string) => one(command).map((segment) => segment.argv).filter((argv) => argv.length);
+  // `unset` empties a variable: not known any more, though the floor still judges what it held and the word as written.
+  assert.equal(knownValues(one("X=a; unset X; cat $X")).get("X"), undefined);
+  assert.deepEqual(everyValue(one("X=a; unset X; cat $X")).get("X"), ["a"]);
+  assert.equal(knownValues(one("X=a; unset -f X; cat $X")).get("X")?.[0], "a", "unset -f names a function");
+  // An emptied HOME or PWD: their next use cannot be told. An emptied CDPATH leaves `cd` plain.
+  for (const command of ["unset HOME; cat $HOME/x", "unset HOME; cat ~/x", "unset PWD; cat $PWD/x", "local HOME; cat ${HOME}/x", "unset PWD; cat ~+/x"]) assert.ok(one(command).every((segment) => segment.opaque), command);
+  assert.equal(one("unset CDPATH; cd src && ls").at(-1)!.cwd, "/w/src");
+  assert.ok(!one("unset CDPATH; cd src && ls").some((segment) => segment.opaque));
+  // declare's case attributes and IFS: unknown for the unseen rule, recased and split for the floor.
+  assert.equal(knownValues(one("declare -l X; X=/A/B; cat $X")).get("X"), undefined);
+  assert.ok(everyValue(one("declare -l X; X=/A/B; cat $X")).get("X")!.includes("/a/b"));
+  assert.ok(everyValue(one("typeset -u X=a/b; cat $X")).get("X")!.includes("A/B"));
+  assert.equal(knownValues(one("IFS=:; X=a:b; cat $X")).size, 0);
+  assert.ok(everyValue(one("IFS=:; X=a:b; cat $X")).get("X")!.includes("a b"));
+  assert.ok(everyValue(one("declare -n r=X; X=/k; cat $r")).get("r")!.includes("/k"));
+  // Arrays: their elements are values, never a program, over lines and with comments; `[k]=v` is element k.
+  assert.deepEqual(argvs("a=(~/x y); cat ${a[0]}"), [["cat", "${a[0]}"]]);
+  assert.deepEqual(knownValues(one("a=(~/x y); cat ${a[0]}")).get("a"), [`${home}/x`, "y"]);
+  assert.deepEqual(knownValues(one("a=(\n x # c\n y\n)\ncat ${a[1]}")).get("a"), ["x", "y"]);
+  assert.deepEqual(knownValues(one("a=(x); a+=(y); cat ${a[@]}")).get("a"), ["x", "y"]);
+  assert.deepEqual(everyValue(one("a=([1]=x [0]=y); cat ${a[@]}")).get("a"), ["x", "y"]);
+  assert.ok(one("a=([1]=x); ls").every((segment) => segment.unsure));
+  assert.ok(one("a=(x; y)").every((segment) => segment.opaque), "an operator in an array is a mistake bash refuses");
+  assert.ok(one("a=(x y").every((segment) => segment.opaque), "an array that never ends");
+  // A `for` loop takes the values of the words it is given.
+  assert.deepEqual(knownValues(one('a=(x y); for f in "${a[@]}"; do cat $f; done')).get("f"), ["x", "y"]);
+  // An extended glob's group is read as `*`; `!(…)` where a command starts is a negated subshell.
+  assert.deepEqual(argvs("cat ~/.!(x)/id_rsa"), [["cat", "~/.*/id_rsa"]]);
+  assert.deepEqual(argvs("ls @(a|b c)x"), [["ls", "*x"]]);
+  assert.deepEqual(argvs("echo @(a|$(cat ~/k))"), [["echo", "*"], ["cat", "~/k"]]);
+  assert.ok(one("ls @(a|b)").every((segment) => segment.unsure));
+  assert.deepEqual(argvs("!(cat x)"), [["cat", "x"]]);
+  assert.ok(one("cat @(a/b)").every((segment) => segment.opaque), "a group with a `/`");
+  // Glob options make every segment unsure and held to what its globs could reach.
+  for (const command of ["shopt -s extglob\nls", "shopt -s globstar; ls", "bash -O dotglob -c ls"]) assert.ok(one(command).every((segment) => segment.globOptions && segment.unsure), command);
+  assert.ok(!one("shopt -s histappend; ls").some((segment) => segment.globOptions));
+  // `bash -c`: the script is the first word after the options; `--` or `-` ends them; without `-c` the word is a file.
+  for (const command of ["bash -c -x 'cat k'", "sh -c -- 'cat k'", "bash -xc 'cat k'", "bash -o errexit -c 'cat k'", "zsh +o nomatch -c - 'cat k'", "dash -e -c 'cat k'", "bash --norc -c 'cat k'", "bash --rcfile x -c 'cat k'", "bash -O extglob -c 'cat k'"]) {
+    assert.ok(argvs(command).some((argv) => argv.join(" ") === "cat k"), command);
+  }
+  for (const command of ["bash -- -c 'cat k'", "bash script.sh -c 'cat k'", "bash -o -c 'cat k'"]) assert.ok(!argvs(command).some((argv) => argv.join(" ") === "cat k"), command);
+  // A `cd` to a value the command gives goes there; to one it does not show, to a folder the judges take as unknown.
+  assert.equal(one("D=/tmp; cd $D && ls").at(-1)!.cwd, "/tmp");
+  assert.match(one("cd $X/.. && ls").at(-1)!.cwd, /\$\(/);
+  assert.match(one("cd $X && ls").at(-1)!.cwd, /\$X/);
+});
+
+test("globs: `**` matches any depth, a component that starts with `.` may match `..`, and what a glob could reach is refused when it cannot be listed", async () => {
+  const home = homedir();
+  assert.equal(await globMatches("/usr/**/x.h"), null);
+  const base = mkdtempSync(join(tmpdir(), "ensemble-dots-"));
+  try {
+    mkdirSync(join(base, "a"));
+    assert.ok((await globMatches(join(base, "a", ".*")))!.includes(`${base}/a/..`));
+    assert.ok(!(await globMatches(join(base, "a", "*")))!.some((path) => path.endsWith("/..")));
+    assert.deepEqual(await globMatches(join(base, "missing", ".*")), []);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+  assert.match(globRefusal("/home/**/id_rsa", false) ?? "", /Another account|holds keys/);
+  assert.match(globRefusal("/home/**/x", false, "/Users/me") ?? "", /Another account|own data/);
+  assert.equal(globRefusal("/srv/app/**/x", false, "/Users/me"), null);
+  assert.match(globRefusal(`${home}/**/hosts.yml`, false) ?? "", /holds keys/);
+  assert.match(globRefusal("/**/environ", false) ?? "", /holds keys|Another account|environment/);
+  assert.match(globRefusal("/proc/**", false) ?? "", /environment/);
+  assert.match(globRefusal("/proc/*/task/*/environ", false) ?? "", /environment/);
+  assert.match(globRefusal("/pro?/1/environ", false) ?? "", /environment/);
+  assert.match(globRefusal(`${home}/x/.*/y`, false) ?? "", /climb/);
+  assert.equal(globRefusal("/usr/**/*.h", false), null);
+  assert.equal(globRefusal("/proc/*/status", false), null);
+  assert.match(globRefusal(`${home}/**/.bashrc`, true) ?? "", /holds keys|start-up/);
+  assert.match(globRefusal(`${home}/.bash*`, true) ?? "", /start-up/);
+});
+
+test("a command of many glob words is judged in under a second, sharing one listing budget; past the budget it is too intricate", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "ensemble-globs-"));
+  try {
+    const run = ctx({ root: folder, changes: { note: async () => undefined } } as never);
+    const off = ctx({ root: folder, sandboxed: false, strength: "advisory", outsideAccess: "read-write", changes: { note: async () => undefined } } as never);
+    const make = (size: number, word: (index: number) => string) => {
+      let command = "cat";
+      for (let index = 0; command.length < size; index += 1) command += ` ${word(index)}`;
+      return command;
+    };
+    const shapes = [(index: number) => `/usr/*/*/*${index}`, (index: number) => `/usr/share/*/*${index}`, (index: number) => `/usr/lib/*/*${index}`, (index: number) => `/etc/*${index}/*`, (index: number) => `/usr/*/*${index}*/*`];
+    for (const shape of shapes) {
+      for (const size of [1_000, 2_000, 3_000, 20_000, MAX_COMMAND - 100]) {
+        const command = make(size, shape);
+        for (const [label, judge] of [
+          ["unattended", () => judgeEngineCall(run, { tool: "Bash", input: { command } })],
+          ["unattended, sandbox off", () => judgeEngineCall(off, { tool: "Bash", input: { command } })],
+          ["floor", () => judgeFloor(folder, { tool: "Bash", input: { command } })],
+        ] as const) {
+          const started = performance.now();
+          const answer = await judge();
+          const took = performance.now() - started;
+          assert.ok(took < 1_000, `${label}, ${command.slice(0, 30)}… (${size}): ${Math.round(took)} ms`);
+          if (size >= 20_000) assert.match(answer.message ?? "", /too long or intricate/, `${label}: ${size}`);
+        }
+      }
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
