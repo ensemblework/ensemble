@@ -25,6 +25,8 @@ export async function watchThread(userId: string, threadId: string): Promise<boo
 /** Where on Code a browser tab is: the Agents tab (`/code`, its threads and sessions) or a folder's editor window. */
 export type CodeSurface = "agents" | "editor";
 
+/** The set of a person's tab ids lasts this long after the last mark, so ids of closed tabs do not pile up. */
+const TABS_TTL_SECONDS = 120;
 const tabsKey = (userId: string) => `code:present-tabs:${userId}`;
 const tabKey = (userId: string, tab: string) => `code:present:${userId}:${tab}`;
 
@@ -38,6 +40,7 @@ export async function markCodePresent(userId: string, present: boolean, tab = "p
   if (present) {
     await redis.set(tabKey(userId, tab), surface, "EX", WATCH_TTL_SECONDS + 5);
     await redis.sadd(tabsKey(userId), tab);
+    await redis.expire(tabsKey(userId), TABS_TTL_SECONDS);
   } else {
     await redis.del(tabKey(userId, tab));
     await redis.srem(tabsKey(userId), tab);
