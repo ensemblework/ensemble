@@ -59,6 +59,12 @@ export type ShellSegment = {
    * floor cannot hold the paths it names.
    */
   opaque?: boolean;
+  /**
+   * The command sets the shell's glob options (`shopt -s extglob`, `globstar`, `dotglob`, `nocaseglob`, `nullglob`,
+   * `failglob`, `globskipdots`, or `bash -O` one of them): its glob words may match otherwise than they read, so the
+   * judges also hold each to what it could reach (guard.ts `globRefusal`). Set on every segment, with `unsure`.
+   */
+  globOptions?: boolean;
 };
 
 /** A glob pattern's own text for `text` the shell took literally (quoted or escaped): its glob and brace characters escaped. */
@@ -494,6 +500,50 @@ function setNames(front: string[], argv: string[]): string[] {
   return names;
 }
 
+/** The variables `unset` empties: its operands (`unset X`, `unset -v X`, `unset 'a[0]'`); none with `-f`, which names functions. */
+function unsetNames(argv: string[]): string[] {
+  const names: string[] = [];
+  let ended = false;
+  for (const arg of argv.slice(1)) {
+    if (!ended && arg === "--") ended = true;
+    else if (!ended && /^-[a-z]+$/.test(arg)) {
+      if (arg.includes("f")) return [];
+    } else names.push(/^[A-Za-z_]\w*$/.test(arg.split("[")[0]!) ? arg.split("[")[0]! : "*");
+  }
+  return names;
+}
+
+/** The shell options that change what a glob matches (`ShellSegment.globOptions`). */
+const GLOB_OPTIONS = new Set(["extglob", "globstar", "dotglob", "nocaseglob", "nullglob", "failglob", "globskipdots", "globasciiranges"]);
+
+/**
+ * The script a shell is given with `-c` (`bash -c 'cat x'`, `sh -xc …`, `bash -c -x …`, `sh -c -- …`): the first word
+ * after its options, as the shell takes them (`-o name` and `-O name` take the next word, `--` or `-` ends them); null
+ * without `-c`. `options` is told each `-O` or `+O` option's name.
+ */
+function shellScript(argv: readonly string[], options: (name: string) => void): string | null {
+  let script = false;
+  for (let at = 1; at < argv.length; at += 1) {
+    const arg = argv[at]!;
+    if (arg === "--" || arg === "-") return script ? (argv[at + 1] ?? null) : null;
+    if (/^--./.test(arg)) {
+      if (arg === "--rcfile" || arg === "--init-file") at += 1;
+      continue;
+    }
+    if (/^[-+]./.test(arg)) {
+      if (arg[0] === "-" && arg.includes("c")) script = true;
+      for (const letter of arg.slice(1)) {
+        if (letter !== "o" && letter !== "O") continue;
+        at += 1;
+        if (letter === "O" && argv[at] !== undefined) options(argv[at]!);
+      }
+      continue;
+    }
+    return script ? arg : null;
+  }
+  return null;
+}
+
 /** What one reading of a command shares with the readings of the commands inside it. */
 type Reading = {
   home: string;
@@ -523,6 +573,14 @@ type Reading = {
   unseen: Set<string>;
   /** Variables a sure assignment has set so far: given there, at the top of the command as given, by a command that always runs. */
   sure: Set<string>;
+  /** The command sets the shell's glob options (`ShellSegment.globOptions`). */
+  globOptions: boolean;
+  /** Variables `declare -l`, `-u` or `-c` recases (`*`: one whose name only shows when it runs): each value they get is changed so. */
+  recased: Set<string>;
+  /** The characters the values the command gives IFS hold: an unquoted expansion is split at each (`everyValue`). */
+  separators: string;
+  /** The variables each `declare -n` reference stands for (`declare -n r=X`). */
+  references: Map<string, Set<string>>;
 };
 
 /** Longer commands are not read: Linux takes no single argument longer (MAX_ARG_STRLEN), and the judges refuse them (`opaque`). */
@@ -533,12 +591,13 @@ const MAX_DEPTH = 100;
 const MAX_READINGS = 10_000;
 /**
  * The most folders a command may move between, programs it may run, and path checks the judges make for it (each word
- * and redirect once for each folder it may run in, and once more for each `/` in it: each check looks at the disk), past
- * which the command is too intricate to judge (`opaque`).
+ * and redirect once for each folder it may run in, and once more for each `/` in it: each check looks at the disk; a
+ * glob word as `GLOB_CHECKS`, as it lists folders), past which the command is too intricate to judge (`opaque`).
  */
 const MAX_PLACES = 32;
 const MAX_SEGMENTS = 500;
 const MAX_CHECKS = 10_000;
+const GLOB_CHECKS = 50;
 
 /** The reading stops where it is: the rest of the command is not read, and the judges refuse it (`ShellSegment.opaque`). */
 function stopReading(reading: Reading): void {
@@ -564,12 +623,49 @@ function slashes(text: string, most: number): number {
   return count;
 }
 
-/** How many words the judges make of `text` with the command's own values put in (`knownValues`), counted up to `most`. */
-function versions(text: string, known: ReadonlyMap<string, readonly string[]>, most: number): number {
+/** Values by variable name (`knownValues`). */
+export type Values = Pick<ReadonlyMap<string, readonly string[]>, "size" | "get">;
+
+/** A variable's use in a word: `$X`, `${X}`, and an array's element or elements (`${a[0]}`, `${a[@]}`, `${a[*]}`), any of its values. */
+const VALUE_USE = /\$\{([A-Za-z_]\w*)(?:\[[^\]]*\])?\}|\$([A-Za-z_]\w*)/g;
+
+/**
+ * A word with the values the command gives its variables put in (`knownValues`), each way, and each also split at
+ * blanks as an unquoted expansion is; at most 64, else the word as written.
+ */
+export function withValues(word: string, known: Values): string[] {
+  if (!known.size || !word.includes("$")) return [word];
+  let versions = [""];
+  let last = 0;
+  for (const use of word.matchAll(VALUE_USE)) {
+    const values = known.get(use[1] ?? use[2]!);
+    if (!values) continue;
+    const before = word.slice(last, use.index);
+    versions = versions.flatMap((version) => values.map((value) => version + before + value));
+    if (versions.length > 64) return [word];
+    last = use.index + use[0].length;
+  }
+  if (!last) return [word];
+  const whole = versions.map((version) => version + word.slice(last));
+  return [...new Set([...whole, ...whole.flatMap((version) => version.split(/\s+/).filter(Boolean))])];
+}
+
+/**
+ * How many words the judges make of `text`: as written, and once more for each version the command's own values make
+ * of it (`knownValues`), counted up to `most`.
+ */
+function versions(text: string, known: Values, most: number): number {
+  if (!known.size || !text.includes("$")) return 1;
   let count = 1;
-  if (!known.size || !text.includes("$")) return count;
-  for (const use of text.matchAll(/\$\{?([A-Za-z_]\w*)/g)) if ((count *= known.get(use[1]!)?.length ?? 1) > most) return most + 1;
-  return count;
+  let valued = false;
+  for (const use of text.matchAll(VALUE_USE)) {
+    const values = known.get(use[1] ?? use[2]!);
+    if (!values) continue;
+    valued = true;
+    if ((count *= values.length) > most) return most + 1;
+  }
+  // Each version whole and split at blanks, and the word as written.
+  return valued ? 2 * count + 1 : 1;
 }
 
 /**
@@ -577,7 +673,7 @@ function versions(text: string, known: ReadonlyMap<string, readonly string[]>, m
  * command's own values make of it, is followed through the disk from each folder its program may run in, one look for
  * each part of that folder and of the word. Counted up to just past the limit.
  */
-function pathChecks(segments: readonly ShellSegment[], known: ReadonlyMap<string, readonly string[]>): number {
+function pathChecks(segments: readonly ShellSegment[], known: Values): number {
   let checks = 0;
   for (const segment of segments) {
     const texts = [...segment.argv, ...segment.redirects.map((redirect) => redirect.path)];
@@ -585,7 +681,7 @@ function pathChecks(segments: readonly ShellSegment[], known: ReadonlyMap<string
     let parts = 0;
     for (const text of texts) {
       const each = versions(text, known, MAX_CHECKS);
-      words += each * (1 + slashes(text, MAX_CHECKS));
+      words += each * (1 + slashes(text, MAX_CHECKS) + (/[*?[]/.test(text) ? GLOB_CHECKS : 0));
       parts += each;
     }
     for (const cwd of segment.cwds ?? [segment.cwd]) checks += words + parts * slashes(cwd, MAX_CHECKS);
@@ -600,8 +696,14 @@ function pathChecks(segments: readonly ShellSegment[], known: ReadonlyMap<string
  * (`$((…))`, `$[…]`) is a number.
  */
 export const UNSEEN = /`|\$(?!\(\(|\[|[$?#!]|(?:RANDOM|SECONDS|LINENO|PPID|UID|EUID|BASHPID|EPOCHSECONDS)(?!\w)|\{(?:RANDOM|SECONDS|LINENO|PPID|UID|EUID|BASHPID|EPOCHSECONDS)\})[\w{(@*-]/;
-/** The values a parse saw its command give its variables, by the segments it returned (`knownValues`). */
-const KNOWN = new WeakMap<readonly ShellSegment[], ReadonlyMap<string, readonly string[]>>();
+/**
+ * The folder a `cd` leads to when a value the words do not show names it and a `..` after that value would take the
+ * name away (`cd $X/..`): unknown, as `UNSEEN` reads it, so the judges never take it for the folder before.
+ */
+const UNKNOWN_FOLDER = "$(…)";
+
+/** The values a parse saw its command give its variables, by the segments it returned (`knownValues`, `everyValue`). */
+const KNOWN = new WeakMap<readonly ShellSegment[], { known: ReadonlyMap<string, readonly string[]>; every: ReadonlyMap<string, readonly string[]> }>();
 const MAX_VALUES = 16;
 
 /**
@@ -609,7 +711,41 @@ const MAX_VALUES = 16;
  * only variables a sure assignment sets before any use, which nothing sets to a value the words do not show.
  */
 export function knownValues(segments: readonly ShellSegment[]): ReadonlyMap<string, readonly string[]> {
-  return KNOWN.get(segments) ?? new Map();
+  return KNOWN.get(segments)?.known ?? new Map();
+}
+
+/**
+ * Every value the command's words give each variable, for the hard floor, which judges each word as written and with
+ * these put in (tools.ts `valuedSegment`): also those of a variable that may hold others too (`X=/n; unset X`), each
+ * as `declare -l`, `-u` or `-c` recases it, split where IFS splits it (`IFS=:`), and a `declare -n` reference's.
+ */
+export function everyValue(segments: readonly ShellSegment[]): ReadonlyMap<string, readonly string[]> {
+  return KNOWN.get(segments)?.every ?? new Map();
+}
+
+/** `everyValue` from a reading. */
+function valuesOf(reading: Reading): Map<string, string[]> {
+  const separators = [...new Set(reading.separators.replace(/\s/g, ""))].map((char) => char.replace(/[\\\]^-]/, "\\$&")).join("");
+  const split = separators ? new RegExp(`[${separators}]`, "g") : null;
+  const capital = (value: string) => value.charAt(0).toUpperCase() + value.slice(1).toLowerCase();
+  const every = new Map<string, string[]>();
+  for (const [name, values] of reading.values) {
+    const recased = reading.recased.has(name) || reading.recased.has("*");
+    const forms = new Set<string>();
+    for (const value of values) {
+      for (const form of recased ? [value, value.toLowerCase(), value.toUpperCase(), capital(value)] : [value]) {
+        forms.add(form);
+        if (split) forms.add(form.replace(split, " "));
+      }
+    }
+    every.set(name, [...forms]);
+  }
+  for (const [reference, targets] of reading.references) {
+    const forms = new Set(every.get(reference) ?? []);
+    for (const target of targets) for (const value of every.get(target) ?? []) forms.add(value);
+    every.set(reference, [...forms]);
+  }
+  return every;
 }
 
 /** Each segment once for every folder it may run in (`ShellSegment.cwds`), with `cwd` that folder: what the path checks judge. */
@@ -633,15 +769,20 @@ export function parseShell(command: string, root: string, home = homedir()): She
     values: new Map(),
     unseen: new Set(),
     sure: new Set(),
+    globOptions: false,
+    recased: new Set(),
+    separators: "",
+    references: new Map(),
   };
   let { segments } = readCommands(command, 0, [root], reading, null);
   // Where the parse lost a `cd`, every segment may run in every folder the command may be in.
   if (reading.lostFolder) segments = segments.map((segment) => ({ ...segment, cwds: union([segment.cwd], segment.cwds ?? [], reading.places) }));
   const known = new Map(reading.unseen.has("*") ? [] : [...reading.values].filter(([name]) => !reading.unseen.has(name)));
-  if (segments.length > MAX_SEGMENTS || pathChecks(segments, known) > MAX_CHECKS) stopReading(reading);
+  const every = valuesOf(reading);
+  if (segments.length > MAX_SEGMENTS || pathChecks(segments, every) > MAX_CHECKS) stopReading(reading);
   if (reading.opaque) return (segments.length ? segments : [{ argv: [], cwd: root, redirects: [] }]).map((segment) => ({ ...segment, unsure: true, opaque: true }));
-  const result = reading.unsure ? segments.map((segment) => ({ ...segment, unsure: true })) : segments;
-  KNOWN.set(result, known);
+  const result = reading.globOptions ? segments.map((segment) => ({ ...segment, unsure: true, globOptions: true })) : reading.unsure ? segments.map((segment) => ({ ...segment, unsure: true })) : segments;
+  KNOWN.set(result, { known, every });
   return result;
 }
 
@@ -707,6 +848,10 @@ function readCommands(command: string, start: number, at: readonly string[], rea
   let caseWord = false;
   /** Where in `words` an unquoted `case` started the command, or -1. */
   let caseAt = -1;
+  /** An array being read (`name=(…)`, `name+=(…)`): its name, where its elements start in `words`, and the word that assigns it. */
+  let array: { name: string; at: number; word: string } | null = null;
+  /** The elements each array the command being read assigns gives it (`flush`). */
+  const arrays = new Map<string, string[]>();
   let notArithmetic = reading.notArithmetic.get(command);
   if (!notArithmetic) reading.notArithmetic.set(command, (notArithmetic = new Set()));
 
@@ -732,9 +877,15 @@ function readCommands(command: string, start: number, at: readonly string[], rea
    * A variable the command sets: one of `STEERING` makes it unsure; one this parse reads itself is no longer known. With
    * the value it is given where the words show it (`Reading.values`), else one they do not show.
    */
-  const noteSet = (name: string, value?: string) => {
+  const noteSet = (name: string, value?: string, emptied = false) => {
     if (name === "*" || STEERING.test(name)) reading.unsure = true;
-    if (name === "*" || FOLDER_VARIABLES.has(name)) reading.changed.add(name);
+    // An emptied CDPATH or OLDPWD leaves `cd` as plain as it was (`unset CDPATH`); an emptied HOME or PWD does not (`unset HOME`).
+    if (name === "*" || (FOLDER_VARIABLES.has(name) && !(emptied && (name === "CDPATH" || name === "OLDPWD")))) reading.changed.add(name);
+    // IFS splits every unquoted value at its characters, not at blanks: no value is known as the words show it any more.
+    if (name === "IFS") {
+      reading.unseen.add("*");
+      if (value !== undefined && !UNSEEN.test(value)) reading.separators += value;
+    }
     const values = reading.values.get(name) ?? [];
     if (value === undefined || UNSEEN.test(value) || values.length >= MAX_VALUES) reading.unseen.add(name);
     else reading.values.set(name, [...values, value]);
@@ -745,6 +896,8 @@ function readCommands(command: string, start: number, at: readonly string[], rea
     for (const use of text.matchAll(/\$\{?([A-Za-z_]\w*)/g)) if (!reading.sure.has(use[1]!)) reading.unseen.add(use[1]!);
   };
   const changed = (name: string) => reading.changed.has(name) || reading.changed.has("*");
+  /** The values the command has given its variables so far, where the words show them all (`knownValues`). */
+  const valuesHere = { get size() { return reading.unseen.has("*") ? 0 : reading.values.size; }, get: (name: string) => (reading.unseen.has(name) ? undefined : reading.values.get(name)) };
   /** Where a command starts: no word yet, or only keywords that come before one (`then`, `!`, `time`). */
   const commandStarts = () => words.every((each) => BEFORE_SUBSHELL.has(each));
   /**
@@ -761,14 +914,22 @@ function readCommands(command: string, start: number, at: readonly string[], rea
     }
     const options = args.slice(0, index).filter((arg) => arg !== "--");
     const target = args[index];
-    // `cd name` looks in CDPATH's folders first; a path from `/`, `.` or `..` does not.
-    const named = (from: string) => {
-      const expanded = expandWord(target!, home, from);
-      return changed("CDPATH") && !/^(\/|\.\.?(\/|$))/.test(expanded) ? null : resolve(from, expanded);
+    // `cd name` looks in CDPATH's folders first; a path from `/`, `.` or `..` does not. The command's own values are put in
+    // (`cd $D`); a folder a value the words do not show names stays unknown (`UNKNOWN_FOLDER`), even where a `..` after
+    // it would take its name away (`cd $X/..`).
+    const named = (from: string): string[] | null => {
+      const to: string[] = [];
+      for (const version of withValues(target!, valuesHere)) {
+        const expanded = expandWord(version, home, from);
+        if (changed("CDPATH") && !/^(\/|\.\.?(\/|$))/.test(expanded)) return null;
+        const folder = resolve(from, expanded);
+        to.push(UNSEEN.test(expanded) && !UNSEEN.test(folder) ? join(from, UNKNOWN_FOLDER) : folder);
+      }
+      return to;
     };
     const fromEach = () => {
       const to = here.map(named);
-      return to.includes(null) ? null : (to as string[]);
+      return to.includes(null) ? null : (to as string[][]).flat();
     };
     // Back to a folder the command was in: the one the words say when only one folder is possible now, else any it has been in.
     const back = (to: string) => [to, ...(here.length > 1 ? reading.places : [])];
@@ -819,22 +980,51 @@ function readCommands(command: string, start: number, at: readonly string[], rea
         if (assignment) given.set(assignment[1]!, expandWord(assignment[2]!, home, cwd));
       }
       const bare = DECLARES.has(program) ? new Set(argv.slice(1).filter((arg) => /^[A-Za-z_]\w*$/.test(arg))) : new Set<string>();
-      for (const name of setNames(front, argv)) if (!bare.has(name) || given.has(name)) noteSet(name, given.get(name));
+      for (const name of setNames(front, argv)) {
+        if (bare.has(name) && !given.has(name)) continue;
+        // An array (`a=(x y)`) holds each of its elements.
+        const elements = arrays.get(name);
+        if (elements) for (const value of elements.length ? elements : [""]) noteSet(name, value);
+        else noteSet(name, given.get(name));
+      }
+      arrays.clear();
+      // `unset X` empties X: no value of it is known from here, and a later `$HOME` or `$PWD` cannot be told.
+      if (program === "unset") for (const name of unsetNames(argv)) noteSet(name, undefined, true);
+      // `declare -l X` (`-u`, `-c`, `-i`) changes every value X is given from here on; `local X` or `declare X` alone
+      // empties it in a function. Printing them (`-p`, `-f`) changes nothing.
+      if (program === "declare" || program === "typeset" || program === "local") {
+        const options = argv.slice(1).filter((arg) => /^[-+]./.test(arg)).map((arg) => arg.slice(1)).join("");
+        if (!/[pfF]/.test(options)) {
+          for (const name of setNames([], argv)) {
+            if (/[luc]/.test(options)) reading.recased.add(name);
+            if (/[luci]/.test(options)) reading.unseen.add(name);
+            else if (bare.has(name) && !given.has(name)) noteSet(name, undefined, true);
+          }
+          // `declare -n r=X`: r stands for X.
+          if (options.includes("n")) {
+            for (const [name, value] of given) if (/^[A-Za-z_]\w*$/.test(value)) reading.references.set(name, new Set([...(reading.references.get(name) ?? []), value]));
+          }
+        }
+      }
+      if (program === "shopt" && argv.slice(1).some((arg) => GLOB_OPTIONS.has(arg))) reading.globOptions = true;
       // `for f in a b`: f takes each word. Sure where the command starts at its top, as a `cd` is (below).
       const top = outermost && !subshells.length && !braces && !cases && before !== "||" && before !== "|" && before !== "&&" && ending !== "|" && ending !== "&";
       if ((program === "for" || program === "select") && /^[A-Za-z_]\w*$/.test(argv[1] ?? "")) {
         const loop = argv[1]!;
-        if (argv[2] === "in") for (const value of argv.slice(3)) noteSet(loop, expandWord(value, home, cwd));
+        // Each word with the values the command gave its variables so far put in (`for d in "${dirs[@]}"`).
+        if (argv[2] === "in") for (const value of argv.slice(3)) for (const each of withValues(value, valuesHere)) noteSet(loop, expandWord(each, home, cwd));
         else noteSet(loop);
         if (top && compound === 1) reading.sure.add(loop);
       } else if (top && !compound && declares) {
         for (const name of given.keys()) reading.sure.add(name);
       }
       const name = argv[0]?.split(/[\\/]/).pop();
-      // `bash -c '…'` (or -lc, sh, zsh): the script is shell too, read as commands of its own.
+      // `bash -c '…'` (or -lc, -c -x, sh, zsh): the script is shell too, read as commands of its own.
       if (name && SHELLS.has(name)) {
-        const flag = argv.findIndex((arg, index) => index > 0 && /^-[a-z]*c[a-z]*$/.test(arg));
-        if (flag > 0 && argv[flag + 1]) readText(argv[flag + 1]!, here);
+        const script = shellScript(argv, (option) => {
+          if (GLOB_OPTIONS.has(option)) reading.globOptions = true;
+        });
+        if (script) readText(script, here);
       }
       // `eval` runs its words, joined by spaces, as commands.
       if (name === "eval" && argv.length > 1) readText(argv.slice(1).join(" "), here);
@@ -860,6 +1050,7 @@ function readCommands(command: string, start: number, at: readonly string[], rea
     words = [];
     patterns = [];
     redirects = [];
+    arrays.clear();
   };
   const pushWord = () => {
     if (!inWord) return;
@@ -898,7 +1089,7 @@ function readCommands(command: string, start: number, at: readonly string[], rea
     } else {
       // The shell's own words, unquoted where a command starts: groups and bodies open and close. Quoted there, the shell
       // runs a program of that name, which this parse would not read as it does.
-      if (texts.length === 1 && commandStarts()) {
+      if (!array && texts.length === 1 && commandStarts()) {
         if (quoted && RESERVED.has(word)) reading.unsure = true;
         else if (word === "esac" && cases) {
           cases -= 1;
@@ -914,7 +1105,7 @@ function readCommands(command: string, start: number, at: readonly string[], rea
         patterns.push(hasGlob(globs[index]!) ? globs[index]! : null);
       });
       // `case x in` (its `in` may start the next line): a pattern comes next, which its `)` ends.
-      if (!quoted && word === "in" && ((caseAt >= 0 && words.length === caseAt + 3) || (caseWord && words.length === 1))) {
+      if (!array && !quoted && word === "in" && ((caseAt >= 0 && words.length === caseAt + 3) || (caseWord && words.length === 1))) {
         if (words.length === 1) words = [];
         cases += 1;
         // In a substitution the shell may end the case's `)` and the substitution's otherwise.
@@ -1111,6 +1302,34 @@ function readCommands(command: string, start: number, at: readonly string[], rea
     reading.unsure = true;
     readText(command.slice(from, to), places);
   };
+  /**
+   * An extended glob's group from its `(` at `open`: the index of the `)` that ends it, quotes, escapes and the
+   * substitutions in it taken whole (their commands read into `inner`); -1 when it never ends, or holds a `/`, a new line
+   * or an operator, which this does not read as the shell does.
+   */
+  const extglobEnd = (open: number): number => {
+    let depth = 0;
+    let slash = false;
+    for (let at = open; at < command.length; at += 1) {
+      if (spent(reading)) return -1;
+      const char = command[at]!;
+      if (char === "\\") at += 1;
+      else if (char === "'") {
+        const end = command.indexOf("'", at + 1);
+        if (end < 0) return -1;
+        at = end;
+      } else if (char === '"') at = doubleQuoted(at + 1, here).end;
+      else if (char === "$" || char === "`") {
+        const end = expansion(at, here, false);
+        if (end >= 0) at = end;
+      } else if (char === "(") depth += 1;
+      else if (char === ")") {
+        if ((depth -= 1) === 0) return slash ? -1 : at;
+      } else if (char === "/") slash = true;
+      else if (/[\n;&<>]/.test(char)) return -1;
+    }
+    return -1;
+  };
   /** `<(…)` or `>(…)` at `index`: its commands are read into `inner`. The index of its `)`. */
   const processSubstitution = (index: number, places: readonly string[]): number => {
     const body = readCommands(command, index + 2, places, reading, ")");
@@ -1280,6 +1499,11 @@ function readCommands(command: string, start: number, at: readonly string[], rea
       continue;
     }
     if (char === "\n") {
+      // An array's elements may go on over lines.
+      if (array) {
+        pushWord();
+        continue;
+      }
       endWith(";");
       if (heredocs.length) index = skipHeredocs(index + 1);
       continue;
@@ -1299,6 +1523,8 @@ function readCommands(command: string, start: number, at: readonly string[], rea
       index = end;
       continue;
     }
+    // An operator or a redirect inside an array is a mistake the shell refuses the command for.
+    if (array && /[;|&<>]/.test(char)) lost();
     if (char === ">" || char === "<") {
       const descriptor = inWord && !quoted && !redirect ? NAMED_DESCRIPTOR.exec(word) : null;
       // A word of digits right before it is a file descriptor: `2>`. `{NAME}` before it sets NAME to a new descriptor's number.
@@ -1367,7 +1593,30 @@ function readCommands(command: string, start: number, at: readonly string[], rea
         inner.length = saved.inner;
         reading.unsure = saved.unsure;
       }
-      // After a word it opens an array (`a=(x y)`), an extended glob (`@(a|b)`) or a function (`f() …`): not read here as the shell reads it.
+      // `name=(…)` and `name+=(…)` (alone, after other assignments or in `declare`, `local`…): an array, its elements read as words.
+      if (!array && inWord && !quoted && !redirect && /^[A-Za-z_]\w*\+?=$/.test(word) && (words.every((each) => ASSIGNMENT.test(each) || BEFORE_SUBSHELL.has(each)) || DECLARES.has(words[0]!))) {
+        array = { name: /^[A-Za-z_]\w*/.exec(word)![0], at: words.length, word };
+        word = "";
+        pattern = "";
+        inWord = false;
+        continue;
+      }
+      // `@(a|b)`, `!(x)`, `*(…)`, `+(…)`, `?(…)`: an extended glob's group (bash reads it so with `extglob` on, and refuses
+      // the command without it), taken as `*`, which matches at least what the group does. A `!` alone where a command
+      // starts is the keyword: `!(cmd)` runs a subshell.
+      if (inWord && /[?*+@!]$/.test(word) && !(word === "!" && commandStarts())) {
+        const end = extglobEnd(index);
+        if (end < 0) lost();
+        else {
+          word = `${word.slice(0, -1)}*`;
+          pattern = `${pattern.slice(0, -1)}*`;
+          reading.unsure = true;
+          index = end;
+          continue;
+        }
+      }
+      if (array) lost();
+      // After a word it opens a function (`f() …`): not read here as the shell reads it.
       if (inWord || words.some((each) => !BEFORE_SUBSHELL.has(each))) reading.unsure = true;
       endWith("(");
       subshells.push({ cwd, here, oldpwd, stack: [...stack], chain, listMoves });
@@ -1379,6 +1628,17 @@ function readCommands(command: string, start: number, at: readonly string[], rea
     if (char === ")") {
       // The word before it first: an `esac` there ends the case.
       pushWord();
+      if (array) {
+        // The array's elements: what the shell gives the name (`[k]=v` is element k), and the assignment in their place.
+        const elements = words.splice(array.at);
+        patterns.splice(array.at);
+        if (elements.some((element) => /^\[[^\]]*\]\+?=/.test(element))) reading.unsure = true;
+        arrays.set(array.name, elements.map((element) => expandWord(element.replace(/^\[[^\]]*\]\+?=/, ""), home, cwd)));
+        words.push(array.word);
+        patterns.push(null);
+        array = null;
+        continue;
+      }
       if (casePattern) {
         endWith(")");
         casePattern = false;
@@ -1416,7 +1676,7 @@ function readCommands(command: string, start: number, at: readonly string[], rea
     }
     // `{` and `}` are the shell's own words only unquoted, alone and where a command starts (after `function name` too);
     // anywhere else they are part of a word (`find { cat -fprint x` is one find).
-    if ((char === "{" || char === "}") && !inWord && !redirect && (commandStarts() || (char === "{" && words[0] === "function"))) {
+    if ((char === "{" || char === "}") && !array && !inWord && !redirect && (commandStarts() || (char === "{" && words[0] === "function"))) {
       const next = command[index + 1];
       if (next === undefined || /[ \t\n]/.test(next) || (char === "}" && /[;&|)<>]/.test(next))) {
         if (char === "{") braces += 1;
@@ -1430,6 +1690,8 @@ function readCommands(command: string, start: number, at: readonly string[], rea
     pattern += char;
     inWord = true;
   }
+  // An array that never ends: the shell refuses the command.
+  if (array) lost();
   endWith(";");
   // A substitution that never ends: the rest of the text was read as its commands.
   if (until) reading.unsure = true;
