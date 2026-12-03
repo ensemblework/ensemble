@@ -277,6 +277,17 @@ On approval the server mints a bridge-scope `ens_` key (only when editor access 
 
 Routes: `apps/hub-api/src/routes/cli-auth.ts`. The CLI then pairs through the local sidecar (`POST /api/remote/pair` → `POST /api/devices/register`). The key's default space is the Ensemble space open at approval; a call that names another space the account owns acts there ([CONTEXT_BRIDGE §4](CONTEXT_BRIDGE.md#4-token)).
 
+### Sign in the phone app
+
+The Ensemble phone app signs in through the same flow: `POST /api/cli/auth/start` with `scopes: ["mobile"]` and the phone's name as `clientName`. `mobile` is asked for alone; a request that mixes it with another scope is refused (400). The `/link` page names it a phone sign-in ("Sign in the Ensemble app on your phone", "Ensemble app on ‹phone name›"). The exchange returns a `mobile` key (`token`, `scopes: ["mobile"]`) named after the phone. Its default space is the account's own space, whichever space the page had open; `x-ensemble-space` reaches the account's other spaces. The ledger records `cli.auth.mobile`.
+
+A `mobile` key works like a `full` key everywhere, every Ensemble Node route included (`fullReach` in `apps/hub-api/src/bridge/auth.ts`), with two differences:
+
+- It never makes a key or approves a sign-in: `POST /api/tokens`, `POST /api/connect/token`, `/api/cli/auth/request`, `/api/cli/auth/approve` and MCP OAuth consent stay with a signed-in page (`requireBrowserSession`).
+- It may use the browser-only routes the phone needs: `GET /api/devices`, `POST /api/devices/pair` (`requireBrowserOrPhone`), and the Code and terminal relay to a paired computer, `POST /api/devices/:id/code`, `POST /api/devices/:id/terminal` and `GET /api/devices/:id/terminal/output` (`requireWebPerson` with `phone` in `devices/web-person.ts`; [25 §4.7](25_REMOTE_TASKS_ON_YOUR_COMPUTER.md#47-the-code-tab-and-terminal-on-the-web)). `full`, `bridge`, `device`, `hooks` and `transfer` keys stay refused there.
+
+Settings → Connections lists signed-in phones by name under **Signed-in phones** (shown once one is), with **Sign out**, which revokes the key (`DELETE /api/tokens/:id`). The phone signs itself out with `POST /api/cli/logout`. Phones are not in the Editors & agents key list.
+
 ### Start and manage the background runner
 
 **Runner.** The runner is the desktop sidecar (`apps/hub-api/src/desktop/main.ts`) without the Tauri window: one Node process with hub-api on a random loopback port, PGlite, the worker queue and the remote loop (`apps/hub-api/src/remote/loop.ts`).

@@ -12,6 +12,7 @@ process.env.HUB_WEB_ORIGIN = "http://hub.example.test";
 process.env.HUB_API_PUBLIC_URL = "http://api.example.test";
 
 const harness: HttpHarness = await createHttpHarness();
+const { sseHub } = await import("../lib/sse.js");
 const covered = new Map<string, Set<RouteCheck>>();
 
 const sha256 = (value: string): string => createHash("sha256").update(value).digest("hex");
@@ -44,9 +45,11 @@ async function inject(method: InjectOptions["method"], url: string, check: Route
   return response;
 }
 
-async function start(scopes: Array<"mcp" | "runner" | "web" | "transfer">, clientName = "VS Code") {
+type Scope = "mcp" | "runner" | "web" | "transfer" | "mobile";
+
+async function start(scopes: Scope[], clientName = "VS Code", platform = "darwin") {
   const response = await inject("POST", "/api/cli/auth/start", "happy-path", {
-    payload: { clientName, platform: "darwin", version: "0.1.0", scopes },
+    payload: { clientName, platform, version: "0.1.0", scopes },
   });
   assert.equal(response.statusCode, 200, response.body);
   return response.json<{
@@ -59,7 +62,7 @@ async function start(scopes: Array<"mcp" | "runner" | "web" | "transfer">, clien
   }>();
 }
 
-async function approve(user: HttpUser, userCode: string, scopes: Array<"mcp" | "runner" | "web" | "transfer">, decision: "approve" | "deny" = "approve", check: RouteCheck = "happy-path") {
+async function approve(user: HttpUser, userCode: string, scopes: Scope[], decision: "approve" | "deny" = "approve", check: RouteCheck = "happy-path") {
   const response = await inject("POST", "/api/cli/auth/approve", check, {
     headers: { cookie: user.cookie },
     payload: { userCode, scopes, decision },
@@ -250,4 +253,104 @@ test("the desktop app's sign-in: pairing, a one-time window handoff and a transf
   assert.equal(moving.statusCode, 200, moving.body);
   const elsewhere = await harness.app.inject({ method: "GET", url: "/api/tasks", headers: { authorization: `Bearer ${body.transferToken}` } });
   assert.equal(elsewhere.statusCode, 403);
+});
+
+test("the phone app's sign-in: a mobile key that works like a full key, reaches its computers, and cannot mint keys or approve sign-ins", async () => {
+  const user = await harness.asUser("cli-mobile@example.test");
+  await harness.prisma.user.update({ where: { id: user.id }, data: { emailVerifiedAt: new Date() } });
+
+  const mixed = await inject("POST", "/api/cli/auth/start", "invalid-input", { payload: { clientName: "Mira's iPhone", platform: "ios", scopes: ["mobile", "mcp"] } });
+  assert.equal(mixed.statusCode, 400, "a phone sign-in asks for mobile alone");
+
+  const started = await start(["mobile"], "Mira's iPhone", "ios");
+  const request = await inject("GET", `/api/cli/auth/request?code=${started.userCode}`, "happy-path", { headers: { cookie: user.cookie } });
+  assert.deepEqual([request.json().scopes, request.json().clientName, request.json().platform], [["mobile"], "Mira's iPhone", "ios"]);
+  assert.equal((await approve(user, started.userCode, ["mobile"])).statusCode, 200);
+  const exchanged = await token(started.deviceCode);
+  assert.equal(exchanged.statusCode, 200, exchanged.body);
+  const body = exchanged.json<{ token: string; tokenId: string; scopes: string[]; canWrite: boolean; canUseApps: boolean; pairingCode?: string; webHandoff?: string }>();
+  assert.match(body.token, /^ens_/);
+  assert.deepEqual([body.scopes, body.canWrite, body.canUseApps], [["mobile"], true, true]);
+  assert.equal(body.pairingCode, undefined);
+  assert.equal(body.webHandoff, undefined);
+  const row = await harness.prisma.apiToken.findUniqueOrThrow({ where: { id: body.tokenId } });
+  assert.deepEqual([row.scope, row.name, row.userId, row.accountId], ["mobile", "Mira's iPhone", user.id, user.id]);
+  const phone = { authorization: `Bearer ${body.token}` };
+
+  // Settings lists it by the phone's name.
+  const listed = await harness.app.inject({ method: "GET", url: "/api/tokens", headers: { cookie: user.cookie } });
+  assert.ok(listed.json<{ tokens: Array<{ id: string; name: string; scope: string }> }>().tokens.some((key) => key.id === body.tokenId && key.name === "Mira's iPhone" && key.scope === "mobile"));
+
+  // Like a full key: the rest of Ensemble and Ensemble Node.
+  assert.equal((await harness.app.inject({ method: "GET", url: "/api/tasks", headers: phone })).statusCode, 200);
+  const nodes = await harness.app.inject({ method: "GET", url: "/api/node/nodes", headers: phone });
+  assert.equal(nodes.statusCode, 200, nodes.body);
+
+  // Never mints a key or approves a sign-in: those stay with a signed-in page.
+  for (const [url, payload] of [["/api/tokens", { name: "From the phone" }], ["/api/connect/token", {}]] as const) {
+    const minted = await harness.app.inject({ method: "POST", url, headers: phone, payload });
+    assert.equal(minted.statusCode, 403, `${url}: ${minted.body}`);
+    assert.equal(minted.json().error, BROWSER_SESSION_REQUIRED);
+  }
+  const other = await start(["mcp"], "Someone's laptop");
+  const approval = await inject("POST", "/api/cli/auth/approve", "invalid-input", { headers: phone, payload: { userCode: other.userCode, scopes: ["mcp"], decision: "approve" } });
+  assert.equal(approval.statusCode, 403, approval.body);
+  assert.equal((await inject("GET", `/api/cli/auth/request?code=${other.userCode}`, "unknown-id", { headers: phone })).statusCode, 403);
+  assert.equal(await harness.prisma.apiToken.count({ where: { userId: user.id, scope: { in: ["full", "bridge"] } } }), 0);
+
+  // The browser-only routes the phone needs: its computers, pairing one, and the Code tab and terminal there.
+  const deviceKey = await harness.asToken(user, "device");
+  const computer = await harness.prisma.device.create({
+    data: { userId: user.id, name: "Studio Mac", platform: "darwin", appVersion: "0.9.0", tokenId: deviceKey.id, lastSeenAt: new Date(), capabilities: { code: true, browseFiles: true, webEdit: true, webTerminal: true } },
+  });
+  const stop = sseHub.onFrame(({ userId, frame }) => {
+    if (userId !== `device:${computer.id}`) return;
+    const data = frame.data as { id: string; method?: string; path?: string; op?: string };
+    const answer = frame.event === "code.request" ? { status: 200, body: { echo: { method: data.method, path: data.path } } } : frame.event === "terminal.request" && data.op === "status" ? { status: 200, body: { roots: ["/work"], home: "/work" } } : null;
+    if (answer) setTimeout(() => void deviceKey.inject({ method: "POST", url: `/api/devices/self/code-requests/${data.id}`, payload: answer }), 5);
+  });
+  const others = await Promise.all((["full", "bridge", "device", "hooks", "transfer"] as const).map(async (scope) => [scope, await harness.asToken(user, scope)] as const));
+  try {
+    const devices = await harness.app.inject({ method: "GET", url: "/api/devices", headers: phone });
+    assert.equal(devices.statusCode, 200, devices.body);
+    assert.deepEqual(devices.json<{ devices: Array<{ id: string }> }>().devices.map((device) => device.id), [computer.id]);
+    const paired = await harness.app.inject({ method: "POST", url: "/api/devices/pair", headers: phone });
+    assert.equal(paired.statusCode, 201, paired.body);
+    assert.match(paired.json().code, /^[A-Z0-9]{8}$/);
+
+    const code = await harness.app.inject({ method: "POST", url: `/api/devices/${computer.id}/code`, headers: phone, payload: { method: "GET", path: "/api/code/reviews" } });
+    assert.equal(code.statusCode, 200, code.body);
+    assert.deepEqual(code.json().echo, { method: "GET", path: "/api/code/reviews" });
+    const terminal = await harness.app.inject({ method: "POST", url: `/api/devices/${computer.id}/terminal`, headers: phone, payload: { op: "status" } });
+    assert.equal(terminal.statusCode, 200, terminal.body);
+    assert.deepEqual(terminal.json(), { roots: ["/work"], home: "/work" });
+    const refusedCall = await harness.app.inject({ method: "POST", url: `/api/devices/${computer.id}/code`, headers: phone, payload: { method: "GET", path: "/api/terminal/status" } });
+    assert.equal(refusedCall.statusCode, 403, "only the listed Code calls, as from the browser");
+
+    // Every other key stays refused there, as before.
+    for (const [scope, key] of others) {
+      const as = { authorization: `Bearer ${key.token}`, origin: "http://hub.example.test" };
+      for (const [method, url, payload] of [
+        ["GET", "/api/devices", undefined],
+        ["POST", "/api/devices/pair", undefined],
+        ["POST", `/api/devices/${computer.id}/code`, { method: "GET", path: "/api/code/reviews" }],
+        ["POST", `/api/devices/${computer.id}/terminal`, { op: "status" }],
+        ["GET", `/api/devices/${computer.id}/terminal/output?run=none`, undefined],
+      ] as const) {
+        const response = await harness.app.inject({ method, url, headers: as, ...(payload ? { payload } : {}) });
+        assert.equal(response.statusCode, 403, `${scope} on ${method} ${url}: ${response.body}`);
+      }
+      if (scope !== "full") assert.equal((await harness.app.inject({ method: "GET", url: "/api/node/nodes", headers: as })).statusCode, 403, `${scope} on Node`);
+    }
+  } finally {
+    stop();
+  }
+
+  // Revoked from Settings, the phone is signed out.
+  assert.equal((await harness.app.inject({ method: "DELETE", url: `/api/tokens/${body.tokenId}`, headers: { cookie: user.cookie } })).statusCode, 204);
+  assert.equal((await harness.app.inject({ method: "GET", url: "/api/tasks", headers: phone })).statusCode, 401);
+  // Or signs itself out.
+  const second = await harness.asToken(user, "mobile");
+  assert.equal((await inject("POST", "/api/cli/logout", "happy-path", { headers: { authorization: `Bearer ${second.token}` } })).statusCode, 204);
+  assert.equal((await harness.app.inject({ method: "GET", url: "/api/tasks", headers: { authorization: `Bearer ${second.token}` } })).statusCode, 401);
 });

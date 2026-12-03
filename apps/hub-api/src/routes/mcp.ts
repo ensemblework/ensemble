@@ -10,6 +10,7 @@ import { SKILL_TOOL_NAMES } from "@ensemble/context-bridge/skills";
 import { findSkillsOn } from "../skills/manifest.js";
 import { mcpBearerChallenge } from "../mcp-oauth/protocol.js";
 import { z } from "zod";
+import { fullReach } from "../bridge/auth.js";
 
 function bearerRejected(request: FastifyRequest): boolean {
   const authorization = request.headers.authorization;
@@ -95,8 +96,8 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
       hub: hubFor(app, authorization, space),
       detect: async () => ({}),
       // Changes: a full key, or a bridge key made with them allowed (bridge/auth.ts). Apps likewise.
-      canWrite: request.tokenScope === "full" || (request.tokenScope === "bridge" && request.tokenCanWrite === true),
-      canUseApps: request.tokenScope === "full" || (request.tokenScope === "bridge" && request.tokenCanUseApps === true),
+      canWrite: fullReach(request.tokenScope) || (request.tokenScope === "bridge" && request.tokenCanWrite === true),
+      canUseApps: fullReach(request.tokenScope) || (request.tokenScope === "bridge" && request.tokenCanUseApps === true),
       // Ensemble on the web cannot read the editor's disk: uploads come as base64.
       localFiles: false,
       // find-skill from Ensemble's own ranking (skills/find.ts); the CLI answers it from the computer's copy.

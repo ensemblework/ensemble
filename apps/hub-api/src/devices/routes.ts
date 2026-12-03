@@ -14,7 +14,7 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Device, Prisma } from "@prisma/client";
-import { requireBrowserSession } from "../bridge/auth.js";
+import { requireBrowserOrPhone, requireBrowserSession } from "../bridge/auth.js";
 import { placeAsk } from "../workspace/ask-timers.js";
 import { isPaused } from "../lib/activity.js";
 import { newApiToken, sha256 } from "../lib/auth.js";
@@ -328,8 +328,9 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
   await app.register(liveSessionDeviceRoutes, { ownDevice });
   await app.register(cloudDeviceRoutes, { ownDevice, holdLease });
 
+  // A signed-in page or the person's phone ("Pair a computer"); never another key.
   app.post("/api/devices/pair", async (request, reply) => {
-    requireBrowserSession(request);
+    requireBrowserOrPhone(request);
     await requireVerifiedUser(request.userId);
     const { code, expiresAt } = await createDevicePairing(prisma, request.userId);
     return reply.code(201).send({ code, expiresAt: expiresAt.toISOString() });
@@ -370,7 +371,7 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.get("/api/devices", async (request) => {
-    requireBrowserSession(request);
+    requireBrowserOrPhone(request);
     const devices = await prisma.device.findMany({ where: { userId: request.userId, revokedAt: null }, orderBy: { createdAt: "asc" } });
     return { serverRunner: serverRunnerEnabled(), devices: devices.map((device) => deviceJson(device)) };
   });

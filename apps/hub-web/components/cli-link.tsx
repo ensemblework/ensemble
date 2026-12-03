@@ -11,6 +11,7 @@ const SCOPE_LABELS: Record<CliAuthScope, string> = {
   runner: "Run tasks you assign to this computer",
   web: "Sign the Ensemble app on this computer in to your account",
   transfer: "Move this computer's local-only data into your account",
+  mobile: "Use your whole account from this phone, including the code and terminal on your connected computers",
 };
 
 function cleanCode(value: string): string {
@@ -19,6 +20,8 @@ function cleanCode(value: string): string {
 
 function platformName(value: string): string {
   const text = value.toLowerCase();
+  if (text.includes("android")) return "Android";
+  if (text.includes("ios") || text.includes("iphone") || text.includes("ipad")) return "iOS";
   if (text.includes("darwin") || text.includes("mac")) return "macOS";
   if (text.includes("win")) return "Windows";
   if (text.includes("linux")) return "Linux";
@@ -35,13 +38,17 @@ export function CliLink({ initialCode }: { initialCode?: string }) {
   const [acting, setActing] = useState<"approve" | "deny" | "mcp" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [emailUnverified, setEmailUnverified] = useState(false);
-  const [done, setDone] = useState<{ decision: "approved" | "denied"; scopes: CliAuthScope[] } | null>(null);
+  /** `asked`: what the request asked for, so the page still names the app or phone once it is decided. */
+  const [done, setDone] = useState<{ decision: "approved" | "denied"; scopes: CliAuthScope[]; asked: CliAuthScope[] } | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [canWrite, setCanWrite] = useState(true);
   const [canUseApps, setCanUseApps] = useState(true);
   const [moveData, setMoveData] = useState(true);
   /** The desktop app asks to sign its window in; the CLI never does. */
-  const fromApp = Boolean(request?.scopes.includes("web"));
+  const asked = request?.scopes ?? done?.asked ?? [];
+  const fromApp = asked.includes("web");
+  /** The phone app asks for its own key, and for nothing else. */
+  const fromPhone = asked.includes("mobile");
   const approvedScopes = (request?.scopes ?? []).filter((scope) => scope !== "transfer" || moveData);
 
   /** Without a verified email: editor access (CLI) or the window sign-in (app), without running tasks or moving data. */
@@ -80,7 +87,7 @@ export function CliLink({ initialCode }: { initialCode?: string }) {
     setEmailUnverified(false);
     try {
       const result = await api.approveCliAuth({ userCode: loadedCode, scopes, decision, ...(decision === "approve" ? { canWrite, canUseApps } : {}) });
-      setDone({ decision: decision === "approve" ? "approved" : "denied", scopes: result.scopes ?? scopes });
+      setDone({ decision: decision === "approve" ? "approved" : "denied", scopes: result.scopes ?? scopes, asked: request?.scopes ?? [] });
       setRequest(null);
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 403 && /EMAIL_UNVERIFIED/i.test(caught.message)) {
@@ -110,10 +117,12 @@ export function CliLink({ initialCode }: { initialCode?: string }) {
         </Link>
         <section className="tile mt-5 rounded-2xl bg-panel p-5 shadow-lg md:p-7" aria-labelledby="cli-link-title">
           <h1 id="cli-link-title" className="display text-[30px] leading-none">
-            {fromApp ? "Sign in the Ensemble app" : <>Link the Ensemble {isTestingApi(HUB_API) ? "Testing " : ""}CLI</>}
+            {fromPhone ? "Sign in the Ensemble app on your phone" : fromApp ? "Sign in the Ensemble app" : <>Link the Ensemble {isTestingApi(HUB_API) ? "Testing " : ""}CLI</>}
           </h1>
           <p className="mt-3 text-[14px] leading-6 text-muted">
-            {fromApp ? (
+            {fromPhone ? (
+              "Approve the sign-in the Ensemble app on your phone started. The phone then opens your whole account, as this page does."
+            ) : fromApp ? (
               "Approve the sign-in the Ensemble app on your computer started. Its window then opens your account, and the computer runs the tasks you assign to it."
             ) : (
               <>
@@ -165,7 +174,9 @@ export function CliLink({ initialCode }: { initialCode?: string }) {
           {done ? (
             <div className={cx("mt-5 rounded-xl border px-4 py-4", done.decision === "approved" ? "border-ok/40 bg-ok/10" : "border-line bg-bg/70")} role="status">
               <h2 className="text-[16px] font-semibold">{done.decision === "approved" ? "Approved" : "Denied"}</h2>
-              <p className="mt-1 text-[14px] text-muted">{done.scopes.includes("web") ? "Return to the Ensemble app. It continues on its own." : "Return to your terminal."}</p>
+              <p className="mt-1 text-[14px] text-muted">
+                {fromPhone ? "Return to the Ensemble app on your phone. It continues on its own." : fromApp ? "Return to the Ensemble app. It continues on its own." : "Return to your terminal."}
+              </p>
               {done.scopes.length ? (
                 <ul className="mt-2 list-disc space-y-1 pl-5 text-[13px] text-muted">
                   {done.scopes.map((scope) => (
@@ -180,14 +191,16 @@ export function CliLink({ initialCode }: { initialCode?: string }) {
             <div className="mt-6 space-y-5">
               <div className="rounded-xl border border-line bg-bg/70 p-4">
                 <div className="text-[12px] uppercase tracking-[0.14em] text-faint">Sign-in request</div>
-                <h2 className="mt-2 text-[18px] font-semibold">{fromApp ? "Ensemble app" : "Ensemble CLI"} on {request.clientName || "an unnamed computer"}</h2>
+                <h2 className="mt-2 text-[18px] font-semibold">
+                  {fromApp || fromPhone ? "Ensemble app" : "Ensemble CLI"} on {request.clientName || (fromPhone ? "an unnamed phone" : "an unnamed computer")}
+                </h2>
                 <dl className="mt-3 grid gap-2 text-[13px] text-muted sm:grid-cols-2">
                   <div>
                     <dt className="text-faint">Platform</dt>
                     <dd>{platformName(request.platform)}</dd>
                   </div>
                   <div>
-                    <dt className="text-faint">{fromApp ? "App version" : "CLI version"}</dt>
+                    <dt className="text-faint">{fromApp || fromPhone ? "App version" : "CLI version"}</dt>
                     <dd>{request.version || "Unknown"}</dd>
                   </div>
                   <div>
@@ -208,7 +221,7 @@ export function CliLink({ initialCode }: { initialCode?: string }) {
                 {request.sameNetwork === false ? (
                   <p className="mt-3 rounded-lg border border-warn/40 px-3 py-2 text-[13px] leading-5 text-muted" role="note">
                     This login was started from a different network address than this browser. That is normal on a VPN, a phone hotspot or another computer of
-                    yours. If you did not just start this from {fromApp ? "the Ensemble app" : <code>{loginCommand}</code>} yourself, deny it.
+                    yours. If you did not just start this from {fromPhone ? "the Ensemble app on your phone" : fromApp ? "the Ensemble app" : <code>{loginCommand}</code>} yourself, deny it.
                   </p>
                 ) : null}
               </div>
@@ -249,12 +262,20 @@ export function CliLink({ initialCode }: { initialCode?: string }) {
               </div>
 
               <div className="rounded-xl border border-warn/40 bg-bg/70 px-4 py-3 text-[13.5px] leading-6 text-muted">
-                <span className="font-semibold text-ink">Security check:</span> Approving gives that {fromApp ? "app" : "terminal"} access to your Ensemble account. Never
-                approve a code someone sent you.
+                <span className="font-semibold text-ink">Security check:</span> Approving gives that {fromPhone ? "phone" : fromApp ? "app" : "terminal"} access to your Ensemble
+                account. Never approve a code someone sent you.
                 <label className="mt-2 flex items-start gap-2 text-ink">
                   <input type="checkbox" className="mt-1" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />
                   <span>
-                    {fromApp ? "I started this in the Ensemble app myself and it shows " : <>I ran <code>{loginCommand}</code> myself and my terminal shows </>}
+                    {fromPhone ? (
+                      "I started this in the Ensemble app on my phone myself and it shows "
+                    ) : fromApp ? (
+                      "I started this in the Ensemble app myself and it shows "
+                    ) : (
+                      <>
+                        I ran <code>{loginCommand}</code> myself and my terminal shows{" "}
+                      </>
+                    )}
                     <span className="font-mono tracking-[0.12em]">{loadedCode}</span>.
                   </span>
                 </label>

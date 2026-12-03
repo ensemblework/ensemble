@@ -20,6 +20,7 @@ import { credentialPathReason, EVIDENCE_MAX_BYTES, evidenceLimit, evidenceName, 
 import { cardEvidence, discardEvidence, evidenceContent, evidenceKey, evidenceOf, putEvidence, refreshRunCard } from "./store.js";
 import { dropGrant, dropPreview, grantOf, keepPreview, PREVIEW_MAX_BYTES } from "./grants.js";
 import { HeldError, previewCardForRun, previewHeld, settleHeld } from "./held.js";
+import { fullReach } from "../bridge/auth.js";
 
 type HeldJob = { id: string; userId: string; deviceId: string | null; taskId: string };
 type Held = { ok: false; status: 404 | 409; message: string } | { ok: true; job: HeldJob; now: Date };
@@ -45,11 +46,11 @@ function header(request: FastifyRequest, name: string): string | null {
   return typeof value === "string" ? value : Array.isArray(value) ? (value[0] ?? null) : null;
 }
 
-/** The account reading evidence: a signed-in person or their full key; never a link visitor or a narrow key. */
+/** The account reading evidence: a signed-in person or their full or mobile key; never a link visitor or a narrow key. */
 function reader(request: FastifyRequest): string {
   const accountId = accountIdOf(request);
   if (request.authVia === "link" || isVisitor(accountId)) throw fail(403, "Sign in to see this.");
-  if (request.tokenScope && request.tokenScope !== "full") throw fail(403, "This key cannot read evidence.");
+  if (request.tokenScope && !fullReach(request.tokenScope)) throw fail(403, "This key cannot read evidence.");
   return accountId;
 }
 

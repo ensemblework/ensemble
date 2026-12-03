@@ -13,6 +13,7 @@ import { z } from "zod";
 import { accountIdOf } from "../lib/auth.js";
 import { LiveFramePost } from "../remote/contract.js";
 import { publishTo } from "../node/events.js";
+import { fullReach } from "../bridge/auth.js";
 
 type Redisish = { get(key: string): Promise<string | null>; set(key: string, value: string, ...args: Array<string | number>): Promise<unknown> };
 type Held = { ok: false; status: 404 | 409; message: string } | { ok: true; job: { id: string; userId: string; deviceId: string | null }; now: Date };
@@ -51,7 +52,7 @@ export async function liveRoutes(app: FastifyInstance, gate: LiveGate): Promise<
   // The latest picture of a run's tab, for the account whose computer runs it; 204 when there is none or the view is paused.
   app.get("/api/node/live/:jobId", async (request, reply) => {
     const accountId = accountIdOf(request);
-    if (request.authVia === "link" || (request.tokenScope && request.tokenScope !== "full")) return reply.code(403).send({ error: "Sign in to see this." });
+    if (request.authVia === "link" || (request.tokenScope && !fullReach(request.tokenScope))) return reply.code(403).send({ error: "Sign in to see this." });
     const { jobId } = z.object({ jobId: z.string().uuid() }).parse(request.params);
     const job = await app.prisma.workspaceJob.findUnique({ where: { id: jobId }, select: { deviceId: true, device: { select: { userId: true } } } });
     if (!job?.device || job.device.userId !== accountId) return reply.code(404).send({ error: "That run is not available." });

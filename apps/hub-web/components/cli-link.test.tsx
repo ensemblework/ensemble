@@ -170,3 +170,46 @@ test("CLI link reads the code from the address when no code is passed", async ()
     setTestUrl("http://localhost/");
   }
 });
+
+test("CLI link says a phone sign-in is one and approves the phone's key alone", async () => {
+  const realFetch = globalThis.fetch;
+  const calls: Array<{ url: string; body: unknown }> = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
+    if (url === "/api/cli/auth/request?code=PHON-ECDE") return json({ ...request, clientName: "Mira's iPhone", platform: "ios", version: "1.0.0", scopes: ["mobile"], sameNetwork: true });
+    if (url === "/api/cli/auth/approve") return json({ ok: true, scopes: ["mobile"] });
+    return json({ error: "not found" }, { status: 404 });
+  };
+  const { host, root } = await render("PHON-ECDE");
+  try {
+    const text = host.textContent ?? "";
+    assert.match(text, /Sign in the Ensemble app on your phone/);
+    assert.match(text, /Ensemble app on Mira's iPhone/);
+    assert.match(text, /iOS/);
+    assert.match(text, /whole account from this phone/);
+    assert.doesNotMatch(text, /Let editors and agents/, "no editor grants to choose for a phone");
+    const box = Array.from(host.querySelectorAll("label"))
+      .find((label) => /I started this in the Ensemble app on my phone myself/.test(label.textContent ?? ""))
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    assert.ok(box, "Missing the phone's confirmation checkbox");
+    act(() => {
+      box.click();
+    });
+    click(host, /^Approve$/);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    assert.deepEqual(calls.at(-1), {
+      url: "/api/cli/auth/approve",
+      body: { userCode: "PHON-ECDE", scopes: ["mobile"], decision: "approve", canWrite: true, canUseApps: true },
+    });
+    assert.match(host.textContent ?? "", /Return to the Ensemble app on your phone/);
+    assert.match(host.textContent ?? "", /Sign in the Ensemble app on your phone/, "still named as the phone's sign-in once approved");
+    assert.doesNotMatch(host.textContent ?? "", /Link the Ensemble/);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.fetch = realFetch;
+  }
+});

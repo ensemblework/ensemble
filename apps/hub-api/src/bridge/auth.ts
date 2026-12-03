@@ -14,11 +14,32 @@ export function requireBrowserSession(request: { authVia?: AuthVia }): void {
 }
 
 /**
- * Only `full`, `bridge`, and `device` grant access. Any other stored scope is
- * rejected. `device` is not `full`: `deviceTokenRejected` limits where it can go.
+ * A key with the account's whole reach: one made in Settings (`full`) or the phone app's sign-in
+ * (`mobile`, routes/cli-auth.ts). They differ only where a route says so: a `mobile` key cannot mint
+ * keys or approve sign-ins (`requireBrowserSession` refuses every key), and it may use the few
+ * browser-only routes the phone needs (`requireBrowserOrPhone`, `requireWebPerson` with `phone`).
+ */
+export function fullReach(scope: TokenScope | undefined): boolean {
+  return scope === "full" || scope === "mobile";
+}
+
+/** The person's phone: a `mobile` key from the phone app's sign-in. */
+export function isPhoneKey(request: { authVia?: AuthVia; tokenScope?: TokenScope }): boolean {
+  return request.authVia === "token" && request.tokenScope === "mobile";
+}
+
+/** A signed-in page, as `requireBrowserSession`, or the person's phone. Never another key. */
+export function requireBrowserOrPhone(request: { authVia?: AuthVia; tokenScope?: TokenScope }): void {
+  if (isPhoneKey(request)) return;
+  requireBrowserSession(request);
+}
+
+/**
+ * The scopes a stored key may have; any other stored scope is rejected. Only `full` and `mobile` reach
+ * everything (`fullReach`); `deviceTokenRejected` and the other checks below limit where the rest go.
  */
 export function knownTokenScope(scope: string): TokenScope | null {
-  if (scope === "full" || scope === "bridge" || scope === "device" || scope === "hooks" || scope === "transfer") return scope;
+  if (scope === "full" || scope === "mobile" || scope === "bridge" || scope === "device" || scope === "hooks" || scope === "transfer") return scope;
   return null;
 }
 
@@ -128,14 +149,14 @@ export function readOnlyTokenRejected(scope: string | undefined, method: string,
 }
 
 /**
- * Who may use the bridge's write routes: a signed-in page, the desktop shell, a full key, the internal
- * service token, or a bridge key made with task updates allowed. Device and hook keys never.
+ * Who may use the bridge's write routes: a signed-in page, the desktop shell, a full or mobile key, the
+ * internal service token, or a bridge key made with task updates allowed. Device and hook keys never.
  */
 export function bridgeWriteRejected(request: { authVia?: AuthVia; tokenScope?: TokenScope; tokenCanWrite?: boolean }): string | null {
   const via = request.authVia;
   if (via === "session" || via === "desktop" || via === "internal") return null;
   if (via !== "token") return "Sign in to Ensemble first.";
-  if (request.tokenScope === "full") return null;
+  if (fullReach(request.tokenScope)) return null;
   if (request.tokenScope === "bridge") {
     return request.tokenCanWrite
       ? null
@@ -152,7 +173,7 @@ export function bridgeAppsRejected(request: { authVia?: AuthVia; tokenScope?: To
   const via = request.authVia;
   if (via === "session" || via === "desktop" || via === "internal") return null;
   if (via !== "token") return "Sign in to Ensemble first.";
-  if (request.tokenScope === "full") return null;
+  if (fullReach(request.tokenScope)) return null;
   if (request.tokenScope === "bridge") {
     return request.tokenCanUseApps
       ? null

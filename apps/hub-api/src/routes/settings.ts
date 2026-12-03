@@ -15,6 +15,7 @@ import { isVisitor } from "../sharing/context.js";
 import { saveBase } from "../lib/save-conflict.js";
 import { sseHub } from "../lib/sse.js";
 import { retimeAsks } from "../workspace/ask-timers.js";
+import { fullReach } from "../bridge/auth.js";
 
 /** Settings › Account › You. Refused with a reason instead of saved, so a typo never becomes the stored value. */
 export function checkIdentityPatch(body: Record<string, unknown>): Record<string, unknown> {
@@ -36,7 +37,7 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
   registerEditorTheme(app, request => {
     if (request.authVia === "session" || isHosted()) requireWebPerson(request);
     const accountId = accountIdOf(request);
-    if (isVisitor(accountId) || (request.tokenScope && request.tokenScope !== "full")) throw Object.assign(new Error("Open editor themes from your own account."), { statusCode: 403 });
+    if (isVisitor(accountId) || (request.tokenScope && !fullReach(request.tokenScope))) throw Object.assign(new Error("Open editor themes from your own account."), { statusCode: 403 });
     return accountId;
   }, "/api/settings/editor-theme");
   app.get("/api/settings", async (request) => {

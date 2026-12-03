@@ -8,7 +8,7 @@ import { z } from "zod";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { PrismaClient } from "@prisma/client";
 import { ToolBlockedError } from "../assistant/types.js";
-import { requireBrowserSession } from "../bridge/auth.js";
+import { fullReach, requireBrowserSession } from "../bridge/auth.js";
 import { accountIdOf } from "../lib/auth.js";
 import { truncateText } from "../lib/text.js";
 import { isVisitor } from "../sharing/context.js";
@@ -27,7 +27,7 @@ function owner(request: FastifyRequest): string {
   requireBrowserSession(request);
   const accountId = accountIdOf(request);
   if (request.authVia === "link" || isVisitor(accountId)) throw fail(403, "Sign in to use Ensemble Node.");
-  if (request.tokenScope && request.tokenScope !== "full") throw fail(403, "This key cannot use Ensemble Node.");
+  if (request.tokenScope && !fullReach(request.tokenScope)) throw fail(403, "This key cannot use Ensemble Node.");
   return accountId;
 }
 
