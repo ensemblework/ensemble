@@ -50,13 +50,16 @@ export function PageHeader({
   title,
   description,
   actions,
+  keepActions = false,
 }: {
   title: string;
   description?: React.ReactNode;
   actions?: React.ReactNode;
+  /** Keeps the actions beside the title on a phone instead of under it (one short button). */
+  keepActions?: boolean;
 }) {
   return (
-    <div className="page-head">
+    <div className={cx("page-head", keepActions && "page-head-keep")}>
       <div className="min-w-0">
         <h1 className="display text-[32px] leading-none">{title}</h1>
         {description ? <div className="mt-2 max-w-2xl text-[14px] leading-5 text-muted">{description}</div> : null}
@@ -359,16 +362,19 @@ export function Tabs<T extends string>({
   onChange,
   label = "Sections",
   panelId,
+  stretch = false,
 }: {
   label?: string;
   panelId?: string;
   tabs: Array<{ id: T; label: string; badge?: number }>;
   value: T;
   onChange: (value: T) => void;
+  /** Below `md` the tabs share the full width. */
+  stretch?: boolean;
 }) {
   const id = useId();
   return (
-    <div aria-label={label} className="mb-6 inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-xl bg-raised p-1" role="tablist">
+    <div aria-label={label} className={cx("mb-6 inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-xl bg-raised p-1", stretch && "max-md:flex max-md:w-full")} role="tablist">
       {tabs.map((tab) => (
         <button
           key={tab.id}
@@ -388,8 +394,10 @@ export function Tabs<T extends string>({
             (event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next])?.focus();
           }}
           onClick={() => onChange(tab.id)}
+          aria-label={tab.badge ? `${tab.label} ${tab.badge}` : undefined}
           className={cx(
             "shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-[13px] transition-colors",
+            stretch && "max-md:flex-1",
             value === tab.id ? "bg-panel font-medium text-ink shadow-sm" : "text-muted hover:text-ink",
           )}
         >

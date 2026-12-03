@@ -32,7 +32,7 @@ const SECTION_TITLES: Record<string, string> = {
   "needs-me": "Needs me",
   runs: "Runs",
   context: "Context",
-  skills: "Skill library",
+  skills: "Skills",
   workspace: "Runs",
   code: "Agents",
   diagrams: "Diagrams",

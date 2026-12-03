@@ -17,6 +17,8 @@ import { ProviderLogo } from "@/components/connectors/provider-logo";
 import { Spinner, cx } from "@/components/ui";
 import { api, type CodeTurn, type TurnCompletion } from "@/lib/api";
 import { compactCount, elapsed, isLive, linkedTasks, recordLinks, splitMentions, turnMs, type RecordLink } from "@/lib/code-agent";
+import { SKILL_LIST_KEY } from "@/components/skills/skill-data";
+import { skillFolderHref } from "@/components/skills/skills-page";
 import { FileIcon } from "./file-icon";
 import { shortModel, type ThreadPlace } from "./agent-sessions";
 
@@ -99,6 +101,8 @@ export function SessionPanel({
     return rows;
   }, [turns]);
   const skills = useMemo(() => [...new Set(turns.flatMap((turn) => turn.packet?.skills ?? []))], [turns]);
+  // The owner's skills link to their page; Ensemble's bundled ones (`ensemble-…`) have none.
+  const owned = useQuery({ queryKey: SKILL_LIST_KEY, queryFn: api.skillList, staleTime: 60_000, enabled: skills.some((name) => /^(?:owner|library)-/.test(name)) });
   const criteria = [...turns].reverse().find((turn) => turn.packet?.criteria?.length)?.packet?.criteria ?? [];
   const reviewId = last ? (place.deviceId ? (last.deviceReviewId ?? null) : last.reviewId) : null;
   const reviewHref = reviewId ? `/code/review?${new URLSearchParams({ ...(place.deviceId ? { device: place.deviceId } : {}), review: reviewId, view: "editor" }).toString()}` : null;
@@ -240,12 +244,16 @@ export function SessionPanel({
           {skills.length ? (
             <Section title="Skills" count={skills.length}>
               <ul>
-                {skills.map((skill) => (
-                  <li key={skill} className="code-panel-row is-static">
-                    <BookOpen size={13} className="shrink-0 text-muted" aria-hidden />
-                    <span className="min-w-0 flex-1 truncate">{skill}</span>
-                  </li>
-                ))}
+                {skills.map((skill) => {
+                  const href = owned.data ? skillFolderHref(skill, owned.data.skills) : null;
+                  const row = (
+                    <>
+                      <BookOpen size={13} className="shrink-0 text-muted" aria-hidden />
+                      <span className="min-w-0 flex-1 truncate">{skill}</span>
+                    </>
+                  );
+                  return <li key={skill}>{href ? <Link href={href} className="code-panel-row">{row}</Link> : <span className="code-panel-row is-static">{row}</span>}</li>;
+                })}
               </ul>
             </Section>
           ) : null}

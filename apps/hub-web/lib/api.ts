@@ -711,18 +711,23 @@ export type SkillRecord = {
   /** A person changed the body since it was last fetched. */
   edited: boolean;
   versions: Array<{ id: string; version: number; note: string | null; createdAt: string; body: string; source?: SkillSource | null }>;
+  createdAt?: string;
+  /** Any change (a toggle too): orders two answers about one version. */
+  updatedAt?: string;
 };
 
-/** A skill in `GET /api/skills?view=list`: no body or versions, the source without its file list. */
+/** A skill in `GET /api/skills?view=list`: no body or versions. */
 export type SkillSummary = Pick<SkillRecord, "id" | "slug" | "name" | "description" | "version" | "enabled" | "provenance" | "kind" | "confidence" | "minedFrom" | "license" | "fetchedAt" | "upstream" | "edited"> & {
   lastUsedAt: string | null;
   createdAt: string;
   updatedAt: string;
-  source: DistributiveOmit<SkillSource, "files"> | null;
+  /** A GitHub source lists only the skill's own file (SKILL.md, or the one file it was read from). */
+  source: SkillSource | null;
   /** Files listed in a GitHub source. */
   fileCount: number;
+  /** The catalog's name for a skill added from the catalog; null otherwise. */
+  catalogName: string | null;
 };
-type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
 /** One skill to add to the library: what @ensemble/skill-library's readSkillSource gives (a candidate's body, source and licence). */
 export type LibrarySkillInput = { body: string; source: SkillSource; license?: string | null; name?: string };
@@ -1919,23 +1924,32 @@ export const api = bindClient({
   /** Every skill without bodies or versions: the Library's list. */
   skillList: () => get<{ skills: SkillSummary[] }>("/api/skills?view=list"),
   /** Adds skills fetched from their sources, turned on; one already there from the same source comes back in `already`. */
-  addLibrarySkills: (items: LibrarySkillInput[]) => post<AddLibrarySkillsResult>("/api/skills/library", { items }),
+  addLibrarySkills: (items: LibrarySkillInput[]) => request<AddLibrarySkillsResult>("/api/skills/library", { method: "POST", json: { items }, surviveNavigation: true }),
   /** A library skill's newer text from its source; `expectedVersion` is the version on screen (409 when it changed since). */
-  updateLibrarySkill: (id: string, input: { body: string; source: SkillSource; license?: string | null; expectedVersion: number }) => post<{ skill: SkillRecord }>(`/api/skills/${id}/update`, input),
+  updateLibrarySkill: (id: string, input: { body: string; source: SkillSource; license?: string | null; expectedVersion: number }) => request<{ skill: SkillRecord }>(`/api/skills/${id}/update`, { method: "POST", json: input, surviveNavigation: true }),
   /**
    * "Replace yours" (a name in use): the library skill takes another source's text and source. 409 with
    * `id` (ApiError `data`) when another skill in the library already comes from that source.
    */
-  replaceLibrarySkill: (id: string, input: { body: string; source: SkillSource; license?: string | null; expectedVersion: number }) => post<{ skill: SkillRecord }>(`/api/skills/${id}/replace`, input),
-  /** The newest commit seen at a library skill's source: send `upstream` for the rows `checkUpstream` marks `record`. */
-  recordSkillUpstream: (id: string, upstream: SkillUpstream) => patch<{ skill: SkillSummary }>(`/api/skills/${id}/upstream`, { upstream }),
+  replaceLibrarySkill: (id: string, input: { body: string; source: SkillSource; license?: string | null; expectedVersion: number }) => request<{ skill: SkillRecord }>(`/api/skills/${id}/replace`, { method: "POST", json: input, surviveNavigation: true }),
+  /**
+   * The newest commit seen at a library skill's source: send `upstream` for the rows `checkUpstream` marks
+   * `record`. The daily check runs while the person opens skills (links): the save is not cancelled by that.
+   */
+  recordSkillUpstream: (id: string, upstream: SkillUpstream) => request<{ skill: SkillSummary }>(`/api/skills/${id}/upstream`, { method: "PATCH", json: { upstream }, surviveNavigation: true }),
   skill: (id: string) => get<{ skill: SkillRecord }>(`/api/skills/${id}`),
+  /** Skills whose name, description or text has the words (`/api/context/search`: enabled skills, ranked, at most 30). */
+  searchSkills: (q: string, signal?: AbortSignal) => request<{ terms: string[]; hits: Array<{ kind: string; id: string; why: string[] }> }>(`/api/context/search?${new URLSearchParams({ q, kinds: "skill", limit: "50" })}`, { signal }),
   morningBrief: () => get<{ routine: Routine | null; enabled: boolean; brief: string | null }>("/api/brief/today"),
   testSkill: (id: string, prompt?: string) => post<{ title: string; body: string }>(`/api/skills/${id}/test`, { prompt }),
   createSkill: (name: string) => post<{ skill: SkillRecord }>("/api/skills", { name }),
   patchSkill: (id: string, data: Record<string, unknown>) => patch<{ skill: SkillRecord }>(`/api/skills/${id}`, data),
-  /** The instructions typed: still sent when the person opens another skill or page while it is on its way. */
-  saveSkillBody: (id: string, body: string) => request<{ skill: SkillRecord }>(`/api/skills/${id}`, { method: "PATCH", json: { body }, base: knownRecords.get(`/api/skills/${id}`), surviveNavigation: true }),
+  /**
+   * The instructions typed, compared with `base`: the copy the editor started from, not the skill as last
+   * read (409 `SAVE_CONFLICT`, for the person to choose, when its text changed elsewhere since). Still sent
+   * when the person opens another skill or page while it is on its way.
+   */
+  saveSkillBody: (id: string, body: string, base: Pick<SkillRecord, "body">) => request<{ skill: SkillRecord }>(`/api/skills/${id}`, { method: "PATCH", json: { body }, base: { body: base.body }, surviveNavigation: true }),
   deleteSkill: (id: string) => del<void>(`/api/skills/${id}`),
   /** `expectedVersion`: the version on screen; the API refuses (409) when the skill changed since. */
   restoreSkill: (id: string, version: number, expectedVersion?: number) => post<{ skill: SkillRecord }>(`/api/skills/${id}/restore`, { version, ...(expectedVersion ? { expectedVersion } : {}) }),

@@ -125,6 +125,8 @@ test("a skill can be deleted in place without confirmation, while a failed delet
   globalThis.fetch = async (input, init) => {
     const path = new URL(String(input), "http://localhost").pathname;
     if (path === "/api/skills") return json({ skills: saved });
+    const open = saved.find((skill) => path === `/api/skills/${skill.id}`);
+    if (open && (init?.method ?? "GET") === "GET") return json({ skill: open });
     if (path.startsWith("/api/skills/") && init?.method === "DELETE") {
       deletes.push(path);
       if (fail) return json({ error: "Could not delete the skill. Try again." }, 500);
