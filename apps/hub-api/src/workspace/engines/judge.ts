@@ -13,8 +13,10 @@
  * needs the person becomes a Needs me card, answerable from the app, the web,
  * the phone or `ensemble needs`.
  */
-import { resolve } from "node:path";
-import { checkGit, expandHome, GuardError, harmlessPath, holdsProtected, inTemp, isNeverProgram, isRemoteProgram, outsideRefusal, within } from "../guard.js";
+import { lstat, realpath, stat } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { checkGit, expandHome, GuardError, harmlessPath, holdsProtected, isNeverProgram, isRemoteProgram, outsideRefusal, within } from "../guard.js";
 import { gitSubcommand } from "../clone.js";
 import { parseShell } from "../shell-parse.js";
 import { allowOrRefuse, askPerson, attachedValues, cloneForAgent, floorRefusal, granted, outsideArgs, outsidePath, plainArgs, quietArgs, realOutside, RUN_RULE_SOURCE, segmentReadsOnly, WRITE_TOOL, type JobContext } from "../tools.js";
@@ -161,15 +163,56 @@ function versionCheck(root: string, segment: ShellSegment): boolean {
   return !/[\\/$`]/.test(program) && (VERSION_FLAGS.get(program)?.includes(flag) ?? false);
 }
 
+/** The temporary folders a read-only run may write scratch files in, by their real paths (`scratchFile`). */
+const SCRATCH_ROOTS = ["/tmp", "/var/tmp", "/dev/shm", "/private/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders"];
+
+/** A word the shell may read as another path than its text: a variable, a command, a glob, braces, `~` or a `..` part. */
+const UNSURE_WORD = /[$`*?[\]{}~]|(^|\/)\.\.(\/|$)/;
+
+async function realOrNull(path: string): Promise<string | null> {
+  try {
+    return await realpath(path);
+  } catch {
+    return null;
+  }
+}
+
 /**
- * A file in the computer's temporary folders (`inTemp`: `/tmp`, the system's own), by its real path, and not in the
- * run's folder: a read-only run's scratch, no change to its folder. A variable (`$TMPDIR`) is not followed: the agent
- * can set it, so its target is not known here.
+ * A redirect's file in the computer's temporary folders and not in the run's folder: a read-only run's scratch, no
+ * change to its folder. Only a plain absolute word counts (no variable, command, glob, braces or `..`: the shell would
+ * read it otherwise than its text, and `..` after a link goes elsewhere), whose folder exists and is, by its real path,
+ * in a temporary folder; a file there that is a link counts by where it points, and one with a second name is not
+ * scratch. The system's own temporary folder (`TMPDIR`) counts only when it holds neither the run's folder nor the
+ * home folder.
  */
-async function scratchFile(root: string, full: string): Promise<boolean> {
+async function scratchFile(root: string, word: string): Promise<boolean> {
+  if (!isAbsolute(word) || UNSURE_WORD.test(word)) return false;
+  const full = resolve(word);
   if (within(root, full)) return false;
-  const real = await realOutside(full);
-  return inTemp(real) && !within(root, real) && !within(await realOutside(root), real);
+  const parent = await realOrNull(dirname(full));
+  if (!parent) return false;
+  let real = join(parent, basename(full));
+  try {
+    if ((await lstat(full)).isSymbolicLink()) {
+      const target = await realOrNull(full);
+      if (!target) return false;
+      real = target;
+    }
+    // A second name of a file elsewhere (a hard link) writes that file.
+    if ((await stat(full)).nlink > 1) return false;
+  } catch {
+    // No such file yet: the shell makes it in that folder.
+  }
+  const realRoot = (await realOrNull(root)) ?? root;
+  const home = (await realOrNull(homedir())) ?? homedir();
+  const roots: string[] = [];
+  for (const one of [...SCRATCH_ROOTS, tmpdir()]) {
+    const temp = await realOrNull(one);
+    if (!temp || temp === "/" || within(temp, home)) continue;
+    if (one === tmpdir() && !SCRATCH_ROOTS.includes(one) && within(temp, realRoot)) continue;
+    roots.push(temp);
+  }
+  return roots.some((temp) => within(temp, real)) && !within(root, real) && !within(realRoot, real);
 }
 
 /**
@@ -186,7 +229,7 @@ async function segmentAccess(root: string, segment: ShellSegment, sandboxed: boo
   for (const one of segment.redirects) {
     if (!one.write) continue;
     const full = resolve(segment.cwd, expandHome(one.path));
-    if (harmlessPath(full) || (await scratchFile(root, full))) continue;
+    if (harmlessPath(full) || (await scratchFile(root, one.path))) continue;
     // The temporary folder by its variable (`> $TMPDIR/notes`): the agent can set it, so the person is asked.
     if (TEMP_VARIABLE.test(one.path)) unsure = true;
     else return { kind: "writes", why: `it writes ${one.path}.` };
@@ -336,7 +379,7 @@ async function shell(ctx: JobContext, command: string, withdrawn?: AbortSignal, 
     for (const redirect of segment.redirects) {
       const full = resolve(segment.cwd, expandHome(redirect.path));
       if (harmlessPath(full)) continue;
-      if (readOnly && redirect.write && (await scratchFile(ctx.root, full))) {
+      if (readOnly && redirect.write && (await scratchFile(ctx.root, redirect.path))) {
         scratch.push(full);
         continue;
       }
