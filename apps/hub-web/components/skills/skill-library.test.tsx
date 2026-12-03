@@ -7,12 +7,16 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { SkillRecord, SkillSummary } from "@/lib/api";
 import { beginNavigation } from "@/lib/fetch-cancel";
 import { ToastProvider } from "../toast.js";
+import { answerSaveChoice, pendingSaveChoice } from "@/lib/save-conflict";
 import { SAVE_DELAY_MS, SkillDetail, SkillList, SkillPane, matchSkills, skillOrigin, stableOrder } from "./skill-library.js";
-import { summaryOf } from "./skill-data.js";
+import { SKILL_LIST_KEY, applySkill, skillKey, summaryOf, useSkillList } from "./skill-data.js";
+import { skillServer } from "./test-github.js";
 
 (globalThis as { React?: typeof React }).React = React;
 // next/link schedules its prefetch with self.requestIdleCallback.
 Object.defineProperty(globalThis, "self", { configurable: true, value: window });
+// A save chosen in the chooser says so on window.
+Object.defineProperty(globalThis, "CustomEvent", { configurable: true, writable: true, value: window.CustomEvent });
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const wait = (ms = 20) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
@@ -34,7 +38,7 @@ function skill(over: Partial<SkillRecord> = {}): SkillRecord {
 const row = (over: Partial<SkillRecord> = {}): SkillSummary => summaryOf(skill(over));
 
 type Call = { method: string; path: string; body: unknown };
-function stubFetch(answer: (call: Call) => Response | undefined) {
+function stubFetch(answer: (call: Call) => Response | Promise<Response> | undefined) {
   const calls: Call[] = [];
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -164,7 +168,8 @@ test("typing is saved when another skill opens, and the server's copy never repl
     await view.render(<SkillDetail key="s2" skill={skill({ id: "s2", name: "Relay incident note" })} />);
     await wait(20);
     const saves = fetch.calls.filter((call) => call.method === "PATCH");
-    assert.deepEqual(saves.map((call) => [call.path, call.body]), [["/api/skills/s1", { body: "Name the event they can replay. Skip branch names." }]]);
+    // Compared with the copy the typing started from, not the one read while it waited.
+    assert.deepEqual(saves.map((call) => [call.path, call.body]), [["/api/skills/s1", { body: "Name the event they can replay. Skip branch names.", _base: { body: "Name the event they can replay." } }]]);
   } finally {
     fetch.restore();
     await view.done();
@@ -289,6 +294,205 @@ test("name and description are fields above the instructions, saved when they lo
     // `_base` is the save-conflict base the API client adds to every edit.
     const sent = fetch.calls.filter((call) => call.method === "PATCH").map((call) => { const { _base, ...fields } = call.body as Record<string, unknown>; return fields; });
     assert.deepEqual(sent, [{ description: "Use for a note to a design partner" }], "only the description is sent");
+  } finally {
+    fetch.restore();
+    await view.done();
+  }
+});
+
+const editorOf = (host: HTMLElement) => host.querySelector('textarea[aria-label="Instructions"]') as HTMLTextAreaElement;
+const saveState = (host: HTMLElement) => host.querySelector('[data-testid="skill-save-state"]')?.textContent;
+const buttonOf = (host: HTMLElement, text: string) => {
+  const buttons = [...host.querySelectorAll("button")];
+  return buttons.find((button) => button.textContent === text) ?? buttons.find((button) => button.textContent?.includes(text))!;
+};
+const bodySaves = (calls: Call[]) => calls.filter((call) => call.method === "PATCH" && "body" in (call.body as object)).map((call) => call.body as { body: string; _base?: { body: string } });
+/** A chooser left open by a failed assertion must not reach the next test. */
+const closeChoices = () => { while (pendingSaveChoice()) answerSaveChoice(null); };
+
+test("after Restore, the next edit is compared with the restored text: no conflict about the person's own change", async () => {
+  const server = skillServer(skill());
+  const fetch = stubFetch((call) => {
+    if (call.path !== "/api/skills/s1/restore") return server.answer(call);
+    const { version } = call.body as { version: number };
+    return json({ skill: server.set({ body: server.skill.versions.find((kept) => kept.version === version)!.body }) });
+  });
+  const view = await mount(<SkillPane loaded id="s1" requested="s1" />);
+  try {
+    await wait();
+    await act(async () => buttonOf(view.host, "Version history").click());
+    await act(async () => buttonOf(view.host, "View").click());
+    await act(async () => buttonOf(view.host, "Restore v1").click());
+    await wait();
+    const restored = "## When to use\n\nOld instructions about **replays**.";
+    assert.equal(editorOf(view.host).value, restored);
+    await typeInto(editorOf(view.host), `${restored}\n\nAnd one more line.`);
+    await wait(SAVE_DELAY_MS + 50);
+    assert.deepEqual(bodySaves(fetch.calls).map((save) => save._base), [{ body: restored }], "the base is the restored text, not the text before it");
+    assert.equal(server.conflicts.length, 0, "no 409");
+    assert.equal(pendingSaveChoice(), null, "no chooser");
+    assert.equal(server.skill.body, `${restored}\n\nAnd one more line.`);
+    assert.equal(saveState(view.host), "Saved");
+    // The next edit goes from that save's answer.
+    await typeInto(editorOf(view.host), "Shorter.");
+    await wait(SAVE_DELAY_MS + 50);
+    assert.deepEqual(bodySaves(fetch.calls).at(-1)?._base, { body: `${restored}\n\nAnd one more line.` });
+    assert.equal(server.conflicts.length, 0);
+  } finally {
+    closeChoices();
+    fetch.restore();
+    await view.done();
+  }
+});
+
+test("a read while typing waits does not move the base: text changed elsewhere goes to the chooser instead of being written over", async () => {
+  const server = skillServer(skill());
+  const fetch = stubFetch((call) => server.answer(call));
+  const view = await mount(<SkillPane loaded id="s1" requested="s1" />);
+  try {
+    await wait();
+    await typeInto(editorOf(view.host), "Mine.");
+    // Another tab saves, and the open skill is read again (the assistant acted, a remount) while the typing waits.
+    server.set({ body: "Theirs." });
+    await act(async () => view.client.invalidateQueries({ queryKey: skillKey("s1") }));
+    await wait();
+    assert.equal(fetch.calls.filter((call) => call.method === "GET" && call.path === "/api/skills/s1").length, 2, "read again");
+    assert.equal(editorOf(view.host).value, "Mine.", "the typing stays");
+    await wait(SAVE_DELAY_MS + 50);
+    assert.deepEqual(bodySaves(fetch.calls).map((save) => save._base), [{ body: "Name the event they can replay." }], "compared with the copy the typing started from");
+    const choice = pendingSaveChoice();
+    assert.ok(choice, "the person chooses");
+    assert.deepEqual(choice.conflicts.map((clash) => [clash.saved, clash.yours]), [["Theirs.", "Mine."]]);
+    assert.equal(server.skill.body, "Theirs.", "nothing written over yet");
+    await act(async () => answerSaveChoice("yours"));
+    await wait();
+    assert.equal(server.skill.body, "Mine.");
+    assert.equal(editorOf(view.host).value, "Mine.");
+    assert.equal(saveState(view.host), "Saved");
+  } finally {
+    closeChoices();
+    fetch.restore();
+    await view.done();
+  }
+});
+
+test("choosing the saved copy puts it in the editor; closing the chooser keeps the typing waiting", async () => {
+  const server = skillServer(skill());
+  const fetch = stubFetch((call) => server.answer(call));
+  const view = await mount(<SkillPane loaded id="s1" requested="s1" />);
+  try {
+    await wait();
+    await typeInto(editorOf(view.host), "Mine.");
+    server.set({ body: "Theirs." });
+    await wait(SAVE_DELAY_MS + 50);
+    assert.ok(pendingSaveChoice());
+    await act(async () => answerSaveChoice(null));
+    await wait();
+    assert.equal(saveState(view.host), "Unsaved changes");
+    assert.equal(editorOf(view.host).value, "Mine.");
+    await typeInto(editorOf(view.host), "Mine, again.");
+    await wait(SAVE_DELAY_MS + 50);
+    assert.deepEqual(bodySaves(fetch.calls).map((save) => save._base?.body), ["Name the event they can replay.", "Name the event they can replay."], "still compared with where the typing started");
+    await act(async () => answerSaveChoice("saved"));
+    await wait();
+    assert.equal(server.skill.body, "Theirs.");
+    assert.equal(editorOf(view.host).value, "Theirs.");
+    assert.equal(saveState(view.host), "Saved");
+  } finally {
+    closeChoices();
+    fetch.restore();
+    await view.done();
+  }
+});
+
+test("saves go one at a time, each compared with the answer to the one before", async () => {
+  const server = skillServer(skill());
+  let release: (() => void) | undefined;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const fetch = stubFetch((call) => (call.method === "PATCH" && (call.body as { body?: string }).body === "One." ? held.then(() => server.answer(call)!) : server.answer(call)));
+  const view = await mount(<SkillPane loaded id="s1" requested="s1" />);
+  try {
+    await wait();
+    await typeInto(editorOf(view.host), "One.");
+    await wait(SAVE_DELAY_MS + 50);
+    await typeInto(editorOf(view.host), "One. Two.");
+    await wait(SAVE_DELAY_MS + 50);
+    assert.equal(bodySaves(fetch.calls).length, 1, "the second waits for the first");
+    await act(async () => release!());
+    await wait();
+    assert.deepEqual(bodySaves(fetch.calls).map((save) => save._base?.body), ["Name the event they can replay.", "One."]);
+    assert.equal(server.conflicts.length, 0);
+    assert.equal(server.skill.body, "One. Two.");
+    assert.equal(saveState(view.host), "Saved");
+  } finally {
+    closeChoices();
+    fetch.restore();
+    await view.done();
+  }
+});
+
+/** A PATCH answer: the skill without its versions. */
+const answerOf = (over: Partial<SkillRecord>) => {
+  const { versions: _versions, ...rest } = skill(over);
+  return rest as unknown as SkillRecord;
+};
+
+test("an answer older than the copy held is left out: the version first, then when it was saved", () => {
+  const client = new QueryClient();
+  client.setQueryData(SKILL_LIST_KEY, { skills: [row({ updatedAt: "2026-12-03T09:00:00Z" })] });
+  client.setQueryData(skillKey("s1"), { skill: skill({ updatedAt: "2026-12-03T09:00:00Z" }) });
+  const held = () => [client.getQueryData<{ skills: SkillSummary[] }>(SKILL_LIST_KEY)!.skills[0]!, client.getQueryData<{ skill: SkillRecord }>(skillKey("s1"))!.skill] as const;
+  applySkill(client, answerOf({ version: 3, body: "Typed.", enabled: false, updatedAt: "2026-12-03T09:00:02Z" }));
+  applySkill(client, answerOf({ version: 3, body: "Typed.", enabled: true, updatedAt: "2026-12-03T09:00:01Z" }));
+  assert.deepEqual(held().map((copy) => [copy.version, copy.enabled]), [[3, false], [3, false]], "a slower answer of the same version");
+  applySkill(client, skill({ version: 2, body: "Old.", updatedAt: "2026-12-03T09:00:03Z" }));
+  assert.equal(held()[1].body, "Typed.", "a lower version, versions and all");
+  assert.equal(held()[0].version, 3);
+  applySkill(client, answerOf({ version: 4, body: "Newer.", enabled: true }));
+  assert.deepEqual(held().map((copy) => [copy.version, copy.enabled]), [[4, true], [4, true]], "an answer without a time is taken by its version");
+  client.clear();
+});
+
+test("a toggle made while an autosave is on its way stays as toggled when the autosave answers after it", async () => {
+  // The toggle waits on the autosave's lock and saves after it, but answers first.
+  let releaseSave: (() => void) | undefined;
+  const saveHeld = new Promise<void>((resolve) => { releaseSave = resolve; });
+  const typed = "Name the event they can replay. Skip branch names.";
+  let current = skill({ updatedAt: "2026-12-03T09:00:00Z" });
+  const fetch = stubFetch((call) => {
+    if (call.path === "/api/skills?view=list") return json({ skills: [summaryOf(current)] });
+    if (call.path === "/api/skills/s1" && call.method === "GET") return json({ skill: current });
+    if (call.method !== "PATCH") return undefined;
+    if ("body" in (call.body as object)) return saveHeld.then(() => json({ skill: answerOf({ version: 3, body: typed, enabled: true, updatedAt: "2026-12-03T09:00:01Z" }) }));
+    current = skill({ version: 3, body: typed, enabled: false, updatedAt: "2026-12-03T09:00:02Z" });
+    return json({ skill: answerOf(current) });
+  });
+  const query = { isLoading: false, error: null, refetch: async () => undefined } as never;
+  function Page() {
+    const list = useSkillList();
+    return (
+      <>
+        <SkillList query={query} skills={list.data?.skills ?? []} selectedId="s1" search="" onDeleted={() => {}} />
+        <SkillPane loaded id="s1" requested="s1" />
+      </>
+    );
+  }
+  const view = await mount(<Page />);
+  try {
+    await wait();
+    await typeInto(editorOf(view.host), typed);
+    await wait(SAVE_DELAY_MS + 50);
+    assert.equal(bodySaves(fetch.calls).length, 1, "the autosave is on its way");
+    const toggle = () => view.host.querySelector('[role="switch"]') as HTMLButtonElement;
+    await act(async () => toggle().click());
+    await wait();
+    assert.equal(toggle().getAttribute("aria-checked"), "false");
+    await act(async () => releaseSave!());
+    await wait();
+    assert.equal(toggle().getAttribute("aria-checked"), "false", "the autosave's older answer does not turn it back on");
+    assert.equal(view.client.getQueryData<{ skill: SkillRecord }>(skillKey("s1"))!.skill.enabled, false);
+    assert.equal(saveState(view.host), "Saved");
+    assert.equal(editorOf(view.host).value, typed);
   } finally {
     fetch.restore();
     await view.done();

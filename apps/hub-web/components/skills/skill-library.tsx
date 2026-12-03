@@ -15,7 +15,7 @@ import { skillDoc } from "@/lib/export/items";
 import { MarkdownText } from "@/components/markdown-text";
 import { skillPreview } from "@/lib/skill-preview";
 import { VersionHistory } from "./version-history";
-import { applySkill, removeSkill, searchTexts, searchWords, skillGone, useSkill } from "./skill-data";
+import { applySkill, olderThan, removeSkill, searchTexts, searchWords, skillGone, useSkill } from "./skill-data";
 import { CountLine, NoMatch, useSkillsPage, type ListStatus } from "./skills-page";
 
 const VIEW_KEY = "ensemble.skills.view";
@@ -231,6 +231,10 @@ function FieldSave({ skill, field, label, placeholder, className }: { skill: Ski
  * A skill's text being edited. It saves `SAVE_DELAY_MS` after typing stops. Typing waiting to be saved is
  * saved when the person opens another skill or leaves the page, and the server's copy replaces the editor
  * only when nothing typed is waiting. A restored version replaces the editor and drops waiting typing.
+ *
+ * Each save is compared with the copy the editor started from (`base`: the copy it read or took last, or the
+ * answer to its own save or restore), never with a copy read while typing waits: text changed elsewhere in
+ * the meantime then goes to the person to choose (409 `SAVE_CONFLICT`) instead of being written over.
  */
 export function useSkillBody(skill: SkillRecord) {
   const client = useQueryClient();
@@ -242,23 +246,43 @@ export function useSkillBody(skill: SkillRecord) {
   const pending = useRef<string | null>(null);
   /** Sent and not yet answered. */
   const sending = useRef(0);
+  const base = useRef(skill);
+  /** Saves go one at a time, so each is compared with the answer to the one before. */
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
 
   useEffect(() => {
-    if (pending.current === null && sending.current === 0) {
+    // A copy older than the editor's (a read that started before its save) is not taken.
+    if (pending.current === null && sending.current === 0 && !olderThan(skill, base.current)) {
+      base.current = skill;
       setBody(skill.body);
       setState("saved");
     }
-  }, [skill.body]);
+  }, [skill]);
+
+  const id = skill.id;
+  const saveBody = useCallback((value: string) => {
+    const sent = queue.current.then(async () => {
+      const result = await api.saveSkillBody(id, value, base.current);
+      if (!olderThan(result.skill, base.current)) base.current = result.skill;
+      return result;
+    });
+    queue.current = sent.catch(() => undefined);
+    return sent;
+  }, [id]);
 
   const save = useMutation({
-    mutationFn: (value: string) => api.saveSkillBody(skill.id, value),
+    mutationFn: saveBody,
     onMutate: () => {
       sending.current += 1;
       setState("saving");
     },
     onSuccess: (result) => {
       sending.current -= 1;
-      if (pending.current === null && sending.current === 0) setState("saved");
+      if (pending.current === null && sending.current === 0) {
+        // The text saved: the typing, or the saved copy when the person chose to keep that one.
+        setBody(base.current.body);
+        setState("saved");
+      }
       applySkill(client, result.skill);
     },
     onError: (error, value) => {
@@ -284,9 +308,8 @@ export function useSkillBody(skill: SkillRecord) {
   };
 
   // Leaving: what is typed is saved, not dropped (another skill opened, the tab hidden or closed).
-  const id = skill.id;
-  const leaving = useRef({ client, toast });
-  leaving.current = { client, toast };
+  const leaving = useRef({ client, toast, saveBody });
+  leaving.current = { client, toast, saveBody };
   useEffect(() => {
     const leave = () => {
       window.clearTimeout(timer.current);
@@ -300,8 +323,8 @@ export function useSkillBody(skill: SkillRecord) {
       window.clearTimeout(timer.current);
       const value = pending.current;
       pending.current = null;
-      const { client: queries, toast: notify } = leaving.current;
-      if (value !== null) void api.saveSkillBody(id, value).then((result) => applySkill(queries, result.skill), (error: Error) => notify(error.message, { tone: "error" }));
+      const { client: queries, toast: notify, saveBody: saveLast } = leaving.current;
+      if (value !== null) void saveLast(value).then((result) => applySkill(queries, result.skill), (error: Error) => notify(error.message, { tone: "error" }));
     };
   }, [id]);
 
@@ -313,6 +336,7 @@ export function useSkillBody(skill: SkillRecord) {
       return api.restoreSkill(skill.id, version, skill.version);
     },
     onSuccess: (result) => {
+      if (!olderThan(result.skill, base.current)) base.current = result.skill;
       setBody(result.skill.body);
       setState("saved");
       applySkill(client, result.skill);

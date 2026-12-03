@@ -30,30 +30,47 @@ export const skillGone = (error: unknown) => error instanceof ApiError && error.
 /** A skill as a list row; a row already there keeps what the answer does not carry (the catalog's name). */
 export function summaryOf(skill: SkillRecord | SkillSummary, row?: SkillSummary): SkillSummary {
   if (!("body" in skill)) return skill;
-  const dates = skill as Partial<Pick<SkillSummary, "createdAt" | "updatedAt">>;
   return {
     id: skill.id, slug: skill.slug, name: skill.name, description: skill.description, version: skill.version, enabled: skill.enabled,
     provenance: skill.provenance, kind: skill.kind, confidence: skill.confidence, minedFrom: skill.minedFrom, license: skill.license,
     fetchedAt: skill.fetchedAt, upstream: skill.upstream, edited: skill.edited, lastUsedAt: skill.lastUsedAt ?? null,
-    createdAt: dates.createdAt ?? row?.createdAt ?? "", updatedAt: dates.updatedAt ?? row?.updatedAt ?? "",
+    createdAt: skill.createdAt ?? row?.createdAt ?? "", updatedAt: skill.updatedAt ?? row?.updatedAt ?? "",
     source: skill.source, fileCount: skill.source?.kind === "github" ? skill.source.files.length : 0, catalogName: row?.catalogName ?? null,
   };
 }
 
+type Dated = { version: number; updatedAt?: string };
+
 /**
- * After a change to one skill, from the API's answer: its list row, and its open copy. An answer without
- * versions (an edit) is merged into the open copy, which is read again only when the edit made a new
- * version. Lists elsewhere that carry texts (`["skills"]`) read again when next shown.
+ * `answer` is older than the copy `held`: its version is lower, or the same with an earlier change time
+ * (a slower answer to an earlier change, such as an autosave that answers after a toggle made after it).
+ */
+export function olderThan(answer: Dated, held: Dated | undefined): boolean {
+  if (!held) return false;
+  if (answer.version !== held.version) return answer.version < held.version;
+  return Date.parse(answer.updatedAt ?? "") < Date.parse(held.updatedAt ?? "");
+}
+
+/**
+ * After a change to one skill, from the API's answer: its list row, and its open copy. An answer older than
+ * the row or the copy held is left out. An answer without versions (an edit) is merged into the open copy,
+ * which is read again only when the edit made a new version. Lists elsewhere that carry texts (`["skills"]`)
+ * read again when next shown.
  */
 export function applySkill(client: QueryClient, skill: SkillRecord | SkillSummary): void {
   client.setQueryData<ListData>(SKILL_LIST_KEY, (list) => {
     if (!list) return list;
     const at = list.skills.findIndex((row) => row.id === skill.id);
-    return { skills: at < 0 ? [summaryOf(skill), ...list.skills] : list.skills.map((row, index) => (index === at ? summaryOf(skill, row) : row)) };
+    if (at < 0) return { skills: [summaryOf(skill), ...list.skills] };
+    if (olderThan(skill, list.skills[at])) return list;
+    return { skills: list.skills.map((row, index) => (index === at ? summaryOf(skill, row) : row)) };
   });
   const open = client.getQueryData<DetailData>(skillKey(skill.id));
-  if ("versions" in skill && Array.isArray(skill.versions)) client.setQueryData<DetailData>(skillKey(skill.id), { skill });
-  else if (open) {
+  if (olderThan(skill, open?.skill)) {
+    // The open copy already holds a later change.
+  } else if ("versions" in skill && Array.isArray(skill.versions)) {
+    client.setQueryData<DetailData>(skillKey(skill.id), { skill });
+  } else if (open) {
     // A list row's GitHub source lists only the skill's own file: the open copy keeps its whole source.
     const { source: _source, fileCount: _count, catalogName: _name, ...fields } = summaryOf(skill);
     client.setQueryData<DetailData>(skillKey(skill.id), { skill: { ...open.skill, ...fields, ...("body" in skill ? { body: skill.body, source: skill.source } : {}), versions: open.skill.versions } });
