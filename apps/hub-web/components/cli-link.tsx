@@ -73,7 +73,8 @@ export function CliLink({ initialCode }: { initialCode?: string }) {
       setLoadedCode(userCode);
     } catch (caught) {
       setRequest(null);
-      if (caught instanceof ApiError && caught.status === 404) setError(`That code expired, was already used, or was typed incorrectly. Start the sign-in again from ${fromApp ? "the Ensemble app" : `\`${loginCommand}\``}.`);
+      // Nothing is loaded yet, so the page cannot tell which app or terminal showed the code.
+      if (caught instanceof ApiError && caught.status === 404) setError(`That code expired, was already used, or was typed incorrectly. Start the sign-in again where you began it: the Ensemble app, or \`${loginCommand}\`.`);
       else setError(caught instanceof Error ? caught.message : "Could not load that code.");
     } finally {
       setLoading(false);

@@ -316,7 +316,8 @@ export async function cliAuthRoutes(app: FastifyInstance): Promise<void> {
     if (request.tokenOAuthGrantId) {
       await app.prisma.$transaction(tx => revokeMcpOAuthGrant(tx, request.tokenOAuthGrantId!, new Date()));
     } else {
-      await app.prisma.apiToken.updateMany({ where: { id: request.tokenId, userId: request.userId, revokedAt: null }, data: { revokedAt: new Date() } });
+      // The key's own space, not the one a request names with `x-ensemble-space`.
+      await app.prisma.apiToken.updateMany({ where: { id: request.tokenId, userId: request.tokenSpaceId ?? request.userId, revokedAt: null }, data: { revokedAt: new Date() } });
     }
     return reply.code(204).send();
   });

@@ -230,7 +230,7 @@ Guards refuse deleting a file (`hub_delete_entity` kind `document`: "Files canno
 
 A coding agent Ensemble started keeps the everyday part of the list (`runActionCaller` in `workspace/context-tools.ts`): the entries not marked `keyOnly` in `BRIDGE_ACTIONS`, without deleting a dataset or restoring a skill or reminder; anything else answers "Agent runs cannot use ‹name›…" ([30 §9](30_ENGINES.md)).
 
-`GET /api/bridge/whoami` answers `{canWrite, canUseApps, apps (connected app names), spaceId, spaceName (the request's space), defaultSpace {id, name} (the key's own), crossSpace, crossSpaceNote?, keyName, findSkills}`; `findSkills` says whether the find-skill tools are offered (§5.6). Writes are refused (403) for a key without changes allowed, device and hook keys, and every other route; a signed-in page and a full key may use them.
+`GET /api/bridge/whoami` answers `{canWrite, canUseApps, apps (connected app names), spaceId, spaceName (the request's space), defaultSpace {id, name} (the key's own), crossSpace, crossSpaceNote?, keyName, findSkills}`; `findSkills` says whether the find-skill tools are offered (§5.6). Writes are refused (403) for a key without changes allowed, device and hook keys, and every other route; a signed-in page and a full or mobile key may use them.
 
 Each write refreshes open pages (`task`, `page`, `documents` or `assistant.acted` events). `POST /api/bridge/act/*` and `/api/bridge/write/*` share the hosted MCP rate limit (`mcp`, 240 a minute per space).
 

@@ -354,3 +354,35 @@ test("the phone app's sign-in: a mobile key that works like a full key, reaches 
   assert.equal((await inject("POST", "/api/cli/logout", "happy-path", { headers: { authorization: `Bearer ${second.token}` } })).statusCode, 204);
   assert.equal((await harness.app.inject({ method: "GET", url: "/api/tasks", headers: { authorization: `Bearer ${second.token}` } })).statusCode, 401);
 });
+
+test("a phone approved from another space is the account's: listed and signed out from either space, and its own sign-out works whatever space it names", async () => {
+  const user = await harness.asUser("cli-mobile-spaces@example.test");
+  await harness.prisma.user.update({ where: { id: user.id }, data: { emailVerifiedAt: new Date(), onboardingRole: "student", onboardingCompletedAt: new Date() } });
+  const created = await harness.app.inject({ method: "POST", url: "/api/spaces", headers: { cookie: user.cookie }, payload: { name: "Thesis", templateId: "semester-desk", settings: { mode: "fresh" } } });
+  assert.equal(created.statusCode, 201, created.body);
+  const thesis = created.json<{ space: { id: string } }>().space.id;
+  const inThesis = { cookie: `${user.cookie}; ensemble_space=${thesis}` };
+
+  // Approved while the page has the other space open: the key's home is still the account's own space.
+  const started = await start(["mobile"], "Mira's iPhone", "ios");
+  const approved = await inject("POST", "/api/cli/auth/approve", "happy-path", { headers: inThesis, payload: { userCode: started.userCode, scopes: ["mobile"], decision: "approve" } });
+  assert.equal(approved.statusCode, 200, approved.body);
+  const body = (await token(started.deviceCode)).json<{ token: string; tokenId: string }>();
+  const row = await harness.prisma.apiToken.findUniqueOrThrow({ where: { id: body.tokenId } });
+  assert.deepEqual([row.userId, row.accountId], [user.id, user.id]);
+
+  for (const headers of [{ cookie: user.cookie }, inThesis]) {
+    const listed = await harness.app.inject({ method: "GET", url: "/api/tokens", headers });
+    assert.ok(listed.json<{ tokens: Array<{ id: string }> }>().tokens.some((key) => key.id === body.tokenId), `listed with ${headers.cookie}`);
+  }
+  assert.equal((await harness.app.inject({ method: "DELETE", url: `/api/tokens/${body.tokenId}`, headers: inThesis })).statusCode, 204);
+  assert.equal((await harness.app.inject({ method: "GET", url: "/api/tasks", headers: { authorization: `Bearer ${body.token}` } })).statusCode, 401, "signed out from the other space");
+
+  // The phone's own sign-out revokes its key even when the request names another space.
+  const second = await harness.asToken(user, "mobile");
+  await harness.prisma.apiToken.update({ where: { id: second.id }, data: { accountId: user.id } });
+  const phone = { authorization: `Bearer ${second.token}`, "x-ensemble-space": thesis };
+  assert.equal((await harness.app.inject({ method: "GET", url: "/api/tasks", headers: phone })).statusCode, 200, "the key reaches the account's other space");
+  assert.equal((await inject("POST", "/api/cli/logout", "happy-path", { headers: phone })).statusCode, 204);
+  assert.equal((await harness.app.inject({ method: "GET", url: "/api/tasks", headers: { authorization: `Bearer ${second.token}` } })).statusCode, 401);
+});
