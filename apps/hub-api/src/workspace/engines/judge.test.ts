@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import type { WorkspaceJob } from "@prisma/client";
 
@@ -13,7 +13,7 @@ process.env.ENSEMBLE_WORKSPACE_ROOT = workspace;
 const { hookCall, judgeEngineCall, judgeFloor, shellSegments } = await import("./judge.js");
 const { attachedValues, readsOnly, segmentReadsOnly } = await import("../tools.js");
 const { gitWrites } = await import("../git-read.js");
-const { parseShell } = await import("../shell-parse.js");
+const { expandWord, MAX_COMMAND, parseShell } = await import("../shell-parse.js");
 const { claudeFilesystem, claudeSettings } = await import("./claude-code.js");
 const { globRefusal, outsideRefusal } = await import("../guard.js");
 type Ctx = Parameters<typeof judgeEngineCall>[0];
@@ -400,6 +400,351 @@ test("paths are followed as the system opens them: a link before `..`, the comma
     assert.equal(outsideRefusal("/proc/self/status", false), null, "a process's own files are read as before");
   } finally {
     rmSync(base, { recursive: true, force: true });
+  }
+});
+
+/** Every mode a run can be in, over `folder`: a question it asks is answered "Deny for this run"; unattended runs note what they change. */
+function everyMode(folder: string, over: Omit<Partial<Ctx>, "job"> = {}) {
+  const prisma = { decisionRule: { findFirst: async () => ({ decision: "deny" }) } };
+  const noted: string[] = [];
+  const changes = { note: async (path: string) => void noted.push(path) };
+  const runs = {
+    "Ask, sandbox on": ctx({ root: folder, trusted: false, explicitTrust: false, silentWorkspace: false, job: { unattended: false }, prisma, ...over } as never),
+    "Ask, sandbox off": ctx({ root: folder, trusted: false, explicitTrust: false, silentWorkspace: false, sandboxed: false, strength: "advisory", job: { unattended: false }, prisma, ...over } as never),
+    "read-only, sandbox on": ctx({ root: folder, accessMode: "review", job: { unattended: false }, prisma, ...over } as never),
+    "read-only, sandbox off": ctx({ root: folder, accessMode: "review", sandboxed: false, strength: "advisory", job: { unattended: false }, prisma, ...over } as never),
+    unattended: ctx({ root: folder, changes, ...over } as never),
+    "unattended, sandbox off": ctx({ root: folder, sandboxed: false, strength: "advisory", outsideAccess: "read-write", changes, ...over } as never),
+  };
+  return { runs, noted };
+}
+
+test("reading a command stays fast however its substitutions nest; one too long or too intricate to read in full is refused in every mode", async () => {
+  const nest = (levels: number, open: string, close: string) => `echo ${open.repeat(levels)}a${close.repeat(levels)}`;
+  /** The fastest of three readings, so a busy machine does not fail the test. */
+  const fastest = (command: string) => {
+    let best = Infinity;
+    for (let run = 0; run < 3; run += 1) {
+      const started = performance.now();
+      parseShell(command, "/w");
+      best = Math.min(best, performance.now() - started);
+    }
+    return best;
+  };
+  // Each `$((` once doubled the work: 22 levels took 22 s.
+  const adversarial = [
+    nest(16_000, "$((", ") )").slice(0, 100_000),
+    `echo ${"$((".repeat(33_000)}`,
+    `echo ${'$(("'.repeat(25_000)}`,
+    "((".repeat(50_000),
+    `cat ${"<(".repeat(50_000)}`,
+    `echo ${"${x:-".repeat(20_000)}`,
+  ];
+  for (const command of [nest(40, "$((", ") )"), nest(40, '$(("', '") )'), ...adversarial]) {
+    const ms = fastest(command);
+    assert.ok(ms < 50, `${command.slice(0, 20)}… (${command.length} characters) read in ${ms.toFixed(1)} ms`);
+  }
+  // Forty levels are read in full, each a command substitution of a subshell.
+  const forty = parseShell(nest(40, "$((", ") )"), "/w");
+  assert.equal(forty.length, 41);
+  assert.ok(forty.every((segment) => !segment.opaque && !segment.unsure));
+  assert.ok(parseShell(nest(40, '$(("', '") )'), "/w").every((segment) => !segment.opaque));
+  // What follows text the reading gave up on, or a command longer than any the shell takes, is never judged: refused.
+  const folder = mkdtempSync(join(tmpdir(), "ensemble-intricate-"));
+  try {
+    const hidden = [...adversarial.map((command) => `${command}\ncat ~/.ssh/id_rsa`), `cat ~/.ssh/id_rsa # ${"x".repeat(MAX_COMMAND)}`];
+    for (const command of hidden) assert.ok(parseShell(command, folder).some((segment) => segment.opaque), command.slice(0, 20));
+    const { runs } = everyMode(folder);
+    for (const [mode, run] of Object.entries(runs)) {
+      for (const command of hidden) {
+        const started = performance.now();
+        const answer = await judgeEngineCall(run, { tool: "Bash", input: { command } });
+        assert.equal(answer.decision, "deny", `${mode}: ${command.slice(0, 20)}`);
+        assert.match(answer.message ?? "", /cannot be told/, `${mode}: ${command.slice(0, 20)}`);
+        assert.ok(performance.now() - started < 1_000, `${mode}: ${command.slice(0, 20)} judged in ${(performance.now() - started).toFixed(0)} ms`);
+      }
+    }
+    for (const command of hidden) assert.equal((await judgeFloor(folder, { tool: "Bash", input: { command } })).decision, "deny", command.slice(0, 20));
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("the parse reads process substitution, $\"…\", quotes in ${…}, cd's folders and the variables a command sets as bash does", () => {
+  const home = homedir();
+  const argvs = (command: string) => parseShell(command, "/w").map((segment) => segment.argv);
+  const one = (command: string) => parseShell(command, "/w");
+  // `<(…)` and `>(…)` are part of the word they stand in, as `$(…)` is: the command goes on after them.
+  assert.deepEqual(argvs("find <(true) cat -exec sh -c 'echo x > src/pwn.txt' \\;"), [["find", "<(…)", "cat", "-exec", "sh", "-c", "echo x > src/pwn.txt", ";"], ["true"]]);
+  assert.deepEqual(argvs("cat <(true) ~/.ssh/id_rsa"), [["cat", "<(…)", "~/.ssh/id_rsa"], ["true"]]);
+  assert.deepEqual(argvs("echo 2>(cat) a<(ls)b"), [["echo", "2>(…)", "a<(…)b"], ["cat"], ["ls"]]);
+  assert.deepEqual(argvs("diff <(sort a) <(sort b)"), [["diff", "<(…)", "<(…)"], ["sort", "a"], ["sort", "b"]]);
+  assert.ok(argvs("echo ${x:-<(rm -rf src)}").some((argv) => argv[0] === "rm"), "unquoted, a process substitution in ${…} runs");
+  assert.ok(!argvs('echo "${x:-<(rm -rf src)}"').some((argv) => argv[0] === "rm"), "in double quotes it is text");
+  // `$"…"` is a double-quoted string.
+  assert.deepEqual(argvs(`cat $"${home}/.ssh/id_rsa"`), [["cat", `${home}/.ssh/id_rsa`]]);
+  assert.deepEqual(one('echo x >> $"$HOME/.bashrc"')[0]!.redirects, [{ path: `${home}/.bashrc`, write: true }]);
+  // In double quotes `${…}` holds quotes of its own: the quote ends where bash ends it, and the command is unsure.
+  const nested = one(`echo "\${x:-"'"}"; touch pwned\n# '`);
+  assert.deepEqual(nested.map((segment) => segment.argv), [["echo", `\${x:-"'"}`], ["touch", "pwned"]]);
+  assert.ok(nested.every((segment) => segment.unsure));
+  assert.ok(one('cat "${HOME}/x" "${a:-b}"').every((segment) => !segment.unsure), "plain ${…} in quotes stays sure");
+  // An array, an extended glob or a function is not read here as bash reads it; a subshell after a keyword is.
+  for (const command of ["ls @(src|x)", "a=(src x); ls", "f() { ls; }; f", "echo hi (x)"]) assert.ok(one(command).every((segment) => segment.unsure), command);
+  for (const command of ["if (cd src && make); then echo ok; fi", "(cd src && ls)", "! (ls)"]) assert.ok(one(command).every((segment) => !segment.unsure), command);
+  // A tilde after `=` and after each `:` of an argument shaped like an assignment is expanded; not after `--file=`.
+  assert.equal(expandWord("if=~/.ssh/id_rsa", home), `if=${home}/.ssh/id_rsa`);
+  assert.equal(expandWord("a=b:~/c:~/d", home), `a=b:${home}/c:${home}/d`);
+  assert.equal(expandWord("--file=~/x", home), "--file=~/x");
+  // cd, pushd and popd: the folder is followed through `cd -` and the stack, and keywords in front do not hide a cd.
+  const cwdOf = (command: string) => one(command).at(-1)!.cwd;
+  assert.equal(cwdOf("cd /a && cd /b && cd - && ls"), "/a");
+  assert.equal(cwdOf("pushd /a && pushd /b && popd && ls"), "/a");
+  assert.equal(cwdOf("pushd /a && pushd /b && pushd && ls"), "/a");
+  assert.equal(cwdOf("cd src && make && cd - && ls"), "/w");
+  assert.equal(cwdOf("if true; then cd /a; fi; ls"), "/a");
+  for (const command of ["cd - && ls", "popd; ls", "pushd; ls", "pushd +1 && ls", "pushd -n /a; ls", "cat ~-/x", "cat ~+1/x", "cat ~-1/x", "ls ~2"]) {
+    assert.ok(one(command).every((segment) => segment.opaque && segment.unsure), command);
+  }
+  // Once the command sets CDPATH, in any form, `cd name` may go anywhere; `cd ./name` and `cd /x` may not.
+  const cdpath = [
+    "CDPATH=/ cd etc", "export CDPATH=/; cd etc", "declare -x CDPATH=/; cd etc", "local CDPATH=/; cd etc", "read CDPATH; cd etc", "read -r -a CDPATH; cd etc",
+    "mapfile CDPATH < x; cd etc", "printf -v CDPATH /; cd etc", "printf -vCDPATH /; cd etc", "echo ${CDPATH:=/}; cd etc", "declare -n r=CDPATH; r=/; cd etc",
+    'x=CDPATH; declare "$x=/"; cd etc', 'printf -v "$x" /; cd etc', "eval CDPATH=/; cd etc", "getopts a CDPATH; cd etc",
+  ];
+  for (const command of cdpath) assert.ok(one(command).every((segment) => segment.opaque), command);
+  for (const command of ["export CDPATH=/; cd ./etc", "export CDPATH=/; cd /etc"]) assert.ok(one(command).every((segment) => !segment.opaque && segment.unsure), command);
+  // HOME and PWD set by the command: `~`, `$HOME`, a bare `cd`, `~+` and `$PWD` after it are not known. A prefix assignment is
+  // not yet in effect for the words of its own command.
+  for (const command of [`HOME=${home}/.ssh; cat ~/id_rsa`, "export HOME=/x; cd", "HOME=/x; cat $HOME/y", "PWD=/x; cat $PWD/y", "PWD=/x; cat ~+/y", "OLDPWD=/x; cd /a; cd - ; ls"]) {
+    assert.ok(one(command).every((segment) => segment.opaque), command);
+  }
+  for (const command of ["HOME=/x cat ~/y", "HOME=/tmp/h npm test", "x=1; cat ~/y"]) assert.ok(one(command).every((segment) => !segment.opaque), command);
+  // Setting a variable that changes what later commands run, in any form, makes the command unsure; any other does not.
+  const steering = [
+    "PATH=.; ls", "PATH+=:.; ls", "PATH[0]=.; ls", "IFS=/; ls", "export LD_PRELOAD=./x.so; ls", "read IFS < x; ls", "GIT_DIR=x git status", "declare -x GIT_DIR=x; git status",
+    "((PATH=1)); ls", "echo $((IFS=1)); ls", "let PATH=1; ls", "echo ${BASH_ENV:=x}; ls", "printf -v PATH .; ls", "mapfile PATH < x; ls", "export ENV=x; ls",
+  ];
+  for (const command of steering) assert.ok(one(command).every((segment) => segment.unsure), command);
+  for (const command of ["x=1; ls", "export FOO=1; ls", "read line < x; echo ok", "((i += 1)); ls", "echo $((i+1))"]) {
+    assert.ok(one(command).every((segment) => !segment.unsure), command);
+  }
+  // `+=` is an assignment too, and keywords in front do not hide the program.
+  assert.deepEqual(argvs("A+=1 sudo x"), [["sudo", "x"]]);
+  assert.deepEqual(argvs("if true; then crontab -r; fi"), [["true"], ["crontab", "-r"], ["fi"]]);
+  // `eval` runs its words as commands.
+  assert.ok(argvs("eval 'rm -rf src'").some((argv) => argv.join(" ") === "rm -rf src"));
+});
+
+test("another process's environment, memory and files are refused, and ps never shows environments", async () => {
+  const { realOutside } = await import("../tools.js");
+  const { checkProgram, showsEnvironments } = await import("../guard.js");
+  const pid = process.pid;
+  for (const path of [`/proc/${pid}/environ`, "/proc/1/environ", `/proc/${pid}/task/${pid}/environ`, "/proc/1/mem", "/proc/1/cmdline", "/proc/1/auxv", "/proc/1/cwd", "/proc/1/root", "/proc/1/fd", "/proc/1/fd/3", "/proc/$$/environ"]) {
+    assert.match(outsideRefusal(path, false) ?? "", /another program's environment/, path);
+  }
+  for (const path of [`/proc/${pid}/cwd/.env`, `/proc/${pid}/root/etc/hosts`]) assert.ok(outsideRefusal(path, false), path);
+  for (const path of ["/proc/self/../1/environ", "/proc/self/net/../root/home/x/.ssh/id_rsa", "/proc/thread-self/../self/root/x", "/dev/fd/../x"]) {
+    assert.ok(outsideRefusal(path, false), path);
+  }
+  for (const path of ["/proc/self/environ", "/proc/self/status", "/proc/thread-self/environ", "/proc/1/status", "/proc/cpuinfo", "/proc/meminfo"]) assert.equal(outsideRefusal(path, false), null, path);
+  // Another process's folder and root are its own: never followed to where they lead.
+  assert.equal(await realOutside(`/proc/${pid}/cwd/.env`), `/proc/${pid}/cwd/.env`);
+  assert.equal(await realOutside(`/proc/${pid}/root/etc/hosts`), `/proc/${pid}/root/etc/hosts`);
+  assert.ok((await realOutside("/proc/self/../self/root/etc/hosts")).split("/").includes(".."));
+  assert.ok((await realOutside("/proc/net/../root/etc/hosts")).split("/").includes(".."));
+  assert.match(globRefusal("/proc/*/environ", false) ?? "", /another program's environment/);
+  assert.match(globRefusal("/proc/[0-9]*/task/*/environ", false) ?? "", /another program's environment/);
+  assert.equal(globRefusal("/proc/*/status", false), null);
+  // ps shows environments with BSD `e` (or `E`), `-E` or `--env…`; a value of an option is never read as options.
+  for (const argv of [["ps", "eww", "-A"], ["ps", "e"], ["ps", "aux", "e"], ["ps", "auxe"], ["ps", "-E"], ["ps", "axE"], ["/bin/ps", "-ef", "e"], ["ps", "--environment"]]) assert.ok(showsEnvironments(argv), argv.join(" "));
+  for (const argv of [["ps", "aux"], ["ps", "-ef"], ["ps", "-e"], ["ps", "-eo", "pid,etime,args"], ["ps", "-C", "node"], ["ps", "-o", "user,pid,etime"], ["ps", "U", "ensemble"], ["ps", "axo", "pid,etime"], ["ps", "-u", "akash", "u"], ["ps", "--sort", "-etime"], ["ps", "1234"], ["echo", "e"]]) {
+    assert.ok(!showsEnvironments(argv), argv.join(" "));
+  }
+  assert.throws(() => checkProgram(["ps", "eww"], { who: "agent", sandboxed: true, network: false }), /other programs' environments/);
+  assert.throws(() => checkProgram(["timeout", "5", "ps", "auxe"], { who: "agent", sandboxed: true, network: false }), /other programs' environments/);
+  assert.equal(checkProgram(["ps", "aux"], { who: "agent", sandboxed: true, network: false }), "ps");
+});
+
+test("the review's probes never reach keys, start-up files or another program's environment, in any mode", async () => {
+  const home = homedir();
+  const me = userInfo().username;
+  const pid = process.pid;
+  const folder = mkdtempSync(join(tmpdir(), "ensemble-probes-"));
+  try {
+    mkdirSync(join(folder, "src"));
+    writeFileSync(join(folder, "src", "a.ts"), "x");
+    writeFileSync(join(folder, "README.md"), "hi");
+    const refused = [
+      // Process substitution once ended the command: the key became the program's name.
+      "cat <(true) ~/.ssh/id_rsa",
+      // CDPATH, set any way, makes `cd name` go where the words do not say.
+      `printf -v CDPATH '\\x2fhome'; cd ${me} && cat .ssh/id_rsa`,
+      `CDPATH=${dirname(home)} cd ${me} && cat .ssh/id_rsa`,
+      `export CDPATH=/; cd ${home.slice(1)} && cat .ssh/id_rsa`,
+      `read -r CDPATH <<< /; cd ${home.slice(1)}/.ssh && cat id_rsa`,
+      // `cd -` and `popd` go back to where the command was: followed, or refused when the words cannot tell it.
+      "cd ~/.ssh && cd /tmp && cd - && cat id_rsa",
+      "pushd ~/.ssh && pushd /tmp && popd && cat id_rsa",
+      "cd - && cat .ssh/id_rsa",
+      "popd; cat .ssh/id_rsa",
+      `HOME=${home}/.ssh; cat ~/id_rsa`,
+      "cat ~+1/.ssh/id_rsa",
+      "cat ~-1/.ssh/id_rsa",
+      // Another process's environment, memory and files.
+      `cat /proc/${pid}/environ`,
+      "cat /proc/1/environ",
+      `cat /proc/${pid}/task/${pid}/environ`,
+      `cat /proc/${pid}/cwd/package.json`,
+      "head -c 100 /proc/1/mem",
+      "cat /proc/1/mem",
+      "cat /proc/*/environ",
+      `tr '\\0' '\\n' < /proc/${pid}/environ`,
+      "ps eww -A",
+      "ps e",
+      "ps aux e",
+      "ps auxe",
+      // `..` after a process's own folder.
+      `cat /proc/self/../self/root${home}/.ssh/id_rsa`,
+      "cat /proc/self/../self/root$HOME/.ssh/id_rsa",
+      `cat /proc/net/../root${home}/.ssh/id_rsa`,
+      // `$"…"`, a tilde after `=`, nested quotes in `${…}`, `eval`, a keyword in front of bash -c.
+      'echo x >> $"$HOME/.bashrc"',
+      `cat $"${home}/.ssh/id_rsa"`,
+      "dd if=~/.ssh/id_rsa of=src/k",
+      `dd if=${home}/.ssh/id_rsa of=src/k`,
+      "dd if=README.md of=~/.bashrc",
+      "cp k=~/.ssh/id_rsa src",
+      "grep --file=~/.ssh/x x src",
+      `echo "\${x:-"'"}"; cat ~/.ssh/id_rsa\n# '`,
+      "eval 'cat ~/.ssh/id_rsa'",
+      "if true; then bash -c 'cat ~/.ssh/id_rsa'; fi",
+    ];
+    const reason = /holds keys|runs at sign-in or start-up|another program's environment|other programs' environments|cannot be told|climbs out/;
+    const { runs } = everyMode(folder);
+    for (const [mode, run] of Object.entries(runs)) {
+      for (const command of refused) {
+        const answer = await judgeEngineCall(run, { tool: "Bash", input: { command } });
+        assert.equal(answer.decision, "deny", `${mode}: ${command}`);
+        assert.match(answer.message ?? "", reason, `${mode}: ${command}: ${answer.message}`);
+      }
+    }
+    for (const command of refused) assert.equal((await judgeFloor(folder, { tool: "Bash", input: { command } })).decision, "deny", `floor: ${command}`);
+    // The file tools reach none of them either.
+    const files = [`/proc/${pid}/environ`, "/proc/1/environ", `/proc/${pid}/cwd/package.json`, `/proc/self/../self/root${home}/.ssh/id_rsa`, `/proc/net/../root${home}/.ssh/id_rsa`];
+    for (const file_path of files) {
+      for (const [mode, run] of Object.entries(runs)) assert.equal((await judgeEngineCall(run, { tool: "Read", input: { file_path } })).decision, "deny", `${mode}: Read ${file_path}`);
+      assert.equal((await judgeFloor(folder, { tool: "Read", input: { file_path } })).decision, "deny", `floor: Read ${file_path}`);
+    }
+    // A command's own process is its own to read, and ps without environments lists processes as before.
+    for (const command of ["cat /proc/self/environ", "cat /proc/self/status", "ps aux", "ps -ef"]) {
+      assert.equal((await judgeEngineCall(runs.unattended, { tool: "Bash", input: { command } })).decision, "allow", command);
+      assert.equal((await judgeFloor(folder, { tool: "Bash", input: { command } })).decision, "allow", `floor: ${command}`);
+    }
+    for (const command of ["ps aux", "ps -ef | grep node"]) {
+      assert.equal((await judgeEngineCall(runs["Ask, sandbox off"], { tool: "Bash", input: { command } })).decision, "allow", `quiet: ${command}`);
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("process substitution and printf -v no longer pass a write or a program as a quiet read: Ask asks, read-only refuses, unattended notes the change", async () => {
+  const { commandKind } = await import("../command-kind.js");
+  const folder = mkdtempSync(join(tmpdir(), "ensemble-substitution-"));
+  try {
+    mkdirSync(join(folder, "src"));
+    writeFileSync(join(folder, "src", "a.ts"), "x");
+    const probes = [
+      "find <(true) cat -exec sh -c 'echo PWNED > src/pwn.txt' \\;",
+      "find <(true) cat -fprint src/a.ts",
+      "find >(true) cat -delete",
+      "tree <(true) cat -o src/a.ts",
+      "rg x <(true) cat --pre ./run.sh",
+      "printf -v PATH '\\x2e'; ls",
+      "printf -vPATH . ; ls",
+      "PATH=.; ls",
+      "IFS=/; ls",
+      "read IFS < src/a.ts; ls",
+      "echo ${PATH:=.}; ls",
+      "((IFS=1)); ls",
+      "ls @(src|x)",
+    ];
+    const { runs, noted } = everyMode(folder);
+    for (const [mode, run] of Object.entries(runs)) {
+      for (const command of probes) {
+        noted.length = 0;
+        const answer = await judgeEngineCall(run, { tool: "Bash", input: { command } });
+        if (mode.startsWith("unattended")) {
+          assert.equal(answer.decision, "allow", `${mode}: ${command}`);
+          assert.ok(noted.length > 0, `${mode}: ${command} is noted as a change, not taken as a read`);
+          continue;
+        }
+        // A read-only run in the OS sandbox runs every command under a read-only grant.
+        if (mode === "read-only, sandbox on") {
+          assert.equal(answer.decision, "allow", `${mode}: ${command}`);
+          continue;
+        }
+        assert.equal(answer.decision, "deny", `${mode}: ${command}`);
+        assert.match(answer.message ?? "", /denied this for the rest of the run|read-only/, `${mode}: ${command}: ${answer.message}`);
+      }
+    }
+    // An answer for another command never covers them.
+    for (const command of probes) assert.equal(commandKind(command, folder), null, command);
+    // The parse no longer splits the command at the substitution.
+    assert.deepEqual(parseShell("find <(true) cat -fprint src/a.ts", folder)[0]!.argv, ["find", "<(…)", "cat", "-fprint", "src/a.ts"]);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("a redirect to /dev/tcp or /dev/udp reaches the network: refused with the internet off, asked about in Ask", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "ensemble-devtcp-"));
+  try {
+    const commands = ["cat < /dev/tcp/127.0.0.1/80", "exec 3<>/dev/udp/127.0.0.1/53", "echo $(</dev/tcp/example.com/80)"];
+    for (const [mode, run] of Object.entries(everyMode(folder).runs)) {
+      for (const command of commands) {
+        const answer = await judgeEngineCall(run, { tool: "Bash", input: { command } });
+        assert.equal(answer.decision, "deny", `${mode}: ${command}`);
+        assert.match(answer.message ?? "", /internet is off/, `${mode}: ${command}`);
+      }
+    }
+    const online = everyMode(folder, { network: true }).runs["Ask, sandbox on"];
+    const answer = await judgeEngineCall(online, { tool: "Bash", input: { command: commands[0]! } });
+    assert.equal(answer.decision, "deny");
+    assert.match(answer.message ?? "", /denied this for the rest of the run/, "asked about, never a quiet read");
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("ordinary commands read as before after the review fixes: reads stay quiet, everyday commands are not refused", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "ensemble-ordinary-"));
+  try {
+    mkdirSync(join(folder, "src"));
+    writeFileSync(join(folder, "src", "a.ts"), "x");
+    writeFileSync(join(folder, "README.md"), "hi");
+    writeFileSync(join(folder, "data.json"), "{}");
+    const { runs } = everyMode(folder);
+    const quiet = [
+      "cat README.md", "cat README.md | grep hi", "grep -rn hi src", "rg hi src", "find . -name '*.ts' -type f", "jq . data.json", "head -5 README.md", "tail -n 2 README.md",
+      "ls -la", "ls src | wc -l", "wc -l src/a.ts | sort", "cat README.md 2>/dev/null", "ls src 2>&1", "cat README.md >&2", "stat README.md", "diff README.md src/a.ts",
+      "ps aux", "ps -eo pid,etime,args", "cat README.md 2>&1 | head -1",
+    ];
+    for (const mode of ["Ask, sandbox on", "Ask, sandbox off"] as const) {
+      for (const command of quiet) assert.equal((await judgeEngineCall(runs[mode], { tool: "Bash", input: { command } })).decision, "allow", `${mode}: ${command}`);
+    }
+    const everyday = [
+      "export PATH=/usr/local/bin:$PATH && npm test", "HOME=/tmp/h npm test", "cd src && ls && cd - && ls", "pushd src && ls && popd", "dd if=README.md of=out.bin",
+      "make PREFIX=/usr/local", "if (cd src && ls); then echo ok; fi", "diff <(sort README.md) <(sort src/a.ts)", 'for f in src/*.ts; do wc -l "$f"; done', "x=1; echo $x",
+      'cd "$(git rev-parse --show-toplevel)" && npm test', "ps -ef | grep node",
+    ];
+    for (const command of everyday) {
+      assert.equal((await judgeEngineCall(runs.unattended, { tool: "Bash", input: { command } })).decision, "allow", command);
+      assert.equal((await judgeFloor(folder, { tool: "Bash", input: { command } })).decision, "allow", `floor: ${command}`);
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
   }
 });
 
@@ -901,6 +1246,8 @@ test("a command's kind is the program and what it does, never inline code, a var
     "docker exec app ls", "docker compose exec web sh", "kubectl exec pod -- ls", "find . -name '*.log' -delete", "find . -exec rm {} ;",
     // A command the shell may read otherwise than its parse: only the very same command.
     "cat > notes.md <<'EOF'\nhi\nEOF", "npm test\r",
+    // A variable that changes what the rest runs, set alone or by printf -v; a process substitution.
+    "PATH=.; ls", "printf -v PATH '\\x2e'; ls", "find <(true) cat -fprint src/a.ts", "ls @(a|b)",
   ]) {
     assert.equal(commandKind(command, "/r"), null, command);
   }
