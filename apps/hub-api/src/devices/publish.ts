@@ -10,6 +10,8 @@ export type DeviceAnswer = {
   decision: "allow" | "deny";
   scope: string;
   reason: string | null;
+  /** Ensemble answered because nobody did (workspace/ask-timers.ts): the computer tells the agent so. */
+  auto?: true;
 };
 
 /**
@@ -20,7 +22,7 @@ export type DeviceAnswer = {
 export function publishDevice(deviceId: string, event: DeviceFrame, id: string, answer?: DeviceAnswer): void {
   const data =
     event === "decision.answered"
-      ? { id, status: "decided" as const, decision: answer?.decision ?? null, scope: answer?.scope ?? "once", reason: answer?.reason ?? null }
+      ? { id, status: "decided" as const, decision: answer?.decision ?? null, scope: answer?.scope ?? "once", reason: answer?.reason ?? null, ...(answer?.auto ? { auto: true } : {}) }
       : { id };
   sseHub.publish(`device:${deviceId}`, { event, data });
 }

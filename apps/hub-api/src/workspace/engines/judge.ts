@@ -21,6 +21,7 @@ import { gitSubcommand } from "../clone.js";
 import { parseShell } from "../shell-parse.js";
 import { allowOrRefuse, askPerson, attachedValues, cloneForAgent, floorRefusal, granted, outsideArgs, outsidePath, plainArgs, quietArgs, realOutside, RUN_RULE_SOURCE, segmentReadsOnly, WRITE_TOOL, type JobContext } from "../tools.js";
 import { gitChange, gitWrites } from "../git-read.js";
+import { autoPickNote } from "../ask-timers.js";
 import type { ShellSegment } from "../shell-parse.js";
 import { dangerousCommand, dangerousMessage } from "../../device-tools/dangerous.js";
 import { inSkillFolder, skillRootsHere, skillScript } from "./skills.js";
@@ -28,7 +29,8 @@ import { inAgentState } from "./agent-state.js";
 
 /** `signal` aborts when the agent stops waiting for this answer (its call timed out or was cancelled): a question it asked is withdrawn. */
 export type EngineCall = { tool: string; input: Record<string, unknown>; signal?: AbortSignal };
-export type EngineAnswer = { decision: "allow" | "deny"; message?: string; updatedInput?: Record<string, unknown> };
+/** `note`: said to the agent with an allow, such as that nobody answered its question and Ensemble picked (workspace/ask-timers.ts). */
+export type EngineAnswer = { decision: "allow" | "deny"; message?: string; updatedInput?: Record<string, unknown>; note?: string };
 
 /**
  * Ensemble's own tools on the run's MCP server that touch nothing outside Ensemble, passed without a
@@ -480,11 +482,14 @@ async function systemProgram(ctx: JobContext, name: string, command: string, wit
  * Claude Code's multiple-choice questions. Unattended: the agent's
  * recommended option (Claude marks it "(Recommended)"; else the first) is
  * taken and listed on the task summary. Otherwise each question is a Needs me
- * card with the same options and a typed answer.
+ * card with the same options and a typed answer. An option Ensemble picked
+ * because nobody answered comes with a `note` saying so (the hook's
+ * `additionalContext`, `ask_person`'s reply).
  */
 async function questions(ctx: JobContext, input: Record<string, unknown>, withdrawn?: AbortSignal): Promise<EngineAnswer> {
   const list = Array.isArray(input.questions) ? (input.questions as Array<Record<string, unknown>>) : [];
   const answers: Record<string, string> = {};
+  const notes: string[] = [];
   for (const item of list) {
     const question = str(item.question);
     if (!question) continue;
@@ -504,8 +509,9 @@ async function questions(ctx: JobContext, input: Record<string, unknown>, withdr
     const answer = await askPerson(ctx, { event: "question", toolName: "question", title: question, options, allowCustom: true, recommended, recommendedByAgent: Boolean(marked) }, withdrawn);
     if (answer.decision !== "allow" || !answer.answer) return { decision: "deny", message: "The person did not answer this question. Make a sensible choice, say which in your summary, and continue." };
     answers[question] = answer.answer;
+    if (answer.auto) notes.push(autoPickNote(answer.answer));
   }
-  return { decision: "allow", updatedInput: { ...input, answers } };
+  return { decision: "allow", updatedInput: { ...input, answers }, ...(notes.length ? { note: notes.join(" ") } : {}) };
 }
 
 /**

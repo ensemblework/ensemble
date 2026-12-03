@@ -683,7 +683,7 @@ async function relayDecisions(app: FastifyInstance, client: HostedClient, job: H
     if (!known) {
       const risk = riskOf(decision);
       const web = loadSettings().acceptWebApprovals;
-      const detail = (row.detail ?? {}) as { allowCustom?: unknown; recommended?: unknown };
+      const detail = (row.detail ?? {}) as { allowCustom?: unknown; recommended?: unknown; form?: unknown };
       const hash = actionHash(decision);
       const command = typeof (row.detail as { command?: unknown }).command === "string" ? scrubOutgoing((row.detail as { command: string }).command).slice(0, 2000) : "";
       const options = decisionOptions(decision).slice(0, 12).map((option) => scrubOutgoing(option).slice(0, 200)).filter(Boolean);
@@ -700,8 +700,9 @@ async function relayDecisions(app: FastifyInstance, client: HostedClient, job: H
         ...(risk === "high" && web ? { confirm: true } : {}),
         ...(detail.allowCustom === true ? { allowCustom: true } : {}),
         ...(typeof detail.recommended === "string" && detail.recommended ? { recommended: scrubOutgoing(detail.recommended).slice(0, 200) } : {}),
-        // The web answers a question nobody answered with the agent's own recommendation only (workspace/ask-timers.ts).
+        // The web answers a question nobody answered with the agent's own recommendation only, and a form's by cancelling it (workspace/ask-timers.ts).
         ...(row.recommendedByAgent !== null ? { recommendedByAgent: row.recommendedByAgent } : {}),
+        ...(detail.form === true ? { form: true } : {}),
       });
       job.decisions[row.id] = { hostedId: asked.decisionId, hash, risk, settled: false };
       persist();
@@ -759,8 +760,9 @@ async function followAnswer(app: FastifyInstance, client: HostedClient, job: Hel
     persist();
     if (verdict.kind === "apply") {
       // "For this run" is saved here as a rule of the run (routes/decisions.ts); should this computer refuse that, the answer still counts once.
-      const apply = (scope: "once" | "session") => applyAnswer(app, userId(), localId, { decision: verdict.decision, scope, reason: verdict.reason ?? undefined }, "system");
-      await apply(verdict.scope ?? "once")
+      // The web's own answer to a question nobody answered stays Ensemble's here (scope `auto`), so the agent is told it was not the person's.
+      const apply = (scope: "once" | "session" | "auto") => applyAnswer(app, userId(), localId, { decision: verdict.decision, scope, reason: verdict.reason ?? undefined }, "system");
+      await apply(verdict.auto ? "auto" : (verdict.scope ?? "once"))
         .catch((error: unknown) => (verdict.scope ? apply("once") : Promise.reject(error)))
         .catch(() => undefined);
     } else if (verdict.kind === "refuse") {

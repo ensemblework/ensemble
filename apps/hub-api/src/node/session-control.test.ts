@@ -230,6 +230,8 @@ test("a request closed with its work refuses a late answer with that reason", ()
   assert.equal(ENDED_WITH_WORK, "This request ended with its work.");
   assert.match(closedRefusal({ status: "expired", reason: null }), /stopped waiting/);
   assert.equal(closedRefusal({ status: "decided", reason: "yes" }), "Already answered.");
+  assert.equal(closedRefusal({ status: "decided", reason: "exports (Recommended)", scope: "auto", autoChoice: "exports (Recommended)" }), "Ensemble already answered: exports (the agent's recommendation).");
+  assert.equal(closedRefusal({ status: "decided", reason: null, scope: "auto", autoChoice: null }), "Ensemble already answered: the agent chooses.");
   assert.equal(closedRefusal({ status: "settled", reason: null }), "Already answered in the tool.");
 });
 

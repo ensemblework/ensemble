@@ -38,6 +38,7 @@ import { forkOf } from "../workspace/sessions.js";
 import { PacketSummarySchema } from "../workspace/turn-packet.js";
 import { binStart, deleteFromBin, restoreTeam } from "../workspace/thread-bin.js";
 import { stopJob } from "../workspace/worker.js";
+import { leftCode } from "../workspace/ask-timers.js";
 import { card, onCurrentDevices } from "./agents.js";
 
 /** The run event that records where a turn's reply was kept. */
@@ -295,23 +296,32 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(204).send();
   });
 
-  /** The thread is open on a screen now: what its agent asks meanwhile waits here first (workspace/ask-timers.ts). */
+  /**
+   * The thread is open on a screen now: what its agent asks meanwhile waits here first. Closed: its asks
+   * held here go to Needs me shortly unless the person is still on the Agents tab (workspace/ask-timers.ts).
+   */
   app.post("/api/agent/threads/:id/watch", async (request, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     const { open } = z.object({ open: z.boolean().default(true) }).parse(request.body ?? {});
     const thread = await prisma.task.findFirst({ where: { id, userId: request.userId, deletedAt: null, sourceRef: { startsWith: CODE_THREAD_PREFIX } }, select: { id: true } });
     if (!thread) return reply.code(404).send({ error: "That thread is gone." });
     await (open ? watchThread(request.userId, id) : unwatchThread(request.userId, id)).catch(() => false);
+    if (!open) leftCode(prisma, request.userId);
     return reply.code(204).send();
   });
 
   /**
-   * The Code tab is in front of the person (`present`), or no longer: a thread's finished turn then notifies or not,
-   * and a thread's ask waits in the thread first (lib/code-watch.ts).
+   * One browser tab of Code is in front of the person (`present`), or no longer, by its own `tab` id: the Agents
+   * tab (`surface: "agents"`) or a folder's editor window. Any tab quiets a thread's finished turn; only the
+   * Agents tab holds a thread's ask there first, and leaving it moves held asks to Needs me shortly
+   * (lib/code-watch.ts, workspace/ask-timers.ts).
    */
   app.post("/api/agent/code-presence", async (request, reply) => {
-    const { present } = z.object({ present: z.boolean().default(true) }).parse(request.body ?? {});
-    await markCodePresent(request.userId, present).catch(() => undefined);
+    const { present, tab, surface } = z
+      .object({ present: z.boolean().default(true), tab: z.string().regex(/^[\w-]{1,64}$/).default("page"), surface: z.enum(["agents", "editor"]).default("agents") })
+      .parse(request.body ?? {});
+    await markCodePresent(request.userId, present, tab, surface).catch(() => undefined);
+    if (!present) leftCode(prisma, request.userId);
     return reply.code(204).send();
   });
 

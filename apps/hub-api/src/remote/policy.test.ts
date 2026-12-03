@@ -243,6 +243,16 @@ test("a phone answer applies only to the question the Mac asked, once", () => {
     { kind: "apply", decision: "allow", reason: null },
   );
   assert.equal(judgeAnswer({ ...base, local: { ...local, status: "decided" }, answer: { id: "hosted-d", status: "answered", decision: "allow", scope: "once", reason: "world", actionHash: "abc" } }).kind, "stop");
+  // Ensemble's own answer when nobody answered stays Ensemble's here, for a question only.
+  assert.deepEqual(
+    judgeAnswer({ ...base, answer: { id: "hosted-d", status: "answered", decision: "allow", scope: "once", reason: "world", actionHash: "abc", auto: true } }),
+    { kind: "apply", decision: "allow", reason: "world", auto: true },
+  );
+  assert.deepEqual(
+    judgeAnswer({ ...base, answer: { id: "hosted-d", status: "answered", decision: "deny", scope: "once", reason: null, actionHash: "abc", auto: true } }),
+    { kind: "apply", decision: "deny", reason: null, auto: true },
+  );
+  assert.equal(judgeAnswer({ ...base, local: push, risk: "high", acceptWeb: true, answer: { id: "hosted-d", status: "answered", decision: "allow", scope: "once", reason: null, actionHash: "abc", auto: true } }).kind, "refuse", "never a permission");
 });
 
 test("a permission answered on the web for this run applies here as a rule of the run; a question, a push or trust never does", () => {

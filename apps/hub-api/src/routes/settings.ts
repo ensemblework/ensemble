@@ -14,6 +14,7 @@ import { isHosted } from "../lib/hosted-access.js";
 import { isVisitor } from "../sharing/context.js";
 import { saveBase } from "../lib/save-conflict.js";
 import { sseHub } from "../lib/sse.js";
+import { retimeAsks } from "../workspace/ask-timers.js";
 
 /** Settings › Account › You. Refused with a reason instead of saved, so a typo never becomes the stored value. */
 export function checkIdentityPatch(body: Record<string, unknown>): Record<string, unknown> {
@@ -59,6 +60,10 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
     const settings = await saveSettings(app.prisma, request.userId, patch, saveBase(request));
     // Settings are the account's own; so are the routines in its own space, which keep its zone.
     if (settings.timezone !== current.timezone) await followZone(app.prisma, accountIdOf(request), current.timezone, settings.timezone);
+    // Questions already waiting follow a new wait at once: Always wait or a longer one moves their deadline (workspace/ask-timers.ts).
+    if (settings.orchestration.decisionWaitMinutes !== current.orchestration.decisionWaitMinutes) {
+      await retimeAsks(app.prisma, request.userId).catch((error: unknown) => request.log.warn({ err: error }, "could not move the deadlines of waiting questions"));
+    }
     await mirrorSettings(app.prisma, request.userId);
     sseHub.publish(accountIdOf(request), { event: "settings.changed", to: accountIdOf(request), data: {} });
     return { settings };

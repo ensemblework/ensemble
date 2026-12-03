@@ -1,9 +1,10 @@
 /**
  * Where the person is on the Code tab (docs/16 §9): which of its agent's threads they have open now, and
  * whether the tab itself is in front of them. An open thread says so every few seconds
- * (`POST /api/agent/threads/:id/watch`), the tab every 20 s (`POST /api/agent/code-presence`). A thread's
- * question or permission asked while they are there waits in the thread before it goes to Needs me
- * (workspace/ask-timers.ts); the tab also quiets a finished turn's notice (workspace/review-notice.ts).
+ * (`POST /api/agent/threads/:id/watch`), each browser tab of Code every 20 s (`POST /api/agent/code-presence`).
+ * A thread's question or permission asked while they have that thread open or are on the Agents tab waits in
+ * the thread before it goes to Needs me (workspace/ask-timers.ts); any Code tab also quiets a finished turn's
+ * notice (workspace/review-notice.ts).
  */
 import type { PrismaClient } from "@prisma/client";
 import { CODE_THREAD_PREFIX } from "./node-tasks.js";
@@ -21,25 +22,50 @@ export async function watchThread(userId: string, threadId: string): Promise<boo
   return !before;
 }
 
-const presentKey = (userId: string) => `code:present:${userId}`;
+/** Where on Code a browser tab is: the Agents tab (`/code`, its threads and sessions) or a folder's editor window. */
+export type CodeSurface = "agents" | "editor";
+
+const tabsKey = (userId: string) => `code:present-tabs:${userId}`;
+const tabKey = (userId: string, tab: string) => `code:present:${userId}:${tab}`;
 
 /**
- * The person has the Code tab in front of them (any thread, or its Welcome): the web says so every 20 s while
- * the tab is visible (`POST /api/agent/code-presence`). While it lasts, a thread's finished turn does not
- * notify (workspace/review-notice.ts): the thread list shows it.
+ * One browser tab of Code is in front of the person (`present`), or no longer. Each tab says so every 20 s
+ * while visible (`POST /api/agent/code-presence`), under its own id, so one tab closing leaves another's
+ * mark. While any mark lasts, a thread's finished turn does not notify (workspace/review-notice.ts): the
+ * thread list shows it. Only the Agents tab holds a thread's ask there first (`onAgentsTab`).
  */
-export async function markCodePresent(userId: string, present: boolean): Promise<void> {
-  if (present) await redis.set(presentKey(userId), "1", "EX", WATCH_TTL_SECONDS + 5);
-  else await redis.del(presentKey(userId));
+export async function markCodePresent(userId: string, present: boolean, tab = "page", surface: CodeSurface = "agents"): Promise<void> {
+  if (present) {
+    await redis.set(tabKey(userId, tab), surface, "EX", WATCH_TTL_SECONDS + 5);
+    await redis.sadd(tabsKey(userId), tab);
+  } else {
+    await redis.del(tabKey(userId, tab));
+    await redis.srem(tabsKey(userId), tab);
+  }
 }
 
-/** Whether the person is on the Code tab now. Never throws: without Redis they are not. */
-export async function onCodeTab(userId: string): Promise<boolean> {
+/** Where the person's Code tabs are now, one entry per tab whose mark lasts; marks that ran out are let go. */
+async function presentSurfaces(userId: string): Promise<string[]> {
   try {
-    return Boolean(await redis.get(presentKey(userId)));
+    const tabs = await redis.smembers(tabsKey(userId));
+    if (!tabs.length) return [];
+    const surfaces = await redis.mget(...tabs.map((tab) => tabKey(userId, tab)));
+    const gone = tabs.filter((_, index) => !surfaces[index]);
+    if (gone.length) await redis.srem(tabsKey(userId), ...gone);
+    return surfaces.filter((surface): surface is string => Boolean(surface));
   } catch {
-    return false;
+    return [];
   }
+}
+
+/** Whether the person has Code in front of them now, in any tab. Never throws: without Redis they do not. */
+export async function onCodeTab(userId: string): Promise<boolean> {
+  return (await presentSurfaces(userId)).length > 0;
+}
+
+/** Whether a tab of the person's is on the Agents tab now (not only a folder's editor window). Never throws. */
+export async function onAgentsTab(userId: string): Promise<boolean> {
+  return (await presentSurfaces(userId)).includes("agents");
 }
 
 /** The thread is closed. True when it was open. */
