@@ -7,7 +7,9 @@ import { CLOUD_OFFERS, isCloudAgent, MAX_RUN_PROFILES, runPlaceProblem, type Run
 import { confirmAction } from "@/components/ask-dialog";
 import { api } from "@/lib/api";
 import { agentFields, canAddProfile, defaultProfile, newProfileId, profileAgent, profileSummary, quickProfile, removeProfile } from "@/lib/run-profiles";
+import { desktopShell } from "@/lib/desktop-param";
 import { TEAM_OFF, teamIsOn, teamToSend } from "@/lib/roles";
+import { profileTeamBlock, type TeamBlock } from "@/lib/team-assign";
 import { useHostCode, useModuleOn } from "@/lib/use-module";
 import { AgentPicker, TuningPicker, agentOptions, modelOf, type PickerAgent } from "../agent/agent-picker";
 import { TeamPicker, useTeamRoles } from "../agent/team-picker";
@@ -174,7 +176,13 @@ function ProfileEditor({ profile, onChange }: { profile: RunProfile; onChange: (
             <div className="mb-1 font-medium text-muted">Connected-app tools</div>
             <ToolsPicker scope="profile" variant="field" value={profile.toolsOff ?? []} onChange={(toolsOff) => set({ toolsOff: toolsOff.length ? toolsOff : undefined })} />
           </div>
-          <ProfileTeam profile={profile} agents={agents} computer={device?.name ?? null} onChange={(team) => set({ team })} />
+          <ProfileTeam
+            profile={profile}
+            agents={agents}
+            computer={device?.name ?? null}
+            blocked={devices.data ? profileTeamBlock(profile, { computer: device ? { name: device.name, capabilities: device.capabilities } : null, local: desktopShell() && devices.data.serverRunner }) : null}
+            onChange={(team) => set({ team })}
+          />
           <SecretNames profile={profile} onChange={(secrets) => set({ secrets: secrets.length ? secrets : undefined })} />
         </>
       )}
@@ -183,14 +191,17 @@ function ProfileEditor({ profile, onChange }: { profile: RunProfile; onChange: (
   );
 }
 
-/** The team runs with this profile start with (Assign's Team row and Quick assign); none without roles or in a space shared with you. */
-function ProfileTeam({ profile, agents, computer, onChange }: { profile: RunProfile; agents: PickerAgent[]; computer: string | null; onChange: (team: TeamChoice | undefined) => void }) {
+/**
+ * The team runs with this profile start with (Assign's Team row and Quick assign); none without roles or in a space
+ * shared with you. Off, with the reason, for a profile whose team cannot work as saved (lib/team-assign.ts).
+ */
+function ProfileTeam({ profile, agents, computer, blocked, onChange }: { profile: RunProfile; agents: PickerAgent[]; computer: string | null; blocked: TeamBlock | null; onChange: (team: TeamChoice | undefined) => void }) {
   const roles = useTeamRoles();
   if (!roles.length) return null;
   return (
     <div data-testid="profile-team">
       <div className="mb-1 font-medium text-muted">Team</div>
-      <TeamPicker scope="profile" variant="field" value={profile.team ?? TEAM_OFF} onChange={(next) => onChange(teamIsOn(next, roles) ? teamToSend(next, roles) : undefined)} roles={roles} agents={agents} computer={computer} />
+      <TeamPicker scope="profile" variant="field" value={profile.team ?? TEAM_OFF} onChange={(next) => onChange(teamIsOn(next, roles) ? teamToSend(next, roles) : undefined)} roles={roles} agents={agents} computer={computer} blocked={blocked} />
     </div>
   );
 }

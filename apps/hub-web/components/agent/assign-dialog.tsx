@@ -19,11 +19,11 @@ import { useToast } from "../toast";
 import { BetaTag, Dialog, InfoTip, Spinner, Toggle, cx } from "../ui";
 import { activeComputer } from "../settings/subscriptions";
 import { AgentPicker, TuningPicker, agentOptions, choiceLabel, modelOf, type AgentChoice } from "./agent-picker";
-import { TeamPicker, useTeamRoles } from "./team-picker";
+import { TeamPicker, useTeamRoles, useTeamRolesLoading } from "./team-picker";
 import { ToolsPicker } from "./tools-picker";
 import { plural } from "@/lib/format";
 import { TEAM_OFF, teamIsOn, teamMembers, teamToSend } from "@/lib/roles";
-import { assignTeamBlock, teamFolderFor } from "@/lib/team-assign";
+import { assignTeamBlock, projectFolderFor, teamFolderFor } from "@/lib/team-assign";
 import { CloudPlaceFields, CloudRunNote, CloudSetupNote } from "./cloud-run";
 import { cleanCloudPlace, cloudBlocker, cloudSetupNeed, cloudStarters, suggestedCloudAgent } from "@/lib/cloud-runs";
 import { FolderPicker } from "../code/folder-picker";
@@ -280,7 +280,11 @@ export function ProfileBar({
   );
 }
 
-type Blocker = { text: string; field: "task" | "run-on" | "place" | "branch" | "mode" | "pull-request" | "agent" };
+/** The shared-folder list's entry for the task's project folder, which a team works in by its path (a shared folder's name has no slash). */
+const PROJECT_FOLDER = "/project";
+const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+
+type Blocker = { text: string; field: "task" | "run-on" | "place" | "branch" | "mode" | "pull-request" | "agent" | "team" };
 
 function folderProblem(folder: string, check: { ok: boolean; text: string } | null): string {
   if (check && !check.ok) return check.text;
@@ -331,6 +335,8 @@ export function assignBlocker(form: {
    * it. Anything else goes as a one-off choice, which a computer that is away queues.
    */
   savedPlace?: boolean;
+  /** A team works in this folder on the computer, by its path (the project's folder needs no shared name). */
+  teamFolder?: string | null;
 }): Blocker | null {
   if (!form.taskId) return { text: "Choose a task first.", field: "task" };
   if (form.savedPlace && form.runOn && form.runOn !== "server" && !form.device) return { text: "This profile's computer is no longer paired. Choose another computer.", field: "run-on" };
@@ -348,7 +354,7 @@ export function assignBlocker(form: {
       : { text: "Code runs on one of your computers. Pair one in Settings → Devices first.", field: "run-on" };
   }
   if (form.place === "continue" && !form.continueFrom) return { text: "Choose the earlier task to continue.", field: "place" };
-  if (form.place === "folder" && form.device && !form.folderLabel) {
+  if (form.place === "folder" && form.device && !form.folderLabel && !form.teamFolder) {
     return form.device.folders
       ? { text: `Choose a folder ${form.device.name} has shared.`, field: "place" }
       : { text: `${form.device.name} has not shared a folder yet. Choose a folder to share.`, field: "place" };
@@ -503,6 +509,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
   const kind: "research" | "code" = codeRun ? "code" : "research";
   // Teams are the space owner's: none in a space shared with you.
   const roleList = useTeamRoles(open);
+  const rolesLoading = useTeamRolesLoading(open);
 
   // Earlier runs to continue: on the chosen computer (its folders are there), or on this server.
   const checkouts = useQuery({
@@ -557,8 +564,13 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
         branch: prBranch,
       })
     : null;
+  // A team works only in a folder chosen under Where it works; the task's project folder on this computer is offered there.
+  const teamFolder = teamFolderFor({ place, folder });
+  const teamWanted = teamRow && teamIsOn(team, roleList);
+  const projectFolder = teamWanted ? projectFolderFor({ projectId: task.data?.task.projectId, deviceId: selectedDevice?.id ?? null, projects: codeProjects.data?.projects ?? [] }) : null;
+  // The roles, and the project's folders while a folder is still to choose: until they are in, the row cannot say whether the team works, and Assign waits.
+  const teamLoading = team.on && team.roleIds.length > 0 && (rolesLoading || (teamRow && codeProjects.isLoading && place === "folder" && !teamFolder));
   // Why the chosen team cannot work on this run as chosen; the server refuses the same (lib/team-assign.ts).
-  const teamFolder = teamFolderFor({ place, folder, projectId: task.data?.task.projectId, deviceId: selectedDevice?.id ?? null, projects: codeProjects.data?.projects ?? [] });
   const teamBlock = teamRow
     ? assignTeamBlock({
         engine: codeEngine,
@@ -572,6 +584,19 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
       })
     : null;
   const teamOn = teamRow && !teamBlock && teamIsOn(team, roleList);
+  // The task's project folder, filled in under Where it works for a team once per computer: shown there, so it is the person's choice.
+  const offered = useRef("");
+  useEffect(() => {
+    if (!open) {
+      offered.current = "";
+      return;
+    }
+    const key = `${runOn}:${projectFolder ?? ""}`;
+    if (place !== "folder" || !projectFolder || folder.trim() || folderLabel || offered.current === key) return;
+    offered.current = key;
+    setFolder(projectFolder);
+    setFolderCheck(null);
+  }, [open, place, projectFolder, folder, folderLabel, runOn]);
   // A profile keeps its team unless it can never lead one (Ensemble's agent, the agent's cloud or its app); a reason of this run only leaves it be.
   const teamFits = teamRow && Boolean(codeEngine) && !cloudPick && !appMode;
 
@@ -585,7 +610,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
   const fields: ProfileFields = {
     kind: "code",
     deviceId: runOn === "server" ? null : runOn,
-    place: place === "folder" ? { kind: "folder", label: selectedDevice || runOn !== "server" ? folderLabel : folder.split(/[\\/]/).filter(Boolean).at(-1) ?? "", ...(folder ? { path: folder } : {}) } : place === "continue" ? activeProfile?.place : { kind: "checkout" },
+    place: place === "folder" ? { kind: "folder", label: selectedDevice || runOn !== "server" ? folderLabel || (folder ? folderName(folder) : "") : folderName(folder), ...(folder ? { path: folder } : {}) } : place === "continue" ? activeProfile?.place : { kind: "checkout" },
     ...agentFields(agent),
     branchMode: branchMode === "new" ? "new" : "as-is",
     delivery: prOn ? "commit" : delivery,
@@ -725,6 +750,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
     ? { text: (settings.error ?? computers.error)!.message, field: "run-on" }
     : !settings.data || !computers.data ? { text: "Loading run profiles and computers…", field: "run-on" }
     : !taskId ? { text: "Choose a task first.", field: "task" }
+    : teamLoading && !cloudPick ? { text: "Loading the team…", field: "team" }
     : cloudPick && !starters.length
       ? (() => {
           const need = cloudSetupNeed(devices);
@@ -750,6 +776,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
     engine: codeEngine,
     local: desktopShell() && serverRunner,
     pullRequest: prNotices ? pullRequestProblem(prNotices) : null,
+    teamFolder: teamOn ? teamFolder : null,
   });
   const invalid = Boolean(blocker);
 
@@ -818,7 +845,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
         });
         if (selectedDevice) {
           // Only the profile's saved folder, unchanged, goes as its place; a folder picked here is a one-off choice, as it always was.
-          Object.assign(input, { useCredentials: false, ...(place === "folder" ? (usesSavedFolder && savedFolder ? { place: savedFolder } : { folderLabel }) : {}), ...(profileSecrets.length ? { secrets: profileSecrets } : {}) });
+          Object.assign(input, { useCredentials: false, ...(place === "folder" ? (usesSavedFolder && savedFolder ? { place: savedFolder } : folderLabel ? { folderLabel } : {}) : {}), ...(profileSecrets.length ? { secrets: profileSecrets } : {}) });
         } else {
           Object.assign(input, { useCredentials: credentials, ...(place === "folder" ? { folder } : {}) });
         }
@@ -888,7 +915,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
   }, [attention]);
   /** Assign pressed while something is missing: bring that field into view and focus it. */
   const reveal = (reason: Blocker) => {
-    if (["branch", "pull-request"].includes(reason.field)) setMore(true);
+    if (["branch", "pull-request", "team"].includes(reason.field)) setMore(true);
     window.setTimeout(() => {
       const field = body.current?.querySelector<HTMLElement>(`[data-assign-field="${reason.field}"]`);
       field?.scrollIntoView?.({ block: "center", behavior: "smooth" });
@@ -921,7 +948,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
     !network && !prOn && !cloudPick ? "internet off" : null,
     outside && !cloudPick ? `outside: ${outside}` : null,
     toolsOff.length && !cloudPick ? "some apps off" : null,
-    teamRow && teamIsOn(team, roleList) ? (teamBlock ? "Team · off for this run" : `Team · ${plural(teamMembers(team, roleList).length, "role")}`) : null,
+    teamLoading ? "Team · loading" : teamRow && teamIsOn(team, roleList) ? (teamBlock ? "Team · off for this run" : `Team · ${plural(teamMembers(team, roleList).length, "role")}`) : null,
     appMode ? `opens in ${chosen?.name ?? "its app"}` : null,
   ].filter(Boolean);
 
@@ -1106,12 +1133,13 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
           </div>
         ) : codeRun ? (
           <div {...attentionProps("place")}>
-            <Label tip="Its own checkout: a new folder in your Ensemble workspace; the agent clones or creates what the task needs. Continue an earlier task: that folder, and the same agent picks up its own conversation from it.">Where it works</Label>
+            <Label tip="Its own checkout: a new folder in your Ensemble workspace; the agent clones or creates what the task needs. Continue an earlier task: that folder, and the same agent picks up its own conversation from it. A team works only in a folder you choose here.">Where it works</Label>
             <Segmented
               value={place}
               onChange={(next) => {
                 setPlace(next);
-                if (next === "folder") setPickingFolder(true);
+                // With a team, the task's project folder is shown there to choose; otherwise the picker opens.
+                if (next === "folder" && !(teamWanted && !folder.trim() && !folderLabel && (projectFolder || codeProjects.isLoading))) setPickingFolder(true);
               }}
               label="Where it works"
               options={[
@@ -1145,8 +1173,19 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
                 {selectedDevice ? (
                   <>
                     <div className="flex gap-2">
-                      <select aria-label="Shared folder" value={folderLabel} onChange={(event) => { setFolderLabel(event.target.value); setFolder(""); }} className="field min-w-0 flex-1" disabled={!selectedDevice.folders.length}>
-                        <option value="">{selectedDevice.folders.length ? `Choose a folder ${computerName(selectedDevice?.name)} has shared…` : `${computerName(selectedDevice?.name)} has not shared a folder yet`}</option>
+                      <select
+                        aria-label="Shared folder"
+                        value={folderLabel || (projectFolder && folder === projectFolder ? PROJECT_FOLDER : "")}
+                        onChange={(event) => {
+                          const project = event.target.value === PROJECT_FOLDER && projectFolder;
+                          setFolderLabel(project ? "" : event.target.value);
+                          setFolder(project || "");
+                        }}
+                        className="field min-w-0 flex-1"
+                        disabled={!selectedDevice.folders.length && !projectFolder}
+                      >
+                        <option value="">{selectedDevice.folders.length || projectFolder ? `Choose a folder ${computerName(selectedDevice?.name)} has shared…` : `${computerName(selectedDevice?.name)} has not shared a folder yet`}</option>
+                        {projectFolder ? <option value={PROJECT_FOLDER}>{folderName(projectFolder)} · the project's folder</option> : null}
                         {folderLabel && !selectedDevice.folders.includes(folderLabel) ? <option value={folderLabel}>{folderLabel} (not shared)</option> : null}
                         {selectedDevice.folders.map((label) => (
                           <option key={label} value={label}>{label}{folderKinds[label] === "repo" ? " · repository" : ""}</option>
@@ -1246,10 +1285,10 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
                   <ToolsPicker scope="run" variant="field" value={toolsOff} onChange={setToolsOff} />
                 </div>
               ) : null}
-              {teamRow ? (
-                <div data-testid="assign-team">
-                  <Label tip="The lead plans the task and hands steps to these roles, each in its own thread on the same computer. Starts from the run profile; a change here is for this run only.">Team</Label>
-                  <TeamPicker scope="run" variant="field" value={team} onChange={setTeam} roles={roleList} agents={agents} computer={agentWhere} blocked={teamBlock} />
+              {teamRow || teamLoading ? (
+                <div data-testid="assign-team" {...attentionProps("team")}>
+                  <Label tip="The lead plans the task and hands steps to these roles, each in its own thread on the same computer, in the folder chosen under Where it works. Starts from the run profile; a change here is for this run only.">Team</Label>
+                  <TeamPicker scope="run" variant="field" value={team} onChange={setTeam} roles={roleList} agents={agents} computer={agentWhere} blocked={teamBlock} loading={teamLoading} />
                 </div>
               ) : null}
               <div>

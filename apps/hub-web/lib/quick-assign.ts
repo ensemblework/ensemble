@@ -2,6 +2,7 @@ import { runPlaceProblem, type RunProfile } from "@ensemble/shared-types";
 import { api, type AssignInput } from "./api";
 import { engineAssign } from "./engine-models";
 import { defaultProfile, quickProfile } from "./run-profiles";
+import { profileLeadsTeam } from "./team-assign";
 
 export function quickAssignInput(taskId: string, profile: RunProfile, options: { guest?: boolean } = {}): AssignInput {
   const engine = profile.engine;
@@ -25,8 +26,9 @@ export function quickAssignInput(taskId: string, profile: RunProfile, options: {
     // The saved secrets the profile names: the run gets only those on the computer.
     ...(profile.secrets?.length ? { secrets: profile.secrets } : {}),
     ...(profile.toolsOff?.length ? { toolsOff: profile.toolsOff } : {}),
-    // The profile's team, as the full dialog starts with it; a team is the space owner's, so none in a space shared with you.
-    ...(profile.team?.on && profile.team.roleIds.length && !options.guest ? { team: profile.team } : {}),
+    // The profile's team, as the full dialog starts with it: none for a profile that can never lead one (Ensemble's
+    // agent, the agent's cloud), and none in a space shared with you, as a team is the space owner's.
+    ...(profile.team?.on && profile.team.roleIds.length && profileLeadsTeam(profile) && !options.guest ? { team: profile.team } : {}),
     // The server makes the rest consistent: commits allowed, the internet on.
     ...(profile.pullRequest ? { pullRequest: { base: profile.pullRequest.base, merge: profile.pullRequest.merge }, delivery: "commit" as const, network: true } : {}),
   };

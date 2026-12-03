@@ -105,7 +105,7 @@ test("as a form field the team reads Off, or the number of roles and their names
 test("Assign › More options › Team starts from the run profile, is for this run, and goes with the assignment", async () => {
   const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
   const sent: Array<{ path: string; body: Record<string, unknown> }> = [];
-  const profile = RunProfile.parse({ id: "p1", name: "Default", engine: "claude-code", deviceId: "device-1", team: { on: true, roleIds: ["lead", "b"] } });
+  const profile = RunProfile.parse({ id: "p1", name: "Default", engine: "claude-code", deviceId: "device-1", place: { kind: "folder", label: "app", path: "/work/app" }, team: { on: true, roleIds: ["lead", "b"] } });
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
@@ -115,7 +115,7 @@ test("Assign › More options › Team starts from the run profile, is for this 
     }
     if (path === "/api/settings") return json({ settings: Settings.parse({ runProfiles: [profile], defaultRunProfileId: "p1" }) });
     if (path === "/api/tasks/task-1") return json({ task: { id: "task-1", title: "Add retries to the API client", status: "todo", complexity: "medium", projectId: "project-1" } });
-    if (path === "/api/devices") return json({ serverRunner: false, devices: [{ id: "device-1", name: "Studio Mac", platform: "macos", appVersion: "cli-0.9.0", capabilities: { engines: [...CODE_ENGINES], codeAgent: 2, team: 1 }, folders: [], lastSeenAt: null, createdAt: at }] });
+    if (path === "/api/devices") return json({ serverRunner: false, devices: [{ id: "device-1", name: "Studio Mac", platform: "macos", appVersion: "cli-0.9.0", capabilities: { engines: [...CODE_ENGINES], codeAgent: 2, team: 1 }, folders: ["app"], online: true, lastSeenAt: null, createdAt: at }] });
     if (path === "/api/subscriptions") return json({ preferred: null, computers: [{ id: "device-1", name: "Studio Mac", platform: "macos", local: false, online: true, lastSeenAt: null, appVersion: "cli-0.9.0", ready: true, agents: [CLAUDE, CODEX] }] });
     if (path === "/api/roles") return json({ roles: ROLES });
     if (path === "/api/agent/projects") return json({ projects: [{ id: "project-1", name: "App", folder: "/work/app", deviceId: "device-1", team: null, threads: 0, at }] });
@@ -135,7 +135,7 @@ test("Assign › More options › Team starts from the run profile, is for this 
     await act(async () => button("More options").click());
     await settle();
     const row = document.querySelector<HTMLElement>('[data-testid="assign-team"]')!;
-    assert.ok(row, "a Team row for a coding agent on a computer, in the task's project folder there");
+    assert.ok(row, "a Team row for a coding agent on a computer, in the profile's folder there");
     assert.equal(row.querySelector('[data-testid="team-picker-blocked"]'), null);
     assert.equal(row.querySelector('[data-testid="team-picker"]')?.textContent?.trim(), "1 role · Builder");
     await act(async () => row.querySelector<HTMLButtonElement>('[data-testid="team-picker"]')!.click());
@@ -285,7 +285,7 @@ test("in a space shared with you there is no team to choose: no Team picker, and
 });
 
 /** Assign for a task with the run profile given: what it sends, and the Team row's state. */
-async function assignWith(input: { profile: Record<string, unknown>; capabilities?: Record<string, unknown>; projectFolder?: string | null; serverRunner?: boolean }, check: (helpers: { row: () => HTMLElement | null; button: (text: string) => HTMLButtonElement | undefined; sent: Array<{ path: string; body: Record<string, unknown> }> }) => Promise<void>) {
+async function assignWith(input: { profile: Record<string, unknown>; capabilities?: Record<string, unknown>; projectFolder?: string | null; serverRunner?: boolean; projects?: Promise<void> }, check: (helpers: { row: () => HTMLElement | null; button: (text: string) => HTMLButtonElement | undefined; sent: Array<{ path: string; body: Record<string, unknown> }> }) => Promise<void>) {
   const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
   const sent: Array<{ path: string; body: Record<string, unknown> }> = [];
   const profile = RunProfile.parse({ id: "p1", name: "Default", engine: "claude-code", deviceId: "device-1", team: { on: true, roleIds: ["lead", "b"] }, ...input.profile });
@@ -301,7 +301,10 @@ async function assignWith(input: { profile: Record<string, unknown>; capabilitie
     if (path === "/api/devices") return json({ serverRunner: input.serverRunner ?? false, devices: [{ id: "device-1", name: "Studio Mac", platform: "macos", appVersion: "cli-0.9.0", capabilities: { engines: [...CODE_ENGINES], ...(input.capabilities ?? { codeAgent: 2, team: 1 }) }, folders: ["app"], online: true, lastSeenAt: null, createdAt: at }] });
     if (path === "/api/subscriptions") return json({ preferred: null, computers: [{ id: "device-1", name: "Studio Mac", platform: "macos", local: false, online: true, lastSeenAt: null, appVersion: "cli-0.9.0", ready: true, agents: [CLAUDE, CODEX] }] });
     if (path === "/api/roles") return json({ roles: ROLES });
-    if (path === "/api/agent/projects") return json({ projects: input.projectFolder === undefined ? [] : [{ id: "project-1", name: "App", folder: input.projectFolder, deviceId: "device-1", team: null, threads: 0, at }] });
+    if (path === "/api/agent/projects") {
+      await input.projects;
+      return json({ projects: input.projectFolder === undefined ? [] : [{ id: "project-1", name: "App", folder: input.projectFolder, deviceId: "device-1", team: null, threads: 0, at }] });
+    }
     return json({ error: "not found" }, 404);
   }) as typeof fetch;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
@@ -336,10 +339,21 @@ test("Assign's Team row is off with a one-line reason where a team cannot work, 
     assert.ok(blocked, "the row is there, off");
     assert.equal(blocked.querySelector("button")!.disabled, true);
     assert.equal(blocked.querySelector("button")!.getAttribute("aria-label"), "Team, off");
-    assert.match(blocked.textContent ?? "", /Teams work in a folder\./);
+    assert.match(blocked.textContent ?? "", /Teams work in a folder you choose\./);
     assert.ok(blocked.querySelector('[aria-label="Why the team is off"]'), "the fix is in its ⓘ");
     await assignNow();
     assert.equal(sent.find((call) => call.path === "/api/agent/assign")?.body.team, undefined, "no team the server would refuse");
+  });
+  // Its own checkout never becomes the project's folder: the row is off, and its ⓘ says where to choose one.
+  await assignWith({ profile: {}, projectFolder: "/work/app" }, async ({ row, sent }) => {
+    const blocked = row()!.querySelector<HTMLElement>('[data-testid="team-picker-blocked"]')!;
+    assert.match(blocked.textContent ?? "", /^Off\s*Teams work in a folder you choose\.$/);
+    await act(async () => blocked.querySelector<HTMLButtonElement>('[aria-label="Why the team is off"]')!.click());
+    assert.equal(document.querySelector('[role="tooltip"]')?.textContent, "Pick “A folder on Studio Mac” under Where it works.");
+    await assignNow();
+    const body = sent.find((call) => call.path === "/api/agent/assign")?.body;
+    assert.equal(body?.team, undefined);
+    assert.equal(body?.folder, undefined, "and the project's folder does not go in its place");
   });
   // An older computer.
   await assignWith({ profile: {}, capabilities: { codeAgent: 2 }, projectFolder: "/work/app" }, async ({ row }) => {
@@ -360,9 +374,74 @@ test("with a folder on the computer, Assign sends the team and the folder's path
     assert.deepEqual(body?.team, { on: true, roleIds: ["lead", "b"] });
     assert.deepEqual(body?.place, { kind: "folder", label: "app", path: "/work/app" }, "the profile's saved folder, with its path");
   });
-  await assignWith({ profile: {}, projectFolder: "/work/app" }, async ({ row, sent }) => {
-    assert.equal(row()!.querySelector('[data-testid="team-picker-blocked"]'), null, "the task's project folder on that computer");
+  // A folder on the computer, showing the task's project folder there: the person's choice, sent by its path.
+  await assignWith({ profile: {}, projectFolder: "/work/app" }, async ({ row, button, sent }) => {
+    await act(async () => button("A folder on Studio Mac")!.click());
+    await settle();
+    assert.equal(document.querySelector(".folder-picker-dialog"), null, "the project's folder is shown, not the picker");
+    const shared = document.querySelector<HTMLSelectElement>('select[aria-label="Shared folder"]')!;
+    assert.equal(shared.selectedOptions[0]?.textContent, "app · the project's folder");
+    assert.equal(row()!.querySelector('[data-testid="team-picker-blocked"]'), null);
     await assignNow();
-    assert.equal(sent.find((call) => call.path === "/api/agent/assign")?.body.deviceId, "device-1");
+    const body = sent.find((call) => call.path === "/api/agent/assign")?.body;
+    assert.deepEqual([body?.deviceId, body?.folder, body?.folderLabel], ["device-1", "/work/app", undefined]);
+    assert.deepEqual(body?.team, { on: true, roleIds: ["lead", "b"] });
   });
+});
+
+test("while the roles or the project's folders load, the Team row says so and Assign waits for them", async () => {
+  let release = () => {};
+  const projects = new Promise<void>((resolve) => { release = resolve; });
+  await assignWith({ profile: { place: { kind: "folder", label: "app" } }, projectFolder: "/work/app", projects }, async ({ row, sent }) => {
+    try {
+      assert.ok(row()!.querySelector('[data-testid="team-picker-loading"]'), "the row waits");
+      assert.match(row()!.textContent ?? "", /Loading the team…/);
+      await assignNow();
+      assert.equal(sent.find((call) => call.path === "/api/agent/assign"), undefined, "Assign waits rather than send the run without its team");
+      assert.match(document.body.textContent ?? "", /Loading the team…/);
+    } finally {
+      release();
+    }
+    await settle();
+    assert.equal(row()!.querySelector('[data-testid="team-picker-loading"]'), null);
+  });
+});
+
+test("Settings › a run profile's Team is off with the reason where the profile as saved cannot lead one", async () => {
+  const { RunProfilesSection } = await import("../settings/run-profiles.js");
+  const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (request: RequestInfo | URL) => {
+    const path = String(request);
+    if (path === "/api/devices") return json({ serverRunner: false, devices: [{ id: "device-1", name: "Studio Mac", platform: "macos", appVersion: "cli-0.9.0", capabilities: { engines: [...CODE_ENGINES], codeAgent: 2, team: 1 }, folders: ["app"], online: true, lastSeenAt: null, createdAt: at }] });
+    if (path === "/api/subscriptions") return json({ preferred: null, computers: [] });
+    if (path === "/api/roles") return json({ roles: ROLES });
+    return json({ error: "not found" }, 404);
+  }) as typeof fetch;
+  const show = async (profile: Record<string, unknown>) => {
+    const settings = Settings.parse({ runProfiles: [RunProfile.parse({ id: "p1", name: "Live", engine: "claude-code", deviceId: "device-1", team: { on: true, roleIds: ["lead", "b"] }, ...profile })], defaultRunProfileId: "p1" });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+    client.setQueryData(["shell"], { modules: "code,runs,skills,workspace" });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    await act(async () => root.render(<QueryClientProvider client={client}><RunProfilesSection settings={settings} patch={() => {}} /></QueryClientProvider>));
+    await settle();
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent?.trim().startsWith("Live"))!.click());
+    await settle();
+    const field = document.querySelector<HTMLElement>('[data-testid="profile-team"]');
+    const text = field?.querySelector('[data-testid="team-picker-blocked"]')?.textContent ?? (field?.querySelector('[data-testid="team-picker"]') ? "on" : null);
+    await act(async () => root.unmount());
+    host.remove();
+    client.clear();
+    return text;
+  };
+  try {
+    assert.equal(await show({ place: { kind: "folder", label: "app", path: "/work/app" } }), "on", "a coding agent in a folder on a computer that runs teams");
+    assert.match((await show({ engine: "ensemble", model: "openai::gpt-6", deviceId: null }))!, /Ensemble's agent works alone\./);
+    assert.match((await show({ deviceId: null, place: { kind: "folder", label: "app", path: "/srv/app" } }))!, /Teams work on one of your computers\./, "This server on the web");
+    assert.match((await show({}))!, /Teams work in a folder you choose\./, "its own checkout");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

@@ -9,7 +9,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, ChevronDown, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { ENGINE_LABELS, type CodeEngine, type TeamChoice } from "@ensemble/shared-types";
-import { InfoTip, Popover, Toggle, cx } from "@/components/ui";
+import { InfoTip, Popover, Spinner, Toggle, cx } from "@/components/ui";
 import { useSpaceAccess } from "@/lib/access";
 import { api } from "@/lib/api";
 import { plural } from "@/lib/format";
@@ -48,6 +48,13 @@ export function useTeamRoles(enabled = true): RoleRecord[] {
   return owner ? (roles.data?.roles ?? NO_ROLES) : NO_ROLES;
 }
 
+/** Whether the roles a team is made of are still on their way (`useTeamRoles` gives none until then). */
+export function useTeamRolesLoading(enabled = true): boolean {
+  const access = useSpaceAccess();
+  const owner = access.ready && !access.guest;
+  return useRoles(enabled && owner).isLoading || (enabled && !access.ready);
+}
+
 export function TeamPicker({
   value,
   onChange,
@@ -58,6 +65,7 @@ export function TeamPicker({
   computer,
   onClose,
   blocked,
+  loading,
 }: {
   value: TeamChoice;
   onChange: (next: TeamChoice) => void;
@@ -72,12 +80,25 @@ export function TeamPicker({
   onClose?: () => void;
   /** Why the team cannot work on this run as chosen (lib/team-assign.ts): the field is off, with the reason under it. */
   blocked?: TeamBlock | null;
+  /** What decides whether the team works here is still loading: the field waits, and says so. */
+  loading?: boolean;
 }) {
   const access = useSpaceAccess();
   const members = teamMembers(value, roles);
   const on = teamIsOn(value, roles);
   const label = teamLabel(value, roles);
   if (access.guest) return null;
+  if (loading && variant === "field") {
+    return (
+      <div data-testid="team-picker-loading">
+        <button type="button" disabled aria-disabled="true" aria-busy="true" className="field flex h-9 w-full cursor-wait items-center gap-2 px-2.5 text-left text-[13px] text-muted" aria-label="Team, loading">
+          <Spinner size={13} />
+          <span className="min-w-0 flex-1 truncate">Loading the team…</span>
+          <ChevronDown size={13} className="shrink-0 text-faint" aria-hidden />
+        </button>
+      </div>
+    );
+  }
   if (blocked && variant === "field") {
     return (
       <div data-testid="team-picker-blocked">
