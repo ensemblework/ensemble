@@ -739,8 +739,31 @@ export type AddLibrarySkillsResult = {
   errors: Array<{ index: number; error: string }>;
 };
 
+/** Where a task's team stands (hub-api roles/team-assign.ts): at work, waiting for the person, paused, or settled. */
+export type TaskTeamState = "queued" | "working" | "needs_you" | "paused" | "done" | "failed" | "stopped";
+
+/** The newest team working on a task: its lead's Agents thread, how it stands, the lead's latest turn and the links its runs made. */
+export type TaskTeam = {
+  threadId: string;
+  title: string;
+  deviceId: string | null;
+  deviceName: string | null;
+  folder: string | null;
+  state: TaskTeamState;
+  roles: { total: number; working: number; needsYou: number; names: string[] };
+  lead: AgentJob & { reviewId: string | null };
+  results: Array<{ kind: string; url: string }>;
+  createdAt: string;
+};
+
 export type RunSummary = {
   sourceRunId?: string | null;
+  /** A role's step: the run of the lead's turn that handed it out, which Runs nests it under. */
+  parentRunId?: string | null;
+  /** The role a team's step ran as. */
+  role?: string | null;
+  /** A lead's turn of a team. */
+  team?: boolean;
   id: string;
   taskId: string;
   title: string;
@@ -913,6 +936,8 @@ export type AgentJob = {
   /** The owner's minutes limit for the run; null: none. */
   maxMinutes: number | null;
   continueFromJobId: string | null;
+  /** The lead's turn that handed this step to a role (a team's child run); Runs nests it there. */
+  parentJobId?: string | null;
   /** Carrying on a run cut off when its computer restarted: why, and which carry-on of how many. */
   resume?: { reason: string; attempt: number; of: number } | null;
   /** The agent session the computer chose to continue because it fit the task, and why. */
@@ -2059,7 +2084,8 @@ export const api = bindClient({
   restoreRun: (id: string) => post<void>(`/api/runs/${id}/restore`),
   /** Live jobs only: Runs shows stopped and finished work in its history. */
   workspace: () => get<WorkspaceBoard>("/api/workspace?live=1"),
-  assign: (data: AssignInput) => post<{ jobId: string }>("/api/agent/assign", data),
+  /** `threadId`: the task went to a team, whose lead works in that Agents thread (`jobId` is the lead's first turn). */
+  assign: (data: AssignInput) => post<{ jobId: string; threadId?: string }>("/api/agent/assign", data),
   /** Every thread of the Code tab's agent, newest first (each with its place). */
   codeThreads: () => get<{ threads: CodeThread[] }>("/api/agent/threads"),
   /** The threads deleted in the last 7 days, the Bin. */
@@ -2107,7 +2133,7 @@ export const api = bindClient({
   forkCodeThread: (id: string, data: { jobId: string; turn: Omit<AssignInput, "taskId"> }) => post<{ thread: Pick<CodeThread, "id" | "title" | "createdAt" | "updatedAt">; jobId: string }>(`/api/agent/threads/${id}/fork`, data),
   /** Keeps a finished turn's reply in Ensemble (a page, a task, meeting notes or a deliverable), marked as the agent's. */
   keepCodeTurn: (threadId: string, data: { jobId: string } & KeepTarget) => post<{ page: KeptPage }>(`/api/agent/threads/${threadId}/save`, data),
-  taskJobs: (taskId: string) => get<{ jobs: AgentJob[] }>(`/api/agent/jobs${qs({ taskId })}`),
+  taskJobs: (taskId: string) => get<{ jobs: AgentJob[]; team?: TaskTeam | null }>(`/api/agent/jobs${qs({ taskId })}`),
   job: (id: string) =>
     get<{ job: AgentJob & { instructions: string; networkAccess: boolean; sandbox?: Partial<SandboxCaps> & { effective: boolean; where?: "device" | "server" } }; events: JobEvent[]; log?: string }>(`/api/agent/jobs/${id}`),
   jobFiles: (id: string) => get<JobFiles>(`/api/agent/jobs/${id}/files`),

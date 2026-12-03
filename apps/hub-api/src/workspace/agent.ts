@@ -816,6 +816,11 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
       data: { userId, taskId: job.taskId, fromStatus: job.task.status, toStatus: "in_progress", fromOwner: job.task.owner, toOwner: owner, actor: "agent", reason: "Agent started", runId: run.id },
     });
   }
+  // The lead's turn of a board task's team: that task goes In progress too (roles/team-assign.ts).
+  if (codeTurnOf(job.context)) {
+    const { teamTaskStarted } = await import("../roles/team-assign.js");
+    await teamTaskStarted(prisma, job.taskId).catch(() => undefined);
+  }
   const publish = () => {
     sseHub.publish(userId, { event: "workspace", data: { id: job.id } });
     sseHub.publish(userId, { event: "task", data: { id: job.taskId, action: "agent" } });
@@ -1728,8 +1733,10 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
   const nodeRun = await prisma.nodeRun.findUnique({ where: { jobId: job.id }, select: { id: true } }).catch(() => null);
   // A Code tab thread's turn notifies only while the person is away from the Code tab, and opens the thread.
   if (codeTurnOf(job.context) && !nodeRun) {
-    // A role's finished step goes to its lead, whose own reply notifies; one that failed notifies too.
-    if (outcome !== "cancelled" && !(outcome === "success" && isTeamChildTurn(job.context))) await noticeCodeTurn(prisma, { userId, taskId: job.taskId, title: job.task.title, summary, failed: outcome === "success" ? null : (error ?? summary) }).catch(() => undefined);
+    // A role's finished step goes to its lead, whose own reply notifies; one that failed notifies too. A board task's
+    // team thread notifies through that task once the team settles (roles/team-assign.ts).
+    const { teamTaskThread } = await import("../roles/team-assign.js");
+    if (outcome !== "cancelled" && !(outcome === "success" && isTeamChildTurn(job.context)) && !(await teamTaskThread(prisma, job.taskId).catch(() => false))) await noticeCodeTurn(prisma, { userId, taskId: job.taskId, title: job.task.title, summary, failed: outcome === "success" ? null : (error ?? summary) }).catch(() => undefined);
   } else if (outcome === "success" && !chat && moved && taskStatus === "waiting_approval" && !nodeRun) await noticeReadyForReview(prisma, { userId, taskId: job.taskId, title: job.task.title, summary, runId: run.id }).catch(() => undefined);
   if ((outcome !== "success" || ended.verified === "failed") && outcome !== "cancelled" && !nodeRun && !codeTurnOf(job.context)) await prisma.notification.create({
     data: {

@@ -14,6 +14,7 @@ import { isPaused } from "../lib/activity.js";
 import { actorFor } from "../sharing/context.js";
 import { repairErasedUsage } from "../lib/workspace-data.js";
 import { parseCompletion, verifiedOf } from "../workspace/completion.js";
+import { childRoleOf, teamSnapshotOf } from "../roles/orchestration.js";
 import { pendingApprovalsWhere } from "../lib/needs-me.js";
 import { calendarDays, usageDays } from "../lib/usage-days.js";
 
@@ -50,6 +51,7 @@ const JOB_FACTS = {
   results: true,
   deviceId: true,
   device: { select: { name: true } },
+  parentJobId: true,
   createdAt: true,
   startedAt: true,
   finishedAt: true,
@@ -88,6 +90,7 @@ type JobFactsRow = {
   results: unknown;
   deviceId: string | null;
   device: { name: string } | null;
+  parentJobId: string | null;
   createdAt: Date;
   startedAt: Date | null;
   finishedAt: Date | null;
@@ -219,10 +222,14 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
         workspaceJob: { select: JOB_FACTS },
       },
     });
-    const [total, latest] = await Promise.all([
+    // A role's step nests under the lead's turn that handed it out (roles/team-run.ts): that turn's run.
+    const parentIds = [...new Set(runs.flatMap((run) => (run.workspaceJob?.parentJobId ? [run.workspaceJob.parentJobId] : [])))];
+    const [total, latest, parents] = await Promise.all([
       prisma.run.count({ where: { userId, deletedAt: null } }),
       latestJobs(runs.map((run) => run.taskId), userId),
+      parentIds.length ? prisma.workspaceJob.findMany({ where: { userId, id: { in: parentIds } }, select: { id: true, runId: true } }) : Promise.resolve([]),
     ]);
+    const parentRun = new Map(parents.map((row) => [row.id, row.runId]));
     return {
       total,
       runs: runs.map((run) => {
@@ -243,6 +250,10 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
           deviceName: job?.deviceName ?? null,
           jobId: job?.id ?? null,
           jobStatus: job?.status ?? null,
+          parentRunId: run.workspaceJob?.parentJobId ? (parentRun.get(run.workspaceJob.parentJobId) ?? null) : null,
+          // A role's step names its role; a lead's turn says it led a team.
+          role: childRoleOf(run.workspaceJob?.context)?.name ?? null,
+          team: Boolean(teamSnapshotOf(run.workspaceJob?.context) && !childRoleOf(run.workspaceJob?.context)),
           ...runActions(run, latest),
           // What Ensemble's runs of its checks showed (workspace/completion.ts): a finished run is not done work.
           verified: verifiedOf(parseCompletion(run.completion)?.checks),

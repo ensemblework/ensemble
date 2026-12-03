@@ -35,3 +35,19 @@ export function runCostLabel(cost: { costUsd?: number | null; credits?: number |
   if (cost?.credits != null) return creditAmount(cost.credits);
   return "";
 }
+
+/**
+ * Run history with a team's steps under the lead's turn that handed them out (`parentRunId`): each such run once,
+ * under its lead's row in the order the steps started; one whose lead's run is not in the list stays a row of its own.
+ */
+export function nestRuns<T extends { id: string; parentRunId?: string | null; startedAt: string }>(rows: readonly T[]): Array<{ run: T; steps: T[] }> {
+  const ids = new Set(rows.map((row) => row.id));
+  const steps = new Map<string, T[]>();
+  for (const row of rows) {
+    if (!row.parentRunId || row.parentRunId === row.id || !ids.has(row.parentRunId)) continue;
+    steps.set(row.parentRunId, [...(steps.get(row.parentRunId) ?? []), row]);
+  }
+  return rows
+    .filter((row) => !row.parentRunId || !ids.has(row.parentRunId) || row.parentRunId === row.id)
+    .map((run) => ({ run, steps: (steps.get(run.id) ?? []).sort((a, b) => a.startedAt.localeCompare(b.startedAt)) }));
+}

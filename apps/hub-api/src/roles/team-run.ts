@@ -238,7 +238,7 @@ type Turn = { id: string; status: string; createdAt: Date; wake: TeamWake | null
  * context a wake needs are read (its `teamWake`, whether it has `teamRoles`), never the whole of it: a lead's context holds
  * its team's roles, and the scheduler's sweep reads these every minute.
  */
-async function latestTurns(prisma: Db | Prisma.TransactionClient, userId: string, taskId: string): Promise<{ turns: Turn[]; truncated: boolean }> {
+export async function latestTurns(prisma: Db | Prisma.TransactionClient, userId: string, taskId: string): Promise<{ turns: Turn[]; truncated: boolean }> {
   const rows = await prisma.$queryRaw<Array<{ id: string; status: string; created_at: Date; wake: unknown; team: boolean | null }>>`
     SELECT id, status::text AS status, created_at, context->'teamWake' AS wake,
       COALESCE(jsonb_typeof(context->'teamRoles'->'roles') = 'array' AND jsonb_array_length(context->'teamRoles'->'roles') > 0, false) AS team
@@ -249,7 +249,7 @@ async function latestTurns(prisma: Db | Prisma.TransactionClient, userId: string
 }
 
 /** The person's stops of a lead's team, from its turns' events. */
-async function teamStops(prisma: Db, turnIds: readonly string[]): Promise<Date[]> {
+export async function teamStops(prisma: Db, turnIds: readonly string[]): Promise<Date[]> {
   if (!turnIds.length) return [];
   const rows = await prisma.workspaceEvent.findMany({ where: { jobId: { in: [...turnIds] }, kind: TEAM_STOP_EVENT }, select: { createdAt: true } });
   return rows.map((row) => row.createdAt);
@@ -488,15 +488,22 @@ async function leadThreadOf(prisma: Db, job: Pick<WorkspaceJob, "taskId" | "user
 export async function settleTeam(prisma: Db, jobId: string): Promise<void> {
   const job = await prisma.workspaceJob.findUnique({ where: { id: jobId }, select: { taskId: true, userId: true, context: true } });
   if (!job || jobOrigin(job.context) === "web") return;
+  const { reportTeamTask } = await import("./team-assign.js");
   // Only a team's runs carry their part: a lead's resolved roles, a wake's reports or a role.
-  if (!teamSnapshotOf(job.context) && !teamWakeOf(job.context) && !childRoleOf(job.context)) return;
+  if (!teamSnapshotOf(job.context) && !teamWakeOf(job.context) && !childRoleOf(job.context)) {
+    // A turn of a board task's team thread sent with the team off still settles that task (roles/team-assign.ts).
+    if (codeTurnOf(job.context)) await reportTeamTask(prisma, job.userId, job.taskId);
+    return;
+  }
   const lead = await leadThreadOf(prisma, job);
-  if (lead) await wakeLead(prisma, job.userId, lead, { clean: true });
+  if (!lead) return;
+  await wakeLead(prisma, job.userId, lead, { clean: true });
+  // A board task's team (roles/team-assign.ts): once it settled, its outcome moves the task.
+  await reportTeamTask(prisma, job.userId, lead);
 }
 
-/** The children of a lead thread and their latest runs, oldest first. */
 /** The children of a lead thread and their latest runs, oldest first: only what the wake's decision reads. */
-async function childRunsOf(prisma: Db, userId: string, leadTaskId: string) {
+export async function childRunsOf(prisma: Db, userId: string, leadTaskId: string) {
   const childTasks = await prisma.task.findMany({ where: { userId, parentTaskId: leadTaskId, deletedAt: null }, select: { id: true }, orderBy: { createdAt: "asc" } });
   const runs = childTasks.length ? (await prisma.workspaceJob.findMany({ where: { userId, taskId: { in: childTasks.map((row) => row.id) } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: RUN_WINDOW, select: { id: true, taskId: true, status: true, createdAt: true } })).reverse() : [];
   return { childTasks, runs };
@@ -615,7 +622,18 @@ export async function sweepTeams(prisma: Db, now = new Date()): Promise<void> {
     }
     if (children.length < 500) break;
   }
-  for (const { userId, lead } of leads.values()) await wakeLead(prisma, userId, lead).catch(() => undefined);
+  const { reportTeamTask } = await import("./team-assign.js");
+  for (const { userId, lead } of leads.values()) {
+    await wakeLead(prisma, userId, lead).catch(() => undefined);
+    await reportTeamTask(prisma, userId, lead).catch(() => undefined);
+  }
+  // Board tasks' team threads with a turn of their own that ended meanwhile (one that worked alone has no role's thread),
+  // whose task a restart may have left unmoved.
+  const ended = await prisma.workspaceJob.findMany({ where: { finishedAt: { gte: since }, task: { forTaskId: { not: null } } }, select: { userId: true, taskId: true }, distinct: ["taskId"], take: 500 });
+  for (const thread of ended) {
+    if (leads.has(`${thread.userId}:${thread.taskId}`)) continue;
+    await reportTeamTask(prisma, thread.userId, thread.taskId).catch(() => undefined);
+  }
 }
 
 /**
