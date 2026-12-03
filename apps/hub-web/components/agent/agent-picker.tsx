@@ -83,7 +83,7 @@ export const KEY_PROVIDER_LABEL: Record<string, string> = {
   kimi: "Kimi",
   qwen: "Qwen",
   openrouter: "OpenRouter",
-  copilot: "GitHub Copilot API",
+  copilot: "Copilot API",
   ollama: "Ollama",
 };
 

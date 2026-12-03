@@ -301,7 +301,7 @@ test("a compact plan keeps model facts in Manage subscriptions, and its tier kee
     await until(() => Boolean(document.querySelector('[data-tier="easy"] [data-picker="tuning"]')), "the thinking and context button");
     const tile = document.querySelector<HTMLElement>('[data-subscription="copilot-cli"]')!;
     assert.match(tile.textContent ?? "", /Signed in as mira-chen/);
-    const compactPicker = tile.querySelector<HTMLSelectElement>('select[aria-label="GitHub Copilot model"]')!;
+    const compactPicker = tile.querySelector<HTMLSelectElement>('select[aria-label="Copilot model"]')!;
     assert.equal(compactPicker.value, "default");
     assert.equal(compactPicker.hasAttribute("aria-describedby"), false);
     assert.doesNotMatch(tile.textContent ?? "", /Long investigations|\$2|premium requests|128K|200K|922K|136K/);
@@ -309,7 +309,7 @@ test("a compact plan keeps model facts in Manage subscriptions, and its tier kee
     await act(async () => view.host.querySelector<HTMLButtonElement>('[data-testid="subscriptions-manage"]')!.click());
     const dialog = document.querySelector<HTMLElement>('[data-testid="subscriptions-dialog"]')!;
     await act(async () => dialog.querySelector<HTMLButtonElement>('[data-subscription-row="copilot-cli"]')!.click());
-    const picker = dialog.querySelector<HTMLSelectElement>('select[aria-label="GitHub Copilot model"]')!;
+    const picker = dialog.querySelector<HTMLSelectElement>('select[aria-label="Copilot model"]')!;
     assert.equal(picker.value, compactPicker.value);
     const facts = document.getElementById(picker.getAttribute("aria-describedby")!)!;
     assert.equal(facts.textContent, "Long investigations at $2 per million input tokens · 1× premium requests · 128K context");
@@ -321,7 +321,7 @@ test("a compact plan keeps model facts in Manage subscriptions, and its tier kee
     await act(async () => dialog.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click());
 
     const tier = document.querySelector<HTMLElement>('[data-tier="easy"]')!;
-    assert.match(tier.querySelector('[data-picker="agent"]')?.textContent ?? "", /GitHub Copilot · GPT-5\.6 Luna/, "agent and model in one picker");
+    assert.match(tier.querySelector('[data-picker="agent"]')?.textContent ?? "", /Copilot · GPT-5\.6 Luna/, "agent and model in one picker");
     await act(async () => {
       tier.querySelector<HTMLElement>('[data-picker="tuning"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });

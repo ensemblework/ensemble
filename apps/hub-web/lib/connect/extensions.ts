@@ -110,11 +110,11 @@ export const EXTENSIONS: Extension[] = [
   },
   {
     id: "copilot-chat",
-    name: "GitHub Copilot Chat",
+    name: "Copilot Chat",
     maker: "GitHub",
     hosts: ["vscode", "jetbrains"],
     mark: "copilot-cli",
-    reads: "VS Code's own MCP config (the user mcp.json this guide sets up) in agent mode. In JetBrains, Copilot's MCP settings (Tools, GitHub Copilot, Model Context Protocol).",
+    reads: "VS Code's own MCP config (the user mcp.json this guide sets up) in agent mode. In JetBrains, Copilot's MCP settings (Tools, Copilot, Model Context Protocol).",
     cli: () => ({
       steps: ["Follow the VS Code steps above: `ensemble mcp setup vscode` writes the user mcp.json Copilot reads.", "In JetBrains, open Copilot's MCP settings, edit mcp.json and add the server below."],
       snippet: { label: "mcp.json", text: pretty({ servers: { ensemble: { type: "stdio", command: "ensemble", args: ["mcp"] } } }) },

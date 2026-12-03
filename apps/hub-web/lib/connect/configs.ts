@@ -229,7 +229,7 @@ export const EDITORS: Record<AppId, EditorSetup> = {
   "copilot-cli": {
     id: "copilot-cli",
     setupId: "copilot-cli",
-    name: "GitHub Copilot CLI",
+    name: "Copilot CLI",
     localPath: { mac: "~/.copilot/mcp-config.json", windows: "%USERPROFILE%\\.copilot\\mcp-config.json", linux: "~/.copilot/mcp-config.json" },
     supportsHosted: true,
   },

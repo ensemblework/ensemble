@@ -29,7 +29,7 @@ test("an agent that runs one maker's models refuses another's, and says which ag
   const copilot = agent("copilot-cli", true, ["gpt-6.1-sol"]);
   const problem = makerProblem("claude-code", "GPT-6.1-Sol", agent("claude-code", true, ["opus"]), [copilot]);
   assert.match(problem!.message, /Claude Code runs Claude models only, and GPT-6.1-Sol is an OpenAI model/);
-  assert.match(problem!.remedy, /with GitHub Copilot/);
+  assert.match(problem!.remedy, /with Copilot/);
   assert.equal(makerProblem("claude-code", "opus", null), null);
   assert.equal(makerProblem("codex", "gpt-6.1-sol", null), null);
   assert.equal(makerProblem("copilot-cli", "claude-opus-5.5", null), null, "Copilot runs several makers' models");
@@ -40,7 +40,7 @@ test("an agent that runs one maker's models refuses another's, and says which ag
 test("an agent not installed or signed out is not there to run; a computer that lists no agents is not refused on a guess", () => {
   const agents = [agent("claude-code", false), agent("copilot-cli", true)];
   assert.match(readinessProblem("claude-code", "HomeServer", agents)!.message, /Claude Code is not signed in on HomeServer/);
-  assert.match(readinessProblem("claude-code", "HomeServer", agents)!.remedy, /Use GitHub Copilot/);
+  assert.match(readinessProblem("claude-code", "HomeServer", agents)!.remedy, /Use Copilot/);
   assert.match(readinessProblem("codex", "HomeServer", agents)!.message, /Codex is not installed on HomeServer/);
   assert.equal(readinessProblem("copilot-cli", "HomeServer", agents), null);
   assert.equal(readinessProblem("claude-code", "HomeServer", []), null);

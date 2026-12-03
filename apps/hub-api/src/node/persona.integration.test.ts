@@ -146,7 +146,7 @@ test("a DM turn and a crew lead's turn get the sections their conditions call fo
   for (const name of ["node/20-step", "node/22-lead", "node/25-crew-member", "node/26-answer-nodes", "node/31-not-owner", "node/42-sessions-others-read", "node/43-sessions-ask", "node/44-sessions-not-owner"] as const) {
     assert.ok(!stable.includes(words(name, { lead: "@manager" })), `${name} is not in a DM turn`);
   }
-  assert.match(stable, /It runs GitHub Copilot · gpt-6\.1-sol · medium thinking · 1M context \(the run profile “Copilot”\) unless your owner names an agent, model, thinking level or context\./, "it can say which model its agent runs will use");
+  assert.match(stable, /It runs Copilot · gpt-6\.1-sol · medium thinking · 1M context \(the run profile “Copilot”\) unless your owner names an agent, model, thinking level or context\./, "it can say which model its agent runs will use");
   assert.ok(direct.context.startsWith(CONTEXT));
   assert.match(direct.context, /Room: “[^”]+” \(a direct chat with your owner\)\. Members:\n- @/);
   assert.match(direct.context, /Your owner's other nodes, not in a crew with you \(node_crew_add asks your owner\): @developer \(developer\), @manager \(manager\), @researcher \(researcher\), @tester \(tester\)\./);

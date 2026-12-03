@@ -661,7 +661,7 @@ test("an agent's failure is read for sign-in and plan limits", () => {
 });
 
 test("an agent that exits with nothing said, or is killed, has exited; one that says why, or is signed out or at its limit, has not", () => {
-  assert.deepEqual([exitProblem("copilot-cli", "", 1).problem, exitProblem("copilot-cli", "", 1).message], ["exited", "GitHub Copilot stopped: exit 1"]);
+  assert.deepEqual([exitProblem("copilot-cli", "", 1).problem, exitProblem("copilot-cli", "", 1).message], ["exited", "Copilot stopped: exit 1"]);
   assert.equal(exitProblem("copilot-cli", "Segmentation fault", 139, "SIGSEGV").problem, "exited");
   assert.equal(exitProblem("copilot-cli", "Error: unknown model gpt-x", 1).problem, "failed");
   assert.equal(exitProblem("copilot-cli", "Not logged in. Run copilot login.", 1, "SIGTERM").problem, "signed_out");

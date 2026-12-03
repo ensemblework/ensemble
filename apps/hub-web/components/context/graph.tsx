@@ -1,10 +1,10 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, Crosshair, Ellipsis, ListFilter, ExternalLink, Maximize2, Minimize2, Minus, Plus, RefreshCw, RotateCcw, Scan, Search, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Crosshair, Ellipsis, ListFilter, ExternalLink, Maximize2, Minimize2, Minus, Plus, RefreshCw, RotateCcw, Scan, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, type GraphEdge, type GraphNode } from "@/lib/api";
 import { plural } from "@/lib/format";
 import { LINK_KINDS, graphItemRef, layoutGraph, linkLabel, matchingNodeIds, partitionGraph, withinHops } from "@/lib/graph-layout";
@@ -31,6 +31,7 @@ import { RelationGroups, useContextItem, useOpenCard } from "./item-relations";
 import type { ContextItemCard } from "@/lib/api";
 
 import { MobileGraph, usePhoneWidth } from "./mobile-graph";
+import { useGraphPanelWidth } from "./graph-panel-width";
 import type { MockService } from "../desk/context-customize";
 import { useModuleOn } from "@/lib/use-module";
 import { Held } from "@/components/motion/held";
@@ -226,6 +227,7 @@ export function GraphTab({ compact = false, contextTabs, mockServices = EMPTY_MO
   const searchRef = useRef<HTMLInputElement>(null);
   const detailTitle = useRef<HTMLHeadingElement>(null);
   const detailsOpener = useRef<HTMLElement | null>(null);
+  const followingLink = useRef(false);
   const [picked, setPicked] = useState<string[]>([]);
 
   const [selected, setSelected] = useState<string | null>(null);
@@ -305,8 +307,9 @@ export function GraphTab({ compact = false, contextTabs, mockServices = EMPTY_MO
     if (selected && !visible.some((node) => node.id === selected)) setSelected(null);
   }, [selected, visible]);
 
-  useEffect(() => {
-    if (selected && detailsOpener.current === searchRef.current) detailTitle.current?.focus({ preventScroll: true });
+  useLayoutEffect(() => {
+    if (selected && (followingLink.current || detailsOpener.current === searchRef.current)) detailTitle.current?.focus({ preventScroll: true });
+    followingLink.current = false;
   }, [selected]);
 
   const open = (node: GraphNode) => {
@@ -1047,7 +1050,7 @@ export function GraphTab({ compact = false, contextTabs, mockServices = EMPTY_MO
               key={selectedNode.id}
               node={selectedNode}
               edges={edges}
-              labelOf={(id) => labelById.current.get(id) ?? null}
+              labelOf={(id) => nodes.find((row) => row.id === id)?.label ?? null}
               focused={focus === selectedNode.id}
               titleRef={detailTitle}
               onClose={closeDetails}
@@ -1056,7 +1059,15 @@ export function GraphTab({ compact = false, contextTabs, mockServices = EMPTY_MO
                 if (selectedNode.kind === "project" || selectedNode.kind === "people") setFocusKind(selectedNode.kind);
                 setFocus(selectedNode.id);
               }}
-              onPick={(id) => setSelected(id)}
+              onPick={(id) => {
+                if (labelById.current.has(id)) {
+                  followingLink.current = true;
+                  setSelected(id);
+                } else {
+                  const linkedNode = nodes.find((row) => row.id === id);
+                  if (linkedNode) open(linkedNode);
+                }
+              }}
               isVisible={(id) => labelById.current.has(id)}
             />
           ) : null}
@@ -1069,7 +1080,7 @@ export function GraphTab({ compact = false, contextTabs, mockServices = EMPTY_MO
 }
 
 /** The selected node and everything that links to it: walk the graph from here, focus on it, or open it. */
-function GraphSidePanel({
+export function GraphSidePanel({
   node,
   edges,
   labelOf,
@@ -1092,58 +1103,86 @@ function GraphSidePanel({
   onPick: (id: string) => void;
   isVisible: (id: string) => boolean;
 }) {
+  const panel = useRef<HTMLElement>(null);
+  const panelId = useId();
+  const titleId = useId();
+  const size = useGraphPanelWidth(panel);
   const ref = graphItemRef(node);
   const item = useContextItem(ref);
   const openCard = useOpenCard();
   // A linked record on the graph is selected in place, so the panel walks the graph; anything else opens.
   const pick = (card: ContextItemCard) => (isVisible(card.id) ? onPick(card.id) : openCard(card));
-  const links = useMemo(
-    () =>
-      edges.flatMap((edge) => {
-        const other = edge.source === node.id ? edge.target : edge.target === node.id ? edge.source : null;
-        return other ? [{ id: other, label: labelOf(other) ?? "", how: linkLabel(edge) }] : [];
-      }),
-    [edges, node.id, labelOf],
-  );
+  const groups = useMemo(() => {
+    const result = new Map<string, { label: string; links: Array<{ id: string; label: string; detail?: string }> }>();
+    for (const edge of edges) {
+      const other = edge.source === node.id ? edge.target : edge.target === node.id ? edge.source : null;
+      if (!other) continue;
+      const group = result.get(edge.kind) ?? { label: linkLabel({ kind: edge.kind }), links: [] };
+      if (!group.links.some((link) => link.id === other && link.detail === edge.label)) {
+        group.links.push({ id: other, label: labelOf(other) || "Untitled", detail: edge.label });
+      }
+      result.set(edge.kind, group);
+    }
+    return [...result.entries()];
+  }, [edges, node.id, labelOf]);
+  const summary = markdownPlainText(item.data?.item.summary ?? "") || node.sub;
   return (
-    <aside className="graph-details flex min-h-0 min-w-0 flex-col overflow-hidden border-l border-line bg-panel" aria-label={`${node.label}: what links to it`} data-graph-panel={node.id}>
-      <header className="flex items-start gap-2 border-b border-line px-3 py-2">
-        <span className="kind-dot mt-1.5 shrink-0" data-shape={shapeFor(node.kind)} style={{ ["--kind" as string]: `var(--kind-${node.kind})` }} />
-        <div className="min-w-0 flex-1">
-          <h2 ref={titleRef} tabIndex={-1} className="line-clamp-2 break-words text-[15px] font-semibold leading-snug" title={node.label}>{node.label}</h2>
-          <p className="truncate text-[11.5px] text-muted">{markdownPlainText(item.data?.item.summary ?? "") || node.sub}</p>
+    <aside ref={panel} id={panelId} style={size.style} className="graph-details flex min-h-0 min-w-0 flex-col border-l border-line bg-panel" aria-label={`${node.label}: what links to it`} data-graph-panel={node.id} data-resizing={size.active || undefined}>
+      {size.enabled && <div {...size.handleProps} aria-controls={panelId} className="graph-details-resize" data-active={size.active || undefined} />}
+      <header className="graph-details-header">
+        <div className="flex min-w-0 flex-1 items-start gap-2">
+          <span className="kind-dot mt-1.5 shrink-0" aria-hidden data-shape={shapeFor(node.kind)} style={{ ["--kind" as string]: `var(--kind-${node.kind})` }} />
+          <h2 id={titleId} ref={titleRef} tabIndex={-1} className="graph-details-title" title={node.label}>{node.label}</h2>
         </div>
-        <button type="button" className="icon-btn h-6 w-6 shrink-0" aria-label="Close" onClick={onClose}>
-          <X size={13} />
-        </button>
+        {size.enabled && <Popover align="right" width={208} trigger={(expanded, toggle) => (
+          <button type="button" className="icon-btn graph-details-width" aria-label="Record panel width" aria-expanded={expanded} onClick={toggle}><Ellipsis size={16} aria-hidden /></button>
+        )}>
+          {() => <div role="group" aria-label="Record panel width">
+            <MenuItem onClick={size.narrower} disabled={size.width <= size.bounds.min}><Minus size={14} aria-hidden /> Narrower panel</MenuItem>
+            <MenuItem onClick={size.wider} disabled={size.width >= size.bounds.max}><Plus size={14} aria-hidden /> Wider panel</MenuItem>
+            <MenuItem onClick={size.reset}><RotateCcw size={14} aria-hidden /> Reset panel width</MenuItem>
+          </div>}
+        </Popover>}
+        <button type="button" className="icon-btn graph-details-close" aria-label="Close record panel" onClick={onClose}><X size={16} aria-hidden /></button>
       </header>
-      <div className="flex gap-1.5 px-3 py-2">
-        <button type="button" className="btn h-7 gap-1 px-2 text-[12px]" onClick={onOpen}>
-          <ExternalLink size={12} aria-hidden /> Open
-        </button>
-        <button type="button" className="btn h-7 gap-1 px-2 text-[12px]" onClick={onFocus} disabled={focused} aria-pressed={focused}>
-          <Crosshair size={12} aria-hidden /> {focused ? "Focused" : "Focus here"}
+      <div className="graph-details-actions" role="group" aria-label="Selected record actions">
+        <button type="button" className="btn graph-record-open" onClick={onOpen}><ExternalLink size={14} aria-hidden /> Open</button>
+        <button type="button" className="btn" onClick={onFocus} disabled={focused} aria-pressed={focused}>
+          <Crosshair size={14} aria-hidden /> {focused ? "Focused" : "Focus here"}
         </button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 pb-3" tabIndex={0} role="region" aria-label="Linked records">
+      <div className="graph-details-content min-h-0 flex-1 overflow-y-auto overscroll-contain" tabIndex={0} role="region" aria-label="Linked records">
+        {summary && <p className="graph-details-summary" title={summary}>{summary}</p>}
+        <div className="graph-related-heading">
+          <h3>Linked records</h3>
+          <InfoTip label="About linked record navigation" text="Records on this graph show their connections here. Other records open in their own view." />
+        </div>
+        <nav className="graph-related" aria-label={`Records linked to ${node.label}`}>
         {ref && item.data ? (
           <RelationGroups data={item.data} onOpen={pick} />
         ) : ref && item.isPending ? (
-          <p className="px-2 text-[12.5px] text-muted">Loading what links here…</p>
-        ) : links.length ? (
-          <ul className="linked-rows">
-            {links.map((link, index) => (
-              <li key={`${link.id}:${index}`} className="linked-row">
-                <button type="button" className="linked-main !gap-2 !py-1.5 !text-[13px]" onClick={() => onPick(link.id)}>
-                  <span className="linked-title min-w-0 flex-1 truncate">{link.label || "Untitled"}</span>
-                  <span className="max-w-[45%] shrink-0 truncate text-[12px] text-muted">{link.how}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <p className="linked-empty" role="status">Loading what links here…</p>
+        ) : groups.length ? (
+          <div className="flex flex-col gap-4">
+            {groups.map(([kind, group]) => <section key={kind} aria-label={group.label}>
+              <h3 className="graph-relation-heading">{group.label}<span className="linked-count">{group.links.length}</span></h3>
+              <ul className="linked-rows">
+                {group.links.map((link, index) => <li key={`${link.id}:${index}`} className="linked-row">
+                  <button type="button" className="linked-main" onClick={() => onPick(link.id)} aria-label={`${link.label}. ${isVisible(link.id) ? "Show linked records" : "Open record"}`}>
+                    <span className="min-w-0 flex-1">
+                      <span className="linked-title block">{link.label}</span>
+                      {link.detail && <span className="graph-link-detail">{link.detail}</span>}
+                    </span>
+                    {isVisible(link.id) ? <ChevronRight size={14} aria-hidden /> : <ExternalLink size={14} aria-hidden />}
+                  </button>
+                </li>)}
+              </ul>
+            </section>)}
+          </div>
         ) : (
           <p className="linked-empty">Nothing links to this yet.</p>
         )}
+        </nav>
       </div>
     </aside>
   );

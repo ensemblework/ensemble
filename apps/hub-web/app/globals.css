@@ -2823,7 +2823,29 @@ span.mention:not(.mention-off) {
 .graph-camera > span:last-child { padding: 0 5px; }
 .graph-zoom { display: flex; align-items: center; border-right: 1px solid var(--line); padding-right: 3px; }
 .graph-scale { min-width: 38px; text-align: center; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.graph-details { width: min(300px, 42%); flex: none; }
+.graph-details { position: relative; width: min(var(--graph-details-w, 320px), 560px, calc(100% - 240px)); flex: none; }
+.graph-details-header { display: flex; flex: none; align-items: flex-start; gap: 8px; padding: 12px 12px 4px; }
+.graph-details-title { min-width: 0; padding-top: 3px; overflow-wrap: anywhere; font-size: 15px; font-weight: 600; line-height: 1.4; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.graph-details .graph-details-close, .graph-details .graph-details-width { flex: none; width: 32px; height: 32px; margin-top: -3px; }
+.graph-details-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 12px 12px; border-bottom: 1px solid var(--line); }
+.graph-details-actions .btn { min-height: 32px; gap: 6px; padding: 4px 8px; font-size: 12px; white-space: nowrap; }
+.graph-details-actions .icon-btn { width: 32px; height: 32px; flex: none; }
+.graph-record-open { background: var(--raised); }
+.graph-details-content { padding: 12px 4px 16px; }
+.graph-details-summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; margin: 0 8px 12px; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.graph-related-heading { display: flex; align-items: center; gap: 6px; margin: 0 8px 12px; font-size: 13px; font-weight: 600; }
+.graph-related-heading .info-tip { flex: none; }
+.graph-relation-heading, .graph-related [data-context-rel] > h3 { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; padding: 0 8px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.graph-related .linked-main { min-height: 36px; gap: 8px; padding: 6px 8px; font-size: 13px; }
+.graph-related .linked-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; white-space: normal; }
+.graph-related .linked-main > svg { flex: none; color: var(--muted); }
+.graph-link-detail { display: block; margin-top: 2px; overflow-wrap: anywhere; font-size: 12px; line-height: 1.4; color: var(--muted); }
+.graph-details-resize { position: absolute; z-index: 2; inset: 0 auto 0 -5px; width: 10px; cursor: col-resize; touch-action: none; }
+.graph-details-resize::before { content: ""; position: absolute; top: calc(50% - 14px); left: 3px; width: 4px; height: 28px; border-radius: 2px; background: var(--line-strong); }
+.graph-details-resize::after { content: ""; position: absolute; inset: 0 auto 0 4px; width: 2px; background: transparent; }
+.graph-details-resize:hover::after, .graph-details-resize:focus-visible::after, .graph-details-resize[data-active]::after { background: var(--accent); }
+.graph-details-resize:focus-visible { outline-offset: -2px; }
+.graph-details[data-resizing] { user-select: none; }
 .graph-node-list:focus-within {
   position: absolute; inset: 8px auto auto 8px; z-index: 1; width: max-content; max-width: calc(100% - 16px); height: auto; max-height: 75%;
   margin: 0; padding: 4px; clip: auto; overflow: auto; white-space: normal; border: 1px solid var(--line); border-radius: 8px; background: var(--panel);
@@ -2838,10 +2860,15 @@ span.mention:not(.mention-off) {
 @container graph-workspace (max-width: 470px) {
   .graph-body { flex-direction: column; }
   .graph-details { width: 100%; max-height: 48%; border-left: 0; border-top: 1px solid var(--line); }
+  .graph-details-header { padding-top: 8px; }
+  .graph-details-title { -webkit-line-clamp: 2; }
+  .graph-details-actions { padding-bottom: 8px; }
 }
 @media (pointer: coarse) {
   .graph-toolbar button, .graph-toolbar select, .graph-search, .graph-camera .icon-btn, .graph-filter-row { min-height: 44px; }
   .graph-camera .icon-btn { min-width: 44px; }
+  .graph-details-actions .btn, .graph-details .graph-details-width, .graph-details .graph-details-close, .graph-related .linked-main { min-height: 44px; }
+  .graph-details .graph-details-width, .graph-details .graph-details-close { min-width: 44px; }
 }
 .widget-kicker {
   display: flex;

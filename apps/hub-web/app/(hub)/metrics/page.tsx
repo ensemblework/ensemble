@@ -14,7 +14,7 @@ import { useIncludedUsage } from "@/lib/included";
 import { creditsShown } from "@/lib/usage-credits";
 import { costText, spentText } from "@/lib/usage-cost";
 
-const PROVIDERS: Record<string, string> = { ensemble: INCLUDED_LABEL, openai: "OpenAI", anthropic: "Anthropic", google: "Google", "claude-code": "Claude Code", codex: "Codex", "copilot-cli": "GitHub Copilot", "cursor-agent": "Cursor", copilot: "GitHub Copilot", cursor: "Cursor", ollama: "Ollama (local)", unknown: "Unreported provider" };
+const PROVIDERS: Record<string, string> = { ensemble: INCLUDED_LABEL, openai: "OpenAI", anthropic: "Anthropic", google: "Google", "claude-code": "Claude Code", codex: "Codex", "copilot-cli": "Copilot", "cursor-agent": "Cursor", copilot: "Copilot", cursor: "Cursor", ollama: "Ollama (local)", unknown: "Unreported provider" };
 const providerName = (id: string) => PROVIDERS[id] ?? PROVIDER_NAMES[id] ?? id;
 const modelName = (provider: string, model: string) => provider === INCLUDED_PROVIDER ? includedModelName(model) : model === "unknown" ? "Model not reported" : model;
 const count = (value: number | null) => value == null ? "Not reported" : value.toLocaleString("en-US");

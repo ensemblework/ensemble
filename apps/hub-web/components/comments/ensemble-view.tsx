@@ -1,13 +1,13 @@
 "use client";
 
+
 import { NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AgentActivityMark } from "../motion/agent-activity-mark";
 import { MarkdownText } from "../markdown-text";
-import { api, type AssistantToolCallRecord } from "@/lib/api";
-import { API } from "@/lib/api";
+import { API, api, responseErrorMessage, type AssistantToolCallRecord } from "@/lib/api";
 import { isSilentCancellation } from "@/lib/fetch-cancel";
 import { includedRefusal } from "@/lib/included";
 import { readSse } from "@/lib/sse";
@@ -217,7 +217,7 @@ export async function streamEnsemble(input: {
       } catch {
         // not json
       }
-      throw new Error(includedRefusal(body) ?? (raw || "Ensemble could not answer."));
+      throw new Error(includedRefusal(body) ?? responseErrorMessage(raw, response.status, "Ensemble could not answer."));
     }
     let text = "";
     let model = "";

@@ -372,6 +372,75 @@ test("a new team thread starts on its lead role's agent, model and thinking, sho
   }
 });
 
+test("the composer cloud icon names its action and restores the thread's team, tools and lead tuning when turned off", async () => {
+  const answers = ANSWERS({ on: true, roleIds: ["lead", "b"] }) as Record<string, unknown>;
+  answers["/api/roles"] = { roles: [role("lead", "Orchestrator", { leads: true, agent: "codex", model: "gpt-6.1-terra", effort: "high" }), role("b", "Builder")] };
+  answers["/api/subscriptions"] = LEAD_COMPUTER();
+  const fake = server(answers);
+  const view = await mount();
+  const composer = () => [...view.host.querySelectorAll<HTMLElement>('[data-testid="agent-composer"]')].find((node) => !node.closest(".hidden"))!;
+  try {
+    const group = view.host.querySelector<HTMLElement>('section[data-kind="project"][aria-label="Billing"]')!;
+    await act(async () => group.querySelector<HTMLButtonElement>('button[aria-label="New thread in Billing"]')!.click());
+    await view.settle();
+    const cloud = composer().querySelector<HTMLButtonElement>('[data-testid="agent-cloud"]')!;
+    const originalTeam = view.chip()!.getAttribute("aria-label");
+    assert.equal(cloud.getAttribute("aria-label"), "Run in Codex cloud");
+    assert.equal(cloud.textContent?.trim(), "", "the icon's name is accessible without a visible label");
+    assert.equal(cloud.getAttribute("aria-pressed"), "false");
+    assert.match(cloud.title, /keeps going when your computer is off/);
+    assert.ok(composer().querySelector('[data-testid="tools-picker"]'));
+    await act(async () => cloud.click());
+    await view.settle();
+    assert.equal(cloud.getAttribute("aria-pressed"), "true");
+    assert.match(cloud.title, /Press to run on your computer/);
+    assert.equal(view.chip(), null);
+    assert.equal(composer().querySelector('[data-testid="tools-picker"]'), null);
+    await act(async () => cloud.click());
+    await view.settle();
+    assert.equal(view.chip()!.getAttribute("aria-label"), originalTeam);
+    assert.ok(composer().querySelector('[data-testid="tools-picker"]'));
+    assert.match(composer().querySelector('[data-picker="agent"]')?.textContent ?? "", /GPT-6\.1 Terra/);
+    assert.match(composer().querySelector('[data-picker="tuning"]')?.textContent ?? "", /High/);
+    await view.send("Keep the lead's model and thinking");
+    const input = fake.sent.find((call) => call.path === "/api/agent/assign")!.body;
+    assert.deepEqual([input.engine, input.model, input.reasoningEffort, input.team], ["codex", "gpt-6.1-terra", "high", { on: true, roleIds: ["lead", "b"] }]);
+  } finally {
+    await view.done();
+    fake.restore();
+  }
+});
+
+test("stored turn errors stay readable when a thread is opened again, while actionable plain errors keep their detail", async () => {
+  const cases = [
+    { status: "failed", error: "<!DOCTYPE html><html><title>502 Bad Gateway</title><body>private proxy details</body></html>", expected: "Ensemble couldn’t complete the request. Try again." },
+    { status: "interrupted", error: "Error: private connection details\n    at connect (/private/server/connection.ts:23:8)", expected: "Ensemble couldn’t complete the request. Try again." },
+    { status: "blocked", error: "Sign in to Claude Code on This Mac, then try again.", expected: "Sign in to Claude Code on This Mac, then try again." },
+  ] as const;
+  for (const { status, error, expected } of cases) {
+    const answers = ANSWERS(null) as Record<string, unknown>;
+    answers[`/api/agent/threads/${OLD.id}`] = { thread: { ...OLD, team: null }, turns: [turn("failed-turn", { status, error, summary: null })] };
+    const fake = server(answers);
+    try {
+      for (let reopen = 0; reopen < 2; reopen += 1) {
+        const view = await mount();
+        try {
+          const entry = [...view.host.querySelectorAll<HTMLButtonElement>('[data-testid="agent-session"]')].find((node) => node.textContent?.includes(OLD.title))!;
+          await act(async () => entry.click());
+          await view.settle();
+          const alert = view.host.querySelector('[data-testid="agent-turn"] [role="alert"]');
+          assert.equal(alert?.textContent?.trim(), expected);
+          assert.doesNotMatch(alert?.textContent ?? "", /DOCTYPE|<html|private|connection\.ts/);
+        } finally {
+          await view.done();
+        }
+      }
+    } finally {
+      fake.restore();
+    }
+  }
+});
+
 test("a new team thread whose lead role's agent is not signed in here says so and does not send, until another agent is picked", async () => {
   const answers = ANSWERS({ on: true, roleIds: ["lead", "b"] }) as Record<string, unknown>;
   answers["/api/roles"] = { roles: [role("lead", "Orchestrator", { leads: true, agent: "codex", model: "gpt-6.1-terra" }), role("b", "Builder"), role("r", "Reviewer")] };

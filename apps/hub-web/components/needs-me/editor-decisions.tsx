@@ -17,7 +17,7 @@ import { AskTimerLine } from "./ask-timer";
 const SOURCE: Record<string, { label: string; tone: "blue" | "purple" | "orange" | "gray" }> = {
   cursor: { label: "Cursor", tone: "blue" },
   claude: { label: "Claude Code", tone: "orange" },
-  copilot: { label: "GitHub Copilot", tone: "purple" },
+  copilot: { label: "Copilot", tone: "purple" },
   codex: { label: "Codex", tone: "gray" },
   ensemble: { label: "Ensemble agent", tone: "purple" },
 };
@@ -31,7 +31,7 @@ export function SessionLine({ origin }: { origin: SessionOrigin | null | undefin
   const where = [origin.folder ? `in ${origin.folder}` : null, origin.computer ? `on ${origin.computer}` : null].filter(Boolean).join(" ");
   return (
     <span className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[12px] text-muted" data-testid="session-origin">
-      <span>{`${origin.agent ?? "Ensemble agent"} session${where ? ` ${where}` : ""}`}</span>
+      <span>{`${origin.agent?.replace(/^GitHub Copilot\b/i, "Copilot") ?? "Ensemble agent"} session${where ? ` ${where}` : ""}`}</span>
       {origin.node ? <span>· via @{origin.node.slug}{origin.node.room ? ` in ${origin.node.room}` : ""}</span> : null}
       {origin.node?.url ? (
         <a className="inline-flex items-center gap-0.5 text-accent hover:underline" href={origin.node.url} target="_blank" rel="noreferrer">

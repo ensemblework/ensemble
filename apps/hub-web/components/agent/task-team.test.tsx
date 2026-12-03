@@ -58,7 +58,7 @@ test("a task its team finished shows the team, the lead's reply, the thread and 
     assert.ok(panel, "the team's panel instead of a run's");
     assert.match(panel.textContent ?? "", /Done/);
     assert.match(panel.textContent ?? "", /Team · Builder, Reviewer/);
-    assert.match(panel.textContent ?? "", /GitHub Copilot leads · gpt-6\.1-terra/);
+    assert.match(panel.textContent ?? "", /Copilot leads · gpt-6\.1-terra/);
     assert.match(panel.textContent ?? "", /Done: retries with backoff, tests pass\./, "the lead's last reply is the task's outcome");
     assert.equal(panel.querySelector<HTMLAnchorElement>('a[href="/code?view=agent&thread=thread-1"]')?.textContent?.trim(), "Open the thread");
     assert.equal(panel.querySelector<HTMLAnchorElement>('a[href="https://github.com/acme/app/pull/7"]')?.textContent?.trim(), "Pull request #7");

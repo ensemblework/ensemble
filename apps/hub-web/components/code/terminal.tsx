@@ -5,7 +5,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Laptop, TerminalSquare, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { API, api } from "@/lib/api";
+import { API, api, responseErrorMessage } from "@/lib/api";
 import type { CodeTarget } from "@/lib/code-target";
 import { TerminalMark, TerminalSvg } from "@/components/motion/terminal-mark";
 import { QueryError, cx } from "../ui";
@@ -44,12 +44,7 @@ type Backend = {
 };
 
 async function errorText(response: Response): Promise<string> {
-  const text = await response.text();
-  try {
-    return (JSON.parse(text) as { error?: string }).error ?? text;
-  } catch {
-    return text;
-  }
+  return responseErrorMessage(await response.text(), response.status, "The terminal request failed. Try again.");
 }
 
 const localBackend: Backend = {

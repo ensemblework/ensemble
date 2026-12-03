@@ -49,6 +49,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
           refetchOnWindowFocus: false,
           retry: (failureCount, error) => {
             if (isRequestCancelled(error)) return false;
+            if (error instanceof ApiError && error.code === "SERVICE_UNAVAILABLE") return false;
             if (error instanceof ApiError && error.status >= 400 && error.status < 500) return false;
             // A server error rarely clears in seconds: show the screen's error and Retry soon.
             if (error instanceof ApiError && error.status >= 500 && !isUnreachable(error)) return failureCount < 2;

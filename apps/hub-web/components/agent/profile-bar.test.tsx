@@ -169,7 +169,7 @@ test("one picker: the person's own AI plans on a paired computer, each model wit
     await picker.open();
     assert.match(picker.options()[0] ?? "", /Auto: match the task/);
     assert.equal(document.querySelector('[data-agent-picker] [role="tablist"]'), null, "no API keys and no included models: no tabs for them");
-    assert.deepEqual(chips(), ["Claude Code", "Codex", "GitHub Copilot", "Grok Build"], "only agents signed in on the computer; Cursor is not");
+    assert.deepEqual(chips(), ["Claude Code", "Codex", "Copilot", "Grok Build"], "only agents signed in on the computer; Cursor is not");
     await picker.chip("Codex");
     assert.match(document.querySelector('[data-testid="agent-usage"]')?.textContent ?? "", /Weekly limit/, "the plan's usage shows beside its models");
     assert.deepEqual(picker.options().slice(1), ["GPT-6.1 Sol"], "the default model is listed once");
@@ -209,11 +209,11 @@ test("one picker: the person's own AI plans on a paired computer, each model wit
     assert.match(document.querySelector('[data-testid="engine-no-sandbox"]')?.textContent ?? "", /Grok Build has no OS sandbox Ensemble can turn on there, so it runs directly/);
 
     await picker.open();
-    await picker.chip("GitHub Copilot");
+    await picker.chip("Copilot");
     assert.match(picker.note(), /mira-chen/);
     assert.deepEqual(picker.options().slice(1), ["Auto", "GPT-5.6 Luna", "Claude Haiku 4.5"], "Copilot's Auto is its default, listed once");
     await picker.pick("GPT-5.6 Luna");
-    assert.match(picker.trigger().textContent ?? "", /GitHub Copilot · GPT-5\.6 Luna.*low cost/);
+    assert.match(picker.trigger().textContent ?? "", /Copilot · GPT-5\.6 Luna.*low cost/);
     assert.doesNotMatch(picker.trigger().textContent ?? "", /context|200K/, "context sizes are the thinking button's");
     tuning = await picker.tuning();
     assert.deepEqual(tuning.levels(), ["Auto (Medium)", "Off", "Low", "Medium", "High", "Extra high", "Max"]);
@@ -270,11 +270,11 @@ test("an agent that is not signed in shows only when it is already the choice, w
   try {
     await act(async () => root.render(<QueryClientProvider client={client}><AssignDialog open onClose={() => {}} taskId="task-1" /></QueryClientProvider>));
     await settle();
-    assert.match(picker.trigger().textContent ?? "", /Auto · Medium task → GitHub Copilot · GPT-5\.6 Luna/);
+    assert.match(picker.trigger().textContent ?? "", /Auto · Medium task → Copilot · GPT-5\.6 Luna/);
     assert.match(document.querySelector('[data-testid="engine-signed-out"]')?.textContent ?? "", /Copilot CLI is not signed in on Studio Mac: run copilot login there or press Sign in under Settings → Models\./);
     await picker.open();
     const chips = [...document.querySelectorAll<HTMLElement>('[data-agent-picker] [role="radiogroup"] [role="radio"]')].map((node) => node.textContent?.trim());
-    assert.deepEqual(chips, ["Claude Code", "GitHub Copilot"], "the current choice stays listed; agents not on the computer do not");
+    assert.deepEqual(chips, ["Claude Code", "Copilot"], "the current choice stays listed; agents not on the computer do not");
     assert.match(picker.note(), /not signed in/);
   } finally {
     await act(async () => root.unmount());

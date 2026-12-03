@@ -4,7 +4,7 @@
 import { EnsembleMark } from "../brand/Logo";
 
 /** Display names of model providers and brands. */
-export const PROVIDER_NAMES: Record<string, string> = { qwen: "Qwen", kimi: "Kimi", openrouter: "OpenRouter", openai: "OpenAI", claude: "Claude", cursor: "Cursor", copilot: "GitHub Copilot", google: "Google", gemini: "Gemini", microsoft: "Microsoft", github: "GitHub", deepseek: "DeepSeek", mistral: "Mistral AI", meta: "Meta", ollama: "Ollama", opencode: "OpenCode" };
+export const PROVIDER_NAMES: Record<string, string> = { qwen: "Qwen", kimi: "Kimi", openrouter: "OpenRouter", openai: "OpenAI", claude: "Claude", cursor: "Cursor", copilot: "Copilot", google: "Google", gemini: "Gemini", microsoft: "Microsoft", github: "GitHub", deepseek: "DeepSeek", mistral: "Mistral AI", meta: "Meta", ollama: "Ollama", opencode: "OpenCode" };
 
 export function modelBrand(model?: string | null, provider?: string | null): string | null {
   const value = (model ?? "").toLowerCase().split("::").at(-1)?.split("/").at(-1) ?? "";

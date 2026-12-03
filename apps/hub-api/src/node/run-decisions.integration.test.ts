@@ -120,7 +120,7 @@ test("a node run's permission is a card in the run's thread for its owner; the H
     answeredAt: null,
     answeredBy: null,
     computer: "Mira's laptop",
-    agent: "GitHub Copilot",
+    agent: "Copilot",
     confirm: false,
     computerOnly: false,
     private: false,
@@ -139,7 +139,7 @@ test("a node run's permission is a card in the run's thread for its owner; the H
   const hub = json(await env.mira.inject({ method: "GET", url: "/api/decisions?surface=hub" }));
   assert.deepEqual(hub.decisions.map((row: { id: string }) => row.id), [id, hubOnly], "the Hub lists both runs' requests");
   const named = hub.decisions.find((row: { id: string }) => row.id === id).origin;
-  assert.deepEqual([named.agent, named.computer, named.node.slug, named.node.url], ["GitHub Copilot", "Mira's laptop", env.node.slug, `${NODE_SITE}/r/${env.room.id}#m-${card.id}`], "as the session's, via its node, linking to its card");
+  assert.deepEqual([named.agent, named.computer, named.node.slug, named.node.url], ["Copilot", "Mira's laptop", env.node.slug, `${NODE_SITE}/r/${env.room.id}#m-${card.id}`], "as the session's, via its node, linking to its card");
   assert.equal(hub.decisions.find((row: { id: string }) => row.id === hubOnly).origin.node, null, "a run no node follows has no node");
   assert.equal(hub.nodeChat, undefined);
   const everywhere = json(await env.mira.inject({ method: "GET", url: "/api/decisions" }));

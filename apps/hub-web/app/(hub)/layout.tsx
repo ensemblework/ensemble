@@ -39,6 +39,7 @@ import { CelebrateHost } from "@/components/motion/celebrate";
 import { Splash } from "@/components/motion/skeletons";
 import { ModalScope, Skeleton, cx } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
+import { FailureScreen } from "@/components/load-error";
 import { loadFailureKind } from "@/lib/load-failure";
 import { clearBrowserTabSession } from "@/lib/tab-session";
 import { switchSpace } from "@/lib/spaces";
@@ -310,6 +311,7 @@ function AuthGate({ children }: { children: React.ReactNode }) {
   const trouble = shell.isError || shell.failureCount > 0;
   // A 500 is the server failing, not the network: say so, and let the person retry.
   const serverError = trouble && loadFailureKind(shell.error ?? shell.failureReason) === "server";
+  if (trouble && !shell.data) return <FailureScreen error={shell.error ?? shell.failureReason} what="your workspace" onRetry={() => void shell.refetch()} retrying={shell.isFetching} />;
   return (
     <>
       <Splash active={shell.isLoading && !shell.data && !trouble} />
@@ -319,7 +321,7 @@ function AuthGate({ children }: { children: React.ReactNode }) {
         <div role="status" className="fixed left-1/2 top-3 z-[80] flex -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-panel px-3 py-1.5 text-[13px] text-ink shadow-pop" data-motion-slot="net.connection" data-state={serverError ? "server-error" : "reconnecting"}>
           {serverError ? (
             <>
-              Ensemble&apos;s server hit an error.
+              Ensemble is temporarily unavailable.
               <button type="button" className="font-medium text-accent hover:underline disabled:opacity-60" disabled={shell.isFetching} onClick={() => void shell.refetch()}>
                 {shell.isFetching ? "Retrying…" : "Retry"}
               </button>

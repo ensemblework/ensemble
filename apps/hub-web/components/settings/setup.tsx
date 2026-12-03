@@ -46,7 +46,7 @@ export const KEY_PROVIDERS: Array<{ id: ModelProvider; label: string; where: str
   { id: "openrouter", label: "OpenRouter", where: "openrouter.ai → Keys", url: "https://openrouter.ai/keys", note: "One key, many vendors." },
   {
     id: "copilot",
-    label: "GitHub Copilot",
+    label: "Copilot",
     where: "github.com → Fine-grained token with “Copilot requests”",
     url: "https://github.com/settings/personal-access-tokens/new?name=Ensemble&description=Ensemble%20chat%20through%20Copilot&user_copilot_requests=read",
     note: "Needs a Copilot plan. On GitHub, under Account permissions, set Copilot requests. Classic tokens (ghp_…) don’t work.",
@@ -566,9 +566,9 @@ const TARGETS = [
       "Permission prompts and multiple-choice questions (with their options and a typed answer) come to Needs me, while Claude's own window shows them too: answer in either, the first answer counts. Installs into ~/.claude/settings.json.",
   },
   { id: "codex", label: "Codex (CLI and the ChatGPT app)", detail: "Approval requests come to Needs me first; if nobody answers there, Codex asks you itself. Installs into ~/.codex/hooks.json; approve the hook once in Codex (Settings → Hooks, or /hooks)." },
-  { id: "copilot-cli", label: "GitHub Copilot CLI", detail: "Tool calls ask Needs me before they run. Installs into ~/.copilot/hooks/ensemble.json." },
+  { id: "copilot-cli", label: "Copilot CLI", detail: "Tool calls ask Needs me before they run. Installs into ~/.copilot/hooks/ensemble.json." },
   { id: "cursor", label: "Cursor", detail: "Shell commands and MCP tool calls ask Needs me before they run. Installs into ~/.cursor/hooks.json." },
-  { id: "vscode", label: "VS Code (GitHub Copilot agent)", detail: "Tool calls that change things ask Needs me. Installs .github/hooks/ensemble.json in the project you run it from." },
+  { id: "vscode", label: "VS Code (Copilot agent)", detail: "Tool calls that change things ask Needs me. Installs .github/hooks/ensemble.json in the project you run it from." },
 ] as const;
 
 /** On this computer, Ensemble installs the hook itself (VS Code's lives in each project, so it stays a command). */

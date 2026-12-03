@@ -8,6 +8,9 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import DiagramsPage from "@/app/(hub)/diagrams/page";
+import { emptyModel, parseDiagram } from "@ensemble/block-diagrams";
+import { DiagramMoreMenu } from "./diagram-more";
+import { diagramConnection, diagramOverview } from "./diagram-explanation";
 
 (globalThis as { React?: typeof React }).React = React;
 Object.defineProperty(globalThis, "self", { configurable: true, value: window });
@@ -16,7 +19,7 @@ type Call = { method: string; path: string };
 
 const DIAGRAM = { id: "d1", title: "Fieldnote sync", updatedAt: "2026-10-15T09:00:00.000Z", version: 1 };
 
-async function mount(handle: (call: Call) => Response | Promise<Response>) {
+async function mount(handle: (call: Call) => Response | Promise<Response>, content: React.ReactNode = <DiagramsPage />) {
   const calls: Call[] = [];
   const pushed: string[] = [];
   const router = { push: (href: string) => void pushed.push(href), replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} };
@@ -34,7 +37,7 @@ async function mount(handle: (call: Call) => Response | Promise<Response>) {
     root.render(
       <AppRouterContext.Provider value={router as never}>
         <QueryClientProvider client={client}>
-          <DiagramsPage />
+          {content}
         </QueryClientProvider>
       </AppRouterContext.Provider>,
     );
@@ -131,6 +134,99 @@ test("the list sorts by name or by last edit, and a search with no match offers 
     assert.match(text(), /No diagrams match “roadmap”/);
     await act(async () => button(/^Clear search$/).click());
     assert.equal(titles().length, 3);
+  } finally {
+    await view.done();
+  }
+});
+
+const EXPLANATION_SOURCE = `title Order review
+direction left
+group app "Application" {
+  node request "Request" shape browser
+  group storage "Storage" {
+    node store "Archive" shape cylinder
+  }
+}
+node review "Review" shape diamond
+text note "Check the retention policy."
+edge request > review : "submit"
+edge review > store : "approved"
+`;
+
+test("the overview separates layout from arrow direction, and describes topology without shape guesses", () => {
+  const model = parseDiagram(EXPLANATION_SOURCE).model;
+  assert.deepEqual(diagramOverview(model).facts, [
+    { label: "Layout", value: "Right to left" },
+    { label: "Groups", value: "“Application”, “Storage”" },
+    { label: "No incoming arrows", value: "“Request”" },
+    { label: "No outgoing arrows", value: "“Archive”" },
+  ]);
+  model.edges.e1!.arrow = { start: "arrow", end: "none" };
+  assert.deepEqual(diagramConnection(model.edges.e1!), { from: model.edges.e1!.to, to: model.edges.e1!.from, relation: "points to" });
+  assert.match(JSON.stringify(diagramOverview(model)), /No incoming arrows.*Review/);
+  model.edges.e1!.arrow = { start: "arrow", end: "arrow" };
+  assert.equal(diagramConnection(model.edges.e1!).relation, "has arrows to and from");
+  assert.deepEqual(diagramOverview(model).facts.at(-1), { label: "Connections", value: "1 one-way, 1 two-way" });
+  model.edges.e1!.arrow = { start: "none", end: "none" };
+  assert.equal(diagramConnection(model.edges.e1!).relation, "is connected to");
+  assert.deepEqual(diagramOverview(model).facts.at(-1), { label: "Connections", value: "1 one-way, 1 without arrows" });
+});
+
+test("the overview handles cycles, parallel edges, separate sections, isolated and empty diagrams", () => {
+  const model = parseDiagram('node a "A"\nnode b "B"\nnode c "C"\nnode d "D"\nnode e "E"\nedge a > b\nedge b > a\nedge a > b : "again"\nedge c > d\nedge d > c').model;
+  const overview = diagramOverview(model);
+  assert.equal(overview.structure, "2 separate connected sections. 1 block has no connections.");
+  assert.deepEqual(overview.facts.at(-1), { label: "Arrows", value: "Every connected block has incoming and outgoing arrows." });
+  assert.equal(diagramOverview(emptyModel()).structure, "No blocks yet.");
+  model.edges = {};
+  assert.equal(diagramOverview(model).structure, "No connections yet.");
+  const layouts = { up: "Bottom to top", down: "Top to bottom", left: "Right to left", right: "Left to right" } as const;
+  for (const direction of Object.keys(layouts) as Array<keyof typeof layouts>) {
+    model.meta.direction = direction;
+    assert.equal(diagramOverview(model).facts[0]!.value, layouts[direction]);
+  }
+});
+
+test("large overview lists stay bounded while all authored labels remain in the model", () => {
+  const model = parseDiagram(Array.from({ length: 20 }, (_, i) => `group g${i} "${"Long group name ".repeat(20)}${i}" {\nnode n${i} "Block ${i}"\n}`).join("\n")).model;
+  const groupFact = diagramOverview(model).facts.find((fact) => fact.label === "Groups")!;
+  assert.ok(groupFact.value.length < 230);
+  assert.match(groupFact.value, /and 17 more$/);
+  assert.ok(model.groups.g0!.label.length > 230);
+});
+
+test("explanation opens compact, exposes complete authored details, and closes with Escape", async () => {
+  const model = parseDiagram(EXPLANATION_SOURCE).model;
+  model.texts.note!.text += "\nKeep this authored note intact.";
+  const view = await mount(() => json({ revisions: [] }), <DiagramMoreMenu id="d1" model={model} onAdopt={() => {}} />);
+  try {
+    const more = document.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!;
+    more.focus();
+    await act(async () => more.click());
+    assert.match(text(), /DuplicateVersion history/);
+    await act(async () => button(/^Explain this diagram$/).click());
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    assert.ok(dialog);
+    assert.equal(dialog.getAttribute("aria-modal"), "true");
+    assert.equal(document.getElementById(dialog.getAttribute("aria-labelledby")!)?.textContent, "About this diagram");
+    assert.match(dialog.textContent ?? "", /3 blocks · 2 connections · 2 groups/);
+    const disclosures = Array.from(dialog.querySelectorAll("details"));
+    assert.equal(disclosures.length, 3);
+    assert.ok(disclosures.every((details) => !details.open));
+    const inventory = disclosures.find((details) => details.querySelector("summary")?.textContent?.startsWith("Blocks and groups"))!;
+    await act(async () => inventory.querySelector("summary")!.click());
+    assert.equal(inventory.open, true);
+    assert.match(inventory.textContent ?? "", /Storagestorage · In Application/);
+    assert.match(inventory.textContent ?? "", /Archivestore · cylinder · In Storage/);
+    assert.match(disclosures[0]!.textContent ?? "", /Check the retention policy.\nKeep this authored note intact\./);
+    const connections = disclosures.at(-1)!;
+    await act(async () => connections.querySelector("summary")!.click());
+    assert.equal(connections.open, true);
+    assert.match(connections.textContent ?? "", /Request \(request\) points to Review \(review\)submit/);
+    await act(async () => dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    assert.equal(document.querySelector('[role="dialog"]'), null);
+    assert.equal(document.activeElement, more);
+    assert.ok(view.calls.every((call) => call.method === "GET"));
   } finally {
     await view.done();
   }

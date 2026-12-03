@@ -144,7 +144,7 @@ const copilot: SubscriptionAgent = {
   ],
 };
 
-test("GitHub Copilot offers each model's own thinking levels and context windows, and sends only those", () => {
+test("Copilot offers each model's own thinking levels and context windows, and sends only those", () => {
   const luna = engineModel(copilot, "");
   assert.equal(luna.model?.id, "gpt-5.6-luna", "Copilot default is the model the agent marks default");
   assert.deepEqual(luna.efforts, ["none", "low", "medium", "high", "xhigh", "max"]);
@@ -182,7 +182,7 @@ test("a Copilot profile keeps its model, thinking level and context window", () 
   const profile = { ...quick, id: "copilot", name: "Copilot", engine: "copilot-cli" as const, model: "gpt-5.6-luna", effort: "high" as const, context: "long_context" as const };
   const input = quickAssignInput("task", profile);
   assert.deepEqual([input.engine, input.model, input.reasoningEffort, input.contextTier, input.provider], ["copilot-cli", "gpt-5.6-luna", "high", "long_context", undefined]);
-  assert.equal(profileSummary(profile), "GitHub Copilot · Review only · no git limits");
+  assert.equal(profileSummary(profile), "Copilot · Review only · no git limits");
   const fields = profileFields(profile);
   assert.equal(differs(profile, { ...fields, context: undefined }), true);
   assert.equal(differs({ ...profile, context: "default" }, { ...fields, context: undefined }), false, "unset and Standard are the same window");

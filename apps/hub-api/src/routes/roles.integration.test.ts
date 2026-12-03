@@ -272,7 +272,7 @@ test("a team resolves to its lead and the roles it hands work to, with their ena
     `- Builder (\`builder\`): ${catalogRole("builder")!.summary} Runs on: Codex · gpt-6.1 · medium effort. Mode: prefer. Skills: none.`,
     `- Reviewer (\`reviewer\`): ${catalogRole("reviewer")!.summary} Runs on: same as you. Mode: always. Read only. Skills: Code review.`,
   ]);
-  assert.equal(roleRunsOn({ agent: "copilot-cli", model: null, effort: "default" }), "GitHub Copilot · its default model");
+  assert.equal(roleRunsOn({ agent: "copilot-cli", model: null, effort: "default" }), "Copilot · its default model");
   assert.match(teamCatalogLines([{ ...team.roles[0]!, summary: "Builds things" }])[0]!, /: Builds things\. Runs on/);
 });
 

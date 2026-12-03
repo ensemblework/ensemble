@@ -442,7 +442,7 @@ test("an agent's app there without the agent is listed with the computer, and Se
     assert.deepEqual(frames.heard, ["agents.setup"]);
     const noApp = await person.inject({ method: "POST", url: "/api/subscriptions/set-up", payload: { deviceId: mine.device.id, agent: "copilot-cli" } });
     assert.equal(noApp.statusCode, 409);
-    assert.match(noApp.body, /Homeserver has no app Ensemble can set GitHub Copilot up from/);
+    assert.match(noApp.body, /Homeserver has no app Ensemble can set Copilot up from/);
     const tooOld = await person.inject({ method: "POST", url: "/api/subscriptions/set-up", payload: { deviceId: older.device.id, agent: "cursor-agent" } });
     assert.equal(tooOld.statusCode, 409);
     assert.match(tooOld.body, /Update Ensemble on Old Mac/);

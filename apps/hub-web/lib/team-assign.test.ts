@@ -16,13 +16,13 @@ test("the Team row applies to a coding agent on a computer that runs teams, in a
   const line = (over: Partial<BlockInput>) => assignTeamBlock({ ...base, ...over })?.line;
   assert.equal(line({ engine: null }), "Ensemble's agent works alone.");
   assert.equal(line({ engine: "ensemble" }), "Ensemble's agent works alone.");
-  assert.equal(line({ cloud: true }), "Teams work on your computer, not in Copilot cloud agent.");
+  assert.equal(line({ cloud: true }), "Teams work on your computer, not in Copilot cloud.");
   assert.equal(line({ app: "Claude" }), "Teams work through Ensemble, not in Claude.");
   assert.equal(line({ computer: null }), "Teams work on one of your computers.");
   assert.equal(line({ computer: { name: "Studio", capabilities: { codeAgent: 2, engines: ["copilot-cli"] } } }), "Ensemble on Studio is too old for teams.");
   // The server's own check (devices/labels.ts deviceEngines): the computer does not list the agent.
   assert.deepEqual(assignTeamBlock({ ...base, engine: "codex", computer: { name: "Studio", capabilities: { ...TEAM_CAPS, engines: ["copilot-cli"] } } }), { line: "Ensemble on Studio is too old to run Codex there.", tip: "Update it on that computer, then assign again." });
-  assert.equal(line({ engine: "copilot-cli", computer: { name: "Studio", capabilities: { codeAgent: 2, team: 1 } } }), "Ensemble on Studio is too old to run GitHub Copilot there.", "an older computer lists no engines: never Copilot");
+  assert.equal(line({ engine: "copilot-cli", computer: { name: "Studio", capabilities: { codeAgent: 2, team: 1 } } }), "Ensemble on Studio is too old to run Copilot there.", "an older computer lists no engines: never Copilot");
   assert.deepEqual(assignTeamBlock({ ...base, place: "continue" }), { line: "A team starts a thread of its own.", tip: "It does not continue an earlier task. Pick “A folder on Studio” under Where it works." });
   assert.equal(line({ pullRequest: true }), "Ensemble opens no pull request for a team.");
   // Its own checkout: a folder the person chooses, never the project's own folder unasked.

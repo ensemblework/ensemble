@@ -128,7 +128,7 @@ function NavItem({
       onMouseEnter={warm}
       onFocus={warm}
       className={cx(
-        "nav-link row-tile flex items-center gap-2.5 rounded-lg px-2 py-[6px] text-[13.5px]",
+        "nav-link row-tile flex shrink-0 items-center gap-2.5 rounded-lg px-2 py-[6px] text-[13.5px]",
         active ? "font-medium text-ink" : "text-ink/80",
       )}
       data-active={active || undefined}
@@ -143,8 +143,8 @@ function NavItem({
       onContextMenu={(event) => openContextMenu(event, () => navMenu(href, label, router.push, reorder ? { up: reorder.up, down: reorder.down, reset: reorder.reset } : undefined))}
     >
       {/* The open tab's icon takes the accent; its label keeps the text colour. */}
-      {mark ?? <Icon size={16} strokeWidth={1.8} className={cx("transition-colors", active ? "text-accent" : "text-muted")} />}
-      <span className="sidebar-label flex-1">{label}</span>
+      {mark ?? <Icon size={16} strokeWidth={1.8} aria-hidden className={cx("shrink-0 transition-colors", active ? "text-accent" : "text-muted")} />}
+      <span className="sidebar-label min-w-0 flex-1">{label}</span>
       {badge ? (
         <span className="sidebar-label on-accent rounded-md px-1.5 text-2xs font-semibold">{badge}</span>
       ) : null}
@@ -355,6 +355,7 @@ export function Sidebar({ mobile = false }: { mobile?: boolean }) {
       onBlurCapture={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hide(); }} onContextMenu={e => openContextMenu(e, () => sidebarMenu({ client, navigate: router.push, toast }))}>
       {!mobile && <SidebarResize />}
       <HomeLogoLink size={24} railSize={24} className="sidebar-brand shelf-brand" />
+      <div className="shelf-scroll">
       <nav className="shelf-primary" aria-label="Primary">
         {shell.data && canAgents && <NavItem href="/code?view=agent" label="Agents" icon={Route} current={agentMode} mark={guest ? undefined : <ShelfAgents spaceId={shell.data.space?.id ?? shell.data.user.id} />} onNavigate={openCode} />}
         <button type="button" className="nav-link shelf-link row-tile" title={`Search and jump (${mod}K)`} aria-label="Search and jump" onClick={() => window.dispatchEvent(new CustomEvent("ensemble:palette"))}><Search size={16} className="text-muted" /><span className="sidebar-label flex-1 text-left">Search</span><kbd className="sidebar-label kbd">{mod}K</kbd></button>
@@ -366,6 +367,7 @@ export function Sidebar({ mobile = false }: { mobile?: boolean }) {
           <ShelfPin label={tool.label} pinned toggle={() => toggle(href)} />
         </div> : null; })}
       </nav><div ref={dropLine} className="nav-drop-line" hidden aria-hidden /></div>
+      </div>
       <div className="shelf-all"><ShelfTools tools={tools} pins={pins} active={active} toggle={toggle} onNavigate={() => { if (mobile) window.dispatchEvent(new Event("ensemble:close-navigation")); }} /></div>
       <div className="shelf-foot"><NavItem href="/settings" label="Settings" icon={Settings} /></div>
       {!mobile && <button type="button" className="sidebar-expand icon-btn mx-auto mb-2" aria-label="Expand sidebar" onClick={toggleSidebarRail}><PanelLeft size={16} /></button>}

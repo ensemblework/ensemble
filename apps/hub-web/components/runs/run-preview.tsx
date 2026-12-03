@@ -39,7 +39,7 @@ import { createPortal } from "react-dom";
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { MarkdownText } from "@/components/markdown-text";
 import { LinkifiedText } from "@/components/linkified-text";
-import { Spinner, Tag, Tabs, cx } from "@/components/ui";
+import { InfoTip, Spinner, Tag, Tabs, cx } from "@/components/ui";
 import { api, type RunDetail, type RunJob } from "@/lib/api";
 import { friendlyDateTime, plural } from "@/lib/format";
 import { useFullscreen } from "@/lib/fullscreen";
@@ -47,13 +47,13 @@ import { usePeek, useResizablePeek } from "../shell/peek";
 import { useModuleOn } from "@/lib/use-module";
 import { useModalFocus } from "@/lib/modal-focus";
 import { looksLikeId } from "@/lib/code-repos";
-import { duration, modelsSeen, readableTraceValue, sameModel, toolStats, traceEntries, type TraceCall, type TraceEntry, type TraceKind } from "@/lib/run-trace";
+import { duration, modelsSeen, readableTraceValue, sameModel, toolStats, traceEntries, usd, type TraceCall, type TraceEntry, type TraceKind } from "@/lib/run-trace";
 
 export { RUN_OUTCOME } from "@/lib/run-status";
-import { runCostLabel, runPresentation } from "@/lib/run-status";
+import { runPresentation } from "@/lib/run-status";
 import { TurnStates } from "@/components/code/turn-states";
-import { runUsageText } from "@/components/usage/plan-usage";
-import { SUBSCRIPTION_INFO } from "@ensemble/shared-types";
+import { creditAmount } from "@/lib/included";
+import { ENGINE_LABELS, isCodeEngine, SUBSCRIPTION_INFO } from "@ensemble/shared-types";
 
 const LIVE = new Set(["queued", "claimed", "running", "stopping", "waiting_approval"]);
 
@@ -137,8 +137,7 @@ function RunSheet({ run, job, onClose, fullscreen, onFullscreen }: { run: RunDet
           <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted">
             <AgentActivityMark kind={outcome.active ? "weave" : null} />
             <Tag tone={outcome.tone}>{outcome.label}</Tag>
-            {job ? <span className="font-medium text-ink">{job.engineName}</span> : <span>{run.worker === "workspace" ? "Agent" : "Delegated run"}</span>}
-            <span>·</span>
+            {!job ? <><span>{run.worker === "workspace" ? "Agent" : "Delegated run"}</span><span>·</span></> : null}
             <span>{friendlyDateTime(run.startedAt)}</span>
             {elapsed ? (
               <>
@@ -222,71 +221,104 @@ function Fact({ label, children, hint }: { label: string; children: ReactNode; h
 }
 
 function Facts({ run, job, entries }: { run: RunDetail; job: RunJob | null; entries: TraceEntry[] }) {
-  const asked = job?.model ?? run.requestedModel ?? run.plannerModel ?? null;
+  const asked = job?.model?.trim() || run.requestedModel?.trim() || run.plannerModel?.trim() || null;
   const seen = modelsSeen(run.steps);
   const answered = job?.modelUsed ?? seen[seen.length - 1] ?? null;
-  const differs = Boolean(asked && answered && !sameModel(asked, answered));
-  const tokensIn = job?.tokensIn ?? entries.reduce((sum, entry) => sum + (entry.tokensIn ?? 0), 0);
-  const tokensOut = job?.tokensOut ?? entries.reduce((sum, entry) => sum + (entry.tokensOut ?? 0), 0);
+  const agentDefault = Boolean(asked && /^(default|auto)$/i.test(asked));
+  const differs = Boolean(asked && !agentDefault && answered && !sameModel(asked, answered));
+  const reported = [...new Set([...seen, ...(answered ? [answered] : [])])];
   const calls = job?.toolCalls ?? entries.reduce((sum, entry) => sum + entry.calls.length, 0);
   const folder = job?.folder?.split(/[\\/]+/).filter(Boolean).at(-1) ?? null;
+  // Runs can classify ACP engines as Ensemble while retaining the engine id in provider.
+  const engine = job?.engine === "ensemble" && isCodeEngine(job.provider) ? job.provider : job?.engine;
+  const engineLabel = engine === "copilot-cli" ? "Copilot" : engine && isCodeEngine(engine) ? ENGINE_LABELS[engine] : job?.engineName ?? "Ensemble";
+  const providerLabel = job?.provider === "copilot" ? "Copilot" : job?.provider;
   return (
-    <div className="grid grid-cols-2 gap-2 [@container(min-width:600px)]:grid-cols-4">
-      <Fact label="Harness" hint="What ran the model and its tools">
-        {job ? job.engineName : "Ensemble"}
-        {job?.engine === "ensemble" && job.provider ? <span className="text-muted"> · {job.provider}</span> : null}
-      </Fact>
-      <Fact label="Model" hint={job?.reasoningEffort ? `Thinking: ${job.reasoningEffort}` : undefined}>
-        <span className="inline-flex items-center gap-1.5 font-mono text-[12.5px]"><ModelLogo model={asked} provider={job?.provider} />{asked ?? "Not reported"}</span>
-        {job?.reasoningEffort && job.reasoningEffort !== "default" ? <span className="text-muted"> · {job.reasoningEffort}</span> : null}
-      </Fact>
-      <Fact label="Answered by" hint={seen.length > 1 ? `Models seen: ${seen.join(", ")}` : "The model the provider reported"}>
-        {answered ? (
-          <span className={cx("font-mono text-[12.5px]", differs && "text-warn")}>
-            {differs ? <AlertTriangle size={12} className="mr-1 inline" /> : null}
-            {answered}
-          </span>
-        ) : (
-          <span className="text-muted">{run.endedAt ? "Not reported" : "Not yet"}</span>
-        )}
-      </Fact>
-      {job?.kind === "code" ? (
-        <Fact label="Guardrails" hint={`${job.sandbox ? "Sandboxed" : "Not sandboxed"} · internet ${job.networkAccess ? "on" : "off"} · ${DELIVERY[job.delivery] ?? job.delivery}`}>
-          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-            {job.sandbox ? <ShieldCheck size={12} className="text-ok" /> : <ShieldAlert size={12} className="text-warn" />}
-            {job.sandbox ? "Sandbox" : "No sandbox"}
-            <span className="text-faint">·</span>
-            <Globe size={12} className={job.networkAccess ? "" : "text-faint"} />
-            {job.networkAccess ? "Internet" : "Offline"}
-            <span className="text-faint">·</span>
-            {DELIVERY[job.delivery] ?? job.delivery}
-          </span>
+    <div className="space-y-3">
+      <dl className="flex flex-wrap items-baseline gap-x-4 gap-y-1.5 text-[12.5px]" data-run-model>
+        <div className="min-w-0">
+          <dt className="sr-only">Engine</dt>
+          <dd className="font-medium">{engineLabel}{engine === "ensemble" && providerLabel ? <span className="font-normal text-muted"> · {providerLabel}</span> : null}</dd>
+        </div>
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+          <dt className="text-muted">{asked ? "Requested" : reported.length > 1 ? "Reported models" : answered ? "Reported model" : "Model"}</dt>
+          <dd className="inline-flex min-w-0 items-center gap-1.5">
+            <ModelLogo model={asked ?? answered} provider={job?.provider} />
+            <span className={(asked && !agentDefault) || (!asked && answered) ? "font-mono" : "text-muted"}>{agentDefault ? "Agent default" : asked ?? (reported.length > 1 ? reported.join(" · ") : answered) ?? "Not reported"}</span>
+          </dd>
+        </div>
+        {job?.reasoningEffort && job.reasoningEffort !== "default" ? <div className="flex items-baseline gap-1.5"><dt className="text-muted">Thinking</dt><dd>{job.reasoningEffort}</dd></div> : null}
+        {asked && answered && (differs || agentDefault || reported.length > 1) ? (
+          <div className="flex min-w-0 basis-full flex-wrap items-baseline gap-x-1.5" data-run-reported-model>
+            <dt className="text-muted">{reported.length > 1 ? "Reported models" : "Reported model"}</dt>
+            <dd className={cx("min-w-0 font-mono", differs && "text-warn")}>
+              {differs ? <AlertTriangle size={12} className="mr-1 inline" aria-label="Different from requested model" /> : null}
+              {reported.join(" · ")}
+            </dd>
+          </div>
+        ) : null}
+      </dl>
+      <div className="grid grid-cols-2 gap-2 [@container(min-width:600px)]:grid-cols-3">
+        {job?.kind === "code" ? (
+          <Fact label="Guardrails" hint={`${job.sandbox ? "Sandboxed" : "Not sandboxed"} · internet ${job.networkAccess ? "on" : "off"} · ${DELIVERY[job.delivery] ?? job.delivery}`}>
+            <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+              {job.sandbox ? <ShieldCheck size={12} className="text-ok" /> : <ShieldAlert size={12} className="text-warn" />}
+              {job.sandbox ? "Sandbox" : "No sandbox"}
+              <span className="text-faint">·</span>
+              <Globe size={12} className={job.networkAccess ? "" : "text-faint"} />
+              {job.networkAccess ? "Internet" : "Offline"}
+              <span className="text-faint">·</span>
+              {DELIVERY[job.delivery] ?? job.delivery}
+            </span>
+          </Fact>
+        ) : null}
+        {job?.kind === "code" ? (
+          <Fact label="Checkout" hint={job.folder ?? undefined}>
+            <span className="inline-flex items-center gap-1.5">
+              <FolderGit2 size={12} className="shrink-0 text-muted" />
+              {folder ? looksLikeId(folder) ? "Its own checkout" : folder : "Not prepared"}
+            </span>
+          </Fact>
+        ) : null}
+        <Fact label="Work done" hint={job ? `Limits: ${job.limits.turns ? `${job.limits.turns} turns` : "turns not limited"} · ${job.limits.toolCalls} tool calls · ${job.limits.minutes ? `${job.limits.minutes} min` : "time not limited"}` : undefined}>
+          {job ? `${plural(job.turns, "turn")} · ` : ""}
+          {plural(calls, "tool call")}
         </Fact>
-      ) : null}
-      {job?.kind === "code" ? (
-        <Fact label="Checkout" hint={job.folder ?? undefined}>
-          <span className="inline-flex items-center gap-1.5">
-            <FolderGit2 size={12} className="shrink-0 text-muted" />
-            {folder ? looksLikeId(folder) ? "Its own checkout" : folder : "Not prepared"}
-          </span>
-        </Fact>
-      ) : null}
-      <Fact label="Work done" hint={job ? `Limits: ${job.limits.turns ? `${job.limits.turns} turns` : "turns not limited"} · ${job.limits.toolCalls} tool calls · ${job.limits.minutes ? `${job.limits.minutes} min` : "time not limited"}` : undefined}>
-        {job ? `${plural(job.turns, "turn")} · ` : ""}
-        {plural(calls, "tool call")}
-      </Fact>
-      <Fact label="Tokens" hint="In / out">
-        {tokensIn || tokensOut ? `${tokensIn.toLocaleString()} / ${tokensOut.toLocaleString()}` : "Not reported"}
-      </Fact>
-      <Fact label="Cost" hint="An estimate: the harness's own, or from token counts and list prices">
-        {runCostLabel(run.cost) || "Not reported"}
-      </Fact>
-      {job?.planUsage ? (
-        <Fact label="Plan usage" hint={`How much of your ${SUBSCRIPTION_INFO[job.planUsage.agent].label} plan's limits this run used, from the agent's own readings at its start and end. Other use of the plan meanwhile counts too.`}>
-          <span data-run-plan-usage>{runUsageText(job.planUsage)}</span>
-        </Fact>
-      ) : null}
+      </div>
+      <RunUsage run={run} job={job} entries={entries} />
     </div>
+  );
+}
+
+function RunUsage({ run, job, entries }: { run: RunDetail; job: RunJob | null; entries: TraceEntry[] }) {
+  const tokensIn = job?.tokensIn ?? entries.reduce((sum, entry) => sum + (entry.tokensIn ?? 0), 0);
+  const tokensOut = job?.tokensOut ?? entries.reduce((sum, entry) => sum + (entry.tokensOut ?? 0), 0);
+  const plan = job?.planUsage;
+  const planLabel = plan ? plan.agent === "copilot-cli" ? "Copilot" : SUBSCRIPTION_INFO[plan.agent].label : null;
+  const planText = plan?.changes.map(change => {
+    let name = change.label.replace(/ limit$/i, "");
+    let amount = `${change.points.toLocaleString()} percentage ${change.points === 1 ? "point" : "points"}`;
+    if (typeof change.used === "number" && change.unit) {
+      amount = `${change.used.toLocaleString(undefined, { maximumFractionDigits: 20 })} ${change.unit}`;
+      if (name.toLowerCase().endsWith(change.unit.toLowerCase())) name = name.slice(0, -change.unit.length).trim();
+    }
+    const label = change.scope && !name.toLowerCase().includes(change.scope.toLowerCase()) ? `${name} (${change.scope})`.trim() : name;
+    return `${label ? `${label}: ` : ""}${amount}${change.startedOver ? " since reset" : ""}`;
+  }).join(" · ");
+  return (
+    <section aria-label="Run usage" className="rounded-md bg-raised px-2.5 py-2 text-[12.5px]" data-run-usage>
+      <div className="mb-1.5 flex items-center gap-1.5 font-medium">
+        Usage
+        <InfoTip label="About run usage" text="Cost is the run history's estimate, not an invoice. Tokens are input and output counts. Plan changes compare the agent's readings at the start and end, and can include other activity. Percentage points refer to a plan limit. A reset shows only use since that reset; a zero reading does not establish that the run was free." />
+      </div>
+      <dl className="flex flex-wrap gap-x-5 gap-y-1.5 [&>div]:flex [&>div]:min-w-0 [&>div]:flex-wrap [&>div]:gap-x-1.5 [&_dt]:text-muted [&_dd]:tabular-nums">
+        {run.cost?.costUsd != null ? <div><dt>Estimated cost</dt><dd>{usd(run.cost.costUsd)}</dd></div> : null}
+        {run.cost?.credits != null ? <div><dt>Ensemble</dt><dd>{creditAmount(run.cost.credits)}</dd></div> : null}
+        {run.cost?.costUsd == null && run.cost?.credits == null ? <div><dt>Cost</dt><dd>Not reported</dd></div> : null}
+        <div><dt>Tokens</dt><dd>{tokensIn || tokensOut ? `${tokensIn.toLocaleString()} in · ${tokensOut.toLocaleString()} out` : "Not reported"}</dd></div>
+        {planText ? <div className="basis-full"><dt>{planLabel} plan change</dt><dd data-run-plan-usage>{planText}</dd></div> : null}
+      </dl>
+    </section>
   );
 }
 

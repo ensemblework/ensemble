@@ -9,8 +9,8 @@ Ensemble runs no cloud of its own here: the work runs where the vendor runs it, 
 | Agent | Its cloud | How your computer starts it | Followed and stopped by Ensemble | Where the work lands | Plans |
 | --- | --- | --- | --- | --- | --- |
 | Codex | Codex cloud | `codex cloud exec`, with your ChatGPT sign-in; Codex 0.175 and later, which have no `codex cloud`: `codex --cloud` in a terminal window on your computer (one with a screen) | Followed; not stopped (Codex has no way to stop a cloud task from outside its app). Neither when started with `codex --cloud` | A diff in Codex: open a pull request there, or apply it on a computer | ChatGPT Plus, Pro, Business, Enterprise or Edu |
-| GitHub Copilot | Copilot cloud agent | GitHub's agent tasks API, with your GitHub connection in Ensemble, gh's sign-in or a GitHub token on the computer | Followed; not stopped | A draft pull request on a `copilot/` branch | A paid Copilot plan, where the repository allows the cloud agent |
-| Cursor | Cursor cloud agents | Cursor's Cloud Agents API, with a Cursor API key: the one in Settings, Models, else `CURSOR_API_KEY` on the computer | Followed, with its conversation; stopped | A `cursor/` branch, with a pull request when you ask for one | Cursor Premium, Super, Ultra or a team plan |
+| GitHub Copilot | Copilot cloud | GitHub's agent tasks API, with your GitHub connection in Ensemble, gh's sign-in or a GitHub token on the computer | Followed; not stopped | A draft pull request on a `copilot/` branch | A paid Copilot plan, where the repository allows the cloud agent |
+| Cursor | Cursor cloud | Cursor's Cloud Agents API, with a Cursor API key: the one in Settings, Models, else `CURSOR_API_KEY` on the computer | Followed, with its conversation; stopped | A `cursor/` branch, with a pull request when you ask for one | Cursor Premium, Super, Ultra or a team plan |
 | Claude Code | Claude Code on the web | `claude --cloud`, in a terminal window on your computer (one with a screen) | Neither: Anthropic starts a cloud session only from an interactive terminal and gives no way to read one | A `claude/` branch on GitHub; open the pull request from the session | Claude Pro, Max, Team or Enterprise |
 
 Copilot's cloud agent needs a GitHub sign-in Ensemble can use: your GitHub connection in **Settings → Connections** is enough, as is `gh auth login` or a GitHub token on the computer. Copilot CLI's own sign-in stays in the system keychain, where other programs cannot use it. Cursor's cloud agents need a Cursor API key for the same reason. When one is missing, Assign, the Agents tab and **Your agents' clouds** say so with a link to the fix.
@@ -42,7 +42,7 @@ Automations (follow-ups after a fetch, AI after documents and meetings), the ass
 ## Start a cloud run
 
 1. Open **Assign** on the task and choose Codex, GitHub Copilot, Cursor or Claude Code.
-2. Under **Runs on**, choose the agent's cloud ("Codex cloud", "Copilot cloud agent"…). With another agent, or Auto, the choice is **Agent's cloud**: it switches to a cloud agent that one of your computers can start now, else one signed in there, else Codex. When no paired computer runs Ensemble 0.9.10 or later, Assign names the computers to update (`ensemble update`) and does not send the run.
+2. Under **Runs on**, choose the agent's cloud ("Codex cloud", "Copilot cloud"…). With another agent, or Auto, the choice is **Agent's cloud**: it switches to a cloud agent that one of your computers can start now, else one signed in there, else Codex. When no paired computer runs Ensemble 0.9.10 or later, Assign names the computers to update (`ensemble update`) and does not send the run.
 3. Check **Starts from**: the computer that starts it. A computer that is offline starts it when it is back.
 4. Under **Where it works**, name what the cloud clones:
    - **Repository**: a GitHub repository (`owner/repo`). Empty: the folder's remote, or the repository linked to the task.
@@ -58,8 +58,8 @@ The run's mode, sandbox, git limits, internet, connected-app tools and minute li
 | Cloud | What it takes |
 | --- | --- |
 | Claude Code on the web | The model, thinking level and 1M context, as on the computer (`--model`, with `[1m]` for the 1M window, and `--effort`) |
-| Copilot cloud agent | The model, when GitHub offers it to the cloud agent on your plan. GitHub refuses another (422), and the run starts again with GitHub's choice. GitHub sets the thinking and context, and a run gh starts uses GitHub's choice |
-| Cursor cloud agents | The model, when Cursor offers it to cloud agents (its API can name a model differently from its agent). A model Cursor refuses (400 or 422) is left out, and the run uses your Cursor default |
+| Copilot cloud | The model, when GitHub offers it to the cloud agent on your plan. GitHub refuses another (422), and the run starts again with GitHub's choice. GitHub sets the thinking and context, and a run gh starts uses GitHub's choice |
+| Cursor cloud | The model, when Cursor offers it to cloud agents (its API can name a model differently from its agent). A model Cursor refuses (400 or 422) is left out, and the run uses your Cursor default |
 | Codex cloud | Neither through `codex cloud exec`, which picks no model: Codex cloud runs its own. With `codex --cloud` (Codex 0.175 and later), the window gets the model and thinking level (`-m`, `-c model_reasoning_effort`), and Codex may still choose its own |
 
 A run whose model its cloud did not offer says so on its card.
@@ -76,7 +76,7 @@ A run whose model its cloud did not offer says so on its card.
 
 ## While it runs
 
-The run's card says where it is: *Queued for Codex cloud*, *Starting in Codex cloud*, *Working in Codex cloud*, *Waiting for you in Copilot cloud agent* (the vendor waits for you in its own app), then *Done*, *Failed* or *Stopped in* it. **Open in** the vendor's app, and the pull request when there is one, are on the card and the task.
+The run's card says where it is: *Queued for Codex cloud*, *Starting in Codex cloud*, *Working in Codex cloud*, *Waiting for you in Copilot cloud* (the vendor waits for you in its own app), then *Done*, *Failed* or *Stopped in* it. **Open in** the vendor's app, and the pull request when there is one, are on the card and the task.
 
 The computer that started it reads it from the vendor every minute while it is online and sends what changed: the state, a line of what it is doing, its log (Cursor's conversation, and Copilot's session log when gh started it) and its result. The card says *Synced 2 min ago through Studio*. When that computer is off, the card says so and when it last synced; the run goes on in the cloud, and the computer catches up as soon as it is back, even days later.
 

@@ -39,13 +39,11 @@ import {
   FilePen,
   FileText,
   Flag,
-  FolderGit2,
+  Folder,
   GitBranch,
   GitFork,
   Hand,
-  House,
   Laptop,
-  FolderKanban,
   ChartLine,
   NotebookPen,
   Search,
@@ -70,11 +68,12 @@ import { ChatText } from "@/components/chat-text";
 import { copyText } from "@/components/context-menu/builders";
 import { openContextMenu } from "@/components/context-menu/menu-store";
 import { MarkdownText } from "@/components/markdown-text";
+import { LoadError } from "@/components/load-error";
 import { MentionTextarea } from "@/components/mentions/mention-field";
 import { MentionPopover, useMentionMenu } from "@/components/mentions/mention-menu";
 import { useToast } from "@/components/toast";
 import { InfoTip, Popover, Spinner, Tag, cx } from "@/components/ui";
-import { api, type AgentDecisionRecord, type AssignInput, type CodeThread, type CodeThreadPlace, type CodeTurn, type KeptPage, type TeamAsk } from "@/lib/api";
+import { api, readableApiError, type AgentDecisionRecord, type AssignInput, type CodeThread, type CodeThreadPlace, type CodeTurn, type KeptPage, type TeamAsk } from "@/lib/api";
 import { desktopShell } from "@/lib/desktop-param";
 import { useAutoGrow } from "@/lib/auto-grow";
 import {
@@ -367,11 +366,7 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
       >
         <div className="agent-timeline mx-auto flex w-full max-w-[860px] flex-col gap-6 px-4 pb-6 pt-5 sm:px-6">
           {thread.error ? (
-            <div className="agent-alert" role="alert">
-              <CircleAlert size={14} className="shrink-0 text-danger" />
-              <span className="min-w-0 flex-1">{(thread.error as Error).message}</span>
-              <button type="button" className="btn-ghost text-[12px]" onClick={() => void thread.refetch()}>Retry</button>
-            </div>
+            <LoadError error={thread.error} what="this thread" onRetry={() => void thread.refetch()} retrying={thread.isFetching} compact />
           ) : null}
           {lead ? (
             <p className="agent-lead-line" data-testid="agent-lead-line">
@@ -707,7 +702,7 @@ function Turn({
       {failed ? (
         <div className="agent-alert" role="alert">
           <CircleAlert size={14} className="mt-0.5 shrink-0 text-danger" />
-          <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{turn.error || "The agent stopped before it finished."}</span>
+          <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{readableApiError(turn.error || "The agent stopped before it finished.")}</span>
         </div>
       ) : null}
       {turn.status === "cancelled" ? <p className="text-[12.5px] text-muted">{turn.steeredBy ? "Stopped for your update below." : "Stopped."}</p> : null}
@@ -1226,7 +1221,7 @@ function PlaceBar({ place, placeInfo, showThreadComputer, project, editable, onD
           width={300}
           trigger={(open, toggle) => (
             <button type="button" className={cx("agent-chip", !project && "is-empty")} aria-haspopup="dialog" aria-expanded={open} onClick={toggle} title="The Ensemble project this thread is in: its brief goes to the agent" data-testid="agent-project">
-              <FolderKanban size={13} aria-hidden /> <span className="max-w-[12rem] truncate">{project?.name ?? "No project"}</span> <ChevronDown size={11} className="text-faint" aria-hidden />
+              <Folder size={13} aria-hidden /> <span className="max-w-[12rem] truncate">{project?.name ?? "No project"}</span> <ChevronDown size={11} className="text-faint" aria-hidden />
             </button>
           )}
         >
@@ -1244,7 +1239,7 @@ function PlaceBar({ place, placeInfo, showThreadComputer, project, editable, onD
         </Popover>
       ) : project ? (
         <Link href={`/projects/${project.id}`} className="agent-chip" title={`In the ${project.name} project. Its brief goes to the agent with each message`} data-testid="agent-project">
-          <FolderKanban size={13} aria-hidden /> <span className="max-w-[12rem] truncate">{project.name}</span>
+          <Folder size={13} aria-hidden /> <span className="max-w-[12rem] truncate">{project.name}</span>
         </Link>
       ) : null}
       {showThreadComputer ? (
@@ -1253,7 +1248,7 @@ function PlaceBar({ place, placeInfo, showThreadComputer, project, editable, onD
         </span>
       ) : null}
       {canPickFolder ? (
-        <span className="inline-flex min-w-0 items-center">
+        <span className="agent-folder-choice inline-flex min-w-0 items-center">
           <button
             type="button"
             className={cx("agent-chip", !place.folder && "is-empty")}
@@ -1261,7 +1256,7 @@ function PlaceBar({ place, placeInfo, showThreadComputer, project, editable, onD
             title={place.folder ?? "No folder: the agent gets a new folder in Ensemble's workspace. Pick one to work in your code"}
             data-testid="agent-folder"
           >
-            {place.folder ? <FolderGit2 size={13} aria-hidden /> : <House size={13} aria-hidden />} <span className="max-w-[14rem] truncate">{folderLabel}</span> <ChevronDown size={11} className="text-faint" aria-hidden />
+            <Folder size={13} aria-hidden /> <span className="max-w-[14rem] truncate">{folderLabel}</span> <ChevronDown size={11} className="text-faint" aria-hidden />
           </button>
           {place.folder ? (
             <button type="button" className="icon-btn h-6 w-6" aria-label="Work without a folder" title="Work without a folder" onClick={() => onDraft?.({ ...place, folder: null })}>
@@ -1284,7 +1279,7 @@ function PlaceBar({ place, placeInfo, showThreadComputer, project, editable, onD
         </span>
       ) : (
         <span className="agent-chip agent-chip-static" title={place.folder ?? (editable && onDraft ? `${computerName} is offline: pick a folder when it is back` : "A new folder in Ensemble's workspace")} data-testid="agent-folder">
-          {place.folder ? <FolderGit2 size={13} aria-hidden /> : <House size={13} aria-hidden />} <span className="max-w-[14rem] truncate">{folderLabel}</span>
+          <Folder size={13} aria-hidden /> <span className="max-w-[14rem] truncate">{folderLabel}</span>
         </span>
       )}
       {place.folder && (computer?.online ?? true) ? (
@@ -1462,6 +1457,7 @@ function Composer({
   const cloudEngine = choice && isCloudAgent(choice.provider) ? choice.provider : null;
   const cloudOffer = cloudEngine ? CLOUD_OFFERS[cloudEngine] : null;
   const cloudOn = Boolean(cloudEngine) && !forking && (savedCloud ?? (profile?.target === "cloud" && profile.engine === cloudEngine));
+  const modelAgents = cloudOn ? agents.map((row) => isCloudAgent(row.id) ? { ...row, label: CLOUD_OFFERS[row.id].name } : row) : agents;
   const pairedDevices = devices.data?.devices ?? [];
   // An Agents-tab message needs a computer whose Ensemble starts one in a cloud (cloudRuns 2).
   const starters = cloudEngine ? cloudStarters(cloudEngine, pairedDevices.filter((row) => computerStartsCloudTurns(row.capabilities))) : [];
@@ -1476,7 +1472,7 @@ function Composer({
           return need.kind === "pair" ? `${cloudOffer.name} starts from one of your computers. Pair one first.` : `To start ${cloudOffer.name}, update Ensemble on ${need.computers}: run ensemble update there.`;
         })()
       : starter.state && !starter.state.ready
-        ? `${starter.name} cannot start ${cloudOffer.name} yet: ${(starter.state.problem ?? cloudOffer.needs).replace(/\.$/, "")}.`
+        ? `${starter.name} cannot start ${cloudOffer.name} yet: ${readableApiError(starter.state.problem ?? cloudOffer.needs).replace(/\.$/, "")}.`
         : !place.folder
           ? `${cloudOffer.name} clones the folder's GitHub repository: pick a folder above.`
           : (deviceId ?? null) !== starter.id
@@ -1655,8 +1651,8 @@ function Composer({
   }, [quote?.nonce]);
 
   return (
-    <div className="agent-composer-wrap shrink-0 px-3 pb-2 pt-1 sm:px-6" data-testid="agent-composer">
-      <div className="mx-auto w-full max-w-[860px]">
+    <div className="agent-composer-wrap min-w-0 shrink-0 px-3 pb-2 pt-1 sm:px-6" data-testid="agent-composer">
+      <div className="mx-auto min-w-0 w-full max-w-[860px]">
         {forking ? (
           <div className="mb-1.5 flex items-center gap-1.5 text-[12px] text-muted" data-testid="agent-forking">
             <GitFork size={12} className="shrink-0" aria-hidden />
@@ -1690,7 +1686,7 @@ function Composer({
             threadId ? null : (
               <InfoTip
                 label="About the agent"
-                text={`Each message runs your own coding agent on ${where}, with its own sign-in, under the mode you pick below and your default run profile. A thread in a project gets the project's brief. With no folder, it works in a new folder in Ensemble's workspace. Type @ to point it at a task, a person, a file or a diagram. While this thread is open its questions wait here; closed, they wait in Needs me. Review and accept its changes in the editor. For Codex, GitHub Copilot, Cursor and Claude Code, Cloud by the agent runs each message in the agent's own cloud on your plan instead, from this folder's GitHub repository.`}
+                text="Choose your agent, model and permissions below. Type @ to add context. Review changes in the editor."
               />
             )
           }
@@ -1727,75 +1723,79 @@ function Composer({
             }}
             placeholder={viewOnly ? "View only" : working && cloudLive ? "Your next message (sends when it is done)" : working ? "Steer: say what to change. It keeps its work." : teamAtWork ? "Message the lead. The team keeps working." : quotes.length ? "Ask about this code" : "Ask anything. Type @ for a task, a page or a file"}
             aria-label={working ? "Steer the agent: say what to change" : teamAtWork ? "Message the lead" : `Message ${agent?.label ?? "your agent"}`}
-            className="block w-full resize-none bg-transparent px-3.5 pt-3 text-[13.5px] leading-6 outline-none placeholder:text-faint"
+            className="agent-composer-input block w-full resize-none bg-transparent px-3.5 pt-3 text-[13.5px] leading-6 outline-none placeholder:text-faint"
           />
           <MentionPopover menu={menu} />
           <div className="agent-composer-bar">
-            {cloudOn ? null : (
-            <Popover
-              width={300}
-              trigger={(open, toggle) => (
-                <button type="button" className="agent-chip agent-mode" data-mode={mode} aria-haspopup="menu" aria-expanded={open} onClick={toggle} title="How the agent may act">
-                  <ModeIcon size={12} aria-hidden /> <span className="max-md:hidden">{MODES.find((row) => row.id === mode)!.title}</span> <ChevronDown size={11} aria-hidden />
-                </button>
+            <div className="agent-composer-options">
+              {cloudOn ? null : (
+                <Popover
+                  width={300}
+                  trigger={(open, toggle) => (
+                    <button type="button" className="agent-chip agent-mode" data-mode={mode} aria-label={`Permissions: ${MODES.find((row) => row.id === mode)!.title}`} aria-haspopup="menu" aria-expanded={open} onClick={toggle} title="How the agent may act">
+                      <ModeIcon size={12} aria-hidden /> <span className="max-md:hidden">{MODES.find((row) => row.id === mode)!.title}</span> <ChevronDown size={11} aria-hidden />
+                    </button>
+                  )}
+                >
+                  {(close) => (
+                    <div className="py-1" role="menu" aria-label="How the agent may act">
+                      {MODES.map((row) => {
+                        const Icon = row.icon;
+                        return (
+                          <button key={row.id} type="button" role="menuitemradio" aria-checked={mode === row.id} className="flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-hover" onClick={() => { setSavedMode(row.id); close(); }}>
+                            <Icon size={14} className="mt-0.5 shrink-0 text-muted" aria-hidden />
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-[12.5px] font-medium">{row.title}</span>
+                              <span className="block text-[11.5px] text-faint">{row.text}</span>
+                            </span>
+                            {mode === row.id ? <Check size={13} className="mt-0.5 shrink-0 text-accent" aria-hidden /> : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </Popover>
               )}
-            >
-              {(close) => (
-                <div className="py-1" role="menu" aria-label="How the agent may act">
-                  {MODES.map((row) => {
-                    const Icon = row.icon;
-                    return (
-                      <button key={row.id} type="button" role="menuitemradio" aria-checked={mode === row.id} className="flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-hover" onClick={() => { setSavedMode(row.id); close(); }}>
-                        <Icon size={14} className="mt-0.5 shrink-0 text-muted" aria-hidden />
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-[12.5px] font-medium">{row.title}</span>
-                          <span className="block text-[11.5px] text-faint">{row.text}</span>
-                        </span>
-                        {mode === row.id ? <Check size={13} className="mt-0.5 shrink-0 text-accent" aria-hidden /> : null}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </Popover>
-            )}
-            {cloudOn ? null : <ToolsPicker value={toolsOff} onChange={setToolsChoice} scope="thread" />}
-            {cloudOn || !teamShown ? null : <TeamPicker value={team} onChange={chooseTeam} onClose={() => keepTeamDefault()} scope="thread" variant="chip" roles={roleList} agents={agents} computer={where} />}
-            <div className="flex-1" />
-            {cloudOffer && !forking ? (
-              <button
-                type="button"
-                className="agent-chip agent-cloud"
-                aria-pressed={cloudOn}
-                onClick={() => setSavedCloud(!cloudOn)}
-                title={cloudOn ? `Runs in ${cloudOffer.name} on your plan. Press to run on your computer.` : `Run in ${cloudOffer.name} on your plan: it keeps going when your computer is off.`}
-                data-testid="agent-cloud"
-              >
-                <Cloud size={12} aria-hidden /> <span className="max-md:hidden">{cloudOn ? cloudOffer.name : "Cloud"}</span>
-              </button>
-            ) : null}
-            <AgentPicker value={choice} onChange={pick} agents={agents} label="Agent and model" compact />
-            {choice ? <TuningPicker value={choice} model={pickerModel} onChange={pick} label="Thinking and context" compact /> : null}
-            {working && composed ? (
-              <>
-                <button type="button" className="agent-chip" onClick={() => void send("replace")} disabled={!canSend} title="Stop what it is doing and send this instead (Ctrl+Enter)" aria-label="Stop and send">
-                  <Square size={10} className="fill-current" aria-hidden /> <span className="max-sm:hidden">Stop and send</span>
+              {cloudOn ? null : <ToolsPicker value={toolsOff} onChange={setToolsChoice} scope="thread" />}
+              {cloudOn || !teamShown ? null : <TeamPicker value={team} onChange={chooseTeam} onClose={() => keepTeamDefault()} scope="thread" variant="chip" roles={roleList} agents={agents} computer={where} />}
+            </div>
+            <div className="agent-composer-actions">
+              {cloudOffer && !forking ? (
+                <button
+                  type="button"
+                  className="agent-chip agent-cloud"
+                  aria-label={`Run in ${cloudOffer.name}`}
+                  aria-pressed={cloudOn}
+                  onClick={() => setSavedCloud(!cloudOn)}
+                  title={cloudOn ? `Runs in ${cloudOffer.name} on your plan. Press to run on your computer.` : `Run in ${cloudOffer.name} on your plan: it keeps going when your computer is off.`}
+                  data-testid="agent-cloud"
+                >
+                  <Cloud size={12} aria-hidden />
                 </button>
-                {cloudLive ? null : (
-                  <button type="button" className="agent-steer" onClick={() => void send("steer")} disabled={!canSend} title="Change what it is doing now; it keeps its work (Enter)">
-                    <CornerDownRight size={13} aria-hidden /> Steer
+              ) : null}
+              <AgentPicker value={choice} onChange={pick} agents={modelAgents} label="Agent and model" compact />
+              {choice ? <TuningPicker value={choice} model={pickerModel} onChange={pick} label="Thinking and context" compact /> : null}
+              {working && composed ? (
+                <>
+                  <button type="button" className="agent-chip" onClick={() => void send("replace")} disabled={!canSend} title="Stop what it is doing and send this instead (Ctrl+Enter)" aria-label="Stop and send">
+                    <Square size={10} className="fill-current" aria-hidden /> <span className="max-sm:hidden">Stop and send</span>
                   </button>
-                )}
-              </>
-            ) : working ? (
-              <button type="button" className="agent-send is-stop" onClick={() => void onStop()} aria-label={cloudLive ? "Stop following it" : "Stop the agent"} title={cloudLive ? "Stop following it here. It may still finish in the agent's cloud." : "Stop"}>
-                <Square size={12} className="fill-current" aria-hidden />
-              </button>
-            ) : (
-              <button type="button" className="agent-send" onClick={() => void send("send")} disabled={!canSend} aria-label="Send" title="Send (Enter)">
-                <ArrowUp size={15} aria-hidden />
-              </button>
-            )}
+                  {cloudLive ? null : (
+                    <button type="button" className="agent-steer" onClick={() => void send("steer")} disabled={!canSend} title="Change what it is doing now; it keeps its work (Enter)">
+                      <CornerDownRight size={13} aria-hidden /> Steer
+                    </button>
+                  )}
+                </>
+              ) : working ? (
+                <button type="button" className="agent-send is-stop" onClick={() => void onStop()} aria-label={cloudLive ? "Stop following it" : "Stop the agent"} title={cloudLive ? "Stop following it here. It may still finish in the agent's cloud." : "Stop"}>
+                  <Square size={12} className="fill-current" aria-hidden />
+                </button>
+              ) : (
+                <button type="button" className="agent-send" onClick={() => void send("send")} disabled={!canSend} aria-label="Send" title="Send (Enter)">
+                  <ArrowUp size={15} aria-hidden />
+                </button>
+              )}
+            </div>
           </div>
         </div>
         {blocker || note ? (

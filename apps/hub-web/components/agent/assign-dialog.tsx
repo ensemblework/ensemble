@@ -939,7 +939,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
       ? [
           cloudEngine
             ? { id: "agent-cloud", label: CLOUD_OFFERS[cloudEngine].name, icon: "agent-cloud" as const, online: true, detail: `In ${CLOUD_OFFERS[cloudEngine].name}, on your plan. Keeps going when your computer is off.` }
-            : { id: "agent-cloud", label: "Agent's cloud", icon: "agent-cloud" as const, online: true, detail: "In Codex cloud, Copilot cloud agent, Cursor or Claude Code on the web, on your plan." },
+            : { id: "agent-cloud", label: "Agent's cloud", icon: "agent-cloud" as const, online: true, detail: "In Codex cloud, Copilot cloud, Cursor or Claude Code on the web, on your plan." },
         ]
       : []),
   ];

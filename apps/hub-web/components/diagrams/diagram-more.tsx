@@ -1,16 +1,88 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { explainDiagram, type DiagramModel } from "@ensemble/block-diagrams";
-import { BookOpen, CopyPlus, History, MoreHorizontal, RefreshCw, type LucideIcon } from "lucide-react";
+import type { DiagramModel } from "@ensemble/block-diagrams";
+import { BookOpen, ChevronRight, CopyPlus, History, MoreHorizontal, RefreshCw, type LucideIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, type ReactNode } from "react";
 import { useToast } from "@/components/toast";
 import { api } from "@/lib/api";
 import { Dialog, Popover } from "../ui";
 import { VersionHistoryDialog } from "../history/version-history";
 import { prefillAssistant, refreshDiagramPrompt } from "./make-diagram";
 import { ToolButton } from "./toolbar";
+import { diagramConnection, diagramOverview } from "./diagram-explanation";
+
+function ExplanationDetails({ title, count, children }: { title: string; count: number; children: ReactNode }) {
+  return (
+    <details className="dg-explain-details">
+      <summary tabIndex={0}>
+        <ChevronRight size={15} aria-hidden />
+        <span>{title}</span>
+        <span className="dg-explain-count">{count}</span>
+      </summary>
+      <div className="dg-explain-detail-body">{children}</div>
+    </details>
+  );
+}
+
+function DiagramExplanation({ model }: { model: DiagramModel }) {
+  const nodes = Object.entries(model.nodes);
+  const groups = Object.entries(model.groups);
+  const edges = Object.entries(model.edges);
+  const notes = Object.entries(model.texts);
+  const overview = diagramOverview(model);
+  const groupName = (id: string) => {
+    const label = model.groups[id]?.label || id;
+    return label === id ? id : `${label} (${id})`;
+  };
+  const endpointName = (id: string) => {
+    const label = model.nodes[id]?.label || id;
+    return label === id ? id : `${label} (${id})`;
+  };
+
+  return (
+    <div className="dg-explanation">
+      <h4 className="dg-explain-title">{model.meta.title.trim() || "Untitled diagram"}</h4>
+      <p className="dg-explain-meta">{nodes.length} {nodes.length === 1 ? "block" : "blocks"} · {edges.length} {edges.length === 1 ? "connection" : "connections"}{groups.length ? ` · ${groups.length} ${groups.length === 1 ? "group" : "groups"}` : ""}</p>
+      <dl className="dg-explain-facts">
+        {overview.facts.map((fact) => <div key={fact.label}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}
+      </dl>
+      {overview.structure ? <p className="dg-explain-structure">{overview.structure}</p> : null}
+      {notes.length ? (
+        <ExplanationDetails title="Notes" count={notes.length}>
+          <ul className="dg-explain-list">
+            {notes.map(([id, note]) => <li key={id}><p>{note.text}</p>{note.group ? <p className="dg-explain-meta">In {groupName(note.group)}</p> : null}</li>)}
+          </ul>
+        </ExplanationDetails>
+      ) : null}
+      {nodes.length || groups.length ? (
+        <ExplanationDetails title="Blocks and groups" count={nodes.length + groups.length}>
+          {groups.length ? <><h5>Groups</h5><ul className="dg-explain-list">{groups.map(([id, group]) => (
+            <li key={id}><p className="dg-explain-name">{group.label || id}</p><p className="dg-explain-meta">{id}{group.parent ? ` · In ${groupName(group.parent)}` : " · Top level"}</p></li>
+          ))}</ul></> : null}
+          {nodes.length ? <><h5>Blocks</h5><ul className="dg-explain-list">{nodes.map(([id, node]) => (
+            <li key={id}><p className="dg-explain-name">{node.label || id}</p><p className="dg-explain-meta">{id} · {node.shape}{node.group ? ` · In ${groupName(node.group)}` : " · Ungrouped"}</p></li>
+          ))}</ul></> : null}
+        </ExplanationDetails>
+      ) : null}
+      {edges.length ? (
+        <ExplanationDetails title="Connections" count={edges.length}>
+          <ol className="dg-explain-list">
+            {edges.map(([id, edge]) => {
+              const { from, to, relation } = diagramConnection(edge);
+              return <li key={id}>
+                <p><span className="dg-explain-name">{endpointName(from.node)}</span> {relation} <span className="dg-explain-name">{endpointName(to.node)}</span></p>
+                {edge.label ? <p>{edge.label}</p> : null}
+                <p className="dg-explain-meta">{edge.line} · {edge.curve}{from.port ? ` · From port ${from.port}` : ""}{to.port ? ` · To port ${to.port}` : ""}</p>
+              </li>;
+            })}
+          </ol>
+        </ExplanationDetails>
+      ) : null}
+    </div>
+  );
+}
 
 function MenuRow({ icon: Icon, label, disabled, onClick }: { icon: LucideIcon; label: string; disabled?: boolean; onClick: () => void }) {
   return (
@@ -49,6 +121,7 @@ export function DiagramMoreMenu({
   const toast = useToast();
   const router = useRouter();
   const client = useQueryClient();
+  const moreRef = useRef<HTMLButtonElement>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [explain, setExplain] = useState(false);
   const [history, setHistory] = useState(false);
@@ -75,21 +148,21 @@ export function DiagramMoreMenu({
         align="right"
         width={216}
         trigger={(open, toggle) => (
-          <ToolButton label="More actions" tipAlign="end" aria-haspopup="menu" aria-expanded={open} active={open} onClick={toggle}>
+          <ToolButton ref={moreRef} label="More actions" tipAlign="end" aria-haspopup="menu" aria-expanded={open} active={open} onClick={toggle}>
             <MoreHorizontal size={17} aria-hidden />
           </ToolButton>
         )}
       >
         {(close) => (
           <div role="menu" aria-label="More actions" className="dg-pop-menu">
-            <MenuRow icon={BookOpen} label="Explain this diagram" onClick={() => { close(); setExplain(true); }} />
+            <MenuRow icon={BookOpen} label="Explain this diagram" onClick={() => { moreRef.current?.focus(); close(); setExplain(true); }} />
             <MenuRow icon={CopyPlus} label={duplicate.isPending ? "Duplicating…" : "Duplicate"} disabled={duplicate.isPending} onClick={() => { close(); duplicate.mutate(); }} />
             <MenuRow icon={History} label="Version history" onClick={() => { close(); setHistory(true); }} />
           </div>
         )}
       </Popover>
-      <Dialog open={explain} onClose={() => setExplain(false)} title="About this diagram" width={560}>
-        <p className="max-w-[68ch] whitespace-pre-wrap text-[13.5px] leading-6 text-muted">{explainDiagram(model)}</p>
+      <Dialog open={explain} onClose={() => setExplain(false)} title="About this diagram" width={560} className="dg-explain-dialog">
+        <DiagramExplanation model={model} />
       </Dialog>
       <VersionHistoryDialog open={history} onClose={() => setHistory(false)} title="Diagram" versions={(revisions.data?.revisions ?? []).map(item => ({ ...item, id: String(item.version) }))} selected={selected} onSelect={setSelected} loading={revisions.isPending} error={revisions.error?.message ?? restore.error?.message} onRetry={() => void revisions.refetch()} restoring={restore.isPending} onRestore={() => { if (selected) restore.mutate(Number(selected)); }} preview={<p className="text-[13px] text-muted">{selected ? `Version ${selected} · ${revisions.data?.revisions.find(item => String(item.version) === selected)?.title ?? "Diagram"}` : "Choose a saved version."}</p>} />
     </>

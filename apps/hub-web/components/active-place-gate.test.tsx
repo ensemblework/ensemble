@@ -103,3 +103,28 @@ test("a heartbeat network failure does not block an admitted window's offline dr
     globalThis.fetch = originalFetch;
   }
 });
+
+test("a tunnel outage opens a recovery screen and Retry enters the workspace after recovery", async () => {
+  const originalFetch = globalThis.fetch;
+  let unavailable = true;
+  globalThis.fetch = async () => unavailable
+    ? new Response('<!DOCTYPE html><html><head><title>Cloudflare Tunnel error</title></head><body>Error 1033</body></html>', { status: 530 })
+    : Response.json({ localOnly: true });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<ActivePlaceGate><input aria-label="Recovered workspace" /></ActivePlaceGate>); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    assert.match(host.textContent ?? "", /Ensemble is temporarily unavailable/);
+    assert.doesNotMatch(host.textContent ?? "", /DOCTYPE|Cloudflare|<html|1033/);
+    assert.equal(host.querySelector("input"), null);
+    unavailable = false;
+    await act(async () => { host.querySelector<HTMLButtonElement>("button")!.click(); });
+    assert.ok(host.querySelector('input[aria-label="Recovered workspace"]'));
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.fetch = originalFetch;
+  }
+});

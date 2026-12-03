@@ -229,7 +229,7 @@ test("the lead's catalog lists each role it hands work to; its own role's instru
   const snapshot = { lead: role({ id: "o", slug: "orchestrator", name: "Orchestrator", instructions: "Build, then review in parallel.\nShip last." }), roles: [role({ agent: "copilot-cli", model: "mai-code-2" }), role({ id: "r2", slug: "reviewer", name: "Reviewer", canEdit: false, mode: "always" })] };
   const packet = teamPacket(snapshot, "Mira");
   assert.equal(packet.roles.length, 2);
-  assert.match(packet.roles[0]!, /^- Builder \(`builder`\): Writes the code\. Runs on: GitHub Copilot · mai-code-2\. Mode: prefer\./);
+  assert.match(packet.roles[0]!, /^- Builder \(`builder`\): Writes the code\. Runs on: Copilot · mai-code-2\. Mode: prefer\./);
   assert.match(packet.roles[1]!, /Runs on: same as you\. Mode: always\. Read only\./);
   assert.deepEqual(packet.how, ["Your own role is Orchestrator. How Mira wants you to run the team:", "Build, then review in parallel.", "Ship last."]);
   const plain = teamPacket({ ...snapshot, lead: null }, "Mira");
@@ -351,7 +351,7 @@ test("wake: the person's stop, or a message with the team off, closes every run 
 test("a role's thinking level must be one its model takes", () => {
   const agents: SubscriptionAgent[] = [{ id: "copilot-cli", via: "cli", version: "1", signedIn: true, models: [{ id: "mai-code-2", label: "MAI Code 2", efforts: ["low", "medium", "high"] }, { id: "gpt-6.1-terra", label: "Terra" }], efforts: ["low", "medium"], checkedAt: "now" }];
   assert.equal(roleTargetProblem({ role: role({ agent: "copilot-cli", model: "mai-code-2", effort: "high" }), agents, computer: "Studio" }), null);
-  assert.match(roleTargetProblem({ role: role({ agent: "copilot-cli", model: "mai-code-2", effort: "xhigh" }), agents, computer: "Studio" })!, /at xhigh effort, which GitHub Copilot on Studio does not take for it \(it takes low, medium, high\)/);
+  assert.match(roleTargetProblem({ role: role({ agent: "copilot-cli", model: "mai-code-2", effort: "xhigh" }), agents, computer: "Studio" })!, /at xhigh effort, which Copilot on Studio does not take for it \(it takes low, medium, high\)/);
   assert.match(roleTargetProblem({ role: role({ agent: "copilot-cli", model: "gpt-6.1-terra", effort: "high" }), agents, computer: "Studio" })!, /it takes low, medium/, "the agent's own levels when the model lists none");
   assert.equal(roleTargetProblem({ role: role({ agent: "copilot-cli", model: "gpt-6.1-terra", effort: "default" }), agents, computer: "Studio" }), null);
 });

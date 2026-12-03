@@ -22,7 +22,7 @@ function ToolList({ tools, pins, toggle, close, active, onNavigate }: ToolListPr
       <button type="button" className="shelf-touch-edit btn-ghost" aria-pressed={editing} onClick={() => setEditing(!editing)}>{editing ? "Done" : "Edit pins"}</button></header>
     <label className="compound-field mb-1 flex items-center gap-2 rounded-md border border-line px-2 text-muted"><Search size={14} /><input className="min-w-0 flex-1 bg-transparent py-1.5 text-sm text-ink" aria-label="Find a tool" placeholder="Find a tool" value={filter} onChange={event => setFilter(event.target.value)} /></label>
     {rows.map(({ href, link, label, icon: Icon, badge }) => <div key={href} className="shelf-tool-row">
-      <Link href={link ?? href} aria-current={active(href) ? "page" : undefined} onClick={() => { close(); onNavigate(href); }} className="shelf-tool-link row-tile"><Icon size={16} className={active(href) ? "text-accent" : "text-muted"} /><span className="flex-1 truncate">{label}</span>{badge ? <small>{badge}</small> : null}</Link>
+      <Link href={link ?? href} title={label} aria-current={active(href) ? "page" : undefined} onClick={() => { close(); onNavigate(href); }} className="shelf-tool-link row-tile"><Icon size={16} aria-hidden className={active(href) ? "text-accent" : "text-muted"} /><span className="flex-1 truncate">{label}</span>{badge ? <small>{badge}</small> : null}</Link>
       <ShelfPin label={label} pinned={pins.includes(href)} toggle={() => toggle(href)} />
     </div>)}
     {!rows.length ? <p className="p-2 text-sm text-muted">No matching tools.</p> : null}

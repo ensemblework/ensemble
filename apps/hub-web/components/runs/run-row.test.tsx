@@ -49,9 +49,15 @@ test("a stopped run whose task can run again offers Run again on its row", async
   try {
     assert.match(view.host.textContent ?? "", /20 Oct, 9:05 pm/, "the start time tells two runs of one task apart");
     const again = view.button(/^Run again$/)!;
-    await act(async () => again.click());
+    await act(async () => {
+      again.click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
     assert.deepEqual(calls, ["job-1"]);
     assert.equal(view.opened(), 0, "Run again does not open the sheet");
+    for (let attempt = 0; attempt < 50 && !again.textContent?.includes("Queued"); attempt++) {
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    }
     assert.match(again.textContent ?? "", /Queued/);
     assert.equal(again.disabled, true);
   } finally {
