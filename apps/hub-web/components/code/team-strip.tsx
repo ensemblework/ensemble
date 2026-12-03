@@ -4,11 +4,12 @@
  * The team strip over a lead thread's message box (docs/16 §9 Work as a team), as Orca's worker dock: while
  * any of its roles' threads is queued, at work or waiting for the person, one row each with its state, role,
  * agent and model, its latest line and Needs you, each opening that thread as a tab. Its head says the round
- * and how many work or need you, stops the roles (not the lead) and folds the rows away (per thread, kept).
+ * and how many work or need you, stops the roles (not the lead) and folds the rows away (per thread, kept). Roles
+ * at work, waiting or stopped come first; finished ones fold into one "N done" row, and the rows scroll past six.
  */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, Check, ChevronDown, CircleAlert, GitBranch, Hand, Square, UsersRound } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useRef, useState } from "react";
 import { AgentIcon } from "@/components/agent-icon";
 import { choiceLabel, type PickerAgent } from "@/components/agent/agent-picker";
 import { useRoleAgents } from "@/components/agent/role-agents";
@@ -17,7 +18,7 @@ import { ProviderLogo } from "@/components/connectors/provider-logo";
 import { useToast } from "@/components/toast";
 import { cx } from "@/components/ui";
 import { api, type TeamChild, type TeamChildState, type TeamReport } from "@/lib/api";
-import { CHILD_STATE_LABEL, childLine, stripSummary, worktreeLine } from "@/lib/code-team";
+import { CHILD_STATE_LABEL, childLine, stripRows, stripSummary, worktreeLine } from "@/lib/code-team";
 import { usePersistentState } from "@/lib/prefs";
 import type { RoleRecord } from "@/lib/roles";
 import { AgentActivityMark } from "../motion/agent-activity-mark";
@@ -83,14 +84,70 @@ export function TeamStrip({
   const [folded, setFolded] = usePersistentState<string[]>("ensemble.code.teamStrip", []);
   const shut = folded.includes(threadId);
   const summary = useMemo(() => stripSummary(team, round), [team, round]);
+  const rows = useMemo(() => stripRows(team), [team]);
+  const [doneOpen, setDoneOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
   const stop = useMutation({
     mutationFn: () => api.stopCodeTeam(threadId),
+    // The strip goes with the team: focus waits in the message box, not on the page.
+    onSuccess: () => {
+      const here = document.activeElement;
+      if (!here || here === document.body || box.current?.contains(here)) box.current?.closest('[data-testid="agent-composer"]')?.querySelector<HTMLTextAreaElement>("textarea")?.focus();
+    },
     onSettled: () => refreshThreads(client, threadId),
     onError: (error: Error) => toast(error.message, { tone: "error" }),
   });
   const fold = () => setFolded((list) => (list.includes(threadId) ? list.filter((id) => id !== threadId) : [threadId, ...list].slice(0, 100)));
+  const row = (child: TeamChild) => {
+    const line = childLine(child, reports);
+    const tree = worktreeLine(child.worktree);
+    return (
+      // The row opens the thread for a pointer; its last button does for the keyboard.
+      <li key={child.id} className="team-row" data-state={child.state} data-testid="team-row" onClick={() => onOpen(child.id)}>
+        <TeamMark state={child.state} motion={motion} />
+        <span className="team-row-role" title={tree ? `${child.role.name} · ${tree}` : child.role.name}>
+          <span className="min-w-0 truncate">{child.role.name}</span>
+          {/* A role in its own worktree says so quietly; the Team panel's report says what became of it. */}
+          {tree ? <GitBranch size={11} className="shrink-0 text-faint" aria-hidden /> : null}
+          <span className="sr-only">, {CHILD_STATE_LABEL[child.state]}{tree ? `, ${tree}` : ""}</span>
+        </span>
+        <span className="team-row-who">
+          <ChildRunsOn child={child} roles={roles} agents={agents} />
+        </span>
+        <span className={cx("team-row-line", (child.state === "done" || child.state === "queued") && "is-quiet")} title={line}>{line}</span>
+        {child.needsYou ? (
+          <button
+            type="button"
+            className="team-needs"
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpen(child.id);
+            }}
+            title={child.question ? `Answer in its thread: ${child.question}` : "Answer in its thread"}
+          >
+            <Hand size={12} aria-hidden /> Needs you
+          </button>
+        ) : (
+          <span aria-hidden />
+        )}
+        <button
+          type="button"
+          className="icon-btn team-row-open"
+          aria-label={`Open ${child.role.name}'s thread`}
+          title="Open its thread"
+          onClick={(event) => {
+            event.stopPropagation();
+            onOpen(child.id);
+          }}
+        >
+          <ArrowUpRight size={14} aria-hidden />
+        </button>
+      </li>
+    );
+  };
+
   return (
-    <div className="team-strip" role="region" aria-label="Team" data-testid="team-strip">
+    <div ref={box} className="team-strip" role="region" aria-label="Team" data-testid="team-strip">
       <div className="team-strip-head">
         <UsersRound size={13} className="shrink-0" aria-hidden />
         <span className="shrink-0 font-medium text-ink">Team</span>
@@ -113,53 +170,17 @@ export function TeamStrip({
       </div>
       {shut ? null : (
         <ul className="team-strip-rows" role="list" aria-label="Roles">
-          {team.map((child) => {
-            const line = childLine(child, reports);
-            const tree = worktreeLine(child.worktree);
-            return (
-              // The row opens the thread for a pointer; its last button does for the keyboard.
-              <li key={child.id} className="team-row" data-state={child.state} data-testid="team-row" onClick={() => onOpen(child.id)}>
-                <TeamMark state={child.state} motion={motion} />
-                <span className="team-row-role" title={tree ? `${child.role.name} · ${tree}` : child.role.name}>
-                  <span className="min-w-0 truncate">{child.role.name}</span>
-                  {/* A role in its own worktree says so quietly; the Team panel's report says what became of it. */}
-                  {tree ? <GitBranch size={11} className="shrink-0 text-faint" aria-hidden /> : null}
-                  <span className="sr-only">, {CHILD_STATE_LABEL[child.state]}{tree ? `, ${tree}` : ""}</span>
-                </span>
-                <span className="team-row-who">
-                  <ChildRunsOn child={child} roles={roles} agents={agents} />
-                </span>
-                <span className={cx("team-row-line", (child.state === "done" || child.state === "queued") && "is-quiet")} title={line}>{line}</span>
-                {child.needsYou ? (
-                  <button
-                    type="button"
-                    className="team-needs"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onOpen(child.id);
-                    }}
-                    title={child.question ? `Answer in its thread: ${child.question}` : "Answer in its thread"}
-                  >
-                    <Hand size={12} aria-hidden /> Needs you
-                  </button>
-                ) : (
-                  <span aria-hidden />
-                )}
-                <button
-                  type="button"
-                  className="icon-btn team-row-open"
-                  aria-label={`Open ${child.role.name}'s thread`}
-                  title="Open its thread"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onOpen(child.id);
-                  }}
-                >
-                  <ArrowUpRight size={14} aria-hidden />
-                </button>
-              </li>
-            );
-          })}
+          {rows.first.map(row)}
+          {rows.done.length >= 2 ? (
+            <li className="team-done">
+              <button type="button" className="team-done-toggle" aria-expanded={doneOpen} onClick={() => setDoneOpen((open) => !open)} data-testid="team-done">
+                <TeamMark state="done" />
+                <span>{rows.done.length} done</span>
+                <ChevronDown size={12} className={cx("shrink-0 text-faint transition-transform", !doneOpen && "-rotate-90")} aria-hidden />
+              </button>
+            </li>
+          ) : null}
+          {doneOpen || rows.done.length < 2 ? rows.done.map(row) : null}
         </ul>
       )}
     </div>

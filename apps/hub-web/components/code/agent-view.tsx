@@ -106,7 +106,7 @@ import { addQuote, composeMessage, quoteLines, QUOTE_MAX, type AgentQuote } from
 import { defaultProfile, profileAgent, quickProfile } from "@/lib/run-profiles";
 import { TEAM_OFF, isChildThread, sameTeam, teamToSend } from "@/lib/roles";
 import { traceEntries } from "@/lib/run-trace";
-import { teamRound, teamToolLine, teamWorking } from "@/lib/code-team";
+import { teamPoll, teamRound, teamToolLine, teamWorking } from "@/lib/code-team";
 import { KeepPicker, refreshThreads, turnMenu, useCodeThreads, useSeenThreads } from "./agent-actions";
 import { useCodeProjects, type ThreadPlace } from "./agent-sessions";
 import { ProjectPicker, type ProjectChoice } from "./project-picker";
@@ -132,7 +132,6 @@ const NO_FOLDER_SUGGESTIONS = ["Make a page that plans next week", "Draw a diagr
 
 const MAX_MESSAGE = 8000;
 const POLL_MS = 1500;
-const TEAM_POLL_MS = 3000;
 /** How often an open thread says it is open, so its requests stay in it (hub-api lib/code-watch.ts). */
 const WATCH_MS = 15_000;
 
@@ -221,8 +220,9 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
     queryKey: ["code-thread", threadId],
     queryFn: () => api.codeThread(threadId!),
     enabled: Boolean(threadId),
-    // Live turns are read often, a team at work less so; server events (components/live.tsx) bring changes sooner still.
-    refetchInterval: (query) => (query.state.data?.turns.some((turn) => isLive(turn.status)) ? POLL_MS : teamWorking(query.state.data?.children) ? TEAM_POLL_MS : false),
+    // Live turns are read often; a role at work less so, for its latest step, and a team that only waits (queued, or
+    // asking you) seldom, in a tab on screen. Server events (components/live.tsx) bring changes sooner still.
+    refetchInterval: (query) => (query.state.data?.turns.some((turn) => isLive(turn.status)) ? POLL_MS : !visible ? false : teamPoll(query.state.data?.children)),
   });
   useThreadWatch(viewOnly ? null : threadId, visible);
   const turns = useMemo(() => (threadId ? (thread.data?.turns ?? []) : []), [threadId, thread.data]);

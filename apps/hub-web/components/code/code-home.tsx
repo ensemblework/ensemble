@@ -379,7 +379,7 @@ export function CodeHome({
           threadId={homeThread}
           folder={activePlace.folder}
           onOpenThread={(id) => openThread(id)}
-          onOpenFile={activePlace.folder ? (path) => navigate.go(agentHref(activePlace, { view: "editor", file: path })) : null}
+          onOpenFile={activePlace.folder ? (path, line) => navigate.go(agentHref(activePlace, { view: "editor", file: path, line })) : null}
         />
       ) : (
         <SessionPanel threadId={homeThread} place={activePlace} onOpenFile={(path) => (activePlace.folder ? navigate.go(agentHref(activePlace, { view: "editor", file: path })) : undefined)} />

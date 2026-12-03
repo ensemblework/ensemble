@@ -176,7 +176,7 @@ function Ring({ done, total }: { done: number; total: number }) {
 }
 
 /** The shortcut sheet, as `keyLabel` chords (`mod` is ⌘ on a Mac, Ctrl elsewhere). */
-export function CodeIde({ source, initialFile = null, initialView = null, initialThread = null, initialProject = null }: { source: Source; initialFile?: string | null; initialView?: IdeView | null; initialThread?: string | null; /** `?project=<id>`: a new thread here starts in that Ensemble project. */ initialProject?: string | null }) {
+export function CodeIde({ source, initialFile = null, initialLine = null, initialView = null, initialThread = null, initialProject = null }: { source: Source; initialFile?: string | null; initialLine?: number | null; initialView?: IdeView | null; initialThread?: string | null; /** `?project=<id>`: a new thread here starts in that Ensemble project. */ initialProject?: string | null }) {
   const access = useSpaceAccess();
   const client = useQueryClient();
   const toast = useToast();
@@ -354,8 +354,9 @@ export function CodeIde({ source, initialFile = null, initialView = null, initia
       setTabs([first]);
       setActive(first);
       setRecent([first]);
+      if (initialFile && initialLine && initialLine > 0) setReveal({ path: initialFile, line: initialLine, nonce: Date.now() });
     }
-  }, [info.data, changed, active, initialFile]);
+  }, [info.data, changed, active, initialFile, initialLine]);
 
   const setState = useCallback((path: string, state: SaveState) => setSaveState((current) => (current[path] === state ? current : { ...current, [path]: state })), []);
 

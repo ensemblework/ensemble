@@ -23,7 +23,7 @@ import { useToast } from "@/components/toast";
 import { Popover, SkeletonRows, cx } from "@/components/ui";
 import { api, type AgentsProject, type CodeThread, type TeamChildState } from "@/lib/api";
 import { folderName, groupThreads, isLive, shortAgo, type ProjectFolder, type ThreadGroup } from "@/lib/code-agent";
-import { CHILD_STATE_LABEL, bareTitle, childStateOf, childUnfinished, nestTeams } from "@/lib/code-team";
+import { CHILD_STATE_LABEL, bareTitle, childStateOf, childUnfinished, nestTeams, teamFold, teamOpen, type TeamFold } from "@/lib/code-team";
 import { usePersistentState } from "@/lib/prefs";
 import { useKeyLabel, useLinkNavigate } from "./quick-open";
 import { refreshThreads, threadMenu, threadState, useCodeThreads, useDeleteThread, useRenameThread, useSeenThreads } from "./agent-actions";
@@ -100,7 +100,7 @@ export function AgentSessions({
   const [pinned, setPinned] = usePersistentState<string[]>("ensemble.code.pinned", []);
   const [collapsed, setCollapsed] = usePersistentState<string[]>("ensemble.code.closedGroups", []);
   // A lead's team shows under it while one of its roles is unfinished or it is open; a fold here is kept.
-  const [teamsOpen, setTeamsOpen] = usePersistentState<Record<string, boolean>>("ensemble.code.teams", {});
+  const [teamsOpen, setTeamsOpen] = usePersistentState<Record<string, TeamFold>>("ensemble.code.teams", {});
   const [query, setQuery] = useState("");
   const [renaming, setRenaming] = useState<string | null>(null);
   const [more, setMore] = useState<string[]>([]);
@@ -162,9 +162,11 @@ export function AgentSessions({
 
   const togglePin = (id: string) => setPinned((list) => (list.includes(id) ? list.filter((row) => row !== id) : [id, ...list].slice(0, 50)));
   const toggleGroup = (key: string) => setCollapsed((list) => (list.includes(key) ? list.filter((row) => row !== key) : [...list, key]));
-  const teamOpen = (lead: CodeThread, team: CodeThread[]) =>
-    team.some((row) => row.id === selected) || (teamsOpen[lead.id] ?? (lead.id === selected || team.some((row) => childUnfinished(childStateOf(row)))));
-  const toggleTeam = (id: string, open: boolean) => setTeamsOpen((map) => Object.fromEntries([...Object.entries(map).filter(([key]) => key !== id), [id, !open]].slice(-100)));
+  // Folding a team while one of its roles is selected selects the lead, so the fold holds.
+  const toggleTeam = (lead: CodeThread, team: CodeThread[], open: boolean) => {
+    setTeamsOpen((map) => Object.fromEntries([...Object.entries(map).filter(([key]) => key !== lead.id), [lead.id, teamFold(team, !open)]].slice(-100)));
+    if (open && team.some((row) => row.id === selected)) onSelect(lead);
+  };
 
   const rowMenu = (thread: CodeThread) =>
     threadMenu(thread, {
@@ -224,7 +226,7 @@ export function AgentSessions({
   const target = deviceId ? ({ kind: "device", deviceId } as const) : ({ kind: "local" } as const);
 
   const renderGroup = (group: ThreadGroup) => {
-    const shut = collapsed.includes(group.key) && !needle && !group.threads.some((row) => row.id === selected);
+    const shut = collapsed.includes(group.key) && !needle && !group.threads.some((row) => row.id === selected || nested.children.get(row.id)?.some((child) => child.id === selected));
     const open = more.includes(group.key) || Boolean(needle);
     const shown = open ? group.threads : group.threads.slice(0, SHOWN);
     const Icon = group.kind === "pinned" ? Pin : Folder;
@@ -268,7 +270,7 @@ export function AgentSessions({
           <ul role="group">
             {shown.map((thread) => {
               const team = nested.children.get(thread.id) ?? [];
-              const open = team.length > 0 && teamOpen(thread, team);
+              const open = team.length > 0 && teamOpen(thread, team, selected, teamsOpen[thread.id]);
               return (
               <li key={thread.id} className={team.length ? "code-session-team" : undefined}>
                 {renaming === thread.id ? (
@@ -294,7 +296,7 @@ export function AgentSessions({
                 )}
                 {team.length ? (
                   <>
-                    {renaming === thread.id ? null : <button type="button" className="code-session-fold" aria-expanded={open} aria-label={open ? "Hide its team" : "Show its team"} title={open ? "Hide its team" : "Show its team"} onClick={() => toggleTeam(thread.id, open)}>
+                    {renaming === thread.id ? null : <button type="button" className="code-session-fold" aria-expanded={open} aria-label={open ? "Hide its team" : "Show its team"} title={open ? "Hide its team" : "Show its team"} onClick={() => toggleTeam(thread, team, open)}>
                       <ChevronRight size={11} className={cx("transition-transform", open && "rotate-90")} aria-hidden />
                     </button>}
                     {open ? (

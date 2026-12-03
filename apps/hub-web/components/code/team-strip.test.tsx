@@ -38,6 +38,7 @@ const FINDINGS = [
   { severity: "minor" as const, text: "Name doFetch says little", file: "lib/api.ts", line: 41 },
   { severity: "critical" as const, text: "Retries forever on a 401: auth errors must not retry", file: "lib/api.ts", line: 88 },
   { severity: "important" as const, text: "No jitter between retries; many tabs retry in step", file: "/elsewhere/vendor.ts", line: 64 },
+  { severity: "minor" as const, text: "Reads a file outside the folder", file: "/work/app/../../etc/passwd", line: 1 },
 ];
 const REPORTS: TeamReport[] = [
   { childId: "c-r", jobId: "job-c-r", role: "Reviewer", agent: "claude-code", model: "claude-opus-5-5", round: 1, outcome: "done", text: "Spec met except the auth case. Tests cover the happy path only.", findings: FINDINGS, at },
@@ -118,22 +119,44 @@ test("the strip has one row per role's thread, with its state, where it runs, it
     assert.equal(summary.querySelector(".text-warn")?.textContent, "1 needs you", "needs you in the warning colour");
 
     const rows = [...strip.querySelectorAll<HTMLElement>('[data-testid="team-row"]')];
-    assert.deepEqual(rows.map((row) => row.dataset.state), ["running", "done", "needs_you", "queued"]);
+    assert.deepEqual(rows.map((row) => row.dataset.state), ["running", "needs_you", "queued", "done"], "roles at work first, a finished one last");
     const text = (row: HTMLElement) => row.textContent ?? "";
     assert.match(text(rows[0]!), /Builder.*Codex · GPT-6\.1 Terra.*Fixing 2 findings from round 1 in lib\/api\.ts/);
-    assert.match(text(rows[1]!), /Reviewer.*Claude Code · Opus 5\.5.*Round 1 done · 1 critical, 1 important/);
-    assert.match(text(rows[2]!), /Tester.*GitHub Copilot · MAI Code 2.*Asks: may it start the dev server on port 3000\?.*Needs you/);
-    assert.match(text(rows[3]!), /Security auditor.*Same as the lead.*Queued/);
+    assert.match(text(rows[3]!), /Reviewer.*Claude Code · Opus 5\.5.*Round 1 done · 1 critical, 1 important/);
+    assert.match(text(rows[1]!), /Tester.*GitHub Copilot · MAI Code 2.*Asks: may it start the dev server on port 3000\?.*Needs you/);
+    assert.match(text(rows[2]!), /Security auditor.*Same as the lead.*Queued/);
     // Marks: a hand, a check, a faint ring; only a role at work could move.
-    assert.equal(rows[1]!.querySelector('[data-team-state="done"] svg.text-ok') !== null, true);
-    assert.equal(rows[2]!.querySelector('[data-team-state="needs_you"] svg.text-warn') !== null, true);
-    assert.equal(rows[3]!.querySelector('[data-team-state="queued"] .code-session-dot') !== null, true);
+    assert.equal(rows[3]!.querySelector('[data-team-state="done"] svg.text-ok') !== null, true);
+    assert.equal(rows[1]!.querySelector('[data-team-state="needs_you"] svg.text-warn') !== null, true);
+    assert.equal(rows[2]!.querySelector('[data-team-state="queued"] .code-session-dot') !== null, true);
     assert.equal(rows.filter((row) => row.querySelector(".team-needs")).length, 1, "only the role that waits for you has Needs you");
+    assert.equal(strip.querySelector('[data-testid="team-done"]'), null, "one finished role keeps its own row");
 
-    await view.click(rows[2]!.querySelector(".team-needs"));
+    await view.click(rows[1]!.querySelector(".team-needs"));
     await view.click(rows[0]!.querySelector('button[aria-label="Open Builder\'s thread"]'));
-    await view.click(rows[3]!);
+    await view.click(rows[2]!);
     assert.deepEqual(opened, ["c-t", "c-b", "c-s"], "Needs you, Open and the row itself open the role's thread");
+  } finally {
+    await view.done();
+    fake.restore();
+  }
+});
+
+test("many roles: finished ones fold into one row that opens, and the rows scroll in the strip", async () => {
+  const fake = server();
+  const done = ["Planner", "Writer", "Linter"].map((name, index) => child(`c-d${index}`, name, `d${index}`, { state: "done", agent: null, model: null, lastLine: "Done" }));
+  const view = await mount(<TeamStrip threadId={LEAD} team={[done[0]!, ...TEAM, ...done.slice(1)]} reports={REPORTS} round={{ round: 2, max: 30 }} motion={false} onOpen={() => undefined} />);
+  try {
+    const states = () => [...view.host.querySelectorAll<HTMLElement>('[data-testid="team-row"]')].map((row) => row.dataset.state);
+    assert.deepEqual(states(), ["running", "needs_you", "queued"]);
+    const toggle = view.host.querySelector<HTMLButtonElement>('[data-testid="team-done"]')!;
+    assert.equal(toggle.textContent, "4 done");
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    await view.click(toggle);
+    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    assert.deepEqual(states(), ["running", "needs_you", "queued", "done", "done", "done", "done"]);
+    await view.click(toggle);
+    assert.equal(states().length, 3);
   } finally {
     await view.done();
     fake.restore();
@@ -142,11 +165,19 @@ test("the strip has one row per role's thread, with its state, where it runs, it
 
 test("Stop team stops the roles at once, and the strip folds to its head and back", async () => {
   const fake = server();
-  const view = await mount(<TeamStrip threadId={LEAD} team={TEAM} reports={REPORTS} round={{ round: 2, max: 30 }} motion={false} onOpen={() => undefined} />);
+  // The strip sits in the message box's column: when Stop team takes it away, focus goes to the box.
+  const view = await mount(
+    <div data-testid="agent-composer">
+      <TeamStrip threadId={LEAD} team={TEAM} reports={REPORTS} round={{ round: 2, max: 30 }} motion={false} onOpen={() => undefined} />
+      <textarea aria-label="Message" />
+    </div>,
+  );
   try {
     const stop = [...view.host.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.includes("Stop team"));
+    stop?.focus();
     await view.click(stop);
     assert.deepEqual(fake.sent, [{ method: "POST", path: `/api/agent/threads/${LEAD}/team/stop` }], "no confirm first");
+    assert.equal(document.activeElement, view.host.querySelector("textarea"), "focus waits in the message box");
     const fold = view.host.querySelector<HTMLButtonElement>('button[aria-label="Collapse the team"]')!;
     assert.equal(fold.getAttribute("aria-expanded"), "true");
     await view.click(fold);
@@ -211,7 +242,8 @@ test("the Team panel: who leads, the round and roles, the plan, and each report 
     await view.click(top);
     assert.equal(top.getAttribute("aria-expanded"), "true");
     const findings = [...reports[0]!.querySelectorAll<HTMLElement>(".team-finding")];
-    assert.deepEqual(findings.map((row) => row.querySelector("[data-severity]")?.textContent), ["Critical", "Important", "Minor"], "ranked");
+    assert.deepEqual(findings.map((row) => row.querySelector("[data-severity]")?.textContent), ["Critical", "Important", "Minor", "Minor"], "ranked");
+    assert.equal(findings[3]!.querySelector("button.team-finding-place"), null, "a path that leaves the folder has no Open");
     assert.match(findings[0]!.textContent ?? "", /Retries forever on a 401.*lib\/api\.ts:88/);
     // In the folder: a link into the editor at the line; outside it, words only.
     assert.equal(findings[0]!.querySelector("button.team-finding-place")?.textContent, "lib/api.ts:88");
