@@ -15,11 +15,37 @@
  */
 import { lstat, realpath, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { checkGit, expandHome, GuardError, harmlessPath, holdsProtected, isNeverProgram, isRemoteProgram, outsideRefusal, within } from "../guard.js";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { checkGit, expandHome, GuardError, harmlessPath, holdsProtected, isNeverProgram, isRemoteProgram, NETWORK_DEVICE, OTHER_ENVIRONMENTS, outsideRefusal, shellPath, showsEnvironments, within } from "../guard.js";
 import { gitSubcommand } from "../clone.js";
-import { parseShell } from "../shell-parse.js";
-import { allowOrRefuse, askPerson, attachedValues, cloneForAgent, floorRefusal, granted, outsideArgs, outsidePath, plainArgs, quietArgs, realOutside, RUN_RULE_SOURCE, segmentReadsOnly, WRITE_TOOL, type JobContext } from "../tools.js";
+import { atEachPlace, everyValue, knownValues, MAX_COMMAND, parseShell } from "../shell-parse.js";
+import {
+  allowOrRefuse,
+  askPerson,
+  assignedValues,
+  attachedValues,
+  cloneForAgent,
+  floorReads,
+  floorRefusal,
+  gate,
+  granted,
+  outsideArgs,
+  outsideFloor,
+  optionGlobRefusal,
+  outsidePath,
+  plainArgs,
+  quietArgs,
+  realOutside,
+  RUN_RULE_SOURCE,
+  segmentReadsOnly,
+  unseenMessage,
+  unseenPath,
+  valuedProgram,
+  valuedSegment,
+  withListings,
+  WRITE_TOOL,
+  type JobContext,
+} from "../tools.js";
 import { gitChange, gitWrites } from "../git-read.js";
 import { autoPickAnswer, autoPickNote } from "../ask-timers.js";
 import type { ShellSegment } from "../shell-parse.js";
@@ -63,6 +89,12 @@ export const HARMLESS: ReadonlySet<string> = new Set([
 ]);
 
 const str = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value : null);
+
+/** A file tool's path from `root`, `~` expanded and every `..` kept: a link before it decides where it leads (`realOutside`). */
+const toolPath = (root: string, path: string): string => {
+  const expanded = expandHome(path);
+  return isAbsolute(expanded) ? expanded : `${root}${sep}${expanded}`;
+};
 
 function refused(result: { result: unknown } | null): EngineAnswer {
   if (!result) return ALLOW;
@@ -116,16 +148,23 @@ export function shellSegments(command: string): string[][] {
   return parseShell(command, "/").map((segment) => segment.argv).filter((argv) => argv.length > 0);
 }
 
+/** A redirect's file the shell expands (a variable, a command's output, a glob, a process substitution): not the file judged. */
+const EXPANDED_TARGET = /[$`*?[]|[<>]\(…\)/;
+
 /**
  * A POSIX shell command whose every program only reads files in the work folder (`quietArgs`:
  * links and globs followed), writes no file and gets no `VAR=value` in front: what the person's
  * own Claude Code, Codex and Copilot run without asking. Read-only git also needs the sandbox.
+ * A command the shell may read otherwise than the parse (`unsure`: a here-document, a carriage
+ * return, a `cd` it does not follow) is never one, nor one that reads a file named by an
+ * expansion (`cat < "$f"`). Each program is judged in every folder it may run in.
  */
 export async function quietCommand(root: string, parsed: ShellSegment[], sandboxed: boolean): Promise<boolean> {
   if (!parsed.some((segment) => segment.argv.length)) return false;
-  for (const segment of parsed) {
-    if (segment.assigned || segment.fed || !within(root, segment.cwd)) return false;
-    if (segment.redirects.some((redirect) => redirect.write && !harmlessPath(resolve(segment.cwd, expandHome(redirect.path))))) return false;
+  for (const segment of atEachPlace(parsed)) {
+    if (segment.unsure || segment.assigned || segment.fed || !within(root, segment.cwd)) return false;
+    if (segment.redirects.some((redirect) => EXPANDED_TARGET.test(redirect.path))) return false;
+    if (segment.redirects.some((redirect) => redirect.write && !harmlessPath(shellPath(segment.cwd, redirect.path)))) return false;
     if (!segment.argv.length) continue;
     if (!(await segmentReadsOnly(segment))) return false;
     if (!sandboxed && segment.argv[0]!.split(/[\\/]/).pop()!.replace(/\.exe$/i, "") === "git") return false;
@@ -230,7 +269,7 @@ async function segmentAccess(root: string, segment: ShellSegment, sandboxed: boo
   let unsure = false;
   for (const one of segment.redirects) {
     if (!one.write) continue;
-    const full = resolve(segment.cwd, expandHome(one.path));
+    const full = shellPath(segment.cwd, one.path);
     if (harmlessPath(full) || (await scratchFile(root, one.path))) continue;
     // The temporary folder by its variable (`> $TMPDIR/notes`): the agent can set it, so the person is asked.
     if (TEMP_VARIABLE.test(one.path)) unsure = true;
@@ -279,7 +318,8 @@ const gitChangeWhy = (sub: string) => `git ${sub} changes the repository${sub ==
  */
 export async function readOnlyAccess(root: string, parsed: ShellSegment[], sandboxed: boolean, command = ""): Promise<Access> {
   let unknown = /<<|\r/.test(command);
-  for (const segment of parsed) {
+  // Each segment in every folder it may run in (`atEachPlace`).
+  for (const segment of atEachPlace(parsed)) {
     const access = await segmentAccess(root, segment, sandboxed);
     if (access.kind === "writes") return access;
     unknown ||= access.kind === "unknown";
@@ -301,11 +341,19 @@ export function setCloneRunnerForTests(runner: typeof cloneForAgent | null): voi
  * sandbox stopped a command). `cwd`: the folder the agent runs it in, when it says (Codex's
  * approval names it); else the run's folder.
  */
-async function shell(ctx: JobContext, command: string, withdrawn?: AbortSignal, posix = true, unsandboxed = false, cwd = ctx.root): Promise<EngineAnswer> {
+function shell(ctx: JobContext, command: string, withdrawn?: AbortSignal, posix = true, unsandboxed = false, cwd = ctx.root): Promise<EngineAnswer> {
+  // One listing budget for all of the command's glob words (tools.ts `withListings`).
+  return withListings(() => judgeShell(ctx, command, withdrawn, posix, unsandboxed, cwd));
+}
+
+async function judgeShell(ctx: JobContext, command: string, withdrawn: AbortSignal | undefined, posix: boolean, unsandboxed: boolean, cwd: string): Promise<EngineAnswer> {
+  if (command.length > MAX_COMMAND) return { decision: "deny", message: OPAQUE };
   // The hard floor's dangerous commands (wiping disks, locking the owner out, …): refused whatever the mode or anyone's answer.
   const hit = dangerousCommand(command);
   if (hit) return { decision: "deny", message: dangerousMessage(hit) };
   const parsed = parseShell(command, cwd);
+  // The hard floor cannot hold paths it cannot tell: refused in every mode, as nobody can judge them on a card either.
+  if (parsed.some((segment) => segment.opaque)) return { decision: "deny", message: OPAQUE };
   const segments = parsed.map((segment) => segment.argv).filter((argv) => argv.length > 0);
   // Claude Code's sandbox does not let git write .git/config or hooks anywhere in the run folder, so a
   // clone there always fails: Ensemble clones for it instead, hooks-free (clone.ts). Only Claude Code:
@@ -328,6 +376,7 @@ async function shell(ctx: JobContext, command: string, withdrawn?: AbortSignal, 
     const program = argv[0]!;
     const name = programName(program);
     if (readsSignIns(name, argv)) return { decision: "deny", message: SIGN_INS };
+    if (showsEnvironments(argv)) return { decision: "deny", message: OTHER_ENVIRONMENTS };
     if (isNeverProgram(program) || PRIVILEGE.has(name)) system.add(name);
     if (isRemoteProgram(program)) {
       if (!ctx.network) return { decision: "deny", message: "The internet is off for this run." };
@@ -357,15 +406,36 @@ async function shell(ctx: JobContext, command: string, withdrawn?: AbortSignal, 
       }
     }
   }
-  // Every path a program names or a redirect writes, resolved in the folder that program runs in.
+  // Bash connects a redirect to `/dev/tcp/host/port` or `/dev/udp/…` to that computer.
+  if (parsed.some((segment) => segment.redirects.some((redirect) => NETWORK_DEVICE.test(redirect.path)))) {
+    if (!ctx.network) return { decision: "deny", message: "The internet is off for this run." };
+    remote = true;
+  }
+  // Every path a program names or a redirect writes, resolved in each folder that program may run in.
   const touched = new Map<string, boolean>();
   /** A read-only run's redirects into the temporary folders: no change to its folder, held to the hard floor alone. */
   const scratch: string[] = [];
   const mark = (path: string, write: boolean) => touched.set(path, (touched.get(path) ?? false) || write);
   const writesIn: string[] = [];
   const roots = skillRootsHere();
-  for (const segment of parsed) {
-    const writes = segment.argv.length > 0 && !(await segmentReadsOnly(segment));
+  // Paths are judged where they really are: a link in the folder can lead out of it, a `..` after one back in.
+  const realRoot = await realOutside(ctx.root);
+  const placed = atEachPlace(parsed);
+  // The hard floor judges each word as written and with every value the command gives its variables put in (`X=…; cat
+  // $X`); a path that holds a variable whose value the words may not show is `unseenPath`'s, with the values known for sure.
+  const known = knownValues(parsed);
+  const values = everyValue(parsed);
+  for (const each of placed) {
+    const writes = each.argv.length > 0 && !(await floorReads(each, known));
+    const segment = valuedSegment(each, values);
+    // A program the command's own values name (`"${a[0]}" …`) is a file the shell opens; a glob word, with the shell's
+    // glob options set, is held to what it could reach.
+    for (const path of valuedProgram(each.argv, values)) {
+      const message = await floorRefusal(shellPath(each.cwd, path), false, realRoot);
+      if (message) return { decision: "deny", message };
+    }
+    const reach = optionGlobRefusal(each, writes);
+    if (reach) return { decision: "deny", message: reach };
     // A git config write to --global, --system or --file writes that file, wherever the command runs (git-read.ts).
     for (const path of gitWrites(segment.argv, segment.cwd)) {
       mark(path, true);
@@ -373,41 +443,76 @@ async function shell(ctx: JobContext, command: string, withdrawn?: AbortSignal, 
     }
     // Running a skill's script (`python3 ~/.agents/skills/x/scripts/search.py …`, or from that folder) reads the
     // skill's folder, never changes it; anything else the command names or redirects to is judged as usual.
-    const script = writes ? skillScript(segment, roots) : null;
-    for (const path of segment.argv.length ? outsideArgs(ctx.root, segment.argv, segment.cwd) : []) mark(path, writes && !(script !== null && (await realOutside(path)) === script));
-    const scriptFolder = script !== null && inSkillFolder(await realOutside(segment.cwd), roots);
-    if (writes && !within(ctx.root, segment.cwd) && !scriptFolder) mark(segment.cwd, true);
+    const script = writes ? skillScript(each, roots) : null;
+    for (const path of segment.argv.length ? outsideArgs(ctx.root, segment.argv, segment.cwd) : []) {
+      const real = await realOutside(path);
+      if (!within(realRoot, real)) mark(path, writes && !(script !== null && real === script));
+    }
+    // A `name=value` argument's file (`dd if=~/.ssh/id_rsa`): `dd of=` is a write like any other; the rest only meet the hard floor.
+    for (const value of assignedValues(segment.argv)) {
+      const full = shellPath(segment.cwd, value.path);
+      if (value.write) {
+        if (!within(realRoot, await realOutside(full))) mark(full, true);
+        continue;
+      }
+      const message = await floorRefusal(full, false, realRoot);
+      if (message) return { decision: "deny", message };
+    }
+    const realCwd = await realOutside(segment.cwd);
+    const scriptFolder = script !== null && inSkillFolder(realCwd, roots);
+    if (writes && !within(realRoot, realCwd) && !scriptFolder) mark(segment.cwd, true);
     if (writes && !scriptFolder) writesIn.push(segment.cwd);
     for (const redirect of segment.redirects) {
-      const full = resolve(segment.cwd, expandHome(redirect.path));
+      // `> /proc/self/cwd/x` is `> x`, `>> /proc/self/root$HOME/.bashrc` is `>> ~/.bashrc` (guard.ts `shellPath`).
+      const full = shellPath(segment.cwd, redirect.path);
       if (harmlessPath(full)) continue;
+      const real = await realOutside(full);
+      if (harmlessPath(real)) continue;
       if (readOnly && redirect.write && (await scratchFile(ctx.root, redirect.path))) {
         scratch.push(full);
         continue;
       }
-      if (redirect.write) writesIn.push(full);
-      if (!within(ctx.root, full)) mark(full, redirect.write);
+      if (redirect.write) writesIn.push(real);
+      if (!within(realRoot, real)) mark(full, redirect.write);
     }
+  }
+  // The hard floor for every path first, so nobody is asked about a command it refuses anyway.
+  for (const [path, write] of touched) {
+    if (harmlessPath(path)) continue;
+    const message = await outsideFloor(ctx, await realOutside(path), write);
+    if (message) return { decision: "deny", message };
   }
   for (const path of scratch) {
     const message = await floorRefusal(path, true);
     if (message) return { decision: "deny", message };
   }
+  // Any plain argument can name a file in the folder its program runs in. In a folder outside the run's (`cd ~ && cat
+  // .ssh/id_rsa`) each is held to the hard floor; in the run's folder, each a link there leads out of it (`notes` linked
+  // to a key). The mode is asked about the folder itself below.
+  for (const each of placed) {
+    if (!each.argv.length) continue;
+    const inside = within(realRoot, await realOutside(each.cwd));
+    const writes = !(await floorReads(each, known));
+    const segment = valuedSegment(each, values);
+    for (const arg of [...plainArgs(segment.argv), ...attachedValues(segment.argv)]) {
+      // Home paths and absolute paths in the run's folder are `outsideArgs`' (and not paths at all where a program takes text or a pattern).
+      if (arg.startsWith("~") || (inside && (isAbsolute(arg) || /[*?[]/.test(arg)))) continue;
+      const full = isAbsolute(arg) ? arg : `${segment.cwd}${sep}${arg}`;
+      if (inside && within(realRoot, await realOutside(full))) continue;
+      const message = await floorRefusal(full, writes, realRoot);
+      if (message) return { decision: "deny", message };
+    }
+  }
+  // A file the command opens or redirects to that its words do not show (`cat "$f"`, `> /tmp/$X`): the hard floor cannot
+  // judge it, so outside the OS sandbox it runs only where the person is asked about the command. In the sandbox, the
+  // sandbox holds it to the run's folders and closes keys and Ensemble's data to it.
+  const unseen = ctx.sandboxed && !unsandboxed ? null : placed.map((segment) => unseenPath(segment, known)).find((word) => word !== null);
+  if (unseen && gate(ctx, "command", true) !== "prompt") return { decision: "deny", message: unseenMessage(unseen) };
   let asked = false;
   for (const [path, write] of touched) {
     const verdict = await outside(ctx, path, write, { command, withdrawn });
     if (verdict.decision === "deny") return verdict;
     asked ||= verdict.asked === true;
-  }
-  // In a folder outside the run's (`cd ~ && cat .ssh/id_rsa`), any plain argument can name a file there:
-  // each is held to the hard floor. The mode was already asked about that folder itself.
-  for (const segment of parsed) {
-    if (!segment.argv.length || within(ctx.root, segment.cwd)) continue;
-    const writes = !(await segmentReadsOnly(segment));
-    for (const arg of [...plainArgs(segment.argv), ...attachedValues(segment.argv)]) {
-      const message = await floorRefusal(resolve(segment.cwd, arg), writes, ctx.root);
-      if (message) return { decision: "deny", message };
-    }
   }
   for (const name of system) {
     const answer = await systemProgram(ctx, name, command, withdrawn);
@@ -416,7 +521,7 @@ async function shell(ctx: JobContext, command: string, withdrawn?: AbortSignal, 
   }
   const noted = async (answer: EngineAnswer) => {
     if (answer.decision === "allow") {
-      for (const path of new Set(writesIn)) await ctx.changes?.note(path, { folder: parsed.some((segment) => segment.cwd === path) });
+      for (const path of new Set(writesIn)) await ctx.changes?.note(path, { folder: placed.some((segment) => segment.cwd === path) });
     }
     return answer;
   };
@@ -457,6 +562,8 @@ function readsSignIns(program: string, argv: readonly string[]): boolean {
   return false;
 }
 const SIGN_INS = "That reads the computer's saved passwords and keys, which never leave it through an agent.";
+const OPAQUE =
+  "Which files this command reaches cannot be told from its words (a `cd -` or `popd` with nowhere known to go back to, a `cd`, `~`, `$HOME` or `$PWD` after it sets or empties CDPATH, HOME or PWD, or a command too long or intricate to read: very many programs, paths, glob words, folders or brace-list words). Name the folders and files themselves, or put a long script in a file and run that.";
 
 /**
  * A program that runs as the administrator (sudo and the like) or changes the system (its scheduler, its
@@ -523,35 +630,60 @@ async function questions(ctx: JobContext, input: Record<string, unknown>, withdr
  * files, other accounts: `outsideRefusal`). `neverPrograms: false` leaves those programs to the caller
  * (an Ensemble Node's turn asks its owner about them: subscriptions/node-own-tools.ts).
  */
-export async function judgeFloor(root: string, call: EngineCall, options: { neverPrograms?: boolean } = {}): Promise<EngineAnswer> {
+export function judgeFloor(root: string, call: EngineCall, options: { neverPrograms?: boolean } = {}): Promise<EngineAnswer> {
+  // One listing budget for all of a command's glob words (tools.ts `withListings`).
+  return withListings(() => floorJudged(root, call, options));
+}
+
+async function floorJudged(root: string, call: EngineCall, options: { neverPrograms?: boolean }): Promise<EngineAnswer> {
   const input = call.input ?? {};
   const guarded = async (path: string, write: boolean): Promise<EngineAnswer | null> => {
-    const message = await floorRefusal(resolve(root, expandHome(path)), write, root);
+    const message = await floorRefusal(toolPath(root, path), write, root);
     return message ? { decision: "deny", message } : null;
   };
   if (SHELLS.has(call.tool)) {
     const command = str(input.command);
     if (!command) return ALLOW;
+    if (command.length > MAX_COMMAND) return { decision: "deny", message: OPAQUE };
     const hit = dangerousCommand(command);
     if (hit) return { decision: "deny", message: dangerousMessage(hit) };
     // Run where the agent says (Codex names its working folder), else in the turn's folder.
     const parsed = parseShell(command, str(input.cwd) ? resolve(root, expandHome(str(input.cwd)!)) : root);
+    if (parsed.some((segment) => segment.opaque)) return { decision: "deny", message: OPAQUE };
     for (const segment of options.neverPrograms === false ? [] : parsed) {
       const program = segment.argv[0];
       if (program && isNeverProgram(program)) return { decision: "deny", message: `${program.split(/[\\/]/).pop()} is not run by agents in Ensemble (privilege, persistence or system settings).` };
     }
-    for (const segment of parsed) {
-      const writes = segment.argv.length > 0 && !(await segmentReadsOnly(segment));
-      // Every path a program names (its plain arguments too, in whatever folder it runs) and every redirect.
+    const known = knownValues(parsed);
+    const values = everyValue(parsed);
+    for (const each of atEachPlace(parsed)) {
+      if (showsEnvironments(each.argv)) return { decision: "deny", message: OTHER_ENVIRONMENTS };
+      const writes = each.argv.length > 0 && !(await floorReads(each, known));
+      // Nobody is asked here: a file the words do not show is refused (`unseenPath`); the others are judged with the command's own values put in.
+      const unseen = unseenPath(each, known);
+      if (unseen) return { decision: "deny", message: unseenMessage(unseen) };
+      const segment = valuedSegment(each, values);
+      const reach = optionGlobRefusal(each, writes);
+      if (reach) return { decision: "deny", message: reach };
+      // Every path a program names (its plain arguments too, in each folder it may run in) and every redirect.
       const named = segment.argv.length
-        ? [...outsideArgs(root, segment.argv, segment.cwd), ...[...plainArgs(segment.argv), ...attachedValues(segment.argv)].map((arg) => resolve(segment.cwd, expandHome(arg)))]
+        ? [...outsideArgs(root, segment.argv, segment.cwd), ...[...plainArgs(segment.argv), ...attachedValues(segment.argv)].map((arg) => shellPath(segment.cwd, arg))]
         : [];
       for (const path of named) {
         const refused = await guarded(path, writes);
         if (refused) return refused;
       }
+      // A program the command's own values name (`"${a[0]}" …`) is a file the shell opens to run it.
+      for (const path of valuedProgram(each.argv, values)) {
+        const refused = await guarded(shellPath(segment.cwd, path), false);
+        if (refused) return refused;
+      }
+      for (const value of assignedValues(segment.argv)) {
+        const refused = await guarded(shellPath(segment.cwd, value.path), value.write);
+        if (refused) return refused;
+      }
       for (const redirect of segment.redirects) {
-        const refused = await guarded(resolve(segment.cwd, expandHome(redirect.path)), redirect.write);
+        const refused = await guarded(shellPath(segment.cwd, redirect.path), redirect.write);
         if (refused) return refused;
       }
     }
@@ -563,7 +695,7 @@ export async function judgeFloor(root: string, call: EngineCall, options: { neve
       const refused = await guarded(path, WRITES.has(call.tool));
       if (refused) return refused;
       // A search reads everything under its folder: never one that holds keys, sign-ins or Ensemble's own data or code.
-      if (SEARCHES.has(call.tool) && holdsProtected(await realOutside(resolve(root, expandHome(path))))) {
+      if (SEARCHES.has(call.tool) && holdsProtected(await realOutside(toolPath(root, path)))) {
         return { decision: "deny", message: `${path} holds keys, sign-ins or Ensemble's own data, so it is not searched as a whole. Search a folder inside it.` };
       }
     }
@@ -601,27 +733,22 @@ export async function judgeEngineCall(ctx: JobContext, call: EngineCall): Promis
   const { tool, input } = call;
   if (tool === "AskUserQuestion") return questions(ctx, input, call.signal);
   if (HARMLESS.has(tool)) return ALLOW;
-  if (READS.has(tool)) {
-    for (const path of pathsOf(input)) {
-      const full = resolve(ctx.root, expandHome(path));
-      if (!within(ctx.root, full)) {
-        const verdict = await outside(ctx, full, false, { withdrawn: call.signal });
-        if (verdict.decision === "deny") return verdict;
-      }
-    }
-    return ALLOW;
-  }
-  if (WRITES.has(tool)) {
-    const fulls = pathsOf(input).map((path) => resolve(ctx.root, expandHome(path)));
-    const inside = fulls.filter((full) => within(ctx.root, full));
-    for (const full of fulls) {
-      if (within(ctx.root, full)) {
-        if (full.split(/[\\/]/).includes(".git")) return { decision: "deny", message: "Files inside .git are off limits. Use git commands instead." };
+  if (READS.has(tool) || WRITES.has(tool)) {
+    // Where each path really is: a link in the folder can lead out of it.
+    const realRoot = await realOutside(ctx.root);
+    const paths = await Promise.all(pathsOf(input).map(async (path) => ({ full: toolPath(ctx.root, path), real: await realOutside(toolPath(ctx.root, path)) })));
+    const write = WRITES.has(tool);
+    const inside = paths.filter(({ real }) => within(realRoot, real));
+    for (const { full, real } of paths) {
+      if (within(realRoot, real)) {
+        if (write && [full, relative(realRoot, real)].some((path) => path.split(/[\\/]/).includes(".git"))) return { decision: "deny", message: "Files inside .git are off limits. Use git commands instead." };
         continue;
       }
-      const verdict = await outside(ctx, full, true, { withdrawn: call.signal });
+      const verdict = await outside(ctx, full, write, { withdrawn: call.signal });
       if (verdict.decision === "deny") return verdict;
     }
+    if (!write) return ALLOW;
+    const fulls = paths.map(({ real }) => real);
     if (inside.length || !fulls.length) {
       if (ctx.accessMode === "review") return { decision: "deny", message: "This run is read-only: no file changes." };
       const answer = refused(await allowOrRefuse(ctx, "write", true, { toolName: WRITE_TOOL, title: `${tool} ${pathsOf(input)[0] ?? ""}`.trim(), command: pathsOf(input)[0] }, call.signal));

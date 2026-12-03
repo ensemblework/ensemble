@@ -46,10 +46,10 @@ import { NODE_TOOL_RULE_SOURCE } from "../device-tools/policy.js";
 import { isEnsembleWorkFolder, ownFolderName, resolveToolFolder } from "../device-tools/folders.js";
 import { publicWebAddress } from "../device-tools/http.js";
 import { loadSettings } from "../remote/store.js";
-import { expandHome, harmlessPath, inTemp, isNeverProgram, outsideRefusal, reachesOut, within, workspaceRoot } from "../workspace/guard.js";
+import { expandHome, harmlessPath, inTemp, isNeverProgram, NETWORK_DEVICE, outsideRefusal, reachesOut, shellPath, within, workspaceRoot } from "../workspace/guard.js";
 import { gitWrites } from "../workspace/git-read.js";
 import { globRoot, HARMLESS, judgeFloor, pathsOf, type EngineAnswer, type EngineCall } from "../workspace/engines/judge.js";
-import { parseShell } from "../workspace/shell-parse.js";
+import { atEachPlace, parseShell } from "../workspace/shell-parse.js";
 import { gitReadSafeAt, outsideArgs, realOutside, segmentReadsOnly } from "../workspace/tools.js";
 import type { AgentMcpServer } from "./agent-mcp.js";
 import { OWN_ANSWER_DAYS, type OwnAnswer, type OwnAsk, type OwnAskKind, type OwnJudge, type OwnVerdict } from "./bridge.js";
@@ -423,7 +423,7 @@ export function nodeOwnJudge(input: NodeJudgeInput): OwnJudge {
 
   /** Where a command's shell may be once it ran: each folder it went to (`cd`, `pushd`) and ran in. */
   const notePlaces = (command: string, place: string) => {
-    for (const segment of parseShell(`${command}\n__ensemble_where__`, place)) {
+    for (const segment of atEachPlace(parseShell(`${command}\n__ensemble_where__`, place))) {
       if (shellPlaces.size >= 50) return;
       if (segment.cwd !== input.folder) shellPlaces.add(segment.cwd);
     }
@@ -447,10 +447,10 @@ export function nodeOwnJudge(input: NodeJudgeInput): OwnJudge {
       // A program that changes the system (its scheduler, its settings, other programs) is asked about wherever it runs.
       if (isNeverProgram(program)) add({ kind: "program", capability: "run", target: `program:${program}`, label: program, scope: "folder", operation, what, folder: false });
     }
-    for (const segment of parsed) {
+    for (const segment of atEachPlace(parsed)) {
       if (!segment.argv.length) continue;
       const named = outsideArgs(segment.cwd, segment.argv, segment.cwd);
-      const redirects = segment.redirects.map((redirect) => ({ ...redirect, full: at(segment.cwd, redirect.path) }));
+      const redirects = segment.redirects.map((redirect) => ({ ...redirect, full: shellPath(segment.cwd, redirect.path) }));
       for (const path of [segment.cwd, ...named, ...redirects.map((redirect) => redirect.full)]) {
         const outside = await beyond(path);
         if (outside) return outside;
@@ -460,7 +460,7 @@ export function nodeOwnJudge(input: NodeJudgeInput): OwnJudge {
       const git = programOf(segment.argv[0]!) === "git";
       const writes = !(await segmentReadsOnly(segment)) || (git && !(await gitReadSafeAt(segment.argv, segment.cwd)));
       // A push, a publish or a call out of the computer is asked about each time: no folder's answer covers it.
-      const out = reachesOut(segment.argv);
+      const out = reachesOut(segment.argv) ?? (segment.redirects.some((redirect) => NETWORK_DEVICE.test(redirect.path)) ? "reaches another computer" : null);
       if (out) {
         add({ kind: "publish", capability: "run", target: `publish:${createHash("sha256").update(command.trim()).digest("hex").slice(0, 24)}`, label: command.trim().slice(0, 300), scope: "folder", operation, what: `run a command that ${out}`, folder: false });
         continue;

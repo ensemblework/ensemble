@@ -5,7 +5,8 @@
  */
 import { webOffOf } from "../node/web-beta.js";
 import { CONTEXT_TOOL_SPECS, runContextTool } from "./context-tools.js";
-import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { lstat, mkdir, readdir, readFile, readlink, realpath, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { PrismaClient, WorkspaceJob } from "@prisma/client";
@@ -21,10 +22,10 @@ import { EXTRACTED_TEXT_TO_MODELS } from "../files/extracted-text-policy.js";
 import { GITHUB_AUTH_HINT, githubApiToken, githubCloneAuth } from "../lib/git-auth.js";
 import { parseClone } from "./clone.js";
 import { flagPlanted, type PlantedHit } from "./planted.js";
-import { blockedReason, checkGit, checkProgram, expandHome, gitCommand, gitHardening, globRefusal, GuardError, harmlessPath, holdsProtected, inTemp, isRemoteProgram, jailPath, knownWorkspace, outsideRefusal, parseCommand, relativeTo, within, workspaceFolders } from "./guard.js";
+import { blockedReason, checkGit, checkProgram, expandHome, gitCommand, gitHardening, globRefusal, GuardError, harmlessPath, holdsProtected, inTemp, isRemoteProgram, jailPath, knownWorkspace, outsideRefusal, parseCommand, relativeTo, shellPath, within, workspaceFolders } from "./guard.js";
 import { gitParts, gitReadsOnly } from "./git-read.js";
 import { discoverRepository, gitDirNamed, repositorySafe } from "./git-config.js";
-import { expandWord, firstGlobComponent, globRegex, hasGlob, programArgv, type ShellSegment } from "./shell-parse.js";
+import { expandWord, firstGlobComponent, globRegex, hasGlob, programArgv, UNSEEN, withValues, type ShellSegment, type Values } from "./shell-parse.js";
 import { commandKind, urlKind } from "./command-kind.js";
 import type { RunChanges } from "./outside-changes.js";
 import { ghSandboxRefusal, runTrustedGh, runTrustedGit } from "./git-gate.js";
@@ -368,7 +369,8 @@ function refuseGitInternals(root: string, full: string): void {
   if (parts.includes(".git")) throw new GuardError("Files inside .git are off limits. Use git commands instead.");
 }
 
-function gate(ctx: JobContext, action: GateAction, inside: boolean, outsideWrite = true, zone?: OutsideZone) {
+/** What the run's mode does with an action: allow it, block it, or ask the person (trust.ts `commandGate`). */
+export function gate(ctx: JobContext, action: GateAction, inside: boolean, outsideWrite = true, zone?: OutsideZone) {
   return commandGate({
     trusted: ctx.trusted,
     silentWorkspace: ctx.silentWorkspace,
@@ -495,16 +497,21 @@ function ownEvidence(ctx: Pick<JobContext, "job">, real: string): boolean {
   }
 }
 
+/** The hard floor as `outsidePath` holds a path outside the folder to it, asking nobody: why it is refused, else null. */
+export async function outsideFloor(ctx: Pick<JobContext, "job">, real: string, write: boolean): Promise<string | null> {
+  // The run's own evidence folder, in Ensemble's data: its screenshots and recordings, to look at, never to change.
+  if (harmlessPath(real) || (!write && ownEvidence(ctx, real))) return null;
+  return floorRefusal(real, write);
+}
+
 export async function outsidePath(
   ctx: JobContext,
   real: string,
   write: boolean,
   options: { command?: string; withdrawn?: AbortSignal } = {},
 ): Promise<{ held: Held | null; asked: boolean }> {
-  if (harmlessPath(real)) return { held: null, asked: false };
-  // The run's own evidence folder, in Ensemble's data: its screenshots and recordings, to look at, never to change.
-  if (!write && ownEvidence(ctx, real)) return { held: null, asked: false };
-  const floor = await floorRefusal(real, write);
+  if (harmlessPath(real) || (!write && ownEvidence(ctx, real))) return { held: null, asked: false };
+  const floor = await outsideFloor(ctx, real, write);
   if (floor) return { held: refusal(floor, "Refused: off limits"), asked: false };
   const hold = (asked = false) => (write ? holdFolder(ctx, real, options).then((verdict) => ({ held: verdict.held, asked: asked || verdict.asked })) : Promise.resolve({ held: null, asked }));
   // A folder this run works on in its own copy (another run was changing it): the call is pointed there, nobody asked.
@@ -634,7 +641,32 @@ export function plainArgs(argv: string[]): string[] {
   return argv.slice(1).filter((arg) => arg && !arg.startsWith("-") && !looksLikeCode(arg) && !/^[a-z][a-z0-9+.-]*:\/\//i.test(arg) && !arg.startsWith("$") && arg.length <= 1000);
 }
 
-/** Path-looking arguments that leave the folder: absolute, `~`, `$HOME`, `..`, and `--flag=/path`. Code, patterns, URLs and /dev/null are not paths. */
+/**
+ * The values of arguments shaped like an assignment, which the shell expands as it expands one (`dd if=~/.ssh/id_rsa`,
+ * `x=a:~/b`): each `:`-separated part that could name a file, as written (guard.ts `shellPath` expands it in the folder
+ * the program runs in). `dd of=…` is written; any other is held to the hard floor as a read, since a value such as
+ * `export PATH=/usr/local/bin:…` writes nothing there.
+ */
+export function assignedValues(argv: string[]): Array<{ path: string; write: boolean }> {
+  const program = baseName(argv[0] ?? "");
+  const found: Array<{ path: string; write: boolean }> = [];
+  for (const arg of argv.slice(1)) {
+    const match = /^([A-Za-z_][A-Za-z0-9_]*)\+?=([\s\S]*)$/.exec(arg);
+    if (!match) continue;
+    for (const part of match[2]!.split(":")) {
+      if (!part || looksLikeCode(part) || part.startsWith("$") || part.length > 1000) continue;
+      found.push({ path: part, write: program === "dd" && match[1] === "of" });
+    }
+  }
+  return found;
+}
+
+/**
+ * Path-looking arguments that leave the folder: absolute, `~`, `~name`, `$HOME`, `..`, and `--flag=/path`. Code,
+ * patterns, URLs and /dev/null are not paths. Each comes as the system opens it (guard.ts `shellPath`): a `..` after a
+ * name is kept, and such a path is listed even when its words stay in the folder, since a link there can lead out
+ * (callers follow it with `realOutside`).
+ */
 export function outsideArgs(root: string, args: string[], cwd = root): string[] {
   const found: string[] = [];
   const program = baseName(args[0] ?? "");
@@ -664,15 +696,18 @@ export function outsideArgs(root: string, args: string[], cwd = root): string[] 
     const arg = raw.startsWith("-") && raw.includes("=") ? raw.slice(raw.indexOf("=") + 1) : (gluedPath(raw) ?? raw);
     if (!arg || (arg === raw && arg.startsWith("-"))) continue;
     if (looksLikeCode(arg) || /^[a-z][a-z0-9+.-]*:\/\//i.test(arg)) continue;
-    const expanded = expandWord(arg);
-    const pathLike = expanded.startsWith("/") || /^[A-Za-z]:[\\/]/.test(expanded) || expanded === ".." || expanded.startsWith("../") || expanded.startsWith("..\\") || expanded.includes("/../");
+    const expanded = expandWord(arg, undefined, cwd);
+    const pathLike = expanded.startsWith("/") || /^[A-Za-z]:[\\/]/.test(expanded) || expanded === ".." || expanded.startsWith("../") || expanded.startsWith("..\\") || expanded.includes("/../") || expanded.endsWith("/..");
     if (!pathLike) continue;
-    const full = resolve(cwd, expandHome(expanded));
+    const full = shellPath(cwd, arg);
     if (harmlessPath(full)) continue;
-    if (!within(root, full) && !found.includes(full)) found.push(full);
+    if ((!within(root, full) || climbs(full)) && !found.includes(full)) found.push(full);
   }
   return found;
 }
+
+/** A `..` right after a name in the path: where it leads depends on whether that name is a link. */
+export const climbs = (path: string): boolean => path.split(/[\\/]/).some((part, index, parts) => part === ".." && index > 0 && parts[index - 1] !== ".." && parts[index - 1] !== "." && parts[index - 1] !== "");
 
 /** Programs that only read the paths they are given. */
 const READ_ONLY_PROGRAMS = new Set([
@@ -682,9 +717,10 @@ const READ_ONLY_PROGRAMS = new Set([
   "cd", "pushd", "popd", "pwd", "echo", "printf", "true", "false", "sleep", "test", "[", "which", "type", "whereis", "date", "uname", "whoami", "id", "hostname", "ps", "lsof",
 ]);
 /**
- * Options with which a read-only program runs another program or writes a file: `fd -x`, `rg --pre`, `ag --pager`,
- * `tree -o`, `yq -i`, `sort -o` or `--compress-program`, `date -s`, `file -C`, `less -o`, `bat --pager`. Long options
- * of GNU tools are matched by the shortest prefix that names them, as getopt takes any unique prefix.
+ * Options with which a read-only program runs another program, writes a file or sets a variable: `fd -x`, `rg --pre`,
+ * `ag --pager`, `tree -o`, `yq -i`, `sort -o` or `--compress-program`, `date -s`, `file -C`, `less -o`, `bat --pager`,
+ * `printf -v` (which can set `PATH` or `CDPATH` for what runs next). Long options of GNU tools are matched by the
+ * shortest prefix that names them, as getopt takes any unique prefix.
  */
 const RUNS_OR_WRITES: Record<string, RegExp> = {
   // ripgrep 15 runs a program for --pre (on each file) and --hostname-bin (for hyperlinks); nothing else of its runs or writes.
@@ -699,6 +735,7 @@ const RUNS_OR_WRITES: Record<string, RegExp> = {
   file: /^(-[a-zA-Z]*C|--co)/,
   less: /^(-[a-zA-Z]*[oO]|--log|--LOG)/,
   bat: /^--pager/,
+  printf: /^-[a-zA-Z]*v/,
 };
 
 /**
@@ -889,10 +926,11 @@ function codeIndex(program: string, argv: readonly string[]): number {
  * `GIT_EXTERNAL_DIFF`, `GIT_CONFIG_COUNT`), no wrapper feeds it arguments the words do not show (`xargs`, `env -S`),
  * no word of it is expanded by the shell (`$VAR`, `$(…)`, backticks, braces), no glob can hand it an option (a name
  * in the folder starting with `-`: `globHandsOption`), and no glob stands where it takes its code (git's subcommand,
- * jq's program: `codeIndex`). What it is given must be what is judged.
+ * jq's program: `codeIndex`). What it is given must be what is judged, so no part of a command the shell may read
+ * otherwise (shell-parse.ts `unsure`: a here-document, a carriage return) is a read.
  */
-export async function segmentReadsOnly(segment: Pick<ShellSegment, "argv" | "cwd" | "assigned" | "fed" | "globs">): Promise<boolean> {
-  if (segment.assigned || segment.fed || !segment.argv.length || segment.argv.some((word) => EXPANDS.test(word)) || !readsOnly(segment.argv)) return false;
+export async function segmentReadsOnly(segment: Pick<ShellSegment, "argv" | "cwd" | "assigned" | "fed" | "globs" | "unsure">): Promise<boolean> {
+  if (segment.unsure || segment.assigned || segment.fed || !segment.argv.length || segment.argv.some(expands) || !readsOnly(segment.argv)) return false;
   if (!segment.globs?.length) return true;
   const code = codeIndex(baseName(segment.argv[0]!), segment.argv);
   if (segment.globs.some((glob) => glob.index > 0 && glob.index <= code)) return false;
@@ -918,8 +956,18 @@ const NOT_QUIET_OPTIONS: Record<string, RegExp> = {
   file: /^(-C|--compile)$/,
   git: /^(--output|-O|--open-files-in-pager|--ext-diff|--textconv)/,
 };
-/** A word the shell would turn into other words: a variable, a command's output, braces. */
-const EXPANDS = /\$|`|\{[^}]*(,|\.\.)[^}]*\}/;
+/**
+ * A word the shell would turn into other words: a variable, a command's output, a process substitution's file (`<(…)`),
+ * braces around a `,` or `..` (a brace list the parse kept as written, being quoted there). One pass over the word.
+ */
+function expands(word: string): boolean {
+  if (/\$|`|[<>]\(…\)/.test(word)) return true;
+  const open = word.indexOf("{");
+  const close = word.lastIndexOf("}");
+  if (open < 0 || close < open) return false;
+  const inside = word.slice(open + 1, close);
+  return inside.includes(",") || inside.includes("..");
+}
 const GLOB = /[*?[]/;
 /** Git config that makes a read start a program (a pager, diff or filter driver, fsmonitor) or pulls in another file. */
 export const DANGEROUS_GIT_CONFIG = /\b(filter\.|textconv|external|fsmonitor|hookspath|sshcommand|askpass|pager|editor|gpg\.program|credential\.helper)|=\s*!/i;
@@ -933,7 +981,7 @@ export function quietRead(argv: string[]): boolean {
   if (!argv.length || !readsOnly(argv)) return false;
   const program = baseName(argv[0]!);
   if (NEVER_QUIET.has(program)) return false;
-  if (argv.slice(1).some((arg) => EXPANDS.test(arg))) return false;
+  if (argv.slice(1).some(expands)) return false;
   const refused = NOT_QUIET_OPTIONS[program];
   if (refused && argv.slice(1).some((arg) => refused.test(arg))) return false;
   // `uniq in out` and `xxd in out` write `out`; `hostname name` renames the computer.
@@ -949,29 +997,60 @@ export function quietRead(argv: string[]): boolean {
 }
 
 /**
+ * What one command's checks share (`withListings`): each folder its glob words list, listed once, at most `MAX_LISTINGS`
+ * in all; at most `MAX_SCANNED` names matched against a glob and `MAX_JUDGED` names a glob matches judged, past which a
+ * glob word is judged by what it could reach (guard.ts `globRefusal`); and each path's verdict, found once. A command
+ * of many glob words takes no longer to judge than one with a few.
+ */
+type Listings = { left: number; scanned: number; judged: number; dirs: Map<string, Promise<string[] | null>>; verdicts: Map<string, Promise<string | null>> };
+const MAX_LISTINGS = 500;
+const MAX_SCANNED = 200_000;
+const MAX_JUDGED = 500;
+const listingScope = new AsyncLocalStorage<Listings>();
+const freshListings = (left = MAX_LISTINGS): Listings => ({ left, scanned: MAX_SCANNED, judged: MAX_JUDGED, dirs: new Map(), verdicts: new Map() });
+/** A folder that is not there: no names, not even `.` and `..`. */
+const MISSING: string[] = [];
+
+/** Runs `judge` with one listing budget for every glob word it judges (`Listings`). */
+export function withListings<T>(judge: () => Promise<T>): Promise<T> {
+  return listingScope.run(freshListings(), judge);
+}
+
+/**
  * The names a path with `*`, `?` or `[` can expand to, every component matched as the shell matches it (in any case,
- * dot names too, as with dotglob); null when they cannot all be listed (an unreadable folder, too many names).
+ * dot names too, as with dotglob, and `.` and `..` for a component that starts with `.`, as bash before 5.2 or without
+ * `globskipdots` matches them); null when they cannot all be listed (an unreadable folder, too many names, the
+ * command's listing budget spent: `Listings`) or a `**` component may match any depth (`globstar`).
  */
 export async function globMatches(path: string): Promise<string[] | null> {
+  const listings = listingScope.getStore() ?? freshListings(200);
   const [head, ...parts] = path.split(process.platform === "win32" ? /[\\/]/ : "/");
   let found = [head ? `${head}${sep}` : sep];
-  let listed = 0;
+  // A `..` is kept as written: the system takes it from where a link before it led (`realOutside`).
+  const into = (dir: string, name: string) => `${dir}${dir.endsWith(sep) ? "" : sep}${name}`;
   for (const part of parts) {
-    if (!part) continue;
+    if (!part || part === ".") continue;
+    if (part === "**") return null;
     if (!GLOB.test(part)) {
-      found = found.map((dir) => join(dir, part));
+      found = found.map((dir) => into(dir, part));
       continue;
     }
     // The words judged here have lost their quotes: every glob character counts, and a backslash is part of a name.
     const regex = globRegex(part.replace(/\\/g, "\\\\"));
+    const dots = part.startsWith(".") ? [".", ".."] : [];
     const next: string[] = [];
     for (const dir of found) {
-      if ((listed += 1) > 200) return null;
-      const names = await readdir(dir).catch((error: NodeJS.ErrnoException) => (error.code === "ENOENT" || error.code === "ENOTDIR" ? [] : null));
-      if (names === null) return null;
-      for (const name of names) {
+      let listing = listings.dirs.get(dir);
+      if (!listing) {
+        if ((listings.left -= 1) < 0) return null;
+        listing = readdir(dir).catch((error: NodeJS.ErrnoException) => (error.code === "ENOENT" || error.code === "ENOTDIR" ? MISSING : null));
+        listings.dirs.set(dir, listing);
+      }
+      const names = await listing;
+      if (names === null || (listings.scanned -= names.length) < 0) return null;
+      for (const name of names === MISSING ? names : [...dots, ...names]) {
         if (regex && !regex.test(name)) continue;
-        next.push(join(dir, name));
+        next.push(into(dir, name));
         if (next.length > 5_000) return null;
       }
     }
@@ -985,7 +1064,16 @@ export async function globMatches(path: string): Promise<string[] | null> {
  * the shell expands them (`~/.ss?/id_rsa`): every name it can reach is judged by its real path; when they cannot all be
  * listed, it is refused if it could reach a protected folder (`globRefusal`). Names in `root` pass. Says why, with the path.
  */
-export async function floorRefusal(full: string, write: boolean, root?: string): Promise<string | null> {
+export function floorRefusal(full: string, write: boolean, root?: string): Promise<string | null> {
+  const listings = listingScope.getStore();
+  if (!listings) return floorVerdict(full, write, root, undefined);
+  const key = `${write ? "w" : "r"}\0${root ?? ""}\0${full}`;
+  let verdict = listings.verdicts.get(key);
+  if (!verdict) listings.verdicts.set(key, (verdict = floorVerdict(full, write, root, listings)));
+  return verdict;
+}
+
+async function floorVerdict(full: string, write: boolean, root: string | undefined, listings: Listings | undefined): Promise<string | null> {
   const judge = async (path: string) => {
     const real = await realOutside(path);
     if ((root !== undefined && within(root, real)) || harmlessPath(real)) return null;
@@ -994,7 +1082,7 @@ export async function floorRefusal(full: string, write: boolean, root?: string):
   };
   if (!GLOB.test(full)) return judge(full);
   const matches = await globMatches(full);
-  if (matches === null) {
+  if (matches === null || (listings !== undefined && (listings.judged -= matches.length) < 0)) {
     const reach = globRefusal(full, write);
     return reach ? `${full}: ${reach}` : null;
   }
@@ -1004,6 +1092,169 @@ export async function floorRefusal(full: string, write: boolean, root?: string):
   }
   return null;
 }
+
+/**
+ * Programs that open the files their operands name, to read or change them: with the interpreters and `source`, whose
+ * first operand is the script they read, the words where a path the command's words do not show is one the hard floor
+ * cannot judge (`unseenPath`).
+ */
+const FILE_PROGRAMS = new Set([
+  "cat", "head", "tail", "less", "more", "bat", "wc", "grep", "egrep", "fgrep", "rg", "ag", "ack", "sed", "awk", "gawk", "mawk", "jq", "yq", "sort", "uniq",
+  "nl", "column", "tac", "rev", "fold", "paste", "join", "comm", "diff", "cmp", "file", "stat", "du", "ls", "tree", "find", "realpath", "readlink", "xxd", "od",
+  "hexdump", "strings", "md5", "md5sum", "sha1sum", "sha256sum", "sha512sum", "shasum", "cksum", "base64", "cp", "mv", "rm", "ln", "tee", "touch", "chmod",
+  "chown", "chgrp", "mkdir", "rmdir", "install", "truncate", "shred", "tar", "zip", "unzip", "gzip", "gunzip", "bzip2", "bunzip2", "xz", "unxz", "zcat",
+  "patch", "split", "iconv", "scp", "rsync", "open", "xdg-open", "vi", "vim", "nvim", "nano", "emacs", "code", "cut", "fd", "df", "lsof", "expand",
+  "unexpand", "fmt", "pr", "csplit", "zgrep", "zless", "bzcat", "xzcat", "openssl", "ssh-keygen",
+]);
+const GREP_VALUES = new Set(["-m", "-A", "-B", "-C", "-e", "--max-count", "--regexp"]);
+/** Their options whose value is a number, a field, a pattern or a name, never a file (jq's `--arg` takes a name and a value). */
+const NOT_FILE_VALUES: Record<string, ReadonlySet<string>> = {
+  head: new Set(["-n", "-c"]),
+  tail: new Set(["-n", "-c"]),
+  sort: new Set(["-k", "-t", "-S"]),
+  grep: GREP_VALUES,
+  egrep: GREP_VALUES,
+  fgrep: GREP_VALUES,
+  rg: new Set([...GREP_VALUES, "-g", "--glob", "-t", "--type", "-T"]),
+  uniq: new Set(["-f", "-s", "-w"]),
+  xxd: VALUE_WORDS.xxd!,
+  split: new Set(["-l", "-b", "-n", "-a"]),
+  du: new Set(["-d"]),
+  tree: new Set(["-L", "-I", "-P"]),
+  awk: new Set(["-v", "-F"]),
+  gawk: new Set(["-v", "-F"]),
+  mawk: new Set(["-v", "-F"]),
+  sed: new Set(["-e", "-l"]),
+  jq: new Set(["--arg", "--argjson"]),
+  ls: new Set(["-I", "--hide", "--ignore"]),
+  cut: new Set(["-d", "-f", "-c", "-b", "--delimiter", "--fields", "--characters", "--bytes", "--output-delimiter"]),
+  fd: new Set(["-e", "--extension", "-t", "--type", "-d", "--max-depth", "--min-depth", "-E", "--exclude", "-S", "--size"]),
+  expand: new Set(["-t", "--tabs"]),
+  unexpand: new Set(["-t", "--tabs"]),
+  fmt: new Set(["-w", "-p", "-g", "--width", "--prefix", "--goal"]),
+  pr: new Set(["-w", "-l", "-o", "-h", "-N", "-W", "-S"]),
+  csplit: new Set(["-f", "-b", "-n", "--prefix", "--suffix-format", "--digits"]),
+  "ssh-keygen": new Set(["-C", "-t", "-b", "-N", "-P", "-O", "-n", "-I", "-V", "-z", "-Z", "-a", "-E", "-m"]),
+  openssl: new Set(["-passin", "-passout", "-pass", "-k", "-md", "-subj", "-days", "-newkey", "-name", "-algorithm", "-pkeyopt"]),
+};
+
+/**
+ * The files a program opens by name: an interpreter's or `source`'s script, `dd`'s `if=` and `of=`, and the operands of
+ * `FILE_PROGRAMS` (not a pattern or script that comes first, `chmod`'s mode, a `find` expression, or a value
+ * `NOT_FILE_VALUES` names), with the values of options that name a file (`-o…`, `--output=…`).
+ */
+export function fileOperands(argv: readonly string[]): string[] {
+  const program = baseName(argv[0] ?? "");
+  const args = argv.slice(1);
+  if (INTERPRETERS.has(program) || program === "source" || program === ".") {
+    if (args.some((arg) => CODE_FLAGS.has(arg) || arg === "-m")) return [];
+    const script = args.find((arg) => !arg.startsWith("-"));
+    return script === undefined ? [] : [script];
+  }
+  if (program === "dd") return args.flatMap((arg) => /^(?:if|of)=([\s\S]+)$/.exec(arg)?.[1] ?? []);
+  if (!FILE_PROGRAMS.has(program)) return [];
+  if (program === "find") {
+    const start = args.findIndex((arg) => !/^-[HLPDO]/.test(arg));
+    const end = args.findIndex((arg, index) => index >= start && /^[-(!)]/.test(arg));
+    return start < 0 ? [] : args.slice(start, end < 0 ? args.length : end);
+  }
+  const values = NOT_FILE_VALUES[program] ?? new Set<string>();
+  let first = (PATTERN_FIRST.has(program) && !args.some((arg) => /^(-[a-zA-Z]*[ef]|--(regexp|file|expression|from-file))/.test(arg))) || ["chmod", "chown", "chgrp", "fd"].includes(program);
+  const files: string[] = [];
+  let ended = false;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index]!;
+    if (!ended && arg === "--") ended = true;
+    else if (!ended && arg.startsWith("-") && arg !== "-") {
+      if (values.has(arg)) index += arg === "--arg" || arg === "--argjson" ? 2 : 1;
+      // A file glued to its option: `-o$out`, `--output=$out`, `--file=…`.
+      const glued = /^-[oftC](.+)$/.exec(arg)?.[1] ?? /^--[\w-]*(?:file|output|dir|path|target|log|config|from|to)[\w-]*=(.+)$/i.exec(arg)?.[1];
+      if (glued) files.push(glued);
+    } else if (first) first = false;
+    else files.push(arg);
+  }
+  return files;
+}
+
+export { withValues };
+
+/** A word as written and with the command's own values put in (`withValues`): the shell may change a value the parse does not follow, so both are judged. */
+const asWrittenAndValued = (word: string, known: Values): string[] => [...new Set([word, ...withValues(word, known)])];
+
+/**
+ * A segment with the values the command gives its variables put in its arguments and redirects (`withValues`), for the
+ * hard floor: each word as written and with them put in.
+ */
+export function valuedSegment<T extends Pick<ShellSegment, "argv" | "redirects">>(segment: T, known: Values): T {
+  if (!known.size) return segment;
+  const argv = segment.argv.length ? [segment.argv[0]!, ...segment.argv.slice(1).flatMap((word) => asWrittenAndValued(word, known))] : [];
+  return { ...segment, argv, redirects: segment.redirects.flatMap((redirect) => asWrittenAndValued(redirect.path, known).map((path) => ({ ...redirect, path }))) };
+}
+
+/**
+ * Whether the hard floor judges a segment's paths as reads: its program only reads (`segmentReadsOnly`), it is a loop's
+ * or a case's words (`for f in a b`, which opens nothing), or it only reads once the command's own values are put in
+ * (`D=/usr/lib; ls $D`): each word with a variable takes only values the words show for sure (shell-parse.ts
+ * `knownValues`), none of them an option, a glob or an expansion, and with them the program only reads.
+ */
+export async function floorReads(segment: ShellSegment, known: Values): Promise<boolean> {
+  if (await segmentReadsOnly(segment)) return true;
+  if (["for", "select", "case"].includes(segment.argv[0] ?? "")) return true;
+  const words = segment.argv.slice(1);
+  if (!segment.argv.length || segment.argv[0]!.includes("$") || !words.some((word) => word.includes("$")) || segment.globs?.length) return false;
+  const argv = [segment.argv[0]!];
+  for (const word of words) {
+    const versions = word.includes("$") ? withValues(word, known) : [word];
+    if (word.includes("$") && versions.some((version) => version.includes("$") || UNSEEN.test(version) || version.startsWith("-") || GLOB.test(version))) return false;
+    argv.push(...versions);
+  }
+  return segmentReadsOnly({ ...segment, argv });
+}
+
+/**
+ * The program word with the command's own values put in, where one stands there (`"${a[0]}" …`, `$X …`): each is a file
+ * the shell opens to run, judged by the hard floor as a path it reads.
+ */
+export function valuedProgram(argv: readonly string[], known: Values): string[] {
+  const program = argv[0];
+  return program?.includes("$") ? withValues(program, known).filter((each) => each !== program) : [];
+}
+
+/**
+ * With the shell's glob options set (shell-parse.ts `globOptions`), each glob word of the segment is held to what it
+ * could reach, whatever its folders hold now (guard.ts `globRefusal`). Says why, with the word; null when none could.
+ */
+export function optionGlobRefusal(segment: Pick<ShellSegment, "argv" | "cwd" | "redirects" | "globOptions">, writes: boolean): string | null {
+  if (!segment.globOptions) return null;
+  const words = [...segment.argv.slice(1).map((word) => ({ word, write: writes })), ...segment.redirects.map((redirect) => ({ word: redirect.path, write: redirect.write }))];
+  for (const { word, write } of words) {
+    if (!GLOB.test(word)) continue;
+    const full = shellPath(segment.cwd, word);
+    const reach = globRefusal(full, write);
+    if (reach) return `${full}: ${reach}`;
+  }
+  return null;
+}
+
+/**
+ * A path the hard floor cannot judge: a file the segment's program opens (`fileOperands`) or a redirect's file that,
+ * with the command's own values put in, still holds a value the words do not show (shell-parse.ts `UNSEEN`: a variable
+ * from outside the command, `$(…)`, a backtick command), or a relative one in a folder such a word named (`cd "$d"`).
+ * The word, or null.
+ */
+export function unseenPath(segment: Pick<ShellSegment, "argv" | "cwd" | "redirects">, known: Values): string | null {
+  const unseenFolder = UNSEEN.test(segment.cwd);
+  for (const word of [...fileOperands(segment.argv), ...segment.redirects.map((redirect) => redirect.path)]) {
+    for (const version of withValues(word, known).map((each) => expandWord(each, undefined, segment.cwd))) {
+      if (UNSEEN.test(version) || (unseenFolder && !version.startsWith("/"))) return word;
+    }
+  }
+  return null;
+}
+
+/** Why a command with a path the hard floor cannot judge (`unseenPath`) is refused where nobody is asked about it. */
+export const unseenMessage = (word: string) =>
+  `${word}: this path depends on a variable or a command's output Ensemble cannot see, so the hard floor cannot judge it where nobody is asked. Run it in a step where the path is written out.`;
 
 /** Whether every name a glob matches in its folder stays in `root`. Globs in a folder name are not followed. */
 async function globInside(realRoot: string, cwd: string, word: string): Promise<boolean> {
@@ -1017,12 +1268,12 @@ async function globInside(realRoot: string, cwd: string, word: string): Promise<
   } catch {
     return false;
   }
-  const dir = resolve(cwd, expandHome(folder));
+  const dir = shellPath(cwd, folder);
   const entries = await readdir(dir).catch(() => [] as string[]);
   if (entries.length > 5000) return false;
   for (const entry of entries) {
     if (!pattern.test(entry)) continue;
-    if (!within(realRoot, await realOutside(join(dir, entry)))) return false;
+    if (!within(realRoot, await realOutside(`${dir}${sep}${entry}`))) return false;
   }
   return true;
 }
@@ -1093,26 +1344,85 @@ export async function quietArgs(root: string, argv: string[], cwd: string): Prom
       if (!(await globInside(realRoot, cwd, word))) return false;
       continue;
     }
-    const real = await realOutside(resolve(cwd, expandHome(word)));
+    const real = await realOutside(shellPath(cwd, word));
     if (!within(realRoot, real) && !harmlessPath(real)) return false;
   }
   if (baseName(argv[0]!) === "git" && !(await gitConfigSafe(realRoot, cwd))) return false;
   return true;
 }
 
-/** The real path of `full`, following links in the part that exists. */
+/**
+ * The real path of `full` as the system opens it: each link followed in the part that exists, and each `..` taken from
+ * the folder a link led to (`a/link/..` is the parent of the link's target, as the system reads it, not `a`). From a name
+ * that does not exist on, the rest is taken as written. The command's process is not this one: `/proc/self/root` is
+ * the root, and its folder, open files and standard streams (`/proc/self/cwd`, `/dev/fd/3`, `/dev/stdout`) are kept as
+ * written (guard.ts `shellPath` reads the folder; `outsideRefusal` refuses a file named through the others), as is
+ * anything under another process's `/proc/<pid>` and a `..` left after any of these. Windows resolves `..` before
+ * links, so there the path is normalized first.
+ */
 export async function realOutside(full: string): Promise<string> {
-  let probe = full;
-  for (;;) {
-    try {
-      const real = await realpath(probe);
-      return probe === full ? real : join(real, relative(probe, full));
-    } catch {
-      const parent = dirname(probe);
-      if (parent === probe) return full;
-      probe = parent;
+  if (process.platform === "win32") {
+    const path = resolve(full);
+    let probe = path;
+    for (;;) {
+      try {
+        const real = await realpath(probe);
+        return probe === path ? real : join(real, relative(probe, path));
+      } catch {
+        const parent = dirname(probe);
+        if (parent === probe) return path;
+        probe = parent;
+      }
     }
   }
+  const parts = (isAbsolute(full) ? full : resolve(full)).split("/").reverse();
+  const rest = () => parts.reverse().filter((part) => part && part !== ".");
+  let current = "";
+  let exists = true;
+  let hops = 0;
+  while (parts.length) {
+    const part = parts.pop()!;
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      current = dirname(current || "/");
+      if (current === "/") current = "";
+      // A folder that did not exist may (a command can make it first); its parent is followed again where it does.
+      if (!exists) exists = await lstat(current || "/").then((info) => info.isDirectory(), () => false);
+      continue;
+    }
+    // Another process's folder, root and open files are its own: kept as written, never followed (guard.ts `outsideRefusal`).
+    if (exists && current === "/proc" && /^\d+$/.test(part)) return ["/proc", part, ...rest()].join("/");
+    if (exists && current === "/proc" && (part === "self" || part === "thread-self")) {
+      if (parts.at(-1) === "task") parts.splice(-2, 2);
+      if (parts.at(-1) === "root") {
+        parts.pop();
+        current = "";
+        continue;
+      }
+      return [`/proc/${part}`, ...rest()].join("/");
+    }
+    if (exists && current === "/dev" && /^(fd|stdin|stdout|stderr)$/.test(part)) return [`/dev/${part}`, ...rest()].join("/");
+    const next = `${current}/${part}`;
+    if (!exists) {
+      current = next;
+      continue;
+    }
+    const info = await lstat(next).catch(() => null);
+    if (!info?.isSymbolicLink() || (hops += 1) > 40) {
+      exists = info !== null && hops <= 40;
+      current = next;
+      continue;
+    }
+    const target = await readlink(next).catch(() => null);
+    if (target === null) {
+      exists = false;
+      current = next;
+      continue;
+    }
+    if (target.startsWith("/")) current = "";
+    parts.push(...target.split("/").reverse());
+  }
+  return current || "/";
 }
 
 /**
@@ -1645,7 +1955,17 @@ async function command(ctx: JobContext, line: string, cwdInput: string, timeoutS
   const program = checkProgram(argv, { who: "agent", sandboxed: ctx.sandboxed, network: ctx.network });
   const cwdForArgs = resolve(ctx.root, cwdInput || ".");
   const outside: string[] = [];
-  for (const path of outsideArgs(ctx.root, argv, within(ctx.root, cwdForArgs) ? cwdForArgs : ctx.root)) outside.push(await realOutside(path));
+  const realRoot = await realOutside(ctx.root);
+  for (const path of outsideArgs(ctx.root, argv, within(ctx.root, cwdForArgs) ? cwdForArgs : ctx.root)) {
+    const real = await realOutside(path);
+    // A `..` after a link can lead back into the folder.
+    if (!within(realRoot, real)) outside.push(real);
+  }
+  // A `name=value` argument's file (`dd if=/home/x/.ssh/id_rsa`) is held to the hard floor.
+  for (const value of assignedValues(argv)) {
+    const floor = await floorRefusal(shellPath(within(ctx.root, cwdForArgs) ? cwdForArgs : ctx.root, value.path), value.write, realRoot);
+    if (floor) return refusal(floor, "Refused: off limits");
+  }
   // Granted to the sandbox for this command once the mode (or the person) allows them.
   const grants: { readWrite: string[]; readOnly: string[] } = { readWrite: [], readOnly: [] };
   // A program that only reads (cat, ls, grep, git log…) reads outside paths; anything else might write them.

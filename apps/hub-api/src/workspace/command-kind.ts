@@ -84,13 +84,21 @@ function segmentKind(argv: string[], cwd: string): string | null {
   return operands.length ? [shown, ...operands].join(" ") : null;
 }
 
-/** The command's kind, or null when only the very same command is covered (inline code, a variable, another computer). */
+/**
+ * The command's kind, or null when only the very same command is covered (inline code, a variable, another computer, a
+ * command the shell may read otherwise than its parse: shell-parse.ts `unsure`).
+ */
 export function commandKind(command: string, root: string): string | null {
-  const segments = parseShell(command, root).filter((segment) => segment.argv.length);
-  if (!segments.length || segments.some((segment) => segment.assigned)) return null;
+  const parsed = parseShell(command, root);
+  // A `VAR=value` alone (`PATH=.; ls`) changes what the rest runs as much as one in front of a program.
+  if (parsed.some((segment) => segment.assigned || segment.unsure)) return null;
+  const segments = parsed.filter((segment) => segment.argv.length);
+  if (!segments.length) return null;
   const kinds: string[] = [];
   for (const segment of segments) {
-    const kind = segmentKind(segment.argv, segment.cwd);
+    // A program that may run in more than one folder (`cd x; python3 a.py`) has a kind only when it is the same in each.
+    const each = new Set((segment.cwds ?? [segment.cwd]).map((cwd) => segmentKind(segment.argv, cwd)));
+    const kind = each.size === 1 ? [...each][0]! : null;
     if (kind === null) return null;
     if (kind) kinds.push(kind);
   }

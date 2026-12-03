@@ -82,14 +82,23 @@ const HOST_MODEL_NAMES = /^ANTHROPIC_DEFAULT_[A-Z0-9]+_MODEL(_NAME|_DESCRIPTION|
 
 const truthy = (value: string | undefined): boolean => /^(1|true|yes|on)$/i.test(value?.trim() ?? "");
 
-/** `env` without a Claude host session's own variables, and without the host's provider where the host manages it. */
+/**
+ * Where an agent's shell commands go without the command saying so: `cd name` looks in CDPATH's folders first, while
+ * the judge reads `cd` from the folder the command runs in (workspace/shell-parse.ts). No agent inherits it.
+ */
+const STEERS_CD = new Set(["CDPATH"]);
+
+/**
+ * `env` without a Claude host session's own variables, without the host's provider where the host manages it, and
+ * without `STEERS_CD`. Every agent Ensemble starts gets its environment through this.
+ */
 export function withoutHostSession(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   // Names compare in capitals: Windows treats them without case.
   const entries = Object.entries(env).map(([name, value]) => ({ name, upper: name.toUpperCase(), value }));
   const managed = entries.some((entry) => entry.upper === "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST" && truthy(entry.value));
   const kept: NodeJS.ProcessEnv = {};
   for (const { name, upper, value } of entries) {
-    if (HOST_SESSION.has(upper) || HOST_FAMILIES.some((family) => upper.startsWith(family))) continue;
+    if (HOST_SESSION.has(upper) || HOST_FAMILIES.some((family) => upper.startsWith(family)) || STEERS_CD.has(upper)) continue;
     if (managed && (HOST_PROVIDER.has(upper) || HOST_MODEL_NAMES.test(upper))) continue;
     kept[name] = value;
   }

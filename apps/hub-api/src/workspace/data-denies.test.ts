@@ -122,3 +122,17 @@ test("a run never writes where consent and permissions are kept: the portal's pe
   // Reading them to say what is allowed is fine.
   assert.equal(outsideRefusal(join(home, ".local/share/flatpak/db/screenshot"), false, home), null);
 });
+
+test("the Ensemble CLI's sign-in and settings are denied wherever its settings put them, on each channel", () => {
+  const linux = ensembleDataDenies({ env: { XDG_CONFIG_HOME: "/cfg", ENSEMBLE_CONFIG_DIR: "/elsewhere/cli", ENSEMBLE_TEST_CONFIG_DIR: "/elsewhere/cli-test" }, home: "/home/mira", platform: "linux" });
+  for (const path of ["/cfg/ensemble", "/cfg/ensemble-test", "/elsewhere/cli", "/elsewhere/cli-test", "/home/mira/.local/share/com.ensemblework.cli.testing"]) assert.ok(linux.includes(path), `${path} is denied`);
+  const plain = ensembleDataDenies({ env: {}, home: "/home/mira", platform: "linux" });
+  for (const path of ["/home/mira/.config/ensemble", "/home/mira/.config/ensemble-test", "/home/mira/.local/share/com.ensemblework.desktop"]) assert.ok(plain.includes(path), `${path} is denied`);
+  const mac = ensembleDataDenies({ env: {}, home: "/Users/mira", platform: "darwin" });
+  assert.ok(mac.includes("/Users/mira/.config/ensemble") && mac.includes("/Users/mira/Library/Application Support/com.ensemblework.cli.testing"));
+  const windows = ensembleDataDenies({ env: { APPDATA: "/appdata" }, home: "/users/mira", platform: "win32" });
+  assert.ok(windows.includes(join("/appdata", "Ensemble")) && windows.includes(join("/appdata", "Ensemble Testing")));
+  // The guard refuses the sign-in itself in its usual place, read or written.
+  for (const write of [false, true]) assert.match(outsideRefusal(join(homedir(), ".config", "ensemble", "credentials.json"), write) ?? "", /off limits|holds keys/);
+  assert.ok(holdsProtected(join(homedir(), ".config")));
+});
