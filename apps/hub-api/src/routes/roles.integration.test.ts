@@ -337,7 +337,7 @@ test("a project keeps the team its new threads start with", async () => {
 
   // A project shown only because a thread works in it gets an entry for its team.
   const used = await db.project.create({ data: { userId: mira.id, name: "Atlas", createdBy: "me" } });
-  await db.task.create({ data: { userId: mira.id, title: "Atlas thread", owner: "agent", status: "todo", sourceKind: "other", sourceRef: "code:local:atlas", createdBy: "me", projectId: used.id } });
+  await db.task.create({ data: { userId: mira.id, projectId: used.id, title: "Ledger", owner: "agent", status: "todo", sourceRef: "code:local:atlas", createdBy: "me" } });
   const off = await mira.inject({ method: "PATCH", url: `/api/agent/projects/${used.id}`, payload: { team: { on: false, roleIds: [] } } });
   assert.equal(off.statusCode, 200, off.body);
   assert.deepEqual(off.json<{ project: { team: TeamChoice; folder: string | null } }>().project.team, { on: false, roleIds: [] });
