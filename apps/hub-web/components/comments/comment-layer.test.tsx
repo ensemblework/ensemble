@@ -11,7 +11,7 @@ import StarterKit from "@tiptap/starter-kit";
 import { bindToast } from "@/lib/toast-bus";
 import { CommentMark } from "../editor/comment-mark";
 import { ToggleBlock } from "../editor/toggle-block";
-import { BlockControls } from "../editor/block-controls";
+import { BlockControls, COMMENT_BLOCK_EVENT } from "../editor/block-controls";
 import { CommentLayer, commentButtonPlace } from "./comment-layer";
 
 Object.defineProperty(globalThis, "self", { configurable: true, value: window });
@@ -89,6 +89,51 @@ const type = (field: HTMLTextAreaElement, value: string) => act(async () => { se
 const button = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((item) => item.textContent === label);
 const openComment = () => act(async () => document.querySelector<HTMLButtonElement>(".comment-marker")!.click());
 const key = (target: Element, name: string) => fire(target, new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
+
+for (const type of ["paragraph", "heading"]) for (const status of ["open", "resolved"]) test(`hovering a ${type} with ${status} comments keeps its marker without another block comment button`, async () => {
+  const { editor, done } = await mount([
+    { type, attrs: { level: 2 }, content: [{ type: "text", text: "Plant", marks: [{ type: "comment", attrs: { id: "m1", commentId: "c1" } }] }, { type: "text", text: " the beans" }] },
+    p("Water the seedlings"),
+  ], { comments: [{ ...comment("c1", "Which beans?", "m1"), status }, { ...comment("c2", "Broad beans"), parentId: "c1" }] });
+  try {
+    await fire(editor.view.dom.firstElementChild!, new MouseEvent("pointermove", { bubbles: true }));
+    assert.equal(document.querySelectorAll(".comment-marker").length, 1);
+    assert.ok(!action(), "the existing thread owns this block's comment lane");
+    const marker = document.querySelector<HTMLButtonElement>(".comment-marker")!;
+    assert.equal(marker.textContent, "2", "the existing thread and reply count stay visible");
+    assert.equal(marker.hasAttribute("data-resolved"), status === "resolved");
+    marker.focus();
+    assert.equal(document.activeElement, marker);
+    await fire(marker, new MouseEvent("click", { bubbles: true, detail: 0 }));
+    assert.equal(marker.getAttribute("aria-expanded"), "true");
+    assert.match(document.querySelector(".comment-thread")?.textContent ?? "", /Which beans\?/);
+    assert.match(document.querySelector(".comment-thread")?.textContent ?? "", /Broad beans/);
+    assert.ok(button(status === "resolved" ? "Reopen" : "Resolve"));
+    await key(document.activeElement!, "Escape");
+    assert.ok(!document.querySelector(".comment-popover"));
+    assert.equal(document.activeElement, marker, "closing the thread returns keyboard focus");
+    await fire(editor.view.dom.lastElementChild!, new MouseEvent("pointermove", { bubbles: true }));
+    assert.ok(action(), "a block without a thread still offers a comment");
+  } finally { await done(); }
+});
+
+test("text with an existing thread still accepts another comment through selection, shortcut and menu", async () => {
+  const { editor, done } = await mount([
+    { type: "paragraph", content: [{ type: "text", text: "Plant the beans", marks: [{ type: "comment", attrs: { id: "m1", commentId: "c1" } }] }] },
+  ], { comments: [comment("c1", "Which beans?", "m1")] });
+  try {
+    await act(async () => { editor.commands.setTextSelection({ from: 1, to: 6 }); });
+    assert.ok(document.querySelector(".comment-selection-action"));
+    await fire(editor.view.dom, new KeyboardEvent("keydown", { key: "m", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    assert.ok(document.querySelector("textarea[aria-label='Comment']"));
+    assert.equal(document.querySelector(".comment-quote")?.textContent, "Plant");
+    await key(document.activeElement!, "Escape");
+    await fire(editor.view.dom, new window.CustomEvent(COMMENT_BLOCK_EVENT, { detail: { from: 1, to: editor.state.doc.firstChild!.nodeSize - 1 } }));
+    assert.ok(document.querySelector("textarea[aria-label='Comment']"), "the menu's block-comment request still opens a draft");
+    assert.equal(document.querySelector(".comment-quote")?.textContent, "Plant the beans");
+    assert.equal(document.querySelectorAll(".comment-marker").length, 1);
+  } finally { await done(); }
+});
 
 test("a block comment highlights its block even when the page changes while the comment is being written", async () => {
   const { editor, posted, done } = await mount([p("Intro"), p("Plant the beans")]);
@@ -208,6 +253,8 @@ test("Delete asks first, and a deleted comment takes its highlight off the page"
     assert.equal(requests.filter((request) => request.method === "DELETE").length, 1);
     assert.equal(editor.view.dom.querySelector("[data-comment-id]"), null);
     assert.equal(editor.state.doc.textContent, "Plant the beans");
+    await fire(editor.view.dom.querySelector("p")!, new MouseEvent("pointermove", { bubbles: true }));
+    assert.ok(action(), "removing the comment restores the block's hover action");
   } finally {
     await done();
   }

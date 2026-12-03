@@ -105,7 +105,7 @@ export const CLOUD_OFFERS: Record<CloudAgent, CloudOffer> = {
     tuning: "It takes the model when Cursor offers it to cloud agents, else uses your Cursor default.",
   },
   "claude-code": {
-    name: "Claude Code on the web",
+    name: "Claude Code cloud",
     startsWith: "claude --cloud, in a terminal window",
     needs: "Claude Code signed in with a claude.ai plan, and a folder whose branch is on GitHub",
     follows: false,
@@ -115,7 +115,7 @@ export const CLOUD_OFFERS: Record<CloudAgent, CloudOffer> = {
     usage: "Counts toward the same 5-hour and weekly limits as the rest of your Claude use.",
     sharedLimits: true,
     where: "folder",
-    setup: { label: "Claude Code on the web", url: "https://claude.ai/code" },
+    setup: { label: "Claude Code cloud", url: "https://claude.ai/code" },
     home: "https://claude.ai/code",
     tuning: "It takes the model, thinking and 1M context picked here.",
   },
@@ -217,7 +217,7 @@ export function computerStartsCloudTurns(capabilities: unknown): boolean {
 /**
  * How a cloud run stands, in Ensemble's words: `starting` (the computer has it), `running`, `waiting`
  * (the vendor waits for the person in its own app), `finished`, `failed`, `stopped`, or `handed_off`
- * (started in a terminal on the computer, which Ensemble cannot follow: Claude Code on the web).
+ * (started in a terminal on the computer, which Ensemble cannot follow: Claude Code cloud).
  */
 export const CLOUD_STATUSES = ["starting", "running", "waiting", "finished", "failed", "stopped", "handed_off"] as const;
 export type CloudStatus = (typeof CLOUD_STATUSES)[number];

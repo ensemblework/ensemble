@@ -133,27 +133,97 @@ async function mount() {
   return view;
 }
 
-test("the sessions nest a lead's roles' threads under it, with their role and state, and fold with it", async () => {
-  const fake = server();
+test("the sessions nest a lead's roles' threads under it, with their role and state, and fold with it", async (t) => {
+  t.mock.method(Date, "now", () => Date.parse(later));
+  const fake = server({ "/api/agent/threads": { threads: THREADS.map((thread) => thread.id === REVIEWER ? { ...thread, updatedAt: new Date(Date.parse(later) - 700 * 86_400_000).toISOString() } : thread) } });
   const view = await mount();
   try {
     const team = view.host.querySelector('[data-testid="agent-session-team"]')!;
     assert.ok(team, "open while its roles work");
     const rows = [...team.querySelectorAll<HTMLElement>('[data-testid="agent-session-child"]')];
-    assert.deepEqual(rows.map((node) => [node.querySelector(".code-session-role")?.textContent, node.dataset.state, node.querySelector(".code-session-time")?.textContent]), [
-      ["Builder", "running", "Running"],
-      ["Reviewer", "done", shortAgo(at)],
-      ["Tester", "running", "Running"],
+    assert.deepEqual(rows.map((node) => [node.querySelector(".truncate")?.firstChild?.textContent, node.dataset.state, node.querySelector(".code-session-time")?.textContent]), [
+      ["Builder · Retry wrapper", "running", shortAgo(at)],
+      ["Reviewer · Review the retry wrapper", "done", "1y"],
+      ["Tester · Tests for retries", "running", shortAgo(at)],
     ]);
-    assert.match(rows[0]!.textContent ?? "", /BuilderRetry wrapper/, "the title without its role");
+    assert.deepEqual(rows.map((node) => [...node.children].map((part) => part.querySelector("[data-provider-logo]")?.getAttribute("data-provider-logo") ?? (part.classList.contains("truncate") ? "title" : part.tagName))), [
+      ["openai", "title", "TIME"], ["claude", "title", "TIME"], ["copilot", "title", "TIME"],
+    ]);
+    assert.ok(rows.every((node) => !node.querySelector(".code-session-model, .code-session-dot")));
+    for (const node of rows) {
+      assert.ok((node.querySelector("time")?.textContent?.length ?? Infinity) <= 3, "nested rows keep compact ages while running");
+      assert.doesNotMatch(node.textContent ?? "", /gpt-6\.1-terra|claude-opus-5-5|mai-code-2/);
+    }
+    assert.match(rows[0]!.querySelector(".sr-only")?.textContent ?? "", /Running/);
     assert.equal(view.host.querySelectorAll('[data-testid="agent-session"]').length, 2, "the roles' threads are not listed on their own");
     const lead = view.session("Add retries to the API client")!;
-    assert.equal(lead.querySelector(".code-session-time")?.textContent, "Team", "the lead waits while its team works");
+    assert.equal(lead.querySelector(".code-session-time")?.textContent, shortAgo(later));
+    assert.match(lead.querySelector(".sr-only")?.textContent ?? "", /Team working/, "team activity remains accessible");
+    await view.click(lead);
+    const needsYou = view.session("Tester · Tests for retries")!;
+    assert.equal(needsYou.dataset.state, "needs_you");
+    assert.equal(needsYou.querySelector("time")?.textContent, shortAgo(at));
+    assert.match(needsYou.querySelector(".sr-only")?.textContent ?? "", /Needs you/);
+    assert.equal(needsYou.firstElementChild?.getAttribute("title"), "Needs you");
+    await view.settle(30);
+    const runningRole = view.session("Builder · Retry wrapper")!;
+    assert.equal(runningRole.firstElementChild?.children.length, 1, "a running role keeps only its provider logo in the first slot");
+    assert.equal(runningRole.firstElementChild?.firstElementChild?.getAttribute("data-provider-logo"), "openai");
     const fold = view.host.querySelector<HTMLButtonElement>('button[aria-label="Hide its team"]')!;
     assert.equal(fold.getAttribute("aria-expanded"), "true");
     await view.click(fold);
     assert.equal(view.host.querySelector('[data-testid="agent-session-team"]'), null);
     assert.equal(view.host.querySelector('button[aria-label="Show its team"]')?.getAttribute("aria-expanded"), "false");
+  } finally {
+    await view.done();
+    fake.restore();
+  }
+});
+
+test("session rows keep provider, ellipsized title and an age of at most three characters, without model text", async (t) => {
+  const now = Date.parse(later);
+  t.mock.method(Date, "now", () => now);
+  const minute = 60_000, day = 86_400_000;
+  const ages = [
+    [0, "now"], [minute, "1m"], [55 * minute, "55m"], [60 * minute, "1h"], [23 * 60 * minute, "23h"],
+    [day, "1d"], [2 * day, "2d"], [14 * day, "2w"], [699 * day, "99w"], [700 * day, "1y"], [3650 * day, "10y"], [36_500 * day, "99y"],
+  ] as const;
+  const states = ["running", "waiting_approval", "failed", "queued", "claimed", "stopping"];
+  const threads = ages.map(([ms], index) => row(`age-${index}`, `Session ${index}: ${"A long chat title that needs room ".repeat(4)}`, {
+    updatedAt: new Date(now - ms).toISOString(),
+    last: index === ages.length - 1 ? null : last(`j-${index}`, states[index] ?? "succeeded", index % 2 ? "codex" : "claude-code", index % 2 ? "gpt-6.1-terra" : "claude-opus-5-5"),
+  }));
+  window.localStorage.setItem("ensemble.code.seen", JSON.stringify({ "age-6": "j-6" }));
+  const fake = server({ "/api/agent/threads": { threads } });
+  const view = await mount();
+  try {
+    await view.click([...view.host.querySelectorAll<HTMLButtonElement>(".agent-more")].find((button) => button.textContent?.startsWith("Show ")));
+    const sessions = [...view.host.querySelectorAll<HTMLElement>('[data-testid="agent-session"]')];
+    assert.equal(sessions.length, ages.length);
+    for (const [index, node] of sessions.entries()) {
+      const [mark, title, time] = [...node.children];
+      assert.equal(node.children.length, 3, "only the provider, title and age occupy the row");
+      assert.equal(mark?.querySelector("[data-provider-logo]")?.getAttribute("data-provider-logo"), index === ages.length - 1 ? "ensemble" : index % 2 ? "openai" : "claude");
+      assert.equal(title?.firstChild?.textContent, threads[index]!.title, "the full title remains available for ellipsis");
+      assert.ok(title?.classList.contains("truncate") && title.classList.contains("min-w-0") && title.classList.contains("flex-1"));
+      assert.equal(node.title, threads[index]!.title, "hover reveals the full title");
+      assert.equal(time?.tagName, "TIME");
+      assert.equal(time?.textContent, ages[index]![1]);
+      assert.ok((time?.textContent?.length ?? 0) <= 3);
+      assert.equal(time?.getAttribute("datetime"), threads[index]!.updatedAt, "the exact old date is retained");
+      assert.equal(time?.getAttribute("title"), threads[index]!.updatedAt);
+      assert.equal(node.querySelector(".code-session-model, .code-session-dot"), null);
+      assert.doesNotMatch(node.textContent ?? "", /gpt-6\.1-terra|claude-opus-5-5|opus-5-5/);
+    }
+    assert.equal(sessions[0]!.dataset.state, "running");
+    assert.match(sessions[0]!.querySelector(".sr-only")?.textContent ?? "", /Running/);
+    assert.match(sessions[1]!.querySelector(".sr-only")?.textContent ?? "", /Needs you/);
+    assert.equal(sessions[6]!.dataset.state, "read");
+    assert.equal(sessions[7]!.dataset.state, "new");
+    assert.ok(sessions[7]!.children[1]?.classList.contains("font-medium"), "unread titles stay emphasized");
+    await view.settle(30);
+    assert.equal(sessions[0]!.firstElementChild?.children.length, 1, "a running session keeps only its provider logo in the first slot");
+    assert.equal(sessions[0]!.firstElementChild?.firstElementChild?.getAttribute("data-provider-logo"), "claude");
   } finally {
     await view.done();
     fake.restore();

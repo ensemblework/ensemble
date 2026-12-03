@@ -267,7 +267,9 @@ export function BlockControls({ editor, comment = false }: { editor: Editor; com
     work();
   };
   const node = block ? editor.state.doc.nodeAt(block.pos) : null;
-  const commentable = comment && block && node && !node.isLeaf && node.textContent.trim() ? { from: block.pos + 1, to: block.pos + node.nodeSize - 1 } : null;
+  const commentMark = editor.schema.marks.comment;
+  const hasComment = node && commentMark && node.rangeHasMark(0, node.content.size, commentMark);
+  const commentable = comment && block && node && !hasComment && !node.isLeaf && node.textContent.trim() ? { from: block.pos + 1, to: block.pos + node.nodeSize - 1 } : null;
   return <>
   {commentable ? <button type="button" className="block-comment-action" style={{ top: block!.top }} aria-label="Comment on this block" title="Comment on this block" onMouseDown={(event) => event.preventDefault()} onClick={() => {
     editor.view.dom.dispatchEvent(new window.CustomEvent(COMMENT_BLOCK_EVENT, { detail: commentable }));

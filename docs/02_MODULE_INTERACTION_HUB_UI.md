@@ -375,7 +375,7 @@ Settings saves run in order and an unsaved draft stays in this tab, scoped to it
 
 Settings → Agents → **Run profiles** (`components/settings/run-profiles.tsx`) edits up to three saved ways to run work. **Runs on** names the computer, and **Where it works** chooses its own checkout or a folder with the Code tab's `FolderPicker`, beside the shared-folder quick list; a folder picked there is shared for runs after a confirmation and follows that computer's *Change code from the web* switch ([25 §4.4](25_REMOTE_TASKS_ON_YOUR_COMPUTER.md#44-web-ui)). Changing the computer clears its folder choice. A profile with an unpaired computer shows that error even while collapsed and offers **Choose computer** there. Folder and offline errors stay visible; summaries include the folder and computer. Assignment, saving and precedence are in [06 §1](06_MODULE_WORKSPACE_AND_SURFACES.md#1-assigning). For Codex, GitHub Copilot, Cursor and Claude Code, **Runs in** chooses the computer or the agent's own cloud, which hides the computer's run settings.
 
-Settings → Agents → **Your agents' clouds** (`components/settings/cloud-runs.tsx`) lists Codex cloud, Copilot cloud, Cursor cloud and Claude Code on the web: which computer can start a run there now or what to set up first, the account, the agent's usage windows, the runs Ensemble started there in the last 24 hours, and **Open**, **Check again** or **Set up** ([43](43_CLOUD_RUNS.md)).
+Settings → Agents → **Your agents' clouds** (`components/settings/cloud-runs.tsx`) lists Codex cloud, Copilot cloud, Cursor cloud and Claude Code cloud: which computer can start a run there now or what to set up first, the account, the agent's usage windows, the runs Ensemble started there in the last 24 hours, and **Open**, **Check again** or **Set up** ([43](43_CLOUD_RUNS.md)).
 
 #### Choose a background pattern
 
@@ -514,6 +514,9 @@ Over a block of another container (another list, a nested list, the page around 
 An item takes its nested items along. A numbered list's numbers stay with their places. Esc puts the block back; the page scrolls near its edges. With reduced motion the slot opens and the block lands at once.
 
 When there is no room beside the page (a side peek, a small window, or a bordered card such as a meeting's notes with under 54 px to its left edge), the + leaves and the handle and the comment button sit just inside the page instead of being cut off or crossing the border (`block-controls.tsx`, `data-gutter-left`/`data-gutter-right` on `.block-editor-body`).
+
+Where document comments are enabled, blocks with comments retain their existing thread marker on hover. Other blocks offer the new-comment button. Select text to start another comment on a passage.
+
 
 #### Select and edit several blocks
 

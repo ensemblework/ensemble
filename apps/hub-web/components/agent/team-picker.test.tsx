@@ -212,7 +212,7 @@ test("Assign › Save to leaves the team out of the profile when the profile can
     await act(async () => button("More options")!.click());
     await settle();
     const row = document.querySelector<HTMLElement>('[data-testid="assign-team"]')!;
-    assert.match(row.textContent ?? "", /Teams work on your computer, not in Claude Code on the web\./, "the row says why it is off");
+    assert.match(row.textContent ?? "", /Teams work on your computer, not in Claude Code cloud\./, "the row says why it is off");
     assert.ok(row.querySelector<HTMLButtonElement>('[data-testid="team-picker-blocked"] button')!.disabled);
     await act(async () => button("Save to")!.click());
     await settle();

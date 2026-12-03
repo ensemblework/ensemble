@@ -1457,7 +1457,6 @@ function Composer({
   const cloudEngine = choice && isCloudAgent(choice.provider) ? choice.provider : null;
   const cloudOffer = cloudEngine ? CLOUD_OFFERS[cloudEngine] : null;
   const cloudOn = Boolean(cloudEngine) && !forking && (savedCloud ?? (profile?.target === "cloud" && profile.engine === cloudEngine));
-  const modelAgents = cloudOn ? agents.map((row) => isCloudAgent(row.id) ? { ...row, label: CLOUD_OFFERS[row.id].name } : row) : agents;
   const pairedDevices = devices.data?.devices ?? [];
   // An Agents-tab message needs a computer whose Ensemble starts one in a cloud (cloudRuns 2).
   const starters = cloudEngine ? cloudStarters(cloudEngine, pairedDevices.filter((row) => computerStartsCloudTurns(row.capabilities))) : [];
@@ -1760,6 +1759,8 @@ function Composer({
               {cloudOn || !teamShown ? null : <TeamPicker value={team} onChange={chooseTeam} onClose={() => keepTeamDefault()} scope="thread" variant="chip" roles={roleList} agents={agents} computer={where} />}
             </div>
             <div className="agent-composer-actions">
+              <AgentPicker value={choice} onChange={pick} agents={agents} label="Agent and model" compact />
+              {choice ? <TuningPicker value={choice} model={pickerModel} onChange={pick} label="Thinking and context" compact /> : null}
               {cloudOffer && !forking ? (
                 <button
                   type="button"
@@ -1771,10 +1772,9 @@ function Composer({
                   data-testid="agent-cloud"
                 >
                   <Cloud size={12} aria-hidden />
+                  {cloudOn ? <span>{cloudOffer.name}</span> : null}
                 </button>
               ) : null}
-              <AgentPicker value={choice} onChange={pick} agents={modelAgents} label="Agent and model" compact />
-              {choice ? <TuningPicker value={choice} model={pickerModel} onChange={pick} label="Thinking and context" compact /> : null}
               {working && composed ? (
                 <>
                   <button type="button" className="agent-chip" onClick={() => void send("replace")} disabled={!canSend} title="Stop what it is doing and send this instead (Ctrl+Enter)" aria-label="Stop and send">
