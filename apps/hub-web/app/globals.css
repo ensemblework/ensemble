@@ -2295,6 +2295,7 @@ span.mention:not(.mention-off) {
 .decision-option > span.flex-1 { flex-basis: 12rem; }
 @media (max-width: 640px) {
   .page-head { grid-template-columns: minmax(0, 1fr); }
+  .page-head.page-head-keep { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
 }
 .empty-panel {
   border: 1px solid var(--line);

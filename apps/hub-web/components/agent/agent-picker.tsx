@@ -235,7 +235,8 @@ export function AgentPicker({
   value: AgentChoice | null;
   onChange: (value: AgentChoice | null) => void;
   agents: PickerAgent[];
-  auto?: { text: string; choice: AgentChoice | null } | null;
+  /** The first row, for no choice: the task's complexity tier ("Auto"), or what `title` names ("Same as the lead"). */
+  auto?: { title?: string; text: string; choice: AgentChoice | null } | null;
   label: string;
   /** A small chip (the Code tab agent's composer) instead of a full-width field. */
   compact?: boolean;
@@ -293,7 +294,7 @@ export function AgentPicker({
           <span className="min-w-0 flex-1 truncate text-left">
             {value === null && auto ? (
               <>
-                <span className="font-medium">Auto</span> <span className="text-muted">· {auto.text}</span>
+                <span className="font-medium">{auto.title ?? "Auto"}</span> <span className="text-muted">· {auto.text}</span>
               </>
             ) : shownChoice ? (
               <span className="font-medium">{choiceLabel(agents, shownChoice)}</span>
@@ -396,7 +397,7 @@ export function AgentPicker({
                     <button key=":auto" type="button" role="option" aria-selected={value === null} data-index={index} className={cx("picker-option", index === active && "is-active", value === null && "is-current")} onMouseEnter={() => setActive(index)} onClick={() => choose(null)}>
                       <AgentIcon size={14} className="shrink-0 text-accent" aria-hidden />
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[12.5px] font-medium">Auto: match the task</span>
+                        <span className="block truncate text-[12.5px] font-medium">{auto.title ?? "Auto: match the task"}</span>
                         <span className="block truncate text-[11.5px] text-faint">{auto.text}</span>
                       </span>
                       {value === null ? <Check size={13} className="shrink-0 text-accent" aria-hidden /> : null}

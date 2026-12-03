@@ -18,6 +18,8 @@ export function trashHref(kind: string, id: string, label = ""): string | null {
       return `/meetings?session=${ref}`;
     case "skill":
       return `/skills?skill=${ref}`;
+    case "role":
+      return `/skills?tab=roles&role=${ref}`;
     case "person":
       return `/context?tab=people&search=${encodeURIComponent(label)}`;
     default:

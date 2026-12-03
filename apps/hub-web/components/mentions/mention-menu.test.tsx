@@ -15,13 +15,15 @@ const ENTITIES = [
   { kind: "people", id: "p-mira", label: "Mira Chen", detail: "mira@fieldnote.example" },
   { kind: "diagram", id: "diagram-1", label: "Transformer", detail: "" },
   { kind: "task", id: "task-1", label: "Send notes to Anika", detail: "todo" },
+  { kind: "skill", id: "skill-learned", label: "Release notes", detail: "" },
+  { kind: "skill", id: "skill-library", label: "Systematic debugging", detail: "" },
 ];
 
 type Sent = { text: string; mentions: PageMention[] };
 
-function Host({ sent }: { sent: Sent[] }) {
+function Host({ sent, learnedSkillsOnly }: { sent: Sent[]; learnedSkillsOnly?: boolean }) {
   const [value, setValue] = useState("");
-  const menu = useMentionMenu({ value, onValue: setValue });
+  const menu = useMentionMenu({ value, onValue: setValue, learnedSkillsOnly });
   return (
     <div>
       <MentionPopover menu={menu} />
@@ -49,12 +51,13 @@ async function settle(ms = 15) {
   });
 }
 
-async function mount() {
+async function mount(learnedSkillsOnly = false) {
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
     if (url.includes("/api/entities")) return json({ entities: ENTITIES });
+    if (url.includes("/api/skills?view=list")) return json({ skills: [{ id: "skill-learned", kind: "learned" }, { id: "skill-library", kind: "library" }] });
     if (url.includes("/api/shell")) return json({ modules: "diagrams,plots" });
     return json({});
   }) as typeof fetch;
@@ -66,7 +69,7 @@ async function mount() {
   await act(async () => {
     root.render(
       <QueryClientProvider client={client}>
-        <Host sent={sent} />
+        <Host sent={sent} learnedSkillsOnly={learnedSkillsOnly} />
       </QueryClientProvider>,
     );
   });
@@ -212,6 +215,7 @@ test("the box tints mentions as they are typed: the token being picked, a picked
     const url = String(input);
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
     if (url.includes("/api/entities")) return json({ entities: ENTITIES });
+    if (url.includes("/api/skills?view=list")) return json({ skills: [{ id: "skill-learned", kind: "learned" }, { id: "skill-library", kind: "library" }] });
     if (url.includes("/api/shell")) return json({ modules: "diagrams,plots" });
     return json({});
   }) as typeof fetch;
@@ -271,5 +275,26 @@ test("the box tints mentions as they are typed: the token being picked, a picked
     host.remove();
     globalThis.fetch = original;
     client.clear();
+  }
+});
+
+test("the assistant's @ menu offers learned skills only; other boxes offer library skills too", async () => {
+  const assistant = await mount(true);
+  try {
+    await assistant.type("@skill:");
+    await assistant.type("");
+    const labels = assistant.options().map((option) => option.textContent ?? "");
+    assert.ok(labels.some((label) => /Release notes/.test(label)), labels.join(" | "));
+    assert.equal(labels.some((label) => /Systematic debugging/.test(label)), false, "the assistant never gets library skills");
+  } finally {
+    await assistant.cleanup();
+  }
+  const composer = await mount();
+  try {
+    await composer.type("@skill:");
+    await composer.type("");
+    assert.ok(composer.options().some((option) => /Systematic debugging/.test(option.textContent ?? "")), "an agent thread can name a library skill");
+  } finally {
+    await composer.cleanup();
   }
 });

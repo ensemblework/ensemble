@@ -5,7 +5,8 @@
 import type { PageMention } from "@ensemble/shared-types";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject, type SyntheticEvent, useContext } from "react";
 import { createPortal } from "react-dom";
-import { inItemView } from "@/lib/api";
+import { useQuery } from "@tanstack/react-query";
+import { api, inItemView } from "@/lib/api";
 import { useEntities } from "@/lib/entities";
 import { mentionInsertText, mentionItems, type MentionMenuItem } from "@/lib/mentions/menu";
 import { keptMentions, mentionAt, replaceMention } from "@/lib/mentions/text";
@@ -30,6 +31,8 @@ export function useMentionMenu<T extends Field = HTMLTextAreaElement>(options: {
   value: string;
   onValue: (value: string) => void;
   inputRef?: RefObject<T | null>;
+  /** The Hub assistant uses learned skills only (docs/04 §9.4): library skills stay out of its menu. */
+  learnedSkillsOnly?: boolean;
 }) {
   const { value, onValue } = options;
   const own = useRef<T>(null);
@@ -45,12 +48,21 @@ export function useMentionMenu<T extends Field = HTMLTextAreaElement>(options: {
   // A shared item or public link cannot list the owner's space, so it has no @ menu.
   const token = caret === null || inItemView() ? null : mentionAt(value, caret);
   const entities = useEntities(Boolean(token));
+  const learnedOnly = Boolean(options.learnedSkillsOnly);
+  const skillKinds = useQuery({ queryKey: ["skills", "list"], queryFn: api.skillList, staleTime: 60_000, enabled: Boolean(token) && learnedOnly });
+  const shown = useMemo(() => {
+    if (!learnedOnly) return entities.entities;
+    // Until the kinds are known no skill is offered, so a library skill never flashes in.
+    const list = skillKinds.data?.skills;
+    const learned = list ? new Set(list.filter((skill) => skill.kind !== "library").map((skill) => skill.id)) : null;
+    return entities.entities.filter((entity) => entity.kind !== "skill" || Boolean(learned?.has(entity.id)));
+  }, [learnedOnly, entities.entities, skillKinds.data]);
   const diagrams = useModuleState("diagrams");
   const plots = useModuleState("plots");
   const query = token?.query ?? null;
   const items = useMemo<MentionMenuItem[]>(
-    () => (query === null ? [] : mentionItems(query, () => entities.entities, () => diagrams, () => plots)),
-    [query, entities.entities, diagrams, plots],
+    () => (query === null ? [] : mentionItems(query, () => shown, () => diagrams, () => plots)),
+    [query, shown, diagrams, plots],
   );
   // A scoped token keeps its spaces (`@people:Anika Rao`) only while its menu is already open.
   const open = Boolean(token && items.length && token.at !== dismissedAt && (!token.spaced || openAt.current === token.at));
