@@ -72,9 +72,9 @@ function CheckControls({ check, count }: { check: UpdateCheck; count: number }) 
     <>
       {check.note ? <span role="status" className="text-faint">{check.note}</span> : count ? <span className="text-faint">{plural(count, "update")}</span> : null}
       {check.checking ? (
-        <span className="inline-flex h-[26px] w-[26px] items-center justify-center" role="status" aria-label="Checking for updates"><Spinner size={14} /></span>
+        <span className="inline-flex h-[26px] w-[26px] shrink-0 items-center justify-center" role="status" aria-label="Checking for updates"><Spinner size={14} /></span>
       ) : (
-        <button type="button" className="icon-btn h-[26px] w-[26px]" aria-label="Check for updates" title={check.lastAt ? `Checked for updates ${relative(new Date(check.lastAt).toISOString())}` : "Check for updates"} onClick={check.check}>
+        <button type="button" className="icon-btn h-[26px] w-[26px] shrink-0" aria-label="Check for updates" title={check.lastAt ? `Checked for updates ${relative(new Date(check.lastAt).toISOString())}` : "Check for updates"} onClick={check.check}>
           <RefreshCw size={13} aria-hidden />
         </button>
       )}
