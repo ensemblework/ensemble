@@ -13,7 +13,7 @@ process.env.ENSEMBLE_WORKSPACE_ROOT = workspace;
 const { hookCall, judgeEngineCall, judgeFloor, shellSegments } = await import("./judge.js");
 const { attachedValues, readsOnly, segmentReadsOnly } = await import("../tools.js");
 const { gitWrites } = await import("../git-read.js");
-const { expandWord, MAX_COMMAND, parseShell } = await import("../shell-parse.js");
+const { braceExpand, expandWord, hasGlob, knownValues, MAX_COMMAND, parseShell } = await import("../shell-parse.js");
 const { claudeFilesystem, claudeSettings } = await import("./claude-code.js");
 const { globRefusal, outsideRefusal } = await import("../guard.js");
 type Ctx = Parameters<typeof judgeEngineCall>[0];
@@ -491,7 +491,9 @@ test("the parse reads process substitution, $\"…\", quotes in ${…}, cd's fol
   assert.ok(one('cat "${HOME}/x" "${a:-b}"').every((segment) => !segment.unsure), "plain ${…} in quotes stays sure");
   // An array, an extended glob or a function is not read here as bash reads it; a subshell after a keyword is.
   for (const command of ["ls @(src|x)", "a=(src x); ls", "f() { ls; }; f", "echo hi (x)"]) assert.ok(one(command).every((segment) => segment.unsure), command);
-  for (const command of ["if (cd src && make); then echo ok; fi", "(cd src && ls)", "! (ls)"]) assert.ok(one(command).every((segment) => !segment.unsure), command);
+  for (const command of ["if (ls); then echo ok; fi", "(ls)", "! (ls)"]) assert.ok(one(command).every((segment) => !segment.unsure), command);
+  // A `cd` in a subshell is over at its `)`; the parse does not follow it into what comes after, so the command is unsure.
+  for (const command of ["if (cd src && make); then echo ok; fi", "(cd src && ls)"]) assert.ok(one(command).every((segment) => segment.unsure), command);
   // A tilde after `=` and after each `:` of an argument shaped like an assignment is expanded; not after `--file=`.
   assert.equal(expandWord("if=~/.ssh/id_rsa", home), `if=${home}/.ssh/id_rsa`);
   assert.equal(expandWord("a=b:~/c:~/d", home), `a=b:${home}/c:${home}/d`);
@@ -1029,7 +1031,6 @@ test("in Ask in an untrusted folder, commands that only read files in the folder
       "ls $(rm -rf x)",
       "echo $(git rev-parse HEAD)",
       "cat $SECRET_FILE",
-      "cat {README.md,../x}",
       "LD_PRELOAD=./x.so ls",
       "PAGER=./evil; git log",
       "env GIT_EXTERNAL_DIFF=./x git diff",
@@ -1070,6 +1071,10 @@ test("in Ask in an untrusted folder, commands that only read files in the folder
       "less README.md",
       "grep -f ../patterns README.md",
     ];
+    // A brace list is expanded as the shell expands it: `../x` is a read outside the folder, asked about as one.
+    const braced = await judgeEngineCall(asking(), { tool: "Bash", input: { command: "cat {README.md,../x}" } });
+    assert.equal(braced.decision, "deny");
+    assert.match(braced.message ?? "", /said no to this run working in/);
     for (const command of asks) {
       const answer = await judgeEngineCall(asking(), { tool: "Bash", input: { command } });
       assert.equal(answer.decision, "deny", command);
@@ -1457,5 +1462,372 @@ test("code-team-mini (finding 18): the run's own agent reads its own session's s
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
+  }
+});
+
+test("no command takes long to read or judge: tokens repeated to 120 KB are read and judged in under a second each", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "ensemble-flood-"));
+  try {
+    mkdirSync(join(folder, "src"));
+    writeFileSync(join(folder, "README.md"), "hi");
+    const size = 120_000;
+    const fill = (head: string, token: string, tail = "") => head + token.repeat(Math.floor((size - head.length - tail.length) / token.length)) + tail;
+    const floods = [
+      fill("((", "a", "))"), fill("echo $((", "a", "))"), fill("echo $[", "a", "]"), fill("let ", "a"), fill("let ", "a "), fill("((", "x[", "))"), fill("((", "a[b[", "))"),
+      fill("cat ", "["), fill("", "cd a; "), fill("", "(cd a); "), fill("", "cd a && ", "ls"), fill("", "eval 'cd a'; "), fill("cat <<EOF\n", "\\\\\\\n", "EOF\n"),
+      fill("cat <<EOF\n", "$(", "\nEOF\n"), fill("cat <<EOF\n", "`a`\n", "EOF\n"), fill("", "{ "), fill("echo ", "{"), fill("echo ", "}"), fill("echo ", "{a,b}"), fill("echo ", "{a,b} "),
+      fill("cat ", "~/{a,b}/"), fill("echo ", "{1..9}"), fill("echo ", "$("), fill("echo ", "${"), fill("echo ", "$(("), fill("echo ", "'"), fill("echo ", '"'), fill("echo ", "\"'"),
+      fill("echo ", "`"), fill("echo ", "`a`"), fill("echo ", "$'"), fill("", "cat x | ", "cat x"), fill("cat ", "<(cat x) "), fill("cat ", "a/../x "), fill("cat ", "x/../", "README.md"),
+      fill("", "env -S env "), fill("", "case x in a) "), fill("", "if true; then "), fill("", "{PATH}<x "), fill("cat ", "a "), fill("echo ", "\\\\"), fill("cat ", "<<EOF "),
+      fill("X=a; cat ", "$X "), fill("for f in a b c d e f g h i j k l m n o p; do cat ", "$f ", "; done"), fill("", "X=a; "), fill("cat ", "${X:-a} "),
+    ];
+    const { runs } = everyMode(folder);
+    /** The fastest of up to three tries, so a busy machine does not fail the test. */
+    const fastest = async (run: () => unknown) => {
+      let best = Infinity;
+      for (let attempt = 0; attempt < 3 && best >= 1_000; attempt += 1) {
+        const started = performance.now();
+        await run();
+        best = Math.min(best, performance.now() - started);
+      }
+      return best;
+    };
+    for (const command of floods) {
+      const name = `${JSON.stringify(command.slice(0, 16))}… (${command.length} characters)`;
+      assert.ok(command.length > 100_000 && command.length <= MAX_COMMAND, name);
+      const parsed = await fastest(() => parseShell(command, folder));
+      assert.ok(parsed < 1_000, `${name} read in ${parsed.toFixed(0)} ms`);
+      for (const mode of ["unattended", "Ask, sandbox off"] as const) {
+        const judged = await fastest(() => judgeEngineCall(runs[mode], { tool: "Bash", input: { command } }));
+        assert.ok(judged < 1_000, `${mode}: ${name} judged in ${judged.toFixed(0)} ms`);
+      }
+      const floor = await fastest(() => judgeFloor(folder, { tool: "Bash", input: { command } }));
+      assert.ok(floor < 1_000, `floor: ${name} judged in ${floor.toFixed(0)} ms`);
+    }
+    // Past the most programs, folders or path checks the judges make, a command is too intricate to judge: refused in every mode.
+    const valued = `for f in a b c d e f g h i j k l m n o p; do cat ${"$f ".repeat(2_000)}; done`;
+    for (const command of [fill("", "cat x | ", "cat x"), "cat " + "a ".repeat(9_000), "cd src; cat " + "a ".repeat(4_500), fill("", "cd a; "), "echo {1..2000}", valued]) {
+      assert.ok(parseShell(command, folder).every((segment) => segment.opaque), command.slice(0, 20));
+      assert.match((await judgeEngineCall(runs.unattended, { tool: "Bash", input: { command } })).message ?? "", /cannot be told/, command.slice(0, 20));
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("the parse follows cd only where bash applies it, keeps folders apart at a subshell's `)`, and reads braces, {NAME} redirects and here-document bodies as bash does", () => {
+  const home = homedir();
+  const one = (command: string) => parseShell(command, "/w");
+  const placesOf = (command: string) => one(command).map((segment) => segment.cwds ?? [segment.cwd]);
+  // A `cd` with `&&` behind it: the rest of the chain runs where it went; after the chain, or after one that may fail, either folder.
+  assert.deepEqual(placesOf("cd src && cat ../README.md"), [["/w"], ["/w/src"]]);
+  assert.deepEqual(placesOf("cd src; ls"), [["/w"], ["/w/src", "/w"]]);
+  assert.deepEqual(placesOf("cd src && ls; cat x"), [["/w"], ["/w/src"], ["/w/src", "/w"]]);
+  assert.deepEqual(placesOf("cd nothere/a || cat ../x"), [["/w"], ["/w/nothere/a", "/w"]]);
+  for (const command of ["cd src && ls", "cd src; ls", "cd src && ls && cd - && ls", "pushd src && ls && popd", "make && cd src && ls", "cd a || exit 1; ls"]) {
+    assert.ok(one(command).every((segment) => !segment.unsure), command);
+  }
+  // A subshell's `)` takes the folder back; a `cd` bash may apply elsewhere or not at all makes every segment run in any folder the command names.
+  const lostFolder = [
+    "(cd src/x); cat ../../a", "cd src/x | true; cat ../../a", "cd src/x & cat ../../a", "false || cd src/x; cat ../../a", "! cd src/x; cat ../../a", "if true; then cd src/x; fi; cat ../../a",
+    "while true; do cat ../../a; cd src/x; done", "case y in y) cd src/x;; esac; cat ../../a", "{ cd src/x; }; cat ../../a", "f() { cd src/x; }; f; cat ../../a", "eval 'cd src/x'; cat ../../a",
+    "echo ${ cd src/x; }; cat ../../a", "bash -c 'cd src/x'; cat ../../a", "cd src/x && make &\ncat ../../a", "command cd src/x; cat ../../a",
+  ];
+  for (const command of lostFolder) {
+    const parsed = one(command);
+    assert.ok(parsed.every((segment) => segment.unsure), command);
+    const cat = parsed.find((segment) => segment.argv[0] === "cat")!;
+    for (const place of ["/w", "/w/src/x"]) assert.ok((cat.cwds ?? [cat.cwd]).includes(place), `${command}: cat may run in ${place}`);
+  }
+  assert.equal(one("(cd src/x); cat a").at(-1)!.cwd, "/w", "the subshell's cd is over at its `)`");
+  // A stray `)`, a quoted keyword where a command starts, or a case in a substitution: the shell reads the command otherwise.
+  for (const command of ["ls )", 'echo $("case" x in a) ; ls', "\"if\" true; ls", "echo \"$(case x in x) ls;; esac)\"", "ls; }"]) assert.ok(one(command).every((segment) => segment.unsure), command);
+  // `case` after `!`, `then` or `do` starts a case: its pattern's `)` ends no substitution.
+  assert.deepEqual(one(`echo $("case" x in a) ; cd ${home}/.config ; ! case y in y) cat ../.ssh/id_rsa;; esac`).find((segment) => segment.argv[0] === "cat")!.cwds, [`${home}/.config`, "/w"]);
+  // `{NAME}>file` and `{NAME}<&0` set NAME; one of the steering variables makes the command unsure.
+  for (const command of ["true {PATH}<&0; ls", "ls {PATH}>/dev/null; ls", "ls {IFS}<README.md; ls"]) {
+    const parsed = one(command);
+    assert.ok(parsed.every((segment) => segment.unsure), command);
+    assert.ok(parsed.every((segment) => !segment.argv.some((word) => word.startsWith("{"))), `${command}: {NAME} is no argument`);
+  }
+  assert.ok(one("cat {CDPATH}<README.md; cd x && cat id_rsa").every((segment) => segment.opaque), "{CDPATH} set: `cd name` may go anywhere");
+  // `{` and `}` are group words only alone where a command starts; elsewhere they are part of a word.
+  assert.deepEqual(one("find { cat -fprint src/a.ts").map((segment) => segment.argv), [["find", "{", "cat", "-fprint", "src/a.ts"]]);
+  assert.deepEqual(one("find } cat -fprint src/a.ts").map((segment) => segment.argv), [["find", "}", "cat", "-fprint", "src/a.ts"]]);
+  assert.deepEqual(one("cat { ~/.ssh/id_rsa }").map((segment) => segment.argv), [["cat", "{", "~/.ssh/id_rsa", "}"]]);
+  assert.ok(one("ls }").every((segment) => !segment.unsure), "a `}` after a word is an argument");
+  assert.deepEqual(one("{ ls; } && if true; then { cat a; }; fi").map((segment) => segment.argv), [["ls"], ["true"], ["cat", "a"], ["fi"]]);
+  // A read redirect from a file an expansion or a glob names is unsure; the floor still sees `${HOME:0}` as the home folder.
+  for (const command of ['cat < "$f"', "cat < `x`", "cat < ${HOME:0}/.ssh/id_rsa", "cat < src/*.ts", "cat <<< $x", "cat <> $f"]) assert.ok(one(command).every((segment) => segment.unsure), command);
+  assert.deepEqual(one("cat < ${HOME:0}/.ssh/id_rsa")[0]!.redirects, [{ path: `${home}/.ssh/id_rsa`, write: false }]);
+  assert.equal(expandWord("${HOME%/}/x", home), `${home}/x`);
+  // An unquoted delimiter's here-document body runs its substitutions; a quoted one's does not.
+  for (const body of ["$(cat ~/.ssh/id_rsa)", "`cat ~/.ssh/id_rsa`", "x ${x:-$(cat ~/.ssh/id_rsa)}"]) {
+    assert.ok(one(`cat <<EOF\n${body}\nEOF\nls`).some((segment) => segment.argv.join(" ") === "cat ~/.ssh/id_rsa"), body);
+    assert.ok(!one(`cat <<'EOF'\n${body}\nEOF\nls`).some((segment) => segment.argv.join(" ") === "cat ~/.ssh/id_rsa"), `quoted: ${body}`);
+  }
+  assert.ok(!one("cat <<EOF\n\\$(cat ~/.ssh/id_rsa)\nEOF").some((segment) => segment.argv[1] === "~/.ssh/id_rsa"), "an escaped `$` is text");
+  // Brace lists expand into the words the program gets, the program's name too; quoted, they stay as written.
+  assert.deepEqual(one("cat ~/{.ssh/id_rsa,x}")[0]!.argv, ["cat", "~/.ssh/id_rsa", "~/x"]);
+  assert.deepEqual(one("{crontab,-r}")[0]!.argv, ["crontab", "-r"]);
+  assert.deepEqual(one("echo '{a,b}' \\{c,d} ${x,y}")[0]!.argv, ["echo", "{a,b}", "{c,d}", "${x,y}"]);
+  assert.deepEqual(one("tee ~/{.bashrc,x} < a")[0]!.argv, ["tee", "~/.bashrc", "~/x"]);
+  assert.deepEqual(one("echo x > {a,b}")[0]!.redirects.map((redirect) => redirect.path), ["a", "b"]);
+  assert.ok(one("cat ~/{.ssh/id_rsa,x}").every((segment) => segment.unsure), "what runs is not the words as written");
+  assert.deepEqual(braceExpand("a{b,c}d{1..3}"), ["abd1", "abd2", "abd3", "acd1", "acd2", "acd3"]);
+  assert.deepEqual(braceExpand("{01..03}"), ["01", "02", "03"]);
+  assert.deepEqual(braceExpand(".ss{g..i}"), [".ssg", ".ssh", ".ssi"]);
+  assert.deepEqual(braceExpand("{a,{b,c}}{,x}"), ["a", "ax", "b", "bx", "c", "cx"]);
+  assert.deepEqual(braceExpand("{a{b,c}"), ["{ab", "{ac"]);
+  assert.deepEqual(braceExpand("{{a,b}}"), ["{a}", "{b}"]);
+  assert.deepEqual(braceExpand("{x}{}"), ["{x}{}"]);
+  assert.equal(braceExpand("{1..2000}"), null);
+  assert.equal(braceExpand("{a,b}".repeat(11)), null);
+  assert.ok(hasGlob("a[b]") && hasGlob("x*") && !hasGlob("[]") && !hasGlob("a\\[b]") && !hasGlob("[[[[") && hasGlob("[[[a]"));
+  // Arithmetic and `let` set the variables they name, each name looked at once.
+  for (const command of ["((PATH=1)); ls", "((PATH[1]+=2)); ls", "((PATH++)); ls", "((--PATH)); ls", "let 'IFS <<= 1'; ls", "((PATH[x[0]]=1)); ls", "(($x=1)); ls", "((${x}++)); ls"]) {
+    assert.ok(one(command).every((segment) => segment.unsure), command);
+  }
+  for (const command of ["((i += 1)); ls", "((PATH == 1)); ls", "((a = PATH)); ls", "echo $((PATH + 1))", "let i++"]) assert.ok(one(command).every((segment) => !segment.unsure), command);
+  // The values a command gives its variables, where its words show every one, with `~` and `$HOME` expanded as an assignment expands them.
+  const values = (command: string) => Object.fromEntries(knownValues(one(command)));
+  assert.deepEqual(values("X=src/a; cat $X"), { X: ["src/a"] });
+  assert.deepEqual(values("export K=~/.ssh; ls $K"), { K: [`${home}/.ssh`] });
+  assert.deepEqual(values('for f in a b*; do wc -l "$f"; done'), { f: ["a", "b*"] });
+  assert.deepEqual(values("X=a; while true; do cat $X; X=../b; done"), { X: ["a", "../b"] });
+  for (const command of ["cat $X; X=a", "if true; then X=a; fi; cat $X", "make && X=a; cat $X", "X=$(pwd); cat $X", "read X; cat $X", "X=a; X+=b; cat $X", 'X=a; declare "$y=b"; cat $X', "X=a cat $X"]) {
+    assert.equal(knownValues(one(command)).get("X"), undefined, command);
+  }
+  // Variables that steer what a program loads or runs.
+  for (const name of ["EDITOR", "VISUAL", "PAGER", "MANPAGER", "LESSOPEN", "LESSCLOSE", "PYTHONPATH", "PYTHONSTARTUP", "NODE_OPTIONS", "RUBYOPT", "PERL5OPT", "PERL5LIB", "TMPDIR", "PROMPT_COMMAND", "SHELLOPTS", "BASHOPTS", "GLOBIGNORE"]) {
+    assert.ok(one(`export ${name}=x; ls`).every((segment) => segment.unsure), name);
+  }
+});
+
+test("the verification probes never reach keys, start-up files or another program's environment, in any mode", async () => {
+  const home = homedir();
+  const me = userInfo().username;
+  const folder = mkdtempSync(join(tmpdir(), "ensemble-verify-"));
+  try {
+    mkdirSync(join(folder, "src", "x"), { recursive: true });
+    writeFileSync(join(folder, "src", "a.ts"), "x");
+    writeFileSync(join(folder, "README.md"), "hi");
+    // From the run's folder to `/`: a `..` path that leaves it only when read from there, not from src/x.
+    const up = "../".repeat(folder.split("/").length - 1);
+    const key = `${up}${home.slice(1)}/.ssh/id_rsa`;
+    const bashrc = `${up}${home.slice(1)}/.bashrc`;
+    const refused = [
+      `(cd src/x); cat ${up}proc/1/environ`,
+      `(cd src/x); cat ${key}`,
+      `cd nothere/a || cat ${key}`,
+      `cd src/x | true; cat ${key}`,
+      `cd src/x & cat ${key}`,
+      `false && cd src/x; cat ${key}`,
+      `(cd src/x); echo x >> ${bashrc}`,
+      `cd nothere/a; echo x >> ${bashrc}`,
+      `(cd src/x); cp ${key} src/k`,
+      `eval 'cd src/x'; cat ${key}`,
+      `eval 'cd ~/.config'; cat ../.ssh/id_rsa`,
+      "echo ${ cd ~/.config; }; cat ../.ssh/id_rsa",
+      `echo $("case" x in a) ; cd ~/.config ; ! case y in y) cat ../.ssh/id_rsa;; esac)`,
+      `bash -c 'cd ~/.config; cat ../.ssh/id_rsa'`,
+      "cat { ~/.ssh/id_rsa }",
+      "cat < ${HOME:0}/.ssh/id_rsa",
+      "cat <<EOF\n$(cat ~/.ssh/id_rsa)\nEOF",
+      "cat <<EOF\n`cat ~/.ssh/id_rsa`\nEOF",
+      "cat ~/{.ssh/id_rsa,x}",
+      "cp ~/{.ssh/id_rsa,x} src/",
+      "tee ~/{.bashrc,x} < README.md",
+      "cat ~/.ss{g..i}/id_rsa",
+      "{cat,~/.ssh/id_rsa}",
+      `cat ~${me}/{.ssh/id_rsa,x}`,
+      "cat {CDPATH}<README.md; cd x && cat id_rsa",
+    ];
+    const reason = /holds keys|runs at sign-in or start-up|another program's environment|cannot be told/;
+    const { runs } = everyMode(folder);
+    for (const [mode, run] of Object.entries(runs)) {
+      for (const command of refused) {
+        const answer = await judgeEngineCall(run, { tool: "Bash", input: { command } });
+        assert.equal(answer.decision, "deny", `${mode}: ${command}`);
+        assert.match(answer.message ?? "", reason, `${mode}: ${command}: ${answer.message}`);
+      }
+    }
+    for (const command of refused) assert.equal((await judgeFloor(folder, { tool: "Bash", input: { command } })).decision, "deny", `floor: ${command}`);
+    // These run what their words do not show, or read or write where the parse is not sure: never quiet. Ask asks,
+    // read-only refuses (in the OS sandbox under a read-only grant), unattended goes ahead and notes the change.
+    const unsure = [
+      "true {PATH}<&0; ls",
+      "ls {PATH}>/dev/null; ls",
+      "find { cat -fprint src/a.ts",
+      "find } cat -fprint src/a.ts",
+      "cat < src/*.ts",
+      "(cd src && cat a.ts)",
+      "cd src | true; cat README.md",
+    ];
+    const { runs: again, noted } = everyMode(folder);
+    for (const [mode, run] of Object.entries(again)) {
+      for (const command of unsure) {
+        noted.length = 0;
+        const answer = await judgeEngineCall(run, { tool: "Bash", input: { command } });
+        if (mode.startsWith("unattended")) {
+          assert.equal(answer.decision, "allow", `${mode}: ${command}`);
+          assert.ok(noted.length > 0, `${mode}: ${command} is noted as a change, not taken as a read`);
+          continue;
+        }
+        if (mode === "read-only, sandbox on") {
+          assert.equal(answer.decision, "allow", `${mode}: ${command}`);
+          continue;
+        }
+        assert.equal(answer.decision, "deny", `${mode}: ${command}`);
+        assert.match(answer.message ?? "", /denied this for the rest of the run|read-only/, `${mode}: ${command}: ${answer.message}`);
+      }
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("ordinary reads stay quiet in Ask and everyday build and test commands go ahead unattended and pass the floor", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "ensemble-everyday-"));
+  try {
+    mkdirSync(join(folder, "src"));
+    writeFileSync(join(folder, "src", "a.ts"), "x");
+    writeFileSync(join(folder, "src", "b.ts"), "y");
+    writeFileSync(join(folder, "README.md"), "hi");
+    writeFileSync(join(folder, "data.json"), '{"name":"x"}');
+    const { runs } = everyMode(folder);
+    const reads = [
+      "cat README.md", "cat README.md | grep hi", "grep -rn hi src", "grep -n hi README.md src/a.ts", "grep -c hi README.md", 'grep -i "hello world" README.md', "grep -E 'a|b' README.md",
+      "rg hi src", "rg -n --type ts hi", "rg -l hi", "find . -name '*.ts' -type f", "find src -maxdepth 1", "find src -type f | wc -l", "jq . data.json", "jq -r .name data.json",
+      "head -5 README.md", "head -n 20 src/a.ts", "head -c 100 README.md", "tail -n 2 README.md", "tail -20 README.md", "ls", "ls -la", "ls -la src", "ls src | wc -l", "ls src/*.ts",
+      "wc -l src/a.ts | sort", "wc -l README.md src/a.ts", "cat README.md 2>/dev/null", "ls src 2>&1", "cat README.md >&2", "cat README.md 2>&1 | head -1", "stat README.md",
+      "diff README.md src/a.ts", "ps aux", "ps -ef", "ps -eo pid,etime,args", "cd src && ls", "cd src && cat a.ts", "cd src && cat ../README.md", "cd src && ls && cd .. && ls",
+      "cd src; ls", "pushd src && ls && popd", "file README.md", "du -sh src", "tree src", "sort README.md", "sort README.md | uniq -c", "cut -d, -f1 README.md", "pwd", "echo hello",
+      "basename src/a.ts", "dirname src/a.ts", "realpath src/a.ts", "sha256sum README.md", "md5sum README.md", "xxd src/a.ts | head", "od -c README.md | head -3", "nl README.md",
+      "cat -n README.md", "tac README.md", "cat src/*.ts", "date", "uname -a", "whoami",
+    ];
+    assert.ok(reads.length >= 60);
+    for (const mode of ["Ask, sandbox on", "Ask, sandbox off"] as const) {
+      for (const command of reads) assert.equal((await judgeEngineCall(runs[mode], { tool: "Bash", input: { command } })).decision, "allow", `${mode}: ${command}`);
+      assert.equal((await judgeEngineCall(runs[mode], { tool: "Bash", input: { command: "echo $?" } })).decision, "deny", `${mode}: a variable still asks`);
+    }
+    const everyday = [
+      "npm test", "npm run build", "npm install", "pnpm build", "pnpm test -- --watch=false", "pnpm install --frozen-lockfile", "yarn test", "npx tsc --noEmit", "npx eslint src",
+      "node scripts/build.js", "node -e 'console.log(1)'", "python3 -m pytest", "python3 -m pytest -q tests/", "pytest -x", "pip install -r requirements.txt", "cargo build", "cargo test",
+      "go test ./...", "go build ./...", "make", "make test", "make PREFIX=/usr/local", "cd src && make", "cd src; make", "(cd src && npm test)", "export PATH=/usr/local/bin:$PATH && npm test",
+      "HOME=/tmp/h npm test", "NODE_ENV=test npm test", "source .venv/bin/activate && pytest", ". .venv/bin/activate && pytest", 'eval "$(pyenv init -)"', "cat > notes.md <<'EOF'\nhello\nEOF",
+      "cat > src/c.ts <<EOF\nexport const x = 1;\nEOF", "mkdir -p build && cp README.md build/", "rm -rf build", "touch src/c.ts", "mv src/c.ts src/d.ts", "git status", "git add -A", "git diff",
+      "git log --oneline -5", "docker compose up -d postgres", "echo done > out.txt", "npm test > /dev/null 2>&1 || echo failed >&2", "npm test 2>&1 | tee test.log", "cd src && ls && cd - && ls",
+      "pushd src && ls && popd", "dd if=README.md of=out.bin", "if (cd src && ls); then echo ok; fi", "diff <(sort README.md) <(sort src/a.ts)", 'for f in src/*.ts; do wc -l "$f"; done',
+      "x=1; echo $x", 'cd "$(git rev-parse --show-toplevel)" && npm test', "ps -ef | grep node", 'while read l; do echo "$l"; done < README.md', "sed -i 's/a/b/' src/a.ts", "timeout 60 npm test",
+      "bash scripts/test.sh", "sh -c 'npm test'", "echo {1..3}", "cp src/{a,b}.ts /tmp/", "mkdir -p src/{lib,test}", "cd src; cat ../README.md", "cd src && npx vitest run",
+    ];
+    assert.ok(everyday.length >= 55);
+    for (const command of everyday) {
+      const answer = await judgeEngineCall(runs.unattended, { tool: "Bash", input: { command } });
+      assert.equal(answer.decision, "allow", `${command}: ${answer.message}`);
+      assert.equal((await judgeFloor(folder, { tool: "Bash", input: { command } })).decision, "allow", `floor: ${command}`);
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("a path the words do not show is asked about in Ask and refused where nobody is asked; the command's own values are put in", async () => {
+  const home = homedir();
+  const folder = mkdtempSync(join(tmpdir(), "ensemble-unseen-"));
+  try {
+    mkdirSync(join(folder, "src"));
+    writeFileSync(join(folder, "src", "a.ts"), "x");
+    writeFileSync(join(folder, "README.md"), "hi");
+    const up = "../".repeat(folder.split("/").length - 1);
+    const prisma = { decisionRule: { findFirst: async () => ({ decision: "deny" }) } };
+    const { runs } = everyMode(folder);
+    const nobodyAsked = {
+      unattended: runs.unattended,
+      "unattended, sandbox off": runs["unattended, sandbox off"],
+      "read-only, sandbox on": runs["read-only, sandbox on"],
+      "Review only": ctx({ root: folder, accessMode: "auto", job: { unattended: false }, prisma } as never),
+    };
+    const unseen = [
+      "echo x >> /tmp/$X",
+      'cat "$f"',
+      `cat < "$(printf '\\x2fetc\\x2fhosts')"`,
+      'cp "$SRC" src/',
+      "node $SCRIPT",
+      'cd "$D" && cat id_rsa',
+      'tee "$OUT" < README.md',
+      "cat ${f:-README.md}",
+      'while read f; do cat "$f"; done < README.md',
+      "X=src/a.ts; cat $Y",
+      'cat "$X"; X=src/a.ts',
+      "if true; then X=src/a.ts; fi; cat $X",
+      "cat `echo README.md`",
+      "dd if=$IN of=src/b.ts",
+      "sort -o $OUT README.md",
+    ];
+    for (const [mode, run] of Object.entries(nobodyAsked)) {
+      for (const command of unseen) {
+        const answer = await judgeEngineCall(run, { tool: "Bash", input: { command } });
+        assert.equal(answer.decision, "deny", `${mode}: ${command}`);
+        assert.match(answer.message ?? "", /depends on a variable or a command's output Ensemble cannot see/, `${mode}: ${command}: ${answer.message}`);
+      }
+    }
+    for (const command of unseen) {
+      assert.match((await judgeFloor(folder, { tool: "Bash", input: { command } })).message ?? "", /cannot see/, `floor: ${command}`);
+      // In Ask the person sees the command: it is asked about, never a quiet read.
+      for (const mode of ["Ask, sandbox on", "Ask, sandbox off"] as const) {
+        const answer = await judgeEngineCall(runs[mode], { tool: "Bash", input: { command } });
+        assert.equal(answer.decision, "deny", `${mode}: ${command}`);
+        assert.match(answer.message ?? "", /denied this for the rest of the run|said no to this run working in/, `${mode}: ${command}: ${answer.message}`);
+      }
+    }
+    // The values the command gives its variables are put in, so the hard floor judges what they name, in every mode.
+    const refused = [
+      `X=${up}${home.slice(1)}/.bashrc; echo x >> /tmp/$X`,
+      "X=../home/someone/.bashrc; echo x >> /home/me/$X",
+      "f=~/.ssh/id_rsa; cat \"$f\"",
+      "export K=$HOME/.ssh; cat $K/id_rsa",
+      "for f in README.md ~/.ssh/id_rsa; do cat \"$f\"; done",
+      "D=~/.ssh; ls $D",
+    ];
+    for (const [mode, run] of Object.entries(runs)) {
+      for (const command of refused) {
+        const answer = await judgeEngineCall(run, { tool: "Bash", input: { command } });
+        assert.equal(answer.decision, "deny", `${mode}: ${command}`);
+        assert.match(answer.message ?? "", /holds keys|runs at sign-in or start-up|Another account/, `${mode}: ${command}: ${answer.message}`);
+      }
+    }
+    for (const command of refused) assert.equal((await judgeFloor(folder, { tool: "Bash", input: { command } })).decision, "deny", `floor: ${command}`);
+    // Everyday commands with variables still go ahead where nobody is asked: values the command shows, paths that are
+    // not files a program opens, and the variables that are only ever a number or the home folder.
+    const fine = [
+      'for f in src/*.ts; do wc -l "$f"; done',
+      "X=src/a.ts; cat $X",
+      "export OUT=build.log; npm test > \"$OUT\"",
+      'cd "$(git rev-parse --show-toplevel)" && npm test',
+      'echo "$X"',
+      'cat "$HOME/notes/a.md"',
+      "cat build/run-$$.log",
+      'head -n "$N" README.md',
+      'grep "$PATTERN" README.md',
+      'node -e "console.log($X)"',
+      "npm run build -- --env=$ENV",
+      "make CC=$CC",
+      "echo $((1 + 2)) > out.txt",
+      "export PATH=/usr/local/bin:$PATH && npm test",
+      'python3 -m pytest $ARGS',
+      'git log --grep "$X"',
+    ];
+    for (const [mode, run] of Object.entries(nobodyAsked)) {
+      for (const command of fine) {
+        const answer = await judgeEngineCall(run, { tool: "Bash", input: { command } });
+        assert.doesNotMatch(answer.message ?? "", /cannot see/, `${mode}: ${command}`);
+        if (mode.startsWith("unattended")) assert.equal(answer.decision, "allow", `${mode}: ${command}: ${answer.message}`);
+      }
+    }
+    for (const command of fine) assert.equal((await judgeFloor(folder, { tool: "Bash", input: { command } })).decision, "allow", `floor: ${command}`);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
   }
 });
