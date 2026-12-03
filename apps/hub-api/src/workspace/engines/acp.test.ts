@@ -48,7 +48,7 @@ test("an agent's form question (elicitation) reaches the person field by field; 
   const ctx = (unattended = false) => ({ job: { unattended }, decisions: [] as unknown[], event: async () => undefined, progress: async () => undefined }) as never;
   const strategy = { type: "object", properties: { strategy: { type: "string", title: "Strategy", oneOf: [{ const: "safe", title: "Conservative" }, { const: "fast", title: "Aggressive" }] } }, required: ["strategy"] };
   assert.deepEqual(await answerElicitation(ctx(), { mode: "form", message: "How should I refactor?", requestedSchema: strategy }, answering("Aggressive")), { action: "accept", content: { strategy: "fast" } });
-  assert.deepEqual(asked[0], { event: "question", toolName: "question", title: "How should I refactor? (Strategy)", options: ["Conservative", "Aggressive"], allowCustom: false, recommended: "Conservative" });
+  assert.deepEqual(asked[0], { event: "question", toolName: "question", title: "How should I refactor? (Strategy)", options: ["Conservative", "Aggressive"], allowCustom: false, recommended: "Conservative", recommendedByAgent: false, form: true });
   const both = { type: "object", properties: { tests: { type: "boolean", title: "Add tests" }, name: { type: "string", title: "Branch name" } }, required: ["tests"] };
   assert.deepEqual(await answerElicitation(ctx(), { mode: "form", message: "Set up the branch", requestedSchema: both }, answering("Yes", "feature/x")), { action: "accept", content: { tests: true, name: "feature/x" } });
   assert.deepEqual(await answerElicitation(ctx(), { mode: "form", message: "Set up the branch", requestedSchema: both }, answering()), { action: "decline" }, "a required field left unanswered declines the form");

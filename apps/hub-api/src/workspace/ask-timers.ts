@@ -5,15 +5,17 @@
  *
  * - **Agents tab first.** An ask of a Code tab thread made while the person has that thread open or is on
  *   the Agents tab waits there for `AGENTS_TAB_HOLD_MS` (`holdUntil`): no alert, not in Needs me. Still
- *   unanswered then, or at once when the person is elsewhere, it goes to Needs me with an urgent alert
- *   (`surfacedAt`). `watchingAsk` is the one check of where the person is.
+ *   unanswered then, at once when the person is elsewhere, or soon after they leave (`leftCode`), it goes
+ *   to Needs me with an urgent alert (`surfacedAt`). `watchingAsk` is the one check of where the person is.
  * - **Decide timer.** A question of the agent's with options gets `decideAt` when it reaches Needs me:
  *   Settings › Agents' wait (`orchestration.decisionWaitMinutes`), and at the latest
  *   `DECIDE_BEFORE_EXPIRY_MS` before the card expires (the agents wait as long as the card lives).
- *   Nobody answered by then: Ensemble answers through `applyAnswer` with scope `auto`, picking the
- *   option the agent itself recommended or, when the recommendation is only Ensemble's fallback (the
- *   first option), telling the agent to choose and say which. The answer stays on the row for Needs me's
- *   Decided for you. Permissions, sign-ins and Ensemble's own questions are never answered.
+ *   Nobody answered by then: Ensemble reads the setting again (`currentDeadline`) and answers through
+ *   `applyAnswer` with scope `auto`, picking the option the agent itself recommended or, when the
+ *   recommendation is only Ensemble's fallback (the first option) or not known, leaving the choice to the
+ *   agent. The agent is told it was not the person's answer (`autoPickNote`), and the answer stays on the
+ *   row for Needs me's Decided for you. Permissions, sign-ins, Ensemble's own questions and questions that
+ *   amount to consent (`consentRefusal`, lib/question-topics.ts) are never answered.
  *
  * A timer per ask keeps both on time; the scheduler's minute sweep (`sweepAskTimers`) covers a restart.
  * Ensemble Node's runs keep their own path: never held, never answered. A run a computer took from the
@@ -21,9 +23,11 @@
  */
 import type { AgentDecision, PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
-import { decisionTaskId, isWatched, onCodeTab, threadUrl } from "../lib/code-watch.js";
+import { hasModule } from "@ensemble/shared-types";
+import { decisionTaskId, isWatched, onAgentsTab, threadUrl } from "../lib/code-watch.js";
 import { canAnswerDecision } from "../lib/decisions.js";
 import { CODE_THREAD_PREFIX } from "../lib/node-tasks.js";
+import { consentRefusal } from "../lib/question-topics.js";
 import { loadSettings } from "../lib/settings.js";
 import { sseHub } from "../lib/sse.js";
 import { jobOrigin } from "../remote/origin.js";
@@ -33,6 +37,8 @@ import { outsideScope } from "../sharing/context.js";
 export const AGENTS_TAB_HOLD_MS = 2 * 60_000;
 /** Ensemble answers a question at least this long before its card expires and the agent stops waiting. */
 export const DECIDE_BEFORE_EXPIRY_MS = 2 * 60_000;
+/** How long after the person leaves a thread or the Agents tab its held asks go to Needs me: a page moving between views is back by then. */
+export const LEFT_GRACE_MS = 5_000;
 /** The agent's own question tools: Ensemble's `ask_user` ("Question") and the engines' questions ("question"). */
 const DECISION_TOOLS = new Set(["question", "Question"]);
 
@@ -59,16 +65,29 @@ const jobOf = (row: Pick<AgentDecision, "detail" | "sessionId">) => text(record(
 const nodeRun = async (prisma: Db, jobId: string) => Boolean(await prisma.nodeRun.findUnique({ where: { jobId }, select: { id: true } }));
 
 /**
- * Whether the person is where a Code tab thread's ask shows: that thread open on a screen now, or the
- * Agents tab. The one check that holds an ask.
+ * Whether the person is where a Code tab thread's ask shows: that thread open on a screen now (on the
+ * Agents tab or in a folder's editor window), or the Agents tab itself. The one check that holds an ask.
  */
 export async function watchingAsk(userId: string, threadId: string): Promise<boolean> {
-  return (await onCodeTab(userId)) || (await isWatched(userId, threadId));
+  return (await onAgentsTab(userId)) || (await isWatched(userId, threadId));
 }
 
-/** Whether Ensemble may answer this ask once its time is up: a question of the agent's, with options. */
-export function decidable(row: Pick<AgentDecision, "source" | "event" | "toolName" | "detail">): boolean {
-  return row.source === "ensemble" && row.event === "question" && DECISION_TOOLS.has(row.toolName) && optionsOf(row).length > 0;
+/**
+ * Whether Ensemble may answer this ask once its time is up: a question of the agent's, with options, that
+ * does not amount to consent. A question about permissions, the scope, security, cost, something
+ * destructive or something that leaves the computer, or one marked for the person's own confirmation
+ * (`consentRefusal`), waits for the person like a permission.
+ */
+export function decidable(row: Pick<AgentDecision, "source" | "event" | "toolName" | "title" | "detail">): boolean {
+  return row.source === "ensemble" && row.event === "question" && DECISION_TOOLS.has(row.toolName) && optionsOf(row).length > 0 && consentRefusal(row) === null;
+}
+
+/**
+ * What the agent is told with Ensemble's pick, in one line, wherever its question tool takes a note
+ * (`askPerson` in workspace/tools.ts): the pick is its own recommendation, not the person's approval.
+ */
+export function autoPickNote(option: string): string {
+  return `Nobody answered in time, so Ensemble picked your own recommended option ("${option}"). It is not the person's approval: treat it as your own decision and list it in your summary.`;
 }
 
 /** `from` plus the wait, but at the latest `DECIDE_BEFORE_EXPIRY_MS` before the card expires. Null when that is already past. */
@@ -126,12 +145,15 @@ function arm(key: string, at: Date, work: () => Promise<unknown>): void {
   timers.set(key, timer);
 }
 
+function forget(key: string): void {
+  clearTimeout(timers.get(key));
+  timers.delete(key);
+}
+
 /** Answered or closed: its timers have nothing left to do. */
 export function forgetAsk(id: string): void {
-  for (const key of [`hold:${id}`, `decide:${id}`]) {
-    clearTimeout(timers.get(key));
-    timers.delete(key);
-  }
+  forget(`hold:${id}`);
+  forget(`decide:${id}`);
 }
 
 function armDecide(id: string, at: Date): void {
@@ -184,18 +206,21 @@ export async function placeAsk(
 
 /**
  * A held ask whose hold ended unanswered goes to Needs me with its alert, whether or not the person is
- * still on the thread. Once: a compare-and-set on `surfacedAt`. True when this call surfaced it.
+ * still on the thread; `early`: before its hold ends, as the person left (`releaseHeldAsks`). Once: a
+ * compare-and-set on `surfacedAt`. True when this call surfaced it.
  */
-export async function surfaceAsk(prisma: Db, id: string): Promise<boolean> {
+export async function surfaceAsk(prisma: Db, id: string, options: { early?: boolean } = {}): Promise<boolean> {
   const row = await prisma.agentDecision.findUnique({ where: { id } });
   if (!row || row.status !== "pending" || row.surfacedAt || !row.holdUntil) return false;
-  if (row.holdUntil.getTime() > Date.now()) {
+  if (!options.early && row.holdUntil.getTime() > Date.now()) {
     arm(`hold:${id}`, row.holdUntil, () => surfaceAsk(prisma, id));
     return false;
   }
+  forget(`hold:${id}`);
   const now = new Date();
   const decideAt = await decideAtFor(prisma, row, now);
-  const won = await prisma.agentDecision.updateMany({ where: { id, status: "pending", surfacedAt: null }, data: { surfacedAt: now, decideAt } });
+  // Early, its hold ends now: Needs me lists what is no longer held (node/needs-me.ts `hubDecisionRows`).
+  const won = await prisma.agentDecision.updateMany({ where: { id, status: "pending", surfacedAt: null }, data: { surfacedAt: now, decideAt, ...(options.early ? { holdUntil: now } : {}) } });
   if (won.count !== 1) return false;
   const thread = await threadUrl(prisma, row.userId, decisionTaskId(row));
   await alert(prisma, row, { userId: row.userId, body: text(record(row.detail).taskTitle) ?? "", url: thread ?? "/needs-me" });
@@ -205,22 +230,87 @@ export async function surfaceAsk(prisma: Db, id: string): Promise<boolean> {
 }
 
 /**
- * Answers a question nobody answered by its `decideAt`: the agent's own recommended option, or (when
- * the recommendation is only Ensemble's fallback) no option, so the agent chooses and says which. Through
- * `applyAnswer`, so a computer applies it as any answer; its compare-and-set makes it one answer and one
- * record, whoever runs it first. Null when there was nothing to answer.
+ * The person left a thread or the Agents tab (`POST /api/agent/threads/:id/watch` with `open: false`,
+ * `POST /api/agent/code-presence` with `present: false`). After `LEFT_GRACE_MS`, each of their asks still
+ * held where they no longer are goes to Needs me with its alert, without waiting for the rest of its hold.
+ */
+export function leftCode(prisma: Db, userId: string): void {
+  arm(`left:${userId}`, new Date(Date.now() + LEFT_GRACE_MS), () => releaseHeldAsks(prisma, userId));
+}
+
+/** Moves the person's held asks that they are no longer watching to Needs me now. How many it moved. */
+export async function releaseHeldAsks(prisma: Db, userId: string): Promise<number> {
+  const held = await prisma.agentDecision.findMany({ where: { userId, status: "pending", surfacedAt: null, holdUntil: { gt: new Date() } }, select: { id: true, detail: true }, take: 200 });
+  let surfaced = 0;
+  for (const row of held) {
+    const threadId = decisionTaskId(row);
+    if (threadId && (await watchingAsk(userId, threadId))) continue;
+    if (await surfaceAsk(prisma, row.id, { early: true })) surfaced += 1;
+  }
+  return surfaced;
+}
+
+// ── the deadline ─────────────────────────────────────────────────────────
+
+/**
+ * The deadline a waiting question has under the setting now, which may have changed since its deadline
+ * was set: Always wait (or a question no longer Ensemble's to answer) has none, a longer wait moves it to
+ * that wait from when the question reached Needs me, and a shorter wait keeps it, so nothing is answered
+ * before the time its card shows. Null: it waits for the person.
+ */
+export async function currentDeadline(prisma: Db, row: AgentDecision): Promise<Date | null> {
+  if (!row.decideAt) return null;
+  const now = await decideAtFor(prisma, row, row.surfacedAt ?? row.requestedAt);
+  if (!now) return null;
+  return now.getTime() > row.decideAt.getTime() ? now : row.decideAt;
+}
+
+/** Stores a question's new deadline (null: none) if it is still the one read, re-arms its timer and tells open pages. True when it changed. */
+async function moveDeadline(prisma: Db, row: AgentDecision, next: Date | null): Promise<boolean> {
+  if ((next?.getTime() ?? null) === (row.decideAt?.getTime() ?? null)) return false;
+  const moved = await prisma.agentDecision.updateMany({ where: { id: row.id, status: "pending", decideAt: row.decideAt }, data: { decideAt: next } });
+  if (moved.count !== 1) return false;
+  forget(`decide:${row.id}`);
+  if (next) armDecide(row.id, next);
+  publish(row, "pending");
+  return true;
+}
+
+/**
+ * The person changed Settings › Agents' wait: the questions already waiting follow it at once
+ * (`currentDeadline`), so their cards show the right time. A question asked under Always wait keeps
+ * waiting. `accountId`: whose settings changed; the rows read are theirs and those run on their computer.
+ */
+export async function retimeAsks(prisma: Db, accountId: string): Promise<number> {
+  const rows = await prisma.agentDecision.findMany({
+    where: { status: "pending", decideAt: { not: null }, OR: [{ userId: accountId }, { detail: { path: ["runnerAccountId"], equals: accountId } }] },
+    take: 500,
+  });
+  let moved = 0;
+  for (const row of rows) if (await moveDeadline(prisma, row, await currentDeadline(prisma, row))) moved += 1;
+  return moved;
+}
+
+/**
+ * Answers a question nobody answered by its deadline, as the setting says now (`currentDeadline`): the
+ * agent's own recommended option, or (when the recommendation is only Ensemble's fallback, or not known)
+ * no option, so the agent chooses. Through `applyAnswer`, so a computer applies it as any answer; its
+ * compare-and-set makes it one answer and one record, whoever runs it first. Null when there was nothing
+ * to answer, or the deadline moved.
  */
 export async function autoDecide(app: FastifyInstance, id: string): Promise<AgentDecision | null> {
   const row = await app.prisma.agentDecision.findUnique({ where: { id } });
-  if (!row || row.status !== "pending" || !row.decideAt || row.autoDecidedAt || !decidable(row)) return null;
+  if (!row || row.status !== "pending" || !row.decideAt || row.autoDecidedAt) return null;
   if (row.decideAt.getTime() > Date.now()) {
     armDecide(id, row.decideAt);
     return null;
   }
-  const jobId = jobOf(row);
-  if (jobId && (await nodeRun(app.prisma, jobId))) return null;
-  const recommended = recommendedOf(row);
-  const pick = row.recommendedByAgent === true ? recommended : null;
+  const due = await currentDeadline(app.prisma, row);
+  if (!due || due.getTime() > Date.now()) {
+    await moveDeadline(app.prisma, row, due);
+    return null;
+  }
+  const pick = row.recommendedByAgent === true ? recommendedOf(row) : null;
   const { applyAnswer } = await import("../routes/decisions.js");
   try {
     return await applyAnswer(app, row.userId, id, pick ? { decision: "allow", scope: "auto", reason: pick } : { decision: "deny", scope: "auto" }, "system");
@@ -254,9 +344,12 @@ export const DECIDED_FOR_YOU_DAYS = 7;
 /**
  * Needs me's Decided for you: the questions Ensemble answered for this person in the last
  * `DECIDED_FOR_YOU_DAYS` that they have not dismissed, newest first, each with a `link` to its Code tab
- * thread, else its run, else its task. Not counted in Needs me: nothing waits on the person.
+ * thread, else its run, else its task, only to a screen the person has (`modules`: Code for a thread,
+ * Runs for a run). Not counted in Needs me: nothing waits on the person.
  */
-export async function decidedForYou(prisma: Db, userId: string): Promise<Array<AgentDecision & { link: string | null }>> {
+export async function decidedForYou(prisma: Db, userId: string, modules: string | null | undefined): Promise<Array<AgentDecision & { link: string | null }>> {
+  const codeOn = hasModule(modules, "code");
+  const runsOn = hasModule(modules, "runs");
   const rows = (
     await prisma.agentDecision.findMany({
       where: { userId, source: "ensemble", autoDecidedAt: { gte: new Date(Date.now() - DECIDED_FOR_YOU_DAYS * 86_400_000) }, autoDismissedAt: null },
@@ -271,13 +364,16 @@ export async function decidedForYou(prisma: Db, userId: string): Promise<Array<A
     jobIds.length ? prisma.workspaceJob.findMany({ where: { id: { in: jobIds }, userId }, select: { id: true, runId: true } }) : [],
   ]);
   return rows.map((row) => {
-    const task = tasks.find((item) => item.id === decisionTaskId(row));
-    const runId = jobs.find((job) => job.id === jobOf(row))?.runId ?? null;
-    const link = task && !task.deletedAt && task.sourceRef.startsWith(CODE_THREAD_PREFIX)
-      ? `/code?view=agent&thread=${encodeURIComponent(task.id)}`
+    const found = tasks.find((item) => item.id === decisionTaskId(row));
+    const task = found && !found.deletedAt ? found : null;
+    const thread = Boolean(task?.sourceRef.startsWith(CODE_THREAD_PREFIX));
+    const runId = runsOn ? (jobs.find((job) => job.id === jobOf(row))?.runId ?? null) : null;
+    // A thread is no board task: without Code its run is the place, or nothing.
+    const link = thread && codeOn
+      ? `/code?view=agent&thread=${encodeURIComponent(task!.id)}`
       : runId
         ? `/runs?run=${encodeURIComponent(runId)}`
-        : task && !task.deletedAt
+        : task && !thread
           ? `/tasks/${task.id}`
           : null;
     return { ...row, link };

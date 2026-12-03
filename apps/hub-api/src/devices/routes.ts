@@ -140,6 +140,8 @@ const Ask = z.object({
   recommended: z.string().max(200).optional(),
   /** The agent itself marked `recommended` (not Ensemble's fallback, the first option); Ensemble may then pick it when nobody answers. */
   recommendedByAgent: z.boolean().optional(),
+  /** A field of an agent's form: nobody answering cancels the form. */
+  form: z.boolean().optional(),
 });
 
 const Close = z.object({ decision: z.enum(["allow", "deny", "expired"]), reason: z.string().max(500).nullish() });
@@ -855,7 +857,8 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
         userId: held.job.userId,
         source: "ensemble",
         event,
-        toolName: body.toolName?.slice(0, 80) || (event === "question" ? "Question" : "Permission"),
+        // A question that does not say which tool asked is never one Ensemble answers when nobody did (workspace/ask-timers.ts).
+        toolName: body.toolName?.slice(0, 80) || (event === "question" ? "question (unknown)" : "Permission"),
         title,
         recommendedByAgent: recommended ? (body.recommendedByAgent ?? null) : null,
         detail: {
@@ -863,6 +866,7 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
           allowCustom: body.allowCustom === true,
           recommended,
           confirm: body.confirm === true,
+          ...(body.form === true ? { form: true } : {}),
           command,
           input: {},
           taskId: held.job.taskId,

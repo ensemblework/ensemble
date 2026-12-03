@@ -66,6 +66,8 @@ export async function applyAnswer(
   const auto = body.scope === "auto";
   if (auto && (actor !== "system" || row.event !== "question")) throw new AnswerError(400, "Only Ensemble answers a question for you, when nobody did.");
   const detail = (row.detail ?? {}) as { deviceId?: unknown; command?: string | null; tier?: unknown; deviceName?: unknown; options?: unknown; runnerAccountId?: unknown; allowCustom?: unknown; confirm?: unknown };
+  // What a computer asks to be confirmed, or answered only on itself, Ensemble never answers for the person.
+  if (auto && (detail.confirm === true || detail.tier === "run_branch_push" || detail.tier === "high_risk")) throw new AnswerError(400, "This question waits for the person's own answer.");
   const deviceId = typeof detail.deviceId === "string" && detail.deviceId.length > 0 ? detail.deviceId : null;
   // In a shared space: a run's question is answered by the person whose computer runs it;
   // anything else (editor hooks, hosted runs) by the space's owner. Others only see it.
@@ -148,8 +150,8 @@ export async function applyAnswer(
   if (decided.trusted) trustChanged(app.prisma, app.log);
   decisionBus.emit(id);
   if (deviceId) {
-    // A computer takes Ensemble's own answer as a one-time answer (remote/policy.ts `judgeAnswer`).
-    publishDevice(deviceId, "decision.answered", id, { decision: body.decision, scope: auto ? "once" : scope, reason: updated.reason });
+    // A computer takes Ensemble's own answer as a one-time answer, marked `auto` so the agent hears it was not the person's (remote/policy.ts `judgeAnswer`).
+    publishDevice(deviceId, "decision.answered", id, { decision: body.decision, scope: auto ? "once" : scope, reason: updated.reason, ...(auto ? { auto: true } : {}) });
   }
   await appendLedger({
     userId,
@@ -313,12 +315,12 @@ export async function decisionRoutes(app: FastifyInstance): Promise<void> {
    * Requests waiting for this person. `surface=hub` (the Hub's Needs me): a node's own computer-tool
    * questions are left out, and each run's request names its session (`origin`, node/needs-me.ts).
    * `status=auto`: Needs me's Decided for you, the questions Ensemble answered because nobody did, each
-   * with a `link` to its thread or run (workspace/ask-timers.ts).
+   * with a `link` to its thread, run or task, among the screens this person has (workspace/ask-timers.ts).
    */
   app.get("/api/decisions", async (request) => {
     const { status, surface } = z.object({ status: z.enum(["pending", "recent", "auto"]).default("pending"), surface: z.enum(["hub"]).optional() }).parse(request.query);
     if (status === "auto") {
-      const rows = await decidedForYou(prisma, request.userId);
+      const rows = await decidedForYou(prisma, request.userId, request.modules);
       const origins = surface === "hub" && ownsOpenSpace(request) ? await decisionOrigins(prisma, request.userId, rows) : null;
       return { decisions: rows.map(({ link, ...row }) => ({ ...publicDecision(row), link, ...(origins ? { origin: origins.get(row.id) ?? null } : {}) })) };
     }

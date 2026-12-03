@@ -1,6 +1,6 @@
 /** Types for scripts/ensemble-ask-mcp.mjs, the ask_person MCP tool for engine runs. */
 export function questionInput(args: Record<string, unknown>): { questions: Array<{ question: string; multiSelect: boolean; options: Array<{ label: string }> }> };
-export function answerText(input: { questions: Array<{ question: string }> }, verdict: { decision?: string; message?: string; updatedInput?: { answers?: Record<string, string> } } | null): string;
+export function answerText(input: { questions: Array<{ question: string }> }, verdict: { decision?: string; message?: string; updatedInput?: { answers?: Record<string, string> }; note?: string } | null): string;
 /** The tools this server lists: ask_person, plus the person's board (`ensemble_*`) and ensemble_context when ENSEMBLE_CHAT=1 (with ENSEMBLE_CODE_AGENT=1 also report_result, attach_evidence, the ranked search and Ensemble's actions), else report_result, attach_evidence, ensemble_context, ensemble_search, ensemble_actions and ensemble_act. */
 export function toolsFor(env?: Record<string, string | undefined>): Array<{ name: string; description: string; inputSchema: Record<string, unknown> }>;
 /** What the agent is told about this server when it starts (MCP `instructions`). */

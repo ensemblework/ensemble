@@ -181,6 +181,7 @@ export const resourceRouteCoverage: Readonly<Record<string, readonly RouteCheck[
   "GET /api/decisions/:id/wait": ["happy-path", "isolation", "unknown-id", "invalid-input"],
   "POST /api/decisions/:id/cancel": ["happy-path", "isolation", "unknown-id"],
   "POST /api/decisions/:id/decide": ["happy-path", "isolation", "unknown-id", "invalid-input"],
+  "POST /api/decisions/:id/dismiss": ["happy-path", "isolation", "unknown-id"],
   "GET /api/decision-rules": ["happy-path", "isolation"],
   "DELETE /api/decision-rules/:id": ["happy-path", "isolation", "unknown-id"],
   "GET /api/deleted": ["happy-path", "isolation"],

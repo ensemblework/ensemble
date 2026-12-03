@@ -131,6 +131,10 @@ test("an engine run's hook allows with the answered input, and fails closed", ()
   });
   assert.equal(engineOutput(null).hookSpecificOutput.permissionDecision, "deny");
   assert.match(engineOutput({ decision: "deny", message: "keys" }).hookSpecificOutput.permissionDecisionReason, /keys/);
+  // Ensemble's pick when nobody answered: the agent reads that it is not the person's answer.
+  const picked = engineOutput({ decision: "allow", updatedInput: { answers: { q: "a" } }, note: "Nobody answered in time, so Ensemble picked your own recommended option (\"a\")." });
+  assert.equal(picked.hookSpecificOutput.additionalContext, "Nobody answered in time, so Ensemble picked your own recommended option (\"a\").");
+  assert.deepEqual(picked.hookSpecificOutput.updatedInput, { answers: { q: "a" } });
 });
 
 test("ask_person marks the recommended option and returns the person's answer as text", () => {
@@ -139,6 +143,11 @@ test("ask_person marks the recommended option and returns the person's answer as
   assert.equal(answerText(input, { decision: "allow", updatedInput: { answers: { "Which colour?": "Blue (Recommended)" } } }), "The person answered: Blue");
   assert.equal(answerText(input, { decision: "allow", updatedInput: { answers: { "Which colour?": "Green, please" } } }), "The person answered: Green, please");
   assert.match(answerText(input, { decision: "deny", message: "skipped" }), /^No answer: skipped/);
+  const note = 'Nobody answered in time, so Ensemble picked your own recommended option ("Blue (Recommended)"). It is not the person\'s approval: treat it as your own decision and list it in your summary.';
+  assert.equal(
+    answerText(input, { decision: "allow", updatedInput: { answers: { "Which colour?": "Blue (Recommended)" } }, note }),
+    'Nobody answered in time, so Ensemble picked your own recommended option ("Blue"). It is not the person\'s approval: treat it as your own decision and list it in your summary.',
+  );
 });
 
 test("the run's ensemble MCP server offers the person's board only in Chat, the run's report, evidence and Ensemble actions in a task run, and their connected apps and secrets by reference in both", () => {
