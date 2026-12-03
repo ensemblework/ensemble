@@ -1,5 +1,6 @@
-import { catalogInput, readCache, readSkillSource, type CatalogSkill } from "@ensemble/skill-library";
-import { api, type LibrarySkillInput } from "@/lib/api";
+import type { CatalogSkill } from "@ensemble/skill-library";
+import { api, type LibrarySkillInput, type SkillSummary } from "@/lib/api";
+import { githubFetch } from "../library";
 
 type Answer = { catalogId: string; skillId?: string; error?: string };
 
@@ -10,12 +11,14 @@ type Answer = { catalogId: string; skillId?: string; error?: string };
  * Skills of one repository share its tree listing (`readCache`), so a template costs one GitHub API request
  * per repository, not per skill.
  */
-export async function addCatalogSkillsToLibrary(skills: CatalogSkill[]): Promise<Answer[]> {
+export async function addCatalogSkillsToLibrary(skills: CatalogSkill[], onAdded?: (rows: SkillSummary[]) => void): Promise<Answer[]> {
+  // The readers load when a skill is added, not with the Roles tab.
+  const { catalogInput, readCache, readSkillSource } = await import("@ensemble/skill-library/import");
   const cache = readCache();
   const reads = await Promise.all(
     skills.map(async (skill): Promise<{ skill: CatalogSkill; item?: LibrarySkillInput; error?: string }> => {
       try {
-        const read = await readSkillSource(catalogInput(skill), { fetch: (input, init) => fetch(input, init), catalogId: skill.id, cache });
+        const read = await readSkillSource(catalogInput(skill), { fetch: githubFetch, catalogId: skill.id, cache });
         const candidate = read.candidates.find((row) => row.path === skill.source.path) ?? read.candidates[0];
         return candidate ? { skill, item: { body: candidate.body, source: candidate.source, license: candidate.license } } : { skill, error: "No SKILL.md found at this link." };
       } catch (error) {
@@ -28,6 +31,7 @@ export async function addCatalogSkillsToLibrary(skills: CatalogSkill[]): Promise
   if (ready.length) {
     try {
       const result = await api.addLibrarySkills(ready.map((row) => row.item));
+      if (result.added.length) onAdded?.(result.added);
       for (const added of result.added) {
         const catalogId = added.source?.kind === "github" ? added.source.catalogId : undefined;
         if (catalogId) answers.set(catalogId, { catalogId, skillId: added.id });

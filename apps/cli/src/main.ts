@@ -86,7 +86,7 @@ Usage:
   ensemble secrets [list] | set <NAME> [--allow ORIGIN] | remove <NAME> | allow <NAME> <ORIGIN...>|--none | mode [named|all] | fingerprint
   ensemble needs [list] | answer <n> <allow|deny|option number|"answer">
   ensemble sessions [list] [--json]
-  ensemble skills [list] [--space S] [--json] | sync [--json] | where [name] | get <name>
+  ensemble skills [list] [--space S] [--json] | sync [--json] | where [name] | get <name> | add <source>
   ensemble trust [list] | add [path] | remove <path> | share [on|off]
   ensemble approvals [status] | on | off | websites [ask|allow]
   ensemble browse [status] | on | off
@@ -113,7 +113,7 @@ const HELP_BY_COMMAND: Record<string, string> = Object.fromEntries(Object.entrie
     "Usage: ensemble secrets [list] | set <NAME> [--allow ORIGIN] | remove <NAME> | allow <NAME> <ORIGIN...>|--none | mode [named|all] | fingerprint\nSecrets for the agents that run tasks on this computer (API keys, tokens), kept here, encrypted; no model sees a value. `set` reads the value without showing it, or from stdin.\n  allow        where a secret may be sent by reference (https://api.stripe.com). A secret with a destination is never put in a run's environment: runs call that service with the secret_http tool, and git over https to it signs in with it. --none makes it an environment secret again.\n  mode         all (compatibility mode, the default): a run that names no secrets gets every environment secret, and a program it runs can read them. named: a run gets only the secrets its run profile, task or node step names.\n  fingerprint  the key Ensemble on the web encrypts secrets for; compare it with the secret card and this computer's details on the web.",
   needs: "Usage: ensemble needs [list] | answer <n> <allow|deny|option number|\"answer\">\nQuestions and approvals waiting on this computer, including pushes and folder trust, then what your Ensemble Node nodes wait on (answered on Node or in Ensemble).",
   skills:
-    "Usage: ensemble skills [list] [--space S] [--json] | sync [--json] | where [name] [--space S] | get <name> [--space S]\nYour skills (learned from your work, and added from a library) as this computer keeps them for editors connected through `ensemble mcp`, which find and load them from here. `sync` brings the copy up to date now (Ensemble and `ensemble mcp` also do it themselves); `where` prints the folder; `get` prints one skill's text.",
+    "Usage: ensemble skills [list] [--space S] [--json] | sync [--json] | where [name] [--space S] | get <name> [--space S] | add <source> [--skill NAME]… [--all] [--yes] [--space S] [--json]\nYour skills (learned from your work, and added from a library) as this computer keeps them for editors connected through `ensemble mcp`, which find and load them from here. `sync` brings the copy up to date now (Ensemble and `ensemble mcp` also do it themselves); `where` prints the folder; `get` prints one skill's text. `add` reads a GitHub repository, folder or SKILL.md link, a skills.sh link or an `npx skills add` command on this computer (private repositories with your GitHub token or the GitHub CLI's login, which stay here), shows what it holds and adds the skills you pick to your library, turned on, after you say yes; without a terminal, or with --json, it adds only with --yes. --space takes a space's name or id.",
   sessions: "Usage: ensemble sessions [list] [--json]\nThe coding-agent sessions on this computer, newest first: one conversation with Claude Code, Codex, Copilot or another agent, carried across the tasks continued in it (Continue an earlier task resumes it).",
   trust: "Usage: ensemble trust [list] | add [path] | remove <path> | share [on|off]\nTrusted folders on this computer: in Ask, agents run commands there without asking, and coding agents load the folder's own settings. No mode needs one; Ensemble's own workspace is always trusted.\n`share` shows or sets whether they are trusted in Claude Code, Codex, GitHub Copilot CLI, Cursor and Gemini CLI too (on by default).",
   hooks:
@@ -583,10 +583,14 @@ async function commandSessions(args: string[]): Promise<void> {
 
 async function commandSkills(args: string[]): Promise<void> {
   if (args.includes("--help") || args.includes("-h")) return void console.log(HELP_BY_COMMAND.skills);
-  const result = parsed(args, { json: { type: "boolean" }, space: { type: "string" }, api: { type: "string" } });
+  const result = parsed(args, { json: { type: "boolean" }, space: { type: "string" }, api: { type: "string" }, skill: { type: "string", short: "s", multiple: true }, all: { type: "boolean" }, yes: { type: "boolean", short: "y" } });
   const paths = resolveCliPaths();
   const config = await loadConfig(paths);
+  const skills = result.values.skill;
   await runSkillsCommand(result.positionals, {
+    skills: Array.isArray(skills) ? skills.filter((name): name is string => typeof name === "string") : [],
+    all: result.values.all === true,
+    yes: result.values.yes === true,
     dataHome: paths.dataHome,
     apiBase: normalizeApiBase(stringOption(result.values, "api") || config.apiBase),
     token: await loadToken(paths),

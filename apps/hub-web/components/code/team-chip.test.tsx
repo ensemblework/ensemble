@@ -151,6 +151,35 @@ test("a change sent while the picker is open is saved as the project's default w
   }
 });
 
+test("a new thread moved to another project starts from that project's team", async () => {
+  const docs = { id: "6d1c2a7c-5b3c-4f4e-9a21-3d1c2b4a5e6f", name: "Docs" };
+  const answers = ANSWERS({ on: true, roleIds: ["lead", "b"] });
+  answers["/api/agent/projects"] = { projects: [...answers["/api/agent/projects"].projects, { ...docs, folder: null, deviceId: null, team: null, threads: 0, at }] };
+  const fake = server(answers);
+  const view = await mount();
+  const start = async (name: string) => {
+    const group = view.host.querySelector<HTMLElement>(`section[data-kind="project"][aria-label="${name}"]`)!;
+    await act(async () => group.querySelector<HTMLButtonElement>(`button[aria-label="New thread in ${name}"]`)!.click());
+    await view.settle();
+  };
+  try {
+    await start("Billing");
+    await act(async () => view.chip()!.click());
+    await flip("Reviewer");
+    await close();
+    await view.settle();
+    assert.equal(view.chip()?.getAttribute("aria-label"), "Team, 2 roles");
+    await start("Docs");
+    assert.equal(view.chip()?.getAttribute("aria-label"), "Team, off", "Docs' own default");
+    await view.send("Write the guide");
+    assert.deepEqual(fake.sent.find((call) => call.path === "/api/agent/assign")!.body.team, { on: false, roleIds: [] });
+    assert.equal(fake.sent.some((call) => call.method === "PATCH" && call.path === `/api/agent/projects/${docs.id}`), false, "Docs' default stays");
+  } finally {
+    await view.done();
+    fake.restore();
+  }
+});
+
 test("when the project's default cannot be saved, a notice says so", async () => {
   const fake = server(ANSWERS(null), [`PATCH /api/agent/projects/${BILLING.id}`]);
   const view = await mount();

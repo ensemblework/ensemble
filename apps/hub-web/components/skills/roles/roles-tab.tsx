@@ -96,7 +96,7 @@ export function RolesTab() {
   );
 }
 
-/** No roles yet: a blank one, or one of the ten templates in one click (SPEC §6.6). */
+/** No roles yet: a blank one, or one of the templates in one click (SPEC §6.6). */
 function RolesEmpty({ making }: { making: ReturnType<typeof useRoleMaking> }) {
   return (
     <div className="max-w-[760px]" data-testid="roles-empty">

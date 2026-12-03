@@ -11,11 +11,11 @@ import { api, type SkillSummary } from "@/lib/api";
 import { plural } from "@/lib/format";
 import { joinCatalogSkills, libraryIdFor, pendingSkills } from "@/lib/role-skill-adds";
 import type { RoleRecord } from "@/lib/roles";
+import { SKILL_LIST_KEY, addSkillRows } from "../skill-data";
 import { useSkillsPage } from "../skills-page";
 import { addCatalogSkillsToLibrary } from "./catalog-library";
 import { moveInMenu } from "./menu-keys";
 import { focusNameOf } from "./role-focus";
-import { SKILL_LIST_KEY } from "./role-skills-picker";
 
 /** `name`, or "name 2", "name 3"… when a role has it. */
 export function freeName(name: string, roles: readonly Pick<RoleRecord, "name">[]): string {
@@ -69,11 +69,7 @@ export function useRoleMaking() {
   const join = useCallback(
     (role: RoleRecord, skills: CatalogSkill[]) =>
       joinCatalogSkills(role.id, skills, {
-        addToLibrary: async (list) => {
-          const answers = await addCatalogSkillsToLibrary(list);
-          void client.invalidateQueries({ queryKey: ["skills"] });
-          return answers;
-        },
+        addToLibrary: (list) => addCatalogSkillsToLibrary(list, (rows) => addSkillRows(client, rows)),
         currentSkillIds: () => client.getQueryData<{ roles: RoleRecord[] }>(ROLES_KEY)?.roles.find((row) => row.id === role.id)?.skillIds ?? role.skillIds,
         saveSkillIds: async (ids) => {
           const { role: saved } = await api.patchRole(role.id, { skillIds: ids });
@@ -154,14 +150,14 @@ export function templateRows(roles: readonly RoleRecord[]): Array<{ template: Ca
   return CATALOG.roles.map((template) => ({ template, added: made.has(template.id) }));
 }
 
-/** The header's "New role": a blank role first, then the ten templates (SPEC §6.4). */
+/** The header's "New role": a blank role first, then the templates (SPEC §6.4), all eleven in view without scrolling. */
 export function NewRoleMenu({ roles }: { roles: readonly RoleRecord[] }) {
   const { making, blank, fromTemplate } = useRoleMaking();
   return (
     <Popover
       align="right"
       width={340}
-      maxHeight={540}
+      maxHeight={600}
       trigger={(open, toggle) => (
         <button type="button" className="btn-primary" aria-haspopup="menu" aria-expanded={open} onClick={toggle} disabled={Boolean(making)}>
           {making ? <Spinner size={14} /> : <Plus size={14} aria-hidden />} New role <ChevronDown size={13} aria-hidden />

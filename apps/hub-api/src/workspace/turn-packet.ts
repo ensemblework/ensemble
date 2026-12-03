@@ -60,6 +60,8 @@ export const OwnerSkill = z.object({
   kind: z.enum(["learned", "library"]).optional(),
   license: z.string().max(200).nullable().optional(),
   source: z.object({ repo: z.string().max(200), commit: z.string().max(64), path: z.string().max(1024) }).optional(),
+  /** A library skill whose source says agents never load it by themselves (Codex's `agents/openai.yaml`). */
+  manualOnly: z.boolean().optional(),
 });
 export type OwnerSkill = z.infer<typeof OwnerSkill>;
 
@@ -299,11 +301,12 @@ function skillBody(skill: { provenance: string; body: string; source: Prisma.Jso
 }
 
 /** A library skill's kind, licence and source (GitHub: repository, commit and folder) for its packet entry. */
-function librarySource(skill: { provenance: string; source: Prisma.JsonValue | null; license: string | null }): Pick<OwnerSkill, "kind" | "license" | "source"> {
+function librarySource(skill: { provenance: string; source: Prisma.JsonValue | null; license: string | null }): Pick<OwnerSkill, "kind" | "license" | "source" | "manualOnly"> {
   if (skill.provenance !== "library") return {};
   const parsed = SkillSource.safeParse(skill.source);
-  const source = parsed.success && parsed.data.kind === "github" ? { repo: parsed.data.repo, commit: parsed.data.commit, path: parsed.data.path } : undefined;
-  return { kind: "library", license: skill.license, ...(source ? { source } : {}) };
+  const github = parsed.success && parsed.data.kind === "github" ? parsed.data : null;
+  const source = github ? { repo: github.repo, commit: github.commit, path: github.path } : undefined;
+  return { kind: "library", license: skill.license, ...(source ? { source } : {}), ...(github?.manualOnly ? { manualOnly: true } : {}) };
 }
 
 /**

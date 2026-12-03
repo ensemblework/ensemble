@@ -71,7 +71,7 @@ function jobsFor(client: QueryClient, href: string): Array<[unknown[], () => Pro
           : href === "/context"
             ? [[["people"], api.people]]
             : href === "/skills"
-              ? [[["skills"], api.skills]]
+              ? [[["skills", "list"], api.skillList]]
               : href === "/workspace"
                 ? [[["workspace"], api.workspace]]
                 : href === "/code"

@@ -45,6 +45,12 @@ test("login, signup, model, token, CLI and MCP routes are classified", () => {
   assert.equal(classifyRateLimit("GET", "/api/cli/auth/request"), "cliApprove");
   assert.equal(classifyRateLimit("POST", "/api/cli/auth/approve"), "cliApprove");
   assert.equal(classifyRateLimit("POST", "/mcp"), "mcp");
+  assert.equal(classifyRateLimit("POST", "/api/skills/library"), "skills");
+  assert.equal(classifyRateLimit("POST", "/api/skills/abc/update"), "skills");
+  assert.equal(classifyRateLimit("POST", "/api/skills/abc/replace"), "skills");
+  assert.equal(classifyRateLimit("POST", "/api/skills"), null);
+  assert.equal(classifyRateLimit("PATCH", "/api/skills/abc"), null);
+  assert.equal(classifyRateLimit("POST", "/api/bridge/write/skills"), "mcp");
   assert.equal(classifyRateLimit("POST", "/api/devices/self/claim"), null);
   assert.equal(classifyRateLimit("POST", "/api/devices/pair"), null);
   assert.equal(classifyRateLimit("GET", "/api/tokens"), null);
@@ -62,6 +68,7 @@ test("model and token limits follow the user and auth limits follow the address"
   assert.equal(rateLimitKey("device", request({ tokenId: "tok-1", userId: "user-1" })), "device:tok-1");
   assert.equal(rateLimitKey("device", request({ userId: "user-1" })), "device:user:user-1");
   assert.equal(rateLimitKey("mcp", request({ userId: "user-1" })), "mcp:user:user-1");
+  assert.equal(rateLimitKey("skills", request({ userId: "user-1" })), "skills:user:user-1");
   assert.equal(rateLimitKey("cliStart", request({})), "cliStart:ip:203.0.113.4");
   assert.equal(rateLimitKey("cliToken", request({})), "cliToken:ip:203.0.113.4");
   assert.equal(rateLimitKey("login", request({ forwarded: "198.51.100.8, 127.0.0.1" })), "login:ip:198.51.100.8");

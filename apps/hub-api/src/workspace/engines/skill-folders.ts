@@ -96,14 +96,15 @@ export type WrittenSkill = {
   origin?: { repo: string; commit: string; path: string };
 };
 
-/** SKILL.md with only the frontmatter every agent accepts: name (the folder's), description, license, metadata. */
-function skillFile(input: { name: string; description: string; license?: string; metadata: Record<string, string>; body: string }): string {
+/** SKILL.md with only the frontmatter every agent accepts: name (the folder's), description, license, manual-only, metadata. */
+function skillFile(input: { name: string; description: string; license?: string; manualOnly?: boolean; metadata: Record<string, string>; body: string }): string {
   const meta = Object.entries(input.metadata).map(([key, value]) => `  ${key}: ${JSON.stringify(value)}`);
   return [
     "---",
     `name: ${input.name}`,
     `description: ${JSON.stringify(input.description.replace(/\s+/g, " ").trim().slice(0, 1024))}`,
     ...(input.license ? [`license: ${JSON.stringify(input.license)}`] : []),
+    ...(input.manualOnly ? ["disable-model-invocation: true"] : []),
     ...(meta.length ? ["metadata:", ...meta] : []),
     "---",
     "",
@@ -132,8 +133,9 @@ export function skillsToWrite(bundled: readonly BundledSkill[], owner: readonly 
     const description = skill.description.trim() || `Use when the request fits ${skill.name}.`;
     if (library) {
       const metadata = { "ensemble.source": "library", "ensemble.id": skill.id, ...(skill.source ? { "ensemble.repo": skill.source.repo, "ensemble.commit": skill.source.commit, "ensemble.path": skill.source.path } : {}) };
-      // Its own front matter (allowed tools, manual-only…), named after the folder; Ensemble's when the text has none left.
-      const text = skillMdForFolder(skill.body, name, metadata) ?? skillFile({ name, description, ...(skill.license ? { license: skill.license } : {}), metadata, body: skillInstructions(skill.body) });
+      // Its own front matter (manual-only, licence…) cut to what describes it, named after the folder; Ensemble's when the text has none left.
+      const manualOnly = skill.manualOnly === true;
+      const text = skillMdForFolder(skill.body, name, metadata, { manualOnly }) ?? skillFile({ name, description, ...(skill.license ? { license: skill.license } : {}), manualOnly, metadata, body: skillInstructions(skill.body) });
       out.push({ name, source: "library", id: skill.id, description, sha256: sha256(text), text, ...(skill.source ? { origin: skill.source } : {}) });
       continue;
     }
@@ -313,8 +315,15 @@ async function writeSiblings(dir: string, wanted: readonly SkillSibling[], befor
 }
 
 /**
+ * Codex's settings for a skill (`agents/openai.yaml`: its card, its MCP servers): never copied into an
+ * agent's folder. The manual-only policy it may hold is written into the SKILL.md instead.
+ */
+const NOT_FOR_AGENTS = /^agents\/openai\.ya?ml$/i;
+
+/**
  * Gives each library skill of a turn the files beside its SKILL.md that this computer's copy of the
- * owner's skills in `root` holds (remote/skills.ts), by the skill's id. Skills without any are left as they are.
+ * owner's skills in `root` holds (remote/skills.ts), by the skill's id, but `agents/openai.yaml`.
+ * Skills without any are left as they are.
  */
 export async function withStoredFiles(skills: readonly WrittenSkill[], root: string): Promise<WrittenSkill[]> {
   if (!skills.some((skill) => skill.id)) return [...skills];
@@ -324,7 +333,7 @@ export async function withStoredFiles(skills: readonly WrittenSkill[], root: str
     if (!skill.id) return skill;
     for (const space of copy.spaces.values()) {
       const stored = space.skills.find((row) => row.id === skill.id);
-      const files = stored?.files?.filter((file) => file.ok) ?? [];
+      const files = stored?.files?.filter((file) => file.ok && !NOT_FOR_AGENTS.test(file.path)) ?? [];
       if (!stored || !files.length) continue;
       const folder = skillFolderPath(copy, space, stored);
       return { ...skill, files: files.map((file) => ({ path: file.path, sha: file.sha, from: join(folder, ...file.path.split("/")) })) };

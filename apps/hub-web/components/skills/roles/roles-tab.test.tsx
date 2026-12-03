@@ -4,7 +4,7 @@ import test from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { catalogRole, catalogSkill } from "@ensemble/skill-library";
+import { CATALOG, catalogRole, catalogSkill } from "@ensemble/skill-library";
 import { fakeGithub, repoOf } from "../../../../../packages/skill-library/src/fixtures.js";
 import { clearPending, pendingSkills } from "@/lib/role-skill-adds";
 import type { RoleRecord } from "@/lib/roles";
@@ -54,7 +54,7 @@ async function mount(roles: RoleRecord[], selectedId: string | null, skills: unk
   if (skills) client.setQueryData(["skills", "list"], { skills });
   client.setQueryData(["subscriptions"], { computers: [], preferred: null });
   const selected: Array<string | null> = [];
-  let state: SkillsPageState = { tab: "roles", search: "", setSearch: () => undefined, selectedId, hrefFor: (id) => `/skills?tab=roles&role=${id}`, select: (id) => void selected.push(id), openAdd: () => undefined };
+  let state: SkillsPageState = { tab: "roles", query: "", selectedId, hrefFor: (id) => `/skills?tab=roles&role=${id}`, select: (id) => void selected.push(id), openAdd: () => undefined };
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -248,7 +248,7 @@ test("no roles: a blank role or a template in one click; a blank one opens with 
   try {
     const empty = view.host.querySelector('[data-testid="roles-empty"]')!;
     assert.match(empty.textContent ?? "", /No roles yet/);
-    assert.equal(empty.querySelectorAll("[data-template-id]").length, 10);
+    assert.equal(empty.querySelectorAll("[data-template-id]").length, CATALOG.roles.length);
     assert.match(empty.querySelector('[data-template-id="orchestrator"]')?.textContent ?? "", /Orchestrator.*6 skills/);
     await act(async () => button(empty, "Blank role")!.click());
     await wait();
@@ -264,17 +264,17 @@ test("no roles: a blank role or a template in one click; a blank one opens with 
   }
 });
 
-test("New role lists Blank role first, then the ten templates, marking ones already made", async () => {
+test("New role lists Blank role first, then every template, marking ones already made", async () => {
   const fetch = stubFetch(() => undefined);
   const view = await mount([REVIEWER], "r1");
   try {
     await act(async () => button(view.host, /New role/)!.click());
     const menu = document.querySelector('[data-testid="new-role-menu"]')!;
     const items = [...menu.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent ?? "");
-    assert.equal(items.length, 11);
+    assert.equal(items.length, CATALOG.roles.length + 1);
     assert.match(items[0]!, /Blank role/);
     assert.match(items.find((text) => text.startsWith("Reviewer")) ?? "", /Added$/);
-    assert.match(items.find((text) => text.startsWith("Builder")) ?? "", /6 skills$/);
+    assert.match(items.find((text) => text.startsWith("Builder")) ?? "", new RegExp(`${catalogRole("builder")!.skills.length} skills$`));
   } finally {
     fetch.restore();
     await view.done();
@@ -402,6 +402,7 @@ test("deleting a role drops its waiting instructions and the catalog skills on t
     assert.doesNotMatch(document.body.textContent ?? "", /That role is gone/);
     assert.match(document.body.textContent ?? "", /Deleted Builder\./);
   } finally {
+    release();
     globalThis.fetch = stubbed;
     fetch.restore();
     clearPending();
@@ -435,6 +436,7 @@ test("on the empty tab one role is made at a time: while a template card works, 
     for (let i = 0; i < 5; i += 1) await wait();
     assert.equal(fetch.sent("POST").filter(([path]) => path === "/api/roles").length, 1, "made once");
   } finally {
+    release();
     globalThis.fetch = stubbed;
     fetch.restore();
     clearPending();
