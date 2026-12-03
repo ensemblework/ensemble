@@ -1,8 +1,10 @@
 /**
- * Which threads of the Code tab's agent the person has open now (docs/16 §9). An open thread says so
- * every few seconds (`POST /api/agent/threads/:id/watch`); while it does, its agent's questions and
- * permission requests are answered in the thread itself and stay out of Needs me and its alerts. Once
- * the thread is closed (or the tab hidden) the mark lapses and they wait in Needs me as any other run's.
+ * Where the person is on the Code tab (docs/16 §9): which of its agent's threads they have open now, and
+ * whether the tab itself is in front of them. An open thread says so every few seconds
+ * (`POST /api/agent/threads/:id/watch`), each browser tab of Code every 20 s (`POST /api/agent/code-presence`).
+ * A thread's question or permission asked while they have that thread open or are on the Agents tab waits in
+ * the thread before it goes to Needs me (workspace/ask-timers.ts); any Code tab also quiets a finished turn's
+ * notice (workspace/review-notice.ts).
  */
 import type { PrismaClient } from "@prisma/client";
 import { CODE_THREAD_PREFIX } from "./node-tasks.js";
@@ -20,42 +22,58 @@ export async function watchThread(userId: string, threadId: string): Promise<boo
   return !before;
 }
 
-const presentKey = (userId: string) => `code:present:${userId}`;
+/** Where on Code a browser tab is: the Agents tab (`/code`, its threads and sessions) or a folder's editor window. */
+export type CodeSurface = "agents" | "editor";
+
+/** The set of a person's tab ids lasts this long after the last mark, so ids of closed tabs do not pile up. */
+const TABS_TTL_SECONDS = 120;
+const tabsKey = (userId: string) => `code:present-tabs:${userId}`;
+const tabKey = (userId: string, tab: string) => `code:present:${userId}:${tab}`;
 
 /**
- * The person has the Code tab in front of them (any thread, or its Welcome): the web says so every 20 s while
- * the tab is visible (`POST /api/agent/code-presence`). While it lasts, a thread's finished turn does not
- * notify (workspace/review-notice.ts): the thread list shows it.
+ * One browser tab of Code is in front of the person (`present`), or no longer. Each tab says so every 20 s
+ * while visible (`POST /api/agent/code-presence`), under its own id, so one tab closing leaves another's
+ * mark. While any mark lasts, a thread's finished turn does not notify (workspace/review-notice.ts): the
+ * thread list shows it. Only the Agents tab holds a thread's ask there first (`onAgentsTab`).
  */
-export async function markCodePresent(userId: string, present: boolean): Promise<void> {
-  if (present) await redis.set(presentKey(userId), "1", "EX", WATCH_TTL_SECONDS + 5);
-  else await redis.del(presentKey(userId));
+export async function markCodePresent(userId: string, present: boolean, tab = "page", surface: CodeSurface = "agents"): Promise<void> {
+  if (present) {
+    await redis.set(tabKey(userId, tab), surface, "EX", WATCH_TTL_SECONDS + 5);
+    await redis.sadd(tabsKey(userId), tab);
+    await redis.expire(tabsKey(userId), TABS_TTL_SECONDS);
+  } else {
+    await redis.del(tabKey(userId, tab));
+    await redis.srem(tabsKey(userId), tab);
+  }
 }
 
-/** Whether the person is on the Code tab now. Never throws: without Redis they are not. */
-export async function onCodeTab(userId: string): Promise<boolean> {
+/** Where the person's Code tabs are now, one entry per tab whose mark lasts; marks that ran out are let go. */
+async function presentSurfaces(userId: string): Promise<string[]> {
   try {
-    return Boolean(await redis.get(presentKey(userId)));
+    const tabs = await redis.smembers(tabsKey(userId));
+    if (!tabs.length) return [];
+    const surfaces = await redis.mget(...tabs.map((tab) => tabKey(userId, tab)));
+    const gone = tabs.filter((_, index) => !surfaces[index]);
+    if (gone.length) await redis.srem(tabsKey(userId), ...gone);
+    return surfaces.filter((surface): surface is string => Boolean(surface));
   } catch {
-    return false;
+    return [];
   }
+}
+
+/** Whether the person has Code in front of them now, in any tab. Never throws: without Redis they do not. */
+export async function onCodeTab(userId: string): Promise<boolean> {
+  return (await presentSurfaces(userId)).length > 0;
+}
+
+/** Whether a tab of the person's is on the Agents tab now (not only a folder's editor window). Never throws. */
+export async function onAgentsTab(userId: string): Promise<boolean> {
+  return (await presentSurfaces(userId)).includes("agents");
 }
 
 /** The thread is closed. True when it was open. */
 export async function unwatchThread(userId: string, threadId: string): Promise<boolean> {
   return (await redis.del(key(userId, threadId))) > 0;
-}
-
-/** The threads among `threadIds` that are open now. Never throws: without Redis nothing is watched. */
-export async function watchedThreads(userId: string, threadIds: readonly string[]): Promise<Set<string>> {
-  const ids = [...new Set(threadIds.filter(Boolean))];
-  if (!ids.length) return new Set();
-  try {
-    const values = await redis.mget(...ids.map((id) => key(userId, id)));
-    return new Set(ids.filter((_, index) => values[index]));
-  } catch {
-    return new Set();
-  }
 }
 
 /** The task a run's request belongs to, as its detail names it. */
@@ -64,30 +82,20 @@ export function decisionTaskId(row: { detail?: unknown }): string | null {
   return typeof detail?.taskId === "string" ? detail.taskId : null;
 }
 
-/** Requests whose thread is open now are left out: the thread shows them. */
-export async function withoutWatchedThreads<T extends { detail?: unknown }>(userId: string, rows: T[]): Promise<T[]> {
-  if (!rows.length) return rows;
-  const watched = await watchedThreads(userId, rows.map(decisionTaskId).filter((id): id is string => Boolean(id)));
-  if (!watched.size) return rows;
-  return rows.filter((row) => {
-    const taskId = decisionTaskId(row);
-    return !taskId || !watched.has(taskId);
-  });
-}
-
-/** True while the thread a request belongs to is open: no Needs me alert for it. */
+/** True while the thread is open on a screen. Never throws: without Redis nothing is watched. */
 export async function isWatched(userId: string, threadId: string | null | undefined): Promise<boolean> {
   if (!threadId) return false;
-  return (await watchedThreads(userId, [threadId])).has(threadId);
+  try {
+    return Boolean(await redis.get(key(userId, threadId)));
+  } catch {
+    return false;
+  }
 }
 
-/**
- * How a run's new request alerts the person when the run is a turn of a Code tab thread: not at all
- * while the thread is open (it asks there), else with a link that opens the thread. Null for other runs.
- */
-export async function threadAlert(prisma: Pick<PrismaClient, "task">, userId: string, taskId: string | null | undefined): Promise<{ quiet: boolean; url: string } | null> {
+/** The link that opens a Code tab thread, when the run's task is one. Null for other runs. */
+export async function threadUrl(prisma: Pick<PrismaClient, "task">, userId: string, taskId: string | null | undefined): Promise<string | null> {
   if (!taskId) return null;
   const task = await prisma.task.findFirst({ where: { id: taskId, userId }, select: { sourceRef: true } }).catch(() => null);
   if (!task?.sourceRef.startsWith(CODE_THREAD_PREFIX)) return null;
-  return { quiet: await isWatched(userId, taskId), url: `/code?view=agent&thread=${encodeURIComponent(taskId)}` };
+  return `/code?view=agent&thread=${encodeURIComponent(taskId)}`;
 }

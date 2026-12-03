@@ -456,12 +456,17 @@ export function ThreadNameField({ title, onDone }: { title: string; onDone: (tit
 const PRESENCE_MS = 20_000;
 
 /**
- * While the Code tab is visible it says so every 20 s, so a thread's finished turn does not notify:
- * the thread list shows it instead. Hidden or left, it says so once and notifications come back.
+ * While Code is visible in this browser tab it says so every 20 s under the tab's own id, so a thread's finished
+ * turn does not notify: the thread list shows it instead. `agents`: the Agents tab, where a thread's ask also
+ * waits in the thread first; `editor`: a folder's window, where only the thread it shows holds its asks. Hidden
+ * or left, it says so once: notifications come back, and asks held for the person go to Needs me (hub-api
+ * workspace/ask-timers.ts). Another tab's mark is its own.
  */
-export function useCodePresence() {
+export function useCodePresence(surface: "agents" | "editor") {
   useEffect(() => {
-    const say = (present: boolean) => void api.codePresence(present).catch(() => undefined);
+    // An id of its own, so this view leaving clears only its own mark (a page served over plain http has no randomUUID).
+    const tab = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
+    const say = (present: boolean) => void api.codePresence(present, tab, surface).catch(() => undefined);
     const beat = () => {
       if (document.visibilityState === "visible") say(true);
     };
@@ -474,7 +479,7 @@ export function useCodePresence() {
       document.removeEventListener("visibilitychange", onVisibility);
       say(false);
     };
-  }, []);
+  }, [surface]);
 }
 
 const SEEN_KEEP = 200;

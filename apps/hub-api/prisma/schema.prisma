@@ -2452,8 +2452,24 @@ model AgentDecision {
   requestedAt DateTime  @default(now()) @map("requested_at")
   decidedAt   DateTime? @map("decided_at")
   expiresAt   DateTime  @map("expires_at")
+  /// While ahead, the ask waits in its Code tab thread (the person is on it or on the Agents tab) and stays out of Needs me (workspace/ask-timers.ts).
+  holdUntil          DateTime? @map("hold_until")
+  /// When it reached Needs me and its alert went out.
+  surfacedAt         DateTime? @map("surfaced_at")
+  /// When Ensemble answers the question if nobody has. Null: it waits for the person (every permission does).
+  decideAt           DateTime? @map("decide_at")
+  /// The recommended option is the agent's own (true) or Ensemble's fallback, the first option (false). Null: not known.
+  recommendedByAgent Boolean?  @map("recommended_by_agent")
+  /// Ensemble answered it at `decideAt`: when, and the option it picked (null: it asked the agent to choose and say which).
+  autoDecidedAt      DateTime? @map("auto_decided_at")
+  autoChoice         String?   @map("auto_choice")
+  /// Dismissed from Needs me's Decided for you.
+  autoDismissedAt    DateTime? @map("auto_dismissed_at")
 
   @@index([userId, status, requestedAt])
+  @@index([status, holdUntil])
+  @@index([status, decideAt])
+  @@index([userId, autoDecidedAt])
   @@map("agent_decisions")
 }
 

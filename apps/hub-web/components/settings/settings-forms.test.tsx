@@ -10,7 +10,9 @@ import { ToastProvider } from "../toast.js";
 import { Segmented } from "../ui.js";
 import { AppearanceSection } from "./appearance.js";
 import { NumberField } from "./number-field.js";
-import { IdentitySection, RemindersSection, TaskLimitsSection } from "./sections.js";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { api } from "@/lib/api";
+import { AutonomySection, IdentitySection, RemindersSection, TaskLimitsSection } from "./sections.js";
 import { SettingsTabs } from "./settings-tabs.js";
 import type { SettingsTab } from "./url-state.js";
 
@@ -111,6 +113,43 @@ test("task limits: the old saved defaults show as no limit, a limit the owner ty
     assert.deepEqual(patches.at(-1), { orchestration: { maxMinutes: null, ownLimits: ["maxMinutes"] } });
     assert.equal(minutes.value, "");
   } finally {
+    await view.done();
+  }
+});
+
+test("when nobody answers a decision: one row, 1 hour by default, the waits Settings offers and Always wait", async () => {
+  const patches: Array<Record<string, unknown>> = [];
+  const old = api.trustSharing;
+  api.trustSharing = (async () => ({ available: false, enabled: false, tools: [] })) as unknown as typeof api.trustSharing;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  function Harness() {
+    const [settings, setSettings] = useState(() => Settings.parse({}));
+    return (
+      <AutonomySection
+        settings={settings}
+        patch={(value) => {
+          patches.push(value);
+          setSettings((current) => ({ ...current, orchestration: { ...current.orchestration, ...((value.orchestration as object) ?? {}) } }));
+        }}
+      />
+    );
+  }
+  const view = await render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>);
+  try {
+    const select = view.host.querySelector<HTMLSelectElement>('select[aria-label="When nobody answers a decision"]')!;
+    assert.equal(select.value, "60");
+    assert.deepEqual([...select.options].map((option) => option.textContent), ["15 min", "30 min", "1 hour", "2 hours", "4 hours", "8 hours", "24 hours", "Always wait"]);
+    assert.ok(select.classList.contains("w-32"), "lines up with the other controls");
+    await act(async () => choose(select, "never"));
+    assert.deepEqual(patches.at(-1), { orchestration: { decisionWaitMinutes: null } });
+    assert.equal(select.value, "never");
+    await act(async () => choose(select, "1440"));
+    assert.deepEqual(patches.at(-1), { orchestration: { decisionWaitMinutes: 1440 } });
+    assert.match(view.host.textContent ?? "", /After this long in Needs me, Ensemble picks the agent's recommended option\./);
+    assert.equal(Settings.safeParse({ orchestration: { decisionWaitMinutes: 45 } }).success, false, "only the waits Settings offers");
+    assert.equal(Settings.parse({ orchestration: { decisionWaitMinutes: null } }).orchestration.decisionWaitMinutes, null);
+  } finally {
+    api.trustSharing = old;
     await view.done();
   }
 });

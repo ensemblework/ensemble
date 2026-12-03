@@ -1522,10 +1522,16 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
   const blockedNote = ctx.blockedOutside.length
     ? `Blocked by the run's settings: ${[...new Set(ctx.blockedOutside)].join(", ")}.`
     : "";
-  const decided = ctx.decisions?.length
-    ? `Decisions it made without asking (unattended):\n${ctx.decisions.map((row) => `- ${row.question} → ${row.recommended ?? "its own choice (see above)"}`).join("\n")}`
+  const own = (ctx.decisions ?? []).filter((row) => row.by !== "timer");
+  const timed = (ctx.decisions ?? []).filter((row) => row.by === "timer");
+  const decided = own.length
+    ? `Decisions it made without asking (unattended):\n${own.map((row) => `- ${row.question} → ${row.recommended ?? "its own choice (see above)"}`).join("\n")}`
     : "";
-  const summary = [finalText || (outcome === "success" ? "Done." : error ?? ""), blockedNote, decided].filter(Boolean).join("\n");
+  // Questions Ensemble answered because nobody did (workspace/ask-timers.ts): never the person's answers.
+  const unanswered = timed.length
+    ? `Questions nobody answered in time (not your answers):\n${timed.map((row) => `- ${row.question} → ${row.recommended ? `${row.recommended}, the agent's recommendation` : "left to the agent (see above)"}`).join("\n")}`
+    : "";
+  const summary = [finalText || (outcome === "success" ? "Done." : error ?? ""), blockedNote, decided, unanswered].filter(Boolean).join("\n");
   let reviewId: string | null = null;
   let changes = "";
   const wrapCtx = { ...ctx, signal: new AbortController().signal };

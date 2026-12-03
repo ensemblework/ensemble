@@ -21,6 +21,7 @@ import { gitSubcommand } from "../clone.js";
 import { parseShell } from "../shell-parse.js";
 import { allowOrRefuse, askPerson, attachedValues, cloneForAgent, floorRefusal, granted, outsideArgs, outsidePath, plainArgs, quietArgs, realOutside, RUN_RULE_SOURCE, segmentReadsOnly, WRITE_TOOL, type JobContext } from "../tools.js";
 import { gitChange, gitWrites } from "../git-read.js";
+import { autoPickAnswer, autoPickNote } from "../ask-timers.js";
 import type { ShellSegment } from "../shell-parse.js";
 import { dangerousCommand, dangerousMessage } from "../../device-tools/dangerous.js";
 import { inSkillFolder, skillRootsHere, skillScript } from "./skills.js";
@@ -28,7 +29,8 @@ import { inAgentState } from "./agent-state.js";
 
 /** `signal` aborts when the agent stops waiting for this answer (its call timed out or was cancelled): a question it asked is withdrawn. */
 export type EngineCall = { tool: string; input: Record<string, unknown>; signal?: AbortSignal };
-export type EngineAnswer = { decision: "allow" | "deny"; message?: string; updatedInput?: Record<string, unknown> };
+/** `note`: said to the agent with an allow, such as that nobody answered its question and Ensemble picked (workspace/ask-timers.ts). */
+export type EngineAnswer = { decision: "allow" | "deny"; message?: string; updatedInput?: Record<string, unknown>; note?: string };
 
 /**
  * Ensemble's own tools on the run's MCP server that touch nothing outside Ensemble, passed without a
@@ -480,18 +482,22 @@ async function systemProgram(ctx: JobContext, name: string, command: string, wit
  * Claude Code's multiple-choice questions. Unattended: the agent's
  * recommended option (Claude marks it "(Recommended)"; else the first) is
  * taken and listed on the task summary. Otherwise each question is a Needs me
- * card with the same options and a typed answer.
+ * card with the same options and a typed answer. An option Ensemble picked
+ * because nobody answered is marked in the answer itself (`autoPickAnswer`)
+ * and comes with a `note` saying so (the hook's `additionalContext`).
  */
 async function questions(ctx: JobContext, input: Record<string, unknown>, withdrawn?: AbortSignal): Promise<EngineAnswer> {
   const list = Array.isArray(input.questions) ? (input.questions as Array<Record<string, unknown>>) : [];
   const answers: Record<string, string> = {};
+  const notes: string[] = [];
   for (const item of list) {
     const question = str(item.question);
     if (!question) continue;
     const options = (Array.isArray(item.options) ? item.options : [])
       .map((option) => (option && typeof option === "object" ? str((option as { label?: unknown }).label) : null))
       .filter((label): label is string => Boolean(label));
-    const recommended = options.find((label) => /\(recommended\)/i.test(label)) ?? options[0] ?? null;
+    const marked = options.find((label) => /\(recommended\)/i.test(label)) ?? null;
+    const recommended = marked ?? options[0] ?? null;
     if (ctx.job.unattended) {
       if (!recommended) return { decision: "deny", message: "Nobody is watching this run. Decide yourself and list the decision in your summary." };
       answers[question] = recommended;
@@ -500,11 +506,12 @@ async function questions(ctx: JobContext, input: Record<string, unknown>, withdr
       continue;
     }
     await ctx.progress(`Waiting for your answer: ${question.slice(0, 80)}`);
-    const answer = await askPerson(ctx, { event: "question", toolName: "question", title: question, options, allowCustom: true, recommended }, withdrawn);
+    const answer = await askPerson(ctx, { event: "question", toolName: "question", title: question, options, allowCustom: true, recommended, recommendedByAgent: Boolean(marked) }, withdrawn);
     if (answer.decision !== "allow" || !answer.answer) return { decision: "deny", message: "The person did not answer this question. Make a sensible choice, say which in your summary, and continue." };
-    answers[question] = answer.answer;
+    answers[question] = answer.auto ? autoPickAnswer(answer.answer) : answer.answer;
+    if (answer.auto) notes.push(autoPickNote(answer.answer));
   }
-  return { decision: "allow", updatedInput: { ...input, answers } };
+  return { decision: "allow", updatedInput: { ...input, answers }, ...(notes.length ? { note: notes.join(" ") } : {}) };
 }
 
 /**

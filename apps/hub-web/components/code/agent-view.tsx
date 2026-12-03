@@ -100,6 +100,7 @@ import {
   type WorkRow,
 } from "@/lib/code-agent";
 import { deviceDecisionView } from "@/lib/device-copy";
+import { AskTimerLine } from "@/components/needs-me/ask-timer";
 import { computerAgent, engineAssign, engineModel } from "@/lib/engine-models";
 import { usePersistentState } from "@/lib/prefs";
 import { addQuote, composeMessage, quoteLines, QUOTE_MAX, type AgentQuote } from "@/lib/code-quote";
@@ -132,7 +133,7 @@ const NO_FOLDER_SUGGESTIONS = ["Make a page that plans next week", "Draw a diagr
 
 const MAX_MESSAGE = 8000;
 const POLL_MS = 1500;
-/** How often an open thread says it is open, so its requests stay in it (hub-api lib/code-watch.ts). */
+/** How often an open thread says it is open, so what its agent asks waits in it first (hub-api lib/code-watch.ts). */
 const WATCH_MS = 15_000;
 
 export type { AgentQuote };
@@ -154,8 +155,9 @@ function useNow(active: boolean): number {
 }
 
 /**
- * While the thread is on screen it says so every few seconds: its agent's requests are then answered
- * here and stay out of Needs me. Hidden or closed, it says so once, and they go back there.
+ * While the thread is on screen it says so every few seconds: what its agent asks meanwhile waits here for
+ * 2 minutes before it also goes to Needs me. Hidden or closed, it says so once, and an ask still held goes to
+ * Needs me shortly unless the person is on the Agents tab (hub-api workspace/ask-timers.ts).
  */
 function useThreadWatch(threadId: string | null, visible: boolean) {
   const client = useQueryClient();
@@ -914,6 +916,7 @@ function AskCard({ decision, threadId, viewOnly }: { decision: AgentDecisionReco
         <span className="agent-ask-mark" aria-hidden>{question ? "?" : "!"}</span>
         <div className="min-w-0 flex-1">
           <div className="text-[13px] font-medium text-ink">{decision.title}</div>
+          <AskTimerLine decision={decision} className="mt-0.5 text-[11.5px] text-faint" />
           {!question && decision.detail.command ? <pre className="agent-term mt-1.5">{decision.detail.command}</pre> : null}
           {!question && decision.cwd ? <div className="mt-1 truncate font-mono text-[11.5px] text-faint">{decision.cwd}</div> : null}
         </div>

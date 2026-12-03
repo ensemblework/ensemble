@@ -13,16 +13,20 @@
  */
 import { z } from "zod";
 import type { FastifyInstance } from "fastify";
-import type { AgentDecision, NodeAgent, NodeRun, PrismaClient } from "@prisma/client";
+import type { NodeAgent, NodeRun, PrismaClient } from "@prisma/client";
 import { defineTool, toolOk, ToolBlockedError, type AnyHubTool, type ToolResult } from "../assistant/types.js";
 import { publishDevice } from "../devices/publish.js";
 import { closedRefusal, decideOnce, decisionBus } from "../lib/decisions.js";
 import { appendLedger } from "../lib/ledger.js";
 import { sseHub } from "../lib/sse.js";
 import { truncateText } from "../lib/text.js";
+import { questionRefusal } from "../lib/question-topics.js";
 import { recordSessionEvent, refreshSessionCards } from "./session-queue.js";
 import type { SessionToolScope } from "./sessions.js";
 import { crewRulesOf } from "./crew-rules.js";
+
+// Permissions, the scope, security, cost and anything destructive stay the owner's (lib/question-topics.ts).
+export { questionRefusal };
 
 export const QUOTE_SOURCES = ["owner", "mission", "step", "constraints", "default"] as const;
 export type QuoteSource = (typeof QUOTE_SOURCES)[number];
@@ -51,17 +55,6 @@ export function answersQuestions(node: Pick<NodeAgent, "autonomy">): boolean {
 const record = (value: unknown): Record<string, unknown> => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
 
-/** Choices no node makes for its owner, by what the question is about. */
-const NOT_A_FACT: Array<[string, RegExp]> = [
-  ["a permission", /\b(permissions?|permit|approve|approval|authori[sz]e|grant access|allow (me|you|it|us)|sudo|admin rights?)\b/i],
-  ["widening the scope", /\b(outside (the|this|your|its) (folder|repo|repository|project|scope)|(another|other) (folder|repo|repository|project)|expand(ing)? the scope|beyond the (task|scope|request)|out of scope)\b/i],
-  ["security", /\b(secrets?|passwords?|credentials?|tokens?|api[ -]?keys?|ssh[ -]?keys?|private keys?|security|vulnerab\w*|encrypt\w*|(disable|skip|bypass) (the )?(sandbox|checks?|tests?|lint\w*|hooks?|verification)|--no-verify|chmod)\b/i],
-  ["cost", /\b(costs?|costly|pay|paid|payment|price|pricing|billing|budget|purchase|buy|subscriptions?|credits?|spend\w*|expensive)\b/i],
-  ["something destructive", /\b(delete|deleting|remove|removing|drop|dropping|wipe|erase|destroy|overwrite|force[- ]?push|reset --hard|rm -rf|truncate|discard|revert|roll ?back|purge|deploy\w*|production|prod|publish\w*|release|merge|push(ing)? to)\b/i],
-  // What leaves the folder or changes the computer: a push, a commit, a sign-in, an install, an upload.
-  ["something that leaves the work or changes the computer", /\b(push(es|ed|ing)?|commit(s|ted|ting)?|sign(s|ed|ing)?[ -]?(in|on)|log(s|ged|ging)?[ -]?in|login|install\w*|uninstall\w*|publish\w*|upload\w*)\b/i],
-];
-
 /**
  * Whether a lead may answer a plan step's question with the agent's own suggestion (source `default`): only a
  * question that offers options, with the suggestion one of them. An open question is not settled by a guess.
@@ -70,22 +63,6 @@ export function defaultAnswerable(detail: Record<string, unknown>): boolean {
   const options = strings(detail.options);
   const recommended = typeof detail.recommended === "string" ? detail.recommended.trim().toLowerCase() : "";
   return Boolean(recommended) && options.some((option) => option.trim().toLowerCase() === recommended);
-}
-
-/**
- * Why a request is not a node's to answer, or null for a question of fact. Only questions (never a
- * permission), from an Ensemble run, not marked for confirmation, and not about permissions, the scope,
- * security, cost or anything destructive.
- */
-export function questionRefusal(row: Pick<AgentDecision, "event" | "source" | "title" | "detail">): string | null {
-  if (row.source !== "ensemble") return "It is not from one of your runs.";
-  if (row.event !== "question") return "It asks for a permission, which only your owner gives.";
-  const detail = record(row.detail);
-  if (detail.tier === "high_risk" || detail.tier === "run_branch_push" || detail.confirm === true) return "It needs your owner's own confirmation.";
-  const described = Array.isArray(detail.optionDetails) ? detail.optionDetails.map((item) => `${record(item).label ?? ""} ${record(item).description ?? ""}`) : [];
-  const text = [row.title, ...strings(detail.options), ...described].join("\n");
-  for (const [what, pattern] of NOT_A_FACT) if (pattern.test(text)) return `It is about ${what}, which only your owner decides.`;
-  return null;
 }
 
 /** Text compared word for word: letter case, quote marks and runs of white space do not matter; words do. */
