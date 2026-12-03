@@ -63,6 +63,17 @@ const ANSWERS = (team: unknown) => ({
   "/api/subscriptions": { computers: [{ id: "c1", name: "This Mac", local: true, online: true, agents: [{ id: "claude-code", via: "cli", version: "1", signedIn: true, models: [{ id: "sonnet", label: "Sonnet", isDefault: true }], checkedAt: at }] }] },
 });
 
+/** This Mac with Claude Code and Codex signed in; Codex's model takes low to high thinking. */
+const LEAD_COMPUTER = () => ({
+  computers: [{
+    id: "c1", name: "This Mac", local: true, online: true,
+    agents: [
+      { id: "claude-code", via: "cli", version: "1", signedIn: true, models: [{ id: "sonnet", label: "Sonnet", isDefault: true }], checkedAt: at },
+      { id: "codex", via: "cli", version: "1", signedIn: true, models: [{ id: "gpt-6.1-terra", label: "GPT-6.1 Terra", isDefault: true, efforts: ["low", "medium", "high"] }], checkedAt: at },
+    ],
+  }],
+});
+
 async function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const host = document.createElement("div");
@@ -306,9 +317,10 @@ test("in a space shared with you the composer has no Team chip", async () => {
   }
 });
 
-test("a new team thread starts on its lead role's agent, model and thinking, shown in the picker; turning the team off goes back", async () => {
+test("a new team thread starts on its lead role's agent, model and thinking, shown in the picker; turning the team off goes back; the person's own pick and other threads keep theirs", async () => {
   const answers = ANSWERS({ on: true, roleIds: ["lead", "b"] }) as Record<string, unknown>;
   answers["/api/roles"] = { roles: [role("lead", "Orchestrator", { leads: true, agent: "codex", model: "gpt-6.1-terra", effort: "high" }), role("b", "Builder"), role("r", "Reviewer")] };
+  answers[`/api/agent/threads/${OLD.id}`] = { thread: { id: OLD.id, title: OLD.title, place: PLACE, team: { on: false, roleIds: [] } }, turns: [turn("j-old")] };
   answers["/api/subscriptions"] = {
     computers: [{
       id: "c1", name: "This Mac", local: true, online: true,
@@ -337,10 +349,23 @@ test("a new team thread starts on its lead role's agent, model and thinking, sho
     assert.match(agent().textContent ?? "", /Sonnet/, "the team off: the person's own pick again");
     await teamSwitch();
     assert.match(agent().textContent ?? "", /GPT-6\.1 Terra/, "on again: the lead's");
+    // The thread reads its first turn back: it ran on the lead's agent, with the team on.
+    answers[`/api/agent/threads/${MADE.id}`] = { thread: { id: MADE.id, title: MADE.title, place: PLACE, team: { on: true, roleIds: ["lead", "b"] } }, turns: [turn("j-made", { title: MADE.title, instructions: "Plan the invoices", provider: "codex", model: "gpt-6.1-terra", reasoningEffort: "high" })] };
     await view.send("Plan the invoices");
-    const turn = fake.sent.find((call) => call.path === "/api/agent/assign")!.body;
-    assert.deepEqual([turn.engine, turn.model, turn.reasoningEffort], ["codex", "gpt-6.1-terra", "high"]);
-    assert.deepEqual(JSON.parse(window.localStorage.getItem("ensemble.code.agent") ?? "null"), { provider: "codex", model: "gpt-6.1-terra", effort: "high" }, "the thread's next messages stay on it");
+    const assigned = () => fake.sent.filter((call) => call.path === "/api/agent/assign").map((call) => [call.body.engine, call.body.model, call.body.reasoningEffort ?? null]);
+    assert.deepEqual(assigned(), [["codex", "gpt-6.1-terra", "high"]]);
+    assert.deepEqual(JSON.parse(window.localStorage.getItem("ensemble.code.agent") ?? "null"), { provider: "claude-code", model: "sonnet", effort: "default" }, "the person's own pick stays as they left it");
+    assert.match(agent().textContent ?? "", /GPT-6\.1 Terra/, "the thread's own, read from its turn");
+    await view.send("Start with the totals");
+    assert.deepEqual(assigned()[1], ["codex", "gpt-6.1-terra", "high"], "the thread's next message stays on it");
+
+    // An existing thread with no team, its last turn on Claude Code, keeps its agent.
+    const open = [...view.host.querySelectorAll<HTMLElement>("button, a")].find((node) => node.textContent?.includes("Fix the totals"))!;
+    await act(async () => open.click());
+    await view.settle();
+    assert.match(agent().textContent ?? "", /Sonnet/);
+    await view.send("Round the totals");
+    assert.deepEqual(assigned()[2], ["claude-code", "sonnet", null], "no handoff to an agent the person never picked");
   } finally {
     await view.done();
     fake.restore();
@@ -407,5 +432,73 @@ test("a pick in the agent picker wins over the lead role's agent for the new thr
   } finally {
     await view.done();
     fake.restore();
+  }
+});
+
+test("a pick made before the roles and the project's team have loaded is kept when they load", async () => {
+  const answers = ANSWERS({ on: true, roleIds: ["lead", "b"] }) as Record<string, unknown>;
+  answers["/api/roles"] = { roles: [role("lead", "Orchestrator", { leads: true, agent: "codex", model: "gpt-6.1-terra", effort: "high" }), role("b", "Builder"), role("r", "Reviewer")] };
+  answers["/api/subscriptions"] = LEAD_COMPUTER();
+  const fake = server(answers);
+  // The roles and the projects wait until released.
+  let release = () => undefined as void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const inner = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (/\/api\/(roles|agent\/projects)(\?|$)/.test(url.replace(/^https?:\/\/[^/]+/, ""))) await held;
+    return inner(input, init);
+  }) as typeof fetch;
+  const view = await mount();
+  const agent = () => [...view.host.querySelectorAll<HTMLButtonElement>('[data-picker="agent"]')].find((node) => !node.closest(".hidden"))!;
+  try {
+    window.localStorage.setItem("ensemble.code.agent", JSON.stringify({ provider: "codex", model: "gpt-6.1-terra", effort: "default" }));
+    // Billing shows from its thread before the projects load.
+    const group = view.host.querySelector<HTMLElement>('section[data-kind="project"][aria-label="Billing"]')!;
+    await act(async () => group.querySelector<HTMLButtonElement>('button[aria-label="New thread in Billing"]')!.click());
+    await view.settle();
+    assert.equal(view.chip(), null, "no roles yet");
+    await act(async () => agent().click());
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((node) => node.textContent?.includes("Claude Code"))!.click());
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((node) => node.textContent?.includes("Sonnet"))!.click());
+    await view.settle();
+    assert.match(agent().textContent ?? "", /Sonnet/);
+    release();
+    await view.settle();
+    assert.equal(view.chip()?.getAttribute("aria-label"), "Team, 1 role", "the project's team, with its lead on Codex");
+    assert.match(agent().textContent ?? "", /Sonnet/, "still the person's pick once the lead role's agent is known");
+    await view.send("Plan the invoices");
+    const turn = fake.sent.find((call) => call.path === "/api/agent/assign")!.body;
+    assert.deepEqual([turn.engine, turn.model], ["claude-code", "sonnet"]);
+  } finally {
+    release();
+    globalThis.fetch = inner;
+    await view.done();
+    fake.restore();
+  }
+});
+
+test("a new team thread whose lead role names a model or thinking that computer does not take says so and does not send", async () => {
+  for (const [lead, said] of [
+    [{ agent: "codex", model: "gpt-7-sol", effort: null }, /^Orchestrator runs on Codex with gpt-7-sol, which Codex on this (computer|server) does not offer\. Pick another agent here\./],
+    [{ agent: "codex", model: "gpt-6.1-terra", effort: "xhigh" }, /^Orchestrator runs gpt-6\.1-terra at xhigh effort, which Codex on this (computer|server) does not take for it \(it takes low, medium, high\)\. Pick another agent here\./],
+  ] as const) {
+    const answers = ANSWERS({ on: true, roleIds: ["lead", "b"] }) as Record<string, unknown>;
+    answers["/api/roles"] = { roles: [role("lead", "Orchestrator", { leads: true, ...lead }), role("b", "Builder"), role("r", "Reviewer")] };
+    answers["/api/subscriptions"] = LEAD_COMPUTER();
+    const fake = server(answers);
+    const view = await mount();
+    try {
+      const group = view.host.querySelector<HTMLElement>('section[data-kind="project"][aria-label="Billing"]')!;
+      await act(async () => group.querySelector<HTMLButtonElement>('button[aria-label="New thread in Billing"]')!.click());
+      await view.settle();
+      const note = [...view.host.querySelectorAll<HTMLElement>(".agent-below-note")].find((node) => !node.closest(".hidden"));
+      assert.match(note?.textContent ?? "", said);
+      await view.send("Plan the invoices");
+      assert.equal(fake.sent.filter((call) => call.path === "/api/agent/assign").length, 0, "nothing goes with the model or thinking left out");
+    } finally {
+      await view.done();
+      fake.restore();
+    }
   }
 });

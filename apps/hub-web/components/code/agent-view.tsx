@@ -102,7 +102,7 @@ import {
 } from "@/lib/code-agent";
 import { deviceDecisionView } from "@/lib/device-copy";
 import { AskTimerLine } from "@/components/needs-me/ask-timer";
-import { computerAgent, engineAssign, engineModel } from "@/lib/engine-models";
+import { computerAgent, engineAssign, engineModel, roleChoiceProblem } from "@/lib/engine-models";
 import { usePersistentState } from "@/lib/prefs";
 import { addQuote, composeMessage, quoteLines, QUOTE_MAX, type AgentQuote } from "@/lib/code-quote";
 import { defaultProfile, profileAgent, quickProfile } from "@/lib/run-profiles";
@@ -183,6 +183,11 @@ function useThreadWatch(threadId: string | null, visible: boolean) {
 
 /** "This computer" reads as "this computer" inside a sentence; a computer's own name stays as it is. */
 const inSentence = (place: string) => (/^This /.test(place) ? place.toLowerCase() : place);
+/** A model as its agent names it ("copilot::gpt-6.1-terra" is gpt-6.1-terra); empty for the agent's default. */
+const modelName = (model: string | null | undefined) => {
+  const name = model?.trim().split("::").pop()?.trim() ?? "";
+  return name === "default" ? "" : name;
+};
 
 const samePlace = (a: ThreadPlace, b: ThreadPlace) => (a.deviceId ?? null) === (b.deviceId ?? null) && (a.folder ?? null) === (b.folder ?? null);
 
@@ -251,6 +256,7 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
   const team = useMemo(() => (threadId ? (thread.data?.children ?? []) : []), [threadId, thread.data]);
   // Its roles' asks, answered here as in their own threads (docs/16 §9).
   const teamAsks = useMemo(() => (threadId ? (thread.data?.teamAsks ?? []) : []), [threadId, thread.data]);
+  const asksHere = useMemo(() => teamAsks.map((ask) => ask.thread.id), [teamAsks]);
   const teamAtWork = teamWorking(team);
   const round = useMemo(() => teamRound(thread.data?.wakes, teamAtWork), [thread.data?.wakes, teamAtWork]);
   const lead = threadId ? (thread.data?.thread.parent ?? null) : null;
@@ -437,6 +443,7 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
         inject={inject}
         suggestions={!turns.length && !threadId ? (place.folder ? FOLDER_SUGGESTIONS : NO_FOLDER_SUGGESTIONS) : null}
         lastAgent={last?.provider ?? null}
+        lastModel={last?.model ?? null}
         forking={Boolean(forkFrom)}
         onCancelFork={() => setForking(null)}
         quote={quote}
@@ -445,7 +452,7 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
         above={
           // A team works only in the person's own space: a space shared with them shows none.
           threadId && teamAtWork && !viewOnly ? (
-            <TeamStrip threadId={threadId} team={team} reports={thread.data?.reports ?? []} round={round} motion={visible} onOpen={(id) => onThread(id)} onNeeds={toAsk} />
+            <TeamStrip threadId={threadId} team={team} reports={thread.data?.reports ?? []} round={round} motion={visible} onOpen={(id) => onThread(id)} onNeeds={toAsk} asksHere={asksHere} />
           ) : null
         }
         onSend={send}
@@ -1320,6 +1327,7 @@ function Composer({
   inject,
   suggestions,
   lastAgent,
+  lastModel,
   forking,
   onCancelFork,
   quote,
@@ -1354,6 +1362,8 @@ function Composer({
   suggestions: string[] | null;
   /** The agent of the thread's latest turn: another one starts a new session with a handoff record. */
   lastAgent: string | null;
+  /** The model of the thread's latest turn, as its job keeps it. */
+  lastModel: string | null;
   /** The next message starts a new thread from a turn (Fork from here). */
   forking: boolean;
   onCancelFork: () => void;
@@ -1392,6 +1402,10 @@ function Composer({
   const [teamChoice, setTeamChoice] = useState<TeamChoice | null>(null);
   /** The team was changed here and is not yet the project's default. */
   const teamChanged = useRef(false);
+  /** An agent was picked here: it wins over the lead role's for this thread. */
+  const [ownPick, setOwnPick] = useState(false);
+  /** This thread's first message went on the lead role's agent, before its turn is read back. */
+  const [leadSent, setLeadSent] = useState(false);
   const shownThread = useRef(threadId);
   useEffect(() => {
     // A different thread starts from its own choices; a new one that just started keeps what was picked.
@@ -1399,6 +1413,8 @@ function Composer({
       setToolsChoice(null);
       setTeamChoice(null);
       teamChanged.current = false;
+      setOwnPick(false);
+      setLeadSent(false);
     }
     shownThread.current = threadId;
   }, [threadId]);
@@ -1422,11 +1438,14 @@ function Composer({
   const projectTeam = project ? (codeProjects.data?.projects.find((row) => row.id === project.id)?.team ?? null) : null;
   const team = teamChoice ?? threadTeam ?? (threadNew ? projectTeam : null) ?? TEAM_OFF;
   // A new thread working as a team starts on its lead role's agent, model and thinking when that role names one
-  // (docs/04 §8), shown in the picker: a pick there wins for the thread, and turning the team off goes back.
-  const leadDefault = threadNew && !threadChild ? leadChoice(team, roleList) : null;
-  const leadKey = leadDefault ? `${leadDefault.provider}:${leadDefault.model}:${leadDefault.effort}` : "";
-  const [ownPick, setOwnPick] = useState(false);
-  useEffect(() => setOwnPick(false), [leadKey, threadId]);
+  // (docs/04 §8), shown in the picker, and a team thread whose latest turn ran on it goes on with it: the thread's
+  // own choice, read from its turns, never saved as the person's pick that every thread reads. A pick here wins for
+  // the thread, and turning the team off goes back to the person's.
+  const leadRole = threadChild ? null : leadChoice(team, roleList);
+  const ranOnLead = leadRole && lastAgent
+    ? lastAgent === leadRole.provider && (!modelName(leadRole.model) || modelName(leadRole.model) === modelName(lastModel))
+    : leadSent;
+  const leadDefault = leadRole && (threadNew || ranOnLead) ? leadRole : null;
   const leading = Boolean(leadDefault) && !ownPick;
   const choice: AgentChoice | null = leading ? leadDefault : saved && isCodeEngine(saved.provider) ? saved : fallback;
   const pick = (next: AgentChoice | null) => {
@@ -1505,6 +1524,12 @@ function Composer({
   const computerName = computerRow?.name ?? placeInfo.deviceName ?? "this computer";
   const online = computerRow ? computerRow.online : true;
   const where = inSentence(computerName);
+  const leadName = teamLead(team, roleList)?.name ?? "The lead";
+  const leadLabel = leadDefault ? (ENGINE_LABELS[leadDefault.provider as CodeEngine] ?? leadDefault.provider) : "";
+  // The lead role's model or thinking that agent does not take there: said, as the server would refuse it, never dropped.
+  const leadModelProblem = leading && leadDefault && agent?.ready && isCodeEngine(leadDefault.provider)
+    ? roleChoiceProblem({ name: leadName, label: agent.label, where, agent: computerAgent(leadDefault.provider, subscriptions.data, deviceId, device?.capabilities), model: leadDefault.model, effort: leadDefault.effort })
+    : null;
   const blocker = viewOnly
     ? "View only: the space's owner sends messages here."
     : !places.length && !placesLoading
@@ -1515,10 +1540,12 @@ function Composer({
           ? `No coding agent is signed in on ${where}.`
           : leading && leadDefault && !agent?.ready && subscriptions.data
             ? // The lead role's agent is not there: said, never swapped for another.
-              `${teamLead(team, roleList)?.name ?? "The lead"} leads on ${agent?.label ?? ENGINE_LABELS[leadDefault.provider as CodeEngine] ?? leadDefault.provider}, which is ${agent?.note || "not set up"} on ${where}. Pick another agent here.`
-            : agent && !agent.ready
-              ? `${agent.label} is ${agent.note} on ${where}.`
-              : null;
+              `${leadName} leads on ${agent?.label ?? leadLabel}, which is ${agent?.note || "not set up"} on ${where}. Pick another agent here.`
+            : leadModelProblem
+              ? `${leadModelProblem} Pick another agent here.`
+              : agent && !agent.ready
+                ? `${agent.label} is ${agent.note} on ${where}.`
+                : null;
   // A turn in an agent's cloud takes no steer: it goes on there (stop following it to send another now).
   const cloudLive = Boolean(live?.cloudAgent);
   // An offline computer keeps the message queued until it is back: a note, not a stop.
@@ -1591,8 +1618,9 @@ function Composer({
     };
     setText("");
     setQuotes([]);
-    // The lead's agent stays the thread's for its next messages, as a pick here would.
-    if (leading && leadDefault) setSaved(leadDefault);
+    // The thread's next messages stay on the lead role's agent: its turns say so once read, and the person's own
+    // pick, which every thread reads, stays as it is.
+    if (leading) setLeadSent(true);
     if (sendsTeam) {
       // The thread shows what this turn carries until it reads it back.
       if (!teamChoice) setTeamChoice(team);
