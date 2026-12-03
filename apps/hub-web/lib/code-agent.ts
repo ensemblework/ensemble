@@ -42,14 +42,14 @@ function parsed(args: string): unknown {
 export function relativeIn(folder: string, path: string): string | null {
   const value = path.trim();
   if (!value || value.includes("\0")) return null;
-  const root = folder.replace(/\/+$/, "");
-  if (value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value)) {
-    if (!root || !value.startsWith(`${root}/`)) return null;
-    return value.slice(root.length + 1) || null;
-  }
-  if (value.startsWith("~")) return null;
-  const clean = value.replace(/^\.\//, "");
-  return clean.split("/").includes("..") ? null : clean;
+  let rest = value;
+  if (/^[\\/]/.test(value) || /^[A-Za-z]:[\\/]/.test(value)) {
+    const root = folder.replace(/[\\/]+$/, "");
+    if (!root || !value.startsWith(root) || !/^[\\/]/.test(value.slice(root.length))) return null;
+    rest = value.slice(root.length);
+  } else if (value.startsWith("~") || /^[A-Za-z]:/.test(value)) return null;
+  const parts = rest.split(/[\\/]/).filter((part) => part && part !== ".");
+  return parts.length && !parts.includes("..") ? parts.join("/") : null;
 }
 
 /** The file in the folder a tool call read or changed, when its input names one. */
@@ -333,11 +333,11 @@ export type IdeView = "editor" | "agent";
 
 /**
  * Where a thread (or a folder) opens: its folder in the IDE, or Code's home for a thread with no
- * folder. `thread` "new" starts a thread there, in `project` when one is named.
+ * folder. `thread` "new" starts a thread there, in `project` when one is named; `file` opens at `line`.
  */
-export function agentHref(place: { deviceId: string | null; folder: string | null }, options: { thread?: string | null; view?: IdeView; file?: string; project?: string | null } = {}): string {
+export function agentHref(place: { deviceId: string | null; folder: string | null }, options: { thread?: string | null; view?: IdeView; file?: string; line?: number; project?: string | null } = {}): string {
   const view = options.view ?? "agent";
-  const params = new URLSearchParams({ ...(place.deviceId ? { device: place.deviceId } : {}), ...(place.folder ? { repo: place.folder } : {}), view, ...(options.thread ? { thread: options.thread } : {}), ...(options.project ? { project: options.project } : {}), ...(options.file ? { file: options.file } : {}) });
+  const params = new URLSearchParams({ ...(place.deviceId ? { device: place.deviceId } : {}), ...(place.folder ? { repo: place.folder } : {}), view, ...(options.thread ? { thread: options.thread } : {}), ...(options.project ? { project: options.project } : {}), ...(options.file ? { file: options.file } : {}), ...(options.file && options.line && options.line > 0 ? { line: String(Math.floor(options.line)) } : {}) });
   return place.folder ? `/code/review?${params.toString()}` : `/code?${params.toString()}`;
 }
 
