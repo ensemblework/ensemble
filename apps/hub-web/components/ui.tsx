@@ -50,13 +50,16 @@ export function PageHeader({
   title,
   description,
   actions,
+  keepActions = false,
 }: {
   title: string;
   description?: React.ReactNode;
   actions?: React.ReactNode;
+  /** Keeps the actions beside the title on a phone instead of under it (one short button). */
+  keepActions?: boolean;
 }) {
   return (
-    <div className="page-head">
+    <div className={cx("page-head", keepActions && "page-head-keep")}>
       <div className="min-w-0">
         <h1 className="display text-[32px] leading-none">{title}</h1>
         {description ? <div className="mt-2 max-w-2xl text-[14px] leading-5 text-muted">{description}</div> : null}
@@ -359,16 +362,19 @@ export function Tabs<T extends string>({
   onChange,
   label = "Sections",
   panelId,
+  stretch = false,
 }: {
   label?: string;
   panelId?: string;
   tabs: Array<{ id: T; label: string; badge?: number }>;
   value: T;
   onChange: (value: T) => void;
+  /** Below `md` the tabs share the full width. */
+  stretch?: boolean;
 }) {
   const id = useId();
   return (
-    <div aria-label={label} className="mb-6 inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-xl bg-raised p-1" role="tablist">
+    <div aria-label={label} className={cx("mb-6 inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-xl bg-raised p-1", stretch && "max-md:flex max-md:w-full")} role="tablist">
       {tabs.map((tab) => (
         <button
           key={tab.id}
@@ -388,8 +394,10 @@ export function Tabs<T extends string>({
             (event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next])?.focus();
           }}
           onClick={() => onChange(tab.id)}
+          aria-label={tab.badge ? `${tab.label} ${tab.badge}` : undefined}
           className={cx(
             "shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-[13px] transition-colors",
+            stretch && "max-md:flex-1",
             value === tab.id ? "bg-panel font-medium text-ink shadow-sm" : "text-muted hover:text-ink",
           )}
         >
@@ -434,6 +442,8 @@ export function Popover({
   className,
   fill = false,
   maxHeight = 340,
+  scrollInside = false,
+  onClose,
 }: {
   trigger: (open: boolean, toggle: () => void) => React.ReactNode;
   children: (close: () => void) => React.ReactNode;
@@ -443,6 +453,10 @@ export function Popover({
   fill?: boolean;
   /** The tallest the panel grows before it scrolls. */
   maxHeight?: number;
+  /** The panel is a column that never scrolls: its content scrolls a part of itself, so a head and foot stay in view. */
+  scrollInside?: boolean;
+  /** The panel closed, however (Escape, a click elsewhere, a pick, the trigger going away). */
+  onClose?: () => void;
 }) {
   const owner = useContext(ModalScope);
   const codeLayer = useContext(CodeLayer);
@@ -514,9 +528,17 @@ export function Popover({
     const panel = panelRef.current;
     if (!open || !visible || !panel || panel.contains(document.activeElement)) return;
     const items = Array.from(panel.querySelectorAll<HTMLElement>(POPOVER_FOCUSABLE));
-    (items.find((node) => node.matches("input, textarea, select")) ?? items[0])?.focus({ preventScroll: true });
+    // A panel may name its first control (`data-autofocus` on it or around it), so focus skips an ⓘ before it.
+    const named = panel.querySelector<HTMLElement>("[data-autofocus]");
+    const first = named?.matches(POPOVER_FOCUSABLE) ? named : named?.querySelector<HTMLElement>(POPOVER_FOCUSABLE);
+    (first ?? items.find((node) => node.matches("input, textarea, select")) ?? items[0])?.focus({ preventScroll: true });
   }, [open, visible]);
   const wasOpen = useRef(false);
+  const closed = useRef(onClose);
+  closed.current = onClose;
+  useEffect(() => () => {
+    if (wasOpen.current) closed.current?.();
+  }, []);
   useLayoutEffect(() => {
     if (open) {
       wasOpen.current = true;
@@ -524,6 +546,7 @@ export function Popover({
     }
     if (!wasOpen.current) return;
     wasOpen.current = false;
+    closed.current?.();
     // Focus left with the panel (Escape, a picked item). A click elsewhere keeps its own focus.
     const active = document.activeElement;
     if (active && active !== document.body) return;
@@ -539,7 +562,7 @@ export function Popover({
               data-popover=""
               data-modal-owner={owner}
               {...codeLayerProps(codeLayer)}
-              className="pop-in overflow-auto rounded-lg bg-raised p-1 shadow-pop"
+              className={cx("pop-in rounded-lg bg-raised p-1 shadow-pop", scrollInside ? "flex flex-col overflow-hidden" : "overflow-auto")}
               style={{
                 position: "fixed",
                 top: box?.top ?? 0,
