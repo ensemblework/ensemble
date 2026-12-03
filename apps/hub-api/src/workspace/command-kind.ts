@@ -84,10 +84,13 @@ function segmentKind(argv: string[], cwd: string): string | null {
   return operands.length ? [shown, ...operands].join(" ") : null;
 }
 
-/** The command's kind, or null when only the very same command is covered (inline code, a variable, another computer). */
+/**
+ * The command's kind, or null when only the very same command is covered (inline code, a variable, another computer, a
+ * command the shell may read otherwise than its parse: shell-parse.ts `unsure`).
+ */
 export function commandKind(command: string, root: string): string | null {
   const segments = parseShell(command, root).filter((segment) => segment.argv.length);
-  if (!segments.length || segments.some((segment) => segment.assigned)) return null;
+  if (!segments.length || segments.some((segment) => segment.assigned || segment.unsure)) return null;
   const kinds: string[] = [];
   for (const segment of segments) {
     const kind = segmentKind(segment.argv, segment.cwd);

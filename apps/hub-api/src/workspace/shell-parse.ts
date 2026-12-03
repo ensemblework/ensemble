@@ -3,10 +3,12 @@
  * programs it runs, the folder each one runs in (`cd dir && …`), and the files it redirects to.
  * Quotes are honoured before anything is split, so `node -e 'a; b'` is one program and the code
  * inside it is not read as paths. Heredoc bodies, comments and fd duplications (`2>&1`) are skipped;
- * `$(…)` and backtick commands are read as commands of their own.
+ * `$(…)`, `${ …; }` and backtick commands are read as commands of their own, also inside double
+ * quotes and arithmetic. Where the shell could read the text otherwise than this, nothing is skipped
+ * and every segment is marked `unsure`.
  */
-import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { homedir, userInfo } from "node:os";
+import { dirname, join, resolve } from "node:path";
 
 export type ShellSegment = {
   argv: string[];
@@ -26,6 +28,13 @@ export type ShellSegment = {
    * become an option of the program (workspace/tools.ts `segmentReadsOnly` looks).
    */
   globs?: Array<{ index: number; pattern: string }>;
+  /**
+   * The shell may read the command otherwise than this parse: it has a here-document, a carriage return outside
+   * quotes, a `~-`, or text this cannot follow as the shell does (arithmetic holding quotes or `;`, a quote, a
+   * substitution or a here-document that never ends). Set on every segment of such a command, so no gate takes any
+   * part of it as only reading (workspace/tools.ts `segmentReadsOnly`, engines/judge.ts `quietCommand`, command-kind.ts).
+   */
+  unsure?: boolean;
 };
 
 /** A glob pattern's own text for `text` the shell took literally (quoted or escaped): its glob characters escaped. */
@@ -115,33 +124,39 @@ const VALUE_OPTIONS: Record<string, ReadonlySet<string>> = {
 };
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
 
-/** The index of the `)` that closes the `(` at `open`, quotes respected; the end of the text when there is none. */
-function closing(text: string, open: number): number {
-  let depth = 0;
-  let quote: string | null = null;
-  for (let index = open; index < text.length; index += 1) {
-    const char = text[index]!;
-    if (quote) {
-      if (char === "\\" && quote === '"') index += 1;
-      else if (char === quote) quote = null;
-      continue;
-    }
-    if (char === "'" || char === '"') quote = char;
-    else if (char === "(") depth += 1;
-    else if (char === ")") {
-      depth -= 1;
-      if (depth === 0) return index;
-    }
+/** This account's name, for `~name`; null where the system has none for it. */
+const ACCOUNT = (() => {
+  try {
+    return userInfo().username;
+  } catch {
+    return null;
   }
-  return text.length;
+})();
+
+/** The home folder `~name` names: this account's own, else the folder beside it that would hold that account's. */
+function accountHome(name: string, home: string): string {
+  if (name === ACCOUNT) return home;
+  if (name === "root") return process.platform === "darwin" ? "/var/root" : "/root";
+  return join(dirname(home), name);
 }
 
-/** `$HOME`, `${HOME}` and a leading `~` as the home folder; other variables stay as written. */
-export function expandWord(word: string, home = homedir()): string {
-  const expanded = word.replace(/^\$\{HOME\}|^\$HOME(?![A-Za-z0-9_])/, home);
-  if (expanded === "~") return home;
-  if (expanded.startsWith("~/")) return `${home}${expanded.slice(1)}`;
-  return expanded;
+/**
+ * The home and working folders in a word, as the shell expands them: `$HOME` and `${HOME}` anywhere, and `$PWD` and
+ * `${PWD}` when `cwd` is given; a leading `~` (the home folder), `~name` (that account's home folder) or `~+` (the
+ * folder the command runs in). Other variables stay as written. Quoting is not known here, so a quoted `'~/x'` is
+ * expanded too: a check sees the more protected path.
+ */
+export function expandWord(word: string, home = homedir(), cwd?: string): string {
+  let expanded = word.replace(/\$\{HOME\}|\$HOME(?![A-Za-z0-9_])/g, () => home);
+  if (cwd !== undefined) expanded = expanded.replace(/\$\{PWD\}|\$PWD(?![A-Za-z0-9_])/g, () => cwd);
+  const tilde = /^~([^/\\]*)(?=[/\\]|$)/.exec(expanded);
+  if (!tilde) return expanded;
+  const name = tilde[1]!;
+  const rest = expanded.slice(tilde[0].length);
+  if (name === "") return `${home}${rest}`;
+  if (name === "+") return cwd === undefined ? expanded : `${cwd}${rest}`;
+  if (name === "-" || !/^[A-Za-z0-9._][A-Za-z0-9._-]*$/.test(name)) return expanded;
+  return `${accountHome(name, home)}${rest}`;
 }
 
 /**
@@ -184,9 +199,61 @@ function envSplits(words: string[]): boolean {
   return at >= 0 && words.slice(at + 1).some((word) => word === "-S" || /^-S./.test(word) || word.startsWith("--split-string"));
 }
 
+
+/** The escapes of `$'…'` that stand for one character. */
+const ANSI_ESCAPES: Record<string, string> = { a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", "\\": "\\", "'": "'", '"': '"', "?": "?" };
+
+/**
+ * `$'…'` from `from` (just after its `'`): the text with its escapes decoded as bash decodes them (`\n`, `\x41`, `\101`,
+ * `\u00e9`, `\cA`, `\'`), cut at a NUL as the shell cuts it, and the index of its closing `'` (the text's length when
+ * it never comes).
+ */
+function ansiQuoted(command: string, from: number): { text: string; end: number } {
+  let text = "";
+  let at = from;
+  for (; at < command.length && command[at] !== "'"; at += 1) {
+    const char = command[at]!;
+    if (char !== "\\" || at + 1 >= command.length) {
+      text += char;
+      continue;
+    }
+    const next = command[(at += 1)]!;
+    if (next in ANSI_ESCAPES) text += ANSI_ESCAPES[next];
+    else if (/[0-7]/.test(next)) {
+      const more = /^[0-7]{0,2}/.exec(command.slice(at + 1, at + 3))![0];
+      at += more.length;
+      text += String.fromCharCode(parseInt(next + more, 8) & 0xff);
+    } else if (next === "x" || next === "u" || next === "U") {
+      const hex = /^[0-9A-Fa-f]*/.exec(command.slice(at + 1, at + 1 + (next === "x" ? 2 : next === "u" ? 4 : 8)))![0];
+      at += hex.length;
+      const code = hex ? parseInt(hex, 16) : -1;
+      text += code < 0 ? `\\${next}` : code <= 0x10ffff ? String.fromCodePoint(code) : "";
+    } else if (next === "c" && at + 1 < command.length) text += String.fromCharCode(command[(at += 1)]!.charCodeAt(0) & 0x1f);
+    else text += `\\${next}`;
+  }
+  const nul = text.indexOf("\0");
+  return { text: nul < 0 ? text : text.slice(0, nul), end: at };
+}
+
+/** What one reading of a command shares with the readings of the commands inside it. */
+type Reading = { home: string; unsure: boolean };
+
 export function parseShell(command: string, root: string, home = homedir()): ShellSegment[] {
+  const reading: Reading = { home, unsure: false };
+  const { segments } = readCommands(command, 0, root, reading, null);
+  return reading.unsure ? segments.map((segment) => ({ ...segment, unsure: true })) : segments;
+}
+
+/**
+ * Reads `command` from `start` as commands run in `root`: their segments, then those of the commands found inside
+ * them. With `until`, the text is the body of a command substitution (`$(…)`, `${ …; }`) and the reading stops at the
+ * `)` or `}` that ends it: `end` is that index, or the text's length when it never comes.
+ */
+function readCommands(command: string, start: number, root: string, reading: Reading, until: ")" | "}" | null): { segments: ShellSegment[]; end: number } {
+  const { home } = reading;
   const segments: ShellSegment[] = [];
-  const nested: Array<{ text: string; cwd: string }> = [];
+  /** The segments of the commands found inside this text (substitutions, `bash -c` scripts), in the order found. */
+  const inner: ShellSegment[] = [];
   let cwd = root;
   let words: string[] = [];
   let redirects: ShellSegment["redirects"] = [];
@@ -195,25 +262,22 @@ export function parseShell(command: string, root: string, home = homedir()): She
   let pattern = "";
   let patterns: Array<string | null> = [];
   let inWord = false;
-  let redirect: { write: boolean } | "skip" | "heredoc" | null = null;
-  const heredocs: Array<{ end: string; tabs: boolean }> = [];
+  /** Part of the word was quoted or escaped: it is no descriptor number, and as a here-document's delimiter the body is taken as written. */
+  let quoted = false;
+  let redirect: { write: boolean; dup?: boolean } | "skip" | "heredoc" | null = null;
+  const heredocs: Array<{ end: string; tabs: boolean; quoted: boolean }> = [];
   let heredocTabs = false;
+  /** Subshells and groups opened here and not closed yet: their `)` or `}` does not end the substitution being read. */
+  let parens = 0;
+  let braces = 0;
+  /** `case … in` statements open here, whether a pattern (which a `)` ends) comes next, and a `case x` waiting for its `in` on the next line. */
+  let cases = 0;
+  let casePattern = false;
+  let caseWord = false;
 
-  const pushWord = () => {
-    if (!inWord) return;
-    if (redirect === "heredoc") heredocs.push({ end: word, tabs: heredocTabs });
-    else if (redirect && redirect !== "skip") redirects.push({ path: expandWord(word, home), write: redirect.write });
-    else if (!redirect) {
-      words.push(word);
-      patterns.push(hasGlob(pattern) ? pattern : null);
-    }
-    redirect = null;
-    word = "";
-    pattern = "";
-    inWord = false;
-  };
-  const endSegment = () => {
-    pushWord();
+  const readText = (text: string, at: string) => inner.push(...readCommands(text, 0, at, reading, null).segments);
+
+  const flush = () => {
     redirect = null;
     const argv = programArgv(words);
     const front = words.slice(0, words.length - argv.length);
@@ -228,68 +292,271 @@ export function parseShell(command: string, root: string, home = homedir()): She
       // `bash -c '…'` (or -lc, sh, zsh): the script is shell too, read as commands of its own.
       if (name && SHELLS.has(name)) {
         const flag = argv.findIndex((arg, index) => index > 0 && /^-[a-z]*c[a-z]*$/.test(arg));
-        if (flag > 0 && argv[flag + 1]) nested.push({ text: argv[flag + 1]!, cwd });
+        if (flag > 0 && argv[flag + 1]) readText(argv[flag + 1]!, cwd);
       }
       if (name === "cd" || name === "pushd") {
         const target = argv.slice(1).find((arg) => !arg.startsWith("-"));
         if (!target) cwd = home;
-        else if (target !== "-") cwd = resolve(cwd, expandWord(target, home));
+        else if (target !== "-") cwd = resolve(cwd, expandWord(target, home, cwd));
       } else if (name === "popd") cwd = root;
     }
+    if (words.length) caseWord = words.length === 2 && words[0] === "case";
     words = [];
     patterns = [];
     redirects = [];
   };
+  const pushWord = () => {
+    if (!inWord) return;
+    // `~-` is the folder the shell was in before, which is not known here.
+    if (/^~-([\\/]|$)/.test(word)) reading.unsure = true;
+    if (redirect === "heredoc") heredocs.push({ end: word, tabs: heredocTabs, quoted });
+    else if (redirect && redirect !== "skip") {
+      // After `>&` or `<&`, a number or `-` copies or closes a descriptor (`2>&1`, `>&-`); any other word is a file: `>&out.txt` writes it.
+      if (!redirect.dup || !/^(\d+-?|-)$/.test(word)) redirects.push({ path: expandWord(word, home, cwd), write: redirect.write });
+    } else if (!redirect) {
+      if (!words.length && word === "esac" && cases) {
+        cases -= 1;
+        casePattern = false;
+      }
+      words.push(word);
+      patterns.push(hasGlob(pattern) ? pattern : null);
+      // `case x in` (its `in` may start the next line): a pattern comes next, which its `)` ends.
+      if ((words.length === 3 && words[0] === "case" && word === "in") || (caseWord && words.length === 1 && word === "in")) {
+        if (words.length === 1) words = [];
+        cases += 1;
+        word = "";
+        pattern = "";
+        inWord = false;
+        quoted = false;
+        flush();
+        casePattern = true;
+        return;
+      }
+    }
+    redirect = null;
+    word = "";
+    pattern = "";
+    inWord = false;
+    quoted = false;
+  };
+  const endSegment = () => {
+    pushWord();
+    flush();
+  };
+  const finish = (end: number) => {
+    // A here-document whose body never came: the shell reads what follows otherwise.
+    if (heredocs.length) reading.unsure = true;
+    return { segments: [...segments, ...inner], end };
+  };
+  /**
+   * Past the bodies of the here-documents the line just ended started, from `from`: the index before what follows them.
+   * A line of an unquoted delimiter's body that ends in an unescaped backslash goes on into the next, as the shell reads
+   * it (`EO\` and `F` end a body as `EOF`). When a body never ends, nothing is skipped: the text after the line is read as
+   * commands, and the command is unsure.
+   */
   const skipHeredocs = (from: number): number => {
     let index = from;
     for (const doc of heredocs) {
-      for (;;) {
-        if (index >= command.length) return index;
-        const end = command.indexOf("\n", index);
-        const line = command.slice(index, end < 0 ? command.length : end);
+      let found = false;
+      while (index < command.length && !found) {
+        let end = command.indexOf("\n", index);
+        let line = command.slice(index, end < 0 ? command.length : end);
+        while (!doc.quoted && end >= 0 && /(^|[^\\])(\\\\)*\\$/.test(line)) {
+          const next = command.indexOf("\n", end + 1);
+          line = line.slice(0, -1) + command.slice(end + 1, next < 0 ? command.length : next);
+          end = next;
+        }
         index = end < 0 ? command.length : end + 1;
-        if ((doc.tabs ? line.replace(/^\t+/, "") : line) === doc.end) break;
+        found = (doc.tabs ? line.replace(/^\t+/, "") : line) === doc.end;
+      }
+      if (!found) {
+        heredocs.length = 0;
+        reading.unsure = true;
+        return from - 1;
       }
     }
     heredocs.length = 0;
     return index - 1;
   };
+  /**
+   * Double-quoted text from `from` (just after its `"`): the text the shell makes of it, and the index of its closing `"`
+   * (the text's length when it never comes). Substitutions in it still run: their commands are read into `inner`.
+   */
+  const doubleQuoted = (from: number, at: string): { text: string; end: number } => {
+    let text = "";
+    let index = from;
+    while (index < command.length && command[index] !== '"') {
+      const char = command[index]!;
+      if (char === "\\" && index + 1 < command.length && '"\\$`\n'.includes(command[index + 1]!)) {
+        if (command[index + 1] !== "\n") text += command[index + 1];
+        index += 2;
+        continue;
+      }
+      if (char === "$" || char === "`") {
+        const end = expansion(index, at, true);
+        if (end >= 0) {
+          text += char === "`" ? "`…`" : command.slice(index, end + 1);
+          index = end + 1;
+          continue;
+        }
+      }
+      text += char;
+      index += 1;
+    }
+    if (index >= command.length) reading.unsure = true;
+    return { text, end: Math.min(index, command.length) };
+  };
+  /**
+   * Arithmetic from `from` to the `)` (the first of `))`) or `]` that ends it, as the shell finds it: quotes, escapes and
+   * the substitutions in it taken whole, their commands read into `inner`. -1 when it never ends. What arithmetic never
+   * holds (a quote, a backslash, `;`, a new line, a comment) may make the shell end it elsewhere: then the command is
+   * unsure and the text is read as commands too, so nothing in it is skipped.
+   */
+  const arithmetic = (from: number, close: ")" | "]", at: string): number => {
+    const open = close === ")" ? "(" : "[";
+    let depth = 0;
+    let odd = false;
+    for (let index = from; index < command.length; index += 1) {
+      const char = command[index]!;
+      if (char === "\\") {
+        odd = true;
+        index += 1;
+        continue;
+      }
+      if (char === "'") {
+        odd = true;
+        const end = command.indexOf("'", index + 1);
+        if (end < 0) return -1;
+        index = end;
+        continue;
+      }
+      if (char === '"') {
+        odd = true;
+        index = doubleQuoted(index + 1, at).end;
+        continue;
+      }
+      if (char === "$" || char === "`") {
+        const end = expansion(index, at, false);
+        if (end >= 0) {
+          index = end;
+          continue;
+        }
+      }
+      if (char === ";" || char === "\n" || char === "\r" || (char === "#" && !/[A-Za-z0-9_$]/.test(command[index - 1] ?? ""))) odd = true;
+      if (char === open) depth += 1;
+      else if (char === close) {
+        if (depth > 0) {
+          depth -= 1;
+          continue;
+        }
+        if (odd) {
+          reading.unsure = true;
+          readText(command.slice(from, index), at);
+        }
+        return index;
+      }
+    }
+    return -1;
+  };
+  /** `${…}` outside double quotes, from `from` (just after `${`) to its `}`: quotes, escapes and the substitutions in it taken whole. -1 when it never ends. */
+  const braceEnd = (from: number, at: string): number => {
+    for (let index = from; index < command.length; index += 1) {
+      const char = command[index]!;
+      if (char === "\\") index += 1;
+      else if (char === "'") {
+        const end = command.indexOf("'", index + 1);
+        if (end < 0) return -1;
+        index = end;
+      } else if (char === '"') index = doubleQuoted(index + 1, at).end;
+      else if (char === "$" && command[index + 1] === "'") index = ansiQuoted(command, index + 2).end;
+      else if (char === "$" || char === "`") {
+        const end = expansion(index, at, false);
+        if (end >= 0) index = end;
+      } else if (char === "}") return index;
+    }
+    return -1;
+  };
+  /**
+   * The expansion or command at `index` (`$(…)`, `$((…))`, `$[…]`, `${…}`, `${ …; }`, a backtick command), ended where
+   * the shell ends it: the index of its last character, with the commands it runs read into `inner`. -1 when `index`
+   * starts none (`$name`, a lone `$`). In double quotes a `${…}` is left as text, so the quote ends at its first `"`.
+   */
+  const expansion = (index: number, at: string, inQuotes: boolean): number => {
+    if (command[index] === "`") {
+      let end = index + 1;
+      while (end < command.length && command[end] !== "`") end += command[end] === "\\" ? 2 : 1;
+      if (end >= command.length) {
+        reading.unsure = true;
+        end = command.length;
+      }
+      readText(command.slice(index + 1, end).replace(/\\([$`\\])/g, "$1"), at);
+      return end;
+    }
+    if (command[index] !== "$") return -1;
+    const next = command[index + 1];
+    if (next === "(") {
+      // `$((…))` is arithmetic, unless what closes it is not `))`: `$((a) )` is a command substitution of a subshell.
+      if (command[index + 2] === "(") {
+        const saved = { inner: inner.length, unsure: reading.unsure };
+        const end = arithmetic(index + 3, ")", at);
+        if (end >= 0 && command[end + 1] === ")") return end + 1;
+        inner.length = saved.inner;
+        reading.unsure = saved.unsure;
+      }
+      const body = readCommands(command, index + 2, at, reading, ")");
+      inner.push(...body.segments);
+      return body.end;
+    }
+    if (next === "[") {
+      const end = arithmetic(index + 2, "]", at);
+      if (end < 0) reading.unsure = true;
+      return end;
+    }
+    if (next === "{") {
+      // `${ …; }` and `${| …; }` run commands (bash 5.3).
+      if (/^[ \t\n|]/.test(command[index + 2] ?? "")) {
+        const body = readCommands(command, index + (command[index + 2] === "|" ? 3 : 2), at, reading, "}");
+        inner.push(...body.segments);
+        return body.end;
+      }
+      if (inQuotes) return -1;
+      const end = braceEnd(index + 2, at);
+      if (end < 0) reading.unsure = true;
+      return end;
+    }
+    return -1;
+  };
 
-  for (let index = 0; index < command.length; index += 1) {
+  for (let index = start; index < command.length; index += 1) {
     const char = command[index]!;
     if (char === "'") {
       const end = command.indexOf("'", index + 1);
-      const quoted = command.slice(index + 1, end < 0 ? command.length : end);
-      word += quoted;
-      pattern += literalGlob(quoted);
+      if (end < 0) reading.unsure = true;
+      const text = command.slice(index + 1, end < 0 ? command.length : end);
+      word += text;
+      pattern += literalGlob(text);
       inWord = true;
+      quoted = true;
       index = end < 0 ? command.length : end;
       continue;
     }
-    if (char === '"') {
-      let cursor = index + 1;
-      while (cursor < command.length && command[cursor] !== '"') {
-        const here = command[cursor]!;
-        if (here === "\\" && cursor + 1 < command.length && '"\\$`\n'.includes(command[cursor + 1]!)) {
-          word += command[cursor + 1];
-          pattern += literalGlob(command[cursor + 1]!);
-          cursor += 2;
-          continue;
-        }
-        if (here === "$" && command[cursor + 1] === "(") {
-          const close = closing(command, cursor + 1);
-          nested.push({ text: command.slice(cursor + 2, close), cwd });
-          word += command.slice(cursor, close + 1);
-          pattern += literalGlob(command.slice(cursor, close + 1));
-          cursor = close + 1;
-          continue;
-        }
-        word += here;
-        pattern += literalGlob(here);
-        cursor += 1;
-      }
+    if (char === "$" && command[index + 1] === "'") {
+      const { text, end } = ansiQuoted(command, index + 2);
+      if (end >= command.length) reading.unsure = true;
+      word += text;
+      pattern += literalGlob(text);
       inWord = true;
-      index = cursor;
+      quoted = true;
+      index = end;
+      continue;
+    }
+    if (char === '"') {
+      const { text, end } = doubleQuoted(index + 1, cwd);
+      word += text;
+      pattern += literalGlob(text);
+      inWord = true;
+      quoted = true;
+      index = end;
       continue;
     }
     if (char === "\\" && index + 1 < command.length) {
@@ -297,28 +564,21 @@ export function parseShell(command: string, root: string, home = homedir()): She
         word += command[index + 1];
         pattern += literalGlob(command[index + 1]!);
         inWord = true;
+        quoted = true;
       }
       index += 1;
       continue;
     }
-    if (char === "$" && command[index + 1] === "(") {
-      const close = closing(command, index + 1);
-      // $((arithmetic)) is not a command.
-      if (command[index + 2] !== "(") nested.push({ text: command.slice(index + 2, close), cwd });
-      word += command.slice(index, close + 1);
-      pattern += literalGlob(command.slice(index, close + 1));
-      inWord = true;
-      index = close;
-      continue;
-    }
-    if (char === "`") {
-      const end = command.indexOf("`", index + 1);
-      nested.push({ text: command.slice(index + 1, end < 0 ? command.length : end), cwd });
-      word += "`…`";
-      pattern += "`…`";
-      inWord = true;
-      index = end < 0 ? command.length : end;
-      continue;
+    if (char === "$" || char === "`") {
+      const end = expansion(index, cwd, false);
+      if (end >= 0) {
+        const text = char === "`" ? "`…`" : command.slice(index, end + 1);
+        word += text;
+        pattern += literalGlob(text);
+        inWord = true;
+        index = end;
+        continue;
+      }
     }
     if (char === "#" && !inWord) {
       const end = command.indexOf("\n", index);
@@ -330,13 +590,15 @@ export function parseShell(command: string, root: string, home = homedir()): She
       if (heredocs.length) index = skipHeredocs(index + 1);
       continue;
     }
-    if (char === " " || char === "\t" || char === "\r") {
+    if (char === " " || char === "\t") {
       pushWord();
       continue;
     }
+    // A carriage return is part of a word to the shell, not a space: `ls\r` runs a program named so.
+    if (char === "\r") reading.unsure = true;
     if (char === ">" || char === "<") {
       // A word of digits right before it is a file descriptor: `2>`.
-      if (inWord && /^\d+$/.test(word)) {
+      if (inWord && !quoted && /^\d+$/.test(word)) {
         word = "";
         pattern = "";
         inWord = false;
@@ -350,15 +612,22 @@ export function parseShell(command: string, root: string, home = homedir()): She
           heredocTabs = command[index + 1] === "-";
           if (heredocTabs) index += 1;
           redirect = "heredoc";
+          // A reader never needs one, and its body is text the shell skips: no gate takes the command as only reading.
+          reading.unsure = true;
         }
         continue;
       }
+      // `<>` opens the file to read and write, making it when it is missing.
+      if (char === "<" && command[index + 1] === ">") {
+        index += 1;
+        redirect = { write: true };
+        continue;
+      }
       const write = char === ">";
-      if (command[index + 1] === ">" || command[index + 1] === "|") index += 1;
-      // `>&2`, `2>&1`, `<&0`: a descriptor, not a file.
+      if (write && (command[index + 1] === ">" || command[index + 1] === "|")) index += 1;
       if (command[index + 1] === "&") {
         index += 1;
-        redirect = "skip";
+        redirect = { write, dup: true };
         continue;
       }
       redirect = { write };
@@ -370,13 +639,61 @@ export function parseShell(command: string, root: string, home = homedir()): She
       redirect = { write: true };
       continue;
     }
-    if (char === ";" || char === "|" || char === "&" || char === "(" || char === ")") {
+    if (char === "(") {
+      // A case pattern's optional `(`.
+      if (casePattern && !inWord && !words.length) continue;
+      // `((…))` is arithmetic, where `<<` shifts and starts no here-document; `((a) )` is two subshells.
+      if (command[index + 1] === "(" && !inWord) {
+        const saved = { inner: inner.length, unsure: reading.unsure };
+        const end = arithmetic(index + 2, ")", cwd);
+        if (end >= 0 && command[end + 1] === ")") {
+          pushWord();
+          words.push("((");
+          patterns.push(null);
+          index = end + 1;
+          continue;
+        }
+        inner.length = saved.inner;
+        reading.unsure = saved.unsure;
+      }
+      parens += 1;
       endSegment();
-      if ((char === "&" || char === "|" || char === ";") && command[index + 1] === char) index += 1;
+      continue;
+    }
+    if (char === ")") {
+      // The word before it first: an `esac` there ends the case.
+      pushWord();
+      if (casePattern) {
+        endSegment();
+        casePattern = false;
+        continue;
+      }
+      if (until === ")" && !parens) {
+        endSegment();
+        return finish(index);
+      }
+      if (parens) parens -= 1;
+      endSegment();
+      continue;
+    }
+    if (char === ";" || char === "|" || char === "&") {
+      endSegment();
+      // `;;`, `;&` and `;;&` end a case's item: a pattern comes next.
+      if (char === ";" && cases && (command[index + 1] === ";" || command[index + 1] === "&")) {
+        casePattern = true;
+        index += command[index + 1] === ";" && command[index + 2] === "&" ? 2 : 1;
+        continue;
+      }
+      if (command[index + 1] === char) index += 1;
       else if (char === "|" && command[index + 1] === "&") index += 1;
       continue;
     }
-    if ((char === "{" || char === "}") && !inWord && (index + 1 >= command.length || /\s/.test(command[index + 1]!))) {
+    if (char === "}" && until === "}" && !inWord && !words.length && !braces) {
+      endSegment();
+      return finish(index);
+    }
+    if ((char === "{" || char === "}") && !inWord && (index + 1 >= command.length || /[ \t\n]/.test(command[index + 1]!))) {
+      if (!words.length) braces = Math.max(0, braces + (char === "{" ? 1 : -1));
       endSegment();
       continue;
     }
@@ -385,6 +702,7 @@ export function parseShell(command: string, root: string, home = homedir()): She
     inWord = true;
   }
   endSegment();
-  for (const inner of nested) segments.push(...parseShell(inner.text, inner.cwd, home));
-  return segments;
+  // A substitution that never ends: the rest of the text was read as its commands.
+  if (until) reading.unsure = true;
+  return finish(command.length);
 }
