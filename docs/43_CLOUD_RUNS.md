@@ -11,7 +11,7 @@ Ensemble runs no cloud of its own here: the work runs where the vendor runs it, 
 | Codex | Codex cloud | `codex cloud exec`, with your ChatGPT sign-in; Codex 0.175 and later, which have no `codex cloud`: `codex --cloud` in a terminal window on your computer (one with a screen) | Followed; not stopped (Codex has no way to stop a cloud task from outside its app). Neither when started with `codex --cloud` | A diff in Codex: open a pull request there, or apply it on a computer | ChatGPT Plus, Pro, Business, Enterprise or Edu |
 | GitHub Copilot | Copilot cloud | GitHub's agent tasks API, with your GitHub connection in Ensemble, gh's sign-in or a GitHub token on the computer | Followed; not stopped | A draft pull request on a `copilot/` branch | A paid Copilot plan, where the repository allows the cloud agent |
 | Cursor | Cursor cloud | Cursor's Cloud Agents API, with a Cursor API key: the one in Settings, Models, else `CURSOR_API_KEY` on the computer | Followed, with its conversation; stopped | A `cursor/` branch, with a pull request when you ask for one | Cursor Premium, Super, Ultra or a team plan |
-| Claude Code | Claude Code on the web | `claude --cloud`, in a terminal window on your computer (one with a screen) | Neither: Anthropic starts a cloud session only from an interactive terminal and gives no way to read one | A `claude/` branch on GitHub; open the pull request from the session | Claude Pro, Max, Team or Enterprise |
+| Claude Code | Claude Code cloud | `claude --cloud`, in a terminal window on your computer (one with a screen) | Neither: Anthropic starts a cloud session only from an interactive terminal and gives no way to read one | A `claude/` branch on GitHub; open the pull request from the session | Claude Pro, Max, Team or Enterprise |
 
 Copilot's cloud agent needs a GitHub sign-in Ensemble can use: your GitHub connection in **Settings → Connections** is enough, as is `gh auth login` or a GitHub token on the computer. Copilot CLI's own sign-in stays in the system keychain, where other programs cannot use it. Cursor's cloud agents need a Cursor API key for the same reason. When one is missing, Assign, the Agents tab and **Your agents' clouds** say so with a link to the fix.
 
@@ -46,7 +46,7 @@ Automations (follow-ups after a fetch, AI after documents and meetings), the ass
 3. Check **Starts from**: the computer that starts it. A computer that is offline starts it when it is back.
 4. Under **Where it works**, name what the cloud clones:
    - **Repository**: a GitHub repository (`owner/repo`). Empty: the folder's remote, or the repository linked to the task.
-   - **Folder on** the computer: a shared folder whose `origin` is on GitHub; its current branch is the starting branch unless you name one. Claude Code on the web needs one, and sees only what was pushed.
+   - **Folder on** the computer: a shared folder whose `origin` is on GitHub; its current branch is the starting branch unless you name one. Claude Code cloud needs one, and sees only what was pushed.
    - **Codex environment**: the environment in Codex the task runs in, which names the repository. Empty: the environment named after the repository, else your only one.
    - **Starting branch**, and for Cursor, **Open a pull request when it finishes**.
 5. Press **Assign**.
@@ -57,7 +57,7 @@ The run's mode, sandbox, git limits, internet, connected-app tools and minute li
 
 | Cloud | What it takes |
 | --- | --- |
-| Claude Code on the web | The model, thinking level and 1M context, as on the computer (`--model`, with `[1m]` for the 1M window, and `--effort`) |
+| Claude Code cloud | The model, thinking level and 1M context, as on the computer (`--model`, with `[1m]` for the 1M window, and `--effort`) |
 | Copilot cloud | The model, when GitHub offers it to the cloud agent on your plan. GitHub refuses another (422), and the run starts again with GitHub's choice. GitHub sets the thinking and context, and a run gh starts uses GitHub's choice |
 | Cursor cloud | The model, when Cursor offers it to cloud agents (its API can name a model differently from its agent). A model Cursor refuses (400 or 422) is left out, and the run uses your Cursor default |
 | Codex cloud | Neither through `codex cloud exec`, which picks no model: Codex cloud runs its own. With `codex --cloud` (Codex 0.175 and later), the window gets the model and thinking level (`-m`, `-c model_reasoning_effort`), and Codex may still choose its own |
@@ -84,7 +84,7 @@ The computer that started it reads it from the vendor every minute while it is o
 
 A cloud run has no Needs me questions: the vendor asks in its own app. It cannot reach Ensemble's tools, your computer or the files attached to the task, and its prompt says so.
 
-**Claude Code on the web** opens a terminal window on the computer that runs `claude --cloud "<task>"` in the folder; finish anything Claude asks there. The run then ends in Ensemble as *Opened in Claude Code on the web*, and the task waits for you: follow the session and open its pull request at claude.ai/code, then mark the task done.
+**Claude Code cloud** opens a terminal window on the computer that runs `claude --cloud "<task>"` in the folder; finish anything Claude asks there. The run then ends in Ensemble as *Opened in Claude Code cloud*, and the task waits for you: follow the session and open its pull request at claude.ai/code, then mark the task done.
 
 **Codex 0.175 and later** have no `codex cloud`, and start a cloud task only from their own screen. The computer then opens a terminal window running `codex --cloud` with the environment (when one is named or matches the repository) and the task. The run ends as *Opened in Codex cloud*, and the task waits for you as it does for Claude Code: follow it at chatgpt.com/codex. A computer whose Codex was updated since its last check tries `codex cloud exec` once, then opens the window.
 

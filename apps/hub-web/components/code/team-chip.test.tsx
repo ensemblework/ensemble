@@ -372,7 +372,7 @@ test("a new team thread starts on its lead role's agent, model and thinking, sho
   }
 });
 
-test("the composer cloud icon names its action and restores the thread's team, tools and lead tuning when turned off", async () => {
+test("cloud is the final execution toggle and preserves provider names, models and tuning", async () => {
   const answers = ANSWERS({ on: true, roleIds: ["lead", "b"] }) as Record<string, unknown>;
   answers["/api/roles"] = { roles: [role("lead", "Orchestrator", { leads: true, agent: "codex", model: "gpt-6.1-terra", effort: "high" }), role("b", "Builder")] };
   answers["/api/subscriptions"] = LEAD_COMPUTER();
@@ -385,6 +385,21 @@ test("the composer cloud icon names its action and restores the thread's team, t
     await view.settle();
     const cloud = composer().querySelector<HTMLButtonElement>('[data-testid="agent-cloud"]')!;
     const originalTeam = view.chip()!.getAttribute("aria-label");
+    const pickerChoices = async () => {
+      await act(async () => composer().querySelector<HTMLButtonElement>('[data-picker="agent"]')!.click());
+      await view.settle();
+      const picker = document.querySelector<HTMLElement>("[data-agent-picker]")!;
+      const shown = {
+        providers: [...picker.querySelectorAll('[role="radio"]')].map((node) => node.textContent?.trim()),
+        models: [...picker.querySelectorAll('[role="option"]')].map((node) => node.textContent?.trim()),
+      };
+      await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+      return shown;
+    };
+    const before = await pickerChoices();
+    assert.deepEqual(before.providers, ["Claude Code", "Codex"]);
+    const tuningBefore = composer().querySelector('[data-picker="tuning"]')!.textContent;
+
     assert.equal(cloud.getAttribute("aria-label"), "Run in Codex cloud");
     assert.equal(cloud.textContent?.trim(), "", "the icon's name is accessible without a visible label");
     assert.equal(cloud.getAttribute("aria-pressed"), "false");
@@ -393,6 +408,13 @@ test("the composer cloud icon names its action and restores the thread's team, t
     await act(async () => cloud.click());
     await view.settle();
     assert.equal(cloud.getAttribute("aria-pressed"), "true");
+    assert.equal(cloud.textContent?.trim(), "Codex cloud");
+    assert.deepEqual(await pickerChoices(), before, "cloud never relabels or changes the provider/model menu");
+    assert.equal(composer().querySelector('[data-picker="tuning"]')!.textContent, tuningBefore);
+    const modelControl = composer().querySelector('[data-picker="agent"]')!;
+    const tuningControl = composer().querySelector('[data-picker="tuning"]')!;
+    assert.ok(modelControl.compareDocumentPosition(tuningControl) & Node.DOCUMENT_POSITION_FOLLOWING);
+    assert.ok(tuningControl.compareDocumentPosition(cloud) & Node.DOCUMENT_POSITION_FOLLOWING, "cloud follows model and thinking/context selection");
     assert.match(cloud.title, /Press to run on your computer/);
     assert.equal(view.chip(), null);
     assert.equal(composer().querySelector('[data-testid="tools-picker"]'), null);

@@ -1295,16 +1295,12 @@ html[data-ide-resizing="horizontal"] * {
   outline: 1px solid rgb(var(--accent-rgb) / 0.8);
   outline-offset: -1px;
 }
-/* A finished turn not read yet: a dot in the accent. Read: a faint ring, so rows keep one rhythm. */
+/* A faint ring for a team's queued or stopped role. */
 .code-session-dot {
   width: 6px;
   height: 6px;
   border-radius: 999px;
   box-shadow: inset 0 0 0 1px var(--line-strong);
-}
-.code-session-dot[data-state="new"] {
-  background: rgb(var(--accent-rgb));
-  box-shadow: none;
 }
 .code-session-model {
   min-width: 0;
@@ -2422,15 +2418,4 @@ html[data-ide-resizing="horizontal"] * {
   left: 26px;
   width: 1px;
   background: var(--line-strong);
-}
-.code-session-role {
-  flex-shrink: 0;
-  font-weight: 500;
-  color: var(--ink);
-}
-.code-session-time[data-tone="run"] {
-  color: var(--accent);
-}
-.code-session-time[data-tone="need"] {
-  color: var(--warn);
 }

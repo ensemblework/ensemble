@@ -15,7 +15,7 @@ import type { CloudTuning } from "./run.js";
 
 export { noScreen };
 
-const NO_SCREEN = "Claude Code on the web starts only from a terminal window, and this computer has no screen to open one. Start it from a computer with a desktop.";
+const NO_SCREEN = "Claude Code cloud starts only from a terminal window, and this computer has no screen to open one. Start it from a computer with a desktop.";
 
 export async function detectClaudeCloud(agent: SubscriptionAgent | undefined, checkedAt: string): Promise<CloudAgentState> {
   const base = { id: "claude-code" as const, checkedAt };
@@ -56,6 +56,6 @@ export async function startClaudeCloud(input: { prompt: string; repo: CloudRepo;
       startedAt: now,
       syncedAt: now,
     },
-    summary: `Started in Claude Code on the web from a terminal window on this computer, on ${input.repo.repo}${input.repo.base ? ` (${input.repo.base})` : ""}. Follow it, and open its pull request, at claude.ai/code. Ensemble cannot read a cloud session's progress: mark the task done in Ensemble when it is.${unpushed}`,
+    summary: `Started in Claude Code cloud from a terminal window on this computer, on ${input.repo.repo}${input.repo.base ? ` (${input.repo.base})` : ""}. Follow it, and open its pull request, at claude.ai/code. Ensemble cannot read a cloud session's progress: mark the task done in Ensemble when it is.${unpushed}`,
   };
 }

@@ -5,17 +5,16 @@
  * New thread, a search, pinned threads, then Projects (Ensemble's own projects made, picked
  * or used here, each with its threads and the folder its new threads start in) and Folders (one per folder
  * a thread works in, with its branch; the window's own folder while a thread there is not sent yet), "No
- * folder" and the agent's worktrees. Each thread shows its state, agent, model and how long ago it
- * worked; a running one turns Ensemble's open infinity. Right-click a thread, a project or a folder for what
- * fits it; double-click or F2 renames a thread. Above the foot, the AI plans' usage on that computer
- * (`components/usage/plan-usage.tsx`); at the foot: the theme, the fonts, the shortcuts and the Bin.
+ * folder" and the agent's worktrees. Each thread shows its provider logo, title and compact age.
+ * The provider logo stays visible while running; state is carried by title styling and accessible labels. Right-click a thread,
+ * a project or a folder for what fits it; double-click or F2 renames a thread. Above the foot, the AI plans'
+ * usage on that computer (`components/usage/plan-usage.tsx`); at the foot: the theme, the fonts, the shortcuts and the Bin.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isCodeEngine } from "@ensemble/shared-types";
-import { ChevronRight, CircleAlert, Clock, Copy, ExternalLink, Folder, FolderOpen, FolderPlus, GitBranch, Hand, House, MoreHorizontal, PanelLeft, Pin, Plus, RotateCcw, Search, Square, Trash2, X } from "lucide-react";
+import { ChevronRight, Copy, ExternalLink, Folder, FolderOpen, FolderPlus, GitBranch, House, MoreHorizontal, PanelLeft, Pin, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AgentActivityMark } from "../motion/agent-activity-mark";
 import { copyText } from "@/components/context-menu/builders";
 import { openContextMenu } from "@/components/context-menu/menu-store";
 import { ProviderLogo } from "@/components/connectors/provider-logo";
@@ -23,7 +22,7 @@ import { useToast } from "@/components/toast";
 import { Popover, SkeletonRows, cx } from "@/components/ui";
 import { api, type AgentsProject, type CodeThread, type TeamChildState } from "@/lib/api";
 import { folderName, groupThreads, isLive, shortAgo, type ProjectFolder, type ThreadGroup } from "@/lib/code-agent";
-import { CHILD_STATE_LABEL, bareTitle, childStateOf, childUnfinished, nestTeams, teamFold, teamOpen, type TeamFold } from "@/lib/code-team";
+import { CHILD_STATE_LABEL, childStateOf, childUnfinished, nestTeams, teamFold, teamOpen, type TeamFold } from "@/lib/code-team";
 import { usePersistentState } from "@/lib/prefs";
 import { useKeyLabel, useLinkNavigate } from "./quick-open";
 import { refreshThreads, threadMenu, threadState, useCodeThreads, useDeleteThread, useRenameThread, useSeenThreads } from "./agent-actions";
@@ -32,7 +31,6 @@ import { ShortcutsButton } from "./ide-chrome";
 import { PlanUsageStrip } from "@/components/usage/plan-usage";
 import { FontsControl, ThemeControl } from "./ide-theme";
 import { ProjectPicker, type ProjectChoice } from "./project-picker";
-import { TeamMark } from "./team-strip";
 
 /** Where a thread works, and the Ensemble project it is in. */
 export type ThreadPlace = { deviceId: string | null; folder: string | null; project?: { id: string; name: string } | null };
@@ -530,7 +528,6 @@ export function daysLeft(purgeAt: string, now = Date.now()): string {
 }
 
 const STATE_LABEL = { running: "Running", offline: "Offline", queued: "Queued", claimed: "Starting", stopping: "Stopping", waiting_approval: "Needs you", new: "Unread", failed: "Failed", read: "Read" } as const;
-const STATE_ICON = { offline: Clock, queued: Clock, claimed: Clock, stopping: Square, waiting_approval: Hand, failed: CircleAlert };
 
 /** "claude-opus-5.5" reads as "opus-5.5": the model, without its maker. */
 export function shortModel(model: string | null | undefined): string {
@@ -538,10 +535,9 @@ export function shortModel(model: string | null | undefined): string {
   return model.replace(/^(?:claude|anthropic|openai|google|models)[-/]/i, "").replace(/-\d{8}$/, "");
 }
 
-function SessionRow({ thread, state, selected, onVisible, onOpen, onRename, onDelete, onMenu, teamWorking = false }: { thread: CodeThread; state: keyof typeof STATE_LABEL; selected: boolean; onVisible?: (id: string | null) => void; onOpen: () => void; onRename: (() => void) | null; onDelete: (() => void) | null; onMenu: (event: React.MouseEvent) => void; /** Its team's roles work while it waits: still, and "Team" where its time is. */ teamWorking?: boolean }) {
+function SessionRow({ thread, state, selected, onVisible, onOpen, onRename, onDelete, onMenu, teamWorking = false }: { thread: CodeThread; state: keyof typeof STATE_LABEL; selected: boolean; onVisible?: (id: string | null) => void; onOpen: () => void; onRename: (() => void) | null; onDelete: (() => void) | null; onMenu: (event: React.MouseEvent) => void; /** Its team's roles work while it waits. */ teamWorking?: boolean }) {
   const status = thread.last?.status;
   const live = status && isLive(status);
-  const Icon = state !== "read" && state !== "running" && state !== "new" ? STATE_ICON[state] : null;
   const row = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!onVisible || state !== "running" || !row.current || typeof IntersectionObserver === "undefined") return;
@@ -549,7 +545,8 @@ function SessionRow({ thread, state, selected, onVisible, onOpen, onRename, onDe
     observer.observe(row.current);
     return () => { observer.disconnect(); onVisible(null); };
   }, [thread.id, state, onVisible]);
-  const model = shortModel(thread.last?.model);
+  const ago = shortAgo(thread.updatedAt);
+  const age = ago.length <= 3 ? ago : `${Math.min(99, Math.floor((Date.now() - Date.parse(thread.updatedAt)) / 31_536_000_000))}y`;
   return (
     <button
       type="button"
@@ -572,24 +569,21 @@ function SessionRow({ thread, state, selected, onVisible, onOpen, onRename, onDe
       data-testid="agent-session"
       data-state={state}
     >
-      <span className="agent-thread-mark" title={STATE_LABEL[state]}>
-        <AgentActivityMark size="micro" kind={state === "running" ? "infinity" : null} />
-        {Icon ? <Icon size={12} className={cx("agent-state-icon", state === "failed" ? "text-danger" : state === "waiting_approval" ? "text-warn" : "text-muted")} aria-hidden /> : <span className="code-session-dot agent-state-icon" data-state={state} aria-hidden />}
+      <span className="agent-thread-mark" title={teamWorking ? `${STATE_LABEL[state]} · Team working` : STATE_LABEL[state]}>
+        <ProviderLogo id={thread.last?.engine && isCodeEngine(thread.last.engine) ? thread.last.engine : "ensemble"} size={12} />
       </span>
-      {thread.last?.engine && isCodeEngine(thread.last.engine) ? <ProviderLogo id={thread.last.engine} size={12} /> : null}
-      <span className={cx("min-w-0 flex-1 truncate", (state === "new" || state === "failed" || state === "waiting_approval") && "font-medium text-ink")}>
+      <span className={cx("min-w-0 flex-1 truncate", state === "new" && "font-medium text-ink", state === "failed" && "font-medium text-danger", state === "waiting_approval" && "font-medium text-warn")}>
         {thread.title}
-        <span className="sr-only">, {STATE_LABEL[state]}</span>
+        <span className="sr-only">, {STATE_LABEL[state]}{teamWorking ? ", Team working" : ""}</span>
       </span>
-      {model ? <span className="code-session-model" title={thread.last?.model}>{model}</span> : null}
-      <span className="code-session-time">{live || state === "failed" || state === "waiting_approval" ? STATE_LABEL[state] : teamWorking ? "Team" : shortAgo(thread.updatedAt)}</span>
+      <time className="code-session-time" dateTime={thread.updatedAt} title={thread.updatedAt}>{age}</time>
     </button>
   );
 }
 
 /**
  * A lead's roles' threads under it, oldest first: each with its state (as the lead's own thread knows it once read,
- * else from its latest run), its role, its title and how it is doing or how long ago it worked.
+ * else from its latest run), its provider, title (including its role) and compact age.
  */
 function TeamRows({ lead, team, selected, onOpen, onMenu }: { lead: CodeThread; team: CodeThread[]; selected: string | null; onOpen: (thread: CodeThread) => void; onMenu: (thread: CodeThread, event: React.MouseEvent) => void }) {
   // The lead's thread, when it has been read: it knows a role waiting on a question. Never fetched from here.
@@ -607,8 +601,8 @@ function TeamRows({ lead, team, selected, onOpen, onMenu }: { lead: CodeThread; 
 }
 
 function ChildRow({ thread, state, selected, onOpen, onMenu }: { thread: CodeThread; state: TeamChildState; selected: boolean; onOpen: () => void; onMenu: (event: React.MouseEvent) => void }) {
-  const role = thread.role?.name ?? null;
-  const time = state === "running" || state === "needs_you" || state === "queued" ? CHILD_STATE_LABEL[state] : shortAgo(thread.updatedAt);
+  const ago = shortAgo(thread.updatedAt);
+  const age = ago.length <= 3 ? ago : `${Math.min(99, Math.floor((Date.now() - Date.parse(thread.updatedAt)) / 31_536_000_000))}y`;
   return (
     <button
       type="button"
@@ -620,13 +614,14 @@ function ChildRow({ thread, state, selected, onOpen, onMenu }: { thread: CodeThr
       data-testid="agent-session-child"
       data-state={state}
     >
-      <TeamMark state={state} />
-      {role ? <span className="code-session-role">{role}</span> : null}
-      <span className="min-w-0 flex-1 truncate text-faint">
-        {role ? bareTitle(role, thread.title) : thread.title}
+      <span className="agent-thread-mark" title={CHILD_STATE_LABEL[state]} data-team-state={state}>
+        <ProviderLogo id={thread.last?.engine && isCodeEngine(thread.last.engine) ? thread.last.engine : "ensemble"} size={12} />
+      </span>
+      <span className={cx("min-w-0 flex-1 truncate", state === "failed" ? "text-danger" : state === "needs_you" ? "font-medium text-warn" : "text-faint")}>
+        {thread.title}
         <span className="sr-only">, {CHILD_STATE_LABEL[state]}</span>
       </span>
-      <span className="code-session-time" data-tone={state === "running" ? "run" : state === "needs_you" ? "need" : undefined}>{time}</span>
+      <time className="code-session-time" dateTime={thread.updatedAt} title={thread.updatedAt}>{age}</time>
     </button>
   );
 }
