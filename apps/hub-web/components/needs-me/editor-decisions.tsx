@@ -1,7 +1,8 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, Check, Lock, ShieldCheck, X } from "lucide-react";
+import { Check, Lock, ShieldCheck, X } from "lucide-react";
+import { NodeLink } from "@/components/nodes/node-link";
 import { useRunnerName } from "@/lib/runner";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -33,11 +34,9 @@ export function SessionLine({ origin }: { origin: SessionOrigin | null | undefin
     <span className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[12px] text-muted" data-testid="session-origin">
       <span>{`${origin.agent?.replace(/^GitHub Copilot\b/i, "Copilot") ?? "Ensemble agent"} session${where ? ` ${where}` : ""}`}</span>
       {origin.node ? <span>· via @{origin.node.slug}{origin.node.room ? ` in ${origin.node.room}` : ""}</span> : null}
-      {origin.node?.url ? (
-        <a className="inline-flex items-center gap-0.5 text-accent hover:underline" href={origin.node.url} target="_blank" rel="noreferrer">
-          Open in Node <ArrowUpRight size={12} />
-        </a>
-      ) : null}
+      <NodeLink className="inline-flex items-center gap-0.5 text-accent hover:underline" url={origin.node?.url} iconSize={12}>
+        Open in Node
+      </NodeLink>
     </span>
   );
 }

@@ -8,7 +8,7 @@ import { SETTINGS_TABS } from "../settings/url-state";
 import { SETTINGS_DESTINATIONS, settingsDestinationHref } from "../settings/navigation";
 import { runsModule } from "@/lib/run-modules";
 
-export type NavigationDestination = { href:string; label:string; hint:string; keywords?:string; ownerOnly?:boolean };
+export type NavigationDestination = { href:string; label:string; hint:string; keywords?:string; ownerOnly?:boolean; nodes?:boolean };
 const VIEWS: NavigationDestination[] = [
   {href:"/today",label:"Today",hint:"Your day",keywords:"focus daily dashboard tiles" ,ownerOnly:true},
   {href:"/board",label:"Board",hint:"Tasks › Kanban",keywords:"todo tasks status workflow columns"},
@@ -21,6 +21,7 @@ const VIEWS: NavigationDestination[] = [
   {href:"/code",label:"Agents",hint:"Threads, projects & code reviews",keywords:"code coding agent threads sessions chat git review diffs uncommitted changes"},
   {href:"/code#local-repositories",label:"Local repositories",hint:"Agents › Projects",keywords:"local repos git checkouts folders code projects"},
   {href:"/code#reviews",label:"Code reviews",hint:"Agents › Changes to review",keywords:"diff review accept reject agent changes code"},
+  {href:"/nodes",label:"Nodes",hint:"Your nodes, crews and rooms",keywords:"node nodes crew crews teammates chats rooms ensemble node",ownerOnly:true,nodes:true},
   {href:"/diagrams",label:"Diagrams",hint:"Block diagrams & flows",keywords:"diagram flowchart systems graph drawing"},
   {href:"/plots",label:"Plots",hint:"Charts & data",keywords:"plot chart visualization table datasets figures"},
   {href:"/files",label:"Files",hint:"Uploads & previews",keywords:"documents pdf word excel spreadsheet csv powerpoint slides pictures images uploads attachments"},
@@ -39,7 +40,7 @@ export function navigationScore(query:string, label:string, hint:string, keyword
   return name===needle ? 100 : name.startsWith(needle) ? 80 : name.includes(needle) ? 60 : words.every(word=>name.includes(word)) ? 50 : 20;
 }
 
-export function navigationDestinations(query:string, options:{modules?:string|null; guest?:boolean; template?:string|null; boardLabel?:string; profile?:string|null}): NavigationDestination[] {
+export function navigationDestinations(query:string, options:{modules?:string|null; guest?:boolean; template?:string|null; boardLabel?:string; profile?:string|null; nodes?:boolean}): NavigationDestination[] {
   const desk=deskIdFromTemplate(options.template) ?? "default";
   // The same role the Context lens works out: the signup profile, else the desk's.
   const role=options.profile && options.profile in PROFILE_CONTEXT ? options.profile as Role : deskRole(desk);
@@ -55,6 +56,8 @@ export function navigationDestinations(query:string, options:{modules?:string|nu
   const seen=new Set<string>();
   return all.filter(row=>{
     if (options.guest&&row.ownerOnly) return false;
+    // The Nodes tab, where the Hub offers it (components/nodes/node-shelf.ts).
+    if (row.nodes&&!options.nodes) return false;
     const gate=row.href==="/runs"?runsModule(options.modules):moduleForPath(row.href); if (gate&&(!hasModule(options.modules,gate)||!moduleFitsProfile(gate,options.profile))) return false;
     const key=`${row.href}:${row.label}`; if (seen.has(key)) return false; seen.add(key); return true;
   }).map(row=>row.href==="/board"&&options.boardLabel?{...row,label:options.boardLabel,keywords:`board ${row.keywords}`}:row).map(row=>({row,score:navigationScore(query,row.label,row.hint,row.keywords)})).filter(hit=>hit.score>0).sort((a,b)=>b.score-a.score).map(hit=>hit.row).filter((row,i,list)=>list.findIndex(other=>other.href===row.href)===i);

@@ -12,6 +12,9 @@ import { sseHub } from "./sse.js";
 
 export type ActivityKind = "assistant" | "model" | "run" | "fetch" | "workspace";
 
+/** The Ensemble Node node doing the work, with its public face, for the activity panel's row. */
+export type ActivityNode = { id: string; name: string; avatar?: unknown };
+
 export interface Activity {
   id: string;
   kind: ActivityKind;
@@ -20,6 +23,9 @@ export interface Activity {
   model?: string;
   conversationId?: string;
   spaceId?: string;
+  /** Where the row opens in the Hub: a node's turn opens its chat in the Nodes tab (`/nodes/r/<roomId>`). */
+  href?: string;
+  node?: ActivityNode;
   startedAt: string;
 }
 

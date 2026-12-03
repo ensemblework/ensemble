@@ -32,6 +32,7 @@ import dynamic from "next/dynamic";
 import "@/components/calendar/agenda.css";
 import "@/components/desk/desk.css";
 import "@/components/shell/workspace-shelf.css";
+import "@/components/nodes/nodes.css";
 import "@/components/onboarding/tour.css";
 import "@/components/assistant/assistant-work.css";
 import "@/components/history/version-history.css";
@@ -46,10 +47,12 @@ import { switchSpace } from "@/lib/spaces";
 import { ShellLabelsProvider } from "@/lib/shell-labels";
 import { InteractionTracker, useTrackOpen } from "@/lib/telemetry";
 import { ActivePlaceGate } from "@/components/active-place-gate";
+import { NodesSlot } from "@/components/nodes/nodes-slot";
+import { openInOwnSpace } from "@/components/nodes/node-link";
+import { isNodesPath } from "@/lib/node-bridge";
 import { peekPanel, warmPeek } from "@/lib/warm";
 
 const OnboardingTour = dynamic(() => import("@/components/onboarding/guided-tour").then((module) => module.OnboardingTour), { ssr: false });
-
 function MobileNavigation({ onClose }: { onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useModalFocus(ref, true, onClose);
@@ -189,6 +192,7 @@ function Frame({ children }: { children: React.ReactNode }) {
           <VerificationBanner />
           <main id="main-content" tabIndex={-1} data-theme-canvas className="relative min-h-0 min-w-0 flex-1 overflow-y-auto focus:outline-none">
             <FeatureGate>{children}</FeatureGate>
+            <NodesSlot />
           </main>
           <AssistantDock />
         </div>
@@ -251,7 +255,7 @@ function Frame({ children }: { children: React.ReactNode }) {
 }
 
 /** The owner's own surfaces: never shown in a space someone shared with you. */
-const OWNER_ONLY_PAGES = ["/today", "/metrics", "/connect", "/marketplace", "/trash", "/start", "/welcome"];
+const OWNER_ONLY_PAGES = ["/today", "/metrics", "/connect", "/marketplace", "/trash", "/start", "/welcome", "/nodes"];
 
 /** Renders immediately. A 401 on the shell query sends the browser to /login. */
 function AuthGate({ children }: { children: React.ReactNode }) {
@@ -298,9 +302,10 @@ function AuthGate({ children }: { children: React.ReactNode }) {
   // In a space shared with you, the owner's private pages are not there: the board is home.
   const guest = Boolean(shell.data?.space?.shared);
   useEffect(() => {
-    if (guest && OWNER_ONLY_PAGES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) {
-      window.location.replace("/board");
-    }
+    if (!guest || !OWNER_ONLY_PAGES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) return;
+    // Ensemble Node is yours wherever you are: its page opens in your own space.
+    if (isNodesPath(pathname)) void openInOwnSpace(`${pathname}${window.location.search}${window.location.hash}`).catch(() => window.location.replace("/board"));
+    else window.location.replace("/board");
   }, [guest, pathname]);
   useEffect(() => {
     if (shell.data && shell.data.onboardingComplete === false && pathname !== "/start") {

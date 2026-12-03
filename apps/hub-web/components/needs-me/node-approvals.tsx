@@ -2,7 +2,8 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { ArrowUpRight, Check, KeyRound, LogIn, Monitor, X } from "lucide-react";
+import { Check, KeyRound, LogIn, Monitor, X } from "lucide-react";
+import { NodeLink } from "@/components/nodes/node-link";
 import { useToast } from "@/components/toast";
 import { api, ApiError, type NodeApprovalCard } from "@/lib/api";
 import { keptText, parseAllow, routeText, secretAnswer, targetFingerprint } from "@/lib/node-secret";
@@ -189,9 +190,9 @@ function LoginForm({ card, nodeUrl, onDone }: { card: NodeApprovalCard; nodeUrl:
           </button>
         )}
         {open && card.data.takeover ? (
-          <a className="btn" href={open} target="_blank" rel="noreferrer">
-            Open the browser in Node <ArrowUpRight size={13} />
-          </a>
+          <NodeLink className="btn" url={open}>
+            Open the browser in Node
+          </NodeLink>
         ) : null}
       </div>
       {!card.data.display ? <div className="text-[12px] text-muted">{computer} has no screen to {check ? "show the check on" : "sign in on"}{card.data.takeover ? "; open the browser in Node to use it from here." : "."}</div> : null}
@@ -271,9 +272,9 @@ function NodeCard({ card, nodeUrl }: { card: NodeApprovalCard; nodeUrl: string |
             <span className="mt-0.5 block text-[12px] text-muted">{relative(card.createdAt)}</span>
           </span>
           {open ? (
-            <a className="btn shrink-0" href={open} target="_blank" rel="noreferrer">
-              Open in Node <ArrowUpRight size={13} />
-            </a>
+            <NodeLink className="btn shrink-0" url={open}>
+              Open in Node
+            </NodeLink>
           ) : null}
         </div>
         <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap rounded-md border border-line bg-raised p-3 text-[13px] leading-5">{card.data.type === "secret" ? `${card.data.name}: ${card.body}` : card.body}</pre>

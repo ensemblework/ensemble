@@ -6,13 +6,14 @@ import { HUB_API, api } from "@/lib/api";
 import { loadFailureKind } from "@/lib/load-failure";
 import { isSilentCancellation } from "@/lib/fetch-cancel";
 import { LIVE_OPENED_EVENT, LIVE_REOPENED_EVENT, PAGE_STEPS_EVENT, eventSourceInit, eventsStreamUrl } from "@/lib/events";
-import { invalidateSoon, invalidateWhereSoon } from "@/lib/invalidate";
+import { invalidateSoon, invalidateThrottled, invalidateWhereSoon } from "@/lib/invalidate";
 import { fileListOrRecord } from "@/lib/api-files";
 import { notify, notifyDecision } from "@/lib/notify";
 import { presenceStore } from "@/lib/presence";
 import { consumeFlash, flash } from "@/lib/flash";
 import { AppearanceSettings } from "@ensemble/shared-types";
 import { publishAppearance, readAppearance } from "@/lib/prefs";
+import { NODE_SHELF_KEY } from "@/components/nodes/node-shelf";
 
 type LiveState = {
   connected: boolean;
@@ -36,6 +37,14 @@ export function refreshActedKey(client: QueryClient, key: string): void {
   else invalidateSoon(client, [key]);
 }
 
+/** The longest a turn's or run's start or end waits before the Nodes shelf is read again. */
+export const SHELF_WAIT_MS = 1500;
+
+/** An activity change that can move the Nodes shelf: a turn (`assistant:`) or a run (`job:`) starting or ending. */
+export function shelfMoved(change: { id?: unknown; phase?: unknown }): boolean {
+  return (change.phase === "started" || change.phase === "ended") && typeof change.id === "string" && /^(assistant|job):/.test(change.id);
+}
+
 export const INVALIDATES: Record<string, string[][]> = {
   // Today reads tasks through its own payload (`desk-live`), so a change anywhere refreshes its tiles too.
   task: [["tasks"], ["task"], ["desk-live"], ["pages"], ["boards"], ["labels"], ["workspace"], ["graph"], ["entities"], ["task-jobs"], ["shell"], ["notifications"], ["code-threads"], ["code-thread"]],
@@ -54,7 +63,7 @@ export const INVALIDATES: Record<string, string[][]> = {
   meetings: [["meeting-note"], ["meetings-imported"], ["meeting-sessions"], ["meeting-session"], ["meeting-cues"], ["meeting-calendar"], ["graph"]],
   // A request answered or closed anywhere also leaves the bell's Needs me (hub-api notifications/needs.ts).
   // Runs' Needs you lane lists the same requests (hub-api GET /api/workspace).
-  approval: [["approvals"], ["node-approvals"], ["shell"], ["notifications"], ["workspace"], ["runs"], ["run"]],
+  approval: [["approvals"], ["node-approvals"], ["node-shelf"], ["shell"], ["notifications"], ["workspace"], ["runs"], ["run"]],
   decision: [["decisions"], ["shell"], ["notifications"], ["code-thread"], ["workspace"]],
   "sharing.changed": [["spaces"], ["sharing"], ["shared-with-me"], ["space-members"], ["item-shares"], ["notifications"]],
   notification: [["notifications"]],
@@ -162,6 +171,15 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
           for (const queryKey of keys) invalidateSoon(client, queryKey);
         });
       }
+      // A turn or a run started or ended: the Nodes shelf item's faces and counts may have moved. Its steps in between
+      // change neither; a burst is read 1.5 s after its first event, then again after its last.
+      source.addEventListener("activity.changed", (event) => {
+        try {
+          if (shelfMoved(JSON.parse((event as MessageEvent<string>).data))) invalidateThrottled(client, NODE_SHELF_KEY, SHELF_WAIT_MS);
+        } catch {
+          // ignore malformed frames
+        }
+      });
       // A file added, edited or moved to Trash anywhere (Files, the assistant, an editor key): the lists and
       // records refresh; an open file loads new bytes only when its record has a new hash.
       source.addEventListener("documents", () => invalidateWhereSoon(client, "documents", fileListOrRecord));

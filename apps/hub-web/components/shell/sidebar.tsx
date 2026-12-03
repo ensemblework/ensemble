@@ -52,6 +52,9 @@ import { needsMeCount } from "@/lib/needs-me";
 import { DEFAULT_PINS, shelfPins } from "@/lib/shelf-pins";
 import { desktopExport } from "@/lib/desktop-export";
 import { ShelfAgents } from "./shelf-agents";
+import { NodeStack, nodeStackHint } from "@/components/nodes/node-stack";
+import { useNodesTab } from "@/components/nodes/node-shelf";
+import { NODES_PATH, isNodesPath } from "@/lib/node-bridge";
 import { ShelfPin, ShelfTools, type ShelfTool } from "./shelf-tools";
 
 /** The tabs that can be dragged into another order (lib/sidebar-order.ts keeps it). */
@@ -105,6 +108,7 @@ function NavItem({
   reorder,
   current,
   mark,
+  hint,
   onNavigate,
 }: {
   href: string;
@@ -114,6 +118,8 @@ function NavItem({
   reorder?: Reorder;
   current?: boolean;
   mark?: React.ReactNode;
+  /** More than the label says, such as what waits there: read out after it and in its tooltip. */
+  hint?: string;
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
@@ -134,7 +140,7 @@ function NavItem({
       data-active={active || undefined}
       aria-current={active ? "page" : undefined}
       onClick={onNavigate}
-      title={label}
+      title={hint ? `${label}: ${hint}` : label}
       data-cm-touch=""
       data-nav-href={reorder ? href.split("?")[0] : undefined}
       data-dragging={reorder?.dragging || undefined}
@@ -145,6 +151,7 @@ function NavItem({
       {/* The open tab's icon takes the accent; its label keeps the text colour. */}
       {mark ?? <Icon size={16} strokeWidth={1.8} aria-hidden className={cx("shrink-0 transition-colors", active ? "text-accent" : "text-muted")} />}
       <span className="sidebar-label min-w-0 flex-1">{label}</span>
+      {hint ? <span className="sr-only">, {hint}</span> : null}
       {badge ? (
         <span className="sidebar-label on-accent rounded-md px-1.5 text-2xs font-semibold">{badge}</span>
       ) : null}
@@ -220,6 +227,8 @@ export function Sidebar({ mobile = false }: { mobile?: boolean }) {
     return hasModule(modules, gate as OptionalModule) && moduleFitsProfile(gate as OptionalModule, shellProfile(shell.data));
   };
   const waiting = needsMeCount(shell.data);
+  // Ensemble Node, hosted only: not in the desktop app nor in a space shared with you (components/nodes/node-shelf.ts).
+  const nodes = useNodesTab();
   const withMe = useQuery({ queryKey: ["shared-with-me"], queryFn: api.sharedWithMe, staleTime: 60_000, enabled: Boolean(shell.data) });
   const sharedCount = (withMe.data?.spaces.length ?? 0) + (withMe.data?.items.length ?? 0);
   const unopened = withMe.data?.items.filter((item) => !item.openedAt).length ?? 0;
@@ -358,6 +367,7 @@ export function Sidebar({ mobile = false }: { mobile?: boolean }) {
       <div className="shelf-scroll">
       <nav className="shelf-primary" aria-label="Primary">
         {shell.data && canAgents && <NavItem href="/code?view=agent" label="Agents" icon={Route} current={agentMode} mark={guest ? undefined : <ShelfAgents spaceId={shell.data.space?.id ?? shell.data.user.id} />} onNavigate={openCode} />}
+        {nodes.offered && <NavItem href={NODES_PATH} label="Nodes" icon={Route} current={isNodesPath(pathname)} mark={<NodeStack shelf={nodes.shelf.data} />} hint={nodeStackHint(nodes.shelf.data)} />}
         <button type="button" className="nav-link shelf-link row-tile" title={`Search and jump (${mod}K)`} aria-label="Search and jump" onClick={() => window.dispatchEvent(new CustomEvent("ensemble:palette"))}><Search size={16} className="text-muted" /><span className="sidebar-label flex-1 text-left">Search</span><kbd className="sidebar-label kbd">{mod}K</kbd></button>
         <div className="shelf-libraries"><NavItem href="/pages" label="Pages" icon={FileText} onNavigate={() => window.dispatchEvent(new CustomEvent("ensemble:pages-open"))} /><NavItem href="/board" label={shell.data?.labels?.board?.replace(/^board$/i, "Boards") || "Boards"} icon={Columns3} /></div>
       </nav>
