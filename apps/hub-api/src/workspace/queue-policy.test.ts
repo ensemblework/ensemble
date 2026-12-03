@@ -62,3 +62,21 @@ test("runs that only read a folder hold it together; a run that changes it waits
   assert.deepEqual(readOnlyKeys(["dir:/work/app"], "auto", {}), ["dir:/work/app"]);
   assert.deepEqual(readOnlyKeys(["dir:/w/t"], "review", { role: { id: "r", slug: "r", name: "R", leadTaskId: "l", worktree: { name: "team-a-b", branch: "team/r-b" } } }), ["dir:/w/t"]);
 });
+
+test("a reader waits for an older change only when it stands before the reader once each session's own order counts, so no wait goes round in a circle", () => {
+  const reader = (id: string, sequence: bigint, rank: bigint) => ({ ...job({ id, resourceKeys: ["read:/work/app"] }), sequence, rank });
+  const writer = (id: string, sequence: bigint, rank: bigint) => ({ ...job({ id, resourceKeys: ["dir:/work/app"] }), sequence, rank });
+  // One session: the person steered a newer read-only run ahead of its older change. The change waits for the reader through
+  // the session's queue, so the reader must not wait for the change: both stand at the change's place (sessions.ts `queueRank`).
+  assert.equal(olderChange(reader("r", 9n, 5n), [writer("w", 5n, 5n)]), null);
+  // Two sessions, each with a reader steered ahead of its own older change: the reader whose session holds the oldest change
+  // goes first, the other reader waits for that change, and nothing waits on anything that waits on it.
+  const r1 = reader("r1", 10n, 3n);
+  const w1 = writer("w1", 3n, 3n);
+  const x = reader("x", 8n, 5n);
+  const w2 = writer("w2", 5n, 5n);
+  assert.equal(olderChange(r1, [w1, w2]), null, "r1 stands at w1's place, before w2");
+  assert.equal(olderChange(x, [w1, w2]), "w1", "x waits for the older change of the other session");
+  // Without a session order (`rank` unset) the queue's own order decides, as before.
+  assert.equal(olderChange({ ...reader("late", 9n, 9n), rank: undefined }, [{ ...writer("fix", 5n, 5n), rank: undefined }]), "fix");
+});

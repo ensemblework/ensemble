@@ -1,7 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { loadSettings } from "../lib/settings.js";
 import { within } from "./guard.js";
-import { sessionTurn } from "./sessions.js";
+import { queueRank, sessionTurn } from "./sessions.js";
 import { cloudRequestOf } from "../cloud/request.js";
 import { teamSlotsFull } from "../roles/orchestration.js";
 
@@ -89,16 +89,28 @@ export function sameResource(a: string, b: string): boolean {
   return a === b;
 }
 
+const readsFolder = (key: string) => key.startsWith("read:") || key.startsWith("read-label:");
+
+/** A queued run in the queue's order: its `sequence`, and where it stands once its session's own order counts (`rank`, sessions.ts `queueRank`). */
+type Queued = Pick<QueueJob, "id" | "deviceId" | "resourceKeys" | "sequence"> & { rank?: bigint };
+
 /**
- * The older queued run a run that only reads its folder lets go first: one on the same computer, queued before it, that
- * changes a folder it reads. So readers that keep coming never hold back a fix round queued between them.
+ * Whether a run that only reads its folder lets `job` go first: one on the same computer, queued before it, that changes a
+ * folder it reads, and that stands before it once each session's own order counts (`rank`, else `sequence`). The rank
+ * keeps every wait pointing at a run earlier in one order, so a session whose newer reader was steered ahead of its own
+ * older change never waits in a circle.
  */
-export function olderChange(candidate: Pick<QueueJob, "id" | "deviceId" | "resourceKeys" | "sequence">, queued: ReadonlyArray<Pick<QueueJob, "id" | "deviceId" | "resourceKeys" | "sequence">>): string | null {
-  const reads = candidate.resourceKeys.filter((key) => key.startsWith("read:") || key.startsWith("read-label:"));
+export function changesFirst(candidate: Queued, job: Queued): boolean {
+  const reads = candidate.resourceKeys.filter(readsFolder);
   const before = candidate.sequence;
-  if (!reads.length || before === undefined) return null;
-  const found = queued.find((job) => job.id !== candidate.id && job.deviceId === candidate.deviceId && job.sequence !== undefined && job.sequence < before && job.resourceKeys.some((held) => changesFolder(held) && reads.some((key) => sameResource(key, held))));
-  return found?.id ?? null;
+  if (!reads.length || before === undefined || job.sequence === undefined) return false;
+  if (job.id === candidate.id || job.deviceId !== candidate.deviceId || job.sequence >= before || (job.rank ?? job.sequence) >= (candidate.rank ?? before)) return false;
+  return job.resourceKeys.some((held) => changesFolder(held) && reads.some((key) => sameResource(key, held)));
+}
+
+/** The older queued run a run that only reads its folder lets go first (`changesFirst`), so readers that keep coming never hold back a fix round queued between them. */
+export function olderChange(candidate: Queued, queued: ReadonlyArray<Queued>): string | null {
+  return queued.find((job) => changesFirst(candidate, job))?.id ?? null;
 }
 
 const WAIT_WORDS: Record<QueueConflict["reason"], string> = {
@@ -204,15 +216,19 @@ export async function claimQueuedJob(
     if (draining || !queueHasRoom(active.length, limit, Boolean(overdue)))
       return false;
     if (queueConflict(candidate, active)) return false;
-    // A run that only reads its folder lets an older queued run that changes it go first.
-    if (candidate.resourceKeys.some((key) => key.startsWith("read:") || key.startsWith("read-label:"))) {
+    // A run that only reads its folder lets an older queued run that changes it go first, in the order each session keeps.
+    if (candidate.resourceKeys.some(readsFolder)) {
       const queued = await tx.workspaceJob.findMany({
         where: { userId: candidate.userId, status: "queued", deviceId: candidate.deviceId, sequence: { lt: candidate.sequence }, id: { not: candidate.id } },
-        select: { id: true, deviceId: true, resourceKeys: true, sequence: true },
+        select: { id: true, deviceId: true, resourceKeys: true, sequence: true, userId: true, runnerAccountId: true, kind: true, provider: true, continueFromJobId: true },
         orderBy: { sequence: "asc" },
         take: 500,
       });
-      if (olderChange(candidate, queued)) return false;
+      const first = queued.filter((job) => changesFirst(candidate, job));
+      if (first.length) {
+        const rank = await queueRank(tx, candidate);
+        for (const job of first.slice(0, 20)) if (changesFirst({ ...candidate, rank }, { ...job, rank: await queueRank(tx, job) })) return false;
+      }
     }
     // A role's thread waits while its lead already has the most roles at work (roles/orchestration.ts).
     if (teamSlotsFull(candidate, active)) return false;

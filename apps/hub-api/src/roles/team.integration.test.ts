@@ -11,7 +11,8 @@ import type { SubscriptionAgent } from "@ensemble/shared-types";
 import { createHttpHarness } from "../test/http.js";
 
 const h = await createHttpHarness();
-after(() => h.close());
+// The simulated computer leaves some runs at work: they end before the accounts go (a dedicated Postgres test database).
+after(() => h.close({ endRuns: true }));
 const db = h.prisma;
 const { saveSettings } = await import("../lib/settings.js");
 const { settleTeam } = await import("./team-run.js");
@@ -336,6 +337,19 @@ test("on this computer alone: a role in its own worktree gets one made now, and 
     assert.equal(followed.error, undefined, JSON.stringify(followed));
     assert.equal(existsSync(join(tree, "retry.ts")), true);
     made = tree;
+    // The person stops the team while that follow-up waits: the round ends with no wake, so its merged worktree goes now,
+    // with no lead's turn after it, and the Team panel reads so from the lead's latest turn.
+    const { recordTeamStop } = await import("./team-run.js");
+    await db.workspaceJob.update({ where: { id: wake.id }, data: { status: "succeeded", finishedAt: new Date() } });
+    const waiting = await db.workspaceJob.findFirstOrThrow({ where: { taskId: answer.id, status: "queued" } });
+    const { cleanTeamWorktrees: clean } = await import("./team-worktrees.js");
+    assert.deepEqual((await clean(db, user.id, { merged: true })).map((row) => [row.state, row.reason]), [["kept", "A role still works in it."]], "a follow-up waiting to start there holds it");
+    await recordTeamStop(db, user.id, thread.id, "team");
+    await db.workspaceJob.update({ where: { id: waiting.id }, data: { status: "cancelled", finishedAt: new Date() } });
+    await settleTeam(db, waiting.id);
+    assert.equal(existsSync(tree), false, "removed once the stopped round ended");
+    assert.equal((await teamView(db, user.id, thread.id))!.children[0]!.worktree?.state, "removed");
+    made = null;
   } finally {
     setTeamAgentsForTests(null);
     if (desktop === undefined) delete process.env.ENSEMBLE_DESKTOP;
@@ -707,6 +721,27 @@ test("a role's worktree on a paired computer: kept while its lead hands out step
     await db.workspaceEvent.create({ data: { jobId: leadJob.id, kind: "team_step", data: { tool: "ensemble_message_role" } } });
     assert.equal(await leadTurnWorktrees(db, user.id, leadJob.id), null);
     assert.ok(existsSync(made.path));
+    const again = () => teamWorktree(db, { assign: { continueFromJobId: randomUUID() } } as never, role);
+    const state = (rows: Array<{ name: string; state: string }> | null) => (rows ?? []).filter((row) => row.name === basename(made.path)).map((row) => row.state);
+    // Stop team after that step: no follow-up is on its way, so the turn's end removes it after all.
+    await db.workspaceEvent.create({ data: { jobId: leadJob.id, kind: "team_stop", data: { reason: "team" } } });
+    assert.deepEqual(state(await leadTurnWorktrees(db, user.id, leadJob.id)), ["removed"]);
+    await again();
+    // A step after the stop holds it again, unless that turn itself was stopped (stopping a lead stops its team).
+    const stopped = await db.workspaceJob.create({ data: { userId: user.id, taskId: thread.id, kind: "code", status: "cancelled", executionMode: "native", model: "gpt-6.1-terra", provider: "copilot-cli", context: { chat: true, surface: "code" } } });
+    await db.workspaceEvent.create({ data: { jobId: stopped.id, kind: "team_step", data: { tool: "ensemble_delegate" } } });
+    assert.equal(await leadTurnWorktrees(db, user.id, stopped.id), null);
+    assert.deepEqual(state(await leadTurnWorktrees(db, user.id, stopped.id, { stopped: true })), ["removed"]);
+    await again();
+    // A turn of the thread with its team off removes it: its message stopped the roles and hands out no step.
+    const { teamOffWorktrees } = await import("./team-worktrees.js");
+    const other = await db.task.create({ data: { userId: user.id, title: "No team here", owner: "agent", status: "todo", sourceRef: "code:paired-test-2", createdBy: "me" } });
+    const plain = await db.workspaceJob.create({ data: { userId: user.id, taskId: other.id, kind: "code", status: "succeeded", executionMode: "native", model: "gpt-6.1-terra", provider: "copilot-cli", context: { chat: true, surface: "code" } } });
+    assert.equal(await teamOffWorktrees(db, user.id, plain), null, "a thread that never led a team looks at none");
+    await db.workspaceJob.update({ where: { id: leadJob.id }, data: { context: { chat: true, surface: "code", teamRoles: { lead: null, roles: [] } } } });
+    const off = await db.workspaceJob.create({ data: { userId: user.id, taskId: thread.id, kind: "code", status: "succeeded", executionMode: "native", model: "gpt-6.1-terra", provider: "copilot-cli", context: { chat: true, surface: "code" } } });
+    assert.deepEqual(state(await teamOffWorktrees(db, user.id, off)), ["removed"]);
+    await again();
     // A turn that handed out nothing removes it, its branch merged.
     const quiet = await db.workspaceJob.create({ data: { userId: user.id, taskId: thread.id, kind: "code", status: "succeeded", executionMode: "native", model: "gpt-6.1-terra", provider: "copilot-cli", context: { chat: true, surface: "code" } } });
     const removed = (await leadTurnWorktrees(db, user.id, quiet.id)) ?? [];
@@ -724,4 +759,51 @@ test("a role's worktree on a paired computer: kept while its lead hands out step
     if (existsSync(made.path)) execFileSync("git", ["worktree", "remove", "--force", made.path], { cwd: real });
     rmSync(real, { recursive: true, force: true });
   }
+});
+
+test("a reader steered ahead of its session's older change starts first, then the change: claims never wait in a circle", async () => {
+  const { claimQueuedJob } = await import("../workspace/queue-policy.js");
+  const user = await h.asUser();
+  await saveSettings(db, user.id, { orchestration: { maxConcurrentJobs: 8 } });
+  const run = { userId: user.id, kind: "code", executionMode: "native", model: "gpt-6.1-terra", provider: "copilot-cli" };
+  /** A session that ran once, in the folder. */
+  const session = async (title: string) => {
+    const task = await db.task.create({ data: { userId: user.id, title, owner: "agent", status: "todo", createdBy: "me" } });
+    const root = await db.workspaceJob.create({ data: { ...run, taskId: task.id, status: "succeeded", resourceKeys: [`dir:${FOLDER}`], claimedAt: new Date(), finishedAt: new Date() } });
+    return { task, root };
+  };
+  const queued = (of: { task: { id: string }; root: { id: string } }, reads: boolean, position: number) =>
+    db.workspaceJob.create({ data: { ...run, taskId: of.task.id, status: "queued", continueFromJobId: of.root.id, resourceKeys: [reads ? `read:${FOLDER}` : `dir:${FOLDER}`], accessMode: reads ? "review" : "read-write", queuePosition: position } });
+  const take = (id: string) => claimQueuedJob(db, id, { status: "claimed", claimedAt: new Date() });
+  const end = (id: string) => db.workspaceJob.update({ where: { id }, data: { status: "succeeded", finishedAt: new Date() } });
+
+  // One session: the person put a newer read-only message before its older change (Node's steer and reorder do this).
+  const one = await session("One session");
+  const change = await queued(one, false, 2);
+  const reader = await queued(one, true, 1);
+  assert.equal(await take(change.id), false, "the change waits for the reader its session puts first");
+  assert.equal(await take(reader.id), true, "the reader does not wait for the change behind it");
+  await end(reader.id);
+  assert.equal(await take(change.id), true);
+  await end(change.id);
+
+  // Two sessions, each with a reader steered ahead of its own older change: the oldest change's session goes first.
+  const a = await session("Session A");
+  const b = await session("Session B");
+  const changeA = await queued(a, false, 2);
+  const changeB = await queued(b, false, 2);
+  const readerB = await queued(b, true, 1);
+  const readerA = await queued(a, true, 1);
+  assert.equal(await take(readerB.id), false, "B's reader waits for A's older change");
+  assert.equal(await take(changeB.id), false, "B's change waits for B's reader");
+  assert.equal(await take(changeA.id), false, "A's change waits for A's reader");
+  assert.equal(await take(readerA.id), true, "A's reader stands at its change's place, before B's change");
+  await end(readerA.id);
+  assert.equal(await take(changeA.id), true);
+  assert.equal(await take(readerB.id), false, "B's reader waits while A's change works in the folder");
+  await end(changeA.id);
+  assert.equal(await take(readerB.id), true);
+  await end(readerB.id);
+  assert.equal(await take(changeB.id), true);
+  await end(changeB.id);
 });
