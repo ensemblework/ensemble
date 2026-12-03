@@ -19,6 +19,9 @@ import { keepCodeTurnResult, type CodeTurnResult } from "../workspace/code-turn.
 import { saveCompletion, settleTask, taskStatusAfter, taskStatusAtStartOf, verifiedReason, type Completion } from "../workspace/completion.js";
 import { acceptanceChecksFor } from "../workspace/acceptance-checks.js";
 import { keepRunContext, type RunContext } from "../workspace/run-context.js";
+import { isTeamChildTurn } from "../roles/orchestration.js";
+import { settleTeam } from "../roles/team-run.js";
+import { teamTaskThread } from "../roles/team-assign.js";
 
 export type DeviceOutcome = "succeeded" | "failed" | "cancelled" | "blocked";
 
@@ -157,7 +160,9 @@ export async function finishDeviceJob(
     // A Code tab thread's turn notifies only while the person is away from the Code tab, and opens the thread.
     const codeTurn = Boolean(codeTurnOf(job.context));
     if (codeTurn && !nodeRun) {
-      if (outcome !== "cancelled") await noticeCodeTurn(tx, { userId: job.userId, taskId: job.taskId, title: job.task.title, summary, failed: outcome === "succeeded" ? null : (error ?? summary) });
+      // A role's finished step goes to its lead, whose own reply notifies; one that failed notifies too. A board task's
+      // team thread notifies through that task once the team settles (roles/team-assign.ts).
+      if (outcome !== "cancelled" && !(outcome === "succeeded" && isTeamChildTurn(job.context)) && !(await teamTaskThread(tx, job.taskId))) await noticeCodeTurn(tx, { userId: job.userId, taskId: job.taskId, title: job.task.title, summary, failed: outcome === "succeeded" ? null : (error ?? summary) });
     } else if (outcome === "succeeded" && moved && next === "waiting_approval" && !nodeRun && !isChatTurn(job.context)) await noticeReadyForReview(tx, { userId: job.userId, taskId: job.taskId, title: job.task.title, summary, runId });
     if ((outcome !== "succeeded" || ended.verified === "failed") && outcome !== "cancelled" && !nodeRun && !codeTurn) await tx.notification.create({
       data: {
@@ -189,5 +194,7 @@ export async function finishDeviceJob(
   sseHub.publish(job.userId, { event: "task", data: { id: job.taskId, action: "agent" } });
   sseHub.publish(job.userId, { event: "page", data: { taskId: job.taskId } });
   await wakeQueuedDevices(prisma, job.userId).catch(() => undefined);
+  // The end of a team's run: its lead wakes when that was the last of its roles at work (roles/team-run.ts).
+  await settleTeam(prisma, job.id).catch((error: unknown) => input.warn?.(error, "could not wake the team's lead"));
   return true;
 }

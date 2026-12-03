@@ -736,6 +736,8 @@ function configWrite(rest: string[]): string | null {
  */
 export function checkGit(argv: string[], limits: GitLimits): { sub: string; action: GitAction } {
   const { globals, sub, rest } = gitCommand(argv);
+  // `git --version` (or `-v`) alone prints git's version.
+  if (!sub && globals.length === 1 && (globals[0] === "--version" || globals[0] === "-v")) return { sub: "version", action: "read" };
   if (!sub) throw new GuardError("Which git command?");
   if (limits.sandboxed) {
     for (let index = 0; index < globals.length; index += 1) {

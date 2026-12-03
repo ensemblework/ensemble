@@ -47,13 +47,20 @@ export function notOutOfBin(now = new Date()): Prisma.TaskWhereInput {
  */
 export async function deleteFromBin(db: Db, userId: string, options: { id?: string; keepSessions: boolean; now?: Date }): Promise<number> {
   const start = binStart(options.now ?? new Date());
-  const one = options.id ? Prisma.sql`AND t.id = ${options.id}` : Prisma.empty;
+  // A thread's team (roles/team-run.ts): its roles' child threads go for good with it.
+  const one = options.id ? Prisma.sql`AND (t.id = ${options.id} OR t.parent_task_id = ${options.id})` : Prisma.empty;
   const kept = options.keepSessions ? Prisma.empty : Prisma.sql`AND NOT ${sessionLeft}`;
   const inBin = Prisma.sql`t.user_id = ${userId} AND t.source_ref LIKE ${THREADS} AND t.deleted_at >= ${start} ${one}`;
   const gone = await db.$executeRaw(Prisma.sql`DELETE FROM tasks t WHERE ${inBin} ${kept}`);
   // The rest have a session to delete. Their Bin time is up now: the sweep sees them retired at once, and Restore no longer finds them.
   const out = await db.$executeRaw(Prisma.sql`UPDATE tasks t SET deleted_at = ${new Date(start.getTime() - 1)} WHERE ${inBin}`);
   return gone + out;
+}
+
+/** A thread brought back from the Bin brings back its roles' child threads deleted with it (`deletedAt`). */
+export async function restoreTeam(db: Db, userId: string, id: string, deletedAt: Date): Promise<number> {
+  const restored = await db.task.updateMany({ where: { userId, parentTaskId: id, deletedAt }, data: { deletedAt: null } });
+  return restored.count;
 }
 
 /**

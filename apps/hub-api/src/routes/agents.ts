@@ -33,6 +33,7 @@ import { actorFor } from "../sharing/context.js";
 import { jobFileRoutes } from "./job-files.js";
 import { cloudRequestOf } from "../cloud/request.js";
 import { cloudRunOf } from "@ensemble/shared-types";
+import { taskTeam } from "../roles/team-assign.js";
 
 const run = promisify(execFile);
 
@@ -155,6 +156,8 @@ export function card(job: JobRow, position?: number, options: { paths?: boolean 
     maxToolCalls: job.maxToolCalls,
     maxMinutes: job.maxMinutes,
     continueFromJobId: job.continueFromJobId,
+    // The lead's turn that handed this step to a role (roles/team-run.ts): Runs nests it there.
+    parentJobId: job.parentJobId,
     // Carrying on a run cut off when its computer restarted (devices/recover.ts).
     resume: resumeOf(job.context) ? { ...resumeOf(job.context)!, of: MAX_AUTO_RESUMES } : null,
     // The agent session the computer chose to continue, and why (workspace/session-choice).
@@ -188,6 +191,8 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(409).send({ error: "The agent is paused. Resume it before assigning work to a computer." });
     }
     const created = await createJob(prisma, request.userId, body);
+    // A message to a lead's thread with the team off: the roles still at work stop (roles/team-run.ts).
+    if (created && body.surface === "code") await (await import("../roles/team-run.js")).afterTeamMessage(app, request.userId, created.jobId).catch((error: unknown) => request.log.warn({ err: error }, "could not stop the team's roles"));
     return created ? reply.code(201).send(created) : reply.code(404).send({ error: "Task not found." });
   });
 
@@ -286,8 +291,20 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
     await onCurrentDevices(prisma, jobs);
     // A continued run whose agent session was gone (session-continuity.ts): the task page says so.
     const restarts = await Promise.all(jobs.map((job) => sessionRestartOf(prisma, job).catch(() => null)));
-    return { jobs: jobs.map((job, index) => ({ ...card(job, undefined, { paths: host }), reviewId: job.review?.id ?? null, sessionRestart: restarts[index] })) };
+    return { jobs: jobs.map((job, index) => ({ ...card(job, undefined, { paths: host }), reviewId: job.review?.id ?? null, sessionRestart: restarts[index] })), team: await teamCard(request.userId, taskId, host) };
   });
+
+  /** The newest team working on a task (roles/team-assign.ts): its thread, how it stands and its lead's latest turn. */
+  const teamCard = async (userId: string, taskId: string, paths: boolean) => {
+    const team = await taskTeam(prisma, userId, taskId);
+    if (!team) return null;
+    const lead = await prisma.workspaceJob.findFirst({ where: { id: team.leadJobId, userId }, include: { task: { select: { id: true, title: true, priority: true, status: true } }, review: { select: { id: true } }, device: { select: { name: true, lastSeenAt: true, revokedAt: true } } } });
+    if (!lead) return null;
+    await onCurrentDevices(prisma, [lead]);
+    const { leadJobId: _lead, ...rest } = team;
+    // A run on this server keeps its folder path to itself unless the caller may see this server's folders.
+    return { ...rest, folder: rest.deviceId || paths ? rest.folder : null, deviceId: lead.deviceId ?? team.deviceId, deviceName: lead.device?.name ?? null, lead: { ...card(lead, undefined, { paths }), reviewId: lead.review?.id ?? null } };
+  };
 
   app.get("/api/agent/jobs/:id", async (request, reply) => {
     const { id } = request.params as { id: string };
@@ -327,7 +344,9 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
     const job = await prisma.workspaceJob.findFirst({ where: { id, userId: request.userId }, select: { userId: true, runnerAccountId: true } });
     const refusal = job ? await runnerRefusal(app, job) : null;
     if (refusal) return reply.code(403).send({ error: refusal });
-    const ok = await stopJob(app, request.userId, id);
+    // `team: false` stops the turn and leaves a team it leads at work ("Stop and send" in the Agents tab, as a steer does).
+    const { team } = z.object({ team: z.boolean().optional() }).parse(request.body ?? {});
+    const ok = await stopJob(app, request.userId, id, { team });
     return ok ? reply.code(204).send() : reply.code(404).send({ error: "Job not found." });
   });
 
@@ -552,14 +571,15 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
   });
 }
 
-type QueuedRow = { id: string; status: string; deviceId: string | null; repoUrl: string | null; resourceKeys: string[]; continueFromJobId: string | null; context?: unknown; task: { title: string; projectId: string | null; repoId: string | null } };
+type QueuedRow = { id: string; status: string; deviceId: string | null; repoUrl: string | null; resourceKeys: string[]; continueFromJobId: string | null; sequence?: bigint; context?: unknown; task: { title: string; projectId: string | null; repoId: string | null } };
 
 /** Why a queued job has not started yet (`queueWait`), from the person's other jobs: the card's line and its whole sentence. */
 function queueWaitOf(job: QueuedRow, jobs: QueuedRow[], limit: number, paused: boolean): { waitingFor: string | null; waitingBrief: string | null } {
   // A cloud run waits only for its computer (cloud/request.ts): no slot, no folder.
   if (cloudRequestOf(job.context)) return paused ? { waitingFor: "Paused: nothing starts until you resume.", waitingBrief: "Paused" } : { waitingFor: null, waitingBrief: null };
   const active = jobs.filter((row) => (OCCUPIED as readonly string[]).includes(row.status) && !cloudRequestOf(row.context)).map((row) => ({ ...row, title: row.task.title }));
-  const wait = queueWait({ candidate: job, active, limit, paused });
+  const queued = jobs.filter((row) => row.status === "queued" && !cloudRequestOf(row.context)).map((row) => ({ ...row, title: row.task.title }));
+  const wait = queueWait({ candidate: job, active, limit, paused, queued });
   return { waitingFor: wait?.reason ?? null, waitingBrief: wait?.brief ?? null };
 }
 

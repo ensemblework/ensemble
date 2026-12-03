@@ -93,12 +93,17 @@ export async function createHttpHarness(options: BuildAppOptions = {}) {
         ...request,
         headers: { ...request.headers, "x-ensemble-internal": process.env.ENSEMBLE_INTERNAL_TOKEN!, "x-ensemble-user": user.id },
       }),
-      close: async () => {
+      /**
+       * `endRuns`: a suite whose simulated computers leave runs at work (claimed and never reported back) ends them first,
+       * as Stop would, since an account with a run at work is not deleted.
+       */
+      close: async (options: { endRuns?: boolean } = {}) => {
         await app.close();
         if (testDatabase) {
           const { deleteAccountData } = await import("../lib/account-data.js");
           for (const userId of users) {
             if (await prisma.user.findUnique({ where: { id: userId }, select: { id: true } })) {
+              if (options.endRuns) await prisma.workspaceJob.updateMany({ where: { userId, status: { in: ["claimed", "running", "stopping", "waiting_approval"] } }, data: { status: "cancelled", finishedAt: new Date() } });
               await deleteAccountData(prisma, userId);
             }
           }

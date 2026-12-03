@@ -25,6 +25,12 @@ test("a tool call's file opens only when it is in the folder", () => {
   assert.equal(toolPath(JSON.stringify({ file_path: "/work/relay-old/a.ts" }), "/work/relay"), null);
   assert.equal(relativeIn("/work/relay", "../secrets"), null);
   assert.equal(relativeIn("/work/relay", "~/notes.md"), null);
+  // A finding's file is the agent's own text: no way out of the folder in either branch.
+  for (const path of ["/home/u/repo/../../etc/passwd", "/home/u/repo/./../secret", "..\\..\\etc\\passwd", "src/..\\..\\x", "src/./../../x", "\\\\server\\share\\x", "C:evil\\x", "/home/u/repo"]) assert.equal(relativeIn("/home/u/repo", path), null, path);
+  assert.equal(relativeIn("/home/u/repo", "./src/./lib//a.ts"), "src/lib/a.ts");
+  assert.equal(relativeIn("/home/u/repo", "src\\lib\\a.ts"), "src/lib/a.ts");
+  assert.equal(relativeIn("C:\\work\\repo", "C:\\work\\repo\\src\\a.ts"), "src/a.ts");
+  assert.equal(relativeIn("C:\\work\\repo", "C:\\work\\repo-old\\a.ts"), null);
   assert.equal(toolPath("not json", "/work/relay"), null);
 });
 
@@ -141,6 +147,7 @@ test("a thread opens where it works: its folder in the editor's window, or Code'
   assert.equal(agentHref({ deviceId: null, folder: null }, { thread: "new" }), "/code?view=agent&thread=new");
   assert.equal(agentHref({ deviceId: null, folder: "/work/relay" }, { thread: "new", project: "p1" }), "/code/review?repo=%2Fwork%2Frelay&view=agent&thread=new&project=p1");
   assert.equal(agentHref({ deviceId: null, folder: "/work/relay" }, { view: "editor", file: "src/a.ts" }), "/code/review?repo=%2Fwork%2Frelay&view=editor&file=src%2Fa.ts");
+  assert.equal(agentHref({ deviceId: null, folder: "/work/relay" }, { view: "editor", file: "src/a.ts", line: 42 }), "/code/review?repo=%2Fwork%2Frelay&view=editor&file=src%2Fa.ts&line=42");
 });
 
 test("tool calls read as what they did: commands with their reason, Ensemble's tools by name, outputs without JSON", () => {

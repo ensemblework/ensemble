@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { CircleAlert, CircleCheck, CircleDot, CircleMinus, CirclePause, CircleX, Clock3, RotateCcw, SquareArrowOutUpRight, Trash2, Wrench, type LucideIcon } from "lucide-react";
+import { CircleAlert, CircleCheck, CircleDot, CircleMinus, CirclePause, CircleX, Clock3, RotateCcw, SquareArrowOutUpRight, Trash2, UsersRound, Wrench, type LucideIcon } from "lucide-react";
 import { ModelLogo } from "@/components/connectors/provider-logo";
 import { usePeek } from "@/components/shell/peek";
 import { useToast } from "@/components/toast";
@@ -74,6 +74,14 @@ export function RunRow({ run, onOpen }: { run: RunSummary; onOpen: () => void })
               <Clock3 size={12} /> {friendlyDateTime(run.startedAt)}
               {took ? ` · ${took}` : ""}
             </span>
+            {run.team ? (
+              <>
+                <span>·</span>
+                <span className="inline-flex items-center gap-1" title="The lead of a team">
+                  <UsersRound size={12} aria-hidden /> Team
+                </span>
+              </>
+            ) : null}
             {run.engineName ? (
               <>
                 <span>·</span>

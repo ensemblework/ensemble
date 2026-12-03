@@ -438,6 +438,12 @@ export const roleRouteCoverage: Readonly<Record<string, readonly RouteCheck[]>> 
   "POST /api/roles/reorder": ["happy-path", "isolation", "unknown-id", "invalid-input"],
 };
 
+/** A thread's team (roles/team.integration.test.ts). */
+export const teamRouteCoverage: Readonly<Record<string, readonly RouteCheck[]>> = {
+  "POST /api/devices/self/jobs/:id/team": ["happy-path", "invalid-input", "isolation"],
+  "POST /api/agent/threads/:id/team/stop": ["happy-path", "isolation", "unknown-id"],
+};
+
 export const routeCoverage: Readonly<Record<string, readonly RouteCheck[]>> = {
   "POST /api/email/inbound": ["happy-path", "invalid-input"],
   "GET /api/docs/session": ["happy-path", "isolation"],
@@ -461,6 +467,7 @@ export const routeCoverage: Readonly<Record<string, readonly RouteCheck[]>> = {
   "DELETE /api/labels/:id": ["happy-path", "isolation"],
   ...pageVersionRouteCoverage,
   ...nodeMemoryRouteCoverage,
+  ...teamRouteCoverage,
   ...testingReportRouteCoverage,
   ...workspaceSearchRouteCoverage,
   ...resourceRouteCoverage,

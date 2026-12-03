@@ -20,6 +20,21 @@ const Due = z
  * writes about a task goes on its page, so a `description` or `notes` it still sends is moved
  * there before the input is checked.
  */
+
+/**
+ * Stops the roles at work of the Code threads among `ids` that led a team, after the current change is saved: the
+ * check reads through the tool's own client (a transaction in an Apply), the stop runs once it is done.
+ */
+async function stopTeamsLater(ctx: ToolContext, ids: readonly string[]): Promise<void> {
+  const leads = await inTransaction(ctx, (tx) => tx.task.findMany({ where: { userId: ctx.userId, parentTaskId: { in: [...ids] } }, select: { parentTaskId: true }, distinct: ["parentTaskId"] }));
+  if (!leads.length) return;
+  setTimeout(() => {
+    void import("../../roles/team-run.js").then(async ({ afterThreadDeleted }) => {
+      for (const row of leads) await afterThreadDeleted(ctx.app, ctx.userId, row.parentTaskId!).catch(() => undefined);
+    });
+  }, 0);
+}
+
 export function foldIntoPage(raw: unknown): unknown {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
   const { description, notes, ...rest } = raw as Record<string, unknown>;
@@ -284,6 +299,9 @@ export const taskTools = [
     },
     async run(ctx, input) {
       const result = await inTransaction(ctx, (tx) => softDelete(tx, ctx.userId, "task", input.taskId, "agent"));
+      // A Code thread that led a team: its roles' threads went with it, and those at work stop (roles/team-run.ts),
+      // once the change is saved (an Apply runs its tools in one transaction).
+      await stopTeamsLater(ctx, [input.taskId]);
       return toolOk(`Moved “${result.label}” to Trash.`, { ok: true }, { invalidate: ["tasks"] });
     },
   }),
@@ -323,6 +341,8 @@ export const taskTools = [
     async run(ctx, input) {
       const ids = await bulkTaskIds(ctx, input);
       const { titles } = await inTransaction(ctx, (tx) => trashTasks(tx, ctx.userId, ids, "agent"));
+      // Code threads that led a team: their roles' threads went with them, and those at work stop (roles/team-run.ts).
+      await stopTeamsLater(ctx, ids);
       const summary = titles.length === 1 ? `Moved “${titles[0]}” to Trash.` : `Moved ${titles.length} tasks to Trash.`;
       return toolOk(summary, { moved: titles.length }, { invalidate: ["tasks"] });
     },

@@ -7,7 +7,8 @@ import type { Actor, Prisma, PrismaClient } from "@prisma/client";
 import { isHmTime, isIsoDate, nextNotificationAt, parseDue } from "../lib/clock.js";
 import { recordUndoBatch, recordUndoInTransaction } from "../lib/undo.js";
 import { syncFileText } from "../files/visibility.js";
-import { notOutOfBin } from "../workspace/thread-bin.js";
+import { notOutOfBin, restoreTeam } from "../workspace/thread-bin.js";
+import { CODE_THREAD_PREFIX } from "../lib/node-tasks.js";
 
 type Tx = Prisma.TransactionClient;
 type Db = PrismaClient | Tx;
@@ -339,6 +340,21 @@ export async function softDelete(tx: Tx, userId: string, kind: TrashKind, id: st
   const updated = await delegate.update({ where: { id }, data: { deletedAt: now } });
   if (kind === "document") await syncFileText(tx, id);
   const label = String(existing.title ?? existing.name ?? existing.fullName ?? existing.filename ?? kind);
+  // A Code thread's team (roles/team-run.ts): its roles' child threads go with it, and Undo brings them back with it.
+  const children = kind === "task" && String(existing.sourceRef ?? "").startsWith(CODE_THREAD_PREFIX) ? await tx.task.findMany({ where: { userId, parentTaskId: id, deletedAt: null } }) : [];
+  if (children.length) {
+    await tx.task.updateMany({ where: { userId, id: { in: children.map((row) => row.id) } }, data: { deletedAt: now } });
+    const op = (row: Record<string, unknown>, after: Record<string, unknown>) => ({ op: "update" as const, model: "task" as const, id: String(row.id), before: row, after });
+    await recordUndoBatch(tx, {
+      userId,
+      label: `Moved “${label}” to Trash`,
+      kind: "delete",
+      actor,
+      subject: kind,
+      forward: [op(existing, updated), ...children.map((row) => op(row as unknown as Record<string, unknown>, { ...(row as unknown as Record<string, unknown>), deletedAt: now }))],
+    });
+    return { label };
+  }
   await recordUndoInTransaction(tx, {
     userId,
     label: `Moved “${label}” to Trash`,
@@ -375,8 +391,12 @@ export async function trashTasks(tx: Tx, userId: string, ids: readonly string[],
     const missing = unique.length - existing.length;
     throw notFound(`${missing} of those ${unique.length} tasks ${missing === 1 ? "is" : "are"} not on the board (already in Trash, or a wrong id).`);
   }
-  await tx.task.updateMany({ where: { userId, id: { in: unique }, deletedAt: null }, data: { deletedAt: new Date() } });
-  const after = new Map((await tx.task.findMany({ where: { userId, id: { in: unique } } })).map((row) => [row.id, row]));
+  // A Code thread's team (roles/team-run.ts): its roles' child threads go with it, in the same Undo entry.
+  const threads = existing.filter((row) => row.sourceRef.startsWith(CODE_THREAD_PREFIX)).map((row) => row.id);
+  const children = threads.length ? await tx.task.findMany({ where: { userId, parentTaskId: { in: threads }, deletedAt: null, id: { notIn: unique } } }) : [];
+  const moved = [...existing, ...children];
+  await tx.task.updateMany({ where: { userId, id: { in: moved.map((row) => row.id) }, deletedAt: null }, data: { deletedAt: new Date() } });
+  const after = new Map((await tx.task.findMany({ where: { userId, id: { in: moved.map((row) => row.id) } } })).map((row) => [row.id, row]));
   const titles = existing.map((row) => row.title);
   await recordUndoBatch(tx, {
     userId,
@@ -384,7 +404,7 @@ export async function trashTasks(tx: Tx, userId: string, ids: readonly string[],
     kind: "delete",
     actor,
     subject: "task",
-    forward: existing.map((row) => ({
+    forward: moved.map((row) => ({
       op: "update" as const,
       model: "task" as const,
       id: row.id,
@@ -402,8 +422,10 @@ export async function restoreOne(db: Db, userId: string, kind: TrashKind, id: st
     return;
   }
   const delegate = db[kind] as unknown as { updateMany: (args: unknown) => Promise<{ count: number }> };
-  // A Code thread comes back only while it is in the Code tab's Bin (workspace/thread-bin.ts).
+  // A Code thread comes back only while it is in the Code tab's Bin (workspace/thread-bin.ts), with the roles' threads deleted with it.
+  const deletedAt = kind === "task" ? (await db.task.findFirst({ where: { id, userId }, select: { deletedAt: true } }))?.deletedAt : null;
   const result = await delegate.updateMany({ where: { id, userId, deletedAt: { not: null }, ...(kind === "task" ? notOutOfBin() : {}) }, data: { deletedAt: null } });
   if (result.count === 0) throw notFound(`That ${kind} was not found.`);
+  if (deletedAt) await restoreTeam(db, userId, id, deletedAt);
   if (kind === "document") await syncFileText(db, id);
 }

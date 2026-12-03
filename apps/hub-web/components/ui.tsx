@@ -115,6 +115,28 @@ export function PriorityTag({ priority }: { priority: Priority }) {
   );
 }
 
+const SEVERITY = { critical: { key: "critical", label: "Critical" }, important: { key: "high", label: "Important" }, minor: { key: "low", label: "Minor" } } as const;
+
+/**
+ * A review finding's severity (a team role's report, docs/16 §9) in PriorityTag's colours: its word, or with
+ * `count` the number of findings of that severity (the word is still read out and shown on hover).
+ */
+export function SeverityTag({ severity, count }: { severity: keyof typeof SEVERITY; count?: number }) {
+  const spec = SEVERITY[severity];
+  const name = count === undefined ? spec.label : `${count} ${spec.label.toLowerCase()}`;
+  return (
+    <span
+      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-[1px] text-[11px] font-medium leading-4"
+      style={{ background: `var(--prio-${spec.key}-bg)`, color: `var(--prio-${spec.key}-fg)` }}
+      title={count === undefined ? undefined : name}
+      data-severity={severity}
+    >
+      <span className="size-1.5 rounded-full" style={{ background: `var(--prio-${spec.key})` }} aria-hidden />
+      {count === undefined ? spec.label : <><span aria-hidden>{count}</span><span className="sr-only">{name}</span></>}
+    </span>
+  );
+}
+
 export function StatusPill({ status, count }: { status: TaskStatus; count?: number }) {
   const spec = STATUS[status];
   return (

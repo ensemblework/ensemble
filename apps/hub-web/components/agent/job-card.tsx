@@ -2,11 +2,11 @@
 
 import { ModelLogo } from "../connectors/provider-logo";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, ChevronRight, Code2, FileText, GitBranch, GitPullRequest, Lock, Monitor, RotateCcw, ShieldAlert, ShieldCheck, Square } from "lucide-react";
+import { ArrowUpRight, ChevronRight, Code2, FileText, GitBranch, GitPullRequest, Lock, Monitor, RotateCcw, ShieldAlert, ShieldCheck, Square, UsersRound } from "lucide-react";
 import { useRunnerName } from "@/lib/runner";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { api, type AgentJob, type JobEvent } from "@/lib/api";
+import { api, type AgentJob, type JobEvent, type TaskTeam, type TaskTeamState } from "@/lib/api";
 import { interruptedLabel, pullRequestNumber, rerunAssignInput } from "@/lib/device-copy";
 import { runPullRequest, runPullRequestLabel } from "@/lib/pull-request";
 import { plural, relative } from "@/lib/format";
@@ -292,13 +292,16 @@ export function TaskAgentPanel({ taskId }: { taskId: string }) {
     queryKey: ["task-jobs", taskId],
     queryFn: () => api.taskJobs(taskId),
     enabled: workspaceOn,
-    refetchInterval: (query) => (query.state.data?.jobs.some((job) => ["queued", "claimed", "running", "stopping", "waiting_approval"].includes(job.status)) ? 3000 : false),
+    refetchInterval: (query) => (query.state.data?.jobs.some((job) => ["queued", "claimed", "running", "stopping", "waiting_approval"].includes(job.status)) || TEAM_AT_WORK.has(query.state.data?.team?.state ?? "") ? 3000 : false),
   });
   const job = jobs.data?.jobs[0];
-  const live = job ? ["claimed", "running", "stopping", "waiting_approval"].includes(job.status) : false;
+  // The task went to a team after its latest run alone: the team's panel instead (roles/team-assign.ts in hub-api).
+  const team = jobs.data?.team && (!job || jobs.data.team.createdAt >= job.createdAt) ? jobs.data.team : null;
+  const live = job && !team ? ["claimed", "running", "stopping", "waiting_approval"].includes(job.status) : false;
   const detail = useQuery({ queryKey: ["job", job?.id], queryFn: () => api.job(job!.id), enabled: live && Boolean(job), refetchInterval: job && live ? 2000 : false });
   const showProgress = useDelayedFlag(Boolean(live && job?.progress));
   const elapsed = useElapsed(job?.startedAt ?? null, live, job?.finishedAt ?? null);
+  if (team) return <TaskTeamPanel team={team} />;
   if (!job) return null;
   const state = jobTone(job);
   const answeredBy = job.modelUsed && !sameModel(job.model, job.modelUsed) ? job.modelUsed : null;
@@ -365,6 +368,89 @@ export function TaskAgentPanel({ taskId }: { taskId: string }) {
       {job.runId && historyOn ? (
         <Link href={`/runs?run=${job.runId}`} className="mt-1.5 inline-flex items-center gap-1 text-[12px] text-muted hover:text-ink" title="Every step and tool call, with timings" data-job-trace>
           What it did <ArrowUpRight size={12} />
+        </Link>
+      ) : null}
+    </div>
+  );
+}
+
+const TEAM_AT_WORK = new Set<string>(["queued", "working", "needs_you"]);
+
+const TEAM_STATE: Record<TaskTeamState, { label: string; tone: "green" | "red" | "yellow" | "gray" | "blue" | "orange" }> = {
+  queued: { label: "Queued", tone: "gray" },
+  working: { label: "Working", tone: "blue" },
+  needs_you: { label: "Needs you", tone: "orange" },
+  paused: { label: "Paused", tone: "yellow" },
+  done: { label: "Done", tone: "green" },
+  failed: { label: "Failed", tone: "red" },
+  stopped: { label: "Stopped", tone: "gray" },
+};
+
+/**
+ * A task its team works on, on the task page (docs/06 §3): how the team stands, its roles, the lead's agent and
+ * model, the lead's thread in Agents, Stop, the lead's latest reply once the team settled, and the links its runs made.
+ */
+export function TaskTeamPanel({ team }: { team: TaskTeam }) {
+  const client = useQueryClient();
+  const toast = useToast();
+  const historyOn = useModuleOn("runs");
+  const lead = team.lead;
+  const atWork = TEAM_AT_WORK.has(team.state);
+  const leadLive = ["queued", "claimed", "running", "stopping", "waiting_approval"].includes(lead.status);
+  // A team waiting for its computer says so, as a run does.
+  const state = team.state === "queued" ? jobTone(lead) : TEAM_STATE[team.state];
+  const stop = useMutation({
+    // The lead's turn at work stops with its team; with only its roles at work, Stop team.
+    mutationFn: () => (leadLive ? api.stopJob(lead.id) : api.stopCodeTeam(team.threadId)),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["task-jobs"] });
+      void client.invalidateQueries({ queryKey: ["workspace"] });
+    },
+    onError: (error) => toast((error as Error).message, { tone: "error" }),
+  });
+  const parts = [team.roles.working ? `${team.roles.working} working` : null].filter(Boolean);
+  return (
+    <div className={cx("mt-4 rounded-lg border px-3 py-2.5 text-[12.5px]", atWork ? "border-[rgb(var(--accent-rgb)/0.45)] bg-[var(--accent-soft)]" : "border-line bg-raised")} data-testid="task-team">
+      <div className="flex flex-wrap items-center gap-2">
+        <AgentActivityMark key={team.threadId} kind={team.state === "working" ? "weave" : null} />
+        <Tag tone={state.tone}>{state.label}</Tag>
+        <span className="inline-flex min-w-0 items-center gap-1 text-muted">
+          <UsersRound size={12} aria-hidden /> Team{team.roles.names.length ? ` · ${team.roles.names.join(", ")}` : ""}
+        </span>
+        <span className="text-muted">
+          <ModelLogo model={lead.model} /> {agentName(lead.provider)} leads{lead.model && lead.model !== "default" ? ` · ${lead.model}` : ""}
+        </span>
+        <div className="flex-1" />
+        <Link href={`/code?view=agent&thread=${encodeURIComponent(team.threadId)}`} className="inline-flex items-center gap-0.5 text-accent hover:underline" title="The lead's thread in Agents, with its roles' threads">
+          Open the thread <ArrowUpRight size={12} aria-hidden />
+        </Link>
+        {lead.yours === false ? <RunnerLock job={lead} /> : atWork ? (
+          <button type="button" className="btn-ghost py-0.5 text-[12px]" disabled={stop.isPending || lead.status === "stopping"} onClick={() => stop.mutate()} title={lead.status === "queued" ? "Remove the lead's turn from the queue" : "Stop the lead and its roles"}>
+            <Square size={11} /> {lead.status === "queued" && !team.roles.total ? "Cancel" : "Stop"}
+          </button>
+        ) : null}
+      </div>
+      {parts.length || team.roles.needsYou ? (
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 text-muted" role="status">
+          {parts.join(" · ")}
+          {team.roles.needsYou ? (
+            <>
+              {parts.length ? <span>·</span> : null}
+              <Link href="/needs-me" className="text-warn hover:underline">{team.roles.needsYou} needs you</Link>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+      {leadLive && lead.progress && lead.status !== "queued" ? <div className="mt-1.5 truncate text-muted">{lead.progress}</div> : null}
+      {team.state === "paused" ? <div className="mt-1.5 text-muted">The team paused. Read the roles' reports in the thread, then message the lead to go on.</div> : null}
+      {!atWork && lead.error && team.state === "failed" ? <div className="mt-1.5 break-words text-muted"><LinkifiedText text={lead.error} /></div> : null}
+      {!atWork && lead.summary && lead.summary !== lead.error ? <AgentOutput key={lead.id} job={lead} /> : null}
+      <div className="mt-1.5">
+        <JobResults job={{ ...lead, results: team.results as AgentJob["results"] }} />
+      </div>
+      {lead.runId && historyOn && !atWork ? (
+        <Link href={`/runs?run=${lead.runId}`} className="mt-1.5 inline-flex items-center gap-1 text-[12px] text-muted hover:text-ink" title="The lead's last turn, every step and tool call">
+          What the lead did <ArrowUpRight size={12} />
         </Link>
       ) : null}
     </div>

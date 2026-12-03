@@ -50,12 +50,16 @@ export function useDeleteThread(onDeleted?: (id: string) => void) {
   const client = useQueryClient();
   const toast = useToast();
   return useMutation({
-    mutationFn: (id: string) => api.deleteTask(id),
-    onSuccess: (result, id) => {
+    mutationFn: async (id: string) => {
+      // A lead's roles' threads go with it (hub-api services/records.ts), and Undo brings them back with it.
+      const team = client.getQueryData<{ threads?: CodeThread[] }>(["code-threads"])?.threads?.some((row) => row.parentId === id) ?? false;
+      return { result: await api.deleteTask(id), team };
+    },
+    onSuccess: ({ result, team }, id) => {
       onDeleted?.(id);
       refreshThreads(client);
       void client.invalidateQueries({ queryKey: ["code-thread-bin"] });
-      toast("Thread moved to the Bin.", {
+      toast(team ? "Thread and its team moved to the Bin." : "Thread moved to the Bin.", {
         action: result?.undoEntryId ? { label: "Undo", run: () => void api.undo(result.undoEntryId ?? undefined).then(() => refreshThreads(client)).catch((error: Error) => toast(error.message, { tone: "error" })) } : undefined,
       });
     },
@@ -251,10 +255,24 @@ export type ThreadMenuDeps = {
   viewOnly: boolean;
 };
 
-/** A thread's right-click menu, in the sessions list and on its tab. */
+/** A thread's right-click menu, in the sessions list and on its tab. A team role's thread is its lead's: open, stop, link. */
 export function threadMenu(thread: CodeThread, deps: ThreadMenuDeps): MenuSpec {
   const live = Boolean(thread.last && isLive(thread.last.status));
   const lastReply = thread.last && !live ? thread.last.id : null;
+  if (thread.parentId) {
+    return {
+      title: thread.title,
+      sections: [
+        {
+          items: [
+            { id: "open", label: "Open", icon: ExternalLink, run: deps.open },
+            ...(live && deps.stop && !deps.viewOnly ? [{ id: "stop", label: "Stop the agent", icon: Square, run: deps.stop }] : []),
+            { id: "link", label: "Copy a link to the thread", icon: Link2, run: () => copyText(new URL(threadHref(thread.id), window.location.origin).toString()) },
+          ],
+        },
+      ],
+    };
+  }
   return {
     title: thread.title,
     sections: [
@@ -402,7 +420,8 @@ export function useThreadTabActions(closeThread: (key: string) => void) {
     setRenaming(null);
     if (title && title !== row(key)?.title) rename.mutate({ id: key, title });
   };
-  return { menu, renaming, startRename: (key: string) => setRenaming(key), finishRename, pinned };
+  // A team role's thread keeps the name its lead gave it.
+  return { menu, renaming, startRename: (key: string) => (row(key)?.parentId ? undefined : setRenaming(key)), finishRename, pinned };
 }
 
 /** A thread's name being typed in place of its tab's label. Enter or leaving keeps it; Escape keeps the old one. */

@@ -13,7 +13,9 @@
  * needs the person becomes a Needs me card, answerable from the app, the web,
  * the phone or `ensemble needs`.
  */
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { lstat, realpath, stat } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { checkGit, expandHome, GuardError, harmlessPath, holdsProtected, isNeverProgram, isRemoteProgram, NETWORK_DEVICE, OTHER_ENVIRONMENTS, outsideRefusal, shellPath, showsEnvironments, within } from "../guard.js";
 import { gitSubcommand } from "../clone.js";
 import { atEachPlace, knownValues, MAX_COMMAND, parseShell } from "../shell-parse.js";
@@ -40,7 +42,7 @@ import {
   WRITE_TOOL,
   type JobContext,
 } from "../tools.js";
-import { gitWrites } from "../git-read.js";
+import { gitChange, gitWrites } from "../git-read.js";
 import type { ShellSegment } from "../shell-parse.js";
 import { dangerousCommand, dangerousMessage } from "../../device-tools/dangerous.js";
 import { inSkillFolder, skillRootsHere, skillScript } from "./skills.js";
@@ -61,9 +63,11 @@ export type EngineAnswer = { decision: "allow" | "deny"; message?: string; updat
 /**
  * The run's own Ensemble tools that pass without a prompt; ensemble_act and ensemble_app_call change things and are
  * asked about like a command. web_search, web_read and web_map only read the public web, in this computer's own browser,
- * and refuse by themselves when the run has the internet off (its browser operation is loopback-only).
+ * and refuse by themselves when the run has the internet off (its browser operation is loopback-only). A team lead's
+ * run tools start its roles' threads, which the person turned on with the team and which ask for their own calls in
+ * the lead's mode or a narrower one (roles/team-run.ts).
  */
-export const ENSEMBLE_OWN_TOOLS = ["ask_person", "report_result", "attach_evidence", "ensemble_list_tasks", "ensemble_search", "ensemble_create_task", "ensemble_context", "ensemble_actions", "ensemble_apps", "secret_http", "web_search", "web_read", "web_map"] as const;
+export const ENSEMBLE_OWN_TOOLS = ["ask_person", "report_result", "attach_evidence", "ensemble_list_tasks", "ensemble_search", "ensemble_create_task", "ensemble_context", "ensemble_actions", "ensemble_apps", "secret_http", "web_search", "web_read", "web_map", "ensemble_delegate", "ensemble_message_role", "ensemble_team"] as const;
 
 const ALLOW: EngineAnswer = { decision: "allow" };
 const READS = new Set(["Read", "Glob", "Grep", "LS", "NotebookRead"]);
@@ -163,6 +167,162 @@ export async function quietCommand(root: string, parsed: ShellSegment[], sandbox
   return true;
 }
 
+/** Programs that change files whatever they are given. */
+const WRITERS = new Set([
+  "rm", "rmdir", "unlink", "shred", "mv", "cp", "ln", "install", "touch", "mkdir", "mkfifo", "mknod", "chmod", "chown", "chgrp", "chattr", "truncate", "dd", "tee", "patch",
+  "rsync", "split", "csplit", "tar", "unzip", "zip", "gzip", "gunzip", "bzip2", "bunzip2", "xz", "unxz", "zstd",
+]);
+/** Package managers, and the words that make them install, remove or update packages (writing the folder's modules and lock files). */
+const PACKAGE_MANAGERS = new Set(["npm", "pnpm", "yarn", "bun", "pip", "pip3", "pipx", "uv", "poetry", "pdm", "conda", "mamba", "micromamba", "gem", "bundle", "bundler", "composer", "cargo", "go", "deno", "dotnet", "brew", "apt", "apt-get", "dnf", "yum", "pacman", "apk", "port"]);
+const PACKAGE_WRITES = new Set(["install", "i", "in", "ci", "add", "a", "remove", "rm", "r", "uninstall", "un", "update", "up", "upgrade", "dedupe", "prune", "link", "unlink", "rebuild", "sync", "lock", "get", "tidy", "vendor", "init", "create", "new", "import", "patch", "version", "pack", "publish", "venv"]);
+
+type Access = { kind: "reads" } | { kind: "writes"; why: string } | { kind: "unknown" };
+
+/**
+ * Toolchains whose version flag prints their version and exits, running nothing of the folder: often a reader's first
+ * step. Not yarn (a project's `.yarnrc.yml` names the yarn it runs), cargo, rustc or dotnet (a project's toolchain file can
+ * name one in the folder), nor a build tool that reads the project's own settings first (`mvn`, `gradle`).
+ */
+const VERSION_FLAGS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["node", ["-v", "--version"]], ["npm", ["-v", "--version"]], ["pnpm", ["-v", "--version"]], ["bun", ["-v", "--version"]], ["deno", ["-V", "--version"]],
+  ["python", ["-V", "--version"]], ["python3", ["-V", "--version"]], ["pip", ["-V", "--version"]], ["pip3", ["-V", "--version"]], ["uv", ["-V", "--version"]],
+  ["ruby", ["-v", "--version"]], ["gem", ["-v", "--version"]], ["go", ["version"]], ["java", ["-version", "--version"]], ["javac", ["-version", "--version"]],
+  ["gcc", ["--version"]], ["g++", ["--version"]], ["cc", ["--version"]], ["clang", ["--version"]], ["clang++", ["--version"]], ["make", ["-v", "--version"]],
+  ["cmake", ["--version"]], ["git", ["--version"]], ["docker", ["-v", "--version"]], ["php", ["-v", "--version"]], ["perl", ["-v", "--version"]],
+]);
+
+/** `node -v`, `python3 --version`, `go version`: a toolchain named alone (never a program in the folder), with its version flag and nothing else. */
+function versionCheck(root: string, segment: ShellSegment): boolean {
+  const [program, flag, ...more] = segment.argv;
+  if (!program || !flag || more.length || segment.assigned || segment.fed || segment.globs?.length || !within(root, segment.cwd)) return false;
+  return !/[\\/$`]/.test(program) && (VERSION_FLAGS.get(program)?.includes(flag) ?? false);
+}
+
+/** The temporary folders a read-only run may write scratch files in, by their real paths (`scratchFile`). */
+const SCRATCH_ROOTS = ["/tmp", "/var/tmp", "/dev/shm", "/private/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders"];
+
+/** A word the shell may read as another path than its text: a variable, a command, a glob, braces, `~` or a `..` part. */
+const UNSURE_WORD = /[$`*?[\]{}~]|(^|\/)\.\.(\/|$)/;
+
+async function realOrNull(path: string): Promise<string | null> {
+  try {
+    return await realpath(path);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A redirect's file in the computer's temporary folders and not in the run's folder: a read-only run's scratch, no
+ * change to its folder. Only a plain absolute word counts (no variable, command, glob, braces or `..`: the shell would
+ * read it otherwise than its text, and `..` after a link goes elsewhere), whose folder exists and is, by its real path,
+ * in a temporary folder; a file there that is a link counts by where it points, and one with a second name is not
+ * scratch. The system's own temporary folder (`TMPDIR`) counts only when it holds neither the run's folder nor the
+ * home folder.
+ */
+async function scratchFile(root: string, word: string): Promise<boolean> {
+  if (!isAbsolute(word) || UNSURE_WORD.test(word)) return false;
+  const full = resolve(word);
+  if (within(root, full)) return false;
+  const parent = await realOrNull(dirname(full));
+  if (!parent) return false;
+  let real = join(parent, basename(full));
+  try {
+    if ((await lstat(full)).isSymbolicLink()) {
+      const target = await realOrNull(full);
+      if (!target) return false;
+      real = target;
+    }
+    // A second name of a file elsewhere (a hard link) writes that file.
+    if ((await stat(full)).nlink > 1) return false;
+  } catch {
+    // No such file yet: the shell makes it in that folder.
+  }
+  const realRoot = (await realOrNull(root)) ?? root;
+  const home = (await realOrNull(homedir())) ?? homedir();
+  const roots: string[] = [];
+  for (const one of [...SCRATCH_ROOTS, tmpdir()]) {
+    const temp = await realOrNull(one);
+    if (!temp || temp === "/" || within(temp, home)) continue;
+    if (one === tmpdir() && !SCRATCH_ROOTS.includes(one) && within(temp, realRoot)) continue;
+    roots.push(temp);
+  }
+  return roots.some((temp) => within(temp, real)) && !within(root, real) && !within(realRoot, real);
+}
+
+/**
+ * What one shell segment of a read-only run does to files: `reads` (a program that only reads, its words as judged:
+ * `segmentReadsOnly`, with no write redirect; git only where its repository's settings start no program, and without
+ * the sandbox only what `quietArgs` passes, as before; with the sandbox, a toolchain's version check), `writes` with why
+ * (a program that changes files, a form of git that changes the repository (`gitChange`), a package install, an
+ * in-place edit, `--write` or `--fix`, a redirect into a file), or `unknown` (anything else: a test runner, a script, a
+ * wrapper that starts another program, git that only reads without the sandbox, a dry run or a listing). A redirect into
+ * the temporary folders (`scratchFile`) changes nothing of the folder; one into them by their variable is asked about.
+ */
+async function segmentAccess(root: string, segment: ShellSegment, sandboxed: boolean): Promise<Access> {
+  let unsure = false;
+  for (const one of segment.redirects) {
+    if (!one.write) continue;
+    const full = shellPath(segment.cwd, one.path);
+    if (harmlessPath(full) || (await scratchFile(root, one.path))) continue;
+    // The temporary folder by its variable (`> $TMPDIR/notes`): the agent can set it, so the person is asked.
+    if (TEMP_VARIABLE.test(one.path)) unsure = true;
+    else return { kind: "writes", why: `it writes ${one.path}.` };
+  }
+  const access = await programAccess(root, segment, sandboxed);
+  return unsure && access.kind === "reads" ? { kind: "unknown" } : access;
+}
+
+/** `$TMPDIR`, `${TMPDIR}`, `$TMP`, `$TEMP` at the start of a redirect's path. */
+const TEMP_VARIABLE = /^\$(\{(TMPDIR|TMP|TEMP)\}|(TMPDIR|TMP|TEMP)(?![A-Za-z0-9_]))/;
+
+/** What a segment's program does to files, its redirects aside (`segmentAccess`). */
+async function programAccess(root: string, segment: ShellSegment, sandboxed: boolean): Promise<Access> {
+  if (!segment.argv.length) return { kind: "reads" };
+  const name = programName(segment.argv[0]!);
+  const args = segment.argv.slice(1);
+  if (name !== "curl" && (await segmentReadsOnly(segment))) {
+    const quiet = sandboxed ? name !== "git" || (await quietArgs(root, segment.argv, segment.cwd)) : name !== "git" && (await quietArgs(root, segment.argv, segment.cwd));
+    if (quiet) return { kind: "reads" };
+  }
+  if (sandboxed && versionCheck(root, segment)) return { kind: "reads" };
+  if (WRITERS.has(name)) return { kind: "writes", why: `${name} changes files.` };
+  if (name === "git") {
+    // Only a form that changes the repository is refused; a read the gate cannot let through, a dry run or a listing is asked about.
+    const sub = gitChange(segment.argv);
+    return sub ? { kind: "writes", why: gitChangeWhy(sub) } : { kind: "unknown" };
+  }
+  if ((name === "sed" || name === "perl" || name === "ruby") && args.some((arg) => /^-[a-zA-Z]*i/.test(arg) || /^--in-place/.test(arg))) return { kind: "writes", why: `${name} edits files in place.` };
+  if (name === "find" && args.some((arg) => arg === "-delete" || arg.startsWith("-fprint") || arg === "-fls")) return { kind: "writes", why: "find deletes or writes files." };
+  if (PACKAGE_MANAGERS.has(name)) {
+    const words = args.filter((arg) => !arg.startsWith("-")).slice(0, 3);
+    // `yarn` and `bundle` alone install; with only their version or help flag they do not.
+    const bare = !words.length && (name === "yarn" || name === "bundle") && !args.some((arg) => /^(-v|-V|--version|-h|--help)$/.test(arg));
+    if (words.some((word) => PACKAGE_WRITES.has(word)) || bare) return { kind: "writes", why: `${name} installs, removes or updates packages.` };
+  }
+  if (args.some((arg) => /^--(write|fix)(=|$)/.test(arg))) return { kind: "writes", why: "it rewrites files." };
+  return { kind: "unknown" };
+}
+
+const gitChangeWhy = (sub: string) => `git ${sub} changes the repository${sub === "config" || sub === "remote" ? "'s settings" : " or its files"}.`;
+
+/**
+ * A read-only run's command as a whole: `writes` when any part does, `reads` when every part does, else `unknown`. A
+ * command with a heredoc or a carriage return never only reads: what the shell runs may not be what the words show.
+ */
+export async function readOnlyAccess(root: string, parsed: ShellSegment[], sandboxed: boolean, command = ""): Promise<Access> {
+  let unknown = /<<|\r/.test(command);
+  // Each segment in every folder it may run in (`atEachPlace`).
+  for (const segment of atEachPlace(parsed)) {
+    const access = await segmentAccess(root, segment, sandboxed);
+    if (access.kind === "writes") return access;
+    unknown ||= access.kind === "unknown";
+  }
+  return unknown || !parsed.some((segment) => segment.argv.length) ? { kind: "unknown" } : { kind: "reads" };
+}
+
+const READ_ONLY_HOW = "Read with cat, ls, rg, grep, find, or git status, diff, log, show and blame, and say in your report what should change.";
+
 /** Ensemble runs a clone for the engine (tools.ts `cloneForAgent`); tests replace it. */
 let cloneRunner: typeof cloneForAgent = cloneForAgent;
 export function setCloneRunnerForTests(runner: typeof cloneForAgent | null): void {
@@ -196,6 +356,8 @@ async function shell(ctx: JobContext, command: string, withdrawn?: AbortSignal, 
     const rest = cloned.ok && segments.length > 1 ? " The rest of your command after the clone was not run; run it now as its own command." : "";
     return { decision: "deny", message: `${cloned.message}${rest}` };
   }
+  // A read-only run's command, judged by `readOnlyAccess` below; a check Ensemble runs again itself in its sandbox (`ownCommands`) follows the mode.
+  const readOnly = ctx.accessMode === "review" && !(ctx.ownCommands && ctx.sandboxed && !unsandboxed);
   let remote = false;
   /** Programs that run as the administrator or change the system: asked about on a card in every mode. */
   const system = new Set<string>();
@@ -226,8 +388,10 @@ async function shell(ctx: JobContext, command: string, withdrawn?: AbortSignal, 
           return ALLOW;
         }
       } catch (error) {
-        if (error instanceof GuardError) return { decision: "deny", message: error.message };
-        throw error;
+        if (!(error instanceof GuardError)) throw error;
+        // A read-only run says why in its own terms: a commit, a tag or a note changes the repository.
+        const sub = readOnly ? gitChange(argv) : null;
+        return { decision: "deny", message: sub ? `This run is read only: ${gitChangeWhy(sub)} ${READ_ONLY_HOW}` : error.message };
       }
     }
   }
@@ -238,6 +402,8 @@ async function shell(ctx: JobContext, command: string, withdrawn?: AbortSignal, 
   }
   // Every path a program names or a redirect writes, resolved in each folder that program may run in.
   const touched = new Map<string, boolean>();
+  /** A read-only run's redirects into the temporary folders: no change to its folder, held to the hard floor alone. */
+  const scratch: string[] = [];
   const mark = (path: string, write: boolean) => touched.set(path, (touched.get(path) ?? false) || write);
   const writesIn: string[] = [];
   const roots = skillRootsHere();
@@ -281,6 +447,10 @@ async function shell(ctx: JobContext, command: string, withdrawn?: AbortSignal, 
       if (harmlessPath(full)) continue;
       const real = await realOutside(full);
       if (harmlessPath(real)) continue;
+      if (readOnly && redirect.write && (await scratchFile(ctx.root, redirect.path))) {
+        scratch.push(full);
+        continue;
+      }
       if (redirect.write) writesIn.push(real);
       if (!within(realRoot, real)) mark(full, redirect.write);
     }
@@ -289,6 +459,10 @@ async function shell(ctx: JobContext, command: string, withdrawn?: AbortSignal, 
   for (const [path, write] of touched) {
     if (harmlessPath(path)) continue;
     const message = await outsideFloor(ctx, await realOutside(path), write);
+    if (message) return { decision: "deny", message };
+  }
+  for (const path of scratch) {
+    const message = await floorRefusal(path, true);
     if (message) return { decision: "deny", message };
   }
   // Any plain argument can name a file in the folder its program runs in. In a folder outside the run's (`cd ~ && cat
@@ -329,6 +503,19 @@ async function shell(ctx: JobContext, command: string, withdrawn?: AbortSignal, 
     }
     return answer;
   };
+  // A read-only run: an agent's own sandbox leaves the folder it works in writable (Codex's read-only sandbox does not,
+  // but its request to run a command does not say whether that command leaves the sandbox). So a command goes ahead
+  // only when it plainly reads; one that changes files is refused; anything else is asked about on a card that says
+  // the run is read only, or refused when nobody is there to answer. Nothing runs outside the sandbox. A command
+  // Ensemble runs itself in its sandbox (a check it runs again, `ownCommands`) is held to the folder's read-only grant there.
+  if (readOnly) {
+    if (unsandboxed && ctx.sandboxed) return { decision: "deny", message: "This run is read only: nothing runs outside its sandbox." };
+    const access: Access = posix ? await readOnlyAccess(ctx.root, parsed, ctx.sandboxed, command) : { kind: "unknown" };
+    if (access.kind === "reads") return ALLOW;
+    if (access.kind === "writes") return { decision: "deny", message: `This run is read only: ${access.why} ${READ_ONLY_HOW}` };
+    if (ctx.job.unattended) return { decision: "deny", message: `This run is read only, and Ensemble cannot tell that this command only reads, so it does not run it with nobody there to ask. ${READ_ONLY_HOW}` };
+    return noted(refused(await allowOrRefuse(ctx, "command", true, { toolName: "Bash", title: `This run is read only. Run ${command.slice(0, 110)}? Ensemble cannot tell that it only reads.`, command }, withdrawn)));
+  }
   // Outside the OS sandbox: unattended goes ahead; a command whose every outside path is in a folder the
   // person already let the run work in (the reason the sandbox stopped it) goes ahead in Review only; else ask once.
   if (unsandboxed && ctx.sandboxed) {

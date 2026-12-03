@@ -39,7 +39,7 @@ import type { EngineResult } from "./claude-code.js";
 import { refusalMessage, REFUSAL_FOLLOW_UPS, type Refusal } from "./copilot.js";
 import { ACP_CLIENT_CAPABILITIES, answerElicitation } from "./elicitation.js";
 import { judgeEngineCall, patchPaths, type EngineAnswer, type EngineCall } from "./judge.js";
-import { engineStarted, engineTrust, EngineTransientError, hookScriptPath, mcpEnv, registerEngineRun, SessionGoneError, SIGNED_OUT, UNREACHABLE, unregisterEngineRun } from "./registry.js";
+import { engineStarted, engineTrust, EngineTransientError, hookScriptPath, mcpEnv, readOnlyEnv, registerEngineRun, SessionGoneError, SIGNED_OUT, UNREACHABLE, unregisterEngineRun } from "./registry.js";
 import { RpcConnection } from "./rpc.js";
 import { EngineTrace } from "./trace.js";
 
@@ -432,7 +432,7 @@ export async function runAcp(
   const credential = registerEngineRun(ctx);
   const ensembleMcp = mcpEnv(credential, options.chat === true, ctx.job.context);
   const model = str(options.model) && options.model !== "default" ? options.model!.trim() : null;
-  const launch = await agent.launch({ root: ctx.root, sandboxed: ctx.sandboxed, trusted: engineTrust(ctx), model, extraEnv: { ...ctx.secretEnv, ...ensembleMcp } });
+  const launch = await agent.launch({ root: ctx.root, sandboxed: ctx.sandboxed, trusted: engineTrust(ctx), model, extraEnv: { ...ctx.secretEnv, ...readOnlyEnv(ctx), ...ensembleMcp } });
   if (!launch) {
     unregisterEngineRun(ctx.job.id);
     throw new Error(`${label} is not on this computer. ${agent.install}`);
