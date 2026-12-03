@@ -47,13 +47,17 @@ export function withEntry(entries: readonly Entry[], entry: Entry): Entry[] {
   return [entry, ...entries.filter((row) => row.id !== entry.id)].slice(0, 200);
 }
 
-/** The registry with a project's team set (null: none): in its place, or first when the project had no entry. */
-export function withTeam(entries: readonly Entry[], id: string, team: TeamChoice | null): Entry[] {
+/**
+ * The registry with a project's team set (null: none): in its place, or first when the project had no entry
+ * and `add` (else the registry as it is).
+ */
+export function withTeam(entries: readonly Entry[], id: string, team: TeamChoice | null, add = true): Entry[] {
   const change = (row: Entry): Entry => {
     const { team: _old, ...rest } = row;
     return team ? { ...rest, team: keptTeam(team) } : rest;
   };
   if (entries.some((row) => row.id === id)) return entries.map((row) => (row.id === id ? change(row) : row));
+  if (!add) return [...entries];
   return withEntry(entries, change({ id, folder: null, deviceId: null }));
 }
 
@@ -134,6 +138,8 @@ export async function codeProjectRoutes(app: FastifyInstance): Promise<void> {
       const found = await prisma.agentRole.count({ where: { userId: request.userId, id: { in: roleIds }, deletedAt: null } });
       if (found !== roleIds.length) return reply.code(400).send({ error: "A role in that team is not one of this space's roles." });
     }
+    // A team alone never puts back a project taken off the sidebar: it joins only a project with threads.
+    const addTeam = body.folder !== undefined || (await usage(request.userId, [id])).size > 0;
     // Read and saved under the settings lock: a team and a folder saved at once both stay.
     const saved = await changeSettings(prisma, request.userId, (settings) => {
       let entries = settings.code.projects;
@@ -141,7 +147,7 @@ export async function codeProjectRoutes(app: FastifyInstance): Promise<void> {
         const before = entries.find((row) => row.id === id);
         entries = withEntry(entries, { ...before, id, folder: body.folder, deviceId: body.folder ? (body.deviceId ?? null) : null });
       }
-      if (body.team !== undefined) entries = withTeam(entries, id, body.team);
+      if (body.team !== undefined) entries = withTeam(entries, id, body.team, addTeam);
       return { code: { projects: entries } };
     });
     return { project: await one(request.userId, id, saved.code.projects) };

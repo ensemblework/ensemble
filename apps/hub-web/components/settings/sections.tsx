@@ -5,7 +5,7 @@ import { AlertTriangle, ChevronRight, RotateCcw, Trash2, X } from "lucide-react"
 import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Settings } from "@ensemble/shared-types";
-import { SKILL_LEARNING_MIN_ITEMS, runLimits } from "@ensemble/shared-types";
+import { DECISION_WAIT_MINUTES, SKILL_LEARNING_MIN_ITEMS, runLimits } from "@ensemble/shared-types";
 import { api } from "@/lib/api";
 import { useHostCode, useModuleOn } from "@/lib/use-module";
 import { plural, relative } from "@/lib/format";
@@ -57,9 +57,35 @@ export function AutonomySection({ settings, patch }: Props) {
           <Toggle label="Run without asking" checked={orchestration.runWithoutAsking} onChange={(runWithoutAsking) => set({ runWithoutAsking })} />
         </SettingRow>
         <TrustSharingRow />
+        <SettingRow
+          title="When nobody answers a decision"
+          description="After this long in Needs me, Ensemble picks the agent's recommended option."
+          info="Only an agent's questions with options. Permissions (commands, folders, sign-ins, purchases) always wait for you. When the agent marked no option, Ensemble asks it to choose and say which. Each answer shows in Needs me under Decided for you. With 24 hours, Ensemble answers 2 minutes before the question would expire, while the agent still waits."
+        >
+          <select
+            aria-label="When nobody answers a decision"
+            value={orchestration.decisionWaitMinutes === null ? "never" : String(orchestration.decisionWaitMinutes)}
+            onChange={(event) => set({ decisionWaitMinutes: event.target.value === "never" ? null : Number(event.target.value) })}
+            className="field w-32"
+          >
+            {DECISION_WAIT_MINUTES.map((minutes) => (
+              <option key={minutes} value={minutes}>
+                {waitLabel(minutes)}
+              </option>
+            ))}
+            <option value="never">Always wait</option>
+          </select>
+        </SettingRow>
       </div>
     </SectionCard>
   );
+}
+
+/** 15 min, 1 hour, 24 hours. */
+function waitLabel(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  const hours = minutes / 60;
+  return hours === 1 ? "1 hour" : `${hours} hours`;
 }
 
 /** On this computer only: folders trusted here are trusted in the person's other AI tools too. */

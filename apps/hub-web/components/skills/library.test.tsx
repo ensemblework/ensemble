@@ -10,7 +10,7 @@ import { ToastProvider } from "../toast.js";
 import { busyNote, groupLibrary, humanSkillName, libraryName, matchLibrary, skillFiles } from "./library.js";
 import { LibraryDetail } from "./library-detail.js";
 import { summaryOf } from "./skill-data.js";
-import { dueSkills, readChecks } from "./update-check.js";
+import { dueSkills, manualCheck, readChecks } from "./update-check.js";
 import { json, stubFetch } from "./test-github.js";
 
 (globalThis as { React?: typeof React }).React = React;
@@ -83,6 +83,10 @@ test("the daily check: due skills, newer commits saved, a gone source remembered
   const now = Date.parse("2026-12-02T12:00:00Z");
   const rows = [row({ id: "fresh" }), row({ id: "old" }), row({ id: "file", source: { kind: "text" } })];
   assert.deepEqual(dueSkills(rows, { fresh: { at: now - 3_600_000 }, old: { at: now - 25 * 3_600_000 } }, now).map((row) => row.id), ["old"]);
+  assert.deepEqual(dueSkills(rows, { old: { at: now - 25 * 3_600_000 } }, now, { "obra/superpowers#main": now - 30 * 60_000 }).map((row) => row.id), [], "a repository whose check ended in the last hour waits");
+  assert.deepEqual(dueSkills(rows, { old: { at: now - 25 * 3_600_000 } }, now, { "obra/superpowers#main": now - 61 * 60_000 }).map((row) => row.id), ["fresh", "old"]);
+  assert.deepEqual(manualCheck(rows, { "obra/superpowers#main": now - 20_000 }, now), { due: [], waitMs: 40_000 }, "Check for updates waits out the minute");
+  assert.deepEqual(manualCheck(rows, { "obra/superpowers#main": now - 61_000 }, now).due.map((row) => row.id), ["fresh", "old"]);
   const upstream = { commit: NEW, checkedAt: "2026-12-02T12:00:00Z" };
   const read = readChecks([
     { id: "a", commit: NEW, changed: true, record: true, upstream },
@@ -177,13 +181,20 @@ test("a skill added from a file says so, with no source link, and Remove says it
   }
 });
 
-test("the source line: no wider gap after the licence ⓘ", async () => {
-  const view = await mount(<LibraryDetail skill={skill()} name="Systematic debugging" onReview={() => {}} onRemoved={() => {}} />);
+test("the source line: each dot travels with the part after it, so no line ends with one; no wider gap after the licence ⓘ", async () => {
+  const view = await mount(<LibraryDetail skill={skill({ edited: true })} name="Systematic debugging" onReview={() => {}} onRemoved={() => {}} />);
   try {
-    const tip = view.host.querySelector('[data-testid="skill-source"] button[aria-label="About the licence"]')!;
-    const next = tip.parentElement!.nextElementSibling!;
-    assert.equal(next.textContent, "·");
-    assert.match(next.className, /\bml-0\b/, "the ⓘ keeps its own space before the dot");
+    const line = view.host.querySelector('[data-testid="skill-source"]')!;
+    const parts = [...line.querySelectorAll("[data-source-part]")];
+    assert.deepEqual(parts.map((part) => part.textContent), ["obra/superpowers", "·4f2b8c1", "·MIT", "·3 files · 1 script", "·Edited by you"], "the line wraps only between parts");
+    for (const part of parts.slice(1)) assert.equal(part.firstElementChild?.getAttribute("aria-hidden"), "true", "the dot leads its part");
+    assert.match(parts[0]!.className, /\bml-4\b/, "the first part has no dot, in the dot's place");
+    // A dot that starts a line sits in the space the line is moved left by, which is clipped.
+    assert.match(line.className, /clip-path:inset\(-12px_-12px_-12px_0\)/);
+    assert.match(line.firstElementChild!.className, /-ml-4\b/);
+    const tip = line.querySelector('button[aria-label="About the licence"]')!;
+    assert.ok(parts[2]!.contains(tip));
+    assert.match(parts[2]!.className, /-mr-1\.5\b/, "the ⓘ keeps its own space before the next dot");
   } finally {
     await view.done();
   }

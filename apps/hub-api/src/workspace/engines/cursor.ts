@@ -89,7 +89,7 @@ export async function answerCursor(
       const title = (params.toolCall as ToolCall | undefined)?.title ?? "Cursor has a question";
       const recommended = labels[0] ?? null;
       if (ctx.job.unattended) return { outcome: { outcome: "selected", optionId: options[0]!.optionId } };
-      const answer = await ask(ctx, { event: "question", toolName: "question", title, options: labels, allowCustom: false, recommended });
+      const answer = await ask(ctx, { event: "question", toolName: "question", title, options: labels, allowCustom: false, recommended, recommendedByAgent: false });
       const chosen = options.find((option) => (option.name ?? option.optionId) === answer.answer);
       return chosen ? { outcome: { outcome: "selected", optionId: chosen.optionId } } : { outcome: { outcome: "selected", optionId: "__ask_question_skip__" } };
     }
@@ -104,7 +104,8 @@ export async function answerCursor(
     for (const item of questions) {
       const options = item.options ?? [];
       const labels = options.map((option) => option.label);
-      const recommended = labels.find((label) => /\(recommended\)/i.test(label)) ?? labels[0] ?? null;
+      const marked = labels.find((label) => /\(recommended\)/i.test(label)) ?? null;
+      const recommended = marked ?? labels[0] ?? null;
       if (ctx.job.unattended) {
         if (!recommended) return { outcome: { outcome: "skipped", reason: "Nobody is watching this run. Decide yourself and list the decision in your summary." } };
         answers.push({ questionId: item.id, selectedOptionIds: [options[labels.indexOf(recommended)]!.id] });
@@ -112,7 +113,7 @@ export async function answerCursor(
         await ctx.event("decision", { question: item.prompt, options: labels, recommended, by: "unattended" });
         continue;
       }
-      const answer = await ask(ctx, { event: "question", toolName: "question", title: item.prompt, options: labels, allowCustom: true, recommended });
+      const answer = await ask(ctx, { event: "question", toolName: "question", title: item.prompt, options: labels, allowCustom: true, recommended, recommendedByAgent: Boolean(marked) });
       if (answer.decision !== "allow" || !answer.answer) return { outcome: { outcome: "skipped", reason: "The person did not answer. Make a sensible choice, say which in your summary, and continue." } };
       const chosen = options.find((option) => option.label === answer.answer);
       // A typed answer is not one of Cursor's options: it goes back as the reason, in the person's words.

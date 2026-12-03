@@ -700,6 +700,8 @@ async function relayDecisions(app: FastifyInstance, client: HostedClient, job: H
         ...(risk === "high" && web ? { confirm: true } : {}),
         ...(detail.allowCustom === true ? { allowCustom: true } : {}),
         ...(typeof detail.recommended === "string" && detail.recommended ? { recommended: scrubOutgoing(detail.recommended).slice(0, 200) } : {}),
+        // The web answers a question nobody answered with the agent's own recommendation only (workspace/ask-timers.ts).
+        ...(row.recommendedByAgent !== null ? { recommendedByAgent: row.recommendedByAgent } : {}),
       });
       job.decisions[row.id] = { hostedId: asked.decisionId, hash, risk, settled: false };
       persist();

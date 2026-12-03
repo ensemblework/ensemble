@@ -7,7 +7,7 @@ import type { AgentDecision, Prisma, PrismaClient } from "@prisma/client";
 import { requireBrowserSession } from "../bridge/auth.js";
 import { publicApiUrl } from "../connectors/oauth.js";
 import { publishDevice } from "../devices/publish.js";
-import { closedRefusal, closeEndedWork, closeStaleRunDecisions, decideOnce, decisionBus, ENDED_WITH_WORK, expireStale, matchingRule, normalize, publicDecision, waitFor, type Source } from "../lib/decisions.js";
+import { canAnswerDecision, closedRefusal, closeEndedWork, closeStaleRunDecisions, decideOnce, decisionBus, ENDED_WITH_WORK, expireStale, matchingRule, normalize, publicDecision, waitFor, type Source } from "../lib/decisions.js";
 import { appendLedger } from "../lib/ledger.js";
 import { sseHub } from "../lib/sse.js";
 import { resolveWorkFolder, within, workspaceRoot } from "../workspace/guard.js";
@@ -21,7 +21,7 @@ import { ownsOpenSpace } from "../lib/auth.js";
 import { takesRunAnswer } from "../remote/policy.js";
 import { ownerAnswering, recoverRunDecisions, settleRunDecisionCards } from "../node/run-decisions.js";
 import { decisionOrigins, hubDecisionRows, hubDecisionsWhere, withoutHiddenNodeRequests } from "../node/needs-me.js";
-import { withoutWatchedThreads } from "../lib/code-watch.js";
+import { decidedForYou, forgetAsk, startAskTimers } from "../workspace/ask-timers.js";
 
 // In the repository, or copied into the packaged sidecar (scripts/assemble-desktop-sidecar.mjs).
 const HOOK_SCRIPT = hookScriptPath();
@@ -35,6 +35,12 @@ const Decide = z.object({
 });
 
 /**
+ * An answer. `auto` is Ensemble's own, to a question nobody answered in time (workspace/ask-timers.ts):
+ * once, saved as Decided for you, never a rule. Only the system gives it; the decide route cannot.
+ */
+export type Answer = Omit<z.infer<typeof Decide>, "scope"> & { scope: z.infer<typeof Decide>["scope"] | "auto" };
+
+/**
  * The one way a Needs me card is answered, from the Mac or from a phone answer
  * the Mac has already accepted. The first answer to leave `pending` wins (a
  * compare-and-set), so the web, a phone and the CLI never both apply one; a
@@ -44,7 +50,7 @@ export async function applyAnswer(
   app: FastifyInstance,
   userId: string,
   id: string,
-  body: z.infer<typeof Decide>,
+  body: Answer,
   actor: "me" | "system",
 ) {
   const { prisma } = app;
@@ -57,13 +63,15 @@ export async function applyAnswer(
     throw new AnswerError(409, ENDED_WITH_WORK);
   }
   if (row.status !== "pending") throw new AnswerError(409, closedRefusal(row));
+  const auto = body.scope === "auto";
+  if (auto && (actor !== "system" || row.event !== "question")) throw new AnswerError(400, "Only Ensemble answers a question for you, when nobody did.");
   const detail = (row.detail ?? {}) as { deviceId?: unknown; command?: string | null; tier?: unknown; deviceName?: unknown; options?: unknown; runnerAccountId?: unknown; allowCustom?: unknown; confirm?: unknown };
   const deviceId = typeof detail.deviceId === "string" && detail.deviceId.length > 0 ? detail.deviceId : null;
   // In a shared space: a run's question is answered by the person whose computer runs it;
   // anything else (editor hooks, hosted runs) by the space's owner. Others only see it.
   const runner = typeof detail.runnerAccountId === "string" && detail.runnerAccountId ? detail.runnerAccountId : null;
   const me = actorFor(userId);
-  if (runner ? me !== runner : me !== null) {
+  if (!auto && (runner ? me !== runner : me !== null)) {
     const who = runner ? await prisma.user.findUnique({ where: { id: runner }, select: { name: true } }) : null;
     const first = who?.name.trim().split(/\s+/)[0];
     throw new AnswerError(403, runner ? `Only ${first || "the person running it"} can answer this. It runs on their computer.` : "Only the space's owner can answer this.");
@@ -85,13 +93,13 @@ export async function applyAnswer(
       const name = typeof detail.deviceName === "string" && detail.deviceName.trim() ? detail.deviceName.trim() : "that computer";
       throw new AnswerError(400, `Update Ensemble on ${name} to allow this for the whole run from here. Allow once works now.`);
     }
-    if (body.scope !== "once" && !forRun) throw new AnswerError(400, "A phone answer is once only. Change trust on your computer.");
+    if (body.scope !== "once" && !auto && !forRun) throw new AnswerError(400, "A phone answer is once only. Change trust on your computer.");
     const offered = offeredOptions(detail.options);
     const picked = typeof body.reason === "string" && body.reason.length > 0 ? body.reason : null;
     if (row.event !== "question" && picked) throw new AnswerError(400, "A permission answer cannot include a note.");
     if (picked !== null && !offered.includes(picked) && !(row.event === "question" && detail.allowCustom === true)) throw new AnswerError(400, "Pick one of the offered answers.");
     if (body.decision === "allow" && offered.length > 0 && picked === null) throw new AnswerError(400, "Pick one of the offered answers.");
-    scope = forRun ? "session" : "once";
+    scope = forRun ? "session" : auto ? "auto" : "once";
     reason = picked ?? undefined;
   }
   // Checked before the answer is taken; saved only by the answer that wins.
@@ -101,10 +109,18 @@ export async function applyAnswer(
   let decided: { updated: AgentDecision; trusted: boolean } | null;
   try {
     decided = await prisma.$transaction(async (tx) => {
-      const updated = await decideOnce(tx, id, { status: "decided", decision: body.decision, scope, reason: deviceId ? (reason ?? null) : body.reason, decidedAt: new Date() });
+      const now = new Date();
+      const updated = await decideOnce(tx, id, {
+        status: "decided",
+        decision: body.decision,
+        scope,
+        reason: deviceId ? (reason ?? null) : body.reason,
+        decidedAt: now,
+        ...(auto ? { autoDecidedAt: now, autoChoice: body.decision === "allow" ? (body.reason ?? null) : null } : {}),
+      });
       if (!updated) return null;
       const trusted = rule ? await saveRule(tx, rule) : false;
-      if (!deviceId && body.scope !== "once" && row.source !== "ensemble") {
+      if (!deviceId && body.scope !== "once" && !auto && row.source !== "ensemble") {
         const command = (row.detail as { command?: string | null }).command ?? null;
         await tx.decisionRule.create({
           data: {
@@ -128,16 +144,20 @@ export async function applyAnswer(
     throw new AnswerError(409, now ? closedRefusal(now) : "Decision not found.");
   }
   const { updated } = decided;
+  forgetAsk(id);
   if (decided.trusted) trustChanged(app.prisma, app.log);
   decisionBus.emit(id);
   if (deviceId) {
-    publishDevice(deviceId, "decision.answered", id, { decision: body.decision, scope, reason: updated.reason });
+    // A computer takes Ensemble's own answer as a one-time answer (remote/policy.ts `judgeAnswer`).
+    publishDevice(deviceId, "decision.answered", id, { decision: body.decision, scope: auto ? "once" : scope, reason: updated.reason });
   }
   await appendLedger({
     userId,
     actor,
-    action: `decision.${body.decision}`,
-    payload: { source: row.source, tool: row.toolName, title: row.title, scope, via: actor === "system" ? "remote" : "mac" },
+    action: auto ? "decision.auto" : `decision.${body.decision}`,
+    payload: auto
+      ? { source: row.source, tool: row.toolName, title: row.title, scope, picked: updated.autoChoice, recommendedByAgent: row.recommendedByAgent }
+      : { source: row.source, tool: row.toolName, title: row.title, scope, via: actor === "system" ? "remote" : "mac" },
   });
   sseHub.publish(userId, { event: "decision", data: decisionFrame(updated), ownerOnly: updated.source !== "ensemble" });
   return updated;
@@ -177,6 +197,8 @@ function decisionFrame(row: { id: string; status: string; title: string; source:
 
 export async function decisionRoutes(app: FastifyInstance): Promise<void> {
   const { prisma } = app;
+  // Questions nobody answered are answered on time by this app (workspace/ask-timers.ts).
+  startAskTimers(app);
 
   // A node run's questions waiting in its chat are followed again after a restart (node/run-decisions.ts).
   if (process.env.ENSEMBLE_DESKTOP !== "1") {
@@ -290,9 +312,16 @@ export async function decisionRoutes(app: FastifyInstance): Promise<void> {
   /**
    * Requests waiting for this person. `surface=hub` (the Hub's Needs me): a node's own computer-tool
    * questions are left out, and each run's request names its session (`origin`, node/needs-me.ts).
+   * `status=auto`: Needs me's Decided for you, the questions Ensemble answered because nobody did, each
+   * with a `link` to its thread or run (workspace/ask-timers.ts).
    */
   app.get("/api/decisions", async (request) => {
-    const { status, surface } = z.object({ status: z.enum(["pending", "recent"]).default("pending"), surface: z.enum(["hub"]).optional() }).parse(request.query);
+    const { status, surface } = z.object({ status: z.enum(["pending", "recent", "auto"]).default("pending"), surface: z.enum(["hub"]).optional() }).parse(request.query);
+    if (status === "auto") {
+      const rows = await decidedForYou(prisma, request.userId);
+      const origins = surface === "hub" && ownsOpenSpace(request) ? await decisionOrigins(prisma, request.userId, rows) : null;
+      return { decisions: rows.map(({ link, ...row }) => ({ ...publicDecision(row), link, ...(origins ? { origin: origins.get(row.id) ?? null } : {}) })) };
+    }
     await expireStale(request.userId);
     await closeStaleRunDecisions(prisma, request.userId);
     const hub = surface === "hub";
@@ -310,8 +339,7 @@ export async function decisionRoutes(app: FastifyInstance): Promise<void> {
       take: 100,
     });
     // A node's runs' requests stay in the Node chat when the account turned that on (node/needs-me.ts).
-    // A request of a Code tab thread open now is answered in the thread, not in Needs me (lib/code-watch.ts).
-    const shown = hub && status !== "pending" ? await withoutWatchedThreads(request.userId, await withoutHiddenNodeRequests(prisma, request.userId, rows)) : rows;
+    const shown = hub && status !== "pending" ? await withoutHiddenNodeRequests(prisma, request.userId, rows) : rows;
     // The Hub names the session that asks: its agent, folder and computer, and the node it works for.
     const origins = hub && ownsOpenSpace(request) ? await decisionOrigins(prisma, request.userId, shown) : null;
     return { decisions: shown.map((row) => ({ ...publicDecision(row), ...(origins ? { origin: origins.get(row.id) ?? null } : {}) })) };
@@ -322,6 +350,16 @@ export async function decisionRoutes(app: FastifyInstance): Promise<void> {
     const body = Decide.parse(request.body);
     const updated = await applyAnswer(app, request.userId, id, body, "me");
     return { decision: publicDecision(updated) };
+  });
+
+  /** Seen: a question Ensemble answered leaves Needs me's Decided for you. Whoever could have answered it may. */
+  app.post("/api/decisions/:id/dismiss", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const row = await prisma.agentDecision.findFirst({ where: { id, userId: request.userId, autoDecidedAt: { not: null } } });
+    if (!row || !canAnswerDecision(row)) return reply.code(404).send({ error: "Decision not found." });
+    if (!row.autoDismissedAt) await prisma.agentDecision.updateMany({ where: { id, autoDismissedAt: null }, data: { autoDismissedAt: new Date() } });
+    sseHub.publish(request.userId, { event: "decision", data: { id, status: row.status } });
+    return reply.code(204).send();
   });
 
   /** Connection state for Settings; installation runs on the local runtime. */
@@ -381,9 +419,9 @@ type PlannedRule = { data: Prisma.DecisionRuleUncheckedCreateInput; folder: bool
 async function ensembleRule(
   userId: string,
   row: { toolName: string; sessionId: string | null; cwd: string | null; event: string; detail: unknown },
-  body: { decision: "allow" | "deny"; scope: "once" | "session" | "always" },
+  body: Pick<Answer, "decision" | "scope">,
 ): Promise<PlannedRule | null> {
-  if (row.event === "question" || body.scope === "once") return null;
+  if (row.event === "question" || body.scope === "once" || body.scope === "auto") return null;
   if (row.toolName === "git push") throw new AnswerError(400, "A push is confirmed each time. Choose Allow once.");
   if (row.toolName.startsWith("program:") && body.scope === "always") throw new AnswerError(400, "A program that changes the computer is allowed once or for this run, never always.");
   if ((row.toolName === OUTSIDE_TOOL || row.toolName === OUTSIDE_READ_TOOL) && body.scope === "always") {

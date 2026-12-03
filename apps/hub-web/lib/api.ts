@@ -711,6 +711,9 @@ export type SkillRecord = {
   /** A person changed the body since it was last fetched. */
   edited: boolean;
   versions: Array<{ id: string; version: number; note: string | null; createdAt: string; body: string; source?: SkillSource | null }>;
+  createdAt?: string;
+  /** Any change (a toggle too): orders two answers about one version. */
+  updatedAt?: string;
 };
 
 /** A skill in `GET /api/skills?view=list`: no body or versions. */
@@ -1702,11 +1705,25 @@ export type AgentDecisionRecord = {
   /** settled: answered in the tool's own window before anyone answered here. */
   status: "pending" | "decided" | "expired" | "settled";
   decision: "allow" | "deny" | null;
-  scope: "once" | "session" | "always" | null;
+  /** `auto`: Ensemble answered because nobody did (Needs me's Decided for you). */
+  scope: "once" | "session" | "always" | "auto" | null;
   reason: string | null;
   requestedAt: string;
   decidedAt: string | null;
   expiresAt: string;
+  /** While ahead, it waits in its Code tab thread and not in Needs me (hub-api workspace/ask-timers.ts). */
+  holdUntil?: string | null;
+  /** When it reached Needs me. */
+  surfacedAt?: string | null;
+  /** When Ensemble answers it if nobody has. Null: it waits for you. */
+  decideAt?: string | null;
+  /** The recommended option is the agent's own (Ensemble picks it at `decideAt`); false: only Ensemble's fallback. */
+  recommendedByAgent?: boolean | null;
+  /** Ensemble answered it: when, and the option it picked (null: it asked the agent to choose). */
+  autoDecidedAt?: string | null;
+  autoChoice?: string | null;
+  /** Decided for you: its Code tab thread, else its run, else its task. */
+  link?: string | null;
   /** In a shared space: false when only someone else (the runner, or the owner) may answer. */
   canAnswer?: boolean;
   runnerAccountId?: string | null;
@@ -1903,6 +1920,9 @@ export const api = bindClient({
     get<{ decisions: AgentDecisionRecord[] }>(`/api/decisions${qs({ status, surface: "hub" })}`),
   decideAgent: (id: string, data: { decision: "allow" | "deny"; scope: "once" | "session" | "always"; reason?: string; confirmed?: boolean }) =>
     post<{ decision: AgentDecisionRecord }>(`/api/decisions/${id}/decide`, data),
+  /** Needs me's Decided for you: questions Ensemble answered because nobody did, newest first. */
+  decidedForYou: () => get<{ decisions: AgentDecisionRecord[] }>(`/api/decisions${qs({ status: "auto", surface: "hub" })}`),
+  dismissDecided: (id: string) => post<void>(`/api/decisions/${id}/dismiss`, {}),
   decisionRules: () => get<{ rules: DecisionRuleRecord[] }>("/api/decision-rules"),
   deleteDecisionRule: (id: string) => del<void>(`/api/decision-rules/${id}`),
   editorSetup: () => get<{ node: string; script: string; apiUrl: string; local?: boolean; connected?: string[] }>("/api/editors/setup"),
@@ -2008,8 +2028,12 @@ export const api = bindClient({
   testSkill: (id: string, prompt?: string) => post<{ title: string; body: string }>(`/api/skills/${id}/test`, { prompt }),
   createSkill: (name: string) => post<{ skill: SkillRecord }>("/api/skills", { name }),
   patchSkill: (id: string, data: Record<string, unknown>) => patch<{ skill: SkillRecord }>(`/api/skills/${id}`, data),
-  /** The instructions typed: still sent when the person opens another skill or page while it is on its way. */
-  saveSkillBody: (id: string, body: string) => request<{ skill: SkillRecord }>(`/api/skills/${id}`, { method: "PATCH", json: { body }, base: knownRecords.get(`/api/skills/${id}`), surviveNavigation: true }),
+  /**
+   * The instructions typed, compared with `base`: the copy the editor started from, not the skill as last
+   * read (409 `SAVE_CONFLICT`, for the person to choose, when its text changed elsewhere since). Still sent
+   * when the person opens another skill or page while it is on its way.
+   */
+  saveSkillBody: (id: string, body: string, base: Pick<SkillRecord, "body">) => request<{ skill: SkillRecord }>(`/api/skills/${id}`, { method: "PATCH", json: { body }, base: { body: base.body }, surviveNavigation: true }),
   deleteSkill: (id: string) => del<void>(`/api/skills/${id}`),
   /** `expectedVersion`: the version on screen; the API refuses (409) when the skill changed since. */
   restoreSkill: (id: string, version: number, expectedVersion?: number) => post<{ skill: SkillRecord }>(`/api/skills/${id}/restore`, { version, ...(expectedVersion ? { expectedVersion } : {}) }),
@@ -2091,10 +2115,13 @@ export const api = bindClient({
   /** A new Ensemble project by its name, or one that exists by its id, into the Agents sidebar. */
   addCodeProject: (data: ({ name: string } | { id: string }) & { folder?: string | null; deviceId?: string | null }) => post<{ project: AgentsProject }>("/api/agent/projects", data),
   setCodeProjectFolder: (id: string, data: { folder: string | null; deviceId?: string | null }) => serialWrite(`/api/agent/projects/${id}`, () => patch<{ project: AgentsProject }>(`/api/agent/projects/${id}`, data)),
-  /** The team a project's new threads start with; null for none. Its roles must be this space's. One write at a time per project. */
+  /**
+   * The team a project's new threads start with; null for none. Its roles must be this space's. One write at a
+   * time per project. A project off the sidebar with no threads stays off it (project null).
+   */
   setCodeProjectTeam: (id: string, team: TeamChoice | null) =>
-    serialWrite(`/api/agent/projects/${id}`, () => request<{ project: AgentsProject }>(`/api/agent/projects/${id}`, { method: "PATCH", json: { team }, surviveNavigation: true })),
-  removeCodeProject: (id: string) => del<{ ok: true }>(`/api/agent/projects/${id}`),
+    serialWrite(`/api/agent/projects/${id}`, () => request<{ project: AgentsProject | null }>(`/api/agent/projects/${id}`, { method: "PATCH", json: { team }, surviveNavigation: true })),
+  removeCodeProject: (id: string) => serialWrite(`/api/agent/projects/${id}`, () => del<{ ok: true }>(`/api/agent/projects/${id}`)),
   /**
    * `toolsOff` and `team` are the latest turn's: the next turn carries them on (null team: no turn chose one). A lead's
    * thread also has its team (`children`, the lead's `plan`, the roles' `reports` newest first, and Ensemble's `wakes` of

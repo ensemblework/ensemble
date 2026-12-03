@@ -100,6 +100,7 @@ import {
   type WorkRow,
 } from "@/lib/code-agent";
 import { deviceDecisionView } from "@/lib/device-copy";
+import { AskTimerLine } from "@/components/needs-me/ask-timer";
 import { computerAgent, engineAssign, engineModel } from "@/lib/engine-models";
 import { usePersistentState } from "@/lib/prefs";
 import { addQuote, composeMessage, quoteLines, QUOTE_MAX, type AgentQuote } from "@/lib/code-quote";
@@ -914,6 +915,7 @@ function AskCard({ decision, threadId, viewOnly }: { decision: AgentDecisionReco
         <span className="agent-ask-mark" aria-hidden>{question ? "?" : "!"}</span>
         <div className="min-w-0 flex-1">
           <div className="text-[13px] font-medium text-ink">{decision.title}</div>
+          <AskTimerLine decision={decision} className="mt-0.5 text-[11.5px] text-faint" />
           {!question && decision.detail.command ? <pre className="agent-term mt-1.5">{decision.detail.command}</pre> : null}
           {!question && decision.cwd ? <div className="mt-1 truncate font-mono text-[11.5px] text-faint">{decision.cwd}</div> : null}
         </div>
@@ -1380,11 +1382,21 @@ function Composer({
     }
     shownThread.current = threadId;
   }, [threadId]);
+  const shownProject = useRef(project?.id ?? null);
+  useEffect(() => {
+    // A new thread moved to another project starts from that project's default team.
+    if (!threadId && shownProject.current !== (project?.id ?? null)) {
+      setTeamChoice(null);
+      teamChanged.current = false;
+    }
+    shownProject.current = project?.id ?? null;
+  }, [project?.id, threadId]);
   const toolsOff = toolsChoice ?? threadToolsOff ?? profile?.toolsOff ?? [];
   // Team: what was changed here, else the thread's own, else its project's default for a thread with no turns
   // yet. A thread that has turns and none with a team (from before teams, its last turn in a cloud, or sent
   // before the roles loaded) stays off. A change here becomes the project's default for its new threads,
-  // saved once: when the picker closes or the message goes.
+  // saved once: when the picker closes or the message goes (only then for a project not yet in the sidebar,
+  // which its first thread puts there).
   const roleList = useTeamRoles(!viewOnly);
   const codeProjects = useCodeProjects();
   const projectTeam = project ? (codeProjects.data?.projects.find((row) => row.id === project.id)?.team ?? null) : null;
@@ -1395,8 +1407,9 @@ function Composer({
     setTeamChoice(next);
     teamChanged.current = true;
   };
-  const keepTeamDefault = () => {
+  const keepTeamDefault = (sent = false) => {
     if (!teamChanged.current || !teamChoice || !project) return;
+    if (!sent && !codeProjects.data?.projects.some((row) => row.id === project.id)) return;
     teamChanged.current = false;
     const next = teamToSend(teamChoice, roleList);
     if (sameTeam(next, projectTeam)) return;
@@ -1516,9 +1529,9 @@ function Composer({
     if (sendsTeam) {
       // The thread shows what this turn carries until it reads it back.
       if (!teamChoice) setTeamChoice(team);
-      keepTeamDefault();
     }
     const ok = await onSend(shown, input, live && !forking ? how : "send");
+    if (ok && sendsTeam) keepTeamDefault(true);
     if (ok) menu.clear();
     else {
       setText((current) => current || body);
@@ -1652,7 +1665,7 @@ function Composer({
             </Popover>
             )}
             {cloudOn ? null : <ToolsPicker value={toolsOff} onChange={setToolsChoice} scope="thread" />}
-            {cloudOn || !teamShown ? null : <TeamPicker value={team} onChange={chooseTeam} onClose={keepTeamDefault} scope="thread" variant="chip" roles={roleList} agents={agents} computer={where} />}
+            {cloudOn || !teamShown ? null : <TeamPicker value={team} onChange={chooseTeam} onClose={() => keepTeamDefault()} scope="thread" variant="chip" roles={roleList} agents={agents} computer={where} />}
             <div className="flex-1" />
             {cloudOffer && !forking ? (
               <button

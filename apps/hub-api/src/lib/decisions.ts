@@ -221,7 +221,24 @@ export function publicDecision(row: AgentDecision) {
     requestedAt: row.requestedAt.toISOString(),
     decidedAt: row.decidedAt?.toISOString() ?? null,
     expiresAt: row.expiresAt.toISOString(),
+    // Where it waits and when Ensemble answers it (workspace/ask-timers.ts).
+    holdUntil: row.holdUntil?.toISOString() ?? null,
+    surfacedAt: row.surfacedAt?.toISOString() ?? null,
+    decideAt: row.decideAt?.toISOString() ?? null,
+    recommendedByAgent: row.recommendedByAgent,
+    autoDecidedAt: row.autoDecidedAt?.toISOString() ?? null,
+    autoChoice: row.autoChoice,
   };
+}
+
+/**
+ * What a paired computer reads of its question's answer (`GET /api/devices/self/decisions/:id`).
+ * Ensemble's own answer goes as a one-time answer, which every computer's Ensemble applies
+ * (remote/policy.ts `judgeAnswer`).
+ */
+export function deviceDecision(row: AgentDecision) {
+  const shown = publicDecision(row);
+  return shown.scope === "auto" ? { ...shown, scope: "once" } : shown;
 }
 
 /** Resolves when the decision leaves pending, or after timeoutMs with the current row. */

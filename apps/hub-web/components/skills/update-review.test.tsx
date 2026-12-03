@@ -1,7 +1,7 @@
 import "../ui-test-dom.js";
 import assert from "node:assert/strict";
 import test from "node:test";
-import React, { act } from "react";
+import React, { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { diffLines } from "@ensemble/skill-library/import";
@@ -9,7 +9,10 @@ import type { SkillRecord } from "@/lib/api";
 import { ToastProvider } from "../toast.js";
 import { addedFlagCounts, diffHunks, fileChanges, flagsByLine, newLinesNote } from "./update-diff.js";
 import { LineCounts, UpdateReviewDialog } from "./update-review.js";
-import { fakeGithub, json, repoOf, stubFetch } from "./test-github.js";
+import { LibraryDetail } from "./library-detail.js";
+import { useSkill } from "./skill-data.js";
+import { SAVE_DELAY_MS } from "./skill-library.js";
+import { fakeGithub, json, repoOf, skillServer, stubFetch } from "./test-github.js";
 
 (globalThis as { React?: typeof React }).React = React;
 Object.defineProperty(globalThis, "self", { configurable: true, value: window });
@@ -133,6 +136,50 @@ test("a review that cannot read GitHub says so and tries again; an unedited one 
     assert.match(dialogText(), /Your current text stays in version history\./);
     assert.equal([...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((node) => node.textContent?.trim() === "Update")?.disabled, true, "nothing to apply");
     assert.ok([...document.querySelectorAll('[role="dialog"] button')].some((node) => node.textContent === "Try again"));
+  } finally {
+    fetch.restore();
+    await view.done();
+  }
+});
+
+test("after Update, the next edit of SKILL.md is compared with the new text: no conflict about the person's own change", async () => {
+  const upstream = repoOf("obra/superpowers", { "skills/writing-plans/SKILL.md": NEW_TEXT });
+  const server = skillServer(skill({ versions: [{ id: "v2", version: 2, note: "added", createdAt: "2026-12-01T09:00:00Z", body: OLD_TEXT }] }, upstream.commit));
+  const fetch = stubFetch((call) => {
+    if (call.path.startsWith("/api/sharing")) return json({ shares: [] });
+    if (call.path !== "/api/skills/w1/update") return server.answer(call);
+    const sent = call.body as { body: string; source: SkillRecord["source"] };
+    return json({ skill: server.set({ body: sent.body, source: sent.source, edited: false }) });
+  }, fakeGithub([upstream]));
+  function Open() {
+    const skill = useSkill("w1").data?.skill;
+    const [reviewing, setReviewing] = useState(true);
+    if (!skill) return null;
+    return (
+      <>
+        <LibraryDetail key={skill.id} skill={skill} name="Writing plans" onReview={() => {}} onRemoved={() => {}} />
+        {reviewing ? <UpdateReviewDialog skill={skill} name="Writing plans" open onClose={() => setReviewing(false)} /> : null}
+      </>
+    );
+  }
+  const view = await mount(<Open />);
+  try {
+    const update = () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((node) => node.textContent?.trim() === "Update");
+    await until(() => Boolean(update() && !update()!.disabled), "the review");
+    await act(async () => update()!.click());
+    await until(() => !document.querySelector('[role="dialog"]'), "the dialog to close");
+    const editor = () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="SKILL.md"]')!;
+    assert.equal(editor().value, NEW_TEXT);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(editor(), `${NEW_TEXT}\nKeep plans short.`);
+      editor().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, SAVE_DELAY_MS + 50)); });
+    const saves = fetch.calls.filter((call) => call.method === "PATCH").map((call) => call.body as { body: string; _base: { body: string } });
+    assert.deepEqual(saves.map((save) => save._base), [{ body: NEW_TEXT }], "the base is the updated text, not the text before it");
+    assert.equal(server.conflicts.length, 0, "no 409");
+    assert.equal(server.skill.body, `${NEW_TEXT}\nKeep plans short.`);
+    assert.equal(document.querySelector('[data-testid="skill-save-state"]')?.textContent, "Saved");
   } finally {
     fetch.restore();
     await view.done();

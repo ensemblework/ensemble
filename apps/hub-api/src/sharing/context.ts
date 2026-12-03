@@ -65,6 +65,11 @@ export function currentScope(): RequestScope | undefined {
   return store.getStore();
 }
 
+/** Runs `work` as no request: a timer it starts later acts for nobody's request, as the scheduler does. */
+export function outsideScope<T>(work: () => T): T {
+  return store.exit(work);
+}
+
 /** True when the request is someone other than the owner acting in this space. */
 export function isGuestIn(spaceId: string): boolean {
   const scope = store.getStore();

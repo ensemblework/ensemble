@@ -126,40 +126,66 @@ export function SourceLine({ skill }: { skill: SkillRecord }) {
     const { references, scripts } = skillFiles(source);
     const others = references.length + scripts.length;
     return (
-      <div className="mt-3 flex flex-wrap items-center gap-y-0.5 text-[12.5px] text-muted" data-testid="skill-source">
-        <ProviderLogo id="github" size={13} className="mr-1.5" />
-        <span className="text-ink">{source.repo}</span>
-        <Sep />
-        <span className="font-mono text-[11.5px]">{shortCommit(source.commit)}</span>
-        <Sep />
-        <span>{skill.license ?? "No licence"}</span>
-        <InfoTip text={skill.license ? licenceTip(skill.license, skill.body) : NO_LICENCE_TIP} label="About the licence" />
-        {/* InfoTip keeps its own space on the left of the next separator. */}
-        {others ? <><Sep className="ml-0" /><span>{plural(others, "file")}{scripts.length ? ` · ${plural(scripts.length, "script")}` : ""}</span></> : null}
-        <Sep className={others ? undefined : "ml-0"} />
-        <span>{skill.edited ? "Edited by you" : `Fetched ${shortDate(when)}`}</span>
+      <SourceParts>
+        <SourcePart first className="[overflow-wrap:anywhere]">
+          <ProviderLogo id="github" size={13} className="mr-1.5 shrink-0" />
+          <span className="min-w-0 text-ink">{source.repo}</span>
+        </SourcePart>
+        <SourcePart><span className="font-mono text-[11.5px]">{shortCommit(source.commit)}</span></SourcePart>
+        {/* The ⓘ keeps its own space on the left of the next dot. */}
+        <SourcePart className="-mr-1.5">
+          <span>{skill.license ?? "No licence"}</span>
+          <InfoTip text={skill.license ? licenceTip(skill.license, skill.body) : NO_LICENCE_TIP} label="About the licence" />
+        </SourcePart>
+        {others ? <SourcePart>{plural(others, "file")}{scripts.length ? ` · ${plural(scripts.length, "script")}` : ""}</SourcePart> : null}
+        <SourcePart>{skill.edited ? "Edited by you" : `Fetched ${shortDate(when)}`}</SourcePart>
         <ViewSource href={githubUrl(source)} />
-      </div>
+      </SourceParts>
     );
   }
   if (source?.kind === "url") {
     return (
-      <div className="mt-3 flex flex-wrap items-center gap-y-0.5 text-[12.5px] text-muted" data-testid="skill-source">
-        <LinkIcon size={13} className="mr-1.5 shrink-0" aria-hidden />
-        <span className="text-ink">{hostOf(source.url)}</span>
-        <Sep />
-        <span>{skill.edited ? "Edited by you" : `Fetched ${shortDate(when)}`}</span>
+      <SourceParts>
+        <SourcePart first className="[overflow-wrap:anywhere]">
+          <LinkIcon size={13} className="mr-1.5 shrink-0" aria-hidden />
+          <span className="min-w-0 text-ink">{hostOf(source.url)}</span>
+        </SourcePart>
+        <SourcePart>{skill.edited ? "Edited by you" : `Fetched ${shortDate(when)}`}</SourcePart>
         <ViewSource href={source.url} />
-      </div>
+      </SourceParts>
     );
   }
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-y-0.5 text-[12.5px] text-muted" data-testid="skill-source">
-      <FileText size={13} className="mr-1.5 shrink-0" aria-hidden />
-      <span className="text-ink">Added from a file</span>
-      <Sep />
-      <span>Added {shortDate(when)}</span>
+    <SourceParts>
+      <SourcePart first>
+        <FileText size={13} className="mr-1.5 shrink-0" aria-hidden />
+        <span className="text-ink">Added from a file</span>
+      </SourcePart>
+      <SourcePart>Added {shortDate(when)}</SourcePart>
+    </SourceParts>
+  );
+}
+
+/**
+ * The source line's parts with a dot between them. The line wraps only between parts, so a dot always
+ * travels with the part after it, and a dot that would start a line sits in the clipped space left of the
+ * line: no line starts or ends with a dot.
+ */
+function SourceParts({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="mt-3 [clip-path:inset(-12px_-12px_-12px_0)]" data-testid="skill-source">
+      <div className="-ml-4 flex flex-wrap items-center gap-y-0.5 text-[12.5px] text-muted">{children}</div>
     </div>
+  );
+}
+
+/** One part of the source line, with the dot before it (the first part: in its place, without one). */
+function SourcePart({ first = false, className, children }: { first?: boolean; className?: string; children: React.ReactNode }) {
+  return (
+    <span className={cx("flex min-w-0 items-center", first && "ml-4", className)} data-source-part>
+      {first ? null : <span className="w-4 shrink-0 text-center text-faint" aria-hidden>·</span>}
+      {children}
+    </span>
   );
 }
 
