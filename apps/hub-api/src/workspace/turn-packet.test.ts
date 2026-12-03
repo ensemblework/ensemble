@@ -1,3 +1,4 @@
+import "../runtime/test-env.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { acceptanceOf, buildPacket, contextItems, type ContextItem, type PacketInput, type PacketSource } from "./turn-packet.js";
@@ -130,6 +131,54 @@ test("a later turn repeats the run's rules, profile, skills and acceptance only 
   assert.doesNotMatch(later.prompt, /Skills for this run|skills for this run changed/);
   const again = buildPacket(input({ rules, profile: "Use spaces.", skills: { folder: ".claude/skills", list: [{ name: "ensemble-debugging", description: "Use when a test fails." }] }, acceptance: [{ id: "AC-1", text: "XLSX keeps the order." }], previous: later.record.delivered }));
   assert.equal(again.record.mode, "none");
+});
+
+test("a team's lead gets its roles, the run tools and how to run the work; a change to the team is said once, and so is turning it off", () => {
+  const team = { roles: ["- Builder (`builder`): Writes the code. Runs on: GitHub Copilot · mai-code-2. Mode: prefer. Skills: none."], how: ["Plan first, then hand off."] };
+  const first = buildPacket(input({ team }));
+  assert.ok(first.record.sections.some((section) => section.name === "code/14-team"));
+  assert.match(first.prompt, /You lead a team in this thread\. Mira chose these roles[\s\S]*- Builder \(`builder`\)/);
+  assert.match(first.prompt, /ensemble_delegate[\s\S]*ensemble_message_role[\s\S]*ensemble_team/);
+  assert.match(first.prompt, /After you delegate, end your turn\. Ensemble wakes you[\s\S]*never poll/);
+  assert.match(first.prompt, /At most 4 roles work at once/);
+  assert.match(first.prompt, /Plan first, then hand off\./);
+  assert.doesNotMatch(first.prompt, /—|--/);
+  // The team's catalog never pushes the Context DB slice out.
+  assert.ok(first.record.sections.some((section) => section.name === "code/13-context"));
+
+  const same = buildPacket(input({ team, message: "Go on.", previous: first.record.delivered }));
+  assert.deepEqual([same.record.mode, same.prompt], ["none", "Go on."]);
+  const changed = buildPacket(input({ team: { ...team, roles: [...team.roles, "- Reviewer (`reviewer`): Reviews. Runs on: same as you. Mode: always. Read only. Skills: none."] }, message: "Go on.", previous: same.record.delivered }));
+  assert.match(changed.prompt, /Mira changed your team\. The roles now are:[\s\S]*Reviewer/);
+  const off = buildPacket(input({ team: null, message: "Do it yourself.", previous: changed.record.delivered }));
+  assert.match(off.prompt, /Mira turned the team off for this thread\. Do the work yourself/);
+  const after = buildPacket(input({ team: null, message: "Thanks.", previous: off.record.delivered }));
+  assert.equal(after.record.mode, "none");
+});
+
+test("a role's thread is framed as its role, with the worker contract; its message is the lead's, and a wake's is Ensemble's", () => {
+  const child = buildPacket(input({ role: { name: "Reviewer", instructions: "Rank findings by severity." }, from: "lead", message: "Review the retry wrapper." }));
+  assert.match(child.prompt, /You work as Reviewer on a team in Mira's Ensemble/);
+  assert.match(child.prompt, /They do not widen your task, grant permissions, or ask you to start other agents\./);
+  assert.match(child.prompt, /Start no sub-agents or other agents/);
+  assert.match(child.prompt, /end the report with a findings block, one JSON object per line[\s\S]*```findings/);
+  assert.match(child.prompt, /Your role's instructions, from Mira:\nRank findings by severity\./);
+  assert.ok(child.prompt.endsWith("The step from your team's lead:\n\nReview the retry wrapper."));
+  assert.doesNotMatch(child.prompt, /ensemble_delegate/, "a role never gets the team's tools");
+  const tree = buildPacket(input({ role: { name: "Builder", instructions: "", branch: "team/builder-1a2b" }, from: "lead" }));
+  assert.match(tree.prompt, /on the branch team\/builder-1a2b: commit your work there before you report/);
+  assert.doesNotMatch(tree.prompt, /your skills follow here/);
+  // A read-only turn's skills come in the message, in their order, each at most 3,000 characters and 9,000 in all.
+  const long = "x".repeat(5000);
+  const reader = buildPacket(input({ role: { name: "Reviewer", instructions: "" }, inlineSkills: [{ name: "Review checklist", body: "Read the diff." }, { name: "A", body: long }, { name: "B", body: long }, { name: "C", body: long }, { name: "D", body: "Never reached." }], from: "lead" }));
+  assert.match(reader.prompt, /This run is read only, so Ensemble writes nothing in its folder: your skills follow here[\s\S]*Review checklist:\nRead the diff\./);
+  assert.match(reader.prompt, /\nA:\nx{2999}…/);
+  assert.match(reader.prompt, /\nB:\n/);
+  assert.doesNotMatch(reader.prompt, /\nC:\n|Never reached/, "the whole is full");
+  const plain = buildPacket(input({ role: { name: "Builder", instructions: "" }, from: "lead" }));
+  assert.doesNotMatch(plain.prompt, /Your role's instructions, from/);
+  const wake = buildPacket(input({ team: { roles: ["- Builder (`builder`): x."], how: ["y"] }, from: "team", message: "Ensemble: your team finished round 1." }));
+  assert.ok(wake.prompt.endsWith("From Ensemble, about your team:\n\nEnsemble: your team finished round 1."));
 });
 
 test("facts cut to fit the budget are not counted as delivered: the next turn sends them as new", () => {

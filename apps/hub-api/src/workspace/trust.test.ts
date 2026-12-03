@@ -98,7 +98,10 @@ test("outside the workspace, the person's outside-folder setting holds; inside t
 
 test("read-only never writes and never uses the network", () => {
   const base = { trusted: true, silentWorkspace: true, explicitTrust: true, unattended: false, accessMode: "review" as const, inside: true };
-  assert.equal(commandGate({ ...base, action: "command" }), "allow");
+  // Only a sandbox that keeps the folder read only (Ensemble's own runner) lets its commands go ahead; an agent's own does not.
+  assert.equal(commandGate({ ...base, action: "command", folderReadOnly: true }), "allow");
+  assert.equal(commandGate({ ...base, action: "command" }), "prompt");
+  assert.equal(commandGate({ ...base, unattended: true, action: "command" }), "block");
   for (const action of ["write", "network", "push", "credential"] as const) assert.equal(commandGate({ ...base, action }), "block", action);
   assert.equal(commandGate({ ...base, unattended: true, action: "write" }), "block");
   assert.equal(commandGate({ ...base, action: "command", strength: "advisory" }), "prompt");

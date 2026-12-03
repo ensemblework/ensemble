@@ -13,6 +13,7 @@ import type { JobContext } from "../tools.js";
 import { judgeEngineCall, type EngineAnswer, type EngineCall } from "./judge.js";
 import { adoptSession } from "../runner.js";
 import { isChatTurn, isCodeAgentTurn } from "../trust.js";
+import { isTeamLeadTurn } from "../../roles/orchestration.js";
 
 type Run = { ctx: JobContext; secret: string };
 
@@ -37,11 +38,26 @@ export class SessionBusyError extends SessionGoneError {
 
 /**
  * Environment for the run's ensemble MCP server: chat turns also get the person's board (`ensemble_*`
- * tools), and a turn of the Code tab's agent (`context.surface` "code") Ensemble's actions as well.
+ * tools), a turn of the Code tab's agent (`context.surface` "code") Ensemble's actions as well, and a
+ * turn that leads a team the run tools that hand work to its roles (roles/team-run.ts).
  */
 export function mcpEnv(credential: string, chat: boolean, context?: unknown): Record<string, string> {
-  return { ENSEMBLE_ENGINE_URL: localApiUrl(), ENSEMBLE_RUN: credential, ...(chat ? { ENSEMBLE_CHAT: "1" } : {}), ...(chat && isCodeAgentTurn(context) ? { ENSEMBLE_CODE_AGENT: "1" } : {}) };
+  return {
+    ENSEMBLE_ENGINE_URL: localApiUrl(),
+    ENSEMBLE_RUN: credential,
+    ...(chat ? { ENSEMBLE_CHAT: "1" } : {}),
+    ...(chat && isCodeAgentTurn(context) ? { ENSEMBLE_CODE_AGENT: "1" } : {}),
+    ...(chat && isTeamLeadTurn(context) ? { ENSEMBLE_TEAM: "1" } : {}),
+  };
 }
+/**
+ * A read-only run's environment for its agent: git takes no optional lock (`git status` refreshing the index), so
+ * read-only runs side by side in one folder never hold `.git/index.lock` or leave one behind for the next writer.
+ */
+export function readOnlyEnv(ctx: Pick<JobContext, "accessMode">): Record<string, string> {
+  return ctx.accessMode === "review" ? { GIT_OPTIONAL_LOCKS: "0" } : {};
+}
+
 /**
  * The engine could not start or carry on for a reason that passes: the system keychain was locked
  * right after a restart, the network or the provider's servers were down. The run waits and tries

@@ -188,6 +188,8 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(409).send({ error: "The agent is paused. Resume it before assigning work to a computer." });
     }
     const created = await createJob(prisma, request.userId, body);
+    // A message to a lead's thread with the team off: the roles still at work stop (roles/team-run.ts).
+    if (created && body.surface === "code") await (await import("../roles/team-run.js")).afterTeamMessage(app, request.userId, created.jobId).catch((error: unknown) => request.log.warn({ err: error }, "could not stop the team's roles"));
     return created ? reply.code(201).send(created) : reply.code(404).send({ error: "Task not found." });
   });
 
@@ -327,7 +329,9 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
     const job = await prisma.workspaceJob.findFirst({ where: { id, userId: request.userId }, select: { userId: true, runnerAccountId: true } });
     const refusal = job ? await runnerRefusal(app, job) : null;
     if (refusal) return reply.code(403).send({ error: refusal });
-    const ok = await stopJob(app, request.userId, id);
+    // `team: false` stops the turn and leaves a team it leads at work ("Stop and send" in the Agents tab, as a steer does).
+    const { team } = z.object({ team: z.boolean().optional() }).parse(request.body ?? {});
+    const ok = await stopJob(app, request.userId, id, { team });
     return ok ? reply.code(204).send() : reply.code(404).send({ error: "Job not found." });
   });
 
@@ -552,14 +556,15 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
   });
 }
 
-type QueuedRow = { id: string; status: string; deviceId: string | null; repoUrl: string | null; resourceKeys: string[]; continueFromJobId: string | null; context?: unknown; task: { title: string; projectId: string | null; repoId: string | null } };
+type QueuedRow = { id: string; status: string; deviceId: string | null; repoUrl: string | null; resourceKeys: string[]; continueFromJobId: string | null; sequence?: bigint; context?: unknown; task: { title: string; projectId: string | null; repoId: string | null } };
 
 /** Why a queued job has not started yet (`queueWait`), from the person's other jobs: the card's line and its whole sentence. */
 function queueWaitOf(job: QueuedRow, jobs: QueuedRow[], limit: number, paused: boolean): { waitingFor: string | null; waitingBrief: string | null } {
   // A cloud run waits only for its computer (cloud/request.ts): no slot, no folder.
   if (cloudRequestOf(job.context)) return paused ? { waitingFor: "Paused: nothing starts until you resume.", waitingBrief: "Paused" } : { waitingFor: null, waitingBrief: null };
   const active = jobs.filter((row) => (OCCUPIED as readonly string[]).includes(row.status) && !cloudRequestOf(row.context)).map((row) => ({ ...row, title: row.task.title }));
-  const wait = queueWait({ candidate: job, active, limit, paused });
+  const queued = jobs.filter((row) => row.status === "queued" && !cloudRequestOf(row.context)).map((row) => ({ ...row, title: row.task.title }));
+  const wait = queueWait({ candidate: job, active, limit, paused, queued });
   return { waitingFor: wait?.reason ?? null, waitingBrief: wait?.brief ?? null };
 }
 

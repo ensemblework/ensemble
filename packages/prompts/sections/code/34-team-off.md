@@ -1,0 +1,2 @@
+<!-- A later turn after the owner turned the thread's team off: the run tools are gone, and the roles still at work were stopped (apps/hub-api src/roles/team-run.ts afterTeamMessage). -->
+{{owner}} turned the team off for this thread. Do the work yourself. Any role still at work was stopped, and its report will not come; the roles' threads keep what they did, so look there for work they left unfinished.

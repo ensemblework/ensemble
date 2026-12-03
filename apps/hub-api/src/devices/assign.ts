@@ -1,7 +1,8 @@
 import type { PrismaClient } from "@prisma/client";
 import { GuardError } from "../workspace/guard.js";
+import { codeTurnOf } from "../workspace/trust.js";
 import { trustFolder } from "./constants.js";
-import { deviceCodesWithAgent, deviceEngines, deviceForksCodeThreads, deviceOpensPullRequests, folderLabels } from "./labels.js";
+import { deviceCodesWithAgent, deviceEngines, deviceForksCodeThreads, deviceOpensPullRequests, deviceRunsTeams, folderLabels } from "./labels.js";
 import { requireVerifiedUser } from "../lib/hosted-access.js";
 import { pairingsOf } from "./earlier.js";
 
@@ -59,6 +60,8 @@ export async function deviceAssignment(
     codeFolder?: string;
     /** A Code tab turn that forks the run it continues: the computer's runtime must start a new session for it. */
     fork?: boolean;
+    /** A turn of a thread's team (a lead's, or a role's child thread's): the computer's runtime must run teams. */
+    team?: boolean;
   },
   where: { space: string; runner: string | null } = { space: userId, runner: null },
 ): Promise<{
@@ -81,6 +84,10 @@ export async function deviceAssignment(
   }
   if (input.fork && !deviceForksCodeThreads(device.capabilities)) {
     throw new GuardError(`Ensemble on ${device.name} is too old to fork a thread. Update it on that computer (\`ensemble update\`, or the desktop app's update), then fork again.`);
+  }
+  if (input.team && !deviceRunsTeams(device.capabilities)) {
+    const version = /(\d+\.\d+\.\d+)/.exec(device.appVersion ?? "")?.[1];
+    throw new GuardError(`Ensemble${version ? ` ${version}` : ""} on ${device.name} is too old to work as a team. Update it on that computer (\`ensemble update\`, or the desktop app's update), or turn the team off for this thread.`);
   }
   if (input.pullRequest && !deviceOpensPullRequests(device.capabilities)) {
     throw new GuardError(`Ensemble on ${device.name} is too old to open pull requests into any branch. Update it on that computer (\`ensemble update\`, or the desktop app's update), then assign again.`);
@@ -124,6 +131,10 @@ export async function deviceAssignment(
       parent = (await prisma.workspaceJob.findUnique({ where: { id: parent }, select: { continueFromJobId: true } }))?.continueFromJobId ?? null;
     }
     resourceKeys.push(previous.folderLabel ? `label:${previous.folderLabel}` : `chain:${rootId}`);
+    // A Code tab thread's later turns hold the folder its first turn opened there too, as that computer's own queue does.
+    const first = await prisma.workspaceJob.findUnique({ where: { id: rootId }, select: { context: true } });
+    const folder = codeTurnOf(first?.context)?.codeFolder;
+    if (folder) resourceKeys.push(`dir:${folder}`);
   } else if (input.codeFolder) {
     resourceKeys.push(`dir:${input.codeFolder}`);
   } else if (folderLabel) {

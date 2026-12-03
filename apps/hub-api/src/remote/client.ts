@@ -108,6 +108,8 @@ export interface HostedClient {
   jobContext?(jobId: string, leaseToken: string, body: { name: string; args: Record<string, unknown> }): Promise<string>;
   /** A run's Ensemble action (ensemble_actions or ensemble_act) answered on the web for the job's space. */
   jobAct?(jobId: string, leaseToken: string, body: { name: string; args: Record<string, unknown> }): Promise<string>;
+  /** A team lead's run tool answered on the web, where the roles' threads are made (roles/team-run.ts). */
+  jobTeam?(jobId: string, leaseToken: string, body: { name: string; args: Record<string, unknown> }): Promise<string>;
   /** How this computer chose a claimed run's agent session; the run the web linked it to, or null. False: the web has no such route. */
   sessionChoice?(jobId: string, leaseToken: string, body: SessionChoicePost): Promise<{ continues: string | null } | false>;
   /** A file of the owner's Files a node puts on this computer (files `save`), by the download id the web gave; at most `maxBytes`. */
@@ -348,6 +350,20 @@ export function hostedClient(base: string, token: string): HostedClient {
       const answer = (await response.json().catch(() => null)) as { text?: unknown; error?: unknown } | null;
       if (!response.ok) return typeof answer?.error === "string" ? answer.error : `Ensemble on the web refused the action (${response.status}).`;
       return typeof answer?.text === "string" ? answer.text : "No answer.";
+    },
+    async jobTeam(jobId, leaseToken, body) {
+      const response = await fetch(`${base}${ROUTES.team(jobId)}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "x-ensemble-job-lease": leaseToken, "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(120_000),
+        redirect: "error",
+      }).catch(() => null);
+      if (!response) return JSON.stringify({ error: "Ensemble on the web could not be reached, so no role was started." });
+      if (response.status === 404 && !response.headers.get("content-type")?.includes("json")) return JSON.stringify({ error: "Ensemble on the web does not run teams yet." });
+      const answer = (await response.json().catch(() => null)) as { text?: unknown; error?: unknown } | null;
+      if (!response.ok) return JSON.stringify({ error: typeof answer?.error === "string" ? answer.error : `Ensemble on the web refused the team tool (${response.status}).` });
+      return typeof answer?.text === "string" ? answer.text : JSON.stringify({ error: "No answer." });
     },
     async downloadAttachment(jobId, leaseToken, fileId, maxBytes) {
       const response = await fetch(`${base}${ROUTES.attachment(jobId, fileId)}`, { headers: { authorization: `Bearer ${token}`, "x-ensemble-job-lease": leaseToken }, signal: AbortSignal.timeout(60_000), redirect: "error" });

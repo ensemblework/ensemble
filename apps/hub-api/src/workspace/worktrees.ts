@@ -25,7 +25,7 @@ export function worktreePath(workspace: string, name: string): string {
 const git = (userId: string, cwd: string, args: string[], timeoutMs = 60_000) => runTrustedGit({ userId, cwd, args, timeoutMs });
 
 /** The repository's own git folder, shared by all its worktrees. */
-async function commonDir(userId: string, folder: string): Promise<string | null> {
+export async function commonDir(userId: string, folder: string): Promise<string | null> {
   const found = await git(userId, folder, ["rev-parse", "--git-common-dir"]).catch(() => null);
   if (!found || found.exitCode !== 0) return null;
   const dir = found.output.trim().split("\n").pop() ?? "";
@@ -46,7 +46,7 @@ async function usableRepository(userId: string, folder: string): Promise<{ gitDi
   return { gitDir };
 }
 
-async function currentBranch(userId: string, path: string): Promise<string | null> {
+export async function currentBranch(userId: string, path: string): Promise<string | null> {
   const branch = await git(userId, path, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
   return branch.exitCode === 0 ? branch.output.trim() || null : null;
 }

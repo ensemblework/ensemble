@@ -95,6 +95,10 @@ test("a Code-tab agent turn from the web is a chat turn in the folder Code has o
   assert.equal(plan.assign.markDone, false);
   assert.equal(plan.assign.branchMode, "as-is");
   assert.equal(plan.assign.pullRequest, undefined);
+  assert.equal(plan.assign.accessMode, undefined);
+  // A team's role that may not change files reads only here too.
+  const reviewer = planLocalJob({ ...turn, accessMode: "review" }, settings(), () => null);
+  assert.equal(isRefusal(reviewer) ? null : reviewer.assign.accessMode, "review");
   // A later turn continues the run this computer made: the folder is that run's.
   const next = planLocalJob({ ...turn, continueFromJobId: "hosted-0" }, settings(), (id) => (id === "hosted-0" ? "local-0" : null));
   assert.equal(isRefusal(next) ? null : next.assign.continueFromJobId, "local-0");

@@ -16,7 +16,10 @@ import { gitCredentialAnswer } from "../credentials/git-credential.js";
 import { engineRunFor, judge } from "../workspace/engines/registry.js";
 import { hookCall } from "../workspace/engines/judge.js";
 import { isChatTurn, isCodeAgentTurn } from "../workspace/trust.js";
-import { CONTEXT_TOOLS, isContextTool, isRunActionTool, isRunAppTool, RUN_ACTION_TOOLS, runContextTool, runRunAction } from "../workspace/context-tools.js";
+import { CONTEXT_TOOLS, isContextTool, isRunActionTool, isRunAppTool, RUN_ACTION_TOOLS, runContextTool, runRunAction, runTeamTool } from "../workspace/context-tools.js";
+import { isTeamLeadTurn } from "../roles/orchestration.js";
+import { isTeamTool, TEAM_TOOLS } from "../roles/team-run.js";
+import { TEAM_STEP_EVENT } from "../roles/team-worktrees.js";
 import { GraphError } from "../context/graph/neighbors.js";
 
 export async function engineRoutes(app: FastifyInstance): Promise<void> {
@@ -106,10 +109,25 @@ export async function engineRoutes(app: FastifyInstance): Promise<void> {
     if (!run) return reply.code(401).send({ error: "This run has ended." });
     // Loaded on the computer only: the hosted server never runs a browser.
     const { CAPTURE_RUN_TOOLS, isRunCaptureTool, runRunCaptureTool } = await import("../evidence/capture-tools.js");
-    const known = new Set<string>([...CHAT_TOOLS, ...RUN_TOOLS, ...CREDENTIAL_TOOLS, ...CAPTURE_RUN_TOOLS, ...CONTEXT_TOOLS, ...RUN_ACTION_TOOLS]);
+    const known = new Set<string>([...CHAT_TOOLS, ...RUN_TOOLS, ...CREDENTIAL_TOOLS, ...CAPTURE_RUN_TOOLS, ...CONTEXT_TOOLS, ...RUN_ACTION_TOOLS, ...TEAM_TOOLS]);
     const body = z.object({ name: z.string().refine((name) => known.has(name), "Unknown tool."), input: z.record(z.string(), z.unknown()).default({}) }).parse(request.body);
     if (RUN_WEB_TOOLS.has(body.name) && webOffOf(run.ctx.job.context)) return reply.code(403).send({ error: "Ensemble's web search and reading is off for this account (a beta in Node's settings): search and read with your own web tools." });
     const chat = isChatTurn(run.ctx.job.context);
+    // A team lead's run tools (roles/team-run.ts): only a Code tab turn that leads a team; never a role's own thread.
+    if (isTeamTool(body.name)) {
+      if (!isTeamLeadTurn(run.ctx.job.context)) return reply.code(403).send({ error: "Only a thread's lead with its team on hands work to roles. Do the work yourself." });
+      try {
+        const job = (await app.prisma.workspaceJob.findUnique({ where: { id: run.ctx.job.id } })) ?? run.ctx.job;
+        const { stopJob } = await import("../workspace/worker.js");
+        const text = await runTeamTool({ prisma: app.prisma, job, stop: (userId, id) => stopJob(app, userId, id, { team: false }) }, body.name, body.input);
+        // A step handed out: this turn's end leaves the team's worktrees alone, as a follow-up may be on its way (roles/team-worktrees.ts).
+        if (body.name !== "ensemble_team" && !/^\s*\{\s*"error"/.test(text)) await app.prisma.workspaceEvent.create({ data: { jobId: job.id, kind: TEAM_STEP_EVENT, data: { tool: body.name } } }).catch(() => undefined);
+        return { text };
+      } catch (error) {
+        request.log.error({ err: error }, "team tool failed");
+        return reply.code(500).send({ error: error instanceof Error ? error.message : "The tool failed." });
+      }
+    }
     // A turn of the Code tab's agent: Ensemble's actions and the ranked search, as a task run has them.
     const codeAgent = isCodeAgentTurn(run.ctx.job.context);
     // The person's records around the task; in Chat, ensemble_search stays the board's own search.

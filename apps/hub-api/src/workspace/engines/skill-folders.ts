@@ -113,12 +113,15 @@ function skillFile(input: { name: string; description: string; license?: string;
   ].join("\n");
 }
 
+/** A bundled skill's folder name: `ensemble-<name>`. */
+export const bundledSkillName = (skill: Pick<BundledSkill, "name">): string => `ensemble-${slug(skill.name)}`;
+
 /** The skills to write for a turn: the bundled ones as `ensemble-<name>`, the owner's as `owner-<name>`, library ones as `library-<name>`. */
 export function skillsToWrite(bundled: readonly BundledSkill[], owner: readonly OwnerSkill[]): WrittenSkill[] {
   const out: WrittenSkill[] = [];
   const taken = new Set<string>();
   for (const skill of bundled) {
-    const name = `ensemble-${slug(skill.name)}`;
+    const name = bundledSkillName(skill);
     if (taken.has(name)) continue;
     taken.add(name);
     const text = skillFile({ name, description: skill.description, license: skill.license, metadata: { "ensemble.source": "bundled", "ensemble.sha256": skill.sha256 }, body: skill.body });
