@@ -609,6 +609,26 @@ export function plainArgs(argv: string[]): string[] {
 }
 
 /**
+ * The values of arguments shaped like an assignment, which the shell expands as it expands one (`dd if=~/.ssh/id_rsa`,
+ * `x=a:~/b`): each `:`-separated part that could name a file, as written (guard.ts `shellPath` expands it in the folder
+ * the program runs in). `dd of=…` is written; any other is held to the hard floor as a read, since a value such as
+ * `export PATH=/usr/local/bin:…` writes nothing there.
+ */
+export function assignedValues(argv: string[]): Array<{ path: string; write: boolean }> {
+  const program = baseName(argv[0] ?? "");
+  const found: Array<{ path: string; write: boolean }> = [];
+  for (const arg of argv.slice(1)) {
+    const match = /^([A-Za-z_][A-Za-z0-9_]*)\+?=([\s\S]*)$/.exec(arg);
+    if (!match) continue;
+    for (const part of match[2]!.split(":")) {
+      if (!part || looksLikeCode(part) || part.startsWith("$") || part.length > 1000) continue;
+      found.push({ path: part, write: program === "dd" && match[1] === "of" });
+    }
+  }
+  return found;
+}
+
+/**
  * Path-looking arguments that leave the folder: absolute, `~`, `~name`, `$HOME`, `..`, and `--flag=/path`. Code,
  * patterns, URLs and /dev/null are not paths. Each comes as the system opens it (guard.ts `shellPath`): a `..` after a
  * name is kept, and such a path is listed even when its words stay in the folder, since a link there can lead out
@@ -664,9 +684,10 @@ const READ_ONLY_PROGRAMS = new Set([
   "cd", "pushd", "popd", "pwd", "echo", "printf", "true", "false", "sleep", "test", "[", "which", "type", "whereis", "date", "uname", "whoami", "id", "hostname", "ps", "lsof",
 ]);
 /**
- * Options with which a read-only program runs another program or writes a file: `fd -x`, `rg --pre`, `ag --pager`,
- * `tree -o`, `yq -i`, `sort -o` or `--compress-program`, `date -s`, `file -C`, `less -o`, `bat --pager`. Long options
- * of GNU tools are matched by the shortest prefix that names them, as getopt takes any unique prefix.
+ * Options with which a read-only program runs another program, writes a file or sets a variable: `fd -x`, `rg --pre`,
+ * `ag --pager`, `tree -o`, `yq -i`, `sort -o` or `--compress-program`, `date -s`, `file -C`, `less -o`, `bat --pager`,
+ * `printf -v` (which can set `PATH` or `CDPATH` for what runs next). Long options of GNU tools are matched by the
+ * shortest prefix that names them, as getopt takes any unique prefix.
  */
 const RUNS_OR_WRITES: Record<string, RegExp> = {
   // ripgrep 15 runs a program for --pre (on each file) and --hostname-bin (for hyperlinks); nothing else of its runs or writes.
@@ -681,6 +702,7 @@ const RUNS_OR_WRITES: Record<string, RegExp> = {
   file: /^(-[a-zA-Z]*C|--co)/,
   less: /^(-[a-zA-Z]*[oO]|--log|--LOG)/,
   bat: /^--pager/,
+  printf: /^-[a-zA-Z]*v/,
 };
 
 /**
@@ -901,8 +923,8 @@ const NOT_QUIET_OPTIONS: Record<string, RegExp> = {
   file: /^(-C|--compile)$/,
   git: /^(--output|-O|--open-files-in-pager|--ext-diff|--textconv)/,
 };
-/** A word the shell would turn into other words: a variable, a command's output, braces. */
-const EXPANDS = /\$|`|\{[^}]*(,|\.\.)[^}]*\}/;
+/** A word the shell would turn into other words: a variable, a command's output, a process substitution's file (`<(…)`), braces. */
+const EXPANDS = /\$|`|[<>]\(…\)|\{[^}]*(,|\.\.)[^}]*\}/;
 const GLOB = /[*?[]/;
 /** Git config that makes a read start a program (a pager, diff or filter driver, fsmonitor) or pulls in another file. */
 export const DANGEROUS_GIT_CONFIG = /\b(filter\.|textconv|external|fsmonitor|hookspath|sshcommand|askpass|pager|editor|gpg\.program|credential\.helper)|=\s*!/i;
@@ -1090,8 +1112,9 @@ export async function quietArgs(root: string, argv: string[], cwd: string): Prom
  * the folder a link led to (`a/link/..` is the parent of the link's target, as the system reads it, not `a`). From a name
  * that does not exist on, the rest is taken as written. The command's process is not this one: `/proc/self/root` is
  * the root, and its folder, open files and standard streams (`/proc/self/cwd`, `/dev/fd/3`, `/dev/stdout`) are kept as
- * written (guard.ts `shellPath` reads the folder; `outsideRefusal` refuses a file named through the others). Windows
- * resolves `..` before links, so there the path is normalized first.
+ * written (guard.ts `shellPath` reads the folder; `outsideRefusal` refuses a file named through the others), as is
+ * anything under another process's `/proc/<pid>` and a `..` left after any of these. Windows resolves `..` before
+ * links, so there the path is normalized first.
  */
 export async function realOutside(full: string): Promise<string> {
   if (process.platform === "win32") {
@@ -1123,6 +1146,8 @@ export async function realOutside(full: string): Promise<string> {
       if (!exists) exists = await lstat(current || "/").then((info) => info.isDirectory(), () => false);
       continue;
     }
+    // Another process's folder, root and open files are its own: kept as written, never followed (guard.ts `outsideRefusal`).
+    if (exists && current === "/proc" && /^\d+$/.test(part)) return ["/proc", part, ...rest()].join("/");
     if (exists && current === "/proc" && (part === "self" || part === "thread-self")) {
       if (parts.at(-1) === "task") parts.splice(-2, 2);
       if (parts.at(-1) === "root") {
@@ -1690,6 +1715,11 @@ async function command(ctx: JobContext, line: string, cwdInput: string, timeoutS
     const real = await realOutside(path);
     // A `..` after a link can lead back into the folder.
     if (!within(realRoot, real)) outside.push(real);
+  }
+  // A `name=value` argument's file (`dd if=/home/x/.ssh/id_rsa`) is held to the hard floor.
+  for (const value of assignedValues(argv)) {
+    const floor = await floorRefusal(shellPath(within(ctx.root, cwdForArgs) ? cwdForArgs : ctx.root, value.path), value.write, realRoot);
+    if (floor) return refusal(floor, "Refused: off limits");
   }
   // Granted to the sandbox for this command once the mode (or the person) allows them.
   const grants: { readWrite: string[]; readOnly: string[] } = { readWrite: [], readOnly: [] };

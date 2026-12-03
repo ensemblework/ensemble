@@ -103,6 +103,8 @@ test("A runtime started inside a Claude app session gives agents none of that se
   assert.deepEqual(withoutHostSession({ CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "claude-desktop", CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: "0", ...ownProvider, ...plain }), { ...ownProvider, ...plain });
   assert.deepEqual(withoutHostSession({ ...ownProvider, ...plain }), { ...ownProvider, ...plain }, "a terminal's environment passes as it is");
   assert.deepEqual(withoutHostSession({ ClaudeCode: "1", claude_code_entrypoint: "claude-desktop", Path: "C:\\Windows" }), { Path: "C:\\Windows" }, "Windows names have no case");
+  // `cd name` would look in CDPATH's folders, where the judge does not: no agent gets it.
+  assert.deepEqual(withoutHostSession({ CDPATH: "/home", ...plain }), plain);
   // Every agent, chat turn and check runs with it; Ensemble's own additions stay.
   const saved = { ...process.env };
   try {

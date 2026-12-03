@@ -46,7 +46,7 @@ import { NODE_TOOL_RULE_SOURCE } from "../device-tools/policy.js";
 import { isEnsembleWorkFolder, ownFolderName, resolveToolFolder } from "../device-tools/folders.js";
 import { publicWebAddress } from "../device-tools/http.js";
 import { loadSettings } from "../remote/store.js";
-import { expandHome, harmlessPath, inTemp, isNeverProgram, outsideRefusal, reachesOut, shellPath, within, workspaceRoot } from "../workspace/guard.js";
+import { expandHome, harmlessPath, inTemp, isNeverProgram, NETWORK_DEVICE, outsideRefusal, reachesOut, shellPath, within, workspaceRoot } from "../workspace/guard.js";
 import { gitWrites } from "../workspace/git-read.js";
 import { globRoot, HARMLESS, judgeFloor, pathsOf, type EngineAnswer, type EngineCall } from "../workspace/engines/judge.js";
 import { parseShell } from "../workspace/shell-parse.js";
@@ -460,7 +460,7 @@ export function nodeOwnJudge(input: NodeJudgeInput): OwnJudge {
       const git = programOf(segment.argv[0]!) === "git";
       const writes = !(await segmentReadsOnly(segment)) || (git && !(await gitReadSafeAt(segment.argv, segment.cwd)));
       // A push, a publish or a call out of the computer is asked about each time: no folder's answer covers it.
-      const out = reachesOut(segment.argv);
+      const out = reachesOut(segment.argv) ?? (segment.redirects.some((redirect) => NETWORK_DEVICE.test(redirect.path)) ? "reaches another computer" : null);
       if (out) {
         add({ kind: "publish", capability: "run", target: `publish:${createHash("sha256").update(command.trim()).digest("hex").slice(0, 24)}`, label: command.trim().slice(0, 300), scope: "folder", operation, what: `run a command that ${out}`, folder: false });
         continue;

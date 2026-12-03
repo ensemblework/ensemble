@@ -14,10 +14,10 @@
  * the phone or `ensemble needs`.
  */
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import { checkGit, expandHome, GuardError, harmlessPath, holdsProtected, isNeverProgram, isRemoteProgram, outsideRefusal, shellPath, within } from "../guard.js";
+import { checkGit, expandHome, GuardError, harmlessPath, holdsProtected, isNeverProgram, isRemoteProgram, NETWORK_DEVICE, OTHER_ENVIRONMENTS, outsideRefusal, shellPath, showsEnvironments, within } from "../guard.js";
 import { gitSubcommand } from "../clone.js";
-import { parseShell } from "../shell-parse.js";
-import { allowOrRefuse, askPerson, attachedValues, cloneForAgent, floorRefusal, granted, outsideArgs, outsidePath, plainArgs, quietArgs, realOutside, RUN_RULE_SOURCE, segmentReadsOnly, WRITE_TOOL, type JobContext } from "../tools.js";
+import { MAX_COMMAND, parseShell } from "../shell-parse.js";
+import { allowOrRefuse, askPerson, assignedValues, attachedValues, cloneForAgent, floorRefusal, granted, outsideArgs, outsidePath, plainArgs, quietArgs, realOutside, RUN_RULE_SOURCE, segmentReadsOnly, WRITE_TOOL, type JobContext } from "../tools.js";
 import { gitWrites } from "../git-read.js";
 import type { ShellSegment } from "../shell-parse.js";
 import { dangerousCommand, dangerousMessage } from "../../device-tools/dangerous.js";
@@ -149,10 +149,13 @@ export function setCloneRunnerForTests(runner: typeof cloneForAgent | null): voi
  * approval names it); else the run's folder.
  */
 async function shell(ctx: JobContext, command: string, withdrawn?: AbortSignal, posix = true, unsandboxed = false, cwd = ctx.root): Promise<EngineAnswer> {
+  if (command.length > MAX_COMMAND) return { decision: "deny", message: OPAQUE };
   // The hard floor's dangerous commands (wiping disks, locking the owner out, …): refused whatever the mode or anyone's answer.
   const hit = dangerousCommand(command);
   if (hit) return { decision: "deny", message: dangerousMessage(hit) };
   const parsed = parseShell(command, cwd);
+  // The hard floor cannot hold paths it cannot tell: refused in every mode, as nobody can judge them on a card either.
+  if (parsed.some((segment) => segment.opaque)) return { decision: "deny", message: OPAQUE };
   const segments = parsed.map((segment) => segment.argv).filter((argv) => argv.length > 0);
   // Claude Code's sandbox does not let git write .git/config or hooks anywhere in the run folder, so a
   // clone there always fails: Ensemble clones for it instead, hooks-free (clone.ts). Only Claude Code:
@@ -173,6 +176,7 @@ async function shell(ctx: JobContext, command: string, withdrawn?: AbortSignal, 
     const program = argv[0]!;
     const name = programName(program);
     if (readsSignIns(name, argv)) return { decision: "deny", message: SIGN_INS };
+    if (showsEnvironments(argv)) return { decision: "deny", message: OTHER_ENVIRONMENTS };
     if (isNeverProgram(program) || PRIVILEGE.has(name)) system.add(name);
     if (isRemoteProgram(program)) {
       if (!ctx.network) return { decision: "deny", message: "The internet is off for this run." };
@@ -200,6 +204,11 @@ async function shell(ctx: JobContext, command: string, withdrawn?: AbortSignal, 
       }
     }
   }
+  // Bash connects a redirect to `/dev/tcp/host/port` or `/dev/udp/…` to that computer.
+  if (parsed.some((segment) => segment.redirects.some((redirect) => NETWORK_DEVICE.test(redirect.path)))) {
+    if (!ctx.network) return { decision: "deny", message: "The internet is off for this run." };
+    remote = true;
+  }
   // Every path a program names or a redirect writes, resolved in the folder that program runs in.
   const touched = new Map<string, boolean>();
   const mark = (path: string, write: boolean) => touched.set(path, (touched.get(path) ?? false) || write);
@@ -220,6 +229,16 @@ async function shell(ctx: JobContext, command: string, withdrawn?: AbortSignal, 
     for (const path of segment.argv.length ? outsideArgs(ctx.root, segment.argv, segment.cwd) : []) {
       const real = await realOutside(path);
       if (!within(realRoot, real)) mark(path, writes && !(script !== null && real === script));
+    }
+    // A `name=value` argument's file (`dd if=~/.ssh/id_rsa`): `dd of=` is a write like any other; the rest only meet the hard floor.
+    for (const value of assignedValues(segment.argv)) {
+      const full = shellPath(segment.cwd, value.path);
+      if (value.write) {
+        if (!within(realRoot, await realOutside(full))) mark(full, true);
+        continue;
+      }
+      const message = await floorRefusal(full, false, realRoot);
+      if (message) return { decision: "deny", message };
     }
     const realCwd = await realOutside(segment.cwd);
     const scriptFolder = script !== null && inSkillFolder(realCwd, roots);
@@ -292,6 +311,8 @@ function readsSignIns(program: string, argv: readonly string[]): boolean {
   return false;
 }
 const SIGN_INS = "That reads the computer's saved passwords and keys, which never leave it through an agent.";
+const OPAQUE =
+  "Which files this command reaches cannot be told from its words (a `cd -` or `popd` with nowhere known to go back to, a `cd` or `~` after it sets CDPATH or HOME, or a command too long or intricate to read). Name the folders and files themselves, or put a long script in a file and run that.";
 
 /**
  * A program that runs as the administrator (sudo and the like) or changes the system (its scheduler, its
@@ -362,15 +383,18 @@ export async function judgeFloor(root: string, call: EngineCall, options: { neve
   if (SHELLS.has(call.tool)) {
     const command = str(input.command);
     if (!command) return ALLOW;
+    if (command.length > MAX_COMMAND) return { decision: "deny", message: OPAQUE };
     const hit = dangerousCommand(command);
     if (hit) return { decision: "deny", message: dangerousMessage(hit) };
     // Run where the agent says (Codex names its working folder), else in the turn's folder.
     const parsed = parseShell(command, str(input.cwd) ? resolve(root, expandHome(str(input.cwd)!)) : root);
+    if (parsed.some((segment) => segment.opaque)) return { decision: "deny", message: OPAQUE };
     for (const segment of options.neverPrograms === false ? [] : parsed) {
       const program = segment.argv[0];
       if (program && isNeverProgram(program)) return { decision: "deny", message: `${program.split(/[\\/]/).pop()} is not run by agents in Ensemble (privilege, persistence or system settings).` };
     }
     for (const segment of parsed) {
+      if (showsEnvironments(segment.argv)) return { decision: "deny", message: OTHER_ENVIRONMENTS };
       const writes = segment.argv.length > 0 && !(await segmentReadsOnly(segment));
       // Every path a program names (its plain arguments too, in whatever folder it runs) and every redirect.
       const named = segment.argv.length
@@ -378,6 +402,10 @@ export async function judgeFloor(root: string, call: EngineCall, options: { neve
         : [];
       for (const path of named) {
         const refused = await guarded(path, writes);
+        if (refused) return refused;
+      }
+      for (const value of assignedValues(segment.argv)) {
+        const refused = await guarded(shellPath(segment.cwd, value.path), value.write);
         if (refused) return refused;
       }
       for (const redirect of segment.redirects) {

@@ -229,6 +229,15 @@ function throughProcess(real: string): boolean {
   return /^\/dev\/(fd\/[^/]+|stdin|stdout|stderr)\/./.test(real) || /^\/proc\/[^/]+\/(task\/[^/]+\/)?(cwd|root|fd\/[^/]+|map_files\/[^/]+)\/./.test(real);
 }
 
+/**
+ * Another process's environment, memory, command line, open files, folder or root (`/proc/<pid>/environ`,
+ * `/proc/<pid>/cwd/.env`): they can hold its keys, such as the Ensemble runtime's tokens. A command's own `/proc/self`
+ * is its own.
+ */
+const OTHER_PROCESS = /^\/proc\/(?!self\/|thread-self\/)[^/]+\/(task\/[^/]+\/)?(environ|mem|auxv|pagemap|stack|syscall|cwd|root|fd|fdinfo|map_files|cmdline)(\/|$)/;
+const PROCESS_PRIVATE = ["environ", "mem", "auxv", "pagemap", "stack", "syscall", "cwd", "root", "fd", "fdinfo", "map_files", "cmdline"];
+const OTHER_PROCESS_MESSAGE = "That is another program's environment, memory or files, which can hold its keys.";
+
 function underHome(home: string, real: string, names: string[]): string | undefined {
   const rel = relative(home, real).split(/[\\/]/).join("/");
   return names.find((name) => rel === name || rel.startsWith(`${name}/`));
@@ -250,6 +259,9 @@ const ACCOUNT_FOLDERS = ["/Users", "/home", "/System/Volumes/Data/home"];
 export function outsideRefusal(real: string, write: boolean, home = HOME): string | null {
   if (harmlessPath(real)) return null;
   if (throughProcess(real)) return "It names a file through an open file or another process's folder, so which file cannot be told. Name the file itself.";
+  if (OTHER_PROCESS.test(real)) return OTHER_PROCESS_MESSAGE;
+  // `/proc/self/../1/environ`, `/proc/net/../root/…`: a `..` the links before it left unresolved (tools.ts `realOutside`).
+  if (/^\/(proc|dev)(\/|$)/.test(real) && real.split("/").includes("..")) return "It climbs out of a process's own files with `..`, so which file cannot be told. Name the file itself.";
   // The desktop app's data folder and this runtime's own (the testing CLI's, ENSEMBLE_DATA_HOME's): keys, database, browser profiles.
   if (isEnsembleData(real, { home })) return "Ensemble's own data is off limits.";
   // Ensemble's git helper runs with the person's GitHub token: nothing a run starts may touch it.
@@ -311,6 +323,8 @@ export function globRefusal(pattern: string, write: boolean, home = HOME): strin
     const names = split(folder);
     if (parts.length > names.length && names.every((name, index) => fits(index, name)) && glob(parts[names.length]!)) return "Another account's files are off limits.";
   }
+  // `/proc/*/environ`: a process's private files (`OTHER_PROCESS`), whichever process the glob reaches.
+  if (parts[0] === "proc" && parts.length > 2 && parts.slice(2).some((_, index) => PROCESS_PRIVATE.some((name) => fits(index + 2, name)))) return OTHER_PROCESS_MESSAGE;
   return null;
 }
 
@@ -551,14 +565,19 @@ export function commandReachesOut(command: string): string | null {
   } catch {
     return "cannot be read";
   }
+  if (segments.some((segment) => segment.opaque)) return "cannot be read";
   for (const segment of segments) {
     const program = segment.argv[0] ?? "";
     if (/[$`]/.test(program)) return "runs a program named only when it runs";
     const why = reachesOut(segment.argv);
     if (why) return why;
+    if (segment.redirects.some((redirect) => NETWORK_DEVICE.test(redirect.path))) return "reaches another computer";
   }
   return null;
 }
+
+/** A redirect bash connects to another computer (`< /dev/tcp/host/80`). */
+export const NETWORK_DEVICE = /^\/dev\/(tcp|udp)\//;
 
 export interface CommandPolicy {
   who: "agent" | "human";
@@ -602,11 +621,45 @@ export function checkProgram(argv: string[], policy: CommandPolicy): string {
   throw new GuardError(`${program} is not on the allow-list. Allowed: git, ${DEV_TOOLS.slice(0, 10).join(", ")}, and common file tools.`);
 }
 
+/** `ps` options that take a value (`-o pid,etime`, `-C node`, `U akash`): a value is never read as options. */
+const PS_VALUES = "CGUgpqstuoOkD";
+const PS_BSD_VALUES = "opqtUkO";
+const PS_LONG_VALUES = new Set(["--cols", "--columns", "--width", "--rows", "--lines", "--format", "--group", "--Group", "--pid", "--ppid", "--quick-pid", "--sid", "--sort", "--tty", "--user", "--User"]);
+
+/**
+ * `ps` showing the environment of each process it lists: `e` in a word without a dash (`ps eww`, `ps auxe`; `E` too, as
+ * macOS reads such words as its options), `-E` (macOS, BSD) or an `--env…` option. Other programs' environments hold
+ * their keys, such as the Ensemble runtime's tokens; `ps aux` and `ps -ef` show none.
+ */
+export function showsEnvironments(argv: readonly string[]): boolean {
+  if (argv[0]?.split(/[\\/]/).pop()?.replace(/\.exe$/i, "") !== "ps") return false;
+  for (let index = 1; index < argv.length; index += 1) {
+    const arg = argv[index]!;
+    if (arg.startsWith("--")) {
+      if (/^--env/i.test(arg)) return true;
+      if (!arg.includes("=") && PS_LONG_VALUES.has(arg)) index += 1;
+      continue;
+    }
+    const dash = arg.startsWith("-");
+    const values = dash ? PS_VALUES : PS_BSD_VALUES;
+    for (let at = dash ? 1 : 0; at < arg.length; at += 1) {
+      const letter = arg[at]!;
+      if (letter === "E" || (!dash && letter === "e")) return true;
+      if (!values.includes(letter)) continue;
+      if (at === arg.length - 1) index += 1;
+      break;
+    }
+  }
+  return false;
+}
+export const OTHER_ENVIRONMENTS = "That shows other programs' environments, which can hold their keys. List processes without them (ps aux, ps -ef).";
+
 function checkAgentProgram(argv: string[], policy: CommandPolicy): string {
   // `env sudo …`, `nohup pkill …`, `timeout 5 ssh …`: the program that actually runs is judged.
   const inner = programArgv(argv);
   if (inner.length && inner[0] !== argv[0]) checkAgentProgram(inner, policy);
   const program = argv[0]!;
+  if (showsEnvironments(argv)) throw new GuardError(OTHER_ENVIRONMENTS);
   if (isNeverProgram(program)) throw new GuardError(`${program} is not run by agents in Ensemble (privilege, persistence or system settings).${/pkill|killall/.test(program) ? " Stop a process with kill and its process id instead." : ""}`);
   if ((program === "gh" || NETWORK_TOOLS.includes(program) || isRemoteProgram(program)) && !policy.network) {
     throw new GuardError(`${program} needs network access, which is off for this job.`);
