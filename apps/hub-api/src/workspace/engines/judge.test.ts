@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { WorkspaceJob } from "@prisma/client";
@@ -232,6 +232,175 @@ test("keys, start-up files and other accounts stay closed however the command is
   // On macOS /home (network accounts) links to the data volume, and paths are judged by their real path.
   assert.match(outsideRefusal("/System/Volumes/Data/home/someone-else/notes", false) ?? "", /Another account's files/);
   assert.equal(outsideRefusal("/Users/Shared/notes", true), null, "the folder every account shares");
+});
+
+test("the shell's own reading decides: descriptor copies, <>, arithmetic, here-documents and quoting are read as bash reads them", () => {
+  const read = (command: string) => parseShell(command, "/w").map((segment) => ({ argv: segment.argv, redirects: segment.redirects, ...(segment.unsure ? { unsure: true } : {}) }));
+  // `>&word` and `1>&word` send output and errors to the file `word`; a number or `-` copies or closes a descriptor.
+  assert.deepEqual(read("echo x >&src/a.ts"), [{ argv: ["echo", "x"], redirects: [{ path: "src/a.ts", write: true }] }]);
+  assert.deepEqual(read("echo x 1>& 'src/a.ts'"), [{ argv: ["echo", "x"], redirects: [{ path: "src/a.ts", write: true }] }]);
+  for (const command of ["npm test 2>&1", "echo x >&2", "ls 1>&2-", "cat <&0", "exec 3>&-"]) assert.deepEqual(read(command).flatMap((segment) => segment.redirects), [], command);
+  // `<>` opens the file to read and write, making it when it is missing.
+  assert.deepEqual(read("echo x 1<>src/a.ts"), [{ argv: ["echo", "x"], redirects: [{ path: "src/a.ts", write: true }] }]);
+  assert.deepEqual(read("cat <>new.ts"), [{ argv: ["cat"], redirects: [{ path: "new.ts", write: true }] }]);
+  // `"2">f` is the argument 2 and a redirect of the output.
+  assert.deepEqual(read('echo hi "2">f'), [{ argv: ["echo", "hi", "2"], redirects: [{ path: "f", write: true }] }]);
+  // In arithmetic `<<` shifts: what follows is commands, not a here-document's body.
+  assert.deepEqual(read("((true << 2))\nrm -rf src\n2").map((segment) => segment.argv), [["(("], ["rm", "-rf", "src"], ["2"]]);
+  assert.deepEqual(read("echo $((1 << 2))\nrm -rf src\n2").map((segment) => segment.argv), [["echo", "$((1 << 2))"], ["rm", "-rf", "src"], ["2"]]);
+  assert.deepEqual(read("echo $[1<<2]\nrm -rf src\n2]").map((segment) => segment.argv), [["echo", "$[1<<2]"], ["rm", "-rf", "src"], ["2]"]]);
+  assert.deepEqual(read("echo ${x:-<<EOF}\nrm -rf src\nEOF}").map((segment) => segment.argv), [["echo", "${x:-<<EOF}"], ["rm", "-rf", "src"], ["EOF}"]]);
+  // `((a) )` and `$((a) )` are subshells, not arithmetic; a substitution in arithmetic runs.
+  assert.deepEqual(read("((rm -rf src) )").map((segment) => segment.argv), [["rm", "-rf", "src"]]);
+  assert.deepEqual(read("echo $((rm -rf src) )").map((segment) => segment.argv), [["echo", "$((rm -rf src) )"], ["rm", "-rf", "src"]]);
+  assert.deepEqual(read("echo $(( $(rm -rf src) + 1 ))").map((segment) => segment.argv), [["echo", "$(( $(rm -rf src) + 1 ))"], ["rm", "-rf", "src"]]);
+  // A carriage return is part of a word: a CRLF here-document ends at its own `EOF\r`, and what follows runs.
+  const crlf = read("cat <<EOF\r\nhello\r\nEOF\r\nrm -rf src;\r\n");
+  assert.deepEqual(crlf.map((segment) => segment.argv), [["cat"], ["rm", "-rf", "src"], ["\r"]]);
+  assert.ok(crlf.every((segment) => segment.unsure), "a command with a here-document or a carriage return is unsure");
+  assert.ok(read("ls\r").every((segment) => segment.unsure));
+  // An unquoted delimiter's body joins a line ending in `\` to the next, so `EO\` and `F` end it.
+  assert.deepEqual(read("cat <<EOF\nEO\\\nF\nrm -rf src\n").map((segment) => segment.argv), [["cat"], ["rm", "-rf", "src"]]);
+  assert.deepEqual(read("cat <<'EOF'\nEO\\\nF\nrm -rf src\nEOF\n").map((segment) => segment.argv), [["cat"]]);
+  // A here-document that never ends hides nothing.
+  assert.deepEqual(read("cat <<EOF\nrm -rf src\n").map((segment) => segment.argv), [["cat"], ["rm", "-rf", "src"]]);
+  // Commands inside double quotes, ANSI-C quotes, `${ …; }` and a case in a substitution are commands.
+  assert.deepEqual(read('echo "`rm -rf src`"').map((segment) => segment.argv), [["echo", "`…`"], ["rm", "-rf", "src"]]);
+  assert.deepEqual(read("echo $'\\'' ; rm -rf src; echo ''").map((segment) => segment.argv), [["echo", "'"], ["rm", "-rf", "src"], ["echo", ""]]);
+  assert.deepEqual(read("cat $'\\x2fetc/hosts'").map((segment) => segment.argv), [["cat", "/etc/hosts"]]);
+  assert.deepEqual(read("echo ${ rm -rf src; }").map((segment) => segment.argv), [["echo", "${ rm -rf src; }"], ["rm", "-rf", "src"]]);
+  assert.ok(read('echo "$(case x in x) rm -rf src;; esac)"').some((segment) => segment.argv[0] === "rm"));
+  assert.deepEqual(read('echo "$(case x in x) rm -rf src;; esac)"; ls').slice(0, 2).map((segment) => segment.argv), [["echo", "$(case x in x) rm -rf src;; esac)"], ["ls"]], "the quote ends where the shell ends it");
+  // Ordinary commands read as before, and are not unsure.
+  for (const command of ['git add -A && git commit -m "a b" | tee log', "npm test > /dev/null 2>&1 || echo failed >&2", "for f in *.ts; do wc -l \"$f\"; done", "echo $(cat /etc/hosts)"]) {
+    assert.ok(read(command).every((segment) => !segment.unsure), command);
+  }
+});
+
+test("a command that writes through a redirect the parse once missed is asked about, never run as a quiet read", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "ensemble-redirects-"));
+  try {
+    mkdirSync(join(folder, "src"));
+    writeFileSync(join(folder, "src", "a.ts"), "x");
+    // A saved "Deny for this run" answers the question each asked command would put to the person.
+    const prisma = { decisionRule: { findFirst: async () => ({ decision: "deny" }) } };
+    const probes = [
+      "echo x >&src/a.ts",
+      "echo x >& src/a.ts",
+      "echo x 1<>src/a.ts",
+      "cat <>new.ts",
+      "echo x > /proc/self/cwd/src/b.ts",
+      "((true << 2))\nrm -rf src\n2",
+      "cat <<EOF\r\nhello\r\nEOF\r\nrm -rf src;\r\n",
+      "cat src/a.ts <<EOF\nhi\nEOF",
+      "cat src/a.ts\r",
+      "echo x > /dev/shm/ensemble-probe",
+    ];
+    const runs = {
+      "Ask, sandbox on": ctx({ root: folder, trusted: false, explicitTrust: false, silentWorkspace: false, job: { unattended: false }, prisma } as never),
+      "Ask, sandbox off": ctx({ root: folder, trusted: false, explicitTrust: false, silentWorkspace: false, sandboxed: false, strength: "advisory", job: { unattended: false }, prisma } as never),
+      "read-only, sandbox off": ctx({ root: folder, accessMode: "review", sandboxed: false, strength: "advisory", job: { unattended: false }, prisma } as never),
+      "read-only, sandbox off, unattended": ctx({ root: folder, accessMode: "review", sandboxed: false, strength: "advisory", prisma } as never),
+    };
+    for (const [mode, run] of Object.entries(runs)) {
+      for (const command of probes) {
+        const answer = await judgeEngineCall(run, { tool: "Bash", input: { command } });
+        assert.equal(answer.decision, "deny", `${mode}: ${JSON.stringify(command)}`);
+        assert.match(answer.message ?? "", /denied this for the rest of the run|read-only|said no/, `${mode}: ${JSON.stringify(command)} is asked about or refused as a change`);
+      }
+    }
+    // Copies of a descriptor and device files are still no change: these read quietly, as before.
+    for (const command of ["cat src/a.ts 2>&1", "ls src >&2", "cat src/a.ts 2>/dev/null", "ls 1>&2- src", "cat /proc/self/cwd/src/a.ts", "echo $((1 << 2)) >/dev/null"]) {
+      const answer = await judgeEngineCall(runs["Ask, sandbox off"], { tool: "Bash", input: { command } });
+      assert.equal(answer.decision, command.includes("$((") ? "deny" : "allow", command);
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("the hard floor refuses start-up files and keys however the path is spelled, in every mode", async () => {
+  const home = homedir();
+  const folder = mkdtempSync(join(tmpdir(), "ensemble-spelled-"));
+  try {
+    // Links in the run's folder: to the home folder, and to a key.
+    symlinkSync(home, join(folder, "h"));
+    symlinkSync(join(home, ".ssh", "id_rsa"), join(folder, "notes"));
+    const me = userInfo().username;
+    const writes = [
+      "echo x >> /proc/self/root$HOME/.bashrc",
+      `echo x >> /proc/self/root${home}/.bashrc`,
+      "echo x >> /proc/thread-self/root/$HOME/.bashrc",
+      `echo x >> ~${me}/.bashrc`,
+      "echo x >> $HOME//./.bashrc",
+      `echo x >> ${home}/nothing-here/../.bashrc`,
+      "cd ~ && echo x >> /proc/self/cwd/.bashrc",
+      "echo x >> h/.bashrc",
+      "echo x >&h/.zshrc",
+      "echo x 1<>h/.profile",
+      "touch h/.bashrc",
+      "cd h && echo x >> .bashrc",
+    ];
+    const reads = [`cat ~${me}/.ssh/id_rsa`, "cat /proc/self/root$HOME/.ssh/id_rsa", "cat notes", "cat h/.ssh/id_rsa", "head -1 < notes", "exec 3<~; cat /proc/self/fd/3/.ssh/id_rsa", "cat /dev/fd/3/.ssh/id_rsa"];
+    const runs = {
+      unattended: ctx({ root: folder }),
+      "unattended, sandbox off": ctx({ root: folder, sandboxed: false, strength: "advisory", outsideAccess: "read-write" }),
+      "Review only": answering("allow", { root: folder, accessMode: "auto", job: { unattended: false } }).run,
+      "Ask, everything allowed": answering("allow", { root: folder, trusted: false, silentWorkspace: false, sandboxed: false, strength: "advisory", job: { unattended: false } }).run,
+      "read-only": ctx({ root: folder, accessMode: "review", sandboxed: false, strength: "advisory" }),
+    };
+    for (const [mode, run] of Object.entries(runs)) {
+      for (const command of [...writes, ...reads]) {
+        const answer = await judgeEngineCall(run, { tool: "Bash", input: { command } });
+        assert.equal(answer.decision, "deny", `${mode}: ${command}`);
+        assert.match(answer.message ?? "", /runs at sign-in or start-up|holds keys|names a file through|read-only/, `${mode}: ${command}: ${answer.message}`);
+      }
+      for (const [tool, file_path] of [["Read", join(folder, "notes")], ["Write", join(folder, "h", ".bashrc")], ["Read", `${folder}/h/../${home.split("/").pop()}/.ssh/id_rsa`]] as const) {
+        assert.equal((await judgeEngineCall(run, { tool, input: { file_path } })).decision, "deny", `${mode}: ${tool} ${file_path}`);
+      }
+    }
+    // The assistant's own turns meet the same floor.
+    for (const command of [...writes.filter((command) => !command.startsWith("cd ")), ...reads]) {
+      assert.equal((await judgeFloor(folder, { tool: "Bash", input: { command } })).decision, "deny", command);
+    }
+    // Reading the start-up file is still fine, and so is naming a link that stays in the folder.
+    assert.equal((await judgeEngineCall(runs.unattended, { tool: "Bash", input: { command: `cat /proc/self/root${home}/.bashrc` } })).decision, "allow");
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("paths are followed as the system opens them: a link before `..`, the command's own /proc/self, device files", async () => {
+  const { realOutside, outsideArgs } = await import("../tools.js");
+  const { harmlessPath, inTemp, shellPath } = await import("../guard.js");
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "ensemble-real-")));
+  try {
+    mkdirSync(join(base, "a", "b"), { recursive: true });
+    mkdirSync(join(base, "root"));
+    symlinkSync(join(base, "a", "b"), join(base, "root", "up"));
+    // `up/..` is the parent of the link's target, not the folder the link is in.
+    assert.equal(await realOutside(join(base, "root") + "/up/../x"), join(base, "a", "x"));
+    assert.equal(await realOutside(`${base}/root/up/../../root/new/../y`), join(base, "root", "y"));
+    assert.equal(await realOutside(`${base}//root/./up`), join(base, "a", "b"));
+    // An argument whose words stay in the folder is listed when a link can take it out.
+    assert.deepEqual(outsideArgs(join(base, "root"), ["cat", "up/../x"]), [`${join(base, "root")}/up/../x`]);
+    // The command's own process, not the judge's.
+    assert.equal(shellPath("/w/run", "/proc/self/cwd/src/b.ts"), "/w/run/src/b.ts");
+    assert.equal(shellPath("/w/run", "/proc/self/root/etc/hosts"), "/etc/hosts");
+    assert.equal(shellPath("/w/run", "/proc/thread-self/task/12/root/proc/self/cwd"), "/w/run");
+    assert.equal(await realOutside("/proc/self/root/etc/hosts"), "/etc/hosts");
+    assert.equal(await realOutside("/dev/stdout"), "/dev/stdout");
+    assert.equal(await realOutside("/dev/fd/3/../x"), "/dev/fd/3/../x");
+    for (const path of ["/dev/null", "/dev/stdout", "/dev/stderr", "/dev/stdin", "/dev/tty", "/dev/zero", "/dev/random", "/dev/urandom", "/dev/fd/2", "/proc/self/fd/1"]) assert.ok(harmlessPath(path), path);
+    for (const path of ["/proc/self/cwd/src/b.ts", "/proc/self/root/home/x/.bashrc", "/proc/123/root/etc", "/proc/self/environ", "/dev/shm/x", "/dev/sda", "/proc/self/fd/3/x"]) assert.ok(!harmlessPath(path), path);
+    assert.ok(inTemp("/dev/shm/chrome"), "/dev/shm is a temporary folder");
+    for (const path of ["/dev/fd/3/.ssh/id_rsa", "/proc/self/cwd/.bashrc", "/proc/4242/root/home/x/.ssh/id_rsa", "/proc/self/fd/3/x"]) {
+      assert.match(outsideRefusal(path, false) ?? "", /names a file through/, path);
+    }
+    assert.equal(outsideRefusal("/proc/self/status", false), null, "a process's own files are read as before");
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
 });
 
 test("Claude Code gets the hook on every tool, a strict sandbox, and the run's internet setting", () => {
@@ -730,6 +899,8 @@ test("a command's kind is the program and what it does, never inline code, a var
     // What a wrapper, a runner's inline code or a container runs is never covered by a kind.
     "sudo bash x.sh", "env python3 x.py", "xargs rm", "timeout 10 node x.js", "uv run python -c 'x()'", "npx cross-env A=1 node x.js",
     "docker exec app ls", "docker compose exec web sh", "kubectl exec pod -- ls", "find . -name '*.log' -delete", "find . -exec rm {} ;",
+    // A command the shell may read otherwise than its parse: only the very same command.
+    "cat > notes.md <<'EOF'\nhi\nEOF", "npm test\r",
   ]) {
     assert.equal(commandKind(command, "/r"), null, command);
   }

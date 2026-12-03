@@ -18,7 +18,7 @@ import { homedir } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
 import type { PrismaClient } from "@prisma/client";
 import { ENGINE_LABELS, isCodeEngine } from "@ensemble/shared-types";
-import { expandHome, harmlessPath, inTemp, knownWorkspace, within } from "./guard.js";
+import { expandHome, harmlessPath, inTemp, knownWorkspace, shellPath, within } from "./guard.js";
 import { runTrustedGit } from "./git-gate.js";
 import { OCCUPIED } from "./queue-policy.js";
 import { gitWrites } from "./git-read.js";
@@ -390,7 +390,7 @@ export async function writtenOutside(root: string, command: string, cwd = root):
     // A git config write to --global, --system or --file writes that file, wherever the command runs.
     for (const path of gitWrites(segment.argv, segment.cwd)) if (!within(root, path)) paths.add(path);
     for (const redirect of segment.redirects) {
-      const full = resolve(segment.cwd, expandHome(redirect.path));
+      const full = resolve(shellPath(segment.cwd, redirect.path));
       if (redirect.write && !within(root, full)) paths.add(full);
     }
   }

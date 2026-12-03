@@ -46,7 +46,7 @@ import { NODE_TOOL_RULE_SOURCE } from "../device-tools/policy.js";
 import { isEnsembleWorkFolder, ownFolderName, resolveToolFolder } from "../device-tools/folders.js";
 import { publicWebAddress } from "../device-tools/http.js";
 import { loadSettings } from "../remote/store.js";
-import { expandHome, harmlessPath, inTemp, isNeverProgram, outsideRefusal, reachesOut, within, workspaceRoot } from "../workspace/guard.js";
+import { expandHome, harmlessPath, inTemp, isNeverProgram, outsideRefusal, reachesOut, shellPath, within, workspaceRoot } from "../workspace/guard.js";
 import { gitWrites } from "../workspace/git-read.js";
 import { globRoot, HARMLESS, judgeFloor, pathsOf, type EngineAnswer, type EngineCall } from "../workspace/engines/judge.js";
 import { parseShell } from "../workspace/shell-parse.js";
@@ -450,7 +450,7 @@ export function nodeOwnJudge(input: NodeJudgeInput): OwnJudge {
     for (const segment of parsed) {
       if (!segment.argv.length) continue;
       const named = outsideArgs(segment.cwd, segment.argv, segment.cwd);
-      const redirects = segment.redirects.map((redirect) => ({ ...redirect, full: at(segment.cwd, redirect.path) }));
+      const redirects = segment.redirects.map((redirect) => ({ ...redirect, full: shellPath(segment.cwd, redirect.path) }));
       for (const path of [segment.cwd, ...named, ...redirects.map((redirect) => redirect.full)]) {
         const outside = await beyond(path);
         if (outside) return outside;

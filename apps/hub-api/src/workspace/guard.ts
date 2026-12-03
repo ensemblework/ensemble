@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { desktopDataDir } from "@ensemble/shared-types/desktop-discovery";
 import { env } from "../config.js";
 import { compileSeatbeltProfile, SECRET_HOME_PATHS } from "./sandbox/seatbelt.js";
-import { globRegex, parseShell, programArgv } from "./shell-parse.js";
+import { expandWord, globRegex, parseShell, programArgv } from "./shell-parse.js";
 import { capabilities } from "./sandbox/spawn.js";
 import { ensembleDataDenies, isEnsembleData } from "./data-denies.js";
 import { dangerousArgv, dangerousMessage } from "../device-tools/dangerous.js";
@@ -190,14 +190,43 @@ const STARTUP_PATHS = [
 /** Where consent and permissions are kept in the home folder (the desktop portal's store, dconf, macOS's TCC): a run never writes them. Reading is fine. */
 const CONSENT_PATHS = [".local/share/flatpak/db", ".config/dconf", ".local/share/xdg-desktop-portal", "Library/Application Support/com.apple.TCC"];
 
-/** Device files every program uses (`> /dev/null`, `/dev/stdout`, Chrome's `/dev/shm`): never a path to judge. */
+/**
+ * Device files every program uses (`> /dev/null`, `/dev/stdout`, `2> /dev/fd/2`): never a path to judge. Nothing else
+ * under `/dev` or `/proc` is: `/dev/shm` is a temporary folder (`inTemp`), and a process's folder and root
+ * (`/proc/self/cwd/…`, `/proc/self/root/…`) lead to real paths (`shellPath`, tools.ts `realOutside`).
+ */
 export function harmlessPath(real: string): boolean {
-  return /^\/dev\/(null|zero|full|u?random|tty|stdin|stdout|stderr|fd\/\d+|shm(\/.*)?)$/.test(real) || /^\/proc\/self(\/|$)/.test(real) || /^nul$/i.test(real);
+  return /^\/dev\/(null|zero|full|random|urandom|tty|stdin|stdout|stderr|fd\/\d+)$/.test(real) || /^\/proc\/(self|thread-self)\/fd\/\d+$/.test(real) || /^nul$/i.test(real);
 }
 
-/** The computer's temporary folders, where tools write scratch files. */
+/** The computer's temporary folders, where tools write scratch files (`/dev/shm` is Linux's in memory). */
 export function inTemp(real: string): boolean {
-  return ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders", tmpdir()].some((root) => within(root, real));
+  return ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders", "/dev/shm", tmpdir()].some((root) => within(root, real));
+}
+
+/**
+ * A path a shell command names, from the folder it runs in, as the system opens it: the home forms the shell expands
+ * (shell-parse.ts `expandWord`: `~`, `~name`, `~+`, `$HOME`, `$PWD`), the command's own `/proc/self/cwd` (or
+ * `thread-self`) read as that folder and its `/proc/self/root` as the root, and every `..` left in place, since a link
+ * before it decides where it leads (tools.ts `realOutside` follows the links, as the system does).
+ */
+export function shellPath(cwd: string, word: string, home = HOME): string {
+  const expanded = expandHome(expandWord(word, home, cwd));
+  let path = isAbsolute(expanded) ? expanded : `${cwd}${sep}${expanded}`;
+  for (let hops = 0; hops < 10; hops += 1) {
+    const own = /^\/+proc\/+(?:self|thread-self)(?:\/+task\/+\d+)?\/+(cwd|root)(?=\/|$)/.exec(path);
+    if (!own) break;
+    path = `${own[1] === "cwd" ? cwd : ""}${path.slice(own[0].length)}` || "/";
+  }
+  return path;
+}
+
+/**
+ * A file named through a process's open file, folder or root that could not be followed to a real path (`/dev/fd/3/…`
+ * with 3 an open folder, `/proc/<pid>/cwd/…` of a process that is gone): which file it is cannot be told.
+ */
+function throughProcess(real: string): boolean {
+  return /^\/dev\/(fd\/[^/]+|stdin|stdout|stderr)\/./.test(real) || /^\/proc\/[^/]+\/(task\/[^/]+\/)?(cwd|root|fd\/[^/]+|map_files\/[^/]+)\/./.test(real);
 }
 
 function underHome(home: string, real: string, names: string[]): string | undefined {
@@ -220,6 +249,7 @@ const ACCOUNT_FOLDERS = ["/Users", "/home", "/System/Volumes/Data/home"];
  */
 export function outsideRefusal(real: string, write: boolean, home = HOME): string | null {
   if (harmlessPath(real)) return null;
+  if (throughProcess(real)) return "It names a file through an open file or another process's folder, so which file cannot be told. Name the file itself.";
   // The desktop app's data folder and this runtime's own (the testing CLI's, ENSEMBLE_DATA_HOME's): keys, database, browser profiles.
   if (isEnsembleData(real, { home })) return "Ensemble's own data is off limits.";
   // Ensemble's git helper runs with the person's GitHub token: nothing a run starts may touch it.

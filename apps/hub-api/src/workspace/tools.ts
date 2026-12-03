@@ -5,7 +5,7 @@
  */
 import { webOffOf } from "../node/web-beta.js";
 import { CONTEXT_TOOL_SPECS, runContextTool } from "./context-tools.js";
-import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, readlink, realpath, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { PrismaClient, WorkspaceJob } from "@prisma/client";
@@ -21,7 +21,7 @@ import { EXTRACTED_TEXT_TO_MODELS } from "../files/extracted-text-policy.js";
 import { GITHUB_AUTH_HINT, githubApiToken, githubCloneAuth } from "../lib/git-auth.js";
 import { parseClone } from "./clone.js";
 import { flagPlanted, type PlantedHit } from "./planted.js";
-import { blockedReason, checkGit, checkProgram, expandHome, gitCommand, gitHardening, globRefusal, GuardError, harmlessPath, holdsProtected, inTemp, isRemoteProgram, jailPath, knownWorkspace, outsideRefusal, parseCommand, relativeTo, within, workspaceFolders } from "./guard.js";
+import { blockedReason, checkGit, checkProgram, expandHome, gitCommand, gitHardening, globRefusal, GuardError, harmlessPath, holdsProtected, inTemp, isRemoteProgram, jailPath, knownWorkspace, outsideRefusal, parseCommand, relativeTo, shellPath, within, workspaceFolders } from "./guard.js";
 import { gitParts, gitReadsOnly } from "./git-read.js";
 import { discoverRepository, gitDirNamed, repositorySafe } from "./git-config.js";
 import { expandWord, firstGlobComponent, globRegex, hasGlob, programArgv, type ShellSegment } from "./shell-parse.js";
@@ -608,7 +608,12 @@ export function plainArgs(argv: string[]): string[] {
   return argv.slice(1).filter((arg) => arg && !arg.startsWith("-") && !looksLikeCode(arg) && !/^[a-z][a-z0-9+.-]*:\/\//i.test(arg) && !arg.startsWith("$") && arg.length <= 1000);
 }
 
-/** Path-looking arguments that leave the folder: absolute, `~`, `$HOME`, `..`, and `--flag=/path`. Code, patterns, URLs and /dev/null are not paths. */
+/**
+ * Path-looking arguments that leave the folder: absolute, `~`, `~name`, `$HOME`, `..`, and `--flag=/path`. Code,
+ * patterns, URLs and /dev/null are not paths. Each comes as the system opens it (guard.ts `shellPath`): a `..` after a
+ * name is kept, and such a path is listed even when its words stay in the folder, since a link there can lead out
+ * (callers follow it with `realOutside`).
+ */
 export function outsideArgs(root: string, args: string[], cwd = root): string[] {
   const found: string[] = [];
   const program = baseName(args[0] ?? "");
@@ -638,15 +643,18 @@ export function outsideArgs(root: string, args: string[], cwd = root): string[] 
     const arg = raw.startsWith("-") && raw.includes("=") ? raw.slice(raw.indexOf("=") + 1) : (gluedPath(raw) ?? raw);
     if (!arg || (arg === raw && arg.startsWith("-"))) continue;
     if (looksLikeCode(arg) || /^[a-z][a-z0-9+.-]*:\/\//i.test(arg)) continue;
-    const expanded = expandWord(arg);
-    const pathLike = expanded.startsWith("/") || /^[A-Za-z]:[\\/]/.test(expanded) || expanded === ".." || expanded.startsWith("../") || expanded.startsWith("..\\") || expanded.includes("/../");
+    const expanded = expandWord(arg, undefined, cwd);
+    const pathLike = expanded.startsWith("/") || /^[A-Za-z]:[\\/]/.test(expanded) || expanded === ".." || expanded.startsWith("../") || expanded.startsWith("..\\") || expanded.includes("/../") || expanded.endsWith("/..");
     if (!pathLike) continue;
-    const full = resolve(cwd, expandHome(expanded));
+    const full = shellPath(cwd, arg);
     if (harmlessPath(full)) continue;
-    if (!within(root, full) && !found.includes(full)) found.push(full);
+    if ((!within(root, full) || climbs(full)) && !found.includes(full)) found.push(full);
   }
   return found;
 }
+
+/** A `..` right after a name in the path: where it leads depends on whether that name is a link. */
+export const climbs = (path: string): boolean => path.split(/[\\/]/).some((part, index, parts) => part === ".." && index > 0 && parts[index - 1] !== ".." && parts[index - 1] !== "." && parts[index - 1] !== "");
 
 /** Programs that only read the paths they are given. */
 const READ_ONLY_PROGRAMS = new Set([
@@ -863,10 +871,11 @@ function codeIndex(program: string, argv: readonly string[]): number {
  * `GIT_EXTERNAL_DIFF`, `GIT_CONFIG_COUNT`), no wrapper feeds it arguments the words do not show (`xargs`, `env -S`),
  * no word of it is expanded by the shell (`$VAR`, `$(…)`, backticks, braces), no glob can hand it an option (a name
  * in the folder starting with `-`: `globHandsOption`), and no glob stands where it takes its code (git's subcommand,
- * jq's program: `codeIndex`). What it is given must be what is judged.
+ * jq's program: `codeIndex`). What it is given must be what is judged, so no part of a command the shell may read
+ * otherwise (shell-parse.ts `unsure`: a here-document, a carriage return) is a read.
  */
-export async function segmentReadsOnly(segment: Pick<ShellSegment, "argv" | "cwd" | "assigned" | "fed" | "globs">): Promise<boolean> {
-  if (segment.assigned || segment.fed || !segment.argv.length || segment.argv.some((word) => EXPANDS.test(word)) || !readsOnly(segment.argv)) return false;
+export async function segmentReadsOnly(segment: Pick<ShellSegment, "argv" | "cwd" | "assigned" | "fed" | "globs" | "unsure">): Promise<boolean> {
+  if (segment.unsure || segment.assigned || segment.fed || !segment.argv.length || segment.argv.some((word) => EXPANDS.test(word)) || !readsOnly(segment.argv)) return false;
   if (!segment.globs?.length) return true;
   const code = codeIndex(baseName(segment.argv[0]!), segment.argv);
   if (segment.globs.some((glob) => glob.index > 0 && glob.index <= code)) return false;
@@ -930,10 +939,12 @@ export async function globMatches(path: string): Promise<string[] | null> {
   const [head, ...parts] = path.split(process.platform === "win32" ? /[\\/]/ : "/");
   let found = [head ? `${head}${sep}` : sep];
   let listed = 0;
+  // A `..` is kept as written: the system takes it from where a link before it led (`realOutside`).
+  const into = (dir: string, name: string) => `${dir}${dir.endsWith(sep) ? "" : sep}${name}`;
   for (const part of parts) {
-    if (!part) continue;
+    if (!part || part === ".") continue;
     if (!GLOB.test(part)) {
-      found = found.map((dir) => join(dir, part));
+      found = found.map((dir) => into(dir, part));
       continue;
     }
     // The words judged here have lost their quotes: every glob character counts, and a backslash is part of a name.
@@ -945,7 +956,7 @@ export async function globMatches(path: string): Promise<string[] | null> {
       if (names === null) return null;
       for (const name of names) {
         if (regex && !regex.test(name)) continue;
-        next.push(join(dir, name));
+        next.push(into(dir, name));
         if (next.length > 5_000) return null;
       }
     }
@@ -991,12 +1002,12 @@ async function globInside(realRoot: string, cwd: string, word: string): Promise<
   } catch {
     return false;
   }
-  const dir = resolve(cwd, expandHome(folder));
+  const dir = shellPath(cwd, folder);
   const entries = await readdir(dir).catch(() => [] as string[]);
   if (entries.length > 5000) return false;
   for (const entry of entries) {
     if (!pattern.test(entry)) continue;
-    if (!within(realRoot, await realOutside(join(dir, entry)))) return false;
+    if (!within(realRoot, await realOutside(`${dir}${sep}${entry}`))) return false;
   }
   return true;
 }
@@ -1067,26 +1078,82 @@ export async function quietArgs(root: string, argv: string[], cwd: string): Prom
       if (!(await globInside(realRoot, cwd, word))) return false;
       continue;
     }
-    const real = await realOutside(resolve(cwd, expandHome(word)));
+    const real = await realOutside(shellPath(cwd, word));
     if (!within(realRoot, real) && !harmlessPath(real)) return false;
   }
   if (baseName(argv[0]!) === "git" && !(await gitConfigSafe(realRoot, cwd))) return false;
   return true;
 }
 
-/** The real path of `full`, following links in the part that exists. */
+/**
+ * The real path of `full` as the system opens it: each link followed in the part that exists, and each `..` taken from
+ * the folder a link led to (`a/link/..` is the parent of the link's target, as the system reads it, not `a`). From a name
+ * that does not exist on, the rest is taken as written. The command's process is not this one: `/proc/self/root` is
+ * the root, and its folder, open files and standard streams (`/proc/self/cwd`, `/dev/fd/3`, `/dev/stdout`) are kept as
+ * written (guard.ts `shellPath` reads the folder; `outsideRefusal` refuses a file named through the others). Windows
+ * resolves `..` before links, so there the path is normalized first.
+ */
 export async function realOutside(full: string): Promise<string> {
-  let probe = full;
-  for (;;) {
-    try {
-      const real = await realpath(probe);
-      return probe === full ? real : join(real, relative(probe, full));
-    } catch {
-      const parent = dirname(probe);
-      if (parent === probe) return full;
-      probe = parent;
+  if (process.platform === "win32") {
+    const path = resolve(full);
+    let probe = path;
+    for (;;) {
+      try {
+        const real = await realpath(probe);
+        return probe === path ? real : join(real, relative(probe, path));
+      } catch {
+        const parent = dirname(probe);
+        if (parent === probe) return path;
+        probe = parent;
+      }
     }
   }
+  const parts = (isAbsolute(full) ? full : resolve(full)).split("/").reverse();
+  const rest = () => parts.reverse().filter((part) => part && part !== ".");
+  let current = "";
+  let exists = true;
+  let hops = 0;
+  while (parts.length) {
+    const part = parts.pop()!;
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      current = dirname(current || "/");
+      if (current === "/") current = "";
+      // A folder that did not exist may (a command can make it first); its parent is followed again where it does.
+      if (!exists) exists = await lstat(current || "/").then((info) => info.isDirectory(), () => false);
+      continue;
+    }
+    if (exists && current === "/proc" && (part === "self" || part === "thread-self")) {
+      if (parts.at(-1) === "task") parts.splice(-2, 2);
+      if (parts.at(-1) === "root") {
+        parts.pop();
+        current = "";
+        continue;
+      }
+      return [`/proc/${part}`, ...rest()].join("/");
+    }
+    if (exists && current === "/dev" && /^(fd|stdin|stdout|stderr)$/.test(part)) return [`/dev/${part}`, ...rest()].join("/");
+    const next = `${current}/${part}`;
+    if (!exists) {
+      current = next;
+      continue;
+    }
+    const info = await lstat(next).catch(() => null);
+    if (!info?.isSymbolicLink() || (hops += 1) > 40) {
+      exists = info !== null && hops <= 40;
+      current = next;
+      continue;
+    }
+    const target = await readlink(next).catch(() => null);
+    if (target === null) {
+      exists = false;
+      current = next;
+      continue;
+    }
+    if (target.startsWith("/")) current = "";
+    parts.push(...target.split("/").reverse());
+  }
+  return current || "/";
 }
 
 /**
@@ -1618,7 +1685,12 @@ async function command(ctx: JobContext, line: string, cwdInput: string, timeoutS
   const program = checkProgram(argv, { who: "agent", sandboxed: ctx.sandboxed, network: ctx.network });
   const cwdForArgs = resolve(ctx.root, cwdInput || ".");
   const outside: string[] = [];
-  for (const path of outsideArgs(ctx.root, argv, within(ctx.root, cwdForArgs) ? cwdForArgs : ctx.root)) outside.push(await realOutside(path));
+  const realRoot = await realOutside(ctx.root);
+  for (const path of outsideArgs(ctx.root, argv, within(ctx.root, cwdForArgs) ? cwdForArgs : ctx.root)) {
+    const real = await realOutside(path);
+    // A `..` after a link can lead back into the folder.
+    if (!within(realRoot, real)) outside.push(real);
+  }
   // Granted to the sandbox for this command once the mode (or the person) allows them.
   const grants: { readWrite: string[]; readOnly: string[] } = { readWrite: [], readOnly: [] };
   // A program that only reads (cat, ls, grep, git log…) reads outside paths; anything else might write them.
