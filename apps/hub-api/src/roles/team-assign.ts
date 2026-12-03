@@ -8,7 +8,7 @@
  * has settled (no turn of the lead or a role at work, no wake to come), its outcome moves the task as a run's end
  * does (`reportTeamTask`), and the task page shows the thread and its state (`taskTeam`).
  */
-import type { Prisma, PrismaClient, Task, WorkspaceJob } from "@prisma/client";
+import { Prisma, type PrismaClient, type Task, type WorkspaceJob } from "@prisma/client";
 import { CLOUD_OFFERS, ENGINE_LABELS, isCloudAgent, isCodeEngine, type CodeEngine, type Settings } from "@ensemble/shared-types";
 import { deviceCodesWithAgent, deviceEngines, deviceRunsTeams } from "../devices/labels.js";
 import { appendLedger } from "../lib/ledger.js";
@@ -19,7 +19,7 @@ import { Assign, createJob, handOver, withTierAgent, type AssignInput, type Crea
 import { GuardError } from "../workspace/guard.js";
 import { MENTIONS_MARK } from "../workspace/mentioned.js";
 import { codeTurnOf } from "../workspace/trust.js";
-import { childRoleOf, isLive, teamSnapshotOf, teamWakeOf, wakeDecision, type WakeDecision } from "./orchestration.js";
+import { childRoleOf, isLive, wakeDecision, type WakeDecision } from "./orchestration.js";
 import { resolveTeam } from "./team.js";
 import { childRunsOf, latestTurns, teamStops } from "./team-run.js";
 
@@ -253,10 +253,12 @@ export function teamTaskState(input: { latest: Pick<WorkspaceJob, "status" | "st
 
 type Standing = {
   thread: { id: string; title: string; forTaskId: string; createdAt: Date };
-  turns: WorkspaceJob[];
+  /** The lead's latest turn. */
   latest: WorkspaceJob;
+  /** The lead thread's turns and its roles' threads and runs, as the wake's decision reads them (roles/team-run.ts). */
+  turnIds: string[];
   childTasks: Array<{ id: string }>;
-  runs: WorkspaceJob[];
+  runs: Array<{ id: string; taskId: string; status: string; createdAt: Date }>;
   state: TeamTaskState;
   /** Wakes of the lead since the person's last message, for a paused team. */
   wakes: number;
@@ -267,20 +269,22 @@ async function standing(prisma: Db, userId: string, threadId: string, options: {
   const thread = await prisma.task.findFirst({ where: { id: threadId, userId, ...(options.deleted ? {} : { deletedAt: null }) }, select: { id: true, title: true, forTaskId: true, createdAt: true } });
   if (!thread?.forTaskId) return null;
   const { turns, truncated } = await latestTurns(prisma, userId, thread.id);
-  const latest = turns.at(-1);
+  const last = turns.at(-1);
+  const latest = last ? await prisma.workspaceJob.findUnique({ where: { id: last.id } }) : null;
   if (!latest) return null;
   const { childTasks, runs } = await childRunsOf(prisma, userId, thread.id);
   const decision = wakeDecision({
-    turns: turns.map((turn) => ({ id: turn.id, status: turn.status, wake: teamWakeOf(turn.context), team: Boolean(teamSnapshotOf(turn.context)), createdAt: turn.createdAt })),
-    children: childTasks.map((child) => ({ taskId: child.id, runs: runs.filter((run) => run.taskId === child.id).map((run) => ({ id: run.id, status: run.status, createdAt: run.createdAt })) })),
+    turns,
+    children: childTasks.map((child) => ({ taskId: child.id, runs: runs.filter((run) => run.taskId === child.id) })),
     stops: await teamStops(prisma, turns.map((turn) => turn.id)),
     since: truncated ? turns[0]!.createdAt : null,
   });
   const live = [latest, ...runs].filter((run) => isLive(run.status)).map((run) => run.id);
   const asking = live.length ? (await prisma.agentDecision.count({ where: { userId, status: "pending", sessionId: { in: live }, expiresAt: { gt: new Date() } } })) > 0 : false;
-  const delegated = runs.some((run) => run.parentJobId === latest.id);
+  // The lead's latest turn handed out steps (`ensemble_delegate`, `ensemble_message_role`): its roles' runs name it.
+  const delegated = (await prisma.workspaceJob.count({ where: { userId, parentJobId: latest.id } })) > 0;
   const state = teamTaskState({ latest, first: turns.length === 1 && !truncated, decision, delegated, asking: asking || runs.some((run) => run.status === "waiting_approval") });
-  return { thread: { ...thread, forTaskId: thread.forTaskId }, turns, latest, childTasks, runs, state, wakes: decision.kind === "cap" ? decision.wakes : 0 };
+  return { thread: { ...thread, forTaskId: thread.forTaskId }, latest, turnIds: turns.map((turn) => turn.id), childTasks, runs, state, wakes: decision.kind === "cap" ? decision.wakes : 0 };
 }
 
 /**
@@ -295,7 +299,7 @@ export async function reportTeamTask(prisma: Db, userId: string, threadId: strin
   const found = await standing(prisma, userId, threadId, { deleted: true });
   if (!found || ["queued", "working", "needs_you"].includes(found.state)) return;
   const { thread, latest, state } = found;
-  const first = found.turns.find((turn) => teamTaskOf(turn.context)) ?? (await prisma.workspaceJob.findFirst({ where: { userId, taskId: thread.id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { context: true } }));
+  const first = await prisma.workspaceJob.findFirst({ where: { userId, taskId: thread.id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { context: true } });
   const markDone = teamTaskOf(first?.context)?.markDone ?? true;
   const task = await prisma.task.findFirst({ where: { id: thread.forTaskId, userId, deletedAt: null }, select: { id: true, title: true, status: true, owner: true } });
   if (!task || task.owner !== "agent") return;
@@ -347,16 +351,24 @@ export async function taskTeam(prisma: Db, userId: string, taskId: string): Prom
   if (!thread) return null;
   const found = await standing(prisma, userId, thread.id);
   if (!found) return null;
-  const first = found.turns[0]!;
-  const asks = found.runs.length ? await prisma.agentDecision.findMany({ where: { userId, status: "pending", sessionId: { in: found.runs.map((run) => run.id) }, expiresAt: { gt: new Date() } }, select: { sessionId: true } }) : [];
+  const first = await prisma.workspaceJob.findFirst({ where: { userId, taskId: thread.id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { deviceId: true, externalRoot: true, context: true } });
+  // Each role's thread's newest run: its role, its state, whether it asks the person.
+  const newest = new Map<string, string>();
+  for (const run of found.runs) newest.set(run.taskId, run.id);
+  const lasts = newest.size ? await prisma.workspaceJob.findMany({ where: { userId, id: { in: [...newest.values()] } }, select: { id: true, status: true, context: true } }) : [];
+  const asks = lasts.length ? await prisma.agentDecision.findMany({ where: { userId, status: "pending", sessionId: { in: lasts.map((run) => run.id) }, expiresAt: { gt: new Date() } }, select: { sessionId: true } }) : [];
   const asking = new Set(asks.map((row) => row.sessionId));
-  const byChild = new Map<string, WorkspaceJob>();
-  for (const run of found.runs) byChild.set(run.taskId, run);
-  const lasts = [...byChild.values()];
   const names = [...new Set(lasts.map((run) => childRoleOf(run.context)?.name).filter((name): name is string => Boolean(name)))];
+  // The links the lead's turns and its roles' runs reported, newest first.
+  const reported = await prisma.workspaceJob.findMany({
+    where: { userId, OR: [{ id: { in: found.turnIds } }, { id: { in: found.runs.map((run) => run.id) } }], NOT: { results: { equals: Prisma.DbNull } } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: 200,
+    select: { results: true },
+  });
   const seen = new Set<string>();
   const results: Array<{ kind: string; url: string }> = [];
-  for (const run of [...found.turns, ...found.runs].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())) {
+  for (const run of reported) {
     for (const row of Array.isArray(run.results) ? (run.results as Array<{ kind?: unknown; url?: unknown }>) : []) {
       if (typeof row?.url !== "string" || typeof row.kind !== "string" || seen.has(row.url)) continue;
       seen.add(row.url);
@@ -366,11 +378,11 @@ export async function taskTeam(prisma: Db, userId: string, taskId: string): Prom
   return {
     threadId: found.thread.id,
     title: found.thread.title,
-    deviceId: first.deviceId,
-    folder: first.deviceId ? (codeTurnOf(first.context)?.codeFolder ?? null) : first.externalRoot,
+    deviceId: first?.deviceId ?? null,
+    folder: first?.deviceId ? (codeTurnOf(first.context)?.codeFolder ?? null) : (first?.externalRoot ?? null),
     state: found.state,
     roles: {
-      total: byChild.size,
+      total: newest.size,
       working: lasts.filter((run) => isLive(run.status) && run.status !== "waiting_approval" && !asking.has(run.id)).length,
       needsYou: lasts.filter((run) => run.status === "waiting_approval" || asking.has(run.id)).length,
       names,

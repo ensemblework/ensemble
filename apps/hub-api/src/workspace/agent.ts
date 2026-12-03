@@ -66,9 +66,9 @@ import { MISSING_SECRET_RULE, secretRules } from "../lib/run-secrets.js";
 import { runCredentials } from "../credentials/run-env.js";
 import { evidenceDir } from "../evidence/files.js";
 import { collectRunResult, RESULT_FILE } from "../evidence/run-tools.js";
-import { keepCodeTurn, keepCodeTurnContext, prepareCodeTurn, type CodeTurn } from "./code-turn.js";
+import { keepCodeTurn, keepCodeTurnContext, prepareCodeTurn, settleCodeTurnSkills, type CodeTurn } from "./code-turn.js";
 import { isTeamChildTurn, isTeamLeadTurn } from "../roles/orchestration.js";
-import { cleanTeamWorktrees, TEAM_WORKTREES_EVENT } from "../roles/team-worktrees.js";
+import { leadTurnWorktrees, TEAM_WORKTREES_EVENT } from "../roles/team-worktrees.js";
 import { contextPart, instructionHash, keepRunContext, runContextOf, type RunSkill } from "./run-context.js";
 import { checkFolder, saveCompletion, settleTask, taskStatusAfter, verifiedReason, verifyRun, type Completion } from "./completion.js";
 import { BASELINE_EVENT, checkBaseline, checkChanges, earlierBaseline, END_EVENT, type CheckBaseline } from "./check-files.js";
@@ -1023,6 +1023,7 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
 
     // Every attached file goes to the model; a provider's refusal narrows them (lib/vision.ts).
     ctx.viewFiles = !isCodeEngine(job.provider);
+    ctx.ownCommands = !isCodeEngine(job.provider);
     const specs = toolSpecs(job.kind, ctx.network, opensFiles(ctx), webOffOf(job.context));
     let stage: AttachStage = 0;
     const verified = { images: modelReadsImages(job.provider, job.model), files: documentsFor(job.provider, job.model) };
@@ -1627,6 +1628,8 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
     }
   }
 
+  // The role's own skills leave the skill folder with its turn, before the folder is free for the next run (code-turn.ts).
+  if (codeTurn) await settleCodeTurnSkills(ctx, codeTurn).catch((failure: unknown) => harnessWarn(failure, "could not take the role's skills out of the skill folder"));
   // A Code tab turn the agent got: its packet is kept even when the turn then failed, as its session has it now.
   if (codeTurn && !codeTurnKept && (await engineSessionOf(prisma, job.id).catch(() => null))) await keepCodeTurn(prisma, run.id, codeTurn).catch((failure: unknown) => app.log.warn({ err: failure }, "could not keep the turn's packet"));
   // Ensemble runs the checks the agent reported again, and an assigned run's acceptance commands, and keeps each state of the run apart (completion.ts).
@@ -1644,12 +1647,13 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
   }
   // A team's lead turn ends: its roles' worktrees whose branches are merged into the folder go (the branches stay), and
   // what became of each is kept for the Team panel (roles/team-worktrees.ts; a paired computer sends it with the turn).
+  // Not after a turn that handed out a step: a follow-up for a role may still be on its way from the web.
   if (codeAgent && isTeamLeadTurn(job.context) && outcome !== "interrupted") {
-    const trees = await cleanTeamWorktrees(prisma, userId, { merged: true }).catch((failure: unknown) => {
+    const trees = await leadTurnWorktrees(prisma, userId, job.id).catch((failure: unknown) => {
       harnessWarn(failure, "could not clean the team's worktrees");
-      return [];
+      return null;
     });
-    if (trees.length) await ctx.event(TEAM_WORKTREES_EVENT, { worktrees: trees }).catch(() => undefined);
+    if (trees?.length) await ctx.event(TEAM_WORKTREES_EVENT, { worktrees: trees }).catch(() => undefined);
   }
   const reported = parseReport((await prisma.workspaceJob.findUnique({ where: { id: job.id }, select: { report: true } }).catch(() => null))?.report);
   const ended = taskStatusAfter({ outcome, markDone: job.markDone, checks: assigned ? (completion?.checks ?? null) : null, hasChecks: assigned && (acceptance.length > 0 || Boolean(reported?.checks?.some((check) => check.rerun))) });

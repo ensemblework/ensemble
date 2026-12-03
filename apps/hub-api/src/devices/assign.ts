@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import { GuardError } from "../workspace/guard.js";
+import { codeTurnOf } from "../workspace/trust.js";
 import { trustFolder } from "./constants.js";
 import { deviceCodesWithAgent, deviceEngines, deviceForksCodeThreads, deviceOpensPullRequests, deviceRunsTeams, folderLabels } from "./labels.js";
 import { requireVerifiedUser } from "../lib/hosted-access.js";
@@ -130,6 +131,10 @@ export async function deviceAssignment(
       parent = (await prisma.workspaceJob.findUnique({ where: { id: parent }, select: { continueFromJobId: true } }))?.continueFromJobId ?? null;
     }
     resourceKeys.push(previous.folderLabel ? `label:${previous.folderLabel}` : `chain:${rootId}`);
+    // A Code tab thread's later turns hold the folder its first turn opened there too, as that computer's own queue does.
+    const first = await prisma.workspaceJob.findUnique({ where: { id: rootId }, select: { context: true } });
+    const folder = codeTurnOf(first?.context)?.codeFolder;
+    if (folder) resourceKeys.push(`dir:${folder}`);
   } else if (input.codeFolder) {
     resourceKeys.push(`dir:${input.codeFolder}`);
   } else if (folderLabel) {

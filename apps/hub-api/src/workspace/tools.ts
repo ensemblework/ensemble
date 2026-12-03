@@ -59,6 +59,8 @@ export interface JobContext {
   /** The run's model reads pictures (lib/vision.ts): view_attachment is offered and the brief carries attached pictures. */
   /** Ensemble's own model loop (not a coding agent): view_attachment is offered and attached files follow the brief. */
   viewFiles?: boolean;
+  /** Ensemble's own model loop runs the commands (`runCommand`), whose sandbox keeps a read-only run's folder read only. */
+  ownCommands?: boolean;
   signal: AbortSignal;
   /** Branch the engineer picked explicitly, if any. Protected branches are only pushable when named here. */
   chosenBranch?: string;
@@ -360,6 +362,7 @@ function gate(ctx: JobContext, action: GateAction, inside: boolean, outsideWrite
     outsideWrite,
     outsideAccess: ctx.outsideAccess,
     zone,
+    folderReadOnly: ctx.ownCommands === true,
   });
 }
 

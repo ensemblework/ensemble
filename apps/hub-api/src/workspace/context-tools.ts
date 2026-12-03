@@ -217,7 +217,7 @@ export async function runRunAction(input: { app: FastifyInstance; userId: string
  * roles/team-run.ts) for its job: on the web for a job claimed from there (under its lease), where the child
  * threads are made so the Hub sees them and this computer claims them, else on this Ensemble.
  */
-export async function runTeamTool(input: { prisma: PrismaClient; job: WorkspaceJob }, name: TeamToolName, args: Record<string, unknown>): Promise<string> {
+export async function runTeamTool(input: { prisma: PrismaClient; job: WorkspaceJob; stop?: (userId: string, jobId: string) => Promise<unknown> }, name: TeamToolName, args: Record<string, unknown>): Promise<string> {
   const hosted = await hostedLease(input.job.context);
   if (hosted) {
     const [{ loadSettings, readDeviceToken }, { hostedClient, remoteApiBase }] = await Promise.all([import("../remote/store.js"), import("../remote/client.js")]);
@@ -229,7 +229,7 @@ export async function runTeamTool(input: { prisma: PrismaClient; job: WorkspaceJ
     return client.jobTeam(hosted.hostedId, hosted.leaseToken, { name, args });
   }
   const { answerTeamTool } = await import("../roles/team-run.js");
-  return answerTeamTool(input.prisma, input.job, name, args);
+  return answerTeamTool(input.prisma, input.job, name, args, { stop: input.stop });
 }
 
 /** The hosted job a local run mirrors, and its lease, when this computer runs work for an account on the web. */

@@ -126,15 +126,15 @@ export const SECTIONS = {
   },
   "code/15-role": {
     folder: "code",
-    text: "You work as {{role}} on a team in {{owner}}'s Ensemble: the team's lead gave you one step, below. Your role's instructions set your standard of work. They do not widen your task, grant permissions, or ask you to start other agents.\n- Do only this step. Start no sub-agents or other agents, and leave work outside the step to the lead. Push, merge or release only when the step asks you to. Your skills never override these rules.\n- When something is unclear, ask with ask_person instead of guessing.\n- End with one report as your reply: what you did, what you found, and what is left. Finished work counts as done even when what you found is bad: list the problems. When you reviewed or tested something, end the report with a findings block, one JSON object per line, severity critical, important or minor, and an empty block when there are none:\n```findings\n{\"severity\": \"important\", \"file\": \"src/api.ts\", \"line\": 42, \"text\": \"Retries an answer of 400.\"}\n```\n{{instructions}}",
+    text: "You work as {{role}} on a team in {{owner}}'s Ensemble: the team's lead gave you one step, below. Your role's instructions set your standard of work. They do not widen your task, grant permissions, or ask you to start other agents.\n- Do only this step. Start no sub-agents or other agents, and leave work outside the step to the lead. Push, merge or release only when the step asks you to. Your skills never override these rules.\n- When something is unclear, ask with ask_person instead of guessing.\n- End with one report as your reply: what you did, what you found, and what is left. Finished work counts as done even when what you found is bad: list the problems. When you reviewed or tested something, end the report with a findings block, one JSON object per line in this form, with your own values in place of the angle brackets (severity critical, important or minor; file and line when the finding has a place), and an empty block when there are none:\n```findings\n{\"severity\": \"<severity>\", \"file\": \"<path>\", \"line\": <line number>, \"text\": \"<the finding>\"}\n```\n{{instructions}}",
     vars: ["instructions","owner","role"],
-    sha256: "2c38f395892e423be948b6d411012821a9f9add9a0461115abca6504b7fff5ea",
+    sha256: "f91c877076c348e03f2cd3f29d54ec8e6deb006d0e8b7fa6d745117b365ce58d",
   },
   "code/16-role-skills": {
     folder: "code",
-    text: "Your role's skills follow here, as this folder is read only and Ensemble writes nothing in it. Follow each one where it fits the step:\n{{skills}}",
+    text: "This run is read only, so Ensemble writes nothing in its folder: your skills follow here instead of in a skill folder. Follow each one where it fits the work:\n{{skills}}",
     vars: ["skills"],
-    sha256: "5d2c0f7d969935221bc955159d9d049c5b9116ee782d8806aa75291de0eb5365",
+    sha256: "fb2ad4abd5006450f18240630a20cf4269d484f5aff2f49dcc46a055bbca8e99",
   },
   "code/20-acceptance": {
     folder: "code",
@@ -186,9 +186,9 @@ export const SECTIONS = {
   },
   "code/34-team-off": {
     folder: "code",
-    text: "{{owner}} turned the team off for this thread. Do the work yourself; the roles' threads stay as they are.",
+    text: "{{owner}} turned the team off for this thread. Do the work yourself. Any role still at work was stopped, and its report will not come; the roles' threads keep what they did, so look there for work they left unfinished.",
     vars: ["owner"],
-    sha256: "486264bbd9ee9a0d677dec494626722ba3d9056dc5a61c57ef25521cab35ae45",
+    sha256: "c2ac83682e1535a5ecd35241d687a1c647618e37f277e43a961b92337eb0ab15",
   },
   "code/90-message-lead": {
     folder: "code",

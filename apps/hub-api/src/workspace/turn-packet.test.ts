@@ -1,3 +1,4 @@
+import "../runtime/test-env.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { acceptanceOf, buildPacket, contextItems, type ContextItem, type PacketInput, type PacketSource } from "./turn-packet.js";
@@ -164,9 +165,16 @@ test("a role's thread is framed as its role, with the worker contract; its messa
   assert.match(child.prompt, /Your role's instructions, from Mira:\nRank findings by severity\./);
   assert.ok(child.prompt.endsWith("The step from your team's lead:\n\nReview the retry wrapper."));
   assert.doesNotMatch(child.prompt, /ensemble_delegate/, "a role never gets the team's tools");
-  const tree = buildPacket(input({ role: { name: "Builder", instructions: "", branch: "team/builder-1a2b", skills: [{ name: "Build checklist", body: "Run the tests." }] }, from: "lead" }));
+  const tree = buildPacket(input({ role: { name: "Builder", instructions: "", branch: "team/builder-1a2b" }, from: "lead" }));
   assert.match(tree.prompt, /on the branch team\/builder-1a2b: commit your work there before you report/);
-  assert.match(tree.prompt, /Your role's skills follow here[\s\S]*Build checklist:\nRun the tests\./);
+  assert.doesNotMatch(tree.prompt, /your skills follow here/);
+  // A read-only turn's skills come in the message, in their order, each at most 3,000 characters and 9,000 in all.
+  const long = "x".repeat(5000);
+  const reader = buildPacket(input({ role: { name: "Reviewer", instructions: "" }, inlineSkills: [{ name: "Review checklist", body: "Read the diff." }, { name: "A", body: long }, { name: "B", body: long }, { name: "C", body: long }, { name: "D", body: "Never reached." }], from: "lead" }));
+  assert.match(reader.prompt, /This run is read only, so Ensemble writes nothing in its folder: your skills follow here[\s\S]*Review checklist:\nRead the diff\./);
+  assert.match(reader.prompt, /\nA:\nx{2999}…/);
+  assert.match(reader.prompt, /\nB:\n/);
+  assert.doesNotMatch(reader.prompt, /\nC:\n|Never reached/, "the whole is full");
   const plain = buildPacket(input({ role: { name: "Builder", instructions: "" }, from: "lead" }));
   assert.doesNotMatch(plain.prompt, /Your role's instructions, from/);
   const wake = buildPacket(input({ team: { roles: ["- Builder (`builder`): x."], how: ["y"] }, from: "team", message: "Ensemble: your team finished round 1." }));
