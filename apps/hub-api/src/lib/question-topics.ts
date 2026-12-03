@@ -10,6 +10,7 @@ const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filt
 
 /** Choices no node makes for its owner, by what the question is about. */
 export const NOT_A_FACT: Array<[string, RegExp]> = [
+  ["a confirmation", /\bconfirm\w*\b/i],
   ["a permission", /\b(permissions?|permit|approve|approval|authori[sz]e|grant access|allow (me|you|it|us)|sudo|admin rights?)\b/i],
   ["widening the scope", /\b(outside (the|this|your|its) (folder|repo|repository|project|scope)|(another|other) (folder|repo|repository|project)|expand(ing)? the scope|beyond the (task|scope|request)|out of scope)\b/i],
   ["security", /\b(secrets?|passwords?|credentials?|tokens?|api[ -]?keys?|ssh[ -]?keys?|private keys?|security|vulnerab\w*|encrypt\w*|(disable|skip|bypass) (the )?(sandbox|checks?|tests?|lint\w*|hooks?|verification)|--no-verify|chmod)\b/i],
@@ -20,13 +21,19 @@ export const NOT_A_FACT: Array<[string, RegExp]> = [
 ];
 
 /**
- * What else Ensemble never picks for the person when nobody answered: money in other words, resetting,
- * forcing or overwriting, and mail or messages sent in their name.
+ * What else Ensemble never picks for the person when nobody answered: money in other words (a plan,
+ * Stripe), anything to confirm, access and roles, turning off tests or checks, rotating keys, cleaning up or
+ * resetting, rewriting history, infrastructure changes, the live site, and mail or messages sent in
+ * their name. Wider than a node's rule on purpose: a wrong wait costs a minute, a wrong pick does not.
  */
 const ONLY_THE_PERSON: Array<[string, RegExp]> = [
-  ["cost", /(\b(money|charg(e|es|ed|ing)|invoic\w*|refund\w*|credit cards?|card details|upgrade (the|our|my|your) plan)\b|[$€£]\s?\d)/i],
-  ["something destructive", /\b(reset\w*|force[sd]?|forcing|overwrit\w*|wip(es|ed|ing)|dropp?(s|ed)?|deletes?|deleted|removes?|removed)\b/i],
-  ["sending something", /\b(e-?mails?|e-?mailing|send(s|ing)? (an? |the |them |him |her |this |that |out )?(e-?mails?|messages?|texts?|invites?|invitations?|notifications?|dms?|newsletters?)|post(s|ing)? (it |this |that )?(to|on|in) (slack|teams|discord|the channel|social media|twitter|x|linkedin)|tweet\w*|sms)\b/i],
+  ["cost", /(\b(money|charg(e|es|ed|ing)|invoic\w*|refund\w*|credit cards?|card details|stripe|purchas\w*|pay(s|ing|ment)?|billed|upgrad\w* (to |the |our |my |your )*(plan|tier|subscription|account|pro|plus|premium|team|business|enterprise)|(pro|plus|premium|paid|business|enterprise) (plan|tier)|plan change)\b|[$€£]\s?\d)/i],
+  ["a permission", /\b((write|admin|owner|maintainer|root|push|org(ani[sz]ation)?) (access|roles?|rights?|permissions?)|grant\w*|invit(e|es|ed|ing)|collaborators?|give\b.{0,40}\baccess|world[ -]?writable|777)\b/i],
+  ["security", /(\b(disabl\w*|skip\w*|bypass\w*|mut(e|es|ed|ing)|xfail\w*|turn(s|ed|ing)? off|comment(s|ed|ing)? out)\b.{0,40}\b(tests?|checks?|hooks?|lint\w*|ci|suites?|specs?)\b|\b(tests?|checks?|hooks?|lint\w*|ci|suites?|specs?)\b.{0,40}\b(as skipped|xfail\w*|disabled|muted)\b|\b(rotat(e|es|ed|ing)|revok\w*|regenerat\w*|reissu\w*|(access|secret|signing|deploy) keys?)\b)/i],
+  ["changing the infrastructure", /\b(terraform|tofu|kubectl|helm|pulumi|cdk)\b.{0,30}\b(apply|destroy|deploy|upgrade|up|delete|install|rollout|scale)\b/i],
+  ["something destructive", /\b(reset\w*|force[sd]?|forcing|overwrit\w*|wip(es|ed|ing)|dropp?(s|ed)?|deletes?|deleted|removes?|removed|clean(s|ed|ing)?[ -]?(up|out)|clean(s|ed|ing)? (the |all |out )?([\w-]+ )?(folders?|director(y|ies)|dirs?|dist|build|artifacts?|caches?|node_modules|lock ?files?|branch(es)?|buckets?|data|files?|logs?)|clear(s|ed|ing)? out|clear(s|ed|ing)? (the |all )?([\w-]+ )?(caches?|data|database|db|tables?|buckets?|logs?|history|queues?|folders?|director(y|ies)|files?|storage|records?|rows?)|empt(y|ying|ies|ied) (the|a|it|them|out|all|this|that|my|our|your)|nuk\w*|purg\w*|prun\w*|unlink\w*|rm|squash\w*|rebas\w*|amend\w*|rewrit\w*\b.{0,25}\bhistory|filter-(branch|repo))\b/i],
+  ["the live site", /\b(live (site|server|app|environment|database|db|traffic|users?)|go(es|ing)? live|ship(s|ped|ping)? (it|this|that|to)|branch protection|protected branch(es)?|protection rules?|required (reviews?|checks?|status checks?|approvals?))\b/i],
+  ["sending something", /(#[a-z][\w-]*\b|\b(notif(y|ies|ied|ying)|announc\w*|messag(e|es|ed|ing) (the|them|him|her|everyone|people|our|my|your|a|an)\b|post(s|ed|ing)? (it |this |that |a |an |the )?\w*\s*(in|to|on) (#|slack|teams|discord|the (team|channel|group)|channel|social)|tell (the|our|my|your) (team|customers?|clients?|users?|people|everyone|channel)|e-?mails?|e-?mailing|send(s|ing)? (an? |the |them |him |her |this |that |out )?(e-?mails?|messages?|texts?|invites?|invitations?|notifications?|dms?|newsletters?)|post(s|ing)? (it |this |that )?(to|on|in) (slack|teams|discord|the channel|social media|twitter|x|linkedin)|tweet\w*|sms)\b)/i],
 ];
 
 type Asked = Pick<AgentDecision, "event" | "source" | "title" | "detail">;

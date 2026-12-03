@@ -94,6 +94,11 @@ export function autoPickNote(option: string): string {
   return `Nobody answered in time, so Ensemble picked your own recommended option ("${option}"). It is not the person's approval: treat it as your own decision and list it in your summary.`;
 }
 
+/** An answer Ensemble picked, as the agent reads it where the answer is the only text (Claude Code's `AskUserQuestion`): never as the person's. */
+export function autoPickAnswer(option: string): string {
+  return `${option} (picked by Ensemble: nobody answered)`;
+}
+
 /** `from` plus the wait, but at the latest `DECIDE_BEFORE_EXPIRY_MS` before the card expires. Null when that is already past. */
 export function decideTime(from: Date, minutes: number, expiresAt: Date): Date | null {
   const at = Math.min(from.getTime() + minutes * 60_000, expiresAt.getTime() - DECIDE_BEFORE_EXPIRY_MS);

@@ -21,7 +21,7 @@ import { gitSubcommand } from "../clone.js";
 import { parseShell } from "../shell-parse.js";
 import { allowOrRefuse, askPerson, attachedValues, cloneForAgent, floorRefusal, granted, outsideArgs, outsidePath, plainArgs, quietArgs, realOutside, RUN_RULE_SOURCE, segmentReadsOnly, WRITE_TOOL, type JobContext } from "../tools.js";
 import { gitChange, gitWrites } from "../git-read.js";
-import { autoPickNote } from "../ask-timers.js";
+import { autoPickAnswer, autoPickNote } from "../ask-timers.js";
 import type { ShellSegment } from "../shell-parse.js";
 import { dangerousCommand, dangerousMessage } from "../../device-tools/dangerous.js";
 import { inSkillFolder, skillRootsHere, skillScript } from "./skills.js";
@@ -483,8 +483,8 @@ async function systemProgram(ctx: JobContext, name: string, command: string, wit
  * recommended option (Claude marks it "(Recommended)"; else the first) is
  * taken and listed on the task summary. Otherwise each question is a Needs me
  * card with the same options and a typed answer. An option Ensemble picked
- * because nobody answered comes with a `note` saying so (the hook's
- * `additionalContext`, `ask_person`'s reply).
+ * because nobody answered is marked in the answer itself (`autoPickAnswer`)
+ * and comes with a `note` saying so (the hook's `additionalContext`).
  */
 async function questions(ctx: JobContext, input: Record<string, unknown>, withdrawn?: AbortSignal): Promise<EngineAnswer> {
   const list = Array.isArray(input.questions) ? (input.questions as Array<Record<string, unknown>>) : [];
@@ -508,7 +508,7 @@ async function questions(ctx: JobContext, input: Record<string, unknown>, withdr
     await ctx.progress(`Waiting for your answer: ${question.slice(0, 80)}`);
     const answer = await askPerson(ctx, { event: "question", toolName: "question", title: question, options, allowCustom: true, recommended, recommendedByAgent: Boolean(marked) }, withdrawn);
     if (answer.decision !== "allow" || !answer.answer) return { decision: "deny", message: "The person did not answer this question. Make a sensible choice, say which in your summary, and continue." };
-    answers[question] = answer.answer;
+    answers[question] = answer.auto ? autoPickAnswer(answer.answer) : answer.answer;
     if (answer.auto) notes.push(autoPickNote(answer.answer));
   }
   return { decision: "allow", updatedInput: { ...input, answers }, ...(notes.length ? { note: notes.join(" ") } : {}) };

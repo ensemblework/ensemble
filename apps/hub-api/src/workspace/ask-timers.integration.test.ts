@@ -316,7 +316,8 @@ test("Ensemble's own ask_user tool and Claude Code's question tell the agent the
   await sweepAskTimers(h.app);
   const verdict = await judged;
   assert.equal(verdict.decision, "allow");
-  assert.deepEqual((verdict.updatedInput as { answers: Record<string, string> }).answers, { "Keep the old column names?": "No (Recommended)" });
+  // The answer itself says it was Ensemble's pick, next to the hook's `additionalContext` note.
+  assert.deepEqual((verdict.updatedInput as { answers: Record<string, string> }).answers, { "Keep the old column names?": "No (Recommended) (picked by Ensemble: nobody answered)" });
   assert.match(verdict.note ?? "", /^Nobody answered in time, so Ensemble picked your own recommended option \("No \(Recommended\)"\)\. It is not the person's approval/);
   assert.equal(claude.decisions[0]?.by, "timer");
 
@@ -324,7 +325,9 @@ test("Ensemble's own ask_user tool and Claude Code's question tell the agent the
   const answered = await run(user);
   const mine = judgeEngineCall(answered.ctx as never, { tool: "AskUserQuestion", input: { questions: [{ question: "Keep the old column names?", options: [{ label: "Yes" }, { label: "No (Recommended)" }] }] } });
   await user.inject({ method: "POST", url: `/api/decisions/${(await asked(answered.job)).id}/decide`, payload: { decision: "allow", reason: "Yes" } });
-  assert.equal((await mine).note, undefined);
+  const theirs = await mine;
+  assert.equal(theirs.note, undefined);
+  assert.deepEqual((theirs.updatedInput as { answers: Record<string, string> }).answers, { "Keep the old column names?": "Yes" });
   assert.deepEqual(answered.decisions, []);
   await endRuns(user);
 });
