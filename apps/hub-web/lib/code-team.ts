@@ -5,6 +5,7 @@
  */
 import type { CodeThread, TeamChild, TeamChildState, TeamFinding, TeamReport, TeamSeverity } from "./api";
 import { ensembleTool } from "./code-agent";
+import { toolVerb } from "./needs-me";
 
 /** A child still to start, at work, or waiting for the person: the strip shows while one is. */
 export const childUnfinished = (state: TeamChildState): boolean => state === "queued" || state === "running" || state === "needs_you";
@@ -33,6 +34,17 @@ export function childStateOf(thread: Pick<CodeThread, "last">): TeamChildState {
   if (status === "succeeded") return "done";
   if (status === "cancelled") return "stopped";
   return "failed";
+}
+
+/**
+ * Who asks, as a role's ask in the lead's thread and in Needs me names it: "Reviewer asks", "Builder wants to run a
+ * command", or "Builder asks for permission" when the request names nothing more.
+ */
+export function askLabel(role: string, ask: { event: string; toolName: string; detail?: { command?: string | null } | null }): string {
+  if (ask.event === "question") return `${role} asks`;
+  const tool = ask.toolName.trim();
+  if (!tool || /^permission$/i.test(tool)) return ask.detail?.command ? `${role} wants to run a command` : `${role} asks for permission`;
+  return `${role} wants to ${toolVerb(tool)}`;
 }
 
 export const CHILD_STATE_LABEL: Record<TeamChildState, string> = { queued: "Queued", running: "Running", needs_you: "Needs you", done: "Done", failed: "Failed", stopped: "Stopped" };

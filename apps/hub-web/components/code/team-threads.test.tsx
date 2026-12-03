@@ -269,3 +269,64 @@ test("in a space shared with you there is no team: no strip, no Team in the pane
     fake.restore();
   }
 });
+
+test("a lead's thread shows its roles' asks by role, answered there; the strip's Needs you goes to the ask", async () => {
+  const ask = {
+    id: "d-tester", source: "ensemble", event: "question", toolName: "Question", title: "May it start the dev server on port 3000?",
+    detail: { options: ["Yes, start it", "No, use the test server"], allowCustom: true, recommended: null, taskId: TESTER, taskTitle: "Tester · Tests for retries", jobId: "jt" },
+    sessionId: "jt", cwd: null, canAnswer: true, runnerAccountId: null, status: "pending", decision: null, scope: null, reason: null,
+    requestedAt: at, decidedAt: null, expiresAt: "2026-12-04T10:00:00.000Z", holdUntil: "2026-12-03T10:02:00.000Z", surfacedAt: null, decideAt: null, recommendedByAgent: null, autoDecidedAt: null, autoChoice: null,
+    role: { id: "t", name: "Tester" }, thread: { id: TESTER, title: "Tests for retries" },
+  };
+  const fake = server({ [`/api/agent/threads/${LEAD}`]: { ...LEAD_DETAIL, teamAsks: [ask] } });
+  const sent: Array<{ method: string; path: string; body: unknown }> = [];
+  const inner = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if ((init?.method ?? "GET") !== "GET") sent.push({ method: init!.method!, path: url.replace(/^https?:\/\/[^/]+/, "").split("?")[0]!, body: JSON.parse(String(init?.body ?? "{}")) });
+    return inner(input, init);
+  }) as typeof fetch;
+  const view = await mount();
+  try {
+    await view.click(view.session("Add retries to the API client"));
+    const agent = view.shown();
+    const group = agent.querySelector<HTMLElement>('[data-testid="team-asks"]')!;
+    assert.match(group.querySelector("h3")?.textContent ?? "", /Your team asks/);
+    const card = group.querySelector<HTMLElement>('[data-testid="agent-ask"]')!;
+    assert.equal(card.getAttribute("aria-label"), "Tester asks");
+    assert.match(card.textContent ?? "", /Tester asks · Tests for retries.*May it start the dev server on port 3000\?/);
+
+    // The strip's Needs you brings the ask into view, here in the lead's thread.
+    await view.click(agent.querySelector('[data-testid="team-strip"] .team-needs'));
+    assert.equal(document.activeElement, card, "the ask, focused");
+    assert.equal(agent.querySelector('[data-testid="agent-lead-line"]'), null, "still the lead's thread");
+
+    await view.click([...card.querySelectorAll<HTMLButtonElement>(".agent-ask-option")].find((node) => node.textContent?.includes("Yes, start it")));
+    assert.deepEqual(sent.filter((call) => call.path.startsWith("/api/decisions/")), [{ method: "POST", path: "/api/decisions/d-tester/decide", body: { decision: "allow", scope: "once", reason: "Yes, start it" } }]);
+  } finally {
+    await view.done();
+    globalThis.fetch = inner;
+    fake.restore();
+  }
+});
+
+test("a role's ask in its lead's thread opens the role's own thread too", async () => {
+  const ask = {
+    id: "d-builder", source: "ensemble", event: "permission", toolName: "Bash", title: "Install the packages", detail: { command: "npm install", taskId: BUILDER, jobId: "jb" },
+    sessionId: "jb", cwd: "/work/app", canAnswer: true, runnerAccountId: null, status: "pending", decision: null, scope: null, reason: null,
+    requestedAt: at, decidedAt: null, expiresAt: "2026-12-04T10:00:00.000Z", holdUntil: null, surfacedAt: at, decideAt: null, recommendedByAgent: null, autoDecidedAt: null, autoChoice: null,
+    role: { id: "b", name: "Builder" }, thread: { id: BUILDER, title: "Retry wrapper" },
+  };
+  const fake = server({ [`/api/agent/threads/${LEAD}`]: { ...LEAD_DETAIL, teamAsks: [ask] } });
+  const view = await mount();
+  try {
+    await view.click(view.session("Add retries to the API client"));
+    const card = view.shown().querySelector<HTMLElement>('[data-testid="team-asks"] [data-testid="agent-ask"]')!;
+    assert.match(card.textContent ?? "", /Builder wants to run a command · Retry wrapper.*Install the packages.*npm install/);
+    await view.click(card.querySelector('button[aria-label="Open Builder\'s thread"]'));
+    assert.match(view.shown().querySelector('[data-testid="agent-lead-line"]')?.textContent ?? "", /Working for the lead/, "the Builder's own thread");
+  } finally {
+    await view.done();
+    fake.restore();
+  }
+});

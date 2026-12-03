@@ -484,6 +484,9 @@ export type SessionOrigin = {
   computer: string | null;
   task: { id: string; title: string } | null;
   node: { slug: string; name: string; roomId: string; room: string | null; url: string | null } | null;
+  /** A role's thread of a team: the role, and its lead's thread, where the team's asks are answered. */
+  role?: string | null;
+  lead?: { id: string; title: string } | null;
 };
 
 /** A card one of the person's Ensemble Node runs raised for its agent: a sign-in, captures to check (GET /api/node/approvals). */
@@ -1210,6 +1213,8 @@ export type TeamSeverity = "critical" | "important" | "minor";
 export type TeamFinding = { severity: TeamSeverity; text: string; file?: string; line?: number };
 /** One finished turn of a role's thread: its report and the findings it lists, ranked. */
 export type TeamReport = { childId: string; jobId: string; role: string; agent: string | null; model: string | null; round: number; outcome: string; text: string; findings: TeamFinding[]; at: string };
+/** A role's question or permission request waiting for the person, answered in the lead's thread as in its own: the role and its thread. */
+export type TeamAsk = AgentDecisionRecord & { role: { id: string; name: string }; thread: { id: string; title: string } };
 /** One step of the lead's plan, as it last kept it (`ensemble_team {plan}`). */
 export type TeamPlanStep = { title: string; roles: string[]; status: "todo" | "doing" | "done" };
 
@@ -1699,17 +1704,33 @@ export type AgentDecisionRecord = {
     multiSelect?: boolean;
     /** Short label the tool gave the question. */
     header?: string | null;
+    /** A field of an agent's form: nobody answering cancels the form (hub-api workspace/ask-timers.ts). */
+    form?: boolean;
   };
   sessionId: string | null;
   cwd: string | null;
   /** settled: answered in the tool's own window before anyone answered here. */
   status: "pending" | "decided" | "expired" | "settled";
   decision: "allow" | "deny" | null;
-  scope: "once" | "session" | "always" | null;
+  /** `auto`: Ensemble answered because nobody did (Needs me's Decided for you). */
+  scope: "once" | "session" | "always" | "auto" | null;
   reason: string | null;
   requestedAt: string;
   decidedAt: string | null;
   expiresAt: string;
+  /** While ahead, it waits in its Code tab thread and not in Needs me (hub-api workspace/ask-timers.ts). */
+  holdUntil?: string | null;
+  /** When it reached Needs me. */
+  surfacedAt?: string | null;
+  /** When Ensemble answers it if nobody has. Null: it waits for you. */
+  decideAt?: string | null;
+  /** The recommended option is the agent's own (Ensemble picks it at `decideAt`); false: only Ensemble's fallback; null: not known (an older computer). */
+  recommendedByAgent?: boolean | null;
+  /** Ensemble answered it: when, and the option it picked (null: it asked the agent to choose). */
+  autoDecidedAt?: string | null;
+  autoChoice?: string | null;
+  /** Decided for you: its Code tab thread, else its run, else its task. */
+  link?: string | null;
   /** In a shared space: false when only someone else (the runner, or the owner) may answer. */
   canAnswer?: boolean;
   runnerAccountId?: string | null;
@@ -1906,6 +1927,9 @@ export const api = bindClient({
     get<{ decisions: AgentDecisionRecord[] }>(`/api/decisions${qs({ status, surface: "hub" })}`),
   decideAgent: (id: string, data: { decision: "allow" | "deny"; scope: "once" | "session" | "always"; reason?: string; confirmed?: boolean }) =>
     post<{ decision: AgentDecisionRecord }>(`/api/decisions/${id}/decide`, data),
+  /** Needs me's Decided for you: questions Ensemble answered because nobody did, newest first. */
+  decidedForYou: () => get<{ decisions: AgentDecisionRecord[] }>(`/api/decisions${qs({ status: "auto", surface: "hub" })}`),
+  dismissDecided: (id: string) => post<void>(`/api/decisions/${id}/dismiss`, {}),
   decisionRules: () => get<{ rules: DecisionRuleRecord[] }>("/api/decision-rules"),
   deleteDecisionRule: (id: string) => del<void>(`/api/decision-rules/${id}`),
   editorSetup: () => get<{ node: string; script: string; apiUrl: string; local?: boolean; connected?: string[] }>("/api/editors/setup"),
@@ -2107,9 +2131,9 @@ export const api = bindClient({
   removeCodeProject: (id: string) => serialWrite(`/api/agent/projects/${id}`, () => del<{ ok: true }>(`/api/agent/projects/${id}`)),
   /**
    * `toolsOff` and `team` are the latest turn's: the next turn carries them on (null team: no turn chose one). A lead's
-   * thread also has its team (`children`, the lead's `plan`, the roles' `reports` newest first, and Ensemble's `wakes` of
-   * the lead since the person's last message); a role's child thread has its lead (`parent`), its `role` and its title
-   * without the role (`roleTitle`).
+   * thread also has its team (`children`, the lead's `plan`, the roles' `reports` newest first, their asks waiting for the
+   * person, `teamAsks`, and Ensemble's `wakes` of the lead since the person's last message); a role's child thread has its
+   * lead (`parent`), its `role` and its title without the role (`roleTitle`).
    */
   codeThread: (id: string) =>
     get<{
@@ -2119,14 +2143,18 @@ export const api = bindClient({
       children?: TeamChild[];
       plan?: TeamPlanStep[] | null;
       reports?: TeamReport[];
+      teamAsks?: TeamAsk[];
       wakes?: { count: number; max: number };
     }>(`/api/agent/threads/${id}`),
   /** Stops a lead thread's roles at work (its children), not the lead: the team strip's "Stop team". */
   stopCodeTeam: (id: string) => post<{ stopped: number }>(`/api/agent/threads/${id}/team/stop`),
-  /** The thread is open on screen (`open`) or closed: while open its requests are answered in it, not in Needs me. */
+  /** The thread is open on screen (`open`) or closed: what its agent asks while it is open waits in it first, then goes to Needs me. */
   watchCodeThread: (id: string, open = true) => post<void>(`/api/agent/threads/${id}/watch`, { open }),
-  /** The Code tab is in front of the person, or no longer: a thread's finished turn notifies only while it is not. */
-  codePresence: (present: boolean) => post<void>("/api/agent/code-presence", { present }),
+  /**
+   * One browser tab of Code is in front of the person, or no longer, by its own `tab` id: a thread's finished turn notifies
+   * only while no tab is; on the Agents tab (`surface: "agents"`) a thread's ask also waits in the thread first.
+   */
+  codePresence: (present: boolean, tab: string, surface: "agents" | "editor") => post<void>("/api/agent/code-presence", { present, tab, surface }),
   /** A message while a turn works: taken into a turn not started yet, else it steers the one at work. */
   steerCodeThread: (id: string, data: { jobId: string; turn: Omit<AssignInput, "taskId"> }) => post<{ jobId: string; delivery: "amended" | "steered" | "queued" }>(`/api/agent/threads/${id}/steer`, data),
   /** A new thread from one of a thread's turns: its first message starts a new session with a handoff record of the thread so far. */

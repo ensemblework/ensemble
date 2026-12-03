@@ -10,6 +10,7 @@ type PubHandler = (channel: string, message: string) => void;
 export function memoryRedis() {
   const strings = new Map<string, Entry>();
   const sets = new Map<string, Set<string>>();
+  const setsExpire = new Map<string, number>();
   const channels = new Map<string, Set<PubHandler>>();
 
   const live = (key: string): string | null => {
@@ -20,6 +21,14 @@ export function memoryRedis() {
       return null;
     }
     return row.value;
+  };
+  const liveSet = (key: string): Set<string> | undefined => {
+    const expiresAt = setsExpire.get(key);
+    if (expiresAt !== undefined && expiresAt <= Date.now()) {
+      sets.delete(key);
+      setsExpire.delete(key);
+    }
+    return sets.get(key);
   };
 
   const redis = {
@@ -51,17 +60,25 @@ export function memoryRedis() {
       for (const key of keys) {
         if (strings.delete(key)) removed += 1;
         if (sets.delete(key)) removed += 1;
+        setsExpire.delete(key);
       }
       return removed;
     },
+    async expire(key: string, seconds: number) {
+      const row = strings.get(key);
+      if (live(key) !== null && row) row.expiresAt = Date.now() + seconds * 1000;
+      else if (liveSet(key)) setsExpire.set(key, Date.now() + seconds * 1000);
+      else return 0;
+      return 1;
+    },
     async sadd(key: string, ...members: string[]) {
-      const set = sets.get(key) ?? new Set<string>();
+      const set = liveSet(key) ?? new Set<string>();
       for (const member of members) set.add(member);
       sets.set(key, set);
       return members.length;
     },
     async srem(key: string, ...members: string[]) {
-      const set = sets.get(key);
+      const set = liveSet(key);
       if (!set) return 0;
       let removed = 0;
       for (const member of members) {
@@ -70,7 +87,7 @@ export function memoryRedis() {
       return removed;
     },
     async smembers(key: string) {
-      return [...(sets.get(key) ?? [])];
+      return [...(liveSet(key) ?? [])];
     },
     async mget(...keys: string[]) {
       return keys.map((key) => live(key));

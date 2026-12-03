@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CodeThread, TeamChild } from "./api";
-import { bareTitle, worktreeLine, childLine, childStateOf, findingCounts, findingPlace, nestTeams, rankFindings, reportState, stripRows, stripSummary, teamFold, teamOpen, teamPoll, teamRound, teamToolLine, teamWorking } from "./code-team";
+import { askLabel, bareTitle, worktreeLine, childLine, childStateOf, findingCounts, findingPlace, nestTeams, rankFindings, reportState, stripRows, stripSummary, teamFold, teamOpen, teamPoll, teamRound, teamToolLine, teamWorking } from "./code-team";
 
 const at = (minute: number) => `2026-12-03T10:${String(minute).padStart(2, "0")}:00.000Z`;
 const PLACE = { deviceId: "d1", deviceName: "Studio", folder: "/work/app", workdir: "/work/app" };
@@ -130,4 +130,12 @@ test("a lead's hand-offs read as plain lines, whatever prefix its agent puts on 
   assert.deepEqual(teamToolLine("ensemble_team", "{}", "{}", roleOf), { label: "Checked on the team", detail: null, failed: false });
   assert.equal(teamToolLine("mcp__ensemble__ensemble_search", "{}", "", roleOf), null);
   assert.equal(teamToolLine("Bash", "{}", "", roleOf), null);
+});
+
+test("a role's ask says who asks: a question, a request the tool names, or a plain permission", () => {
+  assert.equal(askLabel("Reviewer", { event: "question", toolName: "Question" }), "Reviewer asks");
+  assert.equal(askLabel("Builder", { event: "permission", toolName: "Bash", detail: { command: "npm install" } }), "Builder wants to run a command");
+  assert.equal(askLabel("Publisher", { event: "permission", toolName: "git push" }), "Publisher wants to push its changes");
+  assert.equal(askLabel("Builder", { event: "permission", toolName: "Permission", detail: { command: "npm install" } }), "Builder wants to run a command", "a computer's request with a command");
+  assert.equal(askLabel("Builder", { event: "permission", toolName: "Permission", detail: { command: null } }), "Builder asks for permission");
 });

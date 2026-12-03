@@ -515,9 +515,11 @@ async function handleAssistant(message) {
   }
 }
 
+/** What `ask_person` returns: the person's answer, Ensemble's pick when nobody answered (its `note` says so), or why there is none. */
 export function answerText(input, verdict) {
   const question = input.questions[0].question;
   const answer = verdict?.updatedInput?.answers?.[question];
+  if (verdict?.decision === "allow" && typeof answer === "string" && typeof verdict.note === "string" && verdict.note) return verdict.note.replace(/\s*\(Recommended\)(?=")/, "");
   if (verdict?.decision === "allow" && typeof answer === "string") return `The person answered: ${answer.replace(/\s*\(Recommended\)$/, "")}`;
   return `No answer: ${verdict?.message ?? "the person did not answer"}`;
 }

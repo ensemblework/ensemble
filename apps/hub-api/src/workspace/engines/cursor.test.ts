@@ -42,5 +42,10 @@ test("Cursor's questions: the recommended option unattended, the person's pick o
   assert.deepEqual(await answerCursor(ctx(), "cursor/ask_question", { questions }, judge, picked), { outcome: { outcome: "answered", answers: [{ questionId: "q1", selectedOptionIds: ["a"] }] } });
   const typed = (async () => ({ decision: "allow", answer: "Neither, use C" })) as unknown as Parameters<typeof answerCursor>[4];
   assert.deepEqual(await answerCursor(ctx(), "cursor/ask_question", { questions }, judge, typed), { outcome: { outcome: "skipped", reason: "The person answered: Neither, use C" } });
+  // Nobody answered and Ensemble picked: the reason tells Cursor it is its own choice, not the person's.
+  const auto = (async () => ({ decision: "allow", answer: "A", auto: true })) as unknown as Parameters<typeof answerCursor>[4];
+  const { outcome } = (await answerCursor(ctx(), "cursor/ask_question", { questions }, judge, auto)) as { outcome: { outcome: string; reason: string } };
+  assert.equal(outcome.outcome, "skipped");
+  assert.match(outcome.reason, /^Nobody answered in time, so Ensemble picked your own recommended option \("A"\)\. It is not the person's approval/);
   await assert.rejects(answerCursor(ctx(), "cursor/create_plan", {}, judge), (error: Error & { code?: number }) => error.code === -32601);
 });

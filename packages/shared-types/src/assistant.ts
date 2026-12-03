@@ -251,6 +251,9 @@ export type ModelSettings = z.infer<typeof ModelSettings>;
 export const OutsideAccess = z.enum(["none", "read", "read-write"]);
 export type OutsideAccess = z.infer<typeof OutsideAccess>;
 
+/** The waits Settings › Agents offers before Ensemble answers a question nobody answered, in minutes. */
+export const DECISION_WAIT_MINUTES = [15, 30, 60, 120, 240, 480, 1440] as const;
+
 /** Ensemble's own limits on a run before it had none: 40 model turns, 60 minutes. */
 const LEGACY_LIMITS = { maxTurns: 40, maxMinutes: 60 } as const;
 
@@ -302,6 +305,17 @@ export const OrchestrationSettings = z.object({
   linkedSessions: z.boolean().default(true),
   /** Delete the agent's saved session when its tasks are deleted, or retired after the completed window (workspace/session-cleanup.ts). */
   cleanSessions: z.boolean().default(true),
+  /**
+   * How long an agent's question with options waits in Needs me before Ensemble answers it with the
+   * agent's recommended option (workspace/ask-timers.ts). Null: it waits for the person. Permissions
+   * always wait.
+   */
+  decisionWaitMinutes: z
+    .number()
+    .int()
+    .refine((value) => (DECISION_WAIT_MINUTES as readonly number[]).includes(value), "Use 15, 30, 60, 120, 240, 480 or 1440 minutes.")
+    .nullable()
+    .default(60),
 });
 export type OrchestrationSettings = z.infer<typeof OrchestrationSettings>;
 

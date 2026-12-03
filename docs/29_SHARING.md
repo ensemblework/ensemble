@@ -135,7 +135,7 @@ A member who assigns a task to the agent runs it **on their own computer**:
 - The assign dialog lists only their own paired computers (`GET /api/devices` is personal); the server runner is the owner's and refused for members (`workspace/assign.ts`).
 - The job lives in the shared space (`workspace_jobs.user_id`) with `runner_account_id`. Their computer claims it (`runsOn` in `devices/routes.ts`) and it counts against their daily quota (`createCappedJob`).
 - Everyone in the space sees the run, its log and its code. Only the runner sees which computer: others get `deviceName: null`, `yours: false`, and the Hub shows "Ben Ito's computer" (`lib/runner.ts`, `components/agent/job-card.tsx`).
-- Only the runner can stop it, rerun it, start a follow-up or answer its questions; the owner sees the question with a lock. The runner's notification link opens the shared space (`?openSpace=`). The owner's kill switch and stop-all skip runs on other people's computers.
+- Only the runner can stop it, rerun it, start a follow-up or answer its questions; the owner sees the question with a lock. A question nobody answered is answered by Ensemble after the runner's own Settings › Agents wait, and only the runner sees it in Needs me's Decided for you and can dismiss it (`decidedForYou` in `workspace/ask-timers.ts` keeps only the questions the person could have answered). The runner's notification link opens the shared space (`?openSpace=`). The owner's kill switch and stop-all skip runs on other people's computers.
 - Code stays view-only for all but the owner: `/api/code` writes, the terminal and approving hosted runs are owner-only.
 
 ### Tasks with a person
@@ -315,7 +315,7 @@ Each request runs in an `AsyncLocalStorage` scope (`sharing/context.ts`, set by 
 | `shared` | viewers GET only, editors anything | tasks, pages, custom boards and board membership, comments, projects, deliverables, diagrams, plots, skills, documents, meeting sessions, undo/redo, people; GET of repos, context, artifacts, runs, workspace and `/api/desk/live` (without reminders or inbox) |
 | `personal` | runs on their own account | settings, model keys, models, secrets, notifications, metrics, activity, device list, rename and pairing, Code tab and terminal on their own computer, Ensemble Node (`/api/node/*`: its own room membership and visibility decide what each person reads, [35](35_ENSEMBLE_NODE.md#3-rooms-messages-and-visibility)) |
 | `assistant` | own keys; viewers cannot apply writes, and can start, stop and delete their own chats | `/api/assistant/*`, `/api/ask`, `/api/ensemble/invoke`, inline @ensemble, meeting summaries |
-| `runner` | editors; the handler limits it to the runner | assign, stop, retry, answering a run's question, `POST /api/runs/:id/feedback` |
+| `runner` | editors; the handler limits it to the runner | assign, stop, retry, answering a run's question (`POST /api/decisions/:id/decide`), dismissing one Ensemble answered from Needs me's Decided for you (`POST /api/decisions/:id/dismiss`, 404 for anyone else), `POST /api/runs/:id/feedback` |
 | `prefs` | the handler decides per key | §3 |
 | `self`, `live`, `open` | always | auth, spaces, sharing, links, events, presence, catalogues, health |
 | `owner` (default) | 403 "Only ‹owner› can do this in their space." | connectors, imports, Today, reminders, terminal, tokens, layout edits, code changes, approvals, data deletion, `/api/brief/today`, `/api/routines*`, `/api/page-versions*`, `/api/page-templates*`, `POST /api/pages/:id/duplicate` and `/template` |

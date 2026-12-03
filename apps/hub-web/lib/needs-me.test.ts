@@ -62,3 +62,18 @@ test("the time left is short enough for a phone", () => {
   assert.equal(leftLabel(20), "Less than a minute left");
   for (const seconds of [86400, 7200, 600]) assert.ok(leftLabel(seconds).length <= 12, leftLabel(seconds));
 });
+
+test("an ask's timer in words: held in the thread, Ensemble's pick, left to the agent, a form cancelled, or nothing", async () => {
+  const { askTimerNote } = await import("./needs-me");
+  const now = Date.parse("2026-12-03T10:00:00Z");
+  const at = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
+  const base = { status: "pending" as const, holdUntil: null, surfacedAt: at(-1), decideAt: at(45), recommendedByAgent: true, detail: { recommended: "exports" } };
+  assert.equal(askTimerNote({ ...base, holdUntil: at(2), surfacedAt: null, decideAt: null }, now), "Goes to Needs me in 2 min if you don't answer here");
+  assert.equal(askTimerNote(base, now), "Ensemble picks the recommended option in 45 min if nobody answers");
+  assert.equal(askTimerNote({ ...base, decideAt: at(120) }, now), "Ensemble picks the recommended option in about 2 h if nobody answers");
+  assert.equal(askTimerNote({ ...base, recommendedByAgent: false }, now), "Ensemble leaves it to the agent in 45 min if nobody answers");
+  assert.equal(askTimerNote({ ...base, recommendedByAgent: null }, now), "Ensemble leaves it to the agent in 45 min if nobody answers", "an older computer: not known");
+  assert.equal(askTimerNote({ ...base, recommendedByAgent: false, detail: { recommended: "exports", form: true } }, now), "Ensemble cancels the form in 45 min if nobody answers");
+  assert.equal(askTimerNote({ ...base, decideAt: null }, now), null, "a permission, or Always wait: it waits for you");
+  assert.equal(askTimerNote({ ...base, status: "decided" }, now), null);
+});

@@ -687,7 +687,8 @@ export function CodeIde({ source, initialFile = null, initialLine = null, initia
   const closeThreadRef = useRef<(key: string) => void>(() => undefined);
   const newThreadRef = useRef<() => void>(() => undefined);
   const threadTab = useThreadTabActions((key) => closeThreadRef.current(key));
-  useCodePresence();
+  // A folder's window is not the Agents tab: only the thread it shows holds that thread's asks (useThreadWatch).
+  useCodePresence("editor");
   // The sessions list: this computer's repositories as projects, and the switch to another computer.
   const home = useCodeHome(target.kind === "device" ? target.deviceId : null);
   const [, setComputerId] = usePersistentState<string | null>("ensemble.code.computer", null);

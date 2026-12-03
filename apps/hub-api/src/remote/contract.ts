@@ -337,8 +337,9 @@ export const JobSpec = z
     fork: z.boolean().optional(),
     /**
      * A Code tab turn of a thread's team (`capabilities.team`, roles/orchestration.ts `TeamSpec`): a lead's resolved
-     * roles (`roles`), a role's child thread's role (`role`, with its worktree), a wake's reports (`wake`), and
-     * `step` when the message is the lead's. Read with `teamContextOf`; older servers omit it.
+     * roles (`roles`), a role's child thread's role (`role`, with its worktree), a wake's reports (`wake`), `step`
+     * when the message is the lead's, and on a lead's turn its roles that wait for the person (`waiting`, read row by
+     * row, so a row this computer cannot read drops alone). Read with `teamContextOf`; older servers omit it.
      */
     team: z.unknown().optional(),
     /**
@@ -429,6 +430,8 @@ export interface HostedAnswer {
   scope: string | null;
   reason: string | null;
   actionHash: string | null;
+  /** Ensemble on the web answered because nobody did (workspace/ask-timers.ts), not the person. */
+  auto?: boolean;
 }
 
 /** `GET /api/devices/self/decisions/:id`: answered, expired, or still pending. The row may be bare or under `decision`. */
@@ -445,6 +448,7 @@ export function parseAnswer(body: unknown): HostedAnswer {
     scope: str(row.scope),
     reason: str(row.reason),
     actionHash: str(row.actionHash) ?? str((row.detail as Record<string, unknown> | undefined)?.actionHash),
+    auto: row.auto === true,
   };
 }
 

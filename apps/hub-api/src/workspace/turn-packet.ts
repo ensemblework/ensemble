@@ -440,6 +440,8 @@ export type PacketInput = {
   previous: Delivered | null;
   /** The team the turn's agent leads: each role's catalog line and how to run the work (roles/orchestration.ts `teamPacket`). */
   team?: TeamPacket | null;
+  /** The lead's roles that wait for the owner now, one line each (roles/orchestration.ts `waitingLines`): every turn says them afresh. */
+  waiting?: string[];
   /** The role a child thread's agent works as: its instructions and the branch of its own worktree. */
   role?: { name: string; instructions: string; branch?: string | null } | null;
   /**
@@ -495,6 +497,7 @@ export function buildPacket(input: PacketInput): BuiltPacket {
   const teamHash = team ? hash(JSON.stringify(team)) : null;
   const role = input.role ?? null;
   const teamVars = team ? { roles: team.roles, how: team.how, running: String(MAX_RUNNING_CHILDREN) } : null;
+  const waiting = team && input.waiting?.length ? [{ name: "code/35-team-waiting" as const, tier: "volatile" as const, vars: { waiting: input.waiting } }] : [];
   // The team's catalog and a role's framing come before the rest of the context tier, which keeps its own budget.
   const roleText = role
     ? [
@@ -530,6 +533,7 @@ export function buildPacket(input: PacketInput): BuiltPacket {
       { name: "code/20-acceptance", tier: "volatile", vars: { criteria } },
       { name: "code/21-date", tier: "volatile", vars: { date, timezone: input.timezone } },
       ...(input.handoff ? [{ name: "code/22-earlier" as const, tier: "volatile" as const, vars: { handoff: input.handoff.text } }] : []),
+      ...waiting,
       message,
     ];
   } else {
@@ -584,10 +588,11 @@ export function buildPacket(input: PacketInput): BuiltPacket {
       ...(skillsChanged ? [{ name: "code/33-skills-now" as const, tier: "volatile" as const, vars: { folder: listed!.folder, skills } }] : []),
       ...(teamChanged && teamVars ? [{ name: "code/34-team-now" as const, tier: "volatile" as const, vars: teamVars }] : []),
       ...(teamChanged && !teamVars ? [{ name: "code/34-team-off" as const, tier: "volatile" as const }] : []),
+      ...waiting,
       ...(acceptanceChanged ? [{ name: "code/20-acceptance" as const, tier: "volatile" as const, vars: { criteria } }] : []),
       ...(date !== previous.date ? [{ name: "code/21-date" as const, tier: "volatile" as const, vars: { date, timezone: input.timezone } }] : []),
     ];
-    mode = shown.length || rulesChanged || profileChanged || skillsChanged || acceptanceChanged || teamChanged || date !== previous.date ? "delta" : "none";
+    mode = shown.length || rulesChanged || profileChanged || skillsChanged || acceptanceChanged || teamChanged || waiting.length || date !== previous.date ? "delta" : "none";
     if (mode === "delta") sections.push(message);
     else sections = [];
   }

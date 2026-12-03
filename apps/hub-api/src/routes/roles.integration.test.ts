@@ -255,7 +255,7 @@ test("a team resolves to its lead and the roles it hands work to, with their ena
   const choice: TeamChoice = { on: true, roleIds: [reviewer.id, theirs.id, trashed.id, builder.id, lead.id, reviewer.id] };
   const team = await resolveTeam(db, mira.id, choice);
   assert.equal(team.lead?.id, lead.id);
-  assert.deepEqual([team.lead?.agent, team.lead?.model], [null, null], "the lead runs as the thread's own agent");
+  assert.deepEqual([team.lead?.agent, team.lead?.model], ["claude-code", "opus"], "the lead's own agent, for a team that names none");
   assert.deepEqual(team.lead?.skills, [{ id: plans.id, slug: plans.slug, name: "Writing plans", kind: "library" }]);
   assert.deepEqual(team.roles.map((role) => role.name), ["Builder", "Reviewer"], "in the person's order; Trash and other spaces left out");
   assert.deepEqual(team.roles[1]!.skills.map((row) => row.name), ["Code review"], "a skill that is off is left out");

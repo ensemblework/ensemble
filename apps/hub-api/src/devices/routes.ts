@@ -15,11 +15,11 @@ import { z } from "zod";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Device, Prisma } from "@prisma/client";
 import { requireBrowserSession } from "../bridge/auth.js";
-import { threadAlert } from "../lib/code-watch.js";
+import { placeAsk } from "../workspace/ask-timers.js";
 import { isPaused } from "../lib/activity.js";
 import { newApiToken, sha256 } from "../lib/auth.js";
 import { keepsRunFileText, requireVerifiedUser } from "../lib/hosted-access.js";
-import { decisionBus, publicDecision, waitFor } from "../lib/decisions.js";
+import { decisionBus, deviceDecision, waitFor } from "../lib/decisions.js";
 import { appendLedger } from "../lib/ledger.js";
 import { loadSettings } from "../lib/settings.js";
 import { decrypt } from "../lib/secrets.js";
@@ -75,7 +75,7 @@ import { CodeTurnResult, profileInstructionsOf } from "../workspace/code-turn.js
 import { runContextFrom } from "../workspace/run-context.js";
 import { packetSource } from "../workspace/turn-packet.js";
 import { teamSpecOf } from "../roles/orchestration.js";
-import { answerTeamTool, isTeamTool } from "../roles/team-run.js";
+import { answerTeamTool, claimTeam, isTeamTool } from "../roles/team-run.js";
 import { activeConfig } from "../workspace/session-choice/config.js";
 import { factsOf } from "../workspace/session-choice/related.js";
 import { recordChoiceOutcome } from "../workspace/session-choice/outcome.js";
@@ -141,6 +141,10 @@ const Ask = z.object({
   confirm: z.boolean().optional(),
   allowCustom: z.boolean().optional(),
   recommended: z.string().max(200).optional(),
+  /** The agent itself marked `recommended` (not Ensemble's fallback, the first option); Ensemble may then pick it when nobody answers. */
+  recommendedByAgent: z.boolean().optional(),
+  /** A field of an agent's form: nobody answering cancels the form. */
+  form: z.boolean().optional(),
 });
 
 const Close = z.object({ decision: z.enum(["allow", "deny", "expired"]), reason: z.string().max(500).nullish() });
@@ -641,8 +645,9 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
         ...(codePacket ? { packet: codePacket } : {}),
         ...(codeTurn && profileInstructionsOf(next.context) ? { profileInstructions: profileInstructionsOf(next.context) } : {}),
         ...(codeTurn && forkOf(next.context) ? { fork: true } : {}),
-        // A thread's team: a lead's resolved roles, a role's child thread, a wake (roles/orchestration.ts). Sent only to a computer that runs teams.
-        ...(codeTurn && teamSpecOf(next.context) ? { team: teamSpecOf(next.context) } : {}),
+        // A thread's team: a lead's resolved roles and its roles that wait for the person, a role's child thread, a wake
+        // (roles/team-run.ts `claimTeam`). Sent only to a computer that runs teams.
+        ...(codeTurn && teamSpecOf(next.context) ? { team: await claimTeam(prisma, next) } : {}),
         // Older computers ignore it and finish as before; the web then keeps its old rule for their runs.
         ...(acceptance ? { acceptance } : {}),
         // A cloud run: the computer starts it in the agent's own cloud and follows it there (cloud/computer/run.ts).
@@ -870,18 +875,22 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
     if (won.count !== 1) return reply.code(409).send({ error: LEASE_REJECTED });
     // The question shows in the job's space (everyone there sees it); only the person whose
     // computer runs the job may answer it (decisions.ts), and only they are notified.
+    const recommended = body.recommended && (body.options ?? []).includes(body.recommended) ? body.recommended : null;
     const row = await prisma.agentDecision.create({
       data: {
         userId: held.job.userId,
         source: "ensemble",
         event,
-        toolName: body.toolName?.slice(0, 80) || (event === "question" ? "Question" : "Permission"),
+        // A question that does not say which tool asked is never one Ensemble answers when nobody did (workspace/ask-timers.ts).
+        toolName: body.toolName?.slice(0, 80) || (event === "question" ? "question (unknown)" : "Permission"),
         title,
+        recommendedByAgent: recommended ? (body.recommendedByAgent ?? null) : null,
         detail: {
           options: body.options ?? [],
           allowCustom: body.allowCustom === true,
-          recommended: body.recommended && (body.options ?? []).includes(body.recommended) ? body.recommended : null,
+          recommended,
           confirm: body.confirm === true,
+          ...(body.form === true ? { form: true } : {}),
           command,
           input: {},
           taskId: held.job.taskId,
@@ -904,23 +913,15 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
       return { card: null, lead: false };
     });
     const card = asked.card;
-    // A Code tab thread open now asks in the thread; closed, its alert opens the thread (lib/code-watch.ts).
-    const thread = held.job.userId === device.userId ? await threadAlert(prisma, held.job.userId, held.job.taskId) : null;
-    if (!thread?.quiet && !asked.lead) {
-      await prisma.notification.create({
-        data: {
-          userId: device.userId,
-          kind: "decision",
-          title: `Agent needs you: ${title}`.slice(0, 200),
-          body: held.job.task.title,
-          subject: `decision:${row.id}`,
-          urgent: true,
-          url: (card && cardUrl(card)) ?? thread?.url ?? (held.job.userId === device.userId ? "/needs-me" : `/needs-me?openSpace=${held.job.userId}`),
-        },
-      });
-    }
+    // A Code tab thread's ask waits in the thread while its owner is there, then Needs me with an alert that
+    // opens the thread; a question Ensemble may answer gets its deadline there (workspace/ask-timers.ts).
+    const own = held.job.userId === device.userId;
+    await placeAsk(prisma, row, {
+      ownSpace: own,
+      alertFor: (threadUrl) =>
+        asked.lead ? null : { userId: device.userId, body: held.job.task.title, url: (card && cardUrl(card)) ?? threadUrl ?? (own ? "/needs-me" : `/needs-me?openSpace=${held.job.userId}`) },
+    });
     await prisma.workspaceEvent.create({ data: { jobId: held.job.id, kind: "needs_me", data: { decisionId: row.id, title, tier: body.tier } } });
-    sseHub.publish(held.job.userId, { event: "decision", data: { id: row.id, status: "pending", title, source: "ensemble", runnerAccountId: held.job.runnerAccountId } });
     sseHub.publish(held.job.userId, { event: "workspace", data: { id: held.job.id } });
     if (held.job.userId !== device.userId) sseHub.publish(device.userId, { event: "notification", data: { kind: "decision" } });
     return reply.code(201).send({ decisionId: row.id });
@@ -940,9 +941,9 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
       const expired = await prisma.agentDecision.update({ where: { id }, data: { status: "expired" } });
       decisionBus.emit(id);
       sseHub.publish(expired.userId, { event: "decision", data: { id, status: "expired" } });
-      return publicDecision(expired);
+      return deviceDecision(expired);
     }
-    return publicDecision(row!);
+    return deviceDecision(row!);
   });
 
   /** Answered on the computer: the same answer closes the card here, so the phone does not keep a stale question. "expired": the agent stopped waiting, so the card is withdrawn. */

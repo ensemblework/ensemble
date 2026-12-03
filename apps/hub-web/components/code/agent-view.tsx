@@ -18,11 +18,12 @@
  * drawn with Ensemble's own components.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CLOUD_OFFERS, computerStartsCloudTurns, isCloudAgent, isCodeEngine, type CodeEngine, type PageMention, type TeamChoice } from "@ensemble/shared-types";
+import { CLOUD_OFFERS, ENGINE_LABELS, computerStartsCloudTurns, isCloudAgent, isCodeEngine, type CodeEngine, type PageMention, type TeamChoice } from "@ensemble/shared-types";
 import { cloudFix, cloudJobTone, cloudSetupNeed, cloudStarters } from "@/lib/cloud-runs";
 import { CloudRunLine } from "@/components/agent/cloud-run";
 import {
   ArrowUp,
+  ArrowUpRight,
   Check,
   CheckCheck,
   CheckSquare,
@@ -73,7 +74,7 @@ import { MentionTextarea } from "@/components/mentions/mention-field";
 import { MentionPopover, useMentionMenu } from "@/components/mentions/mention-menu";
 import { useToast } from "@/components/toast";
 import { InfoTip, Popover, Spinner, Tag, cx } from "@/components/ui";
-import { api, type AgentDecisionRecord, type AssignInput, type CodeThread, type CodeThreadPlace, type CodeTurn, type KeptPage } from "@/lib/api";
+import { api, type AgentDecisionRecord, type AssignInput, type CodeThread, type CodeThreadPlace, type CodeTurn, type KeptPage, type TeamAsk } from "@/lib/api";
 import { desktopShell } from "@/lib/desktop-param";
 import { useAutoGrow } from "@/lib/auto-grow";
 import {
@@ -100,13 +101,14 @@ import {
   type WorkRow,
 } from "@/lib/code-agent";
 import { deviceDecisionView } from "@/lib/device-copy";
-import { computerAgent, engineAssign, engineModel } from "@/lib/engine-models";
+import { AskTimerLine } from "@/components/needs-me/ask-timer";
+import { computerAgent, engineAssign, engineModel, roleChoiceProblem } from "@/lib/engine-models";
 import { usePersistentState } from "@/lib/prefs";
 import { addQuote, composeMessage, quoteLines, QUOTE_MAX, type AgentQuote } from "@/lib/code-quote";
 import { defaultProfile, profileAgent, quickProfile } from "@/lib/run-profiles";
-import { TEAM_OFF, isChildThread, sameTeam, teamToSend } from "@/lib/roles";
+import { TEAM_OFF, isChildThread, leadChoice, sameTeam, teamLead, teamToSend } from "@/lib/roles";
 import { traceEntries } from "@/lib/run-trace";
-import { teamPoll, teamRound, teamToolLine, teamWorking } from "@/lib/code-team";
+import { askLabel, teamPoll, teamRound, teamToolLine, teamWorking } from "@/lib/code-team";
 import { KeepPicker, refreshThreads, turnMenu, useCodeThreads, useSeenThreads } from "./agent-actions";
 import { useCodeProjects, type ThreadPlace } from "./agent-sessions";
 import { ProjectPicker, type ProjectChoice } from "./project-picker";
@@ -132,7 +134,7 @@ const NO_FOLDER_SUGGESTIONS = ["Make a page that plans next week", "Draw a diagr
 
 const MAX_MESSAGE = 8000;
 const POLL_MS = 1500;
-/** How often an open thread says it is open, so its requests stay in it (hub-api lib/code-watch.ts). */
+/** How often an open thread says it is open, so what its agent asks waits in it first (hub-api lib/code-watch.ts). */
 const WATCH_MS = 15_000;
 
 export type { AgentQuote };
@@ -154,8 +156,9 @@ function useNow(active: boolean): number {
 }
 
 /**
- * While the thread is on screen it says so every few seconds: its agent's requests are then answered
- * here and stay out of Needs me. Hidden or closed, it says so once, and they go back there.
+ * While the thread is on screen it says so every few seconds: what its agent asks meanwhile waits here for
+ * 2 minutes before it also goes to Needs me. Hidden or closed, it says so once, and an ask still held goes to
+ * Needs me shortly unless the person is on the Agents tab (hub-api workspace/ask-timers.ts).
  */
 function useThreadWatch(threadId: string | null, visible: boolean) {
   const client = useQueryClient();
@@ -180,6 +183,11 @@ function useThreadWatch(threadId: string | null, visible: boolean) {
 
 /** "This computer" reads as "this computer" inside a sentence; a computer's own name stays as it is. */
 const inSentence = (place: string) => (/^This /.test(place) ? place.toLowerCase() : place);
+/** A model as its agent names it ("copilot::gpt-6.1-terra" is gpt-6.1-terra); empty for the agent's default. */
+const modelName = (model: string | null | undefined) => {
+  const name = model?.trim().split("::").pop()?.trim() ?? "";
+  return name === "default" ? "" : name;
+};
 
 const samePlace = (a: ThreadPlace, b: ThreadPlace) => (a.deviceId ?? null) === (b.deviceId ?? null) && (a.folder ?? null) === (b.folder ?? null);
 
@@ -246,6 +254,9 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
   const asks = useMemo(() => (threadId ? (thread.data?.asks ?? []) : []), [threadId, thread.data]);
   // A thread that leads a team (docs/16 §9): its roles' threads, their reports and the round; a role's own thread has its lead.
   const team = useMemo(() => (threadId ? (thread.data?.children ?? []) : []), [threadId, thread.data]);
+  // Its roles' asks, answered here as in their own threads (docs/16 §9).
+  const teamAsks = useMemo(() => (threadId ? (thread.data?.teamAsks ?? []) : []), [threadId, thread.data]);
+  const asksHere = useMemo(() => teamAsks.map((ask) => ask.thread.id), [teamAsks]);
   const teamAtWork = teamWorking(team);
   const round = useMemo(() => teamRound(thread.data?.wakes, teamAtWork), [thread.data?.wakes, teamAtWork]);
   const lead = threadId ? (thread.data?.thread.parent ?? null) : null;
@@ -262,7 +273,7 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
   const scroller = useRef<HTMLDivElement>(null);
   const pinnedToEnd = useRef(true);
   const [contentTick, setContentTick] = useState(0);
-  const contentKey = `${turns.length}:${last?.status}:${last?.toolCalls}:${last?.progress}:${sending?.text ?? ""}:${asks.length}:${contentTick}`;
+  const contentKey = `${turns.length}:${last?.status}:${last?.toolCalls}:${last?.progress}:${sending?.text ?? ""}:${asks.length}:${teamAsks.length}:${contentTick}`;
   useEffect(() => {
     const box = scroller.current;
     if (box && pinnedToEnd.current) box.scrollTop = box.scrollHeight;
@@ -330,6 +341,15 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
   }, [editingKey]);
   useEffect(() => () => editingRef.current?.([]), []);
 
+  /** The strip's Needs you: the role's ask in this thread, brought into view and focused; its own thread when it has none here. */
+  const toAsk = (childId: string) => {
+    const card = [...(scroller.current?.querySelectorAll<HTMLElement>("[data-team-ask]") ?? [])].find((node) => node.dataset.teamAsk === childId);
+    if (!card) return onThread(childId);
+    pinnedToEnd.current = false;
+    card.scrollIntoView?.({ block: "center", behavior: document.documentElement.dataset.reduceMotion === "true" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    card.focus({ preventScroll: true });
+  };
+
   // The history rail: each message's words, a steer marked.
   const railMessages = useMemo(() => turns.filter((turn) => !turn.wake).map((turn) => ({ id: turn.id, text: splitMentions(turn.instructions ?? "").text, steer: Boolean(turn.steer) })), [turns]);
   // A thread with nothing in it yet starts as a new chat does: the box in the middle, under a question.
@@ -396,6 +416,7 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
             />
           ))}
           {sending ? <UserMessage text={sending.text} mentions={[]} steer={sending.steer} pending /> : null}
+          {threadId && teamAsks.length ? <TeamAsks asks={teamAsks} threadId={threadId} viewOnly={viewOnly} onOpen={(id) => onThread(id)} /> : null}
         </div>
       </div>
       <ThreadRail messages={railMessages} scroller={scroller} />
@@ -422,6 +443,7 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
         inject={inject}
         suggestions={!turns.length && !threadId ? (place.folder ? FOLDER_SUGGESTIONS : NO_FOLDER_SUGGESTIONS) : null}
         lastAgent={last?.provider ?? null}
+        lastModel={last?.model ?? null}
         forking={Boolean(forkFrom)}
         onCancelFork={() => setForking(null)}
         quote={quote}
@@ -430,7 +452,7 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
         above={
           // A team works only in the person's own space: a space shared with them shows none.
           threadId && teamAtWork && !viewOnly ? (
-            <TeamStrip threadId={threadId} team={team} reports={thread.data?.reports ?? []} round={round} motion={visible} onOpen={(id) => onThread(id)} />
+            <TeamStrip threadId={threadId} team={team} reports={thread.data?.reports ?? []} round={round} motion={visible} onOpen={(id) => onThread(id)} onNeeds={toAsk} asksHere={asksHere} />
           ) : null
         }
         onSend={send}
@@ -878,10 +900,31 @@ function RecordCards({ records }: { records: RecordLink[] }) {
 }
 
 /**
- * A question or permission request of the turn, answered here in one step: Allow, Allow for this run,
- * Don't allow, or an option of a question. A computer that keeps an answer to itself says so.
+ * The roles' asks in their lead's thread (docs/16 §9), as Orca shows its workers' approvals in the coordinator's chat:
+ * each answered here as in the role's own thread, the first answer anywhere counting.
  */
-function AskCard({ decision, threadId, viewOnly }: { decision: AgentDecisionRecord; threadId: string; viewOnly: boolean }) {
+function TeamAsks({ asks, threadId, viewOnly, onOpen }: { asks: TeamAsk[]; threadId: string; viewOnly: boolean; onOpen: (id: string) => void }) {
+  return (
+    <section className="team-asks" aria-labelledby={`team-asks-${threadId}`} data-testid="team-asks">
+      <h3 id={`team-asks-${threadId}`} className="team-asks-head">
+        <UsersRound size={12} className="shrink-0" aria-hidden />
+        <span className="font-medium text-ink">Your team asks</span>
+        {asks.length > 1 ? <span className="text-faint">· {asks.length}</span> : null}
+        <InfoTip label="About your team's asks" text="Your roles ask you here, as in their own threads, and an answer in either place counts once. While this thread is open they wait here; then they go to Needs me. The lead is told who waits, and never answers for you." />
+      </h3>
+      {asks.map((ask) => (
+        <AskCard key={ask.id} decision={ask} threadId={threadId} viewOnly={viewOnly} asker={{ label: askLabel(ask.role.name, ask), role: ask.role.name, threadId: ask.thread.id, title: ask.thread.title, onOpen }} />
+      ))}
+    </section>
+  );
+}
+
+/**
+ * A question or permission request of the turn, answered here in one step: Allow, Allow for this run,
+ * Don't allow, or an option of a question. A computer that keeps an answer to itself says so. `asker`: a role's
+ * ask in its lead's thread, which names the role and opens the role's own thread.
+ */
+function AskCard({ decision, threadId, viewOnly, asker }: { decision: AgentDecisionRecord; threadId: string; viewOnly: boolean; asker?: { label: string; role: string; threadId: string; title: string; onOpen: (id: string) => void } }) {
   const client = useQueryClient();
   const toast = useToast();
   const [typed, setTyped] = useState("");
@@ -895,11 +938,15 @@ function AskCard({ decision, threadId, viewOnly }: { decision: AgentDecisionReco
       // Pressing Allow here is the confirmation: a risky allow is not asked twice.
       api.decideAgent(decision.id, { decision: input.decision, scope: device ? "once" : (input.scope ?? "once"), reason: input.reason, confirmed: input.decision === "allow" && decision.detail.confirm ? true : undefined }),
     onMutate: () => {
-      client.setQueryData<Awaited<ReturnType<typeof api.codeThread>>>(["code-thread", threadId], (old) => (old ? { ...old, asks: (old.asks ?? []).filter((row) => row.id !== decision.id) } : old));
+      // It leaves the thread it was answered in and, for a role's ask, the other of its two threads.
+      for (const id of asker ? [threadId, asker.threadId] : [threadId]) {
+        client.setQueryData<Awaited<ReturnType<typeof api.codeThread>>>(["code-thread", id], (old) => (old ? { ...old, asks: (old.asks ?? []).filter((row) => row.id !== decision.id), teamAsks: old.teamAsks?.filter((row) => row.id !== decision.id) } : old));
+      }
     },
     onError: (error: Error) => toast(error.message, { tone: "error" }),
     onSettled: () => {
-      void client.invalidateQueries({ queryKey: ["code-thread", threadId] });
+      // A role's ask shows in its own thread and its lead's: every open thread reads it again.
+      void client.invalidateQueries({ queryKey: ["code-thread"] });
       void client.invalidateQueries({ queryKey: ["decisions"] });
     },
   });
@@ -909,11 +956,24 @@ function AskCard({ decision, threadId, viewOnly }: { decision: AgentDecisionReco
   const outside = decision.toolName === "outside" || decision.toolName === "outside-read";
   const push = decision.toolName === "git push";
   return (
-    <div className="agent-ask" data-testid="agent-ask" role="group" aria-label={question ? "The agent asks" : "The agent asks to"}>
+    <div className="agent-ask" data-testid="agent-ask" role="group" aria-label={asker ? asker.label : question ? "The agent asks" : "The agent asks to"} data-team-ask={asker?.threadId} tabIndex={asker ? -1 : undefined}>
+      {asker ? (
+        <div className="agent-ask-who">
+          <Hand size={12} className="shrink-0 text-warn" aria-hidden />
+          <span className="min-w-0 flex-1 truncate">
+            <span className="font-medium text-ink">{asker.label}</span>
+            {asker.title ? <span className="text-faint"> · {asker.title}</span> : null}
+          </span>
+          <button type="button" className="agent-ask-open" onClick={() => asker.onOpen(asker.threadId)} aria-label={`Open ${asker.role}'s thread`}>
+            <span className="max-sm:hidden">Open its thread</span> <ArrowUpRight size={12} aria-hidden />
+          </button>
+        </div>
+      ) : null}
       <div className="flex items-start gap-2">
         <span className="agent-ask-mark" aria-hidden>{question ? "?" : "!"}</span>
         <div className="min-w-0 flex-1">
           <div className="text-[13px] font-medium text-ink">{decision.title}</div>
+          <AskTimerLine decision={decision} className="mt-0.5 text-[11.5px] text-faint" />
           {!question && decision.detail.command ? <pre className="agent-term mt-1.5">{decision.detail.command}</pre> : null}
           {!question && decision.cwd ? <div className="mt-1 truncate font-mono text-[11.5px] text-faint">{decision.cwd}</div> : null}
         </div>
@@ -1267,6 +1327,7 @@ function Composer({
   inject,
   suggestions,
   lastAgent,
+  lastModel,
   forking,
   onCancelFork,
   quote,
@@ -1301,6 +1362,8 @@ function Composer({
   suggestions: string[] | null;
   /** The agent of the thread's latest turn: another one starts a new session with a handoff record. */
   lastAgent: string | null;
+  /** The model of the thread's latest turn, as its job keeps it. */
+  lastModel: string | null;
   /** The next message starts a new thread from a turn (Fork from here). */
   forking: boolean;
   onCancelFork: () => void;
@@ -1334,7 +1397,61 @@ function Composer({
     const ready = agents.find((row) => row.ready);
     return ready ? { provider: ready.id, model: "", effort: "default" } : null;
   }, [profile, agents]);
-  const choice = saved && isCodeEngine(saved.provider) ? saved : fallback;
+  // Tools: what was changed here, else the thread's own, else the run profile's (a new thread).
+  const [toolsChoice, setToolsChoice] = useState<string[] | null>(null);
+  const [teamChoice, setTeamChoice] = useState<TeamChoice | null>(null);
+  /** The team was changed here and is not yet the project's default. */
+  const teamChanged = useRef(false);
+  /** An agent was picked here: it wins over the lead role's for this thread. */
+  const [ownPick, setOwnPick] = useState(false);
+  /** This thread's first message went on the lead role's agent, before its turn is read back. */
+  const [leadSent, setLeadSent] = useState(false);
+  const shownThread = useRef(threadId);
+  useEffect(() => {
+    // A different thread starts from its own choices; a new one that just started keeps what was picked.
+    if (shownThread.current && shownThread.current !== threadId) {
+      setToolsChoice(null);
+      setTeamChoice(null);
+      teamChanged.current = false;
+      setOwnPick(false);
+      setLeadSent(false);
+    }
+    shownThread.current = threadId;
+  }, [threadId]);
+  const shownProject = useRef(project?.id ?? null);
+  useEffect(() => {
+    // A new thread moved to another project starts from that project's default team.
+    if (!threadId && shownProject.current !== (project?.id ?? null)) {
+      setTeamChoice(null);
+      teamChanged.current = false;
+    }
+    shownProject.current = project?.id ?? null;
+  }, [project?.id, threadId]);
+  const toolsOff = toolsChoice ?? threadToolsOff ?? profile?.toolsOff ?? [];
+  // Team: what was changed here, else the thread's own, else its project's default for a thread with no turns
+  // yet. A thread that has turns and none with a team (from before teams, its last turn in a cloud, or sent
+  // before the roles loaded) stays off. A change here becomes the project's default for its new threads,
+  // saved once: when the picker closes or the message goes (only then for a project not yet in the sidebar,
+  // which its first thread puts there).
+  const roleList = useTeamRoles(!viewOnly);
+  const codeProjects = useCodeProjects();
+  const projectTeam = project ? (codeProjects.data?.projects.find((row) => row.id === project.id)?.team ?? null) : null;
+  const team = teamChoice ?? threadTeam ?? (threadNew ? projectTeam : null) ?? TEAM_OFF;
+  // A new thread working as a team starts on its lead role's agent, model and thinking when that role names one
+  // (docs/04 §8), shown in the picker, and a team thread whose latest turn ran on it goes on with it: the thread's
+  // own choice, read from its turns, never saved as the person's pick that every thread reads. A pick here wins for
+  // the thread, and turning the team off goes back to the person's.
+  const leadRole = threadChild ? null : leadChoice(team, roleList);
+  const ranOnLead = leadRole && lastAgent
+    ? lastAgent === leadRole.provider && (!modelName(leadRole.model) || modelName(leadRole.model) === modelName(lastModel))
+    : leadSent;
+  const leadDefault = leadRole && (threadNew || ranOnLead) ? leadRole : null;
+  const leading = Boolean(leadDefault) && !ownPick;
+  const choice: AgentChoice | null = leading ? leadDefault : saved && isCodeEngine(saved.provider) ? saved : fallback;
+  const pick = (next: AgentChoice | null) => {
+    setSaved(next);
+    setOwnPick(true);
+  };
   const agent = choice ? agents.find((row) => row.id === choice.provider) ?? null : null;
   const pickerModel = choice ? modelOf(agents, choice) : null;
   const mode: Mode = savedMode ?? profile?.mode ?? "review";
@@ -1365,40 +1482,6 @@ function Composer({
           : (deviceId ?? null) !== starter.id
             ? `${cloudOffer.name} starts from ${starter.name}: pick a folder on ${starter.name}.`
             : null;
-  // Tools: what was changed here, else the thread's own, else the run profile's (a new thread).
-  const [toolsChoice, setToolsChoice] = useState<string[] | null>(null);
-  const [teamChoice, setTeamChoice] = useState<TeamChoice | null>(null);
-  /** The team was changed here and is not yet the project's default. */
-  const teamChanged = useRef(false);
-  const shownThread = useRef(threadId);
-  useEffect(() => {
-    // A different thread starts from its own choices; a new one that just started keeps what was picked.
-    if (shownThread.current && shownThread.current !== threadId) {
-      setToolsChoice(null);
-      setTeamChoice(null);
-      teamChanged.current = false;
-    }
-    shownThread.current = threadId;
-  }, [threadId]);
-  const shownProject = useRef(project?.id ?? null);
-  useEffect(() => {
-    // A new thread moved to another project starts from that project's default team.
-    if (!threadId && shownProject.current !== (project?.id ?? null)) {
-      setTeamChoice(null);
-      teamChanged.current = false;
-    }
-    shownProject.current = project?.id ?? null;
-  }, [project?.id, threadId]);
-  const toolsOff = toolsChoice ?? threadToolsOff ?? profile?.toolsOff ?? [];
-  // Team: what was changed here, else the thread's own, else its project's default for a thread with no turns
-  // yet. A thread that has turns and none with a team (from before teams, its last turn in a cloud, or sent
-  // before the roles loaded) stays off. A change here becomes the project's default for its new threads,
-  // saved once: when the picker closes or the message goes (only then for a project not yet in the sidebar,
-  // which its first thread puts there).
-  const roleList = useTeamRoles(!viewOnly);
-  const codeProjects = useCodeProjects();
-  const projectTeam = project ? (codeProjects.data?.projects.find((row) => row.id === project.id)?.team ?? null) : null;
-  const team = teamChoice ?? threadTeam ?? (threadNew ? projectTeam : null) ?? TEAM_OFF;
   const client = useQueryClient();
   const toast = useToast();
   const chooseTeam = (next: TeamChoice) => {
@@ -1441,6 +1524,12 @@ function Composer({
   const computerName = computerRow?.name ?? placeInfo.deviceName ?? "this computer";
   const online = computerRow ? computerRow.online : true;
   const where = inSentence(computerName);
+  const leadName = teamLead(team, roleList)?.name ?? "The lead";
+  const leadLabel = leadDefault ? (ENGINE_LABELS[leadDefault.provider as CodeEngine] ?? leadDefault.provider) : "";
+  // The lead role's model or thinking that agent does not take there: said, as the server would refuse it, never dropped.
+  const leadModelProblem = leading && leadDefault && agent?.ready && isCodeEngine(leadDefault.provider)
+    ? roleChoiceProblem({ name: leadName, label: agent.label, where, agent: computerAgent(leadDefault.provider, subscriptions.data, deviceId, device?.capabilities), model: leadDefault.model, effort: leadDefault.effort })
+    : null;
   const blocker = viewOnly
     ? "View only: the space's owner sends messages here."
     : !places.length && !placesLoading
@@ -1449,9 +1538,14 @@ function Composer({
         ? cloudBlocker
         : !agents.some((row) => row.ready) && subscriptions.data
           ? `No coding agent is signed in on ${where}.`
-          : agent && !agent.ready
-            ? `${agent.label} is ${agent.note} on ${where}.`
-            : null;
+          : leading && leadDefault && !agent?.ready && subscriptions.data
+            ? // The lead role's agent is not there: said, never swapped for another.
+              `${leadName} leads on ${agent?.label ?? leadLabel}, which is ${agent?.note || "not set up"} on ${where}. Pick another agent here.`
+            : leadModelProblem
+              ? `${leadModelProblem} Pick another agent here.`
+              : agent && !agent.ready
+                ? `${agent.label} is ${agent.note} on ${where}.`
+                : null;
   // A turn in an agent's cloud takes no steer: it goes on there (stop following it to send another now).
   const cloudLive = Boolean(live?.cloudAgent);
   // An offline computer keeps the message queued until it is back: a note, not a stop.
@@ -1524,6 +1618,9 @@ function Composer({
     };
     setText("");
     setQuotes([]);
+    // The thread's next messages stay on the lead role's agent: its turns say so once read, and the person's own
+    // pick, which every thread reads, stays as it is.
+    if (leading) setLeadSent(true);
     if (sendsTeam) {
       // The thread shows what this turn carries until it reads it back.
       if (!teamChoice) setTeamChoice(team);
@@ -1677,8 +1774,8 @@ function Composer({
                 <Cloud size={12} aria-hidden /> <span className="max-md:hidden">{cloudOn ? cloudOffer.name : "Cloud"}</span>
               </button>
             ) : null}
-            <AgentPicker value={choice} onChange={(next) => setSaved(next)} agents={agents} label="Agent and model" compact />
-            {choice ? <TuningPicker value={choice} model={pickerModel} onChange={(next) => setSaved(next)} label="Thinking and context" compact /> : null}
+            <AgentPicker value={choice} onChange={pick} agents={agents} label="Agent and model" compact />
+            {choice ? <TuningPicker value={choice} model={pickerModel} onChange={pick} label="Thinking and context" compact /> : null}
             {working && composed ? (
               <>
                 <button type="button" className="agent-chip" onClick={() => void send("replace")} disabled={!canSend} title="Stop what it is doing and send this instead (Ctrl+Enter)" aria-label="Stop and send">

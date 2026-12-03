@@ -27,10 +27,14 @@ export const JOB_ENDED = ["succeeded", "failed", "cancelled", "interrupted", "bl
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
-/** Why a request that is no longer pending cannot be answered, in words for the person. */
-export function closedRefusal(row: Pick<AgentDecision, "status" | "reason">): string {
+/**
+ * Why a request that is no longer pending cannot be answered, in words for the person. One Ensemble
+ * answered because nobody did (workspace/ask-timers.ts) says what it picked.
+ */
+export function closedRefusal(row: Pick<AgentDecision, "status" | "reason"> & Partial<Pick<AgentDecision, "scope" | "autoChoice">>): string {
   if (row.status === "expired") return row.reason === WORK_ENDED ? ENDED_WITH_WORK : "The tool stopped waiting. It showed its own prompt instead.";
   if (row.status === "settled") return row.reason ?? "Already answered in the tool.";
+  if (row.scope === "auto") return row.autoChoice ? `Ensemble already answered: ${row.autoChoice.replace(/\s*\(recommended\)$/i, "")} (the agent's recommendation).` : "Ensemble already answered: the agent chooses.";
   return "Already answered.";
 }
 
@@ -221,7 +225,25 @@ export function publicDecision(row: AgentDecision) {
     requestedAt: row.requestedAt.toISOString(),
     decidedAt: row.decidedAt?.toISOString() ?? null,
     expiresAt: row.expiresAt.toISOString(),
+    // Where it waits and when Ensemble answers it (workspace/ask-timers.ts).
+    holdUntil: row.holdUntil?.toISOString() ?? null,
+    surfacedAt: row.surfacedAt?.toISOString() ?? null,
+    decideAt: row.decideAt?.toISOString() ?? null,
+    recommendedByAgent: row.recommendedByAgent,
+    autoDecidedAt: row.autoDecidedAt?.toISOString() ?? null,
+    autoChoice: row.autoChoice,
   };
+}
+
+/**
+ * What a paired computer reads of its question's answer (`GET /api/devices/self/decisions/:id`).
+ * Ensemble's own answer goes as a one-time answer, which every computer's Ensemble applies
+ * (remote/policy.ts `judgeAnswer`), with `auto: true`.
+ */
+export function deviceDecision(row: AgentDecision) {
+  const shown = publicDecision(row);
+  // `auto` tells a computer's Ensemble that nobody answered, so its agent hears the pick is not the person's; an older one ignores it.
+  return shown.scope === "auto" ? { ...shown, scope: "once", auto: true } : shown;
 }
 
 /** Resolves when the decision leaves pending, or after timeoutMs with the current row. */

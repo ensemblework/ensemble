@@ -286,7 +286,7 @@ test("in a space shared with you there is no team to choose: no Team picker, and
 });
 
 /** Assign for a task with the run profile given: what it sends, and the Team row's state. */
-async function assignWith(input: { profile: Record<string, unknown>; capabilities?: Record<string, unknown>; projectFolder?: string | null; serverRunner?: boolean; projects?: Promise<void> }, check: (helpers: { row: () => HTMLElement | null; button: (text: string) => HTMLButtonElement | undefined; sent: Array<{ path: string; body: Record<string, unknown> }> }) => Promise<void>) {
+async function assignWith(input: { profile: Record<string, unknown>; capabilities?: Record<string, unknown>; projectFolder?: string | null; serverRunner?: boolean; projects?: Promise<void>; roles?: RoleRecord[] }, check: (helpers: { row: () => HTMLElement | null; button: (text: string) => HTMLButtonElement | undefined; sent: Array<{ path: string; body: Record<string, unknown> }> }) => Promise<void>) {
   const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
   const sent: Array<{ path: string; body: Record<string, unknown> }> = [];
   const profile = RunProfile.parse({ id: "p1", name: "Default", engine: "claude-code", deviceId: "device-1", team: { on: true, roleIds: ["lead", "b"] }, ...input.profile });
@@ -301,7 +301,7 @@ async function assignWith(input: { profile: Record<string, unknown>; capabilitie
     if (path === "/api/tasks/task-1") return json({ task: { id: "task-1", title: "Add retries to the API client", status: "todo", complexity: "medium", projectId: "project-1" } });
     if (path === "/api/devices") return json({ serverRunner: input.serverRunner ?? false, devices: [{ id: "device-1", name: "Studio Mac", platform: "macos", appVersion: "cli-0.9.0", capabilities: { engines: [...CODE_ENGINES], ...(input.capabilities ?? { codeAgent: 2, team: 1 }) }, folders: ["app"], online: true, lastSeenAt: null, createdAt: at }] });
     if (path === "/api/subscriptions") return json({ preferred: null, computers: [{ id: "device-1", name: "Studio Mac", platform: "macos", local: false, online: true, lastSeenAt: null, appVersion: "cli-0.9.0", ready: true, agents: [CLAUDE, CODEX] }] });
-    if (path === "/api/roles") return json({ roles: ROLES });
+    if (path === "/api/roles") return json({ roles: input.roles ?? ROLES });
     if (path === "/api/agent/projects") {
       await input.projects;
       return json({ projects: input.projectFolder === undefined ? [] : [{ id: "project-1", name: "App", folder: input.projectFolder, deviceId: "device-1", team: null, threads: 0, at }] });
@@ -445,4 +445,33 @@ test("Settings › a run profile's Team is off with the reason where the profile
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+
+const LED = [role("lead", "Orchestrator", { leads: true, agent: "claude-code", model: "opus" }), ...ROLES.slice(1)];
+const agentField = () => document.querySelector<HTMLElement>('[data-testid="assign-agent"] [data-picker="agent"]')?.textContent ?? "";
+const assigned = async (sent: Array<{ path: string; body: Record<string, unknown> }>) => {
+  await assignNow();
+  return sent.find((call) => call.path === "/api/agent/assign")?.body;
+};
+
+test("Assign on Auto with the team on leads on the lead role's agent: the picker says so, and the run goes as Auto for the server to check", async () => {
+  await assignWith({ profile: { engine: "ensemble", place: { kind: "folder", label: "app", path: "/work/app" } }, roles: LED }, async ({ sent }) => {
+    assert.match(agentField(), /Auto · Orchestrator role → Claude Code · Opus 5\.5/);
+    const body = await assigned(sent);
+    assert.deepEqual([body?.engine, body?.model, body?.team], ["ensemble", undefined, { on: true, roleIds: ["lead", "b"] }]);
+  });
+  // Without a lead role's agent, Auto is the task's tier as before.
+  await assignWith({ profile: { engine: "ensemble", place: { kind: "folder", label: "app", path: "/work/app" } } }, async () => {
+    assert.match(agentField(), /Auto · Medium task →/);
+  });
+});
+
+test("Assign on Auto with a team that cannot work on this run names the lead role's agent it shows, rather than another", async () => {
+  // Its own checkout gives a team no folder: the run goes alone, on the agent the picker showed.
+  await assignWith({ profile: { engine: "ensemble" }, roles: LED }, async ({ sent }) => {
+    assert.match(agentField(), /Orchestrator role → Claude Code · Opus 5\.5/);
+    const body = await assigned(sent);
+    assert.deepEqual([body?.engine, body?.model, body?.team], ["claude-code", "opus", undefined]);
+  });
 });

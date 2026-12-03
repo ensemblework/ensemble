@@ -20,6 +20,8 @@ import {
   teamPacket,
   teamSpecOf,
   teamSlotsFull,
+  teamWaitingOf,
+  WAITING_MAX,
   wakeDecision,
   wakeMessage,
   type ChildThread,
@@ -205,6 +207,22 @@ test("a claim carries a turn's team, and the computer keeps it on its own copy o
   assert.equal(kept.teamStep, true);
   assert.equal(teamSpecOf({ chat: true }), null);
   assert.deepEqual(teamContextOf({ role: { name: "no id" } }), {}, "a team this computer cannot read is left out");
+});
+
+test("a claim's waiting roles are read row by row: a row this computer cannot read drops alone, and the team stays", () => {
+  const leadContext = lead();
+  const roles = teamSpecOf(leadContext)!.roles;
+  const row = (over: Record<string, unknown> = {}) => ({ role: "Builder", thread: "t-1", kind: "permission", text: "Install the packages (npm install)", ...over });
+  const newer = { roles, waiting: [row(), row({ kind: "form" }), row({ thread: "t-2", text: "x".repeat(900) }), row({ role: "Reviewer", thread: "t-3", kind: "question", text: "Which table?" })] };
+  const kept = teamContextOf(newer);
+  assert.deepEqual(kept.teamRoles, leadContext.teamRoles, "the roles stay");
+  assert.deepEqual(teamWaitingOf(kept).map((one) => one.thread), ["t-1", "t-3"]);
+  assert.deepEqual(teamContextOf({ roles, waiting: "not a list" }), { teamRoles: leadContext.teamRoles });
+  const many = teamContextOf({ roles, waiting: Array.from({ length: 20 }, (_, index) => row({ thread: `t-${index}` })) });
+  assert.equal(teamWaitingOf(many).length, WAITING_MAX);
+  assert.equal(teamWaitingOf({ teamWaiting: [row(), { role: "Builder" }] }).length, 1, "the job's own copy reads the same way");
+  const child = { role: { id: "r1", slug: "builder", name: "Builder", leadTaskId: "t1" }, waiting: [row()] };
+  assert.equal(teamContextOf(child).teamWaiting, undefined, "a role's own turn never keeps them");
 });
 
 test("the lead's catalog lists each role it hands work to; its own role's instructions say how to run the team", () => {

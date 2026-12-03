@@ -142,6 +142,43 @@ test("the strip has one row per role's thread, with its state, where it runs, it
   }
 });
 
+test("in a lead's thread, Needs you goes to the role's ask there; the row and Open still open its thread", async () => {
+  const fake = server();
+  const opened: string[] = [];
+  const needs: string[] = [];
+  const view = await mount(<TeamStrip threadId={LEAD} team={TEAM} reports={REPORTS} round={{ round: 2, max: 30 }} motion={false} onOpen={(id) => opened.push(id)} onNeeds={(id) => needs.push(id)} asksHere={["c-t"]} />);
+  try {
+    const row = [...view.host.querySelectorAll<HTMLElement>('[data-testid="team-row"]')].find((node) => node.dataset.state === "needs_you")!;
+    const button = row.querySelector<HTMLButtonElement>(".team-needs")!;
+    assert.equal(button.getAttribute("aria-label"), "Tester needs you: answer here");
+    assert.equal(button.getAttribute("title"), "Answer here: May it start the dev server on port 3000?");
+    await view.click(button);
+    await view.click(row.querySelector('button[aria-label="Open Tester\'s thread"]'));
+    assert.deepEqual([needs, opened], [["c-t"], ["c-t"]]);
+  } finally {
+    await view.done();
+    fake.restore();
+  }
+});
+
+test("a role that needs you with no card in the lead's thread says Needs you opens its thread, and opens it", async () => {
+  const fake = server();
+  const opened: string[] = [];
+  const needs: string[] = [];
+  const view = await mount(<TeamStrip threadId={LEAD} team={TEAM} reports={REPORTS} round={{ round: 2, max: 30 }} motion={false} onOpen={(id) => opened.push(id)} onNeeds={(id) => needs.push(id)} asksHere={["c-b"]} />);
+  try {
+    const row = [...view.host.querySelectorAll<HTMLElement>('[data-testid="team-row"]')].find((node) => node.dataset.state === "needs_you")!;
+    const button = row.querySelector<HTMLButtonElement>(".team-needs")!;
+    assert.equal(button.getAttribute("aria-label"), "Tester needs you: open its thread");
+    assert.equal(button.getAttribute("title"), "Open its thread: May it start the dev server on port 3000?");
+    await view.click(button);
+    assert.deepEqual([needs, opened], [[], ["c-t"]], "its own thread, never an ask that is not here");
+  } finally {
+    await view.done();
+    fake.restore();
+  }
+});
+
 test("many roles: finished ones fold into one row that opens, and the rows scroll in the strip", async () => {
   const fake = server();
   const done = ["Planner", "Writer", "Linter"].map((name, index) => child(`c-d${index}`, name, `d${index}`, { state: "done", agent: null, model: null, lastLine: "Done" }));

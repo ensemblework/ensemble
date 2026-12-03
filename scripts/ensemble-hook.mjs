@@ -212,7 +212,10 @@ export function answeredInput(payload, answers) {
   return { ...(payload.tool_input ?? {}), answers };
 }
 
-/** The PreToolUse reply for an engine run: Ensemble's verdict, or the answered questions as the tool's new input. */
+/**
+ * The PreToolUse reply for an engine run: Ensemble's verdict, or the answered questions as the tool's new input.
+ * A `note` with an allow (nobody answered a question, so Ensemble picked) reaches the agent as `additionalContext`.
+ */
 export function engineOutput(verdict) {
   if (verdict?.decision === "allow") {
     return {
@@ -221,6 +224,7 @@ export function engineOutput(verdict) {
         permissionDecision: "allow",
         permissionDecisionReason: "Allowed by this run's settings in Ensemble.",
         ...(verdict.updatedInput ? { updatedInput: verdict.updatedInput } : {}),
+        ...(typeof verdict.note === "string" && verdict.note ? { additionalContext: verdict.note } : {}),
       },
     };
   }

@@ -17,7 +17,6 @@ import { loadSettings } from "../lib/settings.js";
 import { NODE_TOOL_DECISION } from "./device-tool-decisions.js";
 import { RUN_DECISION_CARD } from "./run-decisions.js";
 import { canAnswerDecision, closeStaleRunDecisions } from "../lib/decisions.js";
-import { withoutWatchedThreads } from "../lib/code-watch.js";
 import { waitingTaskIds } from "../lib/needs-me.js";
 import { ON_BOARD } from "../lib/node-tasks.js";
 import { isGuestIn } from "../sharing/context.js";
@@ -72,13 +71,18 @@ export function agentLabel(engine: string | null | undefined): string | null {
   return isCodeEngine(engine) ? ENGINE_LABELS[engine] : null;
 }
 
-/** Where a request comes from: the session's agent, folder and computer, and the node it works for. */
+/**
+ * Where a request comes from: the session's agent, folder and computer, and the node it works for; for a role's thread
+ * of a team (docs/16 §9), the role and its lead's thread, where the person answers the team's asks.
+ */
 export type SessionOrigin = {
   agent: string | null;
   folder: string | null;
   computer: string | null;
   task: { id: string; title: string } | null;
   node: { slug: string; name: string; roomId: string; room: string | null; url: string | null } | null;
+  role?: string | null;
+  lead?: { id: string; title: string } | null;
 };
 
 /** The last part of a repository's address, as a folder name. */
@@ -96,7 +100,7 @@ export async function sessionOrigins(prisma: PrismaClient, spaceId: string, jobI
   const [jobs, runs] = await Promise.all([
     prisma.workspaceJob.findMany({
       where: { id: { in: ids }, userId: spaceId },
-      select: { id: true, provider: true, folderLabel: true, repoUrl: true, taskId: true, task: { select: { title: true } }, device: { select: { name: true } } },
+      select: { id: true, provider: true, folderLabel: true, repoUrl: true, taskId: true, task: { select: { title: true, parentTaskId: true } }, device: { select: { name: true } } },
     }),
     prisma.nodeRun.findMany({ where: { jobId: { in: ids }, userId: spaceId }, select: { jobId: true, nodeId: true, roomId: true, messageId: true, settings: true } }),
   ]);
@@ -104,6 +108,14 @@ export async function sessionOrigins(prisma: PrismaClient, spaceId: string, jobI
     ? await Promise.all([
         prisma.nodeAgent.findMany({ where: { id: { in: runs.map((row) => row.nodeId) } }, select: { id: true, slug: true, name: true } }),
         prisma.nodeRoom.findMany({ where: { id: { in: runs.map((row) => row.roomId) } }, select: { id: true, title: true } }),
+      ])
+    : [[], []];
+  // A role's thread of a team: its role, from its run, and its lead's thread.
+  const children = jobs.filter((job) => job.task.parentTaskId);
+  const [roles, leads] = children.length
+    ? await Promise.all([
+        prisma.workspaceJob.findMany({ where: { id: { in: children.map((job) => job.id) } }, select: { id: true, context: true } }),
+        prisma.task.findMany({ where: { id: { in: [...new Set(children.map((job) => job.task.parentTaskId!))] }, userId: spaceId, deletedAt: null }, select: { id: true, title: true } }),
       ])
     : [[], []];
   const site = nodeWebOrigin();
@@ -118,6 +130,9 @@ export async function sessionOrigins(prisma: PrismaClient, spaceId: string, jobI
       folder: text(job.folderLabel) ?? repoName(job.repoUrl),
       computer: text(job.device?.name),
       task: { id: job.taskId, title: job.task.title },
+      ...(job.task.parentTaskId
+        ? { role: text(record(record(roles.find((row) => row.id === job.id)?.context).role).name), lead: leads.find((row) => row.id === job.task.parentTaskId) ?? null }
+        : {}),
       node:
         run && node
           ? {
@@ -163,18 +178,19 @@ export const HUB_DECISION_LIMIT = 500;
 
 /**
  * Requests the Hub's Needs me lists (`GET /api/decisions?surface=hub`), oldest first: a node's own
- * requests stay on Node, and someone a space is shared with sees its runs' questions, not the owner's
- * own editors' prompts.
+ * requests stay on Node, someone a space is shared with sees its runs' questions, not the owner's
+ * own editors' prompts, and an ask still held in its Code tab thread waits there (workspace/ask-timers.ts).
  */
 export async function hubDecisionRows(prisma: PrismaClient, userId: string): Promise<AgentDecision[]> {
   await closeStaleRunDecisions(prisma, userId);
+  const now = new Date();
   // A request past its time is closed on the next sweep: it no longer waits.
   const rows = await prisma.agentDecision.findMany({
-    where: { userId, status: "pending", expiresAt: { gt: new Date() }, ...hubDecisionsWhere(), ...(isGuestIn(userId) ? { source: "ensemble" } : {}) },
+    where: { userId, status: "pending", expiresAt: { gt: now }, OR: [{ holdUntil: null }, { holdUntil: { lte: now } }], ...hubDecisionsWhere(), ...(isGuestIn(userId) ? { source: "ensemble" } : {}) },
     orderBy: { requestedAt: "asc" },
     take: HUB_DECISION_LIMIT,
   });
-  return withoutWatchedThreads(userId, await withoutHiddenNodeRequests(prisma, userId, rows));
+  return withoutHiddenNodeRequests(prisma, userId, rows);
 }
 
 /** How many of those requests wait for this person: the ones only someone else can answer show, but do not count. */

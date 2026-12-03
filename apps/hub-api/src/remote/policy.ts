@@ -186,7 +186,7 @@ export function riskOf(row: Pick<LocalDecision, "toolName">): "ordinary" | "high
 export type AnswerVerdict =
   | { kind: "wait" }
   | { kind: "stop"; why: string }
-  | { kind: "apply"; decision: "allow" | "deny"; reason: string | null; scope?: "session" }
+  | { kind: "apply"; decision: "allow" | "deny"; reason: string | null; scope?: "session"; auto?: true }
   | { kind: "refuse"; why: string };
 
 /** A permission the web may answer "for this run": it becomes a rule of that run here. A push is confirmed each time. */
@@ -198,6 +198,8 @@ export function takesRunAnswer(local: Pick<LocalDecision, "event" | "toolName">)
  * A hosted answer is applied only to the question the Mac asked: the same
  * hosted id, the same action, still pending here, once or (a permission) for
  * this run, and a tier a phone may answer. First answer wins, on the Mac or the phone.
+ * `auto`: the web answered a question because nobody did; it is applied as Ensemble's
+ * own answer here too, so the agent hears it was not the person's.
  */
 export function judgeAnswer(input: { askedId: string; hash: string; risk: "ordinary" | "high"; local: LocalDecision | null; answer: HostedAnswer; acceptWeb?: boolean }): AnswerVerdict {
   const { answer, local } = input;
@@ -209,15 +211,17 @@ export function judgeAnswer(input: { askedId: string; hash: string; risk: "ordin
   if (answer.actionHash && answer.actionHash !== input.hash) return { kind: "refuse", why: "The answer was for a different action." };
   const forRun = answer.scope === "session" && takesRunAnswer(local);
   if (answer.scope && answer.scope !== "once" && !forRun) return { kind: "refuse", why: `A remote answer is for this question only, not “${answer.scope}”.` };
+  if (answer.auto && (local.event !== "question" || forRun)) return { kind: "refuse", why: "Ensemble answers only a question for you, once." };
   const scope = forRun ? { scope: "session" as const } : {};
-  if (answer.decision === "deny") return { kind: "apply", decision: "deny", reason: null, ...scope };
+  const auto = answer.auto ? { auto: true as const } : {};
+  if (answer.decision === "deny") return { kind: "apply", decision: "deny", reason: null, ...scope, ...auto };
   if (input.risk === "high" && !input.acceptWeb) return { kind: "refuse", why: "This computer accepts this answer only on the computer." };
   if (local.event !== "question") return { kind: "apply", decision: "allow", reason: null, ...scope };
   const options = decisionOptions(local);
   const custom = detailOf(local).allowCustom === true;
   const reason = answer.reason?.slice(0, 500) ?? null;
   if (reason !== null && options.length && !custom && !options.includes(reason)) return { kind: "refuse", why: "The answer was not one of the choices the Mac offered." };
-  return { kind: "apply", decision: "allow", reason };
+  return { kind: "apply", decision: "allow", reason, ...auto };
 }
 
 const HOME = homedir();

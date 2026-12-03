@@ -38,6 +38,7 @@ import { forkOf } from "../workspace/sessions.js";
 import { PacketSummarySchema } from "../workspace/turn-packet.js";
 import { binStart, deleteFromBin, restoreTeam } from "../workspace/thread-bin.js";
 import { stopJob } from "../workspace/worker.js";
+import { leftCode } from "../workspace/ask-timers.js";
 import { card, onCurrentDevices } from "./agents.js";
 
 /** The run event that records where a turn's reply was kept. */
@@ -234,7 +235,7 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
       const list = (saved.get(event.jobId) ?? []).filter((row) => !(row.kind === place.kind && row.id === place.id));
       saved.set(event.jobId, [...list, place]);
     }
-    // The thread's own requests: it answers them in place while open (lib/code-watch.ts).
+    // The thread's own requests, answered in place; asked while the person is here, they wait here first (workspace/ask-timers.ts).
     const asks = jobs.length
       ? await prisma.agentDecision.findMany({ where: { userId: request.userId, status: "pending", sessionId: { in: jobs.map((job) => job.id) }, expiresAt: { gt: new Date() } }, orderBy: { requestedAt: "asc" }, take: 20 })
       : [];
@@ -253,6 +254,8 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
       children: team?.children ?? [],
       plan: team?.plan ?? null,
       reports: team?.reports ?? [],
+      // The roles' asks waiting for the person, answered here as in their own threads (roles/team-run.ts `TeamAsk`).
+      teamAsks: team?.asks ?? [],
       ...(team ? { wakes: team.wakes } : {}),
     };
   });
@@ -293,22 +296,33 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(204).send();
   });
 
-  /** The thread is open on a screen now: its requests are answered there, not in Needs me (lib/code-watch.ts). */
+  /**
+   * The thread is open on a screen now: what its agent asks meanwhile, and a lead's roles, waits here first. Closed:
+   * its asks held here go to Needs me shortly unless the person is still on the Agents tab or on another thread that
+   * shows them, a role's thread or its lead's (`watchingAsk` in workspace/ask-timers.ts).
+   */
   app.post("/api/agent/threads/:id/watch", async (request, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     const { open } = z.object({ open: z.boolean().default(true) }).parse(request.body ?? {});
     const thread = await prisma.task.findFirst({ where: { id, userId: request.userId, deletedAt: null, sourceRef: { startsWith: CODE_THREAD_PREFIX } }, select: { id: true } });
     if (!thread) return reply.code(404).send({ error: "That thread is gone." });
-    const changed = await (open ? watchThread(request.userId, id) : unwatchThread(request.userId, id)).catch(() => false);
-    // Needs me reads again when the thread opens or closes: its requests leave it or come back.
-    if (changed) sseHub.publish(request.userId, { event: "decision", data: { thread: id, watched: open } });
+    await (open ? watchThread(request.userId, id) : unwatchThread(request.userId, id)).catch(() => false);
+    if (!open) leftCode(prisma, request.userId);
     return reply.code(204).send();
   });
 
-  /** The Code tab is in front of the person (`present`), or no longer: a thread's finished turn then notifies or not (lib/code-watch.ts). */
+  /**
+   * One browser tab of Code is in front of the person (`present`), or no longer, by its own `tab` id: the Agents
+   * tab (`surface: "agents"`) or a folder's editor window. Any tab quiets a thread's finished turn; only the
+   * Agents tab holds a thread's ask there first, and leaving it moves held asks to Needs me shortly
+   * (lib/code-watch.ts, workspace/ask-timers.ts).
+   */
   app.post("/api/agent/code-presence", async (request, reply) => {
-    const { present } = z.object({ present: z.boolean().default(true) }).parse(request.body ?? {});
-    await markCodePresent(request.userId, present).catch(() => undefined);
+    const { present, tab, surface } = z
+      .object({ present: z.boolean().default(true), tab: z.string().regex(/^[\w-]{1,64}$/).default("page"), surface: z.enum(["agents", "editor"]).default("agents") })
+      .parse(request.body ?? {});
+    await markCodePresent(request.userId, present, tab, surface).catch(() => undefined);
+    if (!present) leftCode(prisma, request.userId);
     return reply.code(204).send();
   });
 

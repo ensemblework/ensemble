@@ -10,7 +10,9 @@ import { SkeletonRows, Tag } from "@/components/ui";
 import { api, ApiError, type AgentDecisionRecord, type SessionOrigin } from "@/lib/api";
 import { deviceDecisionView } from "@/lib/device-copy";
 import { relative } from "@/lib/format";
+import { askLabel } from "@/lib/code-team";
 import { inputFields, leftLabel, toolVerb } from "@/lib/needs-me";
+import { AskTimerLine } from "./ask-timer";
 
 const SOURCE: Record<string, { label: string; tone: "blue" | "purple" | "orange" | "gray" }> = {
   cursor: { label: "Cursor", tone: "blue" },
@@ -84,6 +86,31 @@ function useAnswer(decision: AgentDecisionRecord, after?: (input: Answer) => voi
   return { answer, busy: mutation.isPending };
 }
 
+/**
+ * Who asks and where to answer, in a card's head: the agent's question or request, or for a role of a team ("Reviewer
+ * asks", docs/16 §9) the role, with a link to its lead's thread, where the team's asks are answered; else the task.
+ */
+function AskHead({ decision, fallback }: { decision: AgentDecisionRecord; fallback: string }) {
+  const origin = decision.origin;
+  const question = decision.event === "question";
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Tag tone="purple">{origin?.agent ?? fallback}</Tag>
+      <span className="text-[12px] text-muted" data-testid={origin?.role ? "ask-role" : undefined}>{origin?.role ? askLabel(origin.role, decision) : question ? "has a question" : `wants to ${toolVerb(decision.toolName)}`}</span>
+      <span className="text-[12px] text-muted">· {relative(decision.requestedAt)}</span>
+      {origin?.lead ? (
+        <Link href={`/code?view=agent&thread=${encodeURIComponent(origin.lead.id)}`} className="truncate text-[12px] text-accent hover:underline" aria-label={`Open the lead's thread, ${origin.lead.title}`} data-testid="ask-lead">
+          {origin.lead.title}
+        </Link>
+      ) : decision.detail.taskId && !decision.detail.deviceId ? (
+        <Link href={`/tasks/${decision.detail.taskId}`} className="truncate text-[12px] text-accent hover:underline">
+          {decision.detail.taskTitle ?? "Open task"}
+        </Link>
+      ) : null}
+    </div>
+  );
+}
+
 /** A question or a commit/push approval from a task Ensemble itself is running. */
 function EnsembleCard({ decision }: { decision: AgentDecisionRecord }) {
   const client = useQueryClient();
@@ -101,18 +128,10 @@ function EnsembleCard({ decision }: { decision: AgentDecisionRecord }) {
   const program = decision.toolName.startsWith("program:");
   return (
     <div className="tile rounded-lg bg-panel p-4" data-testid="ensemble-decision">
-      <div className="flex flex-wrap items-center gap-2">
-        <Tag tone="purple">{decision.origin?.agent ?? "Ensemble agent"}</Tag>
-        <span className="text-[12px] text-muted">{question ? "has a question" : `wants to ${toolVerb(decision.toolName)}`}</span>
-        <span className="text-[12px] text-muted">· {relative(decision.requestedAt)}</span>
-        {decision.detail.taskId ? (
-          <Link href={`/tasks/${decision.detail.taskId}`} className="truncate text-[12px] text-accent hover:underline">
-            {decision.detail.taskTitle ?? "Open task"}
-          </Link>
-        ) : null}
-      </div>
+      <AskHead decision={decision} fallback="Ensemble agent" />
       <SessionLine origin={decision.origin} />
       <div className="mt-1.5 text-[15px] font-semibold">{decision.title}</div>
+      <AskTimerLine decision={decision} />
       {!question && decision.detail.command ? (
         <pre className="mt-2 overflow-auto whitespace-pre-wrap rounded-md border border-line bg-raised p-2.5 font-mono text-[12.5px]">{decision.detail.command}</pre>
       ) : null}
@@ -221,14 +240,11 @@ function DeviceCard({ decision }: { decision: AgentDecisionRecord }) {
   // Pressing Allow is the confirmation a risky allow needs: one step, never asked twice.
   const allow = (reason?: string) => decide.answer({ decision: "allow", scope: view.scope, reason, confirmed: needsConfirm || undefined });
   return (
-    <div className="tile rounded-lg bg-panel p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <Tag tone="purple">{decision.origin?.agent ?? computer}</Tag>
-        <span className="text-[12px] text-muted">{decision.event === "question" ? "has a question" : `wants to ${toolVerb(decision.toolName)}`}</span>
-        <span className="text-[12px] text-muted">· {relative(decision.requestedAt)}</span>
-      </div>
+    <div className="tile rounded-lg bg-panel p-4" data-testid="device-decision">
+      <AskHead decision={decision} fallback={computer} />
       <SessionLine origin={decision.origin} />
       <div className="mt-1.5 text-[15px] font-semibold">{decision.title}</div>
+      <AskTimerLine decision={decision} />
       {decision.detail.command ? <pre className="mt-2 overflow-auto whitespace-pre-wrap rounded-md border border-line bg-raised p-2.5 font-mono text-[12.5px]">{decision.detail.command}</pre> : null}
       {view.kind === "approve-on-computer" ? (
         <div className="mt-3 rounded-md border border-line bg-raised px-3 py-2 text-[13px] text-muted">

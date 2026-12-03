@@ -116,7 +116,11 @@ export const AgentRole = z.object({
   effort: z.string().nullable(),
   mode: AgentRoleMode,
   canEdit: z.boolean(),
-  /** The lead's own role: in a team, the thread's agent plans with its instructions and skills and is never handed work. Agent, model, mode and canEdit do not apply. */
+  /**
+   * The lead's own role: in a team, the thread's agent plans with its instructions and skills and is never handed work. Its
+   * agent, model and effort are what the lead runs on when the person names none (a new team thread, a team run on Auto);
+   * mode and canEdit do not apply.
+   */
   leads: z.boolean(),
   /** The catalog role it was made from. */
   templateId: z.string().nullable(),

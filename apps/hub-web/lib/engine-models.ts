@@ -97,6 +97,27 @@ export function engineAssign(
   return { ...base, ...(effort ? { reasoningEffort: effort } : {}), ...(context ? { contextTier: context } : {}), ...(fast ? { fast: true } : {}) };
 }
 
+/**
+ * Why a role's model or thinking level cannot run with its agent on that computer, in the server's words
+ * (`roleTargetProblem`, apps/hub-api roles/orchestration.ts), or null: a model the agent does not list there, or a
+ * level the model does not take, which `engineAssign` would leave out without a word. `agent`: the agent as that
+ * computer found it; null when it did not report it (its sign-in is checked apart).
+ */
+export function roleChoiceProblem(input: { name: string; label: string; where: string; agent: SubscriptionAgent | null; model: string; effort: string }): string | null {
+  const { agent, name, label, where } = input;
+  if (!agent) return null;
+  const named = input.model.trim().split("::").pop()?.trim() ?? "";
+  const model = named === "default" ? "" : named;
+  const listed = model ? agent.models.find((row) => row.id === model || row.aliases?.includes(model)) : (agent.models.find((row) => row.isDefault) ?? null);
+  if (model && agent.models.length && !agent.typedModels && !listed) return `${name} runs on ${label} with ${model}, which ${label} on ${where} does not offer.`;
+  const effort = input.effort.trim();
+  const efforts: string[] = listed?.efforts?.length ? listed.efforts : (agent.efforts ?? []);
+  if (effort && effort !== "default" && efforts.length && !efforts.includes(effort)) {
+    return `${name} runs ${model || label} at ${effort} effort, which ${label} on ${where} does not take for it (it takes ${efforts.join(", ")}).`;
+  }
+  return null;
+}
+
 export function effortName(level: string): string {
   return EFFORT_LABEL[level as EffortLevel] ?? level;
 }

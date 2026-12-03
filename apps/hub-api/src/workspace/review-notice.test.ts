@@ -22,3 +22,13 @@ test("a Code thread's finished turn does not notify while the person is on the C
   assert.equal(made[0]!.title, "Agent needs you: Fix login redirect bug");
   assert.equal(made[0]!.url, "/code?view=agent&thread=5f1c2a7c-5b3c-4f4e-9a21-3d1c2b4a5e6f", "it opens the thread, not its hidden task");
 });
+
+test("the set of a person's Code tab ids runs out on its own, so ids of closed tabs do not pile up", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const { markCodePresent } = await import("../lib/code-watch.js");
+  const { redis } = await import("../lib/redis.js");
+  for (const tab of ["tab-1", "tab-2", "tab-3"]) await markCodePresent("user-ines", true, tab);
+  assert.equal((await redis.smembers("code:present-tabs:user-ines")).length, 3);
+  t.mock.timers.tick(121_000);
+  assert.deepEqual(await redis.smembers("code:present-tabs:user-ines"), []);
+});

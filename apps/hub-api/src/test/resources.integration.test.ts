@@ -737,6 +737,14 @@ test("decisions, cancel and saved rules are scoped before long polling or writes
   await check(a, "POST", `/api/decisions/${ask.id}/decide`, 200, "happy-path", { decision: "deny" });
   await check(a, "GET", `/api/decisions/${ask.id}/wait?timeout=1`, 200, "happy-path");
   await check(a, "POST", `/api/decisions/${ask.id}/cancel`, 204, "happy-path");
+  // Decided for you: a question Ensemble answered because nobody did is dismissed only by whoever could have answered it.
+  const now = new Date();
+  const auto = await harness.prisma.agentDecision.create({
+    data: { userId: a.id, source: "ensemble", event: "question", toolName: "question", title: "Which table keeps the export?", detail: { options: ["exports", "reports"], recommended: "exports" }, status: "decided", decision: "allow", scope: "auto", reason: "exports", decidedAt: now, autoDecidedAt: now, autoChoice: "exports", expiresAt: new Date(now.getTime() + 3_600_000) },
+  });
+  await hidden("POST", `/api/decisions/${auto.id}/dismiss`);
+  await check(a, "POST", `/api/decisions/${auto.id}/dismiss`, 204, "happy-path");
+  assert.ok(!(await check(a, "GET", "/api/decisions?status=auto", 200, "happy-path")).decisions.some((row: { id: string }) => row.id === auto.id));
   await check(a, "POST", "/api/decisions", 400, "invalid-input", { source: false });
   await check(a, "GET", "/api/decisions?status=invalid", 400, "invalid-input");
   await check(a, "GET", `/api/decisions/${ask.id}/wait?timeout=bad`, 400, "invalid-input");

@@ -10,7 +10,7 @@ import { lstat, mkdir, readdir, readFile, readlink, realpath, stat, writeFile } 
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { PrismaClient, WorkspaceJob } from "@prisma/client";
-import { threadAlert } from "../lib/code-watch.js";
+import { autoPickNote, placeAsk } from "./ask-timers.js";
 import { decisionBus, waitFor } from "../lib/decisions.js";
 import { sseHub } from "../lib/sse.js";
 import { pageAgentText } from "../pages/agent-context.js";
@@ -96,8 +96,11 @@ export interface JobContext {
   strength: SandboxStrength;
   /** Re-reads folder trust after the person answered (an "Always" may have trusted it). */
   refreshTrust?: () => Promise<void>;
-  /** Questions an unattended run answered itself. Listed on the task summary. */
-  decisions?: Array<{ question: string; options: string[]; recommended: string | null }>;
+  /**
+   * Questions answered without the person, listed on the task summary: by an unattended run itself, or
+   * (`by: "timer"`) by Ensemble when nobody answered in time (workspace/ask-timers.ts).
+   */
+  decisions?: Array<{ question: string; options: string[]; recommended: string | null; by?: "timer" }>;
   /** Files in repositories cloned during the run that can run code when the folder is opened (`cloneForAgent`). */
   plantedInClones?: PlantedHit[];
   /** Working time left before the minutes limit, so one command cannot run past it. */
@@ -274,10 +277,22 @@ export const responsesSpecs = (specs: ToolSpec[]) => specs.map((spec) => ({ type
 
 export async function askPerson(
   ctx: JobContext,
-  input: { event: "question" | "permission"; toolName: string; title: string; options?: string[]; allowCustom?: boolean; command?: string; recommended?: string | null },
+  input: {
+    event: "question" | "permission";
+    toolName: string;
+    title: string;
+    options?: string[];
+    allowCustom?: boolean;
+    command?: string;
+    recommended?: string | null;
+    /** The agent itself marked `recommended`, rather than Ensemble taking the first option: Ensemble may pick it when nobody answers (workspace/ask-timers.ts). */
+    recommendedByAgent?: boolean;
+    /** A field of a form (engines/elicitation.ts): nobody answering cancels the form. */
+    form?: boolean;
+  },
   /** The agent stopped waiting (its tool call timed out or was cancelled): the card is withdrawn, as an answer would reach nobody. */
   withdrawn?: AbortSignal,
-): Promise<{ decision: "allow" | "deny" | "expired"; answer: string | null }> {
+): Promise<{ decision: "allow" | "deny" | "expired"; answer: string | null; auto?: true }> {
   if (withdrawn?.aborted) return { decision: "expired", answer: null };
   const row = await ctx.prisma.agentDecision.create({
     data: {
@@ -295,22 +310,19 @@ export async function askPerson(
         taskId: ctx.taskId,
         taskTitle: ctx.taskTitle,
         jobId: ctx.job.id,
+        ...(input.form ? { form: true } : {}),
       },
       sessionId: ctx.job.id,
       cwd: ctx.root,
       expiresAt: new Date(Date.now() + 24 * 3600_000),
+      recommendedByAgent: input.recommended ? (input.recommendedByAgent ?? false) : null,
     },
   });
   // A node's run on this server asks in its node's chat too (node/run-decisions.ts); elsewhere there is none.
   const card = await postRunDecisionCard({ prisma: ctx.prisma }, row).catch(() => null);
-  // A Code tab thread open now asks in the thread; closed, its alert opens the thread (lib/code-watch.ts).
-  const thread = await threadAlert(ctx.prisma, ctx.userId, ctx.taskId);
-  if (!thread?.quiet) {
-    await ctx.prisma.notification.create({
-      data: { userId: ctx.userId, kind: "decision", title: `Agent needs you: ${input.title}`.slice(0, 200), body: ctx.taskTitle, subject: `decision:${row.id}`, urgent: true, url: (card && cardUrl(card)) ?? thread?.url ?? "/needs-me" },
-    });
-  }
-  sseHub.publish(ctx.userId, { event: "decision", data: { id: row.id, status: "pending", title: input.title, source: "ensemble" } });
+  // A Code tab thread's ask waits in the thread while the person is there, then Needs me with an alert that
+  // opens the thread; a question Ensemble may answer gets its deadline there (workspace/ask-timers.ts).
+  await placeAsk(ctx.prisma, row, { alertFor: (threadUrl) => ({ userId: ctx.userId, body: ctx.taskTitle, url: (card && cardUrl(card)) ?? threadUrl ?? "/needs-me" }) });
   await ctx.event("needs_me", { decisionId: row.id, title: input.title });
   const onAbort = () => decisionBus.emit(row.id);
   ctx.signal.addEventListener("abort", onAbort, { once: true });
@@ -334,6 +346,14 @@ export async function askPerson(
       return { decision: "expired", answer: null };
     }
     if (!decided || decided.status !== "decided") return { decision: "expired", answer: null };
+    if (decided.scope === "auto") {
+      // Nobody answered in time (workspace/ask-timers.ts): the run's summary lists it with the decisions it made itself.
+      const picked = decided.decision === "allow" ? (decided.reason ?? null) : null;
+      ctx.decisions?.push({ question: input.title, options: input.options ?? [], recommended: picked, by: "timer" });
+      await ctx.event("decision", { question: input.title, options: input.options ?? [], recommended: picked, by: "timer" });
+      // Without an option it is no answer: the agent chooses and says which, as when the card expires.
+      return picked ? { decision: "allow", answer: picked, auto: true } : { decision: "expired", answer: null, auto: true };
+    }
     return { decision: decided.decision === "allow" ? "allow" : "deny", answer: decided.reason ?? null };
   } finally {
     ctx.signal.removeEventListener("abort", onAbort);
@@ -1640,10 +1660,11 @@ export async function runTool(ctx: JobContext, name: string, raw: Record<string,
           };
         }
         await ctx.progress("Waiting for your answer on Needs me");
-        const answer = await askPerson(ctx, { event: "question", toolName: "Question", title: s("question").slice(0, 300), options, allowCustom: raw.allow_custom !== false, recommended });
+        const answer = await askPerson(ctx, { event: "question", toolName: "Question", title: s("question").slice(0, 300), options, allowCustom: raw.allow_custom !== false, recommended, recommendedByAgent: Boolean(recommended) });
         await ctx.progress("Got an answer, continuing");
         if (answer.decision === "deny") return { ok: true, result: { answer: null, note: "The person skipped this question. Make a reasonable choice, and say which in your summary." }, summary: "Question skipped" };
         if (answer.decision === "expired") return { ok: true, result: { answer: null, note: "No answer. Make a reasonable choice and state it." }, summary: "No answer" };
+        if (answer.auto) return { ok: true, result: { answer: answer.answer, auto: true, note: autoPickNote(answer.answer ?? "") }, summary: `Nobody answered: Ensemble picked ${answer.answer ?? "(none)"}` };
         return { ok: true, result: { answer: answer.answer }, summary: `Answer: ${answer.answer ?? "(none)"}` };
       }
       case "finish": {

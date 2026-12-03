@@ -1519,14 +1519,15 @@ model AgentRole {
   instructions String    @default("")
   /// Skill ids, learned or library.
   skillIds     String[]  @default([]) @map("skill_ids")
-  /// Engine id, model (provider::model) and effort. Null: the same as the lead's.
+  /// Engine id, model (provider::model) and effort. Null: the same as the lead's (for the lead's own role: the thread's or run's agent).
   agent        String?
   model        String?
   effort       String?
   /// prefer | always
   mode         String    @default("prefer")
   canEdit      Boolean   @default(true) @map("can_edit")
-  /// The lead's own role: the thread's agent plans with its instructions and skills; agent, model, mode and canEdit do not apply.
+  /// The lead's own role: the thread's agent plans with its instructions and skills, and runs on its agent, model and effort when the
+  /// person names none (a new team thread, a team assignment left to Auto); mode and canEdit do not apply.
   /// One live lead per space (partial unique index agent_roles_one_lead in the migration).
   leads        Boolean   @default(false)
   /// The catalog role it was made from (packages/skill-library).
@@ -2452,8 +2453,24 @@ model AgentDecision {
   requestedAt DateTime  @default(now()) @map("requested_at")
   decidedAt   DateTime? @map("decided_at")
   expiresAt   DateTime  @map("expires_at")
+  /// While ahead, the ask waits in its Code tab thread (the person is on it or on the Agents tab) and stays out of Needs me (workspace/ask-timers.ts).
+  holdUntil          DateTime? @map("hold_until")
+  /// When it reached Needs me and its alert went out.
+  surfacedAt         DateTime? @map("surfaced_at")
+  /// When Ensemble answers the question if nobody has. Null: it waits for the person (every permission does).
+  decideAt           DateTime? @map("decide_at")
+  /// The recommended option is the agent's own (true) or Ensemble's fallback, the first option (false). Null: not known.
+  recommendedByAgent Boolean?  @map("recommended_by_agent")
+  /// Ensemble answered it at `decideAt`: when, and the option it picked (null: it asked the agent to choose and say which).
+  autoDecidedAt      DateTime? @map("auto_decided_at")
+  autoChoice         String?   @map("auto_choice")
+  /// Dismissed from Needs me's Decided for you.
+  autoDismissedAt    DateTime? @map("auto_dismissed_at")
 
   @@index([userId, status, requestedAt])
+  @@index([status, holdUntil])
+  @@index([status, decideAt])
+  @@index([userId, autoDecidedAt])
   @@map("agent_decisions")
 }
 

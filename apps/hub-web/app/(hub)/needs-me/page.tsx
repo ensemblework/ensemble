@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, CheckCheck, CircleHelp, X } from "lucide-react";
 import { AgentIcon } from "@/components/agent-icon";
 import { useSpaceAccess } from "@/lib/access";
+import { DecidedForYou } from "@/components/needs-me/decided-for-you";
 import { EditorDecisions, usePendingDecisions } from "@/components/needs-me/editor-decisions";
 import { NodeApprovals, useNodeApprovals } from "@/components/needs-me/node-approvals";
 import { usePeek } from "@/components/shell/peek";
@@ -72,5 +73,7 @@ export default function NeedsMePage() {
       {nodeCards.length > 0 && <section className="review-section"><header><span><AgentIcon size={16} />From your nodes' sessions</span><small>{nodeCards.length}</small></header><NodeApprovals cards={nodeCards} nodeUrl={nodes.data?.nodeUrl ?? null} /></section>}
       {(blocked.length > 0 || tasks.isPending) && <section className="review-section"><header><span><CircleHelp size={16} />Waiting tasks</span><small>{blocked.length || ""}</small></header>{tasks.isPending ? <SkeletonRows count={2} /> : <div className="waiting-grid">{blocked.map((task) => <WaitingTask key={task.id} task={task} />)}</div>}</section>}
     </>}
+    {/* Answered for you while nobody did: nothing waits, so it shows under "All caught up" too and is not counted. */}
+    <div className={clear ? "mt-8" : undefined}><DecidedForYou /></div>
   </div>;
 }
