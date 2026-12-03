@@ -675,7 +675,7 @@ test("at most 12 steps since the person's message, even when the lead asks for t
 
 test("a role's worktree on a paired computer: kept while its lead hands out steps, and made again from its branch for a later turn", async () => {
   const { execFileSync } = await import("node:child_process");
-  const { existsSync, mkdirSync, writeFileSync, realpathSync } = await import("node:fs");
+  const { existsSync, mkdirSync, rmSync, writeFileSync, realpathSync } = await import("node:fs");
   const { basename, join } = await import("node:path");
   const { randomUUID } = await import("node:crypto");
   const { workspaceRoot } = await import("../workspace/guard.js");
@@ -722,5 +722,6 @@ test("a role's worktree on a paired computer: kept while its lead hands out step
     await assert.rejects(teamWorktree(db, { assign: { continueFromJobId: randomUUID() } } as never, { worktree: { ...(role as { worktree: object }).worktree, source: "/etc" } } as never), /does not know the folder/);
   } finally {
     if (existsSync(made.path)) execFileSync("git", ["worktree", "remove", "--force", made.path], { cwd: real });
+    rmSync(real, { recursive: true, force: true });
   }
 });
