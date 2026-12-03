@@ -26,7 +26,6 @@ import { canAnswerDecision } from "../lib/decisions.js";
 import { CODE_THREAD_PREFIX } from "../lib/node-tasks.js";
 import { loadSettings } from "../lib/settings.js";
 import { sseHub } from "../lib/sse.js";
-import { nodeRunJobs } from "../node/needs-me.js";
 import { jobOrigin } from "../remote/origin.js";
 import { outsideScope } from "../sharing/context.js";
 
@@ -56,6 +55,9 @@ export function recommendedOf(row: Pick<AgentDecision, "detail">): string | null
 
 const jobOf = (row: Pick<AgentDecision, "detail" | "sessionId">) => text(record(row.detail).jobId) ?? row.sessionId;
 
+/** An Ensemble Node run: its asks keep Node's own path (node/run-decisions.ts). */
+const nodeRun = async (prisma: Db, jobId: string) => Boolean(await prisma.nodeRun.findUnique({ where: { jobId }, select: { id: true } }));
+
 /**
  * Whether the person is where a Code tab thread's ask shows: that thread open on a screen now, or the
  * Agents tab. The one check that holds an ask.
@@ -83,7 +85,7 @@ export async function decideAtFor(prisma: Db, row: Row, from: Date): Promise<Dat
   if (!decidable(row)) return null;
   const jobId = jobOf(row);
   if (jobId) {
-    if ((await nodeRunJobs(prisma, [jobId])).size) return null;
+    if (await nodeRun(prisma, jobId)) return null;
     const job = await prisma.workspaceJob.findUnique({ where: { id: jobId }, select: { context: true } });
     if (jobOrigin(job?.context) === "web") return null;
   }
@@ -216,7 +218,7 @@ export async function autoDecide(app: FastifyInstance, id: string): Promise<Agen
     return null;
   }
   const jobId = jobOf(row);
-  if (jobId && (await nodeRunJobs(app.prisma, [jobId])).size) return null;
+  if (jobId && (await nodeRun(app.prisma, jobId))) return null;
   const recommended = recommendedOf(row);
   const pick = row.recommendedByAgent === true ? recommended : null;
   const { applyAnswer } = await import("../routes/decisions.js");
