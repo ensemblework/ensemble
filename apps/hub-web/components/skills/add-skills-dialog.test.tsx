@@ -4,11 +4,14 @@ import test from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { SkillSummary } from "@/lib/api";
+import type { SkillRecord, SkillSummary } from "@/lib/api";
 import { ToastProvider } from "../toast.js";
 import { AddSkillsDialog } from "./add-skills-dialog.js";
 import { addBatches, filterCatalog, freeSlug, readFailure } from "./add-skills.js";
-import { fakeGithub, json, repoOf, stubFetch, type ApiCall, type FakeGithub } from "./test-github.js";
+import { LibraryDetail } from "./library-detail.js";
+import { useSkill } from "./skill-data.js";
+import { SAVE_DELAY_MS } from "./skill-library.js";
+import { fakeGithub, json, repoOf, skillServer, stubFetch, type ApiCall, type FakeGithub } from "./test-github.js";
 import { CATALOG, SkillImportError } from "@ensemble/skill-library";
 
 (globalThis as { React?: typeof React }).React = React;
@@ -44,7 +47,7 @@ async function until(check: () => boolean, what: string) {
   assert.ok(check(), `waited for ${what}; the dialog says: ${document.body.textContent?.slice(0, 400)}`);
 }
 
-async function mount(github: FakeGithub, initial?: { input?: string; catalogId?: string }, options: { answer?: (call: ApiCall) => Response | Promise<Response> | undefined } = {}) {
+async function mount(github: FakeGithub, initial?: { input?: string; catalogId?: string }, options: { answer?: (call: ApiCall) => Response | Promise<Response> | undefined; beside?: React.ReactNode } = {}) {
   let added = 0;
   const fetch = stubFetch((call) => {
     const answered = options.answer?.(call);
@@ -61,7 +64,7 @@ async function mount(github: FakeGithub, initial?: { input?: string; catalogId?:
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  await act(async () => root.render(<QueryClientProvider client={client}><ToastProvider><AddSkillsDialog open initial={initial} library={LIBRARY} skills={LIBRARY} onClose={(id) => closed.push(id)} onAdded={(id) => landed.push(id)} /></ToastProvider></QueryClientProvider>));
+  await act(async () => root.render(<QueryClientProvider client={client}><ToastProvider>{options.beside}<AddSkillsDialog open initial={initial} library={LIBRARY} skills={LIBRARY} onClose={(id) => closed.push(id)} onAdded={(id) => landed.push(id)} /></ToastProvider></QueryClientProvider>));
   await wait();
   const field = () => document.querySelector<HTMLInputElement>('input[aria-label="Search skills, or paste a link"]')!;
   return {
@@ -310,6 +313,43 @@ test("Replace yours sends the version on screen; a source already in the library
     assert.deepEqual(again.closed, ["g1"]);
   } finally {
     await again.done();
+  }
+});
+
+test("after Replace yours, the next edit of the open skill is compared with the new text: no conflict about the person's own change", async () => {
+  const review = repoOf("other/skills", { "skills/code-review/SKILL.md": md("code-review", "Use when reviewing code.") });
+  const server = skillServer({ ...LIBRARY[1]!, body: md("code-review", "Mine."), acceptanceRate: null, evidence: [], versions: [{ id: "v4", version: 4, note: "added", createdAt: "2026-12-01T09:00:00Z", body: md("code-review", "Mine.") }] } as SkillRecord);
+  function Open() {
+    const skill = useSkill("c1").data?.skill;
+    return skill ? <LibraryDetail key={skill.id} skill={skill} name="Code review" onReview={() => {}} onRemoved={() => {}} /> : null;
+  }
+  const view = await mount(fakeGithub([review]), { input: "other/skills" }, {
+    beside: <Open />,
+    answer: (call) => {
+      if (call.path.startsWith("/api/sharing")) return json({ shares: [] });
+      if (call.path !== "/api/skills/c1/replace") return server.answer(call);
+      const sent = call.body as { body: string; source: SkillRecord["source"] };
+      return json({ skill: server.set({ body: sent.body, source: sent.source, edited: false }) });
+    },
+  });
+  try {
+    await until(() => /You have a skill named/.test(view.text()), "the name in use note");
+    await view.click("Replace yours");
+    await until(() => /Replaced Code review\./.test(view.text()), "the result line");
+    const replaced = md("code-review", "Use when reviewing code.");
+    const editor = () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="SKILL.md"]')!;
+    assert.equal(editor().value, replaced);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(editor(), `${replaced}Review the tests too.\n`);
+      editor().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await wait(SAVE_DELAY_MS + 50);
+    const saves = view.calls.filter((call) => call.method === "PATCH").map((call) => call.body as { _base: { body: string } });
+    assert.deepEqual(saves.map((save) => save._base), [{ body: replaced }], "the base is the new text, not the text before it");
+    assert.equal(server.conflicts.length, 0, "no 409");
+    assert.equal(server.skill.body, `${replaced}Review the tests too.\n`);
+  } finally {
+    await view.done();
   }
 });
 

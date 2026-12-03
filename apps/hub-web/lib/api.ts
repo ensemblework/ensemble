@@ -711,6 +711,9 @@ export type SkillRecord = {
   /** A person changed the body since it was last fetched. */
   edited: boolean;
   versions: Array<{ id: string; version: number; note: string | null; createdAt: string; body: string; source?: SkillSource | null }>;
+  createdAt?: string;
+  /** Any change (a toggle too): orders two answers about one version. */
+  updatedAt?: string;
 };
 
 /** A skill in `GET /api/skills?view=list`: no body or versions. */
@@ -2008,8 +2011,12 @@ export const api = bindClient({
   testSkill: (id: string, prompt?: string) => post<{ title: string; body: string }>(`/api/skills/${id}/test`, { prompt }),
   createSkill: (name: string) => post<{ skill: SkillRecord }>("/api/skills", { name }),
   patchSkill: (id: string, data: Record<string, unknown>) => patch<{ skill: SkillRecord }>(`/api/skills/${id}`, data),
-  /** The instructions typed: still sent when the person opens another skill or page while it is on its way. */
-  saveSkillBody: (id: string, body: string) => request<{ skill: SkillRecord }>(`/api/skills/${id}`, { method: "PATCH", json: { body }, base: knownRecords.get(`/api/skills/${id}`), surviveNavigation: true }),
+  /**
+   * The instructions typed, compared with `base`: the copy the editor started from, not the skill as last
+   * read (409 `SAVE_CONFLICT`, for the person to choose, when its text changed elsewhere since). Still sent
+   * when the person opens another skill or page while it is on its way.
+   */
+  saveSkillBody: (id: string, body: string, base: Pick<SkillRecord, "body">) => request<{ skill: SkillRecord }>(`/api/skills/${id}`, { method: "PATCH", json: { body }, base: { body: base.body }, surviveNavigation: true }),
   deleteSkill: (id: string) => del<void>(`/api/skills/${id}`),
   /** `expectedVersion`: the version on screen; the API refuses (409) when the skill changed since. */
   restoreSkill: (id: string, version: number, expectedVersion?: number) => post<{ skill: SkillRecord }>(`/api/skills/${id}/restore`, { version, ...(expectedVersion ? { expectedVersion } : {}) }),
@@ -2091,10 +2098,13 @@ export const api = bindClient({
   /** A new Ensemble project by its name, or one that exists by its id, into the Agents sidebar. */
   addCodeProject: (data: ({ name: string } | { id: string }) & { folder?: string | null; deviceId?: string | null }) => post<{ project: AgentsProject }>("/api/agent/projects", data),
   setCodeProjectFolder: (id: string, data: { folder: string | null; deviceId?: string | null }) => serialWrite(`/api/agent/projects/${id}`, () => patch<{ project: AgentsProject }>(`/api/agent/projects/${id}`, data)),
-  /** The team a project's new threads start with; null for none. Its roles must be this space's. One write at a time per project. */
+  /**
+   * The team a project's new threads start with; null for none. Its roles must be this space's. One write at a
+   * time per project. A project off the sidebar with no threads stays off it (project null).
+   */
   setCodeProjectTeam: (id: string, team: TeamChoice | null) =>
-    serialWrite(`/api/agent/projects/${id}`, () => request<{ project: AgentsProject }>(`/api/agent/projects/${id}`, { method: "PATCH", json: { team }, surviveNavigation: true })),
-  removeCodeProject: (id: string) => del<{ ok: true }>(`/api/agent/projects/${id}`),
+    serialWrite(`/api/agent/projects/${id}`, () => request<{ project: AgentsProject | null }>(`/api/agent/projects/${id}`, { method: "PATCH", json: { team }, surviveNavigation: true })),
+  removeCodeProject: (id: string) => serialWrite(`/api/agent/projects/${id}`, () => del<{ ok: true }>(`/api/agent/projects/${id}`)),
   /**
    * `toolsOff` and `team` are the latest turn's: the next turn carries them on (null team: no turn chose one). A lead's
    * thread also has its team (`children`, the lead's `plan`, the roles' `reports` newest first, and Ensemble's `wakes` of

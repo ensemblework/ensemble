@@ -113,8 +113,9 @@ export function ListSearch({ placeholder }: { placeholder: string }) {
 export function CountLine({ children, end }: { children: React.ReactNode; end?: React.ReactNode }) {
   return (
     <div className="mb-2 mt-3 flex min-h-6 items-center justify-between gap-2 text-[12.5px] text-muted">
-      <span className="min-w-0">{children}</span>
-      {end ? <span className="flex shrink-0 items-center gap-1.5">{end}</span> : null}
+      <span className="shrink-0">{children}</span>
+      {/* A long note wraps here, beside the count, instead of squeezing it. */}
+      {end ? <span className="flex min-w-0 items-center justify-end gap-1.5 text-right">{end}</span> : null}
     </div>
   );
 }

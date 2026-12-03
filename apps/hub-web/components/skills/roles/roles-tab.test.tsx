@@ -402,6 +402,7 @@ test("deleting a role drops its waiting instructions and the catalog skills on t
     assert.doesNotMatch(document.body.textContent ?? "", /That role is gone/);
     assert.match(document.body.textContent ?? "", /Deleted Builder\./);
   } finally {
+    release();
     globalThis.fetch = stubbed;
     fetch.restore();
     clearPending();
@@ -435,6 +436,7 @@ test("on the empty tab one role is made at a time: while a template card works, 
     for (let i = 0; i < 5; i += 1) await wait();
     assert.equal(fetch.sent("POST").filter(([path]) => path === "/api/roles").length, 1, "made once");
   } finally {
+    release();
     globalThis.fetch = stubbed;
     fetch.restore();
     clearPending();
