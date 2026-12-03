@@ -61,7 +61,8 @@ async function merged(userId: string, folder: string, ref: string): Promise<bool
  * As a lead's turn ends here: its team's worktrees whose branch is merged into the folder go (`cleanTeamWorktrees`),
  * unless the turn handed out a step (a `team_step` event), as a follow-up for one of them may still be on its way from
  * the web; the next turn that hands out none cleans them. Not when the turn itself was stopped (`stopped`: stopping a
- * lead stops its team) or the person stopped the team after its last step. Null when nothing was looked at.
+ * lead stops its team, and after *Stop and send* a follow-up still on its way makes its worktree again from its branch)
+ * or the person stopped the team after its last step. Null when nothing was looked at.
  */
 export async function leadTurnWorktrees(prisma: Pick<PrismaClient, "workspaceJob" | "workspaceEvent">, userId: string, jobId: string, options: { stopped?: boolean } = {}): Promise<TeamWorktreeState[] | null> {
   if (!options.stopped && (await stepOnItsWay(prisma, userId, jobId))) return null;
