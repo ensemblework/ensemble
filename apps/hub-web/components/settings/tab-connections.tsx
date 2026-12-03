@@ -13,6 +13,7 @@ import { importsApi } from "@/lib/api-imports";
 import { ConnectorStore } from "@/components/connectors/store-dialog";
 import { DevicesSection } from "./devices";
 import { FetchSection } from "./fetching";
+import { PhonesSection } from "./phones";
 import { EditorsSection } from "./setup";
 import { ToolCatalogSection } from "../agent/tools-picker";
 import { FailedJobsSection } from "./sections";
@@ -55,6 +56,9 @@ export function ConnectionsTab({ settings, patch }: { settings: Settings; patch:
       </div>
       <div id="devices" className="scroll-mt-6">
         <DevicesSection />
+      </div>
+      <div id="phones" className="scroll-mt-6 empty:hidden">
+        <PhonesSection />
       </div>
       <div id="fetch" className="scroll-mt-6">
         <FetchSection settings={settings} patch={patch} />

@@ -47,7 +47,7 @@ hub-api's `ENSEMBLE_INTERNAL_TOKEN` is the agent-runtime service credential and 
 
 Set a private one (`openssl rand -hex 32`) if anything besides this machine can reach port 4000. `ENSEMBLE_DEV_AUTH_BYPASS` is refused on `/api/bridge/*`.
 
-**Spaces.** A `bridge` or `full` key acts in the space it was made in (its default). A request that names another space with `x-ensemble-space: <space id>` acts there when the key's account owns it (`keyIdentity` in `apps/hub-api/src/lib/auth.ts`, checked with `openedSpace()` on every request): the account's own space and the spaces it created ([28](28_ENSEMBLE_SPACES.md)).
+**Spaces.** A `bridge`, `full` or `mobile` key ([26 §4](26_CLI.md#sign-in-the-phone-app)) acts in the space it was made in (its default). A request that names another space with `x-ensemble-space: <space id>` acts there when the key's account owns it (`keyIdentity` in `apps/hub-api/src/lib/auth.ts`, checked with `openedSpace()` on every request): the account's own space and the spaces it created ([28](28_ENSEMBLE_SPACES.md)).
 
 The account is `api_tokens.account_id`, set when Connect your apps, Settings or `ensemble login` makes the key (migration `20261126100000_api_token_account`; `ensemble login` keeps the approving account on `cli_auth_requests.account_id` until the exchange). A key with no `account_id` acts for its own row's account when it was made in an account's own space, and stays in its space when it was made inside another.
 
@@ -230,7 +230,7 @@ Guards refuse deleting a file (`hub_delete_entity` kind `document`: "Files canno
 
 A coding agent Ensemble started keeps the everyday part of the list (`runActionCaller` in `workspace/context-tools.ts`): the entries not marked `keyOnly` in `BRIDGE_ACTIONS`, without deleting a dataset or restoring a skill or reminder; anything else answers "Agent runs cannot use ‹name›…" ([30 §9](30_ENGINES.md)).
 
-`GET /api/bridge/whoami` answers `{canWrite, canUseApps, apps (connected app names), spaceId, spaceName (the request's space), defaultSpace {id, name} (the key's own), crossSpace, crossSpaceNote?, keyName, findSkills}`; `findSkills` says whether the find-skill tools are offered (§5.6). Writes are refused (403) for a key without changes allowed, device and hook keys, and every other route; a signed-in page and a full key may use them.
+`GET /api/bridge/whoami` answers `{canWrite, canUseApps, apps (connected app names), spaceId, spaceName (the request's space), defaultSpace {id, name} (the key's own), crossSpace, crossSpaceNote?, keyName, findSkills}`; `findSkills` says whether the find-skill tools are offered (§5.6). Writes are refused (403) for a key without changes allowed, device and hook keys, and every other route; a signed-in page and a full or mobile key may use them.
 
 Each write refreshes open pages (`task`, `page`, `documents` or `assistant.acted` events). `POST /api/bridge/act/*` and `/api/bridge/write/*` share the hosted MCP rate limit (`mcp`, 240 a minute per space).
 

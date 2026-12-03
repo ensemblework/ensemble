@@ -239,7 +239,7 @@ A terminal opens as a tab beside the threads and files (Ctrl+`, **+** › *New t
 
 #### Who
 
-you, in your own signed-in browser session on Ensemble's own page; it opens at once, with no other step. Every terminal route refuses anything else: API keys, bridge and device tokens, the desktop app's token, MCP clients, agents and the assistant, whose calls with your cookie are marked as its own (`lib/injected.ts`; `humanOnlyRefusal` in `lib/terminal-human.ts` for the computer's own page, `requireWebPerson` in `devices/web-person.ts` on the web). A change must name the page as its `Origin`.
+you, in your own signed-in browser session on Ensemble's own page; it opens at once, with no other step. On the web, the Ensemble app on your phone may open it too, with its `mobile` key ([26 §4](26_CLI.md#sign-in-the-phone-app)). Every terminal route refuses anything else: other API keys, bridge and device tokens, the desktop app's token, MCP clients, agents and the assistant, whose calls with your cookie are marked as its own (`lib/injected.ts`; `humanOnlyRefusal` in `lib/terminal-human.ts` for the computer's own page, `requireWebPerson` in `devices/web-person.ts` on the web). A change from the browser must name the page as its `Origin`.
 #### What
 
 one allow-listed program at a time, run by name, never through a shell: no pipes, redirects, `;`, `&&`, `$()` or backticks (`parseCommand`, `checkProgram` in `workspace/guard.ts`). `git` is hardened: hooks off, no fsmonitor, no `ext::` transports, `--force` refused in favour of `--force-with-lease`.
@@ -405,7 +405,7 @@ The **Search and jump** dialog offers **Local repositories** and **Code reviews*
 
 - Not supported: side-by-side view, a change overview on the scrollbar, autocomplete, go-to-definition, formatting (it is a review-and-edit surface with highlighting, brackets, indentation, multi-cursor and find/replace, **not a language server**), an interactive shell or programs that wait for typed input, and diffing in a Web Worker.
 - **Agents with the sandbox off run as you.** The terminal adds nothing they can reach, but only the OS sandbox separates them from your account.
-- **Your browser session is the key.** Anyone using your signed-in browser can open the terminal; sign out on a shared computer. Keys, tokens, agents and the assistant never can.
+- **Your browser session, and your signed-in phone, are the key.** Anyone using your signed-in browser, or your phone with the Ensemble app signed in, can open the terminal (the phone through the web); sign out on a shared computer, and sign a lost phone out in Settings → Connections. Other keys, tokens, agents and the assistant never can.
 - Allowed programs are powerful by design: `git` follows repository config (hardened, not eliminated), and `npm install`, `make` or `pytest` run the repository's code, inside the sandbox.
 - **On the web, Ensemble's server relays the commands.** A compromised Ensemble on the web could send allow-listed commands to your computer, and it can always send Code calls (reading, and changing code unless turned off). The computer still applies its allow-list, folders, sandbox and switches; turn off *Terminal from the web* or *Change code from the web* there to rule them out.
 

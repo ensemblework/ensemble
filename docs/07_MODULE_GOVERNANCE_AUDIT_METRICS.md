@@ -104,7 +104,7 @@ Retention deletes entries older than 30 days each day (`deleteOldAiActivity`, §
 | Connected MCP writes | Server/tool enablement, schema validation and confirmation; read-only annotations affect classification but grant nothing |
 | Assigned research/code jobs | Saved run profile, tools, folder trust, Ask / Review only / Unattended mode, sandbox, network and Git permissions, budgets |
 | Publishing | The exact saved approval and payload, with continuation checks |
-| Human terminal | The person's signed-in browser session only, and its own rules; not an assistant tool ([16 §5](16_CODE_TAB.md#5-the-terminal-for-you-only)) |
+| Human terminal | The person's signed-in browser session, or through the web their phone's `mobile` key, and its own rules; not an assistant tool ([16 §5](16_CODE_TAB.md#5-the-terminal-for-you-only)) |
 | Context Bridge | Read/write/app grants, owned-space scope, static bearer or OAuth access keys, bounded retrieval; named catalog and legacy profiles use the same API checks |
 
 `assistant/apply.ts` validates approved proposals; an edited proposal is revalidated. Tools routed through `assistant/request.ts` reuse API authentication, quotas and resource checks. A guest never gains the owner's connections through a workflow.

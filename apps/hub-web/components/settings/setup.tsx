@@ -642,7 +642,7 @@ export function EditorsSection({ settings, patch }: Partial<Props> = {}) {
           <span>
             <span className="block text-[13.5px] font-medium">Answer permission prompts from Needs me</span>
             <span className="block text-[12.5px] text-muted">
-              {(rules.data?.rules ?? []).length || (tokens.data?.tokens ?? []).some((token) => token.scope !== "device" && token.scope !== "bridge")
+              {(rules.data?.rules ?? []).length || (tokens.data?.tokens ?? []).some((token) => token.scope !== "device" && token.scope !== "bridge" && token.scope !== "mobile")
                 ? `Set up${(rules.data?.rules ?? []).length ? ` · ${plural((rules.data?.rules ?? []).length, "standing answer")}` : ""}`
                 : "Install a small hook in Claude Code, Codex, Copilot or Cursor."}
             </span>
@@ -685,7 +685,7 @@ export function EditorsSection({ settings, patch }: Partial<Props> = {}) {
           <CopyButton text={fresh} />
         </div>
       ) : null}
-      {(tokens.data?.tokens ?? []).filter((token) => token.scope !== "device").map((token) => (
+      {(tokens.data?.tokens ?? []).filter((token) => token.scope !== "device" && token.scope !== "mobile").map((token) => (
         <div key={token.id} className="flex flex-wrap items-center gap-2 py-1 text-[12.5px]">
           <span>
             <span className="font-mono">{token.prefix}…</span> {token.name}{" "}

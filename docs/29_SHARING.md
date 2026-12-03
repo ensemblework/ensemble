@@ -283,7 +283,7 @@ A space is a `users` row ([28](28_ENSEMBLE_SPACES.md)) and every record is scope
 
 `identify()` and `inSpace()` in `apps/hub-api/src/lib/auth.ts` resolve this; `openedSpace()` there (with `openableSpace()` in `spaces/store.ts`) checks the cookie.
 
-Tokens, CLI keys and service calls never read the cookie or these headers. A `bridge` or `full` key may name another space its own account owns (`x-ensemble-space`); a space shared with that account answers 403, because the bridge's routes are owner-only here and its reads and actions act as the space's owner ([CONTEXT_BRIDGE §4](CONTEXT_BRIDGE.md#4-token)).
+Tokens, CLI keys and service calls never read the cookie or these headers. A `bridge`, `full` or `mobile` key may name another space its own account owns (`x-ensemble-space`); a space shared with that account answers 403, because the bridge's routes are owner-only here and its reads and actions act as the space's owner ([CONTEXT_BRIDGE §4](CONTEXT_BRIDGE.md#4-token)).
 
 Hosted OAuth MCP uses the same owned-space boundary. A grant is linked to the authorizing account and default space; access and refresh check current ownership, so a transferred or deleted default space stops that connection. OAuth consent/connection routes (`/api/mcp-oauth/*`) are `personal`, not access to the viewed space, and require an actual browser session.
 

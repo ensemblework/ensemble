@@ -73,6 +73,7 @@ import { answerFromChat } from "./chat-answers.js";
 import { FileQuote, registerFileWorkspace, validateFileQuotes } from "./file-workspace.js";
 import { registerTraceRoutes } from "./trace-routes.js";
 import { nodeShelf } from "./shelf.js";
+import { fullReach } from "../bridge/auth.js";
 
 const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 
@@ -80,7 +81,7 @@ const fail = (statusCode: number, message: string) => Object.assign(new Error(me
 export function nodeAccount(request: FastifyRequest): string {
   const accountId = accountIdOf(request);
   if (request.authVia === "link" || isVisitor(accountId)) throw fail(403, "Sign in to use Ensemble Node.");
-  if (request.tokenScope && request.tokenScope !== "full") throw fail(403, "This key cannot use Ensemble Node.");
+  if (request.tokenScope && !fullReach(request.tokenScope)) throw fail(403, "This key cannot use Ensemble Node.");
   return accountId;
 }
 

@@ -2,7 +2,7 @@ import { randomBytes, randomInt } from "node:crypto";
 import { z } from "zod";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Prisma } from "@prisma/client";
-import { requireBrowserSession } from "../bridge/auth.js";
+import { fullReach, requireBrowserSession } from "../bridge/auth.js";
 import { accountIdOf, newApiToken, sha256, startSession } from "../lib/auth.js";
 import { authWebOrigin } from "../lib/auth-email.js";
 import { requireVerifiedUser } from "../lib/hosted-access.js";
@@ -19,21 +19,27 @@ const INTERVAL_SECONDS = 5;
 /**
  * `mcp`: a key for editors. `runner`: pair this computer for tasks. `web`: sign the desktop app's window in
  * (a one-time handoff, never a stored key). `transfer`: move this computer's local-only data into the
- * account (a one-purpose key, docs/DESKTOP.md §1.3).
+ * account (a one-purpose key, docs/DESKTOP.md §1.3). `mobile`: sign the phone app in (a `mobile` key,
+ * bridge/auth.ts `fullReach`), asked for alone, with the phone's name as `clientName`.
  */
-const SCOPES = ["mcp", "runner", "web", "transfer"] as const;
+const SCOPES = ["mcp", "runner", "web", "transfer", "mobile"] as const;
 type CliScope = (typeof SCOPES)[number];
 /** Kept with the approved scopes: the key minted at the exchange may also update tasks through the bridge. */
 const WRITE_GRANT = "write";
 /** The key may use the account's connected apps through the bridge. */
 const APPS_GRANT = "apps";
 
-const StartBody = z.object({
-  clientName: z.string().trim().min(1).max(80),
-  platform: z.string().trim().max(32).default(""),
-  version: z.string().trim().max(32).default(""),
-  scopes: z.array(z.enum(SCOPES)).min(1).max(4),
-});
+const StartBody = z
+  .object({
+    clientName: z.string().trim().min(1).max(80),
+    platform: z.string().trim().max(32).default(""),
+    version: z.string().trim().max(32).default(""),
+    scopes: z.array(z.enum(SCOPES)).min(1).max(4),
+  })
+  .refine((body) => !body.scopes.includes("mobile") || body.scopes.every((scope) => scope === "mobile"), {
+    message: "A phone sign-in asks for mobile alone.",
+    path: ["scopes"],
+  });
 
 const UserCodeBody = z.object({
   userCode: z.string().min(1).max(32),
@@ -182,10 +188,13 @@ export async function cliAuthRoutes(app: FastifyInstance): Promise<void> {
     }
 
     if (scopes.includes("runner") || scopes.includes("transfer")) await requireVerifiedUser(request.userId);
+    // A phone's home is the account's own space, whichever space the page was in; its key reaches the
+    // account's other spaces with `x-ensemble-space` (lib/auth.ts `keyIdentity`).
+    const owner = scopes.includes("mobile") ? accountIdOf(request) : request.userId;
     // Secrets are minted at the one-time exchange, so nothing usable is stored here.
     const won = await app.prisma.cliAuthRequest.updateMany({
       where: { id: row.id, status: "pending", consumedAt: null, expiresAt: { gt: now } },
-      data: { status: "approved", userId: request.userId, accountId: accountIdOf(request), approvedScopes: [...scopes, ...(body.canWrite ? [WRITE_GRANT] : []), ...(body.canUseApps ? [APPS_GRANT] : [])], decidedAt: now },
+      data: { status: "approved", userId: owner, accountId: accountIdOf(request), approvedScopes: [...scopes, ...(body.canWrite ? [WRITE_GRANT] : []), ...(body.canUseApps ? [APPS_GRANT] : [])], decidedAt: now },
     });
     if (won.count !== 1) return reply.code(404).send({ error: "Login request not found." });
     await appendLedger({
@@ -221,8 +230,10 @@ export async function cliAuthRoutes(app: FastifyInstance): Promise<void> {
     const mcp = row.approvedScopes.includes("mcp");
     const web = row.approvedScopes.includes("web");
     const transfer = row.approvedScopes.includes("transfer");
-    const canWrite = row.approvedScopes.includes(WRITE_GRANT);
-    const canUseApps = row.approvedScopes.includes(APPS_GRANT);
+    const mobile = row.approvedScopes.includes("mobile");
+    // A phone's key reaches everything a full key does, so it says so whatever the grants were.
+    const canWrite = mobile || row.approvedScopes.includes(WRITE_GRANT);
+    const canUseApps = mobile || row.approvedScopes.includes(APPS_GRANT);
     if (runner || transfer) await requireVerifiedUser(userId);
 
     const minted = newApiToken();
@@ -246,7 +257,12 @@ export async function cliAuthRoutes(app: FastifyInstance): Promise<void> {
               canUseApps,
             },
           })
-        : null;
+        : mobile
+          ? await tx.apiToken.create({
+              // Named after the phone, so Settings lists it as that phone.
+              data: { userId, accountId: row.accountId, name: row.clientName.slice(0, 80), tokenHash: minted.hash, prefix: minted.prefix, scope: "mobile" },
+            })
+          : null;
       if (transfer) {
         await tx.apiToken.create({ data: { userId, name: `Moving data from ${row.clientName}`.slice(0, 80), tokenHash: movingKey.hash, prefix: movingKey.prefix, scope: "transfer" } });
       }
@@ -257,9 +273,10 @@ export async function cliAuthRoutes(app: FastifyInstance): Promise<void> {
     if (!issued) return reply.code(400).send(tokenError("expired_token"));
     const handoff = web ? await webHandoff(userId) : null;
     if (transfer || web) await appendLedger({ userId, actor: "me", action: "cli.auth.desktop", payload: { requestId: row.id, clientName: row.clientName, web, transfer } });
+    if (mobile) await appendLedger({ userId, actor: "me", action: "cli.auth.mobile", payload: { requestId: row.id, clientName: row.clientName, tokenId: issued.tokenId } });
 
     return {
-      token: mcp ? minted.token : null,
+      token: mcp || mobile ? minted.token : null,
       tokenId: issued.tokenId,
       scopes: uniqueScopes(row.approvedScopes.filter((scope): scope is CliScope => (SCOPES as readonly string[]).includes(scope))),
       canWrite,
@@ -292,14 +309,15 @@ export async function cliAuthRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post("/api/cli/logout", async (request, reply) => {
-    if (request.authVia !== "token" || !request.tokenId || (request.tokenScope !== "bridge" && request.tokenScope !== "full")) {
+    if (request.authVia !== "token" || !request.tokenId || (request.tokenScope !== "bridge" && !fullReach(request.tokenScope))) {
       reply.header("WWW-Authenticate", 'Bearer realm="Ensemble"');
       return reply.code(401).send({ error: "Bearer token required." });
     }
     if (request.tokenOAuthGrantId) {
       await app.prisma.$transaction(tx => revokeMcpOAuthGrant(tx, request.tokenOAuthGrantId!, new Date()));
     } else {
-      await app.prisma.apiToken.updateMany({ where: { id: request.tokenId, userId: request.userId, revokedAt: null }, data: { revokedAt: new Date() } });
+      // The key's own space, not the one a request names with `x-ensemble-space`.
+      await app.prisma.apiToken.updateMany({ where: { id: request.tokenId, userId: request.tokenSpaceId ?? request.userId, revokedAt: null }, data: { revokedAt: new Date() } });
     }
     return reply.code(204).send();
   });

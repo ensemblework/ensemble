@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { localOnly } from "../desktop/mode.js";
 import { fromNodeSite } from "../lib/node-origin.js";
 import { z } from "zod";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { env } from "../config.js";
 import { envDevTools } from "../lib/dev-tools.js";
 import { requireBrowserSession } from "../bridge/auth.js";
@@ -399,9 +399,14 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   // Revoke-by-id stays open to a `ens_` key. It can only end a key this user
   // already has, and it cannot mint or change a scope. There is no rescope route.
 
+  // A phone's key belongs to the account, not the space open: it is listed and revoked from any space the account owns.
+  const keysHere = (request: FastifyRequest): Prisma.ApiTokenWhereInput => ({
+    OR: [{ userId: request.userId }, { scope: "mobile", accountId: accountIdOf(request) }],
+  });
+
   app.get("/api/tokens", async (request) => {
     const tokens = await prisma.apiToken.findMany({
-      where: { userId: request.userId, revokedAt: null, scope: { notIn: ["device", "transfer"] }, oauthGrantId: null },
+      where: { ...keysHere(request), revokedAt: null, scope: { notIn: ["device", "transfer"] }, oauthGrantId: null },
       orderBy: { createdAt: "desc" },
       select: { id: true, name: true, prefix: true, scope: true, canWrite: true, canUseApps: true, toolsOff: true, lastUsedAt: true, createdAt: true },
     });
@@ -442,7 +447,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
   app.delete("/api/tokens/:id", async (request, reply) => {
     const { id } = request.params as { id: string };
-    const token = await prisma.apiToken.findFirst({ where: { id, userId: request.userId, revokedAt: null } });
+    const token = await prisma.apiToken.findFirst({ where: { id, ...keysHere(request), revokedAt: null } });
     if (token?.oauthGrantId) {
       await prisma.$transaction(tx => revokeMcpOAuthGrant(tx, token.oauthGrantId!, new Date()));
       return reply.code(204).send();
@@ -454,7 +459,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(204).send();
       }
     }
-    await prisma.apiToken.updateMany({ where: { id, userId: request.userId }, data: { revokedAt: new Date() } });
+    await prisma.apiToken.updateMany({ where: { id, ...keysHere(request) }, data: { revokedAt: new Date() } });
     await appendLedger({ userId: request.userId, actor: "me", action: "token.revoke", payload: { id } });
     return reply.code(204).send();
   });

@@ -8,6 +8,7 @@ import type { FastifyRequest } from "fastify";
 import type { PrismaClient } from "@prisma/client";
 import { nodeSpaces } from "../node/spaces.js";
 import { spaceLabel } from "../spaces/store.js";
+import { fullReach } from "./auth.js";
 
 type Asker = Pick<FastifyRequest, "userId" | "authVia" | "tokenScope" | "tokenSpaceId" | "tokenAccountId">;
 
@@ -20,7 +21,7 @@ export function defaultSpaceOf(request: Asker): string {
 
 /** The account whose own spaces this caller may name with `x-ensemble-space`, or null. */
 export function crossSpaceAccount(request: Asker): string | null {
-  if (request.authVia !== "token" || (request.tokenScope !== "bridge" && request.tokenScope !== "full")) return null;
+  if (request.authVia !== "token" || (request.tokenScope !== "bridge" && !fullReach(request.tokenScope))) return null;
   return request.tokenAccountId ?? null;
 }
 

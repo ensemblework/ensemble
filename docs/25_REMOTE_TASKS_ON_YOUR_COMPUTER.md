@@ -92,7 +92,7 @@ Only the person whose computer ran the job reads its file text; other shared-spa
 
 ### 4.7 The Code tab and terminal on the web
 
-`POST /api/devices/:id/code` accepts only the calls listed in `remote/contract.ts`; `remote/code.ts` runs them through the local API. It is a browser-session route for the computer's owner, never for the assistant, a bridge key or an API token. Relays hold transient request, answer and output state, never a second checkout.
+`POST /api/devices/:id/code` accepts only the calls listed in `remote/contract.ts`; `remote/code.ts` runs them through the local API. It is for the computer's owner, in a signed-in browser or on their phone with its `mobile` key ([26 §4](26_CLI.md#sign-in-the-phone-app)); never for the assistant or any other key. Relays hold transient request, answer and output state, never a second checkout.
 
 The local switches `browseFiles`, `webEdit` and `webTerminal` are on by default and checked on every call. Secret paths are refused, and redacted views cannot be written back. Binary and oversized files follow the view and refusal limits in [16](16_CODE_TAB.md). Code's allowed folders are set on the computer, or from the web when the folder picker trusts one ([16 §1](16_CODE_TAB.md#open-a-folder)): Code API 6 (`CODE_API`, CLI 0.8.3+) adds the picker (`GET /api/code/browse`, `POST /api/code/browse/folder`, `POST /api/code/folders/trust`) and branches (`GET`/`POST /api/code/branches`, `POST /api/code/branches/switch`). Browsing needs *Show task files on the web*; a new folder, trusting one (added to the folders Code can use) and a branch need *Change code from the web*. The picker lists only the home folder's working places and the folders Code can use, never system folders or the root. A computer on an older Code API gets "Update Ensemble on … to 0.8.3 or later" for these calls only: the picker lists the repositories it knows and the branch menu shows the branch without changing it.
 
@@ -108,7 +108,7 @@ File reads also report modification time so an open binary preview refreshes aft
 
 Runtime 0.6.6 applies file-scoped protection to provenance-backed original reads and saves. A parent folder too broad or sensitive to grant as a whole execution root does not block a safe generated file in it. The exact file's secret, runtime, symlink/hardlink and write-floor checks still apply; node tools retain their existing folder execution guards.
 
-The web terminal opens for the person signed in to Ensemble on the web in their browser, on Ensemble's own page; API keys, bridge and device tokens, agents and the assistant are refused (`requireWebPerson` in `devices/web-person.ts`). Ctrl+C stops a command. Commands follow `workspace/terminal-exec.ts`: allowed programs and arguments, any folder *Open a folder* accepts, hardened Git, confirmation for destructive actions, OS confinement, time and output limits.
+The web terminal opens for the person signed in to Ensemble on the web in their browser, on Ensemble's own page, or in the Ensemble app on their phone (its `mobile` key); other API keys, bridge and device tokens, agents and the assistant are refused (`requireWebPerson` in `devices/web-person.ts`). The `Origin` check applies to the browser's cookie only. Ctrl+C stops a command. Commands follow `workspace/terminal-exec.ts`: allowed programs and arguments, any folder *Open a folder* accepts, hardened Git, confirmation for destructive actions, OS confinement, time and output limits.
 
 It is not a raw shell or an assistant tool. See [16](16_CODE_TAB.md#5-the-terminal-for-you-only).
 
@@ -1130,11 +1130,11 @@ How each part of desktop control works on Windows through Cua Driver (§11.11), 
 
 | Method | Route | Purpose |
 | --- | --- | --- |
-| POST | `/api/devices/pair`, `/api/devices/register` | Issue / redeem a pairing code |
+| POST | `/api/devices/pair`, `/api/devices/register` | Issue (a signed-in page or the phone app) / redeem a pairing code |
 | GET | `/api/devices/self` | The paired computer's own id and the account it belongs to (device token) |
-| GET | `/api/devices` | The person's computers and capabilities |
+| GET | `/api/devices` | The person's computers and capabilities (a signed-in page or the phone app) |
 | PATCH / DELETE | `/api/devices/:id` | Rename / revoke an owned computer |
-| POST, GET | `/api/devices/:id/code`, `/api/devices/:id/terminal`, `/api/devices/:id/terminal/output` | Browser Code and terminal relay (§4.7) |
+| POST, GET | `/api/devices/:id/code`, `/api/devices/:id/terminal`, `/api/devices/:id/terminal/output` | Code and terminal relay for the browser and the phone app (§4.7) |
 | DELETE | `/api/devices/self` | Device-initiated removal |
 | POST | `/api/devices/self/heartbeat`, `/api/devices/self/claim` | Refresh state and leases; claim eligible work |
 | GET | `/api/devices/self/jobs/:id/attachments/:fileId` | Download an attached original (§4.5) |

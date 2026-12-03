@@ -12,7 +12,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import { FULL_MODULE_SET } from "@ensemble/shared-types";
 import { env } from "../config.js";
 import { ensembleCookieName, normalizeCookieDomain } from "@ensemble/shared-types/cookie-site";
-import { knownTokenScope, TRANSFER_KEY_MS } from "../bridge/auth.js";
+import { fullReach, knownTokenScope, TRANSFER_KEY_MS } from "../bridge/auth.js";
 import { sessionCookieHeader, sessionCookieSecure } from "./cookie.js";
 import { prisma } from "./prisma.js";
 import { openableSpace, SPACE_COOKIE, spaceLabel } from "../spaces/store.js";
@@ -120,12 +120,12 @@ export function newApiToken(): { token: string; hash: string; prefix: string } {
 }
 
 export type AuthVia = "session" | "token" | "internal" | "bypass" | "desktop" | "link" | "node";
-export type TokenScope = "full" | "bridge" | "device" | "hooks" | "transfer";
+export type TokenScope = "full" | "mobile" | "bridge" | "device" | "hooks" | "transfer";
 
 /**
  * `userId` is whose data the request reads and writes: the active Ensemble space.
  * `accountId` is who signed in. They differ only inside a space other than the account's own.
- * For a `bridge` or `full` key, `tokenSpaceId` is the space it was made in (its default) and
+ * For a `bridge`, `full` or `mobile` key, `tokenSpaceId` is the space it was made in (its default) and
  * `tokenAccountId` the account it may act for in that account's other spaces, when known.
  */
 export type Identity = {
@@ -305,7 +305,7 @@ export function keyAccount(row: Pick<KeyRow, "userId" | "accountId"> & { user: P
 const spaceRefused = (message: string, statusCode: 403 | 404) => Object.assign(new Error(message), { statusCode });
 
 /**
- * A `bridge` or `full` key acts in the space it was made in, or in another space its account owns,
+ * A `bridge`, `full` or `mobile` key acts in the space it was made in, or in another space its account owns,
  * named by `x-ensemble-space` (docs/CONTEXT_BRIDGE.md §4). A space shared with the account is
  * refused: the bridge's reads and actions act as a space's owner. Nothing falls back to another space.
  */
@@ -368,7 +368,7 @@ export async function identify(request: FastifyRequest): Promise<Identity | null
       tokenToolsOff: (row.oauthGrantId ? row.oauthGrant?.toolsOff : row.toolsOff) ?? [],
       ...(row.oauthGrantId ? { accountId: row.accountId ?? row.userId, tokenOAuthGrantId: row.oauthGrantId, tokenOAuthScopes: row.oauthScopes } : {}),
     };
-    return tokenScope === "bridge" || tokenScope === "full" ? keyIdentity(request, base, row) : base;
+    return tokenScope === "bridge" || fullReach(tokenScope) ? keyIdentity(request, base, row) : base;
   }
   const cookie = readCookie(request, SESSION_COOKIE);
   if (cookie) {

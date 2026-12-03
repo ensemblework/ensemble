@@ -1680,7 +1680,7 @@ export type ApiTokenRecord = {
   id: string;
   name: string;
   prefix: string;
-  scope?: "full" | "bridge" | "device";
+  scope?: "full" | "mobile" | "bridge" | "device" | "hooks";
   canUseApps?: boolean;
   /** Connected-app tools this key's app may not use. */
   toolsOff?: string[];
@@ -1702,7 +1702,7 @@ export type ConnectBridge = {
   tokens: Array<{ id: string; name: string; prefix: string; canWrite?: boolean; canUseApps?: boolean; lastUsedAt: string | null; createdAt: string }>;
 };
 
-export type CliAuthScope = "mcp" | "runner" | "web" | "transfer";
+export type CliAuthScope = "mcp" | "runner" | "web" | "transfer" | "mobile";
 
 export type CliAuthRequest = {
   clientName: string;

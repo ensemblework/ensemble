@@ -5,9 +5,9 @@
  * its answer (`devices/file-relay.ts`). It keeps nothing: requests, answers and terminal output live in
  * Redis for at most an hour.
  *
- * Only the person whose computer it is, signed in in a browser (no API key, agent, MCP client or the
- * assistant: `requireWebPerson` in `devices/web-person.ts`), and only the calls in `CODE_CALLS`; the
- * computer checks them again with its own switches.
+ * Only the person whose computer it is, signed in in a browser or on their phone with its `mobile` key
+ * (no other API key, agent, MCP client or the assistant: `requireWebPerson` in `devices/web-person.ts`),
+ * and only the calls in `CODE_CALLS`; the computer checks them again with its own switches.
  */
 import { randomUUID } from "node:crypto";
 import type { Device } from "@prisma/client";
@@ -69,7 +69,7 @@ export async function deviceCodeRoutes(app: FastifyInstance): Promise<void> {
 
   /** The person's own computer, paired, online and new enough; or why not. A computer paired again answers for its earlier pairing. */
   async function computer(request: FastifyRequest, want: "code" | "terminal"): Promise<Device> {
-    requireWebPerson(request);
+    requireWebPerson(request, { phone: true });
     const { id } = request.params as { id: string };
     const named = await prisma.device.findFirst({ where: { id, userId: accountIdOf(request) } });
     const device = named ? await currentDevice(prisma, named) : null;
@@ -158,7 +158,7 @@ export async function deviceCodeRoutes(app: FastifyInstance): Promise<void> {
 
   // A command's output after `after` (a sequence number), waiting up to 20 s for more.
   app.get("/api/devices/:id/terminal/output", async (request, reply) => {
-    requireWebPerson(request);
+    requireWebPerson(request, { phone: true });
     const { id } = request.params as { id: string };
     const query = z.object({ run: z.string().min(1).max(100), after: z.coerce.number().int().min(-1).default(-1) }).parse(request.query);
     const userId = accountIdOf(request);
